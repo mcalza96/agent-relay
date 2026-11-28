@@ -244,6 +244,9 @@ def encolar_merge(entry: dict, *, root: str, candados_ok: str | None,
     import gate_cola
     from .nucleo import _ruta_ticket
     candados_ok = candados_ok_vigente(root, pr, candados_ok, head)
+    from .merge_previo import rechazo  # PRECHECK: antes de la fila, no en el worker
+    if r := rechazo(entry, root, pr, head, candados_ok, merge_auto):
+        return r
     pedido = gate_cola.encolar(
         entry["project"], sha=head, tipo="merge",
         ticket=entry.get("ticket"), pr=pr,
@@ -256,8 +259,15 @@ def encolar_merge(entry: dict, *, root: str, candados_ok: str | None,
     return {"estado": "merge-encolado", "gate_pedido": pedido["id"]}
 
 
-def _mergear_encolado(root, request_id, pr, candados_ok, *, sin_rojo=None,
-                      head=None, merge_auto=False) -> dict:
+def _mergear_encolado(*args, **kw) -> dict:  # CLI: el rechazo del precheck sale con error
+    res = _encolar_cli(*args, **kw)
+    if res.get("estado") == "merge-rechazado":
+        raise ValueError(res["motivo"])
+    return res
+
+
+def _encolar_cli(root, request_id, pr, candados_ok, *, sin_rojo=None,
+                 head=None, merge_auto=False) -> dict:
     """MERGE-EN-COLA punto 3: `mergear` de la CLI encola; el worker completa con turno.
 
     Vive aquí, no en el shim `dev_worktree.py`, para no exponer superficie nueva

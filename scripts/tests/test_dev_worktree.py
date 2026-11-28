@@ -159,6 +159,9 @@ class DevWorktreeFixture:
         self.pr_branch = None
         self.pr_sha = None
         self.gh_mock = _parchear(self, patch.object(pr_watch, '_gh', side_effect=self.gh))
+        # MERGE-PRECHECK-FUERA-DE-FILA: el precheck consulta la PR con `gh`; estos
+        # dobles llevan guion de llamadas. Sus candados están en su propio archivo.
+        _parchear(self, patch('dw.merge_previo.prechequear', return_value=None))
         # GATE-PROCESO-POR-PEDIDO: el gate corre en un hijo, pero estos dobles
         # viven en este proceso; se dobla el lanzador y se desactiva el disparo
         # al encolar para que ningún hilo de fondo drene antes del test.

@@ -80,7 +80,8 @@ class BuzonAnidadoTest(Base):
         self.assertFalse((anidado / ".consumidores").exists())
 
     def test_3_encolar_merge_guarda_raiz_absoluta(self):
-        with mock.patch.object(gate_cola, "_despertar", lambda g: None):
+        with mock.patch.object(gate_cola, "_despertar", lambda g: None), \
+             mock.patch("dw.merge_previo.prechequear", return_value=None):
             salida = aprobaciones.encolar_merge(
                 {"id": "X", "gestion": str(self.G), "project": str(self.G),
                  "ticket": "T", "pm": "PM-x"},
