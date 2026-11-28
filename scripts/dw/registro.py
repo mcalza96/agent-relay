@@ -489,6 +489,9 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
     return {"id": request_id, "status": "gate-encolado",
             "gate_pedido": pedido["id"], "pr": pr,
             "pr_head": observado["pr_head"]}
+_CAMPOS_GATEADOS = ("pr", "pr_head", "commit", "sha")
+
+
 def completar(root: str, request_id: str, *, pr: int, observado: dict, data: dict,
                 reciente: dict, base: str | None, cupo, cambia_matriz: bool,
                 excepcion: str | None = None) -> dict:
@@ -508,7 +511,9 @@ def completar(root: str, request_id: str, *, pr: int, observado: dict, data: dic
     if vigente.get("status") != "delivered":
         raise ValueError(f"el pedido cambió de estado durante el gate (ahora {vigente.get('status')}); "
                          "revisa y repite registrar-pr; no se registra")
-    if vigente != data:
+    # HEAD-CAMBIO-REENCOLA: solo invalidan la foto los campos que cambian lo
+    # gateado; una firma, marca o excepción ajena escrita durante el gate no.
+    if any(vigente.get(k) != data.get(k) for k in _CAMPOS_GATEADOS):
         raise ValueError("el pedido cambió durante el gate; revisa y repite "
                          "registrar-pr; no se registra")
     ajenos = [i for i in _pedidos_de_pr(root, pr) if i != request_id
@@ -528,7 +533,7 @@ def completar(root: str, request_id: str, *, pr: int, observado: dict, data: dic
         cambios["rojo"] = {"base": base, "head": observado["pr_head"]}
     cambios["preview_current"] = bool(vigente.get("preview") and vigente["preview"].get("sha") == observado["pr_head"])
     cambios["cupo_despliegues"] = cupo
-    vigente = transicionar(root, request_id, _esperado=data, **cambios)
+    vigente = transicionar(root, request_id, _esperado=vigente, **cambios)
     texto = despliegue.aviso(vigente["cupo_despliegues"])
     if texto:
         print(texto, file=sys.stderr)

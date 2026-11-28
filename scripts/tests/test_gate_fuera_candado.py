@@ -86,11 +86,13 @@ class GateFueraCandadoTest(fixtures.DevWorktreeFixture, unittest.TestCase):
             pedido = dw_registro.register_pr(str(self.root), e["id"], 1, sha)
             self.assertEqual(pedido["status"], "gate-encolado")
             hechos = gate_cola.avanzar(str(self.root.parent))
-        self.assertEqual([e_ for _, e_ in hechos], ["error"])
-        final = gate_cola._leer(str(self.root.parent))[-1]
+        # HEAD-CAMBIO-REENCOLA: la fila original queda en error y la cola la
+        # reemplaza sola por un registro sobre el head vigente (`otro`).
+        self.assertEqual([e_ for _, e_ in hechos][0], "error")
+        final = next(p for p in gate_cola._leer(str(self.root.parent)) if p.get("estado") == "error")
         self.assertIn("cambió durante el gate", final.get("detalle") or "")
         vigente = json.loads(dw_nucleo.receipt(str(self.root), e["id"]).read_text())
-        self.assertNotIn("pr", vigente)
+        self.assertNotEqual(vigente.get("pr_head"), sha)  # el head viejo nunca se registra
 
     def test_tick_con_candado_tomado_sale_0_sin_bloquearse(self):
         with inbox.launch_lock(str(self.root)):

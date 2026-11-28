@@ -83,6 +83,10 @@ pendientes_tope_s = None
 # GATE-TRANSITORIO-REENCOLA: reintentos de un gate interrumpido o sin veredicto.
 gate_reintentos_max = 1
 
+# HEAD-CAMBIO-REENCOLA: reemplazos de un registro cuya foto quedó vieja
+# (recibo o head cambiaron durante el gate); cuenta la cadena `reencolado_de`.
+registro_foto_vieja_max = 2
+
 # DRENADOR-SIN-BUCLE-ACTIVO: tope (s) de la espera del drenador entre eventos.
 drenador_espera_max_s = 1.0
 
