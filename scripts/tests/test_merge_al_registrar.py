@@ -148,8 +148,8 @@ class MergeAlRegistrarTest(Base):
         datos = json.loads(path.read_text(encoding="utf-8"))
         datos["pr"] = PR
         path.write_text(json.dumps(datos), encoding="utf-8")
-        with patch.object(aprobaciones, "_aviso_merge_fallido",
-                          wraps=aprobaciones._aviso_merge_fallido) as aviso:
+        with patch.object(aprobaciones, "alarma_merge_rojo",
+                          wraps=aprobaciones.alarma_merge_rojo) as aviso:
             resultado = aprobaciones.merge_si_cumple(
                 str(self.root), PR, HEAD, avisar=False)
             aviso.assert_not_called()
@@ -171,8 +171,8 @@ class MergeAlRegistrarTest(Base):
         datos = json.loads(path.read_text(encoding="utf-8"))
         datos["pr"] = PR
         path.write_text(json.dumps(datos), encoding="utf-8")
-        with patch.object(aprobaciones, "_aviso_merge_fallido",
-                          wraps=aprobaciones._aviso_merge_fallido) as aviso:
+        with patch.object(aprobaciones, "alarma_merge_rojo",
+                          wraps=aprobaciones.alarma_merge_rojo) as aviso:
             self._firmar("PO")
             self._firmar("claude")
             aviso.assert_not_called()  # aprobar solo encola

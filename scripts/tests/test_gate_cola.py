@@ -125,7 +125,7 @@ class AvanzarTest(ColaBase):
         with mock.patch.object(gate_cola, "_ejecutar",
                                return_value=("rojo", "no paso")), \
              mock.patch.object(gate_cola, "_avisar",
-                               side_effect=lambda r, p, e, s: vistos.append((r, p, e, s))):
+                               side_effect=lambda r, p, e, s, **kw: vistos.append((r, p, e, s))):
             hechos = gate_cola.avanzar(self.gest)
         self.assertEqual(hechos, [(pedido["id"], "rojo")])
         self.assertEqual(len(vistos), 1)

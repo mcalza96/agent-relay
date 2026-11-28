@@ -1521,7 +1521,11 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         avisos = inbox.messages(str(self.root), 'PM-test')
         # GATE-COLA: el worker avisa el gate ok del registro y el del merge
         # (ahora también encolado), además del aviso de integrado.
-        self.assertEqual(len(avisos), 2)
+        self.assertEqual(len(avisos), 3)
+        bloqueos = [a for a in avisos if a.text.startswith('[bloqueo]')]
+        self.assertEqual(len(bloqueos), 1)
+        self.assertIn('merge del PR #1', bloqueos[0].text)
+        self.assertIn('Origen merge_auto', bloqueos[0].text)
         self.assertTrue(any(a.text.startswith('[encargo] G-') and '): ok' in a.text for a in avisos))
         self.assertTrue(any('Candados-ok: limpieza: el test no probaba nada.' in a.text for a in avisos))
 

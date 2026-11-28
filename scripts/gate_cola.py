@@ -495,7 +495,11 @@ def _avisar(root: str, pedido: dict, estado: str, sha: str,
     """Un aviso por hecho: el cuerpo es `linea_estado` (un solo formateador)."""
     if estado == "ok" and pedido.get("tipo") == "registro" and not pedido.get("excepcion"): return None  # AVISO-ACCIONABLE; PM-DESPIERTA: el dev ya salió al entregar
     if estado == "rojo-base": return base_roja.aviso_pm(pedido, sha)  # un solo aviso por (PM, SHA de main)
-    if pedido.get("tipo") == "merge" and estado != "ok": return None  # el [bloqueo] ya lo avisó
+    if pedido.get("tipo") == "merge" and estado != "ok":
+        from dw import aprobaciones
+        try: return aprobaciones.alarma_merge_rojo(
+            root, pedido, estado, causa or pedido.get("detalle"))
+        except Exception as exc: print(f"aviso: merge {pedido['id']}: {exc}", file=sys.stderr)
     import inbox
     import roles
     etiqueta = "[aviso]" if estado == "ok" and pedido.get("tipo") == "merge" else "[encargo]"
@@ -643,19 +647,15 @@ def continuar_merge(pedido: dict) -> dict:
 
 def _ejecutar_merge(pedido: dict) -> tuple:
     """Merge encolado: cierra y avisa desde el worker; PR y firmas quedan."""
-    from dw import aprobaciones, gate as dw_gate
+    from dw import gate as dw_gate
     try:
         continuar_merge(pedido)
     except (dw_gate.TopeExcedido, ValueError) as exc:
         estado = "tope" if isinstance(exc, dw_gate.TopeExcedido) else "rojo"
-        detalle = str(exc).strip().splitlines()[0] or estado
+        detalle = str(exc).strip().splitlines()[0] or estado; pedido.update(estado=estado, detalle=detalle, _avisado=True)
+        _avisar(pedido["root"], pedido, estado, pedido.get("head") or pedido.get("sha") or "", detalle)
     else:
         return "ok", ""
-    with contextlib.suppress(Exception):
-        avisado = dict(pedido, estado=estado, detalle=detalle)
-        aprobaciones._aviso_merge_fallido(pedido["root"], pedido.get("pr"),
-                                          pedido.get("head") or pedido.get("sha"),
-                                          ValueError(detalle), pedido=avisado)
     return estado, detalle
 
 
@@ -867,8 +867,8 @@ def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
                         estado = base_roja.clasificar(estado, pedido)  # BASE-ROJA-UNA-VEZ
                         final = _terminar(g, pedido["id"], estado,
                                           {"detalle": detalle} if detalle else None)
-                        if pedido.get("root") and not gate_transitorio.reintentar(g, final or {}):
-                            _avisar(pedido["root"], pedido, estado, pedido.get("sha") or "")
+                        if pedido.get("root") and not gate_transitorio.reintentar(g, final or {}) and not pedido.get("_avisado"):
+                            _avisar(pedido["root"], pedido, estado, pedido.get("sha") or "", causa=detalle)
                         hechos.append((pedido["id"], (final or {}).get("estado", estado)))
                         base_roja.revisar(g)  # BASE-ROJA-UNA-VEZ: el arreglo entró en main
             with contextlib.suppress(OSError):

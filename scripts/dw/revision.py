@@ -114,7 +114,7 @@ def revisar(root: str, id: str, veredicto: str, motivo: str = "",
               f'--nota "{motivo}"')
     elif actual.get("pr"):
         from . import aprobaciones
-        aprobaciones.merge_si_cumple(root, int(actual["pr"]), commit)
+        aprobaciones.merge_si_cumple(root, int(actual["pr"]), actual.get("pr_head") or commit)
     return {"id": id, "veredicto": veredicto, "commit": commit, "por": buzon,
             "motivo": motivo, "fecha": fecha, "ticket": ticket,
             "pr": actual.get("pr")}
