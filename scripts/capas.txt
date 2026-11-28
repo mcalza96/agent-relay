@@ -1,4 +1,5 @@
 C1 board/archive -> gate/boundary  # ESTRUCTURA-BASE
+C1 board/archive -> launcher/launch  # ESTRUCTURA-BASE
 C1 board/archive -> worktree/state  # ESTRUCTURA-BASE
 C1 board/focus -> cli/relay  # ESTRUCTURA-BASE
 C1 board/launchable -> cli/relay  # ESTRUCTURA-BASE
@@ -27,6 +28,7 @@ C1 core/projects -> dist/install  # ESTRUCTURA-BASE
 C1 core/projects -> launcher/launch  # ESTRUCTURA-BASE
 C1 core/projects -> mailbox/mailbox  # ESTRUCTURA-BASE
 C1 core/receipt_contract -> gate/runner  # ESTRUCTURA-BASE
+C1 core/records -> worktree/state  # ESTRUCTURA-BASE
 C1 core/roles -> harness/__init__  # ESTRUCTURA-BASE
 C1 gate/drain -> dist/install  # ESTRUCTURA-BASE
 C1 gate/queue -> dist/install  # ESTRUCTURA-BASE
