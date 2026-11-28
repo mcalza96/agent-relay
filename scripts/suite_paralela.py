@@ -304,10 +304,15 @@ def _estimar(modulo: str, clases, medianas: dict) -> float:
 
 
 def _unidades(casos) -> dict:
-    """{módulo: {clase: [casos]}}, la unidad de reparto del adapter."""
+    """{módulo: {clase: [casos]}}, la unidad de reparto del adapter.
+
+    El módulo es el nombre completo (`unit.core.test_x`), no el primer
+    segmento: con todo en la raíz el nombre completo y el primer segmento
+    coinciden, así que el reparto de hoy no cambia.
+    """
     por_modulo: dict = {}
     for caso in casos:
-        modulo = caso.id().split(".", 1)[0]
+        modulo = caso.id().rsplit(".", 2)[0]
         clase = type(caso).__name__
         por_modulo.setdefault(modulo, {}).setdefault(clase, []).append(caso)
     return por_modulo
