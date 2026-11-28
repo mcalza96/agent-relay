@@ -232,7 +232,9 @@ class WorkerTest(unittest.TestCase):
                           return_value={"pr_head": "a" * 40}), \
              patch.object(dw_registro, "completar", return_value={}), \
              patch.object(dw_registro, "_cambia_matriz_harness", return_value=False), \
+             patch.object(dw_registro, "arbol_a_registrar", return_value=None), \
              patch.object(despliegue, "cupo", return_value={"estado": "ok"}):
+            # VEREDICTO-POR-ARBOL: sin árbol conocido el worker sigue con la selección.
             self.assertEqual(gate_cola._ejecutar_registro(pedido), ("ok", ""))
         seleccion.assert_called_once()
         incremental.assert_called_once()
