@@ -315,7 +315,7 @@ class WakePyzTest(unittest.TestCase):
                         "content": [{"type": "text", "text": "ok"}]}}
                 db.execute("insert into session_message values (?,'assistant',?,?)",
                            (sid, 1, json.dumps({"content": [tool]})))
-            halladas = wake.find_all_sessions(db, root, "PM-ui")
+            halladas = wake._find_all_sessions(db, root, "PM-ui")
             self.assertIn("ses_pyz", halladas)
             self.assertIn("ses_bare", halladas)
             db.close()

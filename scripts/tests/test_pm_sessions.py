@@ -52,7 +52,7 @@ class PmSessionsFixture:
         kwargs.setdefault("candidates", lambda *_: [])
         kwargs.setdefault("busy", lambda *_: False)
         with closing(sqlite3.connect(self.db)) as db, db:
-            return wake.pm_sessions.configure(db, self.root, "PM-ranking", **kwargs)
+            return wake._registro().configure(db, self.root, "PM-ranking", **kwargs)
 
 class PmSessionsTest(PmSessionsFixture, unittest.TestCase):
     def test_simultaneous_alta_creates_one_session(self):
@@ -117,15 +117,15 @@ class CheckoutPrincipalTest(PmSessionsFixture, unittest.TestCase):
 
     def test_registrada_en_gestion_queda_bloqueada_y_se_releva(self):
         self.create("ses_gestion", "PM-ranking", directory=self.gestion)
-        wake.pm_sessions.save(self.root, {"PM-ranking": {"id": "ses_gestion"}})
+        wake._registro().save(self.root, {"PM-ranking": {"id": "ses_gestion"}})
         with closing(sqlite3.connect(self.db)) as db:
-            self.assertIsNone(wake.pm_sessions.current(db, self.root, "PM-ranking"))
+            self.assertIsNone(wake._registro().current(db, self.root, "PM-ranking"))
         with self.assertRaisesRegex(ValueError, "checkout principal"):
             self.configure()
         nueva = self.configure(replace="ses_gestion")
         self.assertNotEqual(nueva, "ses_gestion")
         with closing(sqlite3.connect(self.db)) as db:
-            self.assertEqual(wake.pm_sessions.current(db, self.root, "PM-ranking"), nueva)
+            self.assertEqual(wake._registro().current(db, self.root, "PM-ranking"), nueva)
 
     def test_lectoras_fuera_del_checkout_no_impiden_el_alta(self):
         self.create("ses_gestion", "PM-ranking", directory=self.gestion)
@@ -133,7 +133,7 @@ class CheckoutPrincipalTest(PmSessionsFixture, unittest.TestCase):
         self.assertIn(sid, self.creations[1:])
 
     def test_home_exige_checkout_que_declara_este_buzon(self):
-        home = wake.pm_sessions.home
+        home = wake._registro().home
         self.assertTrue(home(str(self.app), self.root))
         self.assertFalse(home(str(self.gestion), self.root))  # no declara su gestión
         otro = Path(self.temp.name) / "otro"
@@ -164,6 +164,6 @@ class SinInterruptorPorProyectoTest(unittest.TestCase):
     """El registro rige en todo inbox: actualizar la skill lo activa en todos los proyectos."""
 
     def test_no_hay_interruptor(self):
-        self.assertFalse(hasattr(wake.pm_sessions, "enabled"))
+        self.assertFalse(hasattr(wake._registro(), "enabled"))
         guard = Path(__file__).resolve().parents[2] / "adapters" / "lib" / "shell_guard.js"
         self.assertNotIn(".pm-sessions.json", guard.read_text(encoding="utf-8"))

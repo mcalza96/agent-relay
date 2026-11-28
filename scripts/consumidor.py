@@ -5,7 +5,7 @@ y colgado se releva en el siguiente `asegurar`. El drenador y el despertador no
 tienen plazo (su turno puede durar más que cualquier reloj).
 """
 from __future__ import annotations
-import contextlib, fcntl, json, os, subprocess, tempfile, time
+import contextlib, fcntl, json, os, subprocess, sys, tempfile, time
 from datetime import datetime
 
 from pid_vivo import pid_vivo
@@ -13,10 +13,28 @@ from pid_vivo import pid_vivo
 TOPE, NO_CORRI = 3, object()
 
 
+def raiz_absoluta(raiz):
+    """Única normalización de raíces: la absoluta que vio el llamador, o None.
+
+    Una raíz relativa se resuelve contra el cwd del llamador (realpath); una
+    absoluta conserva su nombre, que es la que el llamador entregó al evento.
+    """
+    if not raiz or not os.path.isdir(raiz):
+        return None
+    absoluta = os.path.abspath(raiz)
+    return absoluta if os.path.isabs(raiz) else os.path.realpath(absoluta)
+
+
+def _crear_hoja(path):
+    """Crea solo la hoja si su padre existe; nunca fabrica ancestros."""
+    if os.path.isdir(os.path.dirname(path)):
+        with contextlib.suppress(OSError):
+            os.makedirs(path, exist_ok=True)
+
+
 def ruta(raiz, nombre, ext):
     base = os.path.join(raiz, ".consumidores")
-    with contextlib.suppress(OSError):
-        os.makedirs(base, exist_ok=True)
+    _crear_hoja(base)
     return os.path.join(base, f"{nombre}.{ext}")
 
 
@@ -146,8 +164,7 @@ def try_flock(path):
 def candado(raiz, nombre, *, ruta_candado=None, mensaje=None):
     """Flock NB del consumidor; rinde el pid o None si está tomado."""
     ruta_candado = ruta_candado or ruta(raiz, nombre, "lock")
-    with contextlib.suppress(OSError):
-        os.makedirs(os.path.dirname(ruta_candado), exist_ok=True)
+    _crear_hoja(os.path.dirname(ruta_candado))
     f = try_flock(ruta_candado)
     if f is None:
         dueno = 0
@@ -165,6 +182,11 @@ def candado(raiz, nombre, *, ruta_candado=None, mensaje=None):
 def asegurar(nombre, raiz, argv, *, log=None, env=None, popen=None, ruta_candado=None,
              ahora=None, es_vivo=pid_vivo, matar=_matar):
     """El evento: sube la generación y lanza salvo que haya un dueño vigente."""
+    abs_raiz = raiz_absoluta(raiz)
+    if abs_raiz is None:
+        print(f"consumidor {nombre}: raíz inválida {raiz}", file=sys.stderr)
+        return
+    raiz = abs_raiz
     import gestion  # único guard para lanzar consumidores en el núcleo
     g = _numero(ruta(raiz, nombre, "gen"), 1)
     log = log or ruta(raiz, nombre, "log")
@@ -194,6 +216,9 @@ def asegurar(nombre, raiz, argv, *, log=None, env=None, popen=None, ruta_candado
 def correr(nombre, raiz, trabajar, *, relanzar, tope=TOPE, ruta_candado=None,
            log=None, soltar=None, ocupado=None):
     """Trabaja bajo el flock, SUELTA y recién después relee la generación."""
+    raiz = raiz_absoluta(raiz)
+    if raiz is None:
+        return None
     log = log or ruta(raiz, nombre, "log")
     if soltar is None:
         gestor = candado(raiz, nombre, ruta_candado=ruta_candado)

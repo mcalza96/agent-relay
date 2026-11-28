@@ -238,21 +238,16 @@ def _record_session_locked(root: str, entry: dict, sid: str) -> None:
         pass
 
 
-def _adapter_propio() -> None:
-    """Carga una vez el lanzar.py del harness PROPIO para que inyecte su reconciliación.
+def _puerto_lecturas(root: str, entry: dict | None = None, db_path: str | None = None):
+    """Las lecturas propias del lanzador se piden al puerto, nunca se inyectan.
 
-    TICK-CARGA-ADAPTER (2026-11-26): desde PLUGIN-NO-LANZA el fondo importa el
-    núcleo sin pasar por el adapter y cada tick moría con NameError.
+    FRONTERA-CERO-OPENCODE: antes este núcleo recibía tres atributos parcheados
+    por `adapters/opencode/lanzar.py`. Ahora construye el puerto desde los datos
+    y le pide la primitiva; un harness sin esas lecturas devuelve el valor seguro.
     """
-    if "_reconcile_claims" in globals():
-        return
-    import importlib.util
-    sys.modules.setdefault("lanzar_nucleo", sys.modules[__name__])  # el adapter inyecta en esta copia
-    nombre = PROPIO if type(PROPIO) is str else propio()
-    spec = importlib.util.spec_from_file_location(
-        "lanzar_" + nombre, os.path.join(ADAPTERS, nombre, "lanzar.py"))
-    spec.loader.exec_module(importlib.util.module_from_spec(spec))
-
+    pedido = dict(entry or {})
+    pedido.setdefault("harness", propio(entry.get("project") if entry else None))
+    return _puerto(pedido, root, db_path=db_path)
 
 def try_launch_one(root: str, binario: str | None = None, runner=None, db_path: str | None = None, project: str | None = None, cuota_vista=None, **legado) -> str | None:
     """Reserva bajo candado; ejecutar y esperar al CLI nunca retiene ese candado."""
@@ -269,9 +264,11 @@ def try_launch_one(root: str, binario: str | None = None, runner=None, db_path: 
         nombre = os.path.basename(path)[len(wake_nucleo.CUOTA_PREFIJO):]
         wake_nucleo.reanudar_cuota(root, nombre)
     cuota_vista = cuota_vista if cuota_vista is not None else set()
-    _adapter_propio()
     with inbox.launch_lock(root):
-        _reconcile_claims(root, db_path)
+        reconciliar = getattr(_puerto_lecturas(root, db_path=db_path),
+                              "_reconcile_claims", None)
+        if reconciliar is not None:
+            reconciliar(root, db_path)
         gcount, active = wake_nucleo.vivos_en(root, db_path=db_path)
         paused = inbox.pause(root)
         # CUPO-MAQUINA: la decisión la toma el núcleo (tope global + parte
@@ -563,7 +560,9 @@ def _launch_entry(root: str, entry: dict, binario: str | None, runner, db_path: 
             _tick_skip(root, f"cuota {nombre} agotada; pedido {entry['id']} devuelto a la cola")
             return None
         except RuntimeError:
-            recovered = _fallback_session_id(db_path, entry)
+            fallback = getattr(_puerto_lecturas(root, entry, db_path),
+                               "_fallback_session_id", None)
+            recovered = fallback(db_path, entry) if fallback is not None else None
             if not recovered:
                 raise
             observed(recovered)
@@ -612,7 +611,9 @@ def _reap_failed(root: str, db_path: str | None = None) -> None:
         sid = e.get("session")
         if not sid or sid in seen:
             continue
-        err = _is_session_failed(sid, db_path)
+        fallida = getattr(_puerto_lecturas(root, db_path=db_path),
+                          "_is_session_failed", None)
+        err = fallida(sid, db_path) if fallida is not None else None
         if err:
             inbox.send(root, (e.get("pm") or roles.po(root)), "lanzador", f"[bloqueo] {e.get('ticket')} dev {sid} murió sin reportar: {err}")
             seen.add(sid)

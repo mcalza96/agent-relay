@@ -39,9 +39,26 @@ HARNESS_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 
 
 def _propio():
-    """Harness declarado en la config: una sola fuente, importada tarde para no cerrar ciclos."""
-    import lanzar
-    return lanzar.propio()
+    """Harness declarado en la config: una sola fuente, importada tarde para no cerrar ciclos.
+
+    M-975 (D-49, núcleo primero): el núcleo se carga por ruta, no por nombre.
+    Un `import lanzar` pelado resolvería al adapter cuando un test antepone
+    `adapters/opencode` al `sys.path`, y el adapter ya no define `propio`
+    (G-1045). El núcleo se registra él solo como `lanzar`; aquí no se inyecta
+    ningún atributo en el adapter.
+    """
+    import importlib.util
+    modulo = sys.modules.get("lanzar")
+    if modulo is None or not hasattr(modulo, "propio"):
+        # El adapter se cuelga en ese nombre si un test antepone su carpeta al
+        # sys.path. Solo el núcleo define `propio`; se carga por ruta y queda
+        # registrado bajo el nombre canónico, sin copias paralelas.
+        ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lanzar.py")
+        spec = importlib.util.spec_from_file_location("lanzar", ruta)
+        modulo = importlib.util.module_from_spec(spec)
+        sys.modules["lanzar"] = modulo
+        spec.loader.exec_module(modulo)
+    return modulo.propio()
 
 
 def _harness_de_legado(path: str) -> str | None:

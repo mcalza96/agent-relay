@@ -36,8 +36,9 @@ def _argv_drenar(vacias: int) -> list[str]:
 def despertar(gestion: str, popen=None) -> None:
     """El evento de `encolar` y del relevo: una sola primitiva para los dos."""
     import consumidor
+    import gate_cola
     import harness
-    ses = os.path.join(gestion, ".sesiones")  # mismo path que gate_cola._sesiones
+    ses = gate_cola._sesiones(gestion)  # única fuente del path; crea la hoja
     # DRENADOR-SIN-IDENTIDAD: no firmar por quien encola (G-798).
     sesion = harness.sesion_actual()
     env = {k: v for k, v in os.environ.items()

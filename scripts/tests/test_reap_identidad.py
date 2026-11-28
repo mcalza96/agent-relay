@@ -238,7 +238,7 @@ class ReapIdentidadTest(unittest.TestCase):
             with _patch.object(vigilar.inbox, "send",
                                side_effect=[OSError("fallo transitorio"), "M-1"]) as send:
                 for _ in (1, 2):
-                    wake.ciclo_incremental(
+                    wake._ciclo_incremental(
                         "repo-sintetico", root,
                         lambda: vigilar.avisar_terminados(harness, root),
                         db_path=db_path, ahora=86400,
@@ -268,7 +268,7 @@ class ReapIdentidadTest(unittest.TestCase):
             with open(os.path.join(root, ".pm-sessions.json"), "w") as f:
                 json.dump({"PM-prueba": {"id": "ses_pm_nueva",
                                          "harness": "opencode"}}, f)
-            adapter.pm_sessions._anotar_relevo(root, "PM-prueba", "ses_pm_vieja",
+            adapter._registro()._anotar_relevo(root, "PM-prueba", "ses_pm_vieja",
                                               "ses_pm_nueva")
             db_path = os.path.join(temporal, "sesiones.db")
             db = sqlite3.connect(db_path)
