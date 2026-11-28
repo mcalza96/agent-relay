@@ -59,6 +59,27 @@ NOMBRES = (RUTA_CONFIG, RUTA_RESERVA)
 # GATE-NUCLEO: los nombres del ecosistema viven en el contrato (frontera con
 # el adapter), nunca en los archivos del núcleo del gate.
 HARNESS = "harness.py"
+# R4 (M-1515): única fuente de las dos rutas del cuerpo del puerto, relativas
+# a `scripts/`. La derive de HARNESS para no escribir el nombre dos veces; el
+# paquete gana cuando existe (misma regla que la resolución de imports).
+RUTAS_PUERTO = (HARNESS, HARNESS[:-3] + "/__init__.py")
+
+
+def fuente_puerto(git, project, ref):
+    """Cuerpo del puerto en `ref`, por la primitiva única (M-1515).
+
+    Se prueba el paquete primero: gana cuando existe, igual que en la
+    resolución de imports; la raíz plana queda como puente sin semántica.
+    `git` se pasa porque el contrato no importa la capa de git.
+    """
+    for ruta in reversed(RUTAS_PUERTO):
+        try:
+            return git(project, "show", f"{ref}:scripts/{ruta}")
+        except ValueError:
+            continue
+    raise ValueError(f"sin puerto en {ref}")
+
+
 HERRAMIENTA = "dev_worktree.py"
 ADAPTER = "python_unittest.py"
 CLAVE_RUTA = "PYTHONPATH"

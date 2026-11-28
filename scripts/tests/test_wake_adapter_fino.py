@@ -34,6 +34,7 @@ sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import frontera  # noqa: E402
 import barrido  # noqa: E402
 import harness as puerto  # noqa: E402
+from core import paths as _paths  # noqa: E402
 import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
 import umbrales  # noqa: E402
@@ -375,7 +376,7 @@ class SuperficieAdapterTest(unittest.TestCase):
 
     def test_adapters_no_exponen_politica_nueva(self):
         import inbox  # noqa: F401  (asegura el mismo orden de imports del módulo)
-        puerto_src = os.path.join(SCRIPTS, "harness.py")
+        puerto_src = str(_paths.script("harness"))
         permitidas = {"crear", "run", "main"}
         with open(puerto_src, encoding="utf-8") as f:
             arbol = ast.parse(f.read())

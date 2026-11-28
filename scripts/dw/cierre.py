@@ -54,8 +54,8 @@ def _traer_main_con_aviso(project: str) -> str | None:
 def _exigir_capacidades_harness(project: str, base: str, head: str) -> None:
     import harness
     try:
-        base_source = git(project, "show", f"{base}:scripts/{_contrato.HARNESS}")
-        head_source = git(project, "show", f"{head}:scripts/{_contrato.HARNESS}")
+        base_source = _contrato.fuente_puerto(git, project, base)
+        head_source = _contrato.fuente_puerto(git, project, head)
     except ValueError:
         return  # repo sin puerto (fixtures): no hay matriz que verificar
     # Decisión del dueño (2026-11-22 16:5x): la compuerta entra a main junto

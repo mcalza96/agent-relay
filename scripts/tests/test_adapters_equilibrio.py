@@ -20,6 +20,7 @@ sys.path.insert(0, SCRIPTS)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import frontera  # noqa: E402
 import harness  # noqa: E402
+from core import paths as _paths  # noqa: E402
 from dw import cierre as dw_cierre  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
@@ -92,7 +93,7 @@ class TablaPrimitivasTest(unittest.TestCase):
         self.assertEqual(harness._PRIMITIVA_CAPACIDAD, esperada)
 
     def test_se_lee_de_la_fuente_del_puerto(self):
-        fuente = _fuente("scripts/harness.py")
+        fuente = _fuente(str(_paths.script("harness")))
         leidas = _nombres_primitivas(fuente)
         self.assertTrue(leidas)
         self.assertEqual(leidas, {f.split("(", 1)[0]
@@ -103,7 +104,7 @@ class SuperficieAdapterTest(unittest.TestCase):
     """Punto 1: el adapter solo ejecuta; la política no se esconde ahí."""
 
     def test_adapters_no_exponen_politica_nueva(self):
-        permitidas = _permitidas(_fuente("scripts/harness.py"))
+        permitidas = _permitidas(_fuente(str(_paths.script("harness"))))
         deuda = _deuda_r4()
         for nombre in sorted(os.listdir(ADAPTERS)):
             carpeta = os.path.join(ADAPTERS, nombre)
@@ -119,7 +120,7 @@ class SuperficieAdapterTest(unittest.TestCase):
                 self.assertEqual(extras, set(), f"{relativo} expone {sorted(extras)}")
 
     def test_funcion_publica_nueva_rechaza(self):
-        permitidas = _permitidas(_fuente("scripts/harness.py"))
+        permitidas = _permitidas(_fuente(str(_paths.script("harness"))))
         arbol = ast.parse("def politica_nueva(): pass\n"
                           "def crear(): pass\n")
         self.assertEqual(_publicas_modulo(arbol) - permitidas - set(), {"politica_nueva"})
@@ -171,7 +172,7 @@ def _repo_con_renombrado(repo):
     git("config", "user.email", "d41@prueba.local")
     git("config", "user.name", "D41")
     os.makedirs(os.path.join(repo, "scripts"))
-    shutil.copyfile(os.path.join(SCRIPTS, "harness.py"),
+    shutil.copyfile(str(_paths.script("harness")),
                     os.path.join(repo, "scripts", "harness.py"))
     for nombre in ("falso", "claude"):
         os.makedirs(os.path.join(repo, "adapters", nombre))
@@ -183,6 +184,39 @@ def _repo_con_renombrado(repo):
     base = git("rev-parse", "HEAD")
     git("mv", "adapters/falso", "adapters/ficticio")
     git("commit", "-qam", "renombrado puro")
+    return base, git("rev-parse", "HEAD")
+
+
+def _repo_con_puerto_en_paquete(repo):
+    """Repo con el cuerpo del puerto en `scripts/harness/` y puente en la raíz (M-1515)."""
+    def git(*args):
+        return subprocess.run(["git", "-C", repo, *args], check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    git("init", "-q")
+    git("config", "user.email", "d41@prueba.local")
+    git("config", "user.name", "D41")
+    os.makedirs(os.path.join(repo, "scripts"))
+    cuerpo = _fuente(str(_paths.script("harness")))
+    with open(os.path.join(repo, "scripts", "harness.py"), "w", encoding="utf-8") as f:
+        f.write(cuerpo)
+    for nombre in ("claude", "falso"):
+        os.makedirs(os.path.join(repo, "adapters", nombre))
+        with open(os.path.join(repo, "adapters", nombre, "harness.py"),
+                  "w", encoding="utf-8") as f:
+            f.write(_adapter(pendientes=("HISTORIAL",)))
+    git("add", "-A")
+    git("commit", "-qm", "base: puerto plano")
+    base = git("rev-parse", "HEAD")
+    # Movimiento puro: el cuerpo va al paquete y la raíz queda como puente.
+    os.makedirs(os.path.join(repo, "scripts", "harness"))
+    with open(os.path.join(repo, "scripts", "harness", "__init__.py"),
+              "w", encoding="utf-8") as f:
+        f.write(cuerpo)
+    with open(os.path.join(repo, "scripts", "harness.py"), "w", encoding="utf-8") as f:
+        f.write("from core.bridge import alias; alias(__name__)\n")
+    git("add", "-A")
+    git("commit", "-qm", "puerto en paquete")
     return base, git("rev-parse", "HEAD")
 
 
@@ -258,6 +292,15 @@ _PRIMITIVA_CAPACIDAD = {"estado": BASICA, "ultimo_turno": HISTORIAL}
         # con `git diff -M`, no tratar `ficticio` como adapter nuevo.
         with tempfile.TemporaryDirectory() as repo:
             base, head = _repo_con_renombrado(repo)
+            self.assertIsNone(dw_cierre._exigir_capacidades_harness(repo, base, head))
+
+    @integracion
+    @lento("repo git temporal: el puerto migra a scripts/harness/ sin marcar capacidades modificadas")
+    def test_puerto_en_paquete_no_marca_todo_como_modificado(self):
+        # M-1515: `registrar-pr` lee el puerto por la primitiva única; si lee
+        # la raíz plana (ahora puente) ve todo como modificado y frena la PR.
+        with tempfile.TemporaryDirectory() as repo:
+            base, head = _repo_con_puerto_en_paquete(repo)
             self.assertIsNone(dw_cierre._exigir_capacidades_harness(repo, base, head))
 
 

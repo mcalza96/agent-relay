@@ -19,6 +19,7 @@ SCRIPTS = os.path.join(HERE, "..")
 ADAPTERS = os.path.join(HERE, "../../adapters")
 sys.path.insert(0, SCRIPTS)
 import harness as puerto  # noqa: E402
+from core import paths as _paths  # noqa: E402
 import inbox  # noqa: E402
 import wake_nucleo  # noqa: E402
 import vigilar  # noqa: E402
@@ -212,7 +213,7 @@ class CandadosNucleoTest(unittest.TestCase):
         for path in (os.path.join(SCRIPTS, "wake_nucleo.py"),
                      os.path.join(SCRIPTS, "vigilar.py"),
                      os.path.join(SCRIPTS, "dw", "nucleo.py"),
-                     os.path.join(SCRIPTS, "harness.py")):
+                     str(_paths.script("harness"))):
             with open(path, encoding="utf-8") as f:
                 texto = f.read().lower()
             for palabra in ("codegraph", "mcview"):
