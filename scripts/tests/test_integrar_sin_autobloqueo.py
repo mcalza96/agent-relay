@@ -29,6 +29,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dw import lineas as dw_lineas, nucleo as dw_nucleo, registro as dw_registro  # noqa: E402
 import inbox  # noqa: E402
 from integracion import integracion  # noqa: E402
+import worktree_fixture  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 BASE = "a" * 40
 HEAD = "d" * 40       # cabeza de la línea (integra)
@@ -37,6 +39,8 @@ PR = 211
 TIMEOUT = 8           # < 10 s, como exige el candado rojo
 
 
+@integracion
+@lento("worktree real del fixture (cp -cR)")
 class Fixture(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -48,12 +52,13 @@ class Fixture(unittest.TestCase):
         self.gestion = base / "gestion"
         (self.gestion / ".sesiones").mkdir(parents=True)
         self.project = str(base / "app")
-        Path(self.project).mkdir()
+        worktree_fixture.init_desde_plantilla(self.project)
+        self.addCleanup(worktree_fixture.cleanup, self.project)
         Path(self.project, ".scrum.toml").write_text(f'gestion = "{self.gestion}"\n')
         self.linea = {"id": "linea-n", "linea": "n", "pm": "PM-test",
                       "project": self.project, "branch": "pm/n", "base": BASE,
                       "gestion": str(self.gestion),
-                      "directory": str(base / "linea-n"), "status": "open"}
+                      "directory": self.project, "status": "open"}
         (self.root / ".lineas" / "n.json").write_text(json.dumps(self.linea))
         self.entry = {"id": "T-1--PM-test--001", "project": self.project,
                       "branch": "dev/T-1", "base": BASE, "gestion": str(self.gestion),

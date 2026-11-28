@@ -19,7 +19,6 @@ import consumidor
 import proyectos
 from dw import contrato, nucleo
 from dw.transicion import transicionar
-import roles
 import ruteo
 
 PREFIJO = "motor_"
@@ -28,10 +27,8 @@ CLAVE = "motor"
 
 def encendido(proyecto: str) -> bool:
     """Única respuesta a «¿el motor trabaja en este proyecto?». Sin clave, no."""
-    try:
-        return contrato.leer(proyecto).get(CLAVE) is True
-    except (OSError, ValueError):
-        return False
+    try: return contrato.leer(proyecto).get(CLAVE) is True
+    except (OSError, ValueError): return False
 
 
 def despertar(root: str, proyecto: str | None = None) -> None:
@@ -53,32 +50,40 @@ def reglas(directorio: str | None = None) -> list:
         buscar, paquete = [directorio], ""
     halladas = []
     for info in pkgutil.iter_modules(buscar):
-        if not info.name.startswith(PREFIJO):
-            continue
-        if paquete:
-            modulo = importlib.import_module(paquete + info.name)
+        if not info.name.startswith(PREFIJO): continue
+        if paquete: modulo = importlib.import_module(paquete + info.name)
         else:
             spec = info.module_finder.find_spec(info.name)
-            modulo = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(modulo)
+            modulo = importlib.util.module_from_spec(spec); spec.loader.exec_module(modulo)
         halladas.append((modulo.ORDEN, info.name, modulo))
     return [m for _o, _n, m in sorted(halladas, key=lambda t: t[:2])]
 
 
 def _excepcion(root: str, entry: dict, data: dict, regla: str, motivo: str) -> bool:
-    """Deja `excepcion` en el recibo y avisa UNA vez al PM; igual excepción, ni un aviso más."""
+    """Escribe el motivo nuevo; avisa solo si cambió la regla o el commit."""
     nueva = {"regla": regla, "motivo": motivo, "commit": data.get("commit")}
     if data.get("excepcion") == nueva:
         return False
+    previa = data.get("excepcion") or {}; avisa = previa.get("regla") != regla or previa.get("commit") != nueva["commit"]
     transicionar(root, data["id"], None, excepcion=nueva)
-    import inbox
-    import relay
-    ruteo.enviar(root, "tecnico", "motor",
-                 f"[encargo] {entry.get('ticket') or data['id']}: el motor no pudo aplicar {regla} "
-                 f"a {data['id']}: {motivo}. Resuélvelo y corre "
-                 f"{relay.cita('dev_worktree', 'integrar', root, data['id'])}",
-                 pm=entry.get("pm"), ticket=entry.get("ticket") or data["id"])
+    if avisa:
+        import inbox, relay
+        ruteo.enviar(root, "tecnico", "motor",
+                     f"[encargo] {entry.get('ticket') or data['id']}: el motor no pudo aplicar {regla} "
+                     f"a {data['id']}: {motivo}. Resuélvelo y corre "
+                     f"{relay.cita('dev_worktree', 'integrar', root, data['id'])}",
+                     pm=entry.get("pm"), ticket=entry.get("ticket") or data["id"])
     return True
+
+
+def _fallo(root: str, entry: dict, data: dict, regla: str, fase: str, exc: Exception) -> bool:
+    """El error pasa por `_excepcion`; si eso falla, línea al log y sigue la pasada."""
+    motivo = str(exc) if fase == "avanzar" and isinstance(exc, ValueError) else (
+        f"{fase}: {'' if isinstance(exc, ValueError) else type(exc).__name__ + ': '}{exc}")
+    try: return _excepcion(root, entry, data, regla, motivo)
+    except Exception as otro:
+        consumidor._linea(consumidor.ruta(root, "motor", "log"), f"falló {regla}: {type(otro).__name__}: {otro}")
+        return False
 
 
 def avanzar(root: str, directorio: str | None = None) -> bool:
@@ -89,44 +94,37 @@ def avanzar(root: str, directorio: str | None = None) -> bool:
         proyecto = data.get("project")
         if data.get("status") in nucleo.FINAL or not proyecto or data.get("retenido"):
             continue
-        enc = vistos.setdefault(proyecto, encendido(proyecto))
+        entry, nombre, fase = {}, "", "aplica"
         try:
-            entry = nucleo._entry(root, data["id"])
-        except ValueError:
-            continue
-        previa = data.get("excepcion")
-        if previa and (data.get("linea_integrada") or previa.get("commit") != data.get("commit")):
-            data = transicionar(root, data["id"], None, _quitar=("excepcion",))
-            avance = True
-        for regla in activas:
-            # Las reglas SIEMPRE reconcilian un hecho ya ocurrido en git, con
-            # el motor apagado; las que crean trabajo siguen exigiendo el interruptor.
-            if not getattr(regla, "SIEMPRE", False) and not enc:
-                continue
-            if not regla.aplica(root, entry, data):
-                continue
-            try:
+            enc = vistos.setdefault(proyecto, encendido(proyecto))
+            try: entry = nucleo._entry(root, data["id"])
+            except ValueError: continue
+            previa = data.get("excepcion")
+            if previa and (data.get("linea_integrada") or previa.get("commit") != data.get("commit")):
+                data = transicionar(root, data["id"], None, _quitar=("excepcion",)); avance = True
+            for regla in activas:
+                # SIEMPRE reconcilia un hecho ya ocurrido con el motor apagado;
+                # las que crean trabajo siguen exigiendo el interruptor.
+                if not getattr(regla, "SIEMPRE", False) and not enc: continue
+                nombre, fase = regla.__name__.rpartition(".")[2][len(PREFIJO):], "aplica"
+                if not regla.aplica(root, entry, data): continue
+                fase = "avanzar"
                 regla.avanzar(root, entry, data)
-                avance = True
-            except ValueError as exc:
-                nombre = regla.__name__.rpartition(".")[2][len(PREFIJO):]
-                avance = _excepcion(root, entry, data, nombre, str(exc)) or avance
-            break
+                avance = True; break
+        except Exception as exc:
+            avance = _fallo(root, entry, data, nombre, fase, exc) or avance
     return avance
 
 
 def main(argv: list[str]) -> int:
     if len(argv) != 1:
-        print("uso: motor.py <buzon>", file=sys.stderr)
-        return 2
+        print("uso: motor.py <buzon>", file=sys.stderr); return 2
     try:
         import gestion
         root = gestion.buzon(argv[0])
     except ValueError as e:
-        print(f"error: {e}", file=sys.stderr)
-        return 2
-    consumidor.correr("motor", root, lambda: avanzar(root),
-                      relanzar=lambda: despertar(root))
+        print(f"error: {e}", file=sys.stderr); return 2
+    consumidor.correr("motor", root, lambda: avanzar(root), relanzar=lambda: despertar(root))
     return 0
 
 

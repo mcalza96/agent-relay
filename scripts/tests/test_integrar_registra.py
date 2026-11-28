@@ -8,11 +8,13 @@ y el registro no repite la suite si la entrega ya fue gateada en verde.
   cuyo gate se busca: el commit entregado) y el caché por árbol antes de
   encolar; si responden, deja fila `cache` y no corre suite.
 
-Todo con dobles, sin procesos reales (protocolo-tests M-49): `git`, `_ancestor`,
-`_entry`, `_idle`, `line`, `_commit`, `_pr_abierta_de_linea`, `_pr_sigue_abierta`, `register_pr`,
-`pr_watch`, `despliegue`, `inbox.launch_lock` y las demás funciones de registro
-son falsas; reales son `integrate`, `_pr_abierta_de_linea`, `_via_sin_regate` y
-`_gate_reutilizado` (lectura de gates.jsonl y scrum-gate-verde en archivos).
+Todo con dobles salvo el worktree de la línea, que sale de `worktree_fixture`
+(repo plantilla creado una vez y clonado; por eso la fixture es `@integracion`):
+`git`, `_ancestor`, `_entry`, `_idle`, `line`, `_commit`, `_pr_abierta_de_linea`,
+`_pr_sigue_abierta`, `register_pr`, `pr_watch`, `despliegue`, `inbox.launch_lock`
+y las demás funciones de registro son falsas; reales son `integrate`,
+`_pr_abierta_de_linea`, `_via_sin_regate` y `_gate_reutilizado` (lectura de
+gates.jsonl y scrum-gate-verde en archivos).
 """
 import contextlib
 import json
@@ -27,6 +29,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dw import gate as dw_gate, lineas as dw_lineas, nucleo as dw_nucleo, registro as dw_registro  # noqa: E402
 import inbox  # noqa: E402
 import pr_watch  # noqa: E402
+from integracion import integracion  # noqa: E402
+import worktree_fixture  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 BASE = "a" * 40
 G = "b" * 40          # main sobre el que pasó el gate de la entrega
@@ -37,6 +42,8 @@ TREE = "f" * 40
 MB = "1" * 40         # merge-base(main, HEAD)
 
 
+@integracion
+@lento("worktree real del fixture (cp -cR)")
 class Fixture(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -48,7 +55,8 @@ class Fixture(unittest.TestCase):
         self.gestion = base / "gestion"
         (self.gestion / ".sesiones").mkdir(parents=True)
         self.project = str(base / "app")
-        Path(self.project).mkdir()
+        worktree_fixture.init_desde_plantilla(self.project)
+        self.addCleanup(worktree_fixture.cleanup, self.project)
         Path(self.project, ".scrum.toml").write_text(
             f'gestion = "{self.gestion}"\njunit = "reports/junit.xml"\n'
             'compartidos = ["scripts/dev_worktree.py"]\n')
@@ -57,7 +65,7 @@ class Fixture(unittest.TestCase):
         self.linea = {"id": "linea-n", "linea": "n", "pm": "PM-test",
                       "project": self.project, "branch": "pm/n", "base": BASE,
                       "gestion": str(self.gestion),
-                      "directory": str(base / "linea-n"), "status": "open"}
+                      "directory": self.project, "status": "open"}
         (self.root / ".lineas" / "n.json").write_text(json.dumps(self.linea))
         self.entry = {"id": "T-1--PM-test--001", "project": self.project,
                       "branch": "dev/T-1", "base": BASE, "gestion": str(self.gestion),
