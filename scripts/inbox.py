@@ -631,16 +631,13 @@ def status_recibo(root: str, pedido_id: str) -> str | None:
 
 def pedido_abierto(root: str, ticket: str, *, retry: bool = False,
                    registros: list[dict] | None = None) -> str | None:
-    """Id del primer pedido de `ticket` que no está en estado final (chokepoint).
+    """Id del primer pedido abierto de `ticket` (chokepoint); lo decide el motor.
 
-    Cuenta los archivos de la cola (`.json`, `.json.claim`, `.json.blocked`) y
-    los registros del log: con recibo no final basta el recibo, salvo en `--retry`
-    (el PM pidió relanzar a propósito); sin recibo rige el predicado único del
-    núcleo, fail-closed con `desconocido`. `FINAL` (descartado, superseded,
-    dropped, closed) sigue sin bloquear (M-4349). `registros` es la lectura ya
-    hecha del log en una pasada (el índice del evaluador): se reutiliza en vez de
-    reabrirlo por candidato.
+    La cola sigue siendo del writer de `inbox`; el estado de cada candidato lo
+    deriva `dw.estado`, igual que los otros lectores. `--retry` ignora un recibo
+    no final, como siempre. `registros` es la lectura ya hecha del log.
     """
+    from dw import estado as motor  # perezoso: dw.estado no importa inbox al cargar
     from lanzar import qdir_of  # perezoso: lanzar importa inbox; único lector de la cola
     qdir = qdir_of(root)
     for patron in ("*.json", "*.json.claim", "*.json.blocked"):
@@ -651,18 +648,14 @@ def pedido_abierto(root: str, ticket: str, *, retry: bool = False,
             except (OSError, ValueError):
                 continue
             if datos.get("ticket") == ticket:
-                return (datos.get("id") or os.path.basename(p)
-                        .removesuffix(".json.blocked").removesuffix(".json.claim")
-                        .removesuffix(".json"))
-    from wake_nucleo import estado_pedido, vivo_para
+                pid = datos.get("id") or os.path.basename(p).split(".json")[0]
+                if motor.abierto(motor.estado(root, datos), retry=retry):
+                    return pid
     for e in registros if registros is not None else launch_records(root):
         if e.get("ticket") != ticket:
             continue
         pid = e.get("id")
-        recibo = status_recibo(root, pid) if pid else None
-        if recibo in FINAL:
-            continue
-        if (recibo is not None and not retry) or vivo_para(estado_pedido(e, root), cupo=True):
+        if motor.abierto(motor.estado(root, e), retry=retry):
             return pid
     return None
 
