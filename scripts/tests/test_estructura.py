@@ -174,10 +174,12 @@ class Capas(unittest.TestCase):
     def test_deuda_exacta(self):
         actual = capas.deuda(SCRIPTS)
         guardada = capas.parse((SCRIPTS / "capas.txt").read_text(encoding="utf-8"))
-        self.assertEqual(len(actual), 75, "deuda inicial debe ser 75 aristas")
+        self.assertEqual(len(actual), 72, "deuda tras COLA-RUTA-EN-CORE debe ser 72 aristas")
         self.assertEqual(actual, guardada, "capas.txt debe ser exactamente la deuda medida")
         faltan, muertas = capas.violaciones(guardada, actual)
         self.assertEqual((faltan, muertas), ([], []))
+        self.assertNotIn(("mailbox/mailbox", "launcher/launch", "ESTRUCTURA-BASE"), guardada,
+                         "el buzón ya no importa al lanzador")
 
     @lento('git show origin/main: la línea base del candado es el ref real')
     @integracion

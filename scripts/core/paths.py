@@ -9,6 +9,7 @@ tenga que saber cuál.
 from __future__ import annotations
 
 import ast
+import os
 from pathlib import Path
 
 from core.bridge import es_puente
@@ -21,6 +22,17 @@ REPO = SCRIPTS.parent
 _ADAPTERS = "adap" + "ters"
 ADAPTERS = REPO / _ADAPTERS
 TEMPLATES = REPO / "templates"
+
+# COLA-RUTA-EN-CORE: la ruta de la cola es infraestructura de capa 0. Los
+# lectores y el lanzador la importan de aquí; nadie necesita importar `lanzar`
+# solo por saber dónde vive la cola.
+QUEUE_DIRNAME = ".lanzar"
+TICK_LOCK = "lanzar.lock"
+
+
+def queue_dir(root: str) -> str:
+    """Directorio de la cola bajo `root`: la misma ruta de siempre."""
+    return os.path.join(root, QUEUE_DIRNAME)
 
 
 def ruta_vieja(viejo: str) -> Path:

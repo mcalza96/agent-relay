@@ -15,6 +15,7 @@ import pulso_roles
 import registros
 import umbrales
 from dw import contrato
+from core.paths import queue_dir  # COLA-RUTA-EN-CORE: la ruta de la cola es capa 0
 # --- Clasificación del gate (punto único; antes repartida en observa/dream) ---
 # Rojos reales: el gate falló de verdad. No cuentan `cache` (no corrió),
 # `ok-incremental` (pasó por reuso) ni `rojo-sin-fix` (ese flujo mide
@@ -425,11 +426,10 @@ class Pulso:
     def _firma_paths(self) -> tuple:
         firma = []
         raiz = os.path.join(self.gestion, "inbox")
-        from lanzar import qdir_of  # único punto que arma la ruta de la cola
-        patrones = (os.path.join(qdir_of(raiz), "*.delivery"),
-                    os.path.join(qdir_of(raiz), "log"),
-                    os.path.join(qdir_of(raiz), "*.json"),
-                    os.path.join(qdir_of(raiz), "*.json.claim"),
+        patrones = (os.path.join(queue_dir(raiz), "*.delivery"),
+                    os.path.join(queue_dir(raiz), "log"),
+                    os.path.join(queue_dir(raiz), "*.json"),
+                    os.path.join(queue_dir(raiz), "*.json.claim"),
                     os.path.join(self.gestion, ".lineas", "*.json"),
                     registros.ruta(self.gestion, "gate-cola"))
         # PULSO-EN-CURSO reutiliza estas rutas ya resueltas: no agrega

@@ -29,6 +29,7 @@ from dw.nucleo import FINAL, LANZAR_DIR, launch_records, line as leer_linea, rec
 from dw.pr_mergeada import _aviso_pr
 from dw.transicion import launch_lock_unico as launch_lock
 from dw.lineas import quieto_en_linea
+from core.paths import queue_dir  # COLA-RUTA-EN-CORE: la ruta de la cola es capa 0
 # Elegibilidad en un solo lugar (CUPO-OCIOSO R4). El tope único lo lee
 # lanzables de wake_nucleo.MAX_GLOBAL; CUPO_TOPE_DEV se borró de aquí y de allí.
 from lanzables import (_archivos_ticket, _deps_fila, _entregas_abiertas,
@@ -616,9 +617,8 @@ def write_request(path: str, data: dict) -> None:
 def devs_procesados(root: str) -> set[str]:
     """Devs que reap_finished ya procesó (el `.aviso-dev` de la cola): el registro que evita avisar
     dos veces y el único que autoriza borrar su sesión, así que también dice que ya no corren."""
-    from lanzar import qdir_of  # perezoso: lanzar importa inbox; único punto de la cola
     try:
-        with open(os.path.join(qdir_of(root), ".aviso-dev"), encoding="utf-8") as f:
+        with open(os.path.join(queue_dir(root), ".aviso-dev"), encoding="utf-8") as f:
             return {line.strip() for line in f if line.strip()}
     except FileNotFoundError:
         return set()
@@ -638,8 +638,7 @@ def pedido_abierto(root: str, ticket: str, *, retry: bool = False,
     no final, como siempre. `registros` es la lectura ya hecha del log.
     """
     from dw import estado as motor  # perezoso: dw.estado no importa inbox al cargar
-    from lanzar import qdir_of  # perezoso: lanzar importa inbox; único lector de la cola
-    qdir = qdir_of(root)
+    qdir = queue_dir(root)
     for patron in ("*.json", "*.json.claim", "*.json.blocked"):
         for p in sorted(glob.glob(os.path.join(qdir, patron))):
             try:
@@ -717,8 +716,7 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
         ln = leer_linea(root, linea)
         if ln["pm"] != pm or os.path.realpath(ln["project"]) != project:
             raise ValueError(f"la línea {linea} es de {ln['pm']} en {ln['project']}")
-    from lanzar import qdir_of  # perezoso: lanzar importa inbox; único punto de la cola
-    qdir = qdir_of(root)
+    qdir = queue_dir(root)
     os.makedirs(qdir, exist_ok=True)
     # Un ticket no se encola dos veces: un solo predicado decide el pedido abierto.
     with launch_lock(root):

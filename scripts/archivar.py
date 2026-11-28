@@ -51,6 +51,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import frontera  # noqa: E402
 import inbox  # noqa: E402
 import gestion  # noqa: E402
+from core.paths import queue_dir  # noqa: E402 (COLA-RUTA-EN-CORE)
 
 INBOX_HOURS = 48     # owner decision
 RETENCION_DIAS = 7   # decisión del dueño, también para `.wakes.log`
@@ -271,11 +272,10 @@ def _poda_recibos(repo: str, now: datetime.datetime, dry: bool) -> list[str]:
     ella, con el puerto caído el pedido daría `desconocido` y subiría el cupo.
     """
     from dw.nucleo import FINAL, LANZAR_DIR
-    from lanzar import qdir_of  # único punto que arma la ruta de la cola
     import registros
 
     root = os.path.join(gestion.raiz_gestion(repo), "inbox")
-    qdir = qdir_of(root)
+    qdir = queue_dir(root)
     if not os.path.isdir(qdir):
         return []
     archivados, vivos = _tickets_de_status(repo)

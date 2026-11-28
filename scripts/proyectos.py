@@ -655,8 +655,8 @@ def suelto(modulo: str, *args: str, lanzar=None) -> None:
     # El lanzador conserva su candado en su directorio; el evento mira ese mismo.
     candado = None
     if modulo == "lanzar" and raiz is not None:
-        import lanzar as modulo_lanzar
-        candado = os.path.join(modulo_lanzar.qdir_of(raiz), modulo_lanzar.TICK_LOCK)
+        from core.paths import TICK_LOCK, queue_dir
+        candado = os.path.join(queue_dir(raiz), TICK_LOCK)
     consumidor.asegurar(modulo, raiz, relay.invoca(modulo, *args),
                         popen=lanzar, ruta_candado=candado)
 
