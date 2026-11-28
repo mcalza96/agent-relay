@@ -6,6 +6,7 @@ import json
 import re
 import sys
 from . import gate as _gate
+from . import veredicto as _veredicto
 from . import contrato as _contrato
 from .frontera_pr import _conciliar_frontera
 from .nucleo import DECISIONES, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _location, _main_fresco, _reporte, _retirar_worktree, _seccion, _validar_blobs, git, line, metadata, receipt
@@ -340,19 +341,20 @@ def completar(root: str, request_id: str, sha: str, rojo_heredado: list | None =
 
 def deliver(root: str, request_id: str, commit: str, cwd: str, *, regate: str | None = None) -> dict:
     import gate_cola
-    # ENTREGA-DOS-NIVELES + GATE-COLA: solo tests afectados, en la cola visible;
-    # deliver encola y vuelve con el id, el worker escribe el recibo en verde.
-    # Con el árbol ya verde se completa en el acto. El gate corre fuera del
-    # launch_lock: dentro solo se revalida y se escribe.
+    # ENTREGA-DOS-NIVELES + VEREDICTO-POR-ARBOL: con veredicto vigente del árbol no se encola.
     entry, sha = _validar_entrega(root, request_id, commit, cwd)
     old = _recibo_previo(root, request_id, sha)
     if old is not None:
         return old  # reentrega idempotente: sin gate
     _avisar_base_vieja(root, entry, sha)
     tree = git(entry["project"], "rev-parse", f"{sha}^{{tree}}")
-    if not regate and _gate._verdes(entry["project"], tree):
+    v = None if regate else _veredicto.vigente(entry["project"], tree, "seleccion")
+    if v is not None and v["resultado"] == "rojo":
+        return _gate.entrega_en_rojo(root, entry, sha, v["fila"], completar)
+    marca = not regate and _gate._verdes(entry["project"], tree)
+    if v is not None or marca:
         try:
-            _gate.gate(entry["project"], sha, ticket=entry.get("ticket"), etapa="entrega")
+            if marca: _gate.gate(entry["project"], sha, ticket=entry.get("ticket"), etapa="entrega")  # fila `cache`
         except ValueError as exc:
             raise ValueError(f"entrega rechazada: gate en rojo sobre {sha[:12]}; no se escribe el recibo. "
                              f"Corrige y repite la entrega. {exc}") from exc

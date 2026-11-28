@@ -94,6 +94,7 @@ MODULES: dict[str, tuple[str, str]] = {
     "dw.gate": ("gate", "runner"),
     "dw.rojo": ("gate", "red"),
     "dw.repite": ("gate", "rerun"),
+    "dw.veredicto": ("gate", "verdict"),
     "dw.fallos": ("gate", "failures"),
     "dw.base_roja": ("gate", "red_base"),
     "dw.gate_estado": ("gate", "gate_status"),

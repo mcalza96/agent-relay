@@ -169,10 +169,11 @@ def _verdes(project: str, tree: str, marcar: bool = False, *, git=None) -> bool:
     git = git or globals()["git"]  # el llamador puede pasar su `git` (tests con dobles)
     ruta = Path(git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "scrum-gate-verde"
     en_arbol = ruta.is_file() and tree in ruta.read_text().split()
-    if en_arbol:
+    if en_arbol:  # la marca vale si el árbol no tiene filas o su último veredicto real es verde
+        from . import veredicto
         propias = [f for f in _filas_gate(project) if f.get("tree") == tree]
-        if propias and not any(verde(f) for f in propias):
-            en_arbol = False
+        v = veredicto.de_filas(propias, tree)
+        en_arbol = not propias or (v is not None and v["resultado"] == "verde")
     if marcar and not en_arbol:
         with ruta.open("a") as f:
             f.write(tree + "\n")
@@ -721,6 +722,43 @@ def _destino_entrega(root: str, entry: dict) -> str:
     """Ref que recibe la entrega: la línea del pedido o main."""
     from .nucleo import line
     return f"refs/heads/{line(root, entry['linea'])['branch']}" if entry.get("linea") else MAIN
+
+
+def registrar_rojo_conocido(project: str, sha: str, destino: str, roja: dict, *, ticket: str | None,
+                            pr: int | None, gate_base: str, espera: float = 0.0) -> tuple:
+    """Entrega sobre un árbol con rojo real vigente: deja la fila `rojo-cache` en el libro.
+
+    Con el árbol igual al de la línea roja (`mismo`, LINEA-ROJA-BLOQUEA) la fila es
+    `sin-cambios`. Devuelve (mismo, detalle, fallos); lo llaman la entrega (antes de
+    encolar) y el worker, sin repetir la lógica.
+    """
+    tree = git(project, "rev-parse", f"{sha}^{{tree}}")
+    try:
+        gb = git(project, "merge-base", gate_base, sha)
+    except ValueError:
+        gb = None
+    fallos = list(roja.get("fallos") or [])
+    detalle = (f"árbol rojo conocido sobre {(gb or '?')[:12]}: "
+               + (", ".join(map(str, fallos)) or str(roja.get("detalle") or "rojo previo")))
+    mismo = destino != MAIN and tree == git(project, "rev-parse", f"{destino}^{{tree}}")
+    _registrar_gate(project, {"inicio": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "proyecto": os.path.basename(os.path.abspath(project)),
+        "ticket": ticket, "pr": pr, "sha": sha, "tree": tree, "gate_base": gb, "etapa": "entrega",
+        "resultado": "sin-cambios" if mismo else "rojo-cache", "fallos": fallos,
+        "rojo_cache_de": roja.get("sha") or roja.get("tree"),
+        "motivo": ("sin cambios sobre línea roja: " if mismo else "") + detalle, "espera_s": espera,
+        "duracion_s": 0, "salida_por_hilo": True})
+    return mismo, detalle, fallos
+
+
+def entrega_en_rojo(root: str, entry: dict, sha: str, roja: dict, completar) -> dict:
+    """Entrega sobre rojo vigente, sin fila: `sin-cambios` completa el recibo, lo demás se rechaza."""
+    destino = _destino_entrega(root, entry)
+    mismo, detalle, fallos = registrar_rojo_conocido(entry["project"], sha, destino, roja,
+                                                     ticket=entry.get("ticket"), pr=None, gate_base=destino)
+    if mismo:
+        return completar(root, entry["id"], sha, rojo_heredado=fallos)
+    raise ValueError(f"entrega rechazada: {detalle}; no se escribe el recibo. Corrige y repite la entrega")
 
 
 def _fallos_en_destino(project: str, head: str, fallos: list) -> dict | None:

@@ -26,7 +26,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from dw import gate as dw_gate, lineas as dw_lineas, nucleo as dw_nucleo, registro as dw_registro  # noqa: E402
+from dw import gate as dw_gate, lineas as dw_lineas, nucleo as dw_nucleo, registro as dw_registro, veredicto  # noqa: E402
 import inbox  # noqa: E402
 import pr_watch  # noqa: E402
 from integracion import integracion  # noqa: E402
@@ -165,7 +165,8 @@ class GateReutilizadoTest(Fixture):
              patch.object(dw_gate, "git", side_effect=self._git_gate()), \
              patch.object(dw_gate, "_via_sin_regate",
                           side_effect=AssertionError("el árbol responde antes")):
-            fila = dw_registro._gate_reutilizado(self.project, 7, HEAD, MAIN, COMMIT)
+            fila = dw_registro._gate_reutilizado(self.project, 7, HEAD, MAIN, COMMIT,
+                                                 veredicto.vigente(self.project, TREE, "seleccion"))
         self.assertEqual((fila["resultado"], fila["motivo"], fila["origen"]),
                          ("cache", "cache-arbol", COMMIT))
 

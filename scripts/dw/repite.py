@@ -65,11 +65,10 @@ def rojo_real(fila: dict) -> bool:
 
 
 def rojo_por_arbol(filas: list, tree: str) -> dict | None:
-    """Último resultado real sobre `tree`: rojo, o None si hubo verde completo después."""
-    f = next((f for f in reversed(filas) if f.get("tree") == tree
-              and (rojo_real(f) or (f.get("resultado") == "ok" and
-                                    f.get("modo") == "completa" and _puerta().verde(f)))), None)
-    return f if f is not None and rojo_real(f) else None
+    """Último veredicto real sobre `tree` si es rojo (delegado de `veredicto`)."""
+    from . import veredicto
+    v = veredicto.de_filas(filas, tree)
+    return v["fila"] if v is not None and v["resultado"] == "rojo" else None
 
 
 def rojo_en_arbol(project: str, tree: str) -> dict | None:

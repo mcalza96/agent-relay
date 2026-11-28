@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from dw import gate as dw_gate  # noqa: E402
+from dw import gate as dw_gate, veredicto  # noqa: E402
 from dw import registro as dw_registro  # noqa: E402
 
 G = "b" * 40      # main sobre el que paso el gate de origen
@@ -77,7 +77,8 @@ class Fixture(unittest.TestCase):
              patch.object(dw_gate, "git", side_effect=self._git_via), \
              patch.object(dw_gate, "_ancestor", side_effect=self._ancestor):
             return dw_registro._gate_reutilizado(
-                self.project, self.pr, HEAD, MAIN, ORIGEN)
+                self.project, self.pr, HEAD, MAIN, ORIGEN,
+                veredicto.vigente(self.project, TREE, "seleccion"))
 
 
 class CacheArbolBaseTest(Fixture):
