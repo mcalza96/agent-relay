@@ -101,32 +101,45 @@ def _cumple(project: str, root: str, pr: int, sha: str, ui: bool) -> bool:
     return True
 
 
-def _texto_merge_fallido(pr: int, sha: str, error: BaseException,
-                         linea: str | None = None) -> str:
-    """Texto del bloqueo de merge, sin enviarlo: lo comparten las dos vías."""
-    detalle = str(error).strip().splitlines()
-    detalle = detalle[0] if detalle else "falló sin detalle"
-    texto = (f"[bloqueo] falló el merge automático del PR #{pr} sobre {sha[:12]} "
-             f"tras la última firma: {detalle}. La firma quedó registrada; "
-             "el merge no se completó y requiere intervención.")
-    return f"{texto} · {linea}" if linea else texto
+def alarma_merge_rojo(root: str, pedido: dict, estado: str, detalle: str | None) -> str | None:
+    """Un merge rojo, tope o error avisa una vez por hecho, desde un solo punto.
 
-
-def _aviso_merge_fallido(root: str, pr: int, sha: str, error: BaseException, *,
-                         pedido: dict | None = None, gestion: str | None = None) -> str:
-    """El merge rojo avisa al PM de la línea; candados/frontera piden autorización."""
-    linea = None
-    if pedido is not None:
-        import gate_cola
-        linea = gate_cola.linea_estado(gestion or root, pedido)
-    texto = _texto_merge_fallido(pr, sha, error, linea=linea)
+    Reemplaza al viejo `[bloqueo]` de `_ejecutar_merge`: tolera head nulo, dice
+    el origen del merge y elige el destino con la tabla de `ruteo`. La clave de
+    UN-MENSAJE-POR-HECHO guarda `merge-rojo`, la PR y el head más la primera
+    línea del detalle, así dos rojos iguales dejan una sola fila sin leer.
+    """
+    import ruteo
     datos = pedido or {}
-    pm = datos.get("pm") or datos.get("quien")  # el PM de la línea, en recibo o en la cola
-    ruteo.enviar(root, "tecnico", "mergear", texto, pr=pr,
-                 pm=pm, ticket=datos.get("id"))
-    if re.search(r"candados?|frontera", str(error), re.IGNORECASE):
-        ruteo.enviar(root, "autorizacion", "mergear", texto, pr=pr,
+    pr = datos.get("pr")
+    pm = datos.get("quien") or datos.get("pm")
+    head = datos.get("head") or datos.get("sha") or "head sin fijar"
+    lineas = str(detalle or "").strip().splitlines()
+    primera = lineas[0] if lineas else "falló sin detalle"
+    objeto, hecho_head = f"PR {pr}", f"{head} · {primera}"
+    if any(f.get("clase") == "merge-rojo" and f.get("objeto") == objeto
+           and f.get("head") == hecho_head for f in ruteo._leer_hechos(root)):
+        return None
+    origen = "merge_auto" if datos.get("merge_auto") else "mergear"
+    texto = (f"[bloqueo] merge del PR #{pr} sobre {head}: {primera}. "
+             f"Origen {origen}, terminó {estado}; la firma quedó registrada y "
+             "el merge no se completó.")
+    import gate_cola
+    texto += " · " + gate_cola.linea_estado(root, dict(datos, estado=estado))
+    con_autorizacion = bool(re.search(r"candados?|frontera", primera, re.IGNORECASE))
+    if con_autorizacion:
+        mid = ruteo.enviar(root, "autorizacion", "mergear", texto,
+                           pr=pr, ticket=datos.get("id"))
+        texto += (f' Pide autorización con `mergear --pr {pr} --candados-ok "<motivo>"`'
+                  f' ({mid or "sin id de autorización"}).')
+    ruteo.enviar(root, "tecnico", "mergear", texto, pr=pr, pm=pm,
+                 ticket=datos.get("id"))
+    if not con_autorizacion:
+        ruteo.enviar(root, "estado", "mergear", texto, pr=pr,
                      ticket=datos.get("id"))
+    ruteo._escribir_hechos(
+        root, lambda filas: filas + [{"clase": "merge-rojo", "objeto": objeto,
+                                     "head": hecho_head}])
     return texto
 
 
@@ -164,6 +177,34 @@ def _aviso_falta_preview(root: str, pr: int, pedidos: list) -> str | None:
     return texto
 
 
+def candados_ok_vigente(root: str, pr: int, explicito: str | None = None,
+                        head: str | None = None) -> str | None:
+    """Autorización de candados vigente: la explícita, o la registrada sobre el head.
+
+    Único lector del `candados_ok` de un recibo. Sin `explicito`, hereda el
+    motivo registrado solo si el recibo trae `candados_ok_head` y coincide con
+    `head` (o, sin head, con el `pr_head` vigente del recibo). Recibo previo al
+    fix, sin ese campo: no hereda (fail-closed).
+    """
+    if (explicito or "").strip():
+        return explicito
+    from .nucleo import receipt
+    from .registro import _pedidos_de_pr
+    for pedido in _pedidos_de_pr(root, pr):
+        try:
+            datos = json.loads(receipt(root, pedido).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if datos.get("pr") != pr:
+            continue
+        motivo = (datos.get("candados_ok") or "").strip()
+        fijado = datos.get("candados_ok_head")
+        esperado = head if head is not None else datos.get("pr_head")
+        if motivo and fijado and fijado == esperado:
+            return motivo
+    return None
+
+
 def encolar_merge(entry: dict, *, root: str, candados_ok: str | None,
                   head: str, pr: int, linea: str | None = None,
                   request_id: str | None = None, merge_auto: bool = True,
@@ -177,6 +218,7 @@ def encolar_merge(entry: dict, *, root: str, candados_ok: str | None,
     import focus
     import gate_cola
     from .nucleo import _ruta_ticket
+    candados_ok = candados_ok_vigente(root, pr, candados_ok, head)
     pedido = gate_cola.encolar(
         entry["project"], sha=head, tipo="merge",
         ticket=entry.get("ticket"), pr=pr,
@@ -250,10 +292,9 @@ def merge_si_cumple(root: str, pr: int, sha: str, *, avisar: bool = True) -> dic
     ui = _ui_de_pr(root, pr) is not False
     if not _cumple(project, root, pr, sha, ui):
         return None
-    candados_ok, datos = None, {}
+    datos = {}
     try:
         datos = json.loads(receipt(root, pedidos[0]).read_text(encoding="utf-8"))
-        candados_ok = datos.get("candados_ok")
     except (OSError, ValueError):
         pass
     lanzamiento = lanzamientos.get(pedidos[0], {})
@@ -263,7 +304,7 @@ def merge_si_cumple(root: str, pr: int, sha: str, *, avisar: bool = True) -> dic
              "pm": lanzamiento.get("pm")}
     linea = datos.get("linea")
     return encolar_merge(entry, root=root,
-                         candados_ok=candados_ok, head=sha, pr=pr,
+                         candados_ok=None, head=sha, pr=pr,
                          linea=linea, request_id=None if linea else pedidos[0])
 
 
@@ -322,7 +363,7 @@ def aprobar(root: str, pr: int, sha: str, nota: str | None = None,
     if (candados_ok or "").strip():
         from .registro import _pedidos_de_pr
         for pedido in _pedidos_de_pr(root, pr):
-            _registrar_candados_ok(root, pedido, candados_ok)
+            _registrar_candados_ok(root, pedido, candados_ok, sha=sha)
     path = Path(raiz_gestion(project)) / ".sesiones/aprobaciones.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     fila = {"pr": pr, "sha": sha, "por": por,
@@ -370,17 +411,27 @@ def _sesion_firma(root: str) -> tuple | None:
     return (buzon, verificada[0], verificada[1])
 
 
-def _registrar_candados_ok(root: str, request_id: str, motivo: str | None) -> tuple | None:
+def _registrar_candados_ok(root: str, request_id: str, motivo: str | None, *,
+                           sha: str | None = None) -> tuple | None:
     """Deja el motivo de --candados-ok en el recibo antes del merge (CANDADOS-GATE).
 
-    Exige la misma sesión verificada que la firma y la guarda junto al
-    motivo; sin motivo no hace nada.
+    Exige la misma sesión verificada que la firma y guarda con el motivo el head
+    que lo autoriza (`pr_head` del recibo, o el `sha` de `aprobar`); sin motivo
+    no hace nada. Si la PR se mueve, la autorización deja de valer sola.
     """
     motivo = (motivo or "").strip()
     if not motivo:
         return None
+    from .nucleo import receipt
+    try:
+        datos = json.loads(receipt(root, request_id).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        datos = {}
     firma = _sesion_firma(root)
     cambios = {"candados_ok": motivo}
+    fijado = datos.get("pr_head") or sha
+    if fijado:
+        cambios["candados_ok_head"] = fijado
     if firma is not None:
         cambios["candados_ok_firma"] = {"buzon": firma[0], "harness": firma[1],
                                         "sesion": firma[2]}

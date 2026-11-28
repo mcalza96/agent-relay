@@ -123,8 +123,8 @@ class Candados(RuteoBase):
         pedido = self.recibo()
         with mock.patch.object(gate_cola, "linea_estado",
                                return_value="gate rojo T-1"):
-            aprobaciones._aviso_merge_fallido(
-                self.root, 7, "b" * 40, ValueError("gate rojo"), pedido=pedido)
+            aprobaciones.alarma_merge_rojo(
+                self.root, pedido, "rojo", "gate rojo")
         pm = self.filas("PM-x")
         self.assertEqual(len(pm), 1)
         self.assertIn("{clase:tecnico}", pm[0].text)
@@ -136,8 +136,8 @@ class Candados(RuteoBase):
         pedido = self.recibo()
         with mock.patch.object(gate_cola, "linea_estado",
                                return_value="gate rojo T-1"):
-            aprobaciones._aviso_merge_fallido(
-                self.root, 7, "b" * 40, ValueError("violación de frontera"), pedido=pedido)
+            aprobaciones.alarma_merge_rojo(
+                self.root, pedido, "rojo", "violación de frontera")
         self.assertEqual(len(self.filas("PM-x")), 1)
         tec = self.filas("claude")
         self.assertEqual(len(tec), 1)
