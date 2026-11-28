@@ -450,11 +450,10 @@ class ClosureWatchTest(unittest.TestCase):
         self.closed['state']='closed';self.closed['merged_at']=None
         self.scan()
         recibo=json.loads(self.path.read_text())
-        # El reconciliador cierra lo que ya está en main; no descarta por PR.
-        self.assertEqual(recibo['status'],'delivered')
-        self.assertNotIn('motivo',recibo)
-        self.assertEqual(self.abiertas(),[self.delivery['id']])
-        self.assertEqual(self.messages(),[])
+        self.assertEqual(recibo['status'],'descartado')
+        self.assertEqual(recibo['motivo'],'PR #1 cerrada sin merge')
+        self.assertEqual(self.abiertas(),[])
+        self.assertEqual(self.messages(),[])  # no hay aviso de cierre pendiente
 
     def test_recibo_con_pr_abierta_sigue_apareciendo(self):
         self.closed['state']='open';self.closed.pop('merged_at',None)
@@ -469,9 +468,9 @@ class ClosureWatchTest(unittest.TestCase):
         self.closed['state']='closed';self.closed['merged_at']=None
         self.scan()
         despues=json.loads(self.path.read_text())
-        self.assertEqual(despues['status'],'delivered')
-        self.assertNotIn('motivo',despues)
-        self.assertIn('SIM-185--001',self.abiertas())
+        self.assertEqual((despues['status'],despues['motivo']),
+                         ('descartado','PR #1 cerrada sin merge'))
+        self.assertNotIn('SIM-185--001',self.abiertas())
 
     # --- R2: candados del chokepoint (rojo sobre main, verde con el fix) ---
 
@@ -499,11 +498,14 @@ class ClosureWatchTest(unittest.TestCase):
         original=dw_cierre.descartar
         with patch.object(dw_cierre,'descartar',side_effect=original) as espia:
             self.scan()
-        espia.assert_not_called()  # el reconciliador no descarta: solo cierra merges
+        espia.assert_called_once()
+        self.assertEqual(espia.call_args.args[:3],
+                         (str(self.root),self.delivery['id'],'PR #1 cerrada sin merge'))
         recibo=json.loads(self.path.read_text())
-        self.assertEqual(recibo['status'],'delivered')
-        self.assertNotIn('motivo',recibo)
-        self.assertEqual(self.abiertas(),[self.delivery['id']])
+        self.assertEqual((recibo['status'],recibo['motivo']),
+                         ('descartado','PR #1 cerrada sin merge'))
+        self.assertFalse(Path(self.directorio).exists())
+        self.assertEqual(self.abiertas(),[])
         self.assertEqual(self.messages(),[])
 
     def test_pr_mergeada_con_linea_no_escribe_status_y_avisa_comando_de_linea(self):
