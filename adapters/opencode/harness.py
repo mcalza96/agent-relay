@@ -74,12 +74,9 @@ def _lanzar(): return _cargar("lanzar")
 
 def crear(root, capacidades=None, contexto=None, db_path=None, ejecutar=None, borrar_fn=None):
     return Opencode(root, capacidades, contexto=contexto, db_path=db_path, ejecutar=ejecutar, borrar_fn=borrar_fn)
+VARIABLES_SESION = ("OPENCODE_SESSION_ID",)
 def sesion_actual():
-    """(harness, id) de la sesión que corre este proceso, o None.
-
-    Lee lo que este harness expone; sin sesión reconocible, None.
-    """
-    sid = (os.environ.get("OPENCODE_SESSION_ID") or "").strip()
+    sid = (os.environ.get(VARIABLES_SESION[0]) or "").strip()
     return (NOMBRE, sid) if sid else None
 
 # En esta máquina el binario real es `opencode-real`: lo instala el
@@ -165,14 +162,14 @@ def _servicio_vivo(tabla=None):
     archivos += sorted(glob.glob(os.path.join(os.path.dirname(base), "lib", "*.js")))
     return (pid, [a for a in archivos if os.path.isfile(a)])
 
-def _servicio_reiniciar(ejecutar=None, binario=None):
+def _servicio_reiniciar(ejecutar=None, binario=None, env=None):
     """`opencode service restart`; un solo reinicio."""
     cmd = [binario or _bin(), "service", "restart"]
     if ejecutar is None:
-        r = subprocess.run(cmd, capture_output=True, text=True)
+        r = subprocess.run(cmd, capture_output=True, text=True, env=env)
         rc, salida = r.returncode, (r.stderr or r.stdout or "")
     else:
-        rc, salida = ejecutar(cmd)
+        rc, salida = ejecutar(cmd, env) if env is not None else ejecutar(cmd)
     if rc != 0:
         raise RuntimeError((salida or f"exit {rc}").strip())
     return True

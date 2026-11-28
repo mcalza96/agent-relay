@@ -74,9 +74,9 @@ def crear(root: str, capacidades=None, contexto=None, proyectos=None, correr=Non
                   correr=correr, ocupada_fn=ocupada_fn, binario=binario)
 
 
+VARIABLES_SESION = ("CLAUDE_CODE_SESSION_ID",)
 def sesion_actual():
-    """(harness, id) de la sesión que corre este proceso, o None."""
-    sid = (os.environ.get("CLAUDE_CODE_SESSION_ID") or "").strip()
+    sid = (os.environ.get(VARIABLES_SESION[0]) or "").strip()
     return ("claude", sid) if sid else None
 
 

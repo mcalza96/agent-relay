@@ -41,7 +41,7 @@ def despertar(gestion: str, popen=None) -> None:
     ses = gate_cola._sesiones(gestion)  # única fuente del path; crea la hoja
     # DRENADOR-SIN-IDENTIDAD: no firmar por quien encola (G-798).
     sesion = harness.sesion_actual()
-    env = {k: v for k, v in os.environ.items()
+    env = {k: v for k, v in harness.entorno_sin_sesiones(None).items()
            if k != "AGENT_RELAY_BUZON" and not (sesion and v.strip() == sesion[1])}
     consumidor.asegurar(
         "gate-drenador", ses, _argv_drenar(0),

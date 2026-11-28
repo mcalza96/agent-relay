@@ -7,6 +7,7 @@ import datetime
 import hashlib
 import os
 
+import harness
 import proyectos
 import roles
 from inbox import launch_records, send
@@ -84,7 +85,7 @@ def revision_servicio(root, nombre, modulo, h, *, ahora=None, tabla=None, leer=N
         return [f"{nombre}: servicio {pid} obsoleto con {len(vivos)} devs vivos: sin reinicio"]
     reiniciar = getattr(modulo, "reiniciar_servicio", None) or getattr(h, "reiniciar_servicio", None)
     try:
-        if callable(reiniciar): reiniciar()
+        if callable(reiniciar): reiniciar(env=harness.entorno_sin_sesiones(nombre))
     except Exception as exc:
         _alarma_servicio(casa, nombre, {"pid": pid, "vivos": 0, "fallo": str(exc)})
         registrar(root, nombre, f"servicio {nombre}: reinicio falló ({exc})")

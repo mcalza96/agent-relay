@@ -33,6 +33,16 @@ MATRIZ[puerto.LIBERAR] = puerto.estado_verificado(
 CAPACIDADES = puerto.verificadas(MATRIZ)
 # FRONTERA-UNICA: marcas propias (el nombre del directorio ya cubre «ficticio»).
 MARCAS = ()
+VARIABLES_SESION = ("FICTICIO_SESSION_ID",)
+
+
+def sesion_actual():
+    sid = (os.environ.get(VARIABLES_SESION[0]) or "").strip()
+    return ("ficticio", sid) if sid else None
+
+
+def proceso_sesion(**kw):
+    return None  # doble en memoria: sin proceso real que confirme identidad
 
 
 def crear(root: str, capacidades=None):

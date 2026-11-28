@@ -30,6 +30,7 @@ import subprocess
 import sys
 import tempfile
 from datetime import datetime, timezone
+from procesos import _tabla_procesos, _base_ejecutable, proceso_por_ejecutable  # noqa: F401
 
 # Capacidades declarables. BASICA cubre sesiones/encontrar/estado/enviar
 # (con `muerta` informada por el adapter) y `activas` (cupo del lanzador);
@@ -709,9 +710,10 @@ def exigir_capacidades_nuevas(base_source, head_source, adapter_sources,
 def sesion_actual(dir_adapters=None):
     """(harness, id) de la sesión que corre este proceso, o None.
 
-    Pregunta a cada adapter por SU sesión (cada uno lee lo que su harness
-    expone); el puerto no nombra harnesses ni variables: solo toma la
-    primera respuesta válida. Sin sesión reconocible devuelve None.
+    Pregunta a cada adapter por SU sesión y confirma por ancestro que este
+    proceso corre realmente bajo ese harness. Sin confirmación, salta al
+    siguiente; sin ninguna, devuelve None (fail-closed). El puerto no nombra
+    harnesses ni variables.
     """
     if dir_adapters is None: dir_adapters = _dir_adapters()
     for nombre in adaptadores(dir_adapters):
@@ -731,76 +733,34 @@ def sesion_actual(dir_adapters=None):
         if (not isinstance(actual, (tuple, list)) or len(actual) != 2
                 or not all(isinstance(x, str) and x for x in actual)):
             continue
+        # Una variable de entorno heredada no acredita identidad: manda el
+        # ancestro. Sin proceso_sesion en el adapter, tampoco confirma.
+        if proceso_sesion(dir_adapters, harness=nombre) is None:
+            continue
         return (actual[0], actual[1])
     return None
 
 
-def _tabla_procesos(correr=None):
-    """{pid: (ppid, comando)} con `ps`; `correr` es doble para los candados."""
-    if correr is None:
-        r = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,command="],
-                           capture_output=True, text=True)
-        lineas = (r.stdout or "").splitlines()
-    else:
-        lineas = correr()
-    tabla = {}
-    for ln in lineas or []:
-        partes = ln.split(None, 2)
-        if len(partes) != 3:
-            continue
-        try:
-            pid, ppid = int(partes[0]), int(partes[1])
-        except ValueError:
-            continue
-        tabla[pid] = (ppid, partes[2])
-    return tabla
+def entorno_sin_sesiones(propio=None, env=None, dir_adapters=None) -> dict:
+    """Copia de `env` sin las VARIABLES_SESION de los adapters salvo `propio`.
 
-
-def _base_ejecutable(comando):
-    """Base del ejecutable del comando (sin ruta, caja ni `.exe`), en minusculas."""
-    trozos = (comando or "").split()
-    if not trozos:
-        return ""
-    base = trozos[0].replace("\\", "/").rsplit("/", 1)[-1].lower()
-    if base.endswith(".exe"):
-        base = base[:-4]
-    return base
-
-
-def proceso_por_ejecutable(ejecutables, tabla=None, yo=None, correr=None):
-    """Pid del ejecutable que corre al llamador, o None; sube por los ancestros.
-    `tabla` y `yo` son dobles para candados; con `ps` roto falla cerrado. El
-    puerto no nombra ejecutables: los recibe como dato.
+    El núcleo no nombra variables: se las pregunta a cada adapter. Un adapter
+    que no carga se registra y sigue. Con `propio=None` las quita todas.
     """
-    propios = frozenset(ejecutables or ())
-    if yo is None:
-        yo = os.getpid()
-    if tabla is None:
+    if dir_adapters is None: dir_adapters = _dir_adapters()
+    if env is None: env = os.environ
+    variables = set()
+    for nombre in adaptadores(dir_adapters):
+        if nombre == propio:
+            continue  # el harness propio hereda su identidad, no la ajena
         try:
-            tabla = _tabla_procesos(correr=correr)
+            mod = cargar(dir_adapters, nombre)
         except Exception:
-            return None
-    elif isinstance(tabla, (list, tuple)):
-        tabla = _tabla_procesos(correr=lambda: tabla)
-    pid = yo
-    vistos = set()
-    while isinstance(pid, int) and not isinstance(pid, bool) and pid > 1 \
-            and pid not in vistos:
-        vistos.add(pid)
-        try:
-            entrada = tabla.get(pid)
-        except AttributeError:
-            return None
-        if not isinstance(entrada, (list, tuple)) or len(entrada) != 2:
-            return None
-        ppid, comando = entrada
-        if _base_ejecutable(comando) in propios:
-            return pid
-        if isinstance(ppid, bool) or not isinstance(ppid, int) \
-                or ppid <= 1 or ppid == pid:
-            return None
-        pid = ppid
-    return None
+            continue
+        vars_ = getattr(mod, "VARIABLES_SESION", ())
+        if isinstance(vars_, (tuple, list)):
+            variables.update(v for v in vars_ if isinstance(v, str) and v)
+    return {k: v for k, v in env.items() if k not in variables}
 
 
 def proceso_sesion(dir_adapters=None, harness=None):
