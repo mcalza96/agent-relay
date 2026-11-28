@@ -57,7 +57,6 @@ from __future__ import annotations
 import argparse
 import datetime
 from contextlib import closing
-import glob
 import json
 import os
 import re
@@ -415,18 +414,7 @@ def _resolve_pm(db: sqlite3.Connection, root: str, sid: str, title: str | None,
     ticket = wake_nucleo._ticket_from_title(title) or _ticket_from_prompt(db, sid)
     if ticket:
         gr = os.path.dirname(root)  # root is always <gestion>/inbox
-        for pat in [os.path.join(gr, "epic-*", "STATUS.md"),
-                    os.path.join(gr, "epic-*", "STATUS-*.md")]:
-            for path in glob.glob(pat):
-                try:
-                    with open(path, encoding="utf-8") as f:
-                        for line in f:
-                            if ticket in line:
-                                m = re.search(r"PM-[\w-]+", line)
-                                if m:
-                                    return m.group(0)
-                except Exception:
-                    continue
+        return wake_nucleo.pm_de_ticket(gr, ticket) or roles.po(root)
     return roles.po(root)
 
 def repo_principal(arg: str, root: str | None = None) -> str:

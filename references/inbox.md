@@ -3,6 +3,7 @@
 El PO y el técnico son un solo rol (lo ocupa la sesión de claude) con un solo buzón,
 que resuelve `scripts/roles.py`: lo que antes iba al PO y lo que va a claude llega
 al mismo lugar. Los PMs escriben directo a claude para todo lo técnico y de prioridad.
+`relay estado <gestión> --rol <rol>` consulta firmas, decisiones y salud sin despertar a nadie (ESTADO-POR-ROL).
 
 With several PMs, most of what one needs from another is short and dated: «SIM-26 closed in
 53577e73, SIM-29 is unblocked», «I'm starting on `_feed/Tarjetas.tsx`, don't touch it until
