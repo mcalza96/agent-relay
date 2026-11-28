@@ -18,6 +18,7 @@ import relay
 import umbrales
 from dw.nucleo import FINAL, recibos as leer_recibos
 from dw.transicion import escribir_estado
+import cierre_pr  # noqa: E402
 
 REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*")
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -28,6 +29,24 @@ def _gh(repo: str, *args: str) -> str:
     if result.returncode:
         raise ValueError(f"gh {' '.join(args)}: {result.stderr.strip()}")
     return result.stdout
+
+
+def merged_prs(repo: str, limite: int = 200) -> list[dict]:
+    """Puerto de forja: PRs mergeadas a main, para el cierre por título.
+
+    Es la única función que nombra `gh`; el núcleo recibe la lista inyectada.
+    Un fallo (sin `gh`, sin red, respuesta ilegible) se deja llegar al núcleo,
+    que lo convierte en «no hay cierre nuevo» sin romper la pasada.
+    """
+    crudo = _gh(repo, 'pr', 'list', '--state', 'merged', '--base', 'main',
+                '--json', 'number,title,mergeCommit', '--limit', str(limite))
+    datos = json.loads(crudo)
+    if not isinstance(datos, list) or any(not isinstance(p, dict) for p in datos):
+        raise ValueError('lista de PRs mergeadas inválida')
+    return datos
+
+
+cierre_pr.instalar(merged_prs)  # único cableado del puerto; el núcleo no lo nombra
 
 
 def _origin_name(url: str) -> str:
