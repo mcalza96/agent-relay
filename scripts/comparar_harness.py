@@ -34,8 +34,6 @@ import sys
 
 SIN_DATO = "sin dato"
 
-# El estado se lee con la misma precedencia que status.py (el más largo gana).
-ESTADOS = ("in progress", "reported", "returned", "deferred", "closed", "pending", "dropped")
 ENTREGADOS = frozenset({"reported", "closed"})
 NO_ENTREGADOS = frozenset({"deferred", "dropped", "returned", "in progress", "pending"})
 
@@ -109,25 +107,6 @@ def _epoch(texto):
     return dt.timestamp()
 
 
-def _celdas(linea):
-    """Celdas de una fila de tabla markdown (respeta el pipe escapado)."""
-    partes = [c.strip() for c in re.split(r"(?<!\\)\|", linea.strip())]
-    if partes and not partes[0]:
-        partes = partes[1:]
-    if partes and not partes[-1]:
-        partes = partes[:-1]
-    return [c.replace("\\|", "|") for c in partes]
-
-
-def _estado_de(celda):
-    """Estado del flujo con que abre la celda, o None."""
-    texto = celda.strip().strip("*").strip()
-    for estado in sorted(ESTADOS, key=len, reverse=True):
-        if re.match(re.escape(estado) + r"(?![\w-])", texto, re.IGNORECASE):
-            return estado.lower()
-    return None
-
-
 def pedidos(gestion):
     """Solo pedidos de dev del log de lanzamiento, por el lector canónico."""
     import inbox
@@ -141,26 +120,18 @@ def pedidos(gestion):
 
 def estados(gestion):
     """ticket -> lista de {'estado', 'nota', 'fila'} sobre todos los epic-*/STATUS.md."""
+    import status  # perezoso: el lector único del tablero vive en status.py
     out = {}
-    for ruta in sorted(glob.glob(os.path.join(gestion, "epic-*", "STATUS.md"))):
-        try:
-            with open(ruta, encoding="utf-8") as fh:
-                lineas = fh.read().splitlines()
-        except OSError:
+    for _, _, celdas in status.filas(gestion):
+        if celdas[0] in ("Ticket", "") or all(re.fullmatch(r"-+", c) for c in celdas):
             continue
-        for linea in lineas:
-            celdas = _celdas(linea)
-            if len(celdas) < 4 or celdas[0] in ("Ticket", ""):
-                continue
-            if all(re.fullmatch(r"-+", c) for c in celdas):
-                continue
-            estado = _estado_de(celdas[3])
-            ticket = celdas[0].split()[0]
-            if estado is None or not ticket:
-                continue
-            out.setdefault(ticket, []).append({
-                "estado": estado, "nota": celdas[3], "fila": " ".join(celdas),
-            })
+        estado = status.estado_de(celdas[3])
+        ticket = celdas[0].split()[0]
+        if estado is None or not ticket:
+            continue
+        out.setdefault(ticket, []).append({
+            "estado": estado, "nota": celdas[3], "fila": " ".join(celdas),
+        })
     return out
 
 

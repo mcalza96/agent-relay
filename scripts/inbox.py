@@ -969,7 +969,8 @@ def _diagnostico_buzon(root: str, pm: str, noleidos: list[Message], lineas: list
 def _gestion_de(root: str) -> str | None:
     """Carpeta de gestion si la raiz es su inbox (tiene epic-*/STATUS.md al lado)."""
     g = os.path.dirname(os.path.abspath(root))
-    if glob.glob(os.path.join(g, "epic-*", "STATUS.md")):
+    import status
+    if status.hay_status(g):
         return g
     return None
 
@@ -983,27 +984,19 @@ def _sin_barrido(root: str, gestion: str) -> list[str]:
 
 def _filas_status(gestion: str) -> list[tuple[str, str, list[str]]]:
     """[(epica, ticket, celdas)]; en el fondo vale la celda que él escribió."""
-    import cierre_auto, status  # noqa: E402  (perezoso: se importan entre sí)
-    filas = []
-    for ruta in sorted(glob.glob(os.path.join(gestion, "epic-*", "STATUS.md"))):
-        try:
-            with open(ruta, encoding="utf-8") as f:
-                texto = f.read()
-        except OSError:
+    import status  # noqa: E402  (perezoso: se importan entre sí)
+    salida = []
+    for ruta, _, celdas in status.filas(gestion):
+        if celdas[0].strip().lower() == "ticket":
             continue
-        epic = os.path.basename(os.path.dirname(ruta))
-        for linea in texto.splitlines():
-            celdas = cierre_auto._celdas(linea)
-            if not celdas or len(celdas) < 4 or celdas[0].strip().lower() == "ticket":
-                continue
-            m = TICKET_RE.match(celdas[0].strip())
-            if not m:
-                continue
-            e = status.estado_de(celdas[3])
-            if not status.en_fondo() and e in status.DERIVADOS:
-                celdas = list(celdas); celdas[3] = status.estado_derivado(m.group(1), gestion, celda=celdas[3]) + celdas[3][len(e):]
-            filas.append((epic, m.group(1), celdas))
-    return filas
+        m = TICKET_RE.match(celdas[0].strip())
+        if not m:
+            continue
+        e = status.estado_de(celdas[3])
+        if not status.en_fondo() and e in status.DERIVADOS:
+            celdas = list(celdas); celdas[3] = status.estado_derivado(m.group(1), gestion, celda=celdas[3]) + celdas[3][len(e):]
+        salida.append((os.path.basename(os.path.dirname(ruta)), m.group(1), celdas))
+    return salida
 
 
 def _estado(celdas: list[str]) -> str:

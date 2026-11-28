@@ -12,13 +12,17 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dw import lineas
 import barrido
+import inbox
 import lanzar
+import motor
 import repo_base
+from dw import cierre as dw_cierre, nucleo
 from integracion import integracion
 
 
@@ -156,8 +160,24 @@ class LineaCierreLimpioTest(unittest.TestCase):
         self.commit_vacio("propio de la vieja")
         self.git("checkout", "-q", "main")
         self.git("merge", "-q", "--no-ff", "-m", "Merge pm/vieja", "pm/vieja")
+        self.git("push", "-q", "origin", "main")
         self.assertEqual(barrido.restos_de_lineas(str(self.root), str(self.repo)), [])
-        self.assertEqual(barrido.recoger_lineas(str(self.root), str(self.repo)), ["vieja"])
+        # La línea integrada la retoma el reconciliador, no el barrido.
+        pid = "VIEJA--PM-x--001"
+        entrada = {"id": pid, "project": str(self.repo), "branch": "pm/vieja",
+                   "base": self.git("rev-parse", "main~1"), "gestion": str(self.gestion),
+                   "directory": str(self.base / "linea-vieja"), "session": "s-vieja"}
+        inbox.write_request(str(self.root / ".lanzar" / f"{pid}.delivery"),
+                            dict(entrada, status="delivered", linea="vieja",
+                                 commit=self.git("rev-parse", "pm/vieja")))
+        with mock.patch.object(nucleo, "_entry", side_effect=lambda root, rid: dict(entrada)), \
+                mock.patch.object(nucleo, "_idle", return_value=None), \
+                mock.patch.object(dw_cierre, "_entry", return_value=entrada), \
+                mock.patch.object(dw_cierre, "_idle", return_value=None), \
+                mock.patch("dw.motor_integrar.aplica", return_value=False):
+            motor.avanzar(str(self.root))
+        resultado = json.loads((self.root / ".lanzar" / f"{pid}.delivery").read_text())
+        self.assertEqual(resultado["status"], "closed", resultado)
         self.assertEqual(self.git("branch", "--list", "pm/vieja"), "")
 
     # Punto 3: registro open quieto sin commits propios sobre main.
