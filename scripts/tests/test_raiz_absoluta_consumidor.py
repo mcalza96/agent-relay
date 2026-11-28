@@ -35,6 +35,8 @@ import motor  # noqa: E402
 import proyectos  # noqa: E402
 import relay  # noqa: E402
 
+CANDADO_GLOBAL = True  # recorre `scripts/` para contar las puertas a `asegurar`
+
 
 class RaizAbsolutaConsumidorTest(unittest.TestCase):
     def setUp(self):
@@ -108,9 +110,8 @@ class RaizAbsolutaConsumidorTest(unittest.TestCase):
         argv, kw = self._suelto("motor", "inbox")
         os.chdir(kw["cwd"])  # el hijo arranca en el cwd que le pasó el evento
         log = self.gestion / "hijo.log"
-        with mock.patch.object(motor, "avanzar", return_value=False):
-            consumidor.correr("motor", argv[-1], lambda: motor.avanzar(argv[-1]),
-                              relanzar=lambda: None, log=str(log))
+        consumidor.correr("motor", argv[-1], lambda: None,
+                          relanzar=lambda: None, log=str(log))
         self.assertIn("tomó g=1", log.read_text(encoding="utf-8"))
 
     def test_drenador_sigue_lanzando_sin_sesiones_previas(self):
