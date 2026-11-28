@@ -62,6 +62,7 @@ MODULES: dict[str, tuple[str, str]] = {
     # harness (1) — el puerto vive en harness/__init__.py (DUDA 2a)
     "harness": ("harness", "__init__"),
     "harness_evidencia": ("harness", "evidence"),
+    "procesos": ("harness", "processes"),
     # worktree (2)
     "dw.nucleo": ("worktree", "state"),
     "dw.entrega": ("worktree", "delivery"),
