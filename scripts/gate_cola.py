@@ -127,10 +127,9 @@ def encolar(project: str, *, sha: str, tipo: str, ticket: str | None = None,
     nombre = os.path.basename(os.path.abspath(project))
     with _bloqueo(gest):
         pedidos = _leer(gest)
+        from dw import aprobaciones
         for p in pedidos:
-            if (p.get("sha") == sha and p.get("etapa") == etapa
-                    and p.get("estado") in VIVOS):
-                return p
+            if p.get("estado") in VIVOS and aprobaciones.mismo_pedido(p, project, sha, tipo, pr, etapa, carga): return p
         seq = max([p.get("seq", 0) for p in pedidos] + [0]) + 1
         nuevo_id = f"G-{seq}"
         if tipo == "entrega" and ticket:
@@ -625,7 +624,7 @@ def continuar_merge(pedido: dict) -> dict:
     aviso ocurren aqui, en el mismo punto. El `.merge.lock` de mergear
     serializa con los merges en vivo (TECNICA-DIRECTA).
     """
-    from dw import cierre as dw_cierre
+    from dw import cierre as dw_cierre, pr_mergeada
     from dw.nucleo import _entry
     from dw.registro import _pedidos_de_pr
     root = pedido["root"]
@@ -637,8 +636,8 @@ def continuar_merge(pedido: dict) -> dict:
         pedidos = [i for i in _pedidos_de_pr(root, pedido["pr"])
                    if _entry(root, i).get("linea") == origen["linea"]]
         if not pedidos:
-            raise ValueError(f"la línea {origen['linea']} ya no tiene pedidos para el PR "
-                             f"#{pedido['pr']}; no se mergeó")
+            if ya := pr_mergeada.constancia_pedido(root, pedido): return {"constancia": ya}
+            raise ValueError(f"la línea {origen['linea']} ya no tiene pedidos para el PR #{pedido['pr']}; no se mergeó")
         return dw_cierre._mergear_linea(root, origen["linea"], pedidos, pedido["pr"], **comun)
     if "request_id" in origen:
         return dw_cierre.mergear(root, origen["request_id"], origen.get("pr"), **comun)
@@ -649,13 +648,13 @@ def _ejecutar_merge(pedido: dict) -> tuple:
     """Merge encolado: cierra y avisa desde el worker; PR y firmas quedan."""
     from dw import gate as dw_gate
     try:
-        continuar_merge(pedido)
+        res = continuar_merge(pedido)
     except (dw_gate.TopeExcedido, ValueError) as exc:
         estado = "tope" if isinstance(exc, dw_gate.TopeExcedido) else "rojo"
         detalle = str(exc).strip().splitlines()[0] or estado; pedido.update(estado=estado, detalle=detalle, _avisado=True)
         _avisar(pedido["root"], pedido, estado, pedido.get("head") or pedido.get("sha") or "", detalle)
     else:
-        return "ok", ""
+        return "ok", res.get("constancia", "") if isinstance(res, dict) else ""
     return estado, detalle
 
 
@@ -804,7 +803,7 @@ def _ejecutar_hijo(gestion: str, pedido_id: str) -> None:
 
 def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
     """Drena en continuo: un hijo por pedido, sin barrera entre pedidos."""
-    from drenaje_fondo import rechazar, relevar
+    from drenaje_fondo import esperar, firmas, rechazar, relevar
     if not rechazar(fondo):
         return []
     fin = skill_al_dia.senales(os.path.join(_sesiones(gestiones[0]), "gate-senales.log"), "drenador")
@@ -838,27 +837,27 @@ def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
             n, vuelta, fallidas, vieja = _concurrencia(), 0, set(), False
             for g in gestiones: reclamar_huerfanos(g)
             with concurrent.futures.ThreadPoolExecutor(max_workers=n) as pool:
-                futuros = {}
+                futuros, espera, relee = {}, {}, True  # DRENADOR-SIN-BUCLE-ACTIVO
+                rutas = [os.path.join(_sesiones(g), COLA) for g in gestiones]
                 while True:
-                    colas = {g: _leer(g) for g in gestiones}
-                    vieja = vieja or relevar(candados, gestiones)
+                    if relee or espera["plazo"] >= espera["tope"]:
+                        if relee: espera["firmas"], colas = firmas(rutas), {g: _leer(g) for g in gestiones}
+                        vieja = vieja or relevar(candados, gestiones)
                     while not vieja and len(futuros) < n:
-                        pend = [g for g in gestiones if g not in fallidas
-                                and any(p["estado"] == "encolado" for p in colas[g])]
+                        pend = [g for g in gestiones if g not in fallidas and any(p["estado"] == "encolado" for p in colas[g])]
                         if not pend: break
                         g = sorted(pend, key=lambda x: (
                             any(p["estado"] == "corriendo" for p in colas[x]),
                             (gestiones.index(x) - inicio - vuelta) % len(gestiones)))[0]
                         try: pedido = _reclamar(g)
                         except Exception as exc:
-                            fallidas.add(g)
-                            print(f"aviso: no se pudo drenar la cola de {g}: {exc}", file=sys.stderr)
+                            fallidas.add(g); print(f"aviso: no se pudo drenar la cola de {g}: {exc}", file=sys.stderr)
                             continue
                         if pedido is None: break
                         futuros[pool.submit(_correr_hijo, g, pedido)] = (g, pedido)
                         vuelta += 1
                     if not futuros: break
-                    listos, _ = concurrent.futures.wait(futuros, 0.05, concurrent.futures.FIRST_COMPLETED)
+                    evento, listos = esperar(futuros, rutas, espera); relee = evento != "plazo"
                     for futuro in listos:
                         g, pedido = futuros.pop(futuro)
                         try: estado, detalle = futuro.result()

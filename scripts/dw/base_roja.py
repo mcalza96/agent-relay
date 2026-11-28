@@ -111,8 +111,17 @@ def _main(project: str) -> tuple:
     return sha, g.git(project, "rev-parse", f"{sha}^{{tree}}")
 
 
-def _introdujo(project: str, main: str, nombre: str, frontera: bool) -> str:
-    """Commit que introdujo el rojo (best-effort): blame en frontera, rango first-parent en tests."""
+def _introdujo(project: str, main: str, nombre: str, frontera: bool, _rango: dict | None = None) -> str:
+    """Commit que introdujo el rojo (best-effort): blame en frontera, rango first-parent en tests.
+
+    El rango de tests no depende del nombre: `_rango` lo guarda entre llamadas
+    de un mismo `de_base`, así el libro se lee una vez y no una por rojo
+    (GATE-ROJOS-SIN-RELECTURA).
+    """
+    if not frontera and _rango is not None:
+        if main not in _rango:
+            _rango[main] = _introdujo(project, main, nombre, frontera)
+        return _rango[main]
     g = _gate()
     try:
         if frontera:
@@ -221,11 +230,12 @@ def de_base(project: str, nombres, *, quien: str | None, ref: str | None, fronte
             pendientes = [n for n in nombres if n not in entrada["rojos"] and n not in entrada["verdes"]]
             if pendientes:
                 rojos = _rojos_de(project, main, tree, pendientes, frontera)
+                rango: dict = {}
                 for n in pendientes:
                     if n in rojos:
                         entrada["rojos"].append(n)
                         entrada["kinds"][n] = "frontera" if frontera else "tests"
-                        entrada["commit"][n] = _introdujo(project, main, n, frontera)
+                        entrada["commit"][n] = _introdujo(project, main, n, frontera, rango)
                     else:
                         entrada["verdes"].append(n)
             en_main = [n for n in nombres if n in entrada["rojos"]]

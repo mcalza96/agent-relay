@@ -421,18 +421,44 @@ def _cruza_completa_pre_fix(fila: dict) -> bool:
     gestion_dir = fila.get("gestion")
     if not gestion_dir:
         return False
+    completas = _completas(os.path.join(gestion_dir, ".sesiones", _puerta().GATES))
+    if completas is None:
+        return False
+    a, b = intervalo
+    propia = (fila.get("sha"), fila.get("inicio"))
+    return any(clave != propia and a <= fin and ini <= b for clave, ini, fin in completas)
+
+
+_COMPLETAS: dict = {}
+
+
+def _completas(ruta: str):
+    """Intervalos de las filas completas del libro, leídos una vez por versión.
+
+    GATE-ROJOS-SIN-RELECTURA: `verde()` se llama por fila; releer y parsear el
+    libro entero en cada llamada volvía cuadrática la clasificación de rojos
+    (horas bajo el candado de base roja). La versión es (mtime_ns, tamaño): un
+    append del gate la cambia y se relee una sola vez. None si no se puede leer.
+    """
     try:
-        with open(os.path.join(gestion_dir, ".sesiones", _puerta().GATES), encoding="utf-8") as f:
+        st = os.stat(ruta)
+    except OSError:
+        return None
+    version = (st.st_mtime_ns, st.st_size)
+    hit = _COMPLETAS.get(ruta)
+    if hit and hit[0] == version:
+        return hit[1]
+    try:
+        with open(ruta, encoding="utf-8") as f:
             filas = [f for f in (json.loads(l) for l in f if l.strip())
                      if isinstance(f, dict) and f.get("modo") == "completa"]
     except (OSError, ValueError):
-        return False
-    a, b = intervalo
+        return None
+    completas = []
     for otra in filas:
-        if (otra.get("sha") == fila.get("sha")
-                and otra.get("inicio") == fila.get("inicio")):
-            continue
-        otro_iv = _intervalo_gate(otra)
-        if otro_iv and a <= otro_iv[1] and otro_iv[0] <= b:
-            return True
-    return False
+        iv = _intervalo_gate(otra)
+        if iv:
+            completas.append(((otra.get("sha"), otra.get("inicio")), iv[0], iv[1]))
+    _COMPLETAS.clear()
+    _COMPLETAS[ruta] = (version, completas)
+    return completas

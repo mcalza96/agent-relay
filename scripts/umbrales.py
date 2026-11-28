@@ -87,6 +87,9 @@ gate_reintentos_max = 1
 # (recibo o head cambiaron durante el gate); cuenta la cadena `reencolado_de`.
 registro_foto_vieja_max = 2
 
+# DRENADOR-SIN-BUCLE-ACTIVO: tope (s) de la espera del drenador entre eventos.
+drenador_espera_max_s = 1.0
+
 # Los lectores externos al puerto aún piden la clave con prefijo de harness;
 # una regla comun resuelve por sufijo, sin que el nucleo nombre a ninguno.
 class _Umbrales(dict):

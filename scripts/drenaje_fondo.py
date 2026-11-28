@@ -1,6 +1,7 @@
 """DRENAR-SOLO-FONDO: un dev se encola; el dreno lo hace su dueño de sesión."""
 from __future__ import annotations
 
+import concurrent.futures
 import os
 import sys
 
@@ -89,3 +90,36 @@ def relevar(candados, gestiones, popen=None) -> bool:
     candados.close()
     despertar(gestiones[0], popen)
     return True
+
+
+# DRENADOR-SIN-BUCLE-ACTIVO: el drenador espera un evento, no relee la cola cada vuelta.
+PLAZO_MIN_S = 0.05
+
+
+def firmas(rutas) -> dict:
+    """(inodo, tamaño, mtime_ns) por ruta, con `stat`: no abre ni parsea."""
+    def una(ruta):
+        try:
+            st = os.stat(ruta)
+        except OSError:
+            return None
+        return (st.st_ino, st.st_size, st.st_mtime_ns)
+    return {r: una(r) for r in rutas}
+
+
+def esperar(futuros, rutas, estado, *, wait=concurrent.futures.wait):
+    """Espera un evento con al menos un hijo vivo: (`hijo`|`cola`|`plazo`, listos).
+
+    El plazo parte en PLAZO_MIN_S, se duplica en cada `plazo` seguido hasta
+    `umbrales.drenador_espera_max_s` y vuelve al mínimo con `hijo` o `cola`.
+    `estado` (dict del llamador) guarda plazo, tope y las firmas vistas.
+    """
+    import umbrales
+    tope = estado["tope"] = float(umbrales.drenador_espera_max_s)
+    plazo = estado.setdefault("plazo", PLAZO_MIN_S)
+    listos, _ = wait(futuros, plazo, concurrent.futures.FIRST_COMPLETED)
+    vistas = firmas(rutas)
+    evento = "hijo" if listos else "cola" if vistas != estado.get("firmas") else "plazo"
+    estado["firmas"] = vistas
+    estado["plazo"] = min(plazo * 2, tope) if evento == "plazo" else PLAZO_MIN_S
+    return evento, listos
