@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CIERRE-POR-PR-MERGEADA: tercera fuente de `closed`, por PR mergeada a main.
+"""CIERRE-POR-PR-MERGEADA y CIERRE-POR-PARTES: cierre por PR mergeada a main.
 
 Candados (todos con dobles: ningún test lanza proceso ni consulta red):
 1. PR mergeada «MOTOR-X: …» con merge commit en `origin/main` cierra sin trailer ni recibo.
@@ -7,6 +7,8 @@ Candados (todos con dobles: ningún test lanza proceso ni consulta red):
 3. Sin forja o con la forja caída, rige la regla de hoy: con trailer cierra, sin él no.
 4. 20 filas en una pasada consultan la forja una sola vez.
 5. «MOTOR-XY: …» no cierra MOTOR-X (ID exacto).
+6. Con `## Partes` de n ≥ 2 solo cierra «(parte n/n)»; el título sin marca no cierra.
+7. `partes` se lee una vez por ticket y pasada; el trailer sigue cerrando con partes.
 Extra: el merge commit debe estar en `origin/main`; el puerto real consulta `gh`.
 """
 import json
@@ -78,6 +80,20 @@ class CierrePorPrMergeadaTest(unittest.TestCase):
 
     def pr(self, numero, titulo, sha):
         return {"number": numero, "title": titulo, "mergeCommit": {"oid": sha}}
+
+    def ticket_partes(self, ticket, n=2):
+        """Escribe `epic-x/tickets/<TICKET>.md` con `## Partes` de n viñetas."""
+        ruta = os.path.join(self.gr, "epic-x", "tickets", ticket + ".md")
+        with open(ruta, "w", encoding="utf-8") as f:
+            f.write(f"# {ticket}\n\n## Partes\n\n" + "".join(
+                f"- {ticket}-{i}\n" for i in range(1, n + 1)))
+        return ruta
+
+    def ticket_sin_partes(self, ticket):
+        ruta = os.path.join(self.gr, "epic-x", "tickets", ticket + ".md")
+        with open(ruta, "w", encoding="utf-8") as f:
+            f.write(f"# {ticket}\n\nSin partes declaradas.\n")
+        return ruta
 
     def test_pr_mergeada_cierra_sin_trailer_ni_recibo(self):
         sha = "1" * 40
@@ -170,6 +186,88 @@ class CierrePorPrMergeadaTest(unittest.TestCase):
         self.assertEqual(consultados, [[
             'pr', 'list', '--state', 'merged', '--base', 'main',
             '--json', 'number,title,mergeCommit', '--limit', '25']])
+
+    # CIERRE-POR-PARTES: con n ≥ 2 declaradas, el título confirma solo `(parte n/n)`.
+
+    def test_partes_declaradas_titulo_sin_marca_no_cierra(self):
+        sha = "8" * 40
+        self.ancestros = [sha]
+        self.tablero(["MOTOR-X"])
+        self.ticket_partes("MOTOR-X")
+        with status.con_forja(self.doble([
+                self.pr(60, "MOTOR-X (paso previo): puente", sha)])), status.con_ascendientes():
+            self.assertEqual(status.estado_derivado("MOTOR-X", self.gr, self.root,
+                                                    celda="pending"), "pending")
+
+    def test_partes_declaradas_titulo_plano_no_cierra(self):
+        sha = "9" * 40
+        self.ancestros = [sha]
+        self.tablero(["MOTOR-X"])
+        self.ticket_partes("MOTOR-X")
+        with status.con_forja(self.doble([
+                self.pr(61, "MOTOR-X: avanza", sha)])), status.con_ascendientes():
+            self.assertEqual(status.estado_derivado("MOTOR-X", self.gr, self.root,
+                                                    celda="pending"), "pending")
+
+    def test_partes_declaradas_cierra_con_marca_final(self):
+        sha = "a" * 40
+        self.ancestros = [sha]
+        self.tablero(["MOTOR-X"])
+        self.ticket_partes("MOTOR-X")
+        with status.con_forja(self.doble([
+                self.pr(62, "MOTOR-X: termina (parte 2/2)", sha)])), status.con_ascendientes():
+            self.assertEqual(status.estado_derivado("MOTOR-X", self.gr, self.root,
+                                                    celda="pending"), "closed")
+            self.assertEqual(status.migrar(self.gr, self.root),
+                             ["epic-x/MOTOR-X: pending → closed: PR mergeada #62"])
+
+    def test_marca_con_total_distinto_del_declarado_no_cierra(self):
+        sha = "b" * 40
+        self.ancestros = [sha]
+        self.tablero(["MOTOR-X"])
+        self.ticket_partes("MOTOR-X", 3)
+        with status.con_forja(self.doble([
+                self.pr(63, "MOTOR-X: avanza (parte 2/2)", sha)])), status.con_ascendientes():
+            self.assertEqual(status.estado_derivado("MOTOR-X", self.gr, self.root,
+                                                    celda="pending"), "pending")
+
+    def test_sin_partes_declaradas_rige_la_regla_de_hoy(self):
+        sha = "c" * 40
+        self.ancestros = [sha]
+        self.tablero(["MOTOR-X", "MOTOR-Y"])
+        self.ticket_sin_partes("MOTOR-Y")  # MOTOR-X no tiene archivo de ticket
+        prs = [self.pr(64, "MOTOR-X: avanza", sha), self.pr(65, "MOTOR-Y: avanza", sha)]
+        with status.con_forja(self.doble(prs)), status.con_ascendientes():
+            estados = [status.estado_derivado(t, self.gr, self.root, celda="pending")
+                       for t in ("MOTOR-X", "MOTOR-Y")]
+        self.assertEqual(estados, ["closed", "closed"])
+
+    def test_partes_se_leen_una_vez_por_pasada(self):
+        sha = "d" * 40
+        self.ancestros = [sha]
+        filas = ["MOTOR-X"] * 20
+        self.tablero(filas)
+        self.ticket_partes("MOTOR-X")
+        lecturas, real = [], status.partes
+
+        def contar(gr, ticket):
+            lecturas.append(ticket)
+            return real(gr, ticket)
+
+        prs = [self.pr(66, "MOTOR-X: termina (parte 2/2)", sha)]
+        with mock.patch.object(status, "partes", side_effect=contar), \
+                status.con_forja(self.doble(prs)), status.con_ascendientes():
+            estados = [status.estado_derivado("MOTOR-X", self.gr, self.root, celda="pending")
+                       for _ in filas]
+        self.assertEqual(lecturas, ["MOTOR-X"])
+        self.assertEqual(estados, ["closed"] * 20)
+
+    def test_trailer_sigue_cerrando_con_partes(self):
+        self.tablero(["MOTOR-X"])
+        self.ticket_partes("MOTOR-X")
+        self.trailers = "MOTOR-X"
+        self.assertEqual(status.estado_derivado("MOTOR-X", self.gr, self.root,
+                                                celda="pending"), "closed")
 
 
 if __name__ == "__main__":
