@@ -157,6 +157,19 @@ def registrar_pms(root, *pms):
     (Path(root)/'.pm-sessions.json').write_text(json.dumps({pm: {'id': f'ses_fixture_{pm}'} for pm in pms}))
 
 
+def sin_precheck(caso):
+    """MERGE-PRECHECK-FUERA-DE-FILA: dobla `prechequear` (pasa) para fixtures que encolan sin PR real.
+
+    El precheck consulta `gh` y git; sus candados viven en
+    test_merge_precheck_fuera_de_fila. Devuelve el parche por si el caso lo quiere real.
+    """
+    from unittest.mock import patch
+    parche = patch('dw.merge_previo.prechequear', return_value=None)
+    parche.start()
+    caso.addCleanup(parche.stop)
+    return parche
+
+
 def revisar_ok(root, pedido, commit=None):
     """Deja `revision` ok vigente en el recibo de una entrega de fixture.
 

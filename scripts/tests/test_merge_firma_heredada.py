@@ -24,6 +24,7 @@ H1 = "b" * 40
 
 class MergeFirmaHeredadaTest(unittest.TestCase):
     def setUp(self):
+        worktree_fixture.sin_precheck(self)
         self.tmp = tempfile.TemporaryDirectory()
         self.base = Path(self.tmp.name)
         self.project = self.base / "app"

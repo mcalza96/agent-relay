@@ -22,6 +22,7 @@ import estado_avisos  # noqa: E402
 import gate_cola  # noqa: E402
 import inbox  # noqa: E402
 import ruteo  # noqa: E402
+import worktree_fixture  # noqa: E402
 
 CANDADO_GLOBAL = True
 PR = 606
@@ -32,6 +33,7 @@ OTRO = "b" * 40
 
 class Base(unittest.TestCase):
     def setUp(self):
+        worktree_fixture.sin_precheck(self)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         base = Path(self.temp.name)

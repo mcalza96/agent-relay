@@ -35,6 +35,7 @@ COMPLETA = ["x", "python3", "-m", "unittest", "discover", "-s", "scripts/tests"]
 
 class Base(unittest.TestCase):
     def setUp(self):
+        self._sin_precheck = worktree_fixture.sin_precheck(self)
         temporal = tempfile.TemporaryDirectory()
         self.addCleanup(temporal.cleanup)
         base = Path(temporal.name)

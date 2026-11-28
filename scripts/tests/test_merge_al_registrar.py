@@ -29,6 +29,7 @@ HEAD = "a" * 40
 
 class Base(unittest.TestCase):
     def setUp(self):
+        worktree_fixture.sin_precheck(self)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         base = Path(self.temp.name)

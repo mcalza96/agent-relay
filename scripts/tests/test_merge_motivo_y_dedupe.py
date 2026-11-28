@@ -13,12 +13,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dw import aprobaciones  # noqa: E402
 from dw import cierre as dw_cierre  # noqa: E402
+from dw import merge_previo  # noqa: E402
 import gate_cola  # noqa: E402
 import worktree_fixture  # noqa: E402
 from test_merge_en_cola import PID, PR, Base  # noqa: E402
 
 
 class _Montaje(Base):
+    def setUp(self):
+        super().setUp()
+        # El precheck (MERGE-PRECHECK-FUERA-DE-FILA) tiene sus candados aparte:
+        # aquí se prueba la cola, con pedidos que ya cumplen.
+        parche = patch.object(merge_previo, "prechequear", return_value=None)
+        parche.start()
+        self.addCleanup(parche.stop)
+
     def _sin_revision(self):
         ruta = self.root / ".lanzar" / f"{PID}.delivery"
         datos = json.loads(ruta.read_text(encoding="utf-8"))
