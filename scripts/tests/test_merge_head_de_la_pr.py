@@ -133,7 +133,11 @@ class MergeHeadDeLaPrTest(Base):
         with self.assertRaisesRegex(ValueError, "heads distintos"):
             registro.head_de_pr(str(self.root), PR)
         with patch.object(aprobaciones, "encolar_merge") as encolar:
-            self.assertIsNone(aprobaciones.merge_si_cumple(str(self.root), PR))
+            try:
+                resultado = aprobaciones.merge_si_cumple(str(self.root), PR)
+            except TypeError:
+                self.fail("merge_si_cumple no acepta llamada sin sha: falta el fix")
+            self.assertIsNone(resultado)
         encolar.assert_not_called()
         with self.assertRaisesRegex(ValueError, "heads distintos"):
             self._exigir(H)
@@ -146,7 +150,11 @@ class MergeHeadDeLaPrTest(Base):
         self._firma(C)
         self.assertTrue(self._exigir(C))  # conducta de hoy: firma exacta sobre C
         with patch.object(aprobaciones, "encolar_merge") as encolar:
-            self.assertIsNone(aprobaciones.merge_si_cumple(str(self.root), PR))
+            try:
+                resultado = aprobaciones.merge_si_cumple(str(self.root), PR)
+            except TypeError:
+                self.fail("merge_si_cumple no acepta llamada sin sha: falta el fix")
+            self.assertIsNone(resultado)
         encolar.assert_not_called()
 
     def test_un_solo_resolvedor_del_head(self):
