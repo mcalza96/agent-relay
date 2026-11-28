@@ -5,6 +5,7 @@ pasan por parámetro (la suite aísla `gestion.raiz_gestion` del checkout).
 Lo vivo de la gestión (líneas, foco, decisiones) NO entra en la fuente.
 """
 import contextlib
+import importlib
 import importlib.util
 import io
 import json
@@ -23,6 +24,7 @@ for _ruta in (_SCRIPTS, _TESTS):
         sys.path.insert(0, str(_ruta))
 
 import relay  # noqa: E402
+from core.paths import script  # noqa: E402 -- fuente del módulo movido
 
 _REPO_REAL = _SCRIPTS.parent
 _CONFIG_ROLES = ('[roles.po]\nharness = "codex"\n'
@@ -38,7 +40,7 @@ def _install_del_repo():
     que no es la que entrega el ticket (G-780).
     """
     espec = importlib.util.spec_from_file_location(
-        "install_bajo_prueba", _SCRIPTS / "install.py")
+        "install_bajo_prueba", script("install"))
     modulo = importlib.util.module_from_spec(espec)
     espec.loader.exec_module(modulo)
     return modulo
@@ -234,7 +236,7 @@ class AgentRelayDirTest(unittest.TestCase):
         self.assertIn(stub, inst.install(p, check=True))
 
     def test_candado_6_un_solo_punto_de_comparacion(self):
-        for relativo in ("install.py", "dw/entrega.py"):
+        for relativo in (script("install"), "dw/entrega.py"):
             texto = (_SCRIPTS / relativo).read_text(encoding="utf-8")
             self.assertNotIn("old == content", texto, relativo)
             self.assertNotIn("!= expected.strip()", texto, relativo)
@@ -304,6 +306,18 @@ class AgentRelayDirTest(unittest.TestCase):
                     os.environ.pop(clave, None)
                 else:
                     os.environ[clave] = valor
+
+
+class MovimientoDist(unittest.TestCase):
+    """Detector del movimiento a `dist/`: sin él, la carpeta no existe."""
+
+    def test_dist_existe_y_puentes_son_los_modulos_nuevos(self):
+        self.assertTrue((_SCRIPTS / "dist").is_dir())
+        pares = (("publicar", "dist.publish"), ("build", "dist.build"),
+                 ("update", "dist.update"), ("install", "dist.install"))
+        for viejo, nuevo in pares:
+            self.assertIs(importlib.import_module(viejo),
+                          importlib.import_module(nuevo), f"{viejo} -> {nuevo}")
 
 
 if __name__ == "__main__":

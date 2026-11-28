@@ -22,6 +22,7 @@ from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
 SCRIPTS = AQUI.parent
+from core.paths import script  # noqa: E402 -- fuente del módulo movido
 
 GH_FALSO = """#!/bin/sh
 echo "$@" >> "$FAKE_GH_LOG"
@@ -198,7 +199,7 @@ class PublicarTest(unittest.TestCase):
     def test_informe_en_un_solo_lugar(self):
         # DIST-PUBLICAR-R2: el trío release/repo/assets se imprime en un
         # solo lugar (informa()); main() lo llama en ambas ramas.
-        src = (SCRIPTS / "publicar.py").read_text(encoding="utf-8")
+        src = script("publicar").read_text(encoding="utf-8")
         for frag in ("release: %s", "repo: %s", "assets: %s %s"):
             self.assertEqual(src.count(frag), 1, frag)
         self.assertEqual(src.count("informa("), 3, "def + 2 llamadas")
