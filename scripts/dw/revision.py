@@ -44,6 +44,20 @@ def vigente(data: dict) -> bool:
                 and revision.get("commit") == commit)
 
 
+def deriva_returned(recibo: dict, en_main: bool) -> bool:
+    """¿La revisión `devuelve` del recibo deriva `returned`?
+
+    `en_main` es el veredicto de ascendencia del recibo: un merge en main es
+    posterior a cualquier devolución y la apaga. Si no, exige veredicto
+    `devuelve` vigente sobre el commit entregado. MOTOR-RETURNED-DERIVADO.
+    """
+    if en_main or not isinstance(recibo, dict):
+        return False
+    revision = recibo.get("revision")
+    return (isinstance(revision, dict) and revision.get("veredicto") == "devuelve"
+            and vigente(recibo))
+
+
 def faltantes(root: str, pr: int) -> list[str]:
     """Pedidos de la PR sin revisión `ok` vigente sobre su commit entregado."""
     from .nucleo import receipt
