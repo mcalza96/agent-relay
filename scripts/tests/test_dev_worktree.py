@@ -265,6 +265,13 @@ class DevWorktreeFixture:
         self.git('commit','-qm','Entrega del fixture',repo=entry['directory'])
         return self.git('rev-parse','HEAD',repo=entry['directory'])
 
+    def avanzar_worktree(self, entry):
+        # R4 (M-1043): mueve el HEAD del worktree del commit entregado; el git
+        # vive en el fixture, no en el cuerpo del test (regla T1 de frontera).
+        (Path(entry['directory'])/'avance.txt').write_text('sigue trabajando\n')
+        self.git('add','avance.txt',repo=entry['directory'])
+        self.git('commit','-qm','avance',repo=entry['directory'])
+
     def deliver(self, entry, sha):
         data = dw_entrega.deliver(str(self.root),entry['id'],sha,entry['directory'])
         self.register_pr(entry, sha)
@@ -366,8 +373,12 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         # bloqueando el retiro.
         e=self.launch();sha=self.commit(e);self.deliver(e,sha);self.integrate(e)
         (self.base/'gate-red').touch()  # marca roja: el cierre ya no la mira
+        # R4 (M-1043): el bloqueo por sesión ocupada se prueba con el HEAD del
+        # worktree movido del commit entregado, donde la regla global no aplica.
+        self.avanzar_worktree(e)
         self.harness_estado.estados[e['session']] = 'ocupada'
         with self.assertRaisesRegex(ValueError,'idle'):self.close(e)
+        self.git('reset','--hard',sha,repo=e['directory'])  # vuelve al commit entregado
         self.harness_estado.estados[e['session']] = 'inactiva'
         (Path(e['directory'])/'resultado.txt').write_text('edición posterior')
         with self.assertRaisesRegex(ValueError,'sin commit'):self.close(e)
@@ -406,6 +417,11 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
 
     def test_runtime_desconocido_o_timestamps_iguales_no_autorizan_retiro(self):
         e=self.launch();sha=self.commit(e);self.deliver(e,sha);self.integrate(e)
+        # R4 (M-1043): sesión borrada SIN recibo `delivered`; la regla global no aplica.
+        recibo=dw_nucleo.receipt(str(self.root),e['id'])
+        datos=json.loads(recibo.read_text())
+        datos['status']='lanzado'
+        recibo.write_text(json.dumps(datos)+'\n')
         self.harness_estado.estados.pop(e['session'])
         with self.assertRaisesRegex(ValueError,'idle'):self.close(e)
         with self.assertRaisesRegex(ValueError,'idle'):self.close(e)
@@ -481,6 +497,8 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
 
     def test_reubicar_exige_dev_terminado(self):
         a=self.launch();sha=self.commit(a);dw_entrega.deliver(str(self.root),a['id'],sha,a['directory'])
+        # R4 (M-1043): HEAD movido del commit entregado; la regla global no aplica.
+        self.avanzar_worktree(a)
         self.harness_estado.estados[a['session']] = 'ocupada'
         with self.assertRaisesRegex(ValueError,'idle'):self.reubicar(a)
 
