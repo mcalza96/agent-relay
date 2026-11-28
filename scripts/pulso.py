@@ -836,7 +836,9 @@ class Pulso:
                 alta(ticket, pr, pm, "revisión", sello)
             else:
                 alta(ticket, None, pm, "dev", sello)
-        for t, ev in sorted(self._aprobaciones):
+        # Orden solo por sello: con dos aprobaciones del mismo instante,
+        # ordenar la tupla entera compararía dicts (TypeError en el panel).
+        for t, ev in sorted(self._aprobaciones, key=lambda x: x[0]):
             pr = ev.get("pr")
             if pr is not None:
                 alta(None, pr, ev.get("por"), "revisión", t)
