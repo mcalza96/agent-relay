@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import inbox  # noqa: E402
-from dw import lineas, nucleo, transicion  # noqa: E402
+from dw import abrir_pr, lineas, nucleo, registro, transicion  # noqa: E402
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 SHA = "a" * 40
@@ -93,13 +93,21 @@ class MotorAvanzarTest(unittest.TestCase):
         self.assertEqual(integra.call_count, 1)
         self.assertEqual(self._encargos(), [])
 
-    def test_pedido_sin_linea_no_calza(self):
+    def test_pedido_sin_linea_se_registra_por_pedido(self):
         self._enciende()
         self._recibo()
         self.entry.pop("linea")
-        with self._integrar_doble() as integra:
-            self.assertFalse(self.motor.avanzar(self.root))
+        registrados = []
+
+        def registrar(root, pid, pr, sha, *, via_linea):
+            registrados.append((pid, pr, sha, via_linea))
+
+        with self._integrar_doble() as integra, \
+                patch.object(abrir_pr, "asegurar", return_value=(17, SHA)), \
+                patch.object(registro, "register_pr", side_effect=registrar):
+            self.assertTrue(self.motor.avanzar(self.root))
         integra.assert_not_called()
+        self.assertEqual(registrados, [(PID, 17, SHA, False)])
 
     def test_rechazo_es_una_sola_excepcion(self):
         self._enciende()
