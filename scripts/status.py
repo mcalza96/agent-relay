@@ -16,8 +16,8 @@ llama el fondo en cada vuelta, sobre el mismo recorrido de `migrar`.
 con los recibos `inbox/.lanzar/*.delivery` y el predicado de vida de
 ESTADO-PEDIDO (`wake_nucleo.vivo_para`); el fondo los escribe con `sincronizar`,
 y en su pasada `check` y `lanzables` leen esa celda sin derivar de nuevo.
-A mano quedan `deferred`, `dropped` (con nota) y `returned`: esta última caduca
-cuando hay pedido posterior o entrega en main. También las notas de la celda.
+A mano quedan `deferred`, `dropped` (con nota) y `returned`: caduca con pedido
+posterior o entrega en main; `dw.revision` la deriva. También las notas de la celda.
 
 Los lectores (lanzables, check, barrido, tablero) pasan por `inbox._filas_status`,
 que sustituye la celda derivada por este resultado. `marcar` rechaza los derivados
@@ -26,17 +26,8 @@ con un mensaje que lo dice. Sin red: la ascendencia se mira en el ref local
 """
 from __future__ import annotations
 
-import argparse
-import datetime
-import fcntl
-import glob
-import json
-import os
-import re
-import subprocess
-import sys
-import tarfile
-import tempfile
+import argparse, datetime, fcntl, glob, json, os, re
+import subprocess, sys, tarfile, tempfile
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -54,6 +45,7 @@ CONOCIDOS = tuple(sorted(DERIVADOS + MANUALES, key=len, reverse=True))
 CON_NOTA = {"dropped"}
 MOTIVOS = {"closed": "entrega en origin/main",
            "reported": "PR registrada abierta en el recibo",
+           "returned": "revisión devuelta del recibo vigente",
            "in progress": "pedido vivo o entrega sin integrar",
            "pending": "sin pedido vivo ni entrega en main"}
 MAX_CELDA = 200
@@ -369,10 +361,11 @@ def estado_derivado(ticket: str, gr: str, root: str | None = None, indice=None,
     """Único cálculo del estado, desde recibos y `origin/main`: in progress si
     pedido vivo o entrega sin integrar sin PR; reported si PR abierta; closed si
     última parte en main; pending si nada. `deferred`/`dropped` finales a mano;
-    `returned` caduca y se deriva igual que cualquier fila.
+    `returned` caduca/deriva igual que cualquier fila; `dw.revision` la deriva del recibo.
     """
     import wake_nucleo  # perezoso: el predicado de vida vive en el núcleo
     import inbox  # perezoso: inbox importa status vía _filas_status
+    from dw import revision as revision_mod  # perezoso: deriva `returned`
 
     if celda is None:  # llamada aislada: no hay lector que traiga la celda
         filas = _filas_derivadas(gmod.raiz_gestion(gr), ticket)
@@ -386,8 +379,7 @@ def estado_derivado(ticket: str, gr: str, root: str | None = None, indice=None,
     entregas = recibos(ticket, root, idx)
     lanzamientos = idx.lanzamientos if idx is not None else inbox.launch_records(root)
     if escrito == "returned":
-        # Un merge en main es posterior a cualquier devolución vigente, aunque
-        # no haya fecha comparable en la celda ni en el pedido.
+        # Un merge en main gana aunque no haya fecha comparable.
         if (not any(en_main(datos) for _, datos, _ in entregas)
                 and not _pedido_posterior(celda, ticket, lanzamientos)):
             return "returned"
@@ -403,6 +395,8 @@ def estado_derivado(ticket: str, gr: str, root: str | None = None, indice=None,
     if entregas:
         vigente = entregas[-1][1]
         puesto = en_main(vigente)
+        if revision_mod.deriva_returned(vigente, puesto):
+            return "returned"
         if not puesto and "pr" not in vigente:
             return "in progress"
         if not puesto and "pr" in vigente:
