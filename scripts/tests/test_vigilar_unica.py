@@ -37,7 +37,8 @@ class VigilarUnicaTest(unittest.TestCase):
             self.assertNotIn("adapters/opencode/wake.py:" + nombre, deuda)
 
     def test_el_reap_llama_al_ciclo_del_nucleo(self):
-        fuente = _fuente("adapters/opencode/wake.py")
+        # El CLI público pasó al núcleo (P10); el reap vive en `relay wake`.
+        fuente = _fuente("scripts/wake.py")
         self.assertIn("vigilar.ciclo(", fuente)
         self.assertLess(fuente.index("_reap_try_lock"), fuente.index("vigilar.ciclo("))
 

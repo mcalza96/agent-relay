@@ -69,7 +69,7 @@ class IncrementalTest(BaseReap):
     def test_viejas_sin_cambios_no_lean_mensajes(self):
         for i in range(5):
             self.sesion(f"vieja-{i}", upd=100)
-        candidatas, max_upd = wake.sesiones_para_reap(
+        candidatas, max_upd = wake._sesiones_para_reap(
             self.db, cursor_ms=1000, ahora_ms=10**12, inactividad_ms=3_600_000)
         self.assertEqual(candidatas, set())
         self.assertEqual(max_upd, 1000)
@@ -77,7 +77,7 @@ class IncrementalTest(BaseReap):
         contador = ContadorDB(self.db)
         barrido.CANDIDATAS_REAP[self.root] = candidatas
         try:
-            sids = wake.find_all_sessions(contador, self.root, "PM-x")
+            sids = wake._find_all_sessions(contador, self.root, "PM-x")
         finally:
             barrido.CANDIDATAS_REAP.pop(self.root, None)
         self.assertEqual(sids, [])
@@ -88,13 +88,13 @@ class IncrementalTest(BaseReap):
         """El puerto carga otra instancia de wake.py: sin guard compartido,
         `h.sesiones()` volvería a leer los 196 mil mensajes (candado de regresión)."""
         w_puerto = wake._puerto_mod()._wake()
-        self.assertIs(w_puerto.barrido, barrido)
+        self.assertIs(w_puerto._barrido(), barrido)
         for i in range(3):
             self.sesion(f"vieja-{i}", upd=100)
         barrido.CANDIDATAS_REAP[self.root] = set()
         contador = ContadorDB(self.db)
         try:
-            sids = w_puerto.find_all_sessions(contador, self.root, "PM-x")
+            sids = w_puerto._find_all_sessions(contador, self.root, "PM-x")
         finally:
             barrido.CANDIDATAS_REAP.pop(self.root, None)
         self.assertEqual(sids, [])
@@ -103,18 +103,18 @@ class IncrementalTest(BaseReap):
     def test_pm_reemplazado_se_sigue_revisando(self):
         """El ex-PM con huella de relevo en el archivo del registro se sigue leyendo."""
         self.sesion("vieja", upd=100)
-        wake.pm_sessions.save(self.root, {"PM-x": {"id": "otra"}})
+        wake._registro().save(self.root, {"PM-x": {"id": "otra"}})
         with open(wake.nucleo.ruta_log(self.root), "a", encoding="utf-8") as f:
             f.write("2026-11-22 23:00 -0300 PM-x relevo vieja -> otra\n")
-        candidatas, _ = wake.sesiones_para_reap(
+        candidatas, _ = wake._sesiones_para_reap(
             self.db, 1000, 10**12, 60_000, root=self.root)
         self.assertIn("vieja", candidatas)
 
     def test_ex_pm_del_registro_por_replaces_se_sigue_revisando(self):
         """Un alta pendiente guarda el id anterior en `replaces` (registro)."""
         self.sesion("vieja", upd=100)
-        wake.pm_sessions.save(self.root, {"PM-x": {"id": "otra", "replaces": "vieja"}})
-        candidatas, _ = wake.sesiones_para_reap(
+        wake._registro().save(self.root, {"PM-x": {"id": "otra", "replaces": "vieja"}})
+        candidatas, _ = wake._sesiones_para_reap(
             self.db, 1000, 10**12, 60_000, root=self.root)
         self.assertIn("vieja", candidatas)
 
@@ -126,8 +126,8 @@ class IncrementalTest(BaseReap):
         """
         for i in range(8):
             self.sesion(f"dev-viejo-{i}", upd=100)
-        wake.pm_sessions.save(self.root, {"PM-x": {"id": "otra"}})
-        candidatas, max_upd = wake.sesiones_para_reap(
+        wake._registro().save(self.root, {"PM-x": {"id": "otra"}})
+        candidatas, max_upd = wake._sesiones_para_reap(
             self.db, cursor_ms=1000, ahora_ms=10**12, inactividad_ms=3_600_000,
             root=self.root)
         self.assertEqual(candidatas, set())
@@ -136,7 +136,7 @@ class IncrementalTest(BaseReap):
         contador = ContadorDB(self.db)
         barrido.CANDIDATAS_REAP[self.root] = candidatas
         try:
-            sids = wake.find_all_sessions(contador, self.root, "PM-x")
+            sids = wake._find_all_sessions(contador, self.root, "PM-x")
         finally:
             barrido.CANDIDATAS_REAP.pop(self.root, None)
         self.assertEqual(sids, [])
@@ -145,15 +145,15 @@ class IncrementalTest(BaseReap):
     def test_reap_completo_no_consulta_mensajes_de_viejas(self):
         for i in range(5):
             self.sesion(f"vieja-{i}", upd=100)
-        wake.pm_sessions.save(
+        wake._registro().save(
             self.root, {f"PM-{i}": {"id": f"vieja-{i}"} for i in range(5)})
         wake._cursor_guardar(self.root, {os.path.abspath(self.root): 1000.0})
         contador = ContadorDB(self.db)
 
         def correr():
-            wake.find_all_sessions(contador, self.root, "PM-x")
+            wake._find_all_sessions(contador, self.root, "PM-x")
 
-        resultado = wake.ciclo_incremental(
+        resultado = wake._ciclo_incremental(
             self.project, self.root, db_path=self.db_path, ahora=1_000_000.0,
             correr=correr, avisar=lambda *a, **k: None)
         self.assertEqual(resultado["sesiones"], 0)
@@ -164,7 +164,7 @@ class IncrementalTest(BaseReap):
         self.sesion("vieja", upd=100)
         self.sesion("nueva", upd=2000)
         self.sesion("en-ventana", upd=100, idle=900_000 - 1000)
-        candidatas, max_upd = wake.sesiones_para_reap(
+        candidatas, max_upd = wake._sesiones_para_reap(
             self.db, cursor_ms=1000, ahora_ms=900_000, inactividad_ms=60_000)
         self.assertIn("nueva", candidatas)
         self.assertIn("en-ventana", candidatas)
@@ -174,7 +174,7 @@ class IncrementalTest(BaseReap):
         contador = ContadorDB(self.db)
         barrido.CANDIDATAS_REAP[self.root] = {"nueva"}
         try:
-            wake.find_all_sessions(contador, self.root, "PM-x")
+            wake._find_all_sessions(contador, self.root, "PM-x")
         finally:
             barrido.CANDIDATAS_REAP.pop(self.root, None)
         self.assertTrue([s for s in contador.sql if "session_message" in s])
@@ -194,11 +194,11 @@ class DestinoTest(BaseReap):
                        "directory": os.path.realpath(self.wt)}, f)
 
     def test_worktree_resuelve_al_repo_principal(self):
-        self.assertEqual(wake.repo_principal(self.wt, self.root), self.project)
+        self.assertEqual(wake._repo_principal(self.wt, self.root), self.project)
 
     def test_worktree_sin_metadata_se_deduce_del_gitdir(self):
         os.remove(os.path.join(self.gitdir, "scrum-dev.json"))
-        self.assertEqual(wake.repo_principal(self.wt, self.root), self.project)
+        self.assertEqual(wake._repo_principal(self.wt, self.root), self.project)
 
     def test_repo_ajeno_al_buzon_se_rechaza_con_mensaje(self):
         otro = os.path.join(self.tmp.name, "otro")
@@ -209,7 +209,7 @@ class DestinoTest(BaseReap):
             json.dump({"id": "x", "project": otro, "gestion": otro,
                        "directory": os.path.realpath(self.wt)}, f)
         with self.assertRaises(SystemExit) as ctx:
-            wake.repo_principal(self.wt, self.root)
+            wake._repo_principal(self.wt, self.root)
         self.assertIn("no es el repo registrado del buzón", str(ctx.exception))
 
 class ObservableTest(BaseReap):
@@ -241,7 +241,7 @@ class ObservableTest(BaseReap):
     def test_una_pasada_simulada_de_31s_dispara_el_aviso(self):
         vistos = []
         with mock.patch.object(wake.time, "monotonic", side_effect=[0.0, 31.0]):
-            resultado = wake.ciclo_incremental(
+            resultado = wake._ciclo_incremental(
                 self.project, self.root, db_path=self.db_path, ahora=1000.0,
                 correr=lambda: None, avisar=lambda *a, **k: vistos.append(a) or "aviso")
         self.assertEqual(resultado["duracion_s"], 31.0)

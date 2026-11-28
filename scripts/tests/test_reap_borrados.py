@@ -230,10 +230,10 @@ class BorradosTest(unittest.TestCase):
                        (sid, "assistant", t, json.dumps({"content": [{"type": "text",
                                                                        "text": "ok"}]})))
         db.commit()
-        wake.pm_sessions.save(self.root, {"PM-a": {"id": "ses_nueva"}})
+        wake._registro().save(self.root, {"PM-a": {"id": "ses_nueva"}})
         rows = wake._read_rows(db)
-        self.assertEqual(wake.find_all_sessions(db, self.root, "PM-a"),
-                         wake.find_all_sessions(db, self.root, "PM-a", _rows=rows, _ident={}))
+        self.assertEqual(wake._find_all_sessions(db, self.root, "PM-a"),
+                         wake._find_all_sessions(db, self.root, "PM-a", _rows=rows, _ident={}))
         db.close()
 
     def test_en_seco_no_borra(self):

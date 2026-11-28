@@ -54,6 +54,7 @@ class CwdNeutroTest(unittest.TestCase):
         self.gest = base / "gestion"       # raíz de la gestión, estable
         self.dev.mkdir()
         self.gest.mkdir()
+        (self.gest / ".sesiones").mkdir()  # la raíz existe antes de `asegurar`
         anterior = os.getcwd()
         os.chdir(self.dev)                 # el llamador corre dentro del worktree
         self.addCleanup(os.chdir, anterior)

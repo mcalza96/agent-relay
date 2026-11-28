@@ -18,6 +18,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
+
+class _PuertoReconcilia:
+    """Doble del puerto: la reconciliación ya no es un atributo inyectado."""
+
+    def _reconcile_claims(self, root, db_path=None):
+        return None
+
 from pathlib import Path
 from unittest import mock
 
@@ -41,7 +49,7 @@ try:
 except SystemExit:
     pass
 import lanzar
-print(lanzar is sys.modules["lanzar_nucleo"], lanzar.PROPIO)
+print(hasattr(lanzar, "_puerto_lecturas"), lanzar.PROPIO)
 """
 
 # Núcleo cargado como `lanzar_nucleo` SIN la línea del adapter. Si
@@ -126,7 +134,7 @@ class CupoLlenoRastroTest(unittest.TestCase):
             mock.patch.object(
                 wake_nucleo, "vivos_en",
                 side_effect=lambda root, **kw: (len(self.entradas), self.entradas)),
-            mock.patch.object(lanzar, "_reconcile_claims", return_value=None),
+            mock.patch.object(lanzar, "_puerto_lecturas", return_value=_PuertoReconcilia()),
             mock.patch.object(
                 wake_nucleo, "estado_pedido",
                 side_effect=lambda e, root, db_path=None, puerto=None, pedidos=None: self.estados[e["id"]]),

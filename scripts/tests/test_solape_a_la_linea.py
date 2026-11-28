@@ -47,8 +47,9 @@ class SolapeALaLineaTest(unittest.TestCase):
         return (f"| {ticket} algo | {lane} | {dep} | {estado} | - | - | "
                 f"{self.hace(60)} |\n")
 
-    def ticket(self, ticket, archivos):
-        cuerpo = f"# {ticket}\n\n## Files\n\n" + "".join(f"- `{a}`\n" for a in archivos)
+    def ticket(self, ticket, archivos, linea=None):
+        cabecera = f"# {ticket}\n\n" + (f"**Línea:** {linea}\n\n" if linea else "")
+        cuerpo = cabecera + "## Files\n\n" + "".join(f"- `{a}`\n" for a in archivos)
         with open(os.path.join(self.gestion, "epic-Q", "tickets", ticket + ".md"),
                   "w", encoding="utf-8") as f:
             f.write(cuerpo)
@@ -80,17 +81,17 @@ class SolapeALaLineaTest(unittest.TestCase):
     def por_ticket(self):
         return {r["ticket"]: r for r in lanzables.lanzables(self.gestion)}
 
-    def escenario_una_linea(self, integrada):
+    def escenario_una_linea(self, integrada, linea_t2=None):
         self.filas([self.fila("T1", "pm/a"), self.fila("T2", "pm/b")])
         self.ticket("T1", ["scripts/x.py"])
-        self.ticket("T2", ["scripts/x.py"])
+        self.ticket("T2", ["scripts/x.py"], linea=linea_t2)
         self.linea("a", pm="PM-a")
         self.pedido("ped-t1", "T1", "a", integrada=integrada)
 
     # --- 1: rojo sin el fix, verde con él ---
 
     def test_integrado_en_una_linea_se_encola_en_ella_con_su_dueno(self):
-        self.escenario_una_linea(integrada=True)
+        self.escenario_una_linea(integrada=True, linea_t2="a")
         t2 = self.por_ticket()["T2"]
         self.assertIsNone(t2["motivo"])
         self.assertEqual(t2["pm"], "PM-a")   # la fila decía PM-b
@@ -133,7 +134,7 @@ class SolapeALaLineaTest(unittest.TestCase):
 
     def test_sin_choque_conserva_pm_y_linea(self):
         self.filas([self.fila("T2", "pm/b")])
-        self.ticket("T2", ["scripts/z.py"])
+        self.ticket("T2", ["scripts/z.py"], linea="b")
         self.linea("a", pm="PM-a")
         self.linea("b", pm="PM-b")
         t2 = self.por_ticket()["T2"]
@@ -144,7 +145,7 @@ class SolapeALaLineaTest(unittest.TestCase):
     # --- 6: el caso «espera» es el mismo caso integrado después ---
 
     def test_integrar_desbloquea_en_la_misma_funcion(self):
-        self.escenario_una_linea(integrada=False)
+        self.escenario_una_linea(integrada=False, linea_t2="a")
         self.assertEqual(self.por_ticket()["T2"]["motivo"],
                          "espera a T1 en la línea a")
         self.pedido("ped-t1", "T1", "a", integrada=True)  # sobreescribe el recibo
@@ -155,7 +156,7 @@ class SolapeALaLineaTest(unittest.TestCase):
     # --- 7: el aviso de oportunidades muestra PM y línea de destino ---
 
     def test_aviso_muestra_comando_con_pm_y_linea_destino(self):
-        self.escenario_una_linea(integrada=True)
+        self.escenario_una_linea(integrada=True, linea_t2="a")
         lineas, _ = inbox.diagnostico(self.root, today=HOY)
         candidatas = [l for l in lineas if "lanzable: T2" in l]
         self.assertEqual(len(candidatas), 1)

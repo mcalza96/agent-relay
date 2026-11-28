@@ -155,23 +155,31 @@ def _avisar_cumplidas(root: str, fila: dict, enviar=None) -> bool:
     return True
 
 
-def _archivos_ticket(gestion: str, ticket: str) -> tuple[bool, set[str]]:
-    """(encontrado, rutas en backticks de la seccion Files del ticket).
+_LINEA_DECLARADA_RE = re.compile(r"\*\*Línea:\*\*\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
+
+
+def _datos_ticket(gestion: str, ticket: str) -> tuple[bool, set[str], str | None]:
+    """(encontrado, Files, `**Línea:**` de la cabecera), en una sola lectura.
 
     Sin archivos declarados = conjunto vacio (no se adivina). NO se infiere nada
     de la prosa: solo backticks con `/` dentro de `## Files`, más el que abre
     un ítem (p. ej. `.scrum.toml`): un archivo de la raíz no tiene `/` (M-4268, M-4277).
+    Sin `**Línea:**`, línea None: la PR es por pedido, no por defecto en la línea del PM.
     """
     rutas = sorted(glob.glob(os.path.join(gestion, "epic-*", "tickets", ticket + ".md")))
     if not rutas:
-        return False, set()
+        return False, set(), None
     try:
         with open(rutas[0], encoding="utf-8") as f:
             texto = f.read()
     except OSError:
-        return False, set()
-    dentro, archivos = False, set()
+        return False, set(), None
+    dentro, archivos, declarada = False, set(), None
     for linea in texto.splitlines():
+        if declarada is None:
+            m = _LINEA_DECLARADA_RE.search(linea)
+            if m:
+                declarada = m.group(1)
         if re.match(r"##\s+Files\b", linea):
             dentro = True
             continue
@@ -182,7 +190,32 @@ def _archivos_ticket(gestion: str, ticket: str) -> tuple[bool, set[str]]:
             for m in re.findall(r"`([^`]+)`", linea):
                 if "/" in m or (primero and m == primero.group(1)):
                     archivos.add(m.strip())
-    return True, archivos
+    return True, archivos, declarada
+
+
+def _archivos_ticket(gestion: str, ticket: str) -> tuple[bool, set[str]]:
+    """Solo Files, para los llamadores que no necesitan la línea declarada."""
+    return _datos_ticket(gestion, ticket)[:2]
+
+
+def _linea_ticket(gestion: str, ticket: str) -> str | None:
+    """La línea que el ticket declara; None si no la declara."""
+    return _datos_ticket(gestion, ticket)[2]
+
+
+def exigir_sesion_pm(root: str, pm: str, project: str) -> None:
+    """Un PM sin sesión registrada se crea la suya; antes lo frenaba `open_line`.
+
+    Con PR por pedido `lanzar` ya no abre la línea del PM, así que el candado de
+    identidad se mantiene aquí, en el mismo camino que antes llegaba a `open_line`.
+    """
+    registrados = pm_sessions.registry(root)
+    if not registrados or pm in registrados:
+        return  # sin registro de sesiones no hay identidad que exigir
+    import relay  # perezoso: relay importa inbox
+    alta = relay.cita_para(project, "wake", "--pm", root, pm, "--repo", project)
+    raise ValueError(f"{pm} no tiene sesión registrada en {os.path.join(root, pm_sessions.REGISTRY)}. "
+                     f"Créala tú, no se le pide al dueño: {alta}")
 
 
 def _diff_linea(linea: dict) -> set[str]:
@@ -327,7 +360,7 @@ def _evaluar_sin_cupo(gestion: str) -> list[dict]:
 def _evaluar_con_indice(gestion: str, indice) -> list[dict]:
     """El cuerpo de `_evaluar_sin_cupo` sobre el índice ya construido."""
     from inbox import (_empieza, _estado, _filas_status, _lineas_abiertas,
-                       mailboxes)  # perezoso: inbox importa lanzables
+                       mailboxes, pedido_abierto)  # perezoso: inbox importa lanzables
     from pr_watch import pedidos_vivos_por_linea  # perezoso: pr_watch importa inbox, que importa lanzables
     root = os.path.join(gestion, "inbox")
     registros = indice.lanzamientos  # una sola lectura del log para toda la pasada
@@ -368,13 +401,41 @@ def _evaluar_con_indice(gestion: str, indice) -> list[dict]:
                 solape.setdefault(archivo, {}).setdefault(nombre, set())
     integrados = {nombre: _integrados_en_linea(root, por_ticket, [nombre], indice)
                   for nombre in duenos}
+    # SOLAPE-SIN-LINEA: la MISMA tabla de solape, con una fuente más. Un pedido
+    # vivo SIN línea bloquea sus Files hasta cerrarse. Se alimenta de los
+    # registros ya leídos con el MISMO predicado de `pedidos_vivos_por_linea`:
+    # un pedido con línea ya está en `solape`, y uno con recibo final o dev
+    # muerto no bloquea. Así no se cuenta dos veces ni se reabren los recibos.
+    from dw.nucleo import FINAL  # perezoso: dw.nucleo no importa lanzables
+    from wake_nucleo import estado_pedido, vivo_para  # perezoso: wake_nucleo importa inbox
+    recibos_idx = {pid: datos for entradas in indice.por_ticket.values()
+                   for pid, datos, _ in entradas}
+    sin_linea: dict[str, set[str]] = {}
+    for entry in registros:
+        if entry.get("linea"):
+            continue
+        pid = entry.get("id")
+        if not pid:
+            continue  # sin id no hay pedido que identificar como bloqueante
+        recibo = recibos_idx.get(pid)
+        if recibo is not None:
+            # Con PR abierta el trabajo ya salió del vuelo: la integra `mergear`,
+            # no frena al candidato (PR-SIN-LINEA-ABIERTA-YA-NO-FRENA).
+            if recibo.get("status") in FINAL or recibo.get("pr"):
+                continue
+        elif not vivo_para(estado_pedido(entry, root), cupo=True):
+            continue
+        otro = entry.get("ticket")
+        if otro:
+            for archivo in _archivos_ticket(gestion, otro)[1]:
+                sin_linea.setdefault(archivo, set()).add(otro)
 
     resultado = []
     for t in sorted(t for t, cs in por_ticket.items()
                     if any(_empieza(_estado(c), "open", "pending") for _, c in cs)):
         celdas = next(c for _, c in por_ticket[t]
                       if _empieza(_estado(c), "open", "pending"))
-        _, archivos = _archivos_ticket(gestion, t)
+        _, archivos, declarada = _datos_ticket(gestion, t)
         pm = _pm_de_lane(celdas[1] if len(celdas) > 1 else "", pms)
         linea = next((n for n, d in sorted(duenos.items()) if d == pm), None)
         motivo = None
@@ -385,7 +446,6 @@ def _evaluar_con_indice(gestion: str, indice) -> list[dict]:
         elif NO_LANZAR_RE.search(" ".join(celdas)):
             motivo = "marca «NO lanzar»"
         else:
-            from inbox import pedido_abierto  # perezoso: inbox importa lanzables
             abierto = pedido_abierto(root, t, registros=registros)
             if abierto:
                 motivo = f"pedido abierto: {abierto}"
@@ -401,7 +461,7 @@ def _evaluar_con_indice(gestion: str, indice) -> list[dict]:
                 pendientes, cumplidas, aviso = _hitos(
                     gestion, celdas, por_ticket, cerradas_aqui, root)
                 rechazo = _congelado(gestion, archivos, t)
-                choque = sorted(archivos & set(solape))
+                choque = sorted(archivos & (set(solape) | set(sin_linea)))
                 if siguiente and not anterior:
                     motivo = "parte anterior sin integrar: " + siguiente
                 elif deps:
@@ -411,20 +471,25 @@ def _evaluar_con_indice(gestion: str, indice) -> list[dict]:
                 elif rechazo:
                     motivo = rechazo
                 elif choque:
-                    por_linea: dict[str, set[str]] = {}
+                    por_linea: dict[str | None, set[str]] = {}
                     for a in choque:
-                        for nombre, ts in solape[a].items():
+                        for nombre, ts in solape.get(a, {}).items():
                             por_linea.setdefault(nombre, set()).update(ts)
+                        for otro in sin_linea.get(a, ()):
+                            por_linea.setdefault(None, set()).add(otro)
                     if len(por_linea) > 1:
-                        motivo = "solapa en líneas abiertas " + ", ".join(sorted(por_linea))
+                        nombres = [n if n is not None else "sin línea"
+                                   for n in sorted(por_linea, key=lambda n: (n is None, str(n)))]
+                        motivo = "solapa en líneas abiertas " + ", ".join(nombres)
                     else:
                         nombre = next(iter(por_linea))
-                        espera = sorted(por_linea[nombre] - integrados[nombre])
+                        espera = sorted(por_linea[nombre] - integrados.get(nombre, set()))
                         if espera:
-                            motivo = f"espera a {espera[0]} en la línea {nombre}"
-                        elif _linea_llena(root, nombre):
+                            motivo = (f"espera a {espera[0]}" if nombre is None
+                                      else f"espera a {espera[0]} en la línea {nombre}")
+                        elif nombre is not None and _linea_llena(root, nombre):
                             motivo = f"línea {nombre} llena"
-                        else:
+                        elif nombre is not None:
                             # El archivo decide la línea: se encola en ella aunque
                             # la fila diga otro PM.
                             pm = duenos.get(nombre) or pm
@@ -432,7 +497,7 @@ def _evaluar_con_indice(gestion: str, indice) -> list[dict]:
                 elif not archivos:
                     motivo = "sin archivos declarados"
         resultado.append({"ticket": t, "pm": pm, "files": sorted(archivos),
-                          "motivo": motivo, "linea": linea,
+                          "motivo": motivo, "linea": declarada,
                           "avisar": aviso if motivo is None else None,
                           "cumplidas": cumplidas if motivo is None else [],
                           "alertas": _alertas_margen(repo, topes, archivos)})

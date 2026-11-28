@@ -93,9 +93,9 @@ class FocoUnaEntradaTest(unittest.TestCase):
         wake = modulo_repo("wake", ruta_wake, "candado_wake")
         db = mock.MagicMock()
         db.execute.return_value.fetchone.return_value = None  # sesión nueva
-        with mock.patch.object(wake.focus, "con_foco", return_value="DEL-RELAY") as comun, \
-                mock.patch.object(wake.wake_nucleo, "dispatch", return_value=True) as nucleo:
-            self.assertTrue(wake.dispatch(db, "/root/inbox", "PM-x", "sid", "aviso",
+        with mock.patch.object(wake._focus(), "con_foco", return_value="DEL-RELAY") as comun, \
+                mock.patch.object(wake._nucleo(), "dispatch", return_value=True) as nucleo:
+            self.assertTrue(wake._dispatch(db, "/root/inbox", "PM-x", "sid", "aviso",
                                           lambda sid, texto: True))
             preparar = nucleo.call_args.kwargs["preparar"]
             self.assertIn("DEL-RELAY", preparar("aviso"))

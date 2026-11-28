@@ -1,56 +1,11 @@
 #!/usr/bin/env python3
-"""Wake an idle opencode PM when its mailbox gets a message (see references/inbox.md).
+"""Driver opencode del despertar: lectura de su base y entrega del aviso.
 
-    wake.py inbox/ PM-ui         run by the opencode plugin (inbox.js) when a mailbox changes
-    wake.py --reap <repo>        run every minute by inbox.js: tells each PM that a dev of theirs
-                                 finished, unless the dev already wrote to them (avisar_terminados)
-    wake.py --pm <inbox> [buzón [--adoptar ID | --repo REPO] [--reemplazar ID]]
-    wake.py --activos <repo> [min]  the sessions with real activity in the last min minutes
-                                 (default 10): the only evidence that someone is working
-    wake.py --instala-barrido <repo>  deja el job launchd del barrido del proyecto (cada 300 s)
-
---reap takes only the app repo; the plain form also takes the mailbox folder. From the
-repo (a folder with .git) the mailbox
-is found with gestion.inbox_root, so a launchd job never hard-codes where the mailbox lives. Why
-(2026-11-05): ORDEN-4 moved inbox/ to gestion/inbox/ and the sweep, still pointing at the old
-path, recreated inbox/ at the root: nobody woke for an hour and its alarms went unread.
-
-PO and PM mailboxes use their registered OpenCode session. Earlier mailbox reads provide
-candidates for adoption. The running service accepts a prompt only for the registered ID.
-
-- No cap on wakes (owner, 2026-11-04: «quita el límite de despertares»). The busy check is what keeps a
-  session from being flooded: a busy session gets nothing (one `busy: <sid>` line and out, no wait); when it stops, the next
-  pass carries every unread message, including those that arrived while it worked.
-- One waker per PM at a time (a lock). It loops while new unread ids keep arriving, and never wakes
-  for an id an earlier wake already announced (the log says which): a PM that read a message and
-  is waiting on someone is left alone, and acks, which also change the mailbox, wake nobody.
-- No session found, a busy session (launch and finish: the retry is left to the next pass,
-  owner 2026-11-24), or no unread left: it logs and stops. `inbox.py check` still catches what nobody read.
-
-- A session whose last turn ended in an error (`outcome: failed` in opencode) is reported to the PO's
-  mailbox, once per failed turn, and the sweep stops nudging it. Why: on 2026-11-02 two PMs had
-  failed every wake for hours (the provider rejected their history with a 400) while the log said
-  "woke" and "nudged", and 11 messages sat unread with nobody knowing.
-
-- No mailbox waits on a timer: an idle session wakes at once, whatever the tag. Why (owner,
-  2026-11-05, «vamos» to «que le lleguen cuando esté detenido en vez de cada 2 minutos»): a
-  120 s debounce kept an idle PO waiting; on 12:31 it sat stopped 79 s with M-1331 unread. It
-  replaced D-282's 10-minute hold of avisos, which made PMs' [listo] wait 222 minutes in all on
-  2026-11-04. What arrives during a turn is carried by the next pass.
-
-Every decision is one line in inbox/.wakes.log.
-
-The sweep exists because a PM that ends its turn sleeps until a message arrives, even with free
-dev slots and launchable tickets. For every PM-* mailbox it nudges the PM's session once per idle
-stretch: idle for more than the idle threshold and less than the stale one
-(umbrales; older is a retired PM), and its last turn was
-not already a nudge, so a PM that answered "nothing to do" is not nudged again until something else
-happens in its session.
-
-The sweep then runs `stale_worktrees.py <repo> --reap` on the app repo (DoD 9):
-worktrees with no git activity for a day go, saved first as `conserva/wt-<name>` when they hold
-work, and agent postgres with no client go down. Each line it prints is logged. Last it archives old read mail and old wake lines. STATUS/focus move only through
-manual `scripts/archivar.py <repo> --tableros`, without concurrent editors.
+FRONTERA-CERO-OPENCODE: la política y las rutas públicas viven en el núcleo
+(`scripts/wake_nucleo.py`, `scripts/wake.py`); aquí solo quedan privadas las
+lecturas de la base y el envío. Un turno ocupado recibe el retry en la pasada
+siguiente; una sesión con error se avisa al PO una sola vez. Cada decisión va
+a `.wakes.log`. El barrido y el reap los decide el núcleo por el puerto.
 """
 from __future__ import annotations
 
@@ -68,19 +23,35 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
-import barrido  # noqa: E402
-import costo_fondo  # noqa: E402
-import focus  # noqa: E402
-import gestion  # noqa: E402
-import inbox  # noqa: E402
-import pr_watch  # noqa: E402
-import pm_sessions  # noqa: E402
-import roles  # noqa: E402
-import stale_worktrees  # noqa: E402
-import despertar_nucleo as nucleo  # noqa: E402
-import umbrales  # noqa: E402
-import vigilar  # noqa: E402
-import wake_nucleo  # noqa: E402
+import harness as puerto  # noqa: E402  (unico modulo de scripts/ permitido)
+
+# FRONTERA-CERO-OPENCODE: los modulos neutrales llegan por el puerto; este
+# driver solo lee su base y entrega avisos. Sin imports de scripts/.
+_EXTRA = None
+
+
+def _ctx() -> dict:
+    global _EXTRA
+    if _EXTRA is None:
+        _EXTRA = puerto.contexto(None)["numeros"]["_extra"]
+    return _EXTRA
+
+
+def _barrido(): return _ctx()["barrido"]
+def _focus(): return _ctx()["focus"]
+def _gestion(): return _ctx()["gestion"]
+def _buzon(): return _ctx()["inbox"]
+def _registro(): return _ctx()["pm_sessions"]
+def _pr_watch(): return _ctx()["pr_watch"]
+def _roles(): return _ctx()["roles"]
+def _stale(): return _ctx()["stale_worktrees"]
+def _nucleo(): return _ctx()["nucleo"]
+def _dw_nucleo(): return _ctx()["dw_nucleo"]
+def _umbrales(): return _ctx()["umbrales"]
+def _vigilar(): return _ctx()["vigilar"]
+
+
+nucleo = _ctx()["despertar_nucleo"]  # noqa: E402
 
 # Los umbrales de tiempo viven en scripts/umbrales.py (defaults globales) con
 # ajuste por proyecto en <gestion>/umbrales.json; aqui solo se leen.
@@ -107,23 +78,6 @@ def _db(db_path: str | None = None) -> sqlite3.Connection:
     db.set_progress_handler(_progreso, PASO_DB)
     return db
 
-# COSTO-FONDO: esquema mínimo del fixture de `scripts/costo_fondo.py medir`.
-# Vive en el driver (no en el núcleo) para que scripts/ no nombre el harness.
-ESQUEMA_FIXTURE = (
-    "create table session_v2 (id text, parent_id text, title text, directory text,"
-    " time_archived int, time_busy int, time_idle int, time_created int,"
-    " time_updated int);"
-    "create table session_message (session_id text, type text, time_created int,"
-    " time_updated int, data text);")
-
-
-def crear_db_fixture(path: str) -> None:
-    """Crea el .db vacío del fixture de medición con el esquema mínimo."""
-    db = sqlite3.connect(path)
-    db.executescript(ESQUEMA_FIXTURE)
-    db.commit()
-    db.close()
-
 NUDGE_MARK = "Barrido automático"
 PAUSE_NUDGE = (NUDGE_MARK + ": la pausa sigue activa ({ticket}) y {pm} es su dueño: lleva {minutes} "
                "min sin actividad. Nadie más puede trabajar hasta que la quites. Avanza el paso "
@@ -137,9 +91,9 @@ NUDGE = (NUDGE_MARK + ": {pm} lleva {minutes} min sin actividad. Relee tu STATUS
 # Cada cuánto corre el barrido instalado (BARRIDO-SIN-CHECK, alcance 3): 300 s,
 # igual que el job operativo cl.jitdata.<repo>.sweep.
 
-commands = inbox.commands  # el parseo vive en inbox.py; wake lo reusa sin duplicarlo
-message_text = inbox.texto_usuario
-plain = inbox.plain  # la normalización vive en inbox.py; wake la reusa sin duplicarla
+commands = _buzon().commands  # el parseo vive en inbox.py; wake lo reusa sin duplicarlo
+message_text = _buzon().texto_usuario
+plain = _buzon().plain  # la normalización vive en inbox.py; wake la reusa sin duplicarla
 
 # La identidad se lee aquí, en el adapter: la base es propia de este harness y
 # el núcleo solo consume lo que el puerto entrega (sin consultas a la base).
@@ -191,7 +145,7 @@ def _identidad(db: sqlite3.Connection, sid: str, cache: dict | None) -> tuple:
         cache[sid] = ident
     return ident
 
-def find_all_sessions(db: sqlite3.Connection, root: str, pm: str, _rows=None,
+def _find_all_sessions(db: sqlite3.Connection, root: str, pm: str, _rows=None,
                       _ident: dict | None = None) -> list[str]:
     """Todas las sesiones que cumplen la regla de find_session, de nueva a vieja.
 
@@ -202,7 +156,7 @@ def find_all_sessions(db: sqlite3.Connection, root: str, pm: str, _rows=None,
     read = re.compile(r"(?:inbox\.py|relay(?:\.py|\.pyz)?\s+inbox)\s+read\s+(\S+)\s+" + re.escape(pm) + r"(?![\w.-])")
     real = os.path.realpath(root)
     out: list[str] = []
-    candidatas = barrido.CANDIDATAS_REAP.get(root)
+    candidatas = _barrido().CANDIDATAS_REAP.get(root)
     likes = (f"%inbox.py read %{pm}%", f"%relay.py inbox read %{pm}%",
              f"%relay.pyz inbox read %{pm}%", f"%relay inbox read %{pm}%")
     if candidatas is not None:
@@ -254,26 +208,26 @@ def find_all_sessions(db: sqlite3.Connection, root: str, pm: str, _rows=None,
                 path = os.path.join(cwd, os.path.expanduser(path.strip("'\"")))
                 # the mailbox itself, its repo, or a path from before the mailbox moved: on
                 # 2026-11-05 PMs that had read portafolio/gestion/inbox never woke after the move
-                named = inbox.named_mailbox(path)
+                named = _buzon().named_mailbox(path)
                 if real == os.path.realpath(path) or (named and real == os.path.realpath(named)):
                     out.append(sid)
                     break
     return out
 
-def find_session(db: sqlite3.Connection, root: str, pm: str) -> str | None:
-    if pm_sessions.managed(pm):
-        return pm_sessions.current(db, root, plain(pm))
-    sids = find_all_sessions(db, root, pm)
+def _find_session(db: sqlite3.Connection, root: str, pm: str) -> str | None:
+    if _registro().managed(pm):
+        return _registro().current(db, root, plain(pm))
+    sids = _find_all_sessions(db, root, pm)
     return sids[0] if sids else None
 
-def idle_since(db: sqlite3.Connection, sid: str) -> int:
+def _idle_since(db: sqlite3.Connection, sid: str) -> int:
     return db.execute("select time_idle from session_v2 where id = ?", (sid,)).fetchone()[0] or 0
 
-def busy(db: sqlite3.Connection, sid: str) -> bool:
+def _busy(db: sqlite3.Connection, sid: str) -> bool:
     b, i = db.execute("select time_busy, time_idle from session_v2 where id = ?", (sid,)).fetchone()
     return (b or 0) > (i or 0)
 
-def failed_turn(db: sqlite3.Connection, sid: str) -> tuple[float, str] | None:
+def _failed_turn(db: sqlite3.Connection, sid: str) -> tuple[float, str] | None:
     """(when, error) if the session's last turn ended in a failure, else None."""
     row = db.execute("select time_created, data from session_message where session_id = ?"
                      " and type = 'idle' order by time_created desc limit 1", (sid,)).fetchone()
@@ -286,36 +240,36 @@ def failed_turn(db: sqlite3.Connection, sid: str) -> tuple[float, str] | None:
     err = data.get("error") or {}
     return row[0], (err.get("message") if isinstance(err, dict) else str(err)) or "unknown error"
 
-def alert_failed(db: sqlite3.Connection, root: str, pm: str, sid: str) -> str | None:
+def _alert_failed(db: sqlite3.Connection, root: str, pm: str, sid: str) -> str | None:
     """Tell PO, once per failed turn, that pm's session fails when woken: waking it again would fail
     the same way, and nobody reads its mailbox until someone relaunches it."""
-    failed = failed_turn(db, sid)
+    failed = _failed_turn(db, sid)
     if not failed:
         return None
     mark = f"failed {sid} {failed[0]:.0f}"
     try:
-        with open(wake_nucleo.log_path(root), encoding="utf-8") as f:
+        with open(_nucleo().log_path(root), encoding="utf-8") as f:
             if any(mark in line for line in f):
                 return mark
     except FileNotFoundError:
         pass
-    wake_nucleo.log(root, pm, f"{mark}: {failed[1]}")
-    if pm == roles.po(root):
+    _nucleo().log(root, pm, f"{mark}: {failed[1]}")
+    if pm == _roles().po(root):
         # 2026-11-13..16: el PO caído se avisaba a sí mismo; cada aviso lo despertaba, el turno
         # volvía a fallar y dejó 673 «PO no responde» en su buzón. Queda en el log, nada más.
         return mark
-    unread = [m.id for m in inbox.messages(root, pm) if m.unread]
-    inbox.send(root, roles.po(root), "barrido",
+    unread = [m.id for m in _buzon().messages(root, pm) if m.unread]
+    _buzon().send(root, _roles().po(root), "barrido",
                f"[bloqueo] {pm} no responde: su sesión {sid} terminó su último turno con error ({failed[1]}). "
                f"Tiene {len(unread)} sin leer. Despertarla de nuevo falla igual: relánzalo en una "
                f"sesión registrada con wake.py --pm y --reemplazar {sid}.")
     return mark
 
-def opencode() -> str:
+def _opencode() -> str:
     return shutil.which("opencode") or os.path.expanduser("~/.opencode/bin/opencode")
 
-def last_prompt(db: sqlite3.Connection, sid: str) -> str:
-    return wake_nucleo.prompt_text(db.execute("select data from session_message where session_id = ?"
+def _last_prompt(db: sqlite3.Connection, sid: str) -> str:
+    return _nucleo().prompt_text(db.execute("select data from session_message where session_id = ?"
                                   " and type = 'user' order by time_created desc limit 1",
                                   (sid,)).fetchone())
 
@@ -327,7 +281,7 @@ def _ticket_from_prompt(db: sqlite3.Connection, sid: str) -> str | None:
     if m:
         return m.group(1)
     # fallback on raw prompt_text (json dumped)
-    raw = wake_nucleo.prompt_text(row) if row else ""
+    raw = _nucleo().prompt_text(row) if row else ""
     m2 = re.search(r"TO:\s*dev\s+([\w-]+)", raw, re.IGNORECASE)
     return m2.group(1) if m2 else None
 
@@ -373,19 +327,19 @@ def _has_inbox_send(db: sqlite3.Connection, sid: str, to: str | None = None) -> 
 def _has_delivery_evidence(db: sqlite3.Connection, sid: str, ticket: str | None,
                            repo: str, root: str) -> bool:
     """Delegación de la evidencia de entrega al núcleo."""
-    return wake_nucleo.evidencia_entrega(
+    return _nucleo().evidencia_entrega(
         sid, ticket, repo, root, lambda: _has_inbox_send(db, sid))
 
 def _resolve_pm(db: sqlite3.Connection, root: str, sid: str, title: str | None,
                 parent_id) -> str:
-    # 1) registro de lanzamiento (inbox/.lanzar/log), por el lector canónico
-    for e in inbox.launch_records(root):
+    # 1) registro de lanzamiento del buzón, por el lector canónico
+    for e in _buzon().launch_records(root):
         if e.get("session") == sid and e.get("pm"):
             return e["pm"]
     # 2) addressee del dev — solo si es PM/PO, no "dev"
     try:
         pm = _addressee(db, sid)
-        if pm and roles.es_pm(pm, root):
+        if pm and _roles().es_pm(pm, root):
             return pm
     except Exception:
         pass
@@ -393,7 +347,7 @@ def _resolve_pm(db: sqlite3.Connection, root: str, sid: str, title: str | None,
     if parent_id:
         try:
             pm2 = _addressee(db, parent_id)
-            if pm2 and roles.es_pm(pm2, root):
+            if pm2 and _roles().es_pm(pm2, root):
                 return pm2
         except Exception:
             pass
@@ -411,13 +365,13 @@ def _resolve_pm(db: sqlite3.Connection, root: str, sid: str, title: str | None,
     except Exception:
         pass
     # 5) inferir del ticket en STATUS
-    ticket = wake_nucleo._ticket_from_title(title) or _ticket_from_prompt(db, sid)
+    ticket = _nucleo()._ticket_from_title(title) or _ticket_from_prompt(db, sid)
     if ticket:
         gr = os.path.dirname(root)  # root is always <gestion>/inbox
-        return wake_nucleo.pm_de_ticket(gr, ticket) or roles.po(root)
-    return roles.po(root)
+        return _nucleo().pm_de_ticket(gr, ticket) or _roles().po(root)
+    return _roles().po(root)
 
-def repo_principal(arg: str, root: str | None = None) -> str:
+def _repo_principal(arg: str, root: str | None = None) -> str:
     """El reap corre en el checkout principal, nunca en un worktree de dev."""
     repo = os.path.abspath(arg)
     if not os.path.exists(os.path.join(repo, ".git")):
@@ -425,9 +379,8 @@ def repo_principal(arg: str, root: str | None = None) -> str:
     if os.path.isfile(os.path.join(repo, ".git")):
         project = None
         try:
-            from dw import nucleo as dw_nucleo
-            project = (dw_nucleo.metadata(repo) or {}).get("project")
-        except (ImportError, ValueError, OSError):
+            project = (_dw_nucleo().metadata(repo) or {}).get("project")
+        except (ValueError, OSError):
             pass
         if not project:
             try:
@@ -443,38 +396,38 @@ def repo_principal(arg: str, root: str | None = None) -> str:
             raise SystemExit(f"{arg}: worktree sin checkout principal registrado; "
                              "pásale el repo de la app declarado en .scrum.toml")
         repo = os.path.abspath(project)
-    if root is not None and gestion.declarada(repo) is not None:
-        if os.path.realpath(gestion.inbox_root(repo)) != os.path.realpath(root):
+    if root is not None and _gestion().declarada(repo) is not None:
+        if os.path.realpath(_gestion().inbox_root(repo)) != os.path.realpath(root):
             raise SystemExit(f"{repo}: no es el repo registrado del buzón {root} "
                              "(.scrum.toml apunta a otro inbox)")
     return repo
 
 
 # --- REAP-COSTO (P1): la politica vive en wake_nucleo; aqui solo la base -----
-REAP_DIR = wake_nucleo.REAP_DIR
-REAP_JSONL = wake_nucleo.REAP_JSONL
-REAP_CURSOR = wake_nucleo.REAP_CURSOR
+REAP_DIR = _nucleo().REAP_DIR
+REAP_JSONL = _nucleo().REAP_JSONL
+REAP_CURSOR = _nucleo().REAP_CURSOR
 
-_ruta_reap = wake_nucleo._ruta_reap
-_cursor_leer = wake_nucleo._cursor_leer
-_cursor_guardar = wake_nucleo._cursor_guardar
-_reap_ultima = wake_nucleo._reap_ultima
-_reap_registrar = wake_nucleo._reap_registrar
-_ex_pms_pendientes = wake_nucleo._ex_pms_pendientes
+_ruta_reap = _nucleo()._ruta_reap
+_cursor_leer = _nucleo()._cursor_leer
+_cursor_guardar = _nucleo()._cursor_guardar
+_reap_ultima = _nucleo()._reap_ultima
+_reap_registrar = _nucleo()._reap_registrar
+_ex_pms_pendientes = _nucleo()._ex_pms_pendientes
 
 
-def sesiones_para_reap(db, cursor_ms: float, ahora_ms: float,
+def _sesiones_para_reap(db, cursor_ms: float, ahora_ms: float,
                        inactividad_ms: float, root: str | None = None) -> tuple[set, float]:
     """Sesiones con mensajes nuevos, dentro de la ventana o ex-PM pendiente."""
     vigentes: set = set()
     ex_pms: set = set()
     if root:
         try:
-            vigentes = {e.get("id") for e in pm_sessions.registry(root).values()
+            vigentes = {e.get("id") for e in _registro().registry(root).values()
                         if isinstance(e, dict) and e.get("id")}
         except Exception:
             pass
-        ex_pms = wake_nucleo._ex_pms_pendientes(root)
+        ex_pms = _nucleo()._ex_pms_pendientes(root)
     base = ("select id, parent_id, {reloj}, time_busy, time_idle from session_v2"
             " where time_archived is null")
     try:
@@ -483,7 +436,7 @@ def sesiones_para_reap(db, cursor_ms: float, ahora_ms: float,
         filas = db.execute(base.format(reloj="time_created")).fetchall()
     candidatas: set = set()
     max_upd = cursor_ms
-    for sid, padre, upd, busy, idle in filas:
+    for sid, padre, upd, _busy, idle in filas:
         upd = upd or 0
         if upd > max_upd:
             max_upd = upd
@@ -493,13 +446,13 @@ def sesiones_para_reap(db, cursor_ms: float, ahora_ms: float,
         if root and padre is None and sid in ex_pms and sid not in vigentes:
             candidatas.add(sid)
             continue
-        marca = max(busy or 0, idle or 0)
+        marca = max(_busy or 0, idle or 0)
         if marca and ahora_ms - marca <= inactividad_ms:
             candidatas.add(sid)
     return candidatas, max_upd
 
 
-def ciclo_incremental(repo: str, root: str, correr, db_path: str = DB,
+def _ciclo_incremental(repo: str, root: str, correr, db_path: str = DB,
                       en_seco: bool = False, ahora: float | None = None,
                       registrar=None, avisar=None) -> dict:
     """Delegación al núcleo: este adapter entrega la lectura y el trabajo."""
@@ -512,43 +465,31 @@ def ciclo_incremental(repo: str, root: str, correr, db_path: str = DB,
         if db is None:
             return set(), cursor
         try:
-            return sesiones_para_reap(db, cursor, ahora_ms, inactividad_ms, root=root)
+            return _sesiones_para_reap(db, cursor, ahora_ms, inactividad_ms, root=root)
         finally:
             db.close()
 
-    return wake_nucleo.ciclo_incremental(
+    return _nucleo().ciclo_incremental(
         repo, root, correr, _seleccion, en_seco=en_seco, ahora=ahora,
         registrar=registrar, avisar=avisar)
 
 
-def detectar_terminados(repo: str, db_path: str = DB, en_seco: bool = False) -> list[str]:
-    """El sweep como respaldo del paso comun de deteccion de devs terminados.
+def _detectar_terminados(repo: str, db_path: str = DB, en_seco: bool = False) -> list[str]:
+    """Respaldo del paso común: comparte cursor, candado y dedup con el reap.
 
-    Comparte cursor (`reap-cursor.json` por buzon), candado (`_reap_try_lock`:
-    si el reap esta en curso vuelve [] sin repetir la lectura de historial) y
-    deduplicacion por buzon (`.aviso-dev`) con el `--reap`. Solo corre el paso
-    del nucleo contra el puerto; conserva sus tareas de mantenimiento el sweep.
-    Sin telemetria del reap (no escribe `reap.jsonl` ni avisa reap lento).
-
-    Filtros del adapter, todos sobre metadata y registro, antes de que el
-    nucleo lea historial: solo sesiones de lanzar/log de este buzon, dentro de
-    la ventana (`recent_ms`) y sin job en segundo plano fresco (el puerto trae
-    la tabla; fresco = espera su suite sin marcar, colgado = el nucleo avisa).
-    El nucleo decide cuando y a quien avisar, con su evidencia (commits de la
-    sesion, ultimo mensaje del turno, fila en reported o artefacto, candados
-    tocados y motivo colgado con el id del job); un envio fallido queda
-    pendiente y la proxima pasada lo reintenta.
+    El núcleo decide cuándo y a quién avisar, con su evidencia; aquí solo se
+    filtran las sesiones de este buzón dentro de la ventana y sin job fresco.
     """
-    root = gestion.inbox_root(repo)  # the app repo: its commits are where the candados live
+    root = _gestion().inbox_root(repo)  # the app repo: its commits are where the candados live
     if not os.path.exists(db_path) or not os.path.isdir(root):  # a stale root: never recreate it
         return []
-    candado = wake_nucleo._reap_try_lock(repo)
+    candado = _nucleo()._reap_try_lock(repo)
     if candado is None:
         return []  # el reap esta en curso: no se repite la lectura de historial
     try:
         ahora_s = time.time()
-        ahora_ms = ahora_s * umbrales.MS_POR_SEG
-        u = umbrales.leer(root)
+        ahora_ms = ahora_s * _umbrales().MS_POR_SEG
+        u = _umbrales().leer(root)
         buzon = os.path.abspath(root)
         cursor = _cursor_leer(root).get(buzon, 0)
         try:
@@ -556,25 +497,25 @@ def detectar_terminados(repo: str, db_path: str = DB, en_seco: bool = False) -> 
         except sqlite3.Error:
             return []
         try:
-            candidatas, max_upd = sesiones_para_reap(
+            candidatas, max_upd = _sesiones_para_reap(
                 db, cursor, ahora_ms,
-                u["inactividad_min"] * umbrales.SEG_POR_MIN * umbrales.MS_POR_SEG,
+                u["inactividad_min"] * _umbrales().SEG_POR_MIN * _umbrales().MS_POR_SEG,
                 root=root)
         finally:
             db.close()
         # Solo lanzamientos de este buzon (sin registro no se consulta historial:
         # un buzon nuevo nunca reclama devs de otro, como el reap incremental).
-        log_sids = {e["session"] for e in inbox.launch_records(root) if e.get("session")}
+        log_sids = {e["session"] for e in _buzon().launch_records(root) if e.get("session")}
         candidatas &= log_sids
         # Ya avisados: la dedup compartida evita repetir su historial.
-        candidatas -= inbox.devs_procesados(root)
+        candidatas -= _buzon().devs_procesados(root)
         if candidatas:
             try:
                 db = _db(db_path)
             except sqlite3.Error:
                 return []
             try:
-                marcas = {sid: (busy or 0, idle or 0) for sid, busy, idle in
+                marcas = {sid: (_busy or 0, idle or 0) for sid, _busy, idle in
                           db.execute("select id, time_busy, time_idle from session_v2"
                                      ).fetchall() if sid in candidatas}
             finally:
@@ -596,7 +537,7 @@ def detectar_terminados(repo: str, db_path: str = DB, en_seco: bool = False) -> 
                 if pend is not None and ahora_ms - (pend[1] or 0) <= u["job_tope_ms"]:
                     frescos.add(sid)
             candidatas -= frescos
-        lineas = wake_nucleo.detectar_terminados(h, root, candidatas=candidatas, en_seco=en_seco)
+        lineas = _nucleo().detectar_terminados(h, root, candidatas=candidatas, en_seco=en_seco)
         if not en_seco:
             todos = _cursor_leer(root)
             todos[buzon] = max_upd
@@ -604,11 +545,6 @@ def detectar_terminados(repo: str, db_path: str = DB, en_seco: bool = False) -> 
         return lineas
     finally:
         candado.close()
-
-
-def interrumpir_turno(sid: str):
-    """Corta el turno en curso de la sesión (verificado en runtime)."""
-    return pm_sessions.api(opencode(), "session.interrupt", sid)
 
 
 def _puerto_local(root: str, db_path: str | None = None):
@@ -639,20 +575,20 @@ def _borrar_sesion(sid: str, runner=None, archivo=None,
     if runner is not None:
         runner(sid)
         return
-    r = subprocess.run([opencode(), "session", "delete", sid],
+    r = subprocess.run([_opencode(), "session", "delete", sid],
                        capture_output=True, text=True)
     if r.returncode != 0:
         raise RuntimeError(((r.stderr or r.stdout) or f"exit {r.returncode}").strip())
 
 
-def sweep(repo: str, now: float | None = None, idle: float | None = None,
+def _sweep(repo: str, now: float | None = None, idle: float | None = None,
           stale: float | None = None, send=None) -> list[str]:
     """Nudge every idle PM once per idle stretch, then wake every registered
     PM mailbox with unread mail and a free session (M-117, like barrer).
 
     Returns one decision per PM with a session."""
-    root = gestion.inbox_root(repo)
-    u = umbrales.leer(root)
+    root = _gestion().inbox_root(repo)
+    u = _umbrales().leer(root)
     if idle is None:
         idle = u["idle_s"]
     if stale is None:
@@ -660,24 +596,24 @@ def sweep(repo: str, now: float | None = None, idle: float | None = None,
     pausa_idle = u["pausa_idle_s"]
     pausa_alerta = u["pausa_alerta_s"]
     if send is None:
-        send = send_prompt
+        send = _send_prompt
     now = time.time() if now is None else now
     done: list[str] = []
     # aviso de dev terminado: el paso comun como respaldo (mismo cursor,
     # candado y dedup que el --reap; el sweep conserva sus tareas).
     try:
-        done.extend(detectar_terminados(repo, DB))
+        done.extend(_detectar_terminados(repo, DB))
     except Exception:
         pass
-    paused = inbox.pause(root)
-    if paused and not paused["owner"] and wake_nucleo._once(root, f"pausa-sin-dueno {wake_nucleo._mtime(root, '.pausa')}"):
-        inbox.send(root, roles.po(root), "barrido", "[bloqueo] inbox/.pausa no dice quién la tiene: nadie "
+    paused = _buzon().pause(root)
+    if paused and not paused["owner"] and _nucleo()._once(root, f"pausa-sin-dueno {_nucleo()._mtime(root, '.pausa')}"):
+        _buzon().send(root, _roles().po(root), "barrido", "[bloqueo] inbox/.pausa no dice quién la tiene: nadie "
                    "vigila que avance. Escribe en su primera línea `<PM> <ticket>` o quítala.")
         done.append("pause without owner, the PO was told")
     db = _db()
     try:
-        for pm in inbox.mailboxes(root):
-            sid = pm.startswith("PM-") and find_session(db, root, pm)
+        for pm in _buzon().mailboxes(root):
+            sid = pm.startswith("PM-") and _find_session(db, root, pm)
             if not sid:
                 continue
             # Sin time_idle (nunca tuvo turno) el idle cuenta desde time_created:
@@ -687,41 +623,41 @@ def sweep(repo: str, now: float | None = None, idle: float | None = None,
             base_ms = (base[0] or base[1]) if base else None
             if not base_ms:
                 continue
-            idle_for = now - base_ms / umbrales.MS_POR_SEG
+            idle_for = now - base_ms / _umbrales().MS_POR_SEG
             owner = paused and pm == paused["owner"]
-            if busy(db, sid) or not (pausa_idle if owner else idle) <= idle_for <= (
+            if _busy(db, sid) or not (pausa_idle if owner else idle) <= idle_for <= (
                     float("inf") if owner else stale):
                 continue
-            if alert_failed(db, root, pm, sid):  # paused or not: a PM that cannot wake needs a new one
+            if _alert_failed(db, root, pm, sid):  # paused or not: a PM that cannot wake needs a new one
                 done.append(f"{pm} {sid}: its last turn failed, the PO was told")
                 continue
             if paused and not owner:
                 done.append(f"{pm} {sid}: paused ({paused['owner'] or 'no owner'})")
                 continue
-            if NUDGE_MARK in last_prompt(db, sid):
-                if owner and idle_for >= pausa_alerta and wake_nucleo._once(root, f"pausa-idle {sid} {idle_since(db, sid)}"):
-                    inbox.send(root, roles.po(root), "barrido",
+            if NUDGE_MARK in _last_prompt(db, sid):
+                if owner and idle_for >= pausa_alerta and _nucleo()._once(root, f"pausa-idle {sid} {_idle_since(db, sid)}"):
+                    _buzon().send(root, _roles().po(root), "barrido",
                                f"[bloqueo] Pausa activa ({paused['ticket']}) y su dueño {pm} lleva "
-                               f"{idle_for / umbrales.SEG_POR_MIN:.0f} min idle tras el empujón: nadie más puede "
+                               f"{idle_for / _umbrales().SEG_POR_MIN:.0f} min idle tras el empujón: nadie más puede "
                                f"trabajar. Revisa su sesión registrada {sid}.")
-                    wake_nucleo.log(root, pm, f"pause owner idle {idle_for / umbrales.SEG_POR_MIN:.0f} min, PO told")
+                    _nucleo().log(root, pm, f"pause owner idle {idle_for / _umbrales().SEG_POR_MIN:.0f} min, PO told")
                     done.append(f"{pm} {sid}: pause owner idle, the PO was told")
                     continue
                 done.append(f"{pm} {sid}: already nudged, waiting for news")
                 continue
             text = PAUSE_NUDGE if owner else NUDGE
-            if not dispatch(db, root, pm, sid,
-                            text.format(pm=pm, minutes=round(idle_for / umbrales.SEG_POR_MIN), ticket=(paused or {}).get("ticket")),
+            if not _dispatch(db, root, pm, sid,
+                            text.format(pm=pm, minutes=round(idle_for / _umbrales().SEG_POR_MIN), ticket=(paused or {}).get("ticket")),
                             send):
                 continue
-            wake_nucleo.log(root, pm, f"nudged {sid} after {idle_for / umbrales.SEG_POR_MIN:.0f} min idle")
-            done.append(f"{pm} {sid}: nudged after {idle_for / umbrales.SEG_POR_MIN:.0f} min idle")
+            _nucleo().log(root, pm, f"nudged {sid} after {idle_for / _umbrales().SEG_POR_MIN:.0f} min idle")
+            done.append(f"{pm} {sid}: nudged after {idle_for / _umbrales().SEG_POR_MIN:.0f} min idle")
         # DESPERTAR-SIN-ESPERA (M-117): tras el empuje de idles, despierta
         # los buzones registrados con no-leidos y sesion libre, como hace
         # barrer. run() reusa el bucle: busy deja linea y queda para el
         # siguiente ciclo; la sesion que no despierta hoy no se insiste en
         # esta pasada (sin registro o sin sesion: se salta en silencio).
-        for pm, entry in sorted(pm_sessions.registry(root).items()):
+        for pm, entry in sorted(_registro().registry(root).items()):
             if not pm.startswith("PM-"):
                 continue
             if (not isinstance(entry, dict) or entry.get("creating")
@@ -731,54 +667,54 @@ def sweep(repo: str, now: float | None = None, idle: float | None = None,
                 continue
             if paused and pm != paused["owner"]:
                 continue
-            if not any(m.unread for m in inbox.messages(root, pm)):
+            if not any(m.unread for m in _buzon().messages(root, pm)):
                 continue
-            sid = find_session(db, root, pm)
+            sid = _find_session(db, root, pm)
             if not sid:
                 continue
-            if alert_failed(db, root, pm, sid):
+            if _alert_failed(db, root, pm, sid):
                 done.append(f"{pm} {sid}: its last turn failed, the PO was told")
                 continue
-            done.append(f"{pm} " + run(root, pm, send=send))
+            done.append(f"{pm} " + _run(root, pm, send=send))
     finally:
         db.close()
     # GitHub no escribe al buzón por sí solo. El barrido de 5 min recupera el aviso
     # aunque el PM haya abierto el PR y olvidado enviarlo al PO.
-    for notice in pr_watch.scan(repo):
-        wake_nucleo.log(root, "prs", notice)
+    for notice in _pr_watch().scan(repo):
+        _nucleo().log(root, "prs", notice)
         done.append(notice)
-    if any(m.unread for m in inbox.messages(root, roles.po(root))):
+    if any(m.unread for m in _buzon().messages(root, _roles().po(root))):
         with closing(_db()) as check:
-            po = find_session(check, root, roles.po(root))
-            ready = po and not busy(check, po)
+            po = _find_session(check, root, _roles().po(root))
+            ready = po and not _busy(check, po)
         if ready:
             # No retener el barrido esperando un turno. run conserva candado y dedup
             # normales; el watcher y el siguiente barrido atienden lo que llegue busy.
-            done.append(roles.po(root) + " " + run(root, roles.po(root), send=send))
+            done.append(_roles().po(root) + " " + _run(root, _roles().po(root), send=send))
     return done
 
-def reap(repo: str, older: float = 24.0) -> list[str]:
+def _reap(repo: str, older: float = 24.0) -> list[str]:
     """Reap the stale worktrees and idle postgres of the app repo; log what it did in its mailbox."""
-    root = gestion.inbox_root(repo)
-    lines = stale_worktrees.reap(repo, "main", stale_worktrees.in_use(), older)
-    lines += stale_worktrees.stop_postgres(os.path.join(tempfile.gettempdir(), "opencode"), older)
+    root = _gestion().inbox_root(repo)
+    lines = _stale().reap(repo, "main", _stale().in_use(), older)
+    lines += _stale().stop_postgres(os.path.join(tempfile.gettempdir(), "opencode"), older)
     for line in lines:
         if not line.startswith("kept"):
-            wake_nucleo.log(root, "reap", line)
+            _nucleo().log(root, "reap", line)
     return lines or ["nothing to reap"]
 
-def send_prompt(sid: str, text: str):
+def _send_prompt(sid: str, text: str):
     # El endpoint exige un ID existente. La CLI run --session puede crearlo si desapareció.
-    return pm_sessions.api(opencode(), "session.prompt", sid, {"text": text, "delivery": "queue"})
+    return _registro().api(_opencode(), "session.prompt", sid, {"text": text, "delivery": "queue"})
 
 # El ancla lo compone `relay ancla` a través de focus.con_foco; aquí solo se
 # conserva la marca para reconocer en la base cuándo ya se entregó.
-FOCO_MARK = focus.FOCO_MARK
+FOCO_MARK = _focus().FOCO_MARK
 
-def dispatch(db, root, pm, sid, text, send) -> bool:
+def _dispatch(db, root, pm, sid, text, send) -> bool:
     """Delegación: la decisión vive en el núcleo, la base y el envío aquí."""
     def _preparar(texto):
-        if not last_prompt(db, sid):
+        if not _last_prompt(db, sid):
             pendiente = True  # sesión nueva
         else:
             comp = db.execute("select max(time_created) from session_message where session_id = ?"
@@ -787,49 +723,49 @@ def dispatch(db, root, pm, sid, text, send) -> bool:
                               " and type = 'user' and data like ?",
                               (sid, f"%{FOCO_MARK}%")).fetchone()[0]
             pendiente = comp is not None and (dada is None or dada < comp)
-        linea = (pm_sessions.registry(root).get(pm) or {}).get("linea")
-        texto = focus.con_foco(root, pm, texto, pendiente=pendiente, linea=linea)
-        if not last_prompt(db, sid):
+        linea = (_registro().registry(root).get(pm) or {}).get("linea")
+        texto = _focus().con_foco(root, pm, texto, pendiente=pendiente, linea=linea)
+        if not _last_prompt(db, sid):
             texto = (f"TO: {pm}\nEres la sesión principal registrada de Agent Relay para {pm}. "
                      f"Lee la skill scrum-kanban-agents y usa tu buzón en {root}.\n\n" + texto)
         return texto
 
-    return wake_nucleo.dispatch(
+    return _nucleo().dispatch(
         root, pm, sid, text,
-        encontrar=lambda buzon: find_session(db, root, buzon),
-        ocupada=lambda sesion: busy(db, sesion),
+        encontrar=lambda buzon: _find_session(db, root, buzon),
+        ocupada=lambda sesion: _busy(db, sesion),
         enviar=lambda sesion, texto: send(sesion, texto),
         preparar=_preparar)
 
 # Driver opencode: las 3 operaciones del harness (spec despertar-multi-harness).
 # Todo lo que lee la base de opencode o la invoca vive aqui; el bucle vive en
 # scripts/despertar_nucleo.py y este driver solo le inyecta estas operaciones.
-def encontrar_sesion(db, root, pm) -> str | None:
+def _encontrar_sesion(db, root, pm) -> str | None:
     """Del buzon a la sesion del harness."""
-    return find_session(db, root, pm)
+    return _find_session(db, root, pm)
 
-def sesion_ocupada(db, sid: str) -> bool:
+def _sesion_ocupada(db, sid: str) -> bool:
     """Si la sesion tiene un turno activo."""
-    return busy(db, sid)
+    return _busy(db, sid)
 
-def entregar_aviso(db, root, pm, sid: str, texto: str, send) -> bool:
+def _entregar_aviso(db, root, pm, sid: str, texto: str, send) -> bool:
     """Lleva el aviso sin abrir un turno interactivo."""
-    return dispatch(db, root, pm, sid, texto, send)
+    return _dispatch(db, root, pm, sid, texto, send)
 
-def run(root: str, pm: str, send=None) -> str:
+def _run(root: str, pm: str, send=None) -> str:
     """Wake pm's session while new unread ids arrive. Returns the last decision logged."""
     # DESPERTAR-SIN-ESPERA (dueno 2026-11-24): con la sesion ocupada el
     # bucle registra `busy: <sid>` y termina sin dormir; el reintento lo
     # hace la siguiente pasada, que lleva todo lo no leido junto.
     if send is None:
-        send = send_prompt
+        send = _send_prompt
     with nucleo.candado_buzon(root, pm) as libre:
         if not libre:
             return "another waker is on it"
         # COSTO-FONDO: sin nada que entregar no se abre la base: el bucle
         # diría lo mismo ("nothing new unread") tras el scan de sesiones.
-        if not any(m.unread and inbox.despierta(m.text)
-                   for m in inbox.messages(root, pm)):
+        if not any(m.unread and _buzon().despierta(m.text)
+                   for m in _buzon().messages(root, pm)):
             return "nothing new unread"
         db = _db()
         try:
@@ -840,35 +776,35 @@ def run(root: str, pm: str, send=None) -> str:
 def _loop(db, root, pm, send) -> str:
     vista = {"sid": None}
 
-    def tras(sid: str) -> str | None:
-        if alert_failed(db, root, pm, sid):
+    def _tras(sid: str) -> str | None:
+        if _alert_failed(db, root, pm, sid):
             return "the turn failed, the PO was told"
         return None
 
     def _encontrar():
-        vista["sid"] = encontrar_sesion(db, root, pm)
+        vista["sid"] = _encontrar_sesion(db, root, pm)
         return vista["sid"]
 
     return nucleo.bucle_despertar(
         root, pm,
-        no_leidos=lambda: [m for m in inbox.messages(root, pm)
-                           if m.unread and inbox.despierta(m.text)],
-        anunciados=lambda sid: wake_nucleo.woken_ids(root, pm, sid),
+        no_leidos=lambda: [m for m in _buzon().messages(root, pm)
+                           if m.unread and _buzon().despierta(m.text)],
+        anunciados=lambda sid: _nucleo().woken_ids(root, pm, sid),
         encontrar_sesion=_encontrar,
-        ocupada=lambda sid: sesion_ocupada(db, sid),
+        ocupada=lambda sid: _sesion_ocupada(db, sid),
         # El único constructor del aviso vive en inbox; el adapter solo lo llama.
-        construir_aviso=lambda ids: inbox.aviso_wake(root, pm, vista["sid"]),
-        entregar=lambda sid, texto: entregar_aviso(db, root, pm, sid, texto, send),
-        registrar_decision=lambda what: wake_nucleo.log(root, pm, what),
+        construir_aviso=lambda ids: _buzon().aviso_wake(root, pm, vista["sid"]),
+        entregar=lambda sid, texto: _entregar_aviso(db, root, pm, sid, texto, send),
+        registrar_decision=lambda what: _nucleo().log(root, pm, what),
         mensaje_sin_sesion=lambda: ("skipped: no opencode session registered for this mailbox"
-                                    if pm_sessions.managed(pm) else
+                                    if _registro().managed(pm) else
                                     "skipped: no opencode session has run `relay inbox read`"
                                     " on this mailbox"),
-        observar_ronda=lambda msgs: wake_nucleo._stale_bloqueos(root, pm, msgs),
-        avisar_sin_sesion=lambda msgs: wake_nucleo._notify_po_bloqueo(root, pm, msgs, "skipped sin sesión"),
-        tras_entregar=tras)
+        observar_ronda=lambda msgs: _nucleo()._stale_bloqueos(root, pm, msgs),
+        avisar_sin_sesion=lambda msgs: _nucleo()._notify_po_bloqueo(root, pm, msgs, "skipped sin sesión"),
+        tras_entregar=_tras)
 
-def activos(repo: str, minutes: float | None = None, db_path: str = DB, at: float | None = None) -> list[str]:
+def _activos(repo: str, minutes: float | None = None, db_path: str = DB, at: float | None = None) -> list[str]:
     """One line per session of repo with activity in the last minutes, newest first.
 
     The evidence that someone is working is the session's own last activity, not a claim, a
@@ -876,24 +812,24 @@ def activos(repo: str, minutes: float | None = None, db_path: str = DB, at: floa
     `pending` and a PID that did not exist, while the dev had finished an hour before.
     """
     if minutes is None:
-        minutes = umbrales.leer(repo)["activos_min"]
+        minutes = _umbrales().leer(repo)["activos_min"]
     at = time.time() if at is None else at
     db = _db(db_path)
     try:
-        places = [os.path.realpath(repo)] + wake_nucleo.worktrees(repo)
+        places = [os.path.realpath(repo)] + _nucleo().worktrees(repo)
         ever = [d for (d,) in db.execute("select distinct directory from session_v2")]
-        if not any(wake_nucleo._inside(d or "", p) for d in ever for p in places):
+        if not any(_nucleo()._inside(d or "", p) for d in ever for p in places):
             # «nadie» must mean nobody now, never a wrong path: on 2026-11-05 13:06 the PO passed the
             # gestion repo, got «nadie» and told the owner the dev was idle while it was working.
             raise SystemExit(f"ninguna sesión de opencode corrió nunca en {repo}: pásale el repo de "
                              "la app, donde corren los agentes")
         rows = db.execute("select id, title, time_updated, directory from session_v2"
                           " where time_updated >= ? order by time_updated desc",
-                          ((at - minutes * umbrales.SEG_POR_MIN) * umbrales.MS_POR_SEG,)).fetchall()
-        return [f"{datetime.datetime.fromtimestamp(t / umbrales.MS_POR_SEG).strftime('%H:%M:%S')}"
-                f"  hace {(at - t / umbrales.MS_POR_SEG) / umbrales.SEG_POR_MIN:4.1f} min  {'busy' if busy(db, sid) else 'idle'}"
+                          ((at - minutes * _umbrales().SEG_POR_MIN) * _umbrales().MS_POR_SEG,)).fetchall()
+        return [f"{datetime.datetime.fromtimestamp(t / _umbrales().MS_POR_SEG).strftime('%H:%M:%S')}"
+                f"  hace {(at - t / _umbrales().MS_POR_SEG) / _umbrales().SEG_POR_MIN:4.1f} min  {'busy' if _busy(db, sid) else 'idle'}"
                 f"  {title}  {sid}" for sid, title, t, d in rows
-                if any(wake_nucleo._inside(d or "", p) for p in places)]
+                if any(_nucleo()._inside(d or "", p) for p in places)]
     finally:
         db.close()
 
@@ -923,7 +859,7 @@ def _puerto(root: str, db_path: str | None = None):
     return _puerto_mod().crear(root, db_path=db_path or DB)
 
 
-def manage_pm(argv: list[str]) -> int:
+def _manage_pm(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="wake.py --pm")
     parser.add_argument("inbox")
     parser.add_argument("buzon", nargs="?")
@@ -932,113 +868,60 @@ def manage_pm(argv: list[str]) -> int:
     mode.add_argument("--repo", help="checkout principal para crear una sesión")
     parser.add_argument("--reemplazar", metavar="ID_ACTUAL")
     args = parser.parse_args(argv)
-    root = wake_nucleo.mailbox_root(args.inbox)
+    root = _nucleo().mailbox_root(args.inbox)
     with closing(_db()) as db:
         if not args.buzon:
             if args.adoptar or args.repo or args.reemplazar:
                 parser.error("indica el buzón")
-            for pm, entry in sorted(pm_sessions.registry(root).items()):
-                print(pm, entry["id"], "vigente" if find_session(db, root, pm) else "bloqueado")
+            for pm, entry in sorted(_registro().registry(root).items()):
+                print(pm, entry["id"], "vigente" if _find_session(db, root, pm) else "bloqueado")
             return 0
-        pm = inbox.plain(args.buzon)
-        inbox.path_of(root, pm)
+        pm = _buzon().plain(args.buzon)
+        _buzon().path_of(root, pm)
         if not args.adoptar and not args.repo:
             if args.reemplazar:
                 parser.error("--reemplazar requiere --adoptar o --repo")
-            entry = pm_sessions.registry(root).get(pm, {})
+            entry = _registro().registry(root).get(pm, {})
             print(pm, entry.get("id", "sin registro"),
-                  "vigente" if find_session(db, root, pm) else "bloqueado")
-            for sid in find_all_sessions(db, root, pm):
+                  "vigente" if _find_session(db, root, pm) else "bloqueado")
+            for sid in _find_all_sessions(db, root, pm):
                 print("candidata", sid)
             return 0
 
-        def create(sid, title):
-            session = pm_sessions.api(opencode(), "session.create", data={
+        def _create(sid, title):
+            session = _registro().api(_opencode(), "session.create", data={
                 "id": sid, "title": title, "location": {"directory": repo},
             })
             if session["id"] != sid:
                 raise RuntimeError(f"OpenCode devolvió un ID inesperado: {session['id']}")
 
         if args.repo:
-            repo = os.path.realpath(wake_nucleo.repo_arg(args.repo))
-            if not pm_sessions.home(repo, root):
+            repo = os.path.realpath(_nucleo().repo_arg(args.repo))
+            if not _registro().home(repo, root):
                 parser.error("--repo debe ser el checkout principal de la app, que declara su "
                              "gestión en .scrum.toml y usa el inbox indicado")
-        def active(_db, sid):
-            return sid in pm_sessions.api(opencode(), "session.active")
+        def _active(_db, sid):
+            return sid in _registro().api(_opencode(), "session.active")
 
-        sid = pm_sessions.configure(db, root, pm, adopt=args.adoptar, replace=args.reemplazar,
-                                    create=create, candidates=find_all_sessions, busy=active)
+        sid = _registro().configure(db, root, pm, adopt=args.adoptar, replace=args.reemplazar,
+                                    create=_create, candidates=_find_all_sessions, busy=_active)
         # El alta o el relevo entregan el correo pendiente en el acto (el mismo run del
         # watcher): el correo que llegó antes no genera ningún cambio después y sin este
         # wake la sesión nueva dormiría hasta el próximo mensaje (RELEVO-SIN-WAKE).
-        if any(m.unread for m in inbox.messages(root, pm)):
-            run(root, pm)
+        if any(m.unread for m in _buzon().messages(root, pm)):
+            _run(root, pm)
         print(pm, sid)
         return 0
 
 
-def main(argv: list[str]) -> int:
-    if argv[:1] == ["--pm"]:
-        try:
-            return manage_pm(argv[1:])
-        except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 2
-    if len(argv) in (2, 3) and argv[0] == "--activos":
-        repo = os.path.abspath(argv[1])
-        mins = float(argv[2]) if len(argv) == 3 else umbrales.leer(repo)["activos_min"]
-        print("\n".join(activos(repo, mins)) or f"nadie con actividad en los últimos {mins:g} min")
-        return 0
-    if len(argv) == 2 and argv[0] == "--instala-barrido":
-        print(_puerto_mod().instala_barrido(wake_nucleo.repo_arg(argv[1])))
-        return 0
-    if len(argv) in (2, 3) and argv[0] == "--reap":
-        en_seco = len(argv) == 3 and argv[2] == "--en-seco"
-        if len(argv) == 3 and not en_seco:
-            print("uso: wake.py --reap <repo> [--en-seco]", file=sys.stderr)
-            return 2
-        t0 = costo_fondo.ahora_ms()
-        # DESTINO (REAP-COSTO): la instancia líder puede ser un worktree; el
-        # reap corre siempre en el checkout principal que declara este buzón.
-        root = wake_nucleo.mailbox_root(argv[1])
-        repo = repo_principal(argv[1], root)
-        root = wake_nucleo.mailbox_root(repo)
-        candado = wake_nucleo._reap_try_lock(repo)
-        if candado is None:
-            msg = "otro reap en curso, se omite este reap"
-            costo_fondo.anotar("reap", root, t0, "omitido: otro-reap")
-            print(msg)
-            return 0
-        try:
-            def correr():
-                # Candado M-242: vigilar.ciclo corre aquí, después de _reap_try_lock.
-                h = _puerto(root, DB)
-                vigilar.ciclo(
-                    h, root, en_seco=en_seco,
-                    entregar=lambda sid, buzon: run(root, buzon),
-                    propios=[("pty", lambda: _puerto_mod().vigilar_pty(repo, en_seco=en_seco))])
-
-            resultado = ciclo_incremental(repo, root, correr, db_path=DB, en_seco=en_seco)
-            costo_fondo.anotar("reap", root, t0, "hizo")
-            if en_seco:
-                print(f"reap en seco: {resultado['duracion_s']:.1f} s")
-        except Exception:
-            costo_fondo.anotar("reap", root, t0, "error")
-            raise
-        finally:
-            candado.close()
-        return 0
-    if len(argv) != 2:
-        print(__doc__, file=sys.stderr)
-        return 2
-    root, pm = wake_nucleo.mailbox_root(argv[0]), argv[1]
-    inbox.path_of(root, pm)  # validates the name
-    t0 = costo_fondo.ahora_ms()
-    linea = run(root, pm)
-    costo_fondo.anotar("despertar", root, t0, costo_fondo.clasificar(linea))
-    print(linea)
-    return 0
+def main(argv: list[str] | None = None) -> int:
+    """Ruta publica (P10): delega en `relay wake`, que usa el puerto."""
+    import subprocess
+    base = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                         "../../scripts"))
+    args = list(sys.argv[1:] if argv is None else argv)
+    r = subprocess.run([sys.executable, os.path.join(base, "relay.py"), "wake", *args])
+    return r.returncode
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))

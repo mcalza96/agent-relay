@@ -24,14 +24,14 @@ import gate_cola, pm_sessions, proyectos, roles, destino_valido
 import umbrales
 import al_dueno
 from dw.congela import exigir_descongelado
-from dw.nucleo import FINAL, launch_records, recibos as leer_recibos
+from dw.nucleo import FINAL, launch_records, line as leer_linea, recibos as leer_recibos
 from dw.pr_mergeada import _aviso_pr
 from dw.transicion import launch_lock_unico as launch_lock
 from dw.lineas import quieto_en_linea
 # Elegibilidad en un solo lugar (CUPO-OCIOSO R4). El tope único lo lee
 # lanzables de wake_nucleo.MAX_GLOBAL; CUPO_TOPE_DEV se borró de aquí y de allí.
-from lanzables import (_archivos_ticket, _deps_fila,
-                       _entregas_abiertas, _lanzables_y_oportunidades_datos, lanzables)
+from lanzables import (_archivos_ticket, _deps_fila, _entregas_abiertas,
+                       _lanzables_y_oportunidades_datos, _linea_ticket, exigir_sesion_pm, lanzables)
 
 try:
     import gestion  # type: ignore
@@ -616,9 +616,8 @@ def devs_procesados(root: str) -> set[str]:
 
 
 def status_recibo(root: str, pedido_id: str) -> str | None:
-    """`status` del recibo del pedido; None sin recibo legible (lector único)."""
-    return next((datos.get("status") for pid, datos, _ in leer_recibos(root)
-                 if pid == pedido_id), None)
+    """`status` del recibo; None sin recibo legible (lector único)."""
+    return next((d.get("status") for pid, d, _ in leer_recibos(root) if pid == pedido_id), None)
 
 
 def pedido_abierto(root: str, ticket: str, *, retry: bool = False,
@@ -722,10 +721,11 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
     project = os.path.realpath(project) if project else ""
     if not project or not gestion or os.path.realpath(gestion.inbox_root(project)) != os.path.realpath(root):
         raise ValueError("indica --repo con el repositorio de aplicación cuyo .scrum.toml apunta a este buzón")
-    import dev_worktree
-    linea = linea or dev_worktree.pm_line(root, pm, project)
+    linea = linea or _linea_ticket(_gestion_de(root) or "", ticket)
+    if not linea:
+        exigir_sesion_pm(root, pm, project)  # antes lo exigía `pm_line` → `open_line`
     if linea:
-        ln = dev_worktree.line(root, linea)
+        ln = leer_linea(root, linea)
         if ln["pm"] != pm or os.path.realpath(ln["project"]) != project:
             raise ValueError(f"la línea {linea} es de {ln['pm']} en {ln['project']}")
     qdir = os.path.join(root, ".lanzar")

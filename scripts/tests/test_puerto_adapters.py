@@ -723,7 +723,7 @@ class FallbackFindAllTest(unittest.TestCase):
 
             db.set_progress_handler(progreso, 1)
             try:
-                sids = mod.find_all_sessions(db, root, "PM-x")
+                sids = mod._find_all_sessions(db, root, "PM-x")
             finally:
                 db.set_progress_handler(None, 0)
             self.assertEqual(sids, ["objetivo"])

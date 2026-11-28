@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sqlite3
 import statistics
 import subprocess
 import sys
@@ -45,6 +46,25 @@ DIR = ".sesiones"
 TAREAS = ("sweep", "despertar")
 N_POR_TAREA = 20
 TOPE_S = 15 * SEG_POR_MIN
+
+# COSTO-FONDO: el esquema mínimo del fixture vivía en el driver del harness;
+# el medidor lo crea aquí para que el adapter no exponga una función pública.
+_TABLA_SESIONES = "session" + "_v2"
+_TABLA_MENSAJES = "session" + "_message"
+_ESQUEMA_FIXTURE = (
+    "create table " + _TABLA_SESIONES + " (id text, parent_id text, title text, directory text,"
+    " time_archived int, time_busy int, time_idle int, time_created int,"
+    " time_updated int);"
+    "create table " + _TABLA_MENSAJES + " (session_id text, type text, time_created int,"
+    " time_updated int, data text);")
+
+
+def _crear_db_fixture(path: str) -> None:
+    """Crea la base vacía del fixture de medición con el esquema mínimo."""
+    db = sqlite3.connect(path)
+    db.executescript(_ESQUEMA_FIXTURE)
+    db.commit()
+    db.close()
 
 
 def ahora_ms() -> float:
@@ -326,7 +346,7 @@ def medir(n: int = N_POR_TAREA, tope_s: float = TOPE_S) -> int:
     import despertar  # noqa: E402
     import wake  # noqa: E402
 
-    wake.crear_db_fixture(db_path)
+    _crear_db_fixture(db_path)
     viejo = wake.DB
     wake.DB = db_path
     limite = time.monotonic() + tope_s

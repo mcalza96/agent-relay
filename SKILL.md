@@ -87,7 +87,7 @@ A mano solo quedan las decisiones: `deferred`, `dropped` (final, siempre con
 `status.py marcar … in progress|reported|closed|pending` se rechaza y dice que se derivan.
 El barrido ya no cierra filas: `status.py` deriva el estado (`estado_derivado`) y el fondo lo
 escribe con `sincronizar`. El flujo Git y sus evidencias están en `references/file-mode.md`.
-Cada PM trabaja en su línea (`pm/<línea>`, tope 5, un solo PR y un solo localhost; una línea puede cerrarse con 1 pedido): `lanzar` la usa por defecto y la abre si falta. Con PR en revisión se congela la línea, no el trabajo: el PM sigue lanzando los tickets siguientes sin choque y los integra después del merge (`scripts/inbox.py`: `_pms_libres`, `_oportunidades`). Ver `references/file-mode.md`, «Línea».
+Por defecto cada pedido va a su propia PR (`pm/<línea>` solo si el ticket declara `**Línea:** <nombre>`: tope 5, un solo PR y un solo localhost; una línea puede cerrarse con 1 pedido). Con PR en revisión se congela la línea declarada, no el trabajo: el PM sigue lanzando los tickets siguientes sin choque y los integra después del merge (`scripts/inbox.py`: `_pms_libres`, `_oportunidades`). Ver `references/file-mode.md`, «Línea».
 - Each dev edits only its own row on the board.
 - A return goes to a **new dev session**, with a self-contained prompt that lists only what must be
   fixed (`references/prompts.md`).
@@ -178,9 +178,12 @@ Cada PM trabaja en su línea (`pm/<línea>`, tope 5, un solo PR y un solo localh
     writing to it, the runtime tells the PM within a minute. `inbox/` is live state, not history:
     it stays out of git. El barrido de 5 minutos también detecta PRs abiertos listos contra main
     y avisa al PO por PR/HEAD aunque el PM haya omitido el aviso. Read `references/inbox.md`.
-12. **Un worktree temporal por encargo.** El lanzador crea cada dev desde `main` y registra
-    repositorio, base, rama y directorio. El dev entrega un commit con `dev_worktree.py entregar`.
-    El PM verifica; si el pedido no tiene línea y main avanzó, la reubica en su worktree con
+12. **Un worktree temporal por encargo.** El lanzador crea cada dev desde `main` (o desde
+    `pm/<línea>` si el ticket declara `**Línea:** <nombre>`) y registra repositorio, base, rama y
+    directorio. El dev entrega un commit con `dev_worktree.py entregar`. El PM verifica; sin línea
+    declarada, sube la rama del pedido y abre su PR con `registrar-pr --pedido`: una PR por pedido,
+    sin integrar, congelar ni cerrar línea; si la rama quedó atrasada con fusión limpia, `mergear`
+    la integra y no se reubica. Solo con conflicto se reubica en el worktree del pedido con
     `dev_worktree.py reubicar` (resuelve allí los conflictos, nunca en una rama paralela ni con
     cherry-pick: la cabeza transplantada se rechaza). Los pedidos de línea no se reubican ni abren
     PR por pedido (`registrar-pr --pedido` los rechaza y deriva a `registrar-pr --linea`): el PM
