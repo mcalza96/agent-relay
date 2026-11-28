@@ -218,52 +218,34 @@ class MergeAutoTest(unittest.TestCase):
             self._worker()
             mergear.assert_called_once()
 
-    # 3/5/6 · regate y medición ----------------------------------------------
+    # 3/5/6 · fila de merge y medición ----------------------------------------
     def _dobles_merge(self, **Overrides):
-        def git_doble(repo, *args):
-            a = list(args)
-            if a[0] == "fetch":
-                return ""
-            if a == ["rev-parse", "refs/remotes/origin/main"]:
-                return self.nuevo
-            if a and a[0] == "rev-parse" and a[1].endswith("^{commit}"):
-                return a[1][:-9]
-            if a and a[0] == "rev-parse" and a[1].endswith("^{tree}"):
-                return self.tree
-            raise AssertionError(f"git inesperado: {a!r}")
-
-        def gh_doble(repo, *args):
-            if args[:2] == ("pr", "merge"):
-                merges.append(args)
-                return ""
-            if args[:2] == ("pr", "view"):
-                return json.dumps({"state": "MERGED", "mergeCommit": {"oid": self.nuevo}}
-                                  if merges else {"state": "OPEN", "mergeCommit": None})
-            raise AssertionError(f"gh inesperado: {args!r}")
-
-        merges = []
+        """La fila doblada (FILA-MERGE-ARBOL-EXACTO): el gate y el push de F son los puntos observables."""
+        empujes = []
         parches = [
-            patch.object(dw_cierre, "git", side_effect=git_doble),
-            patch.object(dw_cierre, "_ancestor", return_value=False),
-            patch.object(dw_cierre, "_previa_fusion", return_value=(True, 0.0, [])),
+            patch.object(dw_cierre, "git", side_effect=lambda repo, *a: self.nuevo),
             patch.object(dw_cierre, "_traer_revision", return_value=None),
             patch.object(dw_cierre, "_candados_borrados", return_value=None),
-            patch.object(dw_cierre, "_candados_globales_fusion", return_value=None),
-            patch.object(pr_watch, "_gh", side_effect=gh_doble),
+            patch.object(dw_cierre, "_exigir_frontera", return_value=None),
+            patch.object(dw_cierre.pr_mergeada, "_vista_pr",
+                         return_value={"state": "OPEN", "headRefOid": self.sha}),
+            patch.object(dw_cierre.fila_merge, "candado", return_value=contextlib.nullcontext()),
+            patch.object(dw_cierre.fila_merge, "traer_main", return_value=self.main),
+            patch.object(dw_cierre.fila_merge, "fusion", return_value=self.nuevo),
+            patch.object(dw_cierre.fila_merge, "empujar",
+                         side_effect=lambda project, f, main: empujes.append(f)),
+            patch.object(dw_cierre.fila_merge, "confirmar"),
             patch.object(dw_cierre, "_actualizar_skill_instalada", return_value=self.nuevo),
             patch.object(dw_gate, "gate", side_effect=AssertionError("omitido: sin suite")),
-            # SUITE-AL-MERGEAR: la completa se pide en el chokepoint de merge.
-            patch.object(dw_cierre, "gate", return_value=self.sha),
+            # SUITE-AL-MERGEAR: la completa se pide en la fila, sobre F.
+            patch.object(dw_cierre, "gate", side_effect=lambda proyecto, commit, **k: commit),
         ]
         parches += [patch.object(dw_cierre, k, v) for k, v in Overrides.items()]
-        return parches, merges
+        return parches, empujes
 
-    def test_main_avanza_sin_solape_mergea_sin_gate_y_total_s_real(self):
+    def test_merge_empuja_f_y_deja_total_s_real(self):
         self._firma("tecnica")
-        _, merges = None, None
-        parches, merges = self._dobles_merge(
-            _via_sin_regate=lambda *_a: (True, self.g, ""),
-            _exigir_aprobacion=lambda *_a: [])
+        parches, empujes = self._dobles_merge(_exigir_aprobacion=lambda *_a: [])
         with contextlib.ExitStack() as pila, \
              patch.object(dw_cierre, "close", return_value={"status": "closed"}), \
              patch.object(inbox, "send", return_value="M-1"):
@@ -272,46 +254,13 @@ class MergeAutoTest(unittest.TestCase):
             pila.enter_context(patch.object(dw_cierre, "_entry", side_effect=self._entry_doble))
             dw_cierre.mergear(str(self.root), PID, PR, ":memory:",
                               head=self.sha, merge_auto=True)
-        self.assertEqual(len(merges), 1)
+        self.assertEqual(empujes, [self.nuevo])
         total = [f for f in self._filas() if f.get("etapa") == "mergear-total"]
         self.assertEqual(len(total), 1)
-        self.assertEqual((total[0]["resultado"], total[0]["regate"]), ("ok", "omitido"))
+        self.assertEqual((total[0]["resultado"], total[0]["motivo"]), ("ok", "arbol-exacto"))
         print(json.dumps(total[0], ensure_ascii=False))
         self.assertGreater(total[0]["total_s"], 0)
         self.assertTrue(total[0]["etapas"])
-
-    def test_main_avanza_con_solape_corre_gate_incremental(self):
-        self._firma("tecnica")
-        con_solape = lambda *_a: (False, "solapamiento", "comun.txt")
-        parches, merges = self._dobles_merge(
-            _via_sin_regate=con_solape,
-            _gate_base_de=lambda *_a: self.g,
-            _gate_regate=lambda *a, **kw: regates.append({"args": a, "kw": kw}),
-            _exigir_aprobacion=lambda *_a: [])
-        regates = []
-        with contextlib.ExitStack() as pila, \
-             patch.object(dw_cierre, "close", return_value={"status": "closed"}), \
-             patch.object(inbox, "send", return_value="M-1"):
-            for parche in parches:
-                pila.enter_context(parche)
-            pila.enter_context(patch.object(dw_cierre, "_entry", side_effect=self._entry_doble))
-            resultado = dw_cierre.mergear(str(self.root), PID, PR, ":memory:",
-                                          head=self.sha, merge_auto=True)
-            # GATE-COLA: el regate se encola; el worker lo completa y mergear
-            # retoma el cierre (el merge ya quedó hecho: no relanza).
-            self.assertEqual(resultado["status"], "gate-encolado")
-            hechos = gate_cola.avanzar(str(self.gestion))
-            self.assertEqual(hechos, [(resultado["gate_pedido"], "ok")])
-            dw_cierre.mergear(str(self.root), PID, PR, ":memory:",
-                              head=self.sha, merge_auto=True)
-        self.assertEqual(len(regates), 1)
-        self.assertEqual(regates[0]["args"][5], "solapamiento")
-        self.assertEqual(len(merges), 1)
-        total = [f for f in self._filas() if f.get("etapa") == "mergear-total"]
-        print(json.dumps(total[0], ensure_ascii=False))
-        self.assertEqual((total[0]["regate"], total[0]["motivo"]),
-                         ("requerido", "solapamiento"))
-        self.assertGreater(total[0]["total_s"], 0)
 
     # 4 · firma sobre otro delta --------------------------------------------
     def test_firma_sobre_otro_sha_con_delta_distinto_no_dispara_el_merge(self):

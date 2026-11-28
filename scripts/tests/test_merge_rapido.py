@@ -1,17 +1,14 @@
-"""Candado MERGE-RAPIDO: mergear no repite el verde del mismo árbol y falla barato primero.
+"""Candado MERGE-RAPIDO: mergear falla barato primero.
 
-1. PR al día + fila de gate verde de su árbol → `_merge_pr` no invoca
-   `_correr_en_temporal` (doble que falla si se llama) y la fila
-   mergear-total trae `globales_reuso` con el árbol.
-2. Árbol de fusión distinto al de la fila verde → `globales` sí corre.
-3. Un PR que borra una aserción sin `--candados-ok` se rechaza sin invocar
-   `_correr_en_temporal` (aunque haya verde para reusar).
-4. Atrasado sin solape + fila verde de la fusión → reusa sin suite.
+Un PR que borra una aserción sin `--candados-ok` se rechaza sin invocar
+`_correr_en_temporal` (aunque haya verde para reusar). Los reusos de globales
+sobre la fusión (al día y atrasado sin solape) se fueron con el atajo
+(FILA-MERGE-ARBOL-EXACTO: la completa corre siempre sobre F y `gate()` reusa
+por árbol).
 
 Todo con dobles (protocolo-tests M-49): `dw_cierre.git`, `_ancestor`,
 `_previa_fusion`, `_via_sin_regate`, `_traer_revision`, `_candados_borrados`,
-`_stems_globales` y `pr_watch._gh` son falsos; reales son `_merge_pr`,
-`_candados_globales_fusion` (con reúso plegado) y el registro en gates.jsonl.
+`_stems_globales` y `pr_watch._gh` son falsos.
 """
 import contextlib
 import json
@@ -123,41 +120,6 @@ class MergeRapidoTest(unittest.TestCase):
                          side_effect=lambda project, revs, **kw: {"test_global_rapido"}),
         )
 
-    def test_al_dia_con_verde_reusa_sin_suite(self):
-        self._verde(self.tree)
-        with contextlib.ExitStack() as pila:
-            for parche in self._parches(al_dia=True):
-                pila.enter_context(parche)
-            pila.enter_context(patch.object(dw_cierre, "_correr_en_temporal",
-                                            side_effect=self._nunca))
-            sha = dw_cierre._merge_pr(self.project, 1, lambda: self.head, ticket="T-R",
-                                      etapas={})
-        self.assertEqual(sha, self.nuevo)
-        self.assertEqual(len(self.merges), 1)
-        self.assertEqual(self.corridas, [])
-        total = self._total()
-        self.assertEqual((total["resultado"], total["motivo"]), ("ok", "al-dia"))
-        self.assertEqual(total["etapas"].get("globales"), 0)
-        self.assertEqual(total.get("globales_reuso"), self.tree)
-
-    def test_arbol_distinto_corre_globales(self):
-        self._verde(self.otro_tree)
-        with contextlib.ExitStack() as pila:
-            for parche in self._parches(al_dia=True):
-                pila.enter_context(parche)
-            pila.enter_context(patch.object(dw_cierre, "_correr_en_temporal",
-                                            side_effect=self._corre))
-            sha = dw_cierre._merge_pr(self.project, 1, lambda: self.head, ticket="T-R",
-                                      etapas={})
-        self.assertEqual(sha, self.nuevo)
-        self.assertEqual(len(self.merges), 1)
-        self.assertEqual(len(self.corridas), 1)
-        self.assertEqual(self.corridas[0][0], self.fusion)
-        self.assertIn("test_global_rapido", self.corridas[0][1])
-        total = self._total()
-        self.assertEqual(total["resultado"], "ok")
-        self.assertNotIn("globales_reuso", total)
-
     def test_candados_rechaza_sin_suite_aunque_haya_verde(self):
         self._verde(self.tree)
         def borrados(project, head, candados_ok=None):
@@ -173,24 +135,6 @@ class MergeRapidoTest(unittest.TestCase):
         self.assertEqual(self.corridas, [])
         total = self._total()
         self.assertEqual(total["resultado"], "error")
-
-    def test_atrasado_sin_solape_reusa_verde_de_la_fusion(self):
-        self._verde(self.tree)
-        with contextlib.ExitStack() as pila:
-            for parche in self._parches(al_dia=False):
-                pila.enter_context(parche)
-            pila.enter_context(patch.object(dw_cierre, "_correr_en_temporal",
-                                            side_effect=self._nunca))
-            sha = dw_cierre._merge_pr(self.project, 1, lambda: self.head, ticket="T-R",
-                                      etapas={})
-        self.assertEqual(sha, self.nuevo)
-        self.assertEqual(len(self.merges), 1)
-        self.assertEqual(self.corridas, [])
-        total = self._total()
-        self.assertEqual((total["resultado"], total["motivo"], total["regate"]),
-                         ("ok", "sin-solapamiento", "omitido"))
-        self.assertEqual(total.get("globales_reuso"), self.tree)
-
 
 if __name__ == "__main__":
     unittest.main()

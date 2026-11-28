@@ -11,6 +11,7 @@ duplicado. Todo con dobles, sin procesos reales (protocolo-tests M-49):
 `dw_cierre._actualizar_skill_instalada`, `dw_cierre._merge_pr` y el registro en
 gates.jsonl (archivos).
 """
+import contextlib
 import json
 import os
 import sys
@@ -74,18 +75,6 @@ class SkillAlDiaTest(unittest.TestCase):
             return texto
         return None
 
-    def _gh(self, repo, *args):
-        if args[:2] == ("pr", "merge"):
-            self.assertEqual(args[-2:], ("--match-head-commit", self.head))
-            self.merges.append(args)
-            return ""
-        if args[:2] == ("pr", "view"):
-            if self.merges:
-                return json.dumps({"state": "MERGED",
-                                   "mergeCommit": {"oid": self.nuevo}})
-            return json.dumps({"state": "OPEN", "mergeCommit": None})
-        raise AssertionError(f"gh inesperado en el candado: {args!r}")
-
     def _parches_skill(self, enviar):
         return (patch.object(dw_cierre, "git", side_effect=self._git),
                 patch.object(install, "skill_dir", return_value=Path(self.skill)),
@@ -94,7 +83,6 @@ class SkillAlDiaTest(unittest.TestCase):
 
     def _mergea_al_dia(self):
         """_merge_pr por el camino al-día, con la skill real y el resto falso."""
-        self.merges = []
         from dw.aprobaciones import aprobar
         root = str(Path(self.gestion) / "inbox")
         Path(root, ".lanzar").mkdir(parents=True, exist_ok=True)
@@ -109,11 +97,17 @@ class SkillAlDiaTest(unittest.TestCase):
 
         git, skill_dir, send, sync = self._parches_skill(_send)
         with git, skill_dir, send, sync, \
-                patch.object(dw_cierre, "_ancestor", return_value=True), \
                 patch.object(dw_cierre, "_traer_revision", return_value=None), \
-                patch.object(dw_cierre, "gate", return_value=self.head), \
+                patch.object(dw_cierre, "gate", side_effect=lambda proyecto, commit, **k: commit), \
                 patch.object(dw_cierre, "_candados_borrados", return_value=None), \
-                patch.object(pr_watch, "_gh", side_effect=self._gh):
+                patch.object(dw_cierre, "_exigir_frontera", return_value=None), \
+                patch.object(dw_cierre.pr_mergeada, "_vista_pr",
+                             return_value={"state": "OPEN", "headRefOid": self.head}), \
+                patch.object(dw_cierre.fila_merge, "candado", return_value=contextlib.nullcontext()), \
+                patch.object(dw_cierre.fila_merge, "traer_main", return_value=self.nuevo), \
+                patch.object(dw_cierre.fila_merge, "fusion", return_value=self.nuevo), \
+                patch.object(dw_cierre.fila_merge, "empujar"), \
+                patch.object(dw_cierre.fila_merge, "confirmar"):
             sha = dw_cierre._merge_pr(self.project, 1, lambda: self.head, ticket="T-1",
                                       post_merge={"root": root, "pm": "PM-x"})
         return sha, avisos
@@ -168,7 +162,7 @@ class SkillAlDiaTest(unittest.TestCase):
         totales = self._filas_total()
         self.assertEqual(len(totales), 1)
         self.assertEqual((totales[0]["resultado"], totales[0]["motivo"]),
-                         ("ok", "al-dia"))
+                         ("ok", "arbol-exacto"))
 
     def test_merge_pr_con_skill_caida_igual_mergea(self):
         self.sync_error = ValueError("git fetch: not a git repository")
