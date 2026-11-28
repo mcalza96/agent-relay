@@ -174,7 +174,7 @@ class PanelMaquina:
                        "relojes": (detalles[0]["foto"]["relojes"] if detalles else []),
                        "proyectos": [_resumen(d) for d in detalles],
                        "roles": [_roles(d) for d in detalles],
-                       "lineas": [f for d in detalles for f in d["lineas"]["hoy"]],
+                       "lineas": {"hoy": [f for d in detalles for f in d["lineas"]["hoy"]]},
                        "costo": {"cpu_ms": cpu,
                                  "bytes": self.contador.bytes - bytes_antes,
                                  "refresco": self.n, "cada_s": self.cada,
