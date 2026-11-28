@@ -5,13 +5,19 @@ los ~530 avisos de `frontera.avisos_tiempo`, que juzgan el historial global.
 """
 from __future__ import annotations
 
+import io
+import json
 import sys
+import tempfile
 import unittest
+from contextlib import redirect_stderr
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from dw import fallos  # noqa: E402
-from dw import gate as dw_gate  # noqa: E402
+from dw import gate as dw_gate, origen  # noqa: E402
+import gestion  # noqa: E402
 
 
 def tiempo(i):
@@ -34,10 +40,48 @@ class ParaLibroTest(unittest.TestCase):
         self.assertEqual(fallos.para_libro([]), [])
         self.assertIsNone(fallos.para_libro(None))
 
-    def test_el_gate_escribe_la_version_acotada(self):
-        fuente = Path(dw_gate.__file__).read_text(encoding="utf-8")
-        self.assertNotIn('fila["avisos"] = avisos', fuente)
-        self.assertEqual(fuente.count('fila["avisos"] = para_libro(avisos)'), 2)
+
+
+
+class EscritorUnicoTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        for obj, nombre, kw in ((gestion, "raiz_gestion", {"return_value": self.tmp.name}),
+                                (origen, "_origen_registrado", {"return_value": (True, "")})):
+            p = patch.object(obj, nombre, **kw)
+            p.start()
+            self.addCleanup(p.stop)
+        self.libro = Path(self.tmp.name, ".sesiones", dw_gate.GATES)
+
+    def fila(self, n_fallos=3):
+        nombres = [f"test_m.C > test_{i}" for i in range(n_fallos)]
+        return {"sha": "a" * 40, "modo": "completa", "resultado": "rojo", "fallos": list(nombres),
+                "avisos": [tiempo(i) for i in range(530)],
+                "junit": {"tests": 3000, "fallidos": n_fallos, "errores": 0, "nombres": list(nombres),
+                          "errores_mensajes": ["x" * 200] * n_fallos, "lentos": []}}
+
+    def test_la_fila_del_libro_queda_chica_y_conserva_lo_que_se_lee(self):
+        fila = self.fila()
+        origen._registrar_gate("/x/app", fila)
+        escrita = json.loads(self.libro.read_text(encoding="utf-8"))
+        self.assertLess(len(json.dumps(escrita)), 4096)
+        self.assertEqual(escrita["fallos"], fila["fallos"], "base roja compara estos nombres")
+        self.assertEqual((escrita["junit"]["tests"], escrita["junit"]["fallidos"]), (3000, 3))
+        self.assertNotIn("nombres", escrita["junit"])
+        self.assertNotIn("errores_mensajes", escrita["junit"])
+        self.assertEqual(len(fila["avisos"]), 530, "no muta la fila del llamador")
+        self.assertIn("nombres", fila["junit"])
+
+    def test_fila_sobre_el_tope_avisa_sin_recortar_fallos(self):
+        fila = self.fila(n_fallos=3000)
+        err = io.StringIO()
+        with redirect_stderr(err):
+            origen._registrar_gate("/x/app", fila)
+        self.assertIn("tope", err.getvalue())
+        escrita = json.loads(self.libro.read_text(encoding="utf-8"))
+        self.assertEqual(len(escrita["fallos"]), 3000)
+
 
 
 if __name__ == "__main__":
