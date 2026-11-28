@@ -42,6 +42,29 @@ def _sha_integrado(project: str, data: dict) -> str | None:
     return None
 
 
+def _cerrado_sin_merge(data: dict) -> dict | None:
+    """PR terminal sin merge de esta entrega: se descarta por el chokepoint.
+
+    El reconciliador solo cierra merge ya ocurridos en git; una PR cerrada sin
+    merge no tiene commit que reconciliar y conserva el comportamiento previo:
+    pasa por `descartar`, con su motivo. Sin identidad de PR verificable no se
+    toca el recibo y se retoma después.
+    """
+    if data.get("status") not in ("delivered", "verified") or "pr" not in data:
+        return None
+    nombre = data.get("pr_repo")
+    if not isinstance(nombre, str) or not nombre:
+        return None
+    import pr_watch
+
+    try:
+        cerrados = pr_watch._pulls_de_entrega(data["project"], nombre, data)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    pr = cerrados[0] if cerrados else None
+    return pr if pr and pr.get("state") == "closed" and not pr.get("merged_at") else None
+
+
 def _en_gracia(data: dict) -> bool:
     """Un merge recién hecho lo está cerrando `mergear`: esta pasada no lo toca."""
     mergeado = data.get("merged_at") or (data.get("observado") or {}).get("merged_at")
@@ -65,6 +88,8 @@ def _punta_de_linea(root: str, nombre: str, id: str) -> bool:
 def aplica(root: str, entry: dict, data: dict) -> bool:
     if data.get("status") not in ("delivered", "verified"):
         return False
+    if _cerrado_sin_merge(data):
+        return True
     if not _sha_integrado(entry["project"], data) or _en_gracia(data):
         return False
     nombre = data.get("linea") or entry.get("linea")
@@ -72,6 +97,13 @@ def aplica(root: str, entry: dict, data: dict) -> bool:
 
 
 def avanzar(root: str, entry: dict, data: dict) -> None:
+    pr = _cerrado_sin_merge(data)
+    if pr is not None:
+        from pathlib import Path
+        import pr_watch
+
+        pr_watch._descartar_por_chokepoint(Path(root), data, pr)
+        return
     sha = _sha_integrado(entry["project"], data)
     nombre = data.get("linea") or entry.get("linea")
     if nombre:
