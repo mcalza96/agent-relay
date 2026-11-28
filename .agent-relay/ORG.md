@@ -20,7 +20,7 @@ Coordina las líneas y presenta localhost + cambios al dueño. Es el cuello secu
 - dueno · sin-rojo, candados-ok
 - pm · harness codex · asignar
 - po · harness codex · aprobar:po, asignar
-- tecnica · harness claude · aprobar:tecnica, mergear, cerrar
+- tecnica · harness claude · aprobar:tecnica, mergear, cerrar, autoriza:sin-rojo, autoriza:candados-ok, autoriza:files, autoriza:tope
 
 PMs, líneas y decisiones vivas: `relay panel` / gestión.
 
