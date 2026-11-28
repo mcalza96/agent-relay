@@ -698,8 +698,7 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
         import harness as _puerto
         try: _puerto.cargar(_puerto._dir_adapters(), harness)
         except (ValueError, LookupError) as exc: raise ValueError(f"harness invalido {harness!r}: usa el nombre de un adapter registrado o nada para el del servicio ({exc})") from exc
-    # Solo la cola del buzón se observa: en otra carpeta el pedido queda varado sin error (2026-11-04).
-    # Una gestión o un repo derivan inbox_root; la primitiva decide cuál es el buzón.
+    # Solo la cola del buzón se observa; la primitiva decide cuál es (2026-11-04).
     buzon = gestion.buzon(root) if gestion else os.path.realpath(root)
     if buzon != os.path.realpath(root):
         raise ValueError(f"{root} es el proyecto, no el buzón; ¿quisiste decir {buzon}?")
@@ -721,8 +720,7 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
     from lanzar import qdir_of  # perezoso: lanzar importa inbox; único punto de la cola
     qdir = qdir_of(root)
     os.makedirs(qdir, exist_ok=True)
-    # Un ticket no se encola dos veces: un solo predicado decide qué pedido
-    # está abierto (cola, claim, blocked y registro vivo del núcleo).
+    # Un ticket no se encola dos veces: un solo predicado decide el pedido abierto.
     with launch_lock(root):
         abierto = pedido_abierto(root, ticket, retry=retry)
         if abierto:
@@ -758,10 +756,12 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
         if linea:
             data["linea"] = linea
         write_request(path, data)
-        # SUPERSEDE-AL-ENTREGAR: el relanzamiento NO toca la entrega anterior. La transición a
-        # `superseded` la hace `dw.entrega.completar` cuando la nueva ronda entrega; si se descarta
-        # sin entregar, la anterior sigue `delivered` y su PR conserva los pedidos.
-        return uniq
+    # SUPERSEDE-AL-ENTREGAR: el relanzamiento no toca la entrega anterior ni
+    # le abre recibo propio; lo materializa entregar.
+    if not retry:
+        from dw.transicion import transicionar
+        transicionar(root, uniq, "encolado", **{k: v for k, v in data.items() if k not in ("id", "status")})
+    return uniq
 
 
 # --- EJEC-DP: diagnostico de PM parado + vigilancia, todo en `check` (sin comando nuevo) ---
