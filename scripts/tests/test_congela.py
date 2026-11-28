@@ -5,7 +5,9 @@
 - El aviso «PR listo» de `registrar-pr` lista TODOS los pedidos de la línea
   (E4: anuncio parcial con la línea de 4 tickets).
 
-Todo con dobles, sin procesos reales (protocolo-tests M-49): `dw_lineas._entry`, `dw_nucleo.line`, `dw_lineas.git` y `dw_nucleo.git`,
+Todo con dobles salvo el worktree de la línea, que sale de `worktree_fixture`
+(repo plantilla creado una vez y clonado; por eso la clase es `@integracion`):
+`dw_lineas._entry`, `dw_nucleo.line`, `dw_lineas.git` y `dw_nucleo.git`,
 `dw_lineas._ancestor`, `dw_lineas._idle`, `dw_lineas._on_line`,
 `inbox.launch_lock`, `inbox.send` y `pr_watch._already_delivered` son falsos;
 reales son `integrate` (camino de rechazo y de integra ya aplicada),
@@ -24,8 +26,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dw import lineas as dw_lineas, nucleo as dw_nucleo, registro as dw_registro  # noqa: E402
 import inbox  # noqa: E402
 import pr_watch  # noqa: E402
+from integracion import integracion  # noqa: E402
+import worktree_fixture  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 
+@integracion
+@lento("worktree real del fixture (cp -cR)")
 class CongelaTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -35,12 +42,15 @@ class CongelaTest(unittest.TestCase):
         os.makedirs(os.path.join(self.root, ".lineas"))
         self.gestion = str(base / "gestion")
         os.makedirs(self.gestion)
+        self.project = str(base / "repo")
+        worktree_fixture.init_desde_plantilla(self.project)
+        self.addCleanup(worktree_fixture.cleanup, self.project)
         linea = {"id": "linea-n", "linea": "n", "pm": "PM-test",
-                 "project": "/repo", "branch": "pm/n", "base": "b" * 40,
-                 "gestion": self.gestion, "directory": "/repo-linea",
+                 "project": self.project, "branch": "pm/n", "base": "b" * 40,
+                 "gestion": self.gestion, "directory": self.project,
                  "status": "open"}
         Path(self.root, ".lineas", "n.json").write_text(json.dumps(linea))
-        self.base_entry = {"project": "/repo", "branch": "dev/X",
+        self.base_entry = {"project": self.project, "branch": "dev/X",
                            "base": "b" * 40, "gestion": self.gestion,
                            "directory": "/wt", "session": "ses_X",
                            "linea": "n", "ticket": "T-1", "pm": "PM-test"}

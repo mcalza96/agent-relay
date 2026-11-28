@@ -13,9 +13,7 @@ from .nucleo import FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry,
 from .transicion import escribir_estado, transicionar
 
 
-
 TOPE_LINEA = 5  # dueño, 2026-11-10: el PR de la línea se abre al cerrarla o con 5 pedidos
-
 
 
 def _borrar_rama_remota(project: str, rama: str) -> str | None:
@@ -44,7 +42,6 @@ def _line_requests(root: str, name: str) -> list[dict]:
             if data.get("linea") == name and data.get("status") not in FINAL]
 
 
-
 def _pr_de_linea(root: str, name: str) -> int | None:
     """PR que congela la línea: la de algún pedido pendiente de ella (T-CONGELA)."""
     prs = sorted(d["pr"] for d in _line_requests(root, name)
@@ -52,12 +49,8 @@ def _pr_de_linea(root: str, name: str) -> int | None:
     return prs[0] if prs else None
 
 
-
 def quieto_en_linea(root: str, ticket: str) -> str:
-    """Aviso de ticket quieto en línea con PR: línea, PR y cómo sacarlo.
-
-    '' si no hay entrega integrada en una línea activa con PR.
-    """
+    """Ticket quieto en línea con PR: línea, PR y cómo sacarlo; '' si no hay."""
     import shlex
     import inbox
     for _pid, data, _ in leer_recibos(root):
@@ -100,7 +93,6 @@ def _pr_abierta_de_linea(root: str, name: str) -> int | None:
     return max(recientes)[1] if recientes else None
 
 
-
 def _pr_sigue_abierta(project: str, pr: int) -> bool | None:
     """True si la PR sigue abierta; False si cerró; None si no verificable."""
     import pr_watch
@@ -113,20 +105,31 @@ def _pr_sigue_abierta(project: str, pr: int) -> bool | None:
     return True
 
 
-
-def _corrige_devuelto(entry: dict) -> bool:
-    """True si el pedido corrige un ticket devuelto (fila `returned`)."""
+def _estado_fila(entry: dict) -> str:
+    """La fila del ticket en STATUS: una sola lectura, la de `_corrige_devuelto`."""
     import gestion
     import status
     ticket = entry.get("ticket") or status.ticket_de_pedido(entry.get("id") or "")
     if not entry.get("gestion") or not ticket:
-        return False
+        return ""
     try:
         filas = status._filas(gestion.raiz_gestion(entry["gestion"]), ticket)
     except (OSError, ValueError):
-        return False
-    return len(filas) == 1 and status.estado_de(filas[0][2][3]) == "returned"
+        return ""
+    if len(filas) != 1:
+        return ""
+    celda = filas[0][2][3].strip()
+    return status.estado_de(celda) or (celda.split()[0] if celda.startswith("superseded") else "")
 
+
+def _corrige_devuelto(entry: dict) -> bool:
+    """True si el pedido corrige un ticket devuelto (fila `returned`)."""
+    return _estado_fila(entry) == "returned"
+
+
+def terminal_ticket(entry: dict) -> bool:
+    """La verdad del ticket manda: una fila terminal nunca se integra sola."""
+    return _estado_fila(entry) in ("closed", "dropped", "superseded")
 
 
 def _on_line(ln: dict) -> str:
@@ -144,7 +147,6 @@ def _on_line(ln: dict) -> str:
     return git(directory, "rev-parse", "HEAD")
 
 
-
 def pm_line(root: str, pm: str, project: str) -> str:
     """Una línea por PM: reutiliza su línea activa en ese proyecto o abre una."""
     import inbox
@@ -160,7 +162,6 @@ def pm_line(root: str, pm: str, project: str) -> str:
         _lanzar.exigir_linea_para_lanzar(root, mine[0])
         return mine[0]
     return open_line(root, re.sub(r"^pm-", "", pm.lower()), pm, project)["linea"]
-
 
 
 def open_line(root: str, name: str, pm: str, project: str) -> dict:
@@ -208,6 +209,14 @@ def open_line(root: str, name: str, pm: str, project: str) -> dict:
         return data
 
 
+def destino(root: str, nombre: str) -> dict | None:
+    """La línea tiene worktree vivo: existe, no está retirada y su directorio está."""
+    try: ln = line(root, nombre)
+    except ValueError: return None
+    estado = ln.get("status")
+    directorio = ln.get("directory") or ""
+    return None if estado in ("closed", "discarded") or not os.path.isdir(directorio) else ln
+
 
 def integrate(root: str, request_id: str, db_path: str) -> dict:
     """El PM integra una entrega verificada a su línea con merge --no-ff, en el worktree de la línea."""
@@ -225,8 +234,10 @@ def integrate(root: str, request_id: str, db_path: str) -> dict:
         integrable.exigir(root, entry, data)
         if not entry.get("linea"):
             raise ValueError("el pedido no se lanzó en una línea; sigue el flujo de un PR por pedido")
+        ln = destino(root, entry["linea"])
+        if ln is None:
+            raise ValueError(f"la línea {entry['linea']} ya no tiene worktree: no se integra")
         _idle(root, entry)
-        ln = line(root, entry["linea"])
         congelado = _pr_de_linea(root, entry["linea"])
         if congelado is not None and not _corrige_devuelto(entry):
             raise ValueError(
@@ -293,7 +304,6 @@ def integrate(root: str, request_id: str, db_path: str) -> dict:
     return data
 
 
-
 class _ConflictoRevert(ValueError):
     """El `git revert` en la línea chocó: lleva los archivos en conflicto. El que lo
     captura aborta primero, verifica la línea intacta, avisa al PM y relanza."""
@@ -302,7 +312,6 @@ class _ConflictoRevert(ValueError):
         super().__init__("conflicto al revertir en la línea: "
                          + (", ".join(archivos) if archivos else "sin archivos listados"))
         self.archivos = archivos
-
 
 
 def _aplicado_en_linea(line_dir: str, request_id: str) -> tuple[str | None, str]:
@@ -316,7 +325,6 @@ def _aplicado_en_linea(line_dir: str, request_id: str) -> tuple[str | None, str]
         if subject.startswith("Integra ") or subject.startswith("Reintegra "):
             return sha, "sacar"
     return None, "fuera"
-
 
 
 def _revertir_commit(line_dir: str, objetivo: str, subject: str) -> str:
@@ -335,7 +343,6 @@ def _revertir_commit(line_dir: str, objetivo: str, subject: str) -> str:
     return git(line_dir, "rev-parse", "HEAD")
 
 
-
 def _bloqueo_revert(root: str, entry: dict, ln: dict, archivos: list[str], operacion: str) -> None:
     """Avisa al PM con [bloqueo] qué archivo frenó el revert en su línea."""
     import ruteo
@@ -344,7 +351,6 @@ def _bloqueo_revert(root: str, entry: dict, ln: dict, archivos: list[str], opera
                  f"[bloqueo] {operacion} de {entry['id']} en {ln['branch']} en conflicto "
                  f"({culpables}): revert abortado, línea intacta. Resuélvelo a mano en "
                  f"{ln['directory']} y repite.", pm=entry["pm"])
-
 
 
 def _revertir_integra(root: str, entry: dict, motivo: str) -> str | None:
@@ -377,7 +383,6 @@ def _revertir_integra(root: str, entry: dict, motivo: str) -> str | None:
                          "revert abortado, línea intacta, PM avisado con [bloqueo]") from exc
 
 
-
 def sync_line(root: str, name: str, *, abort_on_conflict: bool = False) -> dict:
     """Trae origin/main a la línea con merge, sin reescribir SHA integrados."""
     import inbox
@@ -408,7 +413,6 @@ def sync_line(root: str, name: str, *, abort_on_conflict: bool = False) -> dict:
                 raise ValueError(f"conflicto al sincronizar {ln['branch']} con origin/main; merge abortado, "
                                  f"línea intacta ({head[:12]}): {detalle}")
         return {"linea": name, "head": git(directory, "rev-parse", "HEAD"), "main": main}
-
 
 
 def _retirar_linea(root: str, ln: dict, estado: dict, *, forzado: bool,
@@ -452,7 +456,6 @@ def _retirar_linea(root: str, ln: dict, estado: dict, *, forzado: bool,
     return ln
 
 
-
 def _vivos_tras_head(root: str, name: str, project: str, pr_head: str | None) -> list[str]:
     """Pedidos vivos cuyo trabajo no está en el head de la PR mergeada."""
     if not pr_head:
@@ -477,10 +480,9 @@ def _vivos_tras_head(root: str, name: str, project: str, pr_head: str | None) ->
 
 def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchronize: bool = False,
                *, pr_head: str | None = None) -> dict:
-    """Tras el merge: cierra los pedidos de la PR y retira físicamente la línea.
+    """Cierra lo que la PR integró y retira la rama si su punta está en main.
 
-    Con el `pr_head` del recibo cierra lo que la PR integró; retira la rama
-    solo si su punta también está en main. M-154: sin suites antes del retiro.
+    Con el `pr_head` del recibo decide qué pedidos cierra (M-154: sin suites).
     """
     import inbox
     from . import cierre as _cierre  # tardío: rompe el ciclo lineas<->cierre
@@ -558,13 +560,10 @@ def prune_closed_remote_branches(root: str, linea: str | None = None) -> dict:
 
 
 def discard_line(root: str, name: str, reason: str) -> dict:
-    """Retira una línea sin merge: borra su rama, cierra su PR y libera su nombre.
+    """Retira la línea sin merge: borra rama, cierra PR y libera su nombre.
 
-    Un solo retiro (LINEA-CIERRE-LIMPIO puntos 1 y 5): con rama o worktree
-    vivos los retira; si un retiro anterior quedó a medias, lo que falte se
-    salta. Borra, no archiva: el tip queda en `sha_final` del registro (y el
-    remoto en `sha_remoto` si difería). El lado abierto/inactivo lo decide
-    git; aquí no se escribe estado de línea.
+    Un solo retiro (LINEA-CIERRE-LIMPIO 1 y 5): salta lo que ya se retiró. Borra,
+    no archiva: el tip queda en `sha_final` (y en `sha_remoto` si difería).
     """
     import inbox
     import pr_watch

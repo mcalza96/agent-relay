@@ -230,27 +230,27 @@ def asegurar(nombre, raiz, argv, *, log=None, env=None, popen=None, ruta_candado
         _linea(log, f"lanza g={g}")
 
 
-def correr(nombre, raiz, trabajar, *, relanzar, tope=TOPE, ruta_candado=None,
-           log=None, soltar=None, ocupado=None):
-    """Trabaja bajo el flock, SUELTA y recién después relee la generación."""
+def correr(nombre, raiz, trabajar, *, relanzar, tope=TOPE, ruta_candado=None, log=None, soltar=None, ocupado=None):
+    """Trabaja bajo el flock, SUELTA y recién después relee la generación; falla con rastro."""
     raiz = _raiz_validada(raiz)
-    if raiz is None:
-        return None
+    if raiz is None: return None
     log = log or ruta(raiz, nombre, "log")
     if soltar is None:
         gestor = candado(raiz, nombre, ruta_candado=ruta_candado)
         if gestor.__enter__() is None:
-            _linea(log, ocupado or f"ocupado g={_numero(ruta(raiz, nombre, 'gen'))}")
-            return None
+            _linea(log, ocupado or f"ocupado g={_numero(ruta(raiz, nombre, 'gen'))}"); return None
         soltar = lambda: gestor.__exit__(None, None, None)
-    g0 = _numero(ruta(raiz, nombre, "gen")); _linea(log, f"tomó g={g0}")
-    try: avance = trabajar()
+    g0 = _numero(ruta(raiz, nombre, "gen")); _linea(log, f"tomó g={g0}"); fallo = None
+    try:
+        try: avance = trabajar()
+        except Exception as exc:
+            fallo = exc; avance = False; _linea(log, f"falló g={g0}: {type(exc).__name__}: {exc}")
     finally: soltar()
     if avance is NO_CORRI: return None
     g1 = _numero(ruta(raiz, nombre, "gen"))
-    sin_path = ruta(raiz, nombre, "sin")
-    sin = _numero(sin_path, 0, 0) if avance else _numero(sin_path, 1)
+    sin = _numero(ruta(raiz, nombre, "sin"), 0, 0) if avance else _numero(ruta(raiz, nombre, "sin"), 1)
     if avance or g1 > g0:
         if avance or sin <= tope: _linea(log, f"relanza {g0}→{g1}"); relanzar()
         else: _linea(log, "tope")
+    if fallo: raise fallo
     return avance

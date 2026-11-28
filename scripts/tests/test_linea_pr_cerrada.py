@@ -8,8 +8,9 @@ anterior de la línea (cerrada o mergeada).
   `registrar-pr --linea`, igual que una línea nueva.
 - El rework de una PR en revisión sigue re-registrando la misma PR.
 
-Todo con dobles, sin procesos reales (protocolo-tests M-49): `git`,
-`_entry`, `_idle`, `line`, `_commit`, `_ancestor`, `register_pr`,
+Todo con dobles salvo el worktree de la línea, que sale de `worktree_fixture`
+(repo plantilla creado una vez y clonado; por eso la fixture es `@integracion`):
+`git`, `_entry`, `_idle`, `line`, `_commit`, `_ancestor`, `register_pr`,
 `pull_identity` e `inbox.launch_lock` son falsos; reales son `integrate`,
 `_pr_abierta_de_linea` y `_pr_sigue_abierta` (lectura de recibos).
 """
@@ -25,12 +26,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dw import lineas as dw_lineas, nucleo as dw_nucleo, registro as dw_registro  # noqa: E402
 import inbox  # noqa: E402
 import pr_watch  # noqa: E402
+from integracion import integracion  # noqa: E402
+import worktree_fixture  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 HEAD = "d" * 40       # cabeza nueva de la línea tras integrar
 COMMIT = "e" * 40     # commit entregado del pedido en curso
 HEAD_VIEJO = "1" * 40  # head real en GitHub de la PR del ciclo anterior
 
 
+@integracion
+@lento("worktree real del fixture (cp -cR)")
 class Fixture(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -42,11 +48,12 @@ class Fixture(unittest.TestCase):
         self.gestion = str(base / "gestion")
         Path(self.gestion).mkdir()
         self.project = str(base / "app")
-        Path(self.project).mkdir()
+        worktree_fixture.init_desde_plantilla(self.project)
+        self.addCleanup(worktree_fixture.cleanup, self.project)
         self.linea = {"id": "linea-n", "linea": "n", "pm": "PM-test",
                       "project": self.project, "branch": "pm/n", "base": "b" * 40,
                       "gestion": self.gestion,
-                      "directory": str(base / "linea-n"), "status": "open"}
+                      "directory": self.project, "status": "open"}
         (Path(self.root) / ".lineas" / "n.json").write_text(json.dumps(self.linea))
         self.entry = {"id": "T-1--PM-test--001", "project": self.project,
                       "branch": "dev/T-1", "base": "b" * 40, "gestion": self.gestion,
