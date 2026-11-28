@@ -19,7 +19,7 @@ SCRIPTS = HERE.parent
 sys.path.insert(0, str(SCRIPTS))
 from dw import fallos  # noqa: E402
 from dw import gate as dw_gate  # noqa: E402
-from dw import repite as dw_repite  # noqa: E402
+from dw import evidencia, repite as dw_repite  # noqa: E402
 import gate_cola  # noqa: E402
 import pulso  # noqa: E402
 
