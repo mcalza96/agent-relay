@@ -54,8 +54,6 @@ def harnesses_conocidos(dir_adapters=None) -> frozenset[str]:
     return frozenset(puerto.adaptadores(dir_adapters or puerto._dir_adapters()))
 
 
-HARNESS_CONOCIDOS = harnesses_conocidos()
-
 _ROLES_BASE = {"po": PO_POR_DEFECTO, "tecnica": TECNICA_POR_DEFECTO}
 
 def _es_buzon_valido(nombre: str) -> bool:
@@ -124,7 +122,7 @@ def _validar(datos: dict, ruta: str | None) -> dict:
             if accion not in ACCIONES:
                 raise ValueError(f"{origen}: [roles.{rol}] acción desconocida {accion!r}")
         harness = entrada.get("harness")
-        if harness is not None and HARNESS_CONOCIDOS and harness not in HARNESS_CONOCIDOS:
+        if harness is not None and harness not in harnesses_conocidos():
             raise ValueError(f"{origen}: [roles.{rol}] harness desconocido {harness!r}")
         modelo = entrada.get("modelo")
         if modelo is not None and (not isinstance(modelo, str) or not modelo.strip()):

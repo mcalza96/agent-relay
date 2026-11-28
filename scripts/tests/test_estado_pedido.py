@@ -11,9 +11,12 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
-sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))  # inyecta _reconcile_claims en el nucleo
-import inbox  # noqa: E402
+# Nucleo primero, con scripts/ al frente: con adapters/opencode antepuesto,
+# `import lanzar` daria el adapter (sin propio ni _puerto) y el proceso entero
+# lo heredaria. El adapter ya no inyecta nada en el nucleo desde R1.
 import lanzar  # noqa: E402
+sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
+import inbox  # noqa: E402
 import wake_nucleo  # noqa: E402
 
 HARNESS = "falso"
@@ -29,7 +32,7 @@ class EstadoPedidoTest(unittest.TestCase):
         self.vivos, self.sin_responder = set(), set()
         self.puerto = mock.Mock()
         self.puerto.activas.side_effect = self._activas
-        for parche in (mock.patch.object(lanzar, "PROPIO", HARNESS),
+        for parche in (mock.patch.object(lanzar, "propio", return_value=HARNESS),
                        mock.patch.object(lanzar, "_puerto", return_value=self.puerto)):
             parche.start()
             self.addCleanup(parche.stop)

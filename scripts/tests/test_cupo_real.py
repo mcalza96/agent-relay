@@ -1,7 +1,7 @@
 """Candados CUPO-REAL (dueño 2026-11-23): el aviso cuenta el cupo real.
 
 Causa 1: un pedido sin `harness` se resolvía según el orden de importación
-(`PROPIO = None` sin el adapter → `ValueError: harness invalido None` →
+(`PROPIO` se congelaba al importar; sin config, `ValueError` al importar →
 `desconocido` → cuenta para el cupo en `check` pero no en el lanzador).
 Causa 2: el tope de un dev por PM («PM ocupado» en `lanzables`,
 `ocupados` en `_pms_libres`) frenaba el paralelismo en ~4 devs en vez de
@@ -63,7 +63,7 @@ class CupoRealTest(unittest.TestCase):
 
     def _puerto(self, pedido, root, **opciones):
         """Doble del puerto: lo vivo lo decide el test; harness raro no existe."""
-        nombre = pedido.get("harness") or lanzar.PROPIO
+        nombre = pedido.get("harness") or lanzar.propio()
         if nombre != "opencode":
             raise LookupError(f"sin puerto para {nombre!r}")
         doble = mock.Mock()
@@ -101,15 +101,19 @@ class CupoRealTest(unittest.TestCase):
     def test_harness_por_defecto_una_sola_fuente(self):
         # El valor vive en el núcleo y el adapter ya no lo inyecta: un pedido
         # sin `harness` resuelve igual haya o no importación previa del adapter.
-        self.assertEqual(lanzar.PROPIO, "opencode")
+        self.assertEqual(lanzar.propio(), "opencode")
         adapter = os.path.normpath(os.path.join(SCRIPTS, "..", "adapters",
                                                 "opencode", "lanzar.py"))
         with open(adapter, encoding="utf-8") as f:
             arbol = ast.parse(f.read(), filename=adapter)
         inyecciones = [n for n in ast.walk(arbol)
                        if isinstance(n, ast.Attribute) and n.attr == "PROPIO"]
+        redefiniciones = [n for n in ast.walk(arbol)
+                          if isinstance(n, ast.FunctionDef) and n.name == "propio"]
         self.assertEqual(inyecciones, [],
                          "el adapter no toca PROPIO: la fuente única es el núcleo")
+        self.assertEqual(redefiniciones, [],
+                         "el adapter no redefine propio: la fuente única es el núcleo")
         # Sin importar ningún adapter, el pedido sin harness llega al puerto
         # de opencode (antes: ValueError → desconocido → cupo fantasma).
         try:
@@ -165,9 +169,10 @@ class CupoRealProcesoLimpioTest(unittest.TestCase):
     """El candado rojo-sin-fix: en un proceso que jamás importó el adapter,
     un pedido sin `harness` y sin sesión viva no cuenta para el cupo.
 
-    Sin el fix (`PROPIO = None`) el mismo proceso da `desconocido` y el
-    pedido cuenta (rojo); con el fix resuelve el puerto de opencode contra
-    la base y el pedido muerto queda `terminal` (verde).
+    Sin el fix (`PROPIO` resuelto al importar) el mismo proceso da
+    `desconocido` y el pedido cuenta (rojo); con el fix `propio()` lee la
+    config al usarse, resuelve el puerto de opencode contra la base y el
+    pedido muerto queda `terminal` (verde).
     """
 
     SONDA = """
