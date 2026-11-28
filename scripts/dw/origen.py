@@ -27,14 +27,14 @@ from datetime import datetime
 from pathlib import Path
 
 from .fallos import fila_para_libro
-from .nucleo import _proyectos_del_buzon, git
+from .nucleo import GATE_DETALLE, _proyectos_del_buzon, git
 
 
 class DrenadorVivo(Exception):
     """El drenador tiene `.sesiones/gate-drenador.lock`: la migración no corre."""
 
 
-_DETALLE = os.path.join(".sesiones", "gate-detalle")
+_DETALLE = GATE_DETALLE
 
 
 def _origen_registrado(project: str, gestion_dir: str, *, git=None) -> tuple:
@@ -297,3 +297,12 @@ def _registrar_gate(project: str, fila: dict) -> None:
     except Exception as exc:
         print(f"aviso: no se pudo registrar el gate en {_puerta.GATES}: {exc}",
               file=sys.stderr)
+
+
+if __name__ == "__main__":  # python3 -m dw.origen <gestion>: migra el libro (sin drenador vivo)
+    import sys
+    try:
+        print(migrar_libro(os.path.abspath(sys.argv[1])))
+    except DrenadorVivo as exc:
+        print(f"migración no corrida: {exc}", file=sys.stderr)
+        sys.exit(1)

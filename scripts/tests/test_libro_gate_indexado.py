@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import builtins
 import contextlib
+import datetime
 import fcntl
 import io
 import json
@@ -296,10 +297,36 @@ class LibroGateTest(unittest.TestCase):
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
             with self.assertRaises(dw_origen.DrenadorVivo):
                 dw_origen.migrar_libro(str(self.gr))
-            with contextlib.redirect_stderr(io.StringIO()):
-                self.assertEqual(archivar.main(["migrar-gate", str(self.gr)]), 1)
             self.assertEqual(self.libro().read_bytes(), antes)
             fcntl.flock(f, fcntl.LOCK_UN)
+
+    # Poda del detalle: no crece sin tope y la fila sigue legible sin él.
+
+    def test_poda_borra_detalle_viejo_y_deja_el_reciente(self):
+        self.registrar(self.fila(ticket="VIEJO", avisos=self.avisos_t4(30), junit=self.junit()))
+        self.registrar(self.fila(ticket="NUEVO", inicio="2026-11-28T11:00:00-03:00",
+                                 sha="fedcba9876543210", avisos=self.avisos_t4(30),
+                                 junit=self.junit()))
+        viejo, nuevo = [self.gr / d for d in (r["detalle"] for r in self.leer_libro())]
+        ahora = datetime.datetime.now().astimezone()
+        antes = (ahora - datetime.timedelta(days=archivar.RETENCION_DIAS + 1)).timestamp()
+        os.utime(viejo, (antes, antes))
+        hechos = archivar._poda_detalle(str(self.gr), ahora, dry=False)
+        self.assertEqual(len(hechos), 1)
+        self.assertFalse(viejo.exists())
+        self.assertTrue(nuevo.exists())
+
+    def test_fila_sigue_legible_tras_la_poda(self):
+        self.registrar(self.fila(avisos=self.avisos_t4(30), junit=self.junit(), fallos=["t0.test > caso0"]))
+        fila = self.leer_libro()[0]
+        ahora = datetime.datetime.now().astimezone() + datetime.timedelta(days=archivar.RETENCION_DIAS + 1)
+        archivar._poda_detalle(str(self.gr), ahora, dry=False)
+        self.assertFalse((self.gr / fila["detalle"]).exists())
+        detalle = dw_origen.detalle_gate(fila, str(self.gr))
+        self.assertEqual(len(detalle["avisos"]), len(fila["avisos"]))
+        self.assertEqual(fila["fallos"], ["t0.test > caso0"])
+        self.assertEqual(fila["junit"]["tests"], 10)
+        self.assertEqual(fila["avisos_n"], 30)
 
 
 if __name__ == "__main__":
