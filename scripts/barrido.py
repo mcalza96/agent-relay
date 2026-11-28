@@ -809,7 +809,7 @@ def _barrer(repo: str, root: str, *, ahora=None, tabla=None, leer=None, send=Non
     for nombre, buzones in sorted(por_harness.items()):
         h = (modulo := harness.cargar(adapters, nombre)).crear(root)
         salidas.extend(servicio_fresco.revision_servicio(root, nombre, modulo, h, ahora=ahora, tabla=tabla, leer=leer, enviar=send, casa=casa))
-        propios = getattr(modulo, "propios_barrido", lambda _repo: ())(repo)
+        propios = getattr(modulo, "_propios_barrido", lambda _repo: ())(repo)
         vigilar.ciclo(h, root, propios=propios)
     salidas.extend(f"linea recogida: {n}" for n in recoger_lineas(root, repo))
     salidas.extend(f"restos: {r}" for r in _avisar_restos(root, repo))

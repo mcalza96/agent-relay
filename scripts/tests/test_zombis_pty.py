@@ -21,7 +21,12 @@ HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import inbox  # noqa: E402
-import wake  # noqa: E402
+import importlib.util  # noqa: E402
+# P10: la politica del reap vive en el nucleo; el adapter es solo un stub.
+_spec_wake = importlib.util.spec_from_file_location("wake_nucleo_cli", os.path.join(HERE, "..", "wake.py"))
+wake = importlib.util.module_from_spec(_spec_wake)
+sys.modules["wake_nucleo_cli"] = wake
+_spec_wake.loader.exec_module(wake)
 
 # El modulo puerto opencode (R2 M-432): pty y plist viven ahi. Se obtiene
 # por el loader cacheado de wake: un solo objeto en el proceso.
@@ -92,7 +97,7 @@ class ZombisPtyTest(unittest.TestCase):
         z, v = puerto_opencode._pty_hijos(p.pid)
         self.assertGreaterEqual(z, 3)
         self.assertEqual(v, 0)
-        lines = puerto_opencode.vigilar_pty(self.project, descubrir=lambda: [p.pid],
+        lines = puerto_opencode._vigilar_pty(self.project, descubrir=lambda: [p.pid],
                                  tope_zombis=2, tope_espera_s=0)
         self.assertEqual(len(lines), 1)
         self.assertIn("reiniciado", lines[0])
@@ -117,7 +122,7 @@ class ZombisPtyTest(unittest.TestCase):
         z, v = puerto_opencode._pty_hijos(p.pid)
         self.assertGreaterEqual(z, 3)
         self.assertEqual(v, 1)
-        lines = puerto_opencode.vigilar_pty(self.project, descubrir=lambda: [p.pid],
+        lines = puerto_opencode._vigilar_pty(self.project, descubrir=lambda: [p.pid],
                                  tope_zombis=2, tope_espera_s=0)
         self.assertEqual(len(lines), 1)
         self.assertIn("sin reinicio", lines[0])
@@ -128,7 +133,7 @@ class ZombisPtyTest(unittest.TestCase):
         self.assertEqual(len(log), 1)
         self.assertIn("espera", log[0])
         self.assertIn(f"pid={p.pid}", log[0])
-        self.assertEqual(puerto_opencode.vigilar_pty(self.project, descubrir=lambda: [p.pid],
+        self.assertEqual(puerto_opencode._vigilar_pty(self.project, descubrir=lambda: [p.pid],
                                          tope_zombis=2, tope_espera_s=0), [])
         self.assertEqual(len(self.lineas_log()), 1)  # sin ruido repetido
 
@@ -138,7 +143,7 @@ class ZombisPtyTest(unittest.TestCase):
         # Topes cortos por parámetro: los defaults de producción (5 s / 45 s)
         # no se tocan; el vivo termina rápido y la ventana se sondea rápido.
         p = self.doble(zombis=2, vivo_s=0.05)
-        lines = puerto_opencode.vigilar_pty(self.project, descubrir=lambda: [p.pid],
+        lines = puerto_opencode._vigilar_pty(self.project, descubrir=lambda: [p.pid],
                                  tope_zombis=2, espera_s=0.01,
                                  tope_espera_s=1)
         self.assertEqual(len(lines), 1)
@@ -148,21 +153,21 @@ class ZombisPtyTest(unittest.TestCase):
 
     def test_bajo_umbral_no_hace_nada(self):
         p = self.doble(zombis=2)
-        self.assertEqual(puerto_opencode.vigilar_pty(self.project, descubrir=lambda: [p.pid],
+        self.assertEqual(puerto_opencode._vigilar_pty(self.project, descubrir=lambda: [p.pid],
                                          tope_zombis=100, tope_espera_s=0), [])
         self.assertEqual(self.lineas_log(), [])
         self.assertIsNone(p.poll())
 
     def test_en_seco_no_mata_ni_anota(self):
         p = self.doble(zombis=2)
-        lines = puerto_opencode.vigilar_pty(self.project, descubrir=lambda: [p.pid],
+        lines = puerto_opencode._vigilar_pty(self.project, descubrir=lambda: [p.pid],
                                  tope_zombis=2, en_seco=True)
         self.assertEqual(len(lines), 1)
         self.assertIn("reiniciaria", lines[0])
         self.assertIsNone(p.poll())
         self.assertEqual(self.lineas_log(), [])
         p2 = self.doble(zombis=2, vivo_s=60)
-        lines2 = puerto_opencode.vigilar_pty(self.project, descubrir=lambda: [p2.pid],
+        lines2 = puerto_opencode._vigilar_pty(self.project, descubrir=lambda: [p2.pid],
                                   tope_zombis=2, en_seco=True,
                                   tope_espera_s=0)
         self.assertTrue(any("sin reinicio" in l for l in lines2))
@@ -173,12 +178,12 @@ class ZombisPtyTest(unittest.TestCase):
         p = self.doble(zombis=3, vivo_s=120)
         kw = dict(descubrir=lambda: [p.pid], tope_zombis=2, tope_bloqueo=3,
                   tope_espera_s=0)
-        lines = puerto_opencode.vigilar_pty(self.project, **kw)
+        lines = puerto_opencode._vigilar_pty(self.project, **kw)
         self.assertTrue(any("sin reinicio" in l for l in lines))
         self.assertTrue(any("[bloqueo]" in l for l in lines))
         self.assertTrue(any("[bloqueo]" in t for t in self.avisos_po()))
         n = len(self.avisos_po())
-        lines2 = puerto_opencode.vigilar_pty(self.project, **kw)
+        lines2 = puerto_opencode._vigilar_pty(self.project, **kw)
         self.assertEqual(lines2, [])
         self.assertEqual(len(self.avisos_po()), n)
         self.assertIsNone(p.poll())
@@ -189,7 +194,7 @@ class ZombisPtyTest(unittest.TestCase):
         concurrentes verian el mismo estado y duplicarian el reinicio o el
         aviso."""
         llamados = [n.func.attr if isinstance(n.func, ast.Attribute) else n.func.id
-                    for n in ast.walk(ast.parse(inspect.getsource(wake.sweep)))
+                    for n in ast.walk(ast.parse(inspect.getsource(wake._sweep)))
                     if isinstance(n, ast.Call) and isinstance(n.func, (ast.Name, ast.Attribute))]
         self.assertNotIn("vigilar_pty", llamados,
                          "sweep() llama a vigilar_pty: doble chequeo con --reap (M-242)")

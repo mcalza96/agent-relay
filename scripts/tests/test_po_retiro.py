@@ -69,9 +69,9 @@ class DespertarClaudeTest(unittest.TestCase):
             with mock.patch.object(roles, "po", return_value="claude"), \
                     mock.patch.object(pm_sessions, "configure", alta), \
                     mock.patch.object(wake, "DB", db_path), \
-                    mock.patch.object(wake, "opencode",
+                    mock.patch.object(wake, "_opencode",
                                       side_effect=AssertionError("no invocar opencode")):
-                decision = wake.run(root, "claude", send=enviar)
+                decision = wake._run(root, "claude", send=enviar)
 
             alta.assert_not_called()
             enviar.assert_not_called()

@@ -37,7 +37,7 @@ class NucleoSinHarnessTest(unittest.TestCase):
         sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
         import despertar_nucleo as nucleo
         import wake
-        for op in ("encontrar_sesion", "sesion_ocupada", "entregar_aviso"):
+        for op in ("_encontrar_sesion", "_sesion_ocupada", "_entregar_aviso"):
             self.assertTrue(callable(getattr(wake, op, None)), f"driver sin {op}")
         self.assertTrue(callable(nucleo.bucle_despertar))
         self.assertIs(wake.TEXT, nucleo.AVISO)

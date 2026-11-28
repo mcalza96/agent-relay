@@ -151,9 +151,12 @@ class LecturaAcotadaTest(unittest.TestCase):
         Path(self.root, ".lanzar", "log").write_text("\n".join(lineas) + "\n")
 
         vistos = []
-        with mock.patch.object(
-                lanzar, "_is_session_failed", create=True,
-                side_effect=lambda sid, db_path=None: vistos.append(sid)):
+
+        class _Puerto:
+            def _is_session_failed(self, sid, db_path=None):
+                vistos.append(sid)
+
+        with mock.patch.object(lanzar, "_puerto_lecturas", return_value=_Puerto()):
             lanzar._reap_failed(self.root)
 
         self.assertEqual(len(vistos), 30, vistos[:5])

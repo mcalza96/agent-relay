@@ -46,9 +46,9 @@ class StalePgRootTest(unittest.TestCase):
                         "--allow-empty", "-m", "base"], cwd=self.repo, check=True,
                        capture_output=True)
         for parche in (
-            mock.patch.object(wake.gestion, "inbox_root",
+            mock.patch.object(wake._gestion(), "inbox_root",
                               return_value=os.path.join(self.tmp.name, "inbox")),
-            mock.patch.object(wake.wake_nucleo, "log"),
+            mock.patch.object(wake._nucleo(), "log"),
             mock.patch.object(sw, "in_use", return_value=set()),
             mock.patch.object(sw, "ps", return_value=[]),  # nunca tocar postgres real
         ):
@@ -58,7 +58,7 @@ class StalePgRootTest(unittest.TestCase):
     @lento('reap real: git init/worktree prune y adapters registrados de verdad')
     def test_reap_del_adapter_no_revienta_con_los_adapters_reales(self):
         self.assertEqual(harness.registrados(ADAPTERS), ["claude", "codex", "opencode"])
-        lines = wake.reap(self.repo)
+        lines = wake._reap(self.repo)
         self.assertIsInstance(lines, list)
         self.assertTrue(lines)
 
@@ -71,7 +71,7 @@ class StalePgRootTest(unittest.TestCase):
             return ["would stop postgres /fake"]
 
         with mock.patch.object(sw, "stop_postgres", side_effect=falso):
-            lines = wake.reap(self.repo, older=24.0)
+            lines = wake._reap(self.repo, older=24.0)
         self.assertEqual(llamadas, [(RAIZ, 24.0, False)])
         self.assertIn("would stop postgres /fake", lines)
 
