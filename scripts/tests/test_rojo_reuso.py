@@ -1,12 +1,10 @@
-"""Candados ROJO-REUSO: el rojo-sin-fix no se repite por un main que avanzó
-sin tocar el PR, ni en paralelo.
+"""Candados ROJO-UNA-VEZ: el rojo-sin-fix se evalúa una vez por head, ni por un
+main que avanzó ni en paralelo.
 
-Un veredicto cacheado (B0, H0) vale para (B1, H1) si el conjunto de tests
-DEL PR es el mismo en ambos pares (no vacío, blobs idénticos) y ningún
-archivo que cambió en main entre B0 y B1 toca lo que prueba el PR
-(M ∩ P = ∅, sin COMPARTIDOS, vía `_m_p_compartidos`). Un solo registro a la
-vez por head (`.sesiones/rojo-<sha12>.lock`): el segundo espera y lee la
-caché del primero. Cada fila nueva trae `base`, `head` y `cache`.
+El veredicto se cachea por head (la base no entra en la clave): una consulta
+repetida ni corre ni deja fila. Un solo registro a la vez por head
+(`.sesiones/rojo-<sha12>.lock`): el segundo espera y lee la caché del primero.
+Cada corrida real trae `base`, `head` y `cache` None.
 """
 import json
 import os
@@ -21,6 +19,7 @@ from unittest.mock import patch
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from integracion import salta_en_rapido  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 from dw import gate as dw_gate  # noqa: E402
 from dw import rojo as dw_rojo  # noqa: E402
@@ -107,32 +106,55 @@ class RojoReusoTest(unittest.TestCase):
         return [json.loads(l) for l in ruta.read_text().splitlines()
                 if json.loads(l).get("etapa") == "rojo-sin-fix"]
 
+    def _main_avanza_y_pr_se_pone_al_dia(self):
+        b1 = self.commit({"otro.txt": "main avanza\n"})
+        self.git("checkout", "-q", "pr")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", "-m", "sync main", "main")
+        h1 = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "main")
+        return b1, h1
+
+    @lento("git real: repo temporal con la rama del PR y una corrida acotada de unittest")
+    def test_dos_consultas_mismo_head_una_corrida_una_fila(self):
+        # ROJO-SIN-FIX-UNA-VEZ (test rojo b): dos consultas seguidas sobre el
+        # mismo head dejan una sola corrida y una sola fila (hoy la segunda
+        # deja otra fila `exacta`).
+        with patch.object(dw_gate, "_correr_en_temporal",
+                          wraps=dw_gate._correr_en_temporal) as correr:
+            self.assertIsNone(self.rojo(self.b0, self.h0))
+            self.assertIsNone(self.rojo(self.b0, self.h0))
+        self.assertEqual(correr.call_count, 1)
+        filas = self.filas()
+        self.assertEqual(len(filas), 1)
+        self.assertEqual((filas[0]["base"], filas[0]["head"], filas[0]["cache"], filas[0]["resultado"]),
+                         (self.b0, self.h0, None, "rojo"))
+
     def test_main_ajeno_reusa_sin_correr(self):
-        # Candado 1: veredicto (B0, H0) cacheado; main avanza con archivo ajeno;
-        # el registro sobre (B1, H1) no corre tests (hoy los corre).
+        # El head ya evaluado no vuelve a correr ni deja fila aunque main avance
+        # (la base no entra en la clave del veredicto).
         self.assertIsNone(self.rojo(self.b0, self.h0))
         b1 = self.commit({"ajeno.txt": "nada que ver\n"})
         with patch.object(dw_gate, "_correr_en_temporal",
                           wraps=dw_gate._correr_en_temporal) as correr:
             self.assertIsNone(self.rojo(b1, self.h0))
         self.assertEqual(correr.call_count, 0)
-        fila = self.filas()[-1]
-        self.assertEqual((fila["base"], fila["head"], fila["cache"], fila["resultado"]),
-                         (b1, self.h0, "reuso", "rojo"))
+        self.assertEqual(len(self.filas()), 1)
 
     def test_main_toca_pr_recorre(self):
-        # Candado 2: main avanza tocando un archivo del PR → el rojo se corre.
+        # Main avanza tocando un archivo del PR y el PR se pone al día con una
+        # fusión: es otro head, así que se evalúa de nuevo (una vez, con fila).
         self.assertIsNone(self.rojo(self.b0, self.h0))
-        b1 = self.commit({"src.py": "def f(): return 3\n"})
+        b1, h1 = self._main_avanza_y_pr_se_pone_al_dia()
         with patch.object(dw_gate, "_correr_en_temporal",
                           wraps=dw_gate._correr_en_temporal) as correr:
-            self.assertIsNone(self.rojo(b1, self.h0))
+            self.assertIsNone(self.rojo(b1, h1))
+            self.assertIsNone(self.rojo(b1, h1))
         self.assertEqual(correr.call_count, 1)
         fila = self.filas()[-1]
-        self.assertEqual((fila["base"], fila["head"], fila["cache"]), (b1, self.h0, None))
+        self.assertEqual((fila["base"], fila["head"], fila["cache"]), (b1, h1, None))
 
     def test_cambia_test_recorre(self):
-        # Candado 3: si cambia un test del PR, se corre de nuevo.
+        # Head nuevo (cambia un test del PR): se evalúa de nuevo, con su fila.
         self.assertIsNone(self.rojo(self.b0, self.h0))
         self.git("checkout", "-q", "pr")
         h1 = self.commit({"test_src.py": TEST_QUE_DETECTA.replace("src.f(), 2", "src.f(), 999")})
@@ -145,26 +167,27 @@ class RojoReusoTest(unittest.TestCase):
         self.assertEqual((fila["base"], fila["head"], fila["cache"]), (self.b0, h1, None))
 
     def test_filas_traen_base_head_cache(self):
-        # Candado 5: las filas nuevas traen base, head y cache (exacta, reuso o null).
+        # Cada corrida real trae base, head y cache None; la consulta repetida
+        # no deja fila; la excepción deja una fila auditable y sigue exigiendo
+        # el motivo en cada registro.
         self.assertIsNone(self.rojo(self.b0, self.h0))
         self.assertIsNone(self.rojo(self.b0, self.h0))
-        b1 = self.commit({"ajeno.txt": "nada que ver\n"})
-        self.assertIsNone(self.rojo(b1, self.h0))
         self.assertEqual([(f["base"], f["head"], f["cache"]) for f in self.filas()],
-                         [(self.b0, self.h0, None), (self.b0, self.h0, "exacta"),
-                          (b1, self.h0, "reuso")])
-        # La excepción también deja fila auditable (cache null: se resolvió sin correr).
+                         [(self.b0, self.h0, None)])
         head_solo = self.commit({"solo.txt": "sin tests\n"})
         self.assertEqual(self.rojo(self.b0, head_solo, sin_rojo="solo formato"), "solo formato")
+        self.assertEqual(self.rojo(self.b0, head_solo, sin_rojo="solo formato"), "solo formato")
+        with self.assertRaises(ValueError):
+            self.rojo(self.b0, head_solo)
         fila = self.filas()[-1]
+        self.assertEqual(len(self.filas()), 2)
         self.assertEqual((fila["resultado"], fila["base"], fila["head"], fila["cache"], fila["motivo"]),
                          ("excepcion", self.b0, head_solo, None, "solo formato"))
 
     def test_pr_sin_tests_no_reusa_veredicto_ajeno(self):
         # Técnica R2.1 (bloqueante, M-984): el veredicto (B0, H0) es del PR,
         # no de main. Main mergea el PR (B1) y PR-B sale de B1 cambiando solo
-        # src_b.py, SIN tests: no reusa el veredicto ajeno, corre y falla por
-        # falta de tests (antes daba True por M∩P=∅ y pasaba como "reuso").
+        # src_b.py, SIN tests: es otro head, corre y falla por falta de tests.
         self.assertIsNone(self.rojo(self.b0, self.h0))
         self.git("-c", "user.name=t", "-c", "user.email=t@t",
                  "merge", "-q", "--no-ff", "-m", "merge pr", "pr")
@@ -177,14 +200,11 @@ class RojoReusoTest(unittest.TestCase):
                 self.rojo(b1, hb)
         self.assertIn("no agrega ni modifica tests", str(ctx.exception))
         self.assertEqual(correr.call_count, 0)
-        self.assertFalse([f for f in self.filas()
-                          if f["head"] == hb and f["cache"] == "reuso"])
+        self.assertEqual([f for f in self.filas() if f["head"] == hb], [])
 
     def test_merge_de_main_con_test_ajeno_reusa(self):
-        # Técnica R2.2: H1 = merge de main en H0 con un test ajeno cambiado
-        # en main. El conjunto de tests DEL PR no cambió (mismo conjunto no
-        # vacío, blobs idénticos): reusa sin correr. El H0..H1 viejo veía el
-        # test ajeno que trajo la sincronización y recorría.
+        # H1 = merge de main en H0: es otro head. Ya no se reusa el veredicto de
+        # H0 entre heads: se evalúa H1 una vez y deja su fila (cache None).
         self.assertIsNone(self.rojo(self.b0, self.h0))
         self.git("checkout", "-q", "main")
         b1 = self.commit({"test_base.py": (
@@ -196,10 +216,10 @@ class RojoReusoTest(unittest.TestCase):
         with patch.object(dw_gate, "_correr_en_temporal",
                           wraps=dw_gate._correr_en_temporal) as correr:
             self.assertIsNone(self.rojo(b1, h1))
-        self.assertEqual(correr.call_count, 0)
+        self.assertEqual(correr.call_count, 1)
         fila = self.filas()[-1]
         self.assertEqual((fila["base"], fila["head"], fila["cache"], fila["resultado"]),
-                         (b1, h1, "reuso", "rojo"))
+                         (b1, h1, None, "rojo"))
 
 
 @salta_en_rapido
@@ -291,10 +311,9 @@ class RojoConcurrenteTest(unittest.TestCase):
         ruta = Path(self.gestion, ".sesiones", "gates.jsonl")
         filas = [json.loads(l) for l in ruta.read_text().splitlines()
                  if json.loads(l).get("etapa") == "rojo-sin-fix"]
-        self.assertEqual(len(filas), 2)
-        self.assertEqual(sorted((f["cache"] or "") for f in filas), ["", "exacta"])
-        for f in filas:
-            self.assertEqual((f["base"], f["head"], f["resultado"]), (self.b0, self.h0, "rojo"))
+        self.assertEqual(len(filas), 1)
+        self.assertEqual((filas[0]["base"], filas[0]["head"], filas[0]["cache"], filas[0]["resultado"]),
+                         (self.b0, self.h0, None, "rojo"))
         self.assertFalse(list(Path(self.gestion, ".sesiones").glob("rojo-*.lock")),
                          "el candado del head se retiró")
 

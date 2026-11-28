@@ -1,5 +1,5 @@
-"""Candado GATE-CACHE (dueño, vía claude M-266): registrar-pr corre el gate sobre el head
-exacto y en rojo no registra; mergear reutiliza el verde por árbol (caché scrum-gate-verde):
+"""Candado GATE-CACHE (dueño, vía claude M-266): registrar-pr no corre suite (REGISTRO-SIN-SUITE);
+mergear corre el gate y reutiliza el verde por árbol (caché scrum-gate-verde):
 mismo árbol = sin re-correr; head cambiado = gate de nuevo. QTEST-2 sigue sin caché."""
 import json
 import os
@@ -49,19 +49,16 @@ class GateCacheTest(DevWorktreeFixture, unittest.TestCase):
         return e, sha
 
     def test_registrar_pr_en_rojo_no_registra(self):
-        """Defecto real: un head rojo no queda registrado; el aviso dice cómo re-verificar."""
+        """REGISTRO-SIN-SUITE: el registro no corre la suite, así que un head rojo se registra
+        igual (mergear lo rechaza). Nombre histórico: antes el gate de registro lo rechazaba."""
         e = self.launch()
         sha = self.commit(e)
         dw_entrega.deliver(str(self.root), e["id"], sha, e["directory"])
         (self.base / "gate-red").touch()
         path = dw_nucleo.receipt(str(self.root), e["id"])
-        with self.assertRaisesRegex(ValueError, "no registra.*gate en rojo.*vuelve a registrar"):
-            self.register_pr(e, sha)
-        self.assertNotIn("pr", json.loads(path.read_text()))
-        self.assertEqual(self.corridas(), [sha])  # el gate sí corrió, y rechazó
-        (self.base / "gate-red").unlink()
         self.assertEqual(self.register_pr(e, sha)["pr_head"], sha)
-        self.assertEqual(self.corridas(), [sha, sha])
+        self.assertEqual(json.loads(path.read_text())["pr"], 1)
+        self.assertEqual(self.corridas(), [])  # ninguna suite en el registro
 
     def test_mergear_no_repite_gate_si_el_arbol_paso_en_registrar_pr(self):
         e = self.launch()
@@ -69,10 +66,10 @@ class GateCacheTest(DevWorktreeFixture, unittest.TestCase):
         dw_entrega.deliver(str(self.root), e["id"], sha, e["directory"])
         worktree_fixture.revisar_ok(str(self.root), e['id'], sha)
         self.register_pr(e, sha)
-        self.assertEqual(self.corridas(), [sha])
+        self.assertEqual(self.corridas(), [])
         dw_preview.register_preview(str(self.root), e["id"], 1, None, None, None, None)
         self.assertEqual(self.mergea(e)["status"], "closed")
-        self.assertEqual(self.corridas(), [sha])  # mergear y cerrar reutilizaron el verde
+        self.assertEqual(self.corridas(), [sha])  # la completa corre una sola vez, en mergear
 
     def test_head_cambiado_corre_gate_de_nuevo(self):
         """El paso de gate de mergear (_al_dia) corre el gate si el head cambió; si el árbol
@@ -81,12 +78,12 @@ class GateCacheTest(DevWorktreeFixture, unittest.TestCase):
         sha1 = self.commit(e)
         dw_entrega.deliver(str(self.root), e["id"], sha1, e["directory"])
         self.register_pr(e, sha1)
-        self.assertEqual(self.corridas(), [sha1])
+        self.assertEqual(self.corridas(), [])
         sha2 = self.commit(e, "segunda")
         dw_cierre._al_dia(str(self.project), 1, sha2)
-        self.assertEqual(self.corridas(), [sha1, sha2])
+        self.assertEqual(self.corridas(), [sha2])
         dw_cierre._al_dia(str(self.project), 1, sha2)
-        self.assertEqual(self.corridas(), [sha1, sha2])
+        self.assertEqual(self.corridas(), [sha2])
 
     def test_registrar_pr_por_linea_corre_el_gate_una_vez(self):
         self.abrir_linea()
@@ -98,11 +95,11 @@ class GateCacheTest(DevWorktreeFixture, unittest.TestCase):
         head = self.git("rev-parse", "pm/repost")
         self.register_pr(e1, head, branch="pm/repost", linea=True)
         self.register_pr(e2, head, branch="pm/repost", linea=True)
-        self.assertEqual(self.corridas(), [head])  # un árbol, una corrida
+        self.assertEqual(self.corridas(), [])  # el registro no corre suite
 
     def test_rojo_por_par_base_head_usa_cache(self):
-        """ROJO-EN-REGISTRO: el rojo acotado corre una vez por par (base, head);
-        el segundo registro del mismo par hace 0 corridas. El gate sí cachea por árbol."""
+        """ROJO-EN-REGISTRO: el rojo acotado corre una vez por head (la base no entra en la
+        clave) y el segundo registro no deja otra fila. El gate sí cachea por árbol."""
         e = self.launch()
         (Path(e["directory"]) / "src.py").write_text("def f(): return 2\n")
         (Path(e["directory"]) / "test_det.py").write_text(
@@ -122,9 +119,8 @@ class GateCacheTest(DevWorktreeFixture, unittest.TestCase):
             filas = [json.loads(linea) for linea in
                      (self.root.parent / ".sesiones" / "gates.jsonl").read_text().splitlines()
                      if json.loads(linea).get("etapa") == "rojo-sin-fix"]
-            # ROJO-REUSO: el segundo par igual no re-corre pero deja fila auditable (exacta).
-            self.assertEqual([(f["resultado"], f["cache"]) for f in filas],
-                             [("rojo", None), ("rojo", "exacta")])
+            # ROJO-UNA-VEZ: la segunda consulta no re-corre ni deja fila.
+            self.assertEqual([(f["resultado"], f["cache"]) for f in filas], [("rojo", None)])
             dw_gate.gate(str(self.project), head)  # el gate sí cachea por árbol
             dw_gate.gate(str(self.project), head)
             self.assertEqual(conteo.read_text().split(), ["corrido"])

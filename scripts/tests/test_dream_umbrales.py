@@ -174,7 +174,8 @@ class GateRegistroTest(DevWorktreeFixture, unittest.TestCase):
         # automático: toda fila, también el rechazo, lleva ticket y PR.
         filas = self.filas()
         self.assertEqual({(f.get("ticket"), f.get("pr")) for f in filas}, {("T-1", 1)})
-        self.assertIn("ok", [f["resultado"] for f in filas])
+        # REGISTRO-SIN-SUITE: el registro no corre gate; la fila es la del rojo-sin-fix.
+        self.assertIn("rojo", [f["resultado"] for f in filas])
 
 
 @salta_en_rapido

@@ -32,65 +32,37 @@ class GateFueraCandadoTest(fixtures.DevWorktreeFixture, unittest.TestCase):
         return e, sha
 
     def test_gate_lento_no_retiene_el_candado(self):
+        # REGISTRO-SIN-SUITE: registrar-pr no corre ninguna suite ni gate, así que
+        # no puede retener el candado de lanzamientos (nombre histórico: antes lo
+        # evitaba el gate corriendo en el worker).
         e, sha = self._entregado()
-        empezado = threading.Event()
-        liberado = threading.Event()
-
-        def gate_lento(project, head, base=None, **_kw):
-            # ACELERAR-ESPERAS-RELOJ: espera el Event que el test libera tras
-            # tomar el candado, no `time.sleep(5)`: el reloj del caso es el
-            # handoff entre hilos, no 5 s reales.
-            empezado.set()
-            liberado.wait(10)
-            return head
-
-        # GATE-COLA: el gate corre en el worker, no en registrar-pr.
-        # SUITE-AL-MERGEAR: el registro pasa por `_gate_registro` (selección);
-        # el doble cae a `gate()` porque aquí el gate no es reescribible.
         self.pr_number, self.pr_sha, self.pr_branch = 1, sha, e["branch"]
         self.approve_head(1, sha)
-        with patch.object(dw_gate, "gate", side_effect=gate_lento), \
+        with patch.object(dw_gate, "gate", side_effect=AssertionError("registrar-pr no corre gate")), \
                 patch.object(dw_aprobaciones, "encolar_merge",
                              return_value={"estado": "merge-encolado", "gate_pedido": "G-2"}):
-            # El gate verde encola el merge; se dobla para medir solo este gate.
-            pedido = dw_registro.register_pr(str(self.root), e["id"], 1, sha)
-            self.assertEqual(pedido["status"], "gate-encolado")
-            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-                futuro = pool.submit(gate_cola.avanzar, str(self.root.parent))
-                self.assertTrue(empezado.wait(10), "el gate simulado no arrancó")
-                # El candado se toma MIENTRAS el gate sigue esperando el Event:
-                # estado observable, sin cronómetro que suba con la carga.
-                with inbox.launch_lock(str(self.root)):
-                    gate_fuera = empezado.is_set() and not liberado.is_set()
-                liberado.set()
-                hechos = futuro.result(timeout=20)
-        self.assertTrue(gate_fuera, "el candado quedó retenido por el gate")
-        self.assertEqual(hechos, [(pedido["gate_pedido"], "ok")])
+            vigente = dw_registro.register_pr(str(self.root), e["id"], 1, sha)
+        self.assertEqual(vigente["pr_head"], sha)
+        with inbox.launch_lock(str(self.root)):
+            tomado = True
+        self.assertTrue(tomado)
+        self.assertEqual(gate_cola._leer(str(self.root.parent)), [])
 
     def test_head_que_cambia_durante_el_gate_no_se_registra(self):
+        # El head del PR se mueve mientras registrar-pr valida (nombre histórico:
+        # antes se movía durante el gate): se rechaza y el head viejo no se registra.
         e, sha = self._entregado()
         otro = self.commit(e, text="cambio posterior")
 
-
-        def gate_que_mueve_head(project, head, base=None, **_kw):
-
+        def mueve_head(*_a, **_kw):
             self.pr_sha = otro
-            return head
+            return None
 
-        # GATE-COLA: la revalidación corre en el worker; el fallo queda en el
-        # pedido, no levanta en registrar-pr. El doble cae a `gate()` desde
-        # `_gate_registro` (selección del registro, sin gate reescribible).
         self.pr_number, self.pr_sha, self.pr_branch = 1, sha, e["branch"]
         self.approve_head(1, sha)
-        with patch.object(dw_gate, "gate", side_effect=gate_que_mueve_head):
-            pedido = dw_registro.register_pr(str(self.root), e["id"], 1, sha)
-            self.assertEqual(pedido["status"], "gate-encolado")
-            hechos = gate_cola.avanzar(str(self.root.parent))
-        # HEAD-CAMBIO-REENCOLA: la fila original queda en error y la cola la
-        # reemplaza sola por un registro sobre el head vigente (`otro`).
-        self.assertEqual([e_ for _, e_ in hechos][0], "error")
-        final = next(p for p in gate_cola._leer(str(self.root.parent)) if p.get("estado") == "error")
-        self.assertIn("cambió durante el gate", final.get("detalle") or "")
+        with patch.object(dw_registro, "_rojo_sin_fix", side_effect=mueve_head):
+            with self.assertRaisesRegex(ValueError, "cambió durante el gate"):
+                dw_registro.register_pr(str(self.root), e["id"], 1, sha)
         vigente = json.loads(dw_nucleo.receipt(str(self.root), e["id"]).read_text())
         self.assertNotEqual(vigente.get("pr_head"), sha)  # el head viejo nunca se registra
 

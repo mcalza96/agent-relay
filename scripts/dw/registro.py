@@ -3,42 +3,15 @@ from __future__ import annotations
 
 from pathlib import Path
 import json
-import os
 import re
 import sys
 from . import contrato as _contrato
 from .congela import _congelado
 from .frontera_pr import _exigir_frontera, _frontera_en  # re-export: el módulo de cierre lo importa de aquí
-from .gate import _filas_gate, _previa_fusion, _registrar_gate, _rojo_sin_fix, _traer_revision, _via_sin_regate
-from . import evidencia
+from .gate import _previa_fusion, _rojo_sin_fix, _traer_revision
 from .lineas import _line_requests
-from .nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _ruta_ticket, _seccion, es_de_adapter, git, line, receipt, recibos as leer_recibos
+from .nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _seccion, es_de_adapter, git, line, receipt, recibos as leer_recibos
 from .transicion import transicionar
-
-
-def _linea_atrasada_sin_conflicto(project: str | None, head: str | None) -> str | None:
-    """Aviso «PR listo» para PR atrasada sin conflicto (PR-ATRASADA-AVISO), o None.
-
-    Si atrasa y la fusión es limpia, quien firma no pide sincronizar: `aprobar`
-    mergea con regate. Con head al día, conflicto o sin git, no hay línea.
-    """
-    if not project or not head:
-        return None
-    if not Path(project, ".git").exists():
-        # Sin repo git no hay nada que comprobar (y los unitarios con
-        # dobles nunca lanzan un proceso real): el aviso queda como antes.
-        return None
-    try:
-        main = git(project, "rev-parse", "refs/remotes/origin/main")
-        if _ancestor(project, main, head):
-            return None
-        limpia, _, _ = _previa_fusion(project, main, head)
-    except (ValueError, OSError):
-        return None
-    if not limpia:
-        return None
-    return ("atrasada sin conflicto: firma; mergear la integra "
-            "(regate incremental si hay solape). No pidas sincronizar.")
 
 
 def _decisiones_entrega(reporte: Path | None, shas: tuple = ()) -> tuple[str | None, bool]:
@@ -112,7 +85,6 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
         alcance = f"(pedidos {', '.join(pedidos)})" if pedidos else f"(pedido {entry['id']},)"
     else:
         alcance = f"(pedido {entry['id']},)"
-    aviso_atrasada = _linea_atrasada_sin_conflicto(entry.get("project"), data.get("pr_head"))
     ui = _ui_de_pr(root, data["pr"])
     firmas = politica(entry["project"], ui=(ui is not False))
     buzones = {"po": roles.po(root), "tecnica": roles.tecnica(root)}
@@ -123,7 +95,7 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     for buzon, pedidas in por_buzon.items():
         enviado = ruteo.enviar(root, "firma", "registrar-pr", "[encargo] " + linea_aviso_pr(
             entry, data, firmas=pedidas, reporte=reporte, decisiones=decisiones,
-            atrasada=aviso_atrasada, token=token, alcance=alcance),
+            atrasada=None, token=token, alcance=alcance),
             ticket=entry["id"], pr=data["pr"], pm=buzon,
             objeto=f"{data['pr_repo']}#{data['pr']}", head=data["pr_head"])
         if mid is None:
@@ -317,65 +289,12 @@ def arbol_a_registrar(project: str, main: str, head: str, al_dia: bool | None = 
         return None
 
 
-def _gate_reutilizado(project: str, pr: int, head: str, main: str,
-                      gate_sha: str | None, verde: dict | None = None,
-                      arbol_head: str | None = None) -> dict | None:
-    """Fila `cache`/`sin-regate` si el head ya tiene gate verde sin correr suite.
-
-    `verde` es la fila verde vigente del árbol (MAIN-EVIDENCIA: la consulta
-    quien encola); sin él responde `_via_sin_regate`; si ninguna responde, None.
-    """
-    from datetime import datetime
-    tree = verde["tree"] if verde else arbol_head or git(project, "rev-parse", f"{head}^{{tree}}")
-    por_arbol = verde is not None
-    g = None
-    if not por_arbol:
-        pasa, g, _detalle = _via_sin_regate(project, pr, head, main, gate_sha=gate_sha)
-        if not pasa:
-            return None
-        # LINEA-GATE-COMBINADO: el head no debe diferir del commit gateado
-        # fuera de lo que trajo main desde G (un PR de línea no hereda el
-        # verde del último entregado). Si trae archivos ajenos a M, se
-        # encola el gate como siempre.
-        efectivo = gate_sha or head
-        try:
-            m = {l for l in git(project, "diff", "--name-only", "--no-renames",
-                                 g, main).splitlines() if l.strip()}
-            d = {l for l in git(project, "diff", "--name-only", "--no-renames",
-                                 efectivo, head).splitlines() if l.strip()}
-        except ValueError:
-            return None
-        if not d <= m:
-            return None
-    origen = verde if por_arbol else None
-    fila = {
-        "inicio": datetime.now().astimezone().isoformat(timespec="seconds"),
-        "proyecto": os.path.basename(os.path.abspath(project)),
-        "pr": pr, "sha": head, "tree": tree,
-        "resultado": "cache",
-        "motivo": "cache-arbol" if por_arbol else "sin-regate",
-        "origen": (origen or {}).get("sha") or gate_sha,
-    }
-    # GATE-NO-REPITE enmienda 1: el conteo es del ÁRBOL ACTUAL, no del head
-    # viejo que originó el reúso. Sin fila para ese árbol, se declara heredado.
-    tests = next((f["tests"] for f in reversed(_filas_gate(project))
-                  if f.get("tree") == tree and f.get("tests") is not None), None)
-    fila["tests"] = tests
-    if tests is None:
-        fila["conteo"] = "heredado"
-    if g is not None:
-        fila["gate_base"] = g
-    elif por_arbol and origen is not None and origen.get("gate_base"):
-        fila["gate_base"] = origen["gate_base"]
-    return fila
-
-
 def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: bool = False,
                  sin_rojo: str | None = None, candados_ok: str | None = None, estado_ok: str | None = None,
                  regate: str | None = None) -> dict:
+    # `regate` se acepta por compatibilidad de la CLI; sin suite en el registro no tiene efecto.
     import inbox
     import despliegue
-    import focus
     import pr_watch, status, cierre_pr
     # GATE-FUERA-CANDADO: el gate (suite de minutos), la observación del PR y el
     # cupo (red: gh) corren FUERA del candado; retenerlo aquí frenaba todo el
@@ -470,44 +389,32 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
             f"registrar-pr no registra el PR #{pr}: solapa archivos con el PR #{otro} registrado "
             f"y abierto (archivos: {lista}): espera el merge de PR {otro} (archivos: {lista}), "
             "sincroniza y re-registra; no se corre el gate")
-    try:
-        excepcion = _rojo_sin_fix(entry["project"], main, observado["pr_head"],
-                                  ticket=entry.get("ticket"), pr=pr, sin_rojo=sin_rojo)
-    except ValueError as exc:
-        via = f"--linea {entry['linea']}" if entry.get("linea") else f"--pedido {request_id}"
-        raise ValueError(f"registrar-pr no registra el PR #{pr}: {exc} Repite con "
-                         f"`{_contrato.HERRAMIENTA} registrar-pr {root} {via} --pr {pr} --sha <nuevo-head>`") from exc
-    # REGISTRO-SIN-REGATE (INTEGRAR-REGISTRA): antes de encolar, responden el
-    # caché por árbol y `_via_sin_regate` sobre el gate del head registrado
-    # antes (re-registro) o, si no hay, del commit entregado.
-    arbol = None if regate else arbol_a_registrar(entry["project"], main, observado["pr_head"], al_dia)
-    v = evidencia.evidencia_verde(entry["project"], arbol) if arbol else None
-    reutilizado = None if regate else _gate_reutilizado(
-        entry["project"], pr, observado["pr_head"], main,
-        data.get("pr_head") or data.get("commit"), v, arbol if al_dia else None)
-    if reutilizado is not None:
-        # Entrega verde + sync limpia (o árbol ya verde): no corre suite; la
-        # fila `cache` cita el gate de origen. La red de lo indirecto la cubre
-        # la completa de mergear. Se completa en el mismo proceso.
-        _registrar_gate(entry["project"], reutilizado)
-        reciente = pr_watch.pull_identity(entry["project"], pr)
-        return completar(root, request_id, pr=pr, observado=observado, data=data,
-                         reciente=reciente, base=main,
-                         cupo=despliegue.cupo(entry["project"]),
-                         cambia_matriz=cambia_matriz_harness, excepcion=excepcion)
-    # GATE-COLA: sin cache, el gate corre en la cola visible; vuelve de
-    # inmediato con el id y el worker completa el registro en verde.
-    import gate_cola
-    pedido = gate_cola.encolar(
-        entry["project"], sha=observado["pr_head"], tipo="registro",
-        ticket=entry.get("ticket"), pr=pr,
-        clase=focus.clase_ticket(_ruta_ticket(entry)), quien=entry.get("pm"),
-        etapa=None, gate_base=main, root=root, request_id=request_id,
-        observado=observado, data=data, base_previo=data.get("pr_head"),
-        excepcion=excepcion, estado_ok=estado_ok, regate=regate)
-    return {"id": request_id, "status": "gate-encolado",
-            "gate_pedido": pedido["id"], "pr": pr,
-            "pr_head": observado["pr_head"]}
+    # ROJO-UNA-VEZ: el rojo-sin-fix se evalúa una vez por head y queda en el
+    # recibo (`rojo.head`); un re-registro del mismo head no lo pide otra vez.
+    previo = data.get("rojo")
+    if (isinstance(previo, dict) and previo.get("head") == observado["pr_head"]
+            and not data.get("sin_rojo") and not (sin_rojo or "").strip()):
+        excepcion = None
+    else:
+        try:
+            excepcion = _rojo_sin_fix(entry["project"], main, observado["pr_head"],
+                                      ticket=entry.get("ticket"), pr=pr, sin_rojo=sin_rojo)
+        except ValueError as exc:
+            raise ValueError(f"registrar-pr no registra el PR #{pr}: {exc} Repite con "
+                             f"`{_contrato.HERRAMIENTA} registrar-pr {root} {via} --pr {pr} --sha <nuevo-head>`") from exc
+    # ESTADO-SIN-RETROCESO: el freno es una derivación de STATUS, sin suite.
+    resultado, nota = status.frenar(entry["project"], observado["pr_head"], root, main, estado_ok)
+    if resultado != "ok":
+        raise ValueError(f"registrar-pr no registra el PR #{pr}: {nota}")
+    # REGISTRO-SIN-SUITE: no corre ninguna suite ni encola nada. La completa la
+    # corre solo `mergear`, sobre el árbol fusionado que va a empujar.
+    reciente = pr_watch.pull_identity(entry["project"], pr)
+    return completar(root, request_id, pr=pr, observado=observado, data=data,
+                     reciente=reciente, base=main,
+                     cupo=despliegue.cupo(entry["project"]),
+                     cambia_matriz=cambia_matriz_harness, excepcion=excepcion)
+
+
 _CAMPOS_GATEADOS = ("pr", "pr_head", "commit", "sha")
 
 

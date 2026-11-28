@@ -38,7 +38,7 @@ def _corridas_gate(filas: list[dict]) -> list[dict]:
             and (f.get("etapa") or "fusionado") == "fusionado"]
 
 def _rojo_sin_fix_estado(fila: dict) -> str | None:
-    if not isinstance(fila, dict) or fila.get("etapa") != "rojo-sin-fix":
+    if not isinstance(fila, dict) or fila.get("etapa") != "rojo-sin-fix" or fila.get("cache"):  # ROJO-UNA-VEZ: `cache` = consulta repetida, no evaluación
         return None
     resultado = fila.get("resultado")
     if resultado == "rojo":

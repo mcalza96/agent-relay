@@ -199,49 +199,6 @@ class WorkerTest(unittest.TestCase):
             self.assertEqual(gate_cola._ejecutar_entrega(self._pedido("entrega")), ("ok", ""))
         registro.assert_called_once()
 
-    def test_registro_del_worker_corre_seleccion_aunque_difiera_un_modulo(self):
-        # SUITE-AL-MERGEAR: el registro pasa por `_gate_registro` (selección de
-        # la entrega sobre el head exacto); la completa la corre mergear.
-        import despliegue
-        import focus
-        import pr_watch
-        from dw import nucleo as dw_nucleo
-        from dw import registro as dw_registro
-        pedido = self._pedido("registro", pr=7)
-        pedido["etapa"] = None
-
-        def git(repo, *args):
-            a = list(args)
-            if a[0] == "fetch":
-                return ""
-            if a == ["rev-parse", "refs/remotes/origin/main"]:
-                return "c" * 40
-            raise AssertionError(f"git inesperado: {a!r}")
-
-        with patch.object(dw_gate, "git", side_effect=git), \
-             patch.object(dw_gate, "_seleccion_gate",
-                          return_value=("incremental", "b" * 40, ["test_foo"])) as seleccion, \
-             patch.object(dw_gate, "_gate_incremental",
-                          return_value="a" * 40) as incremental, \
-             patch.object(dw_gate, "gate",
-                          side_effect=AssertionError("registro: sin suite completa")), \
-             patch.object(dw_nucleo, "_entry", return_value={"ticket": "T-1"}), \
-             patch.object(dw_nucleo, "_ruta_ticket", return_value="/tmp/t"), \
-             patch.object(focus, "clase_ticket", return_value="mejora"), \
-             patch.object(pr_watch, "pull_identity",
-                          return_value={"pr_head": "a" * 40}), \
-             patch.object(dw_registro, "completar", return_value={}), \
-             patch.object(dw_registro, "_cambia_matriz_harness", return_value=False), \
-             patch.object(dw_registro, "arbol_a_registrar", return_value=None), \
-             patch.object(despliegue, "cupo", return_value={"estado": "ok"}):
-            # VEREDICTO-POR-ARBOL: sin árbol conocido el worker sigue con la selección.
-            self.assertEqual(gate_cola._ejecutar_registro(pedido), ("ok", ""))
-        seleccion.assert_called_once()
-        incremental.assert_called_once()
-        args, kw = incremental.call_args
-        self.assertEqual((args[1], args[2], args[3], kw.get("pr")),
-                         ("a" * 40, ["test_foo"], "b" * 40, 7))
-
 
 class SinPostMergeTest(unittest.TestCase):
     def test_nivel_sin_post_merge(self):

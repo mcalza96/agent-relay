@@ -1,5 +1,6 @@
-"""Rojo-sin-fix reutilizable (ROJO-REUSO): veredicto cacheado que vale aunque
-main haya avanzado sin tocar el PR, y un registro a la vez por head.
+"""Rojo-sin-fix una vez por head (ROJO-UNA-VEZ): el veredicto se cachea por head
+(la base no entra en la clave), una consulta repetida no corre ni deja fila, y
+un registro a la vez por head.
 
 Extraído de dw/gate (mismo patrón que dw/fallos en GATE-FALLOS):
 gate re-exporta estos nombres, así que `dw_gate._x` sigue resolviendo.
@@ -143,21 +144,6 @@ def _ruta_cache_rojo(project: str) -> Path:
     return Path(g.git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "scrum-rojo-verde"
 
 
-def _rojo_cacheado(project: str, base: str, head: str) -> str | None:
-    """Veredicto cacheado para el par (base, head), o None si nunca corrió."""
-    ruta = _ruta_cache_rojo(project)
-    if not ruta.is_file():
-        return None
-    for linea in ruta.read_text().splitlines():
-        try:
-            fila = json.loads(linea)
-        except ValueError:
-            continue
-        if isinstance(fila, dict) and fila.get("base") == base and fila.get("head") == head:
-            return fila.get("veredicto")
-    return None
-
-
 def _cachear_rojo(project: str, base: str, head: str, veredicto: str, motivo: str | None = None) -> None:
     fila: dict = {"base": base, "head": head, "veredicto": veredicto}
     if motivo is not None:
@@ -166,88 +152,36 @@ def _cachear_rojo(project: str, base: str, head: str, veredicto: str, motivo: st
         f.write(json.dumps(fila, ensure_ascii=False) + "\n")
 
 
-def _reuso_rojo_vale(project: str, b0: str, h0: str, b1: str, h1: str) -> bool:
-    """True si el veredicto cacheado (B0, H0) vale para (B1, H1) (ROJO-REUSO).
+def _veredicto_de_head(project: str, head: str) -> str | None:
+    """Veredicto cacheado del rojo-sin-fix para este head (ROJO-UNA-VEZ), o None.
 
-    Vale si el conjunto de tests DEL PR es el mismo en ambos pares (lo que
-    dice el ticket: los blobs de los módulos de test de H1 son iguales a los
-    de H0): `_tests_del_pr(B0, H0)` vs `_tests_del_pr(B1, H1)`, no vacío y con
-    blobs idénticos (`git rev-parse H:ruta`). Un PR sin tests propios nunca
-    reusa un veredicto ajeno: corre y falla por falta de tests. Además ningún
-    archivo que cambió en main entre B0 y B1 toca lo que prueba el PR: la
-    misma regla M ∩ P = ∅ de `_via_sin_regate`, sin COMPARTIDOS, vía
-    `_m_p_compartidos`. Ante cualquier duda git (diff imposible, sin
-    merge-base, blob ilegible): False, se corre de nuevo (fail-closed).
+    Se evalúa una vez por head: la base ya no entra en la clave, así que un
+    main que avanzó no vuelve a pedir la corrida. Gana la fila más reciente.
     """
-    _g = _puerta()
-    try:
-        t0 = _g._tests_del_pr(project, b0, h0)
-        t1 = _g._tests_del_pr(project, b1, h1)
-    except ValueError:
-        return False
-    if not t0 or t0 != t1:
-        return False
-    try:
-        for ruta in t0:
-            if _g.git(project, "rev-parse", f"{h0}:{ruta}") != _g.git(project, "rev-parse", f"{h1}:{ruta}"):
-                return False
-    except ValueError:
-        return False
-    try:
-        p_desde = _g.git(project, "merge-base", b1, h1)
-    except ValueError:
-        p_desde = b1
-    try:
-        m, p, _tocados = _m_p_compartidos(project, b0, b1, p_desde, h1)
-    except ValueError:
-        return False
-    return not (m & p)
-
-
-def _veredicto_rojo_reutilizable(project: str, base: str, head: str) -> tuple:
-    """(veredicto, cache) para (base, head): exacto o reusado, o (None, None).
-
-    "exacta": el par ya corrió; "reuso": otro par cacheado (B0, H0) con
-    veredicto "detecta" que `_reuso_rojo_vale` da por bueno para este par.
-    Solo "detecta" se reusa: la excepción exige su motivo en cada registro.
-    """
-    _g = _puerta()
-    veredicto = _g._rojo_cacheado(project, base, head)
-    if veredicto is not None:
-        return veredicto, "exacta"
-    ruta = _g._ruta_cache_rojo(project)
+    ruta = _puerta()._ruta_cache_rojo(project)
     if not ruta.is_file():
-        return None, None
+        return None
+    veredicto = None
     for linea in ruta.read_text().splitlines():
         try:
             fila = json.loads(linea)
         except ValueError:
             continue
-        if not isinstance(fila, dict) or fila.get("veredicto") != "detecta":
-            continue
-        b0, h0 = fila.get("base"), fila.get("head")
-        if not b0 or not h0 or (b0, h0) == (base, head):
-            continue
-        if _reuso_rojo_vale(project, b0, h0, base, head):
-            return "detecta", "reuso"
-    return None, None
+        if isinstance(fila, dict) and fila.get("head") == head:
+            veredicto = fila.get("veredicto")
+    return veredicto
 
 
 def _responde_cache_rojo(project: str, base: str, head: str, *, ticket: str | None = None,
                          pr: int | None = None, motivo: str | None = None) -> tuple:
-    """Si hay veredicto reusable para (base, head), deja su fila y devuelve (True, respuesta).
+    """Si el head ya se evaluó, devuelve (True, respuesta) sin dejar fila ni correr nada.
 
-    Un solo lugar para el chequeo de caché que `_rojo_sin_fix` hace antes y
-    después del candado (doble chequeo): respuesta None (detecta, fila "rojo")
-    o el motivo (excepción, que exige motivo declarado en este registro: sin
-    él raise ValueError, igual que antes). Sin veredicto reusable:
-    (False, None) y el llamador corre el rojo de verdad.
+    Respuesta None (detecta) o el motivo (excepción, que exige motivo declarado
+    en este registro: sin él raise ValueError). Sin veredicto: (False, None) y
+    el llamador corre el rojo de verdad, que es lo único que escribe una fila.
     """
-    _g = _puerta()
-    veredicto, cache = _veredicto_rojo_reutilizable(project, base, head)
+    veredicto = _veredicto_de_head(project, head)
     if veredicto == "detecta":
-        _g._fila_rojo(project, ticket, pr, datetime.now().astimezone().isoformat(timespec="seconds"),
-                      _g._carga_1m(), 0.0, "rojo", base=base, head=head, cache=cache)
         return True, None
     if veredicto == "excepcion":
         if motivo is None:

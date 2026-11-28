@@ -1,15 +1,13 @@
-"""PR-ATRASADA-AVISO · el aviso «PR listo» dice que una PR atrasada sin conflicto se firma.
+"""PR-ATRASADA-AVISO · el aviso «PR listo» ya no habla de PR atrasada (REGISTRO-SIN-SUITE).
 
-Candados del ticket (scripts/dw/registro.py, solo el texto del aviso):
-- Rojo sin el fix: el aviso de una PR registrada con el head atrasado y sin
-  conflicto contiene «atrasada sin conflicto: firma; mergear la integra
-  (regate incremental si hay solape). No pidas sincronizar.»
-- Con el head al día, el aviso no contiene esa línea.
-- Con conflicto, tampoco (la condición exige «sin conflicto»).
+Mergear siempre prueba la fusión con main (no hay regate ni vía sin suite), así
+que el aviso no necesita decir cómo se integra una PR atrasada. Los nombres de
+los tests se conservan porque `frontera.txt` los lista; cada uno fija que el
+aviso no trae la línea vieja, con la PR al día, atrasada, en conflicto o sin
+origin/main.
 
-Todo con dobles salvo git local: `inbox.send` y
-`pr_watch._already_delivered` son falsos; reales son `_avisar_pr_al_po`,
-`_linea_atrasada_sin_conflicto` y `git merge-tree` sobre un repo temporal.
+Todo con dobles salvo git local: `inbox.send` y `pr_watch._already_delivered`
+son falsos; real es `_avisar_pr_al_po` sobre un repo temporal.
 """
 import subprocess
 import sys
@@ -82,13 +80,14 @@ class PrAtrasadaAvisoTest(unittest.TestCase):
         return " ".join(x for _, x in vistos)
 
     def test_head_atrasado_sin_conflicto_agrega_la_linea(self):
+        # Nombre histórico: ya no agrega la línea.
         _commit(self.project, "base.txt", "base")
         _git(self.project, "checkout", "-q", "-b", "feature")
         head = _commit(self.project, "nuevo.txt", "head")
         _git(self.project, "checkout", "-q", self.rama)
         main = _commit(self.project, "otro.txt", "main")
         _git(self.project, "update-ref", "refs/remotes/origin/main", main)
-        self.assertIn(LINEA, self._avisar(head))
+        self.assertNotIn(LINEA, self._avisar(head))
 
     def test_head_al_dia_no_cambia_el_aviso(self):
         _commit(self.project, "base.txt", "base")
