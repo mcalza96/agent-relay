@@ -1,0 +1,214 @@
+"""Candados 1–12 de DESPERTAR-CON-MENSAJES: sin procesos reales, sin harness.
+
+Cada测试方法 nombra el candado del ticket. Los dobles son el registro de
+`.wakes.log` y el buzón en un temporal; nada de esto lanza sesiones.
+"""
+import datetime
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(__file__)
+sys.path.insert(0, os.path.join(HERE, ".."))
+sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
+import inbox  # noqa: E402
+import despertar  # noqa: E402
+import despertar_nucleo as nucleo  # noqa: E402
+import gate_cola  # noqa: E402
+import lanzar  # noqa: E402
+import servicio_fresco  # noqa: E402
+
+T0 = "2026-10-30 00:40 -0300"
+LUEGO = datetime.datetime.strptime("2026-10-30 06:40 -0300", inbox.FMT)
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = os.path.join(self.tmp.name, "inbox")
+        os.makedirs(self.root)
+        parche = mock.patch.object(inbox.proyectos, "suelto")
+        self.suelto = parche.start()
+        self.addCleanup(parche.stop)
+        # Esta sesión del harness trae AGENT_RELAY_BUZON=claude: sin quitarlo,
+        # la identidad por registro nunca se ve (fallo ambiental, no del fix).
+        parche_env = mock.patch.dict(os.environ, {}, clear=False)
+        parche_env.start()
+        self.addCleanup(parche_env.stop)
+        os.environ.pop("AGENT_RELAY_BUZON", None)
+
+    def send(self, texto, pm="PM-x", sender="PM-y", when=None):
+        return inbox.send(self.root, pm, sender, texto, when)
+
+    def cli(self, argv):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch("sys.stdout", out), mock.patch("sys.stderr", err):
+            code = inbox.main(argv)
+        return code, out.getvalue(), err.getvalue()
+
+    def fuente(self, nombre):
+        with open(os.path.join(HERE, "..", nombre), encoding="utf-8") as f:
+            return f.read()
+
+
+class CandadosTest(Base):
+    # 1
+    def test_01_merge_ok_no_despierta_y_encargo_si(self):
+        self.send("[aviso] gate G-1 ok PR #9 merge sobre abc", "PM-x")
+        self.suelto.assert_not_called()
+        self.send("[encargo] integra G-1", "PM-x")
+        self.suelto.assert_called_once_with("despertar", self.root, "PM-x")
+
+    # 2
+    def test_02_aviso_con_imperativo_despierta(self):
+        self.assertTrue(inbox.despierta("[aviso] haz el rebase de T-1"))
+        self.send("[aviso] haz el rebase de T-1", "PM-x")
+        self.suelto.assert_called_once_with("despertar", self.root, "PM-x")
+
+    # 3
+    def test_03_informativos_no_despiertan_y_bloqueo_lo_lleva_todo(self):
+        self.send("[aviso] M-1 constancia", "PM-x")
+        self.send("[respuesta] M-2 ya respondido", "PM-x")
+        with mock.patch.object(despertar, "resolver", return_value=("fake", "ses-1")):
+            self.assertFalse(despertar.debe_despertar(self.root, "PM-x"))
+            self.send("[bloqueo] M-3 atascado", "PM-x")
+            self.assertTrue(despertar.debe_despertar(self.root, "PM-x"))
+        aviso = str(inbox.aviso_wake(self.root, "PM-x", "ses-1"))
+        for texto in ("[aviso] M-1 constancia", "[respuesta] M-2 ya respondido",
+                      "[bloqueo] M-3 atascado"):
+            self.assertIn(texto, aviso)
+
+    # 4
+    def test_04_aviso_trae_texto_y_ack_sin_read(self):
+        self.send("[encargo] M-1 haz X", "PM-x")
+        self.send("[encargo] M-2 corre Y", "PM-x")
+        aviso = str(inbox.aviso_wake(self.root, "PM-x", "ses-1"))
+        self.assertIn("[encargo] M-1 haz X", aviso)
+        self.assertIn("[encargo] M-2 corre Y", aviso)
+        self.assertIn("ack", aviso)
+        self.assertIn("M-1 M-2", aviso)
+        self.assertNotIn("Run", aviso)
+
+    # 5
+    def test_05_tope_carga_diez_y_woke_nombra_diez(self):
+        for i in range(15):
+            self.send(f"[encargo] M-{i + 1} haz {i + 1}", "PM-x")
+        aviso = inbox.aviso_wake(self.root, "PM-x", "ses-1")
+        self.assertEqual(len(aviso.ids), 10)
+        self.assertIn("quedan 5", aviso)
+        self.assertIn("M-11", aviso)
+        self.assertIn("M-15", aviso)
+        anunciadas, registro = set(), []
+
+        def entregar(sid, texto):
+            anunciadas.update(texto.ids)
+            return True
+
+        nucleo.bucle_despertar(
+            self.root, "PM-x",
+            no_leidos=lambda: [m for m in inbox.messages(self.root, "PM-x")
+                               if m.unread and inbox.despierta(m.text)],
+            anunciados=lambda sid: anunciadas,
+            encontrar_sesion=lambda: "ses-1",
+            ocupada=lambda sid: False,
+            construir_aviso=lambda ids: inbox.aviso_wake(self.root, "PM-x", "ses-1"),
+            entregar=entregar,
+            registrar_decision=registro.append,
+            mensaje_sin_sesion=lambda: "skipped")
+        woke = next(d for d in registro if d.startswith("woke "))
+        self.assertIn(" ".join(f"M-{i}" for i in range(1, 11)), woke)
+        self.assertNotIn("M-11", woke)
+
+    # 6
+    def test_06_anunciado_no_se_recarga_y_sigue_sin_ack(self):
+        self.send("[aviso] M-1 viejo", "PM-x")
+        nucleo.registrar(self.root, "PM-x", "woke ses-1 for M-1")
+        aviso = str(inbox.aviso_wake(self.root, "PM-x", "ses-1"))
+        self.assertIn("siguen sin ack: M-1", aviso)
+        self.assertNotIn("[aviso] M-1 viejo", aviso)
+
+    # 7
+    def test_07_check_entregado_sin_ack_vs_unread(self):
+        self.send("[aviso] M-1 viejo", "PM-x", when=T0)
+        self.send("[aviso] M-2 viejo", "PM-x", when=T0)
+        nucleo.registrar(self.root, "PM-x", "woke ses-1 for M-1")
+        with mock.patch.object(inbox.proyectos, "sin_registro", return_value=[]), \
+             mock.patch.object(servicio_fresco, "alarma_servicio", return_value=[]):
+            flags = inbox.check(self.root, 4, LUEGO)
+        self.assertTrue(any("M-1" in f and "entregado sin ack" in f for f in flags), flags)
+        self.assertTrue(any("M-2" in f and "unread for" in f for f in flags), flags)
+
+    # 8
+    def test_08_pending_no_manda_a_read_para_entregados(self):
+        self.send("[aviso] M-1 en historial", "PM-x")
+        nucleo.registrar(self.root, "PM-x", "woke ses-1 for M-1")
+        out = inbox.pending(self.root, "PM-x", sesion="ses-1")
+        self.assertIn("ya en tu historial: M-1", out)
+        self.assertNotIn("Léelos antes", out)
+        self.assertIn("ack", out)
+
+    # 9
+    def test_09_read_todos(self):
+        self.send("[aviso] M-1 leido", "PM-x")
+        self.send("[aviso] M-2 sin leer", "PM-x")
+        inbox.ack(self.root, "PM-x", ["M-1"])
+        self.assertNotIn("M-1 leido", inbox.read(self.root, "PM-x"))
+        self.assertIn("M-2 sin leer", inbox.read(self.root, "PM-x"))
+        todos = inbox.read(self.root, "PM-x", todos=True)
+        self.assertIn("M-1 leido", todos)
+        self.assertIn("M-2 sin leer", todos)
+        code, out, err = self.cli(["read", self.root, "PM-x", "--todos"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("M-1 leido", out)
+
+    # 10
+    def test_10_etiquetas_de_accion(self):
+        self.assertIn("[listo] T-1 reported", lanzar._close_block("PM-x", self.root, "T-1"))
+        with mock.patch.object(inbox, "send", return_value="M-1") as enviar:
+            gate_cola._avisar("/r", {"id": "G-1", "quien": "PM-x", "tipo": "entrega"},
+                              "ok", "a" * 40)
+            entrega = enviar.call_args.args[3]
+            gate_cola._avisar("/r", {"id": "G-2", "quien": "PM-x", "tipo": "merge"},
+                              "ok", "b" * 40)
+            merge = enviar.call_args.args[3]
+        self.assertTrue(entrega.startswith("[encargo]"), entrega)
+        self.assertTrue(merge.startswith("[aviso]"), merge)
+        for nombre, literal in (("al_dueno.py", "[encargo] escalar a"),
+                                ("al_dueno.py", "[encargo] pregunta al dueño"),
+                                ("barrido.py", "[encargo] restos del ciclo"),
+                                ("dw/aprobaciones.py", "[encargo] la firma de la PR")):
+            self.assertIn(literal, self.fuente(nombre))
+
+    # 11
+    def test_11_un_solo_constructor(self):
+        self.send("[encargo] M-1 haz X", "PM-x")
+        primero = inbox.aviso_wake(self.root, "PM-x", "ses-1")
+        segundo = inbox.aviso_wake(self.root, "PM-x", "ses-1")
+        self.assertEqual(str(primero), str(segundo))
+        self.assertIn("inbox.aviso_wake", self.fuente("despertar.py"))
+        self.assertIn("inbox.aviso_wake", self.fuente("../adapters/opencode/wake.py"))
+        self.assertNotIn("TEXT.format", self.fuente("../adapters/opencode/wake.py"))
+        self.assertNotIn("nucleo.AVISO", self.fuente("../adapters/opencode/wake.py"))
+
+    # 12
+    def test_12_identidad_por_registro_sin_read(self):
+        with open(os.path.join(self.root, ".pm-sessions.json"), "w", encoding="utf-8") as f:
+            json.dump({"PM-x": {"harness": "opencode", "id": "ses-reg"}}, f)
+        self.send("[aviso] M-1 constancia", "PM-x")
+        self.send("[encargo] M-2 haz X", "PM-x")
+        nucleo.registrar(self.root, "PM-x", "woke ses-reg for M-1")
+        self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-reg"), "PM-x")
+        with mock.patch.object(despertar, "resolver", return_value=("opencode", "ses-reg")):
+            self.assertTrue(despertar.debe_despertar(self.root, "PM-x"))
+        out = inbox.pending(self.root, "PM-x", sesion="ses-reg")
+        self.assertIn("ya en tu historial: M-1", out)
+        self.assertIn("M-2", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

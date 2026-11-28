@@ -611,7 +611,7 @@ def _avisar_restos(root: str, repo: str) -> list[str]:
         pass
     if not nuevos:
         return []
-    texto = ("[aviso] restos del ciclo de lineas (requieren decisión):\n"
+    texto = ("[encargo] restos del ciclo de lineas (requieren decisión):\n"
              + "\n".join(f"- {r}" for r in nuevos))
     inbox.send(root, buzon, "barrido", texto)
     return restos

@@ -34,6 +34,7 @@ lines of work; `references/focus-log.md`).
 - `dropped` abandons a ticket without delivery: it is final like `closed`, is reached from `pending`,
   `in progress`, `deferred` or `reported`, and requires `--nota` with the reason. Rows that say
   `superseded` or `descartado` are corrected by hand to `dropped`.
+- `closed` se deriva de TRES fuentes que se suman: recibo integrado en `origin/main`, trailer `Cierra: <TICKET>` en main, o PR mergeada a main con `<TICKET>:` / `<TICKET> ` en el título (solo la última parte de `(parte k/n)` y con su merge commit en `origin/main`); sin forja rigen las dos primeras.
 - Only the PM writes `closed`, `closed (with notes)`, `returned`, `deferred`, or `dropped`. Excepción
   (dueño 2026-11-11): el barrido escribe `closed (auto: <sha8> en origin/main <fecha>)` en la fila
   `reported` cuyo commit entregado ya es ancestro de `origin/main`; el retiro de worktree/rama

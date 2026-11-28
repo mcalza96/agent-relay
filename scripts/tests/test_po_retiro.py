@@ -62,7 +62,7 @@ class DespertarClaudeTest(unittest.TestCase):
             db.executescript(ESQUEMA)
             db.commit()
             db.close()
-            inbox.send(root, "claude", "PO", "[aviso] sin sesión de opencode")
+            inbox.send(root, "claude", "PO", "[encargo] sin sesión de opencode")
 
             alta = mock.Mock()          # pm_sessions.configure: crear sesión
             enviar = mock.Mock()        # send_prompt: abrir un turno en opencode
