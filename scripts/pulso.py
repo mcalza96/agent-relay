@@ -8,6 +8,7 @@ import os
 import re
 import statistics
 import subprocess
+import cola_tickets
 import costo_fondo
 import firmas
 import registros
@@ -973,7 +974,7 @@ class Pulso:
         devs = self._devs_vivos
         encol = [p for p in self._pedidos if p.get("estado") == "encolado"]
         edades = [max(0.0, (self.ahora_ts - p["encolado_ts"]) / 60) for p in encol if isinstance(p.get("encolado_ts"), (int, float))]
-        gates = {"corriendo": self._corriendo, "encolados": len(encol), "ciego": self._gates_ciego, "antiguo_min": round(max(edades), 1) if edades else None}
+        gates = {"corriendo": self._corriendo, "encolados": len(encol), "ciego": self._gates_ciego, "antiguo_min": round(max(edades), 1) if edades else None, "vivos": [{"id": p.get("id"), "estado": p.get("estado"), "tipo": p.get("tipo"), "ticket": p.get("ticket"), "pr": p.get("pr"), "min": round(max(0.0, (self.ahora_ts - ts) / 60), 1) if isinstance((ts := p.get("inicio_ts") if p.get("estado") == "corriendo" else p.get("encolado_ts")), (int, float)) else None} for p in self._pedidos if p.get("estado") in ("encolado", "corriendo")], "tickets": cola_tickets.vista(self.gestion, self.ahora)}
         if self._ultima_carga is None:
             return {"devs": devs, "suites": None, "suites_cola": self._corriendo, "carga_1m": None, "cubierto": False, "registro": "carga", "gates": gates}
         t, ev = self._ultima_carga
