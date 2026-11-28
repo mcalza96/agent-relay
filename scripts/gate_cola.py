@@ -17,8 +17,7 @@ import gate_transitorio
 from dw import base_roja, gate_estado
 import install
 import json
-import motor
-import ruteo
+import motor, ruteo
 import os
 import signal
 import skill_al_dia
@@ -223,8 +222,7 @@ def _reclamar(gestion: str) -> dict | None:
         pedidos = _leer(gestion)
         vivos = sorted((p for p in pedidos if p.get("estado") == "encolado"),
                        key=_orden)
-        if not vivos:
-            return None
+        if not vivos: return None
         elegido = vivos[0]
         elegido.update(estado="corriendo", drenador=os.getpid())  # RELEVO-DRENADOR
         _escribir(gestion, pedidos)
@@ -511,13 +509,9 @@ def _avisar(root: str, pedido: dict, estado: str, sha: str,
     destinos = list(dict.fromkeys(d for d in destinos if d))
     resultado = None
     for buzon in destinos:
-        clase = ("estado" if pedido.get("tipo") == "merge" and buzon == roles.po(root)
-                 else "tecnico")
         try:
-            enviado = ruteo.enviar(root, clase, "gate-cola", texto,
-                                   pm=pedido.get("quien") if clase == "tecnico" else None,
-                                   ticket=pedido.get("id"), pr=pedido.get("pr"))
-            resultado = resultado or enviado
+            clase = "estado" if pedido.get("tipo") == "merge" and buzon == roles.po(root) else "tecnico"
+            resultado = ruteo.enviar(root, clase, "gate-cola", texto, pm=pedido.get("quien") if clase == "tecnico" else None, ticket=pedido.get("id"), pr=pedido.get("pr")) or resultado
         except Exception as exc:
             print(f"aviso: no se pudo avisar a {buzon} del gate {pedido['id']}: {exc}",
                   file=sys.stderr)

@@ -608,8 +608,7 @@ def _sweep(repo: str, now: float | None = None, idle: float | None = None,
     paused = _buzon().pause(root)
     if paused and not paused["owner"] and _nucleo()._once(root, f"pausa-sin-dueno {_nucleo()._mtime(root, '.pausa')}"):
         _buzon().send(root, _roles().po(root), "barrido", "[bloqueo] inbox/.pausa no dice quién la tiene: nadie "
-                      "vigila que avance. Escribe en su primera línea `<PM> <ticket>` o quítala.",
-                      clase="decision")
+                      "vigila que avance. Escribe en su primera línea `<PM> <ticket>` o quítala.", clase="decision")
         done.append("pause without owner, the PO was told")
     db = _db()
     try:
