@@ -13,6 +13,7 @@ import contextlib
 import fcntl
 import fnmatch
 import gate_transitorio
+from dw import base_roja
 import install
 import json
 import os
@@ -497,6 +498,7 @@ def _avisar(root: str, pedido: dict, estado: str, sha: str,
     if estado == "ok" and pedido.get("tipo") == "registro" and not pedido.get("excepcion"): return None  # AVISO-ACCIONABLE; PM-DESPIERTA: el dev ya salió al entregar
     quien = pedido.get("quien")
     if not quien: return None
+    if estado == "rojo-base": return base_roja.aviso_pm(pedido, sha)  # un solo aviso por (PM, SHA de main)
     import inbox
     pr_txt = f" PR #{pedido['pr']}" if pedido.get("pr") is not None else ""
     ticket_txt = f" {pedido['ticket']}" if pedido.get("ticket") else ""
@@ -849,11 +851,13 @@ def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
                         try: estado, detalle = futuro.result()
                         except Exception as exc: estado, detalle = "error", str(exc)
                         estado = gate_transitorio.clasificar(estado, detalle)
+                        estado = base_roja.clasificar(estado, pedido)  # BASE-ROJA-UNA-VEZ
                         final = _terminar(g, pedido["id"], estado,
                                           {"detalle": detalle} if detalle else None)
                         if pedido.get("root") and not gate_transitorio.reintentar(g, final or {}):
                             _avisar(pedido["root"], pedido, estado, pedido.get("sha") or "")
                         hechos.append((pedido["id"], (final or {}).get("estado", estado)))
+                        base_roja.revisar(g)  # BASE-ROJA-UNA-VEZ: el arreglo entró en main
             with contextlib.suppress(OSError):
                 with open(ruta, "w", encoding="utf-8") as f:
                     json.dump({"vuelta": inicio + 1}, f)
