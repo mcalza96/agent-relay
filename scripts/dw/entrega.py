@@ -278,13 +278,12 @@ def _validar_entrega(root: str, request_id: str, commit: str, cwd: str) -> tuple
 
 
 def _recibo_previo(root: str, request_id: str, sha: str) -> dict | None:
+    # RECIBO-LANZADO-ENTREGA: el recibo de lanzamiento (sin commit) no es una entrega: se completa.
     path = receipt(root, request_id)
-    if not path.exists():
-        return None
-    old = json.loads(path.read_text())
-    if old.get("commit") != sha:
+    old = json.loads(path.read_text()) if path.exists() else {}
+    if old.get("commit") not in (None, sha):
         raise ValueError("el pedido ya tiene otro commit entregado")
-    return old
+    return old if old.get("commit") else None
 
 
 def _superseder_entregas_anteriores(root: str, entry: dict, request_id: str) -> None:
@@ -334,7 +333,8 @@ def completar(root: str, request_id: str, sha: str, rojo_heredado: list | None =
             data["linea"] = entry["linea"]
     # TRANSICION-UNICA: el único escritor toma el candado, relee y valida.
     campos = {k: v for k, v in data.items() if k != "id"}
-    vigente = transicionar(root, request_id, "delivered", _esperado={}, **campos)
+    foto = json.loads(r.read_text()) if (r := receipt(root, request_id)).exists() else None  # se completa el de lanzar
+    vigente = transicionar(root, request_id, "delivered", _esperado=foto, **campos)
     _superseder_entregas_anteriores(root, entry, request_id)
     return vigente
 

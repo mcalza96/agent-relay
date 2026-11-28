@@ -55,7 +55,7 @@ TABLA = {
     "encolado": {"bloqueado": None, "lanzado": None, "descartado": None,
                  "sin_entrega": None},
     "bloqueado": {"encolado": None, "descartado": None, "sin_entrega": None},
-    "lanzado": {"en_gate": None, "sin_entrega": None, "descartado": None},
+    "lanzado": {"en_gate": None, "delivered": None, "sin_entrega": None, "descartado": None},
     "en_gate": {"lanzado": None, "delivered": None, "descartado": None,
                 "sin_entrega": None},
     "delivered": {"delivered": None, "verified": None, "superseded": None,
