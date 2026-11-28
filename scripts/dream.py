@@ -927,25 +927,15 @@ def tickets_pmpo(gestion: str) -> set[str]:
 
 def _cerrados_status_pmpo(gestion: str, tickets: set[str]) -> set[str]:
     """Tickets del conjunto con fila `closed` en `epic-*/STATUS.md`."""
+    import status  # perezoso: el lector único del tablero vive en status.py
     out = set()
-    for path in sorted(glob.glob(os.path.join(gestion, "epic-*",
-                                              "STATUS.md"))):
-        try:
-            with open(path, encoding="utf-8") as f:
-                texto = f.read()
-        except OSError:
+    for _, _, celdas in status.filas(gestion):
+        if celdas[0].lower() == "ticket":
             continue
-        for linea in texto.splitlines():
-            s = linea.strip()
-            if not s.startswith("|"):
-                continue
-            celdas = [c.strip() for c in s.strip("|").split("|")]
-            if len(celdas) < 4 or celdas[0].lower() == "ticket":
-                continue
-            m = ID_TICKET_PMPO.match(celdas[0])
-            if (m and m.group(1) in tickets
-                    and CERRADO_ESTADO_PMPO.match(celdas[3].strip())):
-                out.add(m.group(1))
+        m = ID_TICKET_PMPO.match(celdas[0])
+        if (m and m.group(1) in tickets
+                and CERRADO_ESTADO_PMPO.match(celdas[3].strip())):
+            out.add(m.group(1))
     return out
 
 
