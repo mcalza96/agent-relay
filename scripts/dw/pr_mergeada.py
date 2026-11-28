@@ -19,7 +19,7 @@ import roles
 
 
 def _vista_pr(project: str, number: int) -> dict:
-    """Una sola consulta `pr view`: estado, merge y head de la PR.
+    """Una sola consulta `pr view`: estado, merge, head y nombre de la rama de la PR.
 
     Chokepoint de lectura del estado de una PR: la usa el cierre (`_merge_pr`),
     el atajo de PR ya mergeada (`mergear`) y el chequeo (`inbox`), sin una
@@ -27,7 +27,7 @@ def _vista_pr(project: str, number: int) -> dict:
     """
     import pr_watch  # import diferido: pr_watch importa inbox
     return json.loads(pr_watch._gh(project, "pr", "view", str(number),
-                                   "--json", "state,mergeCommit,headRefOid"))
+                                   "--json", "state,mergeCommit,headRefOid,headRefName,headRepositoryOwner,title"))
 
 
 def ya_mergeada(project: str, number: int, heads) -> str | None:
