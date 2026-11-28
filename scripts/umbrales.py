@@ -161,6 +161,11 @@ POR_DEFECTO: dict[str, float] = _Umbrales({
     # umbral de inactivo es 3 wakes (dp_atasco_wakes), asi que 5 da aire a
     # la sesion activa y corta a mitad de camino del daño observado.
     "dp_tope_reenvios": 5,
+    # DESPERTAR-CON-MENSAJES (dueño 2026-11-27): topes del aviso que trae los
+    # mensajes ya cargados. ~2 k tokens; por encima engorda el historial en
+    # ráfagas y por debajo obliga a `read` en ráfagas (informe §4 y rec. 4).
+    "dp_aviso_max_mensajes": 10,
+    "dp_aviso_max_chars": 8000,
     # ASISTENTE-DUENO (dueño 2026-11-23): `check` avisa al asistente cuando un
     # [al-dueño] lleva más de esto sin un [decisión-dueño] que cite su M-NNN.
     "al_dueno_min": 10,

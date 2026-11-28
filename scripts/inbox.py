@@ -62,6 +62,16 @@ SISTEMA = frozenset({"check", "wake", "barrido", "lanzador", "registrar-pr",
                      "vigilante", "gate-cola", "mergear", "aprobar",
                      "dev_worktree", "pr-watch", "motor", "base-roja"})
 ETIQUETAS = frozenset("encargo|decisión-dueño|al-dueño|aviso|bloqueo|reporte|listo|técnica|aceptación|respuesta|oportunidades".split("|")); ETIQUETA_RE = re.compile(r"^\[([^\]]+)\](?:\s|$)")
+# DESPERTAR-CON-MENSAJES: una clasificación, junto a ETIQUETAS; fail-closed.
+DESPIERTAN = frozenset("encargo|decisión-dueño|al-dueño|bloqueo|listo|técnica|aceptación|oportunidades".split("|"))
+INFORMATIVAS = frozenset("aviso|respuesta|reporte".split("|"))
+
+
+def despierta(texto: str) -> bool:
+    """¿Despierta? Una etiqueta nueva sí: nunca detiene el flujo."""
+    m = ETIQUETA_RE.match(texto or "")
+    et = m.group(1).lower() if m else ""
+    return et in DESPIERTAN or et not in INFORMATIVAS or bool(_aviso_imperativo(texto))
 
 
 def aviso_no_respuesta(root: str, sender: str) -> str:
@@ -241,7 +251,9 @@ def send(root: str, to: str, sender: str, text: str, when: str | None = None) ->
         return old.rstrip("\n") + "\n" + row + "\n", mid
 
     mid = _locked_update(path_of(root, to), change)
-    proyectos.suelto("despertar", root, to)  # DESPERTAR-POR-EVENTO: sin esperar a nadie
+    # Solo lo que pide acción despierta; aviso_wake lleva los informativos después.
+    if despierta(text):
+        proyectos.suelto("despertar", root, to)  # DESPERTAR-POR-EVENTO: sin esperar a nadie
     # ASISTENTE-DUENO: [decisión-dueño] y [al-dueño] llegan SIEMPRE al asistente.
     asis = al_dueno.asistente(root)
     if (DECISION_RE.search(text) or al_dueno.AL_DUENO_RE.search(text)) and to != asis and sender != asis:
@@ -275,14 +287,19 @@ def ack(root: str, pm: str, ids: list[str], when: str | None = None) -> list[str
     return _locked_update(path, change)
 
 
-def read(root: str, pm: str) -> str:
-    unread = [m for m in messages(root, pm) if m.unread]
-    if not unread:
-        return f"{pm}: no unread messages."
-    lines = [f"{m.id} · from {m.sender} · {m.sent}\n  "
-             f"{m.text.replace(chr(92) + '|', '|')}{aviso_no_respuesta(root, m.sender)}"
-             for m in unread]
-    ids = " ".join(m.id for m in unread)
+def _linea_mensaje(m: Message, root: str) -> str:
+    """La misma línea para `read` y para el aviso: un solo formato."""
+    return (f"{m.id} · from {m.sender} · {m.sent}\n  "
+            f"{m.text.replace(chr(92) + '|', '|')}{aviso_no_respuesta(root, m.sender)}")
+
+
+def read(root: str, pm: str, todos: bool = False) -> str:
+    vivos = messages(root, pm)
+    mostrados = vivos if todos else [m for m in vivos if m.unread]
+    if not mostrados:
+        return f"{pm}: no unread messages." if not todos else f"{pm}: no messages."
+    lines = [_linea_mensaje(m, root) for m in mostrados]
+    ids = " ".join(m.id for m in mostrados)
     return "\n".join(lines) + f"\nAfter acting on them: inbox.py ack {root} {pm} {ids}"
 
 
@@ -556,16 +573,10 @@ def _buzon_por_sesion(root: str, sesion: str, db_path: str | None = None) -> tup
     return None, bool(permitidos)
 
 
-def pending(root: str, buzon: str | None = None) -> str:
-    if buzon not in mailboxes(root):
-        return ""
-    unread = [m for m in messages(root, buzon) if m.unread]
-    if not unread:
-        return ""
-    ids = ", ".join(m.id for m in unread)
-    aviso = next((a for a in (aviso_no_respuesta(root, m.sender) for m in unread) if a), "")
-    return (f"[inbox] {buzon}: {len(unread)} sin leer ({ids}), el más antiguo {unread[0].sent}. "
-            f"Léelos antes que nada: inbox.py read {root} {buzon}{aviso}")
+def pending(root: str, buzon: str | None = None, sesion: str | None = None) -> str:
+    """Línea del hook (implementación en `despertar.py`, su núcleo)."""
+    import despertar  # diferido: despertar importa inbox
+    return despertar.texto_pending(root, buzon, sesion)
 
 
 def age_hours(sent: str, today: datetime.datetime) -> float | None:
@@ -865,11 +876,17 @@ def resumen_wake(root: str, pm: str) -> str | None:
     instr = al_dueno.instruccion(root, pm, noleidos)
     if instr:
         partes.append(instr)
-    conteos = _conteo_wakes(root, pm, [m.id for m in noleidos])
-    if any(n > _tope_reenvios(root) for n in conteos.values()):
+    if any(n > _tope_reenvios(root) for n in
+           _conteo_wakes(root, pm, [m.id for m in noleidos]).values()):  # M-598
         ids = ", ".join(m.id for m in noleidos)
         partes.append(f"tienes {len(noleidos)} pendientes: {ids}, haz ack")
     return " ".join(partes) if partes else None
+
+
+def aviso_wake(root: str, pm: str, sid: str | None):
+    """Constructor único del aviso (implementado en `despertar.py`, su núcleo)."""
+    import despertar  # diferido: despertar importa inbox
+    return despertar.aviso_wake(root, pm, sid)
 
 
 def _despertar_falla(ultimo: str | None) -> bool:
@@ -1465,7 +1482,9 @@ def check(root: str, max_hours: float, today: datetime.datetime | None = None) -
         despertar.retomar_pendientes(root)
     for pm in mailboxes(root):
         seen = set()
-        for m in messages(root, pm):
+        vivos = messages(root, pm)
+        entregados = _conteo_wakes(root, pm, [m.id for m in vivos], lineas=_lineas_wakes(root))
+        for m in vivos:
             if m.id in seen:
                 flags.append(f"{pm}: {m.id} repeats")
             seen.add(m.id)
@@ -1475,7 +1494,8 @@ def check(root: str, max_hours: float, today: datetime.datetime | None = None) -
             if age is None:
                 flags.append(f"{pm}: {m.id} has an unreadable date {m.sent!r}")
             elif age > max_hours:
-                flags.append(f"{pm}: {m.id} from {m.sender} unread for {age:.0f} h")
+                estado = "entregado sin ack hace" if entregados[m.id] else "unread for"
+                flags.append(f"{pm}: {m.id} from {m.sender} {estado} {age:.0f} h")
     flags.extend(proyectos.sin_registro(root, today))
     import servicio_fresco  # diferido: servicio_fresco importa inbox
     flags.extend(servicio_fresco.alarma_servicio())
@@ -1506,6 +1526,8 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("read", help="print a PM's unread messages")
     r.add_argument("root")
     r.add_argument("pm")
+    r.add_argument("--todos", action="store_true",
+                   help="imprime también las leídas del archivo vivo (no el archivado)")
     a = sub.add_parser("ack", help="mark messages read, after acting on them")
     a.add_argument("root")
     a.add_argument("pm")
@@ -1560,7 +1582,7 @@ def main(argv: list[str] | None = None) -> int:
             print(send(args.root, args.to, args.sender,
                        args.msg if args.msg is not None else args.text))
         elif args.cmd == "read":
-            print(read(args.root, args.pm))
+            print(read(args.root, args.pm, todos=args.todos))
         elif args.cmd == "ack":
             missing = ack(args.root, args.pm, args.ids)
             if missing:
@@ -1580,7 +1602,8 @@ def main(argv: list[str] | None = None) -> int:
                 print("ok")
             return 1 if (flags or mas) else 0
         elif args.cmd == "pending":
-            out = pending(args.root, buzon_propio(args.root, titulo=args.titulo, sesion=args.sesion))
+            out = pending(args.root, buzon_propio(args.root, titulo=args.titulo, sesion=args.sesion),
+                          sesion=args.sesion)
             if out:
                 print(out)
         elif args.cmd == "relevada":
@@ -1601,13 +1624,14 @@ def main(argv: list[str] | None = None) -> int:
             except ValueError:
                 evento = None
             try:
+                sid = evento.get("session_id") if isinstance(evento, dict) else None
+                sid = sid if isinstance(sid, str) else None
                 if args.root is None:  # IDENTIDAD-POR-REGISTRO: misma primitiva que `relay quien`
-                    sid = evento.get("session_id") if isinstance(evento, dict) else None
-                    root, buzon = identidad(os.getcwd(), sid if isinstance(sid, str) else None)
-                    out = pending(root, buzon) if buzon else ""
+                    root, buzon = identidad(os.getcwd(), sid)
+                    out = pending(root, buzon, sesion=sid) if buzon else ""
                 else:
                     buzon = buzon_propio(args.root)  # hook del harness: solo la variable de entorno
-                    out = pending(mailbox_arg(args.root), buzon) if buzon else ""
+                    out = pending(mailbox_arg(args.root), buzon, sesion=sid) if buzon else ""
             except Exception as e:  # a hook must never block the session
                 out = f"[inbox] error: {e}"
             if out:
