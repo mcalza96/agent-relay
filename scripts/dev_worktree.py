@@ -82,6 +82,10 @@ def main(argv: list[str] | None = None) -> int:
         elif action == "retener":
             parser.add_argument("--motivo", required=True,
                                 help="por qué no avanza todavía el pedido")
+        elif action == "integrar":
+            parser.add_argument("--candados-ok", metavar="MOTIVO", default=None,
+                                help='acepta que el commit entregado borre asserts; el motivo '
+                                "queda en el recibo y se comprueba al integrar")
     parser = sub.add_parser("aprobar", help="registra la firma propia sobre un HEAD exacto")
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
     parser.add_argument("--completo", action="store_true",
@@ -174,6 +178,9 @@ def main(argv: list[str] | None = None) -> int:
             result = _cierre.rebase(args.root, args.pedido, "",
                 "continuar" if args.continuar else "abortar" if args.abortar else None)
         elif args.action == "integrar":
+            if (args.candados_ok or "").strip():
+                from dw.transicion import transicionar
+                transicionar(args.root, args.pedido, None, candados_ok=args.candados_ok)
             result = _lineas.integrate(args.root, args.pedido, "")
         elif args.action == "linea":
             if args.op == "podar-remotas":
