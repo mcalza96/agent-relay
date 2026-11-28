@@ -90,6 +90,7 @@ def oportunidades_items(root: str, gestion: str, today: datetime.datetime,
     con items como (línea del mensaje, etiqueta corta).
     """
     umbral_espera = umbrales.leer(root)["po_espera_min"]
+    ahora = today.timestamp()  # la vigilancia también mide quietud sobre `today`
     por_ticket, cerrados = _lanzables_y_oportunidades_datos(filas, root)
     abiertas = _entregas_abiertas(root)
     from pr_watch import oportunidades_lineas_quietas  # import diferido: pr_watch importa inbox

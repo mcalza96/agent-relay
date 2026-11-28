@@ -39,7 +39,7 @@ def _resolver(path: str) -> tuple[str, str] | None:
     return root, gestion
 
 
-def _ultima_pasada(gestion: str, today: datetime.datetime) -> str:
+def _pasada_fondo(gestion: str, today: datetime.datetime) -> str:
     """Última pasada del fondo en `costo-fondo.jsonl`, sin reescribirla."""
     ruta = os.path.join(gestion, ".sesiones", "costo-fondo.jsonl")
     try:
@@ -74,7 +74,7 @@ def linea_salud(root: str, gestion: str, today: datetime.datetime | None = None)
     lanz = lanzables.lanzables(gestion) if gestion else []
     listos = sum(1 for fila in lanz if fila.get("motivo") is None)
     return (f"salud: gates {corriendo} corriendo {espera} en espera; "
-            f"fondo {_ultima_pasada(gestion, today)}; "
+            f"fondo {_pasada_fondo(gestion, today)}; "
             f"cupo {vivos}/{umbrales.cupo_maquina}; lanzables {listos}")
 
 
