@@ -186,6 +186,38 @@ def _repo_con_renombrado(repo):
     return base, git("rev-parse", "HEAD")
 
 
+def _repo_con_puerto_en_paquete(repo):
+    """Repo con el cuerpo del puerto en `scripts/harness/` y puente en la raíz (M-1530)."""
+    def git(*args):
+        return subprocess.run(["git", "-C", repo, *args], check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    git("init", "-q")
+    git("config", "user.email", "d41@prueba.local")
+    git("config", "user.name", "D41")
+    os.makedirs(os.path.join(repo, "scripts"))
+    cuerpo = _fuente("scripts/harness.py")
+    with open(os.path.join(repo, "scripts", "harness.py"), "w", encoding="utf-8") as f:
+        f.write(cuerpo)
+    for nombre in ("claude", "falso"):
+        os.makedirs(os.path.join(repo, "adapters", nombre))
+        with open(os.path.join(repo, "adapters", nombre, "harness.py"),
+                  "w", encoding="utf-8") as f:
+            f.write(_adapter(pendientes=("HISTORIAL",)))
+    git("add", "-A")
+    git("commit", "-qm", "base: puerto plano")
+    base = git("rev-parse", "HEAD")
+    os.makedirs(os.path.join(repo, "scripts", "harness"))
+    with open(os.path.join(repo, "scripts", "harness", "__init__.py"),
+              "w", encoding="utf-8") as f:
+        f.write(cuerpo)
+    with open(os.path.join(repo, "scripts", "harness.py"), "w", encoding="utf-8") as f:
+        f.write("from core.bridge import alias; alias(__name__)\n")
+    git("add", "-A")
+    git("commit", "-qm", "puerto en paquete")
+    return base, git("rev-parse", "HEAD")
+
+
 class EquilibrioD41Test(unittest.TestCase):
     """Punto 2: primitiva cambiada implica capacidad modificada (D-41)."""
 
@@ -258,6 +290,15 @@ _PRIMITIVA_CAPACIDAD = {"estado": BASICA, "ultimo_turno": HISTORIAL}
         # con `git diff -M`, no tratar `ficticio` como adapter nuevo.
         with tempfile.TemporaryDirectory() as repo:
             base, head = _repo_con_renombrado(repo)
+            self.assertIsNone(dw_cierre._exigir_capacidades_harness(repo, base, head))
+
+    @integracion
+    @lento("repo git temporal: el puerto migra a scripts/harness/ sin marcar capacidades modificadas")
+    def test_puerto_en_paquete_no_marca_todo_como_modificado(self):
+        # M-1530: la compuerta D-41 lee el cuerpo por la primitiva única; si
+        # lee la raíz plana (ahora puente) ve todo como modificado y frena.
+        with tempfile.TemporaryDirectory() as repo:
+            base, head = _repo_con_puerto_en_paquete(repo)
             self.assertIsNone(dw_cierre._exigir_capacidades_harness(repo, base, head))
 
 
