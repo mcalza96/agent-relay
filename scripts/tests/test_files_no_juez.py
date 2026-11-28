@@ -41,9 +41,9 @@ class RegistroNoJuzgaFilesTest(unittest.TestCase):
 
 
 class SolapeDesdeDiffTest(base.SolapeALaLineaTest):
-    def escenario(self, diffs):
+    def escenario(self, diffs, linea=None):
         self.filas([self.fila("T9", "pm/b")])
-        self.ticket("T9", ["scripts/x.py"])
+        self.ticket("T9", ["scripts/x.py"], linea=linea)
         for nombre in diffs:
             self.linea(nombre, pm="PM-a")
         return mock.patch.object(lanzables, "_diff_linea",
@@ -54,7 +54,7 @@ class SolapeDesdeDiffTest(base.SolapeALaLineaTest):
             self.assertEqual(self.por_ticket()["T9"]["motivo"], "solapa en líneas abiertas a, b")
 
     def test_diff_de_una_linea_lo_encola_en_ella(self):
-        with self.escenario({"a": {"scripts/x.py"}}):
+        with self.escenario({"a": {"scripts/x.py"}}, linea="a"):
             t9 = self.por_ticket()["T9"]
         self.assertIsNone(t9["motivo"])
         self.assertEqual(t9["linea"], "a")

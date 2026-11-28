@@ -1,8 +1,8 @@
-"""MOTOR-REGISTRAR: la única primitiva que abre la PR de una línea.
+"""MOTOR-REGISTRAR: la única primitiva que abre la PR (de pedido o de línea).
 
 Empuja la rama, reutiliza la PR abierta si ya existe y, si no, la crea. No firma,
 no mergea y no cambia la base: solo deja la PR lista para que el motor la
-registre con `registro.register_pr(..., via_linea=True)`.
+registre por pedido o, si el ticket declaró línea, con `via_linea=True`.
 """
 from __future__ import annotations
 
@@ -61,16 +61,27 @@ def _crear(project: str, branch: str, titulo: str, cuerpo: str) -> int:
     return int(encontrado.group(1))
 
 
-def asegurar(root: str, linea: str) -> tuple[int, str]:
-    """(pr, sha) de la PR abierta de la línea, creándola si aún no existe."""
-    ln = nucleo.line(root, linea)
-    project, branch = ln["project"], ln["branch"]
-    sha = git(ln["directory"], "rev-parse", "HEAD")
+def _objetivo(root: str, nombre: str):
+    """(project, branch, directory, pedidos, es_linea) de una línea o un pedido."""
+    if nucleo._line_path(root, nombre).is_file():
+        ln = nucleo.line(root, nombre)
+        return ln["project"], ln["branch"], ln["directory"], _pedidos(root, nombre), True
+    entry = nucleo._entry(root, nombre)
+    ticket = entry.get("ticket") or nombre
+    return (entry["project"], entry["branch"], entry["directory"],
+            [(nombre, ticket, "")], False)
+
+
+def asegurar(root: str, nombre: str) -> tuple[int, str]:
+    """(pr, sha) de la PR abierta de la línea o del pedido, creándola si no existe."""
+    project, branch, directory, pedidos, es_linea = _objetivo(root, nombre)
+    sha = git(directory, "rev-parse", "HEAD")
     git(project, "push", "origin", branch)
-    existente = _registrada(root, linea, project) or _de_la_rama(project, branch)
+    registrada = _registrada(root, nombre, project) if es_linea else None
+    existente = registrada or _de_la_rama(project, branch)
     if existente is not None:
         return existente
-    pedidos = _pedidos(root, linea)
     titulo = ", ".join(dict.fromkeys(ticket for _id, ticket, _sha in pedidos))
-    cuerpo = "\n".join(f"- {ticket} ({pid}) {sha}" for pid, ticket, sha in pedidos)
+    cuerpo = "\n".join(f"- {ticket} ({pid}) {entregado or sha}"
+                       for pid, ticket, entregado in pedidos)
     return _crear(project, branch, titulo, cuerpo), sha

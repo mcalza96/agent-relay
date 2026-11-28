@@ -215,18 +215,24 @@ El plugin pasa `--repo` explícito al lanzador para los pedidos anteriores; un f
 previo al CLI deja `.json.blocked`, libera cupo y avisa: se corrige y se encola un pedido nuevo.
 Los inicios inciertos después de intentar el CLI conservan su reserva y no se relanzan.
 
-## Línea: una rama y un localhost por PM (obligatoria)
+## Línea: una rama y un localhost por PM (solo si el ticket la declara)
 
-Línea obligatoria (dueño, vía claude M-251.1, PO M-115): el PM integra a sus devs (`integrar`),
-abre UN solo PR por línea (`linea sincronizar` solo si la fusión con main tiene conflicto); una
-línea puede cerrarse con 1 pedido. `registrar-pr --pedido` rechaza un pedido que tiene línea y
-muestra el comando `registrar-pr --linea` exacto; `reubicar` también lo rechaza y deriva a
-`integrar` + `linea sincronizar`. Sin línea quedan los caminos de siempre: entregar → `reubicar`
-en el worktree del pedido → push de la rama → `registrar-pr --pedido` → preview → `mergear
---pedido` → `cerrar --pedido`.
+La línea es la excepción, no el default (dueño, 2026-11-27, MOTOR-PR-POR-PEDIDO). Declara
+`**Línea:** <nombre>` en la cabecera del ticket solo cuando varios cambios deben verse juntos en
+un solo localhost. Ese pedido parte de `pm/<nombre>`: el PM integra a sus devs (`integrar`), abre
+UN solo PR por línea (`linea sincronizar` solo si la fusión con main tiene conflicto); una línea
+puede cerrarse con 1 pedido. `registrar-pr --pedido` rechaza un pedido que tiene línea y muestra
+el comando `registrar-pr --linea` exacto; `reubicar` también lo rechaza y deriva a `integrar` +
+`linea sincronizar`.
 
-Cada PM trabaja en su línea (`pm/<línea>`): `lanzar` sin `--linea` usa la línea abierta del PM en ese
-proyecto y, si no tiene, abre `pm/<nombre sin PM->`. Si el PM tiene varias abiertas, `--linea` elige.
+Sin declaración, cada pedido sigue su propio camino: entregar → push de la rama →
+`registrar-pr --pedido` → preview → `mergear --pedido` → `cerrar --pedido`. No se integra, no se
+congela y no se cierra línea; `reubicar` solo entra si main avanzó con conflicto (con fusión limpia
+`mergear` integra la PR atrasada).
+
+Cada PM con línea declarada trabaja en `pm/<línea>`: `lanzar` usa la línea que el ticket declara o
+la que el PM pasa con `--linea`; sin declaración no se abre ni se reutiliza ninguna línea. Si el PM
+tiene varias abiertas, `--linea` elige.
 El PM muestra lo integrado en un solo localhost, el `next dev` del worktree de la línea, que recarga
 solo con cada `integrar`; no levanta uno por entrega. Por qué (dueño, 2026-11-12): un PM tenía 8
 localhost encendidos y 73 de 92 entregas de 3 días salieron sueltas, cada una con su preview.
