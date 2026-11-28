@@ -100,19 +100,26 @@ def _cumple(project: str, root: str, pr: int, sha: str, ui: bool) -> bool:
     return True
 
 
-def _texto_merge_fallido(pr: int, sha: str, error: BaseException) -> str:
+def _texto_merge_fallido(pr: int, sha: str, error: BaseException,
+                         linea: str | None = None) -> str:
     """Texto del bloqueo de merge, sin enviarlo: lo comparten las dos vías."""
     detalle = str(error).strip().splitlines()
     detalle = detalle[0] if detalle else "falló sin detalle"
-    return (f"[bloqueo] falló el merge automático del PR #{pr} sobre {sha[:12]} "
-            f"tras la última firma: {detalle}. La firma quedó registrada; "
-            "el merge no se completó y requiere intervención.")
+    texto = (f"[bloqueo] falló el merge automático del PR #{pr} sobre {sha[:12]} "
+             f"tras la última firma: {detalle}. La firma quedó registrada; "
+             "el merge no se completó y requiere intervención.")
+    return f"{texto} · {linea}" if linea else texto
 
 
-def _aviso_merge_fallido(root: str, pr: int, sha: str, error: BaseException) -> str:
-    """El merge automático falló: avisa a los buzones del rol sin borrar la firma."""
+def _aviso_merge_fallido(root: str, pr: int, sha: str, error: BaseException, *,
+                         pedido: dict | None = None, gestion: str | None = None) -> str:
+    """El merge rojo avisa una vez por buzón con la línea de estado del gate."""
     import inbox
-    texto = _texto_merge_fallido(pr, sha, error)
+    linea = None
+    if pedido is not None:
+        import gate_cola
+        linea = gate_cola.linea_estado(gestion or root, pedido)
+    texto = _texto_merge_fallido(pr, sha, error, linea=linea)
     for buzon in roles.buzones_del_rol(root):
         try:
             inbox.send(root, buzon, "mergear", texto)

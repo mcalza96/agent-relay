@@ -13,7 +13,7 @@ import contextlib
 import fcntl
 import fnmatch
 import gate_transitorio
-from dw import base_roja
+from dw import base_roja, gate_estado
 import install
 import json
 import motor
@@ -268,13 +268,16 @@ def _marcar_avisado(gestion: str, pedido_id: str) -> None:
         _escribir(gestion, pedidos)
 
 
+linea_estado = gate_estado.linea_estado  # GATE-ESTADO-UNA-LINEA: el formateador vive en dw.gate_estado
+_motor_encendido = lambda project: motor.encendido(project)  # MOTOR-ENCENDER: el sufijo lo decide `linea_estado`
+
+
 def seccion_check(root: str, gestion: str, today: datetime) -> tuple[list[str], list[str]]:
     """Cola para `check`: quién espera y aviso único al PO tras `gate_tope_s`."""
     import inbox
     import roles
     import umbrales
-    lineas: list[str] = []
-    flags: list[str] = []
+    lineas, flags = [], []
     gate_transitorio.recoger(gestion)
     try:
         pedidos = _leer(gestion)
@@ -288,19 +291,14 @@ def seccion_check(root: str, gestion: str, today: datetime) -> tuple[list[str], 
     ahora = today.timestamp()
     espera_n = sum(1 for p in vivos if p.get("estado") == "encolado")
     lineas.append(f"cola-gates: {espera_n} en espera, {len(vivos) - espera_n} corriendo")
-    for lugar, p in enumerate(vivos, 1):
-        quien = p.get("quien") or "sin-dueno"
-        que = p.get("tipo") or "?"
-        if p.get("pr") is not None:
-            que += f" PR#{p['pr']}"
-        if p.get("ticket"):
-            que += f" {p['ticket']}"
-        clase = f" {p['clase']}" if p.get("clase") else ""
+    for p in vivos:
+        que = " ".join(x for x in (p.get("tipo") or "?",
+                                   f"PR#{p['pr']}" if p.get("pr") is not None else "",
+                                   p.get("ticket") or "", p.get("clase") or "") if x)
         espera = max(0.0, ahora - p.get("encolado_ts", ahora))
-        lineas.append(f"  {p.get('id')} {que}{clase} {quien}: lugar {lugar} de {len(vivos)}, "
-                      f"{p.get('estado')} {espera:.0f} s (desde {p.get('encolado') or '?'})")
+        lineas.append("  " + linea_estado(gestion, p))
         if p.get("estado") == "encolado" and espera > tope and not p.get("avisado_tope"):
-            texto = (f"[aviso] gate {p.get('id')} ({que}{clase}, {quien}) lleva "
+            texto = (f"[aviso] gate {p.get('id')} ({que}, {p.get('quien') or 'sin-dueno'}) lleva "
                      f"{espera:.0f} s en espera sin correr (tope {tope:g} s)")
             try:
                 inbox.send(root, roles.po(root), "check", texto)
@@ -495,29 +493,28 @@ def soltar_turno() -> None:
 
 def _avisar(root: str, pedido: dict, estado: str, sha: str,
             causa: str = "") -> str | None:
-    """Aviso al PM con id, veredicto y SHA (best-effort): `[encargo]` salvo el
-    ok de merge, que es constancia (el cierre ya mandó el [encargo] integrado)."""
+    """Un aviso por hecho: el cuerpo es `linea_estado` (un solo formateador)."""
     if estado == "ok" and pedido.get("tipo") == "registro" and not pedido.get("excepcion"): return None  # AVISO-ACCIONABLE; PM-DESPIERTA: el dev ya salió al entregar
-    quien = pedido.get("quien")
-    if not quien: return None
     if estado == "rojo-base": return base_roja.aviso_pm(pedido, sha)  # un solo aviso por (PM, SHA de main)
+    if pedido.get("tipo") == "merge" and estado != "ok": return None  # el [bloqueo] ya lo avisó
     import inbox
-    pr_txt = f" PR #{pedido['pr']}" if pedido.get("pr") is not None else ""
-    ticket_txt = f" {pedido['ticket']}" if pedido.get("ticket") else ""
+    import roles
     etiqueta = "[aviso]" if estado == "ok" and pedido.get("tipo") == "merge" else "[encargo]"
-    entrega_ok = estado == "ok" and pedido.get("tipo") == "entrega"
-    sufijo = (": verde; el motor integra" if entrega_ok and pedido.get("project")
-              and motor.encendido(pedido["project"])
-              else ": integra y lanza el siguiente" if entrega_ok else "")
-    texto = f"{etiqueta} gate {pedido['id']} {estado}{pr_txt}{ticket_txt}: {pedido.get('tipo')} sobre {sha[:12]}" + sufijo
-    if causa:
-        texto += f" ({causa})"
-    try:
-        return inbox.send(root, quien, "gate-cola", texto)
-    except Exception as exc:
-        print(f"aviso: no se pudo avisar a {quien} del gate {pedido['id']}: {exc}",
-              file=sys.stderr)
-        return None
+    avisado = dict(pedido)
+    if estado not in VIVOS: avisado["estado"] = estado  # drenar avisa con la foto de `corriendo`
+    avisado["sha"] = sha
+    if causa and not (avisado.get("detalle") or avisado.get("motivo")): avisado["detalle"] = causa
+    texto = f"{etiqueta} {linea_estado(root, avisado)}"
+    destinos = [pedido.get("quien"), roles.po(root) if pedido.get("tipo") == "merge" else None]
+    destinos = list(dict.fromkeys(d for d in destinos if d))
+    resultado = None
+    for buzon in destinos:
+        try:
+            resultado = inbox.send(root, buzon, "gate-cola", texto)
+        except Exception as exc:
+            print(f"aviso: no se pudo avisar a {buzon} del gate {pedido['id']}: {exc}",
+                  file=sys.stderr)
+    return resultado
 
 
 def _ejecutar_entrega(pedido: dict) -> tuple:
@@ -655,9 +652,10 @@ def _ejecutar_merge(pedido: dict) -> tuple:
     else:
         return "ok", ""
     with contextlib.suppress(Exception):
+        avisado = dict(pedido, estado=estado, detalle=detalle)
         aprobaciones._aviso_merge_fallido(pedido["root"], pedido.get("pr"),
                                           pedido.get("head") or pedido.get("sha"),
-                                          ValueError(detalle))
+                                          ValueError(detalle), pedido=avisado)
     return estado, detalle
 
 
@@ -710,14 +708,19 @@ def _con_recursos(fila: dict, antes, inicio: float) -> dict:
 
 
 def _instalar_registrador() -> None:
-    """El hijo decora el escritor de `gates.jsonl` con su propio baseline."""
+    """El hijo decora el escritor de `gates.jsonl` con su baseline y su gate_id."""
     global _MEDICION
     _MEDICION = _uso_children(), time.monotonic()
+    argv = sys.argv
+    id_gate = (argv[3] if len(argv) >= 4 and argv[1] == "ejecutar"
+               and argv[3].startswith("G-") else None)
     from dw import origen
     original = origen._registrar_gate
     if getattr(original, "_medido", False): return
 
     def _escribir_fila(project: str, fila: dict) -> None:
+        if id_gate:
+            fila["gate_id"] = id_gate
         _con_recursos(fila, *_MEDICION)
         original(project, fila)
     _escribir_fila._medido = True
@@ -891,6 +894,8 @@ def main(argv: list[str] | None = None) -> int:
         skill_al_dia.senales(os.path.join(_sesiones(argv[1]), "gate-senales.log"), argv[2])
         _ejecutar_hijo(argv[1], argv[2])
         return 0
+    if argv[:1] == ["estado"]:
+        return gate_estado._cmd_estado(argv[1:])  # solo lectura: no pasa por el fondo
     from drenaje_fondo import es_fondo, rechazar
     if argv[:1] == ["drenar"]:
         import proyectos
@@ -898,7 +903,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{pid} {estado}")
         return 0
     if len(argv) != 2 or argv[0] != "avanzar":
-        print(f"uso: {Path(__file__).name} avanzar <gestion> | ejecutar <gestion> <id>", file=sys.stderr)
+        print(f"uso: {Path(__file__).name} estado <gestion> [clave…] | avanzar <gestion> | ejecutar <gestion> <id>", file=sys.stderr)
         return 2
     if not rechazar(es_fondo()):
         return 2

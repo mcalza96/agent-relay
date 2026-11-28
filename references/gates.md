@@ -4,6 +4,14 @@ A gate is code that blocks or accepts work: a test, a linter, a validator, a det
 threshold. Gates are what let the human trust work they didn't watch. They also overfit easily. A
 gate that is adjusted until one known case passes stops measuring anything else.
 
+## Estado de un gate
+
+No leas `gates.jsonl`/`gate-cola.jsonl` a mano: espera el aviso del gate; si dudas,
+`relay gate_cola estado <inbox|gestion> [G-NNN | PR-N | TICKET]…`. Imprime una línea por
+gate (o por clave; con PR/ticket, la del pedido más reciente) con estado, tests, fallos,
+duración, espera, sha y log. Salida 0 si encontró la clave, 2 si no. Es solo lectura: no
+corre nada ni drena la cola.
+
 ## A real failure this rule comes from
 
 A detector of contradictory figures was tuned on one flagship case plus synthetic examples. On the
