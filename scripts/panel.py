@@ -160,7 +160,7 @@ class PanelMaquina:
             lineas = estado.lineas()
             detalles.append({"nombre": nombre, "gestion": gestion, "foto": foto,
                              "tokens": estado.tokens(), "lineas": lineas,
-                             "sesiones": estado.sesiones_roles()})
+                             "sesiones": (estado.sesiones_roles() if hasattr(estado, "sesiones_roles") else None)})
         cpu = round(_cpu_ms() - cpu_antes, 3)
         self.n += 1
         if self.arranque_ms is None:
