@@ -374,7 +374,7 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
     import inbox
     import despliegue
     import focus
-    import pr_watch, status
+    import pr_watch, status, cierre_pr
     # GATE-FUERA-CANDADO: el gate (suite de minutos), la observación del PR y el
     # cupo (red: gh) corren FUERA del candado; retenerlo aquí frenaba todo el
     # sistema (194 lanzadores en espera). Dentro solo se revalida y se escribe.
@@ -395,6 +395,20 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
         raise ValueError(f"PR #{pr} ya lo registra el pedido {ajenos[0]}; descarta uno de los dos "
                          "o junta los pedidos en una línea")
     observado = _pr_registration(entry, data, pr, sha)
+    # REGISTRO-EXIGE-PARTES (opción A): el título dispara la exigencia, nunca
+    # decide el cierre. `pull_identity` ya garantiza un título de texto.
+    ticket = entry.get("ticket")
+    calificativo = cierre_pr.declara_parte(observado.get("pr_title"), ticket) if ticket else None
+    if calificativo is not None and len(status.partes(entry["gestion"], ticket)) < 2:
+        raise ValueError(
+            f"registrar-pr no registra el PR #{pr}: el título declara una parte "
+            f"(«{calificativo}») y el ticket {ticket} no tiene ## Partes; "
+            "agrega ## Partes al ticket con una viñeta por parte "
+            "(references/file-mode.md) o quita el calificativo del título; "
+            "no se corre el gate")
+    # El título se consume aquí: no se persiste en el recibo para no cambiar
+    # la forma fijada por otros tests.
+    observado.pop("pr_title", None)
     # SYNC-SOLO-CONFLICTO: un head atrasado con fusión limpia se registra tal
     # cual (mergear lo integra por `sin-solapamiento`); solo el conflicto
     # rechaza, en segundos y sin gate. Sincronizar sin conflicto creaba un
