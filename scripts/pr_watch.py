@@ -246,27 +246,20 @@ def pedidos_vivos_por_linea(root: str) -> dict[str, list[dict]]:
     """
     from wake_nucleo import estado_pedido, vivo_para  # perezoso: wake_nucleo importa inbox
     por_linea: dict[str, list[dict]] = {}
+    recibos_por_id = {pid: datos for pid, datos, _ in leer_recibos(root)}
     for entry in inbox.launch_records(root):
         nombre = entry.get("linea")
         if not nombre:
             continue
         pid = entry.get("id")
-        recibo: object = {}
-        con_recibo = False
-        if pid:
-            try:
-                with open(os.path.join(root, ".lanzar", pid + ".delivery"),
-                          encoding="utf-8") as f:
-                    recibo = json.load(f)
-                con_recibo = True
-            except (OSError, ValueError):
-                pass  # recibo ilegible: no se demuestra vida final, rige el dev
-        if isinstance(recibo, dict) and recibo.get("status") in FINAL:
-            continue
+        recibo = recibos_por_id.get(pid) if pid else None
+        if recibo is not None:
+            if recibo.get("status") in FINAL:
+                continue
         # Sin recibo, «el dev corre» lo decide UN solo predicado: el cupo.
         # `estado_pedido` ya mira la sesión/claim del arranque; el worktree no
         # se consulta (PEDIDO-VIVO-UNICO: su existencia no prueba vida).
-        if not con_recibo and not vivo_para(estado_pedido(entry, root), cupo=True):
+        elif not vivo_para(estado_pedido(entry, root), cupo=True):
             continue
         por_linea.setdefault(nombre, []).append(entry)
     return por_linea

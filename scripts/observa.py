@@ -24,6 +24,7 @@ from typing import NamedTuple
 import firmas
 import pulso
 import registros
+from dw.nucleo import recibos as leer_recibos
 
 # PULSO-CONTRATO: la clasificación del gate vive solo en `pulso`; acá se
 # importa para no romper los llamadores de `gates_resumen`/`observa_gates`.
@@ -337,33 +338,25 @@ def observa_vigilante(texto: str | None) -> dict | None:
 
 
 def observa_entregas(gestion: str) -> dict:
-    """Recibos `inbox/.lanzar/*.delivery`: estado y despliegue (fila 27)."""
+    """Recibos del lector único: estado y despliegue (fila 27)."""
     por_status: dict[str, int] = {}
     por_despliegue: dict[str, int] = {}
-    con_pr = noparse = 0
-    recibos = sorted(glob.glob(os.path.join(
-        gestion, "inbox", ".lanzar", "*.delivery")))
-    for path in recibos:
-        try:
-            with open(path, encoding="utf-8") as f:
-                datos = json.load(f)
-        except (ValueError, OSError):
-            noparse += 1
-            continue
-        if not isinstance(datos, dict):
-            noparse += 1
-            continue
-        por_status[str(datos.get("status"))] = (
-            por_status.get(str(datos.get("status")), 0) + 1)
+    con_pr = total = 0
+    ilegibles: list = []
+    for _pid, datos, _path in leer_recibos(os.path.join(gestion, "inbox"),
+                                           ilegibles):
+        total += 1
+        estado_recibo = str(datos.get("status"))
+        por_status[estado_recibo] = por_status.get(estado_recibo, 0) + 1
         desp = datos.get("despliegue")
         estado = desp.get("estado") if isinstance(desp, dict) else None
         por_despliegue[str(estado)] = por_despliegue.get(str(estado), 0) + 1
         if datos.get("pr") is not None:
             con_pr += 1
-    return {"total": len(recibos) - noparse, "por_status": por_status,
+    return {"total": total, "por_status": por_status,
             "por_despliegue": por_despliegue, "con_pr": con_pr,
             "sin_desplegar": por_despliegue.get("sin_estado", 0),
-            "no_parsean": noparse}
+            "no_parsean": len(ilegibles)}
 
 
 def _mencion_pr(texto: str | None) -> int | None:
