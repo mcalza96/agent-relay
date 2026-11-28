@@ -20,7 +20,7 @@ import gestion  # noqa: E402
 from dw import contrato  # noqa: E402
 from dw import entrega as dw_entrega  # noqa: E402
 from dw import gate as dw_gate  # noqa: E402
-from dw import repite  # noqa: E402
+from dw import evidencia  # noqa: E402
 
 A = "tests.test_a > TestA::test_a"
 B = "tests.test_b > TestB::test_b"
@@ -91,7 +91,7 @@ class EntregaBase(unittest.TestCase):
              mock.patch.object(dw_gate, "_gate_registro",
                                side_effect=ValueError("gate en rojo")) as gate, \
              mock.patch.object(dw_gate, "_filas_gate", return_value=[fila]), \
-             mock.patch.object(repite, "rojo_en_arbol", return_value=en_destino) as cache_roja, \
+             mock.patch.object(evidencia, "fallos_en", return_value=en_destino["fallos"] if cache else []) as cache_roja, \
              mock.patch.object(contrato, "junit", return_value="reports/junit.xml"), \
              mock.patch.object(dw_gate, "_correr_en_temporal",
                                return_value=(0, "", ({"nombres": en_destino["fallos"] if cache else []}, []))) as correr, \
@@ -122,18 +122,13 @@ class HerenciaTest(EntregaBase):
         self.assertNotIn(A + ",", detalle)
         dobles["completar"].assert_not_called()
 
-    def test_sin_cache_recorre_solo_los_modulos_fallidos(self):
+    def test_sin_fila_del_destino_el_fallo_cuenta_como_nuevo(self):
+        # MAIN-ROJO-UNA-REGLA: «en destino» sale solo del libro; no hay re-corrida.
         with self.parches([B], [B], cache=False) as dobles:
-            # La re-corrida acotada sobre el destino confirma el fallo de B.
-            dobles["correr"].return_value = (0, "", ({"nombres": [B]}, []))
-            estado, detalle = gate_cola._ejecutar_entrega(self.pedido())
-        self.assertEqual(estado, "ok")
-        dobles["correr"].assert_called_once()
-        argv = dobles["correr"].call_args.args[2]
-        self.assertIn("test_b", argv)
-        self.assertNotIn("test_a", argv)
-        dobles["completar"].assert_called_once_with(
-            self.root, "T--PM-x--001", self.sha, rojo_heredado=[B])
+            estado, _ = gate_cola._ejecutar_entrega(self.pedido())
+        self.assertEqual(estado, "rojo")
+        dobles["correr"].assert_not_called()
+        dobles["completar"].assert_not_called()
 
     def test_sin_linea_main_verde_un_fallo_del_dev_sigue_en_rojo(self):
         destino = dw_gate.MAIN

@@ -4,7 +4,6 @@ C1 board/archive -> worktree/state  # ESTRUCTURA-BASE
 C1 board/focus -> cli/relay  # ESTRUCTURA-BASE
 C1 board/launchable -> cli/relay  # ESTRUCTURA-BASE
 C1 board/launchable -> gate/boundary  # ESTRUCTURA-BASE
-C1 board/launchable -> gate/red_line  # ESTRUCTURA-BASE
 C1 board/launchable -> wakeup/sessions  # ESTRUCTURA-BASE
 C1 board/launchable -> wakeup/wake_loop  # ESTRUCTURA-BASE
 C1 board/launchable -> worktree/freeze  # ESTRUCTURA-BASE

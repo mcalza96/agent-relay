@@ -137,6 +137,35 @@ def _soltar_candado_rojo(project: str, head: str) -> None:
         pass
 
 
+def _ruta_cache_rojo(project: str) -> Path:
+    """Ruta de la caché de rojo-sin-fix por par (base, head)."""
+    g = _puerta()
+    return Path(g.git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "scrum-rojo-verde"
+
+
+def _rojo_cacheado(project: str, base: str, head: str) -> str | None:
+    """Veredicto cacheado para el par (base, head), o None si nunca corrió."""
+    ruta = _ruta_cache_rojo(project)
+    if not ruta.is_file():
+        return None
+    for linea in ruta.read_text().splitlines():
+        try:
+            fila = json.loads(linea)
+        except ValueError:
+            continue
+        if isinstance(fila, dict) and fila.get("base") == base and fila.get("head") == head:
+            return fila.get("veredicto")
+    return None
+
+
+def _cachear_rojo(project: str, base: str, head: str, veredicto: str, motivo: str | None = None) -> None:
+    fila: dict = {"base": base, "head": head, "veredicto": veredicto}
+    if motivo is not None:
+        fila["motivo"] = motivo
+    with _ruta_cache_rojo(project).open("a") as f:
+        f.write(json.dumps(fila, ensure_ascii=False) + "\n")
+
+
 def _reuso_rojo_vale(project: str, b0: str, h0: str, b1: str, h1: str) -> bool:
     """True si el veredicto cacheado (B0, H0) vale para (B1, H1) (ROJO-REUSO).
 

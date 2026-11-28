@@ -20,7 +20,7 @@ sys.path.insert(0, str(SCRIPTS))
 from dw import fallos  # noqa: E402
 from dw import gate as dw_gate  # noqa: E402
 from dw import registro as dw_registro  # noqa: E402
-from dw import repite as dw_repite  # noqa: E402
+from dw import evidencia, repite as dw_repite  # noqa: E402
 import gate_cola  # noqa: E402
 import pulso  # noqa: E402
 
@@ -146,17 +146,12 @@ class NoRepiteTest(unittest.TestCase):
         self.assertEqual(vuelve, SHA)
         return llamadas
 
-    # Candado 1 + candado extra (ecosistema falso, sin unittest como sujeto).
-    def test_segundo_arbol_rojo_no_corre_la_suite(self):
+    # MAIN-ROJO-UNA-REGLA: sin caché de rojos, el mismo árbol rojo vuelve a correr y no deja eco `cache`.
+    def test_segundo_arbol_rojo_vuelve_a_correr_sin_eco_de_cache(self):
         self.assertEqual(len(self._correr_gate()), 1)
-        self.assertEqual(self.filas()[-1]["fallos"], NOMBRES)
         self.assertEqual(self.filas()[-1]["resultado"], "rojo")
-        # Otro pedido, otro SHA, el MISMO árbol: no vuelve a correr.
-        self.assertEqual(len(self._correr_gate(sha=ORIGEN)), 0)
-        fila = self.filas()[-1]
-        self.assertEqual((fila["resultado"], fila["modo"], fila["origen"]),
-                         ("rojo", "cache", SHA))
-        self.assertEqual(fila["tests"]["corridos"], 2)
+        self.assertEqual(len(self._correr_gate(sha=ORIGEN)), 1)
+        self.assertNotEqual(self.filas()[-1]["modo"], "cache")
 
     def test_rojo_de_infraestructura_si_se_vuelve_a_correr(self):
         self._fila(sha=ORIGEN, tree=TREE, tests=None, fallos=[], motivo="sin-resultados")
@@ -245,17 +240,17 @@ class NoRepiteTest(unittest.TestCase):
     def test_ultimo_resultado_real_manda(self):
         self._fila(sha=SHA, tree=TREE, tests=CONTEO_VIEJO, fallos=[],
                    resultado="ok", modo="completa")
-        rojo = self._fila(sha=ORIGEN, tree=TREE, tests=CONTEO_VIEJO, fallos=NOMBRES,
-                          resultado="rojo", modo="completa")
-        self.assertEqual(dw_repite.rojo_por_arbol(self.filas(), TREE), rojo)
+        self._fila(sha=ORIGEN, tree=TREE, tests=CONTEO_VIEJO, fallos=NOMBRES,
+                   resultado="rojo", modo="completa")
+        self.assertIsNone(evidencia.verde_vigente(self.filas(), TREE))
 
     # Candado 3: una incremental no limpia el rojo de la completa.
     def test_incremental_no_limpia_el_rojo_de_la_completa(self):
-        rojo = self._fila(sha=SHA, tree=TREE, tests=CONTEO_VIEJO, fallos=NOMBRES,
-                          resultado="rojo", modo="completa")
+        self._fila(sha=SHA, tree=TREE, tests=CONTEO_VIEJO, fallos=NOMBRES,
+                   resultado="rojo", modo="completa")
         self._fila(sha=ORIGEN, tree=TREE, tests=CONTEO_VIEJO, fallos=[],
                    resultado="ok-incremental", modo="incremental")
-        self.assertEqual(dw_repite.rojo_por_arbol(self.filas(), TREE), rojo)
+        self.assertIsNone(evidencia.verde_vigente(self.filas(), TREE))
 
     # Candado 4: los ecos de caché y de infraestructura nunca son origen.
     def test_ecos_de_cache_y_tope_no_son_origen(self):
@@ -265,7 +260,7 @@ class NoRepiteTest(unittest.TestCase):
                    resultado="rojo", modo="cache")
         self._fila(sha=ORIGEN, tree=TREE, tests=None, fallos=[],
                    resultado="rojo", modo="completa", motivo="tope")
-        self.assertEqual(dw_repite.rojo_por_arbol(self.filas(), TREE), rojo)
+        self.assertEqual([f for f in self.filas() if evidencia.rojo_real(f)], [rojo])
 
 
 if __name__ == "__main__":

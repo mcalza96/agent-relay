@@ -12,7 +12,7 @@ import fcntl
 import fnmatch
 import gestion as _g
 import gate_transitorio
-from dw import base_roja, gate_estado, nucleo
+from dw import evidencia, gate_estado, nucleo
 from dw.transicion import transicionar
 import install
 import json
@@ -494,7 +494,7 @@ def _avisar(root: str, pedido: dict, estado: str, sha: str,
         try: transicionar(root, pedido["request_id"], "lanzado")
         except ValueError: pass  # recibo ajeno o ya materializado: no es este gate
     if estado == "ok" and pedido.get("tipo") == "registro" and not pedido.get("excepcion"): return None  # AVISO-ACCIONABLE; PM-DESPIERTA: el dev ya salió al entregar
-    if estado == "rojo-base": return base_roja.aviso_pm(pedido, sha)  # un solo aviso por (PM, SHA de main)
+    if estado == "rojo-base": return None  # MAIN-ROJO-UNA-REGLA: espera el arreglo; el dueño ya recibió su aviso único
     if pedido.get("tipo") == "merge" and estado != "ok":
         from dw import aprobaciones
         try: return aprobaciones.alarma_merge_rojo(
@@ -524,24 +524,8 @@ def _ejecutar_entrega(pedido: dict) -> tuple:
     """Entrega + recibo; el rojo que el destino ya traía no bloquea el recibo."""
     from dw import gate as dw_gate
     from dw import entrega as dw_entrega
-    from dw import repite, veredicto
     project, sha = pedido["project"], pedido["sha"]
     destino = dw_gate._destino_entrega(pedido["root"], dw_entrega.pedido_vivo(pedido["root"], pedido["request_id"]))  # GATE-PEDIDO-VIVO
-    tree = None
-    if any(repite.rojo_real(f) for f in dw_gate._filas_gate(project)):  # sin rojo real no se consulta git
-        try:
-            tree = dw_gate.git(project, "rev-parse", f"{sha}^{{tree}}")
-        except (ValueError, OSError):
-            pass
-    v = veredicto.vigente(project, tree, "seleccion") if tree else None  # VEREDICTO-POR-ARBOL
-    if v and v["resultado"] == "rojo":
-        mismo, detalle, fallos = dw_gate.registrar_rojo_conocido(
-            project, sha, destino, v["fila"], ticket=pedido.get("ticket"), pr=pedido.get("pr"),
-            gate_base=pedido["gate_base"], espera=pedido.get("espera_s", 0.0))
-        if mismo:
-            dw_entrega.completar(pedido["root"], pedido["request_id"], sha, rojo_heredado=fallos)
-            return "ok", "sin cambios sobre línea roja: " + detalle
-        return ROJO_CACHE, detalle
     probado = (dw_gate.con_main(project, sha, destino) if destino != dw_gate.MAIN else dw_gate.con_main(project, sha))
     try:
         dw_gate._gate_registro(project, probado, destino, ticket=pedido.get("ticket"),
@@ -564,7 +548,7 @@ def _ejecutar_registro(pedido: dict) -> tuple:
     """
     import pr_watch, despliegue, focus, status
     from dw import gate as dw_gate
-    from dw import registro as dw_registro, veredicto
+    from dw import registro as dw_registro
     from dw.nucleo import _entry, _ruta_ticket
     project = pedido["project"]
     entry = _entry(pedido["root"], pedido["request_id"])
@@ -577,11 +561,9 @@ def _ejecutar_registro(pedido: dict) -> tuple:
     pr = pedido.get("pr")
     regate = pedido.get("regate")
     arbol = None if regate else dw_registro.arbol_a_registrar(project, main, head)
-    v = veredicto.vigente(project, arbol, "seleccion") if arbol else None  # VEREDICTO-POR-ARBOL: sin veredicto, una selección
-    if v and v["resultado"] == "rojo":
-        return "rojo", f"registrar-pr no registra el PR #{pr}: árbol en rojo sobre {head[:12]} ({', '.join(map(str, v['fallos']))})"
+    v = evidencia.evidencia_verde(project, arbol) if arbol else None  # sin evidencia, una selección
     try:
-        if v is None:
+        if not v:
             sel = ("completa", f"regate: {regate}") if regate else dw_gate._seleccion_gate(project, main, head, pr)
             dw_gate.verificar_head(pedido)  # GATE-FAIL-FAST: tras la selección
             kw = dict(ticket=entry.get("ticket"), pr=pr, gate_base=main,
@@ -857,13 +839,12 @@ def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
                         try: estado, detalle = futuro.result()
                         except Exception as exc: estado, detalle = "error", str(exc)
                         estado = gate_transitorio.clasificar(estado, detalle)
-                        estado = base_roja.clasificar(estado, pedido)  # BASE-ROJA-UNA-VEZ
+                        estado = evidencia.clasificar(estado, pedido)  # MAIN-ROJO-UNA-REGLA
                         final = _terminar(g, pedido["id"], estado,
                                           {"detalle": detalle} if detalle else None)
                         if pedido.get("root") and not gate_transitorio.reintentar(g, final or {}) and not pedido.get("_avisado"):
                             _avisar(pedido["root"], pedido, estado, pedido.get("sha") or "", causa=detalle)
                         hechos.append((pedido["id"], (final or {}).get("estado", estado)))
-                        base_roja.revisar(g)  # BASE-ROJA-UNA-VEZ: el arreglo entró en main
             with contextlib.suppress(OSError):
                 with open(ruta, "w", encoding="utf-8") as f:
                     json.dump({"vuelta": inicio + 1}, f)

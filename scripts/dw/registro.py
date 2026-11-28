@@ -10,7 +10,7 @@ from . import contrato as _contrato
 from .congela import _congelado
 from .frontera_pr import _exigir_frontera, _frontera_en  # re-export: el módulo de cierre lo importa de aquí
 from .gate import _filas_gate, _previa_fusion, _registrar_gate, _rojo_sin_fix, _traer_revision, _via_sin_regate
-from . import veredicto
+from . import evidencia
 from .lineas import _line_requests
 from .nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _ruta_ticket, _seccion, es_de_adapter, git, line, receipt, recibos as leer_recibos
 from .transicion import transicionar
@@ -322,11 +322,11 @@ def _gate_reutilizado(project: str, pr: int, head: str, main: str,
                       arbol_head: str | None = None) -> dict | None:
     """Fila `cache`/`sin-regate` si el head ya tiene gate verde sin correr suite.
 
-    `verde` es el veredicto vigente del árbol (VEREDICTO-POR-ARBOL: lo consulta
+    `verde` es la fila verde vigente del árbol (MAIN-EVIDENCIA: la consulta
     quien encola); sin él responde `_via_sin_regate`; si ninguna responde, None.
     """
     from datetime import datetime
-    tree = verde["fila"]["tree"] if verde else arbol_head or git(project, "rev-parse", f"{head}^{{tree}}")
+    tree = verde["tree"] if verde else arbol_head or git(project, "rev-parse", f"{head}^{{tree}}")
     por_arbol = verde is not None
     g = None
     if not por_arbol:
@@ -347,7 +347,7 @@ def _gate_reutilizado(project: str, pr: int, head: str, main: str,
             return None
         if not d <= m:
             return None
-    origen = verde["fila"] if por_arbol else None
+    origen = verde if por_arbol else None
     fila = {
         "inicio": datetime.now().astimezone().isoformat(timespec="seconds"),
         "proyecto": os.path.basename(os.path.abspath(project)),
@@ -481,10 +481,7 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
     # caché por árbol y `_via_sin_regate` sobre el gate del head registrado
     # antes (re-registro) o, si no hay, del commit entregado.
     arbol = None if regate else arbol_a_registrar(entry["project"], main, observado["pr_head"], al_dia)
-    v = veredicto.vigente(entry["project"], arbol, "seleccion") if arbol else None
-    if v is not None and v["resultado"] == "rojo":
-        raise ValueError(f"registrar-pr no registra el PR #{pr}: el árbol ya tiene gate en rojo "
-                         f"({', '.join(map(str, v['fallos'])) or 'sin detalle'}); corrige y vuelve a entregar")
+    v = evidencia.evidencia_verde(entry["project"], arbol) if arbol else None
     reutilizado = None if regate else _gate_reutilizado(
         entry["project"], pr, observado["pr_head"], main,
         data.get("pr_head") or data.get("commit"), v, arbol if al_dia else None)

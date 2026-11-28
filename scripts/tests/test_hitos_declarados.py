@@ -17,7 +17,6 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 import consumidor  # noqa: E402
 import inbox  # noqa: E402
 import lanzables  # noqa: E402
-import linea_roja  # noqa: E402
 import proyectos  # noqa: E402
 import relay  # noqa: E402
 
@@ -125,12 +124,12 @@ class CondicionesTest(Base):
             ["", "", "depende: QQ-B; espera: decision:M-9; al-cumplirse: avisar:claude"],
             "QQ-A"), ["QQ-B"])
 
-    def test_linea_verde_con_la_consulta_de_linea_roja(self):
+    def test_linea_verde_con_la_evidencia_del_head_de_la_linea(self):
         self.filas([self.fila("QQ-A", dep="espera: linea-verde:l-b")])
         self.ticket("QQ-A")
-        with mock.patch.object(linea_roja, "linea_roja", return_value="línea l-b roja"):
+        with mock.patch.object(lanzables, "_linea_verde", return_value=False):
             self.assertEqual(self.motivo("QQ-A"), "espera: linea-verde:l-b")
-        with mock.patch.object(linea_roja, "linea_roja", return_value=None):
+        with mock.patch.object(lanzables, "_linea_verde", return_value=True):
             self.assertIsNone(self.motivo("QQ-A"))
 
     def test_hora_con_la_proxima_pasada_del_lanzador(self):
