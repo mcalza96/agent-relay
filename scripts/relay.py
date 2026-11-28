@@ -62,6 +62,7 @@ if _ERROR_PYTHON is not None:
     sys.exit(2)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from core.bridge import es_puente  # puentes también despachan (ESTRUCTURA-BASE)
 from install import install as instalar
 from dw import contrato
 import archivo_sesiones
@@ -447,6 +448,11 @@ def _declara_main(texto):
                and nodo.name == "main" for nodo in arbol.body)
 
 
+def _despachable(texto):
+    """Un módulo se despacha si declara `main` o es un puente por alias."""
+    return _declara_main(texto) or es_puente(texto)
+
+
 def _fuentes():
     """Pares (nombre, texto) de cada .py junto a este relay.
 
@@ -480,7 +486,7 @@ def _fuentes():
 def modulos() -> dict:
     """Nombre -> módulo de `scripts/` con `main()`, sin `relay`."""
     return {nombre: nombre for nombre, texto in _fuentes()
-            if nombre != "relay" and _declara_main(texto)}
+            if nombre != "relay" and _despachable(texto)}
 
 
 def _lee_fuente(nombre):
@@ -739,7 +745,9 @@ def main(argv=None) -> int:
     pedido = None
     if rest[:1] and rest[0] not in PROPIOS and not rest[0].startswith("-"):
         texto = _lee_fuente(rest[0])
-        if texto is not None and _declara_main(texto):
+        if texto is not None and _despachable(texto):
+            # Importar el puente ejecuta `alias`: sys.modules[pedido] pasa a ser
+            # el módulo nuevo, cuyo `main()` es el que se llama abajo.
             pedido = rest[0]
     if pedido is not None:
         # Capa 2 (SKILL-AL-DIA-2): verifica la skill instalada antes de

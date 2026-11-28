@@ -19,9 +19,14 @@ import os
 import posixpath
 import re
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
+# El gate carga este archivo por ruta desde un árbol temporal, sin scripts/
+# en sys.path (igual que hace relay.py). La tabla única está en ese árbol.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from core.layout import LAYERS, MODULES  # tabla única (ESTRUCTURA-BASE)
 from dw import contrato, fallos  # lector único de tiempos y contrato del gate
 
 TOPE_NUCLEO = 1000
@@ -33,7 +38,16 @@ VENTANA_TEST = 5           # mediana de las últimas 5 corridas
 # test_harness_tope.py, que se borra; test_tope_al_mergear solo cambia el import.
 TOPE = TOPE_NUCLEO
 SCRIPTS = str(Path(__file__).resolve().parent)
-CAPAS_NUCLEO = frozenset({"", "dw", "hooks"})
+
+
+def _ruta_nueva(clave: str) -> str:
+    """Ruta posix del código nuevo de un módulo, según la tabla única."""
+    paquete, nuevo = MODULES[clave]
+    nombre = "__init__.py" if nuevo == "__init__" else nuevo + ".py"
+    return f"scripts/{paquete}/{nombre}"
+
+
+CAPAS_NUCLEO = frozenset({"", "dw", "hooks"}) | frozenset(LAYERS)
 IDENT = frozenset({"id", "name", "attr", "arg", "module"})
 _DEUDA_RE = re.compile(r"^(R[0-6]|R7|T[1-4])\s+(\S+)\s+#\s*(\S+)\s*$")
 
@@ -70,7 +84,8 @@ _TOKEN = re.compile(r"[^\W_]+")  # palabra = letras/dígitos; '_' y puntuación 
 # R7 (LANZAR-LECTOR-CANDADO): el literal del directorio de cola solo vive en el
 # lector y en el lanzador. `(?![\w(])` deja fuera el método `lanzar` y los tests no hacen política, como en R5.
 _LANZAR = re.compile(r"\.lanzar(?![\w(])")
-LECTORES_LANZAR = frozenset({"scripts/dw/nucleo.py", "scripts/lanzar.py"})
+LECTORES_LANZAR = frozenset({"scripts/dw/nucleo.py", "scripts/lanzar.py"}) | frozenset(
+    _ruta_nueva(c) for c in ("dw.nucleo", "lanzar"))
 _NUMERICAS = frozenset({"R5", "R7"})  # deuda con conteo que solo puede achicar
 
 
@@ -103,16 +118,20 @@ def _codigo(raiz: Path):
 
 
 def _modulos_nucleo(raiz: Path) -> set[str]:
+    """Nombres importables de primer nivel: stems de la raíz o paquetes.
+
+    Un stem suelto de paquete (`close`, `watch`, `queue`) chocaría con la
+    stdlib o con adapters; R3 distingue módulo del núcleo por el nombre que
+    realmente se importa (`worktree`, `sweep`, `dw`), nunca por el stem.
+    """
     nombres = set()
     scripts = raiz / "scripts"
     if scripts.is_dir():
-        for path in scripts.rglob("*.py"):
-            rel = _rel(path, raiz)
-            if rel.startswith("scripts/tests/"):
-                continue
+        for path in scripts.glob("*.py"):
             nombres.add(path.stem)
-        if (scripts / "dw" / "__init__.py").exists():
-            nombres.add("dw")
+        for sub in scripts.iterdir():
+            if sub.is_dir() and sub.name != "tests" and not sub.name.startswith("."):
+                nombres.add(sub.name)
     return nombres
 
 
@@ -345,7 +364,8 @@ def violaciones(raiz: Path | str) -> set[tuple[str, str, str]]:
                 halladas.add(("R0", "adapters/" + partes[1], ""))
 
     # R1: solo el puerto arma rutas o imports de adapters/.
-    propios = {"scripts/harness.py", "scripts/frontera.py"}
+    propios = {"scripts/harness.py", "scripts/frontera.py"} | frozenset(
+        _ruta_nueva(c) for c in ("harness", "frontera"))
     for rel, path in fuentes:
         if not rel.startswith("scripts/") or rel.startswith("scripts/tests/") or rel in propios:
             continue

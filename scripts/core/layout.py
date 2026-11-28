@@ -1,0 +1,164 @@
+"""Tabla única módulo → paquete → nombre nuevo (ESTRUCTURA-BASE).
+
+Esta es la ÚNICA fuente de la estructura objetivo: la leen el puente
+(`core.bridge`), el cálculo de capas (`capas.py`), `relay`, `build`,
+`frontera` y los candados (`tests/test_estructura.py`).
+
+Claves: nombre importable de hoy (`dw.*` con el prefijo del paquete `dw`).
+Valores: `(paquete, nuevo)`; `paquete` es el directorio bajo `scripts/` y
+`nuevo` el stem del archivo (`__init__` para el puerto de `harness/`).
+Los nombres de comando (`relay <cmd>`) siguen siendo las claves de hoy.
+"""
+from __future__ import annotations
+
+# Capa 0 es la base; un módulo solo importa de su capa o de una menor.
+LAYERS: dict[str, int] = {
+    "core": 0,
+    "board": 1,
+    "mailbox": 1,
+    "harness": 1,
+    "worktree": 2,
+    "gate": 2,
+    "wakeup": 2,
+    "launcher": 2,
+    "sweep": 3,
+    "observe": 3,
+    "cli": 4,
+    "dist": 4,
+}
+
+# Las dos entradas fijas de la raíz (DUDAS 4 y 4b): mueven su código pero su
+# archivo de raíz queda; por eso no cuentan como reexporte.
+LAUNCHERS: tuple[str, ...] = ("relay", "install")
+
+MODULES: dict[str, tuple[str, str]] = {
+    # core (0)
+    "gestion": ("core", "config"),
+    "umbrales": ("core", "thresholds"),
+    "roles": ("core", "roles"),
+    "proyectos": ("core", "projects"),
+    "registros": ("core", "records"),
+    "firmas": ("core", "signatures"),
+    "pid_vivo": ("core", "pid"),
+    "consumidor": ("core", "consumer"),
+    "dw.contrato": ("core", "receipt_contract"),
+    "dw.fases": ("core", "phases"),
+    # board (1)
+    "status": ("board", "status"),
+    "cierra_trailer": ("board", "closes_trailer"),
+    "cierre_auto": ("board", "auto_close"),
+    "lanzables": ("board", "launchable"),
+    "cola_tickets": ("board", "ticket_queue"),
+    "pendientes": ("board", "pending"),
+    "focus": ("board", "focus"),
+    "archivar": ("board", "archive"),
+    "cierre_pr": ("board", "pr_close"),
+    # mailbox (1)
+    "inbox": ("mailbox", "mailbox"),
+    "al_dueno": ("mailbox", "to_owner"),
+    "destino_valido": ("mailbox", "recipient"),
+    "ruteo": ("mailbox", "routing"),
+    "estado_avisos": ("mailbox", "state_notices"),
+    # harness (1) — el puerto vive en harness/__init__.py (DUDA 2a)
+    "harness": ("harness", "__init__"),
+    "harness_evidencia": ("harness", "evidence"),
+    # worktree (2)
+    "dw.nucleo": ("worktree", "state"),
+    "dw.entrega": ("worktree", "delivery"),
+    "dw.registro": ("worktree", "register"),
+    "dw.lineas": ("worktree", "lines"),
+    "dw.aprobaciones": ("worktree", "approvals"),
+    "dw.cierre": ("worktree", "close"),
+    "dw.transicion": ("worktree", "transition"),
+    "dw.congela": ("worktree", "freeze"),
+    "dw.origen": ("worktree", "origin"),
+    "dw.pr_mergeada": ("worktree", "merged_pr"),
+    "dw.preview": ("worktree", "preview"),
+    "dw.frontera_pr": ("worktree", "pr_boundary"),
+    "dw.motor_integrar": ("worktree", "engine_integrate"),
+    "dw.motor_reconciliar": ("worktree", "engine_reconcile"),
+    "dw.motor_registrar": ("worktree", "engine_register"),
+    "dw.abrir_pr": ("worktree", "open_pr"),
+    "dw.integrable": ("worktree", "integrable"),
+    "dw.revision": ("worktree", "review"),
+    "motor": ("worktree", "engine"),
+    "pr_watch": ("worktree", "pr_watch"),
+    "despliegue": ("worktree", "deploy"),
+    "preview_process": ("worktree", "preview_process"),
+    # gate (2)
+    "dw.gate": ("gate", "runner"),
+    "dw.rojo": ("gate", "red"),
+    "dw.repite": ("gate", "rerun"),
+    "dw.fallos": ("gate", "failures"),
+    "dw.base_roja": ("gate", "red_base"),
+    "dw.gate_estado": ("gate", "gate_status"),
+    "gate_cola": ("gate", "queue"),
+    "gate_transitorio": ("gate", "transient"),
+    "drenaje_fondo": ("gate", "drain"),
+    "candados": ("gate", "locks"),
+    "trinquete": ("gate", "ratchet"),
+    "frontera": ("gate", "boundary"),
+    "suite_paralela": ("gate", "parallel_suite"),
+    "linea_roja": ("gate", "red_line"),
+    # wakeup (2) — el paquete se llama wakeup/ (DUDA 2b)
+    "despertar": ("wakeup", "wake"),
+    "despertar_nucleo": ("wakeup", "wake_core"),
+    "wake_nucleo": ("wakeup", "wake_loop"),
+    "pm_sessions": ("wakeup", "sessions"),
+    "servicio_fresco": ("wakeup", "fresh_service"),
+    # launcher (2)
+    "lanzar": ("launcher", "launch"),
+    "drenador_dev": ("launcher", "dev_drainer"),
+    "carga": ("launcher", "load"),
+    "costo_fondo": ("launcher", "background_cost"),
+    "tick_plazo": ("launcher", "deadline_tick"),
+    # sweep (3)
+    "barrido": ("sweep", "sweep"),
+    "barrido_maquina": ("sweep", "machine_sweep"),
+    "vigilar": ("sweep", "watch"),
+    "stale_worktrees": ("sweep", "stale_worktrees"),
+    "archivo_sesiones": ("sweep", "session_archive"),
+    "skill_al_dia": ("sweep", "skill_sync"),
+    "log_fondo_rota": ("sweep", "log_rotate"),
+    # observe (3)
+    "pulso": ("observe", "pulse"),
+    "panel": ("observe", "panel"),
+    "teclado": ("observe", "keys"),
+    "observa": ("observe", "observe"),
+    "observa_devs": ("observe", "observe_devs"),
+    "dream": ("observe", "dream"),
+    "tablero_dream": ("observe", "dream_board"),
+    "auditoria": ("observe", "audit"),
+    "mejora": ("observe", "improve"),
+    "comparar_harness": ("observe", "compare_harness"),
+    "check_report": ("observe", "check_report"),
+    "medir": ("observe", "measure"),
+    "estilo": ("observe", "style"),
+    "estado": ("observe", "role_status"),
+    "pulso_roles": ("observe", "pulse_roles"),
+    # cli (4)
+    "relay": ("cli", "relay"),
+    "dev_worktree": ("cli", "dev_worktree"),
+    "wake": ("cli", "wake"),
+    # dist (4)
+    "build": ("dist", "build"),
+    "publicar": ("dist", "publish"),
+    "update": ("dist", "update"),
+    "install": ("dist", "install"),
+}
+
+
+def nombre(viejo: str) -> str:
+    """Identificador canónico `<paquete>/<nuevo>` de un módulo de la tabla."""
+    paquete, nuevo = MODULES[viejo]
+    return f"{paquete}/{nuevo}"
+
+
+def capa(viejo: str) -> int:
+    """Capa del paquete al que pertenece un módulo de la tabla."""
+    return LAYERS[MODULES[viejo][0]]
+
+
+def nombres_nuevos(paquete: str) -> set[str]:
+    """Stems nuevos declarados para un paquete en la tabla."""
+    return {nuevo for p, nuevo in MODULES.values() if p == paquete}
