@@ -338,12 +338,12 @@ def _revertir_commit(line_dir: str, objetivo: str, subject: str) -> str:
 
 def _bloqueo_revert(root: str, entry: dict, ln: dict, archivos: list[str], operacion: str) -> None:
     """Avisa al PM con [bloqueo] qué archivo frenó el revert en su línea."""
-    import inbox
+    import ruteo
     culpables = ", ".join(archivos) if archivos else "sin archivos listados"
-    inbox.send(root, entry["pm"], "dev_worktree",
-               f"[bloqueo] {operacion} de {entry['id']} en {ln['branch']} en conflicto "
-               f"({culpables}): revert abortado, línea intacta. Resuélvelo a mano en "
-               f"{ln['directory']} y repite.")
+    ruteo.enviar(root, "tecnico", "dev_worktree",
+                 f"[bloqueo] {operacion} de {entry['id']} en {ln['branch']} en conflicto "
+                 f"({culpables}): revert abortado, línea intacta. Resuélvelo a mano en "
+                 f"{ln['directory']} y repite.", pm=entry["pm"])
 
 
 

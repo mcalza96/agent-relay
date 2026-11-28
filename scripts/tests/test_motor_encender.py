@@ -29,7 +29,8 @@ class MotorEncenderTest(unittest.TestCase):
         with mock.patch.object(motor, "encendido", return_value=encendido) as consulta, \
                 mock.patch.object(inbox, "send", return_value="M-1") as enviar:
             gate_cola._avisar("/r", dict(self.pedido), estado, SHA)
-        return enviar.call_args.args[3], consulta
+        # La marca de clase es metadato de ruteo, no parte del texto del gate.
+        return enviar.call_args.args[3].removesuffix(" {clase:tecnico}"), consulta
 
     # 1. Con motor el aviso no pide integrar; una sola consulta al motor.
     def test_con_motor_el_aviso_no_pide_integrar(self):

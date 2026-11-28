@@ -21,6 +21,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 
 import gate_cola, pm_sessions, proyectos, roles, destino_valido
+import ruteo
 import umbrales
 import al_dueno
 from dw.congela import exigir_descongelado
@@ -231,7 +232,14 @@ def _locked_update(path: str, change) -> str:
         return result
 
 
-def send(root: str, to: str, sender: str, text: str, when: str | None = None) -> str:
+def send(root: str, to: str, sender: str, text: str, when: str | None = None,
+         clase: str | None = None) -> str:
+    # RUTEO-POR-CLASE: un emisor de sistema sin clase no tiene destino declarado.
+    clase = clase or ruteo.clase_de(text)
+    if sender in SISTEMA and clase is None:
+        raise ValueError(f"remitente de sistema {sender!r} requiere clase de ruteo; usa ruteo.enviar")
+    if clase is not None:
+        ruteo.validar_clase(clase)
     destino_valido.validar(root, to)  # antes de crear el archivo
     text = " ".join(text.split()).replace("|", "\\|")
     if not text:
@@ -1045,13 +1053,13 @@ def _vigilancia(root: str, gestion: str, today: datetime.datetime, estado: dict,
         if clave in candidatas_po:
             vistos[ticket]["po"] = True
             if clave in nuevas_po:
-                send(root, buzon_po, "check", texto + "Revisa su STATUS o reasígnalo.")
+                ruteo.enviar(root, "decision", "check", texto + "Revisa su STATUS o reasígnalo.")
                 flags.append(f"PO: {base}")
         if clave in candidatas_asis:
             vistos[ticket]["tecnica"] = True
             if asis != buzon_po and clave in nuevas_asis:
                 aviso = texto.replace(": ", " (ya avisado al PO): ", 1)
-                send(root, asis, "check", aviso + "Revisa su STATUS o reasígnalo.")
+                ruteo.enviar(root, "al-dueno", "check", aviso + "Revisa su STATUS o reasígnalo.")
                 flags.append(f"{asis}: {base}")
     for ticket in [t for t in vistos if t not in actuales]:
         del vistos[ticket]
@@ -1119,9 +1127,9 @@ def _enjambre(root: str, gestion: str, today: datetime.datetime, db=None, estado
     firma = "|".join(abiertos)
     if enj.get("firma") == firma:
         return [base + "; ya avisado, no se repite"], []
-    send(root, roles.po(root), "check",
-         f"[bloqueo] enjambre ocioso: sin dev corriendo y sin actividad PM hace {quieto:.0f} min; "
-         f"abiertos/pending: {', '.join(abiertos)}. Revisa las oportunidades o reasigna.")
+    ruteo.enviar(root, "decision", "check",
+                 f"[bloqueo] enjambre ocioso: sin dev corriendo y sin actividad PM hace {quieto:.0f} min; "
+                 f"abiertos/pending: {', '.join(abiertos)}. Revisa las oportunidades o reasigna.")
     enj["firma"] = firma
     return [base + "; avisado al PO"], \
         [f"PO: [bloqueo] enjambre ocioso hace {quieto:.0f} min (abiertos: {', '.join(abiertos)})"]
@@ -1284,7 +1292,7 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
         sha = re.search(r"entrega ([0-9a-f]{12}) sin integrar", texto)
         clave += f":{sha.group(1) if sha else 'vacía'}"  # M-775: otra entrega, otro atasco
         if not any(clave in m.text for m in messages(root, pm)):
-            send(root, pm, "check", f"[encargo] {texto} [{clave}]")
+            ruteo.enviar(root, "resultado", "check", f"[encargo] {texto} [{clave}]", pm=pm)
     lineas = oportunidades_lineas(items, quietas)
     flags: list[str] = list(flags_q)
     opo = estado.setdefault("oportunidades", {})
@@ -1303,7 +1311,7 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
         detalle = " · ".join(t for t, _ in nuevos)
         if cupo_nuevo:
             detalle += (" · " if detalle else "") + f"cupo ocioso: {cupo[0]}"
-        send(root, buzon_po, "check", f"[oportunidades] ({len(nuevos)}): {detalle}")
+        ruteo.enviar(root, "decision", "check", f"[oportunidades] ({len(nuevos)}): {detalle}")
         flags.append(f"PO: [oportunidades] {len(nuevos)} items "
                      f"({', '.join(e for _, e in nuevos)})")
     firma = "\n".join(c for _, c in items) + (f"\ncupo:{cupo[1]}" if cupo[1] else "")

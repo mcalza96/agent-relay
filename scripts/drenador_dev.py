@@ -30,6 +30,7 @@ import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
 import proyectos  # noqa: E402
 import roles  # noqa: E402
+import ruteo  # noqa: E402
 import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402
 
@@ -48,9 +49,9 @@ class Vigia:
     def _pm(self) -> str:
         return self._entry.get("pm") or roles.po(self._root)
 
-    def _enviar(self, destino: str, texto: str) -> None:
+    def _enviar(self, clase: str, texto: str, *, pm: str | None = None) -> None:
         try:
-            inbox.send(self._root, destino, "vigilante", texto)
+            ruteo.enviar(self._root, clase, "vigilante", texto, pm=pm)
         except Exception as e:
             wake_nucleo.log(self._root, "vigilante", f"aviso falló {self._sid()}: {e}")
 
@@ -71,8 +72,9 @@ class Vigia:
             self._h.interrumpir(sid)
         except puerto.NoSoportado:
             self.cortado = "sin soporte"
-            self._enviar(self._pm(), f"[bloqueo] {sid}: turno dev sin salida ({minutos} min) y este "
-                                     "harness no soporta interrumpir. Revisa la sesión o reasígnala.")
+            self._enviar("tecnico", f"[bloqueo] {sid}: turno dev sin salida ({minutos} min) y este "
+                                    "harness no soporta interrumpir. Revisa la sesión o reasígnala.",
+                         pm=self._pm())
             wake_nucleo._registrar_vigilante(self._root, sid, self._callado * self.plazo_s,
                                              "bloqueo", "sin soporte interrumpir, avisado")
             return
@@ -95,17 +97,19 @@ class Vigia:
             self._avisadas.add((tool, inicio))
             texto = (f"[bloqueo] {sid} ({self._pm()}): tool {tool} en running hace {mins:.0f} min"
                      f" (>{self._busy_min} min), el turno sigue busy. No se aborta: revisa la sesión.")
-            for destino in dict.fromkeys((roles.po(self._root), al_dueno.asistente(self._root))):
-                self._enviar(destino, texto)
+            for clase in ("decision", "al-dueno") if (
+                    al_dueno.asistente(self._root) != roles.po(self._root)) else ("decision",):
+                self._enviar(clase, texto)
 
     def eof(self) -> None:
         try:
             sid = self._sid()
             if self.cortado == "corte":
-                self._enviar(self._pm(), (
+                self._enviar("tecnico", (
                     f"[bloqueo] {self._entry.get('ticket')} {sid}: turno dev sin salida "
                     f"{round(self._callado * self.plazo_s / umbrales.SEG_POR_MIN)} min; el drenador "
-                    "lo interrumpió y el CLI terminó. Revisa la sesión o reasígnala; no hay reintento."))
+                    "lo interrumpió y el CLI terminó. Revisa la sesión o reasígnala; no hay reintento."),
+                    pm=self._pm())
                 wake_nucleo._registrar_vigilante(self._root, sid, self._callado * self.plazo_s,
                                                  "bloqueo", "EOF tras el corte")
             elif self.cortado is None and sid:

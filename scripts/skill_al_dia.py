@@ -104,8 +104,9 @@ def _buzones(raiz: str) -> list:
 
 
 def _enviar(raiz: str, to: str, texto: str) -> None:
-    import inbox
-    inbox.send(raiz, to, REMITENTE, texto)
+    import ruteo, roles
+    pm = to if roles.es_pm(to, raiz) else None
+    ruteo.enviar(raiz, "resultado" if pm else "decision", REMITENTE, texto, pm=pm)
 
 
 def _reconciliar(argv: list[str]) -> None:

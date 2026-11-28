@@ -79,7 +79,9 @@ class PendientesProyeccionTest(unittest.TestCase):
         lineas, _flags = inbox.diagnostico(self.root, today=HOY)
         avisos = self.aviso_oportunidades()
         self.assertEqual(len(avisos), 1, avisos)
-        items = avisos[0].text.split("):", 1)[1].strip().split(" · ")
+        # La marca de clase es metadato de ruteo: no forma parte del ítem.
+        items = [i.removesuffix(" {clase:decision}")
+                 for i in avisos[0].text.split("):", 1)[1].strip().split(" · ")]
         self.assertTrue(any("QQ-9" in item for item in items), items)
         oportunidades = [ln for ln in lineas if ln.startswith("oportunidad:")]
         self.assertTrue(any("QQ-9" in ln for ln in oportunidades), oportunidades)
@@ -99,7 +101,9 @@ class PendientesProyeccionTest(unittest.TestCase):
         lineas, _ = inbox.diagnostico(self.root, today=HOY)
         avisos = self.aviso_oportunidades()
         self.assertEqual(len(avisos), 1, avisos)
-        items = avisos[0].text.split("):", 1)[1].strip().split(" · ")
+        # La marca de clase es metadato de ruteo: no forma parte del ítem.
+        items = [i.removesuffix(" {clase:decision}")
+                 for i in avisos[0].text.split("):", 1)[1].strip().split(" · ")]
         self.assertTrue(any("QQ-10" in item for item in items), items)
         antes = self.instantanea()
         salida = pendientes.pendientes(self.root, "PO", today=HOY)
@@ -112,7 +116,7 @@ class PendientesProyeccionTest(unittest.TestCase):
 
     def test_proyeccion_pm_sin_escribir(self):
         self.filas([self.fila("QQ-9")])
-        inbox.send(self.root, "PM-a", "check", "[encargo] atiende QQ-9")
+        inbox.send(self.root, "PM-a", "check", "[encargo] atiende QQ-9", clase="resultado")
         antes = self.instantanea()
         salida = pendientes.pendientes(self.root, "PM-a", today=HOY)
         self.assertEqual(self.instantanea(), antes)

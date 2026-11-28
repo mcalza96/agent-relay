@@ -24,6 +24,7 @@ import inbox  # noqa: E402
 import pid_vivo  # noqa: E402
 import pm_sessions  # noqa: E402
 import roles  # noqa: E402
+import ruteo  # noqa: E402
 import umbrales  # noqa: E402
 from dw import nucleo as dw_nucleo  # noqa: E402
 
@@ -55,8 +56,8 @@ def _notify_po_bloqueo(root: str, pm: str, msgs: list, reason: str) -> None:
             if key in sent:
                 continue
             try:
-                inbox.send(root, roles.po(root), "wake", f"[bloqueo] {pm} {m.id} {reason} ({m.sent}). "
-                           "Revisa su sesión o reasigna el mensaje.")
+                ruteo.enviar(root, "tecnico", "wake", f"[bloqueo] {pm} {m.id} {reason} ({m.sent}). "
+                             "Revisa su sesión o reasigna el mensaje.", pm=pm)
             except Exception as e:
                 log(root, pm, f"bloqueo PO failed {m.id}: {e}")
                 continue  # un envío fallido sigue pendiente
@@ -641,7 +642,8 @@ def texto_aviso_cuota(harness: str, hasta, sesiones) -> str:
 def atender_cuota(root: str, harness: str, reanudar, sesiones=None,
                   ahora=None, enviar=None) -> bool:
     """Escribe la marca y avisa una sola vez; True si creo la marca."""
-    enviar = enviar or inbox.send
+    enviar = enviar or (lambda r, to, src, txt: ruteo.enviar(
+        r, "al-dueno" if to == al_dueno.asistente(r) else "decision", src, txt))
     with inbox.launch_lock(root):
         ruta = ruta_cuota(root, harness)
         if os.path.exists(ruta):

@@ -879,7 +879,7 @@ def _pty_avisar_po(root: str, pid: int, texto: str, en_seco: bool) -> str:
     if en_seco:
         return f"pty {pid}: bloquearia al PO ({texto})"
     _buzon().send(root, _roles().po(root), "vigilante", f"[bloqueo] pty {pid}: {texto}. "
-               "El daemon no se puede reiniciar solo: revisa la maquina.")
+                  "El daemon no se puede reiniciar solo: revisa la maquina.", clase="decision")
     with open(marca, "w", encoding="utf-8") as f:
         f.write(str(pid) + "\n")
     return f"pty {pid}: [bloqueo] al PO ({texto})"

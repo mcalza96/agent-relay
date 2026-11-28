@@ -84,7 +84,7 @@ class LanzarAutoTest(unittest.TestCase):
         avisos_pm = self._avisos("PM-a")
         avisos_po = self._avisos("PO")
         self.assertTrue(any("QQ-1" in a and "lanzable" in a for a in avisos_pm), avisos_pm)
-        self.assertTrue(any("QQ-1" in a and "lanzable" in a for a in avisos_po), avisos_po)
+        self.assertFalse(any("QQ-1" in a and "lanzable" in a for a in avisos_po), avisos_po)
 
     def test_maximo_uno_por_tick_por_defecto_y_dos_si_el_umbral_lo_pide(self):
         self._status(self._fila("QQ-1"), self._fila("QQ-2"))

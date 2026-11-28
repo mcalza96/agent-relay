@@ -24,6 +24,7 @@ from dw import registro as dw_registro  # noqa: E402
 import dev_worktree  # noqa: E402
 import gate_cola  # noqa: E402
 import inbox  # noqa: E402
+import ruteo  # noqa: E402
 import worktree_fixture  # noqa: E402
 
 CANDADO_GLOBAL = True
@@ -98,8 +99,9 @@ class Base(unittest.TestCase):
             datos = json.loads(recibo.read_text(encoding="utf-8"))
             datos["status"] = "closed"
             recibo.write_text(json.dumps(datos), encoding="utf-8")
-            inbox.send(root, "PM-x", "mergear",
-                       f"[encargo] MEC integrado: PR #{pr} mergeado en main; cerrado")
+            ruteo.enviar(root, "resultado", "mergear",
+                         f"[encargo] MEC integrado: PR #{pr} mergeado en main; cerrado",
+                         pm="PM-x")
             return {"status": "closed"}
         return worker
 

@@ -25,6 +25,7 @@ import gestion
 import harness
 import inbox
 import motor
+import ruteo
 import pm_sessions
 import proyectos
 import roles
@@ -277,7 +278,7 @@ def muestrear(gestion: str, *, filas=None, activos=None, matar=None, ahora=None,
     if matar is None:
         matar = lambda pgid, sig: os.killpg(pgid, sig)
     if avisar is None:
-        avisar = lambda destino, texto: inbox.send(root, destino, "check", texto)
+        avisar = lambda destino, texto: ruteo.enviar(root, "resultado", "check", texto, pm=destino)
     excluidos = {os.getpgrp()}
     cortes = []
     for g in _grupos(filas):
@@ -580,7 +581,7 @@ def _avisar_restos(root: str, repo: str) -> list[str]:
         return []
     texto = ("[encargo] restos del ciclo de lineas (requieren decisión):\n"
              + "\n".join(f"- {r}" for r in nuevos))
-    inbox.send(root, buzon, "barrido", texto)
+    ruteo.enviar(root, "decision", "barrido", texto)
     return restos
 
 
@@ -916,5 +917,8 @@ def avisar_reap_lento(root, duracion_s, umbral_s, buzon=None, send=None):
     texto = (f"[bloqueo] reap de {destino} tardo {duracion_s:.0f} s "
              f"(umbral {umbral_s:g} s): la maquina quedo al 100% de CPU. "
              f"Revisa <gestion>/.sesiones/reap.jsonl antes de bajar el intervalo a 60 s.")
-    (send or inbox.send)(root, roles.po(root), "barrido", texto)
+    if send is not None:
+        send(root, roles.po(root), "barrido", texto)
+    else:
+        ruteo.enviar(root, "decision", "barrido", texto)
     return texto

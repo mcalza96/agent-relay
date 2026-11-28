@@ -63,7 +63,8 @@ class SistemaSinRespuestaTest(unittest.TestCase):
                     self.assertFalse(os.path.exists(os.path.join(self.root, f"{destino}.md")))
 
     def test_read_solo_avisa_en_mensajes_de_sistema(self):
-        inbox.send(self.root, "PM-urgencias", "check", "[aviso] 3 envíos a check perdidos")
+        inbox.send(self.root, "PM-urgencias", "check", "[aviso] 3 envíos a check perdidos",
+                   clase="estado")
         inbox.send(self.root, "PM-urgencias", "PM-ejecutable", "[aviso] ya respondido")
         esperado = SUFIJO.format(po="claude")
         lineas = inbox.read(self.root, "PM-urgencias").splitlines()
@@ -74,7 +75,7 @@ class SistemaSinRespuestaTest(unittest.TestCase):
         self.assertEqual(inbox.read(self.root, "PM-urgencias").count(esperado), 1)
 
     def test_pending_y_hook_llevan_el_mismo_aviso(self):
-        inbox.send(self.root, "PM-urgencias", "barrido", "[aviso] hay trabajo")
+        inbox.send(self.root, "PM-urgencias", "barrido", "[aviso] hay trabajo", clase="estado")
         esperado = SUFIJO.format(po="claude")
         self.assertTrue(inbox.pending(self.root, "PM-urgencias").endswith(esperado))
         with mock.patch.dict(os.environ, {"AGENT_RELAY_BUZON": "PM-urgencias"}):

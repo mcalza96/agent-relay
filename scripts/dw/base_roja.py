@@ -140,9 +140,9 @@ def _introdujo(project: str, main: str, nombre: str, frontera: bool) -> str:
 
 def _enviar(project: str, para: str, texto: str) -> bool:
     import gestion
-    import inbox
+    import ruteo
     try:
-        inbox.send(gestion.inbox_root(project), para, REMITENTE, texto)
+        ruteo.enviar(gestion.inbox_root(project), "resultado", REMITENTE, texto, pm=para)
         return True
     except Exception:
         return False

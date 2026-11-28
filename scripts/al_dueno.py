@@ -168,6 +168,7 @@ def escala(root: str, pendientes: list, today, asis: str) -> tuple[list, list]:
     asistente en UN solo resumen por corrida, con la lista (sin duplicar:
     cada par buzón+ID ya avisado no se reenvía)."""
     import inbox  # diferido: inbox importa este módulo
+    import ruteo
     lineas, flags, nuevos = [], [], []
     umbral = inbox.umbrales.leer(root).get("dp_po_tecnica_min", 60)
     for pm, m in pendientes:
@@ -183,8 +184,8 @@ def escala(root: str, pendientes: list, today, asis: str) -> tuple[list, list]:
         detalle = "; ".join(
             f"{pm} {m.id} ({clase} de {m.sender} {hace}): {m.text}"
             for pm, m, clase, hace in nuevos)
-        inbox.send(root, asis, "check",
-                   f"[encargo] escalar a {roles.tecnica(root)}: {len(nuevos)} pendientes sin respuesta: {detalle}")
+        ruteo.enviar(root, "al-dueno", "check",
+                     f"[encargo] escalar a {roles.tecnica(root)}: {len(nuevos)} pendientes sin respuesta: {detalle}")
         flags.append(f"{asis}: resumen {len(nuevos)} pendientes escalados")
     return lineas, flags
 
@@ -194,6 +195,7 @@ def alarma(root: str, corte, today, asis: str) -> tuple[list, list]:
     al_dueno_min (10): UN aviso por corrida al asistente, con la lista
     (uno solo por mensaje)."""
     import inbox  # diferido: inbox importa este módulo
+    import ruteo
     lineas, flags, sin_respuesta = [], [], []
     umbral = inbox.umbrales.leer(root)["al_dueno_min"]
     for pm, m in preguntas_pendientes(root, corte):
@@ -207,7 +209,7 @@ def alarma(root: str, corte, today, asis: str) -> tuple[list, list]:
         detalle = "; ".join(
             f"{pm} {m.id} (pregunta de {m.sender} {hace}): {m.text}"
             for pm, m, hace in sin_respuesta)
-        inbox.send(root, asis, "check",
-                   f"[encargo] pregunta al dueño sin respuesta: {detalle}")
+        ruteo.enviar(root, "al-dueno", "check",
+                     f"[encargo] pregunta al dueño sin respuesta: {detalle}")
         flags.append(f"{asis}: aviso {len(sin_respuesta)} preguntas sin respuesta")
     return lineas, flags
