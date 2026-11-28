@@ -1,10 +1,10 @@
 """TICK-MODULO-UNICO (dueño, 2026-11-23): el tick ve una sola copia de la política.
 
 Al correr `adapters/opencode/lanzar.py` como script, el núcleo se carga como
-`lanzar_nucleo` y recibe PROPIO = "opencode". `wake_nucleo.estado_pedido` hace
-`from lanzar import _puerto`. Si `lanzar` no es ese mismo módulo, se carga una
-segunda copia de scripts/lanzar.py con PROPIO = None: los pedidos sin campo
-harness quedan «desconocido», cuentan para el cupo y el tick lo ve lleno
+`lanzar_nucleo` y resuelve `propio()` desde la config. `wake_nucleo.estado_pedido`
+hace `from lanzar import _puerto`. Si `lanzar` no es ese mismo módulo, se carga
+una segunda copia de scripts/lanzar.py que no ve la config: los pedidos sin
+campo harness quedan «desconocido», cuentan para el cupo y el tick lo ve lleno
 (medido el 2026-11-23: 10/10 con 3 devs vivos, despacho detenido).
 
 Desde este ticket el núcleo se registra a sí mismo en `sys.modules["lanzar"]`:
@@ -34,8 +34,12 @@ from integracion import integracion
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.abspath(os.path.join(HERE, ".."))
 sys.path.insert(0, SCRIPTS)
-sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))  # inyecta _reconcile_claims
-import lanzar  # noqa: E402  (el adapter devuelve el núcleo)
+# Núcleo primero, con scripts/ al frente: con adapters/opencode antepuesto,
+# `import lanzar` daría el adapter (sin MAX_GLOBAL, _puerto_lecturas ni
+# try_launch_one) y lo heredaría todo el proceso. El adapter ya no inyecta
+# nada en el núcleo desde R1; el path del adapter se antepone después.
+import lanzar  # noqa: E402
+sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import wake_nucleo  # noqa: E402
 
 ADAPTER = os.path.normpath(os.path.join(HERE, "../../adapters/opencode/lanzar.py"))
@@ -49,7 +53,7 @@ try:
 except SystemExit:
     pass
 import lanzar
-print(hasattr(lanzar, "_puerto_lecturas"), lanzar.PROPIO)
+print(hasattr(lanzar, "_puerto_lecturas"), lanzar.propio())
 """
 
 # Núcleo cargado como `lanzar_nucleo` SIN la línea del adapter. Si

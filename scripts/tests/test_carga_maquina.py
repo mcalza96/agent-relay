@@ -21,15 +21,15 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
-sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 sys.path.insert(0, HERE)
 from integracion import salta_en_rapido
-# `lanzar` antes que `carga`: con adapters/opencode al frente del path,
-# `import lanzar` trae el nucleo parcheado por el adapter (`_reconcile_claims`
-# y PROPIO); si `carga` se importara primero, su `sys.path.insert(0, scripts)`
-# haria que `lanzar` resolviera al nucleo sin parches (NameError en
-# try_launch_one para los modulos que corran despues en el mismo proceso).
+# Nucleo primero, con scripts/ al frente: si adapters/opencode se antepone
+# antes de `import lanzar`, ese nombre resuelve al adapter (sin
+# try_launch_one ni propio) y lo hereda todo el proceso. El adapter ya no
+# inyecta PROPIO desde R1: `propio()` lee la config al usarla. El path del
+# adapter se antepone despues, para carga/inbox/arbol_real como antes.
 import lanzar  # noqa: E402
+sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import carga  # noqa: E402
 import inbox  # noqa: E402
 import arbol_real  # noqa: E402

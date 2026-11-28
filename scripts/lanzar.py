@@ -58,12 +58,7 @@ def propio(project: str | None = None) -> str:
     if not nombre:
         raise ValueError("harness por defecto del rol dev no declarado en la config del proyecto")
     return nombre
-class _PorDefecto(str):
-    """PROPIO como texto, resuelto de la config al importar."""
-    def __new__(cls):
-        return super().__new__(cls, propio())
 
-PROPIO = _PorDefecto()
 # LANZAR-PARALELO (dueño M-1610, PO M-1612): tick.log sin rotación llegó a
 # 1.025.714 líneas / 61 MB ("no es líder" a cientos por minuto). N = 2000:
 # el plugin corre 1 tick cada 60 s (inbox.js), así que 2000 líneas ≈ 33 h de
@@ -82,7 +77,7 @@ _LIMITE_CLI_S = 300
 def _dev_config(project: str | None = None) -> tuple[str, str | None]:
     """Harness/modelo del rol dev: gana el pedido; sin él, el de la config."""
     harness, modelo = roles.harness_modelo("dev", project)
-    defecto = PROPIO if type(PROPIO) is str else propio(project)
+    defecto = propio(project)
     return harness or defecto, modelo
 
 
@@ -116,7 +111,7 @@ def _puerto(pedido: dict, root: str, **opciones):
 
 def _rechazo_sin_guard(nombre: str, project: str | None = None) -> str | None:
     """Harness sin GUARD: rechaza; el declarado en la config no cambia."""
-    defecto = PROPIO if type(PROPIO) is str else propio(project)
+    defecto = propio(project)
     if (nombre or defecto) == defecto:
         return None
     estado = puerto.cargar(ADAPTERS, nombre).MATRIZ.get(puerto.GUARD, {})

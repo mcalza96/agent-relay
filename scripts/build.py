@@ -22,6 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from core.layout import LAYERS  # noqa: E402 -- paquetes que viajan en el pyz
 import relay  # noqa: E402 -- exige python3 >= mínimo antes de construir
+import harness as puerto  # noqa: E402 -- única fuente de la ruta de adapters
 
 MAIN_SHIM = ('import sys as _sys\n'
              'import relay as _relay\n'
@@ -54,36 +55,44 @@ def prepara(repo: Path) -> tuple[str, str]:
 
 
 def vuelca_commit(repo: Path, etapa: Path) -> None:
-    """Copia del commit exacto la raíz, `dw/` y todo paquete de `LAYERS`.
+    """Copia del commit exacto la raíz, `dw/`, los `LAYERS` y `adapters/*/`.
 
-    No entran tests/ ni suciedad: la etapa sale de `git archive HEAD`.
+    No entran tests/ ni suciedad: la etapa sale de `git archive HEAD`. Un repo
+    fixture que solo commiteó `scripts/` toma los adapters del checkout que
+    construye el binario, así el pyz queda cerrado también en ese caso.
     """
     permitidas = set(LAYERS) | {"dw"}
-    r = subprocess.run(["git", "archive", "HEAD", "--", "scripts"],
-                       cwd=str(repo), capture_output=True, timeout=120)
-    if r.returncode != 0:
-        raise ValueError("git archive falló: " + r.stderr.decode()[-500:])
-    with tarfile.open(fileobj=io.BytesIO(r.stdout), mode="r:") as tf:
-        for miembro in tf.getmembers():
-            if not miembro.name.startswith("scripts/"):
-                continue
-            base = miembro.name[len("scripts/"):]
-            if not miembro.isfile() or not base.endswith(".py"):
-                continue
-            partes = base.split("/")
-            if len(partes) == 1:
-                destino = etapa / base
-            else:
-                if partes[0] not in permitidas:
+    nombre_adapters = os.path.basename(puerto._dir_adapters())
+    checkout = Path(__file__).resolve().parent.parent
+    fuente_adapters = repo if (repo / nombre_adapters).is_dir() else checkout
+    for base_repo, raiz, dest_prefix, subdirs in (
+            (repo, "scripts", etapa, permitidas),
+            (fuente_adapters, nombre_adapters, etapa / nombre_adapters, None)):
+        r = subprocess.run(["git", "archive", "HEAD", "--", raiz],
+                           cwd=str(base_repo), capture_output=True, timeout=120)
+        if r.returncode != 0:
+            raise ValueError("git archive falló: " + r.stderr.decode()[-500:])
+        with tarfile.open(fileobj=io.BytesIO(r.stdout), mode="r:") as tf:
+            for miembro in tf.getmembers():
+                prefijo = raiz + "/"
+                if not miembro.name.startswith(prefijo):
                     continue
-                if any(p.startswith(".") or p == "__pycache__" for p in partes[1:]):
+                base = miembro.name[len(prefijo):]
+                if not miembro.isfile() or not base.endswith(".py"):
                     continue
-                destino = etapa.joinpath(*partes)
-            destino.parent.mkdir(parents=True, exist_ok=True)
-            extraido = tf.extractfile(miembro)
-            if extraido is None:
-                continue
-            destino.write_bytes(extraido.read())
+                partes = base.split("/")
+                ocultos = partes if subdirs is None else partes[1:]
+                if any(p.startswith(".") or p == "__pycache__" for p in ocultos):
+                    continue
+                if subdirs is not None and len(partes) > 1 and partes[0] not in subdirs:
+                    continue
+                if subdirs is None and len(partes) < 2:
+                    continue
+                destino = dest_prefix.joinpath(*partes)
+                destino.parent.mkdir(parents=True, exist_ok=True)
+                extraido = tf.extractfile(miembro)
+                if extraido is not None:
+                    destino.write_bytes(extraido.read())
 
 
 def revisa_rutas_fijas(etapa: Path) -> list[str]:

@@ -29,6 +29,8 @@ import re
 import subprocess
 import sys
 import tempfile
+import zipfile
+import zipimport
 from datetime import datetime, timezone
 from procesos import _tabla_procesos, _base_ejecutable, proceso_por_ejecutable  # noqa: F401
 
@@ -60,8 +62,10 @@ FECHA_EVIDENCIA = "2026-11-22"
 # Raiz neutral para instalar el adapter en el candado estructural: `crear`
 # solo guarda el path, no toca disco.
 _RAIZ_CANDADO = os.path.abspath(os.sep)
-_ADAPTERS = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                          "..", "adapters"))
+_PARTES = os.path.abspath(__file__).split(os.sep)
+_ZIPAPP = next((os.sep.join(_PARTES[:i + 1]) for i, p in enumerate(_PARTES) if p.endswith(".pyz")), None)
+_CARPETA_ADAPTERS = "adapters"  # única fuente del nombre de carpeta, dentro y fuera del zip
+_ADAPTERS = os.path.join(_ZIPAPP or os.sep.join(_PARTES[:-2]), _CARPETA_ADAPTERS)
 
 
 def _dir_adapters() -> str: return _ADAPTERS
@@ -109,13 +113,7 @@ def verificadas(matriz):
 
 
 def matriz(pendientes=None, evidencia=None, fecha=FECHA_EVIDENCIA, *, estados=None):
-    """Matriz total: verificado con evidencia concreta, salvo brechas.
-
-    Sin evidencia real que cite, `verificado` falla al cargar. `estados` (F2)
-    es el resultado leido de `.sesiones/harness-verificacion.jsonl`: sustituye
-    el estado declarado de cada capacidad, asi que `verificado` no se decide
-    aqui sino en la evidencia de la version del binario.
-    """
+    """Matriz total: `verificado` exige evidencia; `estados` (F2) la sustituye con la leída de `.sesiones/`."""
     pendientes = pendientes or {}
     desconocidos = set(pendientes) - set(CONOCIDAS)
     if desconocidos:
@@ -230,13 +228,7 @@ def exigir(capacidades, capacidad: str, primitiva: str) -> None:
 
 
 class Harness:
-    """Base del contrato: cada primitiva exige su capacidad.
-
-    Un adapter real hereda y ejecuta contra su harness; el doble
-    (`adapters/ficticio/harness.py`) lo hace en memoria con TODAS.
-    `root` es la carpeta del buzon; `capacidades` permite a los tests
-    ejercer un adapter parcial (lo no declarado falla como no soportado).
-    """
+    """Base del contrato: cada primitiva exige su capacidad; `root` es el buzon y `capacidades` permite adapters parciales en tests."""
 
     CAPACIDADES = frozenset()
 
@@ -296,11 +288,7 @@ class Harness:
         raise NoSoportado("detalle_sesion")
 
     def trabajo_pendiente(self, sid: str):
-        """`(job, ultima_ms)` si hay trabajo en segundo plano sin cierre.
-
-        Base sin pendiente: cada adapter sobrescribe con SU tabla. No finge
-        capacidad: el que no observa jobs avisa igual.
-        """
+        """`(job, ultima_ms)` si hay trabajo sin cierre; la base no observa ninguno."""
         return None
 
     def commits(self, sid: str) -> list:
@@ -357,12 +345,7 @@ class Harness:
 
     # -- cuota ------------------------------------------------------------
     def cuota_agotada(self, salida: str, ahora=None) -> datetime | None:
-        """Hora de reanudación si `salida` es un aviso de cuota de este harness.
-
-        Base: no reconoce ningún mensaje. Cada adapter sobrescribe con SU texto
-        y con la hora que él sepa leer (o el umbral por defecto). El núcleo no
-        nombra ningún proveedor: solo recibe `datetime | None`.
-        """
+        """Hora de reanudación si `salida` es aviso de cuota; la base no reconoce ninguno."""
         return None
 
     # -- guard ------------------------------------------------------------
@@ -384,11 +367,7 @@ class Harness:
 
 
 def vivas_por_estado(h, root: str, entradas: list[dict]) -> list[dict]:
-    """Cupo del puerto: solo `ocupada` consume; `inactiva`/`muerta` libera y un
-    id inobservable cuenta (falla cerrado). Cada adapter lo llama desde su
-    `activas`: la regla vive aquí, no copiada. `estado` sigue siendo la
-    primitiva que cada adapter sobrescribe (candado HARNESS-MATRIZ).
-    """
+    """Cupo del puerto: solo `ocupada` consume; inobservable cuenta (falla cerrado). La regla vive aquí."""
     h._pide("activas", root)
     vivos = []
     for entry in entradas:
@@ -427,19 +406,42 @@ def lanzar_proceso(pedido: dict, cmd: list, leer_sid) -> str:
 
 
 def adaptadores(dir_adapters: str) -> list:
-    """Nombres con `harness.py` (el puerto implementado), ordenados."""
-    out = []
+    """Nombres con `harness.py`, ordenados; también dentro del zipapp."""
+    prefijo = _CARPETA_ADAPTERS + "/"
+    if _ZIPAPP:
+        with zipfile.ZipFile(_ZIPAPP) as z:
+            n = [x.split("/")[1] for x in z.namelist()
+                 if x.startswith(prefijo) and x.count("/") == 2 and x.endswith("harness.py")]
+        return sorted({x for x in n if NOMBRE_RE.match(x)})
     try:
         entradas = sorted(os.listdir(dir_adapters))
-    except OSError:
-        return out
-    for nombre in entradas:
-        if not NOMBRE_RE.match(nombre):
-            continue
-        ruta = os.path.join(dir_adapters, nombre, "harness.py")
-        if os.path.isfile(ruta):
-            out.append(nombre)
-    return out
+    except OSError: return []
+    return [n for n in entradas if NOMBRE_RE.match(n)
+            and os.path.isfile(os.path.join(dir_adapters, n, "harness.py"))]
+
+
+if _ZIPAPP:  # los adapters cargan hermanos por ruta; ese archivo vive en el .pyz
+    _spec_archivo = importlib.util.spec_from_file_location
+
+    def _spec_zip(n, p, *a, **kw):
+        if not str(p).startswith(_ZIPAPP + os.sep): return _spec_archivo(n, p, *a, **kw)
+        r = os.path.relpath(p, _ZIPAPP).replace(os.sep, "/")
+        return importlib.util.spec_from_loader(r[:-3] if r.endswith(".py") else r,
+                                               zipimport.zipimporter(_ZIPAPP))
+
+    importlib.util.spec_from_file_location = _spec_zip
+
+
+def _spec_adapter(d, n):
+    """Única primitiva de carga del puerto, en checkout o en el zipapp."""
+    ruta = os.path.normpath(os.path.join(d, n, "harness.py"))
+    if _ZIPAPP:
+        m = _CARPETA_ADAPTERS + "/" + n + "/harness"  # sin ".py" para zipimport
+        try: zipimport.zipimporter(_ZIPAPP).get_filename(m)
+        except ImportError as exc: raise LookupError(f"sin puerto para {n!r} ({ruta})") from exc
+        return importlib.util.spec_from_loader(m, zipimport.zipimporter(_ZIPAPP))
+    if not os.path.isfile(ruta): raise LookupError(f"sin puerto para {n!r} ({ruta})")
+    return importlib.util.spec_from_file_location("puerto_" + n.replace("-", "_"), ruta)
 
 
 def cargar(dir_adapters: str, nombre: str):
@@ -451,11 +453,7 @@ def cargar(dir_adapters: str, nombre: str):
     """
     if not NOMBRE_RE.match(nombre or ""):
         raise ValueError(f"harness invalido {nombre!r}")
-    ruta = os.path.normpath(os.path.join(dir_adapters, nombre, "harness.py"))
-    if not os.path.isfile(ruta):
-        raise LookupError(f"sin puerto para {nombre!r} ({ruta})")
-    modulo = "puerto_" + nombre.replace("-", "_")
-    spec = importlib.util.spec_from_file_location(modulo, ruta)
+    spec = _spec_adapter(dir_adapters, nombre)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     matriz = validar_matriz(mod, nombre)
