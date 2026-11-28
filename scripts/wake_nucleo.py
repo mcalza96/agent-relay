@@ -475,45 +475,21 @@ def estado_pedido(entry: dict, root: str, db_path: str | None = None, puerto=Non
                   pedidos=None) -> str:
     """Vida del pedido: `vivo`, `terminal` o `desconocido`. Unico filtro del nucleo.
 
-    ENTREGA-EN-COLA-VIVA: una entrega `encolado`/`corriendo` en la cola del gate
-    mantiene vivo al pedido aunque el dev ya este idle y sin recibo (el recibo
-    lo escribe el gate al terminar, como siempre). Un solo punto: lo ven el
-    cupo, `lanzables` y el PM. `pedidos` es la cola ya leida por `vivos_en`:
-    una sola apertura para toda la pasada, no una por lanzamiento.
+    Toda la derivacion vive en `dw.estado`: aqui solo se nombra la ruta del
+    recibo que antes se abria a mano (el motor la resuelve con el lector unico)
+    y se traduce la maquina a la vida de tres valores que esperan los dobles.
+    `pedidos` y `puerto` son la foto ya leida por `vivos_en`.
     """
-    pid, sid = entry.get("id"), entry.get("session")
+    from dw import estado as motor  # perezoso: dw.estado no importa wake_nucleo
+    pid = entry.get("id")
     recibo = os.path.join(root, dw_nucleo.LANZAR_DIR, pid + ".delivery") if pid else ""
-    # Antes del atajo terminal: el dev ya termino, pero su gate sigue esperando.
-    if (pid and not os.path.exists(recibo)
-            and entry.get("status") not in dw_nucleo.FINAL):
-        try:
-            import gate_cola  # perezoso: la cola no se abre en el camino terminal
-            if pedidos is None:  # llamada suelta: el solicitante abre la cola
-                gestion = os.path.dirname(os.path.abspath(root))
-                pedidos = gate_cola._leer(gestion)
-            viva = any(
-                p.get("tipo") == "entrega" and p.get("request_id") == pid
-                and p.get("estado") in gate_cola.VIVOS
-                for p in pedidos)
-        except Exception:
-            viva = False  # sin cola legible, no se inventa vida
-        if viva:
-            return "vivo"
-    if (entry.get("status") in dw_nucleo.FINAL
-            or (pid and os.path.exists(recibo))
-            or (sid and sid in inbox.devs_procesados(root))):
-        estado = "terminal"
-    else:
-        if not pid:
-            return "desconocido"  # sin id no hay observacion ni archivo fiables
-        try:
-            if puerto is None:
-                from lanzar import _puerto  # perezoso: lanzar importa wake_nucleo
-                puerto = _puerto(entry, root, db_path=db_path)
-            estado = "vivo" if puerto.activas(root, [entry]) else "terminal"
-        except Exception:
-            return "desconocido"  # sin puerto que responda, no se inventa vida
-    return estado
+    sin_observacion = []
+    maquina = motor.estado(root, entry, recibo=recibo, puerto=puerto,
+                           pedidos=pedidos, db_path=db_path,
+                           desconocidos=sin_observacion)
+    if sin_observacion:
+        return "desconocido"
+    return "vivo" if motor.vivo(maquina) else "terminal"
 
 
 def vivo_para(estado: str, cupo: bool) -> bool:
