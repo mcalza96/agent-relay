@@ -14,7 +14,7 @@ import tempfile
 import time
 from .nucleo import _ancestor, _commit, _estado, git
 from .origen import _registrar_gate  # re-export: los módulos de cierre y registro lo importan de aquí
-from .fallos import conteo, _fallos, _leer_junit, para_libro  # único lector del JUnit, en el módulo de fallos
+from .fallos import conteo, _fallos, _leer_junit  # único lector del JUnit, en el módulo de fallos
 from .rojo import (_correr_rojo_sin_fix, _cruza_completa_pre_fix, _m_p_compartidos,  # re-export: los tests usan dw_gate.*
                    _responde_cache_rojo, _soltar_candado_rojo, _tomar_candado_rojo,
                    _veredicto_rojo_reutilizable)
@@ -283,7 +283,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
                     fila["fallos"] = resumen["nombres"]
                 if resumen["flaky"]:
                     fila["flaky"] = resumen["flaky"]
-            fila["avisos"] = para_libro(avisos)
+            fila["avisos"] = avisos
         _guardar_log(project, fila, salida)
         _registrar_gate(project, fila)
     _verdes(project, tree, marcar=verde(fila))
@@ -515,7 +515,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
                 fila["junit"] = resumen
                 if resumen.get("nombres"):
                     fila["fallos"] = resumen["nombres"]
-            fila["avisos"] = para_libro(avisos)
+            fila["avisos"] = avisos
         _guardar_log(project, fila, salida)
         _registrar_gate(project, fila)
     # Sin marcar el verde: esa caché se reserva a la suite completa (ver `gate()`).

@@ -94,8 +94,13 @@ def _registrar_gate(project: str, fila: dict) -> None:
             return
         base = os.path.join(gestion_dir, ".sesiones", _puerta.GATES)
         os.makedirs(os.path.dirname(base), exist_ok=True)
+        from .fallos import TOPE_FILA_BYTES, fila_para_libro
+        linea = json.dumps(fila_para_libro(fila), ensure_ascii=False)
+        if len(linea.encode("utf-8")) > TOPE_FILA_BYTES:
+            print(f"aviso: fila de {_puerta.GATES} de {len(linea) // 1024} KB (tope "
+                  f"{TOPE_FILA_BYTES // 1024} KB): revisa qué campo crece", file=sys.stderr)
         with open(base, "a", encoding="utf-8") as f:
-            f.write(json.dumps(fila, ensure_ascii=False) + "\n")
+            f.write(linea + "\n")
             f.flush()
             os.fsync(f.fileno())
     except Exception as exc:

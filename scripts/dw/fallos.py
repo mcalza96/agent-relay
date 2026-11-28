@@ -196,6 +196,27 @@ def para_libro(avisos: list | None) -> list | None:
         "detalle en frontera.avisos_tiempo)"]
 
 
+TOPE_FILA_BYTES = 64 * 1024
+_JUNIT_FUERA_DEL_LIBRO = ("nombres", "errores_mensajes")
+
+
+def fila_para_libro(fila: dict) -> dict:
+    """La fila tal como se escribe en `gates.jsonl`: única puerta de tamaño del libro.
+
+    LIBRO-SIN-AVISOS-GLOBALES. Del libro solo se leen conteos y `fallos`;
+    lo demás vive en el log del gate. Sin mutar la fila del llamador:
+    - `avisos`: acotados por `para_libro`.
+    - `junit.nombres` duplica `fallos`; `junit.errores_mensajes` está en el log.
+    """
+    out = dict(fila)
+    if isinstance(out.get("avisos"), list):
+        out["avisos"] = para_libro(out["avisos"])
+    junit = out.get("junit")
+    if isinstance(junit, dict) and any(k in junit for k in _JUNIT_FUERA_DEL_LIBRO):
+        out["junit"] = {k: v for k, v in junit.items() if k not in _JUNIT_FUERA_DEL_LIBRO}
+    return out
+
+
 def conteo(resumen: dict | None) -> dict | None:
     """El conteo de la fila, siempre del JUnit leído por `_leer_junit`."""
     if resumen is None:
