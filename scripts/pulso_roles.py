@@ -34,13 +34,22 @@ def _puerto_de(root, nombre, puerto=None):
     return harness.cargar(harness._dir_adapters(), nombre or lanzar.propio()).crear(root)
 
 
-def _min(root, buzon, ahora_ts):
-    """Minutos desde el último mensaje del buzón; None si no hay sellos."""
-    import inbox
-    try:
-        msgs = inbox.messages(root, buzon)
-    except (OSError, ValueError):
-        return None
+def _min(root, buzon, ahora_ts, mensajes=None):
+    """Minutos desde el último mensaje del buzón; None si no hay sellos.
+
+    Con `mensajes` (los que `pulso` ya leyó en su pasada) no abre ni parsea nada:
+    el buzón no cacheado simplemente no tiene minuto, no se inventa.
+    """
+    if mensajes is None:
+        import inbox
+        try:
+            msgs = inbox.messages(root, buzon)
+        except (OSError, ValueError):
+            return None
+    else:
+        if buzon not in mensajes:
+            return None
+        msgs = mensajes[buzon]
     sellos = [s for s in (registros.epoch(m.sent) for m in msgs) if s is not None]
     return round(max(0.0, (ahora_ts - max(sellos)) / 60), 1) if sellos else None
 
@@ -56,8 +65,12 @@ def _lineas(root):
         return {}
 
 
-def sesiones(root, ahora_ts=None, puerto=None) -> dict:
-    """Lee el registro y el puerto UNA vez; devuelve el estado PO/PM del proyecto."""
+def sesiones(root, ahora_ts=None, puerto=None, listos=None, mensajes=None) -> dict:
+    """Lee el registro y el puerto UNA vez; devuelve el estado PO/PM del proyecto.
+
+    `listos` y `mensajes` son lo que `pulso` ya calculó en la misma pasada:
+    reutilizarlos evita una segunda evaluación de `lanzables` y reparsear buzones.
+    """
     ahora = ahora_ts if isinstance(ahora_ts, (int, float)) else (
         datetime.datetime.now().astimezone().timestamp())
     raiz = os.path.join(root, "inbox")   # buzones, registro y puerto viven aquí
@@ -96,7 +109,8 @@ def sesiones(root, ahora_ts=None, puerto=None) -> dict:
     po_estado = estado_de(destino_valido.sesion_de(registro.get(po)),
                           entrada(po).get("harness"))
     po_vivo = po_estado in ("trabajando", "ocioso")
-    fila_po = {"buzon": po, "estado": po_estado, "linea": "", "min": _min(raiz, po, ahora)}
+    fila_po = {"buzon": po, "estado": po_estado, "linea": "",
+               "min": _min(raiz, po, ahora, mensajes)}
     pms = []
     for buzon, dato in sorted(registro.items()):
         if buzon == po or not str(buzon).startswith("PM-"):
@@ -106,15 +120,18 @@ def sesiones(root, ahora_ts=None, puerto=None) -> dict:
             continue
         nombre = dato.get("harness") if isinstance(dato, dict) else None
         pms.append({"buzon": buzon, "estado": estado_de(sid, nombre),
-                    "linea": abiertas.get(buzon, ""), "min": _min(raiz, buzon, ahora)})
+                    "linea": abiertas.get(buzon, ""),
+                    "min": _min(raiz, buzon, ahora, mensajes)})
     if ciego[0]:
         return dict(VACIO)
     activos = sum(1 for p in pms if p["estado"] == "trabajando")
-    try:
-        import lanzables
-        listos = any(f.get("motivo") is None for f in lanzables.lanzables(root))
-    except Exception:
-        listos = False
+    if listos is None:
+        try:
+            import lanzables
+            listos = any(f.get("motivo") is None for f in lanzables.lanzables(root))
+        except Exception:
+            listos = False
+    listos = bool(listos)
     return {"po": fila_po, "pms": pms, "activos": activos, "registrados": len(pms),
             "po_vivo": po_vivo, "lanzables": listos, "ciego": False,
             "alerta": (not po_vivo) or (listos and activos == 0)}

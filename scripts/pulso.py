@@ -638,7 +638,10 @@ class Pulso:
         self._aprobaciones.extend(
             (ev["t"], ev) for ev in lec_ap.eventos if ev["t"] is not None)
         self._derivar()
-        self._sesiones_roles = pulso_roles.sesiones(self.gestion, self.ahora_ts)
+        carga = self._carga()   # única evaluación de lanzables por pasada
+        self._sesiones_roles = pulso_roles.sesiones(
+            self.gestion, self.ahora_ts, listos=carga["gates"]["tickets"].get("listos") or 0,
+            mensajes={nombre: msgs for nombre, (_, msgs) in self._buzones.items()})
         cob = self._cobertura_final()
         return {
             "esquema": 1,
@@ -647,7 +650,7 @@ class Pulso:
                 "1h": self._ventana(self.un_hora_ts, self.ahora_ts, cob),
                 "hoy": self._ventana(self.hoy_ts, self.ahora_ts, cob),
             },
-            "ahora": {"carga": self._carga(), "atascos": self._atascos},
+            "ahora": {"carga": carga, "atascos": self._atascos},
             "cobertura": cob,
         }
     def sesiones_roles(self) -> dict:
