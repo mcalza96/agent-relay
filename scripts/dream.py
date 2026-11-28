@@ -51,6 +51,7 @@ import pulso
 import registros
 import roles
 import umbrales as umbrales_mod
+from dw.nucleo import recibos as leer_recibos
 
 # PULSO-CONTRATO: la clasificación del gate vive solo en `pulso`.
 from pulso import _corridas_gate, _rojo_sin_fix_estado  # noqa: F401
@@ -730,18 +731,9 @@ def _ciclo_recibos(gestion: str) -> dict:
     (el mtime cambia con copia/retoque del recibo). Sin alguno de los
     dos se usa el mtime. Rotos se saltan."""
     out: dict = {}
-    for path in sorted(glob.glob(os.path.join(
-            gestion, "inbox", ".lanzar", "*.delivery"))):
-        rid = os.path.basename(path)[:-len(".delivery")]
+    for rid, datos, path in leer_recibos(os.path.join(gestion, "inbox")):
         try:
-            with open(path, encoding="utf-8") as f:
-                datos = json.load(f)
-        except (ValueError, OSError):
-            continue
-        if not isinstance(datos, dict):
-            continue
-        try:
-            mtime = int(os.path.getmtime(path))
+            mtime = int(path.stat().st_mtime)
         except OSError:
             continue
         sha = datos.get("verified")

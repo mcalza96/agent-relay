@@ -1,7 +1,14 @@
-"""El evento despierta a su consumidor aunque llegue mientras trabaja."""
+"""El evento despierta a su consumidor aunque llegue mientras trabaja.
+
+El arriendo (plazo duro) vive aquí y hoy solo lo usa el lanzador: un dueño vivo
+y colgado se releva en el siguiente `asegurar`. El drenador y el despertador no
+tienen plazo (su turno puede durar más que cualquier reloj).
+"""
 from __future__ import annotations
-import contextlib, fcntl, os, subprocess
+import contextlib, fcntl, json, os, subprocess, tempfile, time
 from datetime import datetime
+
+from pid_vivo import pid_vivo
 
 TOPE, NO_CORRI = 3, object()
 
@@ -11,6 +18,97 @@ def ruta(raiz, nombre, ext):
     with contextlib.suppress(OSError):
         os.makedirs(base, exist_ok=True)
     return os.path.join(base, f"{nombre}.{ext}")
+
+
+def ruta_plazo(raiz, nombre, ruta_candado=None):
+    """El arriendo va junto al flock: mismo nombre, extensión `.plazo`."""
+    base = ruta_candado or ruta(raiz, nombre, "lock")
+    return base[:-5] + ".plazo" if base.endswith(".lock") else base + ".plazo"
+
+
+def _leer_plazo(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            datos = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if (not isinstance(datos, dict) or not isinstance(datos.get("pid"), int)
+            or not isinstance(datos.get("fin"), (int, float))):
+        return None
+    return datos
+
+
+def _escribir_plazo(path, yo, inicio, fin):
+    with contextlib.suppress(OSError):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".plazo-")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(json.dumps({"pid": yo, "inicio": inicio, "fin": fin}).encode())
+        os.replace(tmp, path)
+    finally:
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
+
+
+def borrar_plazo(raiz, nombre, yo, fin, *, ruta_candado=None, plazo_ruta=None):
+    """Suelta solo el arriendo propio: tras un relevo no borra el del que viene."""
+    actual = _leer_plazo(plazo_ruta or ruta_plazo(raiz, nombre, ruta_candado))
+    if actual is None or actual.get("pid") != yo or actual.get("fin") != fin:
+        return
+    with contextlib.suppress(OSError):
+        os.remove(plazo_ruta or ruta_plazo(raiz, nombre, ruta_candado))
+
+
+def _matar(pid):
+    """Corta al dueño vencido (best-effort): suelta el flock que aún retiene."""
+    import signal
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except (OSError, ValueError):
+        pass
+
+
+def _relevo(raiz, nombre, *, ahora, es_vivo, matar, ruta_candado=None, plazo_ruta=None):
+    """(decisión, causa, arriendo): None respeta flock; False vigente; True relevo."""
+    actual = _leer_plazo(plazo_ruta or ruta_plazo(raiz, nombre, ruta_candado))
+    if actual is None:
+        return None, None, None
+    vencido = ahora >= actual["fin"]
+    vivo = es_vivo(actual["pid"])
+    if not vencido and vivo:
+        return False, None, actual
+    if vivo and actual["pid"] != os.getpid():
+        matar(actual["pid"])
+    return True, "plazo vencido" if vencido else "dueño muerto", actual
+
+
+def adquirir_plazo(nombre, raiz, *, avisar, tomar_flock=None, ahora=None, yo=None,
+                   plazo_s=0, es_vivo=pid_vivo, matar=_matar,
+                   ruta_candado=None, plazo_ruta=None):
+    """(fin, guard) si este consumidor corre; None si otro vigente corre."""
+    ahora = time.time() if ahora is None else ahora
+    yo = os.getpid() if yo is None else yo
+    path = plazo_ruta or ruta_plazo(raiz, nombre, ruta_candado)
+    decision, causa, anterior = _relevo(
+        raiz, nombre, ahora=ahora, es_vivo=es_vivo, matar=matar,
+        ruta_candado=ruta_candado, plazo_ruta=path)
+    guard = None
+    if decision is None:  # estado anterior al arriendo: manda el flock
+        guard = tomar_flock() if tomar_flock is not None else None
+        if guard is None:
+            avisar("ocupado")
+            return None
+    elif decision is False:
+        avisar("ocupado")
+        return None
+    else:
+        avisar(f"anterior {causa} (fin {anterior['fin']:.0f}, "
+               f"pid {anterior['pid']}): se corta y continúa")
+    fin = ahora + plazo_s
+    with contextlib.suppress(OSError):
+        _escribir_plazo(path, yo, ahora, fin)
+    return fin, guard
 
 
 def _numero(path, subir=0, fijar=None):
@@ -64,8 +162,9 @@ def candado(raiz, nombre, *, ruta_candado=None, mensaje=None):
         finally: fcntl.flock(f, fcntl.LOCK_UN)
 
 
-def asegurar(nombre, raiz, argv, *, log=None, env=None, popen=None, ruta_candado=None):
-    """El evento: sube la generación y lanza solo si el candado está libre."""
+def asegurar(nombre, raiz, argv, *, log=None, env=None, popen=None, ruta_candado=None,
+             ahora=None, es_vivo=pid_vivo, matar=_matar):
+    """El evento: sube la generación y lanza salvo que haya un dueño vigente."""
     import gestion  # único guard para lanzar consumidores en el núcleo
     g = _numero(ruta(raiz, nombre, "gen"), 1)
     log = log or ruta(raiz, nombre, "log")
@@ -74,8 +173,17 @@ def asegurar(nombre, raiz, argv, *, log=None, env=None, popen=None, ruta_candado
         with contextlib.suppress(Exception, SystemExit):
             import despertar
             despertar.retomar_pendientes(despertar.raiz_buzon(raiz))
-    with candado(raiz, nombre, ruta_candado=ruta_candado) as dueno:
-        if dueno is None: _linea(log, f"ocupado g={g}"); return
+    ahora = time.time() if ahora is None else ahora
+    decision, causa, _ = _relevo(raiz, nombre, ahora=ahora, es_vivo=es_vivo,
+                                 matar=matar, ruta_candado=ruta_candado)
+    if decision is None:  # sin arriendo: manda el flock de siempre
+        with candado(raiz, nombre, ruta_candado=ruta_candado) as dueno:
+            if dueno is None: _linea(log, f"ocupado g={g}"); return
+    elif decision is False:
+        _linea(log, f"ocupado g={g}")
+        return
+    else:
+        _linea(log, f"relevo g={g} ({causa})")
     with contextlib.suppress(OSError):
         (popen or subprocess.Popen)(argv, stdin=subprocess.DEVNULL,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

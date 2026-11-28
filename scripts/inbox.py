@@ -24,7 +24,7 @@ import gate_cola, pm_sessions, proyectos, roles, destino_valido
 import umbrales
 import al_dueno
 from dw.congela import exigir_descongelado
-from dw.nucleo import FINAL, launch_records, receipt
+from dw.nucleo import FINAL, launch_records, recibos as leer_recibos
 from dw.pr_mergeada import _aviso_pr
 from dw.transicion import launch_lock_unico as launch_lock
 from dw.lineas import quieto_en_linea
@@ -60,7 +60,7 @@ BLOQUEO_RE = re.compile(r"\[bloqueo\]", re.IGNORECASE)
 # (candado en tests/test_sistema_sin_respuesta.py).
 SISTEMA = frozenset({"check", "wake", "barrido", "lanzador", "registrar-pr",
                      "vigilante", "gate-cola", "mergear", "aprobar",
-                     "dev_worktree", "pr-watch"})
+                     "dev_worktree", "pr-watch", "motor"})
 ETIQUETAS = frozenset("encargo|decisión-dueño|al-dueño|aviso|bloqueo|reporte|listo|técnica|aceptación|respuesta|oportunidades".split("|")); ETIQUETA_RE = re.compile(r"^\[([^\]]+)\](?:\s|$)")
 
 
@@ -605,12 +605,9 @@ def devs_procesados(root: str) -> set[str]:
 
 
 def status_recibo(root: str, pedido_id: str) -> str | None:
-    """`status` del recibo del pedido (`nucleo.receipt`); None sin recibo legible."""
-    try:
-        with open(receipt(root, pedido_id), encoding="utf-8") as f:
-            return json.load(f).get("status")
-    except (OSError, ValueError, AttributeError):
-        return None
+    """`status` del recibo del pedido; None sin recibo legible (lector único)."""
+    return next((datos.get("status") for pid, datos, _ in leer_recibos(root)
+                 if pid == pedido_id), None)
 
 
 def pedido_abierto(root: str, ticket: str, *, retry: bool = False,

@@ -526,11 +526,8 @@ def _padre_fondo(pid: int) -> bool:
 
 
 def _vivo(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-        return True
-    except OSError:
-        return False
+    import pid_vivo  # noqa: E402
+    return pid_vivo.pid_vivo(pid)
 
 
 def esperar_padre_fondo(pid=None, padre=None, vivo=None, dormir=None,
