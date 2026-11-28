@@ -65,8 +65,7 @@ class GateFasesTest(DevWorktreeFixture, unittest.TestCase):
         self.con_gate(comando)
         antes = _filas(self.root.parent)
         # Sin caché: la fila debe venir de esta corrida y traer sus fases.
-        with patch.object(dw_gate, "_verdes", return_value=False), \
-             patch.object(dw_gate, "rojo_en_arbol", return_value=None):
+        with patch.object(dw_gate, "_verdes", return_value=False):
             dw_gate.gate(str(self.project), sha)
         fila = next(f for f in reversed(_filas(self.root.parent)[len(antes):])
                     if f.get("sha") == sha)
@@ -86,8 +85,7 @@ class GateFasesTest(DevWorktreeFixture, unittest.TestCase):
         # El fixture compartido puede traer caché, otra `gate` en la config o un
         # lector doblado por otro test: se aísla la lista que quiere medir.
         with patch.object(gestion, "gate", return_value=fases_declaradas), \
-             patch.object(dw_gate, "_verdes", return_value=False), \
-             patch.object(dw_gate, "rojo_en_arbol", return_value=None):
+             patch.object(dw_gate, "_verdes", return_value=False):
             self.assertEqual(dw_gate.gate(str(self.project), sha), sha)
         fila = next(f for f in reversed(_filas(self.root.parent)[len(antes):])
                     if f.get("sha") == sha)

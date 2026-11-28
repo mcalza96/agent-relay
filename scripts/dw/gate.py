@@ -17,11 +17,10 @@ from .origen import _registrar_gate  # re-export: los módulos de cierre y regis
 from .fallos import conteo, _fallos, _leer_junit  # único lector del JUnit, en el módulo de fallos
 from .rojo import (_correr_rojo_sin_fix, _cruza_completa_pre_fix, _m_p_compartidos,  # re-export: los tests usan dw_gate.*
                    _responde_cache_rojo, _soltar_candado_rojo, _tomar_candado_rojo,
-                   _veredicto_rojo_reutilizable)
+                   _veredicto_rojo_reutilizable, _cachear_rojo, _rojo_cacheado, _ruta_cache_rojo)
 from .fases import correr_fases  # PERF-29 M-634: antes en el módulo de cierre
 from . import contrato as _contrato  # GATE-NUCLEO: nombres del ecosistema
-from .repite import (HeadMovido, _cachear_rojo, _rojo_cacheado, _ruta_cache_rojo,  # re-export
-                     rojo_en_arbol, verificar_head)  # GATE-NO-REPITE
+from .repite import HeadMovido, verificar_head  # GATE-NO-REPITE
 
 
 ENTORNO_SUITE = ("PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_CTYPE")
@@ -170,10 +169,9 @@ def _verdes(project: str, tree: str, marcar: bool = False, *, git=None) -> bool:
     ruta = Path(git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "scrum-gate-verde"
     en_arbol = ruta.is_file() and tree in ruta.read_text().split()
     if en_arbol:  # la marca vale si el árbol no tiene filas o su último veredicto real es verde
-        from . import veredicto
+        from . import evidencia
         propias = [f for f in _filas_gate(project) if f.get("tree") == tree]
-        v = veredicto.de_filas(propias, tree)
-        en_arbol = not propias or (v is not None and v["resultado"] == "verde")
+        en_arbol = not propias or evidencia.verde_vigente(propias, tree) is not None
     if marcar and not en_arbol:
         with ruta.open("a") as f:
             f.write(tree + "\n")
@@ -228,16 +226,6 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
     from . import contrato
     if contrato.gate_entrega(project) is None:
         fila["sin"] = ["afectados"]  # enmienda 2 punto 10: sin el contrato corre completa
-    # GATE-NO-REPITE: un rojo real sobre este árbol responde sin suite; `--regate`
-    # es el escape y también vence la caché verde de `_verdes`.
-    origen = None if regate else rojo_en_arbol(project, tree)
-    if origen is not None:
-        fila.update(resultado="rojo", modo="cache", origen=origen.get("sha"),
-                    tests=origen.get("tests"), fallos=origen.get("fallos"),
-                    duracion_s=0, espera_s=0, salida_por_hilo=True)
-        _registrar_gate(project, fila)
-        raise ValueError(f"gate en rojo cacheado sobre {tree[:12]} "
-                         f"(origen {str(origen.get('sha'))[:12]})")
     if not regate and _verdes(project, tree):
         # Sin etapa no se audita: 0 filas nuevas. Con etapa (entrega sobre un
         # árbol que ya pasó la completa) deja la fila `cache`.
@@ -724,67 +712,6 @@ def _destino_entrega(root: str, entry: dict) -> str:
     return f"refs/heads/{line(root, entry['linea'])['branch']}" if entry.get("linea") else MAIN
 
 
-def registrar_rojo_conocido(project: str, sha: str, destino: str, roja: dict, *, ticket: str | None,
-                            pr: int | None, gate_base: str, espera: float = 0.0) -> tuple:
-    """Entrega sobre un árbol con rojo real vigente: deja la fila `rojo-cache` en el libro.
-
-    Con el árbol igual al de la línea roja (`mismo`, LINEA-ROJA-BLOQUEA) la fila es
-    `sin-cambios`. Devuelve (mismo, detalle, fallos); lo llaman la entrega (antes de
-    encolar) y el worker, sin repetir la lógica.
-    """
-    tree = git(project, "rev-parse", f"{sha}^{{tree}}")
-    try:
-        gb = git(project, "merge-base", gate_base, sha)
-    except ValueError:
-        gb = None
-    fallos = list(roja.get("fallos") or [])
-    detalle = (f"árbol rojo conocido sobre {(gb or '?')[:12]}: "
-               + (", ".join(map(str, fallos)) or str(roja.get("detalle") or "rojo previo")))
-    mismo = destino != MAIN and tree == git(project, "rev-parse", f"{destino}^{{tree}}")
-    _registrar_gate(project, {"inicio": datetime.now().astimezone().isoformat(timespec="seconds"),
-        "proyecto": os.path.basename(os.path.abspath(project)),
-        "ticket": ticket, "pr": pr, "sha": sha, "tree": tree, "gate_base": gb, "etapa": "entrega",
-        "resultado": "sin-cambios" if mismo else "rojo-cache", "fallos": fallos,
-        "rojo_cache_de": roja.get("sha") or roja.get("tree"),
-        "motivo": ("sin cambios sobre línea roja: " if mismo else "") + detalle, "espera_s": espera,
-        "duracion_s": 0, "salida_por_hilo": True})
-    return mismo, detalle, fallos
-
-
-def entrega_en_rojo(root: str, entry: dict, sha: str, roja: dict, completar) -> dict:
-    """Entrega sobre rojo vigente, sin fila: `sin-cambios` completa el recibo, lo demás se rechaza."""
-    destino = _destino_entrega(root, entry)
-    mismo, detalle, fallos = registrar_rojo_conocido(entry["project"], sha, destino, roja,
-                                                     ticket=entry.get("ticket"), pr=None, gate_base=destino)
-    if mismo:
-        return completar(root, entry["id"], sha, rojo_heredado=fallos)
-    raise ValueError(f"entrega rechazada: {detalle}; no se escribe el recibo. Corrige y repite la entrega")
-
-
-def _fallos_en_destino(project: str, head: str, fallos: list) -> dict | None:
-    """Sin caché: re-corre solo los módulos que fallaron sobre el head del destino."""
-    import gestion
-    import shlex
-    from . import contrato
-    modulos = sorted({p for f in fallos for p in str(f).split(" > ", 1)[0].split(".")
-                      if p.startswith("test") and p.isidentifier()})
-    reescrito = _comando_incremental(gestion.gate(project), modulos) if modulos else None
-    if reescrito is None:
-        return None
-    argv, dirdesc = reescrito
-    relativo = contrato.junit(project)
-    clave = "PYTHON" + "PATH"  # trinquete: la cuenta de tokens de runner está congelada
-    anterior = os.environ.get(clave)
-    extra = {clave: dirdesc + (os.pathsep + anterior if anterior else "")}
-    try:
-        _, _, politica = _tres(_correr_en_temporal(
-            project, head, shlex.join(argv), extra_env=extra,
-            despues=(lambda temporal: _leer_junit(temporal, relativo, project)) if relativo else None))
-    except (TopeExcedido, ValueError, OSError):
-        return None
-    return politica[0] if politica else None
-
-
 def _rojo_heredado(project: str, destino: str, probado: str, exc: ValueError) -> tuple:
     """(estado, detalle, heredados): el rojo del gate frente al destino.
 
@@ -793,8 +720,8 @@ def _rojo_heredado(project: str, destino: str, probado: str, exc: ValueError) ->
     """
     fallos = next((f.get("fallos") or [] for f in reversed(_filas_gate(project))
                    if f.get("sha") == probado and f.get("resultado") == "rojo"), [])
-    from . import base_roja  # BASE-ROJA-UNA-VEZ: «en destino» vive en la primitiva
-    en_destino = base_roja.en_destino(project, destino, fallos) if fallos else []
+    from . import evidencia  # MAIN-ROJO-UNA-REGLA: «en destino» sale del libro
+    en_destino = evidencia.fallos_en(project, git(project, "rev-parse", f"{destino}^{{tree}}")) if fallos else []
     heredados = [f for f in fallos if f in en_destino]
     nuevos = [f for f in fallos if f not in en_destino]
     if nuevos or not heredados:

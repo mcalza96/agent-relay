@@ -84,7 +84,7 @@ failing JUnit case whose `classname > name` is listed does not count, an unliste
 gate red, and a listed one that passes is a warning. The project's `gate` command only produces
 the report; it does not run its own ratchet, or there are two judges and they disagree.
 
-**A red trunk is detected once per SHA (BASE-ROJA-UNA-VEZ).** A failure that also fails on the trunk is recorded once per trunk SHA (`.sesiones/base-roja.json`): the `urgencias` role gets one message, each waiting PM one notice, and a resolved notice when the fix lands. It does not let anything through: registering, merging and delivering still reject.
+**A red trunk has one rule (MAIN-ROJO-UNA-REGLA).** If the tree of `origin/main` has no green full run in the ledger and a real red row names failing tests, a PR whose failures are all among them waits (`rojo-base`), with no bounce and no revert; the `urgencias` role gets one notice per trunk SHA. The PR that fixes it gets a green gate and enters as usual. Nothing is written beyond the ledger and the one-line notice marker.
 
 Seed the list from a run on a clean checkout of HEAD, never from the working tree. Test the
 ratchet by mutation: removing any of the three rules must break its lock.

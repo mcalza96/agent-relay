@@ -6,7 +6,7 @@ import json
 import re
 import sys
 from . import gate as _gate
-from . import veredicto as _veredicto
+from . import evidencia as _evidencia
 from . import contrato as _contrato
 from .frontera_pr import _conciliar_frontera
 from .nucleo import DECISIONES, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _location, _main_fresco, _reporte, _retirar_worktree, _seccion, _validar_blobs, git, line, metadata, receipt
@@ -348,9 +348,7 @@ def deliver(root: str, request_id: str, commit: str, cwd: str, *, regate: str | 
         return old  # reentrega idempotente: sin gate
     _avisar_base_vieja(root, entry, sha)
     tree = git(entry["project"], "rev-parse", f"{sha}^{{tree}}")
-    v = None if regate else _veredicto.vigente(entry["project"], tree, "seleccion")
-    if v is not None and v["resultado"] == "rojo":
-        return _gate.entrega_en_rojo(root, entry, sha, v["fila"], completar)
+    v = None if regate else _evidencia.evidencia_verde(entry["project"], tree)
     marca = not regate and _gate._verdes(entry["project"], tree)
     if v is not None or marca:
         try:

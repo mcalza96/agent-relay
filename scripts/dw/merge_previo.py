@@ -32,7 +32,7 @@ def prechequear(project: str, root: str, pr: int, head: str | None, *,
     rechaza: lo decide el worker.
     """
     import roles
-    from . import aprobaciones, frontera_pr, gate, pr_mergeada, registro, veredicto
+    from . import aprobaciones, frontera_pr, gate, pr_mergeada, registro
     if (m := _motivo(roles.config, root)) is not None:
         return m
     if not registro._pedidos_de_pr(root, pr):
@@ -67,13 +67,6 @@ def prechequear(project: str, root: str, pr: int, head: str | None, *,
         return m
     if (m := _motivo(frontera_pr._exigir_frontera, project, main, head, candados_ok)) is not None:
         return m
-    # VEREDICTO-POR-ARBOL: último paso. Un rojo vigente del árbol fusionado no se encola.
-    # El verde `completa` se encola igual: el worker lo reutiliza por árbol sin suite.
-    arbol = registro.arbol_a_registrar(project, main, head, al_dia)
-    v = veredicto.vigente(project, arbol, "completa") if arbol else None
-    if v is not None and v["resultado"] == "rojo":
-        return (f"el árbol del PR #{pr} ya tiene gate en rojo ({', '.join(map(str, v['fallos'])) or 'sin detalle'}); "
-                "corrige y vuelve a registrar; no se mergeó")
     return None
 
 

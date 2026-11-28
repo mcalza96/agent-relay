@@ -25,9 +25,26 @@ import subprocess
 import sys
 
 import pm_sessions
-from linea_roja import linea_roja  # LINEA-ROJA-BLOQUEA: única consulta de rojo del head
 import umbrales
 from dw.congela import _congelado
+
+def _linea_verde(gestion: str, linea: str) -> bool:
+    """`linea-verde:` (HITOS-DECLARADOS): el head de la línea tiene evidencia verde en el libro.
+
+    MAIN-ROJO-UNA-REGLA: lee `evidencia_verde`; sin línea, repo o git no hay evidencia (False).
+    """
+    try:
+        import proyectos
+        from dw import evidencia
+        from dw.nucleo import git, line
+        repo = next((e["repo"] for e in proyectos.leer().values()
+                     if os.path.realpath(e.get("gestion", "")) == os.path.realpath(gestion)), None)
+        branch = line(os.path.join(gestion, "inbox"), linea).get("branch") if repo else None
+        head = git(repo, "rev-parse", f"refs/heads/{branch}") if branch else None
+        return bool(head and evidencia.evidencia_verde(repo, git(repo, "rev-parse", f"{head}^{{tree}}")))
+    except Exception:
+        return False
+
 
 # Dependencias y elegibilidad (antes en inbox.py; viven con la funcion unica).
 DEP_RE = re.compile(r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\b")  # IDs en Depends on
@@ -93,8 +110,7 @@ def _estado_cond(gestion: str, cond: str, por_ticket: dict, cerrados: set,
         if nombre == "decision":
             return _decision_tomada(gestion, valor)
         if nombre == "linea-verde":
-            from linea_roja import linea_roja as consultar_rojo  # perezoso, igual que hoy
-            return consultar_rojo(gestion, valor) is None
+            return _linea_verde(gestion, valor)
         if nombre == "hora":
             # Anclada a la fecha del día: `hora:HH:MM` es del MISMO día. Si el
             # día cambia, la condición vuelve a pendiente en la próxima pasada.
@@ -432,10 +448,7 @@ def _evaluar_con_indice(gestion: str, indice) -> list[dict]:
         linea = next((n for n, d in sorted(duenos.items()) if d == pm), None)
         motivo = None
         pendientes, cumplidas, aviso = [], [], None
-        roja = linea_roja(gestion, linea) if linea else None  # LINEA-ROJA-BLOQUEA
-        if roja:
-            motivo = roja
-        elif NO_LANZAR_RE.search(" ".join(celdas)):
+        if NO_LANZAR_RE.search(" ".join(celdas)):
             motivo = "marca «NO lanzar»"
         else:
             abierto = pedido_abierto(root, t, registros=registros)

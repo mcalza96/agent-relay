@@ -92,18 +92,33 @@ def _estado_frontera(project: str, base: str, head: str):
     return (texto, violaciones, deuda, crecimientos) if texto else None
 
 
+def detalle_frontera(faltan: list, muertas: list) -> list:
+    """Texto único de las violaciones de frontera."""
+    return ([f"violación sin deuda {r} {p}:{d}" for r, p, d in faltan]
+            + [f"entrada muerta {r} {p}:{d}" for r, p, d in muertas])
+
+
+def _frontera_de_main(project: str) -> list:
+    """Violaciones de frontera de origin/main; [] sin dato (rige el rechazo de siempre)."""
+    import frontera
+    try:
+        main = git(project, "rev-parse", "refs/remotes/origin/main")
+        _t, violaciones, deuda, _c = _frontera_en(project, main, main)
+        return detalle_frontera(*frontera.conciliar(deuda, violaciones))
+    except Exception:
+        return []
+
+
 def _conciliar(deuda: dict, violaciones: set, project: str | None = None,
                quien: str | None = None) -> None:
     """Violación sin deuda o entrada muerta: único punto de este rechazo."""
     import frontera
-    from . import base_roja
     faltan, muertas = frontera.conciliar(deuda, violaciones)
     if faltan or muertas:
-        detalle = base_roja.detalle_frontera(faltan, muertas)
-        de = base_roja.de_base(project, detalle, quien=quien, ref=None, frontera=True) if project else None
-        if de and set(detalle) <= set(de["nombres"]):  # BASE-ROJA-UNA-VEZ: ya es rojo en main
-            raise ValueError(f"frontera: rojo de base de main {de['sha'][:12]}, ya avisado a urgencias; "
-                             f"no escales: {'; '.join(detalle[:8])}" + ("..." if len(detalle) > 8 else ""))
+        detalle = detalle_frontera(faltan, muertas)
+        if project and set(detalle) <= set(_frontera_de_main(project)):  # MAIN-ROJO-UNA-REGLA: ya es rojo en main
+            raise ValueError("frontera: rojo de base de main, ya avisado; espera el arreglo: "
+                             f"{'; '.join(detalle[:8])}" + ("..." if len(detalle) > 8 else ""))
         raise ValueError("frontera: " + "; ".join(detalle[:8])
                          + ("..." if len(detalle) > 8 else "")
                          + ". El código va en su capa (núcleo, puerto o directorio de adapter) "

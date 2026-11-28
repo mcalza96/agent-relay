@@ -107,30 +107,9 @@ class RojoCacheTest(ColaBase):
             return "base-roja"
         return ""
 
-    def test_arbol_rojo_sobre_la_misma_base_no_corre(self):
-        roja = {"tree": "arbol-rojo", "gate_base": "base-roja",
-                "resultado": "rojo", "modo": "completa",
-                "tests": {"corridos": 12, "fallidos": 1, "errores": 0, "saltados": 0},
-                "fallos": ["tests.test_x"], "sha": "7" * 40}
-        with mock.patch.object(dw_entrega, "pedido_vivo", return_value={}), \
-             mock.patch.object(dw_gate, "git", side_effect=self._git), \
-             mock.patch.object(dw_gate, "con_main", side_effect=lambda p, sha: sha), \
-             mock.patch.object(dw_gate, "_filas_gate", return_value=[roja]), \
-             mock.patch.object(dw_gate, "_registrar_gate") as registrar, \
-             mock.patch.object(dw_gate, "_gate_registro") as registro:
-            estado, detalle = gate_cola._ejecutar_entrega(self._pedido())
-        registro.assert_not_called()
-        self.assertEqual(estado, "rojo-cache")
-        self.assertIn("tests.test_x", detalle)
-        fila = registrar.call_args[0][1]
-        self.assertEqual(fila["resultado"], "rojo-cache")
-        self.assertEqual(fila["fallos"], ["tests.test_x"])
-        self.assertEqual(fila["tree"], "arbol-rojo")
-        self.assertEqual(fila["gate_base"], "base-roja")
-
     def test_otra_base_si_corre_la_suite(self):
-        # Otra base ⇒ otro árbol: el fusionado incluye la base (rojo_por_arbol
-        # distingue por tree, no por gate_base).
+        # Otra base ⇒ otro árbol: el fusionado incluye la base;
+        # sin caché de rojos, la entrega siempre corre su selección.
         roja = {"tree": "arbol-otro", "gate_base": "otra-base",
                 "resultado": "rojo", "modo": "completa",
                 "tests": {"corridos": 12, "fallidos": 1, "errores": 0, "saltados": 0},

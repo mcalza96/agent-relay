@@ -26,7 +26,7 @@ sys.path.insert(0, str(SCRIPTS))
 
 import archivar  # noqa: E402
 import umbrales  # noqa: E402
-from dw import base_roja, gate as dw_gate, origen as dw_origen  # noqa: E402
+from dw import gate as dw_gate, origen as dw_origen  # noqa: E402
 
 
 class LibroGateTest(unittest.TestCase):
@@ -229,28 +229,6 @@ class LibroGateTest(unittest.TestCase):
         self.assertEqual(len(filas), 1)
         self.assertEqual(filas[0]["ticket"], "MIA")
         self.assertEqual(filas[0]["gestion"], str(self.gr))
-
-    def test_introdujo_con_cien_rojos_lee_el_libro_una_vez(self):
-        self.escribir_libro([self.fila()])
-        nombres = [f"tests/test_x.py::t{i}" for i in range(100)]
-        aperturas = []
-        real = builtins.open
-
-        def abrir(path, *args, **kwargs):
-            if str(path) == str(self.libro()):
-                aperturas.append(path)
-            return real(path, *args, **kwargs)
-
-        with mock.patch("builtins.open", abrir), \
-             mock.patch.object(dw_gate, "git", return_value=""), \
-             mock.patch.object(base_roja, "_main", return_value=("main", "tree")), \
-             mock.patch.object(base_roja, "_rojos_de",
-                               side_effect=lambda _p, _m, _t, ns, _f: set(ns)), \
-             mock.patch.object(base_roja, "_avisar_urgencias"), \
-             mock.patch.object(base_roja, "_enviar", return_value=True):
-            resultado = base_roja.de_base(self.project, nombres, quien=None, ref=None)
-        self.assertEqual(len(resultado["nombres"]), 100)
-        self.assertEqual(len(aperturas), 1)
 
     # 14-17: la migración del libro actual.
 
