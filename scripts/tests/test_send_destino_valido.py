@@ -32,9 +32,11 @@ class SendDestinoValidoTest(unittest.TestCase):
             json.dump(datos, f)
 
     def cli(self, to):
+        # UN-MENSAJE-POR-HECHO: al buzón con rol po, un PM pide con [encargo].
+        texto = "[encargo] hola" if to == "PO" else "[aviso] hola"
         err = io.StringIO()
         with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
-            code = inbox.main(["send", self.root, "--to", to, "--from", "PM-x", "[aviso] hola"])
+            code = inbox.main(["send", self.root, "--to", to, "--from", "PM-x", texto])
         return code, err.getvalue()
 
     def test_alias_po_rechaza_y_sugiere_PO_sin_crear_archivo(self):

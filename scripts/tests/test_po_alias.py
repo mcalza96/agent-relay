@@ -28,14 +28,14 @@ class PoAliasTest(unittest.TestCase):
 
     def test_a_po_llega_al_buzon_del_rol(self):
         root = self._gestion('[roles.po]\nbuzon = "claude"\n')
-        mid = inbox.send(root, "PO", "PM-x", "[aviso] PR 1 registrada")
+        mid = inbox.send(root, "PO", "PM-x", "[encargo] PR 1 registrada")
         self.assertFalse(os.path.exists(os.path.join(root, "PO.md")))
         self.assertEqual([m.id for m in inbox.messages(root, "claude")], [mid])
         self.assertEqual([m.id for m in inbox.messages(root, "PO")], [mid])
 
     def test_sin_configuracion_po_sigue_siendo_po(self):
         root = self._gestion(None)
-        inbox.send(root, "PO", "PM-x", "[aviso] PR 1 registrada")
+        inbox.send(root, "PO", "PM-x", "[encargo] PR 1 registrada")
         self.assertTrue(os.path.exists(os.path.join(root, "PO.md")))
 
 

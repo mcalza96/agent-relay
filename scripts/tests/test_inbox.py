@@ -541,7 +541,9 @@ class InboxTest(unittest.TestCase):
     def test_send_sin_lanzamiento_solo_rechaza_dev(self):
         for buzon in ("PM-a", "PO", "claude", "codex"):
             with self.subTest(buzon=buzon):
-                self.assertEqual(run(["send", self.root, "--to", buzon, "--from", "PM-a", '[aviso] aviso']),
+                # UN-MENSAJE-POR-HECHO: al buzón con rol po, un PM debe pedir algo.
+                texto = "[bloqueo] aviso" if buzon == "PO" else "[aviso] aviso"
+                self.assertEqual(run(["send", self.root, "--to", buzon, "--from", "PM-a", texto]),
                                  (0, "M-1\n"))
         with mock.patch.dict(os.environ, {"OPENCODE_DB": os.path.join(self.tmp.name, "sin.db")}):
             self.assertEqual(run(["send", self.root, "--to", "dev-a", "--from", "PM-a", '[aviso] aviso']),

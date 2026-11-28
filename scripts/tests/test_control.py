@@ -19,7 +19,7 @@ class ControlTest(unittest.TestCase):
             root=base/'hermano/inbox'
             root.mkdir(parents=True)
             (project/'.scrum.toml').write_text(f'gestion = "{root.parent}"\n')
-            inbox.send(str(root),'PO','PM-test','[aviso] MENSAJE_FIXTURE')
+            inbox.send(str(root),'PO','PM-test','[encargo] MENSAJE_FIXTURE')
             # El fixture no consulta la DB operativa ni depende de sqlite3 instalado.
             fakebin=base/'bin'; fakebin.mkdir()
             sqlite=fakebin/'sqlite3'; sqlite.write_text('#!/bin/sh\nexit 0\n'); sqlite.chmod(0o755)

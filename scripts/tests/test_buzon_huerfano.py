@@ -57,7 +57,7 @@ class BuzonHuerfanoTest(unittest.TestCase):
 
     def test_la_cli_resuelve_el_repo_y_rechaza_rutas_que_no_existen(self):
         # 2026-11-05: `read <repo> PO` respondía «no unread messages» con correo en gestion/inbox.
-        inbox.send(self.nuevo, "PO", "PM-ui", '[aviso] hola')
+        inbox.send(self.nuevo, "PO", "PM-ui", '[encargo] hola')
         self.assertEqual(inbox.mailbox_arg(self.repo), self.nuevo)       # el repo → su buzón
         self.assertEqual(inbox.main(["read", self.repo, "PO"]), 0)
         self.assertEqual(inbox.main(["read", self.viejo, "PO"]), 2)      # ruta vieja: error

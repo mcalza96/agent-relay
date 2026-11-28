@@ -44,13 +44,13 @@ class MotorEncenderTest(unittest.TestCase):
         texto, consulta = self._avisar(encendido=False)
         self.assertEqual(
             texto,
-            f"[encargo] gate {ID} ok: entrega sobre {SHA[:12]}: integra y lanza el siguiente")
+            f"[encargo] gate {ID} ok: entrega sobre {SHA[:12]}: integra y lanza el siguiente {{clase:resultado}}")
         consulta.assert_called_once_with("/proj")
 
     # 3. El gate rojo no cambia ni consulta al motor.
     def test_rojo_no_cambia(self):
         texto, consulta = self._avisar("rojo", encendido=True)
-        self.assertEqual(texto, f"[encargo] gate {ID} rojo: entrega sobre {SHA[:12]}")
+        self.assertEqual(texto, f"[encargo] gate {ID} rojo: entrega sobre {SHA[:12]} {{clase:resultado}}")
         self.assertNotIn("integra", texto)
         consulta.assert_not_called()
 

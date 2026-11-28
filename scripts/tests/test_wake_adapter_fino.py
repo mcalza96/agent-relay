@@ -480,8 +480,8 @@ class BarridoAgnosticoTest(unittest.TestCase):
     def test_archiva_fila_leida_de_hace_mas_de_48h(self):
         import datetime
         viejo = (datetime.datetime.now().astimezone() - datetime.timedelta(days=5)).strftime(inbox.FMT)
-        inbox.send(self.root, "PO", "PM-c", "[aviso] viejo", when=viejo)
-        inbox.send(self.root, "PO", "PM-c", "[aviso] último")  # el id más alto nunca se mueve
+        inbox.send(self.root, "PO", "PM-c", "[encargo] viejo", when=viejo)
+        inbox.send(self.root, "PO", "PM-c", "[encargo] último")  # el id más alto nunca se mueve
         inbox.ack(self.root, "PO", ["M-1"], when=viejo)
         with (mock.patch.object(inbox, "main", return_value=0),
               mock.patch.object(barrido, "marcar_barrido")):

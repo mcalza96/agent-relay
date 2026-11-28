@@ -91,7 +91,7 @@ class RespuestaTest(Base):
                   "2026-11-19 10:00 -0300")
         self.ack("PM-a", "2026-11-19 10:02 -0300", "M-1")
         self.ack("PM-a", "2026-11-19 10:04 -0300", "M-2")
-        self.send("PO", "PM-a", "[aviso] T-1 listo",
+        self.send("PO", "PM-a", "[encargo] T-1 listo",
                   "2026-11-19 10:00 -0300")
         self.ack("PO", "2026-11-19 10:01 -0300", "M-1")
         r = dream.respuesta_pmpo(dream.buzones_pmpo(self.root))
