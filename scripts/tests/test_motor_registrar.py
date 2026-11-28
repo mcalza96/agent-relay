@@ -19,6 +19,9 @@ import motor  # noqa: E402
 import pr_watch  # noqa: E402
 from dw import abrir_pr, nucleo, registro  # noqa: E402
 
+# Candado global: test_un_solo_creador_de_pr recorre scripts/; el gate incremental lo corre siempre.
+CANDADO_GLOBAL = True
+
 SCRIPTS = Path(__file__).resolve().parents[1]
 SHA = "a" * 40
 HEAD = "d" * 40
