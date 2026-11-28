@@ -174,6 +174,28 @@ def _leer_junit(temporal: str, relativo: str, project: str) -> tuple:
     return resumen, avisos
 
 
+LIBRO_AVISOS_TIEMPO = 10
+
+
+def para_libro(avisos: list | None) -> list | None:
+    """Avisos tal como van a la fila de `gates.jsonl` (LIBRO-SIN-AVISOS-GLOBALES).
+
+    Los avisos de tiempo de `frontera` juzgan el historial global, no la
+    corrida: cada fila copiaba la misma lista de ~530 tests (108 de 111 MB
+    del libro). La fila guarda los primeros y un resumen; el detalle vive en
+    el JSONL de duraciones y `frontera.avisos_tiempo` lo recalcula.
+    """
+    if not avisos:
+        return avisos
+    tiempo = [a for a in avisos if isinstance(a, str) and " ms en " in a and ": mediana " in a]
+    if len(tiempo) <= LIBRO_AVISOS_TIEMPO:
+        return avisos
+    resto = [a for a in avisos if a not in tiempo]
+    return resto + tiempo[:LIBRO_AVISOS_TIEMPO] + [
+        f"{len(tiempo) - LIBRO_AVISOS_TIEMPO} avisos de tiempo más ({len(tiempo)} en total; "
+        "detalle en frontera.avisos_tiempo)"]
+
+
 def conteo(resumen: dict | None) -> dict | None:
     """El conteo de la fila, siempre del JUnit leído por `_leer_junit`."""
     if resumen is None:
