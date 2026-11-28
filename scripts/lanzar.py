@@ -249,7 +249,6 @@ def _puerto_lecturas(root: str, entry: dict | None = None, db_path: str | None =
     pedido.setdefault("harness", propio(entry.get("project") if entry else None))
     return _puerto(pedido, root, db_path=db_path)
 
-
 def try_launch_one(root: str, binario: str | None = None, runner=None, db_path: str | None = None, project: str | None = None, cuota_vista=None, **legado) -> str | None:
     """Reserva bajo candado; ejecutar y esperar al CLI nunca retiene ese candado."""
     binario = binario or next(iter(legado.values()), None)  # alias del nombre anterior

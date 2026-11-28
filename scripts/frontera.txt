@@ -6,8 +6,8 @@
 # duraciones-tests.jsonl; sin 5 corridas el test no se juzga.
 # Reparto real (árbol portado): R0=1, R1=5, R2=27, R3=41, R4=79, R5=6 (159 entradas R); T1=210, T2=10, T3=713 (933 entradas T).
 R5 adapters/opencode/guard.js:852  # GUARD-PUERTO
-R5 adapters/opencode/harness.py:1001  # WAKE-ADAPTER-FINO
-R5 adapters/opencode/wake.py:935  # WAKE-ADAPTER-FINO
+R5 adapters/opencode/harness.py:963  # WAKE-ADAPTER-FINO
+R5 adapters/opencode/wake.py:927  # WAKE-ADAPTER-FINO
 R5 scripts/dream.py:1384  # ESTRUCTURA-CORTE-DREAM-INBOX
 R5 scripts/dw/cierre.py:966  # REFACTOR-NO-CRECE
 R5 scripts/dw/entrega.py:419  # REFACTOR-NO-CRECE
@@ -15,7 +15,7 @@ R5 scripts/dw/gate.py:1154  # ESTRUCTURA-CORTE-GATE
 R5 scripts/dw/registro.py:955  # REFACTOR-NO-CRECE
 R5 scripts/gate_cola.py:917  # REFACTOR-NO-CRECE
 R5 scripts/inbox.py:1651  # ESTRUCTURA-CORTE-DREAM-INBOX
-R5 scripts/lanzar.py:930  # REFACTOR-NO-CRECE
+R5 scripts/lanzar.py:928  # REFACTOR-NO-CRECE
 R7 scripts/archivar.py:9  # LANZAR-LECTOR-CANDADO
 R7 scripts/archivo_sesiones.py:1  # LANZAR-LECTOR-CANDADO
 R7 scripts/cierre_auto.py:1  # LANZAR-LECTOR-CANDADO

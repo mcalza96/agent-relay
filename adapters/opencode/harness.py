@@ -24,25 +24,18 @@ from pathlib import Path
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
 import harness as puerto  # noqa: E402  (único módulo de scripts/ permitido)
 
-# FRONTERA-CERO-OPENCODE: los modulos neutrales llegan por el puerto.
 _EXTRA = None
-
-
 def _ctx() -> dict:
     global _EXTRA
-    if _EXTRA is None:
-        _EXTRA = puerto.contexto(None)["numeros"]["_extra"]
+    if _EXTRA is None: _EXTRA = puerto.contexto(None)["numeros"]["_extra"]
     return _EXTRA
-
-
 def _gestion(): return _ctx()["gestion"]
 def _buzon(): return _ctx()["inbox"]
 def _registro(): return _ctx()["pm_sessions"]
 def _proyectos(): return _ctx()["proyectos"]
 def _roles(): return _ctx()["roles"]
 def _umbrales(): return _ctx()["umbrales"]
-def _nucleo(): return _ctx()["nucleo"]  # noqa: E402
-
+def _nucleo(): return _ctx()["nucleo"]
 MATRIZ = puerto.matriz(
     {puerto.GUARD: "GUARD-PUERTO",
      puerto.ENTORNO: "HARNESS-MATRIZ-F2", puerto.PERMISOS_RESUME: "HARNESS-MATRIZ-F2",
@@ -72,41 +65,21 @@ NOMBRE = BINARIO_HUMO
 MARCAS = ("session_v2", "opencode.db", "opencode run")
 
 DB = os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db"))
-
-_WAKE = None
-
-def _wake():
-    """El driver opencode (reuso, sin duplicar su lectura de la base)."""
-    global _WAKE
-    if _WAKE is None:
-        ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wake.py")
-        spec = _ilu.spec_from_file_location("puerto_opencode_wake", ruta)
-        mod = _ilu.module_from_spec(spec)
-        sys.modules["puerto_opencode_wake"] = mod
-        spec.loader.exec_module(mod)
-        _WAKE = mod
-    return _WAKE
-
-_LANZAR = None
-
-
-def _lanzar():
-    """Las tres lecturas propias del lanzador, por ruta; nunca inyecta en el núcleo."""
-    global _LANZAR
-    if _LANZAR is None:
-        ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lanzar.py")
-        spec = _ilu.spec_from_file_location("puerto_opencode_lanzar", ruta)
+_MODS = {}
+def _cargar(nombre):
+    if nombre not in _MODS:
+        ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), nombre + ".py")
+        spec = _ilu.spec_from_file_location("puerto_opencode_" + nombre, ruta)
         mod = _ilu.module_from_spec(spec)
         sys.modules[spec.name] = mod
         spec.loader.exec_module(mod)
-        _LANZAR = mod
-    return _LANZAR
+        _MODS[nombre] = mod
+    return _MODS[nombre]
+def _wake(): return _cargar("wake")
+def _lanzar(): return _cargar("lanzar")
 
-def crear(root: str, capacidades=None, contexto=None, db_path=None, ejecutar=None,
-          borrar_fn=None):
-    return Opencode(root, capacidades, contexto=contexto, db_path=db_path,
-                    ejecutar=ejecutar, borrar_fn=borrar_fn)
-
+def crear(root, capacidades=None, contexto=None, db_path=None, ejecutar=None, borrar_fn=None):
+    return Opencode(root, capacidades, contexto=contexto, db_path=db_path, ejecutar=ejecutar, borrar_fn=borrar_fn)
 def sesion_actual():
     """(harness, id) de la sesión que corre este proceso, o None.
 
@@ -198,7 +171,6 @@ def _servicio_vivo(tabla=None):
     archivos += sorted(glob.glob(os.path.join(os.path.dirname(base), "lib", "*.js")))
     return (pid, [a for a in archivos if os.path.isfile(a)])
 
-
 def _servicio_reiniciar(ejecutar=None, binario=None):
     """`opencode service restart`; un solo reinicio."""
     cmd = [binario or _bin(), "service", "restart"]
@@ -210,7 +182,6 @@ def _servicio_reiniciar(ejecutar=None, binario=None):
     if rc != 0:
         raise RuntimeError((salida or f"exit {rc}").strip())
     return True
-
 
 servicio = _servicio_vivo
 reiniciar_servicio = _servicio_reiniciar
@@ -260,11 +231,9 @@ class Opencode(puerto.Harness):
         pedido["cuota_agotada"] = self.cuota_agotada
         return puerto.lanzar_proceso(pedido, cmd, _session_id)
 
-    def __init__(self, root: str, capacidades=None, contexto=None, db_path=None,
-                 ejecutar=None, borrar_fn=None):
+    def __init__(self, root, capacidades=None, contexto=None, db_path=None, ejecutar=None, borrar_fn=None):
         super().__init__(root, capacidades)
-        if contexto is not None:
-            globals()["_EXTRA"] = contexto["numeros"]["_extra"]
+        if contexto is not None: globals()["_EXTRA"] = contexto["numeros"]["_extra"]
         self._db_path = db_path or DB
         self._ejecutar = ejecutar
         self._borrar_fn = borrar_fn
@@ -275,15 +244,9 @@ class Opencode(puerto.Harness):
         # en el driver; el puerto no abre otra conexión.
         return _wake()._db(self._db_path)
 
-    # -- lecturas del lanzador (antes inyectadas en el núcleo) ------------
-    def _is_session_failed(self, sid: str, db_path: str | None = None):
-        return _lanzar()._is_session_failed(sid, db_path or self._db_path)
-
-    def _fallback_session_id(self, db_path: str | None, entry: dict):
-        return _lanzar()._fallback_session_id(db_path, entry)
-
-    def _reconcile_claims(self, root: str, db_path: str | None = None) -> None:
-        _lanzar()._reconcile_claims(root, db_path or self._db_path)
+    def _is_session_failed(self, sid, db_path=None): return _lanzar()._is_session_failed(sid, db_path or self._db_path)
+    def _fallback_session_id(self, db_path, entry): return _lanzar()._fallback_session_id(db_path, entry)
+    def _reconcile_claims(self, root, db_path=None): _lanzar()._reconcile_claims(root, db_path or self._db_path)
 
     def _api(self, operacion, sid=None, datos=None, params=None):
         if self._ejecutar is not None:
@@ -798,7 +761,6 @@ class Opencode(puerto.Harness):
 # punto 2): el daemon opencode-pty y el PATH .opencode/bin son de este
 # harness, no del nucleo. Movidos sin cambio de conducta desde
 # scripts/wake_nucleo.py.
-
 
 PTY_PATRON = "opencode-pty daemon"
 PTY_TOPE_ZOMBIS = 800

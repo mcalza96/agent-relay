@@ -716,6 +716,10 @@ def contexto(root=None) -> dict:
         except (ImportError, ValueError):
             extra[nombre] = None
     extra["nucleo"] = sys.modules[__name__]  # este módulo ya está cargado
+    # FRONTERA-CERO (M-1034): el mapa de accesores del adapter vive aquí, no en harness.py.
+    extra["accesos"] = {"gestion": "gestion", "buzon": "inbox",
+                        "registro": "pm_sessions", "proyectos": "proyectos",
+                        "roles": "roles", "umbrales": "umbrales", "nucleo": "nucleo"}
     return {"registro": pm_sessions, "plano": inbox.plain,
             "archivo": archivo_sesiones,
             "numeros": {"ocupada_frescura_s": u["ocupada_frescura_s"],
