@@ -22,6 +22,7 @@ import re
 import subprocess
 
 import pm_sessions
+from linea_roja import linea_roja  # LINEA-ROJA-BLOQUEA: única consulta de rojo del head
 import umbrales
 from dw.congela import _congelado
 
@@ -253,7 +254,10 @@ def _evaluar_con_indice(gestion: str, indice) -> list[dict]:
         pm = _pm_de_lane(celdas[1] if len(celdas) > 1 else "", pms)
         linea = next((n for n, d in sorted(duenos.items()) if d == pm), None)
         motivo = None
-        if NO_LANZAR_RE.search(" ".join(celdas)):
+        roja = linea_roja(gestion, linea) if linea else None  # LINEA-ROJA-BLOQUEA
+        if roja:
+            motivo = roja
+        elif NO_LANZAR_RE.search(" ".join(celdas)):
             motivo = "marca «NO lanzar»"
         else:
             from inbox import pedido_abierto  # perezoso: inbox importa lanzables
