@@ -92,24 +92,29 @@ def _estado_frontera(project: str, base: str, head: str):
     return (texto, violaciones, deuda, crecimientos) if texto else None
 
 
-def _conciliar(deuda: dict, violaciones: set) -> None:
+def _conciliar(deuda: dict, violaciones: set, project: str | None = None,
+               quien: str | None = None) -> None:
     """Violación sin deuda o entrada muerta: único punto de este rechazo."""
     import frontera
+    from . import base_roja
     faltan, muertas = frontera.conciliar(deuda, violaciones)
     if faltan or muertas:
-        detalle = ([f"violación sin deuda {r} {p}:{d}" for r, p, d in faltan]
-                   + [f"entrada muerta {r} {p}:{d}" for r, p, d in muertas])
+        detalle = base_roja.detalle_frontera(faltan, muertas)
+        de = base_roja.de_base(project, detalle, quien=quien, ref=None, frontera=True) if project else None
+        if de and set(detalle) <= set(de["nombres"]):  # BASE-ROJA-UNA-VEZ: ya es rojo en main
+            raise ValueError(f"frontera: rojo de base de main {de['sha'][:12]}, ya avisado a urgencias; "
+                             f"no escales: {'; '.join(detalle[:8])}" + ("..." if len(detalle) > 8 else ""))
         raise ValueError("frontera: " + "; ".join(detalle[:8])
                          + ("..." if len(detalle) > 8 else "")
                          + ". El código va en su capa (núcleo, puerto o directorio de adapter) "
                            "o se paga la deuda en la misma PR; no se corre el gate")
 
 
-def _conciliar_frontera(project: str, base: str, head: str) -> None:
+def _conciliar_frontera(project: str, base: str, head: str, quien: str | None = None) -> None:
     """Solo la conciliación: la llama `entregar`, que no pasa motivo de OK."""
     estado = _estado_frontera(project, base, head)
     if estado is not None:
-        _conciliar(estado[2], estado[1])
+        _conciliar(estado[2], estado[1], project, quien)
 
 
 def _exigir_frontera(project: str, base: str, head: str, motivo: str | None = None) -> None:
@@ -119,7 +124,7 @@ def _exigir_frontera(project: str, base: str, head: str, motivo: str | None = No
     if estado is None:
         return
     _texto, violaciones, deuda, crecimientos = estado
-    _conciliar(deuda, violaciones)
+    _conciliar(deuda, violaciones, project)
     if crecimientos and not frontera.ok_dueno(motivo):
         raise ValueError(f"frontera: la deuda crece sin OK del dueño ({'; '.join(crecimientos[:5])}). "
                          'Repite con --candados-ok "OK del dueño M-NNN: <motivo>" '
