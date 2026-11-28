@@ -100,6 +100,7 @@ class MotorRetenerTest(unittest.TestCase):
         self.assertEqual(self.leer()["status"], "delivered")
 
     def test_cli_retener_y_soltar(self):
+        from dw import integrable  # módulo nuevo: se importa aquí para que la base falle aquí
         self.recibo()
         self.assertEqual(dev_worktree.main(
             ["retener", self.root, "--pedido", PID, "--motivo", "esperando al dueño"]), 0)
