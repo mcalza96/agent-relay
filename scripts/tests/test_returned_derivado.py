@@ -140,6 +140,8 @@ class ReturnedDerivadoTest(unittest.TestCase):
         sha = self.commit()
         self.tablero(fila("R-6", "in progress " + HOY))
         self.pedido("R-6", "2026-11-27T12:00:00-03:00", sha=sha, revision="devuelve")
+        self.assertIn("returned", status.MOTIVOS,
+                      "sin el fix status.py no declara MOTIVOS['returned']")
         esperado = f"epic-x/R-6: in progress → returned: {status.MOTIVOS['returned']}"
         self.assertEqual(status.migrar(self.gestion), [esperado])
         self.assertEqual(status.sincronizar(self.gestion, hoy=HOY), [esperado])
