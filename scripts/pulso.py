@@ -794,7 +794,7 @@ class Pulso:
             pr = p.get("pr")
             if p.get("tipo") != "registro" or pr is None:
                 continue
-            if p.get("estado") in ("error", "rojo", "tope"):
+            if p.get("estado") in ("error", "rojo", "rojo-base", "tope"):
                 anterior = errores.get(pr)
                 if anterior is None or (p.get("encolado_ts") or 0) >= \
                         (anterior.get("encolado_ts") or 0):
