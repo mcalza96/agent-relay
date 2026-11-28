@@ -144,7 +144,7 @@ class AvanzarTest(ColaBase):
             gate_cola.avanzar(self.gest)
         (root, quien, _origen, texto), _ = enviar.call_args
         self.assertEqual((root, quien), ("/r", "PM-x"))
-        self.assertIn(f"[aviso] gate {pedido['id']} rojo", texto)
+        self.assertIn(f"[encargo] gate {pedido['id']} rojo", texto)
         self.assertIn("333333333333", texto)
 
     def test_entrega_ok_despierta_al_pm(self):
@@ -156,7 +156,7 @@ class AvanzarTest(ColaBase):
             gate_cola.avanzar(self.gest)
         (root, quien, _origen, texto), _ = enviar.call_args
         self.assertEqual((root, quien), ("/r", "PM-x"))
-        self.assertIn(f"[aviso] gate {pedido['id']} ok", texto)
+        self.assertIn(f"[encargo] gate {pedido['id']} ok", texto)
         self.assertIn("integra y lanza el siguiente", texto)
 
     def test_ok_no_avisa_y_error_si(self):

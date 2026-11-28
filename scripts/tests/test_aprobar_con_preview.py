@@ -123,7 +123,7 @@ class AprobarConPreviewTest(Base):
             fila = self._firmar()
         self.assertEqual(sorted(to for to, _ in enviados), ["PO", "claude"])
         for _, txt in enviados:
-            self.assertTrue(txt.startswith("[aviso]"))
+            self.assertTrue(txt.startswith("[encargo]"))
             self.assertIn("registrar-preview", txt)
             self.assertIn("--linea linea-x --sin-preview", txt)
         self.assertIn("--linea linea-x --sin-preview", fila["aviso_preview"])

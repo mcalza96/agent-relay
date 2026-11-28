@@ -49,7 +49,7 @@ class Base(unittest.TestCase):
             json.dump(reg, f)
 
     def escribe_md(self, buzon, ids, estado="unread"):
-        filas = [f"| {i} | PO | 2026-11-24 20:00 +0000 | [aviso] hola | {estado} |"
+        filas = [f"| {i} | PO | 2026-11-24 20:00 +0000 | [encargo] hola | {estado} |"
                  for i in ids]
         with open(os.path.join(self.root, f"{buzon}.md"), "w", encoding="utf-8") as f:
             f.write("\n".join(filas) + "\n")

@@ -119,7 +119,8 @@ class DespertarUnicoTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = self.tmp.name
         self.registros = {"PM-a": {"id": "ses-a", "harness": "alpha"}}
-        mensaje = types.SimpleNamespace(id="M-1", unread=True, sent=0)
+        mensaje = types.SimpleNamespace(id="M-1", unread=True, sent=0,
+                                        sender="PO", text="[encargo] hola")
         self.enviados = []
 
         class FakePuerto:

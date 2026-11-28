@@ -107,7 +107,7 @@ class AvisoSinPreviewTest(Base):
         for _, txt in enviados:
             self.assertIn("registrar-preview", txt)
             self.assertIn("--linea linea-x --sin-preview", txt)
-            self.assertTrue(txt.startswith("[aviso]"))
+            self.assertTrue(txt.startswith("[encargo]"))
         self.assertIn("--linea linea-x --sin-preview", fila.get("aviso_preview", ""))
 
     def test_con_preview_sin_po_sigue_sin_aviso_de_preview(self):
