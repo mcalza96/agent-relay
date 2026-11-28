@@ -205,7 +205,7 @@ class Candado6Test(EstadoBase):
             gate_cola._avisar(str(self.root), final, "rojo", SHA)
         self.assertEqual([e[1] for e in enviados], ["PM-x"])
         self.assertEqual(enviados[0][2], "gate-cola")
-        self.assertEqual(enviados[0][3].removesuffix(" {clase:tecnico}"),
+        self.assertEqual(enviados[0][3].removesuffix(" {clase:resultado}"),
                          "[encargo] " + gate_cola.linea_estado(str(self.root), final))
         self.assertIn("1 fallo:", enviados[0][3])
         merge = self.encolar("1" * 40, "merge", ticket="T-6M", quien="PM-x", pr=7)

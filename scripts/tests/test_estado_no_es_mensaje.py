@@ -108,7 +108,7 @@ class EstadoNoEsMensajeTest(unittest.TestCase):
 
     # 1
     def test_01_estado_no_escribe_buzones_y_anota_una_fila(self):
-        inbox.send(str(self.root), "PO", "PM-x", "[aviso] previo en el PO")
+        inbox.send(str(self.root), "PO", "PM-x", "[encargo] previo en el PO")
         antes = {pm: [m.row() for m in inbox.messages(str(self.root), pm)]
                  for pm in inbox.mailboxes(str(self.root))}
         ruteo.enviar(str(self.root), "estado", "check", "[aviso] sin leer > 10 min")
@@ -216,7 +216,7 @@ class EstadoNoEsMensajeTest(unittest.TestCase):
 
     # 11
     def test_11_pr_sin_ui_no_da_fila_ni_firma_al_po(self):
-        inbox.send(str(self.root), "PO", "PM-x", "[aviso] previo")
+        inbox.send(str(self.root), "PO", "PM-x", "[encargo] previo")
         antes = len(inbox.messages(str(self.root), "PO"))
         ruteo.enviar(str(self.root), "estado", "registrar-pr",
                      "[aviso] PR #9 registrado sin UI head abcdef123456): sin acción requerida.",

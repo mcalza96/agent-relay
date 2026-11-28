@@ -62,7 +62,7 @@ BLOQUEO_RE = re.compile(r"\[bloqueo\]", re.IGNORECASE)
 SISTEMA = frozenset({"check", "wake", "barrido", "lanzador", "registrar-pr",
                      "vigilante", "gate-cola", "mergear", "aprobar",
                      "dev_worktree", "pr-watch", "motor", "base-roja"})
-ETIQUETAS = frozenset("encargo|decisión-dueño|al-dueño|aviso|bloqueo|reporte|listo|técnica|aceptación|respuesta|oportunidades".split("|")); ETIQUETA_RE = re.compile(r"^\[([^\]]+)\](?:\s|$)")
+ETIQUETAS = frozenset("encargo|decisión-dueño|decisión|decision|al-dueño|aviso|bloqueo|reporte|listo|técnica|aceptación|respuesta|oportunidades".split("|")); ETIQUETA_RE = re.compile(r"^\[([^\]]+)\](?:\s|$)")
 # DESPERTAR-CON-MENSAJES: una clasificación, junto a ETIQUETAS; fail-closed.
 DESPIERTAN = frozenset("encargo|decisión-dueño|al-dueño|bloqueo|listo|técnica|aceptación|oportunidades".split("|"))
 INFORMATIVAS = frozenset("aviso|respuesta|reporte".split("|"))
@@ -240,6 +240,7 @@ def send(root: str, to: str, sender: str, text: str, when: str | None = None,
         raise ValueError(f"remitente de sistema {sender!r} requiere clase de ruteo; usa ruteo.enviar")
     if clase is not None:
         ruteo.validar_clase(clase)
+    ruteo.validar_entrada(root, to, sender, text)  # PM → po: solo lo que pide
     destino_valido.validar(root, to)  # antes de crear el archivo
     text = " ".join(text.split()).replace("|", "\\|")
     if not text:

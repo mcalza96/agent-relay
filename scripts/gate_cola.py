@@ -510,8 +510,8 @@ def _avisar(root: str, pedido: dict, estado: str, sha: str,
     resultado = None
     for buzon in destinos:
         try:
-            clase = "estado" if pedido.get("tipo") == "merge" and buzon == roles.po(root) else "tecnico"
-            resultado = ruteo.enviar(root, clase, "gate-cola", texto, pm=pedido.get("quien") if clase == "tecnico" else None, ticket=pedido.get("id"), pr=pedido.get("pr")) or resultado
+            clase = "estado" if pedido.get("tipo") == "merge" and buzon == roles.po(root) else "resultado" if pedido.get("tipo") == "entrega" else "tecnico"
+            resultado = ruteo.enviar(root, clase, "gate-cola", texto, pm=pedido.get("quien") if clase != "estado" else None, ticket=pedido.get("id"), pr=pedido.get("pr"), objeto=pedido.get("ticket") or pedido.get("id"), head=pedido.get("sha")) or resultado
         except Exception as exc:
             print(f"aviso: no se pudo avisar a {buzon} del gate {pedido['id']}: {exc}",
                   file=sys.stderr)

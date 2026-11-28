@@ -123,7 +123,8 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
         enviado = ruteo.enviar(root, "firma", "registrar-pr", "[encargo] " + linea_aviso_pr(
             entry, data, firmas=pedidas, reporte=reporte, decisiones=decisiones,
             atrasada=aviso_atrasada, token=token, alcance=alcance),
-            ticket=entry["id"], pr=data["pr"], pm=buzon)
+            ticket=entry["id"], pr=data["pr"], pm=buzon,
+            objeto=f"{data['pr_repo']}#{data['pr']}", head=data["pr_head"])
         if mid is None:
             mid = enviado
     if ui is False:
