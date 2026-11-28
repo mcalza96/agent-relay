@@ -14,6 +14,7 @@ import estilo
 import firmas
 import proyectos
 import pulso
+import pulso_roles
 import roles
 import teclado as teclado_mod
 import umbrales
@@ -158,7 +159,8 @@ class PanelMaquina:
             if razones: foto["razones"] = razones
             lineas = estado.lineas()
             detalles.append({"nombre": nombre, "gestion": gestion, "foto": foto,
-                             "tokens": estado.tokens(), "lineas": lineas})
+                             "tokens": estado.tokens(), "lineas": lineas,
+                             "sesiones": (estado.sesiones_roles() if hasattr(estado, "sesiones_roles") else None)})
         cpu = round(_cpu_ms() - cpu_antes, 3)
         self.n += 1
         if self.arranque_ms is None:
@@ -174,11 +176,9 @@ class PanelMaquina:
                        "relojes": (detalles[0]["foto"]["relojes"] if detalles else []),
                        "proyectos": [_resumen(d, tope) for d in detalles],
                        "roles": [_roles(d) for d in detalles],
-                       "lineas": [f for d in detalles for f in d["lineas"]["hoy"]],
-                       "costo": {"cpu_ms": cpu,
-                                 "bytes": self.contador.bytes - bytes_antes,
-                                 "refresco": self.n, "cada_s": self.cada,
-                                 "arranque_ms": self.arranque_ms, "rss_mb": _rss_mb()}}
+                       "lineas": {"hoy": [f for d in detalles for f in d["lineas"]["hoy"]]},
+                       "costo": {"cpu_ms": cpu, "bytes": self.contador.bytes - bytes_antes, "refresco": self.n,
+                                 "cada_s": self.cada, "arranque_ms": self.arranque_ms, "rss_mb": _rss_mb()}}
         return self.ultima
 
 def _prs_en_espera(gestion: str) -> int:
@@ -195,22 +195,21 @@ def _resumen(detalle: dict, tope=None) -> dict:
     foto, carga = detalle["foto"], detalle["foto"]["ahora"]["carga"]
     g = carga.get("gates") or {}   # la cola que PULSO ya leyó: una sola fuente
     # El proyecto cuenta `corriendo`; AHORA muestra el `suites` de carga.
-    return {"nombre": detalle["nombre"], "gestion": detalle["gestion"],
-            "devs": carga["devs"], "suites": carga.get("suites_cola", carga["suites"]),
-            "atascos": sum(len(v) for v in foto["ahora"]["atascos"].values()
-                           if isinstance(v, list)),
+    return {"nombre": detalle["nombre"], "gestion": detalle["gestion"], "devs": carga["devs"],
+            "suites": carga.get("suites_cola", carga["suites"]),
+            "atascos": sum(len(v) for v in foto["ahora"]["atascos"].values() if isinstance(v, list)),
             "prs_espera": _prs_en_espera(detalle["gestion"]),
             "merges_hoy": foto["ventanas"]["hoy"]["flujo"]["merges"],
-            "gates": g, "tope": tope, "vivos": g.get("vivos") or [], "tickets": g.get("tickets")}
+            "gates": g, "tope": tope, "vivos": g.get("vivos") or [], "tickets": g.get("tickets"),
+            "sesiones": detalle.get("sesiones") or pulso_roles.VACIO}
 
 def _roles(detalle: dict) -> dict:
     foto = detalle["foto"]
     uno, hoy = (foto["ventanas"][v]["devs"] for v in ("1h", "hoy"))
     modelos = sorted(set(uno["modelos"]) | set(hoy["modelos"]))
-    return {"nombre": detalle["nombre"], "sesiones": {"1h": uno["sesiones"],
-            "hoy": hoy["sesiones"]}, "modelos": [{"modelo": m,
-            "1h": uno["modelos"].get(m, 0), "hoy": hoy["modelos"].get(m, 0)}
-            for m in modelos], "filas": (detalle.get("tokens") or {}).get("roles", [])}
+    return {"nombre": detalle["nombre"], "sesiones": {"1h": uno["sesiones"], "hoy": hoy["sesiones"]},
+            "modelos": [{"modelo": m, "1h": uno["modelos"].get(m, 0), "hoy": hoy["modelos"].get(m, 0)} for m in modelos],
+            "filas": (detalle.get("tokens") or {}).get("roles", [])}
 
 
 # --- Formato (funciones puras de la foto y del ancho) ---
@@ -593,7 +592,7 @@ def _bloque_maquina(maquina: dict | None, modo=None) -> list[str]:
 
 def _bloque_proyectos(resumenes: list, ancho: int, modo=None, seleccion=None, abierta=None) -> list[str]:
     con_cola = any((r.get("gates") or {}).get("encolados") or (r.get("gates") or {}).get("ciego") for r in resumenes); con_tk = any(pulso.cola_tickets.normalizar(r.get("tickets"))["celda"] for r in resumenes)
-    cols = (("proyecto", 16, "<"), ("devs", 5, ">"), ("suites", 6, ">"), *((("tickets", 8, ">"),) if con_tk else ()),
+    cols = (("proyecto", 16, "<"), ("devs", 5, ">"), ("PO/PMs", 9, ">"), ("suites", 6, ">"), *((("tickets", 8, ">"),) if con_tk else ()),
             *((("cola", 7, ">"),) if con_cola else ()), ("atascos", 8, ">"), ("PRs en espera", 14, ">"),
             ("mergeadas hoy", 14, ">"), ("barra devs/cupo", 9, "<"))
     filas = [{c[0]: c[0] for c in cols}]   # rótulo de la barra en la cabecera
@@ -603,7 +602,7 @@ def _bloque_proyectos(resumenes: list, ancho: int, modo=None, seleccion=None, ab
              ((estilo.marca("regular", modo=modo) or "") + txt
               if n and r.get("tope") is not None and (g.get("corriendo") or 0) < r["tope"] else txt))
         nombre = estilo.pintar(r["nombre"], color=estilo.ACENTO, negrita=True, modo=modo); barra = estilo.barra(r["devs"], umbrales.cupo_maquina, color=estilo.ACENTO, modo=modo)
-        vals = [nombre + " · " + os.path.basename(os.path.normpath(r["gestion"])), _n(r["devs"]), _dato_carga(r["suites"])] + ([pulso.cola_tickets.normalizar(r.get("tickets"))["celda"]] if con_tk else [])
+        vals = [nombre + " · " + os.path.basename(os.path.normpath(r["gestion"])), _n(r["devs"]), pulso_roles.celda(r.get("sesiones"), modo), _dato_carga(r["suites"])] + ([pulso.cola_tickets.normalizar(r.get("tickets"))["celda"]] if con_tk else [])
         if con_cola: vals.append(c)
         vals += [_n(r["atascos"]), _n(r["prs_espera"]), _n(r["merges_hoy"]), barra]
         if i == seleccion: vals[0] = "> " + vals[0]
@@ -613,6 +612,7 @@ def _bloque_proyectos(resumenes: list, ancho: int, modo=None, seleccion=None, ab
     for i, r in enumerate(resumenes):
         salida.append(tabla[i + 1])
         if i == abierta and (pulso.cola_tickets.normalizar(r.get("tickets"))["filas"] or not (r.get("gates") or {}).get("ciego")):
+            salida += pulso_roles.filas(r.get("sesiones"))
             vivos = sorted(r.get("vivos") or [], key=lambda v: (v.get("estado") != "corriendo", -(v.get("min") or 0)))
             for v in vivos:
                 pr = "" if v.get("pr") in (None, "") else f"#{v['pr']}"

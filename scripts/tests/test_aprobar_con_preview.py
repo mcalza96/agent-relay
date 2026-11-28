@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # noqa: E402
 from dw import aprobaciones  # noqa: E402
 from dw import cierre as dw_cierre  # noqa: E402
 from dw import nucleo as dw_nucleo  # noqa: E402
@@ -22,6 +23,7 @@ from dw import registro as dw_registro  # noqa: E402
 import dev_worktree  # noqa: E402
 import gate_cola  # noqa: E402
 import inbox  # noqa: E402
+import worktree_fixture  # noqa: E402
 
 CANDADO_GLOBAL = True
 PR = 7
@@ -66,6 +68,7 @@ class Base(unittest.TestCase):
             datos["linea"] = linea
         path = self.root / ".lanzar" / f"{PID}.delivery"
         path.write_text(json.dumps(datos), encoding="utf-8")
+        worktree_fixture.revisar_ok(self.root, PID, SHA)
         return path
 
     def _firmar(self, buzon="claude", **kw):
@@ -123,7 +126,7 @@ class AprobarConPreviewTest(Base):
             fila = self._firmar()
         self.assertEqual(sorted(to for to, _ in enviados), ["PO", "claude"])
         for _, txt in enviados:
-            self.assertTrue(txt.startswith("[aviso]"))
+            self.assertTrue(txt.startswith("[encargo]"))
             self.assertIn("registrar-preview", txt)
             self.assertIn("--linea linea-x --sin-preview", txt)
         self.assertIn("--linea linea-x --sin-preview", fila["aviso_preview"])

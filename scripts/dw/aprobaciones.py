@@ -146,7 +146,7 @@ def _aviso_falta_preview(root: str, pr: int, pedidos: list) -> str | None:
     else:
         comando = (f"python3 scripts/dev_worktree.py registrar-preview {root} "
                    f"--pedido {pedidos[0]} --sin-preview")
-    texto = (f"[aviso] la firma de la PR #{pr} está completa sin UI pero no hay "
+    texto = (f"[encargo] la firma de la PR #{pr} está completa sin UI pero no hay "
              f"preview registrado: sin preview se sigue asumiendo UI y no se mergea. "
              f"Si el cambio no tiene UI, el comando es: {comando}")
     for buzon in roles.buzones_del_rol(root):
@@ -456,6 +456,13 @@ def _patch_id(project: str, sha: str) -> str | None:
 
 
 def exigir(project: str, root: str, pr: int, sha: str, ui: bool | None = None) -> list[dict]:
+    # MOTOR-REVISAR: la revisión del PM es otra condición del mismo juez.
+    # `faltantes` solo se llama aquí; un pedido sin `revisar ok` vigente
+    # bloquea el merge aunque estén todas las firmas sobre el head.
+    from .revision import faltantes
+    sin_revision = faltantes(root, pr)
+    if sin_revision:
+        raise ValueError(f"falta la revisión del PM: {', '.join(sin_revision)}")
     if ui is None:
         ui = _ui_de_pr(root, pr) is not False
     requeridas = set(politica(project, ui=ui))

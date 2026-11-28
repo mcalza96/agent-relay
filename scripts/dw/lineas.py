@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 from urllib.parse import quote
+from . import integrable
 from .nucleo import FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _line_path, _main_fresco, _traer_main, git, line, metadata, receipt, recibos as leer_recibos
 from .transicion import escribir_estado, transicionar
 
@@ -115,14 +116,13 @@ def _pr_sigue_abierta(project: str, pr: int) -> bool | None:
 
 def _corrige_devuelto(entry: dict) -> bool:
     """True si el pedido corrige un ticket devuelto (fila `returned`)."""
-    import cierre_auto
     import gestion
     import status
-    ticket = entry.get("ticket") or cierre_auto.ticket_de_pedido(entry.get("id") or "")
+    ticket = entry.get("ticket") or status.ticket_de_pedido(entry.get("id") or "")
     if not entry.get("gestion") or not ticket:
         return False
     try:
-        filas = cierre_auto._filas(gestion.raiz_gestion(entry["gestion"]), ticket)
+        filas = status._filas(gestion.raiz_gestion(entry["gestion"]), ticket)
     except (OSError, ValueError):
         return False
     return len(filas) == 1 and status.estado_de(filas[0][2][3]) == "returned"
@@ -222,6 +222,7 @@ def integrate(root: str, request_id: str, db_path: str) -> dict:
             raise ValueError("la entrega no corresponde al lanzamiento")
         if data.get("status") != "delivered":
             raise ValueError("solo una entrega pendiente se integra a la línea")
+        integrable.exigir(root, entry, data)
         if not entry.get("linea"):
             raise ValueError("el pedido no se lanzó en una línea; sigue el flujo de un PR por pedido")
         _idle(root, entry)

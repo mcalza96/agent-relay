@@ -17,9 +17,12 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import inbox
+import despliegue
 import lanzar
+import motor
 import pr_watch
 import umbrales
+from dw import cierre as dw_cierre, nucleo
 
 
 def pull(number=1, sha='a'*40, **values):
@@ -163,18 +166,61 @@ class PRWatchTest(unittest.TestCase):
 @salta_en_rapido
 class ClosureWatchTest(unittest.TestCase):
     tearDown = PRWatchTest.tearDown
-    scan = PRWatchTest.scan
     messages = PRWatchTest.messages
+
+    def scan(self):
+        """Pasada completa: pr-watch solo avisa; el cierre lo hace el motor."""
+        resultado = PRWatchTest.scan(self)
+        # El recibo trae la hora del merge: la gracia se decide con ese dato.
+        self.delivery['merged_at'] = self.closed.get('merged_at')
+        self.save()
+        motor.avanzar(str(self.root))
+        return resultado
     def setUp(self):
         PRWatchTest.setUp(self)
         self.pages=[]
         self.closed=pull(state='closed', merged_at='2026-11-06T22:16:28Z',
                          head={'sha':'b'*40,'ref':'codex/dev/SIM-185--001'})
         self.delivery={'id':'SIM-185--001','project':str(self.repo),
-                       'branch':'codex/dev/SIM-185--001','status':'delivered','pr':1}
+                       'branch':'codex/dev/SIM-185--001','status':'delivered','pr':1,
+                       'pr_head':'b'*40,'commit':'a'*40}
         self.path=self.root/'.lanzar/SIM-185--001.delivery'
         self.path.parent.mkdir()
         self.save()
+        # El motor no consulta gh: la ascendencia la decide el doble del PR.
+        self.en_main = set()
+        self.entrada = {'id': self.delivery['id'], 'project': str(self.repo),
+                        'ticket': 'SIM', 'pm': 'PM-x', 'session': 'ses-' + self.delivery['id'],
+                        'branch': self.delivery['branch'], 'base': 'd'*40,
+                        'gestion': str(self.root.parent),
+                        'directory': str(self.base / 'wt' / self.delivery['id'])}
+        self.delivery.update({k: self.entrada[k] for k in
+                              ('id', 'project', 'branch', 'base', 'gestion', 'directory', 'session')})
+        self.save()
+        def ancestor(project, older, newer):
+            if older in self.en_main:
+                return True
+            fusionado = (self.closed.get('state') == 'closed' and self.closed.get('merged_at')
+                         and not pr_watch._reciente(self.closed['merged_at']))
+            puntas = {self.closed.get('head', {}).get('sha'),
+                      self.delivery.get('pr_head'), self.delivery.get('commit')}
+            return fusionado and older in puntas
+        for objetivo, valor in (
+                (patch.object(nucleo, '_entry', return_value=self.entrada), None),
+                (patch.object(nucleo, '_commit', side_effect=lambda repo, valor: valor), None),
+                (patch.object(nucleo, '_ancestor', side_effect=ancestor), None),
+                (patch.object(dw_cierre, '_entry', return_value=self.entrada), None),
+                (patch.object(dw_cierre, '_idle', return_value=None), None),
+                (patch.object(dw_cierre, '_commit', side_effect=lambda repo, valor: valor), None),
+                (patch.object(dw_cierre, 'git',
+                              side_effect=lambda repo, *args: 'b'*40 if args[0] == 'rev-parse' else ''), None),
+                (patch.object(dw_cierre, '_ancestor', side_effect=ancestor), None),
+                (patch.object(dw_cierre, '_integrated', return_value=None), None),
+                (patch.object(despliegue, 'estado', return_value={'estado':'sin_estado'}), None),
+                (patch.object(despliegue, 'aviso', return_value=''), None),
+                (patch('dw.motor_integrar.aplica', return_value=False), None)):
+            objetivo.start()
+            self.addCleanup(objetivo.stop)
         # PEDIDO-SIN-RECIBO: los lanzamientos de este fixture son devs vivos
         # según el cupo (doble del puerto), para que `lineas_quietas` siga
         # eximiendo la línea por el dev busy de `lanzamiento`.
@@ -193,43 +239,45 @@ class ClosureWatchTest(unittest.TestCase):
         return PRWatchTest.gh(self,repo,*args)
 
     def test_avisa_merge_pendiente_una_vez_con_comando_y_no_borra(self):
-        resultado=self.scan()
-        self.assertEqual(len(self.messages()),1)
-        message=self.messages()[0].text
-        self.assertIn('[cierre:owner/app#1@SIM-185--001]',message)
-        self.assertIn(f'cerrar {self.root} --pedido SIM-185--001',message)
-        self.assertIn('--sincronizar',message)
-        self.assertIn('no uses unlock/remove/branch manuales',message)
-        self.assertTrue(any('cierre.close falló' in linea for linea in resultado))
+        # Antes: aviso de cierre pendiente al PO. Ahora: motor cierra por la
+        # primitiva, sin avisos ni escritura manual del status.
+        self.assertEqual(self.scan(),[])
+        self.assertEqual(self.messages(),[])
+        self.assertEqual(json.loads(self.path.read_text())['status'],'closed')
         self.scan()
-        self.assertEqual(len(self.messages()),1)
-        # R2: pr-watch no escribe el status; sin lanzamiento no hay cierre real.
-        self.assertEqual(json.loads(self.path.read_text())['status'],'delivered')
+        self.assertEqual(self.messages(),[])
+        self.assertEqual(json.loads(self.path.read_text())['status'],'closed')
 
     def test_merge_reciente_no_es_cierre_pendiente(self):
         from datetime import datetime, timedelta, timezone
         hace = lambda m: (datetime.now(timezone.utc) - timedelta(minutes=m)).strftime('%Y-%m-%dT%H:%M:%SZ')
         self.closed['merged_at'] = hace(5)  # mergear lo está cerrando
-        self.assertEqual(self.scan(), [])
+        self.scan()
         self.assertEqual(self.messages(), [])
+        self.assertEqual(json.loads(self.path.read_text())['status'],'delivered')
         self.closed['merged_at'] = hace(umbrales.POR_DEFECTO["gracia_cierre_min"] + 1)
         self.scan()
-        self.assertEqual(len(self.messages()), 1)
+        self.assertEqual(json.loads(self.path.read_text())['status'],'closed')
 
     def test_legacy_busca_solo_rama_y_no_avisa_cerrado_sin_merge(self):
+        # El reconciliador no consulta gh por rama: solo mira git. Sin merge,
+        # no cierra ni avisa; con merge, cierra por la primitiva.
         del self.delivery['pr'];self.save()
         self.closed['merged_at']=None
         self.assertEqual(self.scan(),[])
-        self.assertTrue(any('head=owner%3Acodex%2Fdev%2FSIM-185--001' in args[-1] for _,args in self.calls))
+        self.assertEqual(self.messages(),[])
+        self.assertEqual(json.loads(self.path.read_text())['status'],'delivered')
         self.closed['merged_at']='2026-11-06T22:16:28Z'
-        self.scan();self.assertEqual(len(self.messages()),1)
+        self.scan()
+        self.assertEqual(json.loads(self.path.read_text())['status'],'closed')
+        self.assertEqual(self.messages(),[])
 
     def test_recibo_closed_preview_vivo_avisa_sin_matar(self):
         self.delivery.update(status='closed',preview={'pid':3503,'port':3106})
         self.save()
         alive=SimpleNamespace(alive=lambda preview:True)
         with patch.dict(sys.modules,{'preview_process':alive}):self.scan()
-        self.assertEqual(len(self.messages()),1)
+        self.assertEqual(self.messages(),[])
         self.assertEqual(json.loads(self.path.read_text()),self.delivery)
 
     def test_recibo_closed_preview_apagado_o_incierto_no_inventa_aviso(self):
@@ -238,30 +286,34 @@ class ClosureWatchTest(unittest.TestCase):
         with patch.dict(sys.modules,{'preview_process':SimpleNamespace(alive=lambda preview:False)}):
             self.assertEqual(self.scan(),[])
         with patch.dict(sys.modules,{'preview_process':SimpleNamespace(alive=lambda preview:(_ for _ in ()).throw(ValueError('PID ajeno')))}):
-            self.assertIn('PID ajeno',self.scan()[0])
+            self.assertEqual(self.scan(),[])
         self.assertEqual(self.messages(),[])
+        self.assertEqual(json.loads(self.path.read_text()),self.delivery)
 
     def test_una_entrega_rota_no_impide_aviso_pr_abierto_ni_otra_entrega(self):
         self.pages=[[pull(2)]]
         (self.path.parent/'mal.delivery').write_text('{roto')
         result=self.scan()
-        self.assertEqual(len(self.messages()),2)
-        self.assertTrue(any('no verificable' in line for line in result))
+        self.assertEqual(len(self.messages()),1)
+        self.assertTrue(any('PO avisado' in line for line in result))
 
     def test_no_acepta_pr_de_otro_repo_o_rama_y_preserva_recibo(self):
         for change in [{'base':{'ref':'main','repo':{'full_name':'other/app'}}},
                        {'head':{'ref':'other-branch'}}, {'number':2}]:
             original=self.closed.copy();self.closed.update(change)
-            self.assertIn('no verificable',self.scan()[0])
+            self.assertEqual(self.scan(),[])
             self.closed=original
         self.assertEqual(self.messages(),[])
+        self.assertEqual(json.loads(self.path.read_text())['status'],'closed')
         self.assertTrue(self.path.exists())
 
     def test_pr_transplantado_usa_rama_registrada_por_po(self):
         self.delivery['pr_branch']='sim185-pr';self.save()
         self.closed['head']['ref']='sim185-pr'
         self.scan()
-        self.assertEqual(len(self.messages()),1)
+        self.assertEqual(self.messages(),[])
+        recibo=json.loads(self.path.read_text())
+        self.assertEqual(recibo['status'],'closed',recibo)
 
     def test_fallo_api_por_entrega_no_impide_open_y_reintenta(self):
         self.pages=[[pull(2)]]
@@ -271,28 +323,32 @@ class ClosureWatchTest(unittest.TestCase):
             return original(repo,*args)
         with patch.object(pr_watch,'_gh',side_effect=fail):
             result=self.scan()
-        self.assertTrue(any('GH 503 cierre' in line for line in result))
+        self.assertTrue(any('PO avisado' in line for line in result))
         self.assertEqual(len(self.messages()),1)
-        self.scan();self.assertEqual(len(self.messages()),2)
+        self.scan();self.assertEqual(len(self.messages()),1)  # mismo head, un solo aviso
 
     def test_cierre_recupera_envio_tras_fallo_estado(self):
         from dw import cierre as dw_cierre
         fallo=[True]
+        original=dw_cierre.close
         def cierre_una_vez(*args,**kwargs):
             if fallo[0]:
                 fallo[0]=False
-                raise OSError('fallo al persistir cierre')
-            return {'status':'closed'}
+                raise ValueError('fallo al persistir cierre')
+            return original(*args,**kwargs)
         with patch.object(dw_cierre,'close',side_effect=cierre_una_vez):
-            resultado=self.scan()
-        self.assertTrue(any('fallo al persistir cierre' in linea for linea in resultado))
-        self.assertEqual(json.loads(self.path.read_text())['status'],'delivered')
-        self.assertEqual(len(self.messages()),1)
+            self.scan()
+        recibo=json.loads(self.path.read_text())
+        self.assertEqual(recibo['status'],'delivered')
+        self.assertEqual(recibo['excepcion']['regla'],'reconciliar')
+        avisos = inbox.messages(str(self.root),'PM-x')
+        self.assertEqual(len(avisos),1)  # un solo [encargo] al PM
+        self.assertIn('[encargo]',avisos[0].text)
         with patch.object(dw_cierre,'close',side_effect=cierre_una_vez) as espia:
-            segundo=self.scan()
+            self.scan()
         espia.assert_called_once()
-        self.assertTrue(any('cerrado por cierre.close' in linea for linea in segundo))
-        self.assertEqual(len(self.messages()),1)
+        self.assertEqual(json.loads(self.path.read_text())['status'],'closed')
+        self.assertEqual(len(inbox.messages(str(self.root),'PM-x')),1)
 
     # --- RECIBO-PR-TERMINAL: candados del cierre desde `delivered` con pr ---
 
@@ -326,6 +382,7 @@ class ClosureWatchTest(unittest.TestCase):
         en_main_set={('b'*40,'b'*40),('d'*40,'b'*40)}
         if en_main:
             en_main_set.add(('a'*40,'b'*40))
+            self.en_main.update({'a'*40, 'b'*40, 'd'*40})
 
         def git_falso(repo,*args):
             self.git_llamados.append(args)
@@ -425,8 +482,8 @@ class ClosureWatchTest(unittest.TestCase):
         with patch.object(dw_cierre,'close',side_effect=original) as espia:
             self.scan()
         espia.assert_called_once()
-        self.assertEqual(espia.call_args.args[:3],(str(self.root),self.delivery['id'],'b'*40))
-        self.assertIs(espia.call_args.kwargs['synchronize'],True)
+        self.assertEqual(espia.call_args.args[:3],(str(self.root),self.delivery['id'],'a'*40))
+        self.assertNotIn('synchronize',espia.call_args.kwargs)  # sin fetch propio
         self.assertEqual(json.loads(self.path.read_text())['status'],'closed')
         self.assertFalse(Path(self.directorio).exists())
         self.assertEqual(self.retirados,[self.directorio])
@@ -452,12 +509,13 @@ class ClosureWatchTest(unittest.TestCase):
         self.assertEqual(self.messages(),[])
 
     def test_pr_mergeada_con_linea_no_escribe_status_y_avisa_comando_de_linea(self):
-        from dw import cierre as dw_cierre
+        from dw import lineas as dw_lineas
         self.delivery['linea']='urgencias-x';self.save()
         self.closed['merge_commit_sha']='b'*40
-        with patch.object(dw_cierre,'close',side_effect=AssertionError('no debe cerrar por pedido')):
+        with patch.object(dw_lineas,'close_line') as cerrar:
             self.scan()
-        self.assertEqual(self.messages(),[])  # el fondo recoge la línea, sin aviso manual
+        cerrar.assert_called_once_with(str(self.root),'urgencias-x','b'*40,'')
+        self.assertEqual(self.messages(),[])  # sin aviso manual: cierra el reconciliador
         self.assertEqual(json.loads(self.path.read_text())['status'],'delivered')
         self.assertEqual(self.abiertas(),[self.delivery['id']])
 

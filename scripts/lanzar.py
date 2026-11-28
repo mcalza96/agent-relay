@@ -179,7 +179,6 @@ def exigir_linea_para_lanzar(root: str, name: str) -> dict:
     punto 4). Si los trae, rechaza con el comando para descartar la línea.
     Devuelve el registro de la línea.
     """
-    import cierre_auto  # noqa: E402
     import status  # noqa: E402
     ln = dev_worktree.line(root, name)
     project, branch = ln["project"], ln["branch"]
@@ -203,7 +202,7 @@ def exigir_linea_para_lanzar(root: str, name: str) -> dict:
         if ticket is None:
             continue
         try:
-            filas = cierre_auto._filas(ln.get("gestion") or "", ticket)
+            filas = status._filas(ln.get("gestion") or "", ticket)
         except (OSError, ValueError):
             continue
         if len(filas) == 1 and status.estado_de(filas[0][2][3]) in ("dropped", "closed"):
@@ -350,7 +349,7 @@ def _has_close_block(text: str, pm: str) -> bool:
 def _close_block(pm: str, root: str, ticket: str, project: str | None = None) -> str:
     # Punto único: relay construye la invocación (mismo argv que el JS vía relayCmdPara)
     return (
-        f'\n\n5. Tell the PM: `{relay.cita_para(project or root, "inbox", "send", "--to", pm, "--from", f"dev-{ticket}", root, f"[aviso] {ticket} reported: <report path>")}`.\n'
+        f'\n\n5. Tell the PM: `{relay.cita_para(project or root, "inbox", "send", "--to", pm, "--from", f"dev-{ticket}", root, f"[listo] {ticket} reported: <report path>")}`.\n'
     )
 
 
@@ -734,7 +733,7 @@ def lanzar_auto(root: str, project: str | None = None, db_path: str | None = Non
     if gestion_dir is None or not project:
         return []
     try:
-        candidatos = lanzables.lanzables(gestion_dir)
+        candidatos = lanzables.lanzables(gestion_dir, avisar=True)
     except Exception:
         return []
     total, _ = wake_nucleo.vivos_en(root, db_path=db_path)

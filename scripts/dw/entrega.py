@@ -70,8 +70,8 @@ def _ticket_de_entry(entry: dict) -> str | None:
     ticket = entry.get("ticket")
     if ticket:
         return ticket
-    import cierre_auto
-    return cierre_auto.ticket_de_pedido(entry.get("id", ""))
+    import status
+    return status.ticket_de_pedido(entry.get("id", ""))
 
 
 def _exigir_predecesores_cerrados(gestion: str, entry: dict) -> None:
@@ -117,20 +117,19 @@ def _exigir_fila_lanzable(gestion: str, entry: dict) -> None:
     El estado lo deriva `status.estado_derivado`: nadie escribe la celda al
     lanzar. Con --retry se salta el estado, nunca la exigencia de fila única.
     """
-    import cierre_auto
+    import status
     ticket = _ticket_de_entry(entry)
     if not ticket:
         return
-    if not list(Path(gestion).glob("epic-*/STATUS.md")):
+    if not status.hay_status(gestion):
         return  # sin STATUS no hay fuente que exigir (fixtures sin gestión real)
-    filas = cierre_auto._filas(gestion, ticket)
+    filas = status._filas(gestion, ticket)
     if not filas:
         raise ValueError(f"agrega la fila de {ticket} en epic-*/STATUS.md antes de lanzar")
     if len(filas) != 1:
         raise ValueError(f"{ticket} tiene {len(filas)} filas en epic-*/STATUS.md; lanzar exige una sola")
     if entry.get("retry"):
         return
-    import status
     estado = status.estado_derivado(ticket, gestion)
     if estado in NO_LANZABLE:
         raise ValueError(f"la fila de {ticket} está en «{estado}»; no es lanzable"

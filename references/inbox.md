@@ -3,6 +3,7 @@
 El PO y el técnico son un solo rol (lo ocupa la sesión de claude) con un solo buzón,
 que resuelve `scripts/roles.py`: lo que antes iba al PO y lo que va a claude llega
 al mismo lugar. Los PMs escriben directo a claude para todo lo técnico y de prioridad.
+`relay estado <gestión> --rol <rol>` consulta firmas, decisiones y salud sin despertar a nadie (ESTADO-POR-ROL).
 
 With several PMs, most of what one needs from another is short and dated: «SIM-26 closed in
 53577e73, SIM-29 is unblocked», «I'm starting on `_feed/Tarjetas.tsx`, don't touch it until
@@ -20,17 +21,23 @@ nothing shows whether the other PM read it.
 - A message is a pointer plus one or two sentences: the hash, the ticket, the file. Anything longer
   goes in a file the message names.
 - Only `send` and `ack` write the file. Nobody edits a row by hand.
-- **Every message starts with its kind:** `[bloqueo]`, `[encargo]` or `[aviso]`. A message without
-  one is an aviso. `[decision]` se acepta como alias de `[encargo]` (mensajes viejos y agentes que
-  aún no se enteran).
-  - `[bloqueo]`: trabajo detenido hasta que el destinatario responda. Despierta al tiro.
-  - `[encargo]` (`[decision]` es alias): el destinatario debe hacer y responder con el resultado
-    —el commit, la fila o la ruta—; si no puede, responde con un `[bloqueo]` que diga por qué.
-    `ack` o `recibido` no cuenta como respuesta. Despierta al tiro.
-  - `[aviso]`: para dejar constancia (cerrado, lanzado, corregido). No lleva instrucciones; si pide
-    hacer algo es un `[encargo]` aunque diga `[aviso]`, y el destinatario lo trata como encargo.
-    No despierta al PO de inmediato: los avisos al PO esperan hasta que el más antiguo tenga 10
-    minutos, y entonces el PO despierta una vez por todos ellos.
+- **Every message starts with its kind** (`inbox.ETIQUETAS`, validadas al enviar). `[decision]`
+  se acepta como alias de `[encargo]`. La clasificación única vive en `inbox.despierta`.
+
+  | Etiqueta | ¿Despierta? | Para qué |
+  |---|---:|---|
+  | `[encargo]` (`[decision]`), `[bloqueo]` | sí | hacer y responder con el resultado (commit, fila o ruta); si no se puede, `[bloqueo]`. `ack` o `recibido` no cuenta. |
+  | `[decisión-dueño]`, `[al-dueño]` | sí | pide una decisión al dueño o a su asistente. |
+  | `[listo]`, `[técnica]`, `[aceptación]`, `[oportunidades]` | sí | entregan un resultado que el destinatario debe continuar. |
+  | `[aviso]`, `[respuesta]`, `[reporte]` | no | constancia (cerrado, lanzado, corregido). |
+
+  - Un `[aviso]` con imperativo en las primeras palabras (`haz`, `avanza`, `pide`, `corrige`,
+    `lanza`, `revisa`, `cierra`) **sí despierta**: la skill ya dice que se trata como encargo.
+    Si pides acción, etiqueta `[encargo]` directamente.
+  - Cualquier etiqueta nueva que no esté en la tabla **despierta** (fail-closed): nunca detiene
+    el flujo por un nombre que aún no se conoce.
+  - Los informativos no se pierden: el aviso del próximo despertar real trae **su texto** (no
+    solo sus ids), y el hook dice «ya en tu historial; `ack` tras actuar» para los ya entregados.
 
 ## The mailbox stays short
 

@@ -184,7 +184,7 @@ def escala(root: str, pendientes: list, today, asis: str) -> tuple[list, list]:
             f"{pm} {m.id} ({clase} de {m.sender} {hace}): {m.text}"
             for pm, m, clase, hace in nuevos)
         inbox.send(root, asis, "check",
-                   f"[aviso] escalar a {roles.tecnica(root)}: {len(nuevos)} pendientes sin respuesta: {detalle}")
+                   f"[encargo] escalar a {roles.tecnica(root)}: {len(nuevos)} pendientes sin respuesta: {detalle}")
         flags.append(f"{asis}: resumen {len(nuevos)} pendientes escalados")
     return lineas, flags
 
@@ -208,6 +208,6 @@ def alarma(root: str, corte, today, asis: str) -> tuple[list, list]:
             f"{pm} {m.id} (pregunta de {m.sender} {hace}): {m.text}"
             for pm, m, hace in sin_respuesta)
         inbox.send(root, asis, "check",
-                   f"[aviso] pregunta al dueño sin respuesta: {detalle}")
+                   f"[encargo] pregunta al dueño sin respuesta: {detalle}")
         flags.append(f"{asis}: aviso {len(sin_respuesta)} preguntas sin respuesta")
     return lineas, flags

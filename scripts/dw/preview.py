@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from datetime import datetime
+from urllib.parse import urljoin
 import json
 import os
 import re
@@ -20,10 +21,17 @@ def _preview_directory(entry, directory, commit):
     if not Path(cwd).is_dir():
         raise ValueError("no existe el worktree para el preview")
     def common(repo):
-        return (Path(repo) / git(repo, "rev-parse", "--git-common-dir")).resolve()
-    if common(cwd) != common(entry["project"]) or git(cwd, "rev-parse", "HEAD") != commit:
+        # `--git-common-dir` se imprime respecto del worktree desde el que se
+        # pregunta: sin el toplevel, un proyecto indicado como subdirectorio (o
+        # vía symlink) parecía un repositorio distinto del que creó el preview.
+        top = git(repo, "rev-parse", "--show-toplevel")
+        return (Path(top) / git(top, "rev-parse", "--git-common-dir")).resolve()
+    # Un SHA abreviado con el que se pidió el preview denomina el mismo HEAD;
+    # compararlo como texto lo rechazaba aunque el worktree fuera el creado.
+    esperado = git(entry["project"], "rev-parse", f"{commit}^{{commit}}")
+    if common(cwd) != common(entry["project"]) or git(cwd, "rev-parse", "HEAD") != esperado:
         raise ValueError("preview no corresponde al repositorio y SHA revisado")
-    if cwd != entry["directory"]:
+    if cwd != str(Path(entry["directory"]).resolve()):
         if not _gitdir(cwd) or metadata(cwd) or git(cwd, "rev-parse", "--abbrev-ref", "HEAD") != "HEAD":
             raise ValueError("preview adicional debe ser un worktree detached dedicado")
     _clean(cwd)
@@ -221,13 +229,22 @@ def preview(root: str, request_id: str | None, pr: int | None, espera: float = 1
             if answer and answer[0] >= 500:
                 motivo = f"la portada respondió {answer[0]}"
                 break
+            login = None
             if answer and re.search(r"login|sign-?in|ingresar", answer[1], re.I):
-                motivo = f"la portada redirige a login ({answer[1]})"
-                break
+                ruta = urljoin(url, answer[1])
+                estado_login = _responde(ruta)
+                if not estado_login or estado_login[0] >= 500:
+                    motivo = (f"la ruta de login respondió {estado_login[0]}" if estado_login
+                              else f"la portada redirige a login ({answer[1]})")
+                    break
+                login = ruta
             if answer:
                 result = register_preview(root, request_id, pr, owners.pop(), port, directory, commit)
-                return {**result, "accion": "arrancado", "url": f"http://localhost:{port}",
-                        "estado_portada": answer[0], "log": str(log)}
+                return {**result, "accion": "arrancado",
+                        "url": login or f"http://localhost:{port}",
+                        "estado_portada": "login" if login else answer[0],
+                        **({"url_login": login} if login else {}),
+                        "log": str(log)}
             time.sleep(1)
     except ValueError as exc:
         motivo = str(exc)
@@ -239,6 +256,18 @@ def preview(root: str, request_id: str | None, pr: int | None, espera: float = 1
     tail = log.read_text(errors="replace").splitlines()[-8:]
     raise ValueError(f"preview no quedó listo: {motivo}; proceso bajado. Log {log}:\n" + "\n".join(tail))
 
+
+
+def _entrega_integrada(data: dict) -> bool:
+    """El commit de la entrega ya está en origin/main (el merge entró tras registrar)."""
+    project, commit = data.get("project"), data.get("commit")
+    if not project or not commit:
+        return False
+    try:
+        git(project, "merge-base", "--is-ancestor", commit, "refs/remotes/origin/main")
+        return True
+    except (ValueError, OSError):
+        return False
 
 
 def stop_preview(root: str, pid: int, port: int, motivo: str, por: str) -> dict:
@@ -266,7 +295,8 @@ def stop_preview(root: str, pid: int, port: int, motivo: str, por: str) -> dict:
         raise ValueError("es el checkout principal: ese localhost es del dueño")
     for _pid, data, _ in leer_recibos(root):
         if (data.get("preview") or {}).get("pid") == pid and data.get("status") in ("delivered", "verified"):
-            raise ValueError(f"preview registrado en la entrega abierta {data.get('id')}; se apaga con cerrar")
+            if not _entrega_integrada(data):
+                raise ValueError(f"preview registrado en la entrega abierta {data.get('id')}; se apaga con cerrar")
     preview_process.stop(dict(observed, port=port))
     row = {"fecha": datetime.now().astimezone().isoformat(timespec="seconds"), "por": por.strip(),
            "pid": pid, "puerto": port, "cwd": cwd, "comando": command.strip()[:200], "motivo": motivo.strip()}

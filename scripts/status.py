@@ -41,9 +41,12 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import cierre_auto, cierra_trailer  # noqa: E401,E402
+import cierre_auto as _parseo  # noqa: E402 (parser puro, sin IO ni glob)
+import cierre_pr, cierra_trailer  # noqa: E401,E402
 import gestion as gmod  # noqa: E402
 from dw.entrega import _EXCEPCION_RE  # noqa: E402 (un solo regex: no se copia)
+
+cierre_auto = sys.modules[__name__]  # punto de parcheo histórico (`_filas`)
 
 DERIVADOS = ("pending", "in progress", "reported", "closed")
 MANUALES = ("deferred", "dropped", "returned")
@@ -61,6 +64,13 @@ PARTE_RE = re.compile(r"^##\s+Partes\b", re.IGNORECASE)
 FECHA_MARCA_RE = re.compile(r"\breturned\s+(\d{4}-\d{2}-\d{2})(?!\d)")
 
 
+TICKET_RE = _parseo.TICKET_RE
+CELDA = _parseo.CELDA
+_celdas = _parseo._celdas
+ticket_de_pedido = _parseo.ticket_de_pedido
+pm_de_pedido = _parseo.pm_de_pedido
+
+
 def estado_de(celda: str) -> str | None:
     """El estado con que abre la celda (`closed (auto: …)` → `closed`), o None."""
     texto = celda.strip().strip("*").strip()
@@ -70,8 +80,39 @@ def estado_de(celda: str) -> str | None:
     return None
 
 
-def es_manual(celda: str) -> bool:
-    return estado_de(celda) in MANUALES
+def filas(gr: str, ticket: str | None = None, *, archivo: str = "STATUS.md"):
+    """Único recorrido de `epic-*/<archivo>` → `(ruta, índice, celdas)`.
+    ID exacto en la primera celda; el glob de STATUS vive solo aquí.
+    """
+    for ruta in sorted(glob.glob(os.path.join(gr, "epic-*", archivo))):
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                lineas = f.read().split("\n")
+        except OSError:
+            continue
+        for i, linea in enumerate(lineas):
+            cs = _celdas(linea)
+            if cs and len(cs) >= 2 and (ticket is None or cs[0] == ticket
+                                        or cs[0].startswith(ticket + " ")):
+                cs += [""] * (4 - len(cs))  # tablas cortas: la celda de estado existe
+                yield ruta, i, cs
+
+
+def hay_status(gr: str) -> bool:
+    return bool(glob.glob(os.path.join(gr, "epic-*", "STATUS.md")))
+
+
+def _filas(gr: str, ticket: str) -> list[tuple[str, int, list[str]]]:
+    return list(filas(gr, ticket))
+
+
+def reportado(gr: str, ticket: str | None) -> bool:
+    """¿Fila `reported` del ticket? Manda la celda; la subcadena, no."""
+    if not ticket or ticket == "?":
+        return False
+    return any(estado_de(cs[3]) == "reported" or "reported" in cs[1:4]
+               for archivo in ("STATUS.md", "STATUS-*.md")
+               for _, _, cs in filas(gr, ticket, archivo=archivo))
 
 
 def _fecha_iso(valor) -> str | None:
@@ -131,6 +172,7 @@ class _Ascendientes:
 
 
 _ASCENDIENTES = ContextVar("status_ascendientes", default=None)
+con_forja = cierre_pr.con_forja  # el adapter inyecta el puerto sin nombrarlo aquí
 
 
 @contextmanager
@@ -266,7 +308,7 @@ def partes(gr: str, ticket: str) -> list[tuple[str, list[str]]]:
         if viñeta:
             nombre, resto = viñeta.group(1), viñeta.group(2)
         else:
-            celdas = cierre_auto._celdas(linea)
+            celdas = _celdas(linea)
             if celdas and len(celdas) >= 2 and re.fullmatch(r"[A-Za-z0-9][\w.-]*", celdas[0]):
                 nombre, resto = celdas[0], " ".join(celdas[1:])
             else:
@@ -300,22 +342,8 @@ def _filas_derivadas(gr: str, ticket: str) -> list[tuple[str, int, list[str]]]:
     respaldo, una fila recién archivada cambiaría de `closed` a `pending` aunque
     sus recibos sigan intactos. La fila viva gana si el ticket está en ambos.
     """
-    filas = cierre_auto._filas(gr, ticket)
-    if filas:
-        return filas
-    for ruta in sorted(glob.glob(os.path.join(gr, "epic-*", "STATUS-archivo.md"))):
-        try:
-            with open(ruta, encoding="utf-8") as f:
-                texto = f.read()
-        except OSError:
-            continue
-        for i, linea in enumerate(texto.split("\n")):
-            celdas = cierre_auto._celdas(linea)
-            if not celdas or len(celdas) < 4:
-                continue
-            if celdas[0] == ticket or celdas[0].startswith(ticket + " "):
-                filas.append((ruta, i, celdas))
-    return filas
+    vivas = _filas(gr, ticket)
+    return vivas or list(filas(gr, ticket, archivo="STATUS-archivo.md"))
 
 
 _fondo = ContextVar("status_fondo", default=False)
@@ -383,6 +411,8 @@ def estado_derivado(ticket: str, gr: str, root: str | None = None, indice=None,
         if puesto and len(entregas) >= (len(declaradas) or 1):
             return "closed"
     if cierra_trailer.cerrado(ticket, gr, _ASCENDIENTES.get()):
+        return "closed"
+    if cierre_pr.cerrado(ticket, gr, _ASCENDIENTES.get()):
         return "closed"
     # Gracia de migración: sin ningún recibo ni pedido vivo, un `closed` o
     # `reported` escrito no se deshace (sus recibos pudieron archivarse).
@@ -457,7 +487,7 @@ def _escribir_celdas(ruta: str, por_ticket: dict[str, tuple[str, str]]) -> str:
     lineas = antes.split("\n")
     indices: dict[str, int] = {}
     for i, linea in enumerate(lineas):
-        celdas = cierre_auto._celdas(linea)
+        celdas = _celdas(linea)
         if not celdas or len(celdas) < 4:
             continue
         for ticket in por_ticket:
@@ -469,7 +499,7 @@ def _escribir_celdas(ruta: str, por_ticket: dict[str, tuple[str, str]]) -> str:
         return "cambio"
     for ticket, (texto, actualizado) in por_ticket.items():
         i = indices[ticket]
-        celdas = cierre_auto._celdas(lineas[i])
+        celdas = _celdas(lineas[i])
         celdas[3] = texto
         if len(celdas) > 6:  # STATUS-NO-PISA: sin columna Updated no se toca otra celda
             celdas[6] = actualizado
@@ -506,7 +536,7 @@ def marcar(raiz: str, ticket: str, nuevo: str, nota: str | None = None,
                          f" ({', '.join(DERIVADOS)} se derivan)")
     if nuevo in CON_NOTA and not (nota or "").strip():
         raise ValueError(f"{ticket}: {nuevo} exige --nota con el porqué")
-    filas = cierre_auto._filas(gmod.raiz_gestion(raiz), ticket)
+    filas = _filas(gmod.raiz_gestion(raiz), ticket)
     if not filas:
         raise ValueError(f"{ticket}: sin fila en los epic-*/STATUS.md")
     if len(filas) > 1:
@@ -556,10 +586,10 @@ def _escribir_depende(ruta: str, ticket: str, valor: str) -> str:
     except OSError: return "error"
     lineas = antes.split("\n")
     idx = [i for i, ln in enumerate(lineas)
-           if (c := cierre_auto._celdas(ln)) and len(c) >= 4
+           if (c := _celdas(ln)) and len(c) >= 4
            and (c[0] == ticket or c[0].startswith(ticket + " "))]
     if len(idx) != 1: return "cambio"
-    tubos = [m.start() for m in cierre_auto.CELDA.finditer(lineas[idx[0]])]
+    tubos = [m.start() for m in CELDA.finditer(lineas[idx[0]])]
     if len(tubos) < 4: return "cambio"
     ini, fin = tubos[2] + 1, tubos[3]
     vieja = lineas[idx[0]][ini:fin]
@@ -572,7 +602,7 @@ def _escribir_depende(ruta: str, ticket: str, valor: str) -> str:
 def depende(raiz: str, ticket: str, deps: str) -> str:
     """Reemplaza la celda «Depende»; mismo camino atómico y commit que `marcar`."""
     gr = gmod.raiz_gestion(raiz)
-    filas = cierre_auto._filas(gr, ticket)
+    filas = _filas(gr, ticket)
     if not filas: raise ValueError(f"{ticket}: sin fila en los epic-*/STATUS.md")
     if len(filas) > 1: raise ValueError(f"{ticket}: fila duplicada en {', '.join(r for r, _, _ in filas)}")
     ruta, _, celdas = filas[0]
@@ -596,9 +626,9 @@ def alta(raiz: str, ticket: str, titulo: str, pm: str, depende: str = "—",
     en ningún STATUS. Escribe por el mismo camino atómico de `marcar`: si otro
     proceso tocó el tablero, relee y reintenta en vez de perder su fila.
     """
-    if not cierre_auto.TICKET_RE.fullmatch(ticket):
+    if not TICKET_RE.fullmatch(ticket):
         raise ValueError(f"{ticket}: ID de ticket inválido")
-    if cierre_auto.CELDA.search(titulo):
+    if CELDA.search(titulo):
         raise ValueError(f"{ticket}: el título tiene un | sin escapar; escríbelo como \\|")
     if not (pm or "").strip():
         raise ValueError(f"{ticket}: falta --pm")
@@ -618,7 +648,7 @@ def alta(raiz: str, ticket: str, titulo: str, pm: str, depende: str = "—",
                 antes = f.read()
         except OSError:
             raise ValueError(f"{ticket}: no se pudo leer {ruta}") from None
-        if cierre_auto._filas(gr, ticket):
+        if _filas(gr, ticket):
             raise ValueError(f"{ticket}: ya tiene fila en un STATUS de {gr}")
         lineas = antes.split("\n")
         if lineas and lineas[-1] == "":
@@ -639,22 +669,13 @@ def revisar(gestion_raiz: str) -> list[str]:
     """Filas de los epic-*/STATUS.md con estado no reconocido (TABLERO-EN-CODIGO)."""
     gr = gmod.raiz_gestion(gestion_raiz)
     flags: list[str] = []
-    for ruta in sorted(glob.glob(os.path.join(gr, "epic-*", "STATUS.md"))):
-        try:
-            with open(ruta, encoding="utf-8") as f:
-                lineas = f.read().split("\n")
-        except OSError:
+    for ruta, i, celdas in filas(gr):
+        if celdas[0] in ("Ticket", "") or all(re.fullmatch(r"-+", c.strip()) for c in celdas):
             continue
-        for n, linea in enumerate(lineas, 1):
-            celdas = cierre_auto._celdas(linea)
-            if not celdas or len(celdas) < 4 or celdas[0] in ("Ticket", ""):
-                continue
-            if all(re.fullmatch(r"-+", c.strip()) for c in celdas):
-                continue
-            if estado_de(celdas[3]) is None:
-                flags.append(f"{ruta}:{n}: {celdas[0][:40].strip()}: la fila dice"
-                             f" «{celdas[3].strip()[:80]}», fuera del flujo"
-                             f" (usa uno de: {', '.join(CONOCIDOS)})")
+        if estado_de(celdas[3]) is None:
+            flags.append(f"{ruta}:{i + 1}: {celdas[0][:40].strip()}: la fila dice"
+                         f" «{celdas[3].strip()[:80]}», fuera del flujo"
+                         f" (usa uno de: {', '.join(CONOCIDOS)})")
     return flags
 
 
@@ -669,28 +690,24 @@ def _diferencias(gr: str, root: str) -> list[tuple[str, str, list[str], str, str
     with con_ascendientes():
         indice = IndiceRecibos(root)
         diff = []
-        for ruta in sorted(glob.glob(os.path.join(gr, "epic-*", "STATUS.md"))):
-            try:
-                with open(ruta, encoding="utf-8") as f:
-                    lineas = f.read().split("\n")
-            except OSError:
+        ruta_actual, columna_estado = None, False
+        for ruta, _, celdas in filas(gr):
+            if ruta != ruta_actual:  # STATUS-NO-PISA: la cabecera se mira por archivo
+                ruta_actual, columna_estado = ruta, False
+            if celdas[0].strip().lower() == "ticket":
+                columna_estado = celdas[3].strip().lower() in ("state", "estado")
                 continue
-            columna_estado = False  # STATUS-NO-PISA: solo bajo una cabecera con State/Estado en la 4.ª
-            for linea in lineas:
-                celdas = cierre_auto._celdas(linea)
-                if not celdas or len(celdas) < 4:
-                    continue
-                if celdas[0].strip().lower() == "ticket":
-                    columna_estado = celdas[3].strip().lower() in ("state", "estado")
-                    continue
-                if not columna_estado or not celdas[0] or all(re.fullmatch(r"-+", c.strip()) for c in celdas):
-                    continue
-                ticket = celdas[0].split(" ", 1)[0]
-                escrito = estado_de(celdas[3])  # returned caducado incluido: decide estado_derivado
-                derivado = estado_derivado(ticket, gr, root, indice, celda=celdas[3])
-                if derivado == escrito:
-                    continue
-                diff.append((ruta, ticket, celdas, derivado, MOTIVOS[derivado]))
+            if not columna_estado or not celdas[0] or all(re.fullmatch(r"-+", c.strip()) for c in celdas):
+                continue
+            ticket = celdas[0].split(" ", 1)[0]
+            escrito = estado_de(celdas[3])  # returned caducado incluido: decide estado_derivado
+            derivado = estado_derivado(ticket, gr, root, indice, celda=celdas[3])
+            if derivado == escrito:
+                continue
+            motivo = MOTIVOS[derivado]
+            if derivado == "closed":
+                motivo = cierre_pr.razon(ticket, gr, _ASCENDIENTES.get()) or motivo
+            diff.append((ruta, ticket, celdas, derivado, motivo))
         return diff
 
 
@@ -779,22 +796,13 @@ def _tickets_sin_pedido_vivo(gr: str, root: str) -> list[str]:
         if vivo:
             vivos.add(entry.get("ticket"))
     tickets = set()
-    for ruta in sorted(glob.glob(os.path.join(gr, "epic-*", "STATUS.md"))):
-        try:
-            with open(ruta, encoding="utf-8") as f:
-                lineas = f.read().split("\n")
-        except OSError:
+    for _, _, celdas in filas(gr):
+        if celdas[0] in ("Ticket", "") or all(re.fullmatch(r"-+", c.strip()) for c in celdas):
             continue
-        for linea in lineas:
-            celdas = cierre_auto._celdas(linea)
-            if not celdas or len(celdas) < 4 or celdas[0] in ("Ticket", ""):
-                continue
-            if all(re.fullmatch(r"-+", c.strip()) for c in celdas):
-                continue
-            ticket = celdas[0].split(" ", 1)[0]
-            if ticket in vivos or estado_de(celdas[3]) in MANUALES:
-                continue
-            tickets.add(ticket)
+        ticket = celdas[0].split(" ", 1)[0]
+        if ticket in vivos or estado_de(celdas[3]) in MANUALES:
+            continue
+        tickets.add(ticket)
     return sorted(tickets)
 
 

@@ -138,7 +138,7 @@ class MaquinaTest(BaseMaquina):
         rc, texto = self.panel(["--una-vez"])
         self.assertEqual(rc, 0)
         fila = next(l for l in texto.splitlines() if l.startswith("proy-a · "))
-        self.assertEqual(fila.split()[6], "2", fila)  # columna PRs en espera
+        self.assertEqual(fila.split()[8], "2", fila)  # columna PRs en espera (PO/PMs y su marca corren antes)
         for rotulo in ("devs", "suites", "atascos", "PRs en espera", "mergeadas hoy"):
             self.assertNotIn(rotulo, fila)  # PANEL-SIN-ROTULO: la cabecera ya rotula
         foto = panel.PanelMaquina(casa=self.casa, ahora=AHORA).refresco()

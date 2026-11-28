@@ -16,6 +16,7 @@ import gate_transitorio
 from dw import base_roja
 import install
 import json
+import motor
 import os
 import signal
 import skill_al_dia
@@ -494,7 +495,8 @@ def soltar_turno() -> None:
 
 def _avisar(root: str, pedido: dict, estado: str, sha: str,
             causa: str = "") -> str | None:
-    """[aviso] al PM dueno con el id, el veredicto y el SHA (best-effort)."""
+    """Aviso al PM con id, veredicto y SHA (best-effort): `[encargo]` salvo el
+    ok de merge, que es constancia (el cierre ya mandó el [encargo] integrado)."""
     if estado == "ok" and pedido.get("tipo") == "registro" and not pedido.get("excepcion"): return None  # AVISO-ACCIONABLE; PM-DESPIERTA: el dev ya salió al entregar
     quien = pedido.get("quien")
     if not quien: return None
@@ -502,8 +504,12 @@ def _avisar(root: str, pedido: dict, estado: str, sha: str,
     import inbox
     pr_txt = f" PR #{pedido['pr']}" if pedido.get("pr") is not None else ""
     ticket_txt = f" {pedido['ticket']}" if pedido.get("ticket") else ""
-    texto = (f"[aviso] gate {pedido['id']} {estado}{pr_txt}{ticket_txt}: "
-             f"{pedido.get('tipo')} sobre {sha[:12]}" + (": integra y lanza el siguiente" if estado == "ok" and pedido.get("tipo") == "entrega" else ""))
+    etiqueta = "[aviso]" if estado == "ok" and pedido.get("tipo") == "merge" else "[encargo]"
+    entrega_ok = estado == "ok" and pedido.get("tipo") == "entrega"
+    sufijo = (": verde; el motor integra" if entrega_ok and pedido.get("project")
+              and motor.encendido(pedido["project"])
+              else ": integra y lanza el siguiente" if entrega_ok else "")
+    texto = f"{etiqueta} gate {pedido['id']} {estado}{pr_txt}{ticket_txt}: {pedido.get('tipo')} sobre {sha[:12]}" + sufijo
     if causa:
         texto += f" ({causa})"
     try:
@@ -535,13 +541,17 @@ def _ejecutar_entrega(pedido: dict) -> tuple:
         fallos = list(roja.get("fallos") or [])
         detalle = (f"árbol rojo conocido sobre {(gb or '?')[:12]}: "
                    + (", ".join(map(str, fallos)) or str(roja.get("detalle") or "rojo previo")))
+        mismo = destino != dw_gate.MAIN and tree == dw_gate.git(project, "rev-parse", f"{destino}^{{tree}}")  # LINEA-ROJA-BLOQUEA
         dw_gate._registrar_gate(project, {"inicio": _ahora_iso(),
             "proyecto": os.path.basename(os.path.abspath(project)),
             "ticket": pedido.get("ticket"), "pr": pedido.get("pr"), "sha": sha,
-            "tree": tree, "gate_base": gb, "etapa": "entrega", "resultado": ROJO_CACHE,
+            "tree": tree, "gate_base": gb, "etapa": "entrega", "resultado": "sin-cambios" if mismo else ROJO_CACHE,
             "fallos": fallos, "rojo_cache_de": roja.get("sha") or roja.get("tree"),
-            "motivo": detalle, "espera_s": pedido.get("espera_s", 0.0),
+            "motivo": ("sin cambios sobre línea roja: " if mismo else "") + detalle, "espera_s": pedido.get("espera_s", 0.0),
             "duracion_s": 0, "salida_por_hilo": True})
+        if mismo:
+            dw_entrega.completar(pedido["root"], pedido["request_id"], sha, rojo_heredado=fallos)
+            return "ok", "sin cambios sobre línea roja: " + detalle
         return ROJO_CACHE, detalle
     probado = (dw_gate.con_main(project, sha, destino) if destino != dw_gate.MAIN else dw_gate.con_main(project, sha))
     try:

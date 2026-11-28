@@ -72,6 +72,10 @@ conseguirlas, los devs forjaron la cookie del dueño contra producción.
 6. **Re-run the suites yourself** with the canonical command from `EPIC.md`. If there are new red
    tests, check whether they come from another ticket in progress (look at mtimes) before blaming
    this one.
+7. **Cierra con `revisar <id> ok|devuelve`** sobre el commit entregado: sin ese comando la
+   revisión no deja rastro y el merge no pasa, aunque estén todas las firmas. Lo escribe el PM
+   dueño del pedido o el PO, nunca el dev que entregó. Con el motor encendido, `revisar ok`
+   encola el merge y lo integra el motor; el PM no mergea.
 
 ## Verdict
 

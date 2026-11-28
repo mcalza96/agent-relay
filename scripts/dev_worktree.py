@@ -9,6 +9,7 @@ import sys  # guarda __main__: sys.exit
 from dw import cierre as _cierre
 from dw import entrega as _entrega
 from dw import aprobaciones as _aprobaciones
+from dw import integrable as _integrable
 from dw import lineas as _lineas
 from dw import preview as _preview
 from dw import registro as _registro
@@ -26,7 +27,8 @@ import roles as _roles
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="action", required=True)
-    for action in ("entregar", "reubicar", "cerrar", "descartar", "registrar-pr", "registrar-preview", "integrar"):
+    for action in ("entregar", "reubicar", "cerrar", "descartar", "registrar-pr", "registrar-preview", "integrar",
+                   "retener", "soltar"):
         parser = sub.add_parser(action)
         parser.add_argument("root", help="directorio inbox, no su carpeta padre")
         parser.add_argument("--completo", action="store_true",
@@ -77,6 +79,13 @@ def main(argv: list[str] | None = None) -> int:
             parser.add_argument("--motivo", required=True)
             parser.add_argument("--detener", action="store_true",
                                 help="interrumpe la sesión del dev por el puerto antes de descartar")
+        elif action == "retener":
+            parser.add_argument("--motivo", required=True,
+                                help="por qué no avanza todavía el pedido")
+        elif action == "integrar":
+            parser.add_argument("--candados-ok", metavar="MOTIVO", default=None,
+                                help='acepta que el commit entregado borre asserts; el motivo '
+                                "queda en el recibo y se comprueba al integrar")
     parser = sub.add_parser("aprobar", help="registra la firma propia sobre un HEAD exacto")
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
     parser.add_argument("--completo", action="store_true",
@@ -88,6 +97,13 @@ def main(argv: list[str] | None = None) -> int:
                         help="acepta que el PR borre aserciones; el motivo queda en el recibo")
     parser.add_argument("--sin-preview", action="store_true",
                         help="registra el preview vacío del PR en el mismo aprobar; sin aviso de olvido")
+    parser = sub.add_parser("revisar", help="PM/PO: deja escrito el veredicto de la revisión")
+    parser.add_argument("--completo", action="store_true",
+                        help="imprime el objeto entero, como antes del resumen corto")
+    parser.add_argument("id", help="pedido revisado")
+    parser.add_argument("veredicto", choices=("ok", "devuelve"))
+    parser.add_argument("--root", default=None, help="directorio inbox; por defecto el de la gestión")
+    parser.add_argument("--motivo", default=None, help="obligatorio con devuelve")
     parser = sub.add_parser("mergear", help="PO: merge del head revisado, cierre y aviso al PM en un comando")
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
     parser.add_argument("--completo", action="store_true",
@@ -127,6 +143,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pm", help="abrir: PM dueño de la línea")
     parser.add_argument("--repo", help="abrir: checkout principal de la aplicación")
     parser.add_argument("--motivo", help="descartar: por qué se abandona esta línea")
+    argv = list(sys.argv[1:] if argv is None else argv)
+    # Las dos formas son la misma acción: `revisar <root> <id> <veredicto>` y la
+    # del ticket, `revisar <id> <veredicto>` con `--root` (o la gestión del cwd).
+    if len(argv) >= 4 and argv[0] == "revisar" and argv[3] in ("ok", "devuelve"):
+        argv = ["revisar", argv[2], argv[3], "--root", argv[1], *argv[4:]]
     args = ap.parse_args(argv)
     # ROLES-CONFIG: `--sin-rojo` y `--candados-ok` son del dueño. Cada uno exige
     # una decisión registrada que lo cite; sin permiso declarado rige el
@@ -148,10 +169,18 @@ def main(argv: list[str] | None = None) -> int:
         elif args.action == "aprobar":
             result = _aprobaciones.aprobar(args.root, args.pr, args.sha, args.nota,
                                                  args.candados_ok, sin_preview=args.sin_preview)
+        elif args.action == "revisar":
+            import gestion
+            from dw import revision as _revision
+            result = _revision.revisar(args.root or gestion.inbox_root(os.getcwd()),
+                                       args.id, args.veredicto, args.motivo or "", buzon)
         elif args.action == "reubicar":
             result = _cierre.rebase(args.root, args.pedido, "",
                 "continuar" if args.continuar else "abortar" if args.abortar else None)
         elif args.action == "integrar":
+            if (args.candados_ok or "").strip():
+                from dw.transicion import transicionar
+                transicionar(args.root, args.pedido, None, candados_ok=args.candados_ok)
             result = _lineas.integrate(args.root, args.pedido, "")
         elif args.action == "linea":
             if args.op == "podar-remotas":
@@ -192,6 +221,10 @@ def main(argv: list[str] | None = None) -> int:
             result = _preview.stop_preview(args.root, args.pid, args.puerto, args.motivo, args.por)
         elif args.action == "descartar":
             result = _cierre.descartar(args.root, args.pedido, args.motivo, "", detener=args.detener)
+        elif args.action == "retener":
+            result = _integrable.retener(args.root, args.pedido, args.motivo)
+        elif args.action == "soltar":
+            result = _integrable.soltar(args.root, args.pedido)
         elif args.sin_merge:
             if not args.pedido or not args.reporte or args.integrado:
                 raise ValueError("--sin-merge exige --pedido y --reporte, y no lleva --integrado")

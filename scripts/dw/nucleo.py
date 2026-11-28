@@ -335,7 +335,7 @@ class IndiceRecibos:
     """
 
     def __init__(self, root: str):
-        import cierre_auto  # perezoso: cierre_auto importa inbox, que importa dw.nucleo
+        import status  # perezoso: status importa dw.entrega, que importa dw.nucleo
 
         self.root = root
         self.lanzamientos = launch_records(root)
@@ -348,7 +348,7 @@ class IndiceRecibos:
             # `status.recibos` admitía el recibo si su ticket O el prefijo del
             # id coincidían. Indexar por ambos conserva esa doble pertenencia
             # sin duplicar el recibo cuando los dos coinciden.
-            for ticket in {datos.get("ticket"), cierre_auto.ticket_de_pedido(pid)}:
+            for ticket in {datos.get("ticket"), status.ticket_de_pedido(pid)}:
                 if ticket:
                     self.por_ticket.setdefault(ticket, []).append(triple)
 
@@ -473,22 +473,47 @@ def _seccion(reporte: Path | None, titulo: str) -> str | None:
 def _idle(root: str, entry: dict, db_path: str = "") -> None:
     """La sesión del dev terminó: el adapter de su harness la informa inactiva o muerta, o ya la procesó
     el reap, que es el único que la borra; una sesión que el adapter no conoce sin ese registro no
-    prueba nada y sigue bloqueando. El runtime lo resuelve el adapter (sin base en el núcleo)."""
+    prueba nada y sigue bloqueando. El runtime lo resuelve el adapter (sin base en el núcleo).
+
+    Un recibo entregado sobre el HEAD limpio del worktree ya terminó el trabajo: lo único que
+    puede quedar es el dev escribiendo el reporte. Se detiene si la sesión sigue ocupada y no
+    bloquea si no se puede observar. Con el HEAD movido o cambios sin commit, rige la regla anterior.
+    Sin `id` no hay recibo que mirar y rige también la regla anterior.
+    """
     import lanzar
     import harness
     import inbox
     nombre, sid = entry.get("harness") or lanzar.propio(entry.get("project")), entry["session"]
+    entregado = False
+    pedido = entry.get("id")
+    if pedido:
+        path = receipt(root, pedido)
+        if path.is_file():
+            try:
+                datos = json.loads(path.read_text())
+                if datos.get("status") in ("delivered", "verified", "closed"):
+                    _clean(entry["directory"])
+                    entregado = git(entry["directory"], "rev-parse", "HEAD") == datos["commit"]
+            except (OSError, ValueError, KeyError):
+                entregado = False
     try:
         estado = harness.cargar(ADAPTERS, nombre).crear(root).estado(sid)["estado"]
     except harness.NoSoportado as exc:
+        if entregado:
+            return
         raise ValueError(f"el harness {nombre} no informa el estado de la sesión: {exc}") from exc
     except KeyError:
-        if sid in inbox.devs_procesados(root):
+        if entregado or sid in inbox.devs_procesados(root):
             return
         raise ValueError("la sesión no está observada como terminada/idle") from None
     except (LookupError, RuntimeError) as exc:
+        if entregado:
+            return
         raise ValueError(f"runtime no observable ({nombre}): {exc}") from exc
     if estado == "ocupada":
+        if entregado:
+            _detener(root, entry)
+            return
         raise ValueError("la sesión no está observada como terminada/idle")
 
 
@@ -547,8 +572,8 @@ SOLO_LECTURA = "solo lectura"
 
 def lane(gestion: str, ticket: str) -> str | None:
     """Lane normalizada de la única fila del ticket en los epic-*/STATUS.md; None si no hay una sola."""
-    import cierre_auto
-    filas = cierre_auto._filas(gestion, ticket)
+    import status
+    filas = list(status.filas(gestion, ticket))
     if len(filas) != 1 or len(filas[0][2]) < 2:
         return None
     return " ".join(filas[0][2][1].strip("* ").lower().replace("-", " ").split())

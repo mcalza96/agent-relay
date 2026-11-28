@@ -24,6 +24,7 @@ import costo_fondo
 import gestion
 import harness
 import inbox
+import motor
 import pm_sessions
 import proyectos
 import roles
@@ -427,8 +428,8 @@ def _dias_quieta(root: str, name: str, project: str, branch: str) -> float | Non
 
 def restos_de_lineas(root: str, repo: str) -> list[str]:
     """Restos que el fondo NO recoge: ramas huérfanas, activas abandonadas y
-    registros a medias. Una línea inactiva con rama/worktree vivos la recoge
-    `recoger_lineas`; aquí solo se detecta lo que necesita decisión humana.
+    registros a medias. Una línea integrada la cierra `motor_reconciliar`;
+    aquí solo se detecta lo que necesita decisión humana.
     """
     import inbox
     dev_worktree = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dev_worktree.py")
@@ -475,40 +476,6 @@ def restos_de_lineas(root: str, repo: str) -> list[str]:
                 f"complétalo con `python3 {dev_worktree} linea descartar "
                 f"{root} --linea {name} --motivo \"registro sin rama ni worktree\"`")
     return restos
-
-
-def recoger_lineas(root: str, repo: str) -> list[str]:
-    """Recolección del fondo: retira físicamente las líneas inactivas.
-
-    Fail-closed: sin git concluyente, con pedido vivo, con preview vivo o con
-    git que falle, no se toca nada; se reintenta en la próxima pasada.
-    """
-    import inbox
-    import preview_process
-    import pr_watch
-    from dw import lineas as dw_lineas
-    from dw.nucleo import recibos as leer_recibos
-
-    vivos = pr_watch.pedidos_vivos_por_linea(root)
-    recogidas = []
-    for name, ln in sorted(_registros_lineas(root).items()):
-        if inbox._linea_activa(ln) or vivos.get(name):
-            continue
-        try:
-            previews = [d["preview"] for _pid, d, _ in leer_recibos(root)
-                        if d.get("linea") == name and d.get("preview")]
-            if ln.get("preview"):
-                previews.append(ln["preview"])
-            if any(preview_process.alive(p) for p in previews):
-                continue
-            tip = _git(ln.get("project") or "", "rev-parse", ln.get("branch") or "")
-            if not tip:
-                continue
-            dw_lineas.close_line(root, name, tip, "")
-        except Exception:
-            continue
-        recogidas.append(name)
-    return recogidas
 
 
 def items_nuevos(vistos: dict, buzon: str, claves: list[str]) -> list[str]:
@@ -611,7 +578,7 @@ def _avisar_restos(root: str, repo: str) -> list[str]:
         pass
     if not nuevos:
         return []
-    texto = ("[aviso] restos del ciclo de lineas (requieren decisión):\n"
+    texto = ("[encargo] restos del ciclo de lineas (requieren decisión):\n"
              + "\n".join(f"- {r}" for r in nuevos))
     inbox.send(root, buzon, "barrido", texto)
     return restos
@@ -811,7 +778,7 @@ def _barrer(repo: str, root: str, *, ahora=None, tabla=None, leer=None, send=Non
         salidas.extend(servicio_fresco.revision_servicio(root, nombre, modulo, h, ahora=ahora, tabla=tabla, leer=leer, enviar=send, casa=casa))
         propios = getattr(modulo, "_propios_barrido", lambda _repo: ())(repo)
         vigilar.ciclo(h, root, propios=propios)
-    salidas.extend(f"linea recogida: {n}" for n in recoger_lineas(root, repo))
+    motor.despertar(root)
     salidas.extend(f"restos: {r}" for r in _avisar_restos(root, repo))
     # GESTION-COMMITEADA: al final de la pasada, después de todos los escritos.
     salidas.extend(_commitear_pendiente(repo))
