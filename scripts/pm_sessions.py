@@ -61,6 +61,7 @@ def registry(root: str) -> dict:
 
 @contextmanager
 def locked(root: str):
+    root = gestion.buzon(root)  # nunca abre un lock fuera del buzón
     with open(Path(root, ".pm-sessions.lock"), "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield

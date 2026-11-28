@@ -697,22 +697,10 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
         try: _puerto.cargar(os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "adapters")), harness)
         except (ValueError, LookupError) as exc: raise ValueError(f"harness invalido {harness!r}: usa el nombre de un adapter registrado o nada para el del servicio ({exc})") from exc
     # Solo <buzón>/.lanzar/ se observa: en otra carpeta el pedido queda varado sin error (2026-11-04).
-    # Una raíz inexistente o que contiene inbox/ (o gestion/inbox) no es el buzón.
-    def _is_repo_root(p: str) -> bool:
-        if os.path.isdir(os.path.join(p, "inbox")):
-            return True
-        if gestion is not None:
-            try:
-                gr = gestion.raiz_gestion(p)
-                if os.path.abspath(gr) != os.path.abspath(p) and os.path.isdir(os.path.join(gr, "inbox")):
-                    return True
-            except Exception:
-                pass
-        return False
-
-    if _is_repo_root(root):
-        hint = os.path.join(gestion.raiz_gestion(root), "inbox") if gestion else os.path.join(root, "inbox")
-        raise ValueError(f"{root} es el proyecto, no el buzón; ¿quisiste decir {hint}?")
+    # Una gestión o un repo derivan inbox_root; la primitiva decide cuál es el buzón.
+    buzon = gestion.buzon(root) if gestion else os.path.realpath(root)
+    if buzon != os.path.realpath(root):
+        raise ValueError(f"{root} es el proyecto, no el buzón; ¿quisiste decir {buzon}?")
     if not os.path.isdir(root):
         raise ValueError(f"no existe el buzón {root}")
     if project is None:

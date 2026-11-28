@@ -663,13 +663,10 @@ def reap(repo: str, resto: list[str], correr=None):
 
 
 def raiz_buzon(arg: str) -> str:
-    """La carpeta del buzon para un CLI que recibe el repo o el buzon mismo."""
-    arg = os.path.abspath(arg)
-    if gestion is not None and os.path.exists(os.path.join(arg, ".git")):
-        arg = os.path.abspath(gestion.inbox_root(arg))
-    if not os.path.isdir(arg):
-        raise SystemExit(f"no existe el buzon {arg}")
-    return arg
+    """Alias de la primitiva: una sola regla para decidir qué es un buzón."""
+    if gestion is None:
+        raise ValueError(f"sin gestión para resolver el buzón {arg}")
+    return gestion.buzon(arg)
 
 
 def esperar_y_despertar(root: str, buzon: str, *, crear=None, dormir=time.sleep,
@@ -701,26 +698,36 @@ def _dir_pendiente(root: str) -> str:
     return os.path.join(root, ".consumidores", "despertar-pendiente")
 
 
+def _hoja_pendiente(root: str) -> str:
+    """Solo hojas, nunca la raíz: la ruta pasa primero por la primitiva."""
+    import consumidor
+    base = _dir_pendiente(raiz_buzon(root))
+    consumidor._crear_hoja(os.path.dirname(base))
+    consumidor._crear_hoja(base)
+    return base
+
+
 def _marcar(root: str, buzon: str) -> None:
-    with contextlib.suppress(OSError):
-        os.makedirs(_dir_pendiente(root), exist_ok=True)
-        with open(os.path.join(_dir_pendiente(root), buzon), "a"):
+    with contextlib.suppress(OSError, ValueError):
+        with open(os.path.join(_hoja_pendiente(root), buzon), "a"):
             pass
 
 
 def _desmarcar(root: str, buzon: str) -> None:
-    with contextlib.suppress(OSError):
-        os.unlink(os.path.join(_dir_pendiente(root), buzon))
+    with contextlib.suppress(OSError, ValueError):
+        os.unlink(os.path.join(_dir_pendiente(raiz_buzon(root)), buzon))
 
 
 @contextlib.contextmanager
 def _en_curso(root: str, buzon: str):
     """Flock NB por buzón mientras dura todo el reintento; rinde None si ya hay uno."""
     import consumidor
-    ruta = os.path.join(_dir_pendiente(root), f"{buzon}.en-curso")
-    with contextlib.suppress(OSError):
-        os.makedirs(_dir_pendiente(root), exist_ok=True)
-    f = consumidor.try_flock(ruta)
+    try:
+        base = _hoja_pendiente(root)
+    except ValueError:
+        yield None
+        return
+    f = consumidor.try_flock(os.path.join(base, f"{buzon}.en-curso"))
     try:
         yield None if f is None else os.getpid()
     finally:
@@ -734,8 +741,9 @@ def retomar_pendientes(root: str) -> list[str]:
     buzones retomados. Sin reloj: lo llama el siguiente evento."""
     import proyectos
     try:
-        marcas = sorted(n for n in os.listdir(_dir_pendiente(root)) if not n.endswith(".en-curso"))
-    except OSError:
+        marcas = sorted(n for n in os.listdir(_dir_pendiente(raiz_buzon(root)))
+                        if not n.endswith(".en-curso"))
+    except (OSError, ValueError):
         return []
     retomados = []
     for buzon in marcas:
@@ -758,8 +766,8 @@ def main(argv: list[str]) -> int:
         print("uso: despertar.py <buzon> <PM>  |  despertar.py --reap <repo>",
               file=sys.stderr)
         return 2
-    root = raiz_buzon(argv[0])
     try:
+        root = raiz_buzon(argv[0])
         inbox.path_of(root, argv[1])
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
