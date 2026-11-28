@@ -17,7 +17,8 @@ con los recibos `inbox/.lanzar/*.delivery` y el predicado de vida de
 ESTADO-PEDIDO (`wake_nucleo.vivo_para`); el fondo los escribe con `sincronizar`,
 y en su pasada `check` y `lanzables` leen esa celda sin derivar de nuevo.
 A mano quedan `deferred`, `dropped` (con nota) y `returned`: esta última caduca
-cuando hay pedido posterior o entrega en main. También las notas de la celda.
+cuando hay pedido posterior o entrega en main. `returned` también se deriva de la
+revisión `devuelve` vigente del último recibo. También las notas de la celda.
 
 Los lectores (lanzables, check, barrido, tablero) pasan por `inbox._filas_status`,
 que sustituye la celda derivada por este resultado. `marcar` rechaza los derivados
@@ -51,6 +52,7 @@ CONOCIDOS = tuple(sorted(DERIVADOS + MANUALES, key=len, reverse=True))
 CON_NOTA = {"dropped"}
 MOTIVOS = {"closed": "entrega en origin/main",
            "reported": "PR registrada abierta en el recibo",
+           "returned": "revisión devuelta del recibo vigente",
            "in progress": "pedido vivo o entrega sin integrar",
            "pending": "sin pedido vivo ni entrega en main"}
 MAX_CELDA = 200
@@ -341,10 +343,12 @@ def estado_derivado(ticket: str, gr: str, root: str | None = None, indice=None,
     """Único cálculo del estado, desde recibos y `origin/main`: in progress si
     pedido vivo o entrega sin integrar sin PR; reported si PR abierta; closed si
     última parte en main; pending si nada. `deferred`/`dropped` finales a mano;
-    `returned` caduca y se deriva igual que cualquier fila.
+    `returned` caduca y se deriva igual que cualquier fila, además de salir de la
+    revisión `devuelve` vigente del último recibo (sin pedido de corrección vivo).
     """
     import wake_nucleo  # perezoso: el predicado de vida vive en el núcleo
     import inbox  # perezoso: inbox importa status vía _filas_status
+    from dw import revision as revision_mod  # perezoso: un solo predicado de vigencia
 
     if celda is None:  # llamada aislada: no hay lector que traiga la celda
         filas = _filas_derivadas(gmod.raiz_gestion(gr), ticket)
@@ -375,6 +379,11 @@ def estado_derivado(ticket: str, gr: str, root: str | None = None, indice=None,
     if entregas:
         vigente = entregas[-1][1]
         puesto = en_main(vigente)
+        revision = vigente.get("revision")
+        if (not puesto and isinstance(revision, dict)
+                and revision.get("veredicto") == "devuelve"
+                and revision_mod.vigente(vigente)):
+            return "returned"
         if not puesto and "pr" not in vigente:
             return "in progress"
         if not puesto and "pr" in vigente:
