@@ -1,12 +1,6 @@
 #!/usr/bin/env python3
-"""Un solo lector del estado del pedido (paso 7 de §4.4).
-
-`estado(root, pedido)` deriva la máquina de estados de las mismas fuentes que
-antes reconstruían los cinco lectores de flujo: la cola de lanzamientos, el log de
-lanzamientos, la cola del gate, el recibo (vía `dw.nucleo.recibos`, el lector
-único de RECIBO-UN-LECTOR) y las aprobaciones. Los lectores solo preguntan y
-interpretan con `vivo`/`abierto`; ninguno vuelve a abrir esas fuentes.
-"""
+"""Un solo lector: el recibo manda desde que se encola; sin él, migración.
+Los cinco lectores preguntan y traducen con `vivo`/`abierto`."""
 from __future__ import annotations
 
 import glob
@@ -38,10 +32,7 @@ _LEGADO = frozenset({"vivo", "desconocido"})
 
 _SUFIJOS = (".json", ".json.claim", ".json.blocked", ".json.discarded")
 
-# Una evaluación lee cada recibo una sola vez. El sello es de CADA archivo:
-# el mtime del directorio no cambia al SOBRESCRIBIR un recibo y eso ocultaba
-# señales nuevas como `linea_integrada`. `dw.nucleo.recibos` sigue siendo el
-# único que abre los archivos; aquí solo se hace stat.
+# Un sello por recibo (mtime y tamaño); `dw.nucleo.recibos` es el único lector.
 _recibos_por_sello: dict = {}
 
 
@@ -147,21 +138,19 @@ def _firmado(root: str, pr) -> bool:
 
 def estado(root: str, pedido, *, recibo=None, puerto=None, pedidos=None,
            db_path=None, desconocidos=None) -> str:
-    """Uno de `ESTADOS`. `desconocidos`, si se pasa, recibe los ids sin observación.
+    """Uno de `ESTADOS`. El recibo manda; `desconocidos` recibe los ids sin ver.
 
-    Los parámetros opcionales son los dobles y la foto que ya traían los
-    lectores: el motor decide, el lector no vuelve a mirar las fuentes.
+    Los opcionales son los dobles y la foto que ya traían los lectores.
     """
     entry = _entrada(root, pedido)
     pid, ticket, sit, sid = (entry.get("id"), entry.get("ticket"),
                              entry.get("status"), entry.get("session"))
-    en_cola = _en_cola(root, pid, ticket)
-    if en_cola:
-        return en_cola
-
     datos = _recibo(root, pid, ticket, recibo)
     if datos is not None:
         sit = datos.get("status")
+        # MOTOR-RECIBO-UNICO: nace encolado y cubre hasta cerrado, sin sufijos.
+        if sit in ("encolado", "bloqueado", "lanzado", "en_gate", "sin_entrega"):
+            return sit
         if sit == "closed":
             return "cerrado"
         if sit in nucleo.SIN_ENTREGA:
@@ -176,6 +165,15 @@ def estado(root: str, pedido, *, recibo=None, puerto=None, pedidos=None,
         if datos.get("linea_integrada"):
             return "integrado"
         return "registrado" if pr else "entregado"
+
+    # MIGRACIÓN (borrar 2026-12-31): sin recibo, el primer `transicionar`
+    # materializa el pedido en vuelo; luego esta rama se retira.
+    en_cola = _en_cola(root, pid, ticket)
+    if en_cola:
+        if en_cola == "encolado" and any(e.get("id") == pid
+                                         for e in nucleo.launch_records(root)):
+            return "lanzado"  # el registro de lanzamiento manda sobre el sufijo
+        return en_cola
 
     if sit not in nucleo.FINAL and _en_gate(root, pid, ticket, pedidos):
         return "en_gate"

@@ -1,10 +1,8 @@
-"""Cola visible de gates: encolar sin bloquear y lanzar el drenador único, por prioridad.
+"""Cola visible de gates: encolar sin bloquear y lanzar el drenador único.
 
-`entregar`, `registrar-pr` y el regate de `mergear` encolan en `<gestion>/.sesiones/
-gate-cola.jsonl` y vuelven; cada pedido corre en su hijo y el padre cosecha el
-veredicto sin barrera por lotes. `NIVEL` es la única tabla de prioridad, sin
-duplicados por (sha, etapa) vivo. Entrega y registro corren la selección sobre
-el head exacto; la completa va en mergear. Turno único: una completa por árbol.
+`entregar`, `registrar-pr` y `mergear` encolan en `<gestion>/.sesiones/gate-cola.jsonl`;
+cada pedido corre en su hijo. `NIVEL` es la única tabla de prioridad. Entrega y
+registro corren la selección sobre el head exacto; la completa va en mergear.
 """
 from __future__ import annotations
 
@@ -14,7 +12,8 @@ import fcntl
 import fnmatch
 import gestion as _g
 import gate_transitorio
-from dw import base_roja, gate_estado
+from dw import base_roja, gate_estado, nucleo
+from dw.transicion import transicionar
 import install
 import json
 import motor, ruteo
@@ -39,9 +38,8 @@ BLOQUEO = "gate-cola.lock"
 DRENADOR = "gate-drenador.lock"
 MENSAJE_DRENADOR = "la cola la drena el worker {pid}; se encola y listo"
 
-# GATE-COLA disposicion 3: la prioridad es una sola tabla en un solo lugar.
-# merge de PR con las dos firmas > registro de PR > entrega. El post-merge se
-# borró (GATE-DOS-NIVELES): `encolar` rechaza el tipo desconocido.
+# GATE-COLA disposicion 3: prioridad única; merge > registro > entrega. La
+# completa se borró (GATE-DOS-NIVELES): `encolar` rechaza el tipo desconocido.
 NIVEL = {"merge": 0, "registro": 1, "entrega": 2}
 
 # Estados con trabajo pendiente o en curso; el resto es terminal.
@@ -121,10 +119,7 @@ def encolar(project: str, *, sha: str, tipo: str, ticket: str | None = None,
             pr: int | None = None, clase: str = "mejora",
             quien: str | None = None, etapa: str | None = None,
             gate_base: str | None = None, **carga) -> dict:
-    """Encola y vuelve; (sha, etapa) vivo devuelve el existente. `carga` lleva
-    root/request_id/linea/db_path/observado. Una entrega nueva retira del mismo
-    ticket a la anterior (aunque la pidiera otro PM): el ticket es la clave.
-    """
+    """Encola y vuelve; (sha, etapa) vivo devuelve el existente; el ticket manda."""
     if carga.get("root"): abs_root = _g.buzon(carga["root"]); carga["root"] = carga["root"] if os.path.isabs(carga["root"]) else abs_root
     if tipo not in NIVEL:
         raise ValueError(f"tipo de gate desconocido: {tipo!r}")
@@ -154,6 +149,9 @@ def encolar(project: str, *, sha: str, tipo: str, ticket: str | None = None,
         pedidos.append(pedido)
         _escribir(gest, pedidos)
     _despertar(gest)
+    if (tipo == "entrega" and carga.get("root") and carga.get("request_id")
+            and nucleo.receipt(carga["root"], carga["request_id"]).exists()):
+        transicionar(carga["root"], carga["request_id"], "en_gate")
     return pedido
 
 
@@ -493,7 +491,10 @@ def soltar_turno() -> None:
 
 def _avisar(root: str, pedido: dict, estado: str, sha: str,
             causa: str = "") -> str | None:
-    """Un aviso por hecho: el cuerpo es `linea_estado` (un solo formateador)."""
+    """Un aviso por hecho y la vuelta al dev si el gate de entrega salió rojo."""
+    if estado != "ok" and pedido.get("tipo") == "entrega" and pedido.get("request_id"):
+        try: transicionar(root, pedido["request_id"], "lanzado")
+        except ValueError: pass  # recibo ajeno o ya materializado: no es este gate
     if estado == "ok" and pedido.get("tipo") == "registro" and not pedido.get("excepcion"): return None  # AVISO-ACCIONABLE; PM-DESPIERTA: el dev ya salió al entregar
     if estado == "rojo-base": return base_roja.aviso_pm(pedido, sha)  # un solo aviso por (PM, SHA de main)
     if pedido.get("tipo") == "merge" and estado != "ok": return None  # el [bloqueo] ya lo avisó
@@ -513,8 +514,7 @@ def _avisar(root: str, pedido: dict, estado: str, sha: str,
             clase = "estado" if pedido.get("tipo") == "merge" and buzon == roles.po(root) else "resultado" if pedido.get("tipo") == "entrega" else "tecnico"
             resultado = ruteo.enviar(root, clase, "gate-cola", texto, pm=pedido.get("quien") if clase != "estado" else None, ticket=pedido.get("id"), pr=pedido.get("pr"), objeto=pedido.get("ticket") or pedido.get("id"), head=pedido.get("sha")) or resultado
         except Exception as exc:
-            print(f"aviso: no se pudo avisar a {buzon} del gate {pedido['id']}: {exc}",
-                  file=sys.stderr)
+            print(f"aviso: no se pudo avisar a {buzon} del gate {pedido['id']}: {exc}", file=sys.stderr)
     return resultado
 
 

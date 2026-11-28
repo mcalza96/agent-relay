@@ -40,13 +40,10 @@ import roles, ruteo  # noqa: E402
 import wake_nucleo  # noqa: E402
 import tick_plazo  # noqa: E402
 from tick_plazo import _json_acotado  # noqa: E402,F401  (lo usa el adapter vía núcleo)
+from dw.transicion import transicionar  # noqa: E402
 
-# El núcleo se registra a sí mismo bajo el nombre canónico que `wake_nucleo`
-# usa para pedir el puerto. Así, cargue este archivo como `lanzar`, como
-# `lanzar_nucleo` (adapter de opencode) o con cualquier otro nombre,
-# `from lanzar import _puerto` ve SIEMPRE esta copia configurada: no puede
-# aparecer una segunda copia de scripts/lanzar.py sin configurar
-# (TICK-MODULO-UNICO). Ningún adapter necesita inyectar `sys.modules`.
+# TICK-MODULO-UNICO: el núcleo se registra como `lanzar` para que cualquier
+# nombre de carga vea esta copia y no aparezca otra sin configurar.
 sys.modules["lanzar"] = sys.modules[__name__]
 
 MAX_GLOBAL = wake_nucleo.MAX_GLOBAL  # un solo tope, definido en el nucleo
@@ -221,6 +218,7 @@ def _record_session(root: str, entry: dict, sid: str) -> str:
     # También se llama desde la reconciliación: el registro por pedido es idempotente.
     with inbox.launch_lock(root):
         _record_session_locked(root, entry, sid)
+    transicionar(root, entry["id"], "lanzado")  # tomar el pedido
     return sid
 
 
@@ -277,15 +275,14 @@ def try_launch_one(root: str, binario: str | None = None, runner=None, db_path: 
         puede, _razon = wake_nucleo.puede_lanzar(gestion, tope=MAX_GLOBAL,
                                                   vivos_local=gcount, db_path=db_path)
         if not puede:
-            # El tope lleno salía sin rastro: el diagnóstico del 2026-11-23
-            # tomó media hora. Anota el conteo y los «desconocido» que lo
-            # inflan, una sola vez mientras el conteo no cambie.
+            # Tope lleno sin rastro (2026-11-23): anota el conteo y los desconocidos.
             desconocidos = sum(
                 1 for e in active
                 if wake_nucleo.estado_pedido(e, root, db_path) == "desconocido")
             _tick_cupo_lleno(root, gcount, desconocidos)
             return None
         entry = None
+        cambios = []  # fuera del candado: transicionar lo retoma
         for candidate in _load_queue(root):
             if paused and candidate.get("pm") != paused["owner"]:
                 continue
@@ -297,8 +294,7 @@ def try_launch_one(root: str, binario: str | None = None, runner=None, db_path: 
                     cuota_vista.add(nombre)
                     _tick_skip(root, f"cuota {nombre} agotada; se omite el harness")
                 continue
-            # Un solo bloque de rechazo: cada guardia calcula `error` y el
-            # bloque de abajo marca, escribe y avisa una sola vez.
+            # Un solo bloque de rechazo: marca, escribe y avisa una vez.
             error = None
             try:
                 _puerto(candidate, root)
@@ -306,9 +302,8 @@ def try_launch_one(root: str, binario: str | None = None, runner=None, db_path: 
                 error = (f"harness desconocido {candidate.get('harness')!r}: {exc}; "
                          "reencola el pedido sin harness o con uno que tenga puerto")
             if error is None:
-                # LANZAR-SIN-GUARD: un harness sin GUARD no lanza devs, antes de
-                # crear el worktree: queda blocked y avisa al PM (misma forma que
-                # el harness desconocido de arriba). El de la config no cambia.
+                # LANZAR-SIN-GUARD: sin GUARD queda blocked y avisa, igual que
+                # un harness desconocido; el de la config no cambia.
                 error = (_rechazo_sin_guard(candidate.get("harness") or nombre,
                                             candidate.get("project") or project)
                          or wake_nucleo._rechazo_entrega_en_cola(root, candidate, gestion))
@@ -326,17 +321,20 @@ def try_launch_one(root: str, binario: str | None = None, runner=None, db_path: 
                     candidate.update(status="blocked", error=error)
                     inbox.write_request(candidate["_path"], candidate)
                     _notify_launch_error(root, candidate, error)
+                    cambios.append((candidate, "bloqueado"))
                 continue
             entry = candidate
+            if entry.get("status") == "blocked": cambios.append((entry, "encolado"))
             break
-        if entry is None:
-            return None
-        claimed = entry["_path"] + ".claim"
-        entry.update(status="launching", launcher_pid=os.getpid(),
-                     title=f"dev {entry['ticket']} [{entry['id']}]")
-        inbox.write_request(entry["_path"], entry)
-        os.rename(entry["_path"], claimed)
-        entry["_path"] = claimed
+        if entry is not None:
+            claimed = entry["_path"] + ".claim"
+            entry.update(status="launching", launcher_pid=os.getpid(),
+                         title=f"dev {entry['ticket']} [{entry['id']}]")
+            inbox.write_request(entry["_path"], entry)
+            os.rename(entry["_path"], claimed)
+            entry["_path"] = claimed
+    for pedido, estado in cambios: transicionar(root, pedido["id"], estado)
+    if entry is None: return None
     _reap_failed(root, db_path)
     return _launch_entry(root, entry, binario, runner, db_path)
 
@@ -598,8 +596,7 @@ def _notify_launch_error(root: str, entry: dict, msg: str) -> None:
 def _reap_failed(root: str, db_path: str | None = None) -> None:
     """Si una sesión activa terminó failed sin mandar buzón, avisa al PM."""
     entries = tick_plazo._leer_log_acotado(log_path(root))
-    # dedup by checking inbox/.lanzar/.failed sentinel
-    failed_mark = os.path.join(qdir_of(root), ".failed")
+    failed_mark = os.path.join(qdir_of(root), ".failed")  # dedup
     seen = set()
     if os.path.exists(failed_mark):
         try:
@@ -615,6 +612,8 @@ def _reap_failed(root: str, db_path: str | None = None) -> None:
                           "_is_session_failed", None)
         err = fallida(sid, db_path) if fallida is not None else None
         if err:
+            try: transicionar(root, e["id"], "sin_entrega")
+            except (ValueError, KeyError): pass  # ya entregó o no tiene recibo
             ruteo.enviar(root, "resultado", "lanzador", f"[bloqueo] {e.get('ticket')} dev {sid} murió sin reportar: {err}", pm=e.get("pm"), ticket=e.get("ticket"))
             seen.add(sid)
     if seen:

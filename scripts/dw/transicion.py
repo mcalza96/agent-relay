@@ -21,7 +21,7 @@ import json
 import os
 import threading
 
-from .nucleo import receipt
+from .nucleo import LANZAR_DIR, receipt
 
 _lock_hilo = threading.local()
 
@@ -46,15 +46,23 @@ def launch_lock_unico(root: str):
             _lock_hilo.activo = False
 
 
-# de -> {a: condición}. `None` es la entrega inicial (todavía sin recibo).
-# `None` como `a` significa "solo datos" (pr, preview, reubicación, integra en
-# línea): no cambia el estado pero también pasa por el único escritor.
+# de -> {a: condición}. `None` es el pedido sin recibo (MOTOR-RECIBO-UNICO:
+# ahora nace aquí `encolado`; `delivered` sigue por si llega una entrega sin
+# pasar por la cola). `None` como `a` es "solo datos": no cambia el estado.
 TABLA = {
-    None: {"delivered": None, "descartado": None, "closed": "sin_merge"},
+    None: {"encolado": None, "delivered": None, "descartado": None,
+           "closed": "sin_merge"},
+    "encolado": {"bloqueado": None, "lanzado": None, "descartado": None,
+                 "sin_entrega": None},
+    "bloqueado": {"encolado": None, "descartado": None, "sin_entrega": None},
+    "lanzado": {"en_gate": None, "sin_entrega": None, "descartado": None},
+    "en_gate": {"lanzado": None, "delivered": None, "descartado": None,
+                "sin_entrega": None},
     "delivered": {"delivered": None, "verified": None, "superseded": None,
                   "descartado": None, "closed": "sin_merge"},
     "verified": {"verified": None, "closed": "retiro", "descartado": None},
     "superseded": {"descartado": None, "closed": "sin_merge"},
+    "sin_entrega": {},
     "closed": {},
     "descartado": {},
 }
@@ -97,6 +105,14 @@ def transicionar(root: str, id: str, a: str | None = None, **datos):
     path = datos.pop("_path", None) or receipt(root, id)
     with inbox.launch_lock(root):
         vigente = json.loads(path.read_text()) if path.exists() else {}
+        if not vigente:  # MIGRACIÓN (borrar 2026-12-31): materializa el vuelo
+            cola = os.path.join(root, LANZAR_DIR, id + ".json")
+            if any(os.path.exists(cola + s) for s in ("", ".claim", ".blocked", ".discarded")):
+                from . import estado as _estado
+                previo = _estado.estado(root, id)
+                permitido = a is None or TABLA.get(previo, {}).get(a, False) is not False
+                if permitido and previo in TABLA and previo not in _TERMINALES:
+                    vigente["status"] = previo
         if esperado is not None and vigente != esperado:
             raise ValueError(cambio)
         vigente.setdefault("id", id)
