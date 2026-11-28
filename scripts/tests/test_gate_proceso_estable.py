@@ -143,6 +143,7 @@ with open(os.path.join(ses, "gate-resultado-" + sys.argv[3] + ".json"), "w") as 
         # `instantanea`, no la de tests/__init__.py (que no es checkout).
         with mock.patch.object(gate_cola, "__file__", str(scripts / "gate_cola.py")), \
              mock.patch.object(gate_cola, "_HEAD_SKILL_IMPORT", sha_a), \
+             mock.patch.object(gate_cola, "_head_skill_instalada", lambda: sha_a), \
              mock.patch.object(skill_al_dia, "_skill_dir", return_value=str(skill)):
             hilo = threading.Thread(target=correr)
             hilo.start()

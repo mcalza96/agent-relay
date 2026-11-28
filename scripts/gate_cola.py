@@ -17,7 +17,7 @@ import gate_transitorio
 from dw import base_roja, gate_estado
 import install
 import json
-import motor, ruteo
+import drenaje_fondo, motor, ruteo
 import os
 import signal
 import skill_al_dia
@@ -168,7 +168,6 @@ def _matar(pid):
 
 def _despertar(gestion: str) -> None:
     """DRENADOR-POR-EVENTO: encolar asegura ya el drenador (misma primitiva)."""
-    import drenaje_fondo
     drenaje_fondo.despertar(gestion)
 
 
@@ -737,8 +736,8 @@ def _ejecutar_medido(pedido: dict) -> tuple:
         return _ejecutar(pedido)
 
 
-# FONDO-RECARGA (R2): foto del HEAD al importar; `drenar` la compara antes de
-# cada lote, sin execv ni recarga a mitad de un gate (launchd relanza en <=120 s).
+# FONDO-RECARGA (R2): la foto del import sirve al relevo; el sha del hijo lo
+# decide `drenaje_fondo.head_hijo`, sin execv ni recarga a mitad de un gate.
 def _head_skill_instalada() -> str | None:
     """HEAD de la skill instalada desde `.git/HEAD`, sin lanzar git."""
     try:
@@ -761,7 +760,7 @@ _HEAD_SKILL_IMPORT = _head_skill_instalada()
 
 def _correr_hijo(gestion: str, pedido: dict) -> tuple:
     """Lanza `ejecutar <gestion> <id>` y cosecha (estado, detalle); nunca corre la suite."""
-    ruta, motivo, usar = skill_al_dia.instantanea(_HEAD_SKILL_IMPORT)
+    ruta, motivo, usar = skill_al_dia.instantanea(drenaje_fondo.head_hijo())
     script = os.path.join(ruta, "scripts", os.path.basename(__file__)) if ruta else os.path.abspath(__file__)
     with usar:  # la instantánea no se poda mientras este hijo la usa
         proc = subprocess.Popen([sys.executable, script, "ejecutar", gestion, pedido["id"]],
