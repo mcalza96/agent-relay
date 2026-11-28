@@ -20,6 +20,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from core.layout import LAYERS  # noqa: E402 -- paquetes que viajan en el pyz
 import relay  # noqa: E402 -- exige python3 >= mínimo antes de construir
 
 MAIN_SHIM = ('import sys as _sys\n'
@@ -53,7 +54,11 @@ def prepara(repo: Path) -> tuple[str, str]:
 
 
 def vuelca_commit(repo: Path, etapa: Path) -> None:
-    """Copia scripts/*.py y scripts/dw/*.py del commit exacto a etapa (sin tests/, sin suciedad)."""
+    """Copia del commit exacto la raíz, `dw/` y todo paquete de `LAYERS`.
+
+    No entran tests/ ni suciedad: la etapa sale de `git archive HEAD`.
+    """
+    permitidas = set(LAYERS) | {"dw"}
     r = subprocess.run(["git", "archive", "HEAD", "--", "scripts"],
                        cwd=str(repo), capture_output=True, timeout=120)
     if r.returncode != 0:
@@ -63,19 +68,17 @@ def vuelca_commit(repo: Path, etapa: Path) -> None:
             if not miembro.name.startswith("scripts/"):
                 continue
             base = miembro.name[len("scripts/"):]
-            if not miembro.isfile():
+            if not miembro.isfile() or not base.endswith(".py"):
                 continue
-            if "/" not in base:
-                if not base.endswith(".py"):
-                    continue
+            partes = base.split("/")
+            if len(partes) == 1:
                 destino = etapa / base
             else:
-                partes = base.split("/")
-                if len(partes) != 2 or partes[0] != "dw" or not partes[1].endswith(".py"):
+                if partes[0] not in permitidas:
                     continue
-                destino = etapa / "dw" / partes[1]
-            if destino.parent != etapa and destino.parent != etapa / "dw":
-                continue
+                if any(p.startswith(".") or p == "__pycache__" for p in partes[1:]):
+                    continue
+                destino = etapa.joinpath(*partes)
             destino.parent.mkdir(parents=True, exist_ok=True)
             extraido = tf.extractfile(miembro)
             if extraido is None:
