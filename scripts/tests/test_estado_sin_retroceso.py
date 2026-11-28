@@ -3,8 +3,9 @@
 Candados: con el `estado_derivado` de 1d9e0ea sobre recibos
 [closed en main, descartado] el gate da rojo; con el de main, verde.
 `--estado-ok` deja pasar y queda en la fila; la gestión vacía registra 0
-comparados. Sin red: el código de cada ref se materializa en dobles locales y
-el gate corre con dobles (no se corre la suite ni se toca la gestión real).
+comparados. Los candados históricos materializan los refs con dobles; los de la
+enmienda M-1391 usan `git` real sobre un árbol con config. Ninguno toca la
+gestión real ni corre la suite completa.
 """
 from __future__ import annotations
 
@@ -310,6 +311,91 @@ class EstadoSinRetrocesoTest(unittest.TestCase):
         self.assertEqual(guardado["estado_ok"], "OK del PO M-1: x")
         self.assertEqual(guardado["estado_ok_firma"],
                          {"buzon": "PM-x", "harness": "claude", "sesion": "ses-1"})
+
+
+@integracion
+@lento('git real y dos subprocesos: el hijo ancla la config por __file__, no por cwd')
+class EstadoSinRetrocesoArbolRealTest(unittest.TestCase):
+    """Enmienda M-1391: sin dobles de `_codigo_ref`, árbol real y config del proyecto."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        base = Path(self.tmp.name)
+        self.gestion = base / "gestion"
+        self.root = self.gestion / "inbox"
+        (self.root / ".lanzar").mkdir(parents=True)
+        (self.gestion / "epic-x").mkdir(parents=True)
+        (self.gestion / "epic-x" / "STATUS.md").write_text(
+            CABECERA + FILA, encoding="utf-8")
+        # Sin `session` el hijo nunca llega a `devs_procesados` y no importa
+        # `lanzar`: el bug de config quedaría sin ejercitar.
+        (self.root / ".lanzar" / "log").write_text(
+            json.dumps({"id": "G-1", "ticket": "FRONTERA-UNICA",
+                        "session": "ses-1",
+                        "ts": "2026-11-28T00:00:00+00:00"}) + "\n",
+            encoding="utf-8")
+        # El pedido se cuenta en el paralelo: en el padre se decide rápido;
+        # el hijo sí recorre el predicado real y necesita la config del árbol.
+        parche = mock.patch.object(wake_nucleo, "estado_pedido",
+                                   return_value="desconocido")
+        self.entrar = contextlib.ExitStack()
+        self.addCleanup(self.entrar.close)
+        self.entrar.enter_context(parche)
+
+    def _git(self, *args):
+        res = subprocess.run(["git", "-C", self.proyecto, *args],
+                             capture_output=True, text=True, check=True)
+        return res.stdout.strip()
+
+    def _repo(self, *, roto: bool = False) -> str:
+        """Repo git temporal con `scripts/` real y la config del proyecto."""
+        self.proyecto = os.path.join(self.tmp.name, "app")
+        ignora = shutil.ignore_patterns("__pycache__", "*.pyc")
+        shutil.copytree(ORIGEN, os.path.join(self.proyecto, "scripts"),
+                        ignore=ignora)
+        shutil.copytree(ORIGEN.parent / "adapters",
+                        os.path.join(self.proyecto, "adapters"), ignore=ignora)
+        cfg = Path(self.proyecto) / ".agent-relay"
+        cfg.mkdir()
+        shutil.copy2(ORIGEN.parent / ".agent-relay" / "proyecto.toml",
+                     cfg / "proyecto.toml")
+        if roto:
+            ruta = Path(self.proyecto) / "scripts" / "status.py"
+            fuente = ruta.read_text(encoding="utf-8")
+            ancla = "    import wake_nucleo  # perezoso: el predicado de vida vive en el núcleo\n"
+            self.assertIn(ancla, fuente)
+            ruta.write_text(
+                fuente.replace(
+                    ancla,
+                    "    raise RuntimeError('RUIDO-' * 60 + 'MARCA-ULTIMA-LINEA')\n" + ancla,
+                    1), encoding="utf-8")
+        self._git("init", "-q")
+        self._git("config", "user.email", "t@t.cl")
+        self._git("config", "user.name", "T")
+        self._git("add", "-A")
+        self._git("commit", "-qm", "arbol real")
+        self.sha = self._git("rev-parse", "HEAD")
+        return self.proyecto
+
+    def test_sin_doble_sobre_repo_temporal(self):
+        project = self._repo()
+        estado, nota = status.frenar(project, self.sha, str(self.root), self.sha, None)
+        self.assertEqual(estado, "ok", nota)
+        self.assertIn("comparados=1 retrocedidos=0", nota)
+        # El materializador trae el árbol completo: la config vive fuera de scripts/.
+        codigo = status._codigo_ref(project, self.sha,
+                                    os.path.join(self.tmp.name, "extraido"))
+        self.assertTrue(os.path.isfile(
+            os.path.join(os.path.dirname(codigo), ".agent-relay", "proyecto.toml")))
+
+    def test_hijo_que_revienta_nota_infra(self):
+        project = self._repo(roto=True)
+        estado, nota = status.frenar(project, self.sha, str(self.root), self.sha, None)
+        self.assertEqual(estado, "error", nota)
+        self.assertIn("ESTADO-SIN-RETROCESO-ERROR", nota)
+        self.assertIn("MARCA-ULTIMA-LINEA", nota)  # última línea, no stderr[:300]
+        self.assertNotIn("repite con --estado-ok", nota)  # no es retroceso real
 
 
 if __name__ == "__main__":
