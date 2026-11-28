@@ -57,11 +57,18 @@ async function quien(
   }
 }
 
-// El evento puede no traer id (session.start, classic.SessionStart): cae a la
-// variable CLAUDE_CODE_SESSION_ID del entorno de la sesión.
+// El evento puede no traer id (session.start, classic.SessionStart). Orden:
+// id del evento, `$.session.id()` y, como último respaldo, la variable
+// CLAUDE_CODE_SESSION_ID (en el proceso principal de Claude Code no existe).
 async function idSesion($: any, e: any): Promise<string | undefined> {
   const delEvento = [e?.sessionId, e?.session_id].find(x => typeof x === 'string' && x)
   if (delEvento) return delEvento as string
+  try {
+    const api = (await $.session.id())?.trim?.()
+    if (api) return api
+  } catch {
+    // sin id de API: sigue al respaldo del entorno
+  }
   return (await $.env.get('CLAUDE_CODE_SESSION_ID'))?.trim() || undefined
 }
 

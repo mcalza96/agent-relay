@@ -9,6 +9,8 @@ Candados (rojos sin el fix):
 1. `asegurar` lanza el consumidor con un cwd distinto del cwd del llamador.
 2. El reap del worktree del dev no alcanza al drenador ni al hijo del gate:
    la tabla pid→cwd se arma con lo que capturan los dobles de `Popen`.
+3. `despertar` sube la generación en la raíz de gestión que lee el `correr` del
+   drenador: el log registra «tomó g=1», no «tomó g=0».
 """
 import contextlib
 import os
@@ -19,9 +21,12 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import barrido  # noqa: E402
 import consumidor  # noqa: E402
+import drenaje_fondo  # noqa: E402
 import gate_cola  # noqa: E402
 import gestion  # noqa: E402
+import harness  # noqa: E402
 import wake_nucleo  # noqa: E402
 
 
@@ -100,6 +105,31 @@ class CwdNeutroTest(unittest.TestCase):
                 matar=lambda pid, sig: matados.append(pid))
         self.assertEqual(res["terminados"], [], f"reap alcanzó procesos fuera del worktree: {res}")
         self.assertEqual(matados, [], f"reap mató procesos fuera del worktree: {matados}")
+
+    def test_3_despertar_y_drenar_leen_la_misma_generacion(self):
+        """Una sola raíz: `despertar` sube g=1 y el `correr` del drenador lo lee."""
+        gest, ses = str(self.gest), gate_cola._sesiones(str(self.gest))
+        log = os.path.join(ses, "gate-drenador.log")
+        with mock.patch.object(gestion, "en_suite", return_value=False), \
+             mock.patch.object(harness, "sesion_actual", return_value=None):
+            drenaje_fondo.despertar(gest, popen=lambda *a, **k: None)
+        # `drenar` sin gates: se dobla `correr` para capturar la raíz que les pasa.
+        raices = []
+        with mock.patch.object(consumidor, "correr",
+                               side_effect=lambda nombre, raiz, trabajar, **kw: raices.append(raiz)), \
+             mock.patch.object(gate_cola.skill_al_dia, "senales", return_value=lambda: None), \
+             mock.patch.object(drenaje_fondo, "relevar", return_value=False), \
+             mock.patch.object(barrido, "muestrear", return_value=None):
+            gate_cola.drenar([gest])
+        consumidor.correr(
+            "gate-drenador", raices[0], lambda: consumidor.NO_CORRI,
+            relanzar=lambda: None,
+            ruta_candado=os.path.join(ses, "gate-drenador.lock"),
+            log=log)
+        self.assertIn("tomó g=1", Path(log).read_text(encoding="utf-8"))
+        self.assertEqual(raices, [ses], "drenar no lee la generación donde escribe despertar")
+        gen = Path(consumidor.ruta(ses, "gate-drenador", "gen"))
+        self.assertEqual(gen.read_text(encoding="utf-8").strip(), "1")
 
 
 if __name__ == "__main__":
