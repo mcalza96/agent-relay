@@ -381,7 +381,7 @@ def instantanea(sha):
     """
     try:
         if not sha:
-            raise ValueError("sin HEAD de skill al importar")
+            raise ValueError("sin HEAD de skill instalada")
         if _es_binario():
             raise ValueError("modo binario (relay.pyz)")
         skill = _skill_dir()
