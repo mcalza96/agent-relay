@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from unittest import mock
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -109,14 +110,16 @@ class RepartoTest(unittest.TestCase):
 
 class CargaWorkersTest(unittest.TestCase):
     def test_workers_es_min_4_y_p_cores_libres(self):
-        self.assertEqual(carga.workers(nucleos=4, carga={"carga_1m": 1.3}, suites=0), 3)
-        self.assertEqual(carga.workers(nucleos=8, carga={"carga_1m": 0.0}, suites=0), 4)
+        self.assertEqual(carga.workers(nucleos=4, carga={"carga_1m": 1.3}), 3)
+        self.assertEqual(carga.workers(nucleos=8, carga={"carga_1m": 0.0}), 4)
 
-    def test_workers_es_1_si_hay_otro_gate(self):
-        self.assertEqual(carga.workers(nucleos=8, carga={"carga_1m": 0.0}, suites=1), 1)
+    def test_workers_es_4_si_el_unico_trabajo_corriendo_es_el_que_pregunta(self):
+        with mock.patch.object(carga, "_suites", return_value=1):
+            self.assertEqual(carga.workers("/tmp/x/inbox", nucleos=8,
+                                           carga={"carga_1m": 0.0}), 4)
 
     def test_workers_es_1_si_no_quedan_nucleos(self):
-        self.assertEqual(carga.workers(nucleos=4, carga={"carga_1m": 4.0}, suites=0), 1)
+        self.assertEqual(carga.workers(nucleos=4, carga={"carga_1m": 4.0}), 1)
 
 
 @integracion
