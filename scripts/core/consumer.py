@@ -9,8 +9,12 @@ import contextlib, fcntl, json, os, subprocess, sys, tempfile, time
 from datetime import datetime
 
 from pid_vivo import pid_vivo
+from core.paths import DEV_MARKER
 
 TOPE, NO_CORRI = 3, object()
+
+# Código que está corriendo: punto único para las guardas de worktree de dev.
+_CODIGO = os.path.abspath(__file__)
 
 
 def raiz_absoluta(raiz):
@@ -53,6 +57,59 @@ def ruta(raiz, nombre, ext):
     base = os.path.join(raiz, ".consumidores")
     _crear_hoja(base)
     return os.path.join(base, f"{nombre}.{ext}")
+
+
+def worktree_de_dev(ruta) -> str | None:
+    """Raíz del worktree de dev que contiene `ruta`, o None.
+
+    Sube hasta el primer `.git`. Solo si es archivo `gitdir: X` y `X` trae la
+    ficha de dev es worktree; un checkout normal (`.git` directorio) no lo es.
+    Sin git ni subprocesos: solo lectura de archivos.
+    """
+    try:
+        actual = os.path.realpath(os.path.abspath(os.fspath(ruta)))
+    except (TypeError, ValueError, OSError):
+        return None
+    while True:
+        git = os.path.join(actual, ".git")
+        if os.path.isfile(git):
+            try:
+                with open(git, encoding="utf-8") as f:
+                    primera = f.readline().strip()
+            except OSError:
+                return None
+            if not primera.startswith("gitdir:"):
+                return None
+            gd = primera[len("gitdir:"):].strip()
+            if not gd:
+                return None
+            if not os.path.isabs(gd):
+                gd = os.path.join(actual, gd)
+            return actual if os.path.isfile(
+                os.path.join(os.path.realpath(gd), DEV_MARKER)) else None
+        padre = os.path.dirname(actual)
+        if padre == actual:
+            return None
+        actual = padre
+
+
+def negar_desde_dev(nombre, raiz, codigo=None) -> str | None:
+    """Motivo por el que un consumidor se niega a correr código de dev.
+
+    Bajo la suite no niega: los tests que el dev corre desde su worktree no
+    cambian. Fuera de ella, `codigo` (por omisión el código en curso) dentro de
+    un worktree de dev se anota en el log del consumidor y se devuelve.
+    """
+    import gestion
+    codigo = _CODIGO if codigo is None else codigo
+    if gestion.en_suite():
+        return None
+    wt = worktree_de_dev(codigo)
+    if wt is None:
+        return None
+    motivo = f"negado: código de worktree de dev {wt}"
+    _linea(ruta(raiz, nombre, "log"), motivo)
+    return motivo
 
 
 def ruta_plazo(raiz, nombre, ruta_candado=None):
@@ -230,6 +287,8 @@ def asegurar(nombre, raiz, argv, *, log=None, env=None, popen=None, ruta_candado
     import gestion  # único guard para lanzar consumidores en el núcleo
     g = _numero(ruta(raiz, nombre, "gen"), 1)
     log = log or ruta(raiz, nombre, "log")
+    if len(argv) > 1 and negar_desde_dev(nombre, raiz, argv[1]):
+        return
     if gestion.en_suite(): return
     if nombre != "despertar":  # DESPERTAR-PENDIENTE: el evento retoma, best-effort
         with contextlib.suppress(Exception, SystemExit):
@@ -258,6 +317,8 @@ def correr(nombre, raiz, trabajar, *, relanzar, tope=TOPE, ruta_candado=None, lo
     raiz = _raiz_validada(raiz)
     if raiz is None: return None
     log = log or ruta(raiz, nombre, "log")
+    if negar_desde_dev(nombre, raiz):
+        return None
     if soltar is None:
         gestor = candado(raiz, nombre, ruta_candado=ruta_candado)
         if gestor.__enter__() is None:

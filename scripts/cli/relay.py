@@ -66,6 +66,7 @@ from core import paths as _paths  # noqa: E402 -- rutas del paquete movido
 sys.path.insert(0, str(_paths.SCRIPTS))
 from core.bridge import destino_de, es_puente  # puentes despachan si su destino tiene main (R2)
 from install import install as instalar
+import install as _install  # noqa: E402 -- misma fuente que skill_al_dia._skill_dir
 from dw import contrato
 import archivo_sesiones
 import gestion
@@ -97,6 +98,22 @@ def invoca(modulo: str, *args: str) -> list:
     al .pyz (`python3 relay.pyz/relay.py` no corre); en el checkout a relay.py.
     """
     return ["python3", str(_pyz() or ruta()), modulo, *args]
+
+
+def invoca_consumidor(modulo: str, *args: str) -> list | None:
+    """argv del consumidor: el relay instalado, nunca el de un worktree de dev.
+
+    En modo binario y en el checkout normal es `invoca()` de siempre. Si este
+    relay corre desde un worktree de dev, el evento se lanza con el relay de la
+    skill instalada; si esa skill falta o también es de dev, no hay argv.
+    """
+    import consumidor
+    if _pyz() is not None or consumidor.worktree_de_dev(ruta()) is None:
+        return invoca(modulo, *args)
+    destino = Path(str(_install.skill_dir())) / "scripts" / "relay.py"
+    if not destino.is_file() or consumidor.worktree_de_dev(destino) is not None:
+        return None
+    return ["python3", str(destino), modulo, *args]
 
 
 def cita(modulo: str, *args: str) -> str:

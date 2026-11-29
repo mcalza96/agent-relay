@@ -23,6 +23,7 @@ from core import paths as _paths  # rutas del repo: sin __file__ propio tras el 
 
 sys.path.insert(0, str(_paths.SCRIPTS))
 import archivar
+import consumidor
 import costo_fondo
 import estado_avisos
 import gestion
@@ -891,6 +892,11 @@ def barrer_fondo(casa: str | None = None) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     import barrido_maquina  # BARRIDO-MAQUINA: una pasada con cuota por proyecto
     argv = sys.argv[1:] if argv is None else argv
+    if "--fondo" in argv or (len(argv) == 2 and argv[0] == "--kick"):
+        motivo = consumidor.negar_desde_dev("barrido", os.getcwd())
+        if motivo:
+            print(motivo)
+            return 0
     if argv == ["--fondo"]:
         print("\n".join(barrido_maquina.en_celda(barrer_fondo)) or "sin proyectos registrados")
         return 0

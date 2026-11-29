@@ -29,6 +29,10 @@ TEMPLATES = REPO / "templates"
 QUEUE_DIRNAME = ".lanzar"
 TICK_LOCK = "lanzar.lock"
 
+# Identidad de un worktree de dev: la ficha que suelta `dev_worktree.py` junto
+# al gitdir. Un punto de edición para quien decide si una ruta es código de dev.
+DEV_MARKER = "scrum-dev.json"
+
 
 def queue_dir(root: str) -> str:
     """Directorio de la cola bajo `root`: la misma ruta de siempre."""
