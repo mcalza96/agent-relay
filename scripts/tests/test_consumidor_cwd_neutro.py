@@ -118,7 +118,6 @@ class CwdNeutroTest(unittest.TestCase):
         raices = []
         with mock.patch.object(consumidor, "correr",
                                side_effect=lambda nombre, raiz, trabajar, **kw: raices.append(raiz)), \
-             mock.patch.object(gate_cola.skill_al_dia, "senales", return_value=lambda: None), \
              mock.patch.object(drenaje_fondo, "relevar", return_value=False), \
              mock.patch.object(barrido, "muestrear", return_value=None):
             gate_cola.drenar([gest])

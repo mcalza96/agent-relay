@@ -99,9 +99,7 @@ class BuzonAnidadoTest(Base):
                 anterior = os.getcwd()
                 os.chdir(cwd)
                 try:
-                    with mock.patch.object(gate_cola.skill_al_dia, "senales",
-                                           return_value=lambda: None), \
-                         mock.patch("barrido.muestrear", return_value=None), \
+                    with mock.patch("barrido.muestrear", return_value=None), \
                          mock.patch("drenaje_fondo.relevar", return_value=False), \
                          mock.patch.object(gate_cola.gate_transitorio, "reintentar",
                                            return_value=None), \

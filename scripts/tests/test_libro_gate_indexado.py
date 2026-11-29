@@ -1,16 +1,13 @@
 #!/usr/bin/env python3
-"""LIBRO-GATE-INDEXADO: filas livianas, detalle aparte, lectura memoizada.
+"""LIBRO-GATE-INDEXADO: filas livianas (sin detalle aparte, REGISTRO-MINIMO), lectura memoizada.
 
 Libro y gestión en un tmp; sin procesos, sin `sleep` y sin tocar la gestión
-real. Los 17 candados del ticket: el escritor separa, `_filas_gate` no se
-repite y la migración no pierde nada.
+real. Candados que sobreviven: el escritor recorta y `_filas_gate` no se repite.
 """
 from __future__ import annotations
 
 import builtins
 import contextlib
-import datetime
-import fcntl
 import io
 import json
 import os
@@ -24,7 +21,6 @@ HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parent
 sys.path.insert(0, str(SCRIPTS))
 
-import archivar  # noqa: E402
 import umbrales  # noqa: E402
 from dw import gate as dw_gate, origen as dw_origen  # noqa: E402
 
@@ -114,11 +110,6 @@ class LibroGateTest(unittest.TestCase):
         with mock.patch("builtins.open", abrir):
             yield leidos
 
-    def con_avios(self, n=3):
-        filas = [self.fila(ticket=f"T-{i}", avisos=self.avisos_t4(n), junit=self.junit())
-                 for i in range(n)]
-        self.escribir_libro(filas)
-        return filas
 
     # 1-7: el escritor separa el detalle.
 
@@ -126,14 +117,12 @@ class LibroGateTest(unittest.TestCase):
         self.registrar(self.fila(avisos=self.avisos_t4(2000), junit=self.junit()))
         self.assertLess(len(self.libro().read_bytes()), 8000)
 
-    def test_detalle_completo_va_al_archivo_aparte(self):
-        avisos, junit = self.avisos_t4(2000), self.junit(4)
-        self.registrar(self.fila(avisos=avisos, junit=junit))
+    def test_el_detalle_no_se_escribe_en_ningun_archivo_aparte(self):
+        self.registrar(self.fila(avisos=self.avisos_t4(2000), junit=self.junit(4)))
         fila = self.leer_libro()[0]
-        detalle = dw_origen.detalle_gate(fila, str(self.gr))
-        self.assertEqual(detalle["avisos"], avisos)
-        for clave in ("nombres", "errores_mensajes", "lentos"):
-            self.assertEqual(detalle[clave], junit[clave])
+        self.assertNotIn("detalle", fila)
+        self.assertFalse((self.gr / ".sesiones" / "gate-detalle").exists())
+        self.assertNotIn("nombres", fila["junit"])
 
     def test_fila_conserva_contadores_y_fallos(self):
         junit, fallos = self.junit(), ["t0.test > caso0"]
@@ -156,27 +145,6 @@ class LibroGateTest(unittest.TestCase):
     def test_k_sale_de_umbrales(self):
         self.assertEqual(umbrales.libro_gate_avisos_k, 20)
         self.assertNotIn("20", (SCRIPTS / "dw" / "origen.py").read_text(encoding="utf-8"))
-
-    def test_falla_el_detalle_y_la_fila_se_escribe_entera(self):
-        if hasattr(os, "geteuid") and os.geteuid() == 0:
-            self.skipTest("root escribe aunque el directorio no tenga permiso")
-        detalle_dir = self.gr / ".sesiones" / "gate-detalle"
-        detalle_dir.mkdir()
-        detalle_dir.chmod(0o500)
-        self.addCleanup(detalle_dir.chmod, 0o700)
-        avisos = self.avisos_t4(2000)
-        self.registrar(self.fila(avisos=avisos, junit=self.junit()))
-        fila = self.leer_libro()[0]
-        self.assertEqual(fila["avisos"], avisos)
-        self.assertNotIn("detalle", fila)
-
-    def test_detalle_gate_lee_fila_nueva_y_fila_antigua(self):
-        avisos, junit = self.avisos_t4(5), self.junit(2)
-        self.registrar(self.fila(avisos=avisos, junit=junit))
-        nueva = self.leer_libro()[0]
-        self.assertEqual(dw_origen.detalle_gate(nueva, str(self.gr)),
-                         dw_origen.detalle_gate(self.fila(avisos=avisos, junit=junit),
-                                                str(self.gr)))
 
     # 8-13: `_filas_gate` no se repite.
 
@@ -229,82 +197,6 @@ class LibroGateTest(unittest.TestCase):
         self.assertEqual(len(filas), 1)
         self.assertEqual(filas[0]["ticket"], "MIA")
         self.assertEqual(filas[0]["gestion"], str(self.gr))
-
-    # 14-17: la migración del libro actual.
-
-    def test_migracion_no_pierde_filas(self):
-        # Una fila real ya trae `detalle` con otro significado: no se lo pisa.
-        originales = self.con_avios(2)
-        originales.append(self.fila(ticket="T-DET", detalle="aviso viejo de estado",
-                                    avisos=self.avisos_t4(50), junit=self.junit()))
-        self.escribir_libro(originales)
-        self.assertEqual(dw_origen.migrar_libro(str(self.gr)), "migradas 3 filas")
-        nuevas = self.leer_libro()
-        self.assertEqual(len(nuevas), len(originales))
-        for original, nueva in zip(originales, nuevas):
-            detalle = dw_origen.detalle_gate(nueva, str(self.gr))
-            self.assertEqual(dw_origen._reconstruir(nueva, detalle), original)
-
-    def test_migracion_conserva_lineas_invalidas_byte_a_byte(self):
-        manga = "{ esto no es json\n"
-        self.libro().write_text(
-            json.dumps(self.fila(ticket="OK"), ensure_ascii=False) + "\n" + manga,
-            encoding="utf-8")
-        dw_origen.migrar_libro(str(self.gr))
-        lineas = self.libro().read_text(encoding="utf-8").splitlines(keepends=True)
-        self.assertEqual(len(lineas), 2)
-        self.assertEqual(lineas[1], manga)
-        self.assertEqual(json.loads(lineas[0])["ticket"], "OK")
-
-    def test_migracion_es_idempotente_y_no_pisa_el_respaldo(self):
-        self.con_avios(2)
-        dw_origen.migrar_libro(str(self.gr))
-        libro = self.libro().read_bytes()
-        respaldo = self.libro().with_name("gates.jsonl.pre-migracion")
-        copia, mtime = respaldo.read_bytes(), respaldo.stat().st_mtime_ns
-        self.assertIn("ya migrado", dw_origen.migrar_libro(str(self.gr)))
-        self.assertEqual(self.libro().read_bytes(), libro)
-        self.assertEqual(respaldo.read_bytes(), copia)
-        self.assertEqual(respaldo.stat().st_mtime_ns, mtime)
-
-    def test_migracion_se_niega_con_drenador_vivo(self):
-        self.con_avios(2)
-        antes = self.libro().read_bytes()
-        candado = self.gr / ".sesiones" / "gate-drenador.lock"
-        with open(candado, "a+") as f:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            with self.assertRaises(dw_origen.DrenadorVivo):
-                dw_origen.migrar_libro(str(self.gr))
-            self.assertEqual(self.libro().read_bytes(), antes)
-            fcntl.flock(f, fcntl.LOCK_UN)
-
-    # Poda del detalle: no crece sin tope y la fila sigue legible sin él.
-
-    def test_poda_borra_detalle_viejo_y_deja_el_reciente(self):
-        self.registrar(self.fila(ticket="VIEJO", avisos=self.avisos_t4(30), junit=self.junit()))
-        self.registrar(self.fila(ticket="NUEVO", inicio="2026-11-28T11:00:00-03:00",
-                                 sha="fedcba9876543210", avisos=self.avisos_t4(30),
-                                 junit=self.junit()))
-        viejo, nuevo = [self.gr / d for d in (r["detalle"] for r in self.leer_libro())]
-        ahora = datetime.datetime.now().astimezone()
-        antes = (ahora - datetime.timedelta(days=archivar.RETENCION_DIAS + 1)).timestamp()
-        os.utime(viejo, (antes, antes))
-        hechos = archivar._poda_detalle(str(self.gr), ahora, dry=False)
-        self.assertEqual(len(hechos), 1)
-        self.assertFalse(viejo.exists())
-        self.assertTrue(nuevo.exists())
-
-    def test_fila_sigue_legible_tras_la_poda(self):
-        self.registrar(self.fila(avisos=self.avisos_t4(30), junit=self.junit(), fallos=["t0.test > caso0"]))
-        fila = self.leer_libro()[0]
-        ahora = datetime.datetime.now().astimezone() + datetime.timedelta(days=archivar.RETENCION_DIAS + 1)
-        archivar._poda_detalle(str(self.gr), ahora, dry=False)
-        self.assertFalse((self.gr / fila["detalle"]).exists())
-        detalle = dw_origen.detalle_gate(fila, str(self.gr))
-        self.assertEqual(len(detalle["avisos"]), len(fila["avisos"]))
-        self.assertEqual(fila["fallos"], ["t0.test > caso0"])
-        self.assertEqual(fila["junit"]["tests"], 10)
-        self.assertEqual(fila["avisos_n"], 30)
 
 
 if __name__ == "__main__":

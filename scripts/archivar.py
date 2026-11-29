@@ -424,28 +424,6 @@ def duraciones(repo: str, dry: bool = False) -> list[str]:
             f"({len(lineas)} → {len(quedan)}, ventana {frontera.VENTANA_TEST})"]
 
 
-def _poda_detalle(gr: str, now: datetime.datetime, dry: bool) -> list[str]:
-    """Borra los detalles de gate (`gate-detalle/*.json`) más viejos que RETENCION_DIAS.
-
-    LIBRO-GATE-INDEXADO: el detalle pesado vive fuera del libro y no puede crecer
-    sin tope. La fila del libro sigue legible sin él (`origen.detalle_gate` cae a
-    la fila: conteos y `fallos`).
-    """
-    from dw.nucleo import GATE_DETALLE
-    limite = now.timestamp() - RETENCION_DIAS * 86400
-    hechos = []
-    for path in sorted(glob.glob(os.path.join(gr, GATE_DETALLE, "*.json"))):
-        try:
-            if os.stat(path).st_mtime >= limite:
-                continue
-            if not dry:
-                os.unlink(path)
-        except OSError:
-            continue
-        hechos.append(f"detalle de gate podado: {os.path.basename(path)}")
-    return hechos
-
-
 def archive(repo: str, now: datetime.datetime | None = None, dry: bool = False,
             tables: bool = False) -> list[str]:
     now = now or datetime.datetime.now().astimezone()
@@ -455,7 +433,6 @@ def archive(repo: str, now: datetime.datetime | None = None, dry: bool = False,
     if os.path.isdir(root):
         done += mailboxes(root, now, dry)
     done += podar_registros(gr, now, dry)
-    done += _poda_detalle(gr, now, dry)
     if tables:
         # Primero el STATUS: una fila que sale en esta pasada deja su recibo
         # elegible para la poda del mismo ciclo.

@@ -31,7 +31,6 @@ from unittest.mock import patch
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from dw import gate as dw_gate  # noqa: E402
 from dw import contrato  # noqa: E402
-from dw import origen  # noqa: E402
 import dev_worktree as dw  # noqa: E402 -- hasattr sobre el CLI delgado
 import umbrales  # noqa: E402
 
@@ -184,9 +183,6 @@ class PoliticaTestsTest(unittest.TestCase):
         salido, out = self.corre_gate(sha)
         self.assertEqual(salido, sha)
         fila = self.filas()[-1]
-        lentos = origen.detalle_gate(fila, str(self.gestion))["lentos"]  # detalle aparte
-        self.assertEqual(len(lentos), 1)
-        self.assertIn("lento1", lentos[0]["nombre"])
         self.assertTrue(any("sobre 10 s" in a and "lento1" in a
                             for a in fila["avisos"]))
         self.assertIn("[politica-tests]", out)
@@ -199,7 +195,6 @@ class PoliticaTestsTest(unittest.TestCase):
         salido, out = self.corre_gate(sha)
         self.assertEqual(salido, sha)
         fila = self.filas()[-1]
-        self.assertEqual(origen.detalle_gate(fila, str(self.gestion))["lentos"], [])
         self.assertEqual(fila["avisos"], [])
         self.assertNotIn("[politica-tests]", out)
         self.assertTrue(self.sin_temporales())

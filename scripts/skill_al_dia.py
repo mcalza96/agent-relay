@@ -33,7 +33,6 @@ import fcntl
 import io
 import os
 import shutil
-import signal
 import subprocess
 import sys
 import tarfile
@@ -413,29 +412,6 @@ def instantanea(sha):
     except Exception as exc:
         detalle = str(exc).strip().splitlines()[0] if str(exc).strip() else "falló"
         return None, "instantánea no disponible (%s)" % detalle, contextlib.nullcontext()
-
-
-def senales(log, gid):
-    """Instala SIGTERM/SIGHUP/SIGINT: una línea con hora, pid, ppid, pgid,
-    señal e id del gate; vuelve a SIG_DFL y re-lanza la señal. Devuelve la
-    función que escribe el fin. Sin línea = SIGKILL (o el sistema)."""
-    def linea(texto):
-        with contextlib.suppress(OSError):
-            with open(log, "a", encoding="utf-8") as f:
-                f.write("%s %s\n" % (
-                    datetime.now().astimezone().isoformat(timespec="seconds"), texto))
-
-    def manejador(signum, _frame):
-        linea("pid=%d ppid=%d pgid=%d señal=%d gate=%s" % (
-            os.getpid(), os.getppid(), os.getpgid(0), signum, gid))
-        signal.signal(signum, signal.SIG_DFL)
-        os.kill(os.getpid(), signum)
-
-    for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-        with contextlib.suppress(ValueError):  # signal solo en el hilo principal
-            signal.signal(signum, manejador)
-    linea("inicio pid=%d gate=%s" % (os.getpid(), gid))
-    return lambda: linea("fin pid=%d gate=%s" % (os.getpid(), gid))
 
 
 def huerfano(pedido):

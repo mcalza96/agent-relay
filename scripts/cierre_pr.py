@@ -5,15 +5,12 @@ Tercera fuente de `closed`, además de los recibos y del trailer `Cierra:`.
 Este módulo no conoce la forja: recibe una lista de PRs ya consultada por un
 puerto inyectado (`con_forja` para un ámbito, `instalar` para el adapter).
 Sin puerto, sin red o con fallo, no cierra nada y no lanza excepción: queda la
-regla de siempre. Una lectura por repo y por ticket y pasada, con TTL corto en `.sesiones/`.
+regla de siempre. Una lectura por repo y por ticket y pasada (memo del ámbito, sin archivo).
 """
 from __future__ import annotations
 
-import hashlib
-import json
 import os
 import re
-import time
 import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -21,7 +18,6 @@ from contextvars import ContextVar
 import cierra_trailer  # noqa: E402  (mismo repo que el trailer, sin red)
 
 LIMITE = 200
-TTL_SEG = 60
 PARTE_RE = re.compile(r"\(\s*parte\s+(\d+)\s*/\s*(\d+)\s*\)", re.IGNORECASE)
 SHA_RE = re.compile(r"[0-9a-fA-F]{7,40}\Z")
 _FORJA = ContextVar("cierre_pr_forja", default=None)
@@ -67,43 +63,19 @@ def con_forja(consultar):
         _SESION.reset(sesion)
 
 
-def _clave(repo, consultar):
-    semilla = (f"{os.path.realpath(repo)}\0{_SESION.get()}\0"
-               f"{getattr(consultar, '__module__', '')}."
-               f"{getattr(consultar, '__qualname__', '')}:{id(consultar)}")
-    return hashlib.sha256(semilla.encode()).hexdigest()[:12]
-
-
 def _prs(gr, repo, consultar, ambito=None):
-    """Lista de PRs mergeadas: memo de la pasada, TTL en disco, o el puerto."""
+    """Lista de PRs mergeadas: memo de la pasada, o el puerto."""
     real = os.path.realpath(repo)
     if ambito is not None:
         memo = ambito.__dict__.setdefault("cierres_pr", {})
         if real in memo:
             return memo[real]
-    ruta = os.path.join(gr, ".sesiones", f"cierre-pr-{_clave(repo, consultar)}.json")
     try:
-        with open(ruta, encoding="utf-8") as f:
-            datos = json.load(f)
-        if (isinstance(datos, dict) and isinstance(datos.get("prs"), list)
-                and time.time() - float(datos.get("ts", 0)) < TTL_SEG):
-            prs = datos["prs"]
-        else:
-            prs = None
-    except (OSError, ValueError, TypeError):
-        prs = None
-    if prs is None:
-        try:
-            prs = consultar(real, LIMITE)
-            if not isinstance(prs, list):
-                prs = []
-            os.makedirs(os.path.dirname(ruta), exist_ok=True)
-            tmp = f"{ruta}.{os.getpid()}"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump({"ts": time.time(), "prs": prs}, f)
-            os.replace(tmp, ruta)
-        except Exception:
+        prs = consultar(real, LIMITE)
+        if not isinstance(prs, list):
             prs = []
+    except Exception:
+        prs = []
     if ambito is not None:
         memo[real] = prs
     return prs
