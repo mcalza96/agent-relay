@@ -235,7 +235,10 @@ test ! -e "{self.base}/gate-red"
             for parche in self.parches_cierre():
                 pila.enter_context(parche)
             with patch.object(dw_cierre, "_transicionar", side_effect=con_carrera):
-                salida = self.cerrar(entry, sha=sha)
+                try:
+                    salida = self.cerrar(entry, sha=sha)
+                except ValueError as exc:
+                    self.fail(f"sin el fix: {exc}")
         self.assertEqual(salida["status"], "closed")
         self.assertEqual(estados, ["verified"])
         self.assertEqual(json.loads(dw_nucleo.receipt(self.root, entry["id"]).read_text()), salida)
