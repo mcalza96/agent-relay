@@ -81,7 +81,29 @@ class WakesLogRelevosTest(unittest.TestCase):
 
         self.ctx(managed=falso_managed)
         self.assertEqual(MOD._relevos_acreditados(self.inbox), esperadas)
-        self.assertEqual(vistos, ["PM-a", "PM-b", "PM-c"])
+        # `managed` se llama una vez por buzón distinto; el orden sale de un set.
+        self.assertEqual(sorted(vistos), ["PM-a", "PM-b", "PM-c"])
+
+    # -- criterio 1 (R2): una llamada por buzón distinto ------------------
+    def test_managed_una_vez_por_buzon_distinto(self):
+        lineas = [woke(n) for n in range(10000)]
+        lineas.append(relevo("v-1", buzon="PM-a"))
+        lineas.append(relevo("v-2", buzon="PM-a"))
+        lineas.append(relevo("v-3", buzon="PM-b"))
+        self.escribir(lineas)
+
+        vistos = []
+
+        def falso_managed(pm):
+            vistos.append(pm)
+            return True
+
+        self.ctx(managed=falso_managed)
+        self.assertEqual(MOD._relevos_acreditados(self.inbox),
+                         {"v-1": "PM-a", "v-2": "PM-a", "v-3": "PM-b"})
+        self.assertEqual(len(vistos), 2)
+        self.assertEqual(sorted(vistos), ["PM-a", "PM-b"])
+        print(f"R2: 3 relevos / 2 buzones, managed() {len(vistos)} veces: {sorted(vistos)}")
 
     # -- criterio 2 ------------------------------------------------------
     def test_config_una_vez_por_llamada(self):
