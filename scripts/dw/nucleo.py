@@ -481,7 +481,10 @@ def _commit(project: str, value: str) -> str:
 
 def _ruta_ticket(entry: dict) -> Path | None:
     ticket = entry.get("ticket") or entry["id"].split("--")[0]
-    return next(iter(sorted(Path(entry["gestion"]).glob(f"*/tickets/{ticket}.md"))), None)
+    gestion = entry.get("gestion")
+    if not gestion:
+        return None
+    return next(iter(sorted(Path(gestion).glob(f"*/tickets/{ticket}.md"))), None)
 
 
 def clase_del_pedido(entry: dict) -> str:

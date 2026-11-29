@@ -21,6 +21,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+CANDADO_GLOBAL = True  # recorre scripts/: el gate incremental lo corre siempre
 SCRIPTS = Path(__file__).resolve().parents[1]
 
 
