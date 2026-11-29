@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import argparse
 import ast
-import importlib
 import os
 import re
 import subprocess
@@ -43,6 +42,8 @@ import time
 import tomllib
 import xml.etree.ElementTree as ET
 from pathlib import Path
+
+from python_parallel import _importar_paquete  # única primitiva de carga (PARALELO-PAQUETE)
 
 
 def _clase_resultado():
@@ -130,15 +131,6 @@ def _clase_resultado():
     return _Resultado
 
 
-def _cargar_paquete(directorio: str) -> None:
-    """Importa el paquete de tests por su nombre, antes que ningún módulo."""
-    nombre = os.path.basename(os.path.normpath(directorio))
-    if nombre in sys.modules or not os.path.isfile(os.path.join(directorio, "__init__.py")):
-        return
-    sys.path.insert(0, os.path.dirname(os.path.abspath(directorio)))  # M-4287: el padre
-    importlib.import_module(nombre)
-
-
 def _suite(resto: list) -> tuple:
     """Como `python3 -m unittest`, sin `scripts.tests.X` (M-4287)."""
     import unittest
@@ -158,7 +150,7 @@ def _suite(resto: list) -> tuple:
                 i += 2
             else:
                 i += 1
-        _cargar_paquete(directorio)
+        _importar_paquete(directorio)
         return cargador.discover(directorio, patron), banderas
     rutas = [a for a in args if a.endswith(".py")]
     if not rutas:
@@ -167,7 +159,7 @@ def _suite(resto: list) -> tuple:
         if not rutas:
             return cargador.loadTestsFromNames(args), banderas
     for ruta in rutas:
-        _cargar_paquete(os.path.dirname(ruta))
+        _importar_paquete(os.path.dirname(ruta))
     return unittest.TestSuite(cargador.discover(os.path.dirname(r) or ".", os.path.basename(r))
                               for r in rutas), banderas
 
