@@ -907,11 +907,8 @@ def main(argv: list[str] | None = None) -> int:
 if __name__ == "__main__":
     raise SystemExit(main())
 
-# Guard del reap incremental. Vive aqui y no en wake.py porque el puerto
-# opencode carga su propia instancia de wake.py: las dos comparten este modulo
-# (importado por nombre), así que la restricción de lectura llega al
-# `find_all_sessions` que usa `h.sesiones()` en producción.
-CANDIDATAS_REAP: dict = {}
+# Hogar real en watch (vigilar); barrido reexporta el mismo objeto para lectores `barrido.*`.
+CANDIDATAS_REAP = vigilar.CANDIDATAS_REAP
 
 
 def avisar_reap_lento(root, duracion_s, umbral_s, buzon=None, send=None):

@@ -54,10 +54,10 @@ import roles  # noqa: E402
 import ruteo  # noqa: E402
 import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402
-import barrido  # noqa: E402
 from core.paths import queue_dir  # noqa: E402 (COLA-RUTA-EN-CORE)
 
 FORM_TOPE_MIN = 5
+CANDIDATAS_REAP: dict = {}  # hogar del reap; barrido reexporta el mismo objeto
 
 FORM_MARCA = ".form-colgado-avisado"
 BORRADOS_LOCK = ".borrados.lock"
@@ -284,7 +284,7 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
         return [f"terminados omitidos: sin soporte ({e})"]
     gr = _gestion(root)
     procesados = inbox.devs_procesados(root)
-    candidatas_filtro = barrido.CANDIDATAS_REAP.get(root)
+    candidatas_filtro = CANDIDATAS_REAP.get(root)
     pendientes = _pendientes(root) if candidatas_filtro is not None else set()
     u = umbrales.leer(root)
     ahora = _ahora(ahora_ms)
@@ -311,7 +311,7 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
         inactiva = estado in ("inactiva", "idle")
         if estado != "muerta" and not inactiva:
             continue  # ocupada: sigue trabajando
-        candidatas = barrido.CANDIDATAS_REAP.get(root)
+        candidatas = CANDIDATAS_REAP.get(root)
         if candidatas is not None and sid not in candidatas and sid not in pendientes:
             continue  # sin cambio ni reintento pendiente desde la pasada previa
         s = info.get(sid, {})
