@@ -168,6 +168,13 @@ class ReglasM(unittest.TestCase):
                   "scripts/capas.txt": "core/receipt_contract -> gate/runner\n"})
         self.assertEqual(pendientes(p, "M11"), [])
 
+    def test_m11_stem_igual_en_viejo_y_nuevo_no_cuenta(self):
+        tabla = {"pr_watch": ("worktree", "pr_watch")}
+        p = plan({"scripts/pr_watch.py": "X = 1\n",
+                  "scripts/capas.txt": "board/launchable -> worktree/pr_watch\n"},
+                 tabla=tabla, paquete="worktree")
+        self.assertEqual(pendientes(p, "M11"), [])
+
 
 class Detecciones(unittest.TestCase):
     """Cada D falla en duro salvo decisión en el manifiesto."""

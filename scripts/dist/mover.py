@@ -777,12 +777,23 @@ def _post_capas(textos, plan, pares):
         return
     viejos = set()
     for par in pares:
-        viejos.update((par.vieja, par.vieja[len("scripts/"):], par.viejo))
+        viejos.update((par.vieja, par.vieja[len("scripts/"):]))
+        nuevo_stem = par.nueva.split("/")[-1][:-3]
+        if "." in par.viejo or par.viejo != nuevo_stem:
+            viejos.add(par.viejo)
+            viejos.add(par.vieja.split("/")[-1][:-3])
     for numero, linea in enumerate(texto.splitlines(), 1):
         for viejo in viejos:
-            if viejo in linea:
+            if "/" in viejo or "." in viejo:
+                calza = viejo in linea
+            else:
+                # Un stem suelto no es el directorio del paquete nuevo.
+                calza = re.search(rf"(?<![/\w]){re.escape(viejo)}(?![/\w])", linea) \
+                    is not None
+            if calza:
                 plan.pendientes.append(Hallazgo("scripts/capas.txt", numero, "M11",
                                                 linea.strip()))
+                break
 
 
 # --------------------------------------------------------------------------- #
