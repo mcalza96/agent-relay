@@ -18,7 +18,6 @@ from pathlib import Path
 from unittest import mock
 
 AQUI = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(AQUI.parent))
 
 from dw import entrega as dw_entrega  # noqa: E402
 from dw import lineas as dw_lineas  # noqa: E402

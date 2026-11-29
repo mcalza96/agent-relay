@@ -31,7 +31,6 @@ def _cargar(nombre, ruta):
 
 
 claude = _cargar("harness_claude_statuspy", CLAUDE)
-sys.path.insert(0, os.path.join(RAIZ, "scripts"))
 import harness as puerto  # noqa: E402
 
 # Casos compartidos: los mismos para la regla pura, el guard de opencode y el

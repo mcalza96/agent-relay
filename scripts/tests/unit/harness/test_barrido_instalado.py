@@ -11,7 +11,6 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, "..", ".."))
 import harness  # noqa: E402
 import inbox  # noqa: E402
 import proyectos  # noqa: E402

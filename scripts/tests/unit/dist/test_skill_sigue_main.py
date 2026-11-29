@@ -19,9 +19,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
 import barrido  # noqa: E402
 import despertar  # noqa: E402
 import inbox  # noqa: E402

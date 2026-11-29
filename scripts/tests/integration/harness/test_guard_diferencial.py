@@ -18,7 +18,6 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from integracion import integracion  # noqa: E402
 
 RAIZ = Path(__file__).resolve().parents[4]
