@@ -7,6 +7,7 @@ escrituras por CLI (`session.prompt`, `session.interrupt`, `session.form.*`,
 from __future__ import annotations
 
 import datetime
+from contextlib import contextmanager
 import fcntl
 import glob
 import importlib.util as _ilu
@@ -176,27 +177,43 @@ def _servicio_reiniciar(ejecutar=None, binario=None, env=None):
 
 servicio = _servicio_vivo
 reiniciar_servicio = _servicio_reiniciar
+@contextmanager
+def _config_una_vez():
+    """Memoiza `roles.config` en la llamada y la restaura al salir (sin globales)."""
+    roles = _roles()
+    original = roles.config
+    cache: dict = {}
+    def _cached(base=None):
+        if base not in cache:
+            cache[base] = original(base)
+        return cache[base]
+    roles.config = _cached
+    try:
+        yield
+    finally:
+        roles.config = original
+
 
 def _relevos_acreditados(root: str) -> dict:
-    """{id_viejo: buzon} de relevos anotados en `.wakes.log`.
-
-    `pm_sessions.configure(..., replace=...)` deja `relevo <vieja> -> <nueva>`
-    firmado por el buzon; el registro ya solo trae el id nuevo. Son IDs
-    confiables (M-847): la pasada normal los incorpora sin leer historial.
-    """
+    """{id_viejo: buzon} de relevos en `.wakes.log` (WAKES-LOG-RELEVOS)."""
     out: dict = {}
+    candidatas = []
     try:
         with open(_nucleo().log_path(root), encoding="utf-8") as f:
             for line in f:
                 partes = line.split()
-                # `<fecha> <hora> <tz> <pm> relevo <vieja> -> <nueva>`
-                if (len(partes) >= 8 and _registro().managed(partes[3])
-                        and partes[4] == "relevo" and partes[6] == "->"):
-                    out[partes[5]] = partes[3]
+                # `<fecha> <hora> <tz> <pm> relevo <vieja> -> <nueva>`: forma primero.
+                if len(partes) >= 8 and partes[4] == "relevo" and partes[6] == "->":
+                    candidatas.append((partes[3], partes[5]))
     except OSError:
-        pass
+        return out
+    if candidatas:
+        managed = _registro().managed
+        with _config_una_vez():
+            for pm, vieja in candidatas:
+                if managed(pm):
+                    out[vieja] = pm
     return out
-
 class Opencode(puerto.Harness):
     """Ejecuta el contrato contra la base y el CLI de opencode."""
 

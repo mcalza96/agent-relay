@@ -55,11 +55,8 @@ FMT = "%Y-%m-%d %H:%M %z"
 AVISO_IMPERATIVOS = ("haz", "avanza", "pide", "corrige", "lanza", "revisa", "cierra")
 DECISION_RE = re.compile(r"\[decisi[oó]n-due[ñn]o\]", re.IGNORECASE)
 BLOQUEO_RE = re.compile(r"\[bloqueo\]", re.IGNORECASE)
-# R5 (rework claude M-679, fix 2): remitentes del sistema. Sus [bloqueo]
-# (wake avisa «[bloqueo] PM-x M-N sin leer», barrido/lanzador/check también
-# emiten) nunca exigen respuesta ni responden: no se escala la escalada.
-# SISTEMA-SIN-RESPUESTA: UNICA lista de remitentes no-sesión. Todo literal
-# usado como `send(root, ..., "<literal>")` en el código debe estar aquí
+# R5 (M-679): remitentes del sistema; sus [bloqueo] no escalan la escalada.
+# SISTEMA-SIN-RESPUESTA: única lista; todo literal de `send` debe estar aquí
 # (candado en tests/test_sistema_sin_respuesta.py).
 SISTEMA = frozenset({"check", "wake", "barrido", "lanzador", "registrar-pr",
                      "vigilante", "gate-cola", "mergear", "aprobar",
@@ -371,9 +368,7 @@ def identidad(cwd: str, sesion: str | None = None) -> tuple[str, str | None]:
     return root, buzon_propio(root, sesion=sesion)
 
 
-# SESION-RELEVADA (2026-11-20): una sesión de PM reemplazada no puede seguir
-# actuando. El guard pregunta aquí (nunca lee el registro él mismo) y bloquea
-# lo que muta estado cuando la respuesta es `relevada`.
+# SESION-RELEVADA: una sesión reemplazada no sigue actuando; el guard pregunta aquí.
 _TITULO_PM = re.compile(r"^\s*(PO|PM-[\w.-]+)")
 
 
@@ -458,9 +453,8 @@ def plain(name: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFD", name) if unicodedata.category(c) != "Mn")
 
 
-# --- Puerto de harness: el núcleo descubre los adapters por los datos del
-# directorio que conoce el puerto, nunca por un nombre escrito aquí. Ante error
-# de un puerto se sigue con los demás (el diagnóstico nunca rompe el buzón).
+# --- Puerto de harness: descubre adapters por datos, no por nombre escrito.
+# Ante error de un puerto se sigue: el diagnóstico nunca rompe el buzón.
 _PUERTOS: list | None = None
 
 
@@ -788,6 +782,12 @@ TICKET_RE = re.compile(r"([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)")
 
 def _dev_buzon_vivo(root: str, buzon: str) -> bool:
     """Pedido vigente con sesión activa para este buzón, según `sesiones`/`estado` del puerto."""
+    import archivar  # primitiva de archivado existente
+    try:
+        if os.path.getsize(os.path.join(root, ".wakes.log")) > 256 * 1024:  # como `tick.log`
+            archivar.wakes(root, datetime.datetime.now().astimezone(), False)
+    except OSError:
+        pass
     terminales = FINAL | {"finished", "verified"}  # legados sin recibo real
     procesados = devs_procesados(root)
     sesiones = _sesiones_puerto(root)
