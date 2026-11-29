@@ -18,7 +18,9 @@ import subprocess
 import sys
 import tempfile
 import tomllib
-import tmpdir
+_esp = importlib.util.spec_from_file_location("tmpdir", os.path.join(os.path.dirname(os.path.abspath(__file__)), "tmpdir.py"))
+tmpdir = importlib.util.module_from_spec(_esp)
+_esp.loader.exec_module(tmpdir)
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
