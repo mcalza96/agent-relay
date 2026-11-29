@@ -273,6 +273,27 @@ class Movidos(unittest.TestCase):
                 f"{nombre}.py sigue en la raíz de scripts/tests/",
             )
 
+    def test_sweep(self):
+        """ESTRUCTURA-TESTS-SWEEP: ningún test de `sweep` queda en la raíz."""
+        nombres = (
+            "test_archivo_cobertura", "test_avisos_cortos", "test_barrido_maquina",
+            "test_barrido_nucleo", "test_checkout_al_dia", "test_consumidor_cwd_neutro",
+            "test_dev_inactivo", "test_dream_ve_liberadas", "test_estado_una_derivacion",
+            "test_fondo_plist_al_dia", "test_fondo_unico", "test_gate_resultado_unico",
+            "test_gate_worker_vivo", "test_gestion_commiteada", "test_harness_fresco",
+            "test_lanzador_en_fondo", "test_linea_cierre_limpio", "test_linea_derivada",
+            "test_log_fondo_rota", "test_mcp_huerfanos", "test_poda_lanzar",
+            "test_puerto_adapters", "test_rama_en_worktree", "test_reap_identidad",
+            "test_stale_pg_root", "test_stale_worktrees", "test_status_sincronizado",
+            "test_status_un_recorrido", "test_tests_sin_home_real", "test_turno_trabado_b",
+            "test_vigia_memoria", "test_vigilar_puerto", "test_worktrees_terminales",
+        )
+        for nombre in nombres:
+            self.assertFalse(
+                (TESTS / f"{nombre}.py").exists(),
+                f"{nombre}.py sigue en la raíz de scripts/tests/",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
