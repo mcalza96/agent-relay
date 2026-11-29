@@ -10,6 +10,8 @@ Nada toca la red: el `gh` es un shell simulado y el repo de releases se
 pasa con --releases. `relay publicar` también delega desde relay.py.
 """
 import os
+import contextlib
+import io
 import json
 import shutil
 import stat
@@ -17,12 +19,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from integracion import integracion
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
 SCRIPTS = AQUI.parent
 from core.paths import script  # noqa: E402 -- fuente del módulo movido
+from dist import publish  # noqa: E402 -- el hijo `publicar.py` es su puente
 
 GH_FALSO = """#!/bin/sh
 echo "$@" >> "$FAKE_GH_LOG"
@@ -30,6 +34,31 @@ if [ "$1" = "release" ] && [ "$2" = "view" ]; then exit "$FAKE_GH_VIEW_RC"; fi
 if [ "$1" = "release" ] && [ "$2" = "create" ]; then exit 0; fi
 exit 99
 """
+
+
+def en_proceso(*argv, repo=None, env=None):
+    """Corre dist.publish.main(argv) en proceso con cwd, entorno y salida aislados.
+
+    Devuelve (rc, stdout, stderr). Equivale al hijo `python3 publicar.py ...`
+    (el puente llama a este mismo main con el mismo argv y código): misma
+    validación, mismo gh simulado y mismos artefactos, sin intérprete nuevo.
+    El cwd se fija en el repo como en el hijo (`cwd=repo`).
+    """
+    viejo_cwd = os.getcwd()
+    sal, err = io.StringIO(), io.StringIO()
+    if repo is not None:
+        os.chdir(str(repo))
+    try:
+        with contextlib.redirect_stdout(sal), contextlib.redirect_stderr(err):
+            if env:
+                with mock.patch.dict(os.environ, env):
+                    rc = publish.main(list(argv))
+            else:
+                rc = publish.main(list(argv))
+    finally:
+        if repo is not None:
+            os.chdir(viejo_cwd)
+    return (rc if isinstance(rc, int) else 0), sal.getvalue(), err.getvalue()
 
 
 def corre(*argv, cwd=None, env=None, timeout=120):
@@ -46,7 +75,20 @@ def git(repo, *args):
 
 @integracion
 class PublicarTest(unittest.TestCase):
-    def arma_repo(self, base):
+    """El repo de cada test nace de una plantilla construida una vez por clase.
+
+    La plantilla trae `scripts/` commiteado (lo que arma_repo hacía por test:
+    copytree + git init/add/commit). Cada test copia la plantilla a su propio
+    temporal y la muta a gusto (sucio, tag, worktree-dev…): la plantilla nunca
+    se toca tras construirse, así que compartirla no acopla tests y ahorra un
+    git init/add/commit por test. Solo el testigo de delegación usa hijo.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._tmp = tempfile.TemporaryDirectory(prefix="pub-plantilla-")
+        base = Path(cls._tmp.name)
         repo = base / "repo"
         shutil.copytree(str(SCRIPTS), str(repo / "scripts"),
                         ignore=shutil.ignore_patterns("tests", "__pycache__"))
@@ -55,6 +97,16 @@ class PublicarTest(unittest.TestCase):
             "add", "scripts")
         git(repo, "-c", "user.name=t", "-c", "user.email=t@e",
             "commit", "-qm", "fixture")
+        cls.plantilla = repo
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+        super().tearDownClass()
+
+    def arma_repo(self, base):
+        repo = base / "repo"
+        shutil.copytree(str(self.plantilla), str(repo))
         return repo
 
     def arma_gh(self, base, view_rc):
@@ -76,11 +128,11 @@ class PublicarTest(unittest.TestCase):
             repo = self.arma_repo(base)
             # Sin refs/remotes/origin/main: el commit no está en main.
             gh, env, log = self.arma_gh(base, 1)
-            r = corre(str(SCRIPTS / "publicar.py"), "--repo", str(repo),
-                      "--gh", gh, "--releases", "prueba/releases", env=env,
-                      cwd=repo)
-            self.assertNotEqual(r.returncode, 0)
-            self.assertIn("origin/main", r.stderr)
+            rc, _, err = en_proceso("--repo", str(repo), "--gh", gh,
+                                    "--releases", "prueba/releases",
+                                    env=env, repo=repo)
+            self.assertNotEqual(rc, 0)
+            self.assertIn("origin/main", err)
             self.assertNotIn("create", log.read_text(encoding="utf-8"))
 
     def test_tag_repetido_rechaza(self):
@@ -89,11 +141,11 @@ class PublicarTest(unittest.TestCase):
             repo = self.arma_repo(base)
             self.en_main(repo)
             gh, env, log = self.arma_gh(base, 0)  # view sale 0: ya existe
-            r = corre(str(SCRIPTS / "publicar.py"), "--repo", str(repo),
-                      "--gh", gh, "--releases", "prueba/releases", env=env,
-                      cwd=repo)
-            self.assertNotEqual(r.returncode, 0)
-            self.assertIn("ya existe", r.stderr)
+            rc, _, err = en_proceso("--repo", str(repo), "--gh", gh,
+                                    "--releases", "prueba/releases",
+                                    env=env, repo=repo)
+            self.assertNotEqual(rc, 0)
+            self.assertIn("ya existe", err)
             self.assertNotIn("create", log.read_text(encoding="utf-8"))
 
     def test_feliz_con_gh_simulado(self):
@@ -105,11 +157,11 @@ class PublicarTest(unittest.TestCase):
             gh, env, log = self.arma_gh(base, 1)
             salida = base / "dist"
             salida.mkdir()
-            r = corre(str(SCRIPTS / "publicar.py"), "--repo", str(repo),
-                      "--salida", str(salida), "--gh", gh,
-                      "--releases", "prueba/releases", env=env, cwd=repo)
-            self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertIn(version, r.stdout)
+            rc, stdout, err = en_proceso("--repo", str(repo), "--salida", str(salida),
+                                        "--gh", gh, "--releases", "prueba/releases",
+                                        env=env, repo=repo)
+            self.assertEqual(rc, 0, err)
+            self.assertIn(version, stdout)
             pyz = salida / "relay.pyz"
             sha = salida / ("relay-%s-macos.sha256" % version)
             self.assertTrue(pyz.is_file())
@@ -134,11 +186,11 @@ class PublicarTest(unittest.TestCase):
                     encoding="utf-8") + "\n",
                 encoding="utf-8")
             gh, env, log = self.arma_gh(base, 1)
-            r = corre(str(SCRIPTS / "publicar.py"), "--repo", str(repo),
-                      "--gh", gh, "--releases", "prueba/releases", env=env,
-                      cwd=repo)
-            self.assertNotEqual(r.returncode, 0)
-            self.assertIn("sucio", r.stderr)
+            rc, _, err = en_proceso("--repo", str(repo), "--gh", gh,
+                                    "--releases", "prueba/releases",
+                                    env=env, repo=repo)
+            self.assertNotEqual(rc, 0)
+            self.assertIn("sucio", err)
             self.assertNotIn("create", log.read_text(encoding="utf-8"))
 
     def test_rol_de_buzon_rechaza_antes_de_invocar_gh(self):
@@ -149,11 +201,11 @@ class PublicarTest(unittest.TestCase):
                 self.en_main(repo)
                 gh, env, log = self.arma_gh(base, 1)
                 env["AGENT_RELAY_BUZON"] = buzon
-                r = corre(str(SCRIPTS / "publicar.py"), "--repo", str(repo),
-                          "--gh", gh, "--releases", "prueba/releases", env=env,
-                          cwd=repo)
-                self.assertNotEqual(r.returncode, 0)
-                self.assertIn("publicar-solo-dueno (%s, AGENT_RELAY_BUZON)" % rol, r.stderr)
+                rc, _, err = en_proceso("--repo", str(repo), "--gh", gh,
+                                        "--releases", "prueba/releases",
+                                        env=env, repo=repo)
+                self.assertNotEqual(rc, 0)
+                self.assertIn("publicar-solo-dueno (%s, AGENT_RELAY_BUZON)" % rol, err)
                 self.assertEqual(log.read_text(encoding="utf-8"), "")
 
     def test_worktree_dev_rechaza_antes_de_invocar_gh(self):
@@ -167,10 +219,11 @@ class PublicarTest(unittest.TestCase):
             (gitdir / "scrum-dev.json").write_text(
                 '{"directory": %s}' % json.dumps(str(repo.resolve())), encoding="utf-8")
             gh, env, log = self.arma_gh(base, 1)
-            r = corre(str(SCRIPTS / "publicar.py"), "--repo", str(repo),
-                      "--gh", gh, "--releases", "prueba/releases", env=env)
-            self.assertNotEqual(r.returncode, 0)
-            self.assertIn("publicar-solo-dueno (dev, worktree-dev)", r.stderr)
+            rc, _, err = en_proceso("--repo", str(repo), "--gh", gh,
+                                    "--releases", "prueba/releases",
+                                    env=env, repo=repo)
+            self.assertNotEqual(rc, 0)
+            self.assertIn("publicar-solo-dueno (dev, worktree-dev)", err)
             self.assertEqual(log.read_text(encoding="utf-8"), "")
 
     def test_marcador_worktree_inconsistente_rechaza_antes_de_invocar_gh(self):
@@ -185,10 +238,11 @@ class PublicarTest(unittest.TestCase):
                 '{"directory": %s}' % json.dumps(str(repo / "otro-checkout")),
                 encoding="utf-8")
             gh, env, log = self.arma_gh(base, 1)
-            r = corre(str(SCRIPTS / "publicar.py"), "--repo", str(repo),
-                      "--gh", gh, "--releases", "prueba/releases", env=env)
-            self.assertNotEqual(r.returncode, 0)
-            self.assertIn("publicar-solo-dueno (dev, worktree-dev)", r.stderr)
+            rc, _, err = en_proceso("--repo", str(repo), "--gh", gh,
+                                    "--releases", "prueba/releases",
+                                    env=env, repo=repo)
+            self.assertNotEqual(rc, 0)
+            self.assertIn("publicar-solo-dueno (dev, worktree-dev)", err)
             self.assertEqual(log.read_text(encoding="utf-8"), "")
 
     def test_relay_publicar_delega(self):
