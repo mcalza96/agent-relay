@@ -26,7 +26,6 @@ from dw import cierre as dw_cierre  # noqa: E402
 import pr_watch  # noqa: E402
 
 FIXTURA = HERE / "fixtures" / "eco_falso"
-MERGE_SHA = "e" * 40
 
 
 def _git(repo, *args):
@@ -92,16 +91,24 @@ class MergeFusionEcoFalsoTest(unittest.TestCase):
         _git(self.project, "push", "-q", "origin", "main")
         return head
 
+    def _main_remoto(self):
+        return _git(self.bare, "rev-parse", "refs/heads/main")
+
+    def _padre_pr(self, sha):
+        return _git(self.bare, "rev-parse", f"{sha}^2")
+
     def _dobles(self, head, merges):
+        """`gh` doble: la PR está MERGED cuando su head entró a origin/main (la fila empuja F)."""
         def gh(repo, *args):
             if args[:2] == ("pr", "merge"):
-                merges.append(args)
-                return ""
+                raise AssertionError("la fila empuja F; no usa gh pr merge")
             if args[:2] == ("pr", "view"):
-                state = "MERGED" if merges else "OPEN"
-                oid = MERGE_SHA if merges else None
-                return json.dumps({"state": state, "mergeCommit": {"oid": oid},
-                                   "headRefOid": head})
+                entro = subprocess.run(["git", "-C", str(self.bare), "merge-base", "--is-ancestor",
+                                        head, "refs/heads/main"]).returncode == 0
+                oid = self._main_remoto() if entro else None
+                return json.dumps({"state": "MERGED" if entro else "OPEN",
+                                   "mergeCommit": {"oid": oid}, "headRefOid": head,
+                                   "headRefName": "pr", "headRepositoryOwner": {"login": "dueno"}})
             raise AssertionError(f"gh inesperado: {args!r}")
         return [
             patch.object(pr_watch, "_gh", side_effect=gh),
@@ -135,25 +142,25 @@ class MergeFusionEcoFalsoTest(unittest.TestCase):
         head = self._pr_atrasada()
         merges = []
         sha = self._mergear(head, self._dobles(head, merges))
-        self.assertEqual(sha, MERGE_SHA)
-        # La firma sigue atada al head revisado, no al commit temporal de fusión.
-        self.assertEqual(merges[0][-2:], ("--match-head-commit", head))
+        self.assertEqual(sha, self._main_remoto())  # entró F, el commit probado
+        self.assertEqual(self._padre_pr(sha), head)  # con el head revisado como padre
         filas = [f for f in self._filas() if f.get("etapa") == "mergear"]
         self.assertEqual(len(filas), 1)
         self.assertEqual(filas[0]["resultado"], "ok")
         self.assertEqual(filas[0]["tree"], self._tree_de_fusion(head))  # gateó la fusión
         self.assertNotEqual(filas[0]["sha"], head)
         totales = [f for f in self._filas() if f.get("etapa") == "mergear-total"]
-        self.assertEqual((totales[0]["resultado"], totales[0]["motivo"]), ("ok", "sin-solapamiento"))
+        self.assertEqual((totales[0]["resultado"], totales[0]["motivo"]), ("ok", "arbol-exacto"))
 
     @lento("git real + gate sh sobre el ecosistema falso, tres fuses por test")
     def test_fusion_limpia_que_rompe_un_test_no_mergea_y_nombra_el_test(self):
         """El test pasa en el head y en main; falla en la fusión: sin merge."""
         head = self._pr_atrasada(fusion_rota=True)
         merges = []
+        antes = self._main_remoto()
         with self.assertRaises(ValueError) as ctx:
             self._mergear(head, self._dobles(head, merges))
-        self.assertEqual(merges, [])
+        self.assertEqual(self._main_remoto(), antes)  # main no se movió
         self.assertIn("tests fallidos: eco > fusion", str(ctx.exception))
         filas = [f for f in self._filas() if f.get("etapa") == "mergear"]
         self.assertEqual(filas[0]["resultado"], "rojo")
@@ -164,9 +171,10 @@ class MergeFusionEcoFalsoTest(unittest.TestCase):
         """Con conflicto de texto sigue rechazando igual que hoy."""
         head = self._pr_atrasada(conflicto=True)
         merges = []
+        antes = self._main_remoto()
         with self.assertRaisesRegex(ValueError, "conflictos de texto"):
             self._mergear(head, self._dobles(head, merges))
-        self.assertEqual(merges, [])
+        self.assertEqual(self._main_remoto(), antes)  # main no se movió
         self.assertEqual([f for f in self._filas() if f.get("etapa") == "mergear"], [])
         totales = [f for f in self._filas() if f.get("etapa") == "mergear-total"]
         self.assertEqual((totales[0]["resultado"], totales[0]["motivo"]), ("error", "conflicto"))

@@ -1,11 +1,11 @@
-"""PR-ATRASADA-SIN-REBOTE · un solo camino con solape en `_merge_pr`.
+"""PR-ATRASADA-SIN-REBOTE · el conflicto de texto sigue rechazando sin tocar main.
 
-El `mergear` manual se comporta como el automático: con main avanzado y
-solape o COMPARTIDOS (sin conflicto de texto) corre `_gate_regate`
-incremental y sigue; el conflicto de texto sigue rechazando sin tocar main.
-`merge_auto` ya no decide el solape (queda solo para la exigencia de
-preview). Todo con dobles (protocolo-tests M-49): ni git ni gh ni suites
-reales. Reales son `_merge_pr` y el registro en `gates.jsonl`.
+Con la fila de FILA-MERGE-ARBOL-EXACTO no hay regate ni camino por solape: la
+PR atrasada limpia se fusiona y se prueba en F (cubierto en
+`test_dev_worktree` y `test_fila_merge_arbol_exacto`). Con conflicto de texto
+`_merge_pr` rechaza sin suite y sin empujar. Todo con dobles (protocolo-tests
+M-49): ni git ni gh ni suites reales. Reales son `_merge_pr` y el registro en
+`gates.jsonl`.
 """
 import contextlib
 import json
@@ -18,7 +18,6 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dw import cierre as dw_cierre  # noqa: E402
-from dw import gate as dw_gate  # noqa: E402
 import pr_watch  # noqa: E402
 
 
@@ -41,125 +40,49 @@ class PrAtrasadaSinReboteTest(unittest.TestCase):
         gem = Path(gestion.raiz_gestion(self.project)) / ".sesiones" / "gates.jsonl"
         return [json.loads(l) for l in gem.read_text(encoding="utf-8").splitlines()]
 
-    def _dobles(self, previa, via, regate=None):
-        merges = []
-
-        def git_doble(repo, *args):
-            a = list(args)
-            if a[0] == "fetch":
-                return ""
-            if a == ["rev-parse", "refs/remotes/origin/main"]:
-                return self.nuevo if merges else self.main
-            if a and a[0] == "rev-parse" and a[1].endswith("^{commit}"):
-                return a[1][:-9]
-            if a and a[0] == "merge-tree":
-                return "f" * 40 + "\n"  # tree de la fusión (MERGE-FUSION)
-            if "commit-tree" in a:
-                return "9" * 40  # commit temporal de la fusión (con -c user.name/email)
-            raise AssertionError(f"git inesperado: {a!r}")
-
-        def gh_doble(repo, *args):
-            if args[:2] == ("pr", "merge"):
-                merges.append(args)
-                return ""
-            if args[:2] == ("pr", "view"):
-                if merges:
-                    return json.dumps({"state": "MERGED", "mergeCommit": {"oid": self.nuevo}})
-                return json.dumps({"state": "OPEN", "mergeCommit": None})
-            raise AssertionError(f"gh inesperado: {args!r}")
-
+    def _dobles(self):
+        """La fila doblada: el conflicto sale de `fila_merge.fusion`; el gate y el push son observables."""
+        empujes = []
         parches = [
-            patch.object(dw_cierre, "git", side_effect=git_doble),
-            patch.object(dw_cierre, "_ancestor", return_value=False),
-            patch.object(dw_cierre, "_previa_fusion", return_value=previa),
+            patch.object(dw_cierre, "git", side_effect=lambda repo, *a: self.main),
             patch.object(dw_cierre, "_traer_revision", return_value=None),
-            patch.object(dw_cierre, "_via_sin_regate", return_value=via),
             patch.object(dw_cierre, "_exigir_aprobacion", return_value=[]),
-            patch.object(dw_cierre, "_gate_base_de", return_value=self.g),
             patch.object(dw_cierre, "_candados_borrados", return_value=None),
-            patch.object(dw_cierre, "_candados_globales_fusion", return_value=None),
-            patch.object(pr_watch, "_gh", side_effect=gh_doble),
+            patch.object(dw_cierre, "_exigir_frontera", return_value=None),
+            patch.object(dw_cierre.pr_mergeada, "_vista_pr",
+                         return_value={"state": "OPEN", "headRefOid": self.sha}),
+            patch.object(dw_cierre.fila_merge, "candado", return_value=contextlib.nullcontext()),
+            patch.object(dw_cierre.fila_merge, "traer_main", return_value=self.main),
+            patch.object(dw_cierre.fila_merge, "empujar",
+                         side_effect=lambda project, f, main: empujes.append(f)),
+            patch.object(dw_cierre.fila_merge, "confirmar"),
             patch.object(dw_cierre, "_actualizar_skill_instalada"),
-            patch.object(dw_gate, "gate", side_effect=AssertionError("sin suite completa")),
-            # SUITE-AL-MERGEAR: la completa la pide mergear (aquí doblada).
-            patch.object(dw_cierre, "gate", return_value=self.sha),
         ]
-        if regate is not None:
-            parches.append(patch.object(dw_cierre, "_gate_regate", side_effect=regate))
-        return parches, merges
+        return parches, empujes
 
     def _mergear_manual(self, parches):
         with contextlib.ExitStack() as pila:
             for parche in parches:
                 pila.enter_context(parche)
-            # GATE-COLA: con solape el PM encola el regate y el worker lo
-            # completa en linea con `_pedido`; este es ese camino, con dobles.
-            return dw_cierre._merge_pr(self.project, 1, lambda: self.sha,
-                                       ticket="T-1",
-                                       post_merge={"root": "r", "pm": "PM-x"},
-                                       _pedido={"espera_s": 0.0})
-
-    def test_manual_con_solape_corre_regate_y_mergea(self):
-        # Candado 1 (era rojo sin el fix: «re-registra: main avanzó»): PR
-        # atrasada con solape y sin conflicto mergea por el camino manual,
-        # con una fila de regate incremental.
-        regates = []
-        parches, merges = self._dobles(
-            previa=(True, 0.0, []),
-            via=(False, "solapamiento", "comun.txt"),
-            regate=lambda *a, **kw: regates.append((a, kw)) or self.sha)
-        sha = self._mergear_manual(parches)
-        self.assertEqual(sha, self.nuevo)
-        self.assertEqual(len(merges), 1)
-        self.assertEqual(len(regates), 1)
-        self.assertEqual(regates[0][0][5], "solapamiento")
-        totales = [f for f in self._filas() if f.get("etapa") == "mergear-total"]
-        self.assertEqual(len(totales), 1)
-        self.assertEqual((totales[0]["resultado"], totales[0]["motivo"], totales[0]["regate"]),
-                         ("ok", "solapamiento", "requerido"))
-
-    def test_manual_con_compartidos_corre_regate_y_mergea(self):
-        # Candado 1, variante COMPARTIDOS: mismo camino único, mismo regate.
-        regates = []
-        parches, merges = self._dobles(
-            previa=(True, 0.0, []),
-            via=(False, "compartidos", "scripts/dev_worktree.py"),
-            regate=lambda *a, **kw: regates.append((a, kw)) or self.sha)
-        sha = self._mergear_manual(parches)
-        self.assertEqual(sha, self.nuevo)
-        self.assertEqual(len(merges), 1)
-        self.assertEqual(regates[0][0][5], "compartidos")
-        totales = [f for f in self._filas() if f.get("etapa") == "mergear-total"]
-        self.assertEqual((totales[0]["resultado"], totales[0]["motivo"], totales[0]["regate"]),
-                         ("ok", "compartidos", "requerido"))
+            return dw_cierre._merge_pr(self.project, 1, lambda: self.sha, ticket="T-1",
+                                       post_merge={"root": "r", "pm": "PM-x"})
 
     def test_manual_con_conflicto_rechaza_sin_mergear(self):
-        # Candado 2: el conflicto de texto sigue rechazando por el camino
-        # manual, sin tocar main (sin merges) y sin regate.
-        parches, merges = self._dobles(
-            previa=(False, 0.0, ["comun.txt"]),
-            via=None,
-            regate=lambda *a, **kw: self.fail("conflicto: sin regate"))
+        # Candado 2: el conflicto de texto sigue rechazando por el camino manual, sin tocar main
+        # (nada se empuja) y sin gastar suite.
+        parches, empujes = self._dobles()
+        parches += [
+            patch.object(dw_cierre.fila_merge, "fusion",
+                         side_effect=dw_cierre.fila_merge.Conflicto(
+                             "el PR #1 atrasa origin/main con conflictos de texto: no se tocó main")),
+            patch.object(dw_cierre, "gate", side_effect=AssertionError("conflicto: sin suite")),
+        ]
         with self.assertRaisesRegex(ValueError, "conflictos de texto"):
             self._mergear_manual(parches)
-        self.assertEqual(merges, [])
+        self.assertEqual(empujes, [])
         totales = [f for f in self._filas() if f.get("etapa") == "mergear-total"]
         self.assertEqual(len(totales), 1)
-        self.assertEqual((totales[0]["resultado"], totales[0]["motivo"], totales[0]["regate"]),
-                         ("error", "conflicto", "requerido"))
-
-    def test_manual_sin_g_gatea_la_fusion_y_mergea(self):
-        # MERGE-FUSION: sin G registrado ya no re-registra; la fusión limpia
-        # corre la completa y mergea como cualquier otra PR atrasada.
-        parches, merges = self._dobles(
-            previa=(True, 0.0, []),
-            via=(False, "sin-gate", "sin gate registrado para este head"))
-        sha = self._mergear_manual(parches)
-        self.assertEqual(sha, self.nuevo)
-        self.assertEqual(len(merges), 1)
-        totales = [f for f in self._filas() if f.get("etapa") == "mergear-total"]
-        self.assertEqual((totales[0]["resultado"], totales[0]["motivo"]),
-                         ("ok", "sin-solapamiento"))
+        self.assertEqual((totales[0]["resultado"], totales[0]["motivo"]), ("error", "conflicto"))
 
 
 if __name__ == "__main__":

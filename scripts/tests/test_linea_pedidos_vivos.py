@@ -52,27 +52,12 @@ class LineaPedidosVivosTest(DevWorktreeFixture, unittest.TestCase):
         return dw_entrega.deliver(str(self.root), entry["id"], sha, entry["directory"]), sha
 
     def _mergear(self, head):
-        merges = []
-
-        def gh_extra(*args):
-            if args[:2] == ("pr", "merge"):
-                self.assertEqual(args[-3:], ("--merge", "--match-head-commit", head))
-                self.git("merge", "-q", "--no-ff", "-m", "Merge PR línea", "pm/urgencias")
-                merges.append(args)
-                return ""
-            return json.dumps({"state": "MERGED" if merges else "OPEN",
-                               "mergeCommit": {"oid": self.git("rev-parse", "main")} if merges else None})
-
-        self.gh_extra = gh_extra
-        with patch.object(dw_cierre, "sync_main"):
-            resultado = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
-        return resultado, merges
+        return self.mergear_por_fila(head)
 
     def test_merge_no_cierra_linea_con_pedido_vivo_y_la_entrega_entra(self):
         e1, e2, head = self._escenario(con_vivo=True)
-        resultado, merges = self._mergear(head)
+        resultado = self._mergear(head)
 
-        self.assertEqual(len(merges), 1)
         # Lo que la PR integró se cierra; el pedido vivo lanzado después, no.
         self.assertEqual(resultado["cerrados"], [e1["id"]])
         self.assertEqual(resultado["vivos"], [e2["id"]])
@@ -93,9 +78,8 @@ class LineaPedidosVivosTest(DevWorktreeFixture, unittest.TestCase):
 
     def test_merge_sin_pedidos_vivos_cierra_la_linea_como_antes(self):
         e1, e2, head = self._escenario(con_vivo=False)
-        resultado, merges = self._mergear(head)
+        resultado = self._mergear(head)
 
-        self.assertEqual(len(merges), 1)
         self.assertIsNone(e2)
         self.assertIn("closed", resultado)
         self.assertEqual(resultado["cerrados"], [e1["id"]])

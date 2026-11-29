@@ -1,4 +1,4 @@
-"""Candado MERGE-SIN-REGATE-M1205: el gate selectivo deja sha/tree y el merge atrasa sin regate.
+"""Candado MERGE-SIN-REGATE-M1205: el gate selectivo deja sha/tree en la fila.
 
 Camino que ningún test cubría: la fila incremental (`_gate_incremental`) no
 traía `sha` (solo `base`, `modulos`, `gate_base`), así que `_gate_base_de`
@@ -98,54 +98,21 @@ class GateSelectivoSinRegateTest(unittest.TestCase):
         gem = Path(gestion.raiz_gestion(self.project)) / ".sesiones" / "gates.jsonl"
         return [json.loads(l) for l in gem.read_text(encoding="utf-8").splitlines()]
 
-    def test_selectivo_deja_sha_y_merge_atrasado_omite_regate(self):
+    def test_selectivo_deja_sha_y_tree_en_la_fila(self):
+        # La fila incremental (`_gate_incremental`) trae `sha` y `tree` del head gateado.
         with patch.object(dw_gate, "git", side_effect=self._git), \
              patch.object(dw_nucleo, "git", side_effect=self._git), \
-             patch.object(dw_cierre, "git", side_effect=self._git), \
-                patch.object(dw_gate, "_ancestor", side_effect=self._ancestor), \
-                patch.object(dw_cierre, "_ancestor", side_effect=self._ancestor), \
-                patch.object(dw_cierre, "_previa_fusion", return_value=(True, 0.0, [])), \
-                patch.object(dw_cierre, "_traer_revision", return_value=None), \
-                patch.object(dw_cierre, "_candados_borrados", return_value=None), \
-                patch.object(dw_gate, "_correr_en_temporal",
-                             return_value=(0, "", (_junit_falso.resumen(), []))), \
-                patch.object(pr_watch, "_gh", side_effect=self._gh), \
-                patch.object(dw_gate, "gate",
-                             side_effect=AssertionError("omitido: sin gate")), \
-                patch.object(dw_cierre, "gate", return_value=self.head), \
-                patch.object(dw_gate, "_rojo_sin_fix",
-                             side_effect=AssertionError("omitido: sin rojo")), \
-                patch.object(dw_cierre, "_actualizar_skill_instalada") as skill:
-            # 1. Registro con gate selectivo: la fila trae sha y tree.
+             patch.object(dw_gate, "_correr_en_temporal",
+                          return_value=(0, "", (_junit_falso.resumen(), []))):
             tip = dw_gate._gate_incremental(self.project, self.head, ["test_mio"],
-                                       self.base_full, ticket="T-1", pr=1,
-                                       gate_base=self.g)
-            self.assertEqual(tip, self.head)
-            filas = self._filas()
-            self.assertEqual(len(filas), 1)
-            self.assertEqual((filas[0]["sha"], filas[0]["tree"],
-                              filas[0]["gate_base"], filas[0]["resultado"]),
-                             (self.head, self.tree, self.g, "ok-incremental"))
-            # 2. G se encuentra para este head (antes del fix: None → sin-gate).
-            self.assertEqual(dw_gate._gate_base_de(self.project, 1, self.head), self.g)
-            # 3. Main avanzó con archivo ajeno: el merge funde sin regate.
-            from dw.aprobaciones import aprobar
-            root = str(Path(self.gestion) / "inbox")
-            Path(root, ".lanzar").mkdir(parents=True, exist_ok=True)
-            Path(root, ".lanzar", "log").write_text(json.dumps({"project": self.project}) + "\n")
-            with patch.dict(__import__("os").environ, {"AGENT_RELAY_BUZON": "PO"}):
-                aprobar(root, 1, self.head)
-            sha = dw_cierre._merge_pr(self.project, 1, lambda: self.head, ticket="T-1",
-                               post_merge={"root": root, "pm": "PM-x"})
-            self.assertEqual(sha, self.nuevo)
-            self.assertEqual(len(self.merges), 1)
-            totales = [f for f in self._filas()
-                       if f.get("etapa") == "mergear-total"]
-            self.assertEqual(len(totales), 1)
-            self.assertEqual((totales[0]["resultado"], totales[0]["motivo"],
-                              totales[0]["regate"]),
-                             ("ok", "sin-solapamiento", "omitido"))
-            skill.assert_called_once()
+                                            self.base_full, ticket="T-1", pr=1,
+                                            gate_base=self.g)
+        self.assertEqual(tip, self.head)
+        filas = self._filas()
+        self.assertEqual(len(filas), 1)
+        self.assertEqual((filas[0]["sha"], filas[0]["tree"],
+                          filas[0]["gate_base"], filas[0]["resultado"]),
+                         (self.head, self.tree, self.g, "ok-incremental"))
 
 
 if __name__ == "__main__":

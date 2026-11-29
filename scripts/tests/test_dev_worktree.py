@@ -216,6 +216,43 @@ class DevWorktreeFixture:
             'base': {'ref': 'main', 'repo': {'full_name': 'owner/app'}},
             'head': {'ref': self.pr_branch, 'sha': self.pr_sha, 'repo': {'full_name': 'owner/app'}}})
 
+    def gh_fila(self, *args):
+        """`gh` de la fila de merge: la PR está MERGED cuando su head entró a origin/main; `pr merge` no existe."""
+        if args[:2] == ('pr', 'merge'):
+            raise AssertionError('la fila empuja F a main; no usa gh pr merge')
+        mergeada = self.en_main_remoto(self.pr_sha)
+        return json.dumps({'state': 'MERGED' if mergeada else 'OPEN',
+                           'mergeCommit': {'oid': self.main_remoto()} if mergeada else None,
+                           'headRefOid': self.pr_sha, 'headRefName': self.pr_branch or 'rama',
+                           'headRepositoryOwner': {'login': 'owner'}, 'title': 'T-1'})
+
+    def main_remoto(self):
+        return self.git('rev-parse', 'refs/heads/main', repo=self.base / 'origin.git')
+
+    def en_main_remoto(self, sha):
+        try:
+            self.git('merge-base', '--is-ancestor', sha, 'refs/heads/main', repo=self.base / 'origin.git')
+        except subprocess.CalledProcessError:
+            return False
+        return True
+
+    def mergear_por_fila(self, head):
+        """`mergear` real contra el origin local: la fila empuja F y GitHub (doble) marca MERGED
+        cuando `head` entró a main. Devuelve el resultado; afirma que main remoto avanzó."""
+        self.pr_sha = head
+        def gh_extra(*args):
+            vista = self.gh_fila(*args)
+            if json.loads(vista)['state'] == 'MERGED':
+                self.pr_state = 'merged'  # GitHub ya no la ve abierta
+            return vista
+        self.gh_extra = gh_extra
+        antes = self.main_remoto()
+        with patch.object(dw_cierre, 'sync_main'):
+            resultado = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
+        self.assertNotEqual(self.main_remoto(), antes)
+        self.assertTrue(self.en_main_remoto(head))
+        return resultado
+
     def register_pr(self, entry, sha, pr=1, branch=None, linea=False, sin_rojo=None):
         self.pr_number, self.pr_sha, self.pr_branch = pr, sha, branch or entry['branch']
         self.approve_head(pr, sha)
@@ -678,34 +715,28 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
         worktree_fixture.revisar_ok(str(self.root), e['id'], sha)
         self.register_pr(e, sha)
-        merges = []
-        def gh_extra(*args):
-            if args[:2] == ('pr', 'merge'):
-                self.assertEqual(args[-2:], ('--match-head-commit', self.pr_sha))
-                self.git('merge', '--ff-only', e['branch']); merges.append(args)
-                return ''
-            return json.dumps({'state': 'MERGED' if merges else 'OPEN',
-                               'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
-        self.gh_extra = gh_extra
+        antes = self.main_remoto()
+        self.gh_extra = self.gh_fila
         with self.assertRaisesRegex(ValueError, 'registra el preview'):
             dw_cierre.mergear(str(self.root), None, 1, str(self.database))
         dw_preview.register_preview(str(self.root), e['id'], 1, None, None, None, None)
-        self.pr_sha = e['base']  # alguien empujó otro head después de la revisión del PM
+        self.pr_sha = 'b' * 40  # alguien empujó otro head después de la revisión del PM
         with self.assertRaisesRegex(ValueError, 'head del PR cambió'):
             dw_cierre.mergear(str(self.root), None, 1, str(self.database))
-        self.assertEqual(merges, [])
+        self.assertEqual(self.main_remoto(), antes)  # head cambiado: nada entró a main
         self.pr_sha = sha
         with patch.object(dw_cierre, 'sync_main'):
             result = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
             self.assertEqual(result['status'], 'closed')
-            self.assertEqual(len(merges), 1)
+            self.assertTrue(self.en_main_remoto(sha))  # el head revisado entró con la fila
             avisos = inbox.messages(str(self.root), 'PM-test')
             # GATE-COLA: el worker avisa su gate ok y el merge avisa el integrado.
             self.assertEqual(sum('T-1 integrado: PR #1 mergeado' in a.text for a in avisos), 1)
             self.skill.assert_called_once()  # el merge trae la skill instalada al día
             self.skill.reset_mock()
+            integrada = self.main_remoto()
             dw_cierre.mergear(str(self.root), e['id'], None, str(self.database))  # reintento idempotente
-        self.assertEqual(len(merges), 1)
+        self.assertEqual(self.main_remoto(), integrada)  # sin segundo merge
         self.assertEqual(sum('T-1 integrado' in a.text for a in inbox.messages(str(self.root), 'PM-test')), 1)
         self.skill.assert_not_called()  # ya mergeado: no repite el post
         self.assertFalse(Path(e['directory']).exists())
@@ -719,262 +750,33 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.register_pr(e, sha)
         dw_preview.register_preview(str(self.root), e['id'], 1, None, None, None, None)
         self.git('push', '-q', 'origin', e['branch'])
-        remoto = self.base/'merge-remoto'
-        self.git('clone', '-q', str(self.base/'origin.git'), str(remoto))
-        merges = []
-        def gh_extra(*args):
-            if args[:2] == ('pr', 'merge'):  # como GitHub: merge commit solo en origin
-                self.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'merge', '-q', '--no-ff',
-                         '-m', 'Merge PR 1', f'origin/{e["branch"]}', repo=remoto)
-                self.git('push', '-q', 'origin', 'main', repo=remoto); merges.append(args)
-                return ''
-            return json.dumps({'state': 'MERGED' if merges else 'OPEN', 'mergeCommit':
-                               {'oid': self.git('rev-parse', 'main', repo=remoto)} if merges else None})
-        self.gh_extra = gh_extra
+        antes = self.main_remoto()
+        self.gh_extra = self.gh_fila  # el commit de merge nace en el remoto (push de F), no en el checkout
         self.assertEqual(dw_cierre.mergear(str(self.root), None, 1, str(self.database))['status'], 'closed')
+        self.assertNotEqual(self.main_remoto(), antes)
         self.skill.assert_called_once()
 
-    def test_mergear_al_dia_no_corre_suites(self):
-        # Punto 4 (merge sin ceremonia): mergear solo verifica y mergea. Con
-        # _rojo_sin_fix espiado, un PR al día cierra sin llamar a ninguna
-        # suite: las corridas del gate quedan en la de registrar-pr (el cierre
-        # reutiliza el verde por árbol sin re-correr) y deja su fila
-        # mergear-total con total_s 0.
-        e = self.launch(); sha = self.commit(e)
-        dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
-        worktree_fixture.revisar_ok(str(self.root), e['id'], sha)
-        self.register_pr(e, sha)
-        dw_preview.register_preview(str(self.root), e['id'], 1, None, None, None, None)
-        self.assertFalse((self.base / 'gate.log').exists())  # registrar-pr no corre suite
-        self.git('push', '-q', 'origin', e['branch'])
-        self.pr_sha = sha
-        merges = []
-        def gh_extra(*args):
-            if args[:2] == ('pr', 'merge'):
-                self.assertEqual(args[-2:], ('--match-head-commit', sha))
-                self.git('merge', '-q', '--ff-only', args[-1])
-                self.git('push', '-q', 'origin', 'main')  # como GitHub: el merge nace en el remoto
-                merges.append(args)
-                return ''
-            return json.dumps({'state': 'MERGED' if merges else 'OPEN',
-                               'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
-        self.gh_extra = gh_extra
-        sesiones = self.root.parent / '.sesiones' / 'gates.jsonl'
-        with patch.object(dw_cierre, 'sync_main'), \
-                patch.object(dw_cierre, '_rojo_sin_fix',
-                             side_effect=AssertionError('mergear no corre el rojo')) as rojo:
-            result = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
-        self.assertEqual(result['status'], 'closed')
-        self.assertEqual(len(merges), 1)
-        rojo.assert_not_called()
-        # Ninguna suite corrió en mergear: ni el merge ni el cierre agregaron
-        # corridas (el cierre reutilizó el verde cacheado de registrar-pr).
-        self.assertEqual((self.base / 'gate.log').read_text().split(), [sha])
-        totales = [json.loads(linea) for linea in sesiones.read_text().splitlines()
-                   if json.loads(linea).get('etapa') == 'mergear-total']
-        self.assertEqual(len(totales), 1)
-        self.assertEqual((totales[0]['resultado'], totales[0]['total_s'], totales[0]['etapas']),
-                         ('ok', 0, {}))
-        self.assertEqual((totales[0]['motivo'], totales[0]['regate']), ('al-dia', 'requerido'))
-        self.skill.assert_called_once()  # al día también trae la skill al día
-
     def test_merge_pr_no_llama_a_gate_ni_rojo(self):
-        # SUITE-AL-MERGEAR: la fase de merge corre la completa sobre el head
-        # revisado (una vez; el reuso por árbol lo hace gate()), sin rojo.
+        # SUITE-AL-MERGEAR + FILA-MERGE-ARBOL-EXACTO: la fase de merge corre la completa una vez
+        # sobre la fusión F (no el head) y empuja ese mismo F; sin rojo.
         e = self.launch(); sha = self.commit(e)
         dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
         self.register_pr(e, sha)
         self.git('push', '-q', 'origin', e['branch'])
         self.pr_sha = sha
-        merges = []
-        def gh_extra(*args):
-            if args[:2] == ('pr', 'merge'):
-                self.git('merge', '-q', '--ff-only', args[-1]); merges.append(args)
-                return ''
-            return json.dumps({'state': 'MERGED' if merges else 'OPEN',
-                               'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
-        self.gh_extra = gh_extra
-        with patch.object(dw_cierre, 'gate', return_value=sha) as gate, \
+        antes = self.main_remoto()
+        self.gh_extra = self.gh_fila
+        with patch.object(dw_cierre, 'gate', side_effect=lambda proyecto, commit, **k: commit) as gate, \
                 patch.object(dw_cierre, '_rojo_sin_fix',
                              side_effect=AssertionError('_merge_pr no corre el rojo')) as rojo:
             fusionado = dw_cierre._merge_pr(str(self.project), 1, lambda: sha, ticket='T-1')
-        self.assertEqual(len(merges), 1)
-        self.assertEqual(self.git('rev-parse', 'main'), fusionado)
+        self.assertNotEqual(self.main_remoto(), antes)
+        self.assertEqual(self.main_remoto(), fusionado)  # R1: lo que entró es F
         gate.assert_called_once()
-        self.assertEqual((gate.call_args[0][1], gate.call_args[1]['etapa']), (sha, 'mergear'))
+        self.assertEqual((gate.call_args[0][1], gate.call_args[1]['etapa']), (fusionado, 'mergear'))  # R2: se probó ese F
+        self.assertNotEqual(fusionado, sha)
         rojo.assert_not_called()
         self.skill.assert_not_called()  # sin post_merge no hay post: ni skill
-
-    def test_mergear_atrasado_sin_solape_mergea_sin_regate(self):
-        # MERGE-SIN-REGATE candado 1: main avanzó en archivos que el PR no
-        # toca (M ∩ P = ∅, merge-tree limpio, sin COMPARTIDOS): mergea el
-        # head registrado con --match-head-commit, sin correr suites, y deja
-        # la fila mergear-total con regate omitido. El post trae la skill al
-        # día (espiado aquí, no corrido).
-        e = self.launch(); sha = self.commit(e)
-        dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
-        worktree_fixture.revisar_ok(str(self.root), e['id'], sha)
-        self.register_pr(e, sha)
-        dw_preview.register_preview(str(self.root), e['id'], 1, None, None, None, None)
-        (self.project / 'ajeno.txt').write_text('ajeno\n')
-        self.git('add', 'ajeno.txt')
-        self.git('commit', '-qm', 'main avanza')
-        self.git('push', '-q', 'origin', 'main')
-        self.git('push', '-q', 'origin', e['branch'])
-        self.pr_sha = sha
-        merges = []
-        def gh_extra(*args):
-            if args[:2] == ('pr', 'merge'):
-                self.assertEqual(args[-2:], ('--match-head-commit', sha))
-                self.git('merge', '-q', '--no-edit', '-m', 'Merge PR 1', e['branch'])
-                self.git('push', '-q', 'origin', 'main')  # como GitHub: el merge nace en el remoto
-                merges.append(args)
-                return ''
-            return json.dumps({'state': 'MERGED' if merges else 'OPEN',
-                               'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
-        self.gh_extra = gh_extra
-        with patch.object(dw_cierre, 'sync_main'), \
-                patch.object(dw_cierre, 'gate', return_value=sha) as gate, \
-                patch.object(dw_cierre, '_rojo_sin_fix', side_effect=AssertionError('omitido: sin rojo')) as rojo:
-            result = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
-        self.assertEqual(result['status'], 'closed')
-        self.assertEqual(len(merges), 1)
-        gate.assert_called_once()  # la completa se pide; gate() reusa el árbol ya verde
-        self.assertEqual(gate.call_args[1]['etapa'], 'mergear')
-        rojo.assert_not_called()
-        self.assertFalse((self.base / 'gate.log').exists())  # gate doblado y registro sin suite
-        sesiones = self.root.parent / '.sesiones' / 'gates.jsonl'
-        totales = [json.loads(linea) for linea in sesiones.read_text().splitlines()
-                   if json.loads(linea).get('etapa') == 'mergear-total']
-        self.assertEqual(len(totales), 1)
-        self.assertEqual((totales[0]['resultado'], totales[0]['motivo'], totales[0]['regate']),
-                         ('ok', 'sin-solapamiento', 'omitido'))
-        self.skill.assert_called_once()
-
-    def _atrasado_con(self, cambiar_pr, cambiar_main):
-        """PR registrado y main avanzado; cada cambio escribe archivos y el helper commitea."""
-        e = self.launch()
-        cambiar_pr(Path(e['directory']))
-        self.git('add', '-A', repo=e['directory'])
-        self.git('commit', '-qm', 'cambio del PR', repo=e['directory'])
-        sha = self.git('rev-parse', 'HEAD', repo=e['directory'])
-        dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
-        # ROJO-EN-REGISTRO: registrar-pr corre el rojo acotado; estos candados
-        # de MERGE-SIN-REGATE verifican el re-registro atrasado, no el rojo
-        # (cubierto en test_rojo_en_registro.py): el doble lo deja pasar.
-        with patch.object(dw_registro, '_rojo_sin_fix', return_value=None):
-            worktree_fixture.revisar_ok(str(self.root), e['id'], sha)
-            self.register_pr(e, sha)
-        dw_preview.register_preview(str(self.root), e['id'], 1, None, None, None, None)
-        cambiar_main(self.project)
-        self.git('add', '-A')
-        self.git('commit', '-qm', 'main avanza')
-        self.git('push', '-q', 'origin', 'main')
-        self.git('push', '-q', 'origin', e['branch'])
-        self.pr_sha = sha
-        merges = []
-        self.gh_extra = lambda *args: (merges.append(args), '')[1] if args[:2] == ('pr', 'merge') \
-            else json.dumps({'state': 'MERGED' if merges else 'OPEN',
-                             'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
-        return e, sha, merges
-
-    def test_mergear_atrasado_con_solape_mergea_con_regate(self):
-        # PR-ATRASADA-SIN-REBOTE punto 1 (reemplaza al rechazo con solape):
-        # main tocó el mismo archivo que el PR (sin conflicto de texto) →
-        # el mergear manual corre el regate incremental y mergea, sin
-        # re-registrar; la completa se pide en el chokepoint de merge. La fila
-        # mergear-total queda en (ok, solapamiento, requerido).
-        lineas = [f'linea {i}\n' for i in range(10)]
-        (self.project / 'comun.txt').write_text(''.join(lineas))
-        self.git('add', 'comun.txt')
-        self.git('commit', '-qm', 'base con comun')
-        self.git('push', '-q', 'origin', 'main')
-        def cambiar_pr(d):
-            texto = lineas[:]; texto[0] = 'PR\n'; (d / 'comun.txt').write_text(''.join(texto))
-        def cambiar_main(p):
-            texto = lineas[:]; texto[9] = 'main\n'; (p / 'comun.txt').write_text(''.join(texto))
-        e, sha, merges = self._atrasado_con(cambiar_pr, cambiar_main)
-        def gh_extra(*args):
-            if args[:2] == ('pr', 'merge'):
-                self.assertEqual(args[-2:], ('--match-head-commit', sha))
-                self.git('merge', '-q', '--no-edit', '-m', 'Merge PR 1', e['branch'])
-                self.git('push', '-q', 'origin', 'main')  # como GitHub: el merge nace en el remoto
-                merges.append(args)
-                return ''
-            return json.dumps({'state': 'MERGED' if merges else 'OPEN',
-                               'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
-        self.gh_extra = gh_extra
-        regates = []
-        def regate(*a, **k):
-            regates.append(a)
-            return sha
-        # REGISTRO-SIN-SUITE: el registro no deja fila de gate, así que no hay regate:
-        # mergear corre la completa sobre la fusión y mergea (nombre histórico).
-        with patch.object(dw_cierre, 'sync_main'), \
-                patch.object(dw_cierre, '_gate_regate', side_effect=regate), \
-                patch.object(dw_cierre, 'gate', return_value=sha) as gate, \
-                patch.object(dw_cierre, '_rojo_sin_fix', side_effect=AssertionError('solape: sin rojo')) as rojo:
-            result = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
-        self.assertEqual(result['status'], 'closed')
-        self.assertEqual(len(merges), 1)
-        self.assertEqual(regates, [])
-        gate.assert_called_once()  # la completa, una sola vez
-        self.assertEqual(gate.call_args[1]['etapa'], 'mergear')
-        rojo.assert_not_called()
-        sesiones = self.root.parent / '.sesiones' / 'gates.jsonl'
-        totales = [json.loads(linea) for linea in sesiones.read_text().splitlines()
-                   if json.loads(linea).get('etapa') == 'mergear-total']
-        self.assertEqual(len(totales), 1)
-        self.assertEqual((totales[0]['resultado'], totales[0]['motivo'], totales[0]['regate']),
-                         ('ok', 'sin-solapamiento', 'omitido'))
-        self.skill.assert_called_once()
-
-    def test_mergear_atrasado_que_toca_compartidos_mergea_con_regate(self):
-        # PR-ATRASADA-SIN-REBOTE punto 1 (reemplaza al rechazo con
-        # COMPARTIDOS): main tocó un COMPARTIDOS (scripts/dev_worktree.py) →
-        # el mergear manual corre el regate incremental y mergea, sin suites
-        # completas y sin re-registrar.
-        def cambiar_pr(d):
-            (d / 'resultado.txt').write_text('PR\n')
-        def cambiar_main(p):
-            scripts = p / 'scripts'
-            scripts.mkdir(exist_ok=True)
-            (scripts / 'dev_worktree.py').write_text('# gate compartido\n')
-        e, sha, merges = self._atrasado_con(cambiar_pr, cambiar_main)
-        def gh_extra(*args):
-            if args[:2] == ('pr', 'merge'):
-                self.assertEqual(args[-2:], ('--match-head-commit', sha))
-                self.git('merge', '-q', '--no-edit', '-m', 'Merge PR 1', e['branch'])
-                self.git('push', '-q', 'origin', 'main')  # como GitHub: el merge nace en el remoto
-                merges.append(args)
-                return ''
-            return json.dumps({'state': 'MERGED' if merges else 'OPEN',
-                               'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
-        self.gh_extra = gh_extra
-        regates = []
-        def regate(*a, **k):
-            regates.append(a)
-            return sha
-        # REGISTRO-SIN-SUITE: sin fila de gate del registro no hay regate: mergear corre la
-        # completa sobre la fusión y mergea (nombre histórico).
-        with patch.object(dw_cierre, 'sync_main'), \
-                patch.object(dw_cierre, '_gate_regate', side_effect=regate), \
-                patch.object(dw_cierre, 'gate', return_value=sha) as gate, \
-                patch.object(dw_cierre, '_rojo_sin_fix', side_effect=AssertionError('compartidos: sin rojo')) as rojo:
-            result = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
-        self.assertEqual(result['status'], 'closed')
-        self.assertEqual(len(merges), 1)
-        self.assertEqual(regates, [])
-        gate.assert_called_once()  # la completa, una sola vez
-        self.assertEqual(gate.call_args[1]['etapa'], 'mergear')
-        rojo.assert_not_called()
-        sesiones = self.root.parent / '.sesiones' / 'gates.jsonl'
-        totales = [json.loads(linea) for linea in sesiones.read_text().splitlines()
-                   if json.loads(linea).get('etapa') == 'mergear-total']
-        self.assertEqual(len(totales), 1)
-        self.assertEqual((totales[0]['resultado'], totales[0]['motivo'], totales[0]['regate']),
-                         ('ok', 'sin-solapamiento', 'omitido'))
-        self.skill.assert_called_once()
 
     def test_mergear_atrasado_sin_fila_de_gate_rechaza_sin_suites(self):
         # MERGE-FUSION: sin G registrado (filas viejas sin sha/gate_base) ya no
@@ -1000,30 +802,20 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.git('push', '-q', 'origin', 'main')
         self.git('push', '-q', 'origin', e['branch'])
         self.pr_sha = sha
-        merges = []
-        def gh_extra(*args):
-            if args[:2] == ('pr', 'merge'):
-                self.assertEqual(args[-2:], ('--match-head-commit', sha))
-                self.git('merge', '-q', '--no-edit', '-m', 'Merge PR 1', e['branch'])
-                self.git('push', '-q', 'origin', 'main')
-                merges.append(args)
-                return ''
-            return json.dumps({'state': 'MERGED' if merges else 'OPEN',
-                               'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
-        self.gh_extra = gh_extra
+        antes = self.main_remoto()
+        self.gh_extra = self.gh_fila
         with patch.object(dw_cierre, 'sync_main'), \
-                patch.object(dw_cierre, 'gate', return_value=sha) as gate:
+                patch.object(dw_cierre, 'gate', side_effect=lambda proyecto, commit, **k: commit) as gate:
             result = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
         self.assertEqual(result['status'], 'closed')
-        self.assertEqual(len(merges), 1)
+        self.assertTrue(self.en_main_remoto(sha))
         gate.assert_called_once()
         self.assertEqual(gate.call_args[1]['etapa'], 'mergear')
         self.assertNotEqual(gate.call_args.args[1], sha)  # gateó la fusión, no el head
         totales = [json.loads(linea) for linea in sesiones.read_text().splitlines()
                    if json.loads(linea).get('etapa') == 'mergear-total']
         self.assertEqual(len(totales), 1)
-        self.assertEqual((totales[0]['resultado'], totales[0]['motivo'], totales[0]['regate']),
-                         ('ok', 'sin-solapamiento', 'omitido'))
+        self.assertEqual((totales[0]['resultado'], totales[0]['motivo']), ('ok', 'arbol-exacto'))
         self.skill.assert_called_once()
 
     def test_mergear_atrasado_con_conflicto_pide_reubicar_sin_suites(self):
@@ -1042,17 +834,15 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         main_antes = self.git('rev-parse', 'main')
         self.git('push', '-q', 'origin', e['branch'])
         self.pr_sha = sha
-        merges = []
-        self.gh_extra = lambda *args: (merges.append(args), '')[1] if args[:2] == ('pr', 'merge') \
-            else json.dumps({'state': 'MERGED' if merges else 'OPEN',
-                             'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
+        antes = self.main_remoto()
+        self.gh_extra = self.gh_fila
         with patch.object(dw_cierre, 'sync_main'), \
                 patch.object(dw_cierre, 'gate', side_effect=AssertionError('conflicto: sin gate')) as gate, \
                 patch.object(dw_cierre, '_rojo_sin_fix', side_effect=AssertionError('conflicto: sin rojo')) as rojo:
             with self.assertRaisesRegex(ValueError, 'conflictos de texto') as ctx:
                 dw_cierre.mergear(str(self.root), None, 1, str(self.database))
         self.assertIn('reubicar', str(ctx.exception))
-        self.assertEqual(merges, [])
+        self.assertEqual(self.main_remoto(), antes)
         self.assertEqual(self.git('rev-parse', 'main'), main_antes)
         self.assertEqual(self.git('rev-parse', e['branch']), sha)
         gate.assert_not_called()
@@ -1062,7 +852,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                    if json.loads(linea).get('etapa') == 'mergear-total']
         self.assertEqual(len(totales), 1)
         self.assertEqual((totales[0]['resultado'], totales[0]['motivo'], totales[0]['regate']),
-                         ('error', 'conflicto', 'requerido'))
+                         ('error', 'conflicto', 'omitido'))
         self.skill.assert_not_called()
 
     def test_registrar_pr_head_atrasado_limpio_se_registra_tal_cual(self):
@@ -1494,24 +1284,18 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         worktree_fixture.revisar_ok(str(self.root), e['id'], sha)
         self.register_pr(e, sha, sin_rojo='el PR solo debilita un test sin tocar producción; lo cubre --candados-ok')
         dw_preview.register_preview(str(self.root), e['id'], 1, None, None, None, None)
-        merges = []
-        def gh_extra(*args):
-            if args[:2] == ('pr', 'merge'):
-                self.git('merge', '--ff-only', e['branch']); merges.append(args)
-                return ''
-            return json.dumps({'state': 'MERGED' if merges else 'OPEN',
-                               'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
-        self.gh_extra = gh_extra
+        antes = self.main_remoto()
+        self.gh_extra = self.gh_fila
         with self.assertRaisesRegex(ValueError, 'candados'):
             dw_cierre.mergear(str(self.root), e['id'], None, str(self.database))
-        self.assertEqual(merges, [])  # rechazado: main intacto
+        self.assertEqual(self.main_remoto(), antes)  # rechazado: main intacto
         with self.assertRaisesRegex(ValueError, 'candados'):
             dw_cierre.mergear(str(self.root), e['id'], None, str(self.database), '   ')
-        self.assertEqual(merges, [])
+        self.assertEqual(self.main_remoto(), antes)
         with patch.object(dw_cierre, 'sync_main'):
             result = dw_cierre.mergear(str(self.root), e['id'], None, str(self.database),
                                 'limpieza: el test no probaba nada')
-        self.assertEqual((result['status'], len(merges)), ('closed', 1))
+        self.assertEqual((result['status'], self.main_remoto() != antes), ('closed', True))
         recibo = json.loads(dw_nucleo.receipt(str(self.root), e['id']).read_text())
         self.assertEqual(recibo.get('candados_ok'), 'limpieza: el test no probaba nada')
         avisos = inbox.messages(str(self.root), 'PM-test')
@@ -1535,17 +1319,11 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.git('commit', '-qam', 'rework: corrige su aserción', repo=e['directory'])
         sha = self.git('rev-parse', 'HEAD', repo=e['directory'])
         self.deliver(e, sha)
-        merges = []
-        def gh_extra(*args):
-            if args[:2] == ('pr', 'merge'):
-                self.git('merge', '--ff-only', e['branch']); merges.append(args)
-                return ''
-            return json.dumps({'state': 'MERGED' if merges else 'OPEN',
-                               'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
-        self.gh_extra = gh_extra
+        antes = self.main_remoto()
+        self.gh_extra = self.gh_fila
         with patch.object(dw_cierre, 'sync_main'):
             result = dw_cierre.mergear(str(self.root), e['id'], None, str(self.database))
-        self.assertEqual((result['status'], len(merges)), ('closed', 1))
+        self.assertEqual((result['status'], self.main_remoto() != antes), ('closed', True))
         recibo = json.loads(dw_nucleo.receipt(str(self.root), e['id']).read_text())
         self.assertNotIn('candados_ok', recibo)
 
@@ -2022,18 +1800,12 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             dw_preview.register_preview(str(self.root), e['id'], 1, None, None, None, None)
         # Dueño 2026-11-16: el PR de la línea entra por mergear, como todo lo demás (gh pr merge
         # queda bloqueado en la guarda).
-        merges = []
-        def gh_extra(*args):
-            if args[:2] == ('pr', 'merge'):
-                self.assertEqual(args[-3:], ('--merge', '--match-head-commit', head))
-                self.git('merge', '-q', '--no-ff', '-m', 'Merge PR línea', 'pm/repost'); merges.append(args)
-                return ''
-            return json.dumps({'state': 'MERGED' if merges else 'OPEN',
-                               'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
-        self.gh_extra = gh_extra
+        antes = self.main_remoto()
+        self.gh_extra = self.gh_fila
         with patch.object(dw_cierre, 'sync_main'):
             result = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
-        self.assertEqual(len(merges), 1)
+        self.assertTrue(self.en_main_remoto(head))  # el head de la línea entró con la fila
+        self.assertNotEqual(self.main_remoto(), antes)
         avisos = inbox.messages(str(self.root), 'PM-test')
         # GATE-COLA: el worker avisa sus gates y el merge avisa el integrado.
         self.assertEqual(sum('línea repost integrada: PR #1' in a.text for a in avisos), 1)

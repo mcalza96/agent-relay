@@ -62,22 +62,8 @@ class LineaCierrePorPrHeadTest(DevWorktreeFixture, unittest.TestCase):
         return e1, e2, head, punta
 
     def _mergear_head(self, head):
-        """GitHub mergea el head firmado H; la punta de la rama ya no es H."""
-        merges = []
-
-        def gh_extra(*args):
-            if args[:2] == ("pr", "merge"):
-                self.assertEqual(args[-3:], ("--merge", "--match-head-commit", head))
-                self.git("merge", "-q", "--no-ff", "-m", "Merge PR línea", head)
-                self.pr_state = "merged"  # GitHub ya no la ve abierta al integrar T-2
-                merges.append(args)
-                return ""
-            return json.dumps({"state": "MERGED" if merges else "OPEN",
-                               "mergeCommit": {"oid": self.git("rev-parse", "main")} if merges else None})
-
-        self.gh_extra = gh_extra
-        with patch.object(dw_cierre, "sync_main"):
-            return dw_cierre.mergear(str(self.root), None, 1, str(self.database)), merges
+        """La fila fusiona el head firmado H con main y empuja F; la punta de la rama ya no es H."""
+        return self.mergear_por_fila(head)
 
     def _merge_a_mano(self, head):
         """Merge fuera de `mergear`, como el que precede a `cerrar --linea`."""
@@ -114,10 +100,9 @@ class LineaCierrePorPrHeadTest(DevWorktreeFixture, unittest.TestCase):
 
     def test_mergear_cierra_por_pr_head_y_deja_vivo_el_pedido_posterior(self):
         e1, e2, head, punta = self._escenario(con_vivo=True)
-        resultado, merges = self._mergear_head(head)
-        sha = self._sha("main")
+        resultado = self._mergear_head(head)
+        sha = self.main_remoto()
 
-        self.assertEqual(len(merges), 1)
         self._assert_caso_reproducido(head, punta, sha)
         self.assertEqual(resultado["cerrados"], [e1["id"]])
         self.assertEqual(resultado["vivos"], [e2["id"]])

@@ -216,8 +216,10 @@ def _reclamar(gestion: str) -> dict | None:
     """El primer encolado por prioridad pasa a corriendo (atomico)."""
     with _bloqueo(gestion):
         pedidos = _leer(gestion)
-        vivos = sorted((p for p in pedidos if p.get("estado") == "encolado"),
-                       key=_orden)
+        # FILA-MERGE-ARBOL-EXACTO: un merge a la vez; con uno corriendo, los demás esperan su turno.
+        hay_merge = any(p.get("estado") == "corriendo" and p.get("tipo") == "merge" for p in pedidos)
+        vivos = sorted((p for p in pedidos if p.get("estado") == "encolado"
+                        and not (hay_merge and p.get("tipo") == "merge")), key=_orden)
         if not vivos: return None
         elegido = vivos[0]
         elegido.update(estado="corriendo", drenador=os.getpid())  # RELEVO-DRENADOR
