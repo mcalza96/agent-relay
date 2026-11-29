@@ -1,14 +1,13 @@
-"""Candado FIRMA-DELTA: la firma sobrevive a una sincronización si el delta es idéntico.
+"""Candado FIRMA-DELTA: la firma sobrevive a una sincronización si el árbol fusionado es el mismo.
 
-- Rojo sin el fix: PR firmada sobre A, sincronizada con main en B (mismo delta),
-  hoy falla con «faltan aprobaciones»; con el fix pasa y la fila usada dice
-  `heredada de <sha12> (patch-id igual)`.
-- Seguridad: una línea más en el delta cambia el patch-id y NO hereda.
+- Herencia: PR firmada sobre A, sincronizada con main en B: la fila usada dice
+  `heredada de <sha12> (mismo árbol fusionado)`.
+- Seguridad: una línea más en el delta cambia el árbol fusionado y NO hereda.
 - Rol: una firma de técnica heredada no cubre la de PO, ni al revés.
 - No se escribe ninguna fila nueva en aprobaciones.jsonl.
 
-Reparto (TESTS-DEUDA-GLOBALES): los 6 unitarios son puros (sin git: el
-patch-id se sustituye por un doble y solo hay E/S de archivos, ≤10 ms); el
+Reparto (TESTS-DEUDA-GLOBALES): los 6 unitarios son puros (sin git: la
+equivalencia se sustituye por un doble y solo hay E/S de archivos, ≤10 ms); el
 cableado real con git vive en 1 e2e (`test_e2e_*`, con `integracion`) que
 comparte un repo plantilla por clase y copia por test.
 """
@@ -26,13 +25,13 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tests  # noqa: E402,F401 — activa el guard de protocolo y el aislamiento
 from integracion import integracion  # noqa: E402
-from dw import aprobaciones  # noqa: E402
+from dw import aprobaciones, fila_merge  # noqa: E402
 
 CANDADO_GLOBAL = True
 PR = 7
-HEREDADA = "heredada de {} (patch-id igual)"
+HEREDADA = "heredada de {} (mismo árbol fusionado)"
 
-# SHAs fijos de 40 hex para los unitarios puros (el doble de patch-id solo
+# SHAs fijos de 40 hex para los unitarios puros (el doble de mesma_fusion solo
 # compara igualdad, igual que el cálculo real).
 SHA_A = "a" * 40
 SHA_B = "b" * 40
@@ -68,7 +67,7 @@ def firmar(gestion: Path, sha: str, *roles: str) -> Path:
 
 
 class FirmaDeltaPuro(unittest.TestCase):
-    """Unitarios puros: el patch-id es un doble (sin git), solo E/S (≤10 ms)."""
+    """Unitarios puros: mesma_fusion es un doble (sin git), solo E/S (≤10 ms)."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -77,9 +76,10 @@ class FirmaDeltaPuro(unittest.TestCase):
         self.project, self.gestion = arma_proyecto(base)
         self.raiz = base / "root"
         self.raiz.mkdir()
-        self.mapa = {SHA_A: "pid-igual", SHA_B: "pid-igual"}
-        parche = mock.patch.object(aprobaciones, "_patch_id",
-                                    side_effect=lambda project, sha: self.mapa.get(sha))
+        self.mapa = {SHA_A: "arbol-igual", SHA_B: "arbol-igual"}
+        parche = mock.patch.object(
+            fila_merge, "misma_fusion",
+            side_effect=lambda _p, a, b, main=None: self.mapa.get(a) == self.mapa.get(b))
         parche.start()
         self.addCleanup(parche.stop)
 
@@ -92,7 +92,7 @@ class FirmaDeltaPuro(unittest.TestCase):
             self.assertIn(HEREDADA.format(SHA_A[:12]), fila.get("heredada", ""))
 
     def test_seguridad_delta_distinto_no_hereda(self):
-        self.mapa[SHA_B] = "pid-distinto"
+        self.mapa[SHA_B] = "arbol-distinto"
         firmar(self.gestion, SHA_A, "po", "tecnica")
         with self.assertRaisesRegex(ValueError, "faltan aprobaciones"):
             aprobaciones.exigir(str(self.project), str(self.raiz), PR, SHA_B)
@@ -164,8 +164,8 @@ class FirmaDeltaE2e(unittest.TestCase):
         git(project, "rebase", "-q", "main")
         sha_b = git(project, "rev-parse", "HEAD")
         assert sha_a != sha_b
-        # El fixture es válido: el patch-id calculado por el test es el mismo.
-        assert cls.patch_id(project, sha_a) == cls.patch_id(project, sha_b)
+        # El fixture es válido: las dos fusiones con main dan el mismo árbol.
+        assert fila_merge.misma_fusion(str(project), sha_a, sha_b)
         return sha_a, sha_b
 
     def setUp(self):
@@ -183,16 +183,6 @@ class FirmaDeltaE2e(unittest.TestCase):
         self.raiz = base / "root"
         self.raiz.mkdir()
 
-    @staticmethod
-    def patch_id(project: Path, sha: str) -> str:
-        """Cálculo independiente (del test) del diseño del ticket."""
-        base = git(project, "merge-base", "origin/main", sha)
-        diff = git(project, "diff", base, sha)
-        r = subprocess.run(["git", "patch-id", "--stable"], input=diff,
-                           capture_output=True, text=True)
-        assert r.returncode == 0, r.stderr
-        return r.stdout.split()[0]
-
     def test_e2e_herencia_y_seguridad(self):
         # Herencia con mismo delta: la firma sobre A autoriza B.
         firmar(self.gestion, self.sha_a, "po", "tecnica")
@@ -202,14 +192,13 @@ class FirmaDeltaE2e(unittest.TestCase):
         for fila in filas:
             self.assertEqual(fila["sha"], self.sha_a)
             self.assertIn(HEREDADA.format(self.sha_a[:12]), fila.get("heredada", ""))
-        # Seguridad: una línea más en el delta cambia el patch-id y NO hereda.
+        # Seguridad: una línea más en el delta cambia el árbol fusionado y NO hereda.
         (self.project / "delta.txt").write_text(
             "linea 1\nlinea 2\nlinea 3\n", encoding="utf-8")
         git(self.project, "add", ".")
         git(self.project, "commit", "-q", "-m", "una línea más")
         sha_c = git(self.project, "rev-parse", "HEAD")
-        self.assertNotEqual(self.patch_id(self.project, self.sha_a),
-                            self.patch_id(self.project, sha_c))
+        self.assertFalse(fila_merge.misma_fusion(str(self.project), self.sha_a, sha_c))
         with self.assertRaisesRegex(ValueError, "faltan aprobaciones"):
             aprobaciones.exigir(str(self.project), str(self.raiz), PR, sha_c)
 
