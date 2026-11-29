@@ -318,9 +318,8 @@ def encolar_merge(entry: dict, *, root: str, candados_ok: str | None,
     `head=sha`, `candados_ok` y `merge_auto=True`. El worker lo completa con
     `continuar_merge`, con turno; quien encola no corre ninguna suite.
     """
-    import focus
     import gate_cola
-    from .nucleo import _ruta_ticket
+    from .nucleo import clase_del_pedido
     candados_ok = candados_ok_vigente(root, pr, candados_ok, head)
     from .merge_previo import rechazo  # PRECHECK: antes de la fila, no en el worker
     if r := rechazo(entry, root, pr, head, candados_ok, merge_auto):
@@ -328,7 +327,7 @@ def encolar_merge(entry: dict, *, root: str, candados_ok: str | None,
     pedido = gate_cola.encolar(
         entry["project"], sha=head, tipo="merge",
         ticket=entry.get("ticket"), pr=pr,
-        clase=focus.clase_ticket(_ruta_ticket(entry)), quien=entry.get("pm"),
+        clase=clase_del_pedido(entry), quien=entry.get("pm"),
         etapa="merge", root=root, db_path="",
         candados_ok=candados_ok, merge_auto=merge_auto, sin_rojo=sin_rojo,
         head=head,
