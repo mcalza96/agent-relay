@@ -733,8 +733,11 @@ class AckIdentidadTest(unittest.TestCase):
         with open(os.path.join(self.root, ".pm-sessions.json"), "w", encoding="utf-8") as f:
             json.dump({"claude": {"harness": "claude", "id": "ses_claude"}}, f)
         err = io.StringIO()
-        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()) as out:
-            code = inbox.main(["ack", self.root, "claude", "M-1", "--sesion", "ses_claude"])
+        try:
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()) as out:
+                code = inbox.main(["ack", self.root, "claude", "M-1", "--sesion", "ses_claude"])
+        except SystemExit as exc:
+            self.fail(f"sin --sesion en la CLI de ack: sin fix de identidad ({exc})")
         self.assertEqual((code, out.getvalue(), err.getvalue()), (0, "ok\n", ""))
         self.assertIn("ses=ses_claude harness=claude", inbox.messages(self.root, "claude")[0].ack_by)
 
@@ -752,8 +755,11 @@ class AckIdentidadTest(unittest.TestCase):
     def test_filas_viejas_y_nuevas_sobreviven_a_read_y_archivar(self):
         import archivar
         vieja = inbox.Message("M-1", "PO", T0, '[aviso] vieja', "2026-10-30 01:00 -0300").row()
-        nueva = inbox.Message("M-2", "PO", T0, '[aviso] nueva', "2026-10-30 01:00 -0300",
-                              "buzon=PM-a pid=1 ses=ses_A harness=opencode").row()
+        try:
+            nueva = inbox.Message("M-2", "PO", T0, '[aviso] nueva', "2026-10-30 01:00 -0300",
+                                  "buzon=PM-a pid=1 ses=ses_A harness=opencode").row()
+        except TypeError:
+            self.fail("sin huella en inbox.Message: sin fix de identidad")
         with open(os.path.join(self.root, "PM-a.md"), "w", encoding="utf-8") as f:
             f.write(inbox.HEADER.format(pm="PM-a") + vieja + "\n" + nueva + "\n")
         inbox.send(self.root, "PM-a", "PO", '[aviso] tope', T0)  # M-3: no se archiva
