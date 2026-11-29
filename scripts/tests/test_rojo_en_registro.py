@@ -329,13 +329,13 @@ class RojoEnRegistroTest(unittest.TestCase):
 @salta_en_rapido
 class RojoEnRegistroIntegracionTest(DevWorktreeFixture, unittest.TestCase):
     """Con la máquina real: orden del candado y flujo punta a punta."""
+    prefijo = DevWorktreeFixture.prefijo
+    prefijo_entregado = DevWorktreeFixture.prefijo_entregado
 
     def test_revalidacion_del_head_fuera_del_candado(self):
         # El pull_identity que revalida el head corre fuera de launch_lock:
         # ninguna de sus llamadas ve el candado tomado.
-        e = self.launch()
-        sha = self.commit(e)
-        dw_entrega.deliver(str(self.root), e["id"], sha, e["directory"])
+        e, sha = self.prefijo_entregado()
         nivel = [0]
         real_lock = inbox.launch_lock
 

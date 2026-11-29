@@ -93,6 +93,8 @@ class BaseUmbrales(unittest.TestCase):
 
 @salta_en_rapido
 class GateRegistroTest(DevWorktreeFixture, unittest.TestCase):
+    prefijo = DevWorktreeFixture.prefijo
+    prefijo_registrado = DevWorktreeFixture.prefijo_registrado
     def setUp(self):
         super().setUp()
         self._candado = patch.dict(
@@ -167,9 +169,7 @@ class GateRegistroTest(DevWorktreeFixture, unittest.TestCase):
         self.assertFalse((self.sesiones / "metricas.jsonl").exists())
 
     def test_registrar_pr_y_cerrar_llevan_ticket_y_pr(self):
-        e = self.launch()
-        sha = self.commit(e)
-        self.deliver(e, sha)
+        e, sha = self.prefijo_registrado()
         # MERGE-AL-REGISTRAR (#485) agrega al final la fila `mergear` del merge
         # automático: toda fila, también el rechazo, lleva ticket y PR.
         filas = self.filas()

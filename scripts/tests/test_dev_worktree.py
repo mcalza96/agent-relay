@@ -98,6 +98,27 @@ def _restaurar_copia(base, plantilla):
     repo_base.clonar(base, origen=plantilla)
 
 
+# Plantillas de prefijo (DW-PLANTILLA-ENTREGADA): el setUp ya restaura la base
+# en ~0,12 s con un proceso; el prefijo launch→commit→deliver→register cuesta
+# ~0,56 s (medido: launch 0,12 + commit 0,04 + deliver 0,08 + register_pr 0,30)
+# y open_line→integrate otro tanto. Los tests que NO prueban launch/deliver
+# parten de una de estas copias ya hechas, restauradas igual que la base en la
+# misma ruta absoluta (los recibos y worktrees quedan con rutas válidas, como
+# con `_restaurar_copia`). Clave -> (snapshot, entry, sha, extra).
+_PLANTILLAS = {}
+
+
+def _congelar_prefijo(clave, base, entry, sha, extra):
+    """Guarda `base` como plantilla `clave`; solo la primera vez por proceso."""
+    temp = tempfile.TemporaryDirectory(prefix='dw-prefijo-')
+    snap = Path(temp.name).resolve() / 'base'
+    repo_base.clonar(snap, origen=base)
+    _FIXTURE_TEMPS.append(temp)
+    import copy
+    _PLANTILLAS[clave] = (snap, copy.deepcopy(entry),
+                          sha, copy.deepcopy(extra or {}))
+
+
 class HarnessEstadoFixture:
     """Doble mínimo del puerto para los estados que consulta el núcleo."""
 
@@ -332,6 +353,76 @@ class DevWorktreeFixture:
         comunes = self.git('rev-parse','--path-format=absolute','--git-common-dir')
         (Path(comunes)/'scrum-gate-verde').unlink(missing_ok=True)
 
+    def prefijo(self, clave, construir):
+        """Restaura la plantilla `clave` o la construye la primera vez.
+
+        `construir(caso)` corre sobre la base recién restaurada y devuelve
+        `(entry, sha, extra)`; `extra` trae lo que es por-test pero vive en la
+        copia: `{'pr': (number, sha, branch)}` y/o `{'sesiones': [...]}`.
+        Tras restaurar se repone el doble de harness (objeto nuevo por test)
+        y los atributos `pr_*`. Devuelve copias: mutarlas no contamina la
+        plantilla. Lo que afirma cada test no cambia, solo cómo arma el estado.
+        """
+        import copy
+        if clave not in _PLANTILLAS:
+            entry, sha, extra = construir(self)
+            _congelar_prefijo(clave, self.base, entry, sha, extra)
+            nuevo = True
+        else:
+            nuevo = False
+        snap, entry, sha, extra = _PLANTILLAS[clave]
+        if not nuevo:
+            _restaurar_copia(self.base, snap)
+        entry, extra = copy.deepcopy(entry), copy.deepcopy(extra)
+        self.harness_estado.estados.setdefault(entry['session'], 'inactiva')
+        for sid in (extra.get('sesiones') or []):
+            self.harness_estado.estados.setdefault(sid, 'inactiva')
+        if 'pr' in extra:
+            self.pr_number, self.pr_sha, self.pr_branch = extra['pr']
+        return entry, sha, extra
+
+    def prefijo_entregado(self):
+        """T-1 lanzado, commit y `dw_entrega.deliver` (sin register ni preview)."""
+        def construir(caso):
+            e = caso.launch()
+            sha = caso.commit(e)
+            dw_entrega.deliver(str(caso.root), e['id'], sha, e['directory'])
+            return e, sha, {}
+        e, sha, _ = self.prefijo('entregado', construir)
+        return e, sha
+
+    def prefijo_registrado(self):
+        """T-1 lanzado y entregado: deliver + revisar_ok + register_pr + preview."""
+        def construir(caso):
+            e = caso.launch()
+            sha = caso.commit(e)
+            dw_entrega.deliver(str(caso.root), e['id'], sha, e['directory'])
+            worktree_fixture.revisar_ok(str(caso.root), e['id'], sha)
+            caso.register_pr(e, sha)
+            dw_preview.register_preview(str(caso.root), e['id'], 1, None, None, None, None)
+            return e, sha, {'pr': (1, sha, e['branch'])}
+        e, sha, _ = self.prefijo('registrado', construir)
+        return e, sha
+
+    def prefijo_linea(self, name='repost', text='entrega', request=None, integrar=True):
+        """Línea abierta con una entrega (integrada o no, sin register).
+
+        Devuelve `(linea, entry, sha)`. La clave incluye nombre, pedido, texto
+        del commit y si integra: cada combinación se construye una sola vez por
+        proceso. Los tests que prueban `open_line`/`launch`/`deliver` no la usan.
+        """
+        request = request or 'T-1--PM-test--001'
+        def construir(caso):
+            ln = dw_lineas.open_line(str(caso.root), name, 'PM-test', str(caso.project))
+            e = caso.launch(request, linea=name)
+            sha = caso.commit(e, text)
+            dw_entrega.deliver(str(caso.root), e['id'], sha, e['directory'])
+            if integrar:
+                dw_lineas.integrate(str(caso.root), e['id'], str(caso.database))
+            return e, sha, {'linea': ln}
+        e, sha, extra = self.prefijo(('linea', name, request, text, integrar), construir)
+        return extra['linea'], e, sha
+
 
 @salta_en_rapido
 class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
@@ -409,7 +500,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         # M-154: cerrar ya no corre el gate (sin suites aunque la marca roja
         # exista); la sesión no observada como idle y el worktree sucio siguen
         # bloqueando el retiro.
-        e=self.launch();sha=self.commit(e);self.deliver(e,sha);self.integrate(e)
+        e, sha=self.prefijo_registrado();self.integrate(e)
         (self.base/'gate-red').touch()  # marca roja: el cierre ya no la mira
         # R4 (M-1043): el bloqueo por sesión ocupada se prueba con el HEAD del
         # worktree movido del commit entregado, donde la regla global no aplica.
@@ -431,7 +522,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertFalse((self.base/'gate.log').exists())  # ni registrar-pr ni cerrar corren suite
 
     def test_verde_retira_solo_despues_de_integrar_y_verificar_sha(self):
-        e=self.launch();sha=self.commit(e);self.deliver(e,sha);self.integrate(e)
+        e, sha=self.prefijo_registrado();self.integrate(e)
         result=self.close(e)
         self.assertEqual(result['status'],'closed')
         self.assertEqual(result['verified'],sha)
@@ -444,7 +535,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
 
     def test_cierre_registra_integrado_sin_desplegar_por_cupo(self):
         # Candado 2026-11-10: Vercel rechazó #84/#85/#81 por cupo y el cierre no lo vio.
-        e=self.launch();sha=self.commit(e);self.deliver(e,sha);self.integrate(e)
+        e, sha=self.prefijo_registrado();self.integrate(e)
         self.statuses=[{'context':'Vercel','state':'failure',
                         'description':'Deployment rate limited — retry in 24 hours.'}]
         result=self.close(e)
@@ -454,7 +545,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(guardado['despliegue']['estado'],'bloqueado_cupo')
 
     def test_runtime_desconocido_o_timestamps_iguales_no_autorizan_retiro(self):
-        e=self.launch();sha=self.commit(e);self.deliver(e,sha);self.integrate(e)
+        e, sha=self.prefijo_registrado();self.integrate(e)
         # R4 (M-1043): sesión borrada SIN recibo `delivered`; la regla global no aplica.
         recibo=dw_nucleo.receipt(str(self.root),e['id'])
         datos=json.loads(recibo.read_text())
@@ -468,14 +559,14 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertFalse((self.base/'gate.log').exists())
 
     def test_sesion_borrada_por_el_reap_no_bloquea_el_cierre(self):
-        e=self.launch();sha=self.commit(e);self.deliver(e,sha);self.integrate(e)
+        e, sha=self.prefijo_registrado();self.integrate(e)
         self.harness_estado.estados.pop(e['session'])
         (self.root/'.lanzar'/'.aviso-dev').write_text(e['session']+'\n')
         self.close(e)
         self.assertFalse(Path(e['directory']).exists())
 
     def test_cherry_pick_integrado_es_valido(self):
-        e=self.launch();sha=self.commit(e);self.deliver(e,sha)
+        e, sha=self.prefijo_registrado()
         (self.project/'otro.txt').write_text('otra entrega')
         self.git('add','otro.txt');self.git('commit','-qm','Otro commit en main')
         self.git('cherry-pick',sha)
@@ -534,7 +625,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertNotIn('reubicando',restaurado)
 
     def test_reubicar_exige_dev_terminado(self):
-        a=self.launch();sha=self.commit(a);dw_entrega.deliver(str(self.root),a['id'],sha,a['directory'])
+        a, _ = self.prefijo_entregado()
         # R4 (M-1043): HEAD movido del commit entregado; la regla global no aplica.
         self.avanzar_worktree(a)
         self.harness_estado.estados[a['session']] = 'ocupada'
@@ -544,7 +635,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         # M-154 (caso dream-f8): main avanzó tras el merge; cerrar con el SHA
         # integrado (ancestro de main que contiene el merge, no el tip exacto)
         # cierra sin correr suites y sin rechazar.
-        e=self.launch();sha=self.commit(e);self.deliver(e,sha);self.integrate(e)
+        e, sha=self.prefijo_registrado();self.integrate(e)
         viejo=self.git('rev-parse','main')
         (self.project/'ajeno.txt').write_text('avance posterior\n')
         self.git('add','ajeno.txt');self.git('commit','-qm','Avance posterior en main')
@@ -561,8 +652,11 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
     def test_cerrar_rechaza_sha_que_no_contiene_la_entrega(self):
         # M-154: un SHA de main anterior al merge no contiene la entrega y se
         # rechaza con validación barata, antes de tocar nada.
-        e=self.launch();previo=self.git('rev-parse','main');sha=self.commit(e)
-        self.deliver(e,sha);self.integrate(e)
+        # M-154: un SHA de main anterior al merge no contiene la entrega y se
+        # rechaza con validación barata, antes de tocar nada.
+        previo = self.git('rev-parse', 'main')
+        e, sha = self.prefijo_registrado()
+        self.integrate(e)
         with patch.object(dw_cierre, 'gate',
                           side_effect=AssertionError('cerrar no corre el gate')) as gate:
             with self.assertRaisesRegex(ValueError,'no está integrado'):
@@ -574,21 +668,20 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
     def test_sin_registro_de_preview_cierra_si_esta_en_main(self):
         # Ampliación 2: sin sellos de pr/preview pero con el commit en main,
         # cerrar retira igual y lo registra como integracion-en-main.
-        e=self.launch();sha=self.commit(e)
-        dw_entrega.deliver(str(self.root),e['id'],sha,e['directory']);self.integrate(e)
+        e, sha = self.prefijo_entregado()
+        self.integrate(e)
         result=self.close(e)
         self.assertEqual(result['status'],'closed')
         self.assertEqual(result['cerrado-por'],f"integracion-en-main {self.git('rev-parse','main')}")
         self.assertFalse(Path(e['directory']).exists())
 
     def test_sin_registro_de_preview_fuera_de_main_rechaza(self):
-        e=self.launch();sha=self.commit(e)
-        dw_entrega.deliver(str(self.root),e['id'],sha,e['directory'])
+        e, sha = self.prefijo_entregado()
         with self.assertRaisesRegex(ValueError,'falta registrar preview'):self.close(e)
         self.assertTrue(Path(e['directory']).exists())
 
     def test_preview_que_no_termina_conserva_entrega(self):
-        e=self.launch();sha=self.commit(e);self.deliver(e,sha);self.integrate(e)
+        e, sha=self.prefijo_registrado();self.integrate(e)
         path=dw_nucleo.receipt(str(self.root),e['id']);data=json.loads(path.read_text())
         data['preview']={'pid':123,'port':3106,'cwd':e['directory'],'started':'original','sha':sha}
         path.write_text(json.dumps(data))
@@ -670,9 +763,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         return patch.object(pr_watch, '_gh', side_effect=gh)
 
     def _entrega_con_pr1(self):
-        e = self.launch(); sha = self.commit(e)
-        dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
-        self.register_pr(e, sha, pr=1)
+        e, _ = self.prefijo_registrado()
         return e, self.commit(e, 'segunda')
 
     def test_registrar_pr_reemplaza_pr_viejo_cerrado_sin_mergear(self):
@@ -710,8 +801,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(path.read_bytes(), before)
 
     def test_mergear_mergea_el_head_revisado_cierra_y_avisa_al_pm_una_vez(self):
-        e = self.launch(); sha = self.commit(e)
-        dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
+        e, sha = self.prefijo_entregado()
         worktree_fixture.revisar_ok(str(self.root), e['id'], sha)
         self.register_pr(e, sha)
         antes = self.main_remoto()
@@ -742,11 +832,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
     def test_mergear_trae_el_merge_commit_remoto_antes_de_cerrar(self):
         # 2026-11-18: el merge de los PR 70 y 73 quedó hecho en GitHub, pero el cierre falló con
         # «unknown revision»: el merge commit nace en el remoto y mergear lo buscaba sin traerlo.
-        e = self.launch(); sha = self.commit(e)
-        dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
-        worktree_fixture.revisar_ok(str(self.root), e['id'], sha)
-        self.register_pr(e, sha)
-        dw_preview.register_preview(str(self.root), e['id'], 1, None, None, None, None)
+        e, sha = self.prefijo_registrado()
         self.git('push', '-q', 'origin', e['branch'])
         antes = self.main_remoto()
         self.gh_extra = self.gh_fila  # el commit de merge nace en el remoto (push de F), no en el checkout
@@ -757,8 +843,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
     def test_merge_pr_no_llama_a_gate_ni_rojo(self):
         # SUITE-AL-MERGEAR + FILA-MERGE-ARBOL-EXACTO: la fase de merge corre la completa una vez
         # sobre la fusión F (no el head) y empuja ese mismo F; sin rojo.
-        e = self.launch(); sha = self.commit(e)
-        dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
+        e, sha = self.prefijo_entregado()
         self.register_pr(e, sha)
         self.git('push', '-q', 'origin', e['branch'])
         self.pr_sha = sha
@@ -778,11 +863,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         # rebota al PM: la completa corre sobre la fusión limpia y mergea.
         # El nombre histórico se conserva: es la clave de la deuda T1/T3 de
         # `scripts/frontera.txt` (renombrarlo dejaría entradas muertas).
-        e = self.launch(); sha = self.commit(e)
-        dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
-        worktree_fixture.revisar_ok(str(self.root), e['id'], sha)
-        self.register_pr(e, sha)
-        dw_preview.register_preview(str(self.root), e['id'], 1, None, None, None, None)
+        e, sha = self.prefijo_registrado()
         sesiones = self.root.parent / '.sesiones' / 'gates.jsonl'
         viejas = []
         for linea in sesiones.read_text().splitlines():
@@ -816,11 +897,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         # Punto 4 + rescate M-152 (_previa_fusion): si el PR atrasado además
         # trae conflictos de texto, mergear lo dice (reubicar/sincronizar) en
         # segundos, sin suites y sin tocar main ni la rama.
-        e = self.launch(); sha = self.commit(e)
-        dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
-        worktree_fixture.revisar_ok(str(self.root), e['id'], sha)
-        self.register_pr(e, sha)
-        dw_preview.register_preview(str(self.root), e['id'], 1, None, None, None, None)
+        e, sha = self.prefijo_registrado()
         (self.project / 'resultado.txt').write_text('main\n')
         self.git('add', 'resultado.txt')
         self.git('commit', '-qm', 'main toca lo mismo')
@@ -849,8 +926,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
     def test_registrar_pr_head_atrasado_limpio_se_registra_tal_cual(self):
         # SYNC-SOLO-CONFLICTO (reemplaza el rechazo del punto 4): main avanzó
         # sin conflicto → el pedido suelto se registra con su head, sin reubicar.
-        e = self.launch(); sha = self.commit(e)
-        dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
+        e, sha = self.prefijo_entregado()
         self.register_pr(e, sha)
         (self.project / 'ajeno.txt').write_text('ajeno\n')
         self.git('add', 'ajeno.txt')
@@ -864,8 +940,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
     def test_registrar_pr_no_encola_y_el_recibo_ya_trae_la_pr(self):
         # REGISTRO-SIN-SUITE: registrar-pr no corre suite ni agrega pedidos a la
         # cola del gate; al volver, el recibo ya trae la PR.
-        e = self.launch(); sha = self.commit(e)
-        dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
+        e, sha = self.prefijo_entregado()
         gestion = str(self.root.parent)
         antes = list(gate_cola._leer(gestion))
         with patch.object(dw_gate, 'gate', side_effect=AssertionError('registrar-pr no corre suite')):
@@ -1314,8 +1389,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertNotIn('candados_ok', recibo)
 
     def test_preparar_preview_valida_recibo_head_directorio_y_puerto(self):
-        e = self.launch(); sha = self.commit(e)
-        dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
+        e, sha = self.prefijo_entregado()
         self.register_pr(e, sha)
         path = dw_nucleo.receipt(str(self.root), e['id'])
         before = path.read_bytes()
@@ -1335,8 +1409,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(path.read_bytes(), before)
 
     def test_preparar_preview_reutiliza_proceso_registrado_sin_abrir_otro_puerto(self):
-        e = self.launch(); sha = self.commit(e)
-        dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
+        e, sha = self.prefijo_entregado()
         self.register_pr(e, sha)
         path = dw_nucleo.receipt(str(self.root), e['id'])
         data = json.loads(path.read_text())
@@ -1476,8 +1549,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         import time
         import types
         from unittest.mock import MagicMock
-        e = self.launch(); sha = self.commit(e)
-        dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
+        e, sha = self.prefijo_entregado()
         self.register_pr(e, sha)
         PID_FALSO, PUERTO_FALSO = 999999, 3199
         class ProcesoFalso:
@@ -1569,8 +1641,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             wake_nucleo.terminar_procesos_worktree(str(self.base))
 
     def test_registrar_preview_rechaza_un_listener_publico(self):
-        e = self.launch(); sha = self.commit(e)
-        dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
+        e, sha = self.prefijo_entregado()
         self.register_pr(e, sha)
         observed = {'pid': 12799, 'cwd': e['directory']}
         with patch('preview_process.identity', return_value=observed), patch(
@@ -1580,8 +1651,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                 dw_preview.register_preview(str(self.root), e['id'], 1, 12799, 3148, e['directory'], sha)
 
     def test_registrar_preview_reutiliza_inicio_legacy_sin_sobrescribir_otros_campos(self):
-        e = self.launch(); sha = self.commit(e)
-        dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
+        e, sha = self.prefijo_entregado()
         self.register_pr(e, sha)
         legacy = {'pid': 1234, 'started': 'sáb.  7 nov 23:42:58 2026', 'cwd': e['directory'], 'port': 3106, 'sha': sha}
         path = dw_nucleo.receipt(str(self.root), e['id']); data = json.loads(path.read_text())
@@ -1601,8 +1671,8 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         import socket
         import time
         import preview_process
-        e=self.launch();sha=self.commit(e)
-        dw_entrega.deliver(str(self.root),e['id'],sha,e['directory']);self.integrate(e)
+        e, sha = self.prefijo_entregado()
+        self.integrate(e)
         extra=self.base/'preview'
         self.git('worktree','add','--detach',str(extra),sha)
         with socket.socket() as sock:
@@ -1677,7 +1747,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertTrue(all(r['motivo'].startswith('captura terminada') and r['puerto'] for r in rows))
 
     def test_preview_con_commit_unico_no_se_retira(self):
-        e=self.launch();sha=self.commit(e);self.deliver(e,sha);self.integrate(e)
+        e, sha=self.prefijo_registrado();self.integrate(e)
         extra=self.base/'preview';self.git('worktree','add','--detach',str(extra),sha)
         (extra/'unico.txt').write_text('no integrado')
         self.git('add','unico.txt',repo=extra);self.git('commit','-qm','Preview único',repo=extra)
@@ -1692,7 +1762,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertTrue(Path(e['directory']).exists())
 
     def test_recibo_closed_reverifica_preview(self):
-        e=self.launch();sha=self.commit(e);self.deliver(e,sha);self.integrate(e)
+        e, sha=self.prefijo_registrado();self.integrate(e)
         self.close(e)
         path=dw_nucleo.receipt(str(self.root),e['id']);data=json.loads(path.read_text())
         data['preview']={'pid':123};path.write_text(json.dumps(data))
@@ -1758,9 +1828,8 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         return e, sha
 
     def test_linea_completa_un_pr_y_cierre_por_ascendencia(self):
-        ln = self.abrir_linea()
+        ln, e1, t1 = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001', integrar=False)
         self.assertEqual(self.git('rev-parse', 'pm/repost'), self.git('rev-parse', 'main'))
-        e1, t1 = self.entregar_en_linea('T-1--PM-test--001')
         self.assertEqual(dw_lineas.integrate(str(self.root), e1['id'], str(self.database))['linea_integrada'],
                          self.git('rev-parse', 'pm/repost'))
         # El siguiente dev parte de la línea, con el trabajo del anterior ya integrado.
@@ -1806,15 +1875,13 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             self.launch('T-3--PM-test--003', linea='repost')
 
     def test_integrar_exige_pedido_de_linea(self):
-        e = self.launch()
-        dw_entrega.deliver(str(self.root), e['id'], self.commit(e), e['directory'])
+        e, _ = self.prefijo_entregado()
         with self.assertRaisesRegex(ValueError, 'no se lanzó en una línea'):
             dw_lineas.integrate(str(self.root), e['id'], str(self.database))
 
     def test_registrar_pr_por_pedido_con_linea_rechaza_y_deriva_a_linea(self):
         """Candado línea obligatoria: el PR de un pedido con línea se registra por línea, no por pedido."""
-        self.abrir_linea()
-        e, _ = self.entregar_en_linea('T-1--PM-test--001')
+        _, e, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001', integrar=False)
         dw_lineas.integrate(str(self.root), e['id'], str(self.database))
         head = self.git('rev-parse', 'pm/repost')
         path = dw_nucleo.receipt(str(self.root), e['id']); before = path.read_bytes()
@@ -1826,8 +1893,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
 
     def test_reubicar_con_linea_rechaza_y_deriva_a_integrar(self):
         """Candado línea obligatoria: un pedido de línea no se reubica; se integra y sincroniza."""
-        self.abrir_linea()
-        e, _ = self.entregar_en_linea('T-1--PM-test--001')
+        _, e, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001', integrar=False)
         with self.assertRaisesRegex(ValueError, r'integrar.*linea sincronizar'):
             self.reubicar(e)
 
@@ -1841,8 +1907,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             dw_lineas.pm_line(str(self.root), 'PM-test', str(self.project))
 
     def test_tope_de_la_linea(self):
-        self.abrir_linea()
-        e1, _ = self.entregar_en_linea('T-1--PM-test--001')
+        _, e1, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001', integrar=False)
         e2, _ = self.entregar_en_linea('T-2--PM-test--002', text='otro')
         with patch.object(dw_lineas, 'TOPE_LINEA', 1):
             dw_lineas.integrate(str(self.root), e1['id'], str(self.database))
@@ -1850,8 +1915,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                 dw_lineas.integrate(str(self.root), e2['id'], str(self.database))
 
     def test_squash_de_la_linea_no_cierra_en_falso(self):
-        self.abrir_linea()
-        e, _ = self.entregar_en_linea('T-1--PM-test--001')
+        _, e, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001', integrar=False)
         dw_lineas.integrate(str(self.root), e['id'], str(self.database))
         self.git('merge', '-q', '--squash', 'pm/repost'); self.git('commit', '-qm', 'squash')
         with self.assertRaisesRegex(ValueError, 'merge commit'):
@@ -1937,8 +2001,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
 
     def test_line_requests_descartado_no_bloquea_cierre(self):
         """D-319: un recibo descartado con linea_integrada no cuenta como pendiente y no bloquea busy ni close_line."""
-        ln = self.abrir_linea('repost')
-        e1, _ = self.entregar_en_linea('T-1--PM-test--001')
+        ln, e1, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001', integrar=False)
         dw_lineas.integrate(str(self.root), e1['id'], str(self.database))
         e2 = self.launch('T-2--PM-test--002', linea='repost')
         sha2 = self.commit(e2, 'descartado')
@@ -1964,8 +2027,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
     def test_close_line_acepta_sha_ancestro_sin_suites(self):
         # M-154 (caso dream-f8): cerrar --linea X --sincronizar con un SHA
         # ancestro de main que contiene el merge cierra sin correr suites.
-        self.abrir_linea('repost')
-        e1, _ = self.entregar_en_linea('T-1--PM-test--001')
+        _, e1, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001', integrar=False)
         dw_lineas.integrate(str(self.root), e1['id'], str(self.database))
         self.register_pr(e1, self.git('rev-parse', 'pm/repost'), branch='pm/repost', linea=True)
         dw_preview.register_preview(str(self.root), e1['id'], 1, None, None, None, None)
@@ -2050,7 +2112,7 @@ class GateDescartarTest(DevWorktreeFixture, unittest.TestCase):
     def test_gate_declarado_rojo_ya_no_bloquea_el_cierre(self):
         # M-154: cerrar no corre suites; el gate declarado (aunque esté rojo)
         # ya corrió en registrar-pr y no se re-corre al cerrar.
-        e = self.launch(); sha = self.commit(e); self.deliver(e, sha); self.integrate(e)
+        e, sha = self.prefijo_registrado(); self.integrate(e)
         self.con_gate('exit 3')
         with patch.dict(os.environ, {'VERIFICAR_COMMIT_LOCK_DIR': str(self.base/'candado')}):
             result = self.close(e)
@@ -2061,14 +2123,14 @@ class GateDescartarTest(DevWorktreeFixture, unittest.TestCase):
 
     def test_cerrar_no_exige_gate_ni_script(self):
         # M-154: cerrar no corre suites; cierra aunque el gate ya no exista.
-        e = self.launch(); sha = self.commit(e); self.deliver(e, sha); self.integrate(e)
+        e, sha = self.prefijo_registrado(); self.integrate(e)
         (self.project/'scripts/verificar-commit.sh').unlink()
         result = self.close(e)
         self.assertEqual(result['status'], 'closed')
         self.assertFalse(Path(e['directory']).exists())
 
     def test_descartar_retira_y_marca_recibo_idempotente(self):
-        e = self.launch(); sha = self.commit(e); self.deliver(e, sha)
+        e, sha = self.prefijo_registrado()
         result = dw_cierre.descartar(str(self.root), e['id'], 'reemplazada por D-2', str(self.database))
         self.assertEqual(result['status'], 'descartado')
         self.assertEqual(result['motivo'], 'reemplazada por D-2')
@@ -2082,19 +2144,19 @@ class GateDescartarTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(segundo['motivo'], 'reemplazada por D-2')
 
     def test_descartar_exige_motivo(self):
-        e = self.launch(); sha = self.commit(e); self.deliver(e, sha)
+        e, sha = self.prefijo_registrado()
         with self.assertRaisesRegex(ValueError, 'motivo'):
             dw_cierre.descartar(str(self.root), e['id'], '   ', str(self.database))
         self.assertTrue(Path(e['directory']).exists())
 
     def test_descartar_integrada_pide_cerrar(self):
-        e = self.launch(); sha = self.commit(e); self.deliver(e, sha); self.integrate(e)
+        e, sha = self.prefijo_registrado(); self.integrate(e)
         with self.assertRaisesRegex(ValueError, 'usa cerrar'):
             dw_cierre.descartar(str(self.root), e['id'], 'ya entró', str(self.database))
         self.assertTrue(Path(e['directory']).exists())
 
     def test_descartar_retira_entrega_superada_aunque_su_commit_este_en_main(self):
-        e = self.launch(); sha = self.commit(e); self.deliver(e, sha); self.integrate(e)
+        e, sha = self.prefijo_registrado(); self.integrate(e)
         path = dw_nucleo.receipt(str(self.root), e['id'])
         path.write_text(json.dumps(dict(json.loads(path.read_text()), status='superseded', superseded_by='T-1--PM-test--002')))
         with self.assertRaisesRegex(ValueError, 'superada por T-1--PM-test--002.*descartar'):
@@ -2105,7 +2167,7 @@ class GateDescartarTest(DevWorktreeFixture, unittest.TestCase):
         self.assertNotIn(e['branch'], self.git('branch', '--list'))
 
     def test_descartar_apaga_preview_registrado(self):
-        e = self.launch(); sha = self.commit(e); self.deliver(e, sha)
+        e, sha = self.prefijo_registrado()
         path = dw_nucleo.receipt(str(self.root), e['id']); data = json.loads(path.read_text())
         data['preview'] = {'pid': 999999, 'started': 'x', 'cwd': e['directory'], 'port': 3106, 'sha': sha}
         path.write_text(json.dumps(data))
@@ -2127,12 +2189,14 @@ class PRRegistrationTest(unittest.TestCase):
     deliver = DevWorktreeFixture.deliver
     register_pr = DevWorktreeFixture.register_pr
     approve_head = DevWorktreeFixture.approve_head
+    prefijo = DevWorktreeFixture.prefijo
+    prefijo_entregado = DevWorktreeFixture.prefijo_entregado
+    prefijo_registrado = DevWorktreeFixture.prefijo_registrado
     def test_cabeza_transplantada_se_rechaza_y_pide_reubicar(self):
         # Línea obligatoria: el transplante en rama paralela quedó prohibido (file-mode: el
         # cherry-pick con conflictos resueltos cambia el patch y la entrega queda viva para
         # siempre). El único camino sin línea es reubicar en el worktree del pedido.
-        e = self.launch(); sha = self.commit(e)
-        dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
+        e, sha = self.prefijo_entregado()
         (self.project/'resultado.txt').write_text('otro cambio en main\n')
         self.git('add', 'resultado.txt'); self.git('commit', '-qm', 'Cambio en main')
         failed = subprocess.run(['git', '-C', str(self.project), 'cherry-pick', sha], capture_output=True)
@@ -2149,7 +2213,7 @@ class PRRegistrationTest(unittest.TestCase):
         self.assertEqual(before, path.read_bytes())
 
     def test_avance_head_conserva_preview_su_sha_y_rechaza_preview_obsoleto(self):
-        e = self.launch(); sha = self.commit(e); self.deliver(e, sha)
+        e, sha = self.prefijo_registrado()
         path = dw_nucleo.receipt(str(self.root), e['id']); data = json.loads(path.read_text())
         preview = {'pid': 123, 'started': 'original', 'cwd': e['directory'], 'port': 3106, 'sha': sha}
         data.update(preview=preview, preview_current=True); path.write_text(json.dumps(data))
@@ -2171,7 +2235,7 @@ class PRRegistrationTest(unittest.TestCase):
         self.assertIsNone(dw_preview.register_preview(str(self.root), e['id'], None, None, None, None, None)['preview'])
 
     def test_preview_con_proceso_muerto_se_reemplaza_y_uno_vivo_no(self):
-        e = self.launch(); sha = self.commit(e); self.deliver(e, sha); self.register_pr(e, sha)
+        e, sha = self.prefijo_registrado(); self.register_pr(e, sha)
         path = dw_nucleo.receipt(str(self.root), e['id']); data = json.loads(path.read_text())
         data['preview'] = {'pid': 4321, 'started': 'Sat Nov  7 23:42:58 2026', 'cwd': e['directory'], 'port': 3106, 'sha': sha}
         path.write_text(json.dumps(data))
@@ -2183,7 +2247,7 @@ class PRRegistrationTest(unittest.TestCase):
             self.assertIsNone(dw_preview.register_preview(str(self.root), e['id'], None, None, None, None, None)['preview'])
 
     def test_un_pr_no_lo_registran_dos_pedidos_de_tickets_distintos(self):
-        a = self.launch('T-1--PM-test--001'); sa = self.commit(a); self.deliver(a, sa)
+        a, sa = self.prefijo_registrado()
         b = self.launch('T-2--PM-test--002'); sb = self.commit(b); dw_entrega.deliver(str(self.root), b['id'], sb, b['directory'])
         path = dw_nucleo.receipt(str(self.root), b['id']); before = path.read_bytes()
         with self.assertRaisesRegex(ValueError, f"PR #1 ya lo registra el pedido {a['id']}"):
@@ -2191,7 +2255,7 @@ class PRRegistrationTest(unittest.TestCase):
         self.assertEqual(before, path.read_bytes())
 
     def test_pr_repo_base_sha_incorrectos_no_mutan_recibo(self):
-        e = self.launch(); sha = self.commit(e); self.deliver(e, sha)
+        e, sha = self.prefijo_registrado()
         path = dw_nucleo.receipt(str(self.root), e['id']); before = path.read_bytes()
         with self.assertRaisesRegex(ValueError, 'PR distinto'):
             dw_registro.register_pr(str(self.root), e['id'], 2, sha)
@@ -2224,7 +2288,7 @@ class PRRegistrationTest(unittest.TestCase):
         self.assertEqual(before, path.read_bytes())
 
     def test_legacy_repara_rama_solo_desde_github_y_preserva_identidad_preview(self):
-        e = self.launch(); sha = self.commit(e); self.deliver(e, sha)
+        e, sha = self.prefijo_registrado()
         path = dw_nucleo.receipt(str(self.root), e['id']); data = json.loads(path.read_text())
         preview = {'pid': 123, 'started': 'original', 'cwd': e['directory'], 'port': 3106, 'sha': sha}
         for key in ('pr_head', 'pr_repo', 'preview_current'):data.pop(key)
@@ -2242,8 +2306,7 @@ class PRRegistrationTest(unittest.TestCase):
         self.assertEqual(result['directory'], e['directory'])
 
     def test_legacy_preview_vincula_pr_observado_y_sin_registro_no_infiere(self):
-        e = self.launch(); sha = self.commit(e)
-        dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
+        e, sha = self.prefijo_entregado()
         with self.assertRaisesRegex(ValueError, 'PM debe registrar-pr'):
             dw_preview.register_preview(str(self.root), e['id'], 1, None, None, None, None)
         path = dw_nucleo.receipt(str(self.root), e['id']); data = json.loads(path.read_text())
@@ -2260,6 +2323,7 @@ class SoloLecturaTest(unittest.TestCase):
     """`cerrar --sin-merge`: la Lane sale de STATUS.md; sin fila única o con otra Lane, falla y no toca nada."""
     setUp, tearDown = DevWorktreeFixture.setUp, DevWorktreeFixture.tearDown
     gh, git, launch, commit = DevWorktreeFixture.gh, DevWorktreeFixture.git, DevWorktreeFixture.launch, DevWorktreeFixture.commit
+    prefijo, prefijo_linea = DevWorktreeFixture.prefijo, DevWorktreeFixture.prefijo_linea
 
     def status(self, lane):
         epic = self.root.parent / 'epic-x'
@@ -2329,6 +2393,7 @@ class LineaRevertTest(unittest.TestCase):
     """Candados LINEA-REVERT: cerrar sin merge o descartar revierte la integra en la línea."""
     setUp, tearDown = DevWorktreeFixture.setUp, DevWorktreeFixture.tearDown
     gh, git, launch, commit = DevWorktreeFixture.gh, DevWorktreeFixture.git, DevWorktreeFixture.launch, DevWorktreeFixture.commit
+    prefijo, prefijo_linea = DevWorktreeFixture.prefijo, DevWorktreeFixture.prefijo_linea
 
     def status(self, lane):
         epic = self.root.parent / 'epic-x'
@@ -2351,9 +2416,8 @@ class LineaRevertTest(unittest.TestCase):
         return e, sha
 
     def test_cerrar_sin_merge_revierte_integra_y_deja_dif_limpio(self):
+        ln, e, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001', integrar=False)
         self.status('solo lectura')
-        ln = self.abrir_linea()
-        e, _ = self.entregar_en_linea('T-1--PM-test--001')
         dw_lineas.integrate(str(self.root), e['id'], str(self.database))
         antes = self.git('rev-parse', 'pm/repost')
         self.assertNotEqual(self.git('diff', 'main', 'pm/repost'), '')
@@ -2367,9 +2431,8 @@ class LineaRevertTest(unittest.TestCase):
         self.assertTrue(Path(ln['directory']).exists())
 
     def test_sin_linea_cerrar_y_descartar_no_tocan_la_linea(self):
+        ln, e1, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001', integrar=False)
         self.status('solo lectura')
-        ln = self.abrir_linea()
-        e1, _ = self.entregar_en_linea('T-1--PM-test--001')
         dw_lineas.integrate(str(self.root), e1['id'], str(self.database))
         head = self.git('rev-parse', 'pm/repost')
         e2 = self.launch('T-2--PM-test--002')
@@ -2384,9 +2447,8 @@ class LineaRevertTest(unittest.TestCase):
         self.assertIn('pm/repost', self.git('branch', '--list'))
 
     def test_revert_en_conflicto_aborta_linea_intacta_y_avisa(self):
+        ln, e1, _ = self.prefijo_linea('repost', 'uno', 'T-1--PM-test--001', integrar=False)
         self.status('solo lectura')
-        ln = self.abrir_linea()
-        e1, _ = self.entregar_en_linea('T-1--PM-test--001', text='uno')
         dw_lineas.integrate(str(self.root), e1['id'], str(self.database))
         e2, _ = self.entregar_en_linea('T-2--PM-test--002', text='dos')
         dw_lineas.integrate(str(self.root), e2['id'], str(self.database))
@@ -2401,9 +2463,8 @@ class LineaRevertTest(unittest.TestCase):
         self.assertTrue(Path(e1['directory']).exists())
 
     def test_retomar_tras_pausa_reintegra_por_integrar(self):
+        _, e, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001', integrar=False)
         self.status('solo lectura')
-        self.abrir_linea()
-        e, _ = self.entregar_en_linea('T-1--PM-test--001')
         dw_lineas.integrate(str(self.root), e['id'], str(self.database))
         self.assertNotEqual(self.git('diff', 'main', 'pm/repost'), '')
         entry = dw_nucleo._entry(str(self.root), e['id'])

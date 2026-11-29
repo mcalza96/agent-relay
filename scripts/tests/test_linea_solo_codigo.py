@@ -18,10 +18,11 @@ from dw import entrega as dw_entrega, lineas as dw_lineas, nucleo as dw_nucleo  
 
 @salta_en_rapido
 class LineaSoloCodigoTest(DevWorktreeFixture, unittest.TestCase):
+    prefijo = DevWorktreeFixture.prefijo
+    prefijo_linea = DevWorktreeFixture.prefijo_linea
+
     def test_commit_directo_se_rechaza_y_no_muta_recibos(self):
-        ln = dw_lineas.open_line(str(self.root), "repost", "PM-test", str(self.project))
-        e1 = self.launch("T-1--PM-test--001", linea="repost")
-        dw_entrega.deliver(str(self.root), e1["id"], self.commit(e1, "uno"), e1["directory"])
+        ln, e1, _ = self.prefijo_linea("repost", "uno", "T-1--PM-test--001", integrar=False)
         dw_lineas.integrate(str(self.root), e1["id"], str(self.database))
         e2 = self.launch("T-2--PM-test--002", linea="repost")
         dw_entrega.deliver(str(self.root), e2["id"], self.commit(e2, "dos"), e2["directory"])
@@ -42,9 +43,7 @@ class LineaSoloCodigoTest(DevWorktreeFixture, unittest.TestCase):
         self.assertFalse((self.base / "gate.log").exists())
 
     def test_linea_limpia_registra_pr(self):
-        dw_lineas.open_line(str(self.root), "repost", "PM-test", str(self.project))
-        e1 = self.launch("T-1--PM-test--001", linea="repost")
-        dw_entrega.deliver(str(self.root), e1["id"], self.commit(e1, "uno"), e1["directory"])
+        _, e1, _ = self.prefijo_linea("repost", "uno", "T-1--PM-test--001", integrar=False)
         dw_lineas.integrate(str(self.root), e1["id"], str(self.database))
         # Pausa y retoma: Revierte integra + Reintegra también pasan.
         dw_lineas._revertir_integra(str(self.root), dw_nucleo._entry(str(self.root), e1["id"]), "en pausa")

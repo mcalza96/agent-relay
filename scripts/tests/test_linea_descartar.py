@@ -23,16 +23,13 @@ import pr_watch
 class LineaDescartarTest(unittest.TestCase):
     setUp, tearDown = DevWorktreeFixture.setUp, DevWorktreeFixture.tearDown
     gh, git, launch, commit = DevWorktreeFixture.gh, DevWorktreeFixture.git, DevWorktreeFixture.launch, DevWorktreeFixture.commit
+    prefijo, prefijo_linea = DevWorktreeFixture.prefijo, DevWorktreeFixture.prefijo_linea
 
     def abrir(self):
         return dw_lineas.open_line(str(self.root), "repost", "PM-test", str(self.project))
 
     def entrega_integrada(self):
-        entry = self.launch("T-1--PM-test--001", linea="repost")
-        sha = self.commit(entry, "entrega uno")
-        from dw import entrega
-        entrega.deliver(str(self.root), entry["id"], sha, entry["directory"])
-        dw_lineas.integrate(str(self.root), entry["id"], str(self.database))
+        _, entry, _ = self.prefijo_linea('repost', 'entrega uno', 'T-1--PM-test--001', integrar=True)
         return entry
 
     def gh_descartar(self, calls, state="open", refs=None, falla_cierre=None):
