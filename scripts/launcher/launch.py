@@ -211,7 +211,10 @@ def _record_session(root: str, entry: dict, sid: str) -> str:
     # También se llama desde la reconciliación: el registro por pedido es idempotente.
     with inbox.launch_lock(root):
         _record_session_locked(root, entry, sid)
-    transicionar(root, entry["id"], "lanzado")  # tomar el pedido
+    # UNA-PR-POR-PEDIDO-RETRY: el retry nace aquí sin `encolado`; sin los campos,
+    # `rama_de_pr` no lo ve vivo tras el `superseded` y abre PR nueva. `id` va aparte.
+    campos = {k: entry[k] for k in CAMPOS_REGISTRO if k in entry and k != "id"}
+    transicionar(root, entry["id"], "lanzado", **campos)  # tomar el pedido
     return sid
 
 
