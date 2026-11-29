@@ -15,6 +15,8 @@ import roles
 import ruteo
 import tomllib
 
+from . import fila_merge
+
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 # `preview: si` en la cabecera del ticket (con o sin negrita), única forma de
 # pedir UI cuando el proyecto declaró `ui = false`.
@@ -503,7 +505,7 @@ def aprobar(root: str, pr: int, sha: str, nota: str | None = None,
     with path.open("a", encoding="utf-8") as archivo:
         archivo.write(json.dumps(fila, ensure_ascii=False) + "\n")
     # Una firma mergea si la PR ya cumple la política, aunque la complete
-    # una herencia por patch-id anterior a esta firma. La guarda de entrega
+    # una herencia por árbol fusionado anterior a esta firma. La guarda de entrega
     # `delivered` impide re-mergear una PR cerrada. El bloque vive en
     # `merge_si_cumple`, que también llama `registrar-pr` al completar.
     merge_auto = merge_si_cumple(root, pr, sha)
@@ -613,37 +615,10 @@ def _rechazar_doble_firma(root: str, project: str, pr: int, sha: str,
                              f"por PR y SHA (nunca dos firmas del mismo actor)")
 
 
-def _patch_id(project: str, sha: str) -> str | None:
-    """`git diff <merge-base(origin/main, sha)> sha | git patch-id --stable`.
-
-    None si no hay repo, no existe `origin/main` o el SHA no es consultable: en
-    ese caso no hay equivalencia que reclamar y `exigir` sigue como siempre.
-    """
-    if not (Path(project) / ".git").exists() or not _SHA.fullmatch(sha):
-        return None
-    import subprocess
-    from .nucleo import git
-    try:
-        base = git(project, "merge-base", refmain.REMOTO, sha)
-        diff = git(project, "diff", base, sha)
-    except (ValueError, OSError):
-        return None
-    if not diff:
-        return None
-    try:
-        resultado = subprocess.run(["git", "patch-id", "--stable"], input=diff,
-                                   capture_output=True, text=True)
-    except OSError:
-        return None
-    if resultado.returncode or not resultado.stdout.strip():
-        return None
-    return resultado.stdout.split()[0]
-
-
 def exigir(project: str, root: str, pr: int, sha: str, ui: bool | None = None) -> list[dict]:
     # MERGE-HEAD-DE-LA-PR: el juez solo admite el head que se va a mergear.
-    # La herencia por patch-id se aplica sobre ese head (sincronización), nunca
-    # sobre un sha distinto que un llamador quiera evaluar.
+    # La herencia por árbol fusionado se aplica sobre ese head (sincronización),
+    # nunca sobre un sha distinto que un llamador quiera evaluar.
     from .registro import head_de_pr
     head = head_de_pr(root, pr)
     if head is not None and sha != head:
@@ -679,23 +654,21 @@ def exigir(project: str, root: str, pr: int, sha: str, ui: bool | None = None) -
     heredadas = []
     pendientes_por_rol = sorted(requeridas - set(exactas))
 
-    # Un delta idéntico contra el merge-base es la MISMA aprobación, aunque la
+    # Un mismo árbol fusionado con main es la MISMA aprobación, aunque la
     # sincronización haya cambiado el head. Solo cubre el rol firmado (po no
     # cubre técnica ni al revés) y no escribe filas nuevas: se recalcula de git.
     if pendientes_por_rol:
-        propio = _patch_id(project, sha)
-        if propio is not None:
-            for rol in pendientes_por_rol:
-                for fila in filas:
-                    origen = fila.get("sha")
-                    if fila.get("por") != rol or origen == sha or not _SHA.fullmatch(origen or ""):
-                        continue
-                    if _patch_id(project, origen) == propio:
-                        usada = dict(fila)
-                        usada["heredada"] = f"heredada de {origen[:12]} (patch-id igual)"
-                        usadas.append(usada)
-                        heredadas.append(usada)
-                        break
+        for rol in pendientes_por_rol:
+            for fila in filas:
+                origen = fila.get("sha")
+                if fila.get("por") != rol or origen == sha or not _SHA.fullmatch(origen or ""):
+                    continue
+                if fila_merge.misma_fusion(project, origen, sha):
+                    usada = dict(fila)
+                    usada["heredada"] = f"heredada de {origen[:12]} (mismo árbol fusionado)"
+                    usadas.append(usada)
+                    heredadas.append(usada)
+                    break
 
     pendientes = sorted(requeridas - {f["por"] for f in usadas})
     if pendientes:

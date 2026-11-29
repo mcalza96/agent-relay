@@ -17,7 +17,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # noqa: E402
-from dw import aprobaciones, registro, revision  # noqa: E402
+from dw import aprobaciones, fila_merge, registro, revision  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import init_desde_plantilla, lento  # noqa: E402
 
@@ -113,15 +113,13 @@ class MergeHeadDeLaPrTest(Base):
         self.assertIn(C[:12], stderr.getvalue())
         self.assertIn(H[:12], stderr.getvalue())
 
-    @lento("reproduce PR 611 con git real: patch-id igual entre C y H")
+    @lento("reproduce PR 611 con git real: mismo árbol fusionado entre C y H")
     @integracion
-    def test_exigir_no_hereda_por_patch_id_a_un_sha_que_no_es_el_head(self):
+    def test_exigir_no_hereda_por_arbol_a_un_sha_que_no_es_el_head(self):
         c, h = self._repo_pr611()
-        # PR 611: C y H tienen el mismo delta contra origin/main; sin el juez,
-        # la firma sobre H se heredaría por patch-id al commit del dev.
-        self.assertEqual(aprobaciones._patch_id(str(self.project), c),
-                         aprobaciones._patch_id(str(self.project), h))
-        self.assertIsNotNone(aprobaciones._patch_id(str(self.project), c))
+        # PR 611: C y H tienen el mismo árbol fusionado contra origin/main; sin
+        # el juez, la firma sobre H se heredaría al commit del dev.
+        self.assertTrue(fila_merge.misma_fusion(str(self.project), c, h))
         self._firma(h)
         self._recibo(commit=c, pr_head=h)
         with self.assertRaisesRegex(ValueError, "no es el head registrado"):
