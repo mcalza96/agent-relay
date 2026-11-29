@@ -131,7 +131,7 @@ class MotorRevisarTest(unittest.TestCase):
                           return_value={"estado": "merge-encolado"}) as merge:
             resultado = self._revisar("ok", "", PM)
         self.assertEqual(merge.call_count, 1)
-        self.assertEqual(merge.call_args.args, (str(self.root), PR, SHA))
+        self.assertEqual(merge.call_args.args, (str(self.root), PR))
         self.assertEqual(resultado["veredicto"], "ok")
 
     def test_cli_revisar(self):

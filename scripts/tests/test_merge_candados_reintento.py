@@ -134,7 +134,10 @@ class CandadosOkReintentoTest(Base):
         self._receipt(commit=HEAD, pr_head=OTRO)
         with patch.object(aprobaciones, "merge_si_cumple", return_value=None) as merge:
             dw_revision.revisar(str(self.root), PID, "ok", "", "PM-x")
-        merge.assert_called_once_with(str(self.root), PR, OTRO)
+        # MERGE-HEAD-DE-LA-PR: revisar ya no pasa sha; el head registrado (OTRO)
+        # lo resuelve `registro.head_de_pr` dentro de `merge_si_cumple`.
+        merge.assert_called_once_with(str(self.root), PR)
+        self.assertNotIn(HEAD, merge.call_args.args)
 
     # (c) 5
     def test_05_rojo_sin_head_avisa_al_pm_y_al_rol_tecnico(self):
