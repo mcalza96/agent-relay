@@ -708,7 +708,7 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str, detener: bo
         raise ValueError("solo una entrega pendiente o superada se descarta")
     project = entry["project"]
     tip = _commit(project, data["commit"])
-    if data["status"] == "delivered" and _ancestor(project, tip, git(project, "rev-parse", refmain.REF)):
+    if data["status"] == "delivered" and _en_main(project, tip):
         raise ValueError("el commit entregado ya está integrado en main: usa cerrar")
     _idle(root, entry)
     _revertir_integra(root, entry, "cerrado sin merge")
