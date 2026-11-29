@@ -153,7 +153,7 @@ no registra; `mergear` corre la completa una vez sobre el head revisado (reuso p
 no mergea. Si hay errores que requieren cambiar código, devuelve el trabajo a una nueva sesión de dev;
 no implementa lo que después revisará.
 
-Si main avanzó y la entrega (sin línea) quedó atrás o choca con otro PR, el PM la reubica **en el worktree
+Si la fusión de la entrega (sin línea) con origin/main tiene conflicto de texto, el PM la reubica **en el worktree
 del pedido**, nunca en una rama o worktree paralelo (`/tmp/wt-*-pr`, cherry-pick a mano): la cabeza
 transplantada se rechaza y la entrega queda viva hasta reubicar en su worktree.
 
