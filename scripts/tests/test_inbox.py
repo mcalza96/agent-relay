@@ -614,8 +614,9 @@ class InboxTest(unittest.TestCase):
             code, out = run(["pending", self.root, "--buzon", "PM-b"])
             self.assertEqual(code, 0)
             self.assertIn("[inbox] PM-b: 1 sin leer (M-1)", out)
-        self.assertEqual(run(["ack", self.root, "PM-a", "M-1"]), (0, "ok\n"))  # repetir el ack no falla
-        self.assertEqual(run(["ack", self.root, "PM-a", "M-9"])[0], 2)  # un id que nunca existió sí
+        with mock.patch.dict(os.environ, {"AGENT_RELAY_BUZON": "PM-a"}):
+            self.assertEqual(run(["ack", self.root, "PM-a", "M-1"]), (0, "ok\n"))  # repetir el ack no falla
+            self.assertEqual(run(["ack", self.root, "PM-a", "M-9"])[0], 2)  # un id que nunca existió sí
         # EJEC-DP: check muestra el diagnóstico por buzón y cierra con ok si no hay flags.
         code, out = run(["check", self.root])
         self.assertEqual(code, 0)
@@ -668,6 +669,102 @@ class InboxTest(unittest.TestCase):
         self.assertEqual(eerr.getvalue(), "")
         # lista en un solo lugar
         self.assertEqual(set(inbox.AVISO_IMPERATIVOS), {"haz", "avanza", "pide", "corrige", "lanza", "revisa", "cierra"})
+
+class AckIdentidadTest(unittest.TestCase):
+    """M-1838: el ack solo lo hace el dueño del buzón y deja huella del actor."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = os.path.join(self.tmp.name, "inbox")
+        os.makedirs(self.root)
+        patch_puerto(self)
+        env = mock.patch.dict(os.environ, {}, clear=False)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("AGENT_RELAY_BUZON", None)
+
+    def _ack_cli(self, argv):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            code = inbox.main(argv)
+        return code, err.getvalue()
+
+    def test_ack_ajeno_falla_y_deja_el_mensaje_no_leido(self):
+        inbox.send(self.root, "claude", "PM-urgencias", '[aviso] firma #726', T0)
+        with mock.patch.dict(os.environ, {"AGENT_RELAY_BUZON": "codex"}):
+            code, err = self._ack_cli(["ack", self.root, "claude", "M-1"])
+        self.assertEqual(code, 2)
+        self.assertIn("ack del buzón claude rechazado para el actor codex", err)
+        self.assertTrue(inbox.messages(self.root, "claude")[0].unread)
+
+    def test_ack_sin_identidad_nombra_al_actor_y_no_marca(self):
+        inbox.send(self.root, "claude", "PM-urgencias", '[aviso] firma #727', T0)
+        code, err = self._ack_cli(["ack", self.root, "claude", "M-1"])
+        self.assertEqual(code, 2)
+        self.assertIn("ack del buzón claude rechazado para el actor sin identidad", err)
+        self.assertTrue(inbox.messages(self.root, "claude")[0].unread)
+
+    def test_ack_propio_deja_huella_y_distingue_al_actor(self):
+        inbox.send(self.root, "PM-a", "PO", '[aviso] uno', T0)
+        inbox.send(self.root, "PM-b", "PO", '[aviso] dos', T0)
+        with open(os.path.join(self.root, ".pm-sessions.json"), "w", encoding="utf-8") as f:
+            json.dump({"PM-a": {"harness": "opencode", "id": "ses_A"}}, f)
+        self.assertEqual(inbox.ack_propio(self.root, "PM-a", ["M-1"], "2026-10-30 01:00 -0300",
+                                          sesion="ses_A"), [])
+        with mock.patch.dict(os.environ, {"AGENT_RELAY_BUZON": "PM-b"}):
+            self.assertEqual(inbox.ack_propio(self.root, "PM-b", ["M-1"]), [])
+        a, b = (inbox.messages(self.root, x)[0] for x in ("PM-a", "PM-b"))
+        self.assertIn(f"buzon=PM-a pid={os.getpid()} ses=ses_A harness=opencode", a.ack_by)
+        self.assertIn(f"buzon=PM-b pid={os.getpid()} ses=- harness=-", b.ack_by)
+        self.assertNotEqual(a.ack_by, b.ack_by)
+        self.assertFalse(a.unread)
+        self.assertFalse(b.unread)
+
+    def test_cli_con_sesion_registrada_acepta_y_sella(self):
+        inbox.send(self.root, "claude", "PM-urgencias", '[aviso] firma #728', T0)
+        with open(os.path.join(self.root, ".pm-sessions.json"), "w", encoding="utf-8") as f:
+            json.dump({"claude": {"harness": "claude", "id": "ses_claude"}}, f)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()) as out:
+            code = inbox.main(["ack", self.root, "claude", "M-1", "--sesion", "ses_claude"])
+        self.assertEqual((code, out.getvalue(), err.getvalue()), (0, "ok\n", ""))
+        self.assertIn("ses=ses_claude harness=claude", inbox.messages(self.root, "claude")[0].ack_by)
+
+    def test_huella_nombra_la_sesion_del_actor_no_la_del_buzon(self):
+        inbox.send(self.root, "claude", "PM-urgencias", '[aviso] firma #729', T0)
+        with open(os.path.join(self.root, ".pm-sessions.json"), "w", encoding="utf-8") as f:
+            json.dump({"claude": {"harness": "claude", "id": "ses_PO"}}, f)
+        with mock.patch.dict(os.environ, {"AGENT_RELAY_BUZON": "claude"}):
+            self.assertEqual(inbox.ack_propio(self.root, "claude", ["M-1"],
+                                              sesion="ses_dev_R2"), [])
+        fila = inbox.messages(self.root, "claude")[0].ack_by
+        self.assertIn("ses=ses_dev_R2", fila)
+        self.assertNotIn("ses=ses_PO", fila)
+
+    def test_filas_viejas_y_nuevas_sobreviven_a_read_y_archivar(self):
+        import archivar
+        vieja = inbox.Message("M-1", "PO", T0, '[aviso] vieja', "2026-10-30 01:00 -0300").row()
+        nueva = inbox.Message("M-2", "PO", T0, '[aviso] nueva', "2026-10-30 01:00 -0300",
+                              "buzon=PM-a pid=1 ses=ses_A harness=opencode").row()
+        with open(os.path.join(self.root, "PM-a.md"), "w", encoding="utf-8") as f:
+            f.write(inbox.HEADER.format(pm="PM-a") + vieja + "\n" + nueva + "\n")
+        inbox.send(self.root, "PM-a", "PO", '[aviso] tope', T0)  # M-3: no se archiva
+        ms = inbox.messages(self.root, "PM-a")
+        self.assertEqual([(m.id, m.ack_by) for m in ms],
+                         [("M-1", ""), ("M-2", "buzon=PM-a pid=1 ses=ses_A harness=opencode"),
+                          ("M-3", "")])
+        self.assertIn("[aviso] vieja", inbox.read(self.root, "PM-a", todos=True))
+        self.assertIn("[aviso] nueva", inbox.read(self.root, "PM-a", todos=True))
+        ahora = datetime.datetime.strptime("2026-11-30 01:00 -0300", inbox.FMT)
+        self.assertEqual(archivar.mailboxes(self.root, ahora, False),
+                         ["PM-a: 2 filas leídas a inbox/archivo/"])
+        with open(os.path.join(self.root, "archivo", "PM-a-2026-10.md"), encoding="utf-8") as f:
+            archivadas = f.read()
+        self.assertIn(vieja, archivadas)
+        self.assertIn(nueva, archivadas)
+        self.assertEqual([m.id for m in inbox.messages(self.root, "PM-a")], ["M-3"])
+
 
 class RelevadaTest(unittest.TestCase):
     """SESION-RELEVADA (2026-11-20): `inbox.py relevada` dice si una sesión PM/PO
