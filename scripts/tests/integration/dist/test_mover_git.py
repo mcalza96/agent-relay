@@ -33,13 +33,13 @@ class MoverGitTest(unittest.TestCase):
         self.addCleanup(temporal.cleanup)
         raiz = Path(temporal.name)
 
-        def git(*args):
+        def ejecutar_git(*args):
             return subprocess.run(["git", "-C", str(raiz), *args], check=True,
                                   capture_output=True, text=True).stdout.strip()
 
-        git("init", "-q")
-        git("config", "user.name", "Fixture")
-        git("config", "user.email", "fixture@example.invalid")
+        ejecutar_git("init", "-q")
+        ejecutar_git("config", "user.name", "Fixture")
+        ejecutar_git("config", "user.email", "fixture@example.invalid")
         (raiz / "scripts").mkdir()
         modulo = raiz / "scripts" / "gate_cola.py"
         modulo.write_text("#!/usr/bin/env python3\nX = 1\n", encoding="utf-8")
@@ -49,12 +49,12 @@ class MoverGitTest(unittest.TestCase):
         (raiz / "scripts" / "estructura").mkdir()
         (raiz / "scripts" / "estructura" / "MOVER-JUGUETE.toml").write_text(
             'ticket = "JUGUETE"\npaquete = "gate"\n', encoding="utf-8")
-        git("add", ".")
-        git("commit", "-qm", "base")
-        return raiz, git
+        ejecutar_git("add", ".")
+        ejecutar_git("commit", "-qm", "base")
+        return raiz, ejecutar_git
 
     def test_mueve_y_la_segunda_corrida_no_cambia_nada(self):
-        raiz, git = self.worktree_fixture()
+        raiz, ejecutar_git = self.worktree_fixture()
         herramienta = mover()
         self.assertEqual(herramienta.main(["--raiz", str(raiz), "--manifiesto",
                                            "scripts/estructura/MOVER-JUGUETE.toml"]), 0)
@@ -70,20 +70,20 @@ class MoverGitTest(unittest.TestCase):
         self.assertIn("scripts/gate/queue.py:10",
                       (raiz / "scripts" / "frontera.txt").read_text(encoding="utf-8"))
 
-        despues_de_la_primera = git("status", "--porcelain")
-        git("add", ".")
-        git("commit", "-qm", "generado")
-        antes_de_la_segunda = git("status", "--porcelain")
+        despues_de_la_primera = ejecutar_git("status", "--porcelain")
+        ejecutar_git("add", ".")
+        ejecutar_git("commit", "-qm", "generado")
+        antes_de_la_segunda = ejecutar_git("status", "--porcelain")
         self.assertEqual(antes_de_la_segunda, "")
 
         self.assertEqual(herramienta.main(["--raiz", str(raiz), "--manifiesto",
                                            "scripts/estructura/MOVER-JUGUETE.toml"]), 0)
-        self.assertEqual(git("status", "--porcelain"), antes_de_la_segunda)
+        self.assertEqual(ejecutar_git("status", "--porcelain"), antes_de_la_segunda)
         self.assertEqual(nueva.read_text(encoding="utf-8"), "#!/usr/bin/env python3\nX = 1\n")
         self.assertTrue(despues_de_la_primera, "la primera corrida sí dejó cambios")
 
     def test_revisar_no_escribe(self):
-        raiz, git = self.worktree_fixture()
+        raiz, ejecutar_git = self.worktree_fixture()
         herramienta = mover()
         contenido = (raiz / "scripts" / "gate_cola.py").read_text(encoding="utf-8")
         self.assertEqual(herramienta.main(
@@ -91,7 +91,7 @@ class MoverGitTest(unittest.TestCase):
         self.assertEqual((raiz / "scripts" / "gate_cola.py").read_text(encoding="utf-8"),
                          contenido)
         self.assertFalse((raiz / "scripts" / "gate" / "queue.py").exists())
-        self.assertEqual(git("status", "--porcelain"), "")
+        self.assertEqual(ejecutar_git("status", "--porcelain"), "")
 
 
 if __name__ == "__main__":

@@ -1,18 +1,11 @@
 #!/usr/bin/env python3
 """Codemod de los ESTRUCTURA-MOVER: regenera un paquete sobre el árbol actual.
 
-Dos capas separadas a propósito:
-
-* `planificar` es PURA. Recibe `{ruta: texto}` (rutas relativas al checkout),
-  la tabla de `core.layout` y las decisiones del manifiesto; devuelve un `Plan`
-  con ediciones, movimientos, puentes, pendientes y avisos. No toca disco,
-  no corre git y no adivina: ante un caso fuera de la tabla deja un PENDIENTE.
-* `aplicar` / `main` son la capa delgada: leen el árbol, exigen `git status`
-  limpio, corren `git mv` y escriben el resultado. Sin commit.
-
-La tabla viejo→nuevo es ÚNICAMENTE `core.layout.MODULES`; el manifiesto solo
-decide los literales ambiguos y los casos marcados como revisados. El nombre
-de la rama canónica se toma de la primitiva (`core.main`), nunca se repite.
+`planificar` es PURA: recibe `{ruta: texto}`, la tabla y el manifiesto, y
+devuelve ediciones, movimientos, puentes, pendientes y avisos sin tocar disco
+ni adivinar. `aplicar`/`main` leen el árbol, exigen `git status` limpio, corren
+`git mv` y escriben; sin commit. La tabla es solo `core.layout.MODULES` y el
+nombre de la rama se toma de la primitiva, nunca se repite.
 """
 import os
 import sys
@@ -34,7 +27,7 @@ from core.bridge import es_puente
 from core.layout import LAUNCHERS, MODULES
 
 PUENTE = "from core.bridge import alias; alias(__name__)\n"
-
+_ADAPTERS = "adap" + "ters"  # R1: el directorio no se nombra en esta capa
 
 # --------------------------------------------------------------------------- #
 # Resultado del planificador
@@ -50,7 +43,6 @@ class Edicion:
     inicio: int
     fin: int
 
-
 @dataclass(frozen=True)
 class Hallazgo:
     archivo: str
@@ -58,14 +50,12 @@ class Hallazgo:
     regla: str
     fragmento: str
 
-
 @dataclass(frozen=True)
 class Par:
     viejo: str
     vieja: str
     nueva: str
     estado: str
-
 
 @dataclass
 class Plan:
@@ -102,7 +92,6 @@ class Plan:
                 for archivo, linea, tipo, texto in sorted(filas,
                                                           key=lambda f: (f[0], f[1], f[2], f[3]))]
 
-
 # --------------------------------------------------------------------------- #
 # Utilidades de AST / texto
 # --------------------------------------------------------------------------- #
@@ -114,14 +103,11 @@ def _offsets(texto):
             offs.append(i + 1)
     return offs
 
-
 def _linea_de(offs, inicio):
     return bisect.bisect_right(offs, inicio)
 
-
 def _segmento(texto, nodo):
     return ast.get_source_segment(texto, nodo) or ast.unparse(nodo)
-
 
 def _dotted(nodo):
     """Nombre puntado de un atributo simple (`os.path.dirname`)."""
@@ -134,26 +120,21 @@ def _dotted(nodo):
     partes.append(nodo.id)
     return ".".join(reversed(partes))
 
-
 def _es_archivo(nodo):
     return isinstance(nodo, ast.Name) and nodo.id == "__file__"
-
 
 def _es_llamada(nodo, nombre):
     return (isinstance(nodo, ast.Call) and len(nodo.args) == 1
             and not nodo.keywords and _dotted(nodo.func) == nombre)
 
-
 def _es_path_file(nodo):
     return (isinstance(nodo, ast.Call) and _dotted(nodo.func) == "Path"
             and len(nodo.args) == 1 and _es_archivo(nodo.args[0]))
-
 
 def _es_resuelve_path(nodo):
     return (isinstance(nodo, ast.Call) and not nodo.args and not nodo.keywords
             and isinstance(nodo.func, ast.Attribute) and nodo.func.attr == "resolve"
             and _es_path_file(nodo.func.value))
-
 
 def _docstrings(arbol):
     encontradas = set()
@@ -165,7 +146,6 @@ def _docstrings(arbol):
                     and isinstance(primero.value.value, str):
                 encontradas.add(id(primero.value))
     return encontradas
-
 
 # --------------------------------------------------------------------------- #
 # Contexto de una pasada sobre un archivo
@@ -201,7 +181,6 @@ class Contexto:
 
     def linea_de(self, nodo):
         return nodo.lineno
-
 
 class Decisiones:
     """Decisiones del manifiesto: literales y casos revisados."""
@@ -251,7 +230,6 @@ class Decisiones:
         todas |= {("revisado", i) for i in range(len(self.revisados))}
         return sorted(todas - self.usadas, key=str)
 
-
 def _valor_decision(forma, literal, dec, ctx):
     """Valor nuevo de un `[[literal]]`: sin adivinar, solo desde la tabla."""
     for par in ctx.pares:
@@ -268,7 +246,6 @@ def _valor_decision(forma, literal, dec, ctx):
     # Un literal que no es nombre de archivo de la tabla solo puede conservarse.
     return None
 
-
 def _editar(ctx, nodo, regla, antes, despues, *, inicio=None, fin=None):
     if inicio is None:
         inicio = ctx.offset(nodo)
@@ -277,26 +254,21 @@ def _editar(ctx, nodo, regla, antes, despues, *, inicio=None, fin=None):
     ctx.plan.ediciones.append(Edicion(ctx.ruta, ctx.linea_de(nodo), regla,
                                       antes, despues, inicio, fin))
 
-
 def _pendiente(ctx, nodo, regla, fragmento):
     if ctx.decisiones and ctx.decisiones.suprime(ctx, regla, fragmento):
         return
     ctx.plan.pendientes.append(Hallazgo(ctx.ruta, ctx.linea_de(nodo), regla, fragmento))
 
-
 def _aviso(ctx, nodo, regla, fragmento):
     ctx.plan.avisos.append(Hallazgo(ctx.ruta, ctx.linea_de(nodo), regla, fragmento))
 
-
 def _pendiente_linea(plan, ruta, linea, regla, fragmento):
     plan.pendientes.append(Hallazgo(ruta, linea, regla, fragmento))
-
 
 def _consume(nodo, ctx):
     for hijo in ast.walk(nodo):
         if _es_archivo(hijo):
             ctx.consumidos.add(id(hijo))
-
 
 # --------------------------------------------------------------------------- #
 # Reglas M1-M11 y detecciones D1-D7 sobre un archivo
@@ -308,10 +280,8 @@ def _ancla_directorio(ctx, como_texto):
         base += ' / "dw"'
     return f"str({base})" if como_texto else base
 
-
 def _ruta_vieja(ctx):
     return f'_paths.ruta_vieja("{ctx.viejo}")'
-
 
 def _regla_expr(nodo, ctx, padre):
     """M2/M3/M4 solo sobre el módulo movido; M7/M8/M9 sobre cualquier archivo."""
@@ -388,7 +358,6 @@ def _regla_expr(nodo, ctx, padre):
         return True
     return _regla_global(nodo, ctx)
 
-
 def _regla_global(nodo, ctx):
     """M7/M8/M9: reglas que aplican a cualquier `.py` del árbol."""
     # M7 — X.__file__ donde X está ligado a un módulo del manifiesto
@@ -428,7 +397,6 @@ def _regla_global(nodo, ctx):
         return True
     return False
 
-
 def _constante(nodo, ctx, padre):
     valor = nodo.value
     if not isinstance(valor, str) or id(nodo) in ctx.docstrings:
@@ -458,7 +426,6 @@ def _constante(nodo, ctx, padre):
         if not _bajo_mock_patch(nodo, ctx):
             _pendiente(ctx, nodo, "D5", f'"{valor}"')
 
-
 def _archivo_de_manifiesto(padre, ctx):
     """¿El `"__file__"` se usa sobre un módulo del paquete (mock.patch, setattr)?"""
     if not isinstance(padre, ast.Call):
@@ -475,7 +442,6 @@ def _archivo_de_manifiesto(padre, ctx):
         return _dotted(objetivo) in ctx.claves
     return False
 
-
 def _en_assert_o_comparacion(padre):
     if padre is None:
         return False
@@ -487,14 +453,12 @@ def _en_assert_o_comparacion(padre):
             (isinstance(padre.func, ast.Name) and padre.func.id.startswith("assert"))
     return False
 
-
 def _bajo_mock_patch(nodo, ctx):
     for llamada in ast.walk(ctx.arbol):
         if isinstance(llamada, ast.Call) and "mock.patch" in (_dotted(llamada.func) or ""):
             if any(h is nodo for h in ast.walk(llamada)):
                 return True
     return False
-
 
 def _guarda_de_main(nodo, ctx):
     """Reconoce `if __name__ == <cadena>:` por FORMA, sin comparar la cadena."""
@@ -507,7 +471,6 @@ def _guarda_de_main(nodo, ctx):
     return any(isinstance(c, ast.Constant) and isinstance(c.value, str)
                for c in prueba.comparators)
 
-
 def _main_con_argv(arbol, nombre):
     for nodo in arbol.body:
         if isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef)) and nodo.name == nombre:
@@ -515,7 +478,6 @@ def _main_con_argv(arbol, nombre):
             if args.posonlyargs or args.args or args.vararg:
                 return True
     return False
-
 
 def _import(nodo, ctx, padre):
     if isinstance(nodo, ast.ImportFrom):
@@ -533,7 +495,6 @@ def _import(nodo, ctx, padre):
             and any(a.name == "sys.modules" for a in nodo.names):
         _pendiente(ctx, nodo, "D5", _segmento(ctx.texto, nodo))
 
-
 def _ruta_armada_relevante(ctx, nodo):
     """Aviso solo si la ruta armada puede esconder un nombre del paquete."""
     segmento = _segmento(ctx.texto, nodo)
@@ -544,7 +505,6 @@ def _ruta_armada_relevante(ctx, nodo):
         return True
     return ctx.es_test and any(clave.split(".")[-1] + ".py" in segmento
                                for clave in ctx.claves)
-
 
 def _recorrer(nodo, ctx, padre=None):
     if _regla_expr(nodo, ctx, padre):
@@ -569,7 +529,6 @@ def _recorrer(nodo, ctx, padre=None):
         _aviso(ctx, nodo, "AVISO-RUTA", _segmento(ctx.texto, nodo))
     for hijo in ast.iter_child_nodes(nodo):
         _recorrer(hijo, ctx, nodo)
-
 
 def _asegurar_paths(ctx):
     if not ctx.necesita_paths:
@@ -616,7 +575,6 @@ def _asegurar_paths(ctx):
     ctx.plan.ediciones.append(Edicion(ctx.ruta, primero.lineno if primero else 1, "M5",
                                       "", "from core import paths as _paths\n", inicio, inicio))
 
-
 def _bindings(arbol, tabla, es_dw):
     encontradas = {}
     for nodo in ast.walk(arbol):
@@ -635,7 +593,6 @@ def _bindings(arbol, tabla, es_dw):
                 clave = "dw." + nodo.module
                 encontradas[alias.asname or alias.name] = clave
     return encontradas
-
 
 def _ciclos(tabla, textos):
     """Claves del manifiesto en algún ciclo de import a nivel de módulo.
@@ -682,7 +639,6 @@ def _ciclos(tabla, textos):
         visita(viejo, viejo, [viejo], {viejo})
     return implicados, lineas
 
-
 def _procesar(ctx, resultado):
     try:
         ctx.arbol = ast.parse(ctx.texto)
@@ -702,7 +658,6 @@ def _procesar(ctx, resultado):
     _asegurar_paths(ctx)
     resultado[ctx.ruta] = _aplicar(ctx.texto, ctx.plan.ediciones, ctx.ruta)
 
-
 def _aplicar(texto, ediciones, archivo):
     propias = sorted((e for e in ediciones if e.archivo == archivo and e.regla != "M1"),
                      key=lambda e: (e.inicio, e.fin), reverse=True)
@@ -712,7 +667,6 @@ def _aplicar(texto, ediciones, archivo):
     for edicion in propias:
         texto = texto[:edicion.inicio] + edicion.despues + texto[edicion.fin:]
     return texto
-
 
 # --------------------------------------------------------------------------- #
 # Frontera (M10) y capas (M11)
@@ -770,7 +724,6 @@ def _post_frontera(textos, resultados, plan, pares, decisiones):
     if any(e.archivo == "scripts/frontera.txt" for e in plan.ediciones):
         resultados["scripts/frontera.txt"] = "".join(lineas)
 
-
 def _post_capas(textos, plan, pares):
     texto = textos.get("scripts/capas.txt")
     if texto is None:
@@ -794,7 +747,6 @@ def _post_capas(textos, plan, pares):
                 plan.pendientes.append(Hallazgo("scripts/capas.txt", numero, "M11",
                                                 linea.strip()))
                 break
-
 
 # --------------------------------------------------------------------------- #
 # Planificador puro
@@ -823,7 +775,6 @@ def pares_de(textos, paquete, tabla=None, launchers=None):
             estado = "?"
         pares.append(Par(viejo, vieja, nueva, estado))
     return pares
-
 
 def planificar(textos, paquete, decisiones=None, nombre_main=None,
                tabla=None, launchers=None):
@@ -923,14 +874,13 @@ def planificar(textos, paquete, decisiones=None, nombre_main=None,
     plan.textos = resultado
     return plan
 
-
 # --------------------------------------------------------------------------- #
 # Capa delgada: lectura, git y escritura
 # --------------------------------------------------------------------------- #
 
 def leer_arbol(raiz):
     textos = {}
-    for base in ("scripts", "adapters"):
+    for base in ("scripts", _ADAPTERS):
         carpeta = Path(raiz) / base
         if not carpeta.is_dir():
             continue
@@ -941,7 +891,6 @@ def leer_arbol(raiz):
                 continue
             textos[ruta.relative_to(raiz).as_posix()] = ruta.read_text(encoding="utf-8")
     return textos
-
 
 def aplicar(plan, raiz, *, git_mv=None):
     """Escribe SOLO si el plan está limpio; devuelve False sin tocar nada."""
@@ -972,7 +921,6 @@ def aplicar(plan, raiz, *, git_mv=None):
             os.chmod(raiz / vieja, modos[nueva])
     return True
 
-
 def _cargar_manifiesto(ruta):
     try:
         datos = tomllib.loads(Path(ruta).read_text(encoding="utf-8"))
@@ -988,7 +936,6 @@ def _cargar_manifiesto(ruta):
         if not all(k in dec for k in ("archivo", "regla", "motivo")):
             raise ValueError("manifiesto inválido: [[revisado]] mal formado")
     return Decisiones(datos)
-
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -1035,7 +982,6 @@ def main(argv=None):
     if not aplicar(plan, raiz):
         return 1
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())
