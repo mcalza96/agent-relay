@@ -20,7 +20,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
-from core.paths import ADAPTERS  # único punto que conoce la carpeta de adapters
+from core.paths import ADAPTERS, QUEUE_DIRNAME  # único punto que conoce adapters y la cola
 
 # Prefijos de ref de git que son solo grafía, no decisión distinta.
 REF_PREFIXES = (
@@ -45,11 +45,10 @@ VOCABULARIO = frozenset({
 })
 
 # Conceptos que ya tienen primitiva y candado (no se buscan de nuevo).
-# MAIN-UNA-FUENTE (main), COLA-RUTA-EN-CORE (directorio de cola, compuesto a
-# propósito: R7 solo permite el literal al lector y al lanzador) y
-# contrato.fuente_puerto (harness.py / __init__.py del puerto).
-_COLA = ".lan" + "zar"
-CONOCIDAS = frozenset({"main", _COLA, "harness.py", "__init__.py"})
+# MAIN-UNA-FUENTE (main), COLA-RUTA-EN-CORE (el nombre de la cola lo da
+# core.paths: QUEUE_DIRNAME, sin reescribirlo aquí) y contrato.fuente_puerto
+# (harness.py / __init__.py del puerto).
+CONOCIDAS = frozenset({"main", QUEUE_DIRNAME, "harness.py", "__init__.py"})
 
 # Extensiones de archivo que cuentan como nombre de archivo repetido.
 _EXTENSIONES = re.compile(
