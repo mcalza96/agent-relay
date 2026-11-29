@@ -22,6 +22,7 @@ import despertar_nucleo as nucleo  # noqa: E402
 import gate_cola  # noqa: E402
 import lanzar  # noqa: E402
 import servicio_fresco  # noqa: E402
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 T0 = "2026-10-30 00:40 -0300"
 LUEGO = datetime.datetime.strptime("2026-10-30 06:40 -0300", inbox.FMT)
@@ -181,7 +182,7 @@ class CandadosTest(Base):
         self.assertTrue(merge.startswith("[aviso]"), merge)
         for nombre, literal in (("al_dueno.py", "[encargo] escalar a"),
                                 ("al_dueno.py", "[encargo] pregunta al dueño"),
-                                ("barrido.py", "[encargo] restos del ciclo"),
+                                (str(script("barrido")), "[encargo] restos del ciclo"),
                                 ("dw/aprobaciones.py", "[encargo] la firma de la PR")):
             self.assertIn(literal, self.fuente(nombre))
 

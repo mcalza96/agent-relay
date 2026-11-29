@@ -24,6 +24,7 @@ sys.path.insert(0, str(SCRIPTS))
 
 import gate_cola  # noqa: E402
 import umbrales  # noqa: E402
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 HEAD_A = "a" * 40
 HEAD_B = "b" * 40
@@ -92,7 +93,7 @@ class FondoRecargaTest(unittest.TestCase):
                          ["ok", "ok"])
 
     def test_r1_de_barrido_ya_no_esta(self):
-        fuente = (SCRIPTS / "barrido.py").read_text(encoding="utf-8")
+        fuente = script("barrido").read_text(encoding="utf-8")
         self.assertNotIn("_HEAD_SKILL_ARRANQUE", fuente)
         self.assertNotIn("_recargar_si_cambio_la_skill", fuente)
 

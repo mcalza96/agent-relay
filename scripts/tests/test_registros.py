@@ -133,7 +133,7 @@ class CatalogoTest(unittest.TestCase):
                       {"inicio": "2026-11-25T10:00:00-03:00"}),
             "gate-cola": ("gate_cola.py", "encolado_ts",
                           {"encolado_ts": 1_700_000_000.0}),
-            "metricas": ("archivo_sesiones.py", "fin",
+            "metricas": (script("archivo_sesiones"), "fin",
                          {"inicio": "2026-11-25T10:00:00-03:00",
                           "duracion_s": 42,
                           "fin": "2026-11-25T10:00:42-03:00"}),

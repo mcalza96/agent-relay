@@ -29,7 +29,7 @@ class VigilarUnicaTest(unittest.TestCase):
                               f"wake.py todavía define {nombre}")
 
     def test_la_vigilancia_vive_en_el_nucleo(self):
-        fuente = _fuente("scripts/vigilar.py")
+        fuente = _fuente(str(script("vigilar")))
         for nombre in NOMBRES:
             self.assertIsNotNone(re.search(r"^def " + nombre + r"\b", fuente, re.M),
                                  f"vigilar.py ya no define {nombre}")

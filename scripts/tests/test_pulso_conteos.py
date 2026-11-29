@@ -41,7 +41,7 @@ PRODUCTORES = {
     ("gates", "entrega"): ("dw/entrega.py", "deliver", 'etapa="entrega"'),
     ("gates", "rojo-sin-fix"): ("dw/gate.py", "_fila_rojo", '"rojo-sin-fix"'),
     ("gates", "mergear-total"): ("dw/gate.py", "_registrar_total", '"mergear-total"'),
-    ("metricas", None): ("archivo_sesiones.py", "archivar", '"metricas.jsonl"'),
+    ("metricas", None): (script("archivo_sesiones"), "archivar", '"metricas.jsonl"'),
     ("costo-fondo", None): (script("costo_fondo"), "anotar", "ruta(root)"),
     ("carga", None): (script("carga"), "registrar", "ruta(root)"),
     ("wakes", None): (script("despertar_nucleo"), "registrar", "ruta_log(root)"),
