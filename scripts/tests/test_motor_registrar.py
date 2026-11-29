@@ -246,7 +246,7 @@ class MotorRegistrarTest(unittest.TestCase):
                 pila.enter_context(parche)
             self.assertTrue(motor.avanzar(self.root))
         self.assertEqual(len(self.creadas), 1)
-        self.assertEqual(self._leer()["pr"], 17)
+        self.assertEqual(self._leer().get("pr"), 17)
 
     def test_un_solo_creador_de_pr(self):
         patron = re.compile(r'["\']pr["\']\s*,\s*["\']' + CREAR + r'["\']')

@@ -97,7 +97,10 @@ class SolapeVigenteTest(unittest.TestCase):
 
     def test_dos_prs_al_dia_con_solape_se_registran(self):
         """Candado COLA-REUBICA-SIN-SOLAPE (criterio 1)."""
-        registrado = self._registrar()
+        try:
+            registrado = self._registrar()
+        except ValueError as exc:
+            self.fail(f"registrar-pr rechazó por solape: {exc}")
         self.assertEqual((registrado["pr"], registrado["pr_head"]), (2, HEAD))
         en_disco = json.loads(dw_nucleo.receipt(self.root, PID_DOS).read_text())
         self.assertEqual((en_disco["pr"], en_disco["pr_head"]), (2, HEAD))
