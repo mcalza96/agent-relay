@@ -21,6 +21,7 @@ import inbox  # noqa: E402
 import lanzables  # noqa: E402
 import status  # noqa: E402
 import worktree_fixture  # noqa: E402
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
             "|---|---|---|---|---|---|---|\n")
@@ -197,7 +198,7 @@ class EstadoDerivadoTest(unittest.TestCase):
                         nombre == "escribir_estado" and dueño in ("status", "cierre_auto")):
                     escriben.append(f"{modulo.name}:{nodo.lineno}:{dueño}.{nombre}")
         self.assertEqual(escriben, [])
-        fuente = (raiz / "status.py").read_text(encoding="utf-8")
+        fuente = (raiz / script("status")).read_text(encoding="utf-8")
         self.assertEqual(fuente.count("def estado_derivado("), 1)
         self.assertNotIn("FLUJO =", fuente)
         self.assertNotIn('"fetch"', fuente)  # sin red

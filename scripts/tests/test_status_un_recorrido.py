@@ -31,7 +31,7 @@ FILAS = (
 
 # Files `.py` del ticket, relativos a la raíz de la aplicación.
 FILES = (
-    "scripts/status.py", "scripts/cierre_auto.py", "scripts/inbox.py",
+    script("status"), script("cierre_auto"), "scripts/inbox.py",
     "scripts/vigilar.py", "scripts/wake_nucleo.py", "scripts/tablero_dream.py",
     "scripts/comparar_harness.py", "scripts/dream.py", script("lanzar"),
     "scripts/dw/nucleo.py", "scripts/dw/entrega.py", "scripts/dw/lineas.py",
@@ -112,7 +112,7 @@ class EstructuraTest(unittest.TestCase):
                         and any("STATUS.md" in s for s in _cadenas(nodo))):
                     hallados.append((rel, nodo.lineno))
         self.assertTrue(hallados)
-        self.assertEqual({rel for rel, _ in hallados}, {"scripts/status.py"},
+        self.assertEqual({rel for rel, _ in hallados}, {script("status")},
                          hallados)
 
 

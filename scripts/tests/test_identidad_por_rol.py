@@ -17,11 +17,14 @@ SCRIPTS = os.path.join(HERE, "..")
 sys.path.insert(0, SCRIPTS)
 
 import tests  # noqa: F401, E402 -- aísla la gestión de la máquina en los tests
+from core.bridge import destino_de  # noqa: E402 -- mapa canónico viejo → nuevo
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 
 def modulo_repo(nombre):
     """Carga el .py del repo, no el de la skill instalada (puede estar viejo)."""
-    ruta = os.path.abspath(os.path.join(SCRIPTS, nombre + ".py"))
+    base = os.path.join(os.path.dirname(__file__), "..", *destino_de(nombre).split("."))
+    ruta = os.path.abspath(base + ".py")
     spec = importlib.util.spec_from_file_location("identidad_" + nombre, ruta)
     mod = importlib.util.module_from_spec(spec)
     sys.modules["identidad_" + nombre] = mod
@@ -37,7 +40,7 @@ pendientes = modulo_repo("pendientes")
 class IdentidadPorRolTest(unittest.TestCase):
     def test_lectores_sin_startswith_del_prefijo(self):
         hallados = []
-        for nombre in ("pendientes.py", "focus.py"):
+        for nombre in (script("pendientes"), script("focus")):
             ruta = os.path.join(SCRIPTS, nombre)
             with open(ruta, encoding="utf-8") as f:
                 texto = f.read()

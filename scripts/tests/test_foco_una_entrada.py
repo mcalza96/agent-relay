@@ -64,10 +64,10 @@ class FocoUnaEntradaTest(unittest.TestCase):
         self.assertFalse(any("def hook(" in c for c in compares), compares)
 
     def test_focus_sin_hook_propio_ni_pm_line(self):
-        texto = fuente(os.path.join(SCRIPTS, "focus.py"))
+        texto = fuente(str(script("focus")))
         self.assertNotIn("def hook(", texto)
         self.assertNotIn("PM_LINE", texto)
-        focus = modulo_repo("focus", os.path.join(SCRIPTS, "focus.py"), "candado_focus")
+        focus = modulo_repo("focus", str(script("focus")), "candado_focus")
         with mock.patch.object(relay, "ancla_texto", return_value="ANCLA-DE-RELAY") as espia:
             salida = io.StringIO()
             with contextlib.redirect_stdout(salida):
@@ -141,7 +141,7 @@ class FocoUnaEntradaTest(unittest.TestCase):
                     func.id if isinstance(func, ast.Name) else None)
                 if nombre in prohibidas:
                     hallados.append(f"{os.path.relpath(ruta, REPO)}:{nodo.lineno}: {nombre}()")
-        texto_focus = fuente(os.path.join(SCRIPTS, "focus.py"))
+        texto_focus = fuente(str(script("focus")))
         arbol = ast.parse(texto_focus)
         for nodo in ast.walk(arbol):
             if isinstance(nodo, ast.FunctionDef) and nodo.name == "hook":
