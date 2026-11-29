@@ -137,7 +137,7 @@ class CupoMaquinaTest(unittest.TestCase):
 
     def test_lanzables_y_lanzar_consumen_puede_lanzar(self):
         raiz = Path(SCRIPTS).resolve()
-        for nombre in ("lanzables.py", script("lanzar")):
+        for nombre in (script("lanzables"), script("lanzar")):
             arbol = ast.parse((raiz / nombre).read_text(encoding="utf-8"))
             llamadas = [n for n in ast.walk(arbol)
                         if isinstance(n, ast.Call)

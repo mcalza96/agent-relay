@@ -15,7 +15,7 @@ def _modulo_repo(nombre):
     viejo sin CADUCA_CUMPLIDA; el gate lo pre-importa y el `import focus`
     servía ese rancio: gate 162)."""
     import importlib.util
-    ruta = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..", nombre + ".py"))
+    ruta = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..", "board", nombre + ".py"))
     spec = importlib.util.spec_from_file_location(nombre, ruta)
     mod = importlib.util.module_from_spec(spec)
     sys.modules[nombre] = mod

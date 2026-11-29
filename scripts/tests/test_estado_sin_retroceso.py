@@ -34,6 +34,7 @@ from worktree_fixture import lento  # noqa: E402
 from dw import aprobaciones as dw_aprobaciones  # noqa: E402
 from dw import nucleo as dw_nucleo  # noqa: E402
 from dw import registro as dw_registro  # noqa: E402
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 ORIGEN = HERE.parent
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
@@ -110,7 +111,7 @@ def _copiar_scripts(destino: str, viejo: bool = False) -> None:
             shutil.copytree(ORIGEN / sub, os.path.join(destino, "scripts", sub),
                             dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
     if viejo:
-        ruta = os.path.join(destino, "scripts", "status.py")
+        ruta = os.path.join(destino, "scripts", script("status").relative_to(ORIGEN))
         fuente = Path(ruta).read_text(encoding="utf-8")
         inicio = fuente.index("def estado_derivado(")
         fin = fuente.index("\ndef ", inicio + 1)
@@ -262,7 +263,7 @@ class EstadoSinRetrocesoTest(unittest.TestCase):
             fuente = self.head_code if ref == self.sha else self.main_code
             shutil.copytree(fuente, destino)
             if ref == self.sha:  # main es anterior al modo: no lo trae
-                ruta = os.path.join(destino, "scripts", "status.py")
+                ruta = os.path.join(destino, "scripts", script("status").relative_to(ORIGEN))
                 texto = Path(ruta).read_text(encoding="utf-8")
                 texto = texto.replace("def sin_retroceso(", "def _sin_retroceso(")
                 texto = texto.replace('"sin-retroceso"', '"retroceso-mode"')
@@ -355,7 +356,7 @@ class EstadoSinRetrocesoArbolRealTest(unittest.TestCase):
             shutil.copy2(ORIGEN.parent / ".agent-relay" / "proyecto.toml",
                          cfg / "proyecto.toml")
             if roto:
-                ruta = Path(arbol) / "scripts" / "status.py"
+                ruta = Path(arbol) / "scripts" / script("status").relative_to(ORIGEN)
                 fuente = ruta.read_text(encoding="utf-8")
                 ancla = "    import wake_nucleo  # perezoso: el predicado de vida vive en el núcleo\n"
                 assert ancla in fuente
