@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
-SCRIPTS = HERE.parent
+SCRIPTS = HERE.parent.parent.parent
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(SCRIPTS.parent / "adapters" / "gate"))
 

@@ -13,10 +13,10 @@ import sys
 import unittest
 
 HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, ".."))
+sys.path.insert(0, os.path.join(HERE, "../../.."))
 import firmas  # noqa: E402
 
-REPO = os.path.dirname(os.path.dirname(HERE))
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(HERE))))
 GUARD_JS = os.path.join(REPO, "adapters", "opencode", "guard.js")
 SHELL_JS = os.path.join(REPO, "adapters", "lib", "shell_guard.js")
 REGLAS_JS = os.path.join(REPO, "adapters", "lib", "reglas_shell.js")

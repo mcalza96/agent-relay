@@ -17,7 +17,7 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, ".."))
+sys.path.insert(0, os.path.join(HERE, "../../.."))
 import proyectos  # noqa: E402
 
 REGISTRO_INICIAL = (
@@ -92,7 +92,7 @@ class RegistroSinTemporalesTest(unittest.TestCase):
         self.assertEqual(proyectos.gestiones(casa), [viva])
 
     def test_gestiones_del_registro_real_salta_temporales_vivos(self):
-        gestion = os.path.realpath(os.path.join(HERE, ".."))
+        gestion = os.path.realpath(os.path.join(HERE, "../../.."))
         with open(self.registro, "w", encoding="utf-8") as f:
             f.write('[[proyecto]]\nrepo = "/opt/app"\ngestion = "%s"\n' % gestion)
             f.write('[[proyecto]]\nrepo = "%s"\ngestion = "%s"\n'
