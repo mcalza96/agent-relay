@@ -55,6 +55,38 @@ class CosechaTest(ColaBase):
                          ["encolado", "interrumpido"])
 
 
+class VeredictoTardioTest(ColaBase):
+    """VEREDICTO-PERDIDO: el veredicto puede llegar a la fila después de que el
+    drenador leyera (G-1652/G-1650). El doble del hijo escribe el veredicto y
+    devuelve «sin veredicto»: el estado terminal debe decidirse desde la fila."""
+
+    def _doble_hijo(self, con_veredicto):
+        def hijo(g, pedido):
+            with gate_cola._bloqueo(g):
+                filas = gate_cola._leer(g)
+                for fila in filas:
+                    if fila["id"] == pedido["id"]:
+                        fila["inicio_ts"] = time.time()
+                        if con_veredicto:
+                            fila["veredicto"] = {"estado": "ok", "detalle": "", "ts": time.time()}
+                gate_cola._escribir(g, filas)
+            return ("error", f"hijo 4242: {gate_cola.SIN_VEREDICTO}")
+        return hijo
+
+    def test_veredicto_en_la_fila_gana_al_informe_sin_veredicto(self):
+        gid = self.encolo("6" * 40, "entrega")["id"]
+        with mock.patch.object(gate_cola, "_correr_hijo", side_effect=self._doble_hijo(True)):
+            hechos = gate_cola.drenar([self.gest])
+        self.assertEqual(hechos, [(gid, "ok")], hechos)
+        self.assertEqual([p["estado"] for p in gate_cola._leer(self.gest)], ["ok"])
+
+    def test_sin_veredicto_sigue_siendo_interrumpido_sin_veredicto_en_la_fila(self):
+        gid = self.encolo("7" * 40, "entrega")["id"]
+        with mock.patch.object(gate_cola, "_correr_hijo", side_effect=self._doble_hijo(False)):
+            hechos = gate_cola.drenar([self.gest])
+        self.assertEqual(hechos[0], (gid, "interrumpido"), hechos)
+
+
 class SkillCambiaTest(ColaBase):
     def test_skill_nueva_cosecha_los_dos_en_curso(self):
         for i in range(3):
