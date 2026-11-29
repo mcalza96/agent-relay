@@ -211,46 +211,6 @@ def _exigir_linea_solo_codigo(root: str, name: str) -> None:
             f"`Revierte integra ...`. {remedio}")
 
 
-def _solapado_con_otro_pr(root: str, entry: dict, project: str, pr: int, head: str, main: str) -> tuple | None:
-    """(otro_pr, [archivos]) si otro PR abierto toca los mismos archivos, o None (punto 7.2).
-
-    Un `gh` y diffs por candidato, sin suites. No bloquean la propia línea, lo cerrado ni
-    un registro viejo (head registrado ≠ head actual; si no, PR 422↔424 se trababan).
-    Tampoco un PR atrasado respecto de main: no puede mergearse sin reubicarse y hoy
-    frena a los que sí están al día.
-    """
-    import pr_watch
-    try:
-        base_propia = git(project, "merge-base", main, head)
-    except ValueError:
-        return None
-    propios = {l for l in git(project, "diff", "--name-only", "--no-renames",
-                               base_propia, head).splitlines() if l.strip()}
-    if not propios:
-        return None
-    for _pid, data, _ in leer_recibos(root):
-        otro = data.get("pr")
-        if not isinstance(otro, int) or isinstance(otro, bool) or otro == pr:
-            continue
-        if data.get("status") != "delivered":
-            continue
-        if data.get("linea") is not None and data.get("linea") == entry.get("linea"):
-            continue
-        try:
-            identidad = pr_watch.pull_identity(project, otro, require_open=True)
-            _traer_revision(project, otro, identidad["pr_head"])
-            if not _ancestor(project, main, identidad["pr_head"]):
-                continue
-            base_otra = git(project, "merge-base", main, identidad["pr_head"])
-        except ValueError:
-            continue
-        solape = sorted(propios & {l for l in git(
-            project, "diff", "--name-only", "--no-renames",
-            base_otra, identidad["pr_head"]).splitlines() if l.strip()})
-        if solape and data.get("pr_head") in (None, identidad["pr_head"]):
-            return otro, solape
-
-
 def _rechazo_congela(entry: dict, project: str, main: str, head: str) -> str | None:
     """Congelamiento declarado que el diff `main...head` rompería, o None (CONGELA-EN-CODIGO).
 
@@ -383,18 +343,6 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
                 f"registrar-pr no registra el PR #{pr}: atrasa origin/main con conflicto "
                 f"en ({lista}). Resuélvelo en la línea y repite con `{_contrato.HERRAMIENTA} "
                 f"registrar-pr {root} {via} --pr {pr} --sha <nuevo-head>`; no se corre el gate")
-    # Punto 7.2 (espera por solapamiento): otro PR registrado y abierto sobre
-    # los mismos archivos → rechazo rápido sin gate (sin encolar: no se agrega
-    # un proceso vivo esperando).
-    solapado = _solapado_con_otro_pr(root, entry, entry["project"], pr,
-                                     observado["pr_head"], main)
-    if solapado is not None:
-        otro, solape = solapado
-        lista = ", ".join(solape)
-        raise ValueError(
-            f"registrar-pr no registra el PR #{pr}: solapa archivos con el PR #{otro} registrado "
-            f"y abierto (archivos: {lista}): espera el merge de PR {otro} (archivos: {lista}), "
-            "sincroniza y re-registra; no se corre el gate")
     # ROJO-UNA-VEZ: el rojo-sin-fix se evalúa una vez por head y queda en el
     # recibo (`rojo.head`); un re-registro del mismo head no lo pide otra vez.
     previo = data.get("rojo")

@@ -1,8 +1,11 @@
-"""SOLAPE-VIGENTE: solo un registro vigente (head registrado = head actual) bloquea por solape.
+"""COLA-REUBICA-SIN-SOLAPE: dos PRs al día sobre el mismo archivo se registran.
 
-Sin esto, dos PRs que tocan el mismo archivo y quedaron con registros viejos se
-rechazan entre sí para siempre (PR 422 ↔ 424, 2026-11-26).
+Rojo sin el fix: `register_pr` del segundo rechazaba «solapa archivos con el PR»
+y frenaba una PR verde. La fila de merge prueba la fusión con main y devuelve
+sola el conflicto de texto o el rojo; el rechazo por conflicto aquí se mantiene.
+Dobles de git y gh: sin subprocess ni git directo (T1/T3).
 """
+import contextlib
 import json
 import os
 import sys
@@ -13,52 +16,102 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-from dw import registro as dw_registro  # noqa: E402
+import despliegue  # noqa: E402
+import inbox  # noqa: E402
 import pr_watch  # noqa: E402
+import status  # noqa: E402
+from dw import aprobaciones as dw_aprobaciones  # noqa: E402
+from dw import nucleo as dw_nucleo  # noqa: E402
+from dw import registro as dw_registro  # noqa: E402
 
-VIEJO, ACTUAL, ATRASADO = "a" * 40, "b" * 40, "d" * 40
-
-
-def _git(_project, *args):
-    if args[0] == "merge-base":
-        return "base"
-    if args[0] == "diff":
-        return "scripts/barrido.py\n"
-    raise AssertionError(args)
-
-
-def _ancestro(_project, older, newer):
-    # El otro PR está al día solo si su head contiene a main.
-    return older == "main" and newer != ATRASADO
+BASE, MAIN, HEAD = "a" * 40, "b" * 40, "c" * 40
+PID_UNO, PID_DOS = "T-SOL--PM-test--001", "T-SOL--PM-test--002"
+ARCHIVO = "scripts/comun.py"
 
 
 class SolapeVigenteTest(unittest.TestCase):
-    def _solape(self, registrado, otro_head=ACTUAL):
-        with tempfile.TemporaryDirectory() as root:
-            lanzar = Path(root) / ".lanzar"
-            lanzar.mkdir()
-            (lanzar / "OTRO.delivery").write_text(json.dumps(
-                {"pr": 424, "status": "delivered", "linea": "tests", "pr_head": registrado}))
-            with mock.patch.object(dw_registro, "git", side_effect=_git), \
-                 mock.patch.object(dw_registro, "_traer_revision"), \
-                 mock.patch.object(dw_registro, "_ancestor", side_effect=_ancestro), \
-                 mock.patch.object(pr_watch, "pull_identity",
-                                   return_value={"pr_head": otro_head}):
-                return dw_registro._solapado_con_otro_pr(
-                    root, {"linea": "panel-estilo"}, "/repo", 422, "c" * 40, "main")
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        base = Path(self.tmp.name)
+        self.root = str(base / "inbox")
+        (Path(self.root) / ".lanzar").mkdir(parents=True)
+        self.gestion = base / "gestion"
+        self.project = base / "app"
+        self.project.mkdir()
+        self.entry_dos = self._entry(PID_DOS)
+        self._recibo(PID_UNO, self._entry(PID_UNO), pr=1, pr_head=HEAD)
+        self._recibo(PID_DOS, self.entry_dos)
 
-    def test_registro_viejo_no_bloquea(self):
-        self.assertIsNone(self._solape(VIEJO))
+    def _entry(self, pid):
+        return {"id": pid, "project": str(self.project), "branch": f"dev/{pid}",
+                "base": BASE, "gestion": str(self.gestion),
+                "directory": str(Path(self.tmp.name) / "wt"), "session": f"ses_{pid}"}
 
-    def test_registro_vigente_bloquea(self):
-        self.assertEqual(self._solape(ACTUAL), (424, ["scripts/barrido.py"]))
+    def _recibo(self, pid, entry, **extra):
+        datos = {k: entry[k] for k in
+                 ("id", "project", "branch", "base", "gestion", "directory", "session")}
+        datos.update(status="delivered", commit=HEAD, **extra)
+        inbox.write_request(str(dw_nucleo.receipt(self.root, pid)), datos)
 
-    def test_otro_pr_atrasado_no_bloquea(self):
-        self.assertIsNone(self._solape(ATRASADO, otro_head=ATRASADO))
+    def _git(self, project, *args):
+        if args[:2] == ("fetch", "origin"):
+            return ""
+        if args == ("rev-parse", "refs/remotes/origin/main"):
+            return MAIN
+        if args[0] == "merge-base":
+            return BASE
+        if args[:2] == ("diff", "--name-only"):
+            return f"{ARCHIVO}\n"  # el mismo archivo en las dos PRs
+        raise AssertionError(f"git inesperado: {args}")
 
-    def test_otro_pr_al_dia_bloquea(self):
-        self.assertEqual(
-            self._solape(ACTUAL, otro_head=ACTUAL), (424, ["scripts/barrido.py"]))
+    def _registrar(self, *, al_dia=True, fusion=None):
+        observado = {"pr": 2, "pr_repo": "owner/app", "pr_branch": "dev/T-SOL--PM-test--002",
+                     "pr_head": HEAD}
+        parches = [
+            mock.patch.object(dw_registro, "_entry",
+                              side_effect=lambda root, pid: self.entry_dos),
+            mock.patch.object(dw_registro, "_pedidos_de_pr", return_value=[]),
+            mock.patch.object(dw_registro, "_pr_registration", return_value=observado),
+            mock.patch.object(dw_registro, "git", side_effect=self._git),
+            mock.patch.object(dw_registro, "_traer_revision", return_value=None),
+            mock.patch.object(dw_registro, "_cambia_matriz_harness", return_value=False),
+            mock.patch.object(dw_registro, "_rechazo_congela", return_value=None),
+            mock.patch.object(dw_registro, "_exigir_frontera", return_value=None),
+            mock.patch.object(dw_registro, "_ancestor", return_value=al_dia),
+            mock.patch.object(dw_registro, "_rojo_sin_fix", return_value=None),
+            mock.patch.object(status, "frenar", return_value=("ok", "")),
+            mock.patch.object(pr_watch, "pull_identity", return_value=dict(observado)),
+            mock.patch.object(despliegue, "cupo", return_value=1),
+            mock.patch.object(despliegue, "aviso", return_value=""),
+            mock.patch.object(inbox, "launch_lock", return_value=contextlib.nullcontext()),
+            mock.patch.object(dw_aprobaciones, "merge_si_cumple", return_value=None),
+            mock.patch.object(dw_registro, "_avisar_pr_al_po", return_value=None),
+        ]
+        if fusion is not None:
+            parches.append(mock.patch.object(dw_registro, "_previa_fusion", return_value=fusion))
+        with contextlib.ExitStack() as pila:
+            for parche in parches:
+                pila.enter_context(parche)
+            return dw_registro.register_pr(self.root, PID_DOS, 2, HEAD)
+
+    def test_dos_prs_al_dia_con_solape_se_registran(self):
+        """Candado COLA-REUBICA-SIN-SOLAPE (criterio 1)."""
+        registrado = self._registrar()
+        self.assertEqual((registrado["pr"], registrado["pr_head"]), (2, HEAD))
+        en_disco = json.loads(dw_nucleo.receipt(self.root, PID_DOS).read_text())
+        self.assertEqual((en_disco["pr"], en_disco["pr_head"]), (2, HEAD))
+
+    def test_registro_ya_no_tiene_solapado(self):
+        """Criterio 2: el rechazo por solape desaparece del módulo."""
+        self.assertFalse(hasattr(dw_registro, "_solapado_con_otro_pr"))
+
+    def test_conflicto_con_main_sigue_rechazando(self):
+        """Criterio 3: solo el conflicto de texto vuelve al PM."""
+        with self.assertRaisesRegex(ValueError, "atrasa origin/main con conflicto"):
+            self._registrar(al_dia=False, fusion=(False, "", [ARCHIVO]))
+        self.assertNotIn("pr", json.loads(
+            dw_nucleo.receipt(self.root, PID_DOS).read_text()))
 
 
 if __name__ == "__main__":
