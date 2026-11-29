@@ -76,6 +76,32 @@ def _excepcion(root: str, entry: dict, data: dict, regla: str, motivo: str) -> b
     return True
 
 
+def _espera(root: str, entry: dict, data: dict, regla: str, motivo: str,
+            salida: bool = False) -> bool:
+    """Deja el motivo en el recibo; avisa una vez si el hecho no tiene salida automática.
+
+    Mismo camino y dedupe que `_excepcion`: `transicionar` reescribe solo cuando
+    cambia el hecho (regla, motivo o commit). La espera con salida automática se
+    resuelve sola, así que no molesta al PM; la que no, nombra las tres salidas.
+    """
+    nueva = {"regla": regla, "motivo": motivo, "commit": data.get("commit")}
+    if data.get("espera") == nueva:
+        return False
+    transicionar(root, data["id"], None, espera=nueva)
+    data["espera"] = nueva  # la pasada lo cuenta como avance, no como un `continue` callado
+    if salida:
+        import relay  # perezoso: relay importa el motor
+        pid = data["id"]
+        ruteo.enviar(root, "tecnico", "motor",
+                     f"[encargo] {entry.get('ticket') or pid}: entregado sin PR y sin salida "
+                     f"automática en {regla}: {motivo}. Resuélvelo con "
+                     f"{relay.cita('dev_worktree', 'registrar-pr', root, '--pedido', pid, '--pr', '<N>', '--sha', '<SHA>')}, "
+                     f"{relay.cita('dev_worktree', 'integrar', root, pid)} o "
+                     f"{relay.cita('dev_worktree', 'descartar', root, '--pedido', pid, '--motivo', motivo)}",
+                     pm=entry.get("pm"), ticket=entry.get("ticket") or pid)
+    return True
+
+
 def _fallo(root: str, entry: dict, data: dict, regla: str, fase: str, exc: Exception) -> bool:
     """El error pasa por `_excepcion`; si eso falla, línea al log y sigue la pasada."""
     motivo = str(exc) if fase == "avanzar" and isinstance(exc, ValueError) else (
@@ -102,15 +128,23 @@ def avanzar(root: str, directorio: str | None = None) -> bool:
             previa = data.get("excepcion")
             if previa and (data.get("linea_integrada") or previa.get("commit") != data.get("commit")):
                 data = transicionar(root, data["id"], None, _quitar=("excepcion",)); avance = True
+            if data.get("espera") and data["espera"].get("commit") != data.get("commit"):
+                data = transicionar(root, data["id"], None, _quitar=("espera",)); avance = True
             for regla in activas:
                 # SIEMPRE reconcilia un hecho ya ocurrido con el motor apagado;
                 # las que crean trabajo siguen exigiendo el interruptor.
                 if not getattr(regla, "SIEMPRE", False) and not enc: continue
                 nombre, fase = regla.__name__.rpartition(".")[2][len(PREFIJO):], "aplica"
-                if not regla.aplica(root, entry, data): continue
+                antes = data.get("espera")
+                if not regla.aplica(root, entry, data):
+                    if data.get("espera") != antes: avance = True
+                    continue
                 fase = "avanzar"
                 regla.avanzar(root, entry, data)
-                avance = True; break
+                avance = True
+                if data.get("espera"):  # ya ocurrió: no dejes el motivo viejo en el recibo
+                    transicionar(root, data["id"], None, _quitar=("espera",))
+                break
         except Exception as exc:
             avance = _fallo(root, entry, data, nombre, fase, exc) or avance
     return avance
