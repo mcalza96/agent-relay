@@ -165,11 +165,11 @@ relay dev_worktree reubicar <gestion/inbox> --pedido <ID> --continuar
 relay dev_worktree reubicar <gestion/inbox> --pedido <ID> --abortar
 ```
 
-Exige la sesión del dev idle y el worktree limpio en el commit entregado. Rebasa sobre el main
-local actual (sincronízalo antes), y el recibo pasa a apuntar al commit reubicado y guarda
-`reubicada: [{desde, sobre}]` como historia. Resolver un conflicto de integración es la única
-edición que el PM hace en una entrega. `reubicar` solo admite pedidos sin línea: un pedido de
-línea se rechaza y deriva a `integrar` + `linea sincronizar`.
+Exige la sesión del dev idle y el worktree limpio en el commit entregado. Fusiona origin/main en
+la rama del pedido (commit "Sincroniza …", como `linea sincronizar`), y el recibo pasa a apuntar
+al commit reubicado y guarda `reubicada: [{desde, sobre}]` como historia. Resolver un conflicto de
+integración es la única edición que el PM hace en una entrega. `reubicar` solo admite pedidos sin
+línea: un pedido de línea se rechaza y deriva a `integrar` + `linea sincronizar`.
 Un cherry-pick con conflicto resuelto en otra rama cambia el patch: `registrar-pr` y `cerrar` no pueden reconocerlo y la entrega queda viva para siempre
 (22 de 49 entregas del 6 al 9 de noviembre de 2026).
 
@@ -181,8 +181,8 @@ además no construir previews alojados de las ramas de agente: la revisión es e
 cada push intermedio gasta cupo (ver README, «Requisitos del proyecto»).
 
 Una vez verificado, hace push únicamente de la rama del encargo al remoto acordado, sin push a
-main, y abre el PR contra main. Si ya había subido la rama antes de reubicar, la actualiza con
-`git push --force-with-lease` solo sobre esa rama.
+main, y abre el PR contra main. Si ya había subido la rama antes de reubicar, la actualiza con un
+push normal (fast-forward) solo sobre esa rama.
 El PR explica problema, comportamiento resultante, alcance, dependencias y evidencia de pruebas;
 registra ticket, pedido, SHA revisado y reporte. Antes de avisar al PO, el PM registra el PR:
 
