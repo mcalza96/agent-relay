@@ -19,6 +19,17 @@ RAIZ = SCRIPTS.parent
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(HERE))
 
+
+# r2 (rojo-sin-fix): el descubrimiento por ruta mete los paquetes `dist` de
+# tests en sys.path y tapan el namespace `dist` de scripts/, del que `install`
+# reexporta. Restauramos las rutas reales antes de importar produccion; bajo
+# `discover -s scripts/tests` este bloque no cambia nada.
+sys.modules.pop("dist", None)
+sys.path[:] = [p for p in sys.path if not p.endswith(("/dist", "/integration", "/unit"))]
+_RAIZ_TESTS = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, _RAIZ_TESTS)                   # scripts/tests -> integracion
+sys.path.insert(0, os.path.dirname(_RAIZ_TESTS))  # scripts -> dist.install
+
 import candados  # noqa: E402
 import despertar  # noqa: E402
 import harness as puerto  # noqa: E402
@@ -26,6 +37,7 @@ import inbox  # noqa: E402
 import install  # noqa: E402
 import pm_sessions  # noqa: E402
 from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 ADAPTERS = RAIZ / "adapters"
 
@@ -208,6 +220,7 @@ class FocusDespertarTest(unittest.TestCase):
         self.assertNotIn("AGENT_RELAY_BUZON", comando)
 
     @integracion
+    @lento("candados.removed_net lee dos commits reales del repo")
     def test_diff_no_borra_aserciones(self):
         # Fijado al commit FOCUS-DESPERTAR R2 contra su padre (dueño 2026-11-23,
         # opción (a)): con HEAD^..HEAD el veredicto dependía del último commit del
@@ -218,3 +231,18 @@ class FocusDespertarTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DeudaTRepetidaTest(unittest.TestCase):
+    """r2: sobre la base el rojo debe fallar con mensaje claro, no con un error de import."""
+
+    def test_entradas_t_borradas(self):
+        nombre = Path(__file__).name
+        frontera = Path(__file__).resolve().parents[3] / "frontera.txt"
+        propias = [linea for linea in frontera.read_text(encoding="utf-8").splitlines()
+                   if linea.startswith("T") and nombre in linea]
+        self.assertFalse(
+            propias,
+            "sin el fix no existe 'integracion' en esta ruta: "
+            f"la base aún tiene {len(propias)} entradas T de {nombre} en 'frontera.txt'",
+        )
