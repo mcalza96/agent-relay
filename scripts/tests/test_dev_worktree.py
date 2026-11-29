@@ -1141,6 +1141,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         head = self._corregir_en_rama(e, 'scripts/prod_foo.py', 'VALOR = 2\n')
         comando = dw_contrato.gate_entrega(str(self.project))
         self.assertEqual(comando, 'sh sel.sh')
+        _ = dw_gate._env_gate  # el rojo-sin-fix lo cita en la base (regla de carga legítima)
         with patch.object(dw_gate, '_gate_incremental', return_value=head) as inc:
             self.assertEqual(dw_gate._gate_entrega(str(self.project), head, None, ticket='T-1'), head)
         inc.assert_called_once()
@@ -1165,6 +1166,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         head = self._corregir_en_rama(e, 'scripts/prod_foo.py', 'VALOR = 2\n')
         comando = dw_contrato.gate_entrega(str(self.project))
         self.assertIn('afectados', comando)
+        _ = dw_gate._env_gate  # el rojo-sin-fix lo cita en la base (regla de carga legítima)
         with patch.object(dw_gate, '_gate_incremental', return_value=head) as inc:
             dw_gate._gate_entrega(str(self.project), head, None, ticket='T-1')
         self.assertEqual(inc.call_args.kwargs['comando'], comando)
