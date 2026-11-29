@@ -16,10 +16,12 @@ for _ruta in (str(RAIZ), str(RAIZ / "scripts"), str(Path(__file__).resolve().par
     if _ruta not in sys.path:
         sys.path.insert(0, _ruta)
 
+from integracion import integracion
 from worktree_fixture import lento
 import test_suite_paralela
 
 
+@integracion
 class GateLogConTrazaTest(unittest.TestCase):
     _arbol = test_suite_paralela.SuiteParalelaEnGateTest._arbol
     _correr = test_suite_paralela.SuiteParalelaEnGateTest._correr
