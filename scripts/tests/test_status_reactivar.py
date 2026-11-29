@@ -89,11 +89,16 @@ class ReactivarTest(unittest.TestCase):
                     return celdas[3]
         raise AssertionError(f"sin fila de {ticket}")
 
+    def reactivar(self, *a, **k):
+        if not hasattr(status, "reactivar"):
+            self.fail("sin el fix: status.reactivar no existe")
+        return status.reactivar(*a, **k)
+
     def test_reactivar_deferred_sin_recibos_da_pending_con_nota_y_cita(self):
         self.tablero(fila("T-1", "deferred 2026-11-28 (espera GATE-SIMPLE"
                                  " [decisión-dueño] M-1097)"))
-        resultado = status.reactivar(self.gestion, "T-1", "GATE-SIMPLE cerrado",
-                                     hoy="2026-11-29")
+        resultado = self.reactivar(self.gestion, "T-1", "GATE-SIMPLE cerrado",
+                                   hoy="2026-11-29")
         self.assertIn("T-1: deferred → pending", resultado)
         celda = self.celda("T-1")
         self.assertTrue(celda.startswith(
@@ -109,7 +114,7 @@ class ReactivarTest(unittest.TestCase):
         self.push()
         self.tablero(fila("T-2", "deferred 2026-11-28 (espera GATE-SIMPLE)"))
         self.recibo("T-2", sha)
-        status.reactivar(self.gestion, "T-2", "GATE-SIMPLE cerrado", hoy="2026-11-29")
+        self.reactivar(self.gestion, "T-2", "GATE-SIMPLE cerrado", hoy="2026-11-29")
         celda = self.celda("T-2")
         self.assertTrue(celda.startswith("closed 2026-11-29 (reactivado:"), celda)
         self.assertEqual(status.gmod.commitear.call_count, 1)
@@ -118,7 +123,7 @@ class ReactivarTest(unittest.TestCase):
         self.tablero(fila("T-3", "dropped 2026-11-25 (lo cubre OTRO)"))
         antes = self.celda("T-3")
         with self.assertRaisesRegex(ValueError, "dropped es final"):
-            status.reactivar(self.gestion, "T-3", "por qué", hoy="2026-11-29")
+            self.reactivar(self.gestion, "T-3", "por qué", hoy="2026-11-29")
         self.assertEqual(self.celda("T-3"), antes)
         self.assertEqual(status.gmod.commitear.call_count, 0)
 
@@ -128,7 +133,7 @@ class ReactivarTest(unittest.TestCase):
                 self.tablero(fila("T-4", estado))
                 antes = self.celda("T-4")
                 with self.assertRaisesRegex(ValueError, "reactivar solo sale de deferred"):
-                    status.reactivar(self.gestion, "T-4", "por qué", hoy="2026-11-29")
+                    self.reactivar(self.gestion, "T-4", "por qué", hoy="2026-11-29")
                 self.assertEqual(self.celda("T-4"), antes)
         self.assertEqual(status.gmod.commitear.call_count, 0)
 
@@ -138,7 +143,7 @@ class ReactivarTest(unittest.TestCase):
         for nota in ("", "   "):
             with self.subTest(nota=nota):
                 with self.assertRaisesRegex(ValueError, "reactivar exige --nota"):
-                    status.reactivar(self.gestion, "T-5", nota, hoy="2026-11-29")
+                    self.reactivar(self.gestion, "T-5", nota, hoy="2026-11-29")
         self.assertEqual(self.celda("T-5"), antes)
         self.assertEqual(status.gmod.commitear.call_count, 0)
 
@@ -148,7 +153,7 @@ class ReactivarTest(unittest.TestCase):
         cambio.start()
         self.addCleanup(cambio.stop)
         with self.assertRaisesRegex(ValueError, "otro proceso movió .* reintenta"):
-            status.reactivar(self.gestion, "T-6", "por qué", hoy="2026-11-29")
+            self.reactivar(self.gestion, "T-6", "por qué", hoy="2026-11-29")
         self.assertEqual(status.gmod.commitear.call_count, 0)
 
     def test_cli_reactivar_devuelve_cero_y_suelta_evento(self):
@@ -157,7 +162,10 @@ class ReactivarTest(unittest.TestCase):
         suelto = patch.object(proyectos, "suelto")
         suelto.start()
         self.addCleanup(suelto.stop)
-        self.assertEqual(status.main(["reactivar", self.gestion, "T-7", "--nota", "x"]), 0)
+        try:
+            self.assertEqual(status.main(["reactivar", self.gestion, "T-7", "--nota", "x"]), 0)
+        except SystemExit:
+            self.fail("sin el fix: status.main reactivar terminó con SystemExit")
         self.assertEqual(proyectos.suelto.call_count, 1)
         self.assertEqual(proyectos.suelto.call_args[0], ("lanzar", self.root))
         self.assertTrue(self.celda("T-7").startswith("pending "))
