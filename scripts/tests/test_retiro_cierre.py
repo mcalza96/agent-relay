@@ -11,9 +11,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import ExitStack
 from integracion import salta_en_rapido
 from pathlib import Path
 from unittest.mock import patch
+from worktree_fixture import lento
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -170,6 +172,81 @@ test ! -e "{self.base}/gate-red"
         with self.assertRaisesRegex(ValueError, "sin lanzamiento"):
             dw_cierre.close(str(self.root), "NADIE-0--PM-falso--000009",
                      self.git("rev-parse", "main"), str(self.base / "runtime.db"))
+
+    def recibo(self, estado="delivered"):
+        """Entrega con lanzamiento y recibo: rama real integrada en origin/main."""
+        entry = self.manual()
+        commit = self.commit(entry)
+        self.integrar(entry)
+        sha = self.git("rev-parse", "main")
+        with (self.root / ".lanzar" / "log").open("a") as f:
+            f.write(json.dumps({**entry, "session": "ses-cierre"}, ensure_ascii=False) + "\n")
+        data = {**entry, "session": "ses-cierre", "commit": commit, "status": estado}
+        if estado in ("verified", "closed"):
+            data["verified"] = sha
+        if estado == "closed":
+            data["cerrado-por"] = f"integracion-en-main {sha}"
+        dw_nucleo.receipt(self.root, entry["id"]).write_text(
+            json.dumps(data, ensure_ascii=False) + "\n")
+        return entry, data, sha
+
+    def parches_cierre(self):
+        """Aísla el cierre de deploy y git remoto; la lógica de transiciones es real."""
+        return (
+            patch.object(dw_cierre, "_idle", return_value=None),
+            patch.object(dw_cierre, "_borrar_rama_remota", return_value=None),
+            patch("despliegue.estado", return_value={"estado": "sin_estado"}),
+            patch("despliegue.aviso", return_value=""),
+        )
+
+    @lento("git real: dos cierres con worktree, rama y merge en origin/main")
+    def test_dos_cierres_seguidos_el_segundo_es_exito_sin_cambios(self):
+        entry, _data, sha = self.recibo("verified")
+        with ExitStack() as pila:
+            for parche in self.parches_cierre():
+                pila.enter_context(parche)
+            primero = self.cerrar(entry, sha=sha)
+            ruta = dw_nucleo.receipt(self.root, entry["id"])
+            antes = json.loads(ruta.read_text())
+            segundo = self.cerrar(entry, sha=sha)
+        self.assertEqual((primero["status"], segundo["status"]), ("closed", "closed"))
+        self.assertEqual(segundo, antes)
+        self.assertEqual(json.loads(ruta.read_text()), antes)
+
+    @lento("git real: carrera de dos cierres sobre worktree, rama y recibo")
+    def test_carrera_cerrado_antes_de_la_transicion_final_es_exito(self):
+        entry, _data, sha = self.recibo("delivered")
+        real = dw_cierre._transicionar
+        estados = []
+
+        def con_carrera(root, pedido, a=None, **datos):
+            estados.append(a)
+            resultado = real(root, pedido, a, **datos)
+            if a == "verified":
+                # Otro cierre gana la carrera tras `verified`, antes del retiro final.
+                ruta = dw_nucleo.receipt(root, pedido)
+                vigente = json.loads(ruta.read_text())
+                vigente["status"] = "closed"
+                vigente["cerrado-por"] = f"integracion-en-main {vigente['verified']}"
+                dw_cierre.escribir_estado(str(ruta), vigente)
+            return resultado
+
+        with ExitStack() as pila:
+            for parche in self.parches_cierre():
+                pila.enter_context(parche)
+            with patch.object(dw_cierre, "_transicionar", side_effect=con_carrera):
+                salida = self.cerrar(entry, sha=sha)
+        self.assertEqual(salida["status"], "closed")
+        self.assertEqual(estados, ["verified"])
+        self.assertEqual(json.loads(dw_nucleo.receipt(self.root, entry["id"]).read_text()), salida)
+
+    @lento("git real: recibo closed con integrado anterior a la entrega")
+    def test_cerrado_con_integrado_no_ancestro_sigue_fallando(self):
+        entry, data, _sha = self.recibo("closed")
+        previo = entry["base"]  # ancestro del integrado, anterior a la entrega
+        with self.assertRaisesRegex(ValueError, "no está en origin/main"):
+            self.cerrar(entry, sha=previo)
+        self.assertEqual(json.loads(dw_nucleo.receipt(self.root, entry["id"]).read_text()), data)
 
 
 if __name__ == "__main__":
