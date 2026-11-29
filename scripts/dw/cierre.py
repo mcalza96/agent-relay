@@ -18,7 +18,7 @@ import time
 from .gate import _candados_borrados, _carga_1m, _clasificar_total, _registrar_gate, _registrar_total, _traer_revision, MAIN, SOLO_TESTS, gate
 from .aprobaciones import exigir as _exigir_aprobacion, _registrar_candados_ok, MSJ_SIN_ROJO_CON_PEDIDO
 from .lineas import _borrar_rama_remota, _line_requests, _line_path, _revertir_integra, close_line, discard_line
-from .nucleo import LANZAR_DIR, SOLO_LECTURA, CheckoutConCambios, _ancestor, _binding, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _integrated, _location, _manual, _retirar_worktree, _traer_main, close_command, git, lane, metadata, receipt
+from .nucleo import LANZAR_DIR, SOLO_LECTURA, CheckoutConCambios, _ancestor, _binding, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _integrated, _location, _manual, _retirar_worktree, _traer_main, close_command, git, lane, marker_coincide, metadata, receipt
 from . import contrato as _contrato
 from . import fila_merge, pr_mergeada
 from .fila_merge import _fusion_temporal  # FILA-MERGE-ARBOL-EXACTO: vive en la fila; gate lo pide aquí
@@ -112,7 +112,7 @@ def close_sin_merge(root: str, request_id: str, reporte: str, db_path: str) -> d
     # antes de retirar nada; el revert también cubre la pausa (mismo chokepoint).
     revertido = _revertir_integra(root, entry, "cerrado sin merge")
     if Path(directory).exists():
-        if metadata(directory) != {key: entry[key] for key in keys if key != "session"}:
+        if not marker_coincide(metadata(directory), entry):
             raise ValueError("metadata no coincide")
         _clean(directory)
     present = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref],
@@ -128,9 +128,10 @@ def close_sin_merge(root: str, request_id: str, reporte: str, db_path: str) -> d
                         sin_merge=True, reporte=str(report), **campos)
 
 
-def _rebasing(directory: str) -> bool:
-    return any((Path(directory) / git(directory, "rev-parse", "--git-path", name)).exists()
-               for name in ("rebase-merge", "rebase-apply"))
+def _reubicando_git(directory: str) -> str | None:
+    """Modo de la reubicación en curso, o None."""
+    return next((modo for name, modo in (("MERGE_HEAD", "merge"), ("rebase-merge", "rebase"), ("rebase-apply", "rebase"))
+                 if (Path(directory) / git(directory, "rev-parse", "--git-path", name)).exists()), None)
 
 
 def rebase(root: str, request_id: str, db_path: str, mode: str | None = None) -> dict:
@@ -151,7 +152,7 @@ def rebase(root: str, request_id: str, db_path: str, mode: str | None = None) ->
             f"la línea al día con `{_contrato.HERRAMIENTA} linea sincronizar {root} --linea {entry['linea']}`")
     _idle(root, entry)
     directory, project = entry["directory"], entry["project"]
-    if metadata(directory) != {key: entry[key] for key in ("id", "project", "branch", "base", "gestion", "directory")}:
+    if not marker_coincide(metadata(directory), entry):
         raise ValueError("metadata no coincide")
     pending = data.get("reubicando")
     if mode is None:
@@ -166,17 +167,20 @@ def rebase(root: str, request_id: str, db_path: str, mode: str | None = None) ->
         onto = git(project, "rev-parse", target)
         if subprocess.run(["git", "-C", project, "merge-base", "--is-ancestor", onto, data["commit"]]).returncode == 0:
             return data
+        # SOLO-CONFLICTO: la fila ya integra una PR registrada con fusión limpia.
+        if data.get("pr") and subprocess.run(["git", "-C", project, "merge-tree", "--write-tree", "--no-messages", onto, data["commit"]], capture_output=True).returncode == 0:
+            raise ValueError(f"no hace falta reubicar: la fusión del pedido con origin/main {onto[:12]} es limpia y la fila de merge la integra; reubica solo con conflicto")
         pending = {"desde": data["commit"], "sobre": onto}
         _transicionar(root, request_id, _esperado=data, reubicando=pending)
         data = dict(data, reubicando=pending)
-        if subprocess.run(["git", "-C", directory, "rebase", onto], capture_output=True).returncode:
+        if subprocess.run(["git", "-C", directory, "merge", "--no-ff", "-m", f"Sincroniza {entry['branch']} con main {onto[:12]}", onto], capture_output=True).returncode:
             raise ValueError(f"conflicto al reubicar sobre {target.removeprefix('refs/remotes/')} {onto[:12]}: resuélvelo en {directory}, "
                              "haz git add y repite con --continuar (o --abortar)")
     elif not pending:
         raise ValueError("no hay reubicación en curso")
     elif mode == "abortar":
-        if _rebasing(directory):
-            git(directory, "rebase", "--abort")
+        if modo_git := _reubicando_git(directory):
+            git(directory, modo_git, "--abort")
         if git(directory, "rev-parse", "HEAD") != pending["desde"]:
             raise ValueError("el worktree no volvió a la entrega original; requiere revisión")
         _transicionar(root, request_id, _esperado=data, _quitar=("reubicando",))
@@ -187,15 +191,17 @@ def rebase(root: str, request_id: str, db_path: str, mode: str | None = None) ->
         unresolved = git(directory, "diff", "--name-only", "--diff-filter=U")
         if unresolved:
             raise ValueError("conflictos sin resolver: " + ", ".join(unresolved.splitlines()))
-        if _rebasing(directory):
-            done = subprocess.run(["git", "-C", directory, "-c", "core.editor=true", "rebase", "--continue"],
+        if modo_git := _reubicando_git(directory):
+            args = ["commit", "--no-edit"] if modo_git == "merge" else ["rebase", "--continue"]
+            done = subprocess.run(["git", "-C", directory, "-c", "core.editor=true", *args],
                                   capture_output=True, text=True)
             if done.returncode:
-                raise ValueError(f"git rebase --continue: {(done.stderr or done.stdout).strip()}")
+                raise ValueError(f"git {modo_git}: {(done.stderr or done.stdout).strip()}")
     head = git(directory, "rev-parse", "HEAD")
     if git(directory, "symbolic-ref", "HEAD") != f"refs/heads/{entry['branch']}":
         raise ValueError("el worktree no quedó en la rama del pedido")
     git(project, "merge-base", "--is-ancestor", pending["sobre"], head)
+    git(project, "merge-base", "--is-ancestor", pending["desde"], head)
     _clean(directory)
     cambios = {"commit": head, "reubicada": data.get("reubicada", []) + [pending]}
     if "preview_current" in data:
@@ -309,7 +315,7 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
         shutil.rmtree(directory)
         git(project, "worktree", "prune")
     elif exists:
-        if md != {key: entry[key] for key in ("id", "project", "branch", "base", "gestion", "directory")}:
+        if not marker_coincide(md, entry):
             raise ValueError("metadata no coincide")
         if not reanudado:
             cabeza = git(directory, "rev-parse", "HEAD")
@@ -570,7 +576,7 @@ def _cerrar_merge_pedido(root: str, request_id: str, entry: dict, data: dict,
 # MERGE-RECHAZO-FILA: el `error:` de `mergear` deja una fila en el escritor del gate.
 _RECHAZOS_MERGE = (("sin-gate", "sin-gate"), ("candados", "candados"),
                    ("preview", "preview"), ("solape", "solapamiento|conflicto|compartidos|solape"),
-                   ("head-atrasado", "head|ahead|reubica"), ("cola", "cola"), ("tope", "tope"))
+                   ("head-movido", "head|ahead|reubica"), ("cola", "cola"), ("tope", "tope"))
 
 
 def _rechazo_merge(exc: BaseException, entry, data, pr, head, root) -> None:
@@ -662,10 +668,18 @@ def _descartar_pendiente(root: str, request_id: str, motivo: str) -> dict:
     return data
 
 
+def _es_stub_lanzado(path: Path) -> bool:
+    """El `.delivery` de lanzamiento (sin commit) no es una entrega: RECIBO-LANZADO."""
+    if not path.exists():
+        return False
+    data = json.loads(path.read_text())
+    return data.get("status") == "lanzado" and not data.get("commit")
+
+
 def descartar(root: str, request_id: str, motivo: str, db_path: str, detener: bool = False) -> dict:
     """Retira pedido no integrado: apaga preview, retira worktree y rama forzados, marca
-    descartado (idempotente). Sin recibo delega en `entrega.abort`; sin lanzamiento pasa a
-    `.discarded` con su motivo.
+    descartado (idempotente). Sin recibo (ni stub de lanzamiento) delega en
+    `entrega.abort`; sin lanzamiento pasa a `.discarded` con su motivo.
     """
     import inbox
     from datetime import datetime
@@ -680,7 +694,12 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str, detener: bo
             if str(exc) != "pedido sin lanzamiento único registrado":
                 raise
             return _descartar_pendiente(root, request_id, motivo)
-        if not receipt(root, request_id).exists():
+        path = receipt(root, request_id)
+        if _es_stub_lanzado(path):
+            # Stub sin commit: se retira bajo el candado para que `abort` lo vea
+            # como pedido sin recibo (abort rechaza cualquier `.delivery` presente).
+            path.unlink()
+        if not path.exists():
             # Sin recibo: LINEA-REVERT y abort fuera del candado (abort toma launch_lock propio).
             _revertir_integra(root, entry, "cerrado sin merge")
             delegar = True
@@ -732,7 +751,7 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str, detener: bo
     _revertir_integra(root, entry, "cerrado sin merge")
     directory = entry["directory"]
     if Path(directory).exists():
-        if metadata(directory) != {key: entry[key] for key in ("id", "project", "branch", "base", "gestion", "directory")}:
+        if not marker_coincide(metadata(directory), entry):
             raise ValueError("metadata no coincide")
     extra = _preview_extra(entry, data)
     if data.get("preview"):

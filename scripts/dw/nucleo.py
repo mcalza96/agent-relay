@@ -23,6 +23,10 @@ NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 MARKER = "scrum-dev.json"
 
+# Dueño de los campos gestionados del marker: quien escribe (entrega, lineas) y
+# quien compara (cierre) derivan de aquí. Claves extra del recibo (rama_pr,
+# session, linea, pm, futuras) no forman parte de la identidad del worktree.
+CAMPOS_MARKER = ("id", "project", "branch", "base", "gestion", "directory")
 
 
 SHA = re.compile(r"^[0-9a-f]{40}(\^\{commit\})?$")
@@ -169,6 +173,15 @@ def metadata(path: str) -> dict | None:
     if not isinstance(data, dict) or data.get("directory") != str(Path(path).resolve()):
         raise ValueError("metadata de worktree inconsistente")
     return data
+
+
+def marker_coincide(marker: dict | None, entry: dict) -> bool:
+    """Igualdad sobre los campos gestionados del marker, no sobre el dict entero.
+
+    Así un retry con `rama_pr` (o cualquier clave extra futura) cierra contra un
+    marker que no la trae, sin dejar de rechazar un campo gestionado distinto.
+    """
+    return marker is not None and all(marker.get(key) == entry[key] for key in CAMPOS_MARKER)
 
 
 
@@ -410,9 +423,9 @@ def _entry(root: str, request_id: str) -> dict:
     expected, _ = _location(entry.get("project", ""), request_id)
     if entry.get("directory") != expected or not entry.get("base"):
         raise ValueError("pedido sin worktree administrado verificable")
-    # Toda entrega administrada usa dev/<id>: la rama legada se borró (cero
-    # usos en los datos). Se valida contra la rama registrada en el lanzamiento.
-    if entry.get("branch") != f"dev/{request_id}":
+    # Toda entrega administrada usa dev/<id>, salvo el retry que reusa la rama
+    # de su PR abierta (RETRY-MISMA-PR), registrada en el lanzamiento.
+    if entry.get("branch") not in (f"dev/{request_id}", entry.get("rama_pr")):
         raise ValueError("pedido sin worktree administrado verificable")
     _binding(root, entry["project"])
     return entry

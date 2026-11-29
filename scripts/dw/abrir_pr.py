@@ -62,12 +62,43 @@ def _crear(project: str, branch: str, titulo: str, cuerpo: str) -> int:
     return int(encontrado.group(1))
 
 
+def rama_de_pr(root: str, ticket: str):
+    """(rama, pr) de la PR viva del ticket; None si el ticket no tiene PR registrada.
+
+    El recibo es la única fuente: el lanzamiento no consulta GitHub. La PR abierta
+    se verifica después en `asegurar` contra las pulls de `origin`.
+    """
+    for _pid, datos, _ruta in nucleo.recibos(root):
+        if datos.get("ticket") != ticket or datos.get("status") in nucleo.FINAL:
+            continue
+        pr, rama = datos.get("pr"), datos.get("pr_branch") or datos.get("branch")
+        if pr and rama:
+            return rama, pr
+    return None
+
+
+def reusar_rama(root: str, entry: dict) -> dict:
+    """RETRY-MISMA-PR: un --retry con PR abierta trabaja en la rama de esa PR.
+
+    Primitiva común: la llama el lanzador antes de `prepare` y `asegurar` antes
+    de empujar, así pedido y PR apuntan a la misma rama sin parchear al PM.
+    """
+    if entry.get("linea") or not entry.get("retry"):
+        return entry
+    encontrada = rama_de_pr(root, entry.get("ticket") or entry["id"])
+    if encontrada is None:
+        return entry
+    rama, pr = encontrada
+    entry.update(rama_pr=rama, branch=rama, pr_retry=pr)
+    return entry
+
+
 def _objetivo(root: str, nombre: str):
     """(project, branch, directory, pedidos, es_linea) de una línea o un pedido."""
     if nucleo._line_path(root, nombre).is_file():
         ln = nucleo.line(root, nombre)
         return ln["project"], ln["branch"], ln["directory"], _pedidos(root, nombre), True
-    entry = nucleo._entry(root, nombre)
+    entry = reusar_rama(root, nucleo._entry(root, nombre))
     ticket = entry.get("ticket") or nombre
     return (entry["project"], entry["branch"], entry["directory"],
             [(nombre, ticket, "")], False)

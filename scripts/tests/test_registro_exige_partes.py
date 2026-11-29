@@ -193,7 +193,6 @@ class RegistroExigePartesTest(unittest.TestCase):
             patch.object(registro, "_rechazo_congela", return_value=None),
             patch.object(registro, "_exigir_frontera", return_value=None),
             patch.object(registro, "_ancestor", return_value=True),
-            patch.object(registro, "_solapado_con_otro_pr", return_value=None),
             patch.object(registro, "_rojo_sin_fix", return_value=None),
             patch("status.frenar", return_value=("ok", "")),
             patch("pr_watch.pull_identity", return_value={"pr_head": HEAD}),

@@ -202,7 +202,7 @@ class patch_registro:
         ]
         if self.mas_alla:
             self._parches.append(mock.patch.object(
-                dw_registro, "_solapado_con_otro_pr",
+                dw_registro, "_rojo_sin_fix",
                 side_effect=ValueError("paso-el-congela")))
         for p in self._parches:
             p.start()

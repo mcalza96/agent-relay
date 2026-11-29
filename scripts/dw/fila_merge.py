@@ -68,6 +68,25 @@ def _fusion_temporal(project: str, main: str, head: str, motivo: str, *, mensaje
     return tree, fusion
 
 
+def misma_fusion(project: str, a: str, b: str, main: str | None = None) -> bool:
+    """Una aprobación sobre `a` vale para `b` si su fusión con main da el mismo
+    árbol; conflicto o error, no. Ante fallo de git o sha inválido, False.
+    Fail-closed: sin árbol para comparar, no hay herencia."""
+    if a == b:
+        return True
+    try:
+        if main is None:
+            proc = _git(project, "rev-parse", refmain.REF)
+            main = "" if proc.returncode else proc.stdout.strip()
+        arboles = [_git(project, "merge-tree", "--write-tree", "--no-messages", main, x)
+                   for x in (a, b)]
+        if not main or any(p.returncode for p in arboles):
+            return False
+        return arboles[0].stdout.splitlines()[0].strip() == arboles[1].stdout.splitlines()[0].strip()
+    except Exception:
+        return False
+
+
 def traer_main(project: str) -> str:
     """Trae origin/main y devuelve el commit leído (el M de la fila)."""
     for args in (("fetch", "origin", refmain.NOMBRE), ("rev-parse", refmain.REF)):
