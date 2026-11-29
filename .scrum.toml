@@ -17,3 +17,7 @@ compartidos = [
   ".scrum.toml",
 ]
 merge_autoriza = ["po", "tecnica"]
+# MERGE-PREVIEW-DECLARADO: agent-relay no tiene UI; se declara una vez y no
+# hace falta `--sin-preview` en cada firma. Un ticket con `preview: si` lo
+# revierte para esa PR.
+ui = false

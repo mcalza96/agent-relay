@@ -90,7 +90,8 @@ EXT = ".py"
 _RESERVA_AVISADA: set[str] = set()
 # VEREDICTO-UN-JUEZ: claves que una capacidad acepta sin exigirlas para quedar declarada.
 # `precios` es observabilidad, no capacidad de gate: entra aquí para que CLAVES la conozca.
-OPCIONALES = {"resultados": ("fallos_conocidos",), "precios": ("precios",)}
+OPCIONALES = {"resultados": ("fallos_conocidos",), "precios": ("precios",),
+              "ui": ("ui",)}
 
 CLAVES = frozenset(c for grupo in (CAPACIDADES, OPCIONALES) for claves in grupo.values() for c in claves)
 
@@ -177,6 +178,22 @@ def precios(proyecto):
     datos = leer(proyecto)
     tabla = datos.get("precios")
     return tabla if isinstance(tabla, dict) else {}
+
+
+def ui(proyecto):
+    """¿Tiene UI el proyecto (`ui = false|true`)? None si no lo declara.
+
+    MERGE-PREVIEW-DECLARADO: una sola fuente, leída aquí con el mismo parser
+    que el resto de la configuración. Sin declaración no se asume nada (el
+    lector del PR cae al recibo, fail closed); un valor que no es booleano se
+    rechaza en vez de convertirse en «sin UI».
+    """
+    valor = leer(proyecto).get("ui")
+    if valor is None:
+        return None
+    if not isinstance(valor, bool):
+        raise ValueError(f"ui debe ser true o false: {valor!r}")
+    return valor
 
 
 def estado_declarada(valores):
