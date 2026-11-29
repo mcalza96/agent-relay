@@ -111,7 +111,7 @@ class CandadoTest(unittest.TestCase):
     def test_candado_con_el_temp_real_limpio(self):
         # Con el TMPDIR real limpio pasa. Plantado un árbol del proyecto en su
         # raíz, este es el único test que falla, con el mensaje del intruso.
-        roles.candado_tmpdir()
+        self.assertIsNone(roles.candado_tmpdir())
 
     def test_candado_nombra_el_directorio_intruso(self):
         with tempfile.TemporaryDirectory() as falso_temp:
