@@ -352,6 +352,10 @@ def correr(resto: list, junit: str, n: int) -> int:
                 importlib.import_module(paquete)
         suite = unittest.TestSuite(cargador.discover(os.path.dirname(r) or ".",
                                                      os.path.basename(r)) for r in rutas)
+        if not rutas and args:
+            # PARALELO-CON-MODULOS: la entrega pasa nombres de módulo (como
+            # `python3 -m unittest mod`); antes se descartaban y corrían 0 tests.
+            suite = cargador.loadTestsFromNames(args)
 
     casos = []
 
@@ -370,6 +374,9 @@ def correr(resto: list, junit: str, n: int) -> int:
         return 5
 
     directorio = _directorio_tests(resto)
+    if not (args and args[0] == "discover") and not any(a.endswith(".py") for a in args):
+        # Con nombres, el directorio es el del módulo cargado: el hijo importa lo mismo.
+        directorio = os.path.dirname(os.path.abspath(sys.modules[type(casos[0]).__module__].__file__))
     dir_scripts = os.path.dirname(os.path.abspath(directorio))
     nucleo_dir = os.path.dirname(os.path.abspath(__file__))
     medianas = medianas_duraciones(ruta_duraciones())
