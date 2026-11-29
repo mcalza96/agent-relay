@@ -81,11 +81,12 @@ _JS_ID = re.compile(r"[A-Za-z_$][\w$]*")
 _JS_TEXTO = re.compile(r"(['\"])([^'\"]*)\1")
 _JS_COMENTARIO = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
 _TOKEN = re.compile(r"[^\W_]+")  # palabra = letras/dígitos; '_' y puntuación separan
-# R7 (LANZAR-LECTOR-CANDADO): el literal del directorio de cola solo vive en el
-# lector y en el lanzador. `(?![\w(])` deja fuera el método `lanzar` y los tests no hacen política, como en R5.
+# R7 (LANZAR-LECTOR-CANDADO): el literal del directorio de cola solo vive en
+# core/paths.py (dueño) y en el lanzar.py. `(?![\w(])` deja fuera el método
+# `lanzar` y los tests no hacen política, como en R5.
 _LANZAR = re.compile(r"\.lanzar(?![\w(])")
-LECTORES_LANZAR = frozenset({"scripts/dw/nucleo.py", "scripts/lanzar.py"}) | frozenset(
-    _ruta_nueva(c) for c in ("dw.nucleo", "lanzar"))
+LECTORES_LANZAR = frozenset({"scripts/core/paths.py", "scripts/lanzar.py"}) | frozenset(
+    _ruta_nueva(c) for c in ("lanzar",))
 _NUMERICAS = frozenset({"R5", "R7"})  # deuda con conteo que solo puede achicar
 
 
@@ -480,8 +481,8 @@ def violaciones(raiz: Path | str) -> set[tuple[str, str, str]]:
         tope = TOPE_NUCLEO if rel.startswith("scripts/") else TOPE_ADAPTER
         if n > tope or rel in con_entrada:
             halladas.add(("R5", rel, str(n)))
-        # R7: el literal del directorio de cola solo puede estar en el lector
-        # (`dw/nucleo.py`) y en el lanzador (`lanzar.py`). El detalle es el nº de
+        # R7: el literal del directorio de cola solo puede estar en core/paths.py
+        # (dueño) y en el lanzador (`lanzar.py`). El detalle es el nº de
         # apariciones: deuda congelada que solo achica, como el trinquete de R5.
         # Se mide sobre la misma lectura de R5 para no subir el costo por archivo.
         if rel not in LECTORES_LANZAR:
