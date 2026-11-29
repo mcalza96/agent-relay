@@ -215,6 +215,28 @@ class SuiteParalelaEnGateTest(unittest.TestCase):
             self.assertEqual(len(corridas[1]), 5)
             self.assertEqual(len(corridas[3]), len(corridas[1]))
 
+    @lento("una corrida con intérpretes reales sobre un árbol de muestra")
+    def test_con_nombres_el_paquete_de_tests_se_importa_antes_que_sus_modulos(self):
+        # PARALELO-PAQUETE (G-1657..1659): con nombres, el padre cargaba los
+        # módulos sin el __init__ del paquete (el chokepoint que fija el núcleo)
+        # y un sys.path ensuciado por otro test resolvía `harness` al adapter.
+        with tempfile.TemporaryDirectory(prefix="suite-paralela-") as temporal:
+            base = Path(temporal)
+            tests = self._arbol(base)
+            init = tests / "__init__.py"
+            init.write_text(init.read_text() + "import os\nos.environ['CHOKEPOINT_PAQUETE'] = '1'\n")
+            (tests / "test_mod_exige.py").write_text(
+                "import os, unittest\n"
+                "if os.environ.get('CHOKEPOINT_PAQUETE') != '1':\n"
+                "    raise ImportError('el paquete de tests no se importó antes')\n"
+                "class ExigeTest(unittest.TestCase):\n"
+                "    def test_ok(self):\n"
+                "        pass\n")
+            junit = base / "exige.xml"
+            proc = self._correr(2, junit, tests, "test_mod_exige")
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual(len(_casos_de_junit(junit)), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
