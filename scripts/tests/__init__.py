@@ -1,8 +1,7 @@
-"""Turno unico de la suite (SUITE-UNA-VEZ, dueño M-121/M-122): la corre solo el
+"""Guard de la suite (SUITE-UNA-VEZ, dueño M-121/M-122): la corre solo el
 gate, una vez por arbol. Sin la marca `TURNO_HIJO_ENV`, `reclamar_turno_con_salida`
 sale duro con el mensaje que enseña. `-k` y pocos módulos son acotados; `-p` con
 patrón ancho es suite completa. Lo que corre dentro de los tests usa el temporal.
-Los tests que fijan su propio `GATE_COLA_TURNOS_DIR` siguen igual tras el import.
 """
 import atexit
 import os
@@ -278,22 +277,6 @@ atexit.register(_resumen_tope)
 atexit.register(_resumen_globales)
 atexit.register(_resumen_procesos)
 
-import gate_cola as _turnos
+import gate_cola as _guard
 
-_modo_turno, _espera_turno = _turnos.reclamar_turno_con_salida(_sys.argv)
-
-_TURNOS_DIR = tempfile.mkdtemp(prefix="gate-cola-turnos-tests-")
-os.environ[_turnos.TURNOS_DIR_ENV] = _TURNOS_DIR
-
-
-def _limpiar_turnos() -> None:
-    shutil.rmtree(_TURNOS_DIR, ignore_errors=True)
-
-
-atexit.register(_limpiar_turnos)
-
-if _modo_turno == "heredado":
-    print("[turno-cola] turno heredado del gate")
-
-if _modo_turno is not None:
-    atexit.register(_turnos.soltar_turno)
+_guard.reclamar_turno_con_salida(_sys.argv)

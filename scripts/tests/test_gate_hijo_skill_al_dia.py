@@ -74,7 +74,7 @@ class HijoSkillTest(ColaBase):
     def test_drenar_reclama_el_segundo_con_la_skill_nueva(self):
         """Repro G-1222: el cambio ajeno no releva y el segundo hijo corre B."""
         for i in range(2):
-            gate_cola.encolar(self.project, sha=str(i) * 40, tipo="registro")
+            gate_cola.encolar(self.project, sha=str(i) * 40, tipo="entrega")
         cabeza, vistos = [A], []
         with mock.patch.object(gate_cola, "_HEAD_SKILL_IMPORT", A), \
              self._instalada(cabeza), \

@@ -41,10 +41,6 @@ class DrenadorBase(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.project, self.gest = _proyecto(Path(self.temp.name))
-        self._turnos = mock.patch.dict(
-            os.environ, {gate_cola.TURNOS_DIR_ENV: str(Path(self.temp.name) / "turnos")})
-        self._turnos.start()
-        self.addCleanup(self._turnos.stop)
         # Sin procesos reales: el doble de `_ejecutar` corre tras el seam del
         # lanzador; `encolar` no arranca al drenador en segundo plano.
         self._hijo = mock.patch.object(
@@ -164,7 +160,7 @@ class UnSoloDrenadorTest(DrenadorBase):
                     leidas.add(arg.value)
                 elif isinstance(arg, ast.Name):
                     leidas.add(getattr(gate_cola, arg.id, arg.id))
-        self.assertEqual(leidas, {gate_cola.TURNOS_DIR_ENV})
+        self.assertEqual(leidas, set())
 
 
 if __name__ == "__main__":

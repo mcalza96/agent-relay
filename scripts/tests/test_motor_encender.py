@@ -65,7 +65,8 @@ class MotorEncenderTest(unittest.TestCase):
         fuente = (RAIZ / "gate_cola.py").read_text(encoding="utf-8")
         self.assertNotIn("proyecto.toml", fuente)
         self.assertNotIn("contrato.leer", fuente)
-        self.assertIn("motor.encendido", fuente)
+        estado = (RAIZ / "dw" / "gate_estado.py").read_text(encoding="utf-8")
+        self.assertIn("motor.encendido", estado)  # el sufijo de la línea lo decide `gate_estado`
 
 
 if __name__ == "__main__":

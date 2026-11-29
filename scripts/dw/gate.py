@@ -27,7 +27,7 @@ ENTORNO_SUITE = ("PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_
 # Only stable execution context crosses into the suite.
 # Management, harness and test controls stay outside this allowlist.
 # The incremental selector injects its import path as an explicit argument.
-# The gate-cola turno mark and lock directory are explicit runtime values too.
+# The gate-cola mark (SUITE-UNA-VEZ) is an explicit runtime value too.
 # Keep the allowlist closed when adding test-specific controls.
 
 
@@ -376,11 +376,6 @@ def _imports_de(texto):
     return _seleccion._imports_de(texto) if _seleccion else set()
 
 
-def _fraccion_suite(project, tip, modulos, dirdesc):
-    _adapter_chokepoint()
-    return _seleccion._fraccion_suite(project, tip, modulos, dirdesc) if _seleccion else None
-
-
 def _stems_globales(project, revs, solo_tests_bajo=None):
     _adapter_chokepoint()
     return _seleccion._stems_globales(project, revs, solo_tests_bajo) if _seleccion else set()
@@ -565,7 +560,7 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
                         despues=None, extra_env=None, fases: dict | None = None):
     """Corre `comando` en un worktree temporal limpio de `tip` y lo retira.
 
-    GATE-COLA rework3: la hija trae marca y no pide otro turno; el turno lo pone la cola.
+    La hija trae la marca de la fila (SUITE-UNA-VEZ).
     `preparar(directorio)` ajusta el árbol antes de correr; devuelve el código de salida.
     Pasado el tope (argumento `tope`, o `gate_tope_s` de umbrales) mata el process group y lanza
     TopeExcedido: el gate queda rojo y nunca se guarda verde en la caché.
@@ -593,10 +588,9 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
             preparar(temporal)
         entorno = {k: os.environ[k] for k in ENTORNO_SUITE if k in os.environ}
         entorno.update(extra_env or {})
-        # MERGE-EN-COLA: la marca de heredero solo la reenvía quien tiene turno.
-        # Viaja en el ambiente del proceso, que es único: ni `_TURNOS` ni
-        # `import gate_cola` (el hijo corre como `__main__` y esa copia tiene su
-        # propia lista). Sin marca, `reclamar_turno` rechaza la suite completa.
+        # MERGE-EN-COLA: la marca de heredero solo la reenvía el hijo de la fila.
+        # Viaja en el ambiente del proceso, que es único (el hijo corre como
+        # `__main__`). Sin marca, `reclamar_turno` rechaza la suite completa.
         marca = "GATE_COLA_TURNO_HIJO"
         if os.environ.get(marca):
             entorno[marca] = "1"

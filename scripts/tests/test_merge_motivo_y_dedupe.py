@@ -124,11 +124,11 @@ class DedupeTest(_Montaje):
         dos = gate_cola.encolar(str(otro), sha=None, tipo="merge", pr=7, etapa="merge")
         self.assertNotEqual(uno["id"], dos["id"])
 
-    def test_entrega_y_registro_siguen_por_sha(self):
+    def test_entrega_sigue_por_sha(self):
         s = str(self.project)
-        uno = gate_cola.encolar(s, sha="d" * 40, tipo="registro", pr=PR, etapa=None)
-        igual = gate_cola.encolar(s, sha="d" * 40, tipo="registro", pr=PR, etapa=None)
-        otro = gate_cola.encolar(s, sha="e" * 40, tipo="registro", pr=PR, etapa=None)
+        uno = gate_cola.encolar(s, sha="d" * 40, tipo="entrega", pr=PR, etapa=None)
+        igual = gate_cola.encolar(s, sha="d" * 40, tipo="entrega", pr=PR, etapa=None)
+        otro = gate_cola.encolar(s, sha="e" * 40, tipo="entrega", pr=PR, etapa=None)
         self.assertEqual(uno["id"], igual["id"])
         self.assertNotEqual(uno["id"], otro["id"])
 

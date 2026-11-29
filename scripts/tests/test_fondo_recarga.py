@@ -41,10 +41,6 @@ class FondoRecargaTest(unittest.TestCase):
         Path(self.project, ".scrum.toml").write_text(
             'gestion = "%s"\ngate = "python3 -m unittest discover -s tests"\n'
             % self.gest)
-        turnos = mock.patch.dict(
-            os.environ, {gate_cola.TURNOS_DIR_ENV: str(base / "turnos")})
-        turnos.start()
-        self.addCleanup(turnos.stop)
         # El gate corre en un hijo: en el unitario el doble de `_ejecutar`
         # se invoca a través del seam que reemplaza al lanzador.
         self._hijo = mock.patch.object(

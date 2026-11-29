@@ -152,11 +152,6 @@ class GateFilaRecursosTest(Base):
         self.fila = {"inicio": "2026-11-24T16:00:00-03:00",
                      "proyecto": "app", "sha": "a" * 40,
                      "resultado": "ok", "duracion_s": 2}
-        self._turnos = mock.patch.dict(
-            os.environ,
-            {gate_cola.TURNOS_DIR_ENV: os.path.join(self.tmp.name, "turnos")})
-        self._turnos.start()
-        self.addCleanup(self._turnos.stop)
         self._raiz = mock.patch.object(
             gestion, "raiz_gestion", return_value=self.gestion)
         self._raiz.start()
@@ -172,7 +167,8 @@ class GateFilaRecursosTest(Base):
             return "ok", ""
 
         with mock.patch.object(gate_cola, "_ejecutar", side_effect=_ejecutar):
-            gate_cola._ejecutar_medido(self.pedido)
+            gate_cola._instalar_registrador()
+            gate_cola._ejecutar(self.pedido)
         ruta = os.path.join(self.gestion, ".sesiones", "gates.jsonl")
         with open(ruta, encoding="utf-8") as f:
             return [json.loads(l) for l in f if l.strip()][-1]

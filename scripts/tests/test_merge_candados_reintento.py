@@ -189,7 +189,7 @@ class CandadosOkReintentoTest(Base):
             gate_cola._escribir(str(self.gestion), filas)
         with patch("pid_vivo.pid_vivo", return_value=False), \
              patch.object(aprobaciones, "alarma_merge_rojo") as alarma, \
-             patch("gate_transitorio.reintentar", return_value={"id": "G-nuevo"}):
+             patch.object(gate_cola, "_reintentar", return_value={"id": "G-nuevo"}):
             gate_cola.reclamar_huerfanos(str(self.gestion))
         alarma.assert_not_called()
         self.assertEqual(self._filas("PM-x"), [])

@@ -49,10 +49,6 @@ class Base(unittest.TestCase):
         os.makedirs(self.project)
         Path(self.project, ".scrum.toml").write_text(
             f'gestion = "{self.gest}"\n', encoding="utf-8")
-        self._turnos = mock.patch.dict(
-            os.environ, {gate_cola.TURNOS_DIR_ENV: str(base / "turnos")})
-        self._turnos.start()
-        self.addCleanup(self._turnos.stop)
         self._despierta = mock.patch.object(
             gate_cola, "_despertar", side_effect=lambda g: None)
         self._despierta_mock = self._despierta.start()
@@ -71,7 +67,7 @@ class ProcesoPorPedidoTest(Base):
         with_suite = {nombre for nombre, nodo in funciones.items()
                       if any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
                              and n.func.id == "_ejecutar" for n in ast.walk(nodo))}
-        self.assertTrue(with_suite <= {"_ejecutar_hijo", "_ejecutar_medido"})
+        self.assertTrue(with_suite <= {"_ejecutar_hijo"})
         self.assertNotIn("_correr", funciones)
         self.assertNotIn("_reclamar_lote", funciones)
         self.assertNotIn("_ejecutar_con_turno", funciones)
@@ -210,13 +206,7 @@ class InicioAlTomarTurnoTest(Base):
             filas[0].update(estado="corriendo", dueno=os.getpid(),
                             encolado_ts=time.time() - 7)
             gate_cola._escribir(self.gest, filas)
-        tomado, visto = [], []
-
-        @contextlib.contextmanager
-        def falso_turno():
-            _dormir()
-            tomado.append(time.time())
-            yield 0.0
+        visto = []
 
         def mira(pedido):
             fila = next(p for p in gate_cola._leer(self.gest)
@@ -224,11 +214,9 @@ class InicioAlTomarTurnoTest(Base):
             visto.append(fila)
             return "ok", ""
 
-        with mock.patch.object(gate_cola, "con_turno", falso_turno), \
-                mock.patch.object(gate_cola, "_ejecutar", side_effect=mira):
+        with mock.patch.object(gate_cola, "_ejecutar", side_effect=mira):
             gate_cola._ejecutar_hijo(self.gest, pedido["id"])
         self.assertEqual(len(visto), 1)
-        self.assertGreaterEqual(visto[0]["inicio_ts"], tomado[0])
         self.assertGreaterEqual(visto[0]["espera_s"], 6.9)
         self.assertTrue(visto[0]["inicio"])
 

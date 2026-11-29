@@ -41,10 +41,6 @@ class DrenarSoloFondoBase(unittest.TestCase):
         Path(self.project, ".scrum.toml").write_text(
             'gestion = "%s"\ngate = "python3 -m unittest discover -s scripts/tests"\n'
             % self.gest)
-        self._turnos = mock.patch.dict(
-            os.environ, {gate_cola.TURNOS_DIR_ENV: str(base / "turnos")})
-        self._turnos.start()
-        self.addCleanup(self._turnos.stop)
         self._hijo = mock.patch.object(
             gate_cola, "_correr_hijo",
             side_effect=lambda g, p: gate_cola._ejecutar(p))

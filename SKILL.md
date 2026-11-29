@@ -101,8 +101,9 @@ Por defecto cada pedido va a su propia PR (`pm/<línea>` solo si el ticket decla
    times. Read `references/evidence.md`.
 2. **The PM verifies tests without re-running the suite.** Para el estado de un gate en una línea, ver `references/gates.md` «Estado de un gate» y usar `relay gate_cola estado`. For tests, the PM checks the gate
    row in `.sesiones/gates.jsonl` over the exact commit tree and does not run the suite
-   again: `entregar` and `registrar-pr` run the affected selection, and the full suite runs
-   once in `mergear` over the reviewed head (reused by tree). The PM still re-runs every
+   again: `entregar` runs only the affected selection over the dev's commit, `registrar-pr`
+   runs no suite, and the full suite runs once in `mergear`, over the merge commit F that
+   is then pushed to main (one gate at a time). The PM still re-runs every
    other pasted command and compares the output, and
    checks the dev's session log. A report is a claim, not evidence.
    Cierra con `revisar <id> ok|devuelve`: sin ese comando el merge no pasa, aunque estén todas
@@ -194,9 +195,9 @@ Por defecto cada pedido va a su propia PR (`pm/<línea>` solo si el ticket decla
     PR por pedido (`registrar-pr --pedido` los rechaza y deriva a `registrar-pr --linea`): el PM
     los integra a la línea con `integrar` (`linea sincronizar` solo ante conflicto con main) y abre UN solo
     PR ya resuelto por línea. Luego hace push de la rama, abre el
-    PR y registra su identidad/head real con `registrar-pr`: corre la selección de la entrega sobre
-    el head exacto y en rojo no registra; `mergear` corre la completa una vez sobre el head revisado
-    (reuso por árbol) y en rojo devuelve la PR. El PM cierra su verificación con
+    PR y registra su identidad/head real con `registrar-pr`: registrar no corre suite (comprueba firmas,
+    origen y `rojo-sin-fix`); `mergear` encola en la fila, que fusiona main en la PR (F), corre la completa
+    una vez sobre F y empuja ese mismo F a main; en rojo devuelve la PR. El PM cierra su verificación con
     `revisar <id> ok|devuelve`; con el motor encendido, el `revisar ok` encola el merge y lo
     integra el motor, no el PM. `registrar-pr` avisa al PO (el PM no escribe ese aviso);
     el PO firma con la firma única del rol y `mergear` ejecuta el merge a main.
@@ -205,8 +206,8 @@ Por defecto cada pedido va a su propia PR (`pm/<línea>` solo si el ticket decla
     registra una nueva (`references/pr-preview.md`).
     Con la firma del rol sobre el SHA exacto (sin UI basta la firma técnica más el gate; con UI el rol firma tras presentar el preview; nunca dos firmas del mismo actor) hace merge y cierre en un comando, `dev_worktree.py mergear <gestion/inbox> --pr <N>`
     (mergea solo el head revisado, cierra y avisa al PM para marcar closed; con el PR de una línea
-    cierra la línea entera). Antes del merge exige que el head pase el gate (atrasado vale si la fusión es limpia);
-    si main avanzó, mergear la integra sola (fusiona main y regatea si hay solape); la PR vuelve al PM
+    cierra la línea entera). Antes del merge exige firmas y candados, y el gate corre sobre la fusión F (el árbol que llega a main);
+    si main avanzó, mergear la integra sola dentro de la fila; la PR vuelve al PM
     solo si mergear rechaza por conflicto de texto. Es la única entrada a main: la guarda bloquea `gh pr merge` y `git push`
     a main de la aplicación. No hay retoque propio: un PR sin pedido no mergea; `mergear --pr <N>`
     sin pedido registrado rechaza y manda a crear el pedido, y todo cambio del rol va como pedido

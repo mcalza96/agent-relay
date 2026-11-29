@@ -252,9 +252,8 @@ class DrenajeGateFondoTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self._viejos = {k: os.environ.get(k) for k in
-                        ("AGENT_RELAY_DIR", gate_cola.TURNOS_DIR_ENV)}
+                        ("AGENT_RELAY_DIR",)}
         os.environ["AGENT_RELAY_DIR"] = os.path.join(self.tmp.name, "relay")
-        os.environ[gate_cola.TURNOS_DIR_ENV] = os.path.join(self.tmp.name, "turnos")
         self.repos, self.gestiones = [], []
         for nombre in ("a", "b"):
             repo = os.path.realpath(os.path.join(self.tmp.name, "repo-" + nombre))

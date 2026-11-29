@@ -50,7 +50,7 @@ class GateConcurrenciaConfigTest(unittest.TestCase):
         self.escribir("[topes]\ngate_concurrencia = 3\n")
         self.assertEqual(umbrales.gate_concurrencia_efectiva(), 3)
         self.assertEqual(gate_cola._concurrencia(), 3)
-        self.assertEqual(gate_cola._cupos(), 3)
+        self.assertEqual(gate_cola._concurrencia(), 3)
 
     def test_sin_archivo_devuelve_default(self):
         self.assertFalse(self.config.exists())
@@ -92,9 +92,9 @@ class GateConcurrenciaConfigTest(unittest.TestCase):
 
     def test_cambio_entre_reclamos_sin_reiniciar(self):
         self.escribir("[topes]\ngate_concurrencia = 3\n")
-        self.assertEqual(gate_cola._cupos(), 3)
+        self.assertEqual(gate_cola._concurrencia(), 3)
         self.escribir("[topes]\ngate_concurrencia = 2\n")
-        self.assertEqual(gate_cola._cupos(), 2)
+        self.assertEqual(gate_cola._concurrencia(), 2)
         self.escribir("[topes]\ngate_concurrencia = 4\n")
         self.assertEqual(gate_cola._concurrencia(), 4)
 

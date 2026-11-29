@@ -100,7 +100,7 @@ class Candado2Test(EstadoBase):
 
 class Candado3Test(EstadoBase):
     def test_encolado_lugar_y_espera_y_corriendo_hace(self):
-        en_marcha = self.encolar("c" * 40, "registro", ticket="T-1", quien="PM-x", pr=1)
+        en_marcha = self.encolar("c" * 40, "entrega", ticket="T-1", quien="PM-x", pr=1)
         en_cola = self.encolar("d" * 40, "entrega", ticket="T-2", quien="PM-y")
         ahora = time.time()
         with gate_cola._bloqueo(str(self.gest)):
@@ -141,8 +141,8 @@ class Candado4Test(EstadoBase):
         self.rojo(ticket="PR-NUEVO", sha="e" * 40)
         rc, salida = self._cli("PR-1")
         self.assertEqual(rc, 2)  # este gate no tiene PR
-        pr_viejo = self.encolar("f" * 40, "registro", ticket="VIEJO", quien="PM-x", pr=9)
-        pr_nuevo = self.encolar("0" * 40, "registro", ticket="NUEVO", quien="PM-x", pr=9)
+        pr_viejo = self.encolar("f" * 40, "entrega", ticket="VIEJO", quien="PM-x", pr=9)
+        pr_nuevo = self.encolar("0" * 40, "entrega", ticket="NUEVO", quien="PM-x", pr=9)
         rc, salida = self._cli("PR-9")
         self.assertEqual(rc, 0)
         self.assertIn("NUEVO", salida)
@@ -249,7 +249,7 @@ class Candado7Test(EstadoBase):
 
 class Candado8Test(EstadoBase):
     def test_check_da_para_los_vivos_el_mismo_texto_que_linea_estado(self):
-        self.encolar("3" * 40, "registro", ticket="T-8", quien="PM-x", pr=2)
+        self.encolar("3" * 40, "entrega", ticket="T-8", quien="PM-x", pr=2)
         self.encolar("4" * 40, "entrega", ticket="T-8B", quien="PM-y")
         vivos = gate_cola._leer(str(self.gest))
         esperadas = ["  " + gate_cola.linea_estado(str(self.gest), p) for p in vivos]

@@ -101,8 +101,7 @@ class BuzonAnidadoTest(Base):
                 try:
                     with mock.patch("barrido.muestrear", return_value=None), \
                          mock.patch("drenaje_fondo.relevar", return_value=False), \
-                         mock.patch.object(gate_cola.gate_transitorio, "reintentar",
-                                           return_value=None), \
+                         mock.patch.object(gate_cola, "_reintentar", return_value=None), \
                          mock.patch.object(gate_cola, "_correr_hijo",
                                            return_value=("verde", "ok")), \
                          mock.patch.object(gate_cola, "_avisar",

@@ -45,19 +45,6 @@ def _paquete_de_juguete(destino: Path) -> Path:
 
 
 class SuiteUnaVezTest(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self._env = mock.patch.dict(
-            os.environ, {gate_cola.TURNOS_DIR_ENV: str(Path(self.temp.name) / "turnos")})
-        self._env.start()
-        self.addCleanup(self._env.stop)
-        self._turnos_antes = list(gate_cola._TURNOS)
-        self.addCleanup(self._restaura_turnos)
-
-    def _restaura_turnos(self):
-        del gate_cola._TURNOS[:]
-        gate_cola._TURNOS.extend(self._turnos_antes)
-
     def test_manual_rechazada_con_mensaje_que_ensena(self):
         with self.assertRaises(SystemExit) as cm:
             gate_cola.reclamar_turno(COMPLETA, entorno={})
@@ -66,22 +53,10 @@ class SuiteUnaVezTest(unittest.TestCase):
                           "-p", "-k", "encolar"):
             self.assertIn(fragmento, mensaje, fragmento)
 
-    def test_manual_no_toma_turno_fuera_del_worker(self):
-        with self.assertRaises(SystemExit):
-            gate_cola.reclamar_turno(COMPLETA, entorno={})
-        self.assertEqual(gate_cola._TURNOS, self._turnos_antes)
-        libre = gate_cola.intentar_turno()
-        self.assertIsNotNone(libre)
-        gate_cola.liberar_turno(libre)
-
     def test_hija_del_gate_corre_normal(self):
         modo, espera = gate_cola.reclamar_turno(
             COMPLETA, entorno={gate_cola.TURNO_HIJO_ENV: "1"})
-        try:
-            self.assertEqual((modo, espera), ("heredado", 0.0))
-        finally:
-            gate_cola.soltar_turno()
-        self.assertEqual(gate_cola._TURNOS, self._turnos_antes)
+        self.assertEqual((modo, espera), ("heredado", 0.0))
 
     def test_con_filtro_corre_normal(self):
         for extra in (["-p", "test_x.py"], ["-k", "rapido"]):
@@ -106,7 +81,6 @@ class SuiteUnaVezTest(unittest.TestCase):
         # Que el gate sea el único que corre suites completas es lo que hace
         # imposible la duplicación: ni el guard ni el loader conocen "nuevo".
         fuente = inspect.getsource(gate_cola.reclamar_turno)
-        fuente += inspect.getsource(gate_cola.soltar_turno)
         self.assertNotIn('"nuevo"', fuente)
         loader = Path(__file__).with_name("__init__.py").read_text(encoding="utf-8")
         self.assertNotIn('"nuevo"', loader)

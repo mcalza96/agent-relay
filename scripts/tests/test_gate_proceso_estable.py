@@ -63,10 +63,6 @@ class _Base(unittest.TestCase):
         os.makedirs(self.project)
         Path(self.project, ".scrum.toml").write_text(
             f'gestion = "{self.gest}"\n', encoding="utf-8")
-        self._turnos = mock.patch.dict(
-            os.environ, {gate_cola.TURNOS_DIR_ENV: str(base / "turnos")})
-        self._turnos.start()
-        self.addCleanup(self._turnos.stop)
         self._despierta = mock.patch.object(gate_cola, "_despertar", lambda g: None)
         self._despierta.start()
         self.addCleanup(self._despierta.stop)

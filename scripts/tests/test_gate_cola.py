@@ -42,10 +42,6 @@ class ColaBase(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.project, self.gest = _proyecto(Path(self.temp.name))
-        self._turnos = mock.patch.dict(
-            os.environ, {gate_cola.TURNOS_DIR_ENV: str(Path(self.temp.name) / "turnos")})
-        self._turnos.start()
-        self.addCleanup(self._turnos.stop)
         # La suite corre en un hijo; el doble se cuelga del seam del lanzador.
         self._hijo = mock.patch.object(
             gate_cola, "_correr_hijo",
@@ -65,13 +61,12 @@ class ColaBase(unittest.TestCase):
 
 
 class PrioridadTest(ColaBase):
-    def test_merge_registro_entrega_en_ese_orden(self):
+    def test_merge_antes_que_entrega(self):
         ids = {}
-        for tipo in ("entrega", "registro", "merge"):
+        for tipo in ("entrega", "merge"):
             ids[tipo] = self.encolo("a" * 39 + str(len(ids)), tipo)["id"]
-        orden = [gate_cola._reclamar(self.gest)["id"] for _ in range(3)]
-        self.assertEqual(orden, [ids["merge"], ids["registro"],
-                                 ids["entrega"]])
+        orden = [gate_cola._reclamar(self.gest)["id"] for _ in range(2)]
+        self.assertEqual(orden, [ids["merge"], ids["entrega"]])
 
     def test_bug_primero_y_fifo_en_el_mismo_nivel(self):
         normal = self.encolo("b" * 40, "entrega", clase="mejora")
@@ -160,30 +155,16 @@ class AvanzarTest(ColaBase):
         self.assertIn(f"[encargo] {pedido['id']} entrega T-9 (PM-x): ok", texto)
         self.assertIn("integra y lanza el siguiente", texto)
 
-    def test_ok_no_avisa_y_error_si(self):
-        # AVISO-ACCIONABLE: el ok ya lo lleva el portador del flujo; rojo y
-        # error siguen exigiendo un aviso.
-        self.encolo("8" * 40, "registro", quien="PM-x", ticket="T-9", root="/r", pr=3)
-        with mock.patch.object(inbox, "send", return_value="M-1") as enviar, \
-             mock.patch.object(gate_cola, "_ejecutar", return_value=("ok", "")):
-            gate_cola.avanzar(self.gest)
-        enviar.assert_not_called()
-        # La excepcion de candados no la lleva el «PR listo»: ese ok se conserva.
-        excepcion = self.encolo("a" * 40, "registro", quien="PM-x", ticket="T-9",
-                                root="/r", pr=3, excepcion="candados: test debilitado")
-        with mock.patch.object(inbox, "send", return_value="M-1") as enviar, \
-             mock.patch.object(gate_cola, "_ejecutar", return_value=("ok", "")):
-            gate_cola.avanzar(self.gest)
-        (root, quien, _origen, texto), _ = enviar.call_args
-        self.assertIn(f"[encargo] {excepcion['id']} registro PR #3 T-9 (PM-x): ok", texto)
-        pedido = self.encolo("9" * 40, "registro", quien="PM-x",
+    def test_error_avisa_y_merge_ok_avisa(self):
+        # Rojo y error exigen un aviso; el merge ok avisa solo al dueño del pedido.
+        pedido = self.encolo("9" * 40, "entrega", quien="PM-x",
                              ticket="T-9", root="/r", pr=3)
         with mock.patch.object(inbox, "send", return_value="M-1") as enviar, \
              mock.patch.object(gate_cola, "_ejecutar", return_value=("error", "fallo")):
             gate_cola.avanzar(self.gest)
         (root, quien, _origen, texto), _ = enviar.call_args
         self.assertEqual((root, quien), ("/r", "PM-x"))
-        self.assertIn(f"[encargo] {pedido['id']} registro PR #3 T-9 (PM-x): error", texto)
+        self.assertIn(f"[encargo] {pedido['id']} entrega PR #3 T-9 (PM-x): error", texto)
         merge = self.encolo("7" * 40, "merge", quien="PM-x", root="/r", pr=3)
         with mock.patch.object(inbox, "send", return_value="M-1") as enviar, \
              mock.patch.object(gate_cola, "_ejecutar", return_value=("ok", "")):
@@ -290,9 +271,8 @@ class CheckColaTest(ColaBase):
 
 class TurnoSuiteTest(ColaBase):
     """SUITE-UNA-VEZ (dueño M-121/M-122): la suite completa la corre solo el
-    gate, una vez por arbol. No hay modo manual: el worker serializa con
-    `con_turno` (un solo tope, `_cupos` lee `_concurrencia`, un solo lugar).
-    Con filtro no se pide turno; la hija del gate (marca) no pide otro.
+    gate, una vez por arbol. No hay modo manual: el drenador corre un gate a la vez
+    (`_concurrencia`). Con filtro no se exige marca; la hija del gate la trae.
     El rechazo de la suite manual sin marca vive en test_suite_una_vez.py.
     """
 
@@ -306,72 +286,16 @@ class TurnoSuiteTest(ColaBase):
         self.assertFalse(gate_cola.es_suite_completa(
             ["unittest", "test_x.Test.y"]))
 
-    def test_dos_suites_del_worker_con_concurrencia_1_no_corren_a_la_vez(self):
-        with mock.patch.object(umbrales, "gate_concurrencia_efectiva", return_value=1):
-            self.assertEqual(gate_cola._cupos(), 1)
-            tomada = threading.Event()
-            suelta = threading.Event()
-            dentro = []
+    def test_con_filtro_no_pide_marca(self):
+        for extra in (["-p", "test_x.py"], ["-k", "rapido"]):
+            modo, espera = gate_cola.reclamar_turno(["unittest", "discover", "-s", "t"] + extra)
+            self.assertIsNone(modo)
+            self.assertEqual(espera, 0.0)
 
-            def primera():
-                with gate_cola.con_turno():
-                    tomada.set()
-                    self.assertTrue(suelta.wait(10))
-                    dentro.append("primera")
-
-            hilo = threading.Thread(target=primera, daemon=True)
-            hilo.start()
-            self.assertTrue(tomada.wait(10))
-            try:
-                self.assertIsNone(gate_cola.intentar_turno())
-            finally:
-                suelta.set()
-            hilo.join(timeout=10)
-            self.assertEqual(dentro, ["primera"])
-            segundo = gate_cola.intentar_turno()
-            self.assertIsNotNone(segundo)
-            gate_cola.liberar_turno(segundo)
-
-    def test_con_filtro_no_espera_aunque_no_haya_turno(self):
-        with mock.patch.object(umbrales, "gate_concurrencia_efectiva", return_value=1):
-            cupo = gate_cola.intentar_turno()
-            self.assertIsNotNone(cupo)
-            try:
-                for extra in (["-p", "test_x.py"], ["-k", "rapido"]):
-                    modo, espera = gate_cola.reclamar_turno(
-                        ["unittest", "discover", "-s", "t"] + extra)
-                    self.assertIsNone(modo)
-                    self.assertEqual(espera, 0.0)
-            finally:
-                gate_cola.liberar_turno(cupo)
-
-    def test_hija_del_gate_no_espera_a_su_propio_worker(self):
-        with mock.patch.object(umbrales, "gate_concurrencia_efectiva", return_value=1):
-            cupo = gate_cola.intentar_turno()
-            self.assertIsNotNone(cupo)
-            try:
-                modo, espera = gate_cola.reclamar_turno(
-                    ["unittest", "discover", "-s", "scripts/tests"],
-                    entorno={gate_cola.TURNO_HIJO_ENV: "1"})
-                self.assertEqual((modo, espera), ("heredado", 0.0))
-            finally:
-                gate_cola.liberar_turno(cupo)
-
-
-class TurnoHuerfanoTest(ColaBase):
-    def test_con_concurrencia_1_el_turno_huerfano_se_recupera(self):
-        # Reemplazo del 120 (M-46): muerto el semáforo, el turno único
-        # también recupera el cupo de dueño muerto en vez de trabarse.
-        with mock.patch.object(umbrales, "gate_concurrencia_efectiva", return_value=1), \
-                mock.patch("pid_vivo.pid_vivo", return_value=False):
-            self.assertEqual(gate_cola._cupos(), 1)
-            ruta = gate_cola._ruta_turno(0)
-            os.mkdir(ruta)
-            Path(ruta, "pid").write_text("99999999")
-            indice = gate_cola.intentar_turno()
-            self.assertEqual(indice, 0)
-            self.assertEqual(gate_cola._dueno_turno(0), os.getpid())
-            gate_cola.liberar_turno(indice)
+    def test_hija_del_gate_pasa_con_la_marca(self):
+        modo, espera = gate_cola.reclamar_turno(
+            ["unittest", "discover", "-s", "scripts/tests"], entorno={gate_cola.TURNO_HIJO_ENV: "1"})
+        self.assertEqual((modo, espera), ("heredado", 0.0))
 
 
 class BordeTest(ColaBase):
