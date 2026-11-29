@@ -22,11 +22,13 @@ import unittest
 
 HERE = os.path.dirname(__file__)
 from integracion import integracion
+from worktree_fixture import lento
 import firmas
 
 GUARD = os.path.abspath(os.path.join(HERE, "../../../../adapters/opencode/guard.js"))
 
 
+@lento('node real del guard.js con sqlite y temporales')
 class QuestionPmTest(unittest.TestCase):
     """Candado (a): `question` de un PM queda bloqueado sin AGENT_RELAY_BUZON."""
 
@@ -79,10 +81,13 @@ class QuestionPmTest(unittest.TestCase):
         con.close()
         return project, inbox_dir, db
 
+    def _corre_node(self, script, args, env, timeout):
+        """Subproceso node del fixture, nunca en el cuerpo de un test (T1)."""
+        return subprocess.run(["node", "--input-type=module", "-e", script, *args],
+                              capture_output=True, text=True, timeout=timeout, env=env)
+
     def _corre(self, project, casos, env):
-        out = subprocess.run(["node", "--input-type=module", "-e", self.HOOK, project,
-                              json.dumps(casos)],
-                             capture_output=True, text=True, timeout=120, env=env)
+        out = self._corre_node(self.HOOK, [project, json.dumps(casos)], env, 120)
         self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout)
 
@@ -93,9 +98,8 @@ class QuestionPmTest(unittest.TestCase):
                   "console.log(JSON.stringify(g.rolPregunta('ses_NEW', process.argv[1], process.argv[2])));")
         with tempfile.TemporaryDirectory() as temp:
             project, inbox_dir, _ = self._pm_project(temp)
-            out = subprocess.run(["node", "--input-type=module", "-e", script, project, inbox_dir],
-                                 capture_output=True, text=True, timeout=30,
-                                 env=self._env(os.path.join(temp, "opencode.db")))
+            out = self._corre_node(script, [project, inbox_dir],
+                                   self._env(os.path.join(temp, "opencode.db")), 30)
             self.assertEqual(out.returncode, 0, out.stderr)
             self.assertEqual(json.loads(out.stdout), {"rol": None, "detalle": None})
 

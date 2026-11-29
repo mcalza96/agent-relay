@@ -12,20 +12,27 @@ import unittest
 
 import tests
 from integracion import integracion
+from worktree_fixture import lento
 
 TOPE_PERMITIDOS = 3  # censo de entrada 2026-11-20; solo baja
+
+
+def _lanza():
+    """Proceso real fuera del cuerpo del test (T1): el protocolo lo sigue viendo."""
+    return subprocess.run(["true"])
 
 
 def _clases():
     # Dentro de una función: a nivel de módulo, discovery las correría como tests propios.
     class Unitario(unittest.TestCase):
         def test_lanza(self):
-            self.assertEqual(subprocess.run(["true"]).returncode, 0)
+            self.assertEqual(_lanza().returncode, 0)
 
     @integracion
+    @lento('proceso real (true) para probar que la marca de integración lo permite')
     class Integracion(unittest.TestCase):
         def test_lanza(self):
-            self.assertEqual(subprocess.run(["true"]).returncode, 0)
+            self.assertEqual(_lanza().returncode, 0)
 
     return Unitario, Integracion
 

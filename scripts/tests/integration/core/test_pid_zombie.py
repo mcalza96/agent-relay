@@ -15,6 +15,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 from integracion import integracion
+from worktree_fixture import lento
 from core.paths import script  # fuente real del módulo movido
 
 # Sobre main (sin el módulo nuevo) cae a la copia vieja: el rojo es por el
@@ -65,6 +66,7 @@ def _rango_funcion(texto: str, nombre: str) -> tuple[int, int] | None:
 
 
 @integracion
+@lento('fork/ps reales: zombie verdadero, kill 0 y waitpid en el fixture')
 class PidZombieTest(unittest.TestCase):
     def zombie(self) -> int:
         pid = _zombie()
