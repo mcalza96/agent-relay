@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import proyectos  # noqa: E402
 import install  # noqa: E402
+from core import paths as _paths  # noqa: E402 -- fuente real del módulo movido
 
 CANDADO_GLOBAL = True  # recorre scripts/tests; el gate incremental lo corre siempre
 ETIQUETA = proyectos.ETIQUETA_FONDO
@@ -42,8 +43,7 @@ class SoloSkillTest(unittest.TestCase):
         return mock.patch.dict(os.environ, {"HOME": self.casa})
 
     def test_copia_fuera_de_la_skill_rechaza_el_plist_real(self):
-        barrido = os.path.realpath(os.path.join(
-            os.path.dirname(proyectos.__file__), "barrido.py"))
+        barrido = os.path.realpath(os.path.join(str(_paths.SCRIPTS), "barrido.py"))
         con_skill = {"SCRUM_SKILL": self.skill}
         with (self._real_simulado(), mock.patch.dict(os.environ, con_skill)):
             skill = os.path.realpath(str(install.skill_dir()))
@@ -80,7 +80,7 @@ class SoloSkillTest(unittest.TestCase):
         fuente = os.path.join(skill, "scripts", "proyectos.py")
         with (self._real_simulado(),
               mock.patch.dict(os.environ, {"SCRUM_SKILL": skill}),
-              mock.patch.object(proyectos, "__file__", fuente)):
+              mock.patch.object(_paths, "SCRIPTS", os.path.dirname(fuente))):
             destino = proyectos.instala_fondo(ejecuta=self.llamadas.append,
                                               casa=self.casa)
         self.assertEqual(destino, self.plist)

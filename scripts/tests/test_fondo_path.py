@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 CANDADO_GLOBAL = True  # recorre el árbol; el gate incremental lo corre siempre
 import proyectos  # noqa: E402
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 RAIZ = os.path.realpath(os.path.join(HERE, "..", ".."))
 CLAVE_PATH = "<key>PATH" + "</key>"  # el test no escribe la clave literal
@@ -80,7 +81,7 @@ class ConstructorUnicoTest(unittest.TestCase):
                 with open(ruta, encoding="utf-8") as f:
                     if CLAVE_PATH in f.read():
                         con_clave.append(os.path.relpath(ruta, RAIZ))
-        self.assertEqual(sorted(con_clave), ["scripts/proyectos.py"])
+        self.assertEqual(sorted(con_clave), [os.path.relpath(script("proyectos"), RAIZ)])
 
 
 class AvisoPathTest(unittest.TestCase):

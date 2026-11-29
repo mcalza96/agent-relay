@@ -17,6 +17,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, ".."))
 
 from integracion import integracion  # noqa: E402
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 # Sobre main (sin el módulo nuevo) cae a la copia vieja: el rojo es por el
 # zombie, no por un ImportError del módulo que agrega este ticket.
@@ -101,7 +102,7 @@ class SinKill0Test(unittest.TestCase):
         revisados = 0
         for base in ("scripts", "adapters"):
             for path in (raiz / base).rglob("*.py"):
-                if "tests" in path.parts or path.name == "pid_vivo.py":
+                if "tests" in path.parts or path == script("pid_vivo"):
                     continue
                 revisados += 1
                 for numero, linea in enumerate(path.read_text().splitlines(), 1):
