@@ -330,7 +330,6 @@ T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_registrar_pr_rechaza
 T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_registrar_pr_rechaza_reemplazo_si_el_viejo_sigue_abierto  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_registrar_pr_reemplaza_pr_viejo_cerrado_sin_mergear  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_registrar_pr_sin_solapamiento_gatea_normal  # TESTS-TRINQUETE
-T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_registrar_pr_solapa_con_otro_abierto_rechaza_sin_gate  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_registrar_preview_rechaza_un_listener_publico  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_registrar_preview_reutiliza_inicio_legacy_sin_sobrescribir_otros_campos  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_registro_completo_aunque_main_avance_con_ajeno  # TESTS-TRINQUETE

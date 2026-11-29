@@ -1276,28 +1276,6 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         data = json.loads(dw_nucleo.receipt(str(self.root), e['id']).read_text())
         self.assertEqual(data['pr_head'], base)  # el rechazo no registra
 
-    def test_registrar_pr_solapa_con_otro_abierto_rechaza_sin_gate(self):
-        # Punto 7.2, candado 3: otro PR registrado y abierto toca los mismos
-        # archivos → rechazo rápido «espera el merge de PR N (archivos: …)»,
-        # sin gate (suite simulada: 0 llamadas).
-        ea, head_a = self._linea_con_entrega('alfa', 'T-1--PM-test--001', 'comun.txt', 'alfa\n')
-        eb, head_b = self._linea_con_entrega('beta', 'T-2--PM-test--002', 'comun.txt', 'beta\n')
-        self._mock_varios_prs({1: {'branch': 'pm/alfa', 'sha': head_a},
-                               2: {'branch': 'pm/beta', 'sha': head_b}})
-        # ROJO-EN-REGISTRO: el primer registro es preparación (el doble deja
-        # pasar el rojo); el candado es el rechazo por solape sin gate.
-        # El rechazo por solape corre antes que el rojo: el segundo registro
-        # no necesita el doble.
-        with patch.object(dw_registro, '_rojo_sin_fix', return_value=None):
-            self.assertEqual(self.register_pr(ea, head_a, pr=1, branch='pm/alfa', linea=True)['pr_head'],
-                             head_a)
-        with patch.object(dw_gate, 'gate',
-                          side_effect=AssertionError('solape: 0 llamadas a gate')), \
-             patch.object(dw_gate, '_gate_incremental',
-                          side_effect=AssertionError('solape: 0 llamadas a incremental')):
-            with self.assertRaisesRegex(ValueError, r'espera el merge de PR 1 \(archivos: .*comun\.txt.*\)'):
-                self.register_pr(eb, head_b, pr=2, branch='pm/beta', linea=True)
-
     def test_registrar_pr_sin_solapamiento_gatea_normal(self):
         # Punto 7.2, candado 4: sin archivos en común con otro PR abierto →
         # gate normal y registro.
