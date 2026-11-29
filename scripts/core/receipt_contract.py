@@ -180,20 +180,64 @@ def precios(proyecto):
     return tabla if isinstance(tabla, dict) else {}
 
 
-def ui(proyecto):
-    """¿Tiene UI el proyecto (`ui = false|true`)? None si no lo declara.
+def _config_de_ref(proyecto, git, ref):
+    """Config versionada en `ref`, con la precedencia de `leer`; None si git falla.
 
-    MERGE-PREVIEW-DECLARADO: una sola fuente, leída aquí con el mismo parser
-    que el resto de la configuración. Sin declaración no se asume nada (el
-    lector del PR cae al recibo, fail closed); un valor que no es booleano se
-    rechaza en vez de convertirse en «sin UI».
+    PREVIEW-SOLO-UI: el merge rige por lo que dice origin/main, no por el
+    árbol de trabajo de un checkout que nadie sincroniza. Lee solo las dos
+    rutas de NOMBRES por la primitiva de git que ya usa el núcleo; un archivo
+    ausente en el ref se salta. TOML roto sí se propaga: no se disfraza de
+    «sin configuración» para caer al árbol.
     """
-    valor = leer(proyecto).get("ui")
+    leidos = {}
+    for nombre in NOMBRES:
+        try:
+            texto = git(proyecto, "show", f"{ref}:{nombre}")
+        except (ValueError, OSError):
+            continue
+        actual = tomllib.loads(texto)
+        tabla = actual.get(TABLA_PROYECTO)
+        leidos[nombre] = {**tabla, **actual} if isinstance(tabla, dict) else actual
+    if not leidos:
+        return None
+    config = leidos.get(RUTA_CONFIG)
+    reserva = leidos.get(RUTA_RESERVA)
+    if config is None:
+        return reserva
+    if reserva is None:
+        return config
+    return _fusionar(reserva, config)
+
+
+def ui(proyecto, git=None):
+    """Declaración de UI: True, False, lista de globs o None (fail closed).
+
+    MERGE-PREVIEW-DECLARADO y PREVIEW-SOLO-UI: una sola fuente, leída con el
+    mismo parser que el resto de la configuración. Manda la config de
+    origin/main (misma precedencia que `leer`); si git no puede leerla (no es
+    repo, sin ref) se cae al árbol de trabajo como antes. Sin declaración no
+    se asume nada; `ui = false` es sin UI y una lista no vacía de globs pide
+    revisar el diff de la PR. Cualquier otro valor se rechaza.
+
+    `git` se inyecta como en `fuente_puerto` y `main.sha`: el contrato no
+    importa la capa de git y capas.txt no crece. Sin `git`, se lee el árbol.
+    """
+    from . import main as refmain
+    # Mismo guard que `_patch_id`: sin `.git` no hay ref que consultar y se
+    # lee el árbol como hoy, sin lanzar un git inútil.
+    datos = (_config_de_ref(proyecto, git, refmain.REF)
+             if git is not None and (Path(proyecto) / ".git").exists() else None)
+    if datos is None:
+        datos = leer(proyecto)
+    valor = datos.get("ui")
     if valor is None:
         return None
-    if not isinstance(valor, bool):
-        raise ValueError(f"ui debe ser true o false: {valor!r}")
-    return valor
+    if isinstance(valor, bool):
+        return valor
+    if isinstance(valor, list) and valor and all(
+            isinstance(g, str) and g for g in valor):
+        return valor
+    raise ValueError(f"ui debe ser true, false o una lista no vacía de globs: {valor!r}")
 
 
 def estado_declarada(valores):
