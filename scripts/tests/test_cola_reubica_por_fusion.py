@@ -65,8 +65,8 @@ class ColaReubicaPorFusionTest(td.DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(data['commit'], head)
         self.assertTrue(self.es_ancestro(sha_b, head),
                         'la entrega original no es ancestro del commit reubicado')
-        self.assertEqual(self.rev('HEAD^1', entry=b), sha_b)
-        self.assertEqual(self.rev('HEAD^2', entry=b), data['reubicada'][0]['sobre'])
+        self.assertEqual(self.rev_o_none('HEAD^1', entry=b), sha_b)
+        self.assertEqual(self.rev_o_none('HEAD^2', entry=b), data['reubicada'][0]['sobre'])
         self.assertNotIn('reubicando', data)
 
     def test_criterio2_abortar_en_fusion_devuelve_la_entrega(self):
