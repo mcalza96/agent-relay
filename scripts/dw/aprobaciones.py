@@ -103,11 +103,8 @@ def _ui_en_diff(globs, datos) -> bool:
 
 def _ui_de_recibo(root, datos, contrato) -> bool | None:
     """Único predicado de UI sobre un recibo; None si ese recibo no decide."""
-    from .nucleo import git
     proyecto = datos.get("project")
-    # El contrato vive en `core`: recibe el git por parámetro, como en
-    # `fuente_puerto`, sin importar la capa de worktree ni nueva fila en capas.
-    declarado = contrato.ui(proyecto, git=git) if proyecto else None
+    declarado = contrato.ui(proyecto) if proyecto else None
     if declarado is False:
         return _ticket_pide_preview(root, datos)
     if isinstance(declarado, list):
