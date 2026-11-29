@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 from urllib.parse import quote
+from . import contrato as _contrato
 from . import integrable, nucleo
 from .nucleo import CAMPOS_MARKER, FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _line_path, _main_fresco, _traer_main, git, line, metadata, receipt, recibos as leer_recibos
 from .transicion import escribir_estado, transicionar
@@ -75,9 +76,8 @@ def quieto_en_linea(root: str, ticket: str) -> str:
                  for _pid, dato, _ in leer_recibos(root)
                  if (dato.get("pr") == pr and dato.get("status") == "delivered"
                      and dato.get("id") != pedido)]
-        script = Path(__file__).resolve().parent.parent / "dev_worktree.py"
         motivo = f"quieto en línea {linea} con PR #{pr}"
-        cmd = (f"python3 {shlex.quote(str(script))} descartar {shlex.quote(root)} "
+        cmd = (f"{_contrato.INTERPRETE} {shlex.quote(_contrato.HERRAMIENTA)} descartar {shlex.quote(root)} "
                f"--pedido {shlex.quote(pedido)} --motivo {shlex.quote(motivo)}")
         return (" — " + f"en línea {linea}, PR #{pr} abierta"
                 + (f", compartida con {', '.join(otros)}" if otros else "")
