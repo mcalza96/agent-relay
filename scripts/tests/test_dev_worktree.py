@@ -624,6 +624,20 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(restaurado['commit'],sha_c)
         self.assertNotIn('reubicando',restaurado)
 
+    def test_reubicar_usa_origin_main_aunque_el_main_local_este_atrasado(self):
+        # REUBICAR-SOBRE-ORIGIN (M-5031): el main local del checkout compartido
+        # nadie lo sincroniza; reubicar debe llevar la entrega a origin/main.
+        a=self.launch('T-1--PM-test--001');b=self.launch('T-2--PM-test--002')
+        atrasado=self.git('rev-parse','main')
+        sha_a=self.commit(a,'versión A');self.deliver(a,sha_a);self.integrate(a)
+        self.git('update-ref','refs/heads/main',atrasado)
+        path=Path(b['directory'])/'otro.txt';path.write_text('B\n')
+        self.git('add','otro.txt',repo=b['directory']);self.git('commit','-qm','B',repo=b['directory'])
+        dw_entrega.deliver(str(self.root),b['id'],self.git('rev-parse','HEAD',repo=b['directory']),b['directory'])
+        self.reubicar(b)
+        self.assertEqual(self.git('rev-parse','HEAD~1',repo=b['directory']),
+                         self.git('rev-parse','refs/remotes/origin/main'))
+
     def test_reubicar_exige_dev_terminado(self):
         a, _ = self.prefijo_entregado()
         # R4 (M-1043): HEAD movido del commit entregado; la regla global no aplica.
