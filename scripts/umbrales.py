@@ -290,40 +290,6 @@ def gate_concurrencia_efectiva() -> int:
     return valor
 
 
-# ENTREGA-SIN-INANICION (dueño 2026-11-25, aceptó 10 min): una entrega en la
-# cola con más de esta espera sube al nivel de `registro`, para no inanirse
-# detrás de registros nuevos. Fuera de POR_DEFECTO por el mismo candado que
-# gate_concurrencia: ese dict es la lista literal que test_umbrales compara.
-gate_entrega_max_espera_s = 10 * SEG_POR_MIN
-
-
-def gate_entrega_max_espera_s_efectiva() -> float:
-    """Espera máxima de una entrega antes de subir de nivel, desde config.toml.
-
-    Mismo lector y misma regla que `gate_concurrencia_efectiva`: relee en cada
-    llamada; sin archivo o con valor inválido rige el default y avisa por
-    stderr. Acepta números >= 0 (`bool` no cuenta como número).
-    """
-    ruta = ruta_config()
-    topes = _topes_config(ruta, "gate_entrega_max_espera_s",
-                          gate_entrega_max_espera_s)
-    if topes is None:
-        return gate_entrega_max_espera_s
-    valor = topes.get("gate_entrega_max_espera_s")
-    if valor is None:
-        return gate_entrega_max_espera_s
-    if isinstance(valor, bool) or not isinstance(valor, (int, float)) or valor < 0:
-        _aviso_config(ruta, f"gate_entrega_max_espera_s inválido ({valor!r})",
-                      "gate_entrega_max_espera_s", gate_entrega_max_espera_s)
-        return gate_entrega_max_espera_s
-    return valor
-
-
-def entrega_sube_a_registro(pedido: dict) -> bool:
-    """ENTREGA-SIN-INANICION: ¿esta entrega ya esperó más que el umbral?"""
-    return (pedido.get("tipo") == "entrega" and time.time()
-            - pedido.get("encolado_ts", time.time()) > gate_entrega_max_espera_s_efectiva())
-
 # CUPO-MAQUINA (dueño 2026-11-24): tope de devs vivos en la máquina, repartido
 # en partes justas entre los proyectos registrados (12/3 = 4). Fuera de
 # POR_DEFECTO por el mismo candado que gate_concurrencia/reap_alarma_s: ese
@@ -331,15 +297,6 @@ def entrega_sube_a_registro(pedido: dict) -> bool:
 # wake_nucleo.puede_lanzar y, a través de él, lanzables y lanzar. El 12 es el
 # ejemplo del dueño, no un literal del núcleo (antes MAX_GLOBAL = 10).
 cupo_maquina = 12
-
-# GATE-INCREMENTAL-COMPLETO (ticket, 2026-11-24): si la seleccion incremental
-# cubre al menos esta fraccion de los modulos de la suite, el gate corre el
-# discover canonico en vez de la lista de modulos (evita falsos rojos de import
-# y el tope de 900 s cuando casi todo importa dev_worktree). 0,5 inicial; se
-# recalibra con filas reales. Fuera de POR_DEFECTO por el mismo candado que
-# gate_concurrencia/reap_alarma_s: ese dict es la lista literal que
-# test_umbrales compara completa.
-gate_incremental_max_frac = 0.5
 
 # REAP-COSTO (decision del dueno 2026-11-22): tope de duracion de una pasada del
 # reap. Fuera de POR_DEFECTO: ese dict es un candado global con la lista exacta

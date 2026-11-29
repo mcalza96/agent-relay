@@ -234,24 +234,6 @@ def _reporte_cita(entry: dict, sha: str) -> None:
                          "el ticket lo pidiera (dependencias, compatibilidad, alcance) o escribe «Ninguna».")
 
 
-def _avisar_base_vieja(root: str, entry: dict, sha: str) -> None:
-    if entry.get("linea"):
-        target, via = f"refs/heads/{line(root, entry['linea'])['branch']}", f"integrar y `{_contrato.HERRAMIENTA} linea sincronizar`"
-    else:
-        target, via = "refs/heads/main", f"`{_contrato.HERRAMIENTA} reubicar`"
-    try:
-        tip = git(entry["project"], "rev-parse", target)
-    except Exception:
-        return
-    if tip == entry["base"]:
-        return
-    otros = set(git(entry["project"], "diff", "--name-only", entry["base"], tip).splitlines())
-    choques = sorted(otros & set(_cambiados(entry, sha)))
-    if choques:
-        print(f"aviso: {target[11:]} cambió {', '.join(choques[:5])} desde tu base {entry['base'][:8]}. "
-              f"Revisa si tu cambio sigue vigente; el PM lo lleva con {via}.", file=sys.stderr)
-
-
 def pedido_vivo(root: str, request_id: str) -> dict:
     """El pedido sigue lanzado y su worktree es el del lanzamiento; si no, ValueError."""
     entry = _entry(root, request_id)
@@ -309,7 +291,7 @@ def _superseder_entregas_anteriores(root: str, entry: dict, request_id: str) -> 
         transicionar(root, pid, "superseded", superseded_by=request_id)
 
 
-def completar(root: str, request_id: str, sha: str, rojo_heredado: list | None = None) -> dict:
+def completar(root: str, request_id: str, sha: str) -> dict:
     """Fase 2 de entregar: revalida el HEAD y escribe el recibo bajo `launch_lock`.
 
     La llama `deliver` (arbol ya verde, en el mismo proceso) y el worker de la
@@ -328,7 +310,7 @@ def completar(root: str, request_id: str, sha: str, rojo_heredado: list | None =
         if old is not None:
             return old
         data = {key: entry[key] for key in ("id", "project", "branch", "base", "gestion", "directory", "session")}
-        data.update(commit=sha, **({"rojo_heredado": rojo_heredado} if rojo_heredado else {}))
+        data.update(commit=sha)
         if entry.get("linea"):
             data["linea"] = entry["linea"]
     # TRANSICION-UNICA: el único escritor toma el candado, relee y valida.
@@ -346,7 +328,6 @@ def deliver(root: str, request_id: str, commit: str, cwd: str, *, regate: str | 
     old = _recibo_previo(root, request_id, sha)
     if old is not None:
         return old  # reentrega idempotente: sin gate
-    _avisar_base_vieja(root, entry, sha)
     tree = git(entry["project"], "rev-parse", f"{sha}^{{tree}}")
     v = None if regate else _evidencia.evidencia_verde(entry["project"], tree)
     marca = not regate and _gate._verdes(entry["project"], tree)

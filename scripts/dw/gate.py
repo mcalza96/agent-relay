@@ -386,44 +386,43 @@ def _stems_globales(project, revs, solo_tests_bajo=None):
     return _seleccion._stems_globales(project, revs, solo_tests_bajo) if _seleccion else set()
 
 
-def _modulos_afectados(project, base, head, dirdesc):
+def _modulos_afectados(project, base, head, dirdesc, escalar=True):
     _adapter_chokepoint()
-    return _seleccion._modulos_afectados(project, base, head, dirdesc) if _seleccion else (None, "sin adapter")
+    if not _seleccion:
+        return (None, "sin adapter")
+    if escalar:
+        return _seleccion._modulos_afectados(project, base, head, dirdesc)
+    return _seleccion._modulos_afectados(project, base, head, dirdesc, escalar=False)
 
 
-def _seleccion_gate(project: str, base: str | None, head: str, pr: int) -> tuple:
-    """("completa", motivo) o ("incremental", desde, modulos). Gate selectivo (GATE-DOS-NIVELES: la entrega).
+def _seleccion_gate(project: str, base: str | None, head: str, pr: int | None = None) -> tuple:
+    """("incremental", desde, modulos) o ("sin-seleccion", motivo): la previa de la entrega.
 
-    La entrega corre solo los tests que importan DIRECTO lo que cambió respecto de
-    origin/main (más los tests cambiados). La red de lo indirecto es la suite
-    completa del registro de la PR sobre el head exacto. Suite
-    completa solo si el diff toca COMPARTIDOS o algo sin módulo (los tests leen
-    guard.js, SKILL.md, references: dependencias invisibles al grafo, M-181),
-    o si no hay módulos identificables. `base` es el destino de la entrega:
-    medir contra main traía todos los tickets ya integrados en la línea.
+    Corre solo los tests que importan lo que cambió respecto del destino (más
+    los tests cambiados). Nunca escala: un diff que toca COMPARTIDOS o no-.py
+    también elige por importadores. Sin selección posible no hay tests que
+    correr; la completa la corre `mergear` sobre la fusión. `base` es el destino
+    de la entrega: medir contra main traía todos los tickets ya integrados en la línea.
     """
     import gestion
     forma = _forma_descubrimiento(gestion.gate(project))
     if forma is None:
-        return ("completa", "el gate no es reescribible")
+        return ("sin-seleccion", "el gate no es reescribible")
     try:
         head = _commit(project, head)
         desde = git(project, "merge-base", base or MAIN, head)
     except ValueError:
-        return ("completa", "sin merge-base con origin/main en local")
-    dirdesc = forma[2]
-    modulos, motivo = _modulos_afectados(project, desde, head, dirdesc)
-    if modulos is None:
-        return ("completa", motivo)
+        return ("sin-seleccion", "sin merge-base con el destino en local")
+    modulos, motivo = _modulos_afectados(project, desde, head, forma[2], escalar=False)
     if not modulos:
-        return ("completa", "sin módulos afectados identificables")
+        return ("sin-seleccion", motivo or "sin módulos afectados identificables")
     return ("incremental", desde, modulos)
 
 
 def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: str | None = None,
                        pr: int | None = None, gate_base: str | None = None, clase: str = "mejora", espera: float = 0.0,
                        sha_dev: str | None = None) -> str:
-    """Gate incremental tras una corrección o en una entrega (dos niveles).
+    """Gate incremental de la entrega: solo `modulos`, nunca escala a la completa.
 
     Corre solo `modulos`; si pasa, fila `ok-incremental` con `sha`/`tree`/
     `base`/`modulos`, si no rojo incremental. No marca la caché verde por
@@ -433,7 +432,6 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
     """
     import gestion
     import shlex
-    import umbrales
     _exigir_junit(project)
     tip = _commit(project, tip)
     tree = git(project, "rev-parse", f"{tip}^{{tree}}")
@@ -442,16 +440,9 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
     comando = gestion.gate(project)
     reescrito = _comando_incremental(comando, modulos)
     if reescrito is None:
-        print("[gate-incremental] gate no reescribible al correr: suite completa")
-        return gate(project, tip, ticket=ticket, pr=pr, gate_base=gate_base, clase=clase, espera=espera)
+        print("[gate-incremental] gate no reescribible al correr: sin selección, la completa corre al mergear")
+        return tip
     argv, dirdesc = reescrito
-    # Casi toda la suite por lista da falsos rojos de import y topa los 900 s:
-    # la suite canónica es lo que el registro correría de todas formas.
-    fraccion = _fraccion_suite(project, tip, modulos, dirdesc)
-    if fraccion is not None and fraccion >= umbrales.gate_incremental_max_frac:
-        print("[gate-incremental] seleccion >= umbral: suite completa")
-        return gate(project, tip, ticket=ticket, pr=pr, gate_base=gate_base, clase=clase,
-                    espera=espera, motivo="seleccion >= umbral")
     print(f"[gate-incremental] base {base[:12]}: {' '.join(modulos)}")
     inicio = datetime.now().astimezone().isoformat(timespec="seconds")
     try:
@@ -514,22 +505,22 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
     return tip
 
 
-def _gate_registro(project: str, head: str, base: str | None, ticket: str | None = None,
-                   pr: int | None = None, gate_base: str | None = None, clase: str = "mejora", espera: float = 0.0,
-                   regate: str | None = None, sha_dev: str | None = None) -> str:
-    """Suite incremental o completa según `_seleccion_gate` (GATE-DOS-NIVELES: la entrega).
+def _gate_entrega(project: str, head: str, base: str | None, ticket: str | None = None,
+                  pr: int | None = None, gate_base: str | None = None, clase: str = "mejora", espera: float = 0.0,
+                  sha_dev: str | None = None) -> str:
+    """Previa de la entrega: solo la selección sobre el commit del dev, tal cual.
 
-    El registro de la PR ya no pasa por aquí: corre la suite completa directo
-    con `gate()`. `gate_base` (MERGE-SIN-REGATE) va a la fila; `clase`/`espera`
-    (GATE-COLA) son la prioridad y lo esperado en la cola. Valen en cualquier camino.
+    Sin fusión con main, sin escalar a la completa, sin veredictos en el libro
+    ni rojos heredados: verde da recibo y el rojo nombra los tests que fallan.
     """
-    seleccion = ("completa", f"regate: {regate}") if regate else _seleccion_gate(project, base, head, pr)
-    if seleccion[0] == "incremental":
-        _, base_sha, modulos = seleccion
-        print(f"[gate-seleccion] incremental sobre {base_sha[:12]}: {' '.join(modulos)}")
-        return _gate_incremental(project, head, modulos, base_sha, ticket=ticket, pr=pr, gate_base=gate_base, clase=clase, espera=espera, sha_dev=sha_dev)
-    print(f"[gate-seleccion] completa: {seleccion[1]}")
-    return gate(project, head, ticket=ticket, pr=pr, gate_base=gate_base, clase=clase, espera=espera, regate=regate, sha_dev=sha_dev)
+    seleccion = _seleccion_gate(project, base, head, pr)
+    if seleccion[0] != "incremental":
+        print(f"[gate-seleccion] sin selección ({seleccion[1]}): la completa corre al mergear")
+        return head
+    _, base_sha, modulos = seleccion
+    print(f"[gate-seleccion] incremental sobre {base_sha[:12]}: {' '.join(modulos)}")
+    return _gate_incremental(project, head, modulos, base_sha, ticket=ticket, pr=pr, gate_base=gate_base,
+                             clase=clase, espera=espera, sha_dev=sha_dev)
 
 
 # POLITICA-TESTS §2 (v1 solo avisa): el gate puede declarar un JUnit
@@ -689,47 +680,10 @@ def _clasificar_total(exc: BaseException) -> tuple:
     return "error", "error"
 
 
-def con_main(project: str, sha: str, destino: str = MAIN) -> str:
-    """ENTREGA-SOBRE-FUSION: el commit que prueba la entrega, fusionado con `destino`.
-
-    El destino es el head actual de la línea o de main: el mismo árbol que
-    produce `integrar`. Con el destino ya contenido, con conflicto o sin el ref
-    local se prueba `sha` (el PM resuelve al integrar).
-    """
-    from .cierre import _fusion_temporal  # perezoso: cierre importa gate
-    try:
-        head = git(project, "rev-parse", destino)
-        if git(project, "merge-base", head, sha) == head:
-            return sha
-        return _fusion_temporal(project, head, sha, f"entrega {sha[:12]}")[1]
-    except ValueError:
-        return sha
-
-
 def _destino_entrega(root: str, entry: dict) -> str:
     """Ref que recibe la entrega: la línea del pedido o main."""
     from .nucleo import line
     return f"refs/heads/{line(root, entry['linea'])['branch']}" if entry.get("linea") else MAIN
-
-
-def _rojo_heredado(project: str, destino: str, probado: str, exc: ValueError) -> tuple:
-    """(estado, detalle, heredados): el rojo del gate frente al destino.
-
-    Caché del tree del destino primero; sin fila, re-corrida acotada de los
-    módulos fallidos. Con todos los fallos ya presentes, el recibo se escribe.
-    """
-    fallos = next((f.get("fallos") or [] for f in reversed(_filas_gate(project))
-                   if f.get("sha") == probado and f.get("resultado") == "rojo"), [])
-    from . import evidencia  # MAIN-ROJO-UNA-REGLA: «en destino» sale del libro
-    en_destino = evidencia.fallos_en(project, git(project, "rev-parse", f"{destino}^{{tree}}")) if fallos else []
-    heredados = [f for f in fallos if f in en_destino]
-    nuevos = [f for f in fallos if f not in en_destino]
-    if nuevos or not heredados:
-        nombres = ", ".join(map(str, nuevos or fallos)) or "sin nombres"
-        return ("rojo", f"entrega rechazada: gate en rojo sobre {probado[:12]}; "
-                f"fallos nuevos: {nombres}; no se escribe el recibo. {exc}", None)
-    return ("ok", f"entrega con rojo heredado de {destino}: "
-            + ", ".join(map(str, heredados)), heredados)
 
 
 def _previa_fusion(project: str, main: str, head: str) -> tuple:

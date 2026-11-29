@@ -108,10 +108,8 @@ def _drenador(gestion: str):
 
 
 def _orden(pedido: dict) -> tuple:
-    """Nivel, bug primero, encolado, secuencia; entrega vieja sube a registro."""
-    import umbrales
-    tipo = "registro" if umbrales.entrega_sube_a_registro(pedido) else pedido["tipo"]
-    return (NIVEL[tipo], 0 if pedido.get("clase") == "bug" else 1,
+    """Nivel, bug primero, encolado, secuencia."""
+    return (NIVEL[pedido["tipo"]], 0 if pedido.get("clase") == "bug" else 1,
             pedido.get("encolado_ts", 0), pedido.get("seq", 0))
 
 
@@ -479,23 +477,19 @@ def _avisar(root: str, pedido: dict, estado: str, sha: str,
 
 
 def _ejecutar_entrega(pedido: dict) -> tuple:
-    """Entrega + recibo; el rojo que el destino ya traía no bloquea el recibo."""
+    """Previa de la entrega: la selección sobre el commit del dev; verde da recibo, rojo nombra los tests."""
     from dw import gate as dw_gate
     from dw import entrega as dw_entrega
     project, sha = pedido["project"], pedido["sha"]
     destino = dw_gate._destino_entrega(pedido["root"], dw_entrega.pedido_vivo(pedido["root"], pedido["request_id"]))  # GATE-PEDIDO-VIVO
-    probado = (dw_gate.con_main(project, sha, destino) if destino != dw_gate.MAIN else dw_gate.con_main(project, sha))
     try:
-        dw_gate._gate_registro(project, probado, destino, ticket=pedido.get("ticket"),
-                               pr=pedido.get("pr"), gate_base=pedido.get("gate_base"),
-                               clase=pedido.get("clase") or "mejora",
-                               espera=pedido.get("espera_s", 0.0), regate=pedido.get("regate"), sha_dev=sha)
+        dw_gate._gate_entrega(project, sha, destino, ticket=pedido.get("ticket"), pr=pedido.get("pr"),
+                              gate_base=pedido.get("gate_base"), clase=pedido.get("clase") or "mejora",
+                              espera=pedido.get("espera_s", 0.0), sha_dev=sha)
     except dw_gate.TopeExcedido as exc:
         return "tope", str(exc)
     except ValueError as exc:
-        estado, detalle, heredados = dw_gate._rojo_heredado(project, destino, probado, exc)
-        if heredados: dw_entrega.completar(pedido["root"], pedido["request_id"], sha, rojo_heredado=heredados)
-        return estado, detalle
+        return "rojo", f"entrega rechazada: gate en rojo sobre {sha[:12]}; no se escribe el recibo. {exc}"
     dw_entrega.completar(pedido["root"], pedido["request_id"], sha)
     return "ok", ""
 

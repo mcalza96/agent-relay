@@ -1,8 +1,8 @@
-"""Candados GATE-ENTREGA-EN-LINEA: la entrega se mide contra su destino y hereda su rojo.
+"""Candados GATE-ENTREGA-EN-LINEA y ENTREGA-PREVIA-SIMPLE: la previa se mide contra su destino, tal cual.
 
 Unidades con dobles en las costuras del gate (git, suite, caché y recibo):
 la cola decide con el mismo veredicto que verá el PM, sin correr suites reales.
-El árbol efectivo de una línea se comprueba con git real en test_entrega_sobre_fusion.
+La previa no fusiona, no hereda rojos y nombra los tests que fallan.
 """
 import contextlib
 import os
@@ -17,10 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import gate_cola  # noqa: E402
 import gestion  # noqa: E402
-from dw import contrato  # noqa: E402
 from dw import entrega as dw_entrega  # noqa: E402
 from dw import gate as dw_gate  # noqa: E402
-from dw import evidencia  # noqa: E402
 
 A = "tests.test_a > TestA::test_a"
 B = "tests.test_b > TestB::test_b"
@@ -39,7 +37,6 @@ class DestinoTest(unittest.TestCase):
         sha, tree = "d" * 40, "e" * 40
         with mock.patch.object(dw_entrega, "_validar_entrega", return_value=(entry, sha)), \
              mock.patch.object(dw_entrega, "_recibo_previo", return_value=None), \
-             mock.patch.object(dw_entrega, "_avisar_base_vieja"), \
              mock.patch.object(dw_entrega._gate, "_verdes", return_value=False), \
              mock.patch.object(dw_entrega, "git", return_value=tree), \
              mock.patch("dw.nucleo.line", return_value={"branch": "pm/x"}), \
@@ -79,72 +76,39 @@ class EntregaBase(unittest.TestCase):
         raise AssertionError(f"git inesperado: {args!r}")
 
     @contextlib.contextmanager
-    def parches(self, fallos, en_destino, *, cache=True, linea=True):
-        fila = {"sha": self.fusion, "resultado": "rojo", "fallos": fallos,
-                "tree": "otro-arbol"}
-        en_destino = {"fallos": en_destino} if cache else None
+    def parches(self, error=None, *, linea=True):
         with mock.patch.object(dw_entrega, "pedido_vivo",
                                return_value={"linea": "x" if linea else None}), \
              mock.patch("dw.nucleo.line", return_value={"branch": "pm/x"}), \
-             mock.patch.object(dw_gate, "git", side_effect=self.git), \
-             mock.patch.object(dw_gate, "con_main", return_value=self.fusion) as con_main, \
-             mock.patch.object(dw_gate, "_gate_registro",
-                               side_effect=ValueError("gate en rojo")) as gate, \
-             mock.patch.object(dw_gate, "_filas_gate", return_value=[fila]), \
-             mock.patch.object(evidencia, "fallos_en", return_value=en_destino["fallos"] if cache else []) as cache_roja, \
-             mock.patch.object(contrato, "junit", return_value="reports/junit.xml"), \
-             mock.patch.object(dw_gate, "_correr_en_temporal",
-                               return_value=(0, "", ({"nombres": en_destino["fallos"] if cache else []}, []))) as correr, \
+             mock.patch.object(dw_gate, "_gate_entrega",
+                               side_effect=error, return_value=self.sha) as gate, \
              mock.patch.object(dw_entrega, "completar") as completar:
-            yield {"con_main": con_main, "gate": gate, "cache": cache_roja,
-                   "correr": correr, "completar": completar}
+            yield {"gate": gate, "completar": completar}
 
 
-class HerenciaTest(EntregaBase):
-    def test_rojo_que_el_destino_ya_traia_escribe_recibo(self):
-        # Rojo sin el fix: _ejecutar_entrega devolvía rojo y no escribía recibo.
-        with self.parches([B], [B]) as dobles:
-            estado, detalle = gate_cola._ejecutar_entrega(self.pedido())
-        self.assertEqual(estado, "ok")
-        self.assertIn(B, detalle)
-        dobles["completar"].assert_called_once_with(
-            self.root, "T--PM-x--001", self.sha, rojo_heredado=[B])
-        self.assertEqual(dobles["gate"].call_args.args[2], self.destino)
-        dobles["gate"].assert_called_once()
+class PreviaTest(EntregaBase):
+    def test_verde_da_recibo_y_prueba_el_commit_del_dev_tal_cual(self):
+        with self.parches() as dobles:
+            self.assertEqual(gate_cola._ejecutar_entrega(self.pedido()), ("ok", ""))
+        self.assertEqual(dobles["gate"].call_args.args[:3], (self.project, self.sha, self.destino))
         self.assertEqual(dobles["gate"].call_args.kwargs["sha_dev"], self.sha)
-        dobles["correr"].assert_not_called()  # la caché del destino bastó
+        dobles["completar"].assert_called_once_with(self.root, "T--PM-x--001", self.sha)
 
-    def test_fallo_nuevo_bloquea_y_solo_se_lista_el_nuevo(self):
-        with self.parches([B, N], [B]) as dobles:
+    def test_rojo_no_da_recibo_y_nombra_los_tests(self):
+        error = ValueError(dw_gate._detalle_rechazo(1, [N, B], incremental=True))
+        with self.parches(error) as dobles:
             estado, detalle = gate_cola._ejecutar_entrega(self.pedido())
         self.assertEqual(estado, "rojo")
         self.assertIn(N, detalle)
-        self.assertNotIn(A + ",", detalle)
+        self.assertIn(B, detalle)
         dobles["completar"].assert_not_called()
 
-    def test_sin_fila_del_destino_el_fallo_cuenta_como_nuevo(self):
-        # MAIN-ROJO-UNA-REGLA: «en destino» sale solo del libro; no hay re-corrida.
-        with self.parches([B], [B], cache=False) as dobles:
-            estado, _ = gate_cola._ejecutar_entrega(self.pedido())
+    def test_rojo_que_el_destino_ya_traia_tambien_rechaza(self):
+        # Sin clasificar heredados: el rojo de la selección nunca escribe recibo.
+        with self.parches(ValueError(dw_gate._detalle_rechazo(1, [B], incremental=True)), linea=False) as dobles:
+            estado, _ = gate_cola._ejecutar_entrega(self.pedido(gate_base=dw_gate.MAIN))
         self.assertEqual(estado, "rojo")
-        dobles["correr"].assert_not_called()
         dobles["completar"].assert_not_called()
-
-    def test_sin_linea_main_verde_un_fallo_del_dev_sigue_en_rojo(self):
-        destino = dw_gate.MAIN
-        with self.parches([N], [], linea=False) as dobles:
-            estado, detalle = gate_cola._ejecutar_entrega(
-                self.pedido(gate_base=destino))
-        self.assertEqual(estado, "rojo")
-        self.assertIn(N, detalle)
-        dobles["completar"].assert_not_called()
-
-    def test_dos_entregas_en_cualquier_orden_terminan_con_recibo(self):
-        for i, fallos in enumerate(([B], [A])):
-            sha = str(i + 1) * 40
-            with self.parches(fallos, fallos):
-                estado, _ = gate_cola._ejecutar_entrega(self.pedido(sha=sha))
-            self.assertEqual(estado, "ok", f"entrega {fallos}")
 
 
 class LogTest(EntregaBase):

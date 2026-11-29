@@ -20,7 +20,6 @@ sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(SCRIPTS.parent / "adapters" / "gate"))
 import python_unittest as adaptador  # noqa: E402
 from dw import gate as dw_gate  # noqa: E402
-from dw import evidencia  # noqa: E402
 from dw.fallos import _leer_junit_xml  # noqa: E402
 from gate_cola import MENSAJE_SUITE_MANUAL  # noqa: E402
 from integracion import integracion  # noqa: E402
@@ -227,14 +226,7 @@ class Falla(unittest.TestCase):
         nombres = resumen["nombres"]
         self.assertEqual(nombres, ["test_nombrado.Falla > test_de_verdad"])
 
-        fila = {"sha": "abc123456789", "resultado": "rojo", "fallos": nombres}
-        with patch.object(dw_gate, "_filas_gate", return_value=[fila]), \
-             patch.object(dw_gate, "git", return_value="destino123"), \
-             patch.object(evidencia, "fallos_en", return_value=[]):
-            estado, detalle, heredados = dw_gate._rojo_heredado(
-                "proyecto", "destino", "abc123456789", ValueError("gate rojo"))
-        self.assertEqual(estado, "rojo")
-        self.assertIsNone(heredados)
+        detalle = dw_gate._detalle_rechazo(proc.returncode, nombres, incremental=True)
         self.assertIn("test_nombrado.Falla > test_de_verdad", detalle)
         self.assertNotIn("sin nombres", detalle)
 

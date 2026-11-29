@@ -394,9 +394,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         reporte.write_text(f'SHA: {sha}\n')
         with self.assertRaisesRegex(ValueError,'Decisiones fuera del ticket'):dw_entrega.deliver(str(self.root),e['id'],sha,e['directory'])
         reporte.write_text(f'SHA: {sha}\n## Decisiones fuera del ticket\nNinguna.\n')
-        err=io.StringIO()
-        with contextlib.redirect_stderr(err):self.assertEqual(dw_entrega.deliver(str(self.root),e['id'],sha,e['directory'])['commit'],sha)
-        self.assertIn('main cambió resultado.txt',err.getvalue())
+        self.assertEqual(dw_entrega.deliver(str(self.root),e['id'],sha,e['directory'])['commit'],sha)
 
     def test_sin_entrega_o_integracion_no_se_retira(self):
         e=self.launch();sha=self.commit(e)
@@ -1042,8 +1040,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         # M-181 (bloqueante): los tests leen guard.js, shell_guard.js,
         # umbrales.json, SKILL.md y references/*.md, invisibles al grafo de
         # imports de .py. Base con fallo identificado + corrección solo en
-        # guard.js → suite completa (motivo «el diff toca no-.py»), aunque el
-        # fallo del base apunte a un módulo.
+        # guard.js → ENTREGA-PREVIA-SIMPLE: sin selección (nunca escala a la completa); el nombre del test queda por la deuda congelada.
         self._proyecto_descubrimiento()
         (self.project / 'scripts' / 'guard.js').write_text('export default 1;\n')
         self.git('add', '.')
@@ -1059,7 +1056,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         with open(sesiones / 'gates.jsonl', 'a', encoding='utf-8') as f:
             f.write(json.dumps(fila) + "\n")
         self.assertEqual(dw_gate._seleccion_gate(str(self.project), base, head, 1),
-                         ("completa", "el diff toca no-.py"))
+                         ("sin-seleccion", "sin módulos afectados identificables"))
 
     def _mock_varios_prs(self, fijos):
         # Punto 7: gh que sirve pulls/N desde `fijos`

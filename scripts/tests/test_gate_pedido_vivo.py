@@ -25,7 +25,7 @@ class GatePedidoVivoTest(unittest.TestCase):
         """Rojo sin el fix: la suite corría y el error llegaba al final."""
         with (mock.patch.object(dw_entrega, "pedido_vivo",
                                 side_effect=ValueError("pedido sin lanzamiento único registrado")),
-              mock.patch.object(dw_gate, "_gate_registro") as suite,
+              mock.patch.object(dw_gate, "_gate_entrega") as suite,
               mock.patch.object(dw_entrega, "completar") as completar):
             estado, detalle = gate_cola._ejecutar(dict(PEDIDO))
         self.assertEqual(estado, "error")
@@ -35,8 +35,7 @@ class GatePedidoVivoTest(unittest.TestCase):
 
     def test_pedido_vivo_corre_la_suite_y_completa(self):
         with (mock.patch.object(dw_entrega, "pedido_vivo", return_value={}),
-              mock.patch.object(dw_gate, "con_main", side_effect=lambda p, sha: sha),
-              mock.patch.object(dw_gate, "_gate_registro") as suite,
+              mock.patch.object(dw_gate, "_gate_entrega") as suite,
               mock.patch.object(dw_entrega, "completar") as completar):
             self.assertEqual(gate_cola._ejecutar(dict(PEDIDO)), ("ok", ""))
         suite.assert_called_once()
