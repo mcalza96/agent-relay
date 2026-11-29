@@ -110,10 +110,75 @@ if __name__ == "__main__":
     sys.exit(main())
 
 
-# `relay wake` despacha por nombre; cede su identidad al driver para que los
-# tests que anteponen `scripts/` sigan viendo el adapter con su `main()`.
-# Tras el movimiento el puente `scripts/wake.py` recoge este módulo de
-# `sys.modules["cli.wake"]` y lo publica como `wake`: hay que ceder antes.
+# `relay wake` despacha por nombre: el módulo se sustituye por un proxy
+# permanente que delega en el driver solo al primer uso. Así `import wake` sin
+# config no lee config (M-4991) y la variable `wake` que ya tiene un test es
+# siempre el mismo objeto: lecturas y escrituras llegan al driver (R9). Un
+# `__setattr__` en el dict del módulo no existe para Python (PEP 562), por eso
+# la delegación vive en la clase del proxy. Tras ESTRUCTURA el puente
+# `scripts/wake.py` recoge este módulo de `sys.modules["cli.wake"]` y lo publica
+# como `wake`, así que basta ceder bajo `__name__` (M-91854, R12).
+class _Proxy(type(sys)):
+    # `_puerto_mod` se suma a la lista prescrita: copiarlo del módulo tapaba
+    # al del driver y el parche de `Opencode.trabajo_pendiente` caía en otro
+    # módulo (medido en R9 con `test_reap_filtra_ventana…`).
+    _SALTAR = ("_sweep", "_vigilar", "_MOD", "_puerto_mod")
+
+    def __getattr__(self, nombre):
+        driver = _driver()
+        driver.main = main
+        self._materializar(driver)
+        return getattr(driver, nombre)
+
+    def _materializar(self, driver):
+        # Copiar el driver al dict propio una sola vez: `mock.patch.object`
+        # ve el atributo como local y su teardown restaura por `setattr`, no
+        # por `delattr` (que perdería el original del driver).
+        if self.__dict__.get("_materializado", False):
+            return
+        for nombre in dir(driver):
+            if (nombre.startswith("__") or nombre in self._SALTAR
+                    or nombre in self.__dict__):
+                continue
+            self.__dict__[nombre] = getattr(driver, nombre)
+        self.__dict__["_materializado"] = True
+
+    def __setattr__(self, nombre, valor):
+        if nombre in ("_sweep", "_vigilar"):
+            # Sombra propia: el driver resuelve estos dos con su firma real.
+            self.__dict__[nombre] = valor
+            return
+        driver = _driver()
+        driver.main = main
+        setattr(driver, nombre, valor)
+        self.__dict__[nombre] = valor
+
+    def __delattr__(self, nombre):
+        # Propio primero; los delegados solo se quitan de la sombra, nunca
+        # del driver (su original debe sobrevivir al teardown de un patch).
+        if nombre in self.__dict__:
+            del self.__dict__[nombre]
+
+
 if __name__ in ("wake", "cli.wake"):
-    _driver().main = main
-    sys.modules[__name__] = _driver()
+    # G-1335 (R10): importar el núcleo `wake` deja `lanzar` vinculado al núcleo,
+    # igual que con la resolución vieja, pero sin leer config: solo se aplica
+    # el primer paso de `despertar._propio()` (M-975/D-49), nunca `propio()`.
+    # Así un test que antepone `adapters/opencode` al sys.path no cuelga en el
+    # adapter el nombre `lanzar` para los módulos que importan después.
+    import importlib.util
+    _lanzar = sys.modules.get("lanzar")
+    if _lanzar is None or not hasattr(_lanzar, "propio"):
+        # R12: el real vive en `cli/`, un nivel por debajo de `scripts/`.
+        _ruta = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                             "lanzar.py")
+        _spec = importlib.util.spec_from_file_location("lanzar", _ruta)
+        _lanzar = importlib.util.module_from_spec(_spec)
+        sys.modules["lanzar"] = _lanzar
+        _spec.loader.exec_module(_lanzar)
+    _proxy = _Proxy(__name__)
+    for _nombre, _valor in list(globals().items()):
+        if (_nombre.startswith("__") or _nombre in _Proxy._SALTAR):
+            continue
+        _proxy.__dict__[_nombre] = _valor
+    sys.modules[__name__] = _proxy

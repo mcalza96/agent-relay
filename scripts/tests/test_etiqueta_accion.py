@@ -9,6 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import inbox
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 
 class EtiquetaAccionTest(unittest.TestCase):
@@ -38,14 +39,14 @@ class EtiquetaAccionTest(unittest.TestCase):
                     for t in (n.targets if isinstance(n, ast.Assign) else [n.target]))]
         self.assertEqual(len(defs), 1)
         archivos = (
-            "scripts/vigilar.py", "scripts/wake_nucleo.py", "scripts/cierre_auto.py",
-            "scripts/pr_watch.py", "scripts/skill_al_dia.py", "scripts/dw/cierre.py",
+            str(script("vigilar")), "scripts/wake_nucleo.py", "scripts/cierre_auto.py",
+            "scripts/pr_watch.py", str(script("skill_al_dia")), "scripts/dw/cierre.py",
             "scripts/dw/gate.py", "scripts/dw/lineas.py", "scripts/dw/registro.py",
             "adapters/opencode/wake.py", "adapters/opencode/harness.py", "adapters/opencode/lanzar.py",
         )
         permitidas = {f"[{e}]" for e in inbox.ETIQUETAS}
         for archivo in archivos:
-            if archivo == "scripts/skill_al_dia.py":
+            if archivo == str(script("skill_al_dia")):
                 texto_mod = ast.parse((ROOT / archivo).read_text(encoding="utf-8"))
                 valores = [n.value for n in ast.walk(texto_mod)
                            if isinstance(n, ast.Constant) and isinstance(n.value, str)]

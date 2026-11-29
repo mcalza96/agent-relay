@@ -20,6 +20,7 @@ import lanzables  # noqa: E402
 import motor  # noqa: E402
 import preview_process  # noqa: E402
 from dw import lineas as dw_lineas, nucleo  # noqa: E402
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 
 class LineaDerivadaTest(unittest.TestCase):
@@ -73,7 +74,7 @@ class LineaDerivadaTest(unittest.TestCase):
         patron = r"[\"']status[\"']\s*:\s*[\"'](?:open|closed|discarded)[\"']|" \
                  r"\bstatus\s*=\s*[\"'](?:open|closed|discarded)[\"']"
         for modulo in ("inbox.py", "lanzables.py", "pendientes.py", "pr_watch.py",
-                       "barrido.py", "dw/lineas.py"):
+                       str(script("barrido")), "dw/lineas.py"):
             texto = (SCRIPTS / modulo).read_text(encoding="utf-8")
             self.assertIsNone(re.search(patron, texto), f"{modulo} vuelve a escribir status de línea")
 

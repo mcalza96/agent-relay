@@ -18,7 +18,7 @@ import inbox
 import ruteo
 import relay
 import umbrales
-from dw.nucleo import FINAL, recibos as leer_recibos
+from dw.nucleo import FINAL, fallo, recibos as leer_recibos
 from dw.transicion import escribir_estado
 import cierre_pr  # noqa: E402
 
@@ -29,7 +29,7 @@ SHA = re.compile(r"[0-9a-f]{40}")
 def _gh(repo: str, *args: str) -> str:
     result = subprocess.run(['gh', *args], cwd=repo, capture_output=True, text=True)
     if result.returncode:
-        raise ValueError(f"gh {' '.join(args)}: {result.stderr.strip()}")
+        raise fallo(f"gh {' '.join(args)}", result.stderr.strip())
     return result.stdout
 
 

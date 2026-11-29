@@ -23,6 +23,10 @@ NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 MARKER = "scrum-dev.json"
 
+# Dueño de los campos gestionados del marker: quien escribe (entrega, lineas) y
+# quien compara (cierre) derivan de aquí. Claves extra del recibo (rama_pr,
+# session, linea, pm, futuras) no forman parte de la identidad del worktree.
+CAMPOS_MARKER = ("id", "project", "branch", "base", "gestion", "directory")
 
 
 SHA = re.compile(r"^[0-9a-f]{40}(\^\{commit\})?$")
@@ -74,6 +78,30 @@ def _fija(args: tuple) -> bool:
 
 
 
+class Espera(ValueError):
+    """Falla que el motor re-evalúa. Sigue siendo `ValueError` para todo llamador de hoy."""
+
+    def __init__(self, mensaje: str, *, tipo: str, de):
+        super().__init__(mensaje)
+        self.tipo = tipo
+        self.de = de  # número de PR (merge) o primera línea del error (transitorio)
+
+
+TRANSITORIO = re.compile(
+    r"HTTP 5\d\d|Bad Gateway|Service Unavailable|Gateway Time-?out|"
+    r"Could not resolve host|Connection (?:timed out|reset)|Operation timed out|"
+    r"remote end hung up unexpectedly|TLS handshake timeout|i/o timeout")
+
+
+def fallo(comando: str, stderr: str) -> ValueError:
+    """Único clasificador: lo que no calza con `TRANSITORIO` sigue siendo definitivo."""
+    texto = f"{comando}: {stderr}"
+    if TRANSITORIO.search(stderr):
+        lineas = [linea for linea in stderr.splitlines() if linea.strip()]
+        return Espera(texto, tipo="transitorio", de=lineas[0] if lineas else "")
+    return ValueError(texto)
+
+
 def git(repo: str, *args: str) -> str:
     # Un comando preguntaba lo mismo hasta 9 veces (QTEST-6 paso 8): las consultas fijas se
     # recuerdan por proceso. HEAD y las ramas cambian, así que nunca se recuerdan.
@@ -82,7 +110,7 @@ def git(repo: str, *args: str) -> str:
         return _memo[clave]
     result = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
     if result.returncode:
-        raise ValueError(f"git {' '.join(args)}: {result.stderr.strip()}")
+        raise fallo(f"git {' '.join(args)}", result.stderr.strip())
     if clave:
         _memo[clave] = result.stdout.strip()
     return result.stdout.strip()
@@ -169,6 +197,15 @@ def metadata(path: str) -> dict | None:
     if not isinstance(data, dict) or data.get("directory") != str(Path(path).resolve()):
         raise ValueError("metadata de worktree inconsistente")
     return data
+
+
+def marker_coincide(marker: dict | None, entry: dict) -> bool:
+    """Igualdad sobre los campos gestionados del marker, no sobre el dict entero.
+
+    Así un retry con `rama_pr` (o cualquier clave extra futura) cierra contra un
+    marker que no la trae, sin dejar de rechazar un campo gestionado distinto.
+    """
+    return marker is not None and all(marker.get(key) == entry[key] for key in CAMPOS_MARKER)
 
 
 

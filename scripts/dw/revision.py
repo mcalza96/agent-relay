@@ -3,6 +3,7 @@
 `revisar` es el único escritor del veredicto; `exigir` (en `aprobaciones`) es el
 único lector que lo hace cumplir. `vigente` ata la revisión al commit entregado:
 una entrega nueva la deja sin efecto sin borrar nada. MOTOR-REVISAR.
+una revisión ok vale para un commit con el mismo árbol fusionado con main (COLA-REUBICA-REVISION).
 """
 from __future__ import annotations
 
@@ -60,6 +61,7 @@ def deriva_returned(recibo: dict, en_main: bool) -> bool:
 
 def faltantes(root: str, pr: int) -> list[str]:
     """Pedidos de la PR sin revisión `ok` vigente sobre su commit entregado."""
+    from . import fila_merge
     from .nucleo import receipt
     from .registro import _pedidos_de_pr
     sin_revision = []
@@ -70,7 +72,10 @@ def faltantes(root: str, pr: int) -> list[str]:
             datos = {}
         revision = datos.get("revision") or {}
         if (not isinstance(revision, dict) or revision.get("veredicto") != "ok"
-                or not vigente(datos)):
+                or not (vigente(datos) or (
+                    revision.get("commit") and datos.get("commit")
+                    and fila_merge.misma_fusion(datos.get("project", ""),
+                                                revision["commit"], datos["commit"])))):
             sin_revision.append(pedido)
     return sin_revision
 

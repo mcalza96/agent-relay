@@ -30,7 +30,7 @@ import carga
 import python_parallel as nucleo
 
 ADAPTER = RAIZ / "adapters" / "gate" / "python_unittest.py"
-DW = RAIZ / "scripts" / "tests" / "test_dev_worktree.py"
+DW = RAIZ / "scripts" / "tests" / "test_dw_cierre.py"
 
 
 class _CasoA(unittest.TestCase):

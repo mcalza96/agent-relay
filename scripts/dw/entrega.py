@@ -9,7 +9,7 @@ from . import gate as _gate
 from . import evidencia as _evidencia
 from . import contrato as _contrato
 from .frontera_pr import _conciliar_frontera
-from .nucleo import DECISIONES, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _location, _main_fresco, _reporte, _retirar_worktree, _seccion, _validar_blobs, git, line, metadata, receipt
+from .nucleo import CAMPOS_MARKER, DECISIONES, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _location, _main_fresco, _reporte, _retirar_worktree, _seccion, _validar_blobs, git, line, metadata, receipt
 from .transicion import transicionar
 
 
@@ -200,8 +200,9 @@ def prepare(root: str, entry: dict) -> dict:
         git(project, "worktree", "add", "-b", branch, directory, base)
     # El lock de Git añade protección aun frente a limpiadores que no conocen la metadata.
     git(project, "worktree", "lock", "--reason", "pedido pendiente de integración y gate", directory)
-    data = {"id": entry["id"], "project": project, "branch": branch, "base": base,
-            "gestion": str(Path(root).resolve().parent), "directory": directory}
+    valores = {"id": entry["id"], "project": project, "branch": branch, "base": base,
+               "gestion": str(Path(root).resolve().parent), "directory": directory}
+    data = {key: valores[key] for key in CAMPOS_MARKER}
     if rama_pr:
         data["rama_pr"] = rama_pr
     gd = _gitdir(directory)

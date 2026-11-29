@@ -28,7 +28,6 @@ _MARCA = re.compile(r"\{clase:([a-z-]+)\}$")
 # UN-MENSAJE-POR-HECHO: la clave (clase, objeto, head) vive en un índice, no en
 # el texto: los avisos tienen tope de 300 caracteres y la marca de clase va al final.
 _INDICE = ".hechos.jsonl"
-_CON_CLAVE = frozenset({"firma", "resultado"})
 _ETIQUETA = re.compile(r"^\[([^\]]+)\]")
 _CITA = re.compile(r"\bM-\d+\b")
 _PIDE = frozenset("encargo|decision|decisión|decisión-dueño|bloqueo|al-dueño".split("|"))
@@ -230,14 +229,18 @@ def enviar(root: str, clase: str, remitente: str, texto: str, *,
             texto = f"[al-dueño] {texto}"
         texto = f"{texto} (sin destinatario para {clase}; se envía por al-dueno)"
     destinos = list(dict.fromkeys(destinos))
-    con_clave = clase in _CON_CLAVE and objeto is not None and head is not None
+    con_clave = objeto is not None and head is not None
     if con_clave:
         objeto, head = str(objeto), str(head)
+        hechos = _leer_hechos(root)
         enviados_ya = {(f.get("clase"), f.get("objeto"), f.get("head"), f.get("buzon"))
-                       for f in _leer_hechos(root)}
-        destinos = [b for b in destinos if (clase, objeto, head, b) not in enviados_ya]
-        if not destinos:
-            return None
+                       for f in hechos}
+        restantes = [b for b in destinos if (clase, objeto, head, b) not in enviados_ya]
+        if not restantes:
+            return next((f.get("mid") for f in hechos
+                         if (f.get("clase"), f.get("objeto"), f.get("head"))
+                         == (clase, objeto, head) and f.get("buzon") in destinos), None)
+        destinos = restantes
     marcado = f"{texto} {{clase:{clase}}}"
     import inbox
     mid = None

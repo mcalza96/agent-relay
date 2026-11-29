@@ -10,6 +10,7 @@ from . import contrato as _contrato
 from .congela import _congelado
 from .frontera_pr import _exigir_frontera, _frontera_en  # re-export: el módulo de cierre lo importa de aquí
 from .gate import _previa_fusion, _rojo_sin_fix, _traer_revision
+from .rojo import sin_rojo_vigente
 from .lineas import _line_requests
 from .nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _seccion, es_de_adapter, git, line, receipt, recibos as leer_recibos
 from .transicion import transicionar
@@ -343,6 +344,11 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
                 f"registrar-pr no registra el PR #{pr}: atrasa origin/main con conflicto "
                 f"en ({lista}). Resuélvelo en la línea y repite con `{_contrato.HERRAMIENTA} "
                 f"registrar-pr {root} {via} --pr {pr} --sha <nuevo-head>`; no se corre el gate")
+    # HERENCIA-SIN-ROJO: el motor no pasa `--sin-rojo` al re-registrar; el
+    # recibo trae la excepción ya validada sobre el head que se reubicó. El
+    # `--sin-rojo` explícito siempre gana.
+    sin_rojo = sin_rojo if (sin_rojo or "").strip() else sin_rojo_vigente(
+        entry["project"], data, main, observado["pr_head"])
     # ROJO-UNA-VEZ: el rojo-sin-fix se evalúa una vez por head y queda en el
     # recibo (`rojo.head`); un re-registro del mismo head no lo pide otra vez.
     previo = data.get("rojo")

@@ -46,7 +46,16 @@ def motivo_espera(root: str, entry: dict, data: dict) -> tuple[str, bool] | None
 
 
 def aplica(root: str, entry: dict, data: dict) -> bool:
-    if data.get("status") != "delivered" or data.get("pr"):
+    if data.get("status") != "delivered":
+        return False
+    # RE-REGISTRA-REUBICADA: una PR ya registrada cuyo head cambió se registra
+    # otra vez. `asegurar` la reencuentra por rama (push fast-forward: reubicar
+    # fusiona, sin lease) y `register_pr` acepta el mismo número.
+    if (not entry.get("linea") and data.get("pr") and data.get("pr_head")
+            and data.get("reubicada") and data.get("commit") != data["pr_head"]
+            and not data.get("reubicando")):
+        return True
+    if data.get("pr"):
         return False
     if not entry.get("linea"):
         return True  # PR por pedido: no hay integración ni tope de línea que esperar
@@ -64,6 +73,8 @@ def avanzar(root: str, entry: dict, data: dict) -> None:
     try:
         pr, sha = abrir_pr.asegurar(root, linea or data["id"])
         registro.register_pr(root, data["id"], pr, sha, via_linea=bool(linea))
+    except nucleo.Espera:
+        raise  # el motor la guarda como espera; el envoltorio no le borra el tipo
     except ValueError as exc:
         if linea:
             raise
@@ -73,4 +84,5 @@ def avanzar(root: str, entry: dict, data: dict) -> None:
         raise ValueError(
             f"{exc} Si main avanzó con conflicto, reubica el pedido {data['id']} "
             f"en su worktree con `{relay.cita('dev_worktree', 'reubicar', root, '--pedido', data['id'])}`; "
-            "si la fusión es limpia, no reubiques") from exc
+            "si la fusión es limpia, no reubiques. Tras reubicar, el motor empuja y "
+            "re-registra solo: no corras registrar-pr") from exc

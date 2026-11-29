@@ -55,11 +55,8 @@ FMT = "%Y-%m-%d %H:%M %z"
 AVISO_IMPERATIVOS = ("haz", "avanza", "pide", "corrige", "lanza", "revisa", "cierra")
 DECISION_RE = re.compile(r"\[decisi[oó]n-due[ñn]o\]", re.IGNORECASE)
 BLOQUEO_RE = re.compile(r"\[bloqueo\]", re.IGNORECASE)
-# R5 (rework claude M-679, fix 2): remitentes del sistema. Sus [bloqueo]
-# (wake avisa «[bloqueo] PM-x M-N sin leer», barrido/lanzador/check también
-# emiten) nunca exigen respuesta ni responden: no se escala la escalada.
-# SISTEMA-SIN-RESPUESTA: UNICA lista de remitentes no-sesión. Todo literal
-# usado como `send(root, ..., "<literal>")` en el código debe estar aquí
+# R5 (M-679): remitentes del sistema; sus [bloqueo] no escalan la escalada.
+# SISTEMA-SIN-RESPUESTA: única lista; todo literal de `send` debe estar aquí
 # (candado en tests/test_sistema_sin_respuesta.py).
 SISTEMA = frozenset({"check", "wake", "barrido", "lanzador", "registrar-pr",
                      "vigilante", "gate-cola", "mergear", "aprobar",
@@ -156,8 +153,7 @@ ARCHIVED = re.compile(r"^(?P<pm>.+)-(?:\d{4}-\d{2}|rescate-\d{4}-\d{2}-\d{2})\.m
 
 
 def _archived_max(root: str, pm: str) -> int:
-    """Highest id this mailbox ever had in inbox/archivo/. Archiving moves rows out of the live
-    file, so numbering from the live file alone gave out the same id twice (M-192 on 2026-11-04)."""
+    """Máximo id archivado del buzón: archivar mueve filas leídas (M-192)."""
     top = 0
     for path in glob.glob(os.path.join(root, "archivo", "*.md")):
         m = ARCHIVED.match(os.path.basename(path))
@@ -258,8 +254,13 @@ def send(root: str, to: str, sender: str, text: str, when: str | None = None,
 
     def change(old: str):
         old = old or HEADER.format(pm=to)
-        ids = [int(m.id[2:]) for m in parse(old)] + [_archived_max(root, to)]
-        mid = f"M-{max(ids) + 1}"
+        seq = path_of(root, to) + ".seq"
+        try:
+            with open(seq, encoding="utf-8") as f: n = int(f.read())
+        except (OSError, ValueError): n = 0
+        n = max([n] + [int(m.id[2:]) for m in parse(old)] + [_archived_max(root, to)])
+        mid = f"M-{n + 1}"
+        with open(seq, "w", encoding="utf-8") as f: f.write(str(n + 1))
         row = Message(mid, sender, when or now(), text, "unread").row()
         return old.rstrip("\n") + "\n" + row + "\n", mid
 
@@ -281,18 +282,22 @@ def ack(root: str, pm: str, ids: list[str], when=None, actor="") -> list[str]:
     archived = _archived_max(root, pm)
 
     def change(old: str):
-        wanted, out = set(ids), []
+        vistos, out = set(), []
         for line in old.splitlines():
             m = ROW.match(line)
-            if m and m.group(1) in wanted:
-                msg = parse(line)[0]
-                if msg.unread:
-                    msg.read, msg.ack_by = stamp, actor
-                    line = msg.row()
-                wanted.discard(msg.id)
+            if m and m.group(1) in ids:
+                msgs = parse(line)
+                if not msgs:
+                    print(f"aviso: fila {m.group(1)} no parseada, se salta", file=sys.stderr)
+                else:
+                    msg = msgs[0]
+                    vistos.add(msg.id)
+                    if msg.unread:
+                        msg.read, msg.ack_by = stamp, actor
+                        line = msg.row()
             out.append(line)
-        return "\n".join(out) + "\n", sorted(i for i in wanted
-                                               if not (i[2:].isdigit() and int(i[2:]) <= archived))
+        return "\n".join(out) + "\n", sorted(i for i in ids if i not in vistos
+                                               and not (i[2:].isdigit() and int(i[2:]) <= archived))
 
     path = path_of(root, pm)
     if not os.path.exists(path):
@@ -371,9 +376,6 @@ def identidad(cwd: str, sesion: str | None = None) -> tuple[str, str | None]:
     return root, buzon_propio(root, sesion=sesion)
 
 
-# SESION-RELEVADA (2026-11-20): una sesión de PM reemplazada no puede seguir
-# actuando. El guard pregunta aquí (nunca lee el registro él mismo) y bloquea
-# lo que muta estado cuando la respuesta es `relevada`.
 _TITULO_PM = re.compile(r"^\s*(PO|PM-[\w.-]+)")
 
 
@@ -458,9 +460,8 @@ def plain(name: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFD", name) if unicodedata.category(c) != "Mn")
 
 
-# --- Puerto de harness: el núcleo descubre los adapters por los datos del
-# directorio que conoce el puerto, nunca por un nombre escrito aquí. Ante error
-# de un puerto se sigue con los demás (el diagnóstico nunca rompe el buzón).
+# --- Puerto de harness: descubre adapters por datos, no por nombre escrito.
+# Ante error de un puerto se sigue: el diagnóstico nunca rompe el buzón.
 _PUERTOS: list | None = None
 
 
@@ -788,6 +789,12 @@ TICKET_RE = re.compile(r"([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)")
 
 def _dev_buzon_vivo(root: str, buzon: str) -> bool:
     """Pedido vigente con sesión activa para este buzón, según `sesiones`/`estado` del puerto."""
+    import archivar  # primitiva de archivado existente
+    try:
+        if os.path.getsize(os.path.join(root, ".wakes.log")) > 256 * 1024:  # como `tick.log`
+            archivar.wakes(root, datetime.datetime.now().astimezone(), False)
+    except OSError:
+        pass
     terminales = FINAL | {"finished", "verified"}  # legados sin recibo real
     procesados = devs_procesados(root)
     sesiones = _sesiones_puerto(root)
@@ -1175,14 +1182,7 @@ def _cupo_ocioso(root: str, gestion: str, today: datetime.datetime, estado: dict
              + ", ".join(item["ticket"] for item, _ in quietos)], detalle, firma)
 
 
-# --- PO-PROACTIVO: lista de oportunidades para el PO, todo en `check` ---
-#
-# En cada barrido `diagnostico` calcula una lista de oportunidades y despierta
-# al PO con ella ([oportunidades], una linea por item con comando o accion),
-# solo cuando la lista cambia (firma en `.check-estado.json`, como el enjambre)
-# y nada cuando esta vacia. Sin mecanismo nuevo: reusa `_archivos_ticket`,
-# los recibos de la cola (`*.delivery`), las lineas `.lineas/*.json` y la
-# vigilancia. Umbrales desde UMBRALES-UNICO (umbrales.leer).
+# --- PO-PROACTIVO: `check` avisa al PO cuando cambia (reusa recibos, lineas, vigilancia) ---
 OPO_TERMINAL = ("closed", "dropped", "descartado", "fusionado")
 
 

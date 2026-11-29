@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_dev_worktree import DevWorktreeFixture  # noqa: E402
+from dw_fixture import DevWorktreeFixture  # noqa: E402
 import worktree_fixture  # noqa: E402
 import _junit_falso  # noqa: E402
 from dw import cierre as dw_cierre, entrega as dw_entrega, gate as dw_gate, lineas as dw_lineas, nucleo as dw_nucleo, preview as dw_preview  # noqa: E402

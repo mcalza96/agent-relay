@@ -26,6 +26,7 @@ sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))  # inyecta _re
 import lanzar  # noqa: E402
 import pulso  # noqa: E402
 import wake_nucleo  # noqa: E402
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 AHORA = datetime.datetime(2026, 11, 26, 12, 0, 0,
                           tzinfo=datetime.timezone(datetime.timedelta(hours=-3)))
@@ -99,7 +100,7 @@ class EstructuraTest(unittest.TestCase):
         # `inbox.lanzar` mira claims y log para deduplicar un TICKET, no para
         # contar devs: no es el conteo del cupo y queda fuera de este candado.
         for nombre in ("lanzables.py", "lanzar.py", "pulso.py", "carga.py",
-                       "barrido.py"):
+                       str(script("barrido"))):
             texto = (RAIZ / "scripts" / nombre).read_text(encoding="utf-8")
             lineas = texto.splitlines()
             for nodo in ast.walk(ast.parse(texto)):

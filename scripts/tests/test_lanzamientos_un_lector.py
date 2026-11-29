@@ -113,9 +113,9 @@ class EstructuraTest(unittest.TestCase):
     def test_log_tiene_un_solo_lector_y_los_lectores_llaman_al_canonico(self):
         self.assertEqual(nucleo.LANZAR_DIR, ".lanzar")
         self.assertEqual(nucleo.launch_records.__module__, "dw.nucleo")
-        for rel in ("scripts/dream.py", "scripts/archivo_sesiones.py",
+        for rel in ("scripts/dream.py", str(script("archivo_sesiones")),
                     "scripts/comparar_harness.py", script("lanzables"),
-                    "scripts/vigilar.py", str(script("wake_nucleo")),
+                    str(script("vigilar")), str(script("wake_nucleo")),
                     "adapters/opencode/wake.py"):
             self.assertIn("launch_records(", (RAIZ / rel).read_text(encoding="utf-8"), rel)
         # El implementation sale de inbox: solo reexporta el del núcleo.
