@@ -4,6 +4,8 @@ Dos candados, ambos unitarios (sin procesos reales): (1) una selección chica
 sobre un árbol con los tests repartidos en subcarpetas NO es suite completa;
 (2) con todo en la raíz el veredicto es idéntico al de la lógica plana de hoy.
 """
+CANDADO_GLOBAL = True
+
 import fnmatch
 import os
 import sys
