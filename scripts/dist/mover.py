@@ -313,7 +313,9 @@ def _ruta_vieja(ctx):
 
 
 def _regla_expr(nodo, ctx, padre):
-    """M2/M3/M4/M7/M8/M9 sobre `nodo`; devuelve True si lo consumió."""
+    """M2/M3/M4 solo sobre el módulo movido; M7/M8/M9 sobre cualquier archivo."""
+    if not ctx.movido:
+        return _regla_global(nodo, ctx)
     # M3 — Path(__file__).resolve().parents[k]
     if isinstance(nodo, ast.Subscript) and isinstance(nodo.value, ast.Attribute) \
             and nodo.value.attr == "parents" and _es_resuelve_path(nodo.value.value) \
@@ -363,13 +365,14 @@ def _regla_expr(nodo, ctx, padre):
         _editar(ctx, nodo, "M4", "__file__", f"str({_ruta_vieja(ctx)})")
         ctx.consumidos.add(id(nodo))
         return True
-    if _es_llamada(nodo, "os.path.abspath") or _es_llamada(nodo, "os.path.realpath"):
+    if (_es_llamada(nodo, "os.path.abspath") or _es_llamada(nodo, "os.path.realpath")) \
+            and _es_archivo(nodo.args[0]):
         ctx.necesita_paths = True
         _editar(ctx, nodo, "M4", _segmento(ctx.texto, nodo), f"str({_ruta_vieja(ctx)})")
         _consume(nodo, ctx)
         return True
-    if _es_llamada(nodo, "os.path.basename") or _es_path_file(nodo) \
-            or _es_resuelve_path(nodo):
+    if (_es_llamada(nodo, "os.path.basename") and _es_archivo(nodo.args[0])) \
+            or _es_path_file(nodo) or _es_resuelve_path(nodo):
         ctx.necesita_paths = True
         destino = _ruta_vieja(ctx) if _es_path_file(nodo) or _es_resuelve_path(nodo) \
             else f"{_ruta_vieja(ctx)}.name"
@@ -382,7 +385,11 @@ def _regla_expr(nodo, ctx, padre):
         _editar(ctx, nodo, "M4", _segmento(ctx.texto, nodo), f"{_ruta_vieja(ctx)}.name")
         _consume(nodo, ctx)
         return True
+    return _regla_global(nodo, ctx)
 
+
+def _regla_global(nodo, ctx):
+    """M7/M8/M9: reglas que aplican a cualquier `.py` del árbol."""
     # M7 — X.__file__ donde X está ligado a un módulo del manifiesto
     if isinstance(nodo, ast.Attribute) and nodo.attr == "__file__" \
             and isinstance(nodo.value, ast.Name) and nodo.value.id in ctx.bindings:
@@ -518,9 +525,9 @@ def _recorrer(nodo, ctx, padre=None):
             and isinstance(nodo.value, ast.Name) \
             and (nodo.value.id in ctx.bindings or nodo.value.id in ctx.tabla):
         _pendiente(ctx, nodo, "D5", _segmento(ctx.texto, nodo))
-    elif isinstance(nodo, ast.Attribute) and _dotted(nodo) == "sys.modules":
+    elif isinstance(nodo, ast.Attribute) and ctx.movido and _dotted(nodo) == "sys.modules":
         _pendiente(ctx, nodo, "D5", _segmento(ctx.texto, nodo))
-    elif isinstance(nodo, ast.If) and _guarda_de_main(nodo, ctx):
+    elif isinstance(nodo, ast.If) and ctx.movido and _guarda_de_main(nodo, ctx):
         if ctx.es_dw or not _main_con_argv(ctx.arbol, ctx.nombre_main):
             _pendiente(ctx, nodo, "D4", _segmento(ctx.texto, nodo))
         elif len(nodo.body) != 1 or not isinstance(nodo.body[0], ast.Expr) \
