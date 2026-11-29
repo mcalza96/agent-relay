@@ -44,20 +44,38 @@ def _propio():
     M-975 (D-49, núcleo primero): el núcleo se carga por ruta, no por nombre.
     Un `import lanzar` pelado resolvería al adapter cuando un test antepone
     `adapters/opencode` al `sys.path`, y el adapter ya no define `propio`
-    (G-1045). El núcleo se registra él solo como `lanzar`; aquí no se inyecta
-    ningún atributo en el adapter.
+    (G-1045). Desde la #693 `scripts/lanzar.py` es un puente: `alias(__name__)`
+    registra el módulo canónico en `sys.modules` pero el objeto local del
+    puente no tiene `propio`. Se resuelven ruta y nombre con
+    `core.paths.script`, igual que `dw/nucleo.lanzar_modulo`, sin pasar por el
+    puente ni depender del orden de import de los tests.
     """
     import importlib.util
+    from core.paths import script as _script
+
     modulo = sys.modules.get("lanzar")
-    if modulo is None or not hasattr(modulo, "propio"):
-        # El adapter se cuelga en ese nombre si un test antepone su carpeta al
-        # sys.path. Solo el núcleo define `propio`; se carga por ruta y queda
-        # registrado bajo el nombre canónico, sin copias paralelas.
-        ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lanzar.py")
-        spec = importlib.util.spec_from_file_location("lanzar", ruta)
+    if modulo is not None and hasattr(modulo, "propio"):
+        return modulo.propio()
+    objetivo = os.path.realpath(str(_script("lanzar")))
+    nombre = "_lanzar_nucleo_por_ruta"
+    for candidato in ("lanzar", nombre):
+        previo = sys.modules.get(candidato)
+        if previo is not None and os.path.realpath(
+                getattr(previo, "__file__", "") or "") == objetivo:
+            modulo = previo
+            break
+    else:
+        spec = importlib.util.spec_from_file_location(nombre, objetivo)
         modulo = importlib.util.module_from_spec(spec)
-        sys.modules["lanzar"] = modulo
-        spec.loader.exec_module(modulo)
+        sys.modules[nombre] = modulo
+        try:
+            spec.loader.exec_module(modulo)
+        except BaseException:
+            sys.modules.pop(nombre, None)
+            raise
+    if not hasattr(modulo, "propio"):
+        raise RuntimeError(
+            f"lanzador canónico {objetivo} no define `propio`; no se puede resolver el harness")
     return modulo.propio()
 
 
