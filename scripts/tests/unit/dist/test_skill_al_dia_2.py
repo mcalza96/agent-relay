@@ -1,3 +1,5 @@
+# --- absorbido desde test_skill_al_dia_2.py (tests y asserts intactos) ---
+
 """Candados SKILL-AL-DIA-2 (capas 2-3): verificar al ejecutar y avisar del texto.
 
 Capa 2: `relay` compara la skill instalada con refs/remotes/origin/main con
@@ -15,15 +17,10 @@ de los imports hermanos y corre tanto desde scripts/tests como desde la raíz
 (`python3 -m unittest scripts.tests.test_skill_al_dia_2`).
 """
 import importlib
-import os
 import sys
 import unittest
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import relay  # noqa: E402
 import skill_al_dia  # noqa: E402

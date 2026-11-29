@@ -19,7 +19,7 @@ from dw import nucleo as dw_nucleo
 from dw import registro as dw_registro
 import worktree_fixture
 from integracion import integracion
-from test_dev_worktree import DevWorktreeFixture
+from dw_fixture import DevWorktreeFixture
 
 SHA = "a" * 40
 SHA2 = "b" * 40

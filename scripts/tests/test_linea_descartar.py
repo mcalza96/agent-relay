@@ -13,7 +13,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from integracion import integracion
-from test_dev_worktree import DevWorktreeFixture
+from dw_fixture import DevWorktreeFixture
 from dw import lineas as dw_lineas, nucleo as dw_nucleo
 import dev_worktree
 import pr_watch
