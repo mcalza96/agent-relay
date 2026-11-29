@@ -642,7 +642,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         sha_b=self.git('rev-parse','HEAD',repo=b['directory'])
         dw_entrega.deliver(str(self.root),b['id'],sha_b,b['directory'])
         data=self.reubicar(b)
-        self.assertEqual(self.git('rev-parse','HEAD~1',repo=b['directory']),worktree_fixture.main_remoto(self.project))
+        self.assertEqual(self.git('rev-parse','HEAD^2',repo=b['directory']),worktree_fixture.main_remoto(self.project))
         self.assertEqual(data['reubicada'][0]['desde'],sha_b)
         self.assertEqual(self.reubicar(b),data)
         sha_c=self.commit(c,'versión C')
@@ -664,7 +664,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         sha_b=self.commit_archivo(b,'otro.txt','B\n')
         dw_entrega.deliver(str(self.root),b['id'],sha_b,b['directory'])
         self.reubicar(b)
-        self.assertEqual(self.rev('HEAD~1',entry=b),self.rev('refs/remotes/origin/main'))
+        self.assertEqual(self.rev('HEAD^2',entry=b),self.rev('refs/remotes/origin/main'))
 
     def test_reubicar_exige_dev_terminado(self):
         a, _ = self.prefijo_entregado()
