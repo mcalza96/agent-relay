@@ -189,8 +189,8 @@ class FronteraTest(unittest.TestCase):
         with temp:
             (raiz / "scripts" / "lector_nuevo.py").write_text(
                 "LOG = '.lanzar/log'\nRECIBO = '.lanzar/x.delivery'\n", encoding="utf-8")
-            (raiz / "scripts" / "dw").mkdir()
-            (raiz / "scripts" / "dw" / "nucleo.py").write_text(
+            (raiz / "scripts" / "core").mkdir()
+            (raiz / "scripts" / "core" / "paths.py").write_text(
                 "LOG = '.lanzar/log'\n", encoding="utf-8")
             (raiz / "scripts" / "lanzar.py").write_text(
                 "LOG = '.lanzar/log'\n", encoding="utf-8")
@@ -201,7 +201,7 @@ class FronteraTest(unittest.TestCase):
                 "sid = h.lanzar(pedido)\nsid = p.lanzar_proceso(pedido)\n", encoding="utf-8")
             v = frontera.violaciones(raiz)
             self.assertIn(("R7", "scripts/lector_nuevo.py", "2"), v)
-            exentos = ("scripts/dw/nucleo.py", "scripts/lanzar.py",
+            exentos = ("scripts/core/paths.py", "scripts/lanzar.py",
                        "scripts/tests/test_fixture.py", "scripts/metodo.py")
             self.assertFalse(any(r == "R7" and p in exentos for r, p, _ in v))
 
