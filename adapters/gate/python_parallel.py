@@ -21,6 +21,11 @@ import tomllib
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+SCRIPTS = os.path.join(RAIZ, "scripts")
+if SCRIPTS not in sys.path:
+    sys.path.insert(0, SCRIPTS)
+
 VENTANA_DURACIONES = 5
 TOPE_WORKER_S = 300
 DURACIONES_NOMBRE = "duraciones-tests.jsonl"
@@ -31,7 +36,7 @@ def config() -> dict:
     """Config del proyecto leída del checkout, sin rutas privadas inventadas."""
     for nombre in (".scrum.toml", "scrum.toml"):
         try:
-            with open(os.path.join(os.getcwd(), nombre), "rb") as f:
+            with open(os.path.join(RAIZ, nombre), "rb") as f:
                 datos = tomllib.load(f)
         except (OSError, tomllib.TOMLDecodeError):
             continue
@@ -261,7 +266,7 @@ try:
 except Exception:
     pass
 import unittest
-import suite_paralela as nucleo
+import python_parallel as nucleo
 # El paquete de tests registra los presupuestos en su __init__.
 try:
     importlib.import_module(os.path.basename(tests))
@@ -455,12 +460,8 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="suite_paralela")
     parser.add_argument("--junit")
     parser.add_argument("--workers", default="3")
-    parser.add_argument("--auto", action="store_true", help="imprime el N del núcleo de carga")
     parser.add_argument("resto", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
-    if args.auto:
-        print(workers_auto())
-        return 0
     if not args.junit:
         print("suite_paralela: falta --junit", file=sys.stderr)
         return 2

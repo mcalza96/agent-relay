@@ -197,18 +197,18 @@ def _correr(argv: list, suite=None) -> int:
     return 0 if resultado.wasSuccessful() else 1
 
 
-# El reparto y el JUnit son del núcleo (scripts/suite_paralela.py): el adapter
-# solo resuelve el N y delega el lanzamiento de intérpretes.
+# El reparto y el JUnit viven en python_parallel.py, junto a este adapter: el
+# adapter solo resuelve el N con el comando del núcleo (`carga.py workers`).
 def _ruta_nucleo() -> str:
-    raiz = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    return os.path.join(raiz, "scripts", "suite_paralela.py")
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "python_parallel.py")
 
 
 def _resolver_workers(valor: str) -> int:
     """`auto` lo decide el núcleo de carga; un entero, él mismo. Nunca < 1."""
     if valor == "auto":
         try:
-            hecho = subprocess.run([sys.executable, _ruta_nucleo(), "--auto"],
+            raiz = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+            hecho = subprocess.run([sys.executable, os.path.join(raiz, "scripts", "carga.py"), "workers"],
                                    cwd=os.getcwd(), capture_output=True, text=True, timeout=15)
             numero = int(hecho.stdout.strip())
         except (OSError, ValueError, subprocess.SubprocessError):

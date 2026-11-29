@@ -15,14 +15,15 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[2]
-for _ruta in (str(RAIZ), str(RAIZ / "scripts"), str(Path(__file__).resolve().parent)):
+for _ruta in (str(RAIZ), str(RAIZ / "scripts"), str(Path(__file__).resolve().parent),
+              str(RAIZ / "adapters" / "gate")):
     if _ruta not in sys.path:
         sys.path.insert(0, _ruta)
 
 from integracion import integracion
 from worktree_fixture import lento
 import carga
-import suite_paralela as nucleo
+import python_parallel as nucleo
 
 ADAPTER = RAIZ / "adapters" / "gate" / "python_unittest.py"
 DW = RAIZ / "scripts" / "tests" / "test_dev_worktree.py"
@@ -106,6 +107,26 @@ class RepartoTest(unittest.TestCase):
         fuente = DW.read_text(encoding="utf-8")
         self.assertNotIn("_SuiteParalela", fuente)
         self.assertNotIn("def load_tests(", fuente)
+
+
+class FronteraNucleoTest(unittest.TestCase):
+    def test_scripts_no_reparte_unittest(self):
+        # SUITE-PARALELA-AL-ADAPTER: el reparto vive en adapters/gate/python_parallel.py;
+        # en el núcleo solo queda el comando que da N.
+        import ast
+        hallados = []
+        for ruta in sorted((RAIZ / "scripts").rglob("*.py")):
+            if "tests" in ruta.relative_to(RAIZ).parts:
+                continue
+            arbol = ast.parse(ruta.read_text(encoding="utf-8"))
+            if any((isinstance(n, ast.Import)
+                    and any(a.name.split(".")[0] == "unittest" for a in n.names))
+                   or (isinstance(n, ast.ImportFrom)
+                       and (n.module or "").split(".")[0] == "unittest")
+                   for n in ast.walk(arbol)):
+                hallados.append(str(ruta.relative_to(RAIZ)))
+        self.assertEqual(hallados, [],
+                         "scripts/ no debe importar unittest para repartir: " + ", ".join(hallados))
 
 
 class CargaWorkersTest(unittest.TestCase):
