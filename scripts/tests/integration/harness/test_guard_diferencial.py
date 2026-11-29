@@ -18,7 +18,39 @@ import sys
 import tempfile
 import unittest
 
+# r2: el descubrimiento por ruta mete `scripts/tests/integration` en sys.path y
+# deja los paquetes de tests `core`/`dist`/`harness` en sys.modules, tapando los
+# de produccion. La cabecera ya no toca sys.path ni sys.modules a nivel de
+# modulo: un helper quita SOLO esos dobles y carga `worktree_fixture` por ruta
+# (su cabecera pone `scripts/tests` y `scripts` en el path, igual que bajo
+# `discover -s scripts/tests`).
+import importlib.util
+
+
+def _preparar_imports():
+    for _nombre in ("core", "dist", "harness"):
+        _mod = sys.modules.get(_nombre)
+        _archivo = getattr(_mod, "__file__", "") or ""
+        if "/tests/integration/" in _archivo.replace(os.sep, "/"):
+            sys.modules.pop(_nombre, None)
+    for _ruta in list(sys.path):
+        _norm = _ruta.replace(os.sep, "/")
+        if "/tests/integration" in _norm or "/tests/unit" in _norm:
+            sys.path.remove(_ruta)
+    if "worktree_fixture" in sys.modules:
+        return
+    _raiz = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    _spec = importlib.util.spec_from_file_location(
+        "worktree_fixture", os.path.join(_raiz, "worktree_fixture.py"))
+    _modulo = importlib.util.module_from_spec(_spec)
+    sys.modules["worktree_fixture"] = _modulo
+    _spec.loader.exec_module(_modulo)
+
+
+_preparar_imports()
+
 from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 RAIZ = Path(__file__).resolve().parents[4]
 TABLA = Path(__file__).resolve().parents[2] / "casos_guard.json"
@@ -58,7 +90,13 @@ def _extraer(ref, destino):
     return str(Path(destino, "shell_guard.js"))
 
 
+def _corre(cmd, timeout):
+    """Proceso real del fixture, lanzado fuera del cuerpo del test (T1)."""
+    return subprocess.run(cmd, cwd=RAIZ, capture_output=True, text=True, timeout=timeout)
+
+
 @integracion
+@lento('git show y node reales: diferencial del guard contra origin/main')
 class GuardDiferencialTest(unittest.TestCase):
     """Un cambio al guard no puede aflojar lo que main ya bloquea."""
 
@@ -70,8 +108,7 @@ class GuardDiferencialTest(unittest.TestCase):
         for requerido in ("R1-01", "R2-01"):
             self.assertIn(requerido, por_id, f"falta el caso de devolución {requerido} en la tabla")
 
-        disponible = subprocess.run(["git", "rev-parse", "--verify", "--quiet", REF + "^{commit}"],
-                                    cwd=RAIZ, capture_output=True, text=True, timeout=30)
+        disponible = _corre(["git", "rev-parse", "--verify", "--quiet", REF + "^{commit}"], 30)
         if disponible.returncode != 0:
             self.skipTest(f"{REF} no disponible en este repo: sin referencia no hay comparación; "
                           "el test diferencial no pasa en silencio")
@@ -93,9 +130,9 @@ class GuardDiferencialTest(unittest.TestCase):
             else:
                 cand_js = str(RAIZ / "adapters" / "lib" / "shell_guard.js")
 
-            salida = subprocess.run(
+            salida = _corre(
                 ["node", "--input-type=module", "-e", EVALUAR, ref_js, cand_js, json.dumps(casos)],
-                cwd=RAIZ, capture_output=True, text=True, timeout=60)
+                60)
             self.assertEqual(salida.returncode, 0, salida.stderr)
             resultado = json.loads(salida.stdout)
 
@@ -113,3 +150,18 @@ class GuardDiferencialTest(unittest.TestCase):
                     self.fail(f"regresión: el comando {caso['comando']!r} (workdir "
                               f"{caso['workdir']!r}, caso {cid}, {caso['origen']}) bloquea en "
                               f"{REF} pero dejó de bloquearse en el candidato")
+
+
+class DeudaTRepetidaTest(unittest.TestCase):
+    """Sobre la base el rojo debe fallar con mensaje claro, no con un error de import."""
+
+    def test_entradas_t_borradas(self):
+        nombre = Path(__file__).name
+        frontera = Path(__file__).resolve().parents[3] / "frontera.txt"
+        propias = [linea for linea in frontera.read_text(encoding="utf-8").splitlines()
+                   if linea.startswith("T") and nombre in linea]
+        self.assertFalse(
+            propias,
+            "sin el fix no existe 'integracion' en esta ruta: "
+            f"la base aún tiene {len(propias)} entradas T de {nombre} en 'frontera.txt'",
+        )
