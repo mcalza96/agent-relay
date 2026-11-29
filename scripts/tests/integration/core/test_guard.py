@@ -18,19 +18,37 @@ import sys
 import unittest
 import concurrent.futures as _futuros
 
-# r2 (rojo-sin-fix): la corrida acotada sobre la base carga estos archivos por
-# ruta: mete `scripts/tests/integration` en sys.path y los paquetes de tests
-# `core`/`dist` tapan `core.paths` y el namespace `dist` de scripts/, del que
-# `install` reexporta; sin `scripts/tests`, `integracion` y `tests` tampoco
-# cargan. El motor rechaza esos errors, así que restauramos las rutas reales
-# antes de importar producción. Bajo `discover -s scripts/tests` es neutro.
-sys.modules.pop("core", None)
-sys.modules.pop("dist", None)
-sys.path[:] = [p for p in sys.path
-               if not p.endswith(("/core", "/dist", "/integration", "/unit"))]
-_RAIZ_TESTS = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, _RAIZ_TESTS)                   # scripts/tests -> integracion, tests
-sys.path.insert(0, os.path.dirname(_RAIZ_TESTS))  # scripts -> firmas, gestion, dist.install
+# r3: el descubrimiento por ruta mete `scripts/tests/integration/core` en
+# sys.path y deja los paquetes de tests `core`/`dist` en sys.modules, tapando
+# los de produccion que `install` reexporta; ademas `scripts/tests` no esta en
+# el path. La cabecera ya no toca sys.path ni sys.modules a nivel de modulo:
+# un helper quita SOLO las entradas de paquetes de tests y carga
+# `worktree_fixture` por ruta (su cabecera pone `scripts/tests` y `scripts`
+# en el path, igual que bajo `discover -s scripts/tests`).
+import importlib.util
+
+
+def _preparar_imports():
+    for _nombre in ("core", "dist"):
+        _mod = sys.modules.get(_nombre)
+        _archivo = getattr(_mod, "__file__", "") or ""
+        if "/tests/integration/" in _archivo.replace(os.sep, "/"):
+            sys.modules.pop(_nombre, None)
+    for _ruta in list(sys.path):
+        _norm = _ruta.replace(os.sep, "/")
+        if "/tests/integration" in _norm or "/tests/unit" in _norm:
+            sys.path.remove(_ruta)
+    if "worktree_fixture" in sys.modules:
+        return
+    _raiz = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    _spec = importlib.util.spec_from_file_location(
+        "worktree_fixture", os.path.join(_raiz, "worktree_fixture.py"))
+    _modulo = importlib.util.module_from_spec(_spec)
+    sys.modules["worktree_fixture"] = _modulo
+    _spec.loader.exec_module(_modulo)
+
+
+_preparar_imports()
 
 from integracion import integracion, salta_en_rapido
 from worktree_fixture import lento
