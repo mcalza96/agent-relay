@@ -33,6 +33,7 @@ sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import carga  # noqa: E402
 import inbox  # noqa: E402
 import arbol_real  # noqa: E402
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 CAMPOS = ("ts", "buzon", "carga_1m", "carga_5m", "carga_15m", "ncpu",
           "mem_total_mb", "mem_libre_mb", "mem_recuperable_mb",
@@ -127,7 +128,7 @@ class RegistroTest(unittest.TestCase):
 
 class FuenteLimpiaTest(unittest.TestCase):
     def test_nucleo_nuevo_sin_nombres_de_harness(self):
-        ruta = os.path.join(HERE, "..", "carga.py")
+        ruta = script("carga")
         self.assertEqual([v for v in arbol_real.violaciones_reales()
                           if v[0] == "R2" and v[1] == "scripts/carga.py"], [])
         with open(ruta, encoding="utf-8") as f:

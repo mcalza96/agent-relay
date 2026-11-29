@@ -22,6 +22,7 @@ import inbox  # noqa: E402
 import ruteo  # noqa: E402
 from dw import aprobaciones  # noqa: E402
 from dw import nucleo as dw_nucleo  # noqa: E402
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 
 class RuteoBase(unittest.TestCase):
@@ -152,7 +153,7 @@ class Candados(RuteoBase):
                      pm="PM-x", ticket="T-1")
         self.assertEqual(len(self.filas("PM-x")), 1)
         self.assertEqual(self.filas("PO"), [])
-        fuente = Path(os.path.join(SCRIPTS, "lanzar.py")).read_text(encoding="utf-8")
+        fuente = script("lanzar").read_text(encoding="utf-8")
         self.assertIn('ruteo.enviar(root, "resultado", "lanzador", aviso, pm=pm, ticket=ticket)',
                       fuente)
 

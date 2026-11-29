@@ -15,7 +15,7 @@ R5 scripts/dw/gate.py:1154  # ESTRUCTURA-CORTE-GATE
 R5 scripts/dw/registro.py:955  # REFACTOR-NO-CRECE
 R5 scripts/gate_cola.py:917  # REFACTOR-NO-CRECE
 R5 scripts/inbox.py:1651  # ESTRUCTURA-CORTE-DREAM-INBOX
-R5 scripts/lanzar.py:922  # REFACTOR-NO-CRECE
+R5 scripts/launcher/launch.py:922  # REFACTOR-NO-CRECE
 T1 scripts/tests/test_acelerar_despertar.py::DespertarParaleloTest.test_gate_anidado_no_redespierta_load_tests_bajo_discover  # TESTS-TRINQUETE
 T1 scripts/tests/test_buzon_huerfano.py::GestionEnRepoHermanoTest.test_deteccion_comun_ve_el_repo_de_la_app  # TESTS-TRINQUETE
 T1 scripts/tests/test_cal29_done.py::Cal29VerificaDoneTest.test_reap_en_seco_no_avisa_ni_escribe_aunque_haya_dev_terminado  # TESTS-TRINQUETE

@@ -30,6 +30,7 @@ from pathlib import Path
 from unittest import mock
 
 from integracion import integracion
+from core.paths import script  # fuente real del módulo movido
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.abspath(os.path.join(HERE, ".."))
@@ -63,7 +64,7 @@ SONDA_NUCLEO = """
 import importlib.util, json, os, sys
 sys.path.insert(0, {scripts!r})
 spec = importlib.util.spec_from_file_location(
-    "lanzar_nucleo", os.path.join({scripts!r}, "lanzar.py"))
+    "lanzar_nucleo", {ruta_nucleo!r})
 nucleo = importlib.util.module_from_spec(spec)
 sys.modules["lanzar_nucleo"] = nucleo
 spec.loader.exec_module(nucleo)
@@ -112,6 +113,7 @@ class TickModuloUnico(unittest.TestCase):
         con.commit()
         con.close()
         sonda = SONDA_NUCLEO.format(scripts=SCRIPTS,
+                                   ruta_nucleo=str(script("lanzar")),
                                    entrada=os.path.join(tmp.name, "entrada.json"),
                                    root=root, db=db)
         with tempfile.TemporaryDirectory() as cwd:

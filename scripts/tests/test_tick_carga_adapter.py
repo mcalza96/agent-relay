@@ -15,6 +15,7 @@ from unittest import mock
 
 SCRIPTS = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, SCRIPTS)
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 
 class TickSinAdapterTest(unittest.TestCase):
@@ -22,7 +23,7 @@ class TickSinAdapterTest(unittest.TestCase):
         with mock.patch.dict(sys.modules), tempfile.TemporaryDirectory() as root:
             for nombre in ("lanzar", "lanzar_nucleo"):
                 sys.modules.pop(nombre, None)
-            spec = importlib.util.spec_from_file_location("lanzar", os.path.join(SCRIPTS, "lanzar.py"))
+            spec = importlib.util.spec_from_file_location("lanzar", script("lanzar"))
             nucleo = sys.modules["lanzar"] = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(nucleo)
             self.assertFalse(hasattr(nucleo, "_reconcile_claims"))

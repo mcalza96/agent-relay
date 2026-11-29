@@ -18,6 +18,7 @@ REPO = SCRIPTS.parent
 sys.path.insert(0, str(SCRIPTS))
 
 import core.paths  # noqa: E402
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 import lanzar  # noqa: E402
 
 
@@ -68,7 +69,7 @@ class ColaRutaEnCore(unittest.TestCase):
         self.assertEqual(lanzar.TICK_LOCK, core.paths.TICK_LOCK)
 
     def test_lectores_de_ruta_no_importan_lanzar(self):
-        for nombre in ("tick_plazo.py", "archivar.py", "observa.py",
+        for nombre in (script("tick_plazo"), "archivar.py", "observa.py",
                        "pulso.py", "vigilar.py"):
             with self.subTest(nombre=nombre):
                 self.assertFalse(_importa_qdir_de_lanzar(_arbol(SCRIPTS / nombre)))

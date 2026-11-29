@@ -26,6 +26,7 @@ sys.path.insert(0, SCRIPTS)
 
 import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 NOMBRES = ("agent", "portafolio", "costos")
 
@@ -136,7 +137,7 @@ class CupoMaquinaTest(unittest.TestCase):
 
     def test_lanzables_y_lanzar_consumen_puede_lanzar(self):
         raiz = Path(SCRIPTS).resolve()
-        for nombre in ("lanzables.py", "lanzar.py"):
+        for nombre in ("lanzables.py", script("lanzar")):
             arbol = ast.parse((raiz / nombre).read_text(encoding="utf-8"))
             llamadas = [n for n in ast.walk(arbol)
                         if isinstance(n, ast.Call)

@@ -26,6 +26,7 @@ RAIZ = Path(HERE).resolve().parents[1]
 sys.path.insert(0, str(RAIZ / "scripts"))
 import inbox  # noqa: E402
 import pulso  # noqa: E402
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 import registros  # noqa: E402
 import wake_nucleo  # noqa: E402
 
@@ -41,10 +42,10 @@ PRODUCTORES = {
     ("gates", "rojo-sin-fix"): ("dw/gate.py", "_fila_rojo", '"rojo-sin-fix"'),
     ("gates", "mergear-total"): ("dw/gate.py", "_registrar_total", '"mergear-total"'),
     ("metricas", None): ("archivo_sesiones.py", "archivar", '"metricas.jsonl"'),
-    ("costo-fondo", None): ("costo_fondo.py", "anotar", "ruta(root)"),
-    ("carga", None): ("carga.py", "registrar", "ruta(root)"),
+    ("costo-fondo", None): (script("costo_fondo"), "anotar", "ruta(root)"),
+    ("carga", None): (script("carga"), "registrar", "ruta(root)"),
     ("wakes", None): ("despertar_nucleo.py", "registrar", "ruta_log(root)"),
-    ("ticks", None): ("lanzar.py", "_tick_skip", "TICK_LOG"),
+    ("ticks", None): (script("lanzar"), "_tick_skip", "TICK_LOG"),
 }
 ESCRITURA = ("_registrar_gate", "_append_atomico", "open", "gate")
 
