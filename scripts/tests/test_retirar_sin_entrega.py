@@ -182,6 +182,24 @@ class DescartarSinReciboTest(_BaseTemporal):
         self.assertEqual((guardado["status"], guardado["motivo"]),
                          ("descartado", "dev muerto sin entregar"))
 
+    def test_stub_lanzado_sin_commit_retira_como_sin_recibo(self):
+        # Stub huérfano de lanzamiento: sin commit, sin campos de entrega; sesión muerta.
+        self._recibo().write_text(json.dumps({"id": self.ID, "status": "lanzado",
+                                              "session": "ses_x"}))
+        with mock.patch.object(dw_entrega, "abort", wraps=dw_entrega.abort) as abort:
+            resultado = dw_cierre.descartar(
+                self.root, self.ID, "detenido antes de entregar", "db")
+        abort.assert_called_once_with(self.root, self.ID, "detenido antes de entregar", "db")
+        self.assertEqual((resultado["status"], resultado["motivo"]),
+                         ("descartado", "detenido antes de entregar"))
+        self.assertTrue(resultado["fecha"])
+        self.assertFalse(os.path.exists(self.workdir))
+        with self.assertRaises(subprocess.CalledProcessError):
+            _git(self.project, "rev-parse", "--verify", f"refs/heads/dev/{self.ID}")
+        guardado = json.loads(self._recibo().read_text())
+        self.assertEqual((guardado["status"], guardado["motivo"]),
+                         ("descartado", "detenido antes de entregar"))
+
     def test_sin_recibo_es_idempotente(self):
         primero = dw_cierre.descartar(self.root, self.ID, "dev muerto", "db")
         with mock.patch.object(dw_entrega, "abort",
@@ -233,6 +251,31 @@ class DescartarSinReciboTest(_BaseTemporal):
         revertir.assert_called_once_with(self.root, entry, "cerrado sin merge")
         abort.assert_called_once_with(self.root, self.ID, "no va", "db")
         self.assertEqual(resultado["status"], "descartado")
+
+
+class DescartarReciboConCommitTest(_BaseTemporal):
+    """Con commit la comparación de campos sigue intacta: delivered y superseded."""
+
+    ID = "T-9--PM-test--001"
+
+    def test_recibo_con_commit_no_se_confunde_con_stub(self):
+        entry = {"id": self.ID, "project": "/app", "ticket": "T-9", "pm": "PM-test",
+                 "session": "ses_x", "gestion": self.root, "directory": "/wt",
+                 "branch": f"dev/{self.ID}", "base": "0" * 40}
+        path = Path(self.root, ".lanzar", f"{self.ID}.delivery")
+        for status in ("delivered", "superseded"):
+            with self.subTest(status=status):
+                # commit presente + campo distinto: debe seguir rechazando por comparación.
+                recibo = dict(entry, status=status, commit="c" * 40,
+                              branch="dev/otra")
+                path.write_text(json.dumps(recibo))
+                with mock.patch.object(dw_cierre, "_entry", return_value=entry), \
+                     mock.patch.object(dw_cierre, "receipt", return_value=path), \
+                     mock.patch.object(dw_entrega, "abort") as abort:
+                    with self.assertRaisesRegex(ValueError, "la entrega no corresponde al lanzamiento"):
+                        dw_cierre.descartar(self.root, self.ID, "no va", "db")
+                abort.assert_not_called()
+                self.assertEqual(json.loads(path.read_text()), recibo)
 
 
 if __name__ == "__main__":

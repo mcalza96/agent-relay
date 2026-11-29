@@ -668,10 +668,18 @@ def _descartar_pendiente(root: str, request_id: str, motivo: str) -> dict:
     return data
 
 
+def _es_stub_lanzado(path: Path) -> bool:
+    """El `.delivery` de lanzamiento (sin commit) no es una entrega: RECIBO-LANZADO."""
+    if not path.exists():
+        return False
+    data = json.loads(path.read_text())
+    return data.get("status") == "lanzado" and not data.get("commit")
+
+
 def descartar(root: str, request_id: str, motivo: str, db_path: str, detener: bool = False) -> dict:
     """Retira pedido no integrado: apaga preview, retira worktree y rama forzados, marca
-    descartado (idempotente). Sin recibo delega en `entrega.abort`; sin lanzamiento pasa a
-    `.discarded` con su motivo.
+    descartado (idempotente). Sin recibo (ni stub de lanzamiento) delega en
+    `entrega.abort`; sin lanzamiento pasa a `.discarded` con su motivo.
     """
     import inbox
     from datetime import datetime
@@ -686,7 +694,12 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str, detener: bo
             if str(exc) != "pedido sin lanzamiento único registrado":
                 raise
             return _descartar_pendiente(root, request_id, motivo)
-        if not receipt(root, request_id).exists():
+        path = receipt(root, request_id)
+        if _es_stub_lanzado(path):
+            # Stub sin commit: se retira bajo el candado para que `abort` lo vea
+            # como pedido sin recibo (abort rechaza cualquier `.delivery` presente).
+            path.unlink()
+        if not path.exists():
             # Sin recibo: LINEA-REVERT y abort fuera del candado (abort toma launch_lock propio).
             _revertir_integra(root, entry, "cerrado sin merge")
             delegar = True
