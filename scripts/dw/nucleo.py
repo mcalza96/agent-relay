@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 
+from core.paths import QUEUE_DIRNAME
 import harness as puerto  # CIERRE: única fuente de la ruta de adapters
 
 
@@ -263,7 +264,7 @@ def _binding(root: str, project: str) -> str:
 
 
 
-LANZAR_DIR = ".lanzar"   # única definición del directorio de la cola de lanzamientos
+LANZAR_DIR = QUEUE_DIRNAME   # alias local del directorio de la cola (dueño: core.paths)
 
 
 def receipt(root: str, request_id: str) -> Path:
@@ -271,7 +272,7 @@ def receipt(root: str, request_id: str) -> Path:
 
 
 def launch_records(root: str) -> list[dict]:
-    """Único lector de `inbox/.lanzar/log`: la línea rota se salta.
+    """Único lector del log de la cola de lanzamientos: la línea rota se salta.
 
     Acepta el buzón o la gestión. PODA-LANZAR decide qué líneas se archivan
     junto con su recibo; este lector no cambia esa política. El log NO entra al
@@ -304,15 +305,15 @@ FINAL = SIN_ENTREGA | {"closed"}
 
 
 def recibos(root: str, ilegibles: list | None = None):
-    """Único lector de `inbox/.lanzar/*.delivery`: (id, datos, ruta) por recibo legible.
+    """Único lector de los recibos de la cola de lanzamientos: (id, datos, ruta) por recibo legible.
 
-    PODA-LANZAR mueve los recibos terminales a `.lanzar/archivo/AAAA-MM/`: el
+    PODA-LANZAR mueve los recibos terminales al archivo mensual (`AAAA-MM`) de la cola: el
     lector único decide mirar también el archivo, así el estado derivado no
     cambia por podar. `ilegibles`, si se pasa, recibe las rutas que no se
     pudieron interpretar: el lector decide quién entrega, pero no calla el
     recibo roto.
     """
-    vivos = Path(root) / ".lanzar"
+    vivos = Path(root) / QUEUE_DIRNAME
     rutas = list(vivos.glob("*.delivery")) + list((vivos / "archivo").rglob("*.delivery"))
     for path in sorted(set(rutas)):
         try:
@@ -328,7 +329,7 @@ def recibos(root: str, ilegibles: list | None = None):
 
 
 class IndiceRecibos:
-    """Una lectura de `.lanzar/log` y de los `*.delivery`, indexada por ticket.
+    """Una lectura del log y de los recibos de la cola de lanzamientos, indexada por ticket.
 
     `recibos()` sigue siendo el único lector de archivos: esto solo recorre su
     resultado una vez y lo reparte por ticket. `entregas_de` devuelve la misma
@@ -393,7 +394,7 @@ def _proyectos_del_buzon(root: str) -> list[str]:
         _agrega(record.get("project"))
     for _, datos, _ in recibos(root):
         _agrega(datos.get("project"))
-    for path in sorted((Path(root) / ".lanzar").glob("*.json")):
+    for path in sorted((Path(root) / QUEUE_DIRNAME).glob("*.json")):
         try:
             _agrega(json.loads(path.read_text()).get("project"))
         except (OSError, ValueError):

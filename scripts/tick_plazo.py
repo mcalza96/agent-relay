@@ -10,6 +10,7 @@ import json
 import os
 
 import consumidor
+from core.paths import queue_dir  # COLA-RUTA-EN-CORE: la ruta de la cola es capa 0
 
 # El arriendo va junto al candado de lanzamientos en la cola; el mismo path que
 # deriva `consumidor.ruta_plazo` cuando el evento pasa ese candado.
@@ -17,8 +18,7 @@ TICK_PLAZO = "lanzar.plazo"
 
 
 def _ruta_arriendo(root: str) -> str:
-    from lanzar import qdir_of  # único punto que arma la ruta de la cola
-    return os.path.join(qdir_of(root), TICK_PLAZO)
+    return os.path.join(queue_dir(root), TICK_PLAZO)
 
 
 def _tick_plazo_s() -> float:

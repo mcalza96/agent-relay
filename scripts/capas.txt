@@ -1,5 +1,4 @@
 C1 board/archive -> gate/boundary  # ESTRUCTURA-BASE
-C1 board/archive -> launcher/launch  # ESTRUCTURA-BASE
 C1 board/archive -> worktree/state  # ESTRUCTURA-BASE
 C1 board/focus -> cli/relay  # ESTRUCTURA-BASE
 C1 board/launchable -> cli/relay  # ESTRUCTURA-BASE
@@ -24,7 +23,6 @@ C1 core/consumer -> launcher/launch  # ESTRUCTURA-BASE
 C1 core/consumer -> wakeup/wake  # ESTRUCTURA-BASE
 C1 core/projects -> cli/relay  # ESTRUCTURA-BASE
 C1 core/projects -> dist/install  # ESTRUCTURA-BASE
-C1 core/projects -> launcher/launch  # ESTRUCTURA-BASE
 C1 core/projects -> mailbox/mailbox  # ESTRUCTURA-BASE
 C1 core/receipt_contract -> gate/runner  # ESTRUCTURA-BASE
 C1 core/records -> worktree/state  # ESTRUCTURA-BASE
@@ -40,7 +38,6 @@ C1 launcher/dev_drainer -> sweep/watch  # ESTRUCTURA-BASE
 C1 launcher/launch -> cli/dev_worktree  # ESTRUCTURA-BASE
 C1 launcher/launch -> cli/relay  # ESTRUCTURA-BASE
 C1 mailbox/mailbox -> gate/queue  # ESTRUCTURA-BASE
-C1 mailbox/mailbox -> launcher/launch  # ESTRUCTURA-BASE
 C1 mailbox/mailbox -> sweep/sweep  # ESTRUCTURA-BASE
 C1 mailbox/mailbox -> wakeup/fresh_service  # ESTRUCTURA-BASE
 C1 mailbox/mailbox -> wakeup/sessions  # ESTRUCTURA-BASE

@@ -41,6 +41,7 @@ import wake_nucleo  # noqa: E402
 import tick_plazo  # noqa: E402
 from tick_plazo import _json_acotado  # noqa: E402,F401  (lo usa el adapter vía núcleo)
 from dw.transicion import transicionar  # noqa: E402
+from core.paths import TICK_LOCK, queue_dir as qdir_of  # noqa: E402 (COLA-RUTA-EN-CORE)
 
 # TICK-MODULO-UNICO: el núcleo se registra como `lanzar` para que cualquier
 # nombre de carga vea esta copia y no aparezca otra sin configurar.
@@ -76,10 +77,6 @@ def _dev_config(project: str | None = None) -> tuple[str, str | None]:
     harness, modelo = roles.harness_modelo("dev", project)
     defecto = propio(project)
     return harness or defecto, modelo
-
-
-def qdir_of(root: str) -> str:
-    return os.path.join(root, ".lanzar")
 
 
 def log_path(root: str) -> str:
@@ -621,7 +618,6 @@ def _reap_failed(root: str, db_path: str | None = None) -> None:
             pass
 
 
-TICK_LOCK = "lanzar.lock"  # ahora es el candado del consumidor de la primitiva
 TICK_LOG = "tick.log"
 
 # LANZAR-AUTO: apagado de emergencia del lanzamiento automático. Con este

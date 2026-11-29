@@ -25,6 +25,7 @@ import firmas
 import pulso
 import registros
 from dw.nucleo import recibos as leer_recibos
+from core.paths import queue_dir  # COLA-RUTA-EN-CORE: la ruta de la cola es capa 0
 
 # PULSO-CONTRATO: la clasificación del gate vive solo en `pulso`; acá se
 # importa para no romper los llamadores de `gates_resumen`/`observa_gates`.
@@ -691,8 +692,7 @@ def _blocked_edades(gestion, ahora=None):
     """Antigüedad (h) de los `*.blocked` de la cola de `inbox` por `ts` (o mtime)."""
     ahora = ahora if ahora is not None else datetime.datetime.now().astimezone().timestamp()
     edades = []
-    from lanzar import qdir_of  # único punto que arma la ruta de la cola
-    for path in glob.glob(os.path.join(qdir_of(os.path.join(gestion, "inbox")), "*.blocked")):
+    for path in glob.glob(os.path.join(queue_dir(os.path.join(gestion, "inbox")), "*.blocked")):
         ts = None
         try:
             with open(path, encoding="utf-8") as f:
