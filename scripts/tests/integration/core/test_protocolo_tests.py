@@ -10,11 +10,8 @@ import subprocess
 import sys
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../.."))
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../.."))
-
-import tests  # noqa: E402
-from integracion import integracion  # noqa: E402
+import tests
+from integracion import integracion
 
 TOPE_PERMITIDOS = 3  # censo de entrada 2026-11-20; solo baja
 

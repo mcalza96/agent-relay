@@ -24,10 +24,8 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent.parent.parent  # raíz del checkout bajo prueba
-sys.path.insert(0, str(HERE.parent.parent))
-sys.path.insert(0, str(HERE.parent.parent.parent))
 
-from integracion import salta_en_rapido  # noqa: E402
+from integracion import salta_en_rapido
 
 # Ejecuta el chokepoint también con discovery por -p de este módulo (sin
 # test_00_aisla_candado.py, `scripts/tests/__init__.py` no se importaría).

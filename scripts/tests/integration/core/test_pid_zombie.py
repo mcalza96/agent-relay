@@ -13,11 +13,9 @@ from pathlib import Path
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.join(HERE, "../../.."))
 
-from integracion import integracion  # noqa: E402
-from core.paths import script  # noqa: E402 -- fuente real del módulo movido
+from integracion import integracion
+from core.paths import script  # fuente real del módulo movido
 
 # Sobre main (sin el módulo nuevo) cae a la copia vieja: el rojo es por el
 # zombie, no por un ImportError del módulo que agrega este ticket.

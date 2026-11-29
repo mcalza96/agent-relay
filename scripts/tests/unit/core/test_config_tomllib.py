@@ -12,10 +12,9 @@ import tempfile
 import tomllib
 import unittest
 
-SCRIPTS = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-sys.path.insert(0, SCRIPTS)
-import gestion  # noqa: E402
+import gestion
 
+SCRIPTS = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 GESTION_PY = os.path.join(SCRIPTS, "gestion.py")
 CLAVES_CONFIG = ("gestion", "gate", "preview_env", "relay", "modelo", "asistente_dueno")
 

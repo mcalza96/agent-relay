@@ -21,12 +21,8 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(__file__)
-SCRIPTS = os.path.join(HERE, "../../..")
-ADAPTERS = os.path.join(HERE, "../../../../adapters")
-sys.path.insert(0, SCRIPTS)
-sys.path.insert(0, os.path.join(ADAPTERS, "opencode"))
-from integracion import integracion  # noqa: E402
-import firmas  # noqa: E402
+from integracion import integracion
+import firmas
 
 GUARD = os.path.abspath(os.path.join(HERE, "../../../../adapters/opencode/guard.js"))
 

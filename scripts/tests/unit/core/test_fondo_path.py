@@ -14,11 +14,9 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, "../../.."))
-sys.path.insert(0, os.path.join(HERE, "../../../../adapters/opencode"))
 CANDADO_GLOBAL = True  # recorre el árbol; el gate incremental lo corre siempre
-import proyectos  # noqa: E402
-from core.paths import script  # noqa: E402 -- fuente real del módulo movido
+import proyectos
+from core.paths import script  # fuente real del módulo movido
 
 RAIZ = os.path.realpath(os.path.join(HERE, "..", "..", "..", ".."))
 CLAVE_PATH = "<key>PATH" + "</key>"  # el test no escribe la clave literal
