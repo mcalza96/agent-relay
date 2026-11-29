@@ -56,6 +56,13 @@ RUTA_CONFIG = ".agent-relay/proyecto.toml"
 RUTA_RESERVA = ".scrum.toml"
 NOMBRES = (RUTA_CONFIG, RUTA_RESERVA)
 
+# PREVIEW-SOLO-UI R3: la config versionada se lee una sola vez por proceso y
+# (proyecto, ref). `ui()` se consulta en cada registración de la PR; releer el
+# mismo ref agotaba el presupuesto de git del re-registro. Se memoriza también
+# el None de «sin config en el ref» (sigue cayendo al árbol); un TOML roto
+# propaga antes de llegar al caché.
+_CONFIG_DE_REF: dict[tuple[str, str], dict | None] = {}
+
 # GATE-NUCLEO: los nombres del ecosistema viven en el contrato (frontera con
 # el adapter), nunca en los archivos del núcleo del gate.
 HARNESS = "harness.py"
@@ -187,8 +194,13 @@ def _config_de_ref(proyecto, git, ref):
     árbol de trabajo de un checkout que nadie sincroniza. Lee solo las dos
     rutas de NOMBRES por la primitiva de git que ya usa el núcleo; un archivo
     ausente en el ref se salta. TOML roto sí se propaga: no se disfraza de
-    «sin configuración» para caer al árbol.
+    «sin configuración» para caer al árbol. R3: el resultado se memoriza por
+    (proyecto, ref) en el proceso para que el re-registro no repita los dos
+    `git show` de cada `ui()`.
     """
+    clave = (str(proyecto), str(ref))
+    if clave in _CONFIG_DE_REF:
+        return _CONFIG_DE_REF[clave]
     leidos = {}
     for nombre in NOMBRES:
         try:
@@ -198,15 +210,16 @@ def _config_de_ref(proyecto, git, ref):
         actual = tomllib.loads(texto)
         tabla = actual.get(TABLA_PROYECTO)
         leidos[nombre] = {**tabla, **actual} if isinstance(tabla, dict) else actual
-    if not leidos:
-        return None
     config = leidos.get(RUTA_CONFIG)
     reserva = leidos.get(RUTA_RESERVA)
     if config is None:
-        return reserva
-    if reserva is None:
-        return config
-    return _fusionar(reserva, config)
+        resultado = reserva
+    elif reserva is None:
+        resultado = config
+    else:
+        resultado = _fusionar(reserva, config)
+    _CONFIG_DE_REF[clave] = resultado
+    return resultado
 
 
 def ui(proyecto):
