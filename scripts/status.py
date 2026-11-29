@@ -2,6 +2,7 @@
 """Un solo punto: el estado de una fila se deriva de recibos y de `origin/main`.
 
     status.py marcar <raíz> TICKET ESTADO [--nota "texto"]   # solo manuales
+    status.py reactivar <raíz> TICKET --nota "por qué"       # deferred → derivado
     status.py alta <raíz> TICKET --titulo "..." --pm PM-x [--depende "..."]
     status.py depende <raíz> TICKET <deps>                   # A,B o — si no tiene
     status.py revisar <raíz>
@@ -521,45 +522,42 @@ def _texto_auto(derivado: str, motivo: str, hoy: str, anterior: str) -> str:
     return texto.replace("|", "\\|")
 
 
-def marcar(raiz: str, ticket: str, nuevo: str, nota: str | None = None,
-           hoy: str | None = None) -> str:
-    """Escribe SOLO una decisión a mano; los estados derivados se rechazan."""
-    if nuevo in DERIVADOS:
-        raise ValueError(f"{ticket}: {nuevo} se deriva de los recibos y de main; no se escribe a mano")
-    if nuevo not in MANUALES:
-        raise ValueError(f"«{nuevo}» no es un estado a mano; usa uno de: {', '.join(MANUALES)}"
-                         f" ({', '.join(DERIVADOS)} se derivan)")
-    if nuevo in CON_NOTA and not (nota or "").strip():
-        raise ValueError(f"{ticket}: {nuevo} exige --nota con el porqué")
-    filas = _filas(gmod.raiz_gestion(raiz), ticket)
-    if not filas:
-        raise ValueError(f"{ticket}: sin fila en los epic-*/STATUS.md")
-    if len(filas) > 1:
-        raise ValueError(f"{ticket}: fila duplicada en {', '.join(r for r, _, _ in filas)}")
+def _escribir_decision(raiz: str, ticket: str, estado: str, nota: str | None, hoy: str | None, verbo: str) -> str:
+    """Único camino de escritura de una decisión a mano: fila, celda y commit."""
+    gr = gmod.raiz_gestion(raiz)
+    filas = _filas(gr, ticket)
+    if not filas: raise ValueError(f"{ticket}: sin fila en los epic-*/STATUS.md")
+    if len(filas) > 1: raise ValueError(f"{ticket}: fila duplicada en {', '.join(r for r, _, _ in filas)}")
     ruta, _, celdas = filas[0]
     actual = estado_de(celdas[3])
-    if actual is None:
-        raise ValueError(f"{ticket}: la fila dice «{celdas[3]}», fuera del flujo; corrígela a mano"
-                         f" a uno de: {', '.join(CONOCIDOS)}")
-    if actual == "dropped":
-        raise ValueError(f"{ticket}: dropped es final (los derivados se recalculan, no se escriben)")
-    hoy = hoy or datetime.date.today().isoformat()
-    base = " ".join((nota or "").split())
-    vistas = {m.group(0) for m in _EXCEPCION_RE.finditer(f"{nuevo} {hoy} {base}")}
+    if actual is None: raise ValueError(f"{ticket}: la fila dice «{celdas[3]}», fuera del flujo; corrígela a mano a uno de: {', '.join(CONOCIDOS)}")
+    if actual == "dropped": raise ValueError(f"{ticket}: dropped es final (los derivados se recalculan, no se escriben)")
+    if verbo == "reactivar" and actual != "deferred": raise ValueError(f"{ticket}: reactivar solo sale de deferred (la fila está en «{actual}»)")
+    hoy, base = hoy or datetime.date.today().isoformat(), " ".join((nota or "").split())
+    vistas = {m.group(0) for m in _EXCEPCION_RE.finditer(f"{estado} {hoy} {base}")}
     for cita in (m.group(0) for m in _EXCEPCION_RE.finditer(celdas[3])):
-        if cita not in vistas:
-            vistas.add(cita)
-            base = f"{base} {cita}".strip()
-    texto = f"{nuevo} {hoy}" + (f" ({base})" if base else "")
-    if len(texto) > MAX_CELDA:
-        raise ValueError(f"{ticket}: la celda State quedaría en {len(texto)} caracteres"
-                         f" (máximo {MAX_CELDA}); la historia va al reporte del ticket, no a la celda")
-    if _escribir_celda(ruta, ticket, texto.replace("|", "\\|"), hoy) != "ok":
-        raise ValueError(f"{ticket}: no se escribió; otro proceso movió {ruta}, reintenta")
-    gr = gmod.raiz_gestion(raiz)
-    gmod.commitear(gr, [os.path.relpath(os.path.abspath(ruta), gr)],
-                   f"gestion: status.py marcar {ticket} {nuevo}")
-    return f"{ticket}: {actual} → {nuevo} en {ruta}"
+        if cita not in vistas: vistas.add(cita); base = f"{base} {cita}".strip()
+    texto = f"{estado} {hoy}" + (f" ({base})" if base else "")
+    if len(texto) > MAX_CELDA: raise ValueError(f"{ticket}: la celda State quedaría en {len(texto)} caracteres (máximo {MAX_CELDA}); la historia va al reporte del ticket, no a la celda")
+    if _escribir_celda(ruta, ticket, texto.replace("|", "\\|"), hoy) != "ok": raise ValueError(f"{ticket}: no se escribió; otro proceso movió {ruta}, reintenta")
+    gmod.commitear(gr, [os.path.relpath(os.path.abspath(ruta), gr)], f"gestion: status.py {verbo} {ticket} {estado}")
+    return f"{ticket}: {actual} → {estado} en {ruta}"
+
+
+def marcar(raiz: str, ticket: str, nuevo: str, nota: str | None = None, hoy: str | None = None) -> str:
+    """Escribe SOLO una decisión a mano; los estados derivados se rechazan."""
+    if nuevo in DERIVADOS: raise ValueError(f"{ticket}: {nuevo} se deriva de los recibos y de main; no se escribe a mano")
+    if nuevo not in MANUALES: raise ValueError(f"«{nuevo}» no es un estado a mano; usa uno de: {', '.join(MANUALES)} ({', '.join(DERIVADOS)} se derivan)")
+    if nuevo in CON_NOTA and not (nota or "").strip(): raise ValueError(f"{ticket}: {nuevo} exige --nota con el porqué")
+    return _escribir_decision(raiz, ticket, nuevo, nota, hoy, "marcar")
+
+
+def reactivar(raiz: str, ticket: str, nota: str | None = None, hoy: str | None = None) -> str:
+    """Vuelve al flujo derivado una fila `deferred`, por el camino de `marcar`."""
+    if not (nota or "").strip(): raise ValueError(f"{ticket}: reactivar exige --nota con el porqué")
+    derivado, base = estado_derivado(ticket, raiz, celda="pending"), " ".join(nota.split())
+    return _escribir_decision(raiz, ticket, derivado, f"reactivado: {base}", hoy, "reactivar")
+
 
 
 def _deps_de_argumento(ticket: str, deps: str) -> list[str]:
@@ -935,6 +933,10 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("ticket")
     m.add_argument("estado")
     m.add_argument("--nota")
+    v = sub.add_parser("reactivar", help="devuelve una fila deferred al flujo derivado")
+    v.add_argument("raiz")
+    v.add_argument("ticket")
+    v.add_argument("--nota", required=True, help="porqué salta la decisión de dejarla en deferred")
     a = sub.add_parser("alta", help="agrega una fila nueva al STATUS de la épica del ticket")
     a.add_argument("raiz")
     a.add_argument("ticket")
@@ -983,11 +985,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         print(alta(args.raiz, args.ticket, args.titulo, args.pm, args.depende) if args.cmd == "alta"
               else depende(args.raiz, args.ticket, args.deps) if args.cmd == "depende"
+              else reactivar(args.raiz, args.ticket, args.nota) if args.cmd == "reactivar"
               else marcar(args.raiz, args.ticket, args.estado, args.nota))
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    if args.cmd == "marcar":  # FONDO-A-EVENTOS: una decisión a mano puede liberar un lanzable
+    if args.cmd in ("marcar", "reactivar"):  # FONDO-A-EVENTOS: una decisión a mano puede liberar un lanzable
         import proyectos
         proyectos.suelto("lanzar", _root(args.raiz))
     return 0
