@@ -34,6 +34,7 @@ import repo_base  # noqa: E402
 import harness  # noqa: E402
 import lanzar  # noqa: E402
 from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 
 def _git(repo, *args):
@@ -182,6 +183,7 @@ class DescartarSinReciboTest(_BaseTemporal):
         self.assertEqual((guardado["status"], guardado["motivo"]),
                          ("descartado", "dev muerto sin entregar"))
 
+    @lento('git real: stub lanzado sin commit con worktree vivo y sesión muerta')
     def test_stub_lanzado_sin_commit_retira_como_sin_recibo(self):
         # Stub huérfano de lanzamiento: sin commit, sin campos de entrega; sesión muerta.
         self._recibo().write_text(json.dumps({"id": self.ID, "status": "lanzado",
@@ -194,8 +196,8 @@ class DescartarSinReciboTest(_BaseTemporal):
                          ("descartado", "detenido antes de entregar"))
         self.assertTrue(resultado["fecha"])
         self.assertFalse(os.path.exists(self.workdir))
-        with self.assertRaises(subprocess.CalledProcessError):
-            _git(self.project, "rev-parse", "--verify", f"refs/heads/dev/{self.ID}")
+        ref = Path(self.project, ".git", "refs", "heads", "dev", self.ID)
+        self.assertFalse(ref.exists())
         guardado = json.loads(self._recibo().read_text())
         self.assertEqual((guardado["status"], guardado["motivo"]),
                          ("descartado", "detenido antes de entregar"))
