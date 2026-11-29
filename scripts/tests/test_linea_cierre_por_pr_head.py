@@ -34,32 +34,41 @@ from dw import nucleo as dw_nucleo, preview as dw_preview  # noqa: E402
 @lento('merge de línea con git y worktrees reales: el cierre depende del head firmado de la PR')
 @salta_en_rapido
 class LineaCierrePorPrHeadTest(DevWorktreeFixture, unittest.TestCase):
+    prefijo = DevWorktreeFixture.prefijo
+
     def _escenario(self, *, con_vivo=True):
         """T-1 integrada, PR registrada con H, main avanza y la línea se sincroniza."""
-        dw_lineas.open_line(str(self.root), "urgencias", "PM-test", str(self.project))
-        e1 = self.launch("LECTURA-INICIAL--PM-test--001", linea="urgencias")
-        dw_entrega.deliver(str(self.root), e1["id"], self.commit(e1, "inicial"), e1["directory"])
-        dw_lineas.integrate(str(self.root), e1["id"], str(self.database))
-        head = self.git("rev-parse", "pm/urgencias")
-        revisar_ok(str(self.root), e1['id'], head)
-        self.register_pr(e1, head, pr=1, branch="pm/urgencias", linea=True)
-        dw_preview.register_preview(str(self.root), e1["id"], 1, None, None, None, None)
+        def construir(caso):
+            dw_lineas.open_line(str(caso.root), "urgencias", "PM-test", str(caso.project))
+            e1 = caso.launch("LECTURA-INICIAL--PM-test--001", linea="urgencias")
+            sha_inicial = caso.commit(e1, "inicial")
+            dw_entrega.deliver(str(caso.root), e1["id"], sha_inicial, e1["directory"])
+            dw_lineas.integrate(str(caso.root), e1["id"], str(caso.database))
+            head = caso.git("rev-parse", "pm/urgencias")
+            revisar_ok(str(caso.root), e1['id'], head)
+            caso.register_pr(e1, head, pr=1, branch="pm/urgencias", linea=True)
+            dw_preview.register_preview(str(caso.root), e1["id"], 1, None, None, None, None)
 
-        # PR 513: main avanza DESPUÉS de registrar el head de la PR.
-        (self.project / "avance.txt").write_text("main avanzó tras registrar la PR\n")
-        self.git("add", "avance.txt")
-        self.git("commit", "-qm", "Avance de main tras registrar la PR")
-        self.git("push", "-q", "origin", "main")
+            # PR 513: main avanza DESPUÉS de registrar el head de la PR.
+            (caso.project / "avance.txt").write_text("main avanzó tras registrar la PR\n")
+            caso.git("add", "avance.txt")
+            caso.git("commit", "-qm", "Avance de main tras registrar la PR")
+            caso.git("push", "-q", "origin", "main")
 
-        if con_vivo:
-            # `prepare` ve origin/main adelantado y sincroniza la línea: la punta ya no es H.
-            e2 = self.launch("LECTURA-ACOTADA--PM-test--002", linea="urgencias")
-        else:
-            dw_lineas.sync_line(str(self.root), "urgencias")
-            e2 = None
-        punta = self.git("rev-parse", "pm/urgencias")
-        self.assertNotEqual(punta, head)
-        return e1, e2, head, punta
+            if con_vivo:
+                # `prepare` ve origin/main adelantado y sincroniza la línea: la punta ya no es H.
+                e2 = caso.launch("LECTURA-ACOTADA--PM-test--002", linea="urgencias")
+            else:
+                dw_lineas.sync_line(str(caso.root), "urgencias")
+                e2 = None
+            punta = caso.git("rev-parse", "pm/urgencias")
+            assert punta != head
+            extra = {"pr": (1, head, "pm/urgencias"), "e2": e2, "punta": punta}
+            if e2 is not None:
+                extra["sesiones"] = [e2["session"]]
+            return e1, head, extra
+        e1, head, extra = self.prefijo(("cierre-por-pr-head", con_vivo), construir)
+        return e1, extra["e2"], head, extra["punta"]
 
     def _mergear_head(self, head):
         """La fila fusiona el head firmado H con main y empuja F; la punta de la rama ya no es H."""

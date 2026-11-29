@@ -94,11 +94,11 @@ class CleanupSinProcesosTest(unittest.TestCase):
 @worktree_fixture.lento("cuenta los git reales de dos registros sobre el fixture")
 class RegistrarPrGitAcotadoTest(DevWorktreeFixture, unittest.TestCase):
     """Candado 2: re-registrar sobre el fixture no excede N procesos git."""
+    prefijo = DevWorktreeFixture.prefijo
+    prefijo_entregado = DevWorktreeFixture.prefijo_entregado
 
     def test_registrar_pr_no_excede_n_git(self):
-        entry = self.launch()
-        sha = self.commit(entry)
-        dw_entrega.deliver(str(self.root), entry["id"], sha, entry["directory"])
+        entry, sha = self.prefijo_entregado()
         self.pr_number, self.pr_sha, self.pr_branch = 1, sha, entry["branch"]
         self.approve_head(1, sha)
         lanzados = []

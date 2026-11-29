@@ -22,6 +22,8 @@ from dw import registro as dw_registro  # noqa: E402
 
 @salta_en_rapido
 class SupersedeAlEntregarTest(fixtures.DevWorktreeFixture, unittest.TestCase):
+    prefijo = fixtures.DevWorktreeFixture.prefijo
+    prefijo_linea = fixtures.DevWorktreeFixture.prefijo_linea
     def abrir_linea(self, name="frontera"):
         return dw_lineas.open_line(str(self.root), name, "PM-test", str(self.project))
 
@@ -33,8 +35,7 @@ class SupersedeAlEntregarTest(fixtures.DevWorktreeFixture, unittest.TestCase):
 
     def _linea_con_entrega(self):
         """R8: entrega integrada en una línea con PR (el caso de la PR 328)."""
-        self.abrir_linea("frontera")
-        first, _sha = self.entregar_en_linea("T-1--PM-test--001", "frontera")
+        _, first, _sha = self.prefijo_linea("frontera", integrar=False)
         dw_lineas.integrate(str(self.root), first["id"], str(self.database))
         self.register_pr(first, self.git("rev-parse", "pm/frontera"),
                          branch="pm/frontera", linea=True)

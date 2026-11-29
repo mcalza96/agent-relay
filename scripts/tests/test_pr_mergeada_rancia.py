@@ -142,15 +142,13 @@ class CheckPrMergeadaTest(unittest.TestCase):
 @salta_en_rapido
 class MergearPrMergeadaTest(DevWorktreeFixture, unittest.TestCase):
     """`mergear --pr` sobre PR MERGED cierra sin política; sobre OPEN rechaza."""
+    prefijo = DevWorktreeFixture.prefijo
+    prefijo_registrado = DevWorktreeFixture.prefijo_registrado
 
     def entregado_con_pr(self):
         import dev_worktree as dw
         from dw import entrega as dw_entrega, nucleo as dw_nucleo, preview as dw_preview
-        e = self.launch()
-        sha1 = self.commit(e)
-        dw_entrega.deliver(str(self.root), e["id"], sha1, e["directory"])
-        self.register_pr(e, sha1)
-        dw_preview.register_preview(str(self.root), e["id"], 1, None, None, None, None)
+        e, sha1 = self.prefijo_registrado()
         return e, sha1, dw, dw_nucleo
 
     def test_mergeada_sin_rojo_y_worktree_en_pr_head_cierra_y_retira(self):

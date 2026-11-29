@@ -18,6 +18,10 @@ from dw import cierre as dw_cierre, entrega as dw_entrega, gate as dw_gate, line
 
 @salta_en_rapido
 class GateCacheTest(DevWorktreeFixture, unittest.TestCase):
+    prefijo = DevWorktreeFixture.prefijo
+    prefijo_entregado = DevWorktreeFixture.prefijo_entregado
+    prefijo_registrado = DevWorktreeFixture.prefijo_registrado
+    prefijo_linea = DevWorktreeFixture.prefijo_linea
     def corridas(self):
         """Cuántas veces corrió de verdad el gate: cada corrida del script suma una línea."""
         log = self.base / "gate.log"
@@ -39,9 +43,7 @@ class GateCacheTest(DevWorktreeFixture, unittest.TestCase):
     def test_registrar_pr_en_rojo_no_registra(self):
         """REGISTRO-SIN-SUITE: el registro no corre la suite, así que un head rojo se registra
         igual (mergear lo rechaza). Nombre histórico: antes el gate de registro lo rechazaba."""
-        e = self.launch()
-        sha = self.commit(e)
-        dw_entrega.deliver(str(self.root), e["id"], sha, e["directory"])
+        e, sha = self.prefijo_entregado()
         (self.base / "gate-red").touch()
         path = dw_nucleo.receipt(str(self.root), e["id"])
         self.assertEqual(self.register_pr(e, sha)["pr_head"], sha)
@@ -49,19 +51,14 @@ class GateCacheTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(self.corridas(), [])  # ninguna suite en el registro
 
     def test_mergear_no_repite_gate_si_el_arbol_paso_en_registrar_pr(self):
-        e = self.launch()
-        sha = self.commit(e)
-        dw_entrega.deliver(str(self.root), e["id"], sha, e["directory"])
-        worktree_fixture.revisar_ok(str(self.root), e['id'], sha)
-        self.register_pr(e, sha)
+        e, sha = self.prefijo_registrado()
         self.assertEqual(self.corridas(), [])
         dw_preview.register_preview(str(self.root), e["id"], 1, None, None, None, None)
         self.assertEqual(self.mergea(e)["status"], "closed")
         self.assertEqual(self.corridas(), [self.main_remoto()])  # una sola vez, en mergear, sobre F
 
     def test_registrar_pr_por_linea_corre_el_gate_una_vez(self):
-        self.abrir_linea()
-        e1, _ = self.entregar_en_linea("T-1--PM-test--001")
+        _, e1, _ = self.prefijo_linea("repost", "T-1--PM-test--001", "T-1--PM-test--001", integrar=False)
         dw_lineas.integrate(str(self.root), e1["id"], str(self.database))
         e2 = self.launch("T-2--PM-test--002", linea="repost")
         dw_entrega.deliver(str(self.root), e2["id"], self.commit(e2, "otro"), e2["directory"])

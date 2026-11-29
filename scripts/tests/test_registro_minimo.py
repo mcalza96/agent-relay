@@ -39,13 +39,11 @@ def _foto(raiz: Path) -> dict:
 @integracion
 @lento("git real y fila de merge: lista lo que mergear escribe")
 class RegistroMinimoTest(DevWorktreeFixture, unittest.TestCase):
+    prefijo = DevWorktreeFixture.prefijo
+    prefijo_registrado = DevWorktreeFixture.prefijo_registrado
+
     def test_mergear_solo_escribe_libro_recibo_log_rojo_status_y_buzones(self):
-        e = self.launch()
-        sha = self.commit(e)
-        dw_entrega.deliver(str(self.root), e["id"], sha, e["directory"])
-        worktree_fixture.revisar_ok(str(self.root), e["id"], sha)
-        self.register_pr(e, sha)
-        dw_preview.register_preview(str(self.root), e["id"], 1, None, None, None, None)
+        e, sha = self.prefijo_registrado()
         gestion = self.root.parent
         antes = _foto(gestion)
         self.assertEqual(self.mergear_por_fila(sha)["status"], "closed")
