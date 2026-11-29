@@ -197,6 +197,11 @@ class MotorReciboAisladoTest(Base):
         self.assertTrue(exc["motivo"].startswith("avanzar:"))
         self.assertIn("OSError", exc["motivo"])
         self.assertEqual(marca.read_text(), "xx")
+        # EVENTOS-ESPERA-A (M-1997, decisión M-1954): con `excepcion` vigente y el
+        # mismo commit el motor no reintenta la regla (punto 4b del ticket), así que
+        # para ejercitar el aislamiento de `_excepcion` simula la entrega nueva que
+        # se la devuelve al motor: un commit nuevo.
+        self.recibo(A, commit="d" * 40)
         # Si el propio `_excepcion` falla, la pasada tampoco se corta.
         with patch.object(motor, "_excepcion", side_effect=ValueError("no escribo")):
             motor.avanzar(self.root, directorio=directorio)
@@ -268,7 +273,13 @@ class MotorReciboAisladoTest(Base):
         motor.avanzar(self.root, directorio=directorio)
         motor.avanzar(self.root, directorio=directorio)
         self.assertEqual(len(self.encargos()), 1)
-        self.assertEqual(self.leer(A)["excepcion"]["motivo"], "merge en curso en pm/x")
+        # EVENTOS-ESPERA-A (M-1997, decisión M-1954): con el pedido en manos del PM
+        # y el mismo commit, el motor no reintenta la regla (punto 4b), así que la
+        # `avanzar` de la segunda pasada no corre y el motivo del único [encargo]
+        # queda el de la primera. Antes se reintentaba y el motivo se sobrescribía
+        # con "merge en curso en pm/x" sin avisar de nuevo.
+        self.assertEqual(contador.read_text(), "1")
+        self.assertEqual(self.leer(A)["excepcion"]["motivo"], "conflicto al integrar en pm/x")
 
     def test_8_correr_registra_fallo_y_propaga(self):
         log = Path(self.tmp.name) / "motor.log"
