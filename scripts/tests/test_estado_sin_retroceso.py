@@ -23,6 +23,7 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
+import repo_base  # noqa: E402
 import focus  # noqa: E402
 import pr_watch  # noqa: E402
 import status  # noqa: E402
@@ -123,8 +124,22 @@ class EstadoSinRetrocesoTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp_codigo = tempfile.TemporaryDirectory()
-        cls.main_code = os.path.join(cls.tmp_codigo.name, "main")
-        cls.head_code = os.path.join(cls.tmp_codigo.name, "head")
+        cls.tpl_main = os.path.join(cls.tmp_codigo.name, "tpl-main")
+        cls.tpl_head = os.path.join(cls.tmp_codigo.name, "tpl-head")
+        _copiar_scripts(cls.tpl_main)
+        _copiar_scripts(cls.tpl_head, viejo=True)
+        # Repo git mínimo compartido: se clona por test sin lanzar git.
+        tpl_repo = os.path.join(cls.tmp_codigo.name, "tpl-repo")
+        repo_base.clonar(tpl_repo)
+        repo_base.escribir_config(
+            tpl_repo, "[user]\n\temail = t@t.cl\n\tname = T\n")
+        Path(tpl_repo, "f").write_text("x", encoding="utf-8")
+        repo_base.ejecutar(tpl_repo, "add", "f")
+        repo_base.ejecutar(tpl_repo, "commit", "-qm", "entrega")
+        sha = repo_base.ejecutar(tpl_repo, "rev-parse", "HEAD")
+        repo_base.ejecutar(tpl_repo, "update-ref", "refs/remotes/origin/main", sha)
+        cls.tpl_repo = tpl_repo
+        cls.tpl_sha = sha
 
     @classmethod
     def tearDownClass(cls):
@@ -133,24 +148,17 @@ class EstadoSinRetrocesoTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        for destino, viejo in ((self.main_code, False), (self.head_code, True)):
-            shutil.rmtree(destino, ignore_errors=True)
-            _copiar_scripts(destino, viejo=viejo)
+        self.main_code = self.tpl_main
+        self.head_code = os.path.join(self.tmp.name, "head")
+        shutil.copytree(self.tpl_head, self.head_code)
         base = Path(self.tmp.name)
         self.gestion = base / "gestion"
         self.root = self.gestion / "inbox"
         (self.root / ".lanzar").mkdir(parents=True)
         (self.gestion / "epic-x" / "tickets").mkdir(parents=True)
         self.proj = base / "app"
-        self.proj.mkdir()
-        self._git("init", "-q")
-        self._git("config", "user.email", "t@t.cl")
-        self._git("config", "user.name", "T")
-        (self.proj / "f").write_text("x", encoding="utf-8")
-        self._git("add", "f")
-        self._git("commit", "-qm", "entrega")
-        self.sha = self._git("rev-parse", "HEAD")
-        self._git("update-ref", "refs/remotes/origin/main", self.sha)
+        repo_base.clonar(self.proj, origen=self.tpl_repo)
+        self.sha = self.tpl_sha
         self.pedido = {"id": "G-1", "project": str(self.proj), "pr": 7,
                        "ticket": "FRONTERA-UNICA", "request_id": "T--PM-x--001",
                        "root": str(self.root), "observado": {"pr_head": HEAD},
@@ -329,6 +337,43 @@ class EstadoSinRetrocesoArbolRealTest(unittest.TestCase):
         self.addCleanup(self.entrar.close)
         self.entrar.enter_context(parche)
 
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp_plantilla = tempfile.TemporaryDirectory(prefix="estado-arbol-plantilla-")
+        ignora = shutil.ignore_patterns("__pycache__", "*.pyc", "tests")
+        cls.tpl_sha = {}
+        for nombre, roto in (("sano", False), ("roto", True)):
+            arbol = os.path.join(cls.tmp_plantilla.name, nombre)
+            os.makedirs(arbol)
+            subprocess.run(["git", "init", "-q", "-b", "main", arbol],
+                           check=True, capture_output=True)
+            shutil.copytree(ORIGEN, os.path.join(arbol, "scripts"), ignore=ignora)
+            shutil.copytree(ORIGEN.parent / "adapters",
+                            os.path.join(arbol, "adapters"), ignore=ignora)
+            cfg = Path(arbol) / ".agent-relay"
+            cfg.mkdir()
+            shutil.copy2(ORIGEN.parent / ".agent-relay" / "proyecto.toml",
+                         cfg / "proyecto.toml")
+            if roto:
+                ruta = Path(arbol) / "scripts" / "status.py"
+                fuente = ruta.read_text(encoding="utf-8")
+                ancla = "    import wake_nucleo  # perezoso: el predicado de vida vive en el núcleo\n"
+                assert ancla in fuente
+                ruta.write_text(
+                    fuente.replace(
+                        ancla,
+                        "    raise RuntimeError('RUIDO-' * 60 + 'MARCA-ULTIMA-LINEA')\n" + ancla,
+                        1), encoding="utf-8")
+            repo_base.escribir_config(
+                arbol, "[user]\n\temail = t@t.cl\n\tname = T\n")
+            repo_base.ejecutar(arbol, "add", "-A")
+            repo_base.ejecutar(arbol, "commit", "-qm", "arbol real")
+            cls.tpl_sha[nombre] = repo_base.ejecutar(arbol, "rev-parse", "HEAD")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp_plantilla.cleanup()
+
     def _git(self, *args):
         res = subprocess.run(["git", "-C", self.proyecto, *args],
                              capture_output=True, text=True, check=True)
@@ -336,32 +381,12 @@ class EstadoSinRetrocesoArbolRealTest(unittest.TestCase):
 
     def _repo(self, *, roto: bool = False) -> str:
         """Repo git temporal con `scripts/` real y la config del proyecto."""
+        nombre = "roto" if roto else "sano"
+        # Sin `tests/`: el materializador y los hijos solo importan `scripts/`.
         self.proyecto = os.path.join(self.tmp.name, "app")
-        ignora = shutil.ignore_patterns("__pycache__", "*.pyc")
-        shutil.copytree(ORIGEN, os.path.join(self.proyecto, "scripts"),
-                        ignore=ignora)
-        shutil.copytree(ORIGEN.parent / "adapters",
-                        os.path.join(self.proyecto, "adapters"), ignore=ignora)
-        cfg = Path(self.proyecto) / ".agent-relay"
-        cfg.mkdir()
-        shutil.copy2(ORIGEN.parent / ".agent-relay" / "proyecto.toml",
-                     cfg / "proyecto.toml")
-        if roto:
-            ruta = Path(self.proyecto) / "scripts" / "status.py"
-            fuente = ruta.read_text(encoding="utf-8")
-            ancla = "    import wake_nucleo  # perezoso: el predicado de vida vive en el núcleo\n"
-            self.assertIn(ancla, fuente)
-            ruta.write_text(
-                fuente.replace(
-                    ancla,
-                    "    raise RuntimeError('RUIDO-' * 60 + 'MARCA-ULTIMA-LINEA')\n" + ancla,
-                    1), encoding="utf-8")
-        self._git("init", "-q")
-        self._git("config", "user.email", "t@t.cl")
-        self._git("config", "user.name", "T")
-        self._git("add", "-A")
-        self._git("commit", "-qm", "arbol real")
-        self.sha = self._git("rev-parse", "HEAD")
+        repo_base.clonar(self.proyecto,
+                         origen=os.path.join(self.tmp_plantilla.name, nombre))
+        self.sha = self.tpl_sha[nombre]
         return self.proyecto
 
     def test_sin_doble_sobre_repo_temporal(self):

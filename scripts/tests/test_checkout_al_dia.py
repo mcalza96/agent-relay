@@ -20,6 +20,7 @@ sys.path.insert(0, HERE)
 
 import barrido  # noqa: E402
 import proyectos  # noqa: E402
+import repo_base  # noqa: E402
 import skill_al_dia  # noqa: E402
 import wake_nucleo  # noqa: E402
 from integracion import integracion  # noqa: E402
@@ -31,29 +32,57 @@ PREFIJO = "checkout-al-dia:"
 @integracion
 @lento('git real: repos temporales con bare como origin y checkout de main')
 class CheckoutAlDiaTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp_plantilla = tempfile.TemporaryDirectory(prefix="checkout-al-dia-plantilla-")
+        base = cls.tmp_plantilla.name
+        origin = os.path.join(base, "origin.git")
+        proj = os.path.join(base, "proj")
+        subprocess.run(["git", "init", "--bare", "-q", origin],
+                       check=True, capture_output=True)
+        subprocess.run(["git", "--git-dir", origin, "symbolic-ref",
+                        "HEAD", "refs/heads/main"], check=True, capture_output=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", proj],
+                       check=True, capture_output=True)
+        subprocess.run(["git", "-C", proj, "config", "user.name", "t"],
+                       check=True, capture_output=True)
+        subprocess.run(["git", "-C", proj, "config", "user.email", "t@t"],
+                       check=True, capture_output=True)
+        with open(os.path.join(proj, "app.txt"), "w", encoding="utf-8") as f:
+            f.write("base\n")
+        subprocess.run(["git", "-C", proj, "add", "app.txt"],
+                       check=True, capture_output=True)
+        subprocess.run(["git", "-C", proj, "commit", "-qm", "base"],
+                       check=True, capture_output=True)
+        subprocess.run(["git", "-C", proj, "remote", "add", "origin", origin],
+                       check=True, capture_output=True)
+        subprocess.run(["git", "-C", proj, "push", "-q", "-u", "origin", "main"],
+                       check=True, capture_output=True)
+        cls.tpl_base_sha = subprocess.run(
+            ["git", "-C", proj, "rev-parse", "HEAD"],
+            check=True, capture_output=True, text=True).stdout.strip()
+        cls.tpl_origin = origin
+        cls.tpl_proj = proj
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp_plantilla.cleanup()
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         base = self.tmp.name
         self.proj = os.path.join(base, "proj")
         self.origin = os.path.join(base, "origin.git")
+        repo_base.clonar(self.origin, origen=self.tpl_origin)
+        repo_base.clonar(self.proj, origen=self.tpl_proj)
+        repo_base.configurar_remote(self.proj, self.origin)
         self.casa = os.path.join(base, "casa")
         self.ges = os.path.join(base, "gestion")
         self.root = os.path.join(self.ges, "inbox")
         os.makedirs(self.root)
         os.makedirs(self.casa)
-
-        self.git(base, "init", "--bare", "-q", "origin.git")
-        self.git(self.origin, "symbolic-ref", "HEAD", "refs/heads/main")
-        self.git(base, "init", "-q", "-b", "main", "proj")
-        self.git(self.proj, "config", "user.name", "t")
-        self.git(self.proj, "config", "user.email", "t@t")
-        self._escribir("app.txt", "base\n")
-        self.git(self.proj, "add", "app.txt")
-        self.git(self.proj, "commit", "-qm", "base")
-        self.git(self.proj, "remote", "add", "origin", self.origin)
-        self.git(self.proj, "push", "-q", "-u", "origin", "main")
-        self.base_sha = self.head()
+        self.base_sha = self.tpl_base_sha
 
         proyectos.registrar(self.proj, self.ges, casa=self.casa)
         self.assertIn(os.path.realpath(self.proj), proyectos.leer(casa=self.casa))

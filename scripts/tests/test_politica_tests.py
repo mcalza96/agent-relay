@@ -29,6 +29,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.dirname(__file__))
+import repo_base  # noqa: E402
 from dw import gate as dw_gate  # noqa: E402
 from dw import contrato  # noqa: E402
 import dev_worktree as dw  # noqa: E402 -- hasattr sobre el CLI delgado
@@ -72,24 +74,40 @@ with open('prod.txt', encoding='utf-8') as f:
 
 @salta_en_rapido
 class PoliticaTestsTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp_plantilla = tempfile.TemporaryDirectory(prefix="politica-tests-plantilla-")
+        repo = Path(cls.tmp_plantilla.name) / "app"
+        repo.mkdir()
+        repo_base.ejecutar(repo, "init", "-q", "-b", "main")
+        repo_base.escribir_config(
+            repo, "[user]\n\temail = t@t\n\tname = t\n[core]\n\thooksPath = /dev/null\n")
+        (repo / ".scrum.toml").write_text(
+            'gestion = "GESTION"\ngate = "python3 gen.py"\n'
+            'junit = "reports/junit.xml"\n')
+        (repo / "gen.py").write_text(GEN)
+        repo_base.ejecutar(repo, "add", ".")
+        repo_base.ejecutar(repo, "commit", "-qm", "base")
+        cls.tpl_repo = repo
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp_plantilla.cleanup()
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.repo = Path(self.tmp.name) / "app"
-        self.repo.mkdir()
+        repo_base.clonar(self.repo, origen=self.tpl_repo)
         self.gestion = Path(self.tmp.name) / "gestion"
         self.gestion.mkdir()
-        self.git("init", "-q", "-b", "main")
-        self.git("config", "user.email", "t@t")
-        self.git("config", "user.name", "t")
-        self.git("config", "core.hooksPath", "/dev/null")
+        # La gestion es por test: se reescribe y commitea para dejar el árbol limpio.
         (self.repo / ".scrum.toml").write_text(
             f'gestion = "{self.gestion}"\ngate = "python3 gen.py"\n'
             'junit = "reports/junit.xml"\n')
-        (self.repo / "gen.py").write_text(GEN)
-        self.git("add", ".")
+        self.git("add", ".scrum.toml")
         self.git("-c", "user.name=t", "-c", "user.email=t@t",
-                 "commit", "-qm", "base")
+                 "commit", "-qm", "gestion del test")
         self.lock = patch.dict(
             os.environ,
             {"VERIFICAR_COMMIT_LOCK_DIR": str(Path(self.tmp.name) / "candado")})

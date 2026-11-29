@@ -14,6 +14,8 @@ from integracion import salta_en_rapido
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
+sys.path.insert(0, HERE)
+import repo_base  # noqa: E402
 import cierre_auto  # noqa: E402
 import inbox  # noqa: E402
 import status  # noqa: E402
@@ -33,6 +35,33 @@ def tablero(*filas):
 
 @salta_en_rapido
 class CierreTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp_plantilla = tempfile.TemporaryDirectory(prefix="cierre-auto-plantilla-")
+        base = cls.tmp_plantilla.name
+        bare = os.path.join(base, "origin.git")
+        subprocess.run(["git", "init", "--bare", "-q", bare],
+                       check=True, capture_output=True)
+        proj = os.path.join(base, "proj")
+        os.mkdir(proj)
+        subprocess.run(["git", "init", "-q", "-b", "main", proj],
+                       check=True, capture_output=True)
+        with open(os.path.join(proj, "app.txt"), "w", encoding="utf-8") as f:
+            f.write("base\n")
+        subprocess.run(["git", "-C", proj, "add", "app.txt"],
+                       check=True, capture_output=True)
+        subprocess.run(["git", "-C", proj, "-c", "user.name=t", "-c", "user.email=t@t",
+                        "commit", "-qm", "base"], check=True, capture_output=True)
+        cls.tpl_base = subprocess.run(
+            ["git", "-C", proj, "rev-parse", "HEAD"],
+            check=True, capture_output=True, text=True).stdout.strip()
+        cls.tpl_bare = bare
+        cls.tpl_proj = proj
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp_plantilla.cleanup()
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -48,10 +77,10 @@ class CierreTest(unittest.TestCase):
             f.write(inbox.HEADER.format(pm="PM-nucleo"))
         self.origin = os.path.join(self.tmp.name, "origin.git")
         self.proj = os.path.join(self.tmp.name, "proj")
-        self.git(self.tmp.name, "init", "--bare", "-q", "origin.git")
-        self.git(self.tmp.name, "init", "-q", "-b", "main", "proj")
-        self.git(self.proj, "remote", "add", "origin", self.origin)
-        self.base = self.commit("base")
+        repo_base.clonar(self.origin, origen=self.tpl_bare)
+        repo_base.clonar(self.proj, origen=self.tpl_proj)
+        repo_base.configurar_remote(self.proj, self.origin)
+        self.base = self.tpl_base
 
     def git(self, cwd, *args):
         subprocess.run(["git", "-C", cwd, *args], check=True, capture_output=True)
