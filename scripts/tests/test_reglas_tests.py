@@ -336,7 +336,9 @@ def _barrido():
         return _LIBRETA["todo"]
     viol_s, viol_h, viol_r = [], [], []
     usadas_s, usadas_h, usadas_r = set(), set(), set()
-    for ruta in sorted(AQUI.glob("*.py")):
+    for ruta in sorted(AQUI.rglob("*.py")):
+        if "fixtures" in ruta.relative_to(AQUI).parts:
+            continue
         texto = ruta.read_text(encoding="utf-8")
         v, u = violaciones_sleep(ruta, texto)
         viol_s.extend(v)
