@@ -15,7 +15,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "adapters/opencode"))
 from integracion import salta_en_rapido
-import test_dev_worktree as fixtures  # noqa: E402
+import dw_fixture as fixtures  # noqa: E402
 from dw import aprobaciones as dw_aprobaciones  # noqa: E402
 from dw import entrega as dw_entrega, gate as dw_gate, nucleo as dw_nucleo, registro as dw_registro  # noqa: E402
 import gate_cola  # noqa: E402

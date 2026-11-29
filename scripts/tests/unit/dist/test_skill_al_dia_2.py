@@ -1,3 +1,5 @@
+# --- absorbido desde test_skill_al_dia_2.py (tests y asserts intactos) ---
+
 """Candados SKILL-AL-DIA-2 (capas 2-3): verificar al ejecutar y avisar del texto.
 
 Capa 2: `relay` compara la skill instalada con refs/remotes/origin/main con

@@ -251,23 +251,26 @@ class DetectorInversoTest(unittest.TestCase):
     def test_dev_worktree_ya_no_es_global_injustificado(self):
         # La marca de 17ba1b6d entró sin recorrido ni motivo: no debe volver.
         culpables = [c for c in _globales_sin_motivo()
-                     if c.startswith("test_dev_worktree.py:")]
+                     if c.split(":", 1)[0].startswith("test_dw_")]
         self.assertEqual(culpables, [])
 
 
 class SeleccionDevWorktreeTest(unittest.TestCase):
-    """Candados 2 y 3: test_dev_worktree se elige por imports, no por ser global."""
+    """Candado de mapeo: un cambio en dw elige solo el test_dw_<módulo> que lo importa."""
 
     def setUp(self):
-        # El contenido real del módulo: así la marca global dejaría de elegirlo
-        # (o volvería a elegirlo) en cuanto se tocara este archivo.
-        real = (AQUI / "test_dev_worktree.py").read_text(encoding="utf-8")
+        # Contenido real de los dos módulos vecinos: con un `import *` aquí
+        # entraría el ancla SIEMPRE y cierre sería elegido por un diff de preview.
+        preview = (AQUI / "test_dw_preview.py").read_text(encoding="utf-8")
+        cierre = (AQUI / "test_dw_cierre.py").read_text(encoding="utf-8")
         self.arbol = {
             "scripts/carga.py": "x = 1\n",
-            "scripts/dw/entrega.py": "def entregar(): pass\n",
+            "scripts/dw/preview.py": "def preparar(): pass\n",
+            "scripts/dw/cierre.py": "def cerrar(): pass\n",
             "scripts/tests/__init__.py": "",
             "scripts/tests/test_carga.py": "import carga\n",
-            "scripts/tests/test_dev_worktree.py": real,
+            "scripts/tests/test_dw_preview.py": preview,
+            "scripts/tests/test_dw_cierre.py": cierre,
         }
 
     def seleccion(self, *cambiados):
@@ -288,11 +291,11 @@ class SeleccionDevWorktreeTest(unittest.TestCase):
         self.assertIsNone(motivo)
         return modulos
 
-    def test_diff_solo_carga_no_elige_test_dev_worktree(self):
+    def test_diff_solo_carga_no_elige_test_dw(self):
         self.assertEqual(self.seleccion("scripts/carga.py"), ["test_carga"])
 
-    def test_diff_entrega_elige_test_dev_worktree(self):
-        self.assertIn("test_dev_worktree", self.seleccion("scripts/dw/entrega.py"))
+    def test_diff_preview_elige_preview_y_no_cierre(self):
+        self.assertEqual(self.seleccion("scripts/dw/preview.py"), ["test_dw_preview"])
 
 
 class PresupuestoGlobalesTest(unittest.TestCase):
