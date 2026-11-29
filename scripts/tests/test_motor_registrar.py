@@ -232,7 +232,6 @@ class MotorRegistrarTest(unittest.TestCase):
                patch.object(registro, "_cambia_matriz_harness", return_value=False),
                patch.object(registro, "_rechazo_congela", return_value=None),
                patch.object(registro, "_ancestor", return_value=True),
-               patch.object(registro, "_solapado_con_otro_pr", return_value=None),
                patch.object(registro, "_rojo_sin_fix", return_value=None),
                patch("gate_cola.encolar", side_effect=AssertionError("no se encola otra suite")),
                patch("despliegue.cupo", return_value=1),
@@ -247,7 +246,7 @@ class MotorRegistrarTest(unittest.TestCase):
                 pila.enter_context(parche)
             self.assertTrue(motor.avanzar(self.root))
         self.assertEqual(len(self.creadas), 1)
-        self.assertEqual(self._leer()["pr"], 17)
+        self.assertEqual(self._leer().get("pr"), 17)
 
     def test_un_solo_creador_de_pr(self):
         patron = re.compile(r'["\']pr["\']\s*,\s*["\']' + CREAR + r'["\']')

@@ -171,6 +171,31 @@ def _veredicto_de_head(project: str, head: str) -> str | None:
     return veredicto
 
 
+def sin_rojo_vigente(project: str, data: dict, main: str, head: str) -> str | None:
+    """Único lector del `sin_rojo` heredado de una entrega reubicada.
+
+    Hereda la excepción del dueño solo si el recibo la tiene, el último registro
+    fue esa excepción (no un `rojo` sobre el head viejo) y ambos heads dan el
+    mismo árbol al fusionar con el main actual. Sin dato, o con git que falla,
+    no hereda (fail-closed, igual que `candados_ok_vigente`).
+    """
+    import frontera
+
+    motivo = (data.get("sin_rojo") or "").strip()
+    if not motivo or motivo == _puerta().SOLO_TESTS or not frontera.ok_dueno(motivo):
+        return None
+    pr_head = data.get("pr_head")
+    if not pr_head or (data.get("rojo") or {}).get("head") == pr_head:
+        return None
+    from . import fila_merge
+    try:
+        if not fila_merge.misma_fusion(project, pr_head, head, main):
+            return None
+    except ValueError:
+        return None
+    return motivo
+
+
 def _responde_cache_rojo(project: str, base: str, head: str, *, ticket: str | None = None,
                          pr: int | None = None, motivo: str | None = None) -> tuple:
     """Si el head ya se evaluó, devuelve (True, respuesta) sin dejar fila ni correr nada.

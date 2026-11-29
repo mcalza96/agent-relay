@@ -19,7 +19,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_dev_worktree import DevWorktreeFixture  # noqa: E402
+from dw_fixture import DevWorktreeFixture  # noqa: E402
 import _junit_falso  # noqa: E402
 from dw import gate as dw_gate  # noqa: E402
 import dev_worktree as dw  # noqa: E402 -- hasattr sobre el CLI delgado (puente runtime)

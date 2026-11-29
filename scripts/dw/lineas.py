@@ -10,7 +10,7 @@ import re
 import subprocess
 from urllib.parse import quote
 from . import integrable, nucleo
-from .nucleo import FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _line_path, _main_fresco, _traer_main, git, line, metadata, receipt, recibos as leer_recibos
+from .nucleo import CAMPOS_MARKER, FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _line_path, _main_fresco, _traer_main, git, line, metadata, receipt, recibos as leer_recibos
 from .transicion import escribir_estado, transicionar
 
 
@@ -200,8 +200,11 @@ def open_line(root: str, name: str, pm: str, project: str) -> dict:
         Path(directory).parent.mkdir(parents=True, exist_ok=True)
         git(project, "worktree", "add", "-b", branch, directory, base)
         git(project, "worktree", "lock", "--reason", "línea abierta pendiente de su PR", directory)
-        data = {"id": f"linea-{name}", "linea": name, "pm": pm, "project": project, "branch": branch,
-                "base": base, "gestion": str(Path(root).resolve().parent), "directory": directory}
+        valores = {"id": f"linea-{name}", "linea": name, "pm": pm, "project": project,
+                   "branch": branch, "base": base,
+                   "gestion": str(Path(root).resolve().parent), "directory": directory}
+        data = {key: valores[key] for key in CAMPOS_MARKER}
+        data.update(linea=name, pm=pm)
         gd = _gitdir(directory)
         assert gd is not None
         (gd / MARKER).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")

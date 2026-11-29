@@ -12,7 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dw import entrega as dw_entrega, nucleo as dw_nucleo
-from test_dev_worktree import DevWorktreeFixture
+from dw_fixture import DevWorktreeFixture
 
 
 @salta_en_rapido

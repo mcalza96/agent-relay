@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import candados  # noqa: E402
 import inbox  # noqa: E402
-from test_cal27_reap import ReapFinishedTest, wake  # noqa: E402
+from test_wake_reap import ReapFinishedTest, wake  # noqa: E402
 
 
 def git(repo, *args):

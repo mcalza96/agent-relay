@@ -95,13 +95,15 @@ class Message:
     sent: str
     text: str
     read: str
+    ack_by: str = ""  # huella del actor (M-1838); celda opcional, ausente en filas viejas
 
     @property
     def unread(self) -> bool:
         return self.read == "unread"
 
     def row(self) -> str:
-        return f"| {self.id} | {self.sender} | {self.sent} | {self.text} | {self.read} |"
+        base = f"| {self.id} | {self.sender} | {self.sent} | {self.text} | {self.read}"
+        return base + (f" | {self.ack_by}" if self.ack_by else "") + " |"
 
 def now() -> str:
     return datetime.datetime.now().astimezone().strftime(FMT)
@@ -117,7 +119,7 @@ def parse(text: str) -> list[Message]:
         m = ROW.match(line)
         if m:
             cells = [c.strip() for c in CELL.split(m.group(2))]
-            if len(cells) == 4:
+            if len(cells) in (4, 5):  # 5 = fila con huella de ack; 4 = formato histórico
                 found.append(Message(m.group(1), *cells))
     return found
 
@@ -272,7 +274,7 @@ def send(root: str, to: str, sender: str, text: str, when: str | None = None,
     return mid
 
 
-def ack(root: str, pm: str, ids: list[str], when: str | None = None) -> list[str]:
+def ack(root: str, pm: str, ids: list[str], when=None, actor="") -> list[str]:
     """Mark ids read; returns only the ids this mailbox never had. Idempotent: an id already read,
     here or archived (archivar only moves read rows), keeps its first stamp and is not an error."""
     stamp = when or now()
@@ -285,7 +287,7 @@ def ack(root: str, pm: str, ids: list[str], when: str | None = None) -> list[str
             if m and m.group(1) in wanted:
                 msg = parse(line)[0]
                 if msg.unread:
-                    msg.read = stamp
+                    msg.read, msg.ack_by = stamp, actor
                     line = msg.row()
                 wanted.discard(msg.id)
             out.append(line)
@@ -296,6 +298,16 @@ def ack(root: str, pm: str, ids: list[str], when: str | None = None) -> list[str
     if not os.path.exists(path):
         return sorted(ids)
     return _locked_update(path, change)
+
+
+def ack_propio(root, pm, ids, when=None, sesion=None) -> list[str]:
+    """M-1838: fail-closed con buzon_propio (env o sesión del registro), sin otra identidad."""
+    propio = buzon_propio(root, sesion=sesion)
+    if not propio or plain(propio) != plain(pm):
+        raise ValueError(f"ack del buzón {pm} rechazado para el actor {propio or sesion or 'sin identidad'}: no es su dueño")
+    reg = pm_sessions.registry(root).get(propio) or {}
+    huella = f"buzon={propio} pid={os.getpid()} ses={sesion or reg.get('id') or '-'} harness={reg.get('harness') or '-'}"
+    return ack(root, pm, ids, when, actor=huella.replace("|", "/"))
 
 
 def _linea_mensaje(m: Message, root: str) -> str:
@@ -1516,6 +1528,7 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("root")
     a.add_argument("pm")
     a.add_argument("ids", nargs="+")
+    a.add_argument("--sesion", default=None, help="id de sesión: identidad contra .pm-sessions.json")
     p = sub.add_parser("pending", help="la línea del buzón propio con no leídos, o nada")
     p.add_argument("root")
     p.add_argument("--titulo", "--buzon", dest="titulo", default=None,
@@ -1576,7 +1589,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "read":
             print(read(args.root, args.pm, todos=args.todos))
         elif args.cmd == "ack":
-            missing = ack(args.root, args.pm, args.ids)
+            missing = ack_propio(args.root, args.pm, args.ids, sesion=args.sesion)
             if missing:
                 print(f"not found: {' '.join(missing)}", file=sys.stderr)
                 return 2

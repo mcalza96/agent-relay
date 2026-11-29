@@ -34,7 +34,7 @@ import dev_worktree as dw  # noqa: E402
 import gate_cola  # noqa: E402
 import inbox  # noqa: E402
 import pr_watch  # noqa: E402
-from test_dev_worktree import DevWorktreeFixture  # noqa: E402
+from dw_fixture import DevWorktreeFixture  # noqa: E402
 
 BASE = "a" * 40
 HEAD = "b" * 40

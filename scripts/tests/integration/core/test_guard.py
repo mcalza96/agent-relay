@@ -17,7 +17,41 @@ import subprocess
 import sys
 import unittest
 import concurrent.futures as _futuros
+
+# r3: el descubrimiento por ruta mete `scripts/tests/integration/core` en
+# sys.path y deja los paquetes de tests `core`/`dist` en sys.modules, tapando
+# los de produccion que `install` reexporta; ademas `scripts/tests` no esta en
+# el path. La cabecera ya no toca sys.path ni sys.modules a nivel de modulo:
+# un helper quita SOLO las entradas de paquetes de tests y carga
+# `worktree_fixture` por ruta (su cabecera pone `scripts/tests` y `scripts`
+# en el path, igual que bajo `discover -s scripts/tests`).
+import importlib.util
+
+
+def _preparar_imports():
+    for _nombre in ("core", "dist"):
+        _mod = sys.modules.get(_nombre)
+        _archivo = getattr(_mod, "__file__", "") or ""
+        if "/tests/integration/" in _archivo.replace(os.sep, "/"):
+            sys.modules.pop(_nombre, None)
+    for _ruta in list(sys.path):
+        _norm = _ruta.replace(os.sep, "/")
+        if "/tests/integration" in _norm or "/tests/unit" in _norm:
+            sys.path.remove(_ruta)
+    if "worktree_fixture" in sys.modules:
+        return
+    _raiz = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    _spec = importlib.util.spec_from_file_location(
+        "worktree_fixture", os.path.join(_raiz, "worktree_fixture.py"))
+    _modulo = importlib.util.module_from_spec(_spec)
+    sys.modules["worktree_fixture"] = _modulo
+    _spec.loader.exec_module(_modulo)
+
+
+_preparar_imports()
+
 from integracion import integracion, salta_en_rapido
+from worktree_fixture import lento
 import tempfile
 
 GUARD = os.path.join(os.path.dirname(__file__), "../../../../adapters/opencode/guard.js")
@@ -188,6 +222,7 @@ def tearDownModule():
 
 
 @integracion
+@lento('node real en setUpClass: lote de mergear-solo-po')
 class MergearSoloPoTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -225,6 +260,7 @@ class MergearSoloPoTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("node"), "node no está instalado")
 @salta_en_rapido
+@lento('node real por clase con fixture git compartido (6 repos en paralelo)')
 class GuardGitTest(unittest.TestCase):
     """Un proceso node por clase: el lote puro + el lote con fixture git compartido."""
 
@@ -624,6 +660,7 @@ class GuardGitTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("node"), "node no está instalado")
 @salta_en_rapido
+@lento('node real: lote e2e del hook de segundo plano')
 class SegundoPlanoTest(unittest.TestCase):
     """Los comandos largos corren en segundo plano: el agente no espera bloqueado (medido 2026-11-12)."""
 
@@ -784,19 +821,24 @@ class LogBloqueoEscapeTest(unittest.TestCase):
         self.assertEqual(regla, "import")
         self.assertNotEqual(regla, "segundo-plano")
 
-    @unittest.skipUnless(shutil.which("node"), "node no está instalado")
-    @salta_en_rapido
-    def test_logBloqueo_escapa_comillas_regla_bien_leida(self):
+    def _corre_log(self, root, cmd, barra):
+        """Node del guard desde el fixture, nunca en el cuerpo del test (T1)."""
         lib = os.path.abspath(os.path.join(os.path.dirname(GUARD), "../lib/shell_guard.js"))
         script = (f"const g = await import({json.dumps(lib)});"
                   "const [root, cmd, barra] = JSON.parse(process.argv[1]);"
                   "g.logBloqueo(root, 'ses_nueva', cmd, 'segundo-plano');"
                   "g.logBloqueo(root, 'ses_nueva', barra, 'segundo-plano');"
                   "console.log('ok');")
+        return subprocess.run(["node", "--input-type=module", "-e", script,
+                               json.dumps([root, cmd, barra])],
+                              capture_output=True, text=True, timeout=30)
+
+    @unittest.skipUnless(shutil.which("node"), "node no está instalado")
+    @salta_en_rapido
+    @lento('node real: logBloqueo escribe .bloqueos.log en un temporal')
+    def test_logBloqueo_escapa_comillas_regla_bien_leida(self):
         with tempfile.TemporaryDirectory() as root:
-            out = subprocess.run(["node", "--input-type=module", "-e", script,
-                                  json.dumps([root, self.CMD_REAL, "echo a\\b"])],
-                                 capture_output=True, text=True, timeout=30)
+            out = self._corre_log(root, self.CMD_REAL, "echo a\\b")
             self.assertEqual(out.returncode, 0, out.stderr)
             with open(os.path.join(root, ".bloqueos.log"), encoding="utf-8") as f:
                 lineas = f.read().strip().split("\n")
@@ -815,6 +857,7 @@ class LogBloqueoEscapeTest(unittest.TestCase):
 
 
 @salta_en_rapido
+@lento('node real del guard: lote de sondeo de redirecciones')
 class SondeoSleepTest(unittest.TestCase):
     """2>&1 no es segundo plano: `sleep 30; cat <salida> 2>&1` sondeaba el comando que el candado ya
     había mandado a segundo plano y bloqueaba al agente igual (visto 2026-11-12)."""
@@ -849,6 +892,7 @@ class SondeoSleepTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("node"), "node no está instalado")
 @salta_en_rapido
+@lento('node real del guard: lote de espera vacía y umbral')
 class EsperaVaciaTest(unittest.TestCase):
     """ESPERA-SIN-TURNOS: el turno vacío se rechaza (el aviso del runtime llega
     solo en un turno nuevo: diagnóstico en serve con `sleep 45` en segundo plano
@@ -923,6 +967,7 @@ class EsperaVaciaTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("node"), "node no está instalado")
 @salta_en_rapido
+@lento('node real con servidores por worktree del fixture')
 class ServidorPorWorktreeTest(unittest.TestCase):
     """Un worktree, un localhost: un dev dejó 4 next dev vivos en el mismo worktree (2026-11-12).
 
@@ -1054,6 +1099,7 @@ class ServidorPorWorktreeTest(unittest.TestCase):
 
 
 @integracion
+@lento('node real del guard: lote sin-question')
 class SinQuestionTest(unittest.TestCase):
     """SIN-QUESTION (2026-11-20): devs y PMs no usan `question`; preguntan por buzón.
 
@@ -1169,6 +1215,7 @@ class SinQuestionTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("node"), "node no está instalado")
 @salta_en_rapido
+@lento('node real: e2e de sesión relevada con sqlite')
 class SesionRelevadaTest(unittest.TestCase):
     """SESION-RELEVADA (2026-11-20): una sesión de PM reemplazada no muta estado.
 
@@ -1378,6 +1425,7 @@ class SesionRelevadaTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("node"), "node no está instalado")
 @salta_en_rapido
+@lento('node real del guard: lote publicar-solo-dueño')
 class PublicarSoloDuenoTest(unittest.TestCase):
     """DIST-PUBLICAR-R2/R3: solo el dueño publica. `relay publicar` /
     `publicar.py` / `gh release create` se bloquean en sesiones dev, PM y
@@ -1487,6 +1535,7 @@ class PublicarSoloDuenoTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("node"), "node no está instalado")
 @salta_en_rapido
+@lento('node real: lote de kill propio/ajeno en segundo plano')
 class KillPropioSegundoPlanoTest(unittest.TestCase):
     """SEGUNDO-PLANO-HUECO inverso (2026-11-20), devolución 2 (M-337): un
     `registrar-pr` que el guard mandó a segundo plano ya no desciende de la
@@ -1595,6 +1644,21 @@ class GuardFallaCerradoTest(unittest.TestCase):
     def test_lsof_vencido_bloquea_en_vez_de_contar_cero_servidores(self):
         self.assertIn("bloqueado:", str(self.lote["vencido"]["servidores"]), self.lote)
         self.assertEqual(self.lote["ajeno"]["servidores"], 0, self.lote)
+
+
+class DeudaTRepetidaTest(unittest.TestCase):
+    """r2: sobre la base el rojo debe fallar con mensaje claro, no con un error de import."""
+
+    def test_entradas_t_borradas(self):
+        nombre = Path(__file__).name
+        frontera = Path(__file__).resolve().parents[3] / "frontera.txt"
+        propias = [linea for linea in frontera.read_text(encoding="utf-8").splitlines()
+                   if linea.startswith("T") and nombre in linea]
+        self.assertFalse(
+            propias,
+            "sin el fix no existe 'integracion' en esta ruta: "
+            f"la base aún tiene {len(propias)} entradas T de {nombre} en 'frontera.txt'",
+        )
 
 
 if __name__ == "__main__":

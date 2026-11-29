@@ -109,13 +109,13 @@ class EstadoPedidoTest(unittest.TestCase):
 
     def test_un_solo_tope(self):
         raiz = Path(__file__).resolve().parents[1]
-        lanzables = (raiz / "lanzables.py").read_text(encoding="utf-8")
+        lanzables = (raiz / script("lanzables")).read_text(encoding="utf-8")
         self.assertNotIn("CUPO_TOPE_DEV", lanzables)
         self.assertIn("MAX_GLOBAL", lanzables)
 
     def test_candado_estructural(self):
         raiz = Path(__file__).resolve().parents[1]
-        archivos = [raiz / n for n in (script("lanzar"), "lanzables.py", script("wake_nucleo"))]
+        archivos = [raiz / n for n in (script("lanzar"), script("lanzables"), script("wake_nucleo"))]
         self.assertGreater(len(archivos), 0)  # PID-ZOMBIE: revisar mas de 0 archivos
         consumidores = {(script("wake_nucleo").name, "vivos_en"),
                         (script("wake_nucleo").name, "devs_sin_entregar")}
@@ -138,7 +138,7 @@ class EstadoPedidoTest(unittest.TestCase):
         # M-3215: sin archivado en este ticket (va en el suyo propio).
         self.assertNotIn("def _archivar", script("wake_nucleo").read_text(encoding="utf-8"))
         self.assertNotIn('os.path.join("archivo", "log")',
-                         (raiz / "lanzables.py").read_text(encoding="utf-8"))
+                         (raiz / script("lanzables")).read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
