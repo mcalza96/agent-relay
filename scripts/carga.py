@@ -26,6 +26,7 @@ import costo_fondo  # noqa: E402
 CARGA_MAX_LINEAS = 11_000
 NOMBRE = "carga.jsonl"
 N_TOP = 5
+TOPE = 4  # intérpretes por gate: la fila es en serie, sin restar carga (GATE-N-FIJO)
 
 _CAMPOS = ("carga_1m", "carga_5m", "carga_15m", "ncpu", "mem_total_mb",
            "mem_libre_mb", "mem_recuperable_mb", "devs", "suites", "top")
@@ -142,46 +143,17 @@ def _suites(root: str | None = None) -> int | None:
         return None
 
 
-def _nucleos_rendimiento() -> int:
-    """Núcleos de rendimiento (P-cores), no el total de lógicos.
-
-    Apple Silicon los expone en `hw.perflevel0.physicalcpu`; en otras
-    plataformas no hay distinción y el total es la única cifra honesta.
-    """
-    if sys.platform == "darwin":
-        for clave in ("hw.perflevel0.physicalcpu", "hw.physicalcpu"):
-            try:
-                salida = subprocess.run(["sysctl", "-n", clave], capture_output=True,
-                                        text=True, check=True, timeout=5).stdout.strip()
-                numero = int(salida)
-                if numero > 0:
-                    return numero
-            except (OSError, subprocess.SubprocessError, ValueError):
-                continue
-    return os.cpu_count() or 1
-
-
 def workers(root: str | None = None, *, nucleos=None, carga=None) -> int:
-    """N de intérpretes para la suite: `min(4, P-cores libres)`.
+    """N de intérpretes para la suite: `TOPE`, fijo.
 
-    Decisión del dueño (2026-11-27): un gate a la vez con paralelismo interno.
-    La carga 1m se mide sobre TODOS los núcleos, así que los núcleos de
-    rendimiento libres son `P-cores - floor(carga)`. La fila del gate es en
-    serie (GATE-SIMPLE): el único trabajo corriendo es el que pregunta, así
-    que no hay otro gate con quien repartir. Los insumos son inyectables
-    para probar la regla sin procesos ni sesión.
+    Decisión del dueño (2026-11-29, OK 1): la fila del gate es en serie
+    (`gate_concurrencia = 1`), así que el gate es el único trabajo de suite y
+    el sistema operativo reparte con los devs. La carga 1m incluía al gate
+    anterior recién terminado: restarla encogía el gate siguiente. `root`,
+    `nucleos` y `carga` se aceptan para no tocar a los llamadores, pero no se
+    leen.
     """
-    perf = nucleos if nucleos is not None else _nucleos_rendimiento()
-    try:
-        perf = max(1, int(perf))
-    except (TypeError, ValueError):
-        perf = 1
-    carga_1m = carga if carga is not None else _seccion(_cargas)
-    try:
-        ocupados = max(0, int(float((carga_1m or {}).get("carga_1m", 0))))
-    except (TypeError, ValueError):
-        ocupados = 0
-    return max(1, min(4, perf - ocupados))
+    return TOPE
 
 
 def _devs(root: str) -> int | None:
