@@ -21,16 +21,6 @@ import tempfile
 import unittest
 from unittest import mock
 
-# r2 (rojo-sin-fix): el descubrimiento por ruta mete los paquetes `dist` de
-# tests en sys.path y tapan el namespace `dist` de scripts/, del que `install`
-# reexporta. Restauramos las rutas reales antes de importar produccion; bajo
-# `discover -s scripts/tests` este bloque no cambia nada.
-sys.modules.pop("dist", None)
-sys.path[:] = [p for p in sys.path if not p.endswith(("/dist", "/integration", "/unit"))]
-_RAIZ_TESTS = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, _RAIZ_TESTS)                   # scripts/tests -> integracion
-sys.path.insert(0, os.path.dirname(_RAIZ_TESTS))  # scripts -> dist.install
-
 from integracion import integracion
 from worktree_fixture import lento
 from pathlib import Path

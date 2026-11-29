@@ -13,7 +13,6 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parents[2]
 RAIZ = HERE.parents[1]
-sys.path.insert(0, str(RAIZ / "scripts"))
 
 import arbol_real  # noqa: E402
 import frontera  # noqa: E402
