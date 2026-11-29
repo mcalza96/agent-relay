@@ -186,20 +186,22 @@ def mismo_pedido(p: dict, project: str, sha: str | None, tipo: str, pr: int | No
                  etapa: str | None, carga: dict) -> bool:
     """Clave de duplicado vivo de `gate_cola.encolar` para el pedido vivo `p`.
 
-    Entrega y registro: `(sha, etapa)`. Merge: la PR (`project`, `pr`, `etapa`),
-    siempre que lo nuevo no pida algo distinto: head nulo o igual, `candados_ok`
-    nulo o igual, mismo `sin_rojo`. Así el merge automático y el `mergear`
-    manual (sin head) de una misma PR son un solo pedido, y un head nuevo sí entra.
+    Entrega y registro: `(sha, etapa)`. Merge: `(project, pr, etapa, head)`;
+    un head nulo adopta el que ya corre, pero un head distinto abre su gate.
+    `candados_ok` y `sin_rojo` NO son clave: dos actores que piden el mismo
+    merge con motivos distintos (G-1772/G-1773) reciben el G-id ya encolado.
+    Solo se adopta si el gate vivo está al menos tan autorizado como lo nuevo:
+    uno sin OK no puede tragarse un pedido que sí lo trae.
     """
     if tipo != "merge":
         return p.get("sha") == sha and p.get("etapa") == etapa
     if (p.get("tipo"), p.get("project"), p.get("pr"), p.get("etapa")) != ("merge", project, pr, etapa):
         return False
-    campos = ("head", "candados_ok", "sin_rojo")
-    vivo, nuevo = ({c: d.get(c) for c in campos} for d in (p, carga))
-    return ((vivo["head"] is None or nuevo["head"] in (None, vivo["head"]))
-            and nuevo["candados_ok"] in (None, vivo["candados_ok"])
-            and nuevo["sin_rojo"] == vivo["sin_rojo"])
+    vivo, nuevo = p.get("head"), carga.get("head")
+    if not (vivo is None or nuevo is None or vivo == nuevo):
+        return False
+    return all(p.get(campo) or not carga.get(campo)
+               for campo in ("candados_ok", "sin_rojo"))
 
 
 def alarma_merge_rojo(root: str, pedido: dict, estado: str, detalle: str | None) -> str | None:

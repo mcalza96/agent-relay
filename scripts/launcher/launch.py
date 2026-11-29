@@ -43,6 +43,7 @@ import wake_nucleo  # noqa: E402
 import tick_plazo  # noqa: E402
 from tick_plazo import _json_acotado  # noqa: E402,F401  (lo usa el adapter vía núcleo)
 from dw.transicion import transicionar  # noqa: E402
+from dw import abrir_pr  # noqa: E402  # RETRY-MISMA-PR: rama de la PR en el lanzamiento
 from core.paths import TICK_LOCK, queue_dir as qdir_of  # noqa: E402 (COLA-RUTA-EN-CORE)
 
 # TICK-MODULO-UNICO: el núcleo se registra como `lanzar` para que cualquier
@@ -491,6 +492,7 @@ def _launch_entry(root: str, entry: dict, binario: str | None, runner, db_path: 
         raw_prompt = entry.pop("_prompt_text")
         prompt_text = _ensure_close_block(raw_prompt, entry.get("pm", ""), root, entry["ticket"],
                                           entry.get("project"))
+        abrir_pr.reusar_rama(root, entry)  # retry con PR abierta: rama de esa PR, sin dev/<id nuevo>
         entry.update(dev_worktree.prepare(root, entry), isolation=1)
         with inbox.launch_lock(root):
             inbox.write_request(entry["_path"], entry)
