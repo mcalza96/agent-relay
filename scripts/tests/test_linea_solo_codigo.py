@@ -12,7 +12,7 @@ from integracion import salta_en_rapido
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_dev_worktree import DevWorktreeFixture  # noqa: E402
+from dw_fixture import DevWorktreeFixture  # noqa: E402
 from dw import entrega as dw_entrega, lineas as dw_lineas, nucleo as dw_nucleo  # noqa: E402
 
 

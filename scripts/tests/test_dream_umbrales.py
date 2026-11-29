@@ -27,7 +27,7 @@ from unittest.mock import patch
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, HERE)
-from test_dev_worktree import DevWorktreeFixture  # noqa: E402
+from dw_fixture import DevWorktreeFixture  # noqa: E402
 import _junit_falso  # noqa: E402
 from dw import gate as dw_gate  # noqa: E402
 import dream  # noqa: E402

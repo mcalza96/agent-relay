@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dw import entrega as dw_entrega, nucleo as dw_nucleo  # noqa: E402
 from integracion import salta_en_rapido  # noqa: E402
-from test_dev_worktree import DevWorktreeFixture  # noqa: E402
+from dw_fixture import DevWorktreeFixture  # noqa: E402
 import inbox  # noqa: E402
 
 
