@@ -18,11 +18,11 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from integracion import integracion  # noqa: E402
 
-RAIZ = Path(__file__).resolve().parents[2]
-TABLA = Path(__file__).with_name("casos_guard.json")
+RAIZ = Path(__file__).resolve().parents[4]
+TABLA = Path(__file__).resolve().parents[2] / "casos_guard.json"
 REF = os.environ.get("GUARD_DIFERENCIAL_REF") or "origin/main"
 CANDIDATO = os.environ.get("GUARD_DIFERENCIAL_CANDIDATO") or ""
 
