@@ -280,13 +280,35 @@ resultado.escribir(salida)
 '''.replace("import importlib\n", "import importlib\nimport json\n", 1)
 
 
+def _nombre_paquete(directorio: str) -> tuple[str, str]:
+    """(nombre con puntos, raíz de imports) de un directorio bajo `tests/`.
+
+    Bajo `tests/` el nombre es relativo a esa raíz (`unit.dist`, no `dist`):
+    así el paquete de tests no ocupa el nombre de `scripts/dist`. Fuera de ese
+    árbol se conserva el nombre y el padre de siempre.
+    """
+    ruta = os.path.abspath(directorio)
+    actual = ruta
+    while True:
+        if os.path.basename(actual) == "tests":
+            if actual == ruta:
+                return "tests", os.path.dirname(actual)
+            return os.path.relpath(ruta, actual).replace(os.sep, "."), actual
+        padre = os.path.dirname(actual)
+        if padre == actual:
+            return os.path.basename(ruta), os.path.dirname(ruta)
+        actual = padre
+
+
 def _importar_paquete(directorio: str) -> None:
     """El `__init__` del paquete de tests es el chokepoint (núcleo fijado, gestión
     aislada, presupuestos): se importa antes de cargar cualquier módulo de test,
     venga la carga por discover, por ruta o por nombre (PARALELO-PAQUETE)."""
-    paquete = os.path.basename(os.path.normpath(os.path.abspath(directorio)))
-    if paquete not in sys.modules and os.path.isfile(os.path.join(directorio, "__init__.py")):
-        sys.path.insert(0, os.path.dirname(os.path.abspath(directorio)))
+    paquete, raiz = _nombre_paquete(directorio)
+    if paquete not in sys.modules and os.path.isfile(
+            os.path.join(os.path.abspath(directorio), "__init__.py")):
+        if raiz not in sys.path:
+            sys.path.insert(0, raiz)
         importlib.import_module(paquete)
 
 
