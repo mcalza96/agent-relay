@@ -1,8 +1,6 @@
 """Cola visible de gates: encolar sin bloquear y lanzar el drenador único.
-
-`entregar` y `mergear` encolan en `<gestion>/.sesiones/gate-cola.jsonl`; cada pedido
-corre en su hijo, de a uno (`gate_concurrencia`). Solo hay dos tipos: el merge va
-primero y prueba la fusión F; la entrega corre la selección sobre el commit del dev.
+`entregar`/`mergear` encolan en `<gestion>/.sesiones/gate-cola.jsonl`; cada pedido corre en su
+hijo (`gate_concurrencia`): merge primero, sobre la fusión F; entrega sobre el commit del dev.
 """
 from __future__ import annotations
 
@@ -181,14 +179,16 @@ def _reclamar(gestion: str) -> dict | None:
 
 def _terminar(gestion: str, pedido_id: str, estado: str,
               extra: dict | None = None) -> dict | None:
-    """Marca el estado terminal (ok|rojo|tope|error|interrumpido)."""
+    """Marca el estado terminal: la fila manda si trae veredicto de esta corrida."""
     with _bloqueo(gestion):
         pedidos = _leer(gestion)
         for p in pedidos:
             if p.get("id") == pedido_id:
                 if p.get("estado") != REEMPLAZADO:
-                    p["estado"] = estado
-                    p["fin"] = _ahora_iso()
+                    v = _veredicto_de(p, p.get("inicio_ts"))
+                    if v is not None: estado, detalle = v; extra = {**(extra or {}), "detalle": detalle}
+                    elif estado == "error" and SIN_VEREDICTO in ((extra or {}).get("detalle") or ""): estado = "interrumpido"
+                    p["estado"], p["fin"] = estado, _ahora_iso()
                     if extra: p.update(extra)
                     _escribir(gestion, pedidos)
                 return dict(p)
@@ -311,10 +311,8 @@ def _concurrencia() -> int:
         return max(1, int(umbrales.gate_concurrencia))
 
 
-# --- Guard SUITE-UNA-VEZ: la suite completa solo corre dentro de la fila. El hijo del
-# gate pone la marca en el ambiente del proceso (la reenvía `_correr_en_temporal`);
-# sin marca, `reclamar_turno` rechaza la suite completa. Un gate a la vez lo da el
-# drenador único con `gate_concurrencia`; no hay turnos aparte.
+# Guard SUITE-UNA-VEZ: la suite completa solo corre dentro de la fila; el hijo pone la
+# marca (la reenvía `_correr_en_temporal`) y el drenador único da un gate a la vez.
 TURNO_HIJO_ENV = "GATE_COLA_TURNO_HIJO"
 
 # Mensaje que enseña el guard al rechazar la suite manual.
@@ -517,8 +515,7 @@ def _head_skill_instalada() -> str | None:
         if gitdir.is_file():  # worktree: "gitdir: <ruta>"
             primero = gitdir.read_text(encoding="utf-8").strip()
             if not primero.startswith("gitdir:"): return None
-            gitdir = Path(primero.split(":", 1)[1].strip())
-            if not gitdir.is_absolute(): gitdir = raiz / gitdir
+            gitdir = Path(primero.split(":", 1)[1].strip()); gitdir = gitdir if gitdir.is_absolute() else raiz / gitdir
         head = (gitdir / "HEAD").read_text(encoding="utf-8").strip()
         if head.startswith("ref:"):
             head = (gitdir / head.split(":", 1)[1].strip()).read_text(encoding="utf-8").strip()
@@ -533,22 +530,26 @@ def _correr_hijo(gestion: str, pedido: dict) -> tuple:
     """Lanza `ejecutar <gestion> <id>` y cosecha (estado, detalle); nunca corre la suite."""
     ruta, motivo, usar = skill_al_dia.instantanea(drenaje_fondo.head_hijo())
     script = os.path.join(ruta, "scripts", os.path.basename(__file__)) if ruta else os.path.abspath(__file__)
-    with usar:  # la instantánea no se poda mientras este hijo la usa
+    base = os.path.join(_sesiones(gestion), "gate-logs"); os.makedirs(base, exist_ok=True)
+    log = os.path.join(base, f"{(pedido.get('sha') or 'sin-sha')[:12]}-{datetime.fromtimestamp(pedido.get('inicio_ts') or time.time()).strftime('%Y%m%d%H%M%S')}.log")
+    with usar, open(log, "a", encoding="utf-8") as err:  # stderr directo al log; la instantánea no se poda mientras corre el hijo
         proc = subprocess.Popen([sys.executable, script, "ejecutar", gestion, pedido["id"]],
-                                start_new_session=True, cwd=gestion)  # sesión matable sin tocar el drenador; cwd neutro, no el del dev
+                                start_new_session=True, cwd=gestion, stderr=err)  # sesión matable sin tocar el drenador; cwd neutro, no el del dev
         rc = proc.wait()
-    v = _veredicto_hijo(gestion, pedido) or ("error", f"hijo {proc.pid}: sin veredicto" + (f" [{motivo}]" if motivo else ""))
+    v = _veredicto_hijo(gestion, pedido) or ("error", f"hijo {proc.pid}: sin veredicto" + (f" [{motivo}]" if motivo else "") + f"; stderr en {os.path.basename(log)}")
     return v if rc >= 0 else (v[0], (v[1] + f" señal {-rc}").strip())  # P0: returncode negativo
 
 
-def _veredicto_hijo(gestion: str, pedido: dict) -> tuple | None:
-    """(estado, detalle) que el hijo dejó en el pedido en ESTA corrida (ts ≥ inicio), o None."""
-    actual = next((p for p in _leer(gestion) if p.get("id") == pedido.get("id")), None) or {}
-    v = actual.get("veredicto")
-    try:
-        if not isinstance(v, dict) or float(v.get("ts", 0)) < (pedido.get("inicio_ts") or 0): return None
-        return v["estado"], v.get("detalle", "")
+def _veredicto_de(fila: dict, inicio_ts: float | None) -> tuple | None:
+    """(estado, detalle) de la fila si el veredicto es de ESTA corrida (ts ≥ inicio)."""
+    v = fila.get("veredicto")
+    try: return (v["estado"], v.get("detalle", "")) if isinstance(v, dict) and float(v.get("ts", 0)) >= (inicio_ts or 0) else None
     except (ValueError, TypeError, KeyError): return None
+
+
+def _veredicto_hijo(gestion: str, pedido: dict) -> tuple | None:
+    """Veredicto que el hijo dejó en ESTA corrida (ts ≥ inicio), o None."""
+    return _veredicto_de(next((p for p in _leer(gestion) if p.get("id") == pedido.get("id")), None) or {}, pedido.get("inicio_ts"))
 
 
 def _ejecutar_hijo(gestion: str, pedido_id: str) -> None:
@@ -629,12 +630,11 @@ def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
                         g, pedido = futuros.pop(futuro)
                         try: estado, detalle = futuro.result()
                         except Exception as exc: estado, detalle = "error", str(exc)
-                        if estado == "error" and SIN_VEREDICTO in (detalle or ""): estado = "interrumpido"
                         estado = evidencia.clasificar(estado, pedido)  # MAIN-ROJO-UNA-REGLA
                         final = _terminar(g, pedido["id"], estado,
                                           {"detalle": detalle} if detalle else None)
                         if pedido.get("root") and not _reintentar(g, final or {}) and not pedido.get("_avisado"):
-                            _avisar(pedido["root"], pedido, estado, pedido.get("sha") or "", causa=detalle)
+                            _avisar(pedido["root"], pedido, (final or {}).get("estado", estado), pedido.get("sha") or "", causa=(final or {}).get("detalle", detalle))
                         hechos.append((pedido["id"], (final or {}).get("estado", estado)))
             return hechos
         corrido = consumidor.correr(
