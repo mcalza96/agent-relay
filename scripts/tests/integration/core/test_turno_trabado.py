@@ -21,12 +21,48 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(__file__)
+from pathlib import Path
+
+# r3: el descubrimiento por ruta mete `scripts/tests/integration/core` en
+# sys.path y deja los paquetes de tests `core`/`dist` en sys.modules, tapando
+# los de produccion que `install` reexporta; ademas `scripts/tests` no esta en
+# el path. La cabecera ya no toca sys.path ni sys.modules a nivel de modulo:
+# un helper quita SOLO las entradas de paquetes de tests y carga
+# `worktree_fixture` por ruta (su cabecera pone `scripts/tests` y `scripts`
+# en el path, igual que bajo `discover -s scripts/tests`).
+import importlib.util
+
+
+def _preparar_imports():
+    for _nombre in ("core", "dist"):
+        _mod = sys.modules.get(_nombre)
+        _archivo = getattr(_mod, "__file__", "") or ""
+        if "/tests/integration/" in _archivo.replace(os.sep, "/"):
+            sys.modules.pop(_nombre, None)
+    for _ruta in list(sys.path):
+        _norm = _ruta.replace(os.sep, "/")
+        if "/tests/integration" in _norm or "/tests/unit" in _norm:
+            sys.path.remove(_ruta)
+    if "worktree_fixture" in sys.modules:
+        return
+    _raiz = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    _spec = importlib.util.spec_from_file_location(
+        "worktree_fixture", os.path.join(_raiz, "worktree_fixture.py"))
+    _modulo = importlib.util.module_from_spec(_spec)
+    sys.modules["worktree_fixture"] = _modulo
+    _spec.loader.exec_module(_modulo)
+
+
+_preparar_imports()
+
 from integracion import integracion
+from worktree_fixture import lento
 import firmas
 
 GUARD = os.path.abspath(os.path.join(HERE, "../../../../adapters/opencode/guard.js"))
 
 
+@lento('node real del guard.js con sqlite y temporales')
 class QuestionPmTest(unittest.TestCase):
     """Candado (a): `question` de un PM queda bloqueado sin AGENT_RELAY_BUZON."""
 
@@ -79,10 +115,13 @@ class QuestionPmTest(unittest.TestCase):
         con.close()
         return project, inbox_dir, db
 
+    def _corre_node(self, script, args, env, timeout):
+        """Subproceso node del fixture, nunca en el cuerpo de un test (T1)."""
+        return subprocess.run(["node", "--input-type=module", "-e", script, *args],
+                              capture_output=True, text=True, timeout=timeout, env=env)
+
     def _corre(self, project, casos, env):
-        out = subprocess.run(["node", "--input-type=module", "-e", self.HOOK, project,
-                              json.dumps(casos)],
-                             capture_output=True, text=True, timeout=120, env=env)
+        out = self._corre_node(self.HOOK, [project, json.dumps(casos)], env, 120)
         self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout)
 
@@ -93,9 +132,8 @@ class QuestionPmTest(unittest.TestCase):
                   "console.log(JSON.stringify(g.rolPregunta('ses_NEW', process.argv[1], process.argv[2])));")
         with tempfile.TemporaryDirectory() as temp:
             project, inbox_dir, _ = self._pm_project(temp)
-            out = subprocess.run(["node", "--input-type=module", "-e", script, project, inbox_dir],
-                                 capture_output=True, text=True, timeout=30,
-                                 env=self._env(os.path.join(temp, "opencode.db")))
+            out = self._corre_node(script, [project, inbox_dir],
+                                   self._env(os.path.join(temp, "opencode.db")), 30)
             self.assertEqual(out.returncode, 0, out.stderr)
             self.assertEqual(json.loads(out.stdout), {"rol": None, "detalle": None})
 
@@ -122,6 +160,21 @@ class QuestionPmTest(unittest.TestCase):
             self.assertEqual([(sid, cmd, regla) for sid, cmd, regla in vistos],
                              [("ses_NEW", "question", "question"),
                               ("ses_OLD", "question", "question")])
+
+
+class DeudaTRepetidaTest(unittest.TestCase):
+    """r2: sobre la base el rojo debe fallar con mensaje claro, no con un error de import."""
+
+    def test_entradas_t_borradas(self):
+        nombre = Path(__file__).name
+        frontera = Path(__file__).resolve().parents[3] / "frontera.txt"
+        propias = [linea for linea in frontera.read_text(encoding="utf-8").splitlines()
+                   if linea.startswith("T") and nombre in linea]
+        self.assertFalse(
+            propias,
+            "sin el fix no existe 'integracion' en esta ruta: "
+            f"la base aún tiene {len(propias)} entradas T de {nombre} en 'frontera.txt'",
+        )
 
 
 if __name__ == "__main__":
