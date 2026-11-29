@@ -9,7 +9,7 @@ from . import gate as _gate
 from . import evidencia as _evidencia
 from . import contrato as _contrato
 from .frontera_pr import _conciliar_frontera
-from .nucleo import DECISIONES, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _location, _main_fresco, _reporte, _retirar_worktree, _seccion, _validar_blobs, git, line, metadata, receipt
+from .nucleo import CAMPOS_MARKER, DECISIONES, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _location, _main_fresco, _reporte, _retirar_worktree, _seccion, _validar_blobs, git, line, metadata, receipt
 from .transicion import transicionar
 
 
@@ -164,7 +164,10 @@ def prepare(root: str, entry: dict) -> dict:
     auto = install.modo_auto_hospedado(project)
     if not auto:
         _validar_base_consumidor(project, main)
+    rama_pr = entry.get("rama_pr")
     directory, branch = _location(project, entry["id"])
+    if rama_pr:
+        branch = rama_pr  # RETRY-MISMA-PR: el worktree nace en la rama de la PR abierta
     current = metadata(directory) if Path(directory).exists() else None
     if current:
         expected = {"id": entry["id"], "project": project, "branch": branch,
@@ -178,7 +181,9 @@ def prepare(root: str, entry: dict) -> dict:
     _exigir_fila_lanzable(gestion, entry)
     if Path(directory).exists():
         raise ValueError("el directorio del pedido ya existe sin metadata válida")
-    if entry.get("linea"):
+    if rama_pr:
+        base = git(project, "rev-parse", f"refs/heads/{branch}^{{commit}}")
+    elif entry.get("linea"):
         ln = line(root, entry["linea"])
         if ln["project"] != project or ln["pm"] != entry.get("pm"):
             raise ValueError(f"la línea {entry['linea']} es de otro PM o proyecto")
@@ -189,11 +194,17 @@ def prepare(root: str, entry: dict) -> dict:
     if auto:
         _validar_base_auto_hospedada(project, base, main)
     Path(directory).parent.mkdir(parents=True, exist_ok=True)
-    git(project, "worktree", "add", "-b", branch, directory, base)
+    if rama_pr:
+        git(project, "worktree", "add", "--force", directory, branch)
+    else:
+        git(project, "worktree", "add", "-b", branch, directory, base)
     # El lock de Git añade protección aun frente a limpiadores que no conocen la metadata.
     git(project, "worktree", "lock", "--reason", "pedido pendiente de integración y gate", directory)
-    data = {"id": entry["id"], "project": project, "branch": branch, "base": base,
-            "gestion": str(Path(root).resolve().parent), "directory": directory}
+    valores = {"id": entry["id"], "project": project, "branch": branch, "base": base,
+               "gestion": str(Path(root).resolve().parent), "directory": directory}
+    data = {key: valores[key] for key in CAMPOS_MARKER}
+    if rama_pr:
+        data["rama_pr"] = rama_pr
     gd = _gitdir(directory)
     assert gd is not None
     (gd / MARKER).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")

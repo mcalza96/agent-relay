@@ -29,6 +29,7 @@ import lanzables  # noqa: E402
 import pr_watch  # noqa: E402
 import status  # noqa: E402
 import wake_nucleo  # noqa: E402
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 NOMBRES = ("ENCOLADO", "BLOQUEADO", "LANZADO", "ENGATE", "ENTREGADO", "INTEGRADO",
            "REGISTRADO", "FIRMADO", "MERGEADO", "CERRADO", "SINENTREGA",
@@ -209,9 +210,9 @@ class MotorLectorUnicoTest(unittest.TestCase):
         # `inbox.py` queda exento en su parte de cola (punto 5 del ticket): el
         # writer sigue nombrando los sufijos; el estado ya lo pide al motor.
         lectores = ((script("wake_nucleo"), "estado_pedido"),
-                    ("status.py", "estado_derivado"),
+                    (script("status"), "estado_derivado"),
                     ("pr_watch.py", "pedidos_vivos_por_linea"),
-                    ("lanzables.py", "_evaluar_con_indice"))
+                    (script("lanzables"), "_evaluar_con_indice"))
         for ruta, nombre in lectores:
             cuerpo = _cuerpo(ruta, nombre)
             self.assertIsNotNone(cuerpo, f"{ruta}:{nombre}")
@@ -231,9 +232,9 @@ class MotorLectorUnicoTest(unittest.TestCase):
 
     def test_grep_sin_status_de_recibo_fuera_del_lector(self):
         lectores = (("inbox.py", "pedido_abierto"), (script("wake_nucleo"), "estado_pedido"),
-                    ("status.py", "estado_derivado"),
+                    (script("status"), "estado_derivado"),
                     ("pr_watch.py", "pedidos_vivos_por_linea"),
-                    ("lanzables.py", "_evaluar_con_indice"))
+                    (script("lanzables"), "_evaluar_con_indice"))
         for ruta, nombre in lectores:
             arbol = ast.parse((RAIZ / ruta).read_text(encoding="utf-8"))
             funcion = next(n for n in ast.walk(arbol)

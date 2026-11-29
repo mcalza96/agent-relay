@@ -15,7 +15,7 @@ def _modulo_repo(nombre):
     viejo sin CADUCA_CUMPLIDA; el gate lo pre-importa y el `import focus`
     servía ese rancio: gate 162)."""
     import importlib.util
-    ruta = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", nombre + ".py"))
+    ruta = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..", "board", nombre + ".py"))
     spec = importlib.util.spec_from_file_location(nombre, ruta)
     mod = importlib.util.module_from_spec(spec)
     sys.modules[nombre] = mod
@@ -469,7 +469,7 @@ class DecisionesTest(unittest.TestCase):
         # se rompería por ediciones ajenas (gate 162: skill-al-dia-3-capas sin
         # estado sumó un 2.º flag con el módulo nuevo). La regla queda pinada
         # por los candados sintéticos test_temporal/vigente_caduca_cumplida_flag.
-        repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
         # `import` plano: `_modulo_repo` re-ejecuta y reemplaza sys.modules en
         # el proceso, y los tests que corren después (p. ej. GATE-ORIGEN, que
         # parchea `gestion.raiz_gestion`) verían el módulo sin parchar.

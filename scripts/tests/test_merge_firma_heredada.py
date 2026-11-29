@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from dw import aprobaciones
+from dw import aprobaciones, fila_merge
 import gate_cola
 import worktree_fixture
 
@@ -69,11 +69,11 @@ class MergeFirmaHeredadaTest(unittest.TestCase):
         return fila, mergear
 
     def test_firma_nueva_sobre_head_que_ya_cumplia_por_herencia_mergea(self):
-        # H0 firma tecnica; H1 mismo patch-id + po exacta: la política ya se
+        # H0 firma tecnica; H1 mismo árbol fusionado + po exacta: la política ya se
         # cumplía para H1 antes de la firma nueva (rojo sin el fix).
         self._fila("tecnica", H0)
         self._fila("po", H1)
-        with patch.object(aprobaciones, "_patch_id", side_effect=lambda _p, s: "PID"):
+        with patch.object(fila_merge, "misma_fusion", side_effect=lambda _p, a, b, main=None: True):
             fila, mergear = self._aprobar("claude", H1, ["pedido-1"], worker=True)
         # Antes `mergear` se llamaba en la firma; ahora lo llama el worker sobre
         # el pedido que la firma dejó en la cola.
@@ -85,13 +85,13 @@ class MergeFirmaHeredadaTest(unittest.TestCase):
     def test_firma_sobre_pr_sin_entrega_delivered_no_mergea(self):
         self._fila("tecnica", H0)
         self._fila("po", H1)
-        with patch.object(aprobaciones, "_patch_id", side_effect=lambda _p, s: "PID"):
+        with patch.object(fila_merge, "misma_fusion", side_effect=lambda _p, a, b, main=None: True):
             _, mergear = self._aprobar("claude", H1, [])
         mergear.assert_not_called()
 
     def test_firma_que_no_completa_la_politica_no_mergea(self):
         self._fila("po", H1)
-        with patch.object(aprobaciones, "_patch_id", side_effect=lambda _p, s: f"PID-{s[:4]}"):
+        with patch.object(fila_merge, "misma_fusion", side_effect=lambda _p, a, b, main=None: a == b):
             _, mergear = self._aprobar("PO", H1, ["pedido-1"])
         mergear.assert_not_called()
 

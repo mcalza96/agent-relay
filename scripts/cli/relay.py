@@ -468,6 +468,20 @@ def _despachable(texto, nombre=None):
     return fuente is not None and _declara_main(fuente)
 
 
+def _fuente_real(nombre, texto):
+    """Si el `.py` es un puente, entrega el fuente de su destino (R2/M-64843).
+
+    El nombre importable sigue siendo el viejo: `importlib` lo resuelve
+    por el alias del puente. Solo cambia el texto que se inspecciona.
+    """
+    if es_puente(texto):
+        try:
+            return _lee_modulo(destino_de(nombre)) or texto
+        except (KeyError, TypeError):
+            pass
+    return texto
+
+
 def _fuentes():
     """Pares (nombre, texto) de cada .py junto a este relay.
 
@@ -483,7 +497,7 @@ def _fuentes():
                 texto = path.read_text(encoding="utf-8")
             except OSError:
                 continue
-            yield path.stem, texto
+            yield path.stem, _fuente_real(path.stem, texto)
         return
     pyz = _pyz()
     if pyz is not None:
@@ -495,7 +509,8 @@ def _fuentes():
                     texto = z.read(nombre).decode("utf-8")
                 except (KeyError, UnicodeDecodeError):
                     continue
-                yield nombre[:len(nombre) - len(".py")], texto
+                stem = nombre[:len(nombre) - len(".py")]
+                yield stem, _fuente_real(stem, texto)
 
 
 def modulos() -> dict:

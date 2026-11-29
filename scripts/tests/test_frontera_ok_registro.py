@@ -78,6 +78,8 @@ class FronteraOkRegistroTest(unittest.TestCase):
         return self.real_exigir(*args, **kwargs)
 
     def git_frontera(self, project, *args):
+        if args[:3] == ("diff", "-M", "--name-status"):
+            return ""  # sin renames: el diff de este doble no mueve archivos
         if args[:1] == ("merge-base",):
             return BASE
         if args == ("show", f"{BASE}:scripts/frontera.py"):
@@ -118,7 +120,6 @@ class FronteraOkRegistroTest(unittest.TestCase):
             mock.patch.object(dw_registro, "_rechazo_congela", return_value=None),
             mock.patch.object(dw_registro, "_exigir_frontera", side_effect=self.exigir),
             mock.patch.object(dw_registro, "_ancestor", return_value=True),
-            mock.patch.object(dw_registro, "_solapado_con_otro_pr", return_value=None),
             mock.patch.object(dw_registro, "_rojo_sin_fix", return_value=None),
             mock.patch("status.frenar", return_value=("ok", "")),
             mock.patch("gate_cola.encolar", return_value={"id": "G-9"}),

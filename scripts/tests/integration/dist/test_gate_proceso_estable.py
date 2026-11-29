@@ -27,8 +27,6 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parents[2]
 SCRIPTS = HERE.parent
-sys.path.insert(0, str(SCRIPTS))
-sys.path.insert(0, str(HERE))
 
 import gate_cola  # noqa: E402
 import install  # noqa: E402

@@ -527,6 +527,18 @@ def formatear_deuda(deuda: dict[tuple[str, str, str], str]) -> str:
     return "\n".join(lineas) + ("\n" if lineas else "")
 
 
+def renombrar_deuda(texto: str | None, renames: dict[str, str]) -> str:
+    """Reemplaza la ruta de cada clave por `renames.get(ruta, ruta)`, puro.
+
+    La regla, el detalle y el ticket quedan intactos; solo cambia la ruta.
+    Con `renames` vacío devuelve el texto canónico de la base.
+    """
+    deuda = parse_deuda(texto)
+    normalizada = {(regla, renames.get(ruta, ruta), detalle): ticket
+                   for (regla, ruta, detalle), ticket in deuda.items()}
+    return formatear_deuda(normalizada)
+
+
 def crece(deuda_base: str | None, deuda_head: str | None) -> list[str]:
     """Entradas nuevas o topes más altos: deuda que crece sin OK del dueño.
 

@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import argparse
 import ast
-import importlib
 import os
 import re
 import subprocess
@@ -130,13 +129,13 @@ def _clase_resultado():
     return _Resultado
 
 
-def _cargar_paquete(directorio: str) -> None:
-    """Importa el paquete de tests por su nombre, antes que ningún módulo."""
-    nombre = os.path.basename(os.path.normpath(directorio))
-    if nombre in sys.modules or not os.path.isfile(os.path.join(directorio, "__init__.py")):
-        return
-    sys.path.insert(0, os.path.dirname(os.path.abspath(directorio)))  # M-4287: el padre
-    importlib.import_module(nombre)
+def _paquete():
+    import os, sys
+    propio = os.path.dirname(os.path.abspath(__file__))
+    if propio not in sys.path:
+        sys.path.insert(0, propio)
+    from python_parallel import _importar_paquete
+    return _importar_paquete
 
 
 def _suite(resto: list) -> tuple:
@@ -158,7 +157,7 @@ def _suite(resto: list) -> tuple:
                 i += 2
             else:
                 i += 1
-        _cargar_paquete(directorio)
+        _paquete()(directorio)
         return cargador.discover(directorio, patron), banderas
     rutas = [a for a in args if a.endswith(".py")]
     if not rutas:
@@ -167,7 +166,7 @@ def _suite(resto: list) -> tuple:
         if not rutas:
             return cargador.loadTestsFromNames(args), banderas
     for ruta in rutas:
-        _cargar_paquete(os.path.dirname(ruta))
+        _paquete()(os.path.dirname(ruta))
     return unittest.TestSuite(cargador.discover(os.path.dirname(r) or ".", os.path.basename(r))
                               for r in rutas), banderas
 
