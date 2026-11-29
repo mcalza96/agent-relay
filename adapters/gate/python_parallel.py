@@ -403,7 +403,12 @@ def correr(resto: list, junit: str, n: int) -> int:
     directorio = _directorio_tests(resto)
     if not (args and args[0] == "discover") and not any(a.endswith(".py") for a in args):
         # Con nombres, el directorio es el del módulo cargado: el hijo importa lo mismo.
-        directorio = os.path.dirname(os.path.abspath(sys.modules[type(casos[0]).__module__].__file__))
+        # El directorio de tests es la raíz del nombre punteado, no la carpeta del módulo:
+        # `integration.core.test_x` vive dos niveles bajo `scripts/tests` (PARALELO-ANIDADO).
+        modulo = type(casos[0]).__module__
+        directorio = os.path.abspath(sys.modules[modulo].__file__)
+        for _ in range(modulo.count(".") + 1):
+            directorio = os.path.dirname(directorio)
     dir_scripts = os.path.dirname(os.path.abspath(directorio))
     nucleo_dir = os.path.dirname(os.path.abspath(__file__))
     medianas = _medianas_duraciones(_ruta_duraciones())
