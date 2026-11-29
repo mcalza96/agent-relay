@@ -236,7 +236,7 @@ def encolar_merge(entry: dict, *, root: str, candados_ok: str | None,
                   sin_rojo: str | None = None) -> dict:
     """MERGE-EN-COLA: encola el merge y vuelve al tiro (`merge-encolado`).
 
-    Misma forma que `gate_cola._encolar_regate`: origen línea o request_id,
+    Origen línea o request_id,
     `head=sha`, `candados_ok` y `merge_auto=True`. El worker lo completa con
     `continuar_merge`, con turno; quien encola no corre ninguna suite.
     """

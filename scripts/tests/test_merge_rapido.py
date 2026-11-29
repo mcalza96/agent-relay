@@ -7,8 +7,7 @@ sobre la fusión (al día y atrasado sin solape) se fueron con el atajo
 por árbol).
 
 Todo con dobles (protocolo-tests M-49): `dw_cierre.git`, `_ancestor`,
-`_previa_fusion`, `_via_sin_regate`, `_traer_revision`, `_candados_borrados`,
-`_stems_globales` y `pr_watch._gh` son falsos.
+`_traer_revision`, `_candados_borrados` y `pr_watch._gh` son falsos.
 """
 import contextlib
 import json
@@ -20,7 +19,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from dw import cierre as dw_cierre  # noqa: E402
+from dw import cierre as dw_cierre, gate as dw_gate  # noqa: E402
 import pr_watch  # noqa: E402
 
 
@@ -109,15 +108,11 @@ class MergeRapidoTest(unittest.TestCase):
         return (
             patch.object(dw_cierre, "git", side_effect=self._git),
             patch.object(dw_cierre, "_ancestor", side_effect=ancestor),
-            patch.object(dw_cierre, "_previa_fusion", return_value=(True, 0.0, [])),
-            patch.object(dw_cierre, "_via_sin_regate", return_value=(True, self.g, "")),
             patch.object(dw_cierre, "_traer_revision", return_value=None),
             patch.object(dw_cierre, "gate", return_value=self.head),
             patch.object(dw_cierre, "_candados_borrados",
                          side_effect=candados or (lambda *a: None)),
             patch.object(pr_watch, "_gh", side_effect=self._gh),
-            patch.object(dw_cierre, "_stems_globales",
-                         side_effect=lambda project, revs, **kw: {"test_global_rapido"}),
         )
 
     def test_candados_rechaza_sin_suite_aunque_haya_verde(self):
@@ -127,7 +122,7 @@ class MergeRapidoTest(unittest.TestCase):
         with contextlib.ExitStack() as pila:
             for parche in self._parches(al_dia=True, candados=borrados):
                 pila.enter_context(parche)
-            pila.enter_context(patch.object(dw_cierre, "_correr_en_temporal",
+            pila.enter_context(patch.object(dw_gate, "_correr_en_temporal",
                                             side_effect=self._nunca))
             with self.assertRaisesRegex(ValueError, "candados"):
                 dw_cierre._merge_pr(self.project, 1, lambda: self.head, ticket="T-R")

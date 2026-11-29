@@ -152,16 +152,7 @@ class ReutilizacionTest(Fixture):
         with patch.object(dw_gate, "git", side_effect=self._git):
             self.assertFalse(dw_gate._verdes(self.project, TREE))
 
-    def test_fila_historica_no_se_reutiliza_por_sin_regate(self):
-        self._fila(resultado="ok", modo="completa", tree=TREE, tests=None,
-                   gate_base=G, duracion_s=0)
-        with patch.object(dw_gate, "git", side_effect=self._git), \
-             patch.object(dw_gate, "_ancestor", side_effect=self._ancestor):
-            self.assertIsNone(dw_gate._gate_base_de(self.project, self.pr, SHA))
-            self.assertEqual(dw_gate._via_sin_regate(self.project, self.pr, SHA, MAIN)[:2],
-                             (False, "sin-gate"))
-
-    def test_verde_lo_usan_el_arbol_y_la_via_sin_regate(self):
+    def test_verde_lo_usa_el_arbol(self):
         (self.gitdir / "scrum-gate-verde").write_text(TREE + "\n")
         self._fila(resultado="ok", modo="completa", tree=TREE, tests=CONTEO,
                    gate_base=G)
@@ -169,8 +160,6 @@ class ReutilizacionTest(Fixture):
              patch.object(dw_gate, "git", side_effect=self._git), \
              patch.object(dw_gate, "_ancestor", side_effect=self._ancestor):
             self.assertTrue(dw_gate._verdes(self.project, TREE))
-            self.assertEqual(dw_gate._via_sin_regate(self.project, self.pr, SHA, MAIN)[:2],
-                             (True, G))
         self.assertGreater(spy.call_count, 0)
 
 

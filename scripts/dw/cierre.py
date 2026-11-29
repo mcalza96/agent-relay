@@ -1,4 +1,4 @@
-"""Cierre, merge, retoque, rebase y descarte de pedidos."""
+"""Cierre, merge, rebase y descarte de pedidos."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -6,25 +6,21 @@ from datetime import datetime
 import contextlib
 import fcntl
 import gate_cola
-import gestion
-import glob
 import json
 import os
 import re
-import pr_watch
 import roles
-import shlex
 import shutil
 import subprocess
 import sys
 import time
-from .gate import _candados_borrados, _carga_1m, _clasificar_total, _comando_incremental, _correr_en_temporal, _forma_descubrimiento, _gate_base_de, _modulos_afectados, _previa_fusion, _registrar_gate, _registrar_total, _resumen_junit, _tres, _rojo_sin_fix, _stems_globales, _suite_vacia, _traer_revision, _via_sin_regate, GATES, SOLO_TESTS, gate
-from .aprobaciones import exigir as _exigir_aprobacion, _registrar_candados_ok, _sesion_firma, MSJ_SIN_ROJO_CON_PEDIDO
+from .gate import _candados_borrados, _carga_1m, _clasificar_total, _registrar_gate, _registrar_total, _traer_revision, SOLO_TESTS, gate
+from .aprobaciones import exigir as _exigir_aprobacion, _registrar_candados_ok, MSJ_SIN_ROJO_CON_PEDIDO
 from .lineas import _borrar_rama_remota, _line_requests, _line_path, _revertir_integra, close_line, discard_line
-from .nucleo import LANZAR_DIR, SOLO_LECTURA, CheckoutConCambios, _ancestor, _binding, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _integrated, _location, _manual, _retirar_worktree, _traer_main, close_command, git, lane, metadata, receipt, sync_main
+from .nucleo import LANZAR_DIR, SOLO_LECTURA, CheckoutConCambios, _ancestor, _binding, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _integrated, _location, _manual, _retirar_worktree, _traer_main, close_command, git, lane, metadata, receipt
 from . import contrato as _contrato
 from . import fila_merge, pr_mergeada
-from .fila_merge import _fusion_temporal  # FILA-MERGE-ARBOL-EXACTO: vive en la fila; gate.py y los tests lo piden aquí
+from .fila_merge import _fusion_temporal  # FILA-MERGE-ARBOL-EXACTO: vive en la fila; gate lo pide aquí
 from .registro import _exigir_frontera, _pedido_de_pr, _pedidos_de_pr, _preview_pr
 from .transicion import escribir_estado, transicionar
 
@@ -345,24 +341,6 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
     return data
 
 
-def _al_dia(project: str, number: int, head: str, candados_ok: str | None = None, *,
-            ticket: str | None = None, sin_rojo: str | None = None) -> None:
-    """El head debe contener origin/main y pasar gate y rojo-sin-fix antes del merge.
-
-    Solo para el retoque del PO: su gate vive aquí (el camino registrado ya no corre suites).
-    """
-    git(project, "fetch", "origin", "main")
-    _traer_revision(project, number, head)
-    main = git(project, "rev-parse", "refs/remotes/origin/main")
-    if not _ancestor(project, main, head):
-        raise ValueError(f"PR #{number} no está al día con main: su head {head[:12]} no contiene origin/main. "
-                         f"Reubícalo ({_contrato.HERRAMIENTA} reubicar, linea sincronizar o rebase del retoque), "
-                         "vuelve a registrar el PR y repite")
-    _candados_borrados(project, head, candados_ok)
-    gate(project, head, ticket=ticket, pr=number, gate_base=main)
-    _rojo_sin_fix(project, main, head, ticket=ticket, pr=number, sin_rojo=sin_rojo)
-
-
 def _actualizar_skill_instalada(root: str, pm: str | None, ticket: str | None = None,
                                pr: int | None = None) -> str | None:
     """Trae la skill instalada al día tras el merge por el punto único (SKILL-SIGUE-MAIN).
@@ -385,59 +363,6 @@ def _actualizar_skill_instalada(root: str, pm: str | None, ticket: str | None = 
 _ESPERA_REINTENTO_S = 10  # reintento corto del merge (solo ante Base branch was modified)
 
 
-def _candados_globales_fusion(project: str, main: str, head: str, number: int | None = None,
-                              etapas: dict | None = None) -> str | None:
-    """CANDADO_GLOBAL sobre la fusión head↔main, o reúso del verde (MERGE-RAPIDO).
-    Con fila verde del mismo merge-tree no corre tests; si no, corre la suite
-    bajo `etapas["globales"]`. Sin discovery reescribible ni globales no hace nada.
-    """
-    forma = _forma_descubrimiento(gestion.gate(project))
-    if forma is None:
-        return None
-    dirdesc = forma[2]
-    # Sonda head+main (commits, no checkout): sin globales no se toca merge-tree.
-    if not _stems_globales(project, [head, main], solo_tests_bajo=dirdesc):
-        return None
-    tree, fusion = _fusion_temporal(project, main, head, "candados globales")
-    if number is not None:
-        try:
-            with open(os.path.join(gestion.raiz_gestion(project), ".sesiones", GATES), encoding="utf-8") as f:
-                filas = f.read().splitlines()
-        except OSError:
-            filas = ()
-        for linea in filas:
-            try:
-                fila = json.loads(linea)
-            except ValueError:
-                continue
-            if (fila.get("pr") == number and fila.get("tree") == tree
-                    and fila.get("resultado") in ("ok", "ok-incremental", "cache")):
-                print(f"[globales] reuso del verde {tree[:12]}: la fusión ya pasó el gate; sin suite")
-                if etapas is not None:
-                    etapas.setdefault("globales", 0.0)
-                return tree
-    # Exactos sobre la fusión: la sonda puede traer un módulo que la fusión ya no trae.
-    modulos = sorted(_stems_globales(project, tree, solo_tests_bajo=dirdesc))
-    if not modulos:
-        return None
-    with _etapa(etapas, "globales"):
-        argv, dirdesc = _comando_incremental(gestion.gate(project), modulos)
-        anterior = os.environ.get(_contrato.CLAVE_RUTA)
-        extra = {_contrato.CLAVE_RUTA: dirdesc + (os.pathsep + anterior if anterior else "")}
-        codigo, salida, politica = _tres(_correr_en_temporal(
-            project, fusion, shlex.join(argv), extra_env=extra,
-            despues=lambda t: _resumen_junit(project, t)))
-        if salida:
-            sys.stdout.write(salida)
-        resumen = politica[0] if politica else None
-        if codigo == 0 and not _suite_vacia(project, resumen): return
-        culpables = ", ".join((resumen or {}).get("nombres") or modulos)
-        raise ValueError(
-            f"candado global roto por la fusión con origin/main: {culpables}. "
-            "Las ramas pasaron su gate por separado pero la fusión rompe este candado; "
-            "no se mergeó")
-
-
 @contextlib.contextmanager
 def _etapa(etapas: dict | None, nombre: str):
     """Suma el tiempo real de esta etapa a `etapas`; con None no mide nada."""
@@ -449,51 +374,6 @@ def _etapa(etapas: dict | None, nombre: str):
         yield
     finally:
         etapas[nombre] = etapas.get(nombre, 0.0) + time.perf_counter() - t0
-
-
-def _gate_regate(project: str, number: int, head: str, main: str, g: str,
-                 causa: str, detalle: str, ticket: str | None = None,
-                 espera: float = 0.0) -> str:
-    """Gate incremental del regate con solape (MERGE-AUTO punto 3).
-    Una sola lista desde el merge-base, sobre la fusión que se ejecuta; sin
-    selección reescribible cae a la suite completa. `espera` es lo esperado.
-    """
-    base = git(project, "merge-base", main, head)
-    tree, fusion = _fusion_temporal(project, main, head, "regate")
-    comando = gestion.gate(project)
-    forma = _forma_descubrimiento(comando)
-    if forma is None:
-        return gate(project, fusion, ticket=ticket, pr=number, gate_base=main, espera=espera)
-    modulos, motivo = _modulos_afectados(project, base, fusion, forma[2])
-    if modulos is None or not modulos:
-        return gate(project, fusion, ticket=ticket, pr=number, gate_base=main, espera=espera)
-    modulos = sorted(modulos)
-    argv, dirdesc = _comando_incremental(comando, modulos)
-    anterior = os.environ.get(_contrato.CLAVE_RUTA)
-    inicio = datetime.now().astimezone().isoformat(timespec="seconds")
-    carga, resultado, salida, politica, fallos = _carga_1m(), "rojo", "", None, []
-    t0 = time.monotonic()
-    try:
-        codigo, salida, politica = _tres(_correr_en_temporal(
-            project, fusion, shlex.join(argv), despues=lambda t: _resumen_junit(project, t),
-            extra_env={_contrato.CLAVE_RUTA: dirdesc + (os.pathsep + anterior if anterior else "")}))
-        if salida: sys.stdout.write(salida)
-        resumen = politica[0] if politica else None; fallos = (resumen or {}).get("nombres") or []
-        if codigo or _suite_vacia(project, resumen):
-            raise ValueError(f"regate incremental rechazado ({causa}: {detalle}): "
-                             f"{', '.join(fallos or modulos)}; no se mergeó")
-        resultado = "ok"
-    finally:
-        total = time.monotonic() - t0
-        fila = {"inicio": inicio, "proyecto": os.path.basename(os.path.abspath(project)),
-                "ticket": ticket, "pr": number, "sha": head, "tree": tree,
-                "etapa": "regate", "modo": "incremental", "modulos": modulos,
-                "gate_base": main, "base": g, "causa": causa, "detalle": detalle,
-                "resultado": resultado, "fallos": fallos or [],
-                "espera_s": round(espera, 2), "duracion_s": max(1, round(total)), "salida_por_hilo": True,
-                "carga_1m": carga}
-        _registrar_gate(project, fila)
-    return head
 
 
 def _ejecutar_merge(project: str, number: int, revisado: str, candados_ok: str | None = None, *,
@@ -619,9 +499,7 @@ def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str,
                     merge_auto: bool = False, _pedido: dict | None = None) -> dict:
     """El PR de una línea: merge del head que el PM registró (ya gateado), cierre de la línea y aviso al PM.
 
-    Punto 4: sin suites ni cola en el camino al dia; con solape el regate se
-    encola (GATE-COLA) y el worker completa aqui mismo. El head registrado
-    debe seguir al día."""
+    Un solo camino: `_merge_pr` prueba la fusión F y empuja ese F a main."""
     entradas = [(_entry(root, i), json.loads(receipt(root, i).read_text())) for i in pedidos]
     if any("preview" not in data for _, data in entradas) and not merge_auto:
         raise ValueError(f"registra el preview de la línea (registrar-preview --linea {name}) antes del merge")
@@ -633,15 +511,11 @@ def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str,
             _registrar_candados_ok(root, i, candados_ok)
     head_fn = (lambda: head) if head is not None else (
         lambda: _preview_pr(entry, data, pr, None, require_open=True)["pr_head"])
-    try:
-        sha = _merge_pr(entry["project"], pr, head_fn, candados_ok, ticket=entry.get("ticket"),
-                        harness_matrix_gate=any(data.get("harness_matrix_gate") for _, data in entradas),
-                        post_merge={"root": root, "pm": entry["pm"]},
-                        merge_auto=merge_auto, etapas={} if merge_auto else None,
-                        _pedido=_pedido)
-    except gate_cola._RegatePendiente as pendiente:
-        return gate_cola._encolar_regate(entry, pendiente, root=root, db_path=db_path, candados_ok=candados_ok,
-                                         merge_auto=merge_auto, head=head, pr=pr, linea=name)
+    sha = _merge_pr(entry["project"], pr, head_fn, candados_ok, ticket=entry.get("ticket"),
+                    harness_matrix_gate=any(data.get("harness_matrix_gate") for _, data in entradas),
+                    post_merge={"root": root, "pm": entry["pm"]},
+                    merge_auto=merge_auto, etapas={} if merge_auto else None,
+                    _pedido=_pedido)
     # `close_line` deriva el head de los recibos; aquí solo el head firmado.
     try:
         result = close_line(root, name, sha, db_path, synchronize=True, pr_head=head)
@@ -701,8 +575,7 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
             _pedido: dict | None = None) -> dict:
     """Merge del head revisado + cierre + aviso al PM (--match-head-commit, bajo el candado `.merge.lock` de la cola).
 
-    La completa corre en `_merge_pr` sobre el head revisado; con solape el regate
-    se encola (GATE-COLA) y el worker completa aqui mismo; si ya está mergeado, retoma el cierre."""
+    La completa corre en `_merge_pr` sobre la fusión F; si ya está mergeado, retoma el cierre."""
     os.makedirs(os.path.join(root, LANZAR_DIR), exist_ok=True)
     with open(os.path.join(root, LANZAR_DIR, ".merge.lock"), "a+") as _candado_merge:
         fcntl.flock(_candado_merge, fcntl.LOCK_EX)
@@ -728,16 +601,11 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
             if _pedido is None: _registrar_candados_ok(root, request_id, candados_ok)  # M-742
             head_fn = (lambda: head) if head is not None else (
                 lambda: _preview_pr(entry, data, pr, None, require_open=True)["pr_head"])
-            try:
-                sha = ya_mergeada if ya_mergeada is not None else _merge_pr(entry["project"], number, head_fn, candados_ok, ticket=entry.get("ticket"),
-                                harness_matrix_gate=data.get("harness_matrix_gate", False),
-                                post_merge={"root": root, "pm": entry["pm"]},
-                                merge_auto=merge_auto, etapas={} if merge_auto else None,
-                                _pedido=_pedido)
-            except gate_cola._RegatePendiente as pendiente:
-                return gate_cola._encolar_regate(entry, pendiente, root=root, db_path=db_path,
-                                                 candados_ok=candados_ok, merge_auto=merge_auto,
-                                                 head=head, pr=number, request_id=request_id)
+            sha = ya_mergeada if ya_mergeada is not None else _merge_pr(
+                entry["project"], number, head_fn, candados_ok, ticket=entry.get("ticket"),
+                harness_matrix_gate=data.get("harness_matrix_gate", False),
+                post_merge={"root": root, "pm": entry["pm"]},
+                merge_auto=merge_auto, etapas={} if merge_auto else None, _pedido=_pedido)
         except (ValueError, OSError, KeyError) as exc:
             _rechazo_merge(exc, locals().get("entry"), locals().get("data"), pr, head, root)
             raise
@@ -746,47 +614,8 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
 
 
 # PO-TECNICO (dueño 2026-11-24): sin retoque propio; `mergear` rechaza el PR sin pedido
-# con un mensaje que manda a crear el pedido con un PM. `retoque()` queda sin llamadores
-# en el flujo (solo sus tests directos, fuera de Files).
+# con un mensaje que manda a crear el pedido con un PM.
 TOPE_RETOQUE = 150
-
-
-def retoque(root: str, pr: int, candados_ok: str | None = None, *,
-            sin_rojo: str | None = None) -> dict:
-    """Retoque del PO: tope, gate aquí (_al_dia, sin registrar-pr) y merge del mismo head;
-    `--sin-rojo "<motivo>"` perdona el rojo-sin-fix y el motivo queda en la salida.
-    """
-    import inbox
-    import despliegue
-    firma = _sesion_firma(root) if (candados_ok or "").strip() or (sin_rojo or "").strip() else None
-    proyectos = {e["project"] for e in inbox.launch_records(root) if e.get("project")}
-    if len(proyectos) != 1:
-        raise ValueError(f"retoque: el buzón no apunta a un único proyecto ({len(proyectos)})")
-    project = _binding(root, proyectos.pop())
-    datos = json.loads(pr_watch._gh(project, "pr", "view", str(pr), "--json", "state,baseRefName,headRefOid,additions"))
-    if datos.get("state") == "MERGED":
-        raise ValueError(f"PR #{pr} ya está mergeado y no tiene entrega pendiente: nada que cerrar")
-    if datos.get("state") != "OPEN" or datos.get("baseRefName") != "main":
-        raise ValueError(f"PR #{pr} sin pedido: solo se integra abierto y contra main ({datos.get('state')}, "
-                         f"{datos.get('baseRefName')})")
-    if datos.get("additions", 0) > TOPE_RETOQUE:
-        raise ValueError(f"PR #{pr} agrega {datos['additions']} líneas: un retoque llega hasta {TOPE_RETOQUE}. "
-                         "Encárgalo a un PM como pedido")
-    head = datos["headRefOid"]
-    _exigir_aprobacion(project, root, pr, head)
-    _al_dia(project, pr, head, candados_ok, sin_rojo=sin_rojo)
-    sha = _merge_pr(project, pr, lambda: head, candados_ok,
-                    post_merge={"root": root, "pm": None})
-    try:
-        sync_main(project, sha)
-    except ValueError as exc:
-        raise ValueError(f"retoque mergeado ({sha[:12]}) pero main local no se sincronizó: {exc}") from exc
-    return {"pr": pr, "retoque": True, "head": head, "integrado": sha,
-            "candados_ok": (candados_ok or "").strip() or None,
-            "sin_rojo": (sin_rojo or "").strip() or None,
-            "firma": ({"buzon": firma[0], "harness": firma[1], "sesion": firma[2]}
-                      if firma is not None else None),
-            "despliegue": despliegue.estado(project, sha)}
 
 
 def _descartar_pendiente(root: str, request_id: str, motivo: str) -> dict:

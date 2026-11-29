@@ -148,8 +148,6 @@ T1 scripts/tests/test_linea_descartar.py::LineaDescartarTest.test_rechazo_de_com
 T1 scripts/tests/test_linea_descartar.py::LineaDescartarTest.test_reintento_completa_retiro_a_medias_sin_archivar  # TESTS-TRINQUETE
 T1 scripts/tests/test_linea_descartar.py::LineaDescartarTest.test_sin_remoto_guarda_sha_final_sin_archivar  # TESTS-TRINQUETE
 T1 scripts/tests/test_linea_descartar.py::LineaDescartarTest.test_sin_remoto_linea_nueva_registra_tip_real_sin_archivar  # TESTS-TRINQUETE
-T1 scripts/tests/test_linea_gate_combinado.py::LineaGateCombinadoTest.test_cache_no_es_origen  # TESTS-TRINQUETE
-T1 scripts/tests/test_linea_gate_combinado.py::LineaGateCombinadoTest.test_ok_si_es_origen  # TESTS-TRINQUETE
 T1 scripts/tests/test_linea_solo_codigo.py::LineaSoloCodigoTest.test_commit_directo_se_rechaza_y_no_muta_recibos  # TESTS-TRINQUETE
 T1 scripts/tests/test_linea_solo_codigo.py::LineaSoloCodigoTest.test_linea_limpia_registra_pr  # TESTS-TRINQUETE
 T1 scripts/tests/test_mcp_huerfanos.py::RetiroLimpiaTest.test_retirar_mata_antes_de_fallar  # TESTS-TRINQUETE
@@ -496,9 +494,6 @@ T3 scripts/tests/test_frontera_base_comun.py::BaseComunTest.test_regla_del_head_
 T3 scripts/tests/test_frontera_mismo_arbol.py::MismoArbolTest.test_cambio_de_regla_con_deuda_borrada_pasa  # TESTS-TRINQUETE
 T3 scripts/tests/test_frontera_mismo_arbol.py::MismoArbolTest.test_head_sin_regla_con_base_con_regla_sigue_rechazado  # TESTS-TRINQUETE
 T3 scripts/tests/test_frontera_mismo_arbol.py::MismoArbolTest.test_violacion_nueva_sin_deuda_sigue_rechazada  # TESTS-TRINQUETE
-T3 scripts/tests/test_gate_base_real.py::GateBaseRealTest.test_main_avanza_ajeno_tras_sync_anota_base_real_y_da_via_rapida  # TESTS-TRINQUETE
-T3 scripts/tests/test_gate_base_real.py::GateBaseRealTest.test_solape_real_sigue_rechazando_por_solapamiento  # TESTS-TRINQUETE
-T3 scripts/tests/test_gate_cache.py::GateCacheTest.test_head_cambiado_corre_gate_de_nuevo  # TESTS-TRINQUETE
 T3 scripts/tests/test_gate_cache.py::GateCacheTest.test_mergear_no_repite_gate_si_el_arbol_paso_en_registrar_pr  # TESTS-TRINQUETE
 T3 scripts/tests/test_gate_cache.py::GateCacheTest.test_registrar_pr_en_rojo_no_registra  # TESTS-TRINQUETE
 T3 scripts/tests/test_gate_cache.py::GateCacheTest.test_registrar_pr_por_linea_corre_el_gate_una_vez  # TESTS-TRINQUETE
