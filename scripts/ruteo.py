@@ -218,7 +218,7 @@ def enviar(root: str, clase: str, remitente: str, texto: str, *,
     if modo_de(clase) == "consultable":
         # ESTADO-NO-ES-MENSAJE: ni buzón ni despertar; una fila por clave.
         import estado_avisos
-        estado_avisos.anotar(root, remitente, texto, ticket=ticket, pr=pr)
+        estado_avisos.anotar(root, remitente, texto, ticket=ticket, pr=pr, objeto=objeto)
         return None
     destinos = _destinos(root, clase, ticket=ticket, pr=pr, pm=pm)
     sin_destino = not destinos
