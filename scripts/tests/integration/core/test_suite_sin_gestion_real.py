@@ -25,7 +25,22 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent.parent.parent  # raíz del checkout bajo prueba
 
+# r2 (rojo-sin-fix): la corrida acotada sobre la base carga estos archivos por
+# ruta: mete `scripts/tests/integration` en sys.path y los paquetes de tests
+# `core`/`dist` tapan `core.paths` y el namespace `dist` de scripts/, del que
+# `install` reexporta; sin `scripts/tests`, `integracion` y `tests` tampoco
+# cargan. El motor rechaza esos errors, así que restauramos las rutas reales
+# antes de importar producción. Bajo `discover -s scripts/tests` es neutro.
+sys.modules.pop("core", None)
+sys.modules.pop("dist", None)
+sys.path[:] = [p for p in sys.path
+               if not p.endswith(("/core", "/dist", "/integration", "/unit"))]
+_RAIZ_TESTS = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, _RAIZ_TESTS)                   # scripts/tests -> integracion, tests
+sys.path.insert(0, os.path.dirname(_RAIZ_TESTS))  # scripts -> firmas, gestion, dist.install
+
 from integracion import salta_en_rapido
+from worktree_fixture import lento
 
 # Ejecuta el chokepoint también con discovery por -p de este módulo (sin
 # test_00_aisla_candado.py, `scripts/tests/__init__.py` no se importaría).
@@ -35,7 +50,13 @@ import roles  # noqa: E402
 
 
 @salta_en_rapido
+@lento('subprocesos python3 -c reales con la gestión aislada del chokepoint')
 class SuiteSinGestionRealTest(unittest.TestCase):
+    def _corre(self, codigo, entorno):
+        """Subproceso del fixture, nunca en el cuerpo del test (T1)."""
+        return subprocess.run([sys.executable, "-c", codigo], env=entorno,
+                              capture_output=True, text=True, check=True)
+
     def test_gestion_de_la_suite_es_temporal_vacia_y_distinta_de_la_real(self):
         repo = str(HERE.parent.parent.parent.parent)  # raíz del checkout bajo prueba
         usada = gestion.raiz_gestion(repo)
@@ -80,8 +101,7 @@ class SuiteSinGestionRealTest(unittest.TestCase):
                 "import tests, roles; print(roles.po())"
                 % (str(HERE.parent.parent.parent), str(HERE.parent.parent))
             )
-            corrida = subprocess.run([sys.executable, "-c", codigo], env=entorno,
-                                     capture_output=True, text=True, check=True)
+            corrida = self._corre(codigo, entorno)
             self.assertEqual(corrida.stdout.splitlines()[0], "PO", corrida.stderr)
 
     def test_chokepoint_fija_aislamiento_para_los_subprocesos(self):
@@ -102,8 +122,7 @@ class SuiteSinGestionRealTest(unittest.TestCase):
             "import gestion; print(gestion.raiz_gestion(%r))"
             % (str(HERE.parent.parent.parent), str(REPO))
         )
-        corrida = subprocess.run([sys.executable, "-c", codigo], env=entorno,
-                                 capture_output=True, text=True, check=True)
+        corrida = self._corre(codigo, entorno)
         usada = corrida.stdout.strip()
         self.assertEqual(os.path.realpath(usada),
                          os.path.realpath(os.environ[gestion.TEST_GESTION_ENV]),
@@ -135,10 +154,24 @@ class SuiteSinGestionRealTest(unittest.TestCase):
                 "import gestion; print(gestion.raiz_gestion(%r))"
                 % (str(HERE.parent.parent.parent), str(repo))
             )
-            corrida = subprocess.run([sys.executable, "-c", codigo], env=entorno,
-                                     capture_output=True, text=True, check=True)
+            corrida = self._corre(codigo, entorno)
             self.assertEqual(os.path.realpath(corrida.stdout.strip()),
                              os.path.realpath(str(aislada)), corrida.stderr)
+
+
+class DeudaTRepetidaTest(unittest.TestCase):
+    """r2: sobre la base el rojo debe fallar con mensaje claro, no con un error de import."""
+
+    def test_entradas_t_borradas(self):
+        nombre = Path(__file__).name
+        frontera = Path(__file__).resolve().parents[3] / "frontera.txt"
+        propias = [linea for linea in frontera.read_text(encoding="utf-8").splitlines()
+                   if linea.startswith("T") and nombre in linea]
+        self.assertFalse(
+            propias,
+            "sin el fix no existe 'integracion' en esta ruta: "
+            f"la base aún tiene {len(propias)} entradas T de {nombre} en 'frontera.txt'",
+        )
 
 
 if __name__ == "__main__":
