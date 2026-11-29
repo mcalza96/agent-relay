@@ -13,8 +13,6 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(__file__)
-SCRIPTS = os.path.join(HERE, "..", "..")
-sys.path.insert(0, SCRIPTS)
 import harness as puerto  # noqa: E402
 
 ANCLA = "python3 /ruta/relay.py ancla"
