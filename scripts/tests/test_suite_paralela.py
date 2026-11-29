@@ -50,8 +50,8 @@ def _casos_de_junit(ruta):
 class RepartoTest(unittest.TestCase):
     def test_lpt_balancea_y_es_determinista(self):
         unidades = [("a", 9.0), ("b", 7.0), ("c", 5.0), ("d", 3.0), ("e", 1.0)]
-        grupos = nucleo.repartir_lpt(unidades, 3)
-        self.assertEqual(grupos, nucleo.repartir_lpt(unidades, 3))
+        grupos = nucleo._repartir_lpt(unidades, 3)
+        self.assertEqual(grupos, nucleo._repartir_lpt(unidades, 3))
         self.assertEqual(sorted(x for g in grupos for x in g), ["a", "b", "c", "d", "e"])
         cargas = [sum(dict(unidades)[x] for x in g) for g in grupos]
         self.assertLess(max(cargas) - min(cargas), 6.0)
@@ -68,7 +68,7 @@ class RepartoTest(unittest.TestCase):
             ruta = Path(temporal) / "duraciones-tests.jsonl"
             filas = [{"id": "m.C::t", "ms": ms} for ms in (1, 2, 3, 4, 5, 100)]
             ruta.write_text("".join(json.dumps(f) + "\n" for f in filas), encoding="utf-8")
-            self.assertEqual(nucleo.medianas_duraciones(str(ruta)), {"m.C::t": 4.0})
+            self.assertEqual(nucleo._medianas_duraciones(str(ruta)), {"m.C::t": 4.0})
 
     def test_juntar_junit_suma_casos_y_fallos(self):
         def parcial(ruta, nombre, con_fallo):
@@ -81,7 +81,7 @@ class RepartoTest(unittest.TestCase):
             parcial(base / "a.xml", "A", False)
             parcial(base / "b.xml", "B", True)
             destino = base / "junit.xml"
-            self.assertEqual(nucleo.juntar_junit([base / "a.xml", base / "b.xml"], str(destino)),
+            self.assertEqual(nucleo._juntar_junit([base / "a.xml", base / "b.xml"], str(destino)),
                              (2, 1, 0))
             self.assertEqual([(c.get("classname"), c.get("name"))
                               for c in ET.parse(destino).iter("testcase")],
@@ -96,7 +96,7 @@ class RepartoTest(unittest.TestCase):
             "[presupuesto-procesos] top 10 tests por procesos (4): modA.Case.test (2)",
             "[presupuesto-procesos] top 10 tests por procesos (3): modB.Case.test (1)",
         ]
-        salida = "\n".join(nucleo.sumar_presupuestos(lineas))
+        salida = "\n".join(nucleo._sumar_presupuestos(lineas))
         self.assertIn("[presupuesto-unitario] 3 unitarios sobre 0.5 s:", salida)
         for modulo in ("modA.Case.test", "modB.Case.test"):
             self.assertIn(modulo, salida)
