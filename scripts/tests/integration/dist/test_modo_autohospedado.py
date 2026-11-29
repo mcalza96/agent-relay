@@ -44,10 +44,10 @@ class ModoAutoHospedadoTest(unittest.TestCase):
         self._old_self = os.environ.get("SCRUM_SELF_HOSTED")
         os.environ["SCRUM_SKILL"] = str(self.fake_skill)
         os.environ.pop("SCRUM_SELF_HOSTED", None)
-        self.git("init", "-q", "-b", "main")
-        self.git("config", "user.email", "fixture@example.test")
-        self.git("config", "user.name", "Fixture")
-        self.git("config", "core.hooksPath", "/dev/null")
+        self.corre_git("init", "-q", "-b", "main")
+        self.corre_git("config", "user.email", "fixture@example.test")
+        self.corre_git("config", "user.name", "Fixture")
+        self.corre_git("config", "core.hooksPath", "/dev/null")
 
     def tearDown(self):
         if self._old_skill is None:
@@ -60,7 +60,7 @@ class ModoAutoHospedadoTest(unittest.TestCase):
             os.environ["SCRUM_SELF_HOSTED"] = self._old_self
         self.temp.cleanup()
 
-    def git(self, *args, repo=None):
+    def corre_git(self, *args, repo=None):
         result = subprocess.run(["git", "-C", str(repo or self.project), *args],
                                 capture_output=True, text=True, check=True)
         return result.stdout.strip()
@@ -82,12 +82,12 @@ class ModoAutoHospedadoTest(unittest.TestCase):
                                 encoding="utf-8")
         else:
             install.install(self.project)
-        self.git("add", ".")
-        self.git("commit", "-qm", "Base del fixture")
+        self.corre_git("add", ".")
+        self.corre_git("commit", "-qm", "Base del fixture")
         origin = self.base / "origin.git"
         subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
-        self.git("remote", "add", "origin", str(origin))
-        self.git("push", "-q", "origin", "main")
+        self.corre_git("remote", "add", "origin", str(origin))
+        self.corre_git("push", "-q", "origin", "main")
 
     def entry(self, request="T-1--PM-test--001", **extra):
         data = {"id": request, "project": str(self.project), "ticket": "T-1",
@@ -98,7 +98,7 @@ class ModoAutoHospedadoTest(unittest.TestCase):
     def assert_sin_worktree(self, request):
         directory, _ = dw_nucleo._location(str(self.project), request)
         self.assertFalse(Path(directory).exists())
-        self.assertEqual(self.git("branch", "--list", "dev/*"), "")
+        self.assertEqual(self.corre_git("branch", "--list", "dev/*"), "")
 
     def cleanup_worktree(self, directory):
         subprocess.run(["git", "-C", str(self.project), "worktree", "unlock", directory],
@@ -111,6 +111,7 @@ class ModoAutoHospedadoTest(unittest.TestCase):
     def autorizar(self, *rutas):
         os.environ["SCRUM_SELF_HOSTED"] = os.pathsep.join(str(r) for r in rutas)
 
+    @lento("prepare real: fetch de origin y creación del worktree")
     def test_relay_con_fuentes_puede_lanzar(self):
         """D-12: solo la ruta listada en el entorno autoriza; el ticket no trae flag."""
         self.init_repo(auto=False, fuentes=True)
@@ -119,11 +120,12 @@ class ModoAutoHospedadoTest(unittest.TestCase):
         data = dw_entrega.prepare(str(self.root), self.entry())
         try:
             self.assertTrue(Path(data["directory"]).is_dir())
-            self.assertEqual(data["base"], self.git("rev-parse", "main"))
+            self.assertEqual(data["base"], self.corre_git("rev-parse", "main"))
             self.assertEqual(dw_nucleo.metadata(data["directory"])["gestion"], str(self.root.parent))
         finally:
             self.cleanup_worktree(data["directory"])
 
+    @lento("prepare real: rama de línea con rework y worktree")
     def test_linea_con_inbox_modificado_por_su_ticket_lanza(self):
         """D12-BASE (1): la línea cambia inbox.py en su ticket y aun así lanza.
 
@@ -132,14 +134,14 @@ class ModoAutoHospedadoTest(unittest.TestCase):
         """
         self.init_repo(auto=False, fuentes=True)
         self.autorizar(self.project)
-        self.git("checkout", "-qb", "pm/base")
+        self.corre_git("checkout", "-qb", "pm/base")
         with open(self.project / "scripts" / "inbox.py", "a", encoding="utf-8") as f:
             f.write("\n# rework del ticket de la línea\n")
-        self.git("add", "scripts/inbox.py")
-        self.git("commit", "-qm", "Rework de inbox en la línea")
+        self.corre_git("add", "scripts/inbox.py")
+        self.corre_git("commit", "-qm", "Rework de inbox en la línea")
         # El principal vuelve a main limpio: el rework vive en pm/base,
         # como el rework de una línea vive en su worktree, no en el principal.
-        self.git("checkout", "-q", "main")
+        self.corre_git("checkout", "-q", "main")
         (self.root / ".lineas").mkdir(exist_ok=True)
         (self.root / ".lineas" / "base.json").write_text(
             json.dumps({"linea": "base", "pm": "PM-test",
@@ -148,7 +150,7 @@ class ModoAutoHospedadoTest(unittest.TestCase):
         data = dw_entrega.prepare(str(self.root), self.entry("T-9--PM-test--009", linea="base"))
         try:
             self.assertTrue(Path(data["directory"]).is_dir())
-            self.assertEqual(data["base"], self.git("rev-parse", "pm/base"))
+            self.assertEqual(data["base"], self.corre_git("rev-parse", "pm/base"))
         finally:
             self.cleanup_worktree(data["directory"])
 
@@ -169,6 +171,7 @@ class ModoAutoHospedadoTest(unittest.TestCase):
         finally:
             self.cleanup_worktree(data["directory"])
 
+    @lento("prepare real: compara la skill contra origin/main del fixture")
     def test_skill_desfasada_de_main_sigue_rechazando(self):
         """D12-BASE (2): skill con un módulo distinto de origin/main ⇒ rechaza."""
         self.init_repo(auto=False, fuentes=True)
@@ -184,35 +187,37 @@ class ModoAutoHospedadoTest(unittest.TestCase):
             dw_entrega.prepare(str(self.root), self.entry())
         self.assert_sin_worktree("T-1--PM-test--001")
 
+    @lento("prepare real: commits y push al origin del fixture antes del rechazo")
     def test_consumidor_con_stub_ausente_o_alterado_se_rechaza_antes_del_cli(self):
         """El ticket no puede activar el modo auto-hospedado para colar stubs malos."""
         self.init_repo(auto=False, fuentes=False)
         contrabando = {"auto_hospedado": True, "self-hosted": "true"}
         self.assertFalse(install.modo_auto_hospedado(str(self.project)))
         # Stub ausente en la base: el árbol de trabajo lo trae, origin/main no.
-        self.git("rm", "-q", "scripts/gestion.py")
-        self.git("commit", "-qm", "Fixture sin stub")
-        self.git("push", "-q", "origin", "main")
+        self.corre_git("rm", "-q", "scripts/gestion.py")
+        self.corre_git("commit", "-qm", "Fixture sin stub")
+        self.corre_git("push", "-q", "origin", "main")
         (self.project / "scripts" / "gestion.py").write_text(
             install.entries()["scripts/gestion.py"], encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "commiteada en main"):
             dw_entrega.prepare(str(self.root), self.entry(**contrabando))
         self.assert_sin_worktree("T-1--PM-test--001")
         # Stub restaurado en la base y luego alterado: también se rechaza.
-        self.git("add", "scripts/gestion.py")
-        self.git("commit", "-qm", "Restaura stub")
-        self.git("push", "-q", "origin", "main")
+        self.corre_git("add", "scripts/gestion.py")
+        self.corre_git("commit", "-qm", "Restaura stub")
+        self.corre_git("push", "-q", "origin", "main")
         with open(self.project / "scripts" / "gestion.py", "a", encoding="utf-8") as f:
             f.write("\n# toqueteo local\n")
-        self.git("add", "scripts/gestion.py")
-        self.git("commit", "-qm", "Fixture con stub alterado")
-        self.git("push", "-q", "origin", "main")
+        self.corre_git("add", "scripts/gestion.py")
+        self.corre_git("commit", "-qm", "Fixture con stub alterado")
+        self.corre_git("push", "-q", "origin", "main")
         (self.project / "scripts" / "gestion.py").write_text(
             install.entries()["scripts/gestion.py"], encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "commiteada en main"):
             dw_entrega.prepare(str(self.root), self.entry("T-2--PM-test--002", **contrabando))
         self.assert_sin_worktree("T-2--PM-test--002")
 
+    @lento("setUp monta un repo git real (init y config)")
     def test_archivo_versionado_no_autoriza(self):
         """E1: auto_hospedado/self-hosted en scrum.toml versionado da False."""
         self.assertNotIn("SCRUM_SELF_HOSTED", os.environ)
@@ -229,6 +234,7 @@ class ModoAutoHospedadoTest(unittest.TestCase):
                 encoding="utf-8")
             self.assertFalse(install.modo_auto_hospedado(str(self.project)))
 
+    @lento("setUp monta un repo git real (init y config)")
     def test_ruta_windows_con_unidad_autoriza_checkout(self):
         """E4: el ":" de la unidad (C:\\) no parte la ruta; ese checkout da True."""
         proyecto = "C:\\Users\\equipo\\agent-relay"
@@ -241,6 +247,7 @@ class ModoAutoHospedadoTest(unittest.TestCase):
         self.assertTrue(install.modo_auto_hospedado(proyecto))
         self.assertTrue(install.modo_auto_hospedado(otro))
 
+    @lento("prepare real: commits y push al origin del fixture antes del rechazo")
     def test_env_global_no_autoriza_fuera_del_checkout(self):
         """E2: "true" global da False; solo la ruta listada autoriza su checkout."""
         fuente = self.base / "fuente"
@@ -257,9 +264,9 @@ class ModoAutoHospedadoTest(unittest.TestCase):
         # se rechaza por la validación de stubs, no entra al modo auto-hospedado.
         os.environ["SCRUM_SELF_HOSTED"] = "true"
         self.init_repo(auto=False, fuentes=False)
-        self.git("rm", "-q", "scripts/gestion.py")
-        self.git("commit", "-qm", "Fixture sin stub")
-        self.git("push", "-q", "origin", "main")
+        self.corre_git("rm", "-q", "scripts/gestion.py")
+        self.corre_git("commit", "-qm", "Fixture sin stub")
+        self.corre_git("push", "-q", "origin", "main")
         (self.project / "scripts" / "gestion.py").write_text(
             install.entries()["scripts/gestion.py"], encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "commiteada en main"):

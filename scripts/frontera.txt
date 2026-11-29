@@ -83,7 +83,6 @@ T1 scripts/tests/test_dev_worktree.py::LineaRevertTest.test_revert_en_conflicto_
 T1 scripts/tests/test_dev_worktree.py::LineaRevertTest.test_sin_linea_cerrar_y_descartar_no_tocan_la_linea  # TESTS-TRINQUETE
 T1 scripts/tests/test_dev_worktree.py::PRRegistrationTest.test_cabeza_transplantada_se_rechaza_y_pide_reubicar  # TESTS-TRINQUETE
 T1 scripts/tests/test_dev_worktree.py::SoloLecturaTest.test_retira_worktree_y_rama_sin_merge_y_es_idempotente  # TESTS-TRINQUETE
-T1 scripts/tests/integration/dist/test_dist_bin.py::DistBinE2e.test_e2e_cableado_y_puerta  # TESTS-TRINQUETE
 T1 scripts/tests/test_dist_modo.py::ConvivenciaTest.test_valida_base_acepta_stubs_binarios  # TESTS-TRINQUETE
 T1 scripts/tests/test_dist_modo.py::ResuelveJSTest.test_modo_y_ejecutable_por_proyecto  # TESTS-TRINQUETE
 T1 scripts/tests/test_dream.py::EfectoTest.test_merge_sha_se_resuelve_por_git  # TESTS-TRINQUETE
@@ -119,8 +118,6 @@ T1 scripts/tests/test_gestion_commiteada.py::GestionCommiteadaTest.test_index_lo
 T1 scripts/tests/test_gestion_commiteada.py::GestionCommiteadaTest.test_marcar_commitea_la_fila_en_el_acto  # TESTS-TRINQUETE
 T1 scripts/tests/test_guard.py::LogBloqueoEscapeTest.test_logBloqueo_escapa_comillas_regla_bien_leida  # TESTS-TRINQUETE
 T1 scripts/tests/test_guard_diferencial.py::GuardDiferencialTest.test_regresiones_contra_main  # TESTS-TRINQUETE
-T1 scripts/tests/integration/dist/test_install.py::InstallTest.test_guard_sin_location_protege_proyecto_explicito  # TESTS-TRINQUETE
-T1 scripts/tests/integration/dist/test_install.py::InstallTest.test_instala_carga_skill_y_rechaza_copia  # TESTS-TRINQUETE
 T1 scripts/tests/test_integrar_sin_autobloqueo.py::IntegrarSinAutobloqueoTest.test_integrar_con_pr_abierta_no_se_autobloquea  # TESTS-TRINQUETE
 T1 scripts/tests/test_lanzar.py::FixtureAisladaTest.test_copias_con_remoto_propio_no_se_ven_entre_si  # TESTS-TRINQUETE
 T1 scripts/tests/test_lanzar_dependencias.py::LanzarDependenciasTest.test_1_predecesor_abierto_rechaza_y_no_crea_worktree  # TESTS-TRINQUETE
@@ -152,10 +149,6 @@ T1 scripts/tests/test_linea_solo_codigo.py::LineaSoloCodigoTest.test_commit_dire
 T1 scripts/tests/test_linea_solo_codigo.py::LineaSoloCodigoTest.test_linea_limpia_registra_pr  # TESTS-TRINQUETE
 T1 scripts/tests/test_mcp_huerfanos.py::RetiroLimpiaTest.test_retirar_mata_antes_de_fallar  # TESTS-TRINQUETE
 T1 scripts/tests/test_merge_auto_robusto.py::AprobarSubprocesoTest.test_hijo_fallido_sigue_en_linea  # TESTS-TRINQUETE
-T1 scripts/tests/integration/dist/test_modo_autohospedado.py::ModoAutoHospedadoTest.test_consumidor_con_stub_ausente_o_alterado_se_rechaza_antes_del_cli  # TESTS-TRINQUETE
-T1 scripts/tests/integration/dist/test_modo_autohospedado.py::ModoAutoHospedadoTest.test_env_global_no_autoriza_fuera_del_checkout  # TESTS-TRINQUETE
-T1 scripts/tests/integration/dist/test_modo_autohospedado.py::ModoAutoHospedadoTest.test_linea_con_inbox_modificado_por_su_ticket_lanza  # TESTS-TRINQUETE
-T1 scripts/tests/integration/dist/test_modo_autohospedado.py::ModoAutoHospedadoTest.test_relay_con_fuentes_puede_lanzar  # TESTS-TRINQUETE
 T1 scripts/tests/test_pipeline_worktree.py::PipelineTest.test_barrido_conserva_incluso_worktree_antiguo_con_cambios  # TESTS-TRINQUETE
 T1 scripts/tests/test_pipeline_worktree.py::PipelineTest.test_guard_del_worktree_rechaza_escritura_y_checkout_en_principal  # TESTS-TRINQUETE
 T1 scripts/tests/test_pipeline_worktree.py::PipelineTest.test_lanzador_usa_worktree_y_preserva_gestion_externa_y_main_sucio  # TESTS-TRINQUETE
@@ -169,7 +162,6 @@ T1 scripts/tests/test_pr_mergeada_rancia.py::MergearPrMergeadaTest.test_mergeada
 T1 scripts/tests/test_pr_watch.py::PRWatchTest.test_sin_remote_no_consulta_red_y_sin_buzon_no_lo_recrea  # TESTS-TRINQUETE
 T1 scripts/tests/test_protocolo_tests.py::Integracion.test_lanza  # TESTS-TRINQUETE
 T1 scripts/tests/test_protocolo_tests.py::Unitario.test_lanza  # TESTS-TRINQUETE
-T1 scripts/tests/integration/dist/test_publicar.py::PublicarTest.test_feliz_con_gh_simulado  # TESTS-TRINQUETE
 T1 scripts/tests/test_rama_linea_remota.py::RamaLineaRemota.test_close_line_without_local_branch_deletes_integrated_remote  # TESTS-TRINQUETE
 T1 scripts/tests/test_reap_solape.py::DobleReapTest.test_worktrees_del_mismo_repo_comparten_candado  # TESTS-TRINQUETE
 T1 scripts/tests/test_registro_merge_base.py::RegistroMergeBaseTest.test_exige_forma_de_tres_puntos  # TESTS-TRINQUETE
@@ -194,8 +186,6 @@ T1 scripts/tests/test_rojo_reuso.py::RojoReusoTest.test_merge_de_main_con_test_a
 T1 scripts/tests/test_rojo_reuso.py::RojoReusoTest.test_pr_sin_tests_no_reusa_veredicto_ajeno  # TESTS-TRINQUETE
 T1 scripts/tests/test_rojo_sin_fix.py::RojoSinFixTest.test_base_sin_tests_con_motivo_pasa  # TESTS-TRINQUETE
 T1 scripts/tests/test_rojo_sin_fix.py::RojoSinFixTest.test_test_que_detecta_el_fix_pasa_el_candado  # TESTS-TRINQUETE
-T1 scripts/tests/unit/dist/test_skill_al_dia.py::AvisoSoloMDTest.test_avance_con_md_solo_avisa_a_roles_registrados  # TESTS-TRINQUETE
-T1 scripts/tests/unit/dist/test_skill_al_dia.py::AvisoSoloMDTest.test_avance_sin_md_cambiados_no_envia_nada  # TESTS-TRINQUETE
 T1 scripts/tests/test_skill_al_dia_2.py::SkillAlDia2Test.test_tras_actualizar_head_es_origin_main  # TESTS-TRINQUETE
 T1 scripts/tests/test_stale_worktrees.py::ReapTest.test_ahead_detached_commits_stay_reachable_and_saves_never_overwrite  # TESTS-TRINQUETE
 T1 scripts/tests/test_stale_worktrees.py::ReapTest.test_error_al_guardar_no_borra_el_worktree  # TESTS-TRINQUETE
@@ -392,7 +382,6 @@ T3 scripts/tests/test_dev_worktree.py::SoloLecturaTest.test_cli_cerrar_exige_int
 T3 scripts/tests/test_dev_worktree.py::SoloLecturaTest.test_rama_con_cambios_o_reporte_fuera_de_gestion_no_se_cierra  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::SoloLecturaTest.test_retira_worktree_y_rama_sin_merge_y_es_idempotente  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::SoloLecturaTest.test_sin_fila_o_con_otra_lane_falla_explicito_y_no_toca_nada  # TESTS-TRINQUETE
-T3 scripts/tests/integration/dist/test_dist_bin.py::DistBinE2e.test_e2e_cableado_y_puerta  # TESTS-TRINQUETE
 T3 scripts/tests/test_dist_modo.py::ConvivenciaTest.test_cada_proyecto_resuelve_el_suyo  # TESTS-TRINQUETE
 T3 scripts/tests/test_dist_modo.py::ConvivenciaTest.test_valida_base_acepta_stubs_binarios  # TESTS-TRINQUETE
 T3 scripts/tests/test_dist_modo.py::InitBinarioTest.test_codigo_a_binario_reemplaza_stubs  # TESTS-TRINQUETE
@@ -482,7 +471,6 @@ T3 scripts/tests/test_entrega_suite.py::EntregaSuiteTest.test_gate_rojo_no_deja_
 T3 scripts/tests/test_entrega_suite.py::EntregaSuiteTest.test_gate_verde_deja_recibo_y_corre_fuera_del_candado  # TESTS-TRINQUETE
 T3 scripts/tests/test_entrega_suite.py::EntregaSuiteTest.test_reentrega_del_mismo_commit_no_corre_el_gate  # TESTS-TRINQUETE
 T3 scripts/tests/test_firma_delta.py::FirmaDeltaE2e.test_e2e_herencia_y_seguridad  # TESTS-TRINQUETE
-T3 scripts/tests/integration/dist/test_focus_despertar.py::FocusDespertarTest.test_diff_no_borra_aserciones  # TESTS-TRINQUETE
 T3 scripts/tests/test_frontera.py::FixtureTrinqueteTest.test_cronometro_escribe_la_duracion_en_un_solo_archivo  # TESTS-TRINQUETE
 T3 scripts/tests/test_frontera.py::FixtureTrinqueteTest.test_fixture_comun_clona_la_plantilla_una_sola_vez  # TESTS-TRINQUETE
 T3 scripts/tests/test_frontera.py::FronteraChokepointTest.test_registrar_pr_rechaza_la_marca_nueva_sin_tocar_la_deuda  # TESTS-TRINQUETE
@@ -559,9 +547,6 @@ T3 scripts/tests/test_guard.py::SinQuestionTest.test_dev_question_bloqueado_con_
 T3 scripts/tests/test_guard.py::SinQuestionTest.test_pm_por_buzon_bloqueado_po_y_fuera_de_relay_permitidos  # TESTS-TRINQUETE
 T3 scripts/tests/test_guard.py::SondeoSleepTest.test_redireccion_no_cuenta_como_segundo_plano  # TESTS-TRINQUETE
 T3 scripts/tests/test_guard_diferencial.py::GuardDiferencialTest.test_regresiones_contra_main  # TESTS-TRINQUETE
-T3 scripts/tests/integration/dist/test_install.py::InstallTest.test_guard_sin_location_protege_proyecto_explicito  # TESTS-TRINQUETE
-T3 scripts/tests/integration/dist/test_install.py::InstallTest.test_instala_carga_skill_y_rechaza_copia  # TESTS-TRINQUETE
-T3 scripts/tests/integration/dist/test_install.py::InstallTest.test_rechaza_replicas_en_gestion  # TESTS-TRINQUETE
 T3 scripts/tests/test_integrar_sin_autobloqueo.py::IntegrarSinAutobloqueoTest.test_integrar_con_pr_abierta_no_se_autobloquea  # TESTS-TRINQUETE
 T3 scripts/tests/test_lanzar.py::FixtureAisladaTest.test_copias_con_remoto_propio_no_se_ven_entre_si  # TESTS-TRINQUETE
 T3 scripts/tests/test_lanzar.py::LanzarHarnessDesconocidoTest.test_pedido_viejo_con_harness_desconocido_se_bloquea_con_aviso  # TESTS-TRINQUETE
@@ -659,13 +644,6 @@ T3 scripts/tests/test_mcp_huerfanos.py::ReglaCwdTest.test_no_toca_fuera  # TESTS
 T3 scripts/tests/test_mcp_huerfanos.py::RetiroLimpiaTest.test_retirar_mata_antes_de_fallar  # TESTS-TRINQUETE
 T3 scripts/tests/test_merge_auto_robusto.py::FetchConReintentoTest.test_cierre_con_lock_una_vez_deja_el_recibo_cerrado  # TESTS-TRINQUETE
 T3 scripts/tests/test_merge_auto_robusto.py::FetchConReintentoTest.test_lock_una_vez_luego_pasa_sin_espera  # TESTS-TRINQUETE
-T3 scripts/tests/integration/dist/test_modo_autohospedado.py::ModoAutoHospedadoTest.test_archivo_versionado_no_autoriza  # TESTS-TRINQUETE
-T3 scripts/tests/integration/dist/test_modo_autohospedado.py::ModoAutoHospedadoTest.test_consumidor_con_stub_ausente_o_alterado_se_rechaza_antes_del_cli  # TESTS-TRINQUETE
-T3 scripts/tests/integration/dist/test_modo_autohospedado.py::ModoAutoHospedadoTest.test_env_global_no_autoriza_fuera_del_checkout  # TESTS-TRINQUETE
-T3 scripts/tests/integration/dist/test_modo_autohospedado.py::ModoAutoHospedadoTest.test_linea_con_inbox_modificado_por_su_ticket_lanza  # TESTS-TRINQUETE
-T3 scripts/tests/integration/dist/test_modo_autohospedado.py::ModoAutoHospedadoTest.test_relay_con_fuentes_puede_lanzar  # TESTS-TRINQUETE
-T3 scripts/tests/integration/dist/test_modo_autohospedado.py::ModoAutoHospedadoTest.test_ruta_windows_con_unidad_autoriza_checkout  # TESTS-TRINQUETE
-T3 scripts/tests/integration/dist/test_modo_autohospedado.py::ModoAutoHospedadoTest.test_skill_desfasada_de_main_sigue_rechazando  # TESTS-TRINQUETE
 T3 scripts/tests/test_pid_zombie.py::PidZombieTest.test_inexistente_y_permiso_denegado  # TESTS-TRINQUETE
 T3 scripts/tests/test_pid_zombie.py::PidZombieTest.test_zombie_real_cuenta_como_muerto  # TESTS-TRINQUETE
 T3 scripts/tests/test_pipeline_worktree.py::PipelineTest.test_barrido_conserva_incluso_worktree_antiguo_con_cambios  # TESTS-TRINQUETE
@@ -731,15 +709,6 @@ T3 scripts/tests/test_pr_watch.py::PRWatchTest.test_repetir_no_duplica_pero_head
 T3 scripts/tests/test_pr_watch.py::PRWatchTest.test_repo_de_gh_debe_corresponder_a_origin_y_soporta_ssh  # TESTS-TRINQUETE
 T3 scripts/tests/test_pr_watch.py::PRWatchTest.test_sin_remote_no_consulta_red_y_sin_buzon_no_lo_recrea  # TESTS-TRINQUETE
 T3 scripts/tests/test_protocolo_tests.py::Integracion.test_lanza  # TESTS-TRINQUETE
-T3 scripts/tests/integration/dist/test_publicar.py::PublicarTest.test_feliz_con_gh_simulado  # TESTS-TRINQUETE
-T3 scripts/tests/integration/dist/test_publicar.py::PublicarTest.test_fuera_de_main_rechaza  # TESTS-TRINQUETE
-T3 scripts/tests/integration/dist/test_publicar.py::PublicarTest.test_informe_en_un_solo_lugar  # TESTS-TRINQUETE
-T3 scripts/tests/integration/dist/test_publicar.py::PublicarTest.test_marcador_worktree_inconsistente_rechaza_antes_de_invocar_gh  # TESTS-TRINQUETE
-T3 scripts/tests/integration/dist/test_publicar.py::PublicarTest.test_relay_publicar_delega  # TESTS-TRINQUETE
-T3 scripts/tests/integration/dist/test_publicar.py::PublicarTest.test_rol_de_buzon_rechaza_antes_de_invocar_gh  # TESTS-TRINQUETE
-T3 scripts/tests/integration/dist/test_publicar.py::PublicarTest.test_sucio_rechaza  # TESTS-TRINQUETE
-T3 scripts/tests/integration/dist/test_publicar.py::PublicarTest.test_tag_repetido_rechaza  # TESTS-TRINQUETE
-T3 scripts/tests/integration/dist/test_publicar.py::PublicarTest.test_worktree_dev_rechaza_antes_de_invocar_gh  # TESTS-TRINQUETE
 T3 scripts/tests/test_rama_en_worktree.py::RamaEnWorktreeTest.test_linea_viva_en_worktree_no_genera_resto  # TESTS-TRINQUETE
 T3 scripts/tests/test_rama_en_worktree.py::RamaEnWorktreeTest.test_rama_sin_registro_sale_huerfana_con_nombre_limpio  # TESTS-TRINQUETE
 T3 scripts/tests/test_reap_solape.py::DobleReapTest.test_dos_reap_simultaneos_solo_uno_trabaja  # TESTS-TRINQUETE
@@ -834,16 +803,6 @@ T3 scripts/tests/test_tope_al_mergear.py::VersionadoTest.test_solo_lo_versionado
 T3 scripts/tests/test_trinquete.py::PrePushTest.test_a_commit_that_builds_only_with_uncommitted_changes_is_refused  # TESTS-TRINQUETE
 T3 scripts/tests/test_turno_trabado.py::QuestionPmTest.test_pm_vigente_sin_env_bloqueado_po_y_ajena_pasan  # TESTS-TRINQUETE
 T3 scripts/tests/test_turno_trabado.py::QuestionPmTest.test_rolPregunta_no_ve_pm_sin_buzon_en_env  # TESTS-TRINQUETE
-T3 scripts/tests/integration/dist/test_update.py::UpdateTest.test_feliz_instala_y_guarda_anterior  # TESTS-TRINQUETE
-T3 scripts/tests/integration/dist/test_update.py::UpdateTest.test_primera_instalacion_sin_previo  # TESTS-TRINQUETE
-T3 scripts/tests/integration/dist/test_update.py::UpdateTest.test_relay_update_delega  # TESTS-TRINQUETE
-T3 scripts/tests/integration/dist/test_update.py::UpdateTest.test_respaldo_con_token_sin_gh  # TESTS-TRINQUETE
-T3 scripts/tests/integration/dist/test_update.py::UpdateTest.test_respaldo_token_no_reenvia_auth_en_redirect  # TESTS-TRINQUETE
-T3 scripts/tests/integration/dist/test_update.py::UpdateTest.test_rollback_sin_anterior_rechaza  # TESTS-TRINQUETE
-T3 scripts/tests/integration/dist/test_update.py::UpdateTest.test_rollback_vuelve_sin_red  # TESTS-TRINQUETE
-T3 scripts/tests/integration/dist/test_update.py::UpdateTest.test_sha_distinto_no_instala  # TESTS-TRINQUETE
-T3 scripts/tests/integration/dist/test_update.py::UpdateTest.test_sin_acceso_error_claro_sin_cambios  # TESTS-TRINQUETE
-T3 scripts/tests/integration/dist/test_update.py::UpdateTest.test_sin_gh_ni_token_error_claro  # TESTS-TRINQUETE
 T3 scripts/tests/test_wake.py::RepoTest.test_activos_counts_only_recent_sessions_of_the_repo  # TESTS-TRINQUETE
 T3 scripts/tests/test_wake.py::RepoTest.test_mailbox_and_repo_follow_scrum_toml  # TESTS-TRINQUETE
 T3 scripts/tests/test_wake.py::WakeTest.test_a_failing_po_is_logged_but_never_alerts_itself  # TESTS-TRINQUETE

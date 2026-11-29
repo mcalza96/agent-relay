@@ -21,6 +21,7 @@ import tempfile
 import unittest
 from unittest import mock
 from integracion import integracion
+from worktree_fixture import lento
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parents[2]
@@ -66,7 +67,7 @@ def corre(*argv, cwd=None, env=None, timeout=120):
                           text=True, timeout=timeout, cwd=cwd, env=env)
 
 
-def git(repo, *args):
+def corre_git(repo, *args):
     r = subprocess.run(["git", *args], cwd=str(repo), capture_output=True,
                        text=True, timeout=120)
     assert r.returncode == 0, "git %s: %s" % (" ".join(args), r.stderr)
@@ -92,10 +93,10 @@ class PublicarTest(unittest.TestCase):
         repo = base / "repo"
         shutil.copytree(str(SCRIPTS), str(repo / "scripts"),
                         ignore=shutil.ignore_patterns("tests", "__pycache__"))
-        git(repo, "init", "-q")
-        git(repo, "-c", "user.name=t", "-c", "user.email=t@e",
+        corre_git(repo, "init", "-q")
+        corre_git(repo, "-c", "user.name=t", "-c", "user.email=t@e",
             "add", "scripts")
-        git(repo, "-c", "user.name=t", "-c", "user.email=t@e",
+        corre_git(repo, "-c", "user.name=t", "-c", "user.email=t@e",
             "commit", "-qm", "fixture")
         cls.plantilla = repo
 
@@ -120,8 +121,9 @@ class PublicarTest(unittest.TestCase):
         return str(gh), env, log
 
     def en_main(self, repo):
-        git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        corre_git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
 
+    @lento("repo de plantilla y gh simulado en subproceso")
     def test_fuera_de_main_rechaza(self):
         with tempfile.TemporaryDirectory(prefix="pub-fuera-") as tmp:
             base = Path(tmp)
@@ -135,6 +137,7 @@ class PublicarTest(unittest.TestCase):
             self.assertIn("origin/main", err)
             self.assertNotIn("create", log.read_text(encoding="utf-8"))
 
+    @lento("repo de plantilla y gh simulado en subproceso")
     def test_tag_repetido_rechaza(self):
         with tempfile.TemporaryDirectory(prefix="pub-tag-") as tmp:
             base = Path(tmp)
@@ -148,12 +151,13 @@ class PublicarTest(unittest.TestCase):
             self.assertIn("ya existe", err)
             self.assertNotIn("create", log.read_text(encoding="utf-8"))
 
+    @lento("build del .pyz y gh simulado con subprocesos")
     def test_feliz_con_gh_simulado(self):
         with tempfile.TemporaryDirectory(prefix="pub-ok-") as tmp:
             base = Path(tmp)
             repo = self.arma_repo(base)
             self.en_main(repo)
-            version = git(repo, "rev-parse", "--short", "HEAD")
+            version = corre_git(repo, "rev-parse", "--short", "HEAD")
             gh, env, log = self.arma_gh(base, 1)
             salida = base / "dist"
             salida.mkdir()
@@ -176,6 +180,7 @@ class PublicarTest(unittest.TestCase):
             self.assertIn(str(sha), llamadas)
             self.assertIn("prueba/releases", llamadas)
 
+    @lento("repo de plantilla y gh simulado en subproceso")
     def test_sucio_rechaza(self):
         with tempfile.TemporaryDirectory(prefix="pub-sucio-") as tmp:
             base = Path(tmp)
@@ -193,6 +198,7 @@ class PublicarTest(unittest.TestCase):
             self.assertIn("sucio", err)
             self.assertNotIn("create", log.read_text(encoding="utf-8"))
 
+    @lento("repo de plantilla y gh simulado en subproceso")
     def test_rol_de_buzon_rechaza_antes_de_invocar_gh(self):
         for buzon, rol in (("PM-calidad", "pm"), ("PO", "po")):
             with self.subTest(buzon=buzon), tempfile.TemporaryDirectory(prefix="pub-rol-") as tmp:
@@ -208,6 +214,7 @@ class PublicarTest(unittest.TestCase):
                 self.assertIn("publicar-solo-dueno (%s, AGENT_RELAY_BUZON)" % rol, err)
                 self.assertEqual(log.read_text(encoding="utf-8"), "")
 
+    @lento("repo de plantilla y gh simulado en subproceso")
     def test_worktree_dev_rechaza_antes_de_invocar_gh(self):
         with tempfile.TemporaryDirectory(prefix="pub-dev-") as tmp:
             base = Path(tmp)
@@ -226,6 +233,7 @@ class PublicarTest(unittest.TestCase):
             self.assertIn("publicar-solo-dueno (dev, worktree-dev)", err)
             self.assertEqual(log.read_text(encoding="utf-8"), "")
 
+    @lento("repo de plantilla y gh simulado en subproceso")
     def test_marcador_worktree_inconsistente_rechaza_antes_de_invocar_gh(self):
         with tempfile.TemporaryDirectory(prefix="pub-dev-inconsistente-") as tmp:
             base = Path(tmp)
@@ -245,11 +253,13 @@ class PublicarTest(unittest.TestCase):
             self.assertIn("publicar-solo-dueno (dev, worktree-dev)", err)
             self.assertEqual(log.read_text(encoding="utf-8"), "")
 
+    @lento("lanza relay.py --help en un subproceso")
     def test_relay_publicar_delega(self):
         r = corre(str(SCRIPTS / "relay.py"), "publicar", "--help")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("--releases", r.stdout)
 
+    @lento("grupo integración dist/publicar: lee fuentes del checkout")
     def test_informe_en_un_solo_lugar(self):
         # DIST-PUBLICAR-R2: el trío release/repo/assets se imprime en un
         # solo lugar (informa()); main() lo llama en ambas ramas.

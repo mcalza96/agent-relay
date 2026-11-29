@@ -27,6 +27,7 @@ import sys
 import tempfile
 import unittest
 from integracion import integracion
+from worktree_fixture import lento
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parents[2]
@@ -105,6 +106,7 @@ class UpdateTest(unittest.TestCase):
         destino.write_bytes(destino_viejo)
         return gh, env, log, destino
 
+    @lento("lanza update.py con gh simulado en subproceso")
     def test_sha_distinto_no_instala(self):
         with tempfile.TemporaryDirectory(prefix="upd-malo-") as tmp:
             base = Path(tmp)
@@ -118,6 +120,7 @@ class UpdateTest(unittest.TestCase):
             self.assertEqual(destino.read_bytes(), b"relay-viejo")
             self.assertFalse(Path(str(destino) + ".anterior").exists())
 
+    @lento("lanza update.py con gh simulado en subproceso")
     def test_feliz_instala_y_guarda_anterior(self):
         with tempfile.TemporaryDirectory(prefix="upd-ok-") as tmp:
             base = Path(tmp)
@@ -132,6 +135,7 @@ class UpdateTest(unittest.TestCase):
                 b"relay-viejo")
             self.assertIn("download", log.read_text(encoding="utf-8"))
 
+    @lento("lanza update.py con gh simulado en subproceso")
     def test_primera_instalacion_sin_previo(self):
         with tempfile.TemporaryDirectory(prefix="upd-nuevo-") as tmp:
             base = Path(tmp)
@@ -146,6 +150,7 @@ class UpdateTest(unittest.TestCase):
             self.assertEqual(destino.read_bytes(), b"relay-nuevo")
             self.assertFalse(Path(str(destino) + ".anterior").exists())
 
+    @lento("lanza update.py con gh simulado en subproceso")
     def test_rollback_vuelve_sin_red(self):
         with tempfile.TemporaryDirectory(prefix="upd-rb-") as tmp:
             base = Path(tmp)
@@ -160,6 +165,7 @@ class UpdateTest(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(destino.read_bytes(), b"relay-viejo")
 
+    @lento("lanza update.py --rollback en subproceso")
     def test_rollback_sin_anterior_rechaza(self):
         with tempfile.TemporaryDirectory(prefix="upd-rbno-") as tmp:
             base = Path(tmp)
@@ -172,6 +178,7 @@ class UpdateTest(unittest.TestCase):
             self.assertIn("anterior", r.stderr)
             self.assertEqual(destino.read_bytes(), b"solo")
 
+    @lento("lanza update.py con gh simulado en subproceso")
     def test_sin_acceso_error_claro_sin_cambios(self):
         with tempfile.TemporaryDirectory(prefix="upd-403-") as tmp:
             base = Path(tmp)
@@ -190,6 +197,7 @@ class UpdateTest(unittest.TestCase):
             self.assertEqual(destino.read_bytes(), b"relay-viejo")
             self.assertFalse(Path(str(destino) + ".anterior").exists())
 
+    @lento("lanza update.py sin gh en subproceso")
     def test_sin_gh_ni_token_error_claro(self):
         with tempfile.TemporaryDirectory(prefix="upd-nogh-") as tmp:
             base = Path(tmp)
@@ -204,6 +212,7 @@ class UpdateTest(unittest.TestCase):
             self.assertIn(update.TOKEN_ENV, r.stderr)
             self.assertEqual(destino.read_bytes(), b"relay-viejo")
 
+    @lento("instala con _http_get doblado sobre el filesystem")
     def test_respaldo_con_token_sin_gh(self):
         with tempfile.TemporaryDirectory(prefix="upd-tok-") as tmp:
             base = Path(tmp)
@@ -251,6 +260,7 @@ class UpdateTest(unittest.TestCase):
             self.assertEqual(por_url["https://api.github.com/x/sha"],
                              "application/octet-stream")
 
+    @lento("grupo integración dist/update: redirección HTTP simulada")
     def test_respaldo_token_no_reenvia_auth_en_redirect(self):
         import urllib.request as urlrequest
         toma = update._SinAuthEnRedirect()
@@ -267,6 +277,7 @@ class UpdateTest(unittest.TestCase):
             "https://api.github.com/otra-ruta")
         self.assertEqual(misma.get_header("Authorization"), "Bearer tok")
 
+    @lento("lanza relay.py --help en un subproceso")
     def test_relay_update_delega(self):
         r = corre(str(SCRIPTS / "relay.py"), "update", "--help")
         self.assertEqual(r.returncode, 0, r.stderr)

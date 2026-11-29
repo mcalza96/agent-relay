@@ -26,6 +26,7 @@ import inbox  # noqa: E402
 import install  # noqa: E402
 import pm_sessions  # noqa: E402
 from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 ADAPTERS = RAIZ / "adapters"
 
@@ -208,6 +209,7 @@ class FocusDespertarTest(unittest.TestCase):
         self.assertNotIn("AGENT_RELAY_BUZON", comando)
 
     @integracion
+    @lento("candados.removed_net lee dos commits reales del repo")
     def test_diff_no_borra_aserciones(self):
         # Fijado al commit FOCUS-DESPERTAR R2 contra su padre (dueño 2026-11-23,
         # opción (a)): con HEAD^..HEAD el veredicto dependía del último commit del

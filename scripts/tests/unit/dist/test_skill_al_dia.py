@@ -196,7 +196,7 @@ class AvisoSoloMDTest(unittest.TestCase):
         self.envios.append((to, texto))
         return "M-1"
 
-    def _git(self, diff):
+    def doble_git(self, diff):
         """Doble de git con un avance limpio y el diff dado (sin red)."""
         llamadas = []
         estado = {"head": self.VIEJO}
@@ -235,7 +235,7 @@ class AvisoSoloMDTest(unittest.TestCase):
     # -- candado 1: sin .md cambiados, cero avisos ----------------------------
 
     def test_avance_sin_md_cambiados_no_envia_nada(self):
-        git = self._git("dream.py\nreference.txt\n")
+        git = self.doble_git("dream.py\nreference.txt\n")
         self.assertIsNone(skill_al_dia.verificar(
             git=git, skill="/skill-instalada", enviar=self._enviar,
             buzones=lambda raiz: ["PO", "PM-x", "dev-QTEST-6", "check", "barrido"],
@@ -273,7 +273,7 @@ class AvisoSoloMDTest(unittest.TestCase):
             self.assertEqual(skill_al_dia._buzones(self.raiz), [])
 
     def test_avance_con_md_solo_avisa_a_roles_registrados(self):
-        git = self._git("SKILL.md\nreferences/inbox.md\ndream.py\n")
+        git = self.doble_git("SKILL.md\nreferences/inbox.md\ndream.py\n")
         todos = ["PO", "PM-x", "PM-y", "claude", "codex", "check", "barrido",
                  "dev-QTEST-6"]
         registro = {"PO": {"id": "ses_po"}, "PM-x": {"id": "ses_x"},
