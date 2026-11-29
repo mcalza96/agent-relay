@@ -18,6 +18,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 RAIZ = Path(HERE).resolve().parents[1]
 sys.path.insert(0, str(RAIZ / "scripts"))
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 import archivo_sesiones  # noqa: E402
 import comparar_harness  # noqa: E402
@@ -113,7 +114,7 @@ class EstructuraTest(unittest.TestCase):
         self.assertEqual(nucleo.launch_records.__module__, "dw.nucleo")
         for rel in ("scripts/dream.py", "scripts/archivo_sesiones.py",
                     "scripts/comparar_harness.py", "scripts/lanzables.py",
-                    "scripts/vigilar.py", "scripts/wake_nucleo.py",
+                    "scripts/vigilar.py", str(script("wake_nucleo")),
                     "adapters/opencode/wake.py"):
             self.assertIn("launch_records(", (RAIZ / rel).read_text(encoding="utf-8"), rel)
         # El implementation sale de inbox: solo reexporta el del núcleo.

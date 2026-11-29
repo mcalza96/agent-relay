@@ -15,6 +15,7 @@ from unittest import mock
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 import inbox  # noqa: E402
 import despertar  # noqa: E402
 import despertar_nucleo as nucleo  # noqa: E402
@@ -190,7 +191,7 @@ class CandadosTest(Base):
         primero = inbox.aviso_wake(self.root, "PM-x", "ses-1")
         segundo = inbox.aviso_wake(self.root, "PM-x", "ses-1")
         self.assertEqual(str(primero), str(segundo))
-        self.assertIn("inbox.aviso_wake", self.fuente("despertar.py"))
+        self.assertIn("inbox.aviso_wake", self.fuente(script("despertar")))
         self.assertIn("inbox.aviso_wake", self.fuente("../adapters/opencode/wake.py"))
         self.assertNotIn("TEXT.format", self.fuente("../adapters/opencode/wake.py"))
         self.assertNotIn("nucleo.AVISO", self.fuente("../adapters/opencode/wake.py"))

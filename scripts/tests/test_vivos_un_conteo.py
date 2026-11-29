@@ -21,6 +21,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 RAIZ = Path(HERE).resolve().parents[1]
 sys.path.insert(0, str(RAIZ / "scripts"))
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))  # inyecta _reconcile_claims
 import lanzar  # noqa: E402
 import pulso  # noqa: E402
@@ -118,7 +119,7 @@ class EstructuraTest(unittest.TestCase):
             self.assertNotIn(funcion, definidas, f"{nombre}:{funcion} sigue vivo")
 
     def test_el_nucleo_es_el_unico_lugar_que_combina_ambas_fuentes(self):
-        texto = (RAIZ / "scripts" / "wake_nucleo.py").read_text(encoding="utf-8")
+        texto = script("wake_nucleo").read_text(encoding="utf-8")
         lineas = texto.splitlines()
         combinan = set()
         for nodo in ast.walk(ast.parse(texto)):

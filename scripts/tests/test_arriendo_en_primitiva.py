@@ -17,6 +17,7 @@ from unittest import mock
 
 AQUI = Path(__file__).resolve().parent
 sys.path.insert(0, str(AQUI.parent))
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 import consumidor  # noqa: E402
 import gestion  # noqa: E402
 import gate_cola  # noqa: E402
@@ -121,7 +122,7 @@ class Candados(Base):
         self.assertFalse(hasattr(umbrales, "despertar_plazo_s"))
 
     def test_4_el_arriendo_no_tiene_copia_en_los_consumidores(self):
-        for nombre in (script("lanzar"), "gate_cola.py", "despertar.py",
+        for nombre in (script("lanzar"), "gate_cola.py", script("despertar"),
                        script("tick_plazo")):
             fuente = (AQUI.parent / nombre).read_text(encoding="utf-8")
             self.assertNotIn("_escribir_arriendo", fuente, nombre)

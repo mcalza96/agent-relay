@@ -19,6 +19,7 @@ from unittest.mock import patch
 HERE = Path(__file__).resolve().parent
 RAIZ = HERE.parent
 sys.path.insert(0, str(RAIZ))
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 import status  # noqa: E402
 from dw import nucleo  # noqa: E402
@@ -28,7 +29,7 @@ TERMINALES = ("descartado", "superseded")
 
 # Los Files del ticket, salvo el lector (que sí puede glob y nombrar estados).
 FICHEROS = tuple(RAIZ / r for r in (
-    "status.py", "lanzables.py", "pr_watch.py", "wake_nucleo.py", "inbox.py",
+    "status.py", "lanzables.py", "pr_watch.py", script("wake_nucleo"), "inbox.py",
     "al_dueno.py", "comparar_harness.py", "dw/registro.py", "dw/preview.py",
     "dw/lineas.py",
 ))

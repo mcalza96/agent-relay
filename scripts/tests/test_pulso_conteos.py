@@ -44,7 +44,7 @@ PRODUCTORES = {
     ("metricas", None): ("archivo_sesiones.py", "archivar", '"metricas.jsonl"'),
     ("costo-fondo", None): (script("costo_fondo"), "anotar", "ruta(root)"),
     ("carga", None): (script("carga"), "registrar", "ruta(root)"),
-    ("wakes", None): ("despertar_nucleo.py", "registrar", "ruta_log(root)"),
+    ("wakes", None): (script("despertar_nucleo"), "registrar", "ruta_log(root)"),
     ("ticks", None): (script("lanzar"), "_tick_skip", "TICK_LOG"),
 }
 ESCRITURA = ("_registrar_gate", "_append_atomico", "open", "gate")
