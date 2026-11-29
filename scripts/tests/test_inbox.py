@@ -883,9 +883,9 @@ class IdMonotonoTest(unittest.TestCase):
         self.assertEqual(inbox.send(self.root, "PM-ui", "PO", "[aviso] nuevo", T0), "M-8")
         with open(os.path.join(self.root, "PM-ui.md.seq"), encoding="utf-8") as f:
             self.assertEqual(f.read(), "8")
-        # una fila externa con id mayor no mueve el contador: send nunca lee parse
+        # una fila repetida y atrasada no baja el contador: .seq manda sobre el duplicado
         with open(os.path.join(self.root, "PM-ui.md"), "a", encoding="utf-8") as f:
-            f.write(inbox.Message("M-100", "PO", T0, "[aviso] externo", "unread").row() + "\n")
+            f.write(inbox.Message("M-5", "PO", T0, "[aviso] viejo", "unread").row() + "\n")
         self.assertEqual(inbox.send(self.root, "PM-ui", "PO", "[aviso] otro", T0), "M-9")
 
     def test_send_concurrente_no_repite_id(self):
@@ -956,6 +956,20 @@ class IdMonotonoTest(unittest.TestCase):
         self.assertEqual([m.id for m in ms], ["M-5258", "M-5258", "M-5259", "M-5259"])
         self.assertEqual([m.unread for m in ms], [False, False, False, False])
         self.assertTrue(all(m.ack_by == huella for m in ms))
+
+    def test_seq_atrasado_sobre_vivo_con_huella_da_max_mas_uno(self):
+        huella = "buzon=PM-ui pid=1 ses=ses_A harness=opencode"
+        filas = [inbox.Message(f"M-{i}", "PO", T0, "[aviso] x", "unread", huella).row()
+                 for i in (1, 2, 3)]
+        self._archivo("PM-ui", filas)
+        # un proceso con la skill vieja escribió M-3 sin subir .seq: quedó en 1
+        with open(os.path.join(self.root, "PM-ui.md.seq"), "w", encoding="utf-8") as f:
+            f.write("1")
+        self.assertEqual(inbox.send(self.root, "PM-ui", "PO", "[aviso] nuevo", T0), "M-4")
+        self.assertEqual([m.id for m in inbox.messages(self.root, "PM-ui")],
+                         ["M-1", "M-2", "M-3", "M-4"])
+        with open(os.path.join(self.root, "PM-ui.md.seq"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "4")
 
 
 if __name__ == "__main__":

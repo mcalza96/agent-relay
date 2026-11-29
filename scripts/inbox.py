@@ -260,8 +260,8 @@ def send(root: str, to: str, sender: str, text: str, when: str | None = None,
         seq = path_of(root, to) + ".seq"
         try:
             with open(seq, encoding="utf-8") as f: n = int(f.read())
-        except (OSError, ValueError):
-            n = max([int(m.id[2:]) for m in parse(old)] + [_archived_max(root, to)])
+        except (OSError, ValueError): n = 0
+        n = max([n] + [int(m.id[2:]) for m in parse(old)] + [_archived_max(root, to)])
         mid = f"M-{n + 1}"
         with open(seq, "w", encoding="utf-8") as f: f.write(str(n + 1))
         row = Message(mid, sender, when or now(), text, "unread").row()
