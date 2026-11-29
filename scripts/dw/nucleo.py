@@ -78,6 +78,30 @@ def _fija(args: tuple) -> bool:
 
 
 
+class Espera(ValueError):
+    """Falla que el motor re-evalúa. Sigue siendo `ValueError` para todo llamador de hoy."""
+
+    def __init__(self, mensaje: str, *, tipo: str, de):
+        super().__init__(mensaje)
+        self.tipo = tipo
+        self.de = de  # número de PR (merge) o primera línea del error (transitorio)
+
+
+TRANSITORIO = re.compile(
+    r"HTTP 5\d\d|Bad Gateway|Service Unavailable|Gateway Time-?out|"
+    r"Could not resolve host|Connection (?:timed out|reset)|Operation timed out|"
+    r"remote end hung up unexpectedly|TLS handshake timeout|i/o timeout")
+
+
+def fallo(comando: str, stderr: str) -> ValueError:
+    """Único clasificador: lo que no calza con `TRANSITORIO` sigue siendo definitivo."""
+    texto = f"{comando}: {stderr}"
+    if TRANSITORIO.search(stderr):
+        lineas = [linea for linea in stderr.splitlines() if linea.strip()]
+        return Espera(texto, tipo="transitorio", de=lineas[0] if lineas else "")
+    return ValueError(texto)
+
+
 def git(repo: str, *args: str) -> str:
     # Un comando preguntaba lo mismo hasta 9 veces (QTEST-6 paso 8): las consultas fijas se
     # recuerdan por proceso. HEAD y las ramas cambian, así que nunca se recuerdan.
@@ -86,7 +110,7 @@ def git(repo: str, *args: str) -> str:
         return _memo[clave]
     result = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
     if result.returncode:
-        raise ValueError(f"git {' '.join(args)}: {result.stderr.strip()}")
+        raise fallo(f"git {' '.join(args)}", result.stderr.strip())
     if clave:
         _memo[clave] = result.stdout.strip()
     return result.stdout.strip()
