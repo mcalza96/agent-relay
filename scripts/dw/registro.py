@@ -216,6 +216,8 @@ def _solapado_con_otro_pr(root: str, entry: dict, project: str, pr: int, head: s
 
     Un `gh` y diffs por candidato, sin suites. No bloquean la propia línea, lo cerrado ni
     un registro viejo (head registrado ≠ head actual; si no, PR 422↔424 se trababan).
+    Tampoco un PR atrasado respecto de main: no puede mergearse sin reubicarse y hoy
+    frena a los que sí están al día.
     """
     import pr_watch
     try:
@@ -237,6 +239,8 @@ def _solapado_con_otro_pr(root: str, entry: dict, project: str, pr: int, head: s
         try:
             identidad = pr_watch.pull_identity(project, otro, require_open=True)
             _traer_revision(project, otro, identidad["pr_head"])
+            if not _ancestor(project, main, identidad["pr_head"]):
+                continue
             base_otra = git(project, "merge-base", main, identidad["pr_head"])
         except ValueError:
             continue
