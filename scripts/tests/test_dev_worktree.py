@@ -332,6 +332,21 @@ class DevWorktreeFixture:
         self.git('add','avance.txt',repo=entry['directory'])
         self.git('commit','-qm','avance',repo=entry['directory'])
 
+    def rev(self, *refs, entry=None):
+        """rev-parse del proyecto o de un worktree; git vive en el fixture (T1)."""
+        return self.git('rev-parse',*refs,repo=entry['directory'] if entry else None)
+
+    def atrasar_main(self, sha):
+        """Deja el main local en `sha` sin mover origin/main (REUBICAR-SOBRE-ORIGIN)."""
+        self.git('update-ref','refs/heads/main',sha)
+
+    def commit_archivo(self, entry, nombre, texto):
+        """Commitea un archivo propio del worktree; git vive en el fixture (T1)."""
+        (Path(entry['directory'])/nombre).write_text(texto)
+        self.git('add',nombre,repo=entry['directory'])
+        self.git('commit','-qm',texto.strip(),repo=entry['directory'])
+        return self.git('rev-parse','HEAD',repo=entry['directory'])
+
     def deliver(self, entry, sha):
         data = dw_entrega.deliver(str(self.root),entry['id'],sha,entry['directory'])
         worktree_fixture.revisar_ok(str(self.root), entry['id'], sha)
@@ -623,6 +638,19 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(self.git('rev-parse','HEAD',repo=c['directory']),sha_c)
         self.assertEqual(restaurado['commit'],sha_c)
         self.assertNotIn('reubicando',restaurado)
+
+    @worktree_fixture.lento('crea worktrees, entrega y reubica con git real')
+    def test_reubicar_usa_origin_main_aunque_el_main_local_este_atrasado(self):
+        # REUBICAR-SOBRE-ORIGIN (M-5031): el main local del checkout compartido
+        # nadie lo sincroniza; reubicar debe llevar la entrega a origin/main.
+        a=self.launch('T-1--PM-test--001');b=self.launch('T-2--PM-test--002')
+        atrasado=a['base']  # main al lanzar, antes de integrar A
+        sha_a=self.commit(a,'versión A');self.deliver(a,sha_a);self.integrate(a)
+        self.atrasar_main(atrasado)
+        sha_b=self.commit_archivo(b,'otro.txt','B\n')
+        dw_entrega.deliver(str(self.root),b['id'],sha_b,b['directory'])
+        self.reubicar(b)
+        self.assertEqual(self.rev('HEAD~1',entry=b),self.rev('refs/remotes/origin/main'))
 
     def test_reubicar_exige_dev_terminado(self):
         a, _ = self.prefijo_entregado()

@@ -14,7 +14,7 @@ import shutil
 import subprocess
 import sys
 import time
-from .gate import _candados_borrados, _carga_1m, _clasificar_total, _registrar_gate, _registrar_total, _traer_revision, SOLO_TESTS, gate
+from .gate import _candados_borrados, _carga_1m, _clasificar_total, _registrar_gate, _registrar_total, _traer_revision, MAIN, SOLO_TESTS, gate
 from .aprobaciones import exigir as _exigir_aprobacion, _registrar_candados_ok, MSJ_SIN_ROJO_CON_PEDIDO
 from .lineas import _borrar_rama_remota, _line_requests, _line_path, _revertir_integra, close_line, discard_line
 from .nucleo import LANZAR_DIR, SOLO_LECTURA, CheckoutConCambios, _ancestor, _binding, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _integrated, _location, _manual, _retirar_worktree, _traer_main, close_command, git, lane, metadata, receipt
@@ -148,7 +148,9 @@ def rebase(root: str, request_id: str, db_path: str, mode: str | None = None) ->
         if git(directory, "rev-parse", "HEAD") != data["commit"]:
             raise ValueError("el worktree avanzó después de entregar")
         _clean(directory)
-        target = "refs/heads/main"
+        # REUBICAR-SOBRE-ORIGIN: el main local del checkout compartido nadie lo
+        # sincroniza; la base es `MAIN` (origin/main), la misma que usan gate y merge.
+        target = MAIN
         onto = git(project, "rev-parse", target)
         if subprocess.run(["git", "-C", project, "merge-base", "--is-ancestor", onto, data["commit"]]).returncode == 0:
             return data
@@ -156,7 +158,7 @@ def rebase(root: str, request_id: str, db_path: str, mode: str | None = None) ->
         _transicionar(root, request_id, _esperado=data, reubicando=pending)
         data = dict(data, reubicando=pending)
         if subprocess.run(["git", "-C", directory, "rebase", onto], capture_output=True).returncode:
-            raise ValueError(f"conflicto al reubicar sobre {target[11:]} {onto[:12]}: resuélvelo en {directory}, "
+            raise ValueError(f"conflicto al reubicar sobre {target.removeprefix('refs/remotes/')} {onto[:12]}: resuélvelo en {directory}, "
                              "haz git add y repite con --continuar (o --abortar)")
     elif not pending:
         raise ValueError("no hay reubicación en curso")
