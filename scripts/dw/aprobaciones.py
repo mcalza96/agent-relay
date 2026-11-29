@@ -1,6 +1,7 @@
 """Registro único de firmas que autorizan integrar un head exacto."""
 from __future__ import annotations
 
+from core import main as refmain
 from datetime import datetime, timezone
 import contextlib
 import io
@@ -584,7 +585,7 @@ def _patch_id(project: str, sha: str) -> str | None:
     import subprocess
     from .nucleo import git
     try:
-        base = git(project, "merge-base", "origin/main", sha)
+        base = git(project, "merge-base", refmain.REMOTO, sha)
         diff = git(project, "diff", base, sha)
     except (ValueError, OSError):
         return None

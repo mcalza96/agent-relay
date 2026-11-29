@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """PULSO: contrato único de métricas del enjambre, por ventanas (1h, hoy)."""
 from __future__ import annotations
+from core import main as refmain
 import datetime
 import glob
 import json
@@ -57,7 +58,6 @@ CAUSAS = (CAUSA_DEV, "sin-rojo", CAUSA_INFRA, "reemplazada")
 CAUSAS_FLUJO = (CAUSA_DEV, "sin-rojo")
 CAUSAS_GATE = (CAUSA_INFRA,)
 CLASES_GATE = ("completa", "incremental", "cache")
-
 _MOTIVOS_INFRA = ("sin-conteo", "conteo-ambiguo", "tope", "error")
 _FALLO_RE = re.compile(r"^(?:FAIL|ERROR):\s*")
 
@@ -166,7 +166,7 @@ def _merges_de_main(repo: str, desde: float, hasta: float, git=None) -> dict:
         return {}
     try:
         salida = (git or _git_salida)(repo, "log", "--first-parent",
-                                      "--format=%ct%x09%s", "origin/main")
+                                      "--format=%ct%x09%s", refmain.REMOTO)
     except (OSError, ValueError):
         return {}
     merges = {}

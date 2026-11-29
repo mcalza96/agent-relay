@@ -25,6 +25,7 @@ con un mensaje que lo dice. Sin red: la ascendencia se mira en el ref local
 """
 from __future__ import annotations
 
+from core import main as refmain
 import argparse, datetime, fcntl, glob, json, os, re
 import subprocess, sys, tarfile, tempfile
 from contextlib import contextmanager
@@ -153,7 +154,7 @@ class _Ascendientes:
     @staticmethod
     def _leer(project: str) -> set[str] | None:
         try:
-            ret = subprocess.run(["git", "-C", project, "rev-list", "origin/main"],
+            ret = subprocess.run(["git", "-C", project, "rev-list", refmain.REMOTO],
                                  capture_output=True, text=True, timeout=30)
         except Exception:
             return None
@@ -184,7 +185,7 @@ def _en_main_merge_base(sha: str, project: str) -> bool:
     """Veredicto de un solo SHA con `merge-base` (camino aislado y reserva)."""
     try:
         ret = subprocess.run(["git", "-C", project, "merge-base", "--is-ancestor",
-                              sha, "origin/main"], capture_output=True, timeout=30)
+                              sha, refmain.REMOTO], capture_output=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
         return False
     return ret.returncode == 0
@@ -214,11 +215,11 @@ def _fusion_sin_aporte(sha, project: str) -> bool:
     if not isinstance(sha, str) or not SHA_RE.fullmatch(sha):
         return False
     try:
-        fusion = subprocess.run(["git", "-C", project, "merge-tree", "--write-tree", "origin/main", sha],
+        fusion = subprocess.run(["git", "-C", project, "merge-tree", "--write-tree", refmain.REMOTO, sha],
                                 capture_output=True, text=True, timeout=30)
         if fusion.returncode != 0:
             return False
-        main = subprocess.run(["git", "-C", project, "rev-parse", "origin/main^{tree}"],
+        main = subprocess.run(["git", "-C", project, "rev-parse", refmain.ARBOL],
                               capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
         return False
@@ -877,7 +878,7 @@ def _nota_revision(r: dict) -> str:
 
 
 def sin_retroceso(project: str, head: str, root: str, *,
-                  main_ref: str = "origin/main", estado_ok: str | None = None) -> dict:
+                  main_ref: str = refmain.REMOTO, estado_ok: str | None = None) -> dict:
     """Compara las dos derivaciones sobre la misma foto y devuelve la fila del gate.
 
     Los tickets con pedido vivo y los estados a mano quedan fuera: un pedido que
@@ -898,7 +899,7 @@ def sin_retroceso(project: str, head: str, root: str, *,
         r["nota"], r["rojo"] = _nota_revision(r), False
         return r
     with tempfile.TemporaryDirectory(prefix="status-sin-retroceso-") as tmp:
-        codigo_main = _codigo_ref(project, main_ref, os.path.join(tmp, "main"))
+        codigo_main = _codigo_ref(project, main_ref, os.path.join(tmp, refmain.NOMBRE))
         if not _tiene_comando(codigo_main):
             r["comparados"], r["omitido"] = 0, (f"{main_ref} no trae status.py "
                                                "sin-retroceso (primera vez)")
@@ -952,7 +953,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("project")
     s.add_argument("head")
     s.add_argument("root", help="raíz de gestión del pedido (inbox)")
-    s.add_argument("--main", default="origin/main")
+    s.add_argument("--main", default=refmain.REMOTO)
     args = parser.parse_args(argv)
     if args.cmd == "revisar":
         flags = revisar(args.raiz)

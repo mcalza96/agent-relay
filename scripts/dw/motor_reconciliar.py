@@ -11,11 +11,12 @@ del fondo son los dos eventos que la despiertan.
 """
 from __future__ import annotations
 
+from core import main as refmain
 from . import cierre, lineas, nucleo
 
 ORDEN = 20
 SIEMPRE = True
-MAIN = "refs/remotes/origin/main"
+MAIN = refmain.REF
 CANDIDATOS = ("pr_head", "linea_integrada", "commit")
 
 

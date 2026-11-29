@@ -101,6 +101,11 @@ test ! -e "{self.base}/gate-red"
         self.git("commit", "-qm", "Entrega manual del fixture", repo=entry["directory"])
         return self.git("rev-parse", "HEAD", repo=entry["directory"])
 
+    def integrar(self, entry):
+        """Merge local y publicación en origin/main: el integrado está en la ref que se LEE."""
+        self.git("merge", "--ff-only", entry["branch"])
+        self.git("update-ref", "refs/remotes/origin/main", self.git("rev-parse", "main"))
+
     def cerrar(self, entry, sha=None):
         return dw_cierre.close(str(self.root), entry["id"],
                         sha or self.git("rev-parse", "main"), str(self.base / "runtime.db"))
@@ -112,7 +117,7 @@ test ! -e "{self.base}/gate-red"
         # M-154: cerrar no corre suites; el gate del fixture no deja corridas.
         entry = self.manual()
         self.commit(entry)
-        self.git("merge", "--ff-only", entry["branch"])
+        self.integrar(entry)
         sha = self.git("rev-parse", "main")
         self.assertEqual(dw.main(["cerrar", str(self.root), "--pedido", entry["id"],
                                   "--integrado", sha]), 0)
@@ -132,7 +137,7 @@ test ! -e "{self.base}/gate-red"
         # M-154: cerrar no corre suites; la marca roja ya no conserva nada.
         entry = self.manual()
         self.commit(entry)
-        self.git("merge", "--ff-only", entry["branch"])
+        self.integrar(entry)
         (self.base / "gate-red").touch()
         self.cerrar(entry)
         self.assertFalse(Path(entry["directory"]).exists())
@@ -148,7 +153,7 @@ test ! -e "{self.base}/gate-red"
         with self.assertRaisesRegex(ValueError, "no está integrado"):
             self.cerrar(entry, sha=previo)
         self.assertTrue(self.vivo(entry))
-        self.git("merge", "--ff-only", entry["branch"])
+        self.integrar(entry)
         viejo = self.git("rev-parse", "main")
         (self.project / "ajeno.txt").write_text("avance posterior\n")
         self.git("add", "ajeno.txt")

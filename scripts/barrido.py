@@ -7,6 +7,7 @@ sus pasos propios (reap, pty).
 """
 from __future__ import annotations
 
+from core import main as refmain
 import ctypes
 import ctypes.util
 import contextlib
@@ -446,7 +447,7 @@ def restos_de_lineas(root: str, repo: str) -> list[str]:
         if ramas is None:
             continue
         vivas = {r.strip() for r in ramas.splitlines() if r.strip()}
-        main = _git(project, "rev-parse", "--verify", "refs/heads/main")
+        sha_main = refmain.sha(project, git=_git)
         for branch in sorted(vivas):
             name = por_rama.get(branch)
             if name is None:
@@ -456,9 +457,9 @@ def restos_de_lineas(root: str, repo: str) -> list[str]:
                     f"(si esta en un worktree, retiralo primero: `git -C {project} worktree list`)")
                 continue
             datos = registros[name]
-            if main is None or not inbox._linea_activa(datos):
+            if not sha_main or not inbox._linea_activa(datos):
                 continue  # inactiva: la recoge el fondo; sin main: sin conclusión
-            if _commits_propios(project, branch, main):
+            if _commits_propios(project, branch, sha_main):
                 continue
             quieta = _dias_quieta(root, name, project, branch)
             if quieta is not None and quieta > LINEA_ABANDONADA_DIAS:

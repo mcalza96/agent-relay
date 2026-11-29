@@ -8,6 +8,7 @@ lo sigue revisando el worker (`_merge_pr`, `_ejecutar_merge`).
 """
 from __future__ import annotations
 
+from core import main as refmain
 import contextlib
 import io
 
@@ -53,7 +54,7 @@ def prechequear(project: str, root: str, pr: int, head: str | None, *,
     if (m := aprobaciones._motivo_pendiente(project, root, pr, head, ui)) is not None:
         return m
     try:
-        main = gate.git(project, "rev-parse", "refs/remotes/origin/main")
+        main = gate.git(project, "rev-parse", refmain.REF)
         gate._commit(project, head)
         al_dia = gate._ancestor(project, main, head)
         if not al_dia:

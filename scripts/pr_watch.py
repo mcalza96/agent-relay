@@ -2,6 +2,7 @@
 """El barrido avisa al PO los PR abiertos/listos, una vez por repositorio, PR y SHA."""
 from __future__ import annotations
 
+from core import main as refmain
 import datetime
 import fcntl
 import json
@@ -39,7 +40,7 @@ def merged_prs(repo: str, limite: int = 200) -> list[dict]:
     Un fallo (sin `gh`, sin red, respuesta ilegible) se deja llegar al núcleo,
     que lo convierte en «no hay cierre nuevo» sin romper la pasada.
     """
-    crudo = _gh(repo, 'pr', 'list', '--state', 'merged', '--base', 'main',
+    crudo = _gh(repo, 'pr', 'list', '--state', 'merged', '--base', refmain.NOMBRE,
                 '--json', 'number,title,mergeCommit', '--limit', str(limite))
     datos = json.loads(crudo)
     if not isinstance(datos, list) or any(not isinstance(p, dict) for p in datos):
@@ -87,7 +88,7 @@ def pull_identity(repo: str, number: int, *, require_open: bool = False) -> dict
     url = urlsplit(pr.get('html_url') or '')
     if (pr.get('number') != number or not isinstance(pr.get('number'), int)
             or isinstance(pr.get('number'), bool)
-            or base.get('ref') != 'main' or (base.get('repo') or {}).get('full_name') != name
+            or base.get('ref') != refmain.NOMBRE or (base.get('repo') or {}).get('full_name') != name
             or (head.get('repo') or {}).get('full_name') != name
             or not isinstance(head.get('ref'), str) or not head['ref']
             or not isinstance(head.get('sha'), str) or not SHA.fullmatch(head['sha'])
@@ -117,7 +118,7 @@ def _pulls(repo: str, expected: str) -> tuple[str, list[dict]]:
             if pr.get('state') == 'closed' or pr.get('draft') is True:
                 continue
             base = pr.get('base') or {}
-            if base.get('ref') != 'main':
+            if base.get('ref') != refmain.NOMBRE:
                 continue
             number, head, url = pr.get('number'), pr.get('head') or {}, pr.get('html_url')
             if (pr.get('state') != 'open' or pr.get('draft') is not False
@@ -184,7 +185,7 @@ def _pulls_de_entrega(repo: str, name: str, delivery: dict) -> list[dict]:
         num = pr.get('number')
         if (not isinstance(num, int) or isinstance(num, bool) or num < 1
                 or (number is not None and num != number)
-                or base.get('ref') != 'main' or (base.get('repo') or {}).get('full_name') != name
+                or base.get('ref') != refmain.NOMBRE or (base.get('repo') or {}).get('full_name') != name
                 or head.get('ref') != delivery.get('pr_branch', branch)):
             raise ValueError('PR de cierre no corresponde a la entrega/repositorio')
         url = urlsplit(pr.get('html_url') or '')
@@ -201,7 +202,7 @@ def _merge_sha(repo: str, pr: dict) -> str:
     sha = pr.get('merge_commit_sha')
     if isinstance(sha, str) and SHA.fullmatch(sha):
         return sha
-    main = subprocess.run(['git', '-C', repo, 'rev-parse', '--verify', 'refs/remotes/origin/main'],
+    main = subprocess.run(['git', '-C', repo, 'rev-parse', '--verify', refmain.REF],
                           capture_output=True, text=True)
     return main.stdout.strip() if main.returncode == 0 else '<SHA-origin-main-actual>'
 

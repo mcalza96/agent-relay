@@ -1,6 +1,7 @@
 """Cierre, merge, rebase y descarte de pedidos."""
 from __future__ import annotations
 
+from core import main as refmain
 from pathlib import Path
 from datetime import datetime
 import contextlib
@@ -29,15 +30,12 @@ def _transicionar(root, pedido, a=None, **datos):
     return transicionar(root, pedido, a, _path=receipt(root, pedido), **datos)
 
 
-def _en_main(project: str, commit: str, *, con_local: bool = False) -> bool:
-    """M-277: origin/main prueba; `con_local` solo admite además el local en `--integrado`."""
-    refs = ("refs/remotes/origin/main", "refs/heads/main") if con_local else ("refs/remotes/origin/main",)
-    for ref in refs:
-        try:
-            if _ancestor(project, commit, git(project, "rev-parse", ref)):
-                return True
-        except ValueError: continue
-    return False
+def _en_main(project: str, commit: str) -> bool:
+    """Solo origin/main prueba: el main local del checkout compartido no es fuente."""
+    try:
+        return _ancestor(project, commit, git(project, "rev-parse", refmain.REF))
+    except ValueError:
+        return False
 
 
 def _traer_main_con_aviso(project: str) -> str | None:
@@ -231,10 +229,10 @@ def close_manual(root: str, request_id: str, integrated_sha: str, synchronize: b
         _clean(directory)
     _integrated(entry, sha, tip)
     aviso = _traer_main_con_aviso(project) if synchronize else None
-    if not _en_main(project, sha, con_local=True):
+    if not _en_main(project, sha):
         raise ValueError(f"--integrado {sha[:12]} no está en main: usa un SHA de main que contenga la entrega (el tip actual o un ancestro posterior a su integración) y repite el cierre")
     with inbox.launch_lock(root):
-        if not _en_main(project, sha, con_local=True):
+        if not _en_main(project, sha):
             raise ValueError("main cambió y --integrado ya no está en main; repite con el SHA actual")
         present = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref],
                                  capture_output=True, text=True)
@@ -279,8 +277,8 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
     project, directory = entry["project"], entry["directory"]
     sha = _commit(project, integrated_sha)
     reanudado = data["status"] == "verified"
-    if not _en_main(project, sha, con_local=not reanudado) or (reanudado and not _en_main(project, data.get("verified", sha))):
-        raise ValueError(f"--integrado {sha[:12]} no está en {'origin/main' if reanudado else 'main'}: usa un SHA que contenga la entrega; el recibo sigue verified")
+    if not _en_main(project, sha) or (reanudado and not _en_main(project, data.get("verified", sha))):
+        raise ValueError(f"--integrado {sha[:12]} no está en {refmain.REMOTO}: usa un SHA que contenga la entrega; el recibo sigue verified")
     tip = _commit(project, data["commit"])
     esperados = pr_mergeada._esperados_cierre(project, data, tip)
     aviso = _traer_main_con_aviso(project) if synchronize else None
@@ -437,10 +435,10 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
                         raise ValueError(f"PR #{number} no quedó mergeado: {estado}")
                 else:
                     with _etapa(etapas, "revision"):
-                        git(project, "fetch", "origin", "main")
+                        git(project, "fetch", "origin", refmain.NOMBRE)
                         _traer_revision(project, number, revisado)
                     if harness_matrix_gate:
-                        _exigir_capacidades_harness(project, git(project, "rev-parse", "refs/remotes/origin/main"), revisado)
+                        _exigir_capacidades_harness(project, git(project, "rev-parse", refmain.REF), revisado)
                     sha = _ejecutar_merge(project, number, revisado, candados_ok, ticket=ticket,
                                           post_merge=post_merge, etapas=etapas, vista=estado)
             resultado, motivo = "ok", "arbol-exacto"
@@ -456,7 +454,7 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
                              resultado=resultado, motivo=motivo, regate="omitido")
     elif not (sha := (estado.get("mergeCommit") or {}).get("oid")):
         raise ValueError(f"PR #{number} no quedó mergeado: {estado}")
-    git(project, "fetch", "origin", "main")  # el cierre busca el commit de merge en origin/main
+    git(project, "fetch", "origin", refmain.NOMBRE)  # el cierre busca el commit de merge en origin/main
     return sha
 
 
@@ -710,7 +708,7 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str, detener: bo
         raise ValueError("solo una entrega pendiente o superada se descarta")
     project = entry["project"]
     tip = _commit(project, data["commit"])
-    if data["status"] == "delivered" and _ancestor(project, tip, git(project, "rev-parse", "refs/heads/main")):
+    if data["status"] == "delivered" and _en_main(project, tip):
         raise ValueError("el commit entregado ya está integrado en main: usa cerrar")
     _idle(root, entry)
     _revertir_integra(root, entry, "cerrado sin merge")

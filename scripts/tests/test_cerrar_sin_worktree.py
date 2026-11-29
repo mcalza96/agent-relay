@@ -76,7 +76,10 @@ class CerrarSinWorktreeUnitTest(unittest.TestCase):
         if en_main_origen is None:
             en_main_origen = en_main
         origen = self.MAIN if en_main_origen else self.ORIGEN
-        en_main_set = {(self.MAIN, self.MAIN), (origen, origen)}
+        # El SHA entregado como --integrado es un commit de origin/main: la ref
+        # remota siempre lo contiene, aunque la entrega (TIP) esté solo en el
+        # main local. Sin esto el doble es imposible (main remoto sin su propio tip).
+        en_main_set = {(self.MAIN, self.MAIN), (origen, origen), (self.MAIN, origen)}
         if en_main:
             en_main_set.update({(self.TIP, self.MAIN), (cabeza, self.MAIN)})
         if en_main_origen:

@@ -35,6 +35,7 @@ Exit code: 0 if no worktree is REMOVABLE (always 0 with --reap), 1 if some is, 2
 """
 from __future__ import annotations
 
+from core import main as refmain
 import argparse
 import os
 import re
@@ -261,7 +262,7 @@ def stop_postgres(pg_root: str, older: float, dry: bool = False) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("repo", nargs="?", default=".")
-    ap.add_argument("--base", default="main")
+    ap.add_argument("--base", default=refmain.NOMBRE)
     ap.add_argument("--reap", action="store_true")
     ap.add_argument("--older-than", type=float, default=24.0, metavar="HOURS")
     ap.add_argument("--pg-root", default=None)

@@ -12,6 +12,7 @@ tests usan un `gh` simulado y un repo temporal.
 """
 from __future__ import annotations
 
+from core import main as refmain
 import argparse
 import os
 import subprocess
@@ -40,7 +41,7 @@ def corre(cmd: list[str], cwd: Path | None = None) -> subprocess.CompletedProces
 
 def esta_en_main(repo: Path, head: str) -> bool:
     """True si head es ancestro de origin/main (el commit ya está en main)."""
-    r = corre(["git", "merge-base", "--is-ancestor", head, "origin/main"],
+    r = corre(["git", "merge-base", "--is-ancestor", head, refmain.REMOTO],
               cwd=repo)
     return r.returncode == 0
 

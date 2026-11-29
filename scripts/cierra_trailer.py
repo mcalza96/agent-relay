@@ -4,6 +4,7 @@ trailer `Cierra: <TICKET>` en el commit que llega a `origin/main`. Solo la
 última parte del ticket lo lleva (dueño 2026-11-26)."""
 from __future__ import annotations
 
+from core import main as refmain
 import os
 import subprocess
 import sys
@@ -16,7 +17,7 @@ import proyectos  # noqa: E402
 def leer(repo: str) -> set[str]:
     """Tickets con trailer `Cierra:` en algún commit de `origin/main`."""
     try:
-        ret = subprocess.run(["git", "-C", repo, "log", "origin/main",
+        ret = subprocess.run(["git", "-C", repo, "log", refmain.REMOTO,
                               "--format=%(trailers:key=Cierra,valueonly)"],
                              capture_output=True, text=True, timeout=30)
     except Exception:
