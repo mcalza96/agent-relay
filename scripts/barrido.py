@@ -525,8 +525,11 @@ def _gate_resumen(project: str, pr: int, head: str) -> str:
 
 def linea_aviso_pr(entry: dict, data: dict, *, firmas: list[str], reporte: Path | None,
                     decisiones: str | None, atrasada: str | None, token: str, alcance: str,
-                    mirar: str | None = None, root: str | None = None) -> str:
-    """El cuerpo de la línea; el `[encargo]` lo pone quien llama (AST del gate)."""
+                    mirar: str | None = None, root: str | None = None, margen: int = 0) -> str:
+    """El cuerpo de la línea; el `[encargo]` lo pone quien llama (AST del gate).
+    `margen`: caracteres que quien llama agrega fuera del cuerpo (etiqueta y marca
+    de clase), para que el aviso entero, no solo el cuerpo, quepa en el tope."""
+    tope = _TOPE_AVISO_PR - margen
     url = f"https://github.com/{data['pr_repo']}/pull/{data['pr']}"
     head = data["pr_head"][:12]
     ticket = entry.get("ticket") or entry["id"].split("--")[0]
@@ -548,12 +551,12 @@ def linea_aviso_pr(entry: dict, data: dict, *, firmas: list[str], reporte: Path 
         for viejo, nuevo in ((f" {alcance}", ""),
                              (str(reporte), reporte.name) if reporte else ("\0", "\0"),
                              (f" decisiones: {decisiones}", ""), (head, head[:7])):
-            if len(texto) > _TOPE_AVISO_PR:
+            if len(texto) > tope:
                 texto = texto.replace(viejo, nuevo, 1)
-        if len(texto) > _TOPE_AVISO_PR:
+        if len(texto) > tope:
             cola = f"{url} {token}"
-            texto = texto[:max(0, _TOPE_AVISO_PR - len(cola) - 1)].rstrip() + " " + cola
-    return texto[:_TOPE_AVISO_PR] if not mirar else texto
+            texto = texto[:max(0, tope - len(cola) - 1)].rstrip() + " " + cola
+    return texto[:tope] if not mirar else texto
 
 
 def _avisar_restos(root: str, repo: str) -> list[str]:

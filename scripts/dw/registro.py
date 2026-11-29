@@ -93,9 +93,10 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
         por_buzon.setdefault(buzones[firma], []).append(firma)
     mid = None
     for buzon, pedidas in por_buzon.items():
-        enviado = ruteo.enviar(root, "firma", "registrar-pr", "[encargo] " + linea_aviso_pr(
+        etiqueta, marca = "[encargo] ", " {clase:firma}"  # la marca la agrega ruteo.enviar
+        enviado = ruteo.enviar(root, "firma", "registrar-pr", etiqueta + linea_aviso_pr(
             entry, data, firmas=pedidas, reporte=reporte, decisiones=decisiones,
-            atrasada=None, token=token, alcance=alcance),
+            atrasada=None, token=token, alcance=alcance, margen=len(etiqueta) + len(marca)),
             ticket=entry["id"], pr=data["pr"], pm=buzon,
             objeto=f"{data['pr_repo']}#{data['pr']}", head=data["pr_head"])
         if mid is None:

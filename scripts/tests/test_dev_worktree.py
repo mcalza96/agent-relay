@@ -638,9 +638,11 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         avisos = inbox.messages(str(self.root), 'PO')
         self.assertEqual(len(avisos), 1)
         texto = avisos[0].text
-        for parte in ('PR #1', e['id'].split('--')[0], 'ver reporte T-1.md',
+        for parte in ('PR #1', e['id'].split('--')[0],
                       'decisiones: - jszip pasa a dependencia directa', f'[pr:owner/app#1@{sha}]'):
             self.assertIn(parte, texto)
+        # La ruta del reporte se acorta a su nombre solo si el aviso pasa el tope (depende de TMPDIR).
+        self.assertRegex(texto, r'ver reporte (\S*/reports/)?T-1\.md ')
         self.assertLessEqual(len(texto), 300)
         self.assertNotIn('Qué mirar con sesión', texto)
         self.assertNotIn('Logbook', texto)
