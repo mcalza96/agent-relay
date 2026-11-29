@@ -646,13 +646,13 @@ def _correr_hijo(gestion: str, pedido: dict) -> tuple:
 
 
 def _veredicto_hijo(gestion: str, pedido: dict) -> tuple | None:
-    """(estado, detalle) que el hijo dejó en ESTA corrida (mtime ≥ inicio), o None."""
-    ruta = os.path.join(_sesiones(gestion), f"gate-resultado-{pedido['id']}.json")
+    """(estado, detalle) que el hijo dejó en el pedido en ESTA corrida (ts ≥ inicio), o None."""
+    actual = next((p for p in _leer(gestion) if p.get("id") == pedido.get("id")), None) or {}
+    v = actual.get("veredicto")
     try:
-        if os.path.getmtime(ruta) < (pedido.get("inicio_ts") or 0): return None
-        with open(ruta, encoding="utf-8") as f: res = json.load(f)
-        return res["estado"], res.get("detalle", "")
-    except (OSError, ValueError, KeyError): return None
+        if not isinstance(v, dict) or float(v.get("ts", 0)) < (pedido.get("inicio_ts") or 0): return None
+        return v["estado"], v.get("detalle", "")
+    except (ValueError, TypeError, KeyError): return None
 
 
 def _ejecutar_hijo(gestion: str, pedido_id: str) -> None:
@@ -672,9 +672,13 @@ def _ejecutar_hijo(gestion: str, pedido_id: str) -> None:
             _escribir(gestion, pedidos)
         _instalar_registrador()
         estado, detalle = _ejecutar(pedido) if pedido else ("error", "pedido ausente")
-    ruta = os.path.join(_sesiones(gestion), f"gate-resultado-{pedido_id}.json")
-    with open(ruta, "w", encoding="utf-8") as f:
-        json.dump({"estado": estado, "detalle": detalle}, f)
+    with _bloqueo(gestion):  # el veredicto vive en el pedido (REGISTRO-MINIMO): sin archivo aparte
+        pedidos = _leer(gestion)
+        for p in pedidos:
+            if p.get("id") == pedido_id:
+                p["veredicto"] = {"estado": estado, "detalle": detalle, "ts": time.time()}
+                break
+        _escribir(gestion, pedidos)
 
 
 def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
@@ -682,7 +686,6 @@ def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
     from drenaje_fondo import esperar, firmas, rechazar, relevar
     if not rechazar(fondo):
         return []
-    fin = skill_al_dia.senales(os.path.join(_sesiones(gestiones[0]), "gate-senales.log"), "drenador")
     import barrido
     import consumidor
     import umbrales
@@ -748,7 +751,7 @@ def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
             with contextlib.suppress(OSError):
                 with open(ruta, "w", encoding="utf-8") as f:
                     json.dump({"vuelta": inicio + 1}, f)
-            fin(); return hechos
+            return hechos
         corrido = consumidor.correr(
             "gate-drenador", _sesiones(gestiones[0]), trabajar,
             relanzar=lambda: _despertar(gestiones[0]),
@@ -765,7 +768,6 @@ def avanzar(gestion: str, *, fondo: bool = True) -> list:
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if len(argv) == 3 and argv[0] == "ejecutar":
-        skill_al_dia.senales(os.path.join(_sesiones(argv[1]), "gate-senales.log"), argv[2])
         _ejecutar_hijo(argv[1], argv[2])
         return 0
     if argv[:1] == ["estado"]:

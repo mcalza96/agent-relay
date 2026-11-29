@@ -205,11 +205,10 @@ def fila_para_libro(fila: dict) -> dict:
     """La fila tal como se escribe en `gates.jsonl`: única puerta de tamaño del libro.
 
     LIBRO-SIN-AVISOS-GLOBALES + LIBRO-GATE-INDEXADO. Del libro solo se leen
-    conteos y `fallos`; el detalle completo va aparte (`origen._separar`) o
-    vive en el log del gate. Sin mutar la fila del llamador:
+    conteos y `fallos`; el detalle completo vive en el log del gate. Sin mutar la fila del llamador:
     - `avisos`: acotados por `para_libro`; `avisos_n` guarda la cantidad real.
     - `junit`: sin las listas (`nombres` duplica `fallos`; `errores_mensajes`,
-      `lentos`, etc. van al detalle); quedan los contadores.
+      `lentos`, etc. se descartan); quedan los contadores.
     """
     out = dict(fila)
     if isinstance(out.get("avisos"), list):

@@ -6,8 +6,8 @@ Rojo sobre el main de hoy:
      (caso G-907: `cannot import name`). Con la instantánea el hijo corre sobre
      el SHA fijo y termina ok.
   2. (P0) Un hijo que muere por SIGTERM no deja rastro: hoy la fila dice solo
-     «sin veredicto». Con el fix hay línea en `gate-senales.log` y `señal 15`
-     en `detalle`.
+     «sin veredicto». Con el fix queda `señal 15` en `detalle` (REGISTRO-MINIMO: sin
+     log de señales aparte).
   3. (P1) Fail-open: sin HEAD de skill (no es checkout), el hijo corre desde
      `__file__` como hoy. Este ya pasa en main.
 
@@ -111,8 +111,14 @@ except ImportError as exc:
     # m2 no existe en A: no verlo es precisamente estar a salvo de la reescritura.
     estado = "ok" if "No module named 'm2'" in str(exc) else "error"
     detalle = str(exc)
-with open(os.path.join(ses, "gate-resultado-" + sys.argv[3] + ".json"), "w") as f:
-    json.dump({"estado": estado, "detalle": detalle}, f)
+ruta = os.path.join(ses, "gate-cola.jsonl")
+with open(ruta) as f:
+    filas = [json.loads(l) for l in f.read().splitlines() if l.strip()]
+for fila in filas:
+    if fila["id"] == sys.argv[3]:
+        fila["veredicto"] = {"estado": estado, "detalle": detalle, "ts": time.time()}
+with open(ruta, "w") as f:
+    f.write("".join(json.dumps(fila) + "\\n" for fila in filas))
 ''', encoding="utf-8")
         (scripts / "m1.py").write_text("VIEJO = 1\n", encoding="utf-8")
         _git(skill, "add", ".")
@@ -160,8 +166,7 @@ with open(os.path.join(ses, "gate-resultado-" + sys.argv[3] + ".json"), "w") as 
 @integracion
 @lento("hijo real que se mata con SIGTERM y drenador con candado de archivo")
 class SenalTest(_Base):
-    """Candado 2: el hijo instala manejadores, muere por SIGTERM y deja una
-    línea con hora/pid/ppid/pgid/señal/id; el returncode negativo llega a la
+    """Candado 2: el hijo muere por SIGTERM; el returncode negativo llega a la
     fila como `señal 15` aunque no haya veredicto."""
 
     def setUp(self):
@@ -176,13 +181,11 @@ with open(os.path.join(ses, "listo"), "w"):
     pass
 while not os.path.exists(os.path.join(ses, "continuar")):
     time.sleep(0.01)
-import skill_al_dia
-skill_al_dia.senales(os.path.join(ses, "gate-senales.log"), sys.argv[3])
 os.kill(os.getpid(), signal.SIGTERM)
 ''' % str(SCRIPTS), encoding="utf-8")
         (self.ses / "continuar").write_text("ya", encoding="utf-8")
 
-    def test_senal_queda_registrada_en_log_y_en_la_fila(self):
+    def test_senal_queda_registrada_en_la_fila(self):
         pedido = self.encolo()
         # Sin HEAD de skill (fail-open) el hijo corre desde `__file__`; con el
         # HEAD real de la máquina correría desde una instantánea sin `hijo_senal.py`.
@@ -192,11 +195,7 @@ os.kill(os.getpid(), signal.SIGTERM)
             gate_cola.avanzar(self.gest)
         fila = next(p for p in gate_cola._leer(self.gest) if p["id"] == pedido["id"])
         self.assertIn("señal 15", fila.get("detalle", ""), fila)
-        log = (self.ses / "gate-senales.log").read_text(encoding="utf-8")
-        self.assertIn("señal=15", log)
-        self.assertIn("gate=" + pedido["id"], log)
-        for campo in ("pid=", "ppid=", "pgid="):
-            self.assertIn(campo, log)
+        self.assertFalse((self.ses / "gate-senales.log").exists())
         self.assertNotIn("señal", (self.ses / "gate-drenador.log").read_text(
             encoding="utf-8") if (self.ses / "gate-drenador.log").exists() else "")
 

@@ -263,7 +263,6 @@ def _binding(root: str, project: str) -> str:
 
 
 
-GATE_DETALLE = os.path.join(".sesiones", "gate-detalle")  # LIBRO-GATE-INDEXADO: detalle por gate
 LANZAR_DIR = ".lanzar"   # única definición del directorio de la cola de lanzamientos
 
 
