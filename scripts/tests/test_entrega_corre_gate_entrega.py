@@ -43,6 +43,9 @@ class EntregaCorreGateTest(unittest.TestCase):
         _rutas()
         from dw import fallos, gate
         self.gate, self.fallos = gate, fallos
+        # El rojo-sin-fix cita este nombre nuevo en la base: la regla de carga
+        # legítima exige que cada error cite un nombre que el PR agrega.
+        self.env_gate = gate._env_gate
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         raiz = Path(self.temp.name)
