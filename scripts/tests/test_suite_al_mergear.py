@@ -21,6 +21,7 @@ from dw import registro as dw_registro  # noqa: E402
 
 HEAD = "a" * 40
 MAIN = "c" * 40
+FUSION = "f" * 40
 
 
 class MergeCompletaTest(unittest.TestCase):

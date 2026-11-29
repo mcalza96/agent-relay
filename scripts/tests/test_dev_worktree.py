@@ -236,6 +236,23 @@ class DevWorktreeFixture:
             return False
         return True
 
+    def mergear_por_fila(self, head):
+        """`mergear` real contra el origin local: la fila empuja F y GitHub (doble) marca MERGED
+        cuando `head` entró a main. Devuelve el resultado; afirma que main remoto avanzó."""
+        self.pr_sha = head
+        def gh_extra(*args):
+            vista = self.gh_fila(*args)
+            if json.loads(vista)['state'] == 'MERGED':
+                self.pr_state = 'merged'  # GitHub ya no la ve abierta
+            return vista
+        self.gh_extra = gh_extra
+        antes = self.main_remoto()
+        with patch.object(dw_cierre, 'sync_main'):
+            resultado = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
+        self.assertNotEqual(self.main_remoto(), antes)
+        self.assertTrue(self.en_main_remoto(head))
+        return resultado
+
     def register_pr(self, entry, sha, pr=1, branch=None, linea=False, sin_rojo=None):
         self.pr_number, self.pr_sha, self.pr_branch = pr, sha, branch or entry['branch']
         self.approve_head(pr, sha)

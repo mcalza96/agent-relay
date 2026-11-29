@@ -138,15 +138,6 @@ class SoloTestsIntegracionTest(DevWorktreeFixture, unittest.TestCase):
         self.git("commit", "-qm", "solo tests", repo=entry["directory"])
         return self.git("rev-parse", "HEAD", repo=entry["directory"])
 
-    def _gh(self, *args):
-        if args[:2] == ("pr", "merge"):
-            self.git("merge", "--ff-only", self.pr_branch)
-            self.merges.append(args)
-            return ""
-        oid = self.git("rev-parse", "main") if self.merges else None
-        return json.dumps({"state": "MERGED" if self.merges else "OPEN",
-                           "mergeCommit": {"oid": oid}})
-
     def test_candado_1_y_4_registra_y_mergea_sin_sin_rojo(self):
         self._declarar_glob()
         e = self.launch()
@@ -158,12 +149,8 @@ class SoloTestsIntegracionTest(DevWorktreeFixture, unittest.TestCase):
         self.assertNotIn("rojo", recibo)
 
         dw_preview.register_preview(str(self.root), e["id"], 1, None, None, None, None)
-        self.merges = []
-        self.gh_extra = self._gh
-        with patch.object(dw_cierre, "sync_main"):
-            resultado = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
+        resultado = self.mergear_por_fila(sha)
         self.assertEqual(resultado["status"], "closed")
-        self.assertEqual(len(self.merges), 1)
 
 
 if __name__ == "__main__":

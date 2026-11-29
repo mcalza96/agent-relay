@@ -24,20 +24,8 @@ class GateCacheTest(DevWorktreeFixture, unittest.TestCase):
         return log.read_text().split() if log.exists() else []
 
     def mergea(self, entry):
-        """mergear con el merge de GitHub simulado en local, como los tests de dev_worktree."""
-        merges = []
-
-        def gh_extra(*args):
-            if args[:2] == ("pr", "merge"):
-                self.git("merge", "--ff-only", entry["branch"])
-                merges.append(args)
-                return ""
-            return json.dumps({"state": "MERGED" if merges else "OPEN",
-                               "mergeCommit": {"oid": self.git("rev-parse", "main")}
-                               if merges else None})
-        self.gh_extra = gh_extra
-        with patch.object(dw_cierre, "sync_main"):
-            return dw_cierre.mergear(str(self.root), None, 1, str(self.database))
+        """mergear por la fila real (push de F al origin local), como los tests de dev_worktree."""
+        return self.mergear_por_fila(self.git("rev-parse", entry["branch"]))
 
     def abrir_linea(self, name="repost"):
         return dw_lineas.open_line(str(self.root), name, "PM-test", str(self.project))
@@ -69,7 +57,7 @@ class GateCacheTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(self.corridas(), [])
         dw_preview.register_preview(str(self.root), e["id"], 1, None, None, None, None)
         self.assertEqual(self.mergea(e)["status"], "closed")
-        self.assertEqual(self.corridas(), [sha])  # la completa corre una sola vez, en mergear
+        self.assertEqual(self.corridas(), [self.main_remoto()])  # una sola vez, en mergear, sobre F
 
     def test_head_cambiado_corre_gate_de_nuevo(self):
         """El paso de gate de mergear (_al_dia) corre el gate si el head cambió; si el árbol

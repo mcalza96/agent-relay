@@ -42,13 +42,8 @@ T1 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_line_requests_descar
 T1 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_linea_completa_un_pr_y_cierre_por_ascendencia  # TESTS-TRINQUETE
 T1 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_merge_pr_no_llama_a_gate_ni_rojo  # TESTS-TRINQUETE
 T1 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_mergear_acepta_rework_del_propio_test_sin_candados_ok  # TESTS-TRINQUETE
-T1 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_mergear_al_dia_no_corre_suites  # TESTS-TRINQUETE
 T1 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_mergear_atrasado_con_conflicto_pide_reubicar_sin_suites  # TESTS-TRINQUETE
-T1 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_mergear_atrasado_con_solape_mergea_con_regate  # TESTS-TRINQUETE
-T1 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_mergear_atrasado_que_toca_compartidos_mergea_con_regate  # TESTS-TRINQUETE
 T1 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_mergear_atrasado_sin_fila_de_gate_rechaza_sin_suites  # TESTS-TRINQUETE
-T1 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_mergear_atrasado_sin_solape_mergea_sin_regate  # TESTS-TRINQUETE
-T1 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_mergear_mergea_el_head_revisado_cierra_y_avisa_al_pm_una_vez  # TESTS-TRINQUETE
 T1 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_mergear_rechaza_pr_que_borra_assert_sin_motivo_y_lo_acepta_con_candados_ok  # TESTS-TRINQUETE
 T1 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_mergear_sin_pedido_rechaza_head_atrasado_y_verde  # TESTS-TRINQUETE
 T1 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_mergear_sin_pedido_se_rechaza_y_no_hay_retoque_propio  # TESTS-TRINQUETE
@@ -319,12 +314,8 @@ T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_linea_completa_un_pr
 T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_linea_de_otro_pm_se_rechaza  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_merge_pr_no_llama_a_gate_ni_rojo  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_mergear_acepta_rework_del_propio_test_sin_candados_ok  # TESTS-TRINQUETE
-T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_mergear_al_dia_no_corre_suites  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_mergear_atrasado_con_conflicto_pide_reubicar_sin_suites  # TESTS-TRINQUETE
-T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_mergear_atrasado_con_solape_mergea_con_regate  # TESTS-TRINQUETE
-T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_mergear_atrasado_que_toca_compartidos_mergea_con_regate  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_mergear_atrasado_sin_fila_de_gate_rechaza_sin_suites  # TESTS-TRINQUETE
-T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_mergear_atrasado_sin_solape_mergea_sin_regate  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_mergear_mergea_el_head_revisado_cierra_y_avisa_al_pm_una_vez  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_mergear_rechaza_pr_que_borra_assert_sin_motivo_y_lo_acepta_con_candados_ok  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_mergear_sin_pedido_rechaza_head_atrasado_y_verde  # TESTS-TRINQUETE
