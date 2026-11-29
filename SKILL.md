@@ -84,6 +84,7 @@ que nadie toque la celda. Las PR abiertas salen `reported`; una entrega sin inte
 
 A mano solo quedan las decisiones: `deferred`, `dropped` (final, siempre con
 `status.py marcar … dropped --nota "<porqué>"`) y `returned`, además de las notas de la celda.
+`deferred` sale con `status.py reactivar … --nota "<porqué>"`; `dropped` no sale.
 `status.py marcar … in progress|reported|closed|pending` se rechaza y dice que se derivan.
 El barrido ya no cierra filas: `status.py` deriva el estado (`estado_derivado`) y el fondo lo
 escribe con `sincronizar`. El flujo Git y sus evidencias están en `references/file-mode.md`.
