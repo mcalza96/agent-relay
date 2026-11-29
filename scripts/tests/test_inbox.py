@@ -670,6 +670,13 @@ class InboxTest(unittest.TestCase):
         # lista en un solo lugar
         self.assertEqual(set(inbox.AVISO_IMPERATIVOS), {"haz", "avanza", "pide", "corrige", "lanza", "revisa", "cierra"})
 
+def _propio(test):
+    fn = getattr(inbox, 'ack_propio', None)
+    if fn is None:
+        test.fail('sin ack_propio en inbox: sin fix de identidad')
+    return fn
+
+
 class AckIdentidadTest(unittest.TestCase):
     """M-1838: el ack solo lo hace el dueño del buzón y deja huella del actor."""
 
@@ -710,10 +717,10 @@ class AckIdentidadTest(unittest.TestCase):
         inbox.send(self.root, "PM-b", "PO", '[aviso] dos', T0)
         with open(os.path.join(self.root, ".pm-sessions.json"), "w", encoding="utf-8") as f:
             json.dump({"PM-a": {"harness": "opencode", "id": "ses_A"}}, f)
-        self.assertEqual(inbox.ack_propio(self.root, "PM-a", ["M-1"], "2026-10-30 01:00 -0300",
-                                          sesion="ses_A"), [])
+        self.assertEqual(_propio(self)(self.root, "PM-a", ["M-1"], "2026-10-30 01:00 -0300",
+                                       sesion="ses_A"), [])
         with mock.patch.dict(os.environ, {"AGENT_RELAY_BUZON": "PM-b"}):
-            self.assertEqual(inbox.ack_propio(self.root, "PM-b", ["M-1"]), [])
+            self.assertEqual(_propio(self)(self.root, "PM-b", ["M-1"]), [])
         a, b = (inbox.messages(self.root, x)[0] for x in ("PM-a", "PM-b"))
         self.assertIn(f"buzon=PM-a pid={os.getpid()} ses=ses_A harness=opencode", a.ack_by)
         self.assertIn(f"buzon=PM-b pid={os.getpid()} ses=- harness=-", b.ack_by)
@@ -736,8 +743,8 @@ class AckIdentidadTest(unittest.TestCase):
         with open(os.path.join(self.root, ".pm-sessions.json"), "w", encoding="utf-8") as f:
             json.dump({"claude": {"harness": "claude", "id": "ses_PO"}}, f)
         with mock.patch.dict(os.environ, {"AGENT_RELAY_BUZON": "claude"}):
-            self.assertEqual(inbox.ack_propio(self.root, "claude", ["M-1"],
-                                              sesion="ses_dev_R2"), [])
+            self.assertEqual(_propio(self)(self.root, "claude", ["M-1"],
+                                           sesion="ses_dev_R2"), [])
         fila = inbox.messages(self.root, "claude")[0].ack_by
         self.assertIn("ses=ses_dev_R2", fila)
         self.assertNotIn("ses=ses_PO", fila)
