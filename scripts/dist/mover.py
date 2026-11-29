@@ -457,7 +457,8 @@ def _en_assert_o_comparacion(padre):
     if isinstance(padre, ast.Compare):
         return True
     if isinstance(padre, ast.Call):
-        return _dotted(padre.func).startswith("assert") or \
+        nombre = _dotted(padre.func) or ""
+        return nombre.startswith("assert") or \
             (isinstance(padre.func, ast.Name) and padre.func.id.startswith("assert"))
     return False
 
