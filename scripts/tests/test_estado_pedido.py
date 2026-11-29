@@ -18,6 +18,7 @@ import lanzar  # noqa: E402
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import inbox  # noqa: E402
 import wake_nucleo  # noqa: E402
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 HARNESS = "falso"
 
@@ -114,7 +115,7 @@ class EstadoPedidoTest(unittest.TestCase):
 
     def test_candado_estructural(self):
         raiz = Path(__file__).resolve().parents[1]
-        archivos = [raiz / n for n in ("lanzar.py", "lanzables.py", "wake_nucleo.py")]
+        archivos = [raiz / n for n in (script("lanzar"), "lanzables.py", "wake_nucleo.py")]
         self.assertGreater(len(archivos), 0)  # PID-ZOMBIE: revisar mas de 0 archivos
         consumidores = {("wake_nucleo.py", "vivos_en"),
                         ("wake_nucleo.py", "devs_sin_entregar")}

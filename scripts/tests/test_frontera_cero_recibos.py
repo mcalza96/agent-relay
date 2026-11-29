@@ -20,6 +20,7 @@ RAIZ = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(RAIZ / "scripts"))
 
 from dw.nucleo import LANZAR_DIR, receipt  # noqa: E402
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 BUZON = "/tmp/buzon-frontera-cero"
 LECTORES = (
@@ -28,7 +29,7 @@ LECTORES = (
     "scripts/dw/congela.py", "scripts/dw/transicion.py", "scripts/inbox.py",
     "scripts/lanzables.py", "scripts/observa.py", "scripts/observa_devs.py",
     "scripts/pulso.py", "scripts/registros.py", "scripts/status.py",
-    "scripts/tick_plazo.py", "scripts/umbrales.py", "scripts/vigilar.py",
+    script("tick_plazo"), "scripts/umbrales.py", "scripts/vigilar.py",
     "scripts/wake_nucleo.py",
 )
 

@@ -40,7 +40,7 @@ def _fuente(relativo):
 
 class FronteraCeroOpencodeTest(unittest.TestCase):
     def test_nucleo_sin_parches_del_adapter(self):
-        lanzar = _fuente("scripts/lanzar.py")
+        lanzar = _fuente(script("lanzar"))
         adapter = _fuente("adapters/opencode/lanzar.py")
         for nombre in ("_is_session_failed", "_fallback_session_id", "_reconcile_claims"):
             self.assertNotIn("nucleo." + nombre + " =", adapter,

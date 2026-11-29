@@ -20,6 +20,7 @@ import inbox  # noqa: E402
 import status  # noqa: E402
 import vigilar  # noqa: E402
 import wake_nucleo  # noqa: E402
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
             "|---|---|---|---|---|---|---|\n")
@@ -32,7 +33,7 @@ FILAS = (
 FILES = (
     "scripts/status.py", "scripts/cierre_auto.py", "scripts/inbox.py",
     "scripts/vigilar.py", "scripts/wake_nucleo.py", "scripts/tablero_dream.py",
-    "scripts/comparar_harness.py", "scripts/dream.py", "scripts/lanzar.py",
+    "scripts/comparar_harness.py", "scripts/dream.py", script("lanzar"),
     "scripts/dw/nucleo.py", "scripts/dw/entrega.py", "scripts/dw/lineas.py",
     "scripts/dw/registro.py", "adapters/opencode/wake.py",
 )

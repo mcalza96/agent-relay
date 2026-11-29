@@ -20,6 +20,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 import registros  # noqa: E402
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 NOMBRES = frozenset({
     "gates", "gate-cola", "metricas", "tokens", "costo-fondo", "carga", "reap",
@@ -138,9 +139,9 @@ class CatalogoTest(unittest.TestCase):
                           "fin": "2026-11-25T10:00:42-03:00"}),
             "tokens": ("observa_devs.py", "ts",
                        {"ts": "2026-11-25T10:00:00-03:00"}),
-            "costo-fondo": ("costo_fondo.py", "inicio_s",
+            "costo-fondo": (script("costo_fondo"), "inicio_s",
                             {"inicio_s": 1_700_000_000.0}),
-            "carga": ("carga.py", "ts",
+            "carga": (script("carga"), "ts",
                       {"ts": "2026-11-25T10:00:00-03:00"}),
             "reap": ("wake_nucleo.py", "ts", {"ts": 1_700_000_000.0}),
             "aprobaciones": ("dw/aprobaciones.py", "fecha",

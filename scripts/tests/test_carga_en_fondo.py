@@ -27,6 +27,7 @@ import lanzar  # noqa: E402
 import panel  # noqa: E402
 import pulso  # noqa: E402
 import status  # noqa: E402
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
 AHORA = datetime.datetime(2026, 11, 26, 19, 56, tzinfo=TZ)
@@ -88,7 +89,8 @@ class CargaEnFondoTest(unittest.TestCase):
 
     def test_ni_el_fondo_ni_el_tick_escriben_carga(self):
         def llama_registrar(archivo):
-            arbol = ast.parse((SCRIPTS / archivo).read_text(encoding="utf-8"))
+            fuente = script(archivo.removesuffix(".py"))
+            arbol = ast.parse(fuente.read_text(encoding="utf-8"))
             return any(isinstance(n, ast.Attribute) and n.attr == "registrar"
                        and isinstance(n.value, ast.Name) and n.value.id == "carga"
                        for n in ast.walk(arbol))

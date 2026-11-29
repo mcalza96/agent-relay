@@ -20,6 +20,7 @@ SCRIPTS = HERE.parent
 sys.path.insert(0, str(SCRIPTS))
 
 from dw import nucleo  # noqa: E402
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 LANZAR = nucleo.lanzar_modulo()  # por ruta: registra la copia canonica
 
@@ -33,7 +34,7 @@ class LanzarPorRutaTest(unittest.TestCase):
                 modulo = nucleo.lanzar_modulo()
             finally:
                 sys.path.remove(tmp)
-        objetivo = os.path.realpath(str(SCRIPTS / "lanzar.py"))
+        objetivo = os.path.realpath(str(script("lanzar")))
         self.assertEqual(os.path.realpath(modulo.__file__), objetivo)
         self.assertEqual(modulo.qdir_of("/tmp/buzon"), os.path.join("/tmp/buzon", ".lanzar"))
         self.assertIs(sys.modules["lanzar"], modulo)
@@ -55,7 +56,7 @@ class LanzarPorRutaTest(unittest.TestCase):
         previo = sys.modules.get("lanzar")
         try:
             cargado = types.ModuleType("lanzar")
-            cargado.__file__ = str(SCRIPTS / "lanzar.py")  # mismo archivo, por __file__
+            cargado.__file__ = str(script("lanzar"))  # mismo archivo, por __file__
             cargado.MARCA = "ya estaba cargado"
             sys.modules["lanzar"] = cargado
             self.assertIs(nucleo.lanzar_modulo(), cargado)

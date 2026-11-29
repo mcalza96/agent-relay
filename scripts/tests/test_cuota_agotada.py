@@ -22,6 +22,7 @@ import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
 import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 ADAPTERS = os.path.normpath(os.path.join(HERE, "..", "..", "adapters"))
 UTC = datetime.timezone.utc
@@ -198,7 +199,7 @@ class CuotaAgotadaTest(unittest.TestCase):
     # -- candado 5 -------------------------------------------------------
     def test_texto_de_proveedor_solo_en_el_adapter(self):
         nucleo = Path(HERE).parent
-        for nombre in ("harness.py", "umbrales.py", "wake_nucleo.py", "lanzar.py"):
+        for nombre in ("harness.py", "umbrales.py", "wake_nucleo.py", script("lanzar")):
             texto = (nucleo / nombre).read_text(encoding="utf-8").lower()
             self.assertNotIn("usage limit", texto, nombre)
         self.assertIn("usage limit", (nucleo / ".." / "adapters" / "codex" /

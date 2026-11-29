@@ -15,12 +15,13 @@ sys.path.insert(0, str(SCRIPTS))
 
 import lanzar  # noqa: E402
 import roles  # noqa: E402
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 
 class LanzarPropioPerezosoTest(unittest.TestCase):
     def test_lanzar_no_define_PROPIO(self):
         self.assertFalse(hasattr(lanzar, "PROPIO"))
-        arbol = ast.parse((SCRIPTS / "lanzar.py").read_text(encoding="utf-8"))
+        arbol = ast.parse(script("lanzar").read_text(encoding="utf-8"))
         dentro_de_funcion = set()
         for nodo in ast.walk(arbol):
             if isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
