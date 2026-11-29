@@ -523,10 +523,10 @@ class AceleracionRelojTest(unittest.TestCase):
     """Pines del ticket: Event en fuera_candado, tope fraccional en tope."""
 
     def test_fuera_candado_usa_evento_no_sleep(self):
+        # REGISTRO-SIN-SUITE: registrar-pr ya no corre gate, así que el archivo no
+        # simula un gate lento ni necesita el Event; la regla que queda es sin sleep real.
         texto = (AQUI / "test_gate_fuera_candado.py").read_text(encoding="utf-8")
-        self.assertTrue(fuera_candado_ok(texto),
-                        "el gate simulado debe esperar un threading.Event "
-                        "liberado por el test, no time.sleep(>= 1 s)")
+        self.assertFalse(hallar_sleeps(texto), "sin time.sleep(>= 1 s) en el test del candado")
 
     def test_tope_fraccional_y_umbral_escalado(self):
         texto = (AQUI / "test_gate_tope.py").read_text(encoding="utf-8")

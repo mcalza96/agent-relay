@@ -399,7 +399,7 @@ def _seleccion_gate(project: str, base: str | None, head: str, pr: int | None = 
     """("incremental", desde, modulos) o ("sin-seleccion", motivo): la previa de la entrega.
 
     Corre solo los tests que importan lo que cambió respecto del destino (más
-    los tests cambiados). Nunca escala: un diff que toca COMPARTIDOS o no-.py
+    los tests cambiados). Nunca escala: un diff que toca COMPARTIDOS o archivos que no son Python
     también elige por importadores. Sin selección posible no hay tests que
     correr; la completa la corre `mergear` sobre la fusión. `base` es el destino
     de la entrega: medir contra main traía todos los tickets ya integrados en la línea.
