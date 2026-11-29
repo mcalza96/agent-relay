@@ -35,6 +35,14 @@ def queue_dir(root: str) -> str:
     return os.path.join(root, QUEUE_DIRNAME)
 
 
+def skill_dir() -> Path:
+    """Carpeta de la skill instalada: `SCRUM_SKILL` o la canónica de siempre."""
+    env = os.environ.get("SCRUM_SKILL", "").strip()
+    if env:
+        return Path(env).expanduser()
+    return Path(os.path.expanduser("~/.agents/skills/scrum-kanban-agents"))
+
+
 def ruta_vieja(viejo: str) -> Path:
     """Ruta de hoy de un módulo de la tabla (`dw.x` vive en `scripts/dw/`)."""
     return SCRIPTS.joinpath(*viejo.split(".")).with_suffix(".py")

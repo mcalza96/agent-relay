@@ -704,10 +704,13 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
         raise ValueError(f"{root} es el proyecto, no el buzón; ¿quisiste decir {buzon}?")
     if not os.path.isdir(root):
         raise ValueError(f"no existe el buzón {root}")
+    origen = "resuelto desde --repo" if project is not None else "resuelto desde el cwd (sin --repo)"
     if project is None:
         result = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
         project = result.stdout.strip() if result.returncode == 0 else ""
     project = os.path.realpath(project) if project else ""
+    if proyectos.es_copia_de_skill(project):
+        raise ValueError(proyectos.texto_no_aplicacion(project, origen))
     if not project or not gestion or os.path.realpath(gestion.inbox_root(project)) != os.path.realpath(root):
         raise ValueError("indica --repo con el repositorio de aplicación cuyo .scrum.toml apunta a este buzón")
     linea = linea or _linea_ticket(_gestion_de(root) or "", ticket)

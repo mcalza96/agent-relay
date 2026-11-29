@@ -248,7 +248,10 @@ def _main_fresco(project: str) -> str:
 
 def _binding(root: str, project: str) -> str:
     import gestion
+    import proyectos
     project = str(Path(project).resolve())
+    if proyectos.es_copia_de_skill(project):
+        raise ValueError(proyectos.texto_no_aplicacion(project))
     top = git(project, "rev-parse", "--show-toplevel")
     # La primera entrada de `worktree list` es el checkout principal: no cambia aunque se
     # agreguen o retiren worktrees, así que se pregunta una vez por proceso.

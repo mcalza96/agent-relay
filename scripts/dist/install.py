@@ -151,10 +151,7 @@ def entries(modo="codigo", adapters_dir=None):
 
 def skill_dir() -> Path:
     """Carpeta de la skill instalada (la que cargan los stubs en runtime)."""
-    env = os.environ.get("SCRUM_SKILL", "").strip()
-    if env:
-        return Path(env).expanduser()
-    return Path(os.path.expanduser("~/.agents/skills/scrum-kanban-agents"))
+    return _paths.skill_dir()
 
 
 def cambio_ajeno(viejo: str, nuevo: str) -> bool:
