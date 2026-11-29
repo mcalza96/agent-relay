@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parents[2]
 SCRIPTS = HERE.parent
 RAIZ = SCRIPTS.parent
 sys.path.insert(0, str(SCRIPTS))
