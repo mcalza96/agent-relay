@@ -134,6 +134,15 @@ def _sumar_presupuestos(lineas) -> list:
     return salida
 
 
+def _cola_registro(registro: Path, limite: int = 40) -> str:
+    """La cola del `worker-N.log`: el rojo la necesita aunque el temporal se borre."""
+    try:
+        lineas = registro.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return "(sin log del worker)"
+    return "\n".join(lineas[-limite:])
+
+
 def _juntar_junit(rutas, destino: str) -> tuple:
     """Junta los JUnit parciales en uno solo y devuelve (casos, fallos, errores)."""
     raiz = ET.Element("testsuite", tests="0", failures="0", errors="0", skipped="0")
@@ -476,9 +485,11 @@ def correr(resto: list, junit: str, n: int) -> int:
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait()
-                raise AssertionError(f"worker {indice} colgado; ver {registro}") from None
+                raise AssertionError(f"worker {indice} colgado; ver {registro}\n"
+                                     f"{_cola_registro(registro)}") from None
             if codigo != 0 or not salida.exists():
-                raise AssertionError(f"worker {indice} falló ({codigo}); ver {registro}")
+                raise AssertionError(f"worker {indice} falló ({codigo}); ver {registro}\n"
+                                     f"{_cola_registro(registro)}")
             partiales.append(str(salida))
             texto = registro.read_text(encoding="utf-8", errors="replace")
             lineas_presupuesto.extend(l for l in texto.splitlines()
