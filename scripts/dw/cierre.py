@@ -284,6 +284,9 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
                          f"retírala con descartar --pedido {request_id} --motivo \"<texto>\"")
     project, directory = entry["project"], entry["directory"]
     if data.get("status") == "closed":
+        if data.get("preview"):
+            import preview_process
+            preview_process.stop(data["preview"])
         return _ya_cerrado(project, data, _commit(project, integrated_sha))
     _idle(root, entry)
     sha = _commit(project, integrated_sha)
