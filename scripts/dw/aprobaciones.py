@@ -14,6 +14,11 @@ import ruteo
 import tomllib
 
 _SHA = re.compile(r"^[0-9a-f]{40}$")
+# `preview: si` en la cabecera del ticket (con o sin negrita), única forma de
+# pedir UI cuando el proyecto declaró `ui = false`.
+_TICKET_PREVIEW = re.compile(
+    r"^(?:preview[ \t]*:|\*\*preview:[ \t]*\*\*|\*\*preview\*\*[ \t]*:)[ \t]*si[ \t]*$",
+    re.IGNORECASE)
 _ROLES = ("po", "tecnica")
 MSJ_SIN_ROJO_CON_PEDIDO = ("--sin-rojo solo vale en el retoque del PO (mergear --pr sin pedido registrado); "
                            "en el camino registrado el gate ya corrió en registrar-pr")
@@ -52,13 +57,39 @@ def politica(project: str, ui: bool = True) -> list[str]:
     return firmas
 
 
+def _ticket_pide_preview(root: str, datos: dict) -> bool:
+    """¿El ticket del pedido declara `preview: si` en su cabecera?
+
+    Misma convención que `focus._cabecera_ticket`: se salta el título y se
+    corta en la primera línea vacía o de sección. Sin ticket legible, no pide.
+    """
+    from .nucleo import _ruta_ticket
+    gestion = datos.get("gestion") or str(Path(root).parent)
+    ruta = _ruta_ticket({**datos, "gestion": gestion})
+    if ruta is None or not ruta.is_file():
+        return False
+    texto = ruta.read_text(encoding="utf-8").lstrip()
+    if texto.startswith("# "):
+        texto = texto.partition("\n")[2].lstrip()
+    for linea in texto.splitlines():
+        if not linea.strip() or linea.startswith(("#", "```", "~~~")):
+            break
+        if _TICKET_PREVIEW.fullmatch(linea.strip()):
+            return True
+    return False
+
+
 def _ui_de_pr(root: str, pr: int) -> bool | None:
     """¿Tiene UI este PR? None si no hay entrega registrada que lo diga.
 
-    Solo `--sin-preview` (clave `preview` presente y vacía) declara un cambio
-    sin UI. Un preview real (PID/puerto) y la clave `preview` AUSENTE son UI:
-    el estado previo al registro del preview exige po y tecnica (fail closed).
+    MERGE-PREVIEW-DECLARADO: `.scrum.toml` declara `ui` una vez por proyecto y
+    lo lee `contrato`. Con `ui = false` no hay UI salvo que el ticket pida
+    `preview: si`; con `ui = true` o sin declarar rige el recibo como siempre
+    (clave `preview` ausente o real son UI, fail closed). `--sin-preview`
+    sigue siendo solo la clave vacía del recibo, ahora redundante en los
+    proyectos que ya declararon `ui = false`.
     """
+    from . import contrato
     from .nucleo import receipt
     from .registro import _pedidos_de_pr
     encontrado = False
@@ -73,6 +104,10 @@ def _ui_de_pr(root: str, pr: int) -> bool | None:
         if datos.get("pr") != pr:
             continue
         encontrado = True
+        proyecto = datos.get("project")
+        declarado = contrato.ui(proyecto) if proyecto else None
+        if declarado is False:
+            return _ticket_pide_preview(root, datos)
         if "preview" not in datos or datos["preview"]:
             return True
     return False if encontrado else None

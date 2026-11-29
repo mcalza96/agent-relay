@@ -60,5 +60,64 @@ class AprobacionesTest(unittest.TestCase):
             aprobaciones.exigir(str(self.project), "inbox", 7, HEAD)
 
 
+class UiDeclaradaTest(unittest.TestCase):
+    """MERGE-PREVIEW-DECLARADO: `ui` se declara una vez en `.scrum.toml`."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        base = Path(self.tmp.name)
+        self.project = base / "app"
+        self.project.mkdir()
+        self.gestion = base / "gestion"
+        self.root = self.gestion / "inbox"
+        (self.root / ".lanzar").mkdir(parents=True)
+        self.ticket = self.gestion / "epic-prueba" / "tickets" / "CON-UI.md"
+        self.ticket.parent.mkdir(parents=True)
+        (self.root / ".lanzar" / "PID.delivery").write_text(json.dumps({
+            "id": "PID", "ticket": "CON-UI", "project": str(self.project),
+            "gestion": str(self.gestion), "pr": 7, "pr_head": HEAD,
+            "status": "delivered",
+        }))
+
+    def _config(self, extra=""):
+        (self.project / ".scrum.toml").write_text(
+            f'gestion = "{self.gestion}"\n'
+            'merge_autoriza = ["po", "tecnica"]\n' + extra)
+
+    def _cabecera(self, texto):
+        self.ticket.write_text(f"# CON-UI\n\n{texto}\n**clase:** mejora\n")
+
+    def _ui(self):
+        return aprobaciones._ui_de_pr(str(self.root), 7)
+
+    def test_ui_false_sin_preview_en_el_ticket_es_sin_ui(self):
+        # Rojo sin el fix: el recibo sin clave `preview` se lee como UI (fail
+        # closed) aunque el proyecto haya declarado `ui = false`.
+        self._config("ui = false\n")
+        self.assertIs(self._ui(), False)
+
+    def test_ui_true_o_ausente_sigue_fail_closed(self):
+        for extra in ("ui = true\n", ""):
+            with self.subTest(extra=extra):
+                self._config(extra)
+                self.assertIs(self._ui(), True)
+
+    def test_ticket_con_preview_si_vence_a_ui_false(self):
+        self._config("ui = false\n")
+        self._cabecera("preview: si")
+        self.assertIs(self._ui(), True)
+
+    def test_preview_si_tambien_se_lee_con_asteriscos_en_la_cabecera(self):
+        self._config("ui = false\n")
+        self._cabecera("**preview:** si")
+        self.assertIs(self._ui(), True)
+
+    def test_ui_invalido_se_rechaza_en_la_config(self):
+        self._config("ui = 'quizas'\n")
+        with self.assertRaisesRegex(ValueError, "ui"):
+            self._ui()
+
+
 if __name__ == "__main__":
     unittest.main()
