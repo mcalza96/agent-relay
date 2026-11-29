@@ -146,6 +146,25 @@ def adquirir_plazo(nombre, raiz, *, avisar, tomar_flock=None, ahora=None, yo=Non
     return fin, guard
 
 
+def renovar_plazo(nombre, raiz, yo, fin, *, plazo_s, ahora=None,
+                  ruta_candado=None, plazo_ruta=None):
+    """Extiende el arriendo propio: nuevo `fin`, o None si ya no es mío.
+
+    El dueño que avanza (un paso de trabajo terminado) renueva su plazo; el
+    que se cuelga dentro de un paso no renueva y lo releva el siguiente.
+    Tras un relevo el arriendo es de otro y no se pisa.
+    """
+    path = plazo_ruta or ruta_plazo(raiz, nombre, ruta_candado)
+    actual = _leer_plazo(path)
+    if actual is None or actual.get("pid") != yo or actual.get("fin") != fin:
+        return None
+    ahora = time.time() if ahora is None else ahora
+    nuevo = ahora + plazo_s
+    with contextlib.suppress(OSError):
+        _escribir_plazo(path, yo, actual.get("inicio", ahora), nuevo)
+    return nuevo
+
+
 def _numero(path, subir=0, fijar=None):
     try:  # flock corto: contador atómico y portable, sin mtime
         with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT, 0o644), "r+") as f:
