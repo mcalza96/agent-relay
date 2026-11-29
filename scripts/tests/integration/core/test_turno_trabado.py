@@ -21,12 +21,30 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(__file__)
+from pathlib import Path
+
+# r2 (rojo-sin-fix): la corrida acotada sobre la base carga estos archivos por
+# ruta: mete `scripts/tests/integration` en sys.path y los paquetes de tests
+# `core`/`dist` tapan `core.paths` y el namespace `dist` de scripts/, del que
+# `install` reexporta; sin `scripts/tests`, `integracion` y `tests` tampoco
+# cargan. El motor rechaza esos errors, así que restauramos las rutas reales
+# antes de importar producción. Bajo `discover -s scripts/tests` es neutro.
+sys.modules.pop("core", None)
+sys.modules.pop("dist", None)
+sys.path[:] = [p for p in sys.path
+               if not p.endswith(("/core", "/dist", "/integration", "/unit"))]
+_RAIZ_TESTS = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, _RAIZ_TESTS)                   # scripts/tests -> integracion, tests
+sys.path.insert(0, os.path.dirname(_RAIZ_TESTS))  # scripts -> firmas, gestion, dist.install
+
 from integracion import integracion
+from worktree_fixture import lento
 import firmas
 
 GUARD = os.path.abspath(os.path.join(HERE, "../../../../adapters/opencode/guard.js"))
 
 
+@lento('node real del guard.js con sqlite y temporales')
 class QuestionPmTest(unittest.TestCase):
     """Candado (a): `question` de un PM queda bloqueado sin AGENT_RELAY_BUZON."""
 
@@ -79,10 +97,13 @@ class QuestionPmTest(unittest.TestCase):
         con.close()
         return project, inbox_dir, db
 
+    def _corre_node(self, script, args, env, timeout):
+        """Subproceso node del fixture, nunca en el cuerpo de un test (T1)."""
+        return subprocess.run(["node", "--input-type=module", "-e", script, *args],
+                              capture_output=True, text=True, timeout=timeout, env=env)
+
     def _corre(self, project, casos, env):
-        out = subprocess.run(["node", "--input-type=module", "-e", self.HOOK, project,
-                              json.dumps(casos)],
-                             capture_output=True, text=True, timeout=120, env=env)
+        out = self._corre_node(self.HOOK, [project, json.dumps(casos)], env, 120)
         self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout)
 
@@ -93,9 +114,8 @@ class QuestionPmTest(unittest.TestCase):
                   "console.log(JSON.stringify(g.rolPregunta('ses_NEW', process.argv[1], process.argv[2])));")
         with tempfile.TemporaryDirectory() as temp:
             project, inbox_dir, _ = self._pm_project(temp)
-            out = subprocess.run(["node", "--input-type=module", "-e", script, project, inbox_dir],
-                                 capture_output=True, text=True, timeout=30,
-                                 env=self._env(os.path.join(temp, "opencode.db")))
+            out = self._corre_node(script, [project, inbox_dir],
+                                   self._env(os.path.join(temp, "opencode.db")), 30)
             self.assertEqual(out.returncode, 0, out.stderr)
             self.assertEqual(json.loads(out.stdout), {"rol": None, "detalle": None})
 
@@ -122,6 +142,21 @@ class QuestionPmTest(unittest.TestCase):
             self.assertEqual([(sid, cmd, regla) for sid, cmd, regla in vistos],
                              [("ses_NEW", "question", "question"),
                               ("ses_OLD", "question", "question")])
+
+
+class DeudaTRepetidaTest(unittest.TestCase):
+    """r2: sobre la base el rojo debe fallar con mensaje claro, no con un error de import."""
+
+    def test_entradas_t_borradas(self):
+        nombre = Path(__file__).name
+        frontera = Path(__file__).resolve().parents[3] / "frontera.txt"
+        propias = [linea for linea in frontera.read_text(encoding="utf-8").splitlines()
+                   if linea.startswith("T") and nombre in linea]
+        self.assertFalse(
+            propias,
+            "sin el fix no existe 'integracion' en esta ruta: "
+            f"la base aún tiene {len(propias)} entradas T de {nombre} en 'frontera.txt'",
+        )
 
 
 if __name__ == "__main__":

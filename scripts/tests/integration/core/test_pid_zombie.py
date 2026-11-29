@@ -14,7 +14,22 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
+# r2 (rojo-sin-fix): la corrida acotada sobre la base carga estos archivos por
+# ruta: mete `scripts/tests/integration` en sys.path y los paquetes de tests
+# `core`/`dist` tapan `core.paths` y el namespace `dist` de scripts/, del que
+# `install` reexporta; sin `scripts/tests`, `integracion` y `tests` tampoco
+# cargan. El motor rechaza esos errors, así que restauramos las rutas reales
+# antes de importar producción. Bajo `discover -s scripts/tests` es neutro.
+sys.modules.pop("core", None)
+sys.modules.pop("dist", None)
+sys.path[:] = [p for p in sys.path
+               if not p.endswith(("/core", "/dist", "/integration", "/unit"))]
+_RAIZ_TESTS = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, _RAIZ_TESTS)                   # scripts/tests -> integracion, tests
+sys.path.insert(0, os.path.dirname(_RAIZ_TESTS))  # scripts -> firmas, gestion, dist.install
+
 from integracion import integracion
+from worktree_fixture import lento
 from core.paths import script  # fuente real del módulo movido
 
 # Sobre main (sin el módulo nuevo) cae a la copia vieja: el rojo es por el
@@ -65,6 +80,7 @@ def _rango_funcion(texto: str, nombre: str) -> tuple[int, int] | None:
 
 
 @integracion
+@lento('fork/ps reales: zombie verdadero, kill 0 y waitpid en el fixture')
 class PidZombieTest(unittest.TestCase):
     def zombie(self) -> int:
         pid = _zombie()
@@ -125,6 +141,21 @@ class SinKill0Test(unittest.TestCase):
                     hallados.append(f"{path.relative_to(raiz)}:{numero}: {linea.strip()}")
         self.assertGreater(revisados, 0, "el candado revisó 0 .js: raiz mal resuelta")
         self.assertEqual(hallados, [])
+
+
+class DeudaTRepetidaTest(unittest.TestCase):
+    """r2: sobre la base el rojo debe fallar con mensaje claro, no con un error de import."""
+
+    def test_entradas_t_borradas(self):
+        nombre = Path(__file__).name
+        frontera = Path(__file__).resolve().parents[3] / "frontera.txt"
+        propias = [linea for linea in frontera.read_text(encoding="utf-8").splitlines()
+                   if linea.startswith("T") and nombre in linea]
+        self.assertFalse(
+            propias,
+            "sin el fix no existe 'integracion' en esta ruta: "
+            f"la base aún tiene {len(propias)} entradas T de {nombre} en 'frontera.txt'",
+        )
 
 
 if __name__ == "__main__":
