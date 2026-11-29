@@ -50,6 +50,23 @@ def borrar_arriendo(root: str, yo: int, fin: float) -> None:
     consumidor.borrar_plazo("lanzar", root, yo, fin, plazo_ruta=_ruta_arriendo(root))
 
 
+def renovar_arriendo(root: str, arriendo: list, *, yo: int | None = None,
+                     ahora: float | None = None, plazo_s: float | None = None) -> float | None:
+    """TICK-RENUEVA-PLAZO: renueva el arriendo propio y deja el fin vigente en `arriendo[0]`.
+
+    El tick lo llama antes de cada lanzamiento: el cálculo previo y los
+    lanzamientos anteriores no se comen el plazo del siguiente. Un paso
+    colgado no renueva y el próximo tick lo releva. Tras un relevo no pisa.
+    """
+    nuevo = consumidor.renovar_plazo(
+        "lanzar", root, os.getpid() if yo is None else yo, arriendo[0], ahora=ahora,
+        plazo_s=_tick_plazo_s() if plazo_s is None else plazo_s,
+        plazo_ruta=_ruta_arriendo(root))
+    if nuevo is not None:
+        arriendo[0] = nuevo
+    return nuevo
+
+
 def _json_acotado(texto):
     """Parsea JSON solo si el texto cabe en el tope; si no, None sin parsear."""
     if not isinstance(texto, (str, bytes)) or len(texto) > _tick_json_max_bytes():
