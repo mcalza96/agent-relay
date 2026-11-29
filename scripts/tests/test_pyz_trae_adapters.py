@@ -73,32 +73,45 @@ def _cargar_dentro(pyz, cwd, nombre):
 @salta_en_rapido
 @lento('construye un repo git y un zipapp reales en un temporal')
 class PyzTraeAdaptersTest(unittest.TestCase):
+    """El .pyz se construye una vez por clase y los dos tests solo lo leen.
+
+    Ni el zip ni las sondas escriben en el repo del fixture: el .pyz, su
+    repo y sus hashes se comparten de solo lectura. Todo lo que un test
+    escribe va a su propio temporal.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._tmp = tempfile.TemporaryDirectory(prefix="pyz-adapters-")
+        cls.base = Path(cls._tmp.name)
+        cls.pyz = _construye_pyz(cls.base)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+        super().tearDownClass()
+
     def test_pyz_trae_adapters(self):
         """Construye el .pyz en un tmp y exige los adapters vivos dentro de él."""
-        with tempfile.TemporaryDirectory(prefix="pyz-adapters-") as tmp:
-            base = Path(tmp)
-            pyz = _construye_pyz(base)
-            with zipfile.ZipFile(str(pyz)) as z:
-                nombres = z.namelist()
-            for nombre in ESPERADOS:
-                self.assertIn("adapters/%s/harness.py" % nombre, nombres)
-            vacio = base / "vacio"
-            vacio.mkdir()
-            r = _conocidos_dentro(pyz, vacio)
-            self.assertEqual(r.returncode, 0, r.stderr)
-            for nombre in ESPERADOS:
-                self.assertIn(nombre, r.stdout.split())
+        with zipfile.ZipFile(str(self.pyz)) as z:
+            nombres = z.namelist()
+        for nombre in ESPERADOS:
+            self.assertIn("adapters/%s/harness.py" % nombre, nombres)
+        vacio = self.base / "vacio"
+        vacio.mkdir(exist_ok=True)
+        r = _conocidos_dentro(self.pyz, vacio)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for nombre in ESPERADOS:
+            self.assertIn(nombre, r.stdout.split())
 
     def test_cargar_adapter_dentro_del_pyz(self):
         """R3: `harness.cargar` devuelve el puerto de claude leyendo desde el .pyz."""
-        with tempfile.TemporaryDirectory(prefix="pyz-cargar-") as tmp:
-            base = Path(tmp)
-            pyz = _construye_pyz(base)
-            vacio = base / "vacio"
-            vacio.mkdir()
-            r = _cargar_dentro(pyz, vacio, "claude")
-            self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertIn("adapters/claude/harness.py", r.stdout)
+        vacio = self.base / "vacio-cargar"
+        vacio.mkdir(exist_ok=True)
+        r = _cargar_dentro(self.pyz, vacio, "claude")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("adapters/claude/harness.py", r.stdout)
 
 
 if __name__ == "__main__":

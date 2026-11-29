@@ -1,6 +1,8 @@
+import contextlib
 import glob
 import json
 import os
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -406,6 +408,19 @@ class LanzarTest(unittest.TestCase):
         for n in (1, 2, 3):
             self.enqueue(self.root, "PM-calidad", f"PAR-{n}", self._prompt(f"TO: dev PAR-{n}\nx"))
             time.sleep(0.01)
+        # Los 3 CLI lentos quedan huérfanos (adoptados por init) durmiendo
+        # LENTO s: se espía _detach_reap para matarlos en el cleanup y no
+        # cargar la máquina de los tests que siguen (los asserts ya corrieron).
+        # suppress (sin try): el huérfano ya muerto o ajeno no es fallo del test.
+        parche = mock.patch.object(lanzar, "_detach_reap", wraps=lanzar._detach_reap)
+        doble = parche.start()
+        self.addCleanup(parche.stop)
+
+        def _matar_huerfanos():
+            for llamada in doble.call_args_list:
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.kill(llamada.args[0].pid, signal.SIGKILL)
+        self.addCleanup(_matar_huerfanos)
         inicio = time.monotonic()
         sids = [lanzar.try_launch_one(self.root, binario=str(binario))
                 for _ in range(3)]
