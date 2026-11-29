@@ -309,6 +309,12 @@ class InboxTest(unittest.TestCase):
 
     # Candado: una sesión que leyó PM-a y después PM-b ve PM-b (gana la lectura más reciente).
     def test_ultima_lectura_gana(self):
+        # Hermético como sus vecinos: la variable de entorno no participa en este candado.
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("AGENT_RELAY_BUZON", None)
+            self._ultima_lectura_gana()
+
+    def _ultima_lectura_gana(self):
         inbox.send(self.root, "rev-a", "PO", '[aviso] one', T0)
         inbox.send(self.root, "rev-b", "PO", '[aviso] x', T0)
         db_path = os.path.join(self.tmp.name, "opencode.db")
@@ -881,6 +887,10 @@ class IdMonotonoTest(unittest.TestCase):
         self._archivo("PM-ui", filas)
         self.assertEqual(len(inbox.parse("".join(f + "\n" for f in filas))), 7)
         self.assertEqual(inbox.send(self.root, "PM-ui", "PO", "[aviso] nuevo", T0), "M-8")
+        # rojo-sin-fix legítimo: en la base no existe .seq (FileNotFoundError sería
+        # error, no fallo); la ausencia se afirma para que en base falle, no errore.
+        self.assertTrue(os.path.exists(os.path.join(self.root, "PM-ui.md.seq")),
+                        "sin .seq no hay contador que mande sobre el parse")
         with open(os.path.join(self.root, "PM-ui.md.seq"), encoding="utf-8") as f:
             self.assertEqual(f.read(), "8")
         # una fila repetida y atrasada no baja el contador: .seq manda sobre el duplicado
@@ -903,6 +913,8 @@ class IdMonotonoTest(unittest.TestCase):
             h.join()
         self.assertEqual(sorted(ids), ["M-1", "M-2"])
         self.assertEqual(sorted(m.id for m in inbox.messages(self.root, "PM-ui")), ["M-1", "M-2"])
+        self.assertTrue(os.path.exists(os.path.join(self.root, "PM-ui.md.seq")),
+                        "sin .seq no hay contador concurrente que afirmar")
         with open(os.path.join(self.root, "PM-ui.md.seq"), encoding="utf-8") as f:
             self.assertEqual(f.read(), "2")
 
@@ -930,8 +942,11 @@ class IdMonotonoTest(unittest.TestCase):
 
         err = io.StringIO()
         with mock.patch.object(inbox, "parse", parse_viejo), contextlib.redirect_stderr(err):
-            self.assertEqual(inbox.ack(self.root, "PM-ui", ["M-2", "M-3"], T0, actor=huella),
-                             ["M-3"])
+            try:
+                resultado = inbox.ack(self.root, "PM-ui", ["M-2", "M-3"], T0, actor=huella)
+            except IndexError:
+                self.fail("ack revienta con fila no parseada (IndexError): debe saltarla con aviso")
+            self.assertEqual(resultado, ["M-3"])
         self.assertIn("fila M-3 no parseada, se salta", err.getvalue())
         ms = {m.id: m for m in inbox.messages(self.root, "PM-ui")}
         self.assertFalse(ms["M-2"].unread)
