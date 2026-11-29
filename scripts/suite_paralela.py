@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import importlib.util
 import io
 import json
 import os
@@ -283,6 +284,16 @@ resultado.escribir(salida)
 '''.replace("import importlib\n", "import importlib\nimport json\n", 1)
 
 
+def _importar_paquete(directorio: str) -> None:
+    """El `__init__` del paquete de tests es el chokepoint (núcleo fijado, gestión
+    aislada, presupuestos): se importa antes de cargar cualquier módulo de test,
+    venga la carga por discover, por ruta o por nombre (PARALELO-PAQUETE)."""
+    paquete = os.path.basename(os.path.normpath(os.path.abspath(directorio)))
+    if paquete not in sys.modules and os.path.isfile(os.path.join(directorio, "__init__.py")):
+        sys.path.insert(0, os.path.dirname(os.path.abspath(directorio)))
+        importlib.import_module(paquete)
+
+
 def _directorio_tests(resto: list) -> str:
     """Directorio de descubrimiento, para que el hijo importe los mismos módulos."""
     if resto and resto[0] == "discover":
@@ -338,23 +349,21 @@ def correr(resto: list, junit: str, n: int) -> int:
                 i += 2
             else:
                 i += 1
-        paquete = os.path.basename(os.path.normpath(directorio))
-        if paquete not in sys.modules and os.path.isfile(os.path.join(directorio, "__init__.py")):
-            sys.path.insert(0, os.path.dirname(os.path.abspath(directorio)))
-            importlib.import_module(paquete)
+        _importar_paquete(directorio)
         suite = cargador.discover(directorio, patron)
     else:
         rutas = [a for a in args if a.endswith(".py")]
         for ruta in rutas:
-            paquete = os.path.basename(os.path.dirname(os.path.abspath(ruta)))
-            if paquete not in sys.modules and os.path.isfile(os.path.join(os.path.dirname(ruta), "__init__.py")):
-                sys.path.insert(0, os.path.dirname(os.path.abspath(os.path.dirname(ruta))))
-                importlib.import_module(paquete)
+            _importar_paquete(os.path.dirname(ruta) or ".")
         suite = unittest.TestSuite(cargador.discover(os.path.dirname(r) or ".",
                                                      os.path.basename(r)) for r in rutas)
         if not rutas and args:
             # PARALELO-CON-MODULOS: la entrega pasa nombres de módulo (como
             # `python3 -m unittest mod`); antes se descartaban y corrían 0 tests.
+            for nombre in args:
+                spec = importlib.util.find_spec(nombre.split(".")[0])  # sin ejecutar el módulo
+                if spec and spec.origin:
+                    _importar_paquete(os.path.dirname(spec.origin))
             suite = cargador.loadTestsFromNames(args)
 
     casos = []
