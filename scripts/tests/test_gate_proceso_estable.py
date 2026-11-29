@@ -196,9 +196,17 @@ os.kill(os.getpid(), signal.SIGTERM)
             encoding="utf-8") if (self.ses / "gate-drenador.log").exists() else "")
 
 
+@integracion
+@lento("hijo real que escribe stderr y drenador con candado de archivo: bajo el runner")
 class StderrHijoTest(_Base):
     """VEREDICTO-PERDIDO: el stderr del hijo va al log del gate para que
-    «sin veredicto» nombre su causa en lugar de culpar a la infraestructura."""
+    «sin veredicto» nombre su causa en lugar de culpar a la infraestructura.
+
+    Bajo el runner, `tests/__init__` cambia HOME, la gestión y SCRUM_SKILL, y el
+    paralelo fija DW_PARALELO_ACTIVO. Gestión e hijo son propios de este test:
+    ninguna de esas variables decide su cola ni su veredicto. Lanza un proceso
+    real, por eso va marcado como integración (protocolo-tests).
+    """
 
     def setUp(self):
         super().setUp()
