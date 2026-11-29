@@ -40,6 +40,7 @@ import subprocess
 import sys
 import time
 import tomllib
+import tmpdir
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -594,4 +595,5 @@ def __getattr__(nombre):
 
 
 if __name__ == "__main__":
+    tmpdir.fijar_tmpdir_propio()  # antes del primer temporal; ver adapters/gate/tmpdir.py
     raise SystemExit(_main())
