@@ -196,6 +196,42 @@ os.kill(os.getpid(), signal.SIGTERM)
             encoding="utf-8") if (self.ses / "gate-drenador.log").exists() else "")
 
 
+class StderrHijoTest(_Base):
+    """VEREDICTO-PERDIDO: el stderr del hijo va al log del gate para que
+    «sin veredicto» nombre su causa en lugar de culpar a la infraestructura."""
+
+    def setUp(self):
+        super().setUp()
+        self.ses = self.sesion()
+        self.hijo = Path(self.tmp.name) / "hijo_stderr.py"
+        self.hijo.write_text('''\
+import json, os, sys, time
+ruta = os.path.join(sys.argv[2], ".sesiones", "gate-cola.jsonl")
+with open(ruta) as f:
+    filas = [json.loads(l) for l in f.read().splitlines() if l.strip()]
+for fila in filas:
+    if fila["id"] == sys.argv[3]:
+        fila["inicio_ts"] = time.time()
+with open(ruta, "w") as f:
+    f.write("".join(json.dumps(fila) + "\\n" for fila in filas))
+sys.stderr.write("causa-del-hijo: modulo roto\\n")
+''', encoding="utf-8")
+
+    def test_stderr_del_hijo_queda_en_el_log_y_nombra_la_causa(self):
+        pedido = self.encolo()
+        with mock.patch.object(gate_cola, "__file__", str(self.hijo)), \
+             mock.patch.object(gate_cola, "_HEAD_SKILL_IMPORT", None), \
+             mock.patch.object(gate_cola, "_head_skill_instalada", lambda: None):
+            gate_cola.avanzar(self.gest)
+        logs = list((self.ses / "gate-logs").glob("*.log"))
+        self.assertEqual(len(logs), 1, logs)
+        self.assertIn("causa-del-hijo: modulo roto", logs[0].read_text(encoding="utf-8"))
+        fila = next(p for p in gate_cola._leer(self.gest) if p["id"] == pedido["id"])
+        self.assertEqual(fila["estado"], "interrumpido")
+        self.assertIn(gate_cola.SIN_VEREDICTO, fila["detalle"])
+        self.assertIn(logs[0].name, fila["detalle"])
+
+
 class FailOpenTest(unittest.TestCase):
     """Candado 3: sin HEAD de skill el hijo corre desde `__file__` como hoy."""
 
