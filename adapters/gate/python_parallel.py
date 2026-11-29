@@ -21,17 +21,19 @@ import tomllib
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 VENTANA_DURACIONES = 5
 TOPE_WORKER_S = 300
 DURACIONES_NOMBRE = "duraciones-tests.jsonl"
 _MARCA_PARALELO = "dw-paralelo-activo"
 
 
-def config() -> dict:
+def _config() -> dict:
     """Config del proyecto leída del checkout, sin rutas privadas inventadas."""
     for nombre in (".scrum.toml", "scrum.toml"):
         try:
-            with open(os.path.join(os.getcwd(), nombre), "rb") as f:
+            with open(os.path.join(RAIZ, nombre), "rb") as f:
                 datos = tomllib.load(f)
         except (OSError, tomllib.TOMLDecodeError):
             continue
@@ -39,17 +41,11 @@ def config() -> dict:
     return {}
 
 
-def gestion() -> str | None:
-    return config().get("gestion") or os.environ.get("SCRUM_GESTION") or None
+def _gestion() -> str | None:
+    return _config().get("gestion") or os.environ.get("SCRUM_GESTION") or None
 
 
-def workers_auto() -> int:
-    """N lo decide el núcleo de carga, no el adapter."""
-    import carga
-    return int(carga.workers(gestion()))
-
-
-def medianas_duraciones(ruta: str | None, ventana: int = VENTANA_DURACIONES) -> dict:
+def _medianas_duraciones(ruta: str | None, ventana: int = VENTANA_DURACIONES) -> dict:
     """{`modulo.Clase::test`: mediana en ms} de las últimas `ventana` corridas."""
     if not ruta or not os.path.isfile(ruta):
         return {}
@@ -69,12 +65,12 @@ def medianas_duraciones(ruta: str | None, ventana: int = VENTANA_DURACIONES) -> 
     return {k: statistics.median(v[-ventana:]) for k, v in historial.items() if v}
 
 
-def ruta_duraciones() -> str | None:
-    raiz = gestion()
+def _ruta_duraciones() -> str | None:
+    raiz = _gestion()
     return os.path.join(raiz, ".sesiones", DURACIONES_NOMBRE) if raiz else None
 
 
-def repartir_lpt(unidades, n: int) -> list:
+def _repartir_lpt(unidades, n: int) -> list:
     """LPT: `[(clave, peso), ...]` → n listas de clave, carga más pareja posible."""
     grupos: list = [[] for _ in range(max(1, int(n)))]
     orden = sorted(unidades, key=lambda u: (-float(u[1]), str(u[0])))
@@ -105,7 +101,7 @@ def _detalles(cuerpos) -> str:
     return ": " + ", ".join(pedazos) if pedazos else ""
 
 
-def sumar_presupuestos(lineas) -> list:
+def _sumar_presupuestos(lineas) -> list:
     """Une los `[presupuesto-*]` de los workers: una línea por prefijo."""
     grupos: dict = {}
     for linea in lineas:
@@ -138,7 +134,7 @@ def sumar_presupuestos(lineas) -> list:
     return salida
 
 
-def juntar_junit(rutas, destino: str) -> tuple:
+def _juntar_junit(rutas, destino: str) -> tuple:
     """Junta los JUnit parciales en uno solo y devuelve (casos, fallos, errores)."""
     raiz = ET.Element("testsuite", tests="0", failures="0", errors="0", skipped="0")
     for ruta in rutas:
@@ -157,7 +153,7 @@ def juntar_junit(rutas, destino: str) -> tuple:
     return len(casos), fallos, errores
 
 
-def clase_resultado():
+def _clase_resultado():
     """TextTestResult que acumula casos para JUnit (el mismo contrato del gate)."""
     import time
     import unittest
@@ -261,7 +257,7 @@ try:
 except Exception:
     pass
 import unittest
-import suite_paralela as nucleo
+import python_parallel as nucleo
 # El paquete de tests registra los presupuestos en su __init__.
 try:
     importlib.import_module(os.path.basename(tests))
@@ -278,7 +274,7 @@ for trabajo in trabajos:
             grupos.append(cargador.loadTestsFromTestCase(getattr(modulo, clase)))
     else:
         grupos.append(cargador.loadTestsFromModule(modulo))
-resultado = nucleo.clase_resultado()(io.StringIO(), False, 1)
+resultado = nucleo._clase_resultado()(io.StringIO(), False, 1)
 unittest.TestSuite(grupos).run(resultado)
 resultado.escribir(salida)
 '''.replace("import importlib\n", "import importlib\nimport json\n", 1)
@@ -368,14 +364,14 @@ def correr(resto: list, junit: str, n: int) -> int:
 
     casos = []
 
-    def aplanar(suite_):
+    def _aplanar(suite_):
         for item in suite_:
             if isinstance(item, unittest.TestSuite):
-                aplanar(item)
+                _aplanar(item)
             else:
                 casos.append(item)
 
-    aplanar(suite)
+    _aplanar(suite)
     if not casos:
         raiz = ET.Element("testsuite", tests="0", failures="0", errors="0", skipped="0")
         os.makedirs(os.path.dirname(os.path.abspath(junit)), exist_ok=True)
@@ -388,7 +384,7 @@ def correr(resto: list, junit: str, n: int) -> int:
         directorio = os.path.dirname(os.path.abspath(sys.modules[type(casos[0]).__module__].__file__))
     dir_scripts = os.path.dirname(os.path.abspath(directorio))
     nucleo_dir = os.path.dirname(os.path.abspath(__file__))
-    medianas = medianas_duraciones(ruta_duraciones())
+    medianas = _medianas_duraciones(_ruta_duraciones())
     por_modulo = _unidades(casos)
     peso_total = sum(_estimar(m, None, medianas) for m in por_modulo)
     unidades = []
@@ -401,7 +397,7 @@ def correr(resto: list, junit: str, n: int) -> int:
                                  _estimar(modulo, [clase], medianas)))
         else:
             unidades.append(({"modulo": modulo, "clases": None}, peso))
-    grupos = repartir_lpt(unidades, n)
+    grupos = _repartir_lpt(unidades, n)
     print(f"[paralelo] {n} intérpretes, {len(casos)} casos, {len(unidades)} trabajos")
 
     lineas_presupuesto = []
@@ -442,8 +438,8 @@ def correr(resto: list, junit: str, n: int) -> int:
             texto = registro.read_text(encoding="utf-8", errors="replace")
             lineas_presupuesto.extend(l for l in texto.splitlines()
                                       if l.startswith("[presupuesto-"))
-        total, fallos, errores = juntar_junit(partiales, junit)
-    for linea in sumar_presupuestos(lineas_presupuesto):
+        total, fallos, errores = _juntar_junit(partiales, junit)
+    for linea in _sumar_presupuestos(lineas_presupuesto):
         print(linea)
     if total == 0:
         return 5
@@ -455,12 +451,8 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="suite_paralela")
     parser.add_argument("--junit")
     parser.add_argument("--workers", default="3")
-    parser.add_argument("--auto", action="store_true", help="imprime el N del núcleo de carga")
     parser.add_argument("resto", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
-    if args.auto:
-        print(workers_auto())
-        return 0
     if not args.junit:
         print("suite_paralela: falta --junit", file=sys.stderr)
         return 2

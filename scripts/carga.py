@@ -264,3 +264,7 @@ def registrar(root: str) -> None:
     except Exception:
         pass
     costo_fondo.anotar("carga", root, t0, "hizo")
+
+
+if __name__ == "__main__" and sys.argv[1:] == ["workers"]:
+    print(workers())

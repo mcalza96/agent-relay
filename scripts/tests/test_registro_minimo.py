@@ -18,7 +18,7 @@ from dw import entrega as dw_entrega, preview as dw_preview  # noqa: E402
 
 PERMITIDOS = ("gates.jsonl", ".delivery", "STATUS", "inbox", "avisos", "ultimo-rojo", "suite-roja",
               ".lock",  # candados de exclusión, no almacenes
-              # Lo lee el reparto LPT de `suite_paralela` y `frontera`: no se puede quitar aún.
+              # Lo lee el reparto LPT de `python_parallel` y `frontera`: no se puede quitar aún.
               "duraciones-tests.jsonl")
 
 

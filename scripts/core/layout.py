@@ -101,7 +101,6 @@ MODULES: dict[str, tuple[str, str]] = {
     "candados": ("gate", "locks"),
     "trinquete": ("gate", "ratchet"),
     "frontera": ("gate", "boundary"),
-    "suite_paralela": ("gate", "parallel_suite"),
     # wakeup (2) — el paquete se llama wakeup/ (DUDA 2b)
     "despertar": ("wakeup", "wake"),
     "despertar_nucleo": ("wakeup", "wake_core"),

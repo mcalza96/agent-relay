@@ -4,6 +4,10 @@ Los tests puros no lanzan procesos; el candado 1 (mismo conteo y mismos fallos
 con `--workers 1` y `--workers 3`) está marcado de integración porque corre un
 árbol de muestra en intérpretes nuevos.
 """
+# El candado nuevo recorre `scripts/` para comprobar que ningún módulo del
+# núcleo importa unittest para repartir: el gate incremental lo corre siempre.
+CANDADO_GLOBAL = True
+
 import json
 import os
 import subprocess
@@ -15,14 +19,15 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[2]
-for _ruta in (str(RAIZ), str(RAIZ / "scripts"), str(Path(__file__).resolve().parent)):
+for _ruta in (str(RAIZ), str(RAIZ / "scripts"), str(Path(__file__).resolve().parent),
+              str(RAIZ / "adapters" / "gate")):
     if _ruta not in sys.path:
         sys.path.insert(0, _ruta)
 
 from integracion import integracion
 from worktree_fixture import lento
 import carga
-import suite_paralela as nucleo
+import python_parallel as nucleo
 
 ADAPTER = RAIZ / "adapters" / "gate" / "python_unittest.py"
 DW = RAIZ / "scripts" / "tests" / "test_dev_worktree.py"
@@ -49,8 +54,8 @@ def _casos_de_junit(ruta):
 class RepartoTest(unittest.TestCase):
     def test_lpt_balancea_y_es_determinista(self):
         unidades = [("a", 9.0), ("b", 7.0), ("c", 5.0), ("d", 3.0), ("e", 1.0)]
-        grupos = nucleo.repartir_lpt(unidades, 3)
-        self.assertEqual(grupos, nucleo.repartir_lpt(unidades, 3))
+        grupos = nucleo._repartir_lpt(unidades, 3)
+        self.assertEqual(grupos, nucleo._repartir_lpt(unidades, 3))
         self.assertEqual(sorted(x for g in grupos for x in g), ["a", "b", "c", "d", "e"])
         cargas = [sum(dict(unidades)[x] for x in g) for g in grupos]
         self.assertLess(max(cargas) - min(cargas), 6.0)
@@ -67,7 +72,7 @@ class RepartoTest(unittest.TestCase):
             ruta = Path(temporal) / "duraciones-tests.jsonl"
             filas = [{"id": "m.C::t", "ms": ms} for ms in (1, 2, 3, 4, 5, 100)]
             ruta.write_text("".join(json.dumps(f) + "\n" for f in filas), encoding="utf-8")
-            self.assertEqual(nucleo.medianas_duraciones(str(ruta)), {"m.C::t": 4.0})
+            self.assertEqual(nucleo._medianas_duraciones(str(ruta)), {"m.C::t": 4.0})
 
     def test_juntar_junit_suma_casos_y_fallos(self):
         def parcial(ruta, nombre, con_fallo):
@@ -80,7 +85,7 @@ class RepartoTest(unittest.TestCase):
             parcial(base / "a.xml", "A", False)
             parcial(base / "b.xml", "B", True)
             destino = base / "junit.xml"
-            self.assertEqual(nucleo.juntar_junit([base / "a.xml", base / "b.xml"], str(destino)),
+            self.assertEqual(nucleo._juntar_junit([base / "a.xml", base / "b.xml"], str(destino)),
                              (2, 1, 0))
             self.assertEqual([(c.get("classname"), c.get("name"))
                               for c in ET.parse(destino).iter("testcase")],
@@ -95,7 +100,7 @@ class RepartoTest(unittest.TestCase):
             "[presupuesto-procesos] top 10 tests por procesos (4): modA.Case.test (2)",
             "[presupuesto-procesos] top 10 tests por procesos (3): modB.Case.test (1)",
         ]
-        salida = "\n".join(nucleo.sumar_presupuestos(lineas))
+        salida = "\n".join(nucleo._sumar_presupuestos(lineas))
         self.assertIn("[presupuesto-unitario] 3 unitarios sobre 0.5 s:", salida)
         for modulo in ("modA.Case.test", "modB.Case.test"):
             self.assertIn(modulo, salida)
@@ -106,6 +111,26 @@ class RepartoTest(unittest.TestCase):
         fuente = DW.read_text(encoding="utf-8")
         self.assertNotIn("_SuiteParalela", fuente)
         self.assertNotIn("def load_tests(", fuente)
+
+
+class FronteraNucleoTest(unittest.TestCase):
+    def test_scripts_no_reparte_unittest(self):
+        # SUITE-PARALELA-AL-ADAPTER: el reparto vive en adapters/gate/python_parallel.py;
+        # en el núcleo solo queda el comando que da N.
+        import ast
+        hallados = []
+        for ruta in sorted((RAIZ / "scripts").rglob("*.py")):
+            if "tests" in ruta.relative_to(RAIZ).parts:
+                continue
+            arbol = ast.parse(ruta.read_text(encoding="utf-8"))
+            if any((isinstance(n, ast.Import)
+                    and any(a.name.split(".")[0] == "unittest" for a in n.names))
+                   or (isinstance(n, ast.ImportFrom)
+                       and (n.module or "").split(".")[0] == "unittest")
+                   for n in ast.walk(arbol)):
+                hallados.append(str(ruta.relative_to(RAIZ)))
+        self.assertEqual(hallados, [],
+                         "scripts/ no debe importar unittest para repartir: " + ", ".join(hallados))
 
 
 class CargaWorkersTest(unittest.TestCase):
