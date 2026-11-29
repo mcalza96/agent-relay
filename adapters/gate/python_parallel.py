@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+import tmpdir
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -461,4 +462,7 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
+    # TMPDIR-AISLADO: el mismo bootstrap que el adapter serial, antes del
+    # primer `TemporaryDirectory` del reparto.
+    tmpdir.fijar_tmpdir_propio()
     raise SystemExit(main())
