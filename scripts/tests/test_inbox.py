@@ -860,5 +860,103 @@ class RelevadaTest(unittest.TestCase):
         self.assertEqual((code, out.strip()), (0, "ajena"))
 
 
+class IdMonotonoTest(unittest.TestCase):
+    """INBOX-ID-MONOTONO: contador por buzón bajo el flock; el parse ya no decide el id."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = os.path.join(self.tmp.name, "inbox")
+        os.makedirs(self.root)
+        patch_puerto(self)
+
+    def _archivo(self, pm, filas):
+        with open(os.path.join(self.root, pm + ".md"), "w", encoding="utf-8") as f:
+            f.write(inbox.HEADER.format(pm=pm) + "".join(r + "\n" for r in filas))
+
+    def test_contador_manda_sobre_parse_con_huella(self):
+        filas = [inbox.Message(f"M-{i}", "PO", T0, "[aviso] x", "unread",
+                               f"buzon=PM-ui pid={i}").row() for i in range(1, 6)]
+        filas += [inbox.Message(f"M-{i}", "PO", T0, "[aviso] x", "unread").row() for i in (6, 7)]
+        self._archivo("PM-ui", filas)
+        self.assertEqual(len(inbox.parse("".join(f + "\n" for f in filas))), 7)
+        self.assertEqual(inbox.send(self.root, "PM-ui", "PO", "[aviso] nuevo", T0), "M-8")
+        with open(os.path.join(self.root, "PM-ui.md.seq"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "8")
+        # una fila externa con id mayor no mueve el contador: send nunca lee parse
+        with open(os.path.join(self.root, "PM-ui.md"), "a", encoding="utf-8") as f:
+            f.write(inbox.Message("M-100", "PO", T0, "[aviso] externo", "unread").row() + "\n")
+        self.assertEqual(inbox.send(self.root, "PM-ui", "PO", "[aviso] otro", T0), "M-9")
+
+    def test_send_concurrente_no_repite_id(self):
+        barrera = threading.Barrier(2)
+        ids = []
+
+        def enviar(i):
+            barrera.wait()
+            ids.append(inbox.send(self.root, "PM-ui", f"PM-{i}", "[aviso] x", T0))
+
+        hilos = [threading.Thread(target=enviar, args=(i,)) for i in range(2)]
+        for h in hilos:
+            h.start()
+        for h in hilos:
+            h.join()
+        self.assertEqual(sorted(ids), ["M-1", "M-2"])
+        self.assertEqual(sorted(m.id for m in inbox.messages(self.root, "PM-ui")), ["M-1", "M-2"])
+        with open(os.path.join(self.root, "PM-ui.md.seq"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "2")
+
+    def test_ack_fila_con_huella_no_revienta_en_ningun_parse(self):
+        huella = "buzon=PM-ui pid=1 ses=ses_A harness=opencode"
+        self._archivo("PM-ui", [inbox.Message("M-1", "PO", T0, "[aviso] x", "unread", huella).row()])
+        self.assertEqual(inbox.ack(self.root, "PM-ui", ["M-1"], T0, actor=huella), [])
+        marcada = inbox.messages(self.root, "PM-ui")[0]
+        self.assertFalse(marcada.unread)
+        self.assertEqual(marcada.ack_by, huella)
+        # copia vieja: ROW casa pero el parse de 4 celdas rechaza la fila con huella
+        self._archivo("PM-ui", [
+            inbox.Message("M-2", "PO", T0, "[aviso] plana", "unread").row(),
+            inbox.Message("M-3", "PO", T0, "[aviso] con huella", "unread", huella).row()])
+
+        def parse_viejo(texto):
+            encontrados = []
+            for linea in texto.splitlines():
+                m = inbox.ROW.match(linea)
+                if m:
+                    celdas = [c.strip() for c in inbox.CELL.split(m.group(2))]
+                    if len(celdas) == 4:
+                        encontrados.append(inbox.Message(m.group(1), *celdas))
+            return encontrados
+
+        err = io.StringIO()
+        with mock.patch.object(inbox, "parse", parse_viejo), contextlib.redirect_stderr(err):
+            self.assertEqual(inbox.ack(self.root, "PM-ui", ["M-2", "M-3"], T0, actor=huella),
+                             ["M-3"])
+        self.assertIn("fila M-3 no parseada, se salta", err.getvalue())
+        ms = {m.id: m for m in inbox.messages(self.root, "PM-ui")}
+        self.assertFalse(ms["M-2"].unread)
+        self.assertTrue(ms["M-3"].unread)
+
+    def test_backfill_archivado_manda(self):
+        os.makedirs(os.path.join(self.root, "archivo"))
+        with open(os.path.join(self.root, "archivo", "PM-ui-2026-10.md"), "w", encoding="utf-8") as f:
+            f.write(inbox.Message("M-50", "PO", T0, "[aviso] archivado", T0).row() + "\n")
+        self._archivo("PM-ui", [inbox.Message("M-10", "PO", T0, "[aviso] vivo", "unread").row()])
+        self.assertEqual(inbox.send(self.root, "PM-ui", "PO", "[aviso] nuevo", T0), "M-51")
+
+    def test_ack_marca_todas_las_filas_de_un_id_duplicado(self):
+        huella = "buzon=claude pid=1 ses=ses_A harness=opencode"
+        self._archivo("claude", [
+            inbox.Message("M-5258", "mergear", T0, "[bloqueo] primero", "unread", huella).row(),
+            inbox.Message("M-5258", "PM-urgencias", T0, "[encargo] repetido", "unread", huella).row(),
+            inbox.Message("M-5259", "PM-calidad-tests", T0, "[bloqueo] segundo", "unread", huella).row(),
+            inbox.Message("M-5259", "PM-urgencias", T0, "[encargo] repetido", "unread", huella).row()])
+        self.assertEqual(inbox.ack(self.root, "claude", ["M-5258", "M-5259"], T0, actor=huella), [])
+        ms = inbox.messages(self.root, "claude")
+        self.assertEqual([m.id for m in ms], ["M-5258", "M-5258", "M-5259", "M-5259"])
+        self.assertEqual([m.unread for m in ms], [False, False, False, False])
+        self.assertTrue(all(m.ack_by == huella for m in ms))
+
+
 if __name__ == "__main__":
     unittest.main()
