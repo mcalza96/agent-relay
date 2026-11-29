@@ -2,6 +2,7 @@
 """Ramas de integración del PM (abrir, integrar, sincronizar, cerrar)."""
 from __future__ import annotations
 
+from core import main as refmain
 from pathlib import Path
 import json
 import os
@@ -23,7 +24,7 @@ def _borrar_rama_remota(project: str, rama: str) -> str | None:
         return None
     remota_sha = git(project, "rev-parse", ref)
     try:
-        integrada = _ancestor(project, remota_sha, git(project, "rev-parse", "refs/remotes/origin/main"))
+        integrada = _ancestor(project, remota_sha, git(project, "rev-parse", refmain.REF))
     except ValueError:
         integrada = False
     if not integrada:
@@ -389,11 +390,11 @@ def sync_line(root: str, name: str, *, abort_on_conflict: bool = False) -> dict:
     proyecto = line(root, name)["project"]
     # GATE-FUERA-CANDADO: la red (fetch) corre fuera del candado; dentro se
     # relee la línea por si cambió entre el fetch y el candado.
-    git(proyecto, "fetch", "origin", "main")
+    git(proyecto, "fetch", "origin", refmain.NOMBRE)
     with inbox.launch_lock(root):
         ln = line(root, name)
         _on_line(ln)  # merge ajeno en curso ⇒ propaga, sin abortar nada
-        main = git(ln["project"], "rev-parse", "refs/remotes/origin/main")
+        main = git(ln["project"], "rev-parse", refmain.REF)
         directory = ln["directory"]
         head = git(directory, "rev-parse", "HEAD")
         if not _ancestor(ln["project"], main, head):
@@ -412,7 +413,7 @@ def sync_line(root: str, name: str, *, abort_on_conflict: bool = False) -> dict:
                 detalle = ", ".join(archivos) if archivos else "sin archivos listados"
                 raise ValueError(f"conflicto al sincronizar {ln['branch']} con origin/main; merge abortado, "
                                  f"línea intacta ({head[:12]}): {detalle}")
-        return {"linea": name, "head": git(directory, "rev-parse", "HEAD"), "main": main}
+        return {"linea": name, "head": git(directory, "rev-parse", "HEAD"), refmain.NOMBRE: main}
 
 
 def _retirar_linea(root: str, ln: dict, estado: dict, *, forzado: bool,
@@ -507,7 +508,7 @@ def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchron
     def _con_aviso(dato: dict) -> dict:
         return dict(dato, **{"sin-sincronizar": aviso}) if aviso else dato
 
-    if not _cierre._en_main(project, sha, con_local=True):
+    if not _cierre._en_main(project, sha):
         raise ValueError(f"--integrado {sha[:12]} no está en main: usa un SHA de main que contenga "
                          "el merge (el tip actual o un ancestro posterior al merge) y repite el cierre")
     vivos_tras = _vivos_tras_head(root, name, project, pr_head)

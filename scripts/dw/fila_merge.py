@@ -3,7 +3,7 @@
 Invariante: todo commit de `origin/main` tiene un árbol sobre el que la suite
 completa pasó antes de que el commit entrara.
 
-- R1. main solo avanza con `git push origin F:refs/heads/main` desde la fila.
+- R1. main solo avanza con un push de la fila a la rama local remota (ver `refmain.LOCAL`).
 - R2. `F` es el commit de fusión armado en local (padres: el main leído y el
   head de la PR) y es el mismo commit que la completa probó.
 - R3. El push es fast-forward: si main avanzó, git lo rechaza y la fila arma un
@@ -14,6 +14,7 @@ el orden y la suite los lleva `cierre._ejecutar_merge`.
 """
 from __future__ import annotations
 
+from core import main as refmain
 import contextlib
 import fcntl
 import json
@@ -69,7 +70,7 @@ def _fusion_temporal(project: str, main: str, head: str, motivo: str, *, mensaje
 
 def traer_main(project: str) -> str:
     """Trae origin/main y devuelve el commit leído (el M de la fila)."""
-    for args in (("fetch", "origin", "main"), ("rev-parse", "refs/remotes/origin/main")):
+    for args in (("fetch", "origin", refmain.NOMBRE), ("rev-parse", refmain.REF)):
         proc = _git(project, *args)
         if proc.returncode:
             raise ValueError(f"git {' '.join(args)}: {proc.stderr.strip()}")
@@ -103,13 +104,13 @@ def fusion(project: str, main: str, head: str, number: int, vista: dict) -> str:
 
 
 def empujar(project: str, fusion_probada: str, main: str) -> None:
-    """R1: `git push origin F:refs/heads/main`, sin hooks. `MainAvanzo` si main se movió."""
-    proc = _git(project, "push", "--no-verify", "origin", f"{fusion_probada}:refs/heads/main")
+    """R1: push de F a la rama local de main, sin hooks. `MainAvanzo` si main se movió."""
+    proc = _git(project, "push", "--no-verify", "origin", f"{fusion_probada}:{refmain.LOCAL}")
     if proc.returncode == 0:
         return
-    if _git(project, "fetch", "origin", "main").returncode == 0 and traer_main(project) != main:
+    if _git(project, "fetch", "origin", refmain.NOMBRE).returncode == 0 and traer_main(project) != main:
         raise MainAvanzo(f"origin/main avanzó mientras se probaba {fusion_probada[:12]}")
-    raise ValueError(f"git push origin {fusion_probada[:12]}:refs/heads/main: {proc.stderr.strip()}; no se mergeó")
+    raise ValueError(f"git push origin {fusion_probada[:12]}:{refmain.LOCAL}: {proc.stderr.strip()}; no se mergeó")
 
 
 def confirmar(project: str, number: int, vista_pr) -> None:

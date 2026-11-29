@@ -47,6 +47,7 @@ Exit code: 0 if nothing was flagged, 1 otherwise, 2 on usage errors.
 """
 from __future__ import annotations
 
+from core import main as refmain
 import argparse
 import datetime
 import glob
@@ -471,7 +472,7 @@ def avance_plan(tickets: list[str], estados: dict[str, str],
     sigue = next((t for t in tickets if not en_main(estados.get(t, ""))), None)
     motivo = ((motivos or {}).get(sigue) if sigue else None) \
         or (estados.get(sigue) if sigue else None) or "sin fila"
-    return {"main": sum(1 for t in tickets if en_main(estados.get(t, ""))),
+    return {refmain.NOMBRE: sum(1 for t in tickets if en_main(estados.get(t, ""))),
             "total": len(tickets), "sigue": sigue, "motivo": motivo}
 
 
@@ -558,7 +559,7 @@ def check_decisiones(dec_dir: str, focus_root: str) -> tuple[list[str], list[str
             tickets = tickets_header(t)
             if tickets:
                 av = avance_plan(tickets, estados)
-                avisos.append(f"{f}: plan {av['main']}/{av['total']} en main")
+                avisos.append(f"{f}: plan {av[refmain.NOMBRE]}/{av['total']} en main")
                 for tkt in tickets:
                     marca = "x" if en_main(estados.get(tkt, "")) else " "
                     nota = f" ({av['motivo']})" if tkt == av["sigue"] else ""

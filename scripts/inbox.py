@@ -6,6 +6,7 @@ ok, 1 flagged, 2 usage error.
 """
 from __future__ import annotations
 
+from core import main as refmain
 import argparse
 import contextlib
 import datetime
@@ -1245,18 +1246,12 @@ def _linea_en_main(project: str, branch: str, base: str | None) -> str | None:
             return ""
         if base and head == base:
             return None  # recién abierta: activa sin commits propios
-        main = None
-        for ref in ("refs/heads/main", "refs/remotes/origin/main"):
-            r = subprocess.run(["git", "-C", project, "rev-parse", ref],
-                               capture_output=True, text=True)
-            if r.returncode == 0 and r.stdout.strip():
-                main = r.stdout.strip()
-                break
-        if not main:
+        sha_main = refmain.sha(project)
+        if not sha_main:
             return None
         viejo = subprocess.run(["git", "-C", project, "merge-base",
-                                "--is-ancestor", head, main], capture_output=True)
-        return main if viejo.returncode == 0 else None
+                                "--is-ancestor", head, sha_main], capture_output=True)
+        return sha_main if viejo.returncode == 0 else None
     except Exception:
         return None
 

@@ -6,6 +6,7 @@ registre por pedido o, si el ticket declaró línea, con `via_linea=True`.
 """
 from __future__ import annotations
 
+from core import main as refmain
 import re
 
 import pr_watch
@@ -53,7 +54,7 @@ def _de_la_rama(project: str, branch: str):
 
 
 def _crear(project: str, branch: str, titulo: str, cuerpo: str) -> int:
-    salida = pr_watch._gh(project, "pr", "create", "--base", "main",
+    salida = pr_watch._gh(project, "pr", "create", "--base", refmain.NOMBRE,
                           "--head", branch, "--title", titulo, "--body", cuerpo)
     encontrado = _NUMERO.search(salida.strip())
     if encontrado is None:

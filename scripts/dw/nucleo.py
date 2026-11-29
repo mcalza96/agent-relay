@@ -2,6 +2,7 @@
 """Primitivas compartidas de dev_worktree (git, recibos, worktrees)."""
 from __future__ import annotations
 
+from core import main as refmain
 from pathlib import Path
 import hashlib
 import json
@@ -239,8 +240,8 @@ def _ancestor(project: str, older: str, newer: str) -> bool:
 
 def _main_fresco(project: str) -> str:
     """SHA de origin/main recién traído: todo worktree nace de ahí, nunca de un main local atrasado."""
-    git(project, "fetch", "origin", "main")
-    return git(project, "rev-parse", "refs/remotes/origin/main^{commit}")
+    git(project, "fetch", "origin", refmain.NOMBRE)
+    return git(project, "rev-parse", refmain.COMMIT)
 
 
 
@@ -609,7 +610,7 @@ def _avanzar_main(project: str, remote: str) -> None:
     main local (M-154: cerrar acepta cualquier SHA de main, así que un local
     que ya contiene al remoto sirve igual).
     """
-    old = git(project, "rev-parse", "refs/heads/main")
+    old = git(project, "rev-parse", refmain.LOCAL)
     if old == remote:
         return
     if _ancestor(project, remote, old):
@@ -620,7 +621,7 @@ def _avanzar_main(project: str, remote: str) -> None:
     if ancestry.returncode:
         raise ValueError("no se pudo comprobar el avance directo de main")
     for bloque in git(project, "worktree", "list", "--porcelain").split("\n\n"):
-        if "branch refs/heads/main" in bloque.splitlines():
+        if f"branch {refmain.LOCAL}" in bloque.splitlines():
             checkout = bloque.splitlines()[0].removeprefix("worktree ")
             # Lo sin seguimiento no es "cambio" del checkout: si el avance lo pisaría, el propio
             # `git merge --ff-only` se niega y su error se propaga. Solo bloquea lo con seguimiento.
@@ -628,7 +629,7 @@ def _avanzar_main(project: str, remote: str) -> None:
                 raise CheckoutConCambios(checkout)
             git(checkout, "merge", "--ff-only", remote)  # limpio: avanzar es lo mismo que haría el dueño a mano
             return
-    git(project, "update-ref", "refs/heads/main", remote, old)
+    git(project, "update-ref", refmain.LOCAL, remote, old)
 
 
 
@@ -643,13 +644,13 @@ def _traer_main(project: str, *, reintentos: int = 3, espera: float = 0.2) -> st
     """
     for intento in range(reintentos):
         try:
-            git(project, "fetch", "origin", "main")
+            git(project, "fetch", "origin", refmain.NOMBRE)
             break
         except ValueError as exc:
             if "cannot lock ref" not in str(exc) or intento == reintentos - 1:
                 raise
             time.sleep(espera)
-    remote = git(project, "rev-parse", "refs/remotes/origin/main")
+    remote = git(project, "rev-parse", refmain.REF)
     _avanzar_main(project, remote)
     return remote
 
@@ -657,8 +658,8 @@ def _traer_main(project: str, *, reintentos: int = 3, espera: float = 0.2) -> st
 
 def sync_main(project: str, expected: str) -> None:
     """Actualiza solo main, nunca el checkout/index compartidos de otra rama."""
-    git(project, "fetch", "origin", "main")
-    remote = git(project, "rev-parse", "refs/remotes/origin/main")
+    git(project, "fetch", "origin", refmain.NOMBRE)
+    remote = git(project, "rev-parse", refmain.REF)
     if remote != expected:
         raise ValueError("origin/main cambió; usa el SHA remoto actual y repite el cierre")
     _avanzar_main(project, remote)

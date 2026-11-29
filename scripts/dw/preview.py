@@ -2,6 +2,7 @@
 """Previews de entregas (preparar, registrar, detener)."""
 from __future__ import annotations
 
+from core import main as refmain
 from pathlib import Path
 from datetime import datetime
 from urllib.parse import urljoin
@@ -264,7 +265,7 @@ def _entrega_integrada(data: dict) -> bool:
     if not project or not commit:
         return False
     try:
-        git(project, "merge-base", "--is-ancestor", commit, "refs/remotes/origin/main")
+        git(project, "merge-base", "--is-ancestor", commit, refmain.REF)
         return True
     except (ValueError, OSError):
         return False

@@ -7,6 +7,7 @@ lo define (descubrimiento por AST, sin tabla a mano: agregar un script con
 entrada y recursos en un repo nuevo (reusa `install.install` sin modificarlo).
 Sin Nuitka, sin CI, sin Windows (meta B).
 """
+from core import main as refmain
 import ast
 import hashlib
 import json
@@ -445,7 +446,7 @@ def _declara_main(texto):
     except (SyntaxError, ValueError):
         return False
     return any(isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef))
-               and nodo.name == "main" for nodo in arbol.body)
+               and nodo.name == refmain.NOMBRE for nodo in arbol.body)
 
 
 def _despachable(texto, nombre=None):

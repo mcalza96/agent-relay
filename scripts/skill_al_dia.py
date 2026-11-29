@@ -28,6 +28,7 @@ Módulo librería (sin main): no queda expuesto como subcomando de relay.
 """
 from __future__ import annotations
 
+from core import main as refmain
 import contextlib
 import fcntl
 import io
@@ -44,8 +45,8 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import roles  # noqa: E402 -- punto único de edición del buzón del rol
 
-REMOTO = "refs/remotes/origin/main"
-RAMA_ESPERADA = "main"
+REMOTO = refmain.REF
+RAMA_ESPERADA = refmain.NOMBRE
 REMITENTE = "relay"
 
 _MENSAJE_ATRASADA = "[bloqueo] skill atrasada en %d commits y no se puede avanzar: %s"
@@ -341,7 +342,7 @@ def sincronizar(git=None, skill: str | None = None, enviar=None, buzones=None,
         except Exception:
             return None
     try:
-        _git(skill, "fetch", "origin", "main")
+        _git(skill, "fetch", "origin", refmain.NOMBRE)
     except Exception as exc:
         detalle = str(exc).strip().splitlines()[0] if str(exc).strip() else "falló"
         return "skill sin sincronizar: fetch de origin/main falló (%s)" % detalle

@@ -2,6 +2,7 @@
 """Un worktree por pedido; una entrega por commit; retiro solo tras gate del integrado."""
 from __future__ import annotations
 
+from core import main as refmain
 import argparse
 import json
 import os
@@ -256,7 +257,7 @@ def main(argv: list[str] | None = None) -> int:
         if not isinstance(valor, dict):
             return valor
         claves = ("id", "status", "linea", "pr", "pr_head", "head", "commit",
-                  "sha", "integrado", "main", "branch", "project", "directory",
+                  "sha", "integrado", refmain.NOMBRE, "branch", "project", "directory",
                   "cwd", "gate_pedido", "merge_auto", "motivo", "aviso",
                   "avisos", "despliegue", "preview", "preview_current",
                   "accion", "url", "estado_portada", "log", "reporte", "firma",
@@ -291,7 +292,7 @@ def main(argv: list[str] | None = None) -> int:
                       "motivo", "reporte", "log", "estado_portada", "url",
                       "accion", "preview_current", "candados_ok", "sin_rojo",
                       "fecha", "harness", "sesion", "por", "cwd", "directory",
-                      "project", "branch", "main"):
+                      "project", "branch", refmain.NOMBRE):
                 if k in corto:
                     del corto[k]
                     break
