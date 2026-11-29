@@ -46,6 +46,20 @@ def _traer_main_con_aviso(project: str) -> str | None:
     return None
 
 
+def _ya_cerrado(project: str, data: dict, sha: str) -> dict:
+    """Recibo `closed`: éxito sin tocar nada si su `verified` está en lo integrado; si no, falla."""
+    verified = data.get("verified")
+    if not verified or not _ancestor(project, verified, sha):
+        raise ValueError(f"--integrado {sha[:12]} no está en {refmain.REMOTO}: usa un SHA que contenga la entrega; el recibo sigue verified")
+    return data
+
+
+def _releer_ya_cerrado(path: Path, project: str, sha: str) -> dict | None:
+    """Relee antes de cada transición final: si otro cierre ganó, devuelve su recibo."""
+    actual = json.loads(path.read_text())
+    return _ya_cerrado(project, actual, sha) if actual.get("status") == "closed" else None
+
+
 def _exigir_capacidades_harness(project: str, base: str, head: str) -> None:
     import harness
     try:
@@ -268,13 +282,10 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
     if data.get("status") == "superseded":
         raise ValueError(f"entrega superada por {data.get('superseded_by')}; no se cierra: "
                          f"retírala con descartar --pedido {request_id} --motivo \"<texto>\"")
-    if data.get("status") == "closed":
-        if data.get("preview"):
-            import preview_process
-            preview_process.stop(data["preview"])
-        return data
-    _idle(root, entry)
     project, directory = entry["project"], entry["directory"]
+    if data.get("status") == "closed":
+        return _ya_cerrado(project, data, _commit(project, integrated_sha))
+    _idle(root, entry)
     sha = _commit(project, integrated_sha)
     reanudado = data["status"] == "verified"
     if not _en_main(project, sha) or (reanudado and not _en_main(project, data.get("verified", sha))):
@@ -325,6 +336,8 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
     cambios = {"verified": sha, **({"sin-sincronizar": aviso} if aviso else {})}
     if tip_en_main and (not exists or cabeza != tip or "preview" not in data or "pr" not in data):
         cambios["cerrado-por"] = f"integracion-en-main {sha}"
+    if cerrado := _releer_ya_cerrado(path, project, sha):
+        return cerrado
     data = _transicionar(root, request_id, "verified", _esperado=data, **cambios)
     if extra is not None and Path(extra).exists():
         git(project, "worktree", "remove", extra)
@@ -334,6 +347,8 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
     cierre = {"despliegue": despliegue.estado(project, sha)}
     if motivo := _borrar_rama_remota(project, entry["branch"]):
         cierre["rama-remota"] = motivo
+    if cerrado := _releer_ya_cerrado(path, project, sha):
+        return cerrado
     data = _transicionar(root, request_id, "closed", **cierre)
     texto = despliegue.aviso(data["despliegue"])
     if texto:
