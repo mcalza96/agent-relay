@@ -184,7 +184,11 @@ os.kill(os.getpid(), signal.SIGTERM)
 
     def test_senal_queda_registrada_en_log_y_en_la_fila(self):
         pedido = self.encolo()
-        with mock.patch.object(gate_cola, "__file__", str(self.hijo)):
+        # Sin HEAD de skill (fail-open) el hijo corre desde `__file__`; con el
+        # HEAD real de la máquina correría desde una instantánea sin `hijo_senal.py`.
+        with mock.patch.object(gate_cola, "__file__", str(self.hijo)), \
+             mock.patch.object(gate_cola, "_HEAD_SKILL_IMPORT", None), \
+             mock.patch.object(gate_cola, "_head_skill_instalada", lambda: None):
             gate_cola.avanzar(self.gest)
         fila = next(p for p in gate_cola._leer(self.gest) if p["id"] == pedido["id"])
         self.assertIn("señal 15", fila.get("detalle", ""), fila)
