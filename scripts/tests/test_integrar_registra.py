@@ -208,7 +208,6 @@ class RegistroSinSuiteTest(Fixture):
              patch.object(dw_registro, "_cambia_matriz_harness", return_value=False), \
              patch.object(dw_registro, "_rechazo_congela", return_value=None), \
              patch.object(dw_registro, "_ancestor", return_value=True), \
-             patch.object(dw_registro, "_solapado_con_otro_pr", return_value=None), \
              patch.object(dw_registro, "_rojo_sin_fix", return_value=None), \
              patch("status.frenar", return_value=("ok", "")), \
              patch("gate_cola.encolar", return_value={"id": "G-9"}) as encola, \
