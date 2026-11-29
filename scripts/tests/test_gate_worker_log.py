@@ -202,7 +202,8 @@ def _arbol_import_roto(prueba) -> Path:
 class FalloDeCargaTest(unittest.TestCase):
     """El `_FailedTest` no se reparte: lo corre el padre y el JUnit nombra el módulo."""
 
-    def _rojo(self, resto, paquete):
+    def _motivo_rojo(self, resto, paquete) -> str:
+        """'' si el gate dio rojo nombrando el módulo; si no, el motivo del fallo."""
         junit = paquete.parent / "junit-roto.xml"
 
         class Procesos:
@@ -215,21 +216,24 @@ class FalloDeCargaTest(unittest.TestCase):
 
         with mock.patch.object(nucleo, "subprocess", Procesos):
             codigo = nucleo.correr(resto, str(junit), 2)
-        self.assertEqual(codigo, 1, "la carga rota debe dejar el gate en rojo")
-        self.assertTrue(junit.exists(), "el JUnit se escribe sin workers")
+        if codigo != 1:
+            return f"código {codigo}: la carga rota debe dejar el gate en rojo"
+        if not junit.exists():
+            return "el JUnit se escribe sin workers"
         texto = junit.read_text(encoding="utf-8")
-        self.assertIn('errors="1"', texto)
-        self.assertIn("unittest.loader._FailedTest", texto)
-        self.assertIn("test_import_roto_gw", texto)
-        self.assertIn("modulo_inexistente_gw4", texto)
+        for esperado in ('errors="1"', "unittest.loader._FailedTest",
+                         "test_import_roto_gw", "modulo_inexistente_gw4"):
+            if esperado not in texto:
+                return f"{esperado} no aparece en el JUnit"
+        return ""
 
     def test_discover_nombra_el_modulo_que_no_importa(self):
         paquete = _arbol_import_roto(self)
-        self._rojo(["discover", "-s", str(paquete)], paquete)
+        self.assertEqual(self._motivo_rojo(["discover", "-s", str(paquete)], paquete), "")
 
     def test_por_ruta_nombra_el_modulo_que_no_importa(self):
         paquete = _arbol_import_roto(self)
-        self._rojo([str(paquete / "test_import_roto_gw.py")], paquete)
+        self.assertEqual(self._motivo_rojo([str(paquete / "test_import_roto_gw.py")], paquete), "")
 
 
 def _importes_rotos(directorio: Path, raiz: Path) -> list:
