@@ -14,7 +14,7 @@ import subprocess
 import sys
 import time
 
-from core.paths import QUEUE_DIRNAME
+from core.paths import QUEUE_DIRNAME, script as _script
 import harness as puerto  # CIERRE: única fuente de la ruta de adapters
 
 
@@ -268,21 +268,27 @@ def _binding(root: str, project: str) -> str:
 LANZAR_DIR = QUEUE_DIRNAME   # alias local del directorio de la cola (dueño: core.paths)
 
 
-# LANZAR-POR-RUTA: un solo resolutor de `scripts/lanzar.py` por ruta. Vive aquí,
-# donde ya está LANZAR_DIR, y no importa lanzar al cargar el módulo: lanzar
-# importa inbox, que a su vez importa este núcleo. Ningún sitio resuelve el
-# lanzador por nombre desnudo (adapters/opencode/lanzar.py hace sombra).
+# LANZAR-POR-RUTA: un solo resolutor del lanzador por ruta. Vive aquí, donde
+# ya está LANZAR_DIR, y no importa lanzar al cargar el módulo: lanzar importa
+# inbox, que a su vez importa este núcleo. Ningún sitio resuelve el lanzador
+# por nombre desnudo (adapters/opencode/lanzar.py hace sombra).
 _LANZAR_NOMBRE = "_lanzar_nucleo_por_ruta"
 
 
 def lanzar_modulo():
-    """Devuelve SIEMPRE `scripts/lanzar.py`, por ruta, sin segunda copia.
+    """Devuelve SIEMPRE el lanzador canónico, por ruta, sin segunda copia.
+
+    La ruta la da `core.paths.script("lanzar")`: si `scripts/lanzar.py` ya es
+    un puente (`from core.bridge import alias; alias(__name__)`), apunta al
+    módulo movido. Cargar el puente bajo `_LANZAR_NOMBRE` hacia que `alias`
+    buscara ese nombre en la tabla de módulos y lanzara
+    `KeyError '_lanzar_nucleo_por_ruta'` (inundación del 29-11).
 
     Si `sys.modules["lanzar"]` ya es ese archivo se reusa (TICK-MODULO-UNICO:
     lanzar se registra a sí mismo al cargarse). Si no, se carga por ruta bajo
     nombre propio y se cachea; una sombra anterior en `sys.path` no interviene.
     """
-    objetivo = os.path.realpath(str(Path(__file__).resolve().parent.parent / "lanzar.py"))
+    objetivo = os.path.realpath(str(_script("lanzar")))
     for nombre in ("lanzar", _LANZAR_NOMBRE):
         modulo = sys.modules.get(nombre)
         if modulo is not None and os.path.realpath(getattr(modulo, "__file__", "") or "") == objetivo:

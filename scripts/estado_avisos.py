@@ -64,6 +64,9 @@ def objeto(texto: str, ticket: str | None = None, pr: int | None = None) -> str:
     return " ".join(limpio.split()) or "(sin objeto)"
 
 
+_objeto_de_texto = objeto  # alias: el parámetro `objeto=` de `anotar` no tapa la primitiva
+
+
 def clave(remitente: str, objeto_: str) -> str:
     """Clave única del aviso: emisor + objeto."""
     return f"{remitente}:{objeto_}"
@@ -84,15 +87,17 @@ def filas(root: str) -> list[dict]:
 
 
 def anotar(root: str, remitente: str, texto: str, *, ticket: str | None = None,
-           pr: int | None = None, ahora=None) -> str:
+           pr: int | None = None, objeto: str | None = None, ahora=None) -> str:
     """Anota el aviso. Una fila por clave; `desde` es del primer envío.
 
+    `objeto` declarado (por `ruteo.enviar`) tiene prioridad sobre el objeto
+    derivado del texto/ticket/PR: así dos textos distintos son el mismo hecho.
     Devuelve la clave. Reemitir dentro de la ventana actualiza `ultimo` y
     `texto` sin tocar `desde`; reemitir después de la ventana reinicia el
     episodio, para que la alarma sostenida vuelva a contar desde cero.
     """
     ts = _ts(ahora)
-    objeto_ = objeto(texto, ticket, pr)
+    objeto_ = objeto if objeto is not None else _objeto_de_texto(texto, ticket, pr)
     cl = clave(remitente, objeto_)
     destino = ruta(root)
     os.makedirs(os.path.dirname(destino), exist_ok=True)

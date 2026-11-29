@@ -15,6 +15,7 @@ import signal
 import subprocess
 import sys
 import time
+import traceback
 
 import despertar_nucleo as nucleo  # noqa: E402
 import gestion  # noqa: E402
@@ -41,34 +42,49 @@ def log(root: str, pm: str, what: str) -> None:
     nucleo.registrar(root, pm, what)
 
 def _notify_po_bloqueo(root: str, pm: str, msgs: list, reason: str) -> None:
-    """Una alerta por PM/mensaje. El lock cubre comprobar, entregar y marcar."""
+    """Un aviso de estado por PM. El lock cubre solo la marca de observación.
+
+    La alarma no es mensaje: `ruteo.enviar(clase="estado")` anota una fila por
+    clave `wake:bloqueo:<pm>` sin escribir en buzones ni despertar. El log es
+    registro de observación: se escribe ANTES de anotar para que una falla
+    posterior no repita la marca; la idempotencia la da la clave de estado.
+    """
     # Solo se escala lo que el PO puede resolver: el buzón de un PM sin sesión o atrasado. Ni el PO
     # (una alerta no genera otra sobre sí misma) ni buzones sin sesión opencode por diseño
     # (claude-code, pr-watch, devs ya cerrados): 2026-11-09..13 fueron 56 alertas de ruido.
     if pm == roles.po(root) or not pm_sessions.managed(pm):
         return
+    # Una alarma nunca es objeto de otra (incluye filas viejas ya en el buzón).
+    candidatos = [m for m in msgs if m.sender != "wake" and m.unread]
+    if not candidatos:
+        return
     with open(os.path.join(root, BLOQUEO_LOG), "a+", encoding="utf-8") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         f.seek(0)
         sent = {line.strip() for line in f}
-        for m in msgs:
+        for m in candidatos:
             key = f"{pm} {m.id}"
             if key in sent:
                 continue
-            try:
-                ruteo.enviar(root, "tecnico", "wake", f"[bloqueo] {pm} {m.id} {reason} ({m.sent}). "
-                             "Revisa su sesión o reasigna el mensaje.", pm=pm)
-            except Exception as e:
-                log(root, pm, f"bloqueo PO failed {m.id}: {e}")
-                continue  # un envío fallido sigue pendiente
             f.write(key + "\n")
             f.flush()
             sent.add(key)
+    ids = [m.id for m in candidatos]
+    antiguo = min((m.sent for m in candidatos), default="(ninguno)")
+    texto = (f"[bloqueo] {pm} {len(candidatos)} sin leer: {reason}; "
+             f"ids {', '.join(ids[:5])}; más antiguo {antiguo}")
+    try:
+        ruteo.enviar(root, "estado", "wake", texto, objeto=f"bloqueo:{pm}")
+    except Exception as e:
+        # Rastreabilidad del KeyError '_lanzar_nucleo_por_ruta' del 29-11: con
+        # traceback completo se ve el archivo y la línea que lo originan.
+        log(root, pm, f"bloqueo PO failed {pm}: {e}\n{traceback.format_exc()}")
 
 def _stale_bloqueos(root: str, pm: str, msgs: list) -> None:
     now = datetime.datetime.now().astimezone()
     limite = umbrales.leer(root)["bloqueo_stale_min"]
-    stale = [m for m in msgs if (inbox.age_hours(m.sent, now) or 0) * umbrales.MIN_POR_HORA > limite]
+    visibles = [m for m in msgs if m.sender != "wake" and m.unread]
+    stale = [m for m in visibles if (inbox.age_hours(m.sent, now) or 0) * umbrales.MIN_POR_HORA > limite]
     if stale:
         _notify_po_bloqueo(root, pm, stale, f"sin leer >{limite}min")
 
