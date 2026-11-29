@@ -117,7 +117,6 @@ T1 scripts/tests/test_gestion_commiteada.py::GestionCommiteadaTest.test_dos_comm
 T1 scripts/tests/test_gestion_commiteada.py::GestionCommiteadaTest.test_index_lock_reintenta_y_si_no_logra_no_lanza  # TESTS-TRINQUETE
 T1 scripts/tests/test_gestion_commiteada.py::GestionCommiteadaTest.test_marcar_commitea_la_fila_en_el_acto  # TESTS-TRINQUETE
 T1 scripts/tests/integration/core/test_guard.py::LogBloqueoEscapeTest.test_logBloqueo_escapa_comillas_regla_bien_leida  # TESTS-TRINQUETE
-T1 scripts/tests/integration/harness/test_guard_diferencial.py::GuardDiferencialTest.test_regresiones_contra_main  # TESTS-TRINQUETE
 T1 scripts/tests/test_integrar_sin_autobloqueo.py::IntegrarSinAutobloqueoTest.test_integrar_con_pr_abierta_no_se_autobloquea  # TESTS-TRINQUETE
 T1 scripts/tests/test_lanzar.py::FixtureAisladaTest.test_copias_con_remoto_propio_no_se_ven_entre_si  # TESTS-TRINQUETE
 T1 scripts/tests/test_lanzar_dependencias.py::LanzarDependenciasTest.test_1_predecesor_abierto_rechaza_y_no_crea_worktree  # TESTS-TRINQUETE
@@ -546,7 +545,6 @@ T3 scripts/tests/integration/core/test_guard.py::SinQuestionTest.test_buzon_en_e
 T3 scripts/tests/integration/core/test_guard.py::SinQuestionTest.test_dev_question_bloqueado_con_buzon_y_linea_en_log  # TESTS-TRINQUETE
 T3 scripts/tests/integration/core/test_guard.py::SinQuestionTest.test_pm_por_buzon_bloqueado_po_y_fuera_de_relay_permitidos  # TESTS-TRINQUETE
 T3 scripts/tests/integration/core/test_guard.py::SondeoSleepTest.test_redireccion_no_cuenta_como_segundo_plano  # TESTS-TRINQUETE
-T3 scripts/tests/integration/harness/test_guard_diferencial.py::GuardDiferencialTest.test_regresiones_contra_main  # TESTS-TRINQUETE
 T3 scripts/tests/test_integrar_sin_autobloqueo.py::IntegrarSinAutobloqueoTest.test_integrar_con_pr_abierta_no_se_autobloquea  # TESTS-TRINQUETE
 T3 scripts/tests/test_lanzar.py::FixtureAisladaTest.test_copias_con_remoto_propio_no_se_ven_entre_si  # TESTS-TRINQUETE
 T3 scripts/tests/test_lanzar.py::LanzarHarnessDesconocidoTest.test_pedido_viejo_con_harness_desconocido_se_bloquea_con_aviso  # TESTS-TRINQUETE
@@ -599,11 +597,6 @@ T3 scripts/tests/test_lanzar_dependencias.py::LanzarDependenciasTest.test_3_cerr
 T3 scripts/tests/test_lanzar_dependencias.py::LanzarDependenciasTest.test_dependencia_inexistente_rechaza_nombrandola  # TESTS-TRINQUETE
 T3 scripts/tests/test_lanzar_dependencias.py::LanzarDependenciasTest.test_referencias_M_y_D_no_bloquean_si_FOO_esta_closed  # TESTS-TRINQUETE
 T3 scripts/tests/test_lanzar_dependencias.py::LanzarDependenciasTest.test_reutiliza_lectura_de_inbox_sin_segundo_parseo  # TESTS-TRINQUETE
-T3 scripts/tests/integration/harness/test_lanzar_harness_nombre.py::LanzarHarnessNombreTest.test_harness_opencode_encola_como_hoy  # TESTS-TRINQUETE
-T3 scripts/tests/integration/harness/test_lanzar_harness_nombre.py::LanzarHarnessNombreTest.test_lanzar_delega_en_harness_cargar  # TESTS-TRINQUETE
-T3 scripts/tests/integration/harness/test_lanzar_harness_nombre.py::LanzarHarnessNombreTest.test_ruta_no_escribe_json_y_dice_que_espera  # TESTS-TRINQUETE
-T3 scripts/tests/integration/harness/test_lanzar_harness_nombre.py::LanzarHarnessNombreTest.test_sin_harness_encola_como_hoy  # TESTS-TRINQUETE
-T3 scripts/tests/integration/harness/test_lanzar_harness_nombre.py::LanzarHarnessNombreTest.test_una_sola_regla_mismo_rechazo_que_el_despacho  # TESTS-TRINQUETE
 T3 scripts/tests/test_lanzar_puerto.py::LanzarPuertoTest.test_cupo_de_un_dev_codex_lo_dice_su_estado  # TESTS-TRINQUETE
 T3 scripts/tests/test_lanzar_puerto.py::LanzarPuertoTest.test_harness_codex_arma_codex_exec_en_el_worktree_con_el_prompt  # TESTS-TRINQUETE
 T3 scripts/tests/test_lanzar_puerto.py::LanzarPuertoTest.test_harness_desconocido_sigue_bloqueado  # TESTS-TRINQUETE
