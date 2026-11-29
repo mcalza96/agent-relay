@@ -312,21 +312,18 @@ class InboxTest(unittest.TestCase):
         # Hermético como sus vecinos: la variable de entorno no participa en este candado.
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("AGENT_RELAY_BUZON", None)
-            self._ultima_lectura_gana()
-
-    def _ultima_lectura_gana(self):
-        inbox.send(self.root, "rev-a", "PO", '[aviso] one', T0)
-        inbox.send(self.root, "rev-b", "PO", '[aviso] x', T0)
-        db_path = os.path.join(self.tmp.name, "opencode.db")
-        make_opencode_db(db_path, [("ses-A", self.root, "rev-a", 1, None)])
-        self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-A", db_path=db_path), "rev-a")
-        add_read(db_path, "ses-A", self.root, "rev-b", 2)
-        self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-A", db_path=db_path), "rev-b")
-        # con comillas también resuelve, y con ruta relativa al directorio de la sesión
-        add_read(db_path, "ses-A", '"%s"' % self.root, "rev-a", 3)
-        self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-A", db_path=db_path), "rev-a")
-        add_read(db_path, "ses-A", "inbox", "rev-b", 4)
-        self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-A", db_path=db_path), "rev-b")
+            inbox.send(self.root, "rev-a", "PO", '[aviso] one', T0)
+            inbox.send(self.root, "rev-b", "PO", '[aviso] x', T0)
+            db_path = os.path.join(self.tmp.name, "opencode.db")
+            make_opencode_db(db_path, [("ses-A", self.root, "rev-a", 1, None)])
+            self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-A", db_path=db_path), "rev-a")
+            add_read(db_path, "ses-A", self.root, "rev-b", 2)
+            self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-A", db_path=db_path), "rev-b")
+            # con comillas también resuelve, y con ruta relativa al directorio de la sesión
+            add_read(db_path, "ses-A", '"%s"' % self.root, "rev-a", 3)
+            self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-A", db_path=db_path), "rev-a")
+            add_read(db_path, "ses-A", "inbox", "rev-b", 4)
+            self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-A", db_path=db_path), "rev-b")
 
     # Candado: una lectura de un buzón de OTRA raíz no cuenta para esta.
     def test_lectura_de_otra_raiz_no_cuenta(self):
