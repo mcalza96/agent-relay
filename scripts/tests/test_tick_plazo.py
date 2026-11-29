@@ -185,5 +185,80 @@ class LecturaAcotadaTest(unittest.TestCase):
             self.assertIsNone(adapter._is_session_failed("sid"))
 
 
+
+class RenuevaPlazoTest(unittest.TestCase):
+    """TICK-RENUEVA-PLAZO: el dueño que avanza renueva; uno ajeno no se pisa."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = os.path.join(self.tmp.name, "inbox")
+        os.makedirs(os.path.join(self.root, ".lanzar"), exist_ok=True)
+
+    def _arriendo(self):
+        return json.loads(Path(self.root, ".lanzar", tick_plazo.TICK_PLAZO).read_text())
+
+    def _adquirir(self, ahora, yo=222, plazo=10.0, es_vivo=lambda _p: True, muertos=None):
+        return tick_plazo.adquirir_tick(
+            self.root, avisar=lambda _m: None, tomar_flock=lambda: object(),
+            ahora=ahora, yo=yo, plazo_s=plazo, es_vivo=es_vivo,
+            matar=(muertos.append if muertos is not None else lambda _p: None))
+
+    def test_renovar_extiende_el_propio(self):
+        fin, _g = self._adquirir(100.0)
+        nuevo = tick_plazo.renovar_arriendo(self.root, [fin], yo=222, ahora=105.0, plazo_s=10.0)
+        self.assertEqual(nuevo, 115.0)
+        self.assertEqual(self._arriendo()["fin"], 115.0)
+        self.assertEqual(self._arriendo()["pid"], 222)
+
+    def test_renovado_no_se_releva_donde_antes_si(self):
+        fin, _g = self._adquirir(100.0)
+        tick_plazo.renovar_arriendo(self.root, [fin], yo=222, ahora=108.0, plazo_s=10.0)
+        muertos = []
+        # A los 112 s el plazo original (110) habría vencido; el renovado (118) no.
+        self.assertIsNone(self._adquirir(112.0, yo=333, muertos=muertos))
+        self.assertEqual(muertos, [])
+        self.assertEqual(self._arriendo()["pid"], 222)
+
+    def test_sin_renovar_se_releva(self):
+        self._adquirir(100.0)
+        muertos = []
+        self.assertIsNotNone(self._adquirir(112.0, yo=333, muertos=muertos))
+        self.assertEqual(muertos, [222])
+
+    def test_no_renueva_el_ajeno_tras_relevo(self):
+        fin, _g = self._adquirir(100.0)
+        self._adquirir(112.0, yo=333)
+        ref = [fin]
+        self.assertIsNone(tick_plazo.renovar_arriendo(self.root, ref, yo=222, ahora=113.0, plazo_s=10.0))
+        self.assertEqual(ref, [fin])
+        self.assertEqual(self._arriendo()["pid"], 333)
+
+    def test_tick_renueva_antes_de_cada_lanzamiento_y_suelta_el_ultimo(self):
+        renovados, borrados = [], []
+        lanzados = iter(["s1", "s2", None])
+        real = tick_plazo.renovar_arriendo
+
+        def renovar(root, arriendo, **kw):
+            renovados.append(arriendo[0])
+            arriendo[0] += 1.0
+            return arriendo[0]
+
+        def correr(_nombre, _root, trabajar, **_kw):
+            return trabajar()
+
+        with mock.patch.object(tick_plazo, "adquirir_tick", return_value=(50.0, None)), \
+                mock.patch.object(tick_plazo, "renovar_arriendo", side_effect=renovar), \
+                mock.patch.object(tick_plazo, "borrar_arriendo",
+                                  side_effect=lambda r, y, f: borrados.append(f)), \
+                mock.patch.object(lanzar, "_try_flock", return_value=mock.Mock()), \
+                mock.patch.object(lanzar, "lanzar_auto"), \
+                mock.patch.object(lanzar, "try_launch_one", side_effect=lambda *a, **k: next(lanzados)), \
+                mock.patch("consumidor.correr", side_effect=correr):
+            self.assertEqual(lanzar.tick(self.root), "s2")
+        self.assertIs(tick_plazo.renovar_arriendo, real)
+        self.assertEqual(renovados, [50.0, 51.0, 52.0])
+        self.assertEqual(borrados, [53.0])
+
 if __name__ == "__main__":
     unittest.main()

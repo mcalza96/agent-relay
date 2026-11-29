@@ -851,13 +851,12 @@ def tick(root: str, project: str | None = None) -> str | None:
     """El consumidor 'lanzar' corre bajo la primitiva; lo llaman CLI y fondo."""
     import consumidor
     os.makedirs(qdir_of(root), exist_ok=True)
-    # El arriendo es el plazo; el flock del consumidor se toma una sola vez.
     resultado = tick_plazo.adquirir_tick(
         root, avisar=lambda motivo: _tick_skip(root, motivo),
         tomar_flock=lambda: _try_flock(os.path.join(qdir_of(root), TICK_LOCK)))
     if resultado is None:
         return None
-    fin, guard = resultado
+    arriendo, guard = [resultado[0]], resultado[1]  # plazo renovable por paso; flock una vez
     try:
         sonda = _try_flock(_candado_path(root))  # M-1004: nunca re-adquiere
         if sonda is None:
@@ -873,6 +872,7 @@ def tick(root: str, project: str | None = None) -> str | None:
                 pass
             sid = None  # drena mientras haya cupo; sin esperar al dev
             while True:
+                tick_plazo.renovar_arriendo(root, arriendo)  # cada lanzamiento con plazo propio
                 nuevo = try_launch_one(root, project=project, cuota_vista=set())
                 if not nuevo:
                     return sid
@@ -886,7 +886,7 @@ def tick(root: str, project: str | None = None) -> str | None:
             ocupado="otro tick en curso",
             soltar=guard.close if guard is not None else None)
     finally:
-        tick_plazo.borrar_arriendo(root, os.getpid(), fin)
+        tick_plazo.borrar_arriendo(root, os.getpid(), arriendo[0])
         if guard is not None: guard.close()
 
 
