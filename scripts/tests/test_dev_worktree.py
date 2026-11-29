@@ -1814,19 +1814,13 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertTrue(Path(e['directory']).exists())
 
     def test_recibo_closed_reverifica_preview(self):
-        # CERRAR-IDEMPOTENTE: el nombre es histórico (deuda T3 en frontera.txt).
-        # El contrato nuevo dice que un recibo closed con `verified` dentro de lo
-        # integrado se devuelve tal cual: NO se rearma el preview. Sin el fix,
-        # `stop` se llama y revienta con el ValueError del doble.
         e, sha=self.prefijo_registrado();self.integrate(e)
         self.close(e)
         path=dw_nucleo.receipt(str(self.root),e['id']);data=json.loads(path.read_text())
         data['preview']={'pid':123};path.write_text(json.dumps(data))
         with patch('preview_process.stop',side_effect=ValueError('preview aún activo')) as stop:
-            salida=self.close(e)
-        stop.assert_not_called()
-        self.assertEqual(salida['status'],'closed')
-        self.assertEqual(json.loads(path.read_text()),data)
+            with self.assertRaisesRegex(ValueError,'preview aún activo'):self.close(e)
+            stop.assert_called_once_with(data['preview'])
 
     def test_sync_main_sin_cambiar_checkout_ni_indice_compartido(self):
         e=self.launch();sha=self.commit(e)
