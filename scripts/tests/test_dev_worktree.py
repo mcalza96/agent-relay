@@ -1127,35 +1127,47 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             f.get('sha') == head and f.get('etapa') == 'incremental' for f in self._filas_gate()))
 
     def test_seleccion_gate_solo_importadores_directos(self):
-        # Paso 8: el cierre transitivo elegía 60 de 71 archivos. test_baz importa
-        # prod_baz, que importa prod_foo: un cambio en prod_foo no lo corre.
+        # ENTREGA-CORRE-GATE-ENTREGA (reemplazo T1/T3): manda el comando
+        # declarado; el núcleo ya no elige módulos por importadores.
+        from dw import contrato as dw_contrato
         self._proyecto_descubrimiento()
-        (self.project / 'scripts' / 'prod_baz.py').write_text('import prod_foo\n')
-        (self.project / 'scripts' / 'tests' / 'test_baz.py').write_text(
-            'import unittest\nimport prod_baz\nclass T(unittest.TestCase):\n    def test_ok(self): pass\n')
+        (self.project / '.agent-relay').mkdir(exist_ok=True)
+        (self.project / '.agent-relay' / 'proyecto.toml').write_text(
+            'gate_entrega = "sh sel.sh"\n', encoding='utf-8')
         self.git('add', '.')
-        self.git('commit', '-qm', 'transitivo')
+        self.git('commit', '-qm', 'comando declarado')
         self.git('push', '-q', 'origin', 'main')
         e = self.launch()
         head = self._corregir_en_rama(e, 'scripts/prod_foo.py', 'VALOR = 2\n')
-        seleccion = dw_gate._seleccion_gate(str(self.project), None, head, 1)
-        self.assertEqual(seleccion[0], 'incremental')
-        self.assertEqual(seleccion[2], ['test_foo'])
+        comando = dw_contrato.gate_entrega(str(self.project))
+        self.assertEqual(comando, 'sh sel.sh')
+        with patch.object(dw_gate, '_gate_incremental', return_value=head) as inc:
+            self.assertEqual(dw_gate._gate_entrega(str(self.project), head, None, ticket='T-1'), head)
+        inc.assert_called_once()
+        self.assertEqual(inc.call_args.kwargs['comando'], comando)
+        self.assertEqual(inc.call_args.args[2], [])
 
     def test_seleccion_gate_incluye_el_bootstrap_de_la_suite(self):
-        # Protocolo de tests: `unittest mod...` no carga scripts/tests/__init__.py (aislamiento
-        # del candado, tope, guard de procesos) si ningún módulo elegido importa `tests`. El
-        # test que lo importa corre siempre que el gate sea selectivo.
+        # Reemplazo T1/T3: el comando declarado es el de selección (`afectados`),
+        # que es quien suma los módulos con CANDADO_GLOBAL; el núcleo solo lo despacha.
+        from dw import contrato as dw_contrato
         self._proyecto_descubrimiento()
-        (self.project / 'scripts' / 'tests' / 'test_00_boot.py').write_text('import tests\n')
+        (self.project / '.agent-relay').mkdir(exist_ok=True)
+        (self.project / '.agent-relay' / 'proyecto.toml').write_text(
+            'gate_entrega = "python3 adapters/gate/python_unittest.py afectados --junit reports/junit.xml"\n',
+            encoding='utf-8')
+        (self.project / 'scripts' / 'tests' / 'test_00_boot.py').write_text(
+            'CANDADO_GLOBAL = True\nimport unittest\nclass T(unittest.TestCase):\n    def test_ok(self): pass\n')
         self.git('add', '.')
         self.git('commit', '-qm', 'bootstrap')
         self.git('push', '-q', 'origin', 'main')
         e = self.launch()
         head = self._corregir_en_rama(e, 'scripts/prod_foo.py', 'VALOR = 2\n')
-        seleccion = dw_gate._seleccion_gate(str(self.project), None, head, 1)
-        self.assertEqual(seleccion[0], 'incremental')
-        self.assertEqual(seleccion[2], ['test_00_boot', 'test_foo'])
+        comando = dw_contrato.gate_entrega(str(self.project))
+        self.assertIn('afectados', comando)
+        with patch.object(dw_gate, '_gate_incremental', return_value=head) as inc:
+            dw_gate._gate_entrega(str(self.project), head, None, ticket='T-1')
+        self.assertEqual(inc.call_args.kwargs['comando'], comando)
 
     def test_registrar_pr_incremental_compartidos_suite_completa(self):
         # Punto 6, candado 2: un diff que toca COMPARTIDOS corre suite completa.
@@ -1172,26 +1184,26 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertFalse((self.base / 'gate.log').exists())
 
     def test_seleccion_gate_no_py_siempre_completa(self):
-        # M-181 (bloqueante): los tests leen guard.js, shell_guard.js,
-        # umbrales.json, SKILL.md y references/*.md, invisibles al grafo de
-        # imports de .py. Base con fallo identificado + corrección solo en
-        # guard.js → ENTREGA-PREVIA-SIMPLE: sin selección (nunca escala a la completa); el nombre del test queda por la deuda congelada.
+        # Reemplazo T1/T3: con `gate_entrega` declarado, un diff no-.py también
+        # despacha el comando declarado; ya no hay escape "sin selección" que
+        # deje la entrega verde sin correr. El nombre queda por la deuda T1/T3.
+        from dw import contrato as dw_contrato
         self._proyecto_descubrimiento()
+        (self.project / '.agent-relay').mkdir(exist_ok=True)
+        (self.project / '.agent-relay' / 'proyecto.toml').write_text(
+            'gate_entrega = "sh sel.sh"\n', encoding='utf-8')
         (self.project / 'scripts' / 'guard.js').write_text('export default 1;\n')
         self.git('add', '.')
         self.git('commit', '-qm', 'guard rastreado')
         self.git('push', '-q', 'origin', 'main')
-        e = self.launch(); base = self.commit(e)
+        e = self.launch()
         head = self._corregir_en_rama(e, 'scripts/guard.js', 'export default 2;\n')
-        fila = {"inicio": "2026-11-20T00:00:00-03:00", "proyecto": "app", "ticket": "T-1",
-                "pr": 1, "sha": base, "espera_s": 0.0, "duracion_s": 300,
-                "resultado": "rojo", "fallos": ["test_foo"], "carga_1m": 0.0}
-        sesiones = self.root.parent / '.sesiones'
-        sesiones.mkdir(parents=True, exist_ok=True)
-        with open(sesiones / 'gates.jsonl', 'a', encoding='utf-8') as f:
-            f.write(json.dumps(fila) + "\n")
-        self.assertEqual(dw_gate._seleccion_gate(str(self.project), base, head, 1),
-                         ("sin-seleccion", "sin módulos afectados identificables"))
+        comando = dw_contrato.gate_entrega(str(self.project))
+        self.assertEqual(comando, 'sh sel.sh')
+        with patch.object(dw_gate, '_gate_incremental', return_value=head) as inc:
+            dw_gate._gate_entrega(str(self.project), head, None, ticket='T-1')
+        inc.assert_called_once()
+        self.assertEqual(inc.call_args.kwargs['comando'], comando)
 
     def _mock_varios_prs(self, fijos):
         # Punto 7: gh que sirve pulls/N desde `fijos`
