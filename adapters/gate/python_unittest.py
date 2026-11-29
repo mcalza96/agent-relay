@@ -43,6 +43,10 @@ import tomllib
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+# El adapter se carga también por ruta (`dw.gate`), sin su directorio en el path.
+_DIRECTORIO = os.path.dirname(os.path.abspath(__file__))
+if _DIRECTORIO not in sys.path:
+    sys.path.insert(0, _DIRECTORIO)
 from python_parallel import _importar_paquete  # única primitiva de carga (PARALELO-PAQUETE)
 
 

@@ -47,6 +47,17 @@ resultado["dist_install"] = os.path.realpath(espec.origin) if espec and espec.or
 print(json.dumps(resultado))
 '''
 
+_RUTA_HIJO = r'''
+import importlib.util
+import json
+import sys
+
+espec = importlib.util.spec_from_file_location("gate_adapter", sys.argv[1])
+modulo = importlib.util.module_from_spec(espec)
+espec.loader.exec_module(modulo)
+print(json.dumps({"carga": hasattr(modulo, "_importar_paquete")}))
+'''
+
 
 @integracion
 @lento("un solo intérprete nuevo: comprueba la primitiva compartida y la sombra de dist")
@@ -60,6 +71,12 @@ class PaqueteDetectorSinSombraTest(unittest.TestCase):
         lineas = [linea for linea in cls.proceso.stdout.splitlines()
                   if linea.startswith("{")]
         cls.resultado = json.loads(lineas[-1]) if lineas else {}
+        cls.proceso_ruta = subprocess.run(
+            [sys.executable, "-c", _RUTA_HIJO, str(_NUCLEO / "python_unittest.py")],
+            cwd=str(_SCRIPTS),
+            env={"HOME": os.environ.get("HOME", ""), "PATH": os.environ.get("PATH", ""),
+                 "PYTHONPATH": str(_SCRIPTS)},
+            capture_output=True, text=True, timeout=60)
 
     def test_una_sola_primitiva(self):
         self.assertEqual(self.proceso.returncode, 0, self.proceso.stderr)
@@ -75,6 +92,10 @@ class PaqueteDetectorSinSombraTest(unittest.TestCase):
         self.assertFalse(self.resultado["dist_antes"], self.proceso.stderr)
         self.assertEqual(self.resultado["dist_install"],
                          str(_SCRIPTS / "dist" / "install.py"), self.proceso.stderr)
+
+    def test_adapter_cargado_por_ruta_encuentra_la_primitiva(self):
+        self.assertEqual(self.proceso_ruta.returncode, 0, self.proceso_ruta.stderr)
+        self.assertIn('"carga": true', self.proceso_ruta.stdout, self.proceso_ruta.stderr)
 
 
 if __name__ == "__main__":
