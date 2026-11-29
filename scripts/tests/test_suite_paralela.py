@@ -110,7 +110,9 @@ class RepartoTest(unittest.TestCase):
 
 class CargaWorkersTest(unittest.TestCase):
     def test_workers_es_min_4_y_p_cores_libres(self):
-        self.assertEqual(carga.workers(nucleos=4, carga={"carga_1m": 1.3}), 3)
+        # GATE-N-FIJO (OK del dueño 2026-11-29): la fila es en serie; la carga
+        # 1m incluye al gate anterior recién terminado y no debe restarse.
+        self.assertEqual(carga.workers(nucleos=4, carga={"carga_1m": 3.9}), 4)
         self.assertEqual(carga.workers(nucleos=8, carga={"carga_1m": 0.0}), 4)
 
     def test_workers_es_4_si_el_unico_trabajo_corriendo_es_el_que_pregunta(self):
@@ -118,8 +120,8 @@ class CargaWorkersTest(unittest.TestCase):
             self.assertEqual(carga.workers("/tmp/x/inbox", nucleos=8,
                                            carga={"carga_1m": 0.0}), 4)
 
-    def test_workers_es_1_si_no_quedan_nucleos(self):
-        self.assertEqual(carga.workers(nucleos=4, carga={"carga_1m": 4.0}), 1)
+    def test_workers_no_resta_la_carga_al_tope(self):
+        self.assertEqual(carga.workers(nucleos=4, carga={"carga_1m": 4.0}), 4)
 
 
 @integracion
