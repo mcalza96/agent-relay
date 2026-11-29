@@ -177,25 +177,29 @@ def _servicio_reiniciar(ejecutar=None, binario=None, env=None):
 servicio = _servicio_vivo
 reiniciar_servicio = _servicio_reiniciar
 
-def _relevos_acreditados(root: str) -> dict:
-    """{id_viejo: buzon} de relevos anotados en `.wakes.log`.
 
-    `pm_sessions.configure(..., replace=...)` deja `relevo <vieja> -> <nueva>`
-    firmado por el buzon; el registro ya solo trae el id nuevo. Son IDs
-    confiables (M-847): la pasada normal los incorpora sin leer historial.
-    """
+def _relevos_acreditados(root: str) -> dict:
+    """{id_viejo: buzon} de relevos en `.wakes.log` (WAKES-LOG-RELEVOS)."""
     out: dict = {}
+    candidatas = []
     try:
         with open(_nucleo().log_path(root), encoding="utf-8") as f:
             for line in f:
                 partes = line.split()
-                # `<fecha> <hora> <tz> <pm> relevo <vieja> -> <nueva>`
-                if (len(partes) >= 8 and _registro().managed(partes[3])
-                        and partes[4] == "relevo" and partes[6] == "->"):
-                    out[partes[5]] = partes[3]
+                # `<fecha> <hora> <tz> <pm> relevo <vieja> -> <nueva>`: forma primero.
+                if len(partes) >= 8 and partes[4] == "relevo" and partes[6] == "->":
+                    candidatas.append((partes[3], partes[5]))
     except OSError:
-        pass
+        return out
+    if candidatas:
+        managed = _registro().managed
+        pms = {pm for pm, _ in candidatas}
+        ok = {pm for pm in pms if managed(pm)}
+        for pm, vieja in candidatas:
+            if pm in ok:
+                out[vieja] = pm
     return out
+
 
 class Opencode(puerto.Harness):
     """Ejecuta el contrato contra la base y el CLI de opencode."""
