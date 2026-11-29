@@ -59,20 +59,6 @@ class GateCacheTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(self.mergea(e)["status"], "closed")
         self.assertEqual(self.corridas(), [self.main_remoto()])  # una sola vez, en mergear, sobre F
 
-    def test_head_cambiado_corre_gate_de_nuevo(self):
-        """El paso de gate de mergear (_al_dia) corre el gate si el head cambió; si el árbol
-        ya está verde, reutiliza la caché."""
-        e = self.launch()
-        sha1 = self.commit(e)
-        dw_entrega.deliver(str(self.root), e["id"], sha1, e["directory"])
-        self.register_pr(e, sha1)
-        self.assertEqual(self.corridas(), [])
-        sha2 = self.commit(e, "segunda")
-        dw_cierre._al_dia(str(self.project), 1, sha2)
-        self.assertEqual(self.corridas(), [sha2])
-        dw_cierre._al_dia(str(self.project), 1, sha2)
-        self.assertEqual(self.corridas(), [sha2])
-
     def test_registrar_pr_por_linea_corre_el_gate_una_vez(self):
         self.abrir_linea()
         e1, _ = self.entregar_en_linea("T-1--PM-test--001")

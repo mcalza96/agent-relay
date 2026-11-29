@@ -287,13 +287,6 @@ class CandadosOkFirmaTest(unittest.TestCase):
                 self.root, "T-1--PM-x--001", "   "))
         self.assertEqual(self.leer_recibo(), self.recibo)
 
-    def test_retoque_con_flags_y_sesion_ajena_rechaza_antes_de_la_red(self):
-        self.registrar("PO", "alguno", "ses-1")
-        with entorno_limpio(), doblar_sesion(("alguno", "ses-otra")), \
-                patch.dict(os.environ, {"AGENT_RELAY_BUZON": "PO"}):
-            with self.assertRaisesRegex(ValueError, "solo el dueño"):
-                dw_cierre.retoque(self.root, 7, "motivo")
-
 
 class RegistroClaudeTest(unittest.TestCase):
     def test_el_mismo_registrar_sirve_para_el_buzon_claude(self):

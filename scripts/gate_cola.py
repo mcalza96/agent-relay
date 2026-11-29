@@ -168,50 +168,6 @@ def _despertar(gestion: str) -> None:
     drenaje_fondo.despertar(gestion)
 
 
-class _RegatePendiente(Exception):
-    """El regate debe correr en la cola: lo convierten mergear/_mergear_linea.
-
-    Lleva la decision frozen (base_g, causa, detalle, main, revisado). La
-    levanta `_merge_pr` (dw.cierre); el camino del PM la convierte en pedido
-    encolado y el worker corre el regate en linea (con `_pedido`).
-    """
-
-    def __init__(self, base_g: str, causa: str, detalle: str, main: str, revisado: str):
-        super().__init__(f"regate pendiente ({causa}: {detalle})")
-        self.base_g = base_g
-        self.causa = causa
-        self.detalle = detalle
-        self.main = main
-        self.revisado = revisado
-
-
-def _encolar_regate(entry: dict, pendiente: _RegatePendiente, *, root: str, db_path: str,
-                    candados_ok: str | None, merge_auto: bool, head: str | None,
-                    pr: int, linea: str | None = None,
-                    request_id: str | None = None) -> dict:
-    """Encola el regate pendiente y devuelve el recibo en espera (punto 4).
-
-    Lo llaman mergear/_mergear_linea al atrapar `_RegatePendiente`: el worker
-    completa el merge en el mismo punto, sin otra ronda PO-PM.
-    """
-    import focus
-    from dw.nucleo import _ruta_ticket
-    pedido = encolar(
-        entry["project"], sha=pendiente.revisado, tipo="merge",
-        ticket=entry.get("ticket"), pr=pr,
-        clase=focus.clase_ticket(_ruta_ticket(entry)), quien=entry.get("pm"),
-        etapa="regate", gate_base=pendiente.main, root=root, db_path=db_path,
-        candados_ok=candados_ok, merge_auto=merge_auto, head=head,
-        origen={"linea": linea, "pr": pr} if linea is not None
-        else {"request_id": request_id, "pr": pr})
-    if linea is not None:
-        return {"status": "gate-encolado", "gate_pedido": pedido["id"],
-                "pr": pr, "linea": linea, "pr_head": pendiente.revisado}
-    return {"id": request_id, "status": "gate-encolado",
-            "gate_pedido": pedido["id"], "pr": pr,
-            "pr_head": pendiente.revisado}
-
-
 def _reclamar(gestion: str) -> dict | None:
     """El primer encolado por prioridad pasa a corriendo (atomico)."""
     with _bloqueo(gestion):

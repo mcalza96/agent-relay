@@ -74,7 +74,7 @@ class CandadosBasePrTest(unittest.TestCase):
         git(repo, "-c", "user.name=t", "-c", "user.email=t@t",
             "merge", "-q", "-m", "sync con main", "main")
         head = git(repo, "rev-parse", "HEAD")
-        g = base  # lo que recibía `_candados_borrados` (vía `_via_sin_regate`)
+        g = base  # lo que recibía `_candados_borrados` (el camino de mergear)
         vieja = candados.removed_net(repo, g, head)
         self.assertEqual([(p, linea) for _, p, linea in vieja],
                          [("lib/a.test.ts", VIEJA)])

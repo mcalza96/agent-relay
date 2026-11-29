@@ -31,8 +31,7 @@ def _m_p_compartidos(project: str, m_desde: str, m_hasta: str,
     """(M, P, tocados): chokepoint de la regla M ∩ P = ∅ (ROJO-REUSO).
 
     M = archivos que cambió main entre sus dos puntos; P = los del PR entre
-    los suyos; tocados = COMPARTIDOS ∩ (M ∪ P), ordenados. La llaman los dos:
-    `_via_sin_regate` exige además que tocados esté vacío; el reúso del
+    los suyos; tocados = COMPARTIDOS ∩ (M ∪ P), ordenados. El reúso del
     rojo-sin-fix ignora ese tercer conjunto (el rojo acotado no lee la
     config del gate: corre el comando del contrato).
     """

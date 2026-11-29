@@ -134,7 +134,7 @@ class RojoSinFixTest(unittest.TestCase):
 @salta_en_rapido
 class SinRojoSubcomandoTest(unittest.TestCase):
     """Candado QTEST-4-R2 (técnica claude M-1168): `--sin-rojo` existe en el subcomando
-    real `mergear --pr` (retoque) y llega a `_al_dia`/`_rojo_sin_fix`.
+    real `mergear --pr` (retoque) y llega a `_rojo_sin_fix`.
 
     El hueco era que solo el test unitario pasaba el flag a la función: el error lo
     sugería pero ningún subcomando lo definía. Estos tests invocan `dw.main(argv)` con
@@ -192,7 +192,6 @@ class SinRojoSubcomandoTest(unittest.TestCase):
                             "headRefOid": head, "additions": 1})
         with patch.object(pr_watch, "_gh", return_value=vista), \
                 patch.object(dw_cierre, "_merge_pr", return_value="0" * 40), \
-                patch.object(dw_cierre, "sync_main"), \
                 patch.object(despliegue, "estado", return_value={"estado": "simulado"}):
             fuera, error = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(fuera), contextlib.redirect_stderr(error):

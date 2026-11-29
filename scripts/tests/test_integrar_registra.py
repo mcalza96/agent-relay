@@ -11,8 +11,7 @@ Todo con dobles salvo el worktree de la línea, que sale de `worktree_fixture`
 `git`, `_ancestor`, `_entry`, `_idle`, `line`, `_commit`, `_pr_abierta_de_linea`,
 `_pr_sigue_abierta`, `register_pr`, `pr_watch`, `despliegue`, `inbox.launch_lock`
 y las demás funciones de registro son falsas; reales son `integrate`,
-`_pr_abierta_de_linea` y `_via_sin_regate` (lectura de
-gates.jsonl y scrum-gate-verde en archivos).
+`_pr_abierta_de_linea` (lectura de gates.jsonl y scrum-gate-verde en archivos).
 """
 import contextlib
 import json
@@ -117,18 +116,6 @@ class Fixture(unittest.TestCase):
         return falso
 
 
-class ViaSinRegateTest(Fixture):
-    def test_gate_sha_generalizado_encuentra_la_base_de_la_entrega(self):
-        self._fila_entrega(COMMIT)  # entrega verde con G
-        with patch.object(dw_gate, "git", side_effect=self._git_gate()), \
-             patch.object(dw_gate, "_ancestor", return_value=True):
-            self.assertEqual(
-                dw_gate._via_sin_regate(self.project, 7, HEAD, MAIN, gate_sha=COMMIT),
-                (True, MB, ""))
-            # sin gate_sha se mira el head (sin fila): sin-gate, como en mergear
-            self.assertEqual(dw_gate._via_sin_regate(self.project, 7, HEAD, MAIN)[0], False)
-
-
 class GateBaseEntregaTest(Fixture):
     # R3 — gate_base es el merge-base que la entrega contiene, no el tip de main.
 
@@ -138,7 +125,6 @@ class GateBaseEntregaTest(Fixture):
         entrega = next(f for f in filas if f.get("etapa") == "entrega")
         self.assertEqual(entrega["gate_base"], MB)
         self.assertNotEqual(entrega["gate_base"], G)
-        self.assertEqual(dw_gate._gate_base_de(self.project, 7, COMMIT), MB)
 
 
 class IntegrarRegistraTest(Fixture):

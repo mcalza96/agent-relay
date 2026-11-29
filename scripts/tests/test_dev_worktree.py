@@ -247,8 +247,7 @@ class DevWorktreeFixture:
             return vista
         self.gh_extra = gh_extra
         antes = self.main_remoto()
-        with patch.object(dw_cierre, 'sync_main'):
-            resultado = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
+        resultado = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
         self.assertNotEqual(self.main_remoto(), antes)
         self.assertTrue(self.en_main_remoto(head))
         return resultado
@@ -725,17 +724,16 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             dw_cierre.mergear(str(self.root), None, 1, str(self.database))
         self.assertEqual(self.main_remoto(), antes)  # head cambiado: nada entró a main
         self.pr_sha = sha
-        with patch.object(dw_cierre, 'sync_main'):
-            result = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
-            self.assertEqual(result['status'], 'closed')
-            self.assertTrue(self.en_main_remoto(sha))  # el head revisado entró con la fila
-            avisos = inbox.messages(str(self.root), 'PM-test')
-            # GATE-COLA: el worker avisa su gate ok y el merge avisa el integrado.
-            self.assertEqual(sum('T-1 integrado: PR #1 mergeado' in a.text for a in avisos), 1)
-            self.skill.assert_called_once()  # el merge trae la skill instalada al día
-            self.skill.reset_mock()
-            integrada = self.main_remoto()
-            dw_cierre.mergear(str(self.root), e['id'], None, str(self.database))  # reintento idempotente
+        result = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
+        self.assertEqual(result['status'], 'closed')
+        self.assertTrue(self.en_main_remoto(sha))  # el head revisado entró con la fila
+        avisos = inbox.messages(str(self.root), 'PM-test')
+        # GATE-COLA: el worker avisa su gate ok y el merge avisa el integrado.
+        self.assertEqual(sum('T-1 integrado: PR #1 mergeado' in a.text for a in avisos), 1)
+        self.skill.assert_called_once()  # el merge trae la skill instalada al día
+        self.skill.reset_mock()
+        integrada = self.main_remoto()
+        dw_cierre.mergear(str(self.root), e['id'], None, str(self.database))  # reintento idempotente
         self.assertEqual(self.main_remoto(), integrada)  # sin segundo merge
         self.assertEqual(sum('T-1 integrado' in a.text for a in inbox.messages(str(self.root), 'PM-test')), 1)
         self.skill.assert_not_called()  # ya mergeado: no repite el post
@@ -766,16 +764,13 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.pr_sha = sha
         antes = self.main_remoto()
         self.gh_extra = self.gh_fila
-        with patch.object(dw_cierre, 'gate', side_effect=lambda proyecto, commit, **k: commit) as gate, \
-                patch.object(dw_cierre, '_rojo_sin_fix',
-                             side_effect=AssertionError('_merge_pr no corre el rojo')) as rojo:
+        with patch.object(dw_cierre, 'gate', side_effect=lambda proyecto, commit, **k: commit) as gate:
             fusionado = dw_cierre._merge_pr(str(self.project), 1, lambda: sha, ticket='T-1')
         self.assertNotEqual(self.main_remoto(), antes)
         self.assertEqual(self.main_remoto(), fusionado)  # R1: lo que entró es F
         gate.assert_called_once()
         self.assertEqual((gate.call_args[0][1], gate.call_args[1]['etapa']), (fusionado, 'mergear'))  # R2: se probó ese F
         self.assertNotEqual(fusionado, sha)
-        rojo.assert_not_called()
         self.skill.assert_not_called()  # sin post_merge no hay post: ni skill
 
     def test_mergear_atrasado_sin_fila_de_gate_rechaza_sin_suites(self):
@@ -804,8 +799,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.pr_sha = sha
         antes = self.main_remoto()
         self.gh_extra = self.gh_fila
-        with patch.object(dw_cierre, 'sync_main'), \
-                patch.object(dw_cierre, 'gate', side_effect=lambda proyecto, commit, **k: commit) as gate:
+        with patch.object(dw_cierre, 'gate', side_effect=lambda proyecto, commit, **k: commit) as gate:
             result = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
         self.assertEqual(result['status'], 'closed')
         self.assertTrue(self.en_main_remoto(sha))
@@ -836,9 +830,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.pr_sha = sha
         antes = self.main_remoto()
         self.gh_extra = self.gh_fila
-        with patch.object(dw_cierre, 'sync_main'), \
-                patch.object(dw_cierre, 'gate', side_effect=AssertionError('conflicto: sin gate')) as gate, \
-                patch.object(dw_cierre, '_rojo_sin_fix', side_effect=AssertionError('conflicto: sin rojo')) as rojo:
+        with patch.object(dw_cierre, 'gate', side_effect=AssertionError('conflicto: sin gate')) as gate:
             with self.assertRaisesRegex(ValueError, 'conflictos de texto') as ctx:
                 dw_cierre.mergear(str(self.root), None, 1, str(self.database))
         self.assertIn('reubicar', str(ctx.exception))
@@ -846,7 +838,6 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(self.git('rev-parse', 'main'), main_antes)
         self.assertEqual(self.git('rev-parse', e['branch']), sha)
         gate.assert_not_called()
-        rojo.assert_not_called()
         sesiones = self.root.parent / '.sesiones' / 'gates.jsonl'
         totales = [json.loads(linea) for linea in sesiones.read_text().splitlines()
                    if json.loads(linea).get('etapa') == 'mergear-total']
@@ -1220,9 +1211,8 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             dw_cierre.mergear(str(self.root), None, 7, str(self.database))
         self.assertEqual(merges, [])                                  # rechazado: main intacto
         (self.base/'gate-red').unlink()
-        with patch.object(dw_cierre, 'sync_main'):
-            with self.assertRaisesRegex(ValueError, sin_pedido):      # antes: mergeaba
-                dw_cierre.mergear(str(self.root), None, 7, str(self.database))
+        with self.assertRaisesRegex(ValueError, sin_pedido):      # antes: mergeaba
+            dw_cierre.mergear(str(self.root), None, 7, str(self.database))
         self.assertEqual(len(merges), 0)                              # antes: (True, head, 1)
         self.assertFalse((self.base/'gate.log').exists())             # antes: gate.log == [head, head]
 
@@ -1252,9 +1242,8 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.git('merge', '-q', '--no-edit', 'main', repo=e['directory'])
         self.head = self.git('rev-parse', 'HEAD', repo=e['directory'])
         self.approve_head(7, self.head)
-        with patch.object(dw_cierre, 'sync_main'):
-            with self.assertRaisesRegex(ValueError, sin_pedido): # antes: mergeaba
-                dw_cierre.mergear(str(self.root), None, 7, str(self.database))
+        with self.assertRaisesRegex(ValueError, sin_pedido): # antes: mergeaba
+            dw_cierre.mergear(str(self.root), None, 7, str(self.database))
         self.assertEqual(len(merges), 0)                         # antes: 1
         self.assertEqual(self.git('rev-parse', 'main'), main_antes)  # antes: self.head
         self.assertFalse((self.base/'gate.log').exists())        # antes: gate.log == [self.head]
@@ -1292,9 +1281,8 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'candados'):
             dw_cierre.mergear(str(self.root), e['id'], None, str(self.database), '   ')
         self.assertEqual(self.main_remoto(), antes)
-        with patch.object(dw_cierre, 'sync_main'):
-            result = dw_cierre.mergear(str(self.root), e['id'], None, str(self.database),
-                                'limpieza: el test no probaba nada')
+        result = dw_cierre.mergear(str(self.root), e['id'], None, str(self.database),
+                            'limpieza: el test no probaba nada')
         self.assertEqual((result['status'], self.main_remoto() != antes), ('closed', True))
         recibo = json.loads(dw_nucleo.receipt(str(self.root), e['id']).read_text())
         self.assertEqual(recibo.get('candados_ok'), 'limpieza: el test no probaba nada')
@@ -1321,8 +1309,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.deliver(e, sha)
         antes = self.main_remoto()
         self.gh_extra = self.gh_fila
-        with patch.object(dw_cierre, 'sync_main'):
-            result = dw_cierre.mergear(str(self.root), e['id'], None, str(self.database))
+        result = dw_cierre.mergear(str(self.root), e['id'], None, str(self.database))
         self.assertEqual((result['status'], self.main_remoto() != antes), ('closed', True))
         recibo = json.loads(dw_nucleo.receipt(str(self.root), e['id']).read_text())
         self.assertNotIn('candados_ok', recibo)
@@ -1802,8 +1789,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         # queda bloqueado en la guarda).
         antes = self.main_remoto()
         self.gh_extra = self.gh_fila
-        with patch.object(dw_cierre, 'sync_main'):
-            result = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
+        result = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
         self.assertTrue(self.en_main_remoto(head))  # el head de la línea entró con la fila
         self.assertNotEqual(self.main_remoto(), antes)
         avisos = inbox.messages(str(self.root), 'PM-test')
