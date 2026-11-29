@@ -775,7 +775,9 @@ def _post_capas(textos, plan, pares):
     texto = textos.get("scripts/capas.txt")
     if texto is None:
         return
-    viejos = {p.vieja for p in pares} | {p.vieja.split("/")[-1][:-3] for p in pares}
+    viejos = set()
+    for par in pares:
+        viejos.update((par.vieja, par.vieja[len("scripts/"):], par.viejo))
     for numero, linea in enumerate(texto.splitlines(), 1):
         for viejo in viejos:
             if viejo in linea:

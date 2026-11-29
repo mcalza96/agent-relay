@@ -163,6 +163,11 @@ class ReglasM(unittest.TestCase):
         self.assertEqual(reglas(p, "M11"), [])
         self.assertEqual(p.textos["scripts/capas.txt"], "gate_cola -> core\n")
 
+    def test_m11_no_confunde_paquete_nuevo_con_nombre_viejo(self):
+        p = plan({DVIEJA: "X = 1\n",
+                  "scripts/capas.txt": "core/receipt_contract -> gate/runner\n"})
+        self.assertEqual(pendientes(p, "M11"), [])
+
 
 class Detecciones(unittest.TestCase):
     """Cada D falla en duro salvo decisión en el manifiesto."""
