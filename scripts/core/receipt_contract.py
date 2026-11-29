@@ -56,6 +56,13 @@ RUTA_CONFIG = ".agent-relay/proyecto.toml"
 RUTA_RESERVA = ".scrum.toml"
 NOMBRES = (RUTA_CONFIG, RUTA_RESERVA)
 
+# PREVIEW-SOLO-UI R3: la config versionada se lee una sola vez por proceso y
+# (proyecto, ref). `ui()` se consulta en cada registración de la PR; releer el
+# mismo ref agotaba el presupuesto de git del re-registro. Se memoriza también
+# el None de «sin config en el ref» (sigue cayendo al árbol); un TOML roto
+# propaga antes de llegar al caché.
+_CONFIG_DE_REF: dict[tuple[str, str], dict | None] = {}
+
 # GATE-NUCLEO: los nombres del ecosistema viven en el contrato (frontera con
 # el adapter), nunca en los archivos del núcleo del gate.
 HARNESS = "harness.py"
@@ -180,20 +187,72 @@ def precios(proyecto):
     return tabla if isinstance(tabla, dict) else {}
 
 
-def ui(proyecto):
-    """¿Tiene UI el proyecto (`ui = false|true`)? None si no lo declara.
+def _config_de_ref(proyecto, git, ref):
+    """Config versionada en `ref`, con la precedencia de `leer`; None si git falla.
 
-    MERGE-PREVIEW-DECLARADO: una sola fuente, leída aquí con el mismo parser
-    que el resto de la configuración. Sin declaración no se asume nada (el
-    lector del PR cae al recibo, fail closed); un valor que no es booleano se
-    rechaza en vez de convertirse en «sin UI».
+    PREVIEW-SOLO-UI: el merge rige por lo que dice origin/main, no por el
+    árbol de trabajo de un checkout que nadie sincroniza. Lee solo las dos
+    rutas de NOMBRES por la primitiva de git que ya usa el núcleo; un archivo
+    ausente en el ref se salta. TOML roto sí se propaga: no se disfraza de
+    «sin configuración» para caer al árbol. R3: el resultado se memoriza por
+    (proyecto, ref) en el proceso para que el re-registro no repita los dos
+    `git show` de cada `ui()`.
     """
-    valor = leer(proyecto).get("ui")
+    clave = (str(proyecto), str(ref))
+    if clave in _CONFIG_DE_REF:
+        return _CONFIG_DE_REF[clave]
+    leidos = {}
+    for nombre in NOMBRES:
+        try:
+            texto = git(proyecto, "show", f"{ref}:{nombre}")
+        except (ValueError, OSError):
+            continue
+        actual = tomllib.loads(texto)
+        tabla = actual.get(TABLA_PROYECTO)
+        leidos[nombre] = {**tabla, **actual} if isinstance(tabla, dict) else actual
+    config = leidos.get(RUTA_CONFIG)
+    reserva = leidos.get(RUTA_RESERVA)
+    if config is None:
+        resultado = reserva
+    elif reserva is None:
+        resultado = config
+    else:
+        resultado = _fusionar(reserva, config)
+    _CONFIG_DE_REF[clave] = resultado
+    return resultado
+
+
+def ui(proyecto):
+    """Declaración de UI: True, False, lista de globs o None (fail closed).
+
+    MERGE-PREVIEW-DECLARADO y PREVIEW-SOLO-UI: una sola fuente, leída con el
+    mismo parser que el resto de la configuración. Manda la config de
+    origin/main (misma precedencia que `leer`); si git no puede leerla (no es
+    repo, sin ref) se cae al árbol de trabajo como antes. Sin declaración no
+    se asume nada; `ui = false` es sin UI y una lista no vacía de globs pide
+    revisar el diff de la PR. Cualquier otro valor se rechaza.
+
+    El git se toma del mismo puerto que ya usa `comando_rojo` (`dw.gate.git`):
+    sin arista nueva en capas.txt, sin imports por cadena y sin cambiar la
+    firma pública de `ui`.
+    """
+    from . import main as refmain
+    from dw import gate as puerto
+    # Mismo guard que `_patch_id`: sin `.git` no hay ref que consultar y se
+    # lee el árbol como hoy, sin lanzar un git inútil.
+    datos = (_config_de_ref(proyecto, puerto.git, refmain.REF)
+             if (Path(proyecto) / ".git").exists() else None)
+    if datos is None:
+        datos = leer(proyecto)
+    valor = datos.get("ui")
     if valor is None:
         return None
-    if not isinstance(valor, bool):
-        raise ValueError(f"ui debe ser true o false: {valor!r}")
-    return valor
+    if isinstance(valor, bool):
+        return valor
+    if isinstance(valor, list) and valor and all(
+            isinstance(g, str) and g for g in valor):
+        return valor
+    raise ValueError(f"ui debe ser true, false o una lista no vacía de globs: {valor!r}")
 
 
 def estado_declarada(valores):
