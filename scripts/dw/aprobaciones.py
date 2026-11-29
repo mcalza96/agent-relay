@@ -4,6 +4,7 @@ from __future__ import annotations
 from core import main as refmain
 from datetime import datetime, timezone
 import contextlib
+import fnmatch
 import io
 import json
 import os
@@ -80,38 +81,76 @@ def _ticket_pide_preview(root: str, datos: dict) -> bool:
     return False
 
 
-def _ui_de_pr(root: str, pr: int) -> bool | None:
-    """¿Tiene UI este PR? None si no hay entrega registrada que lo diga.
+def _ui_en_diff(globs, datos) -> bool:
+    """¿Algún archivo de `base...pr_head` calza con un glob declarado?
 
-    MERGE-PREVIEW-DECLARADO: `.scrum.toml` declara `ui` una vez por proyecto y
-    lo lee `contrato`. Con `ui = false` no hay UI salvo que el ticket pida
-    `preview: si`; con `ui = true` o sin declarar rige el recibo como siempre
-    (clave `preview` ausente o real son UI, fail closed). `--sin-preview`
-    sigue siendo solo la clave vacía del recibo, ahora redundante en los
-    proyectos que ya declararon `ui = false`.
+    PREVIEW-SOLO-UI: `ui = ["app/**"]` define «frontend» por el diff de la PR,
+    con rutas relativas al repo. Sin head o sin git se decide fail closed.
+    """
+    from .nucleo import git
+    head = datos.get("pr_head")
+    if not head:
+        return True
+    base = datos.get("base") or refmain.REMOTO
+    try:
+        salida = git(datos.get("project") or "", "diff", "--name-only",
+                     f"{base}...{head}")
+    except (ValueError, OSError):
+        return True
+    rutas = [linea.strip() for linea in salida.splitlines() if linea.strip()]
+    return any(fnmatch.fnmatch(ruta, globo) for globo in globs for ruta in rutas)
+
+
+def _ui_de_recibo(root, datos, contrato) -> bool | None:
+    """Único predicado de UI sobre un recibo; None si ese recibo no decide."""
+    proyecto = datos.get("project")
+    declarado = contrato.ui(proyecto) if proyecto else None
+    if declarado is False:
+        return _ticket_pide_preview(root, datos)
+    if isinstance(declarado, list):
+        return _ticket_pide_preview(root, datos) or _ui_en_diff(declarado, datos)
+    if "preview" not in datos or datos["preview"]:
+        return True
+    return None
+
+
+def ui_de_pr(root: str, pr: int, *, datos: dict | None = None) -> bool | None:
+    """Única regla de UI de una PR: la usan firmas, merge y avisos.
+
+    None si no hay entrega registrada que lo diga. `datos` permite pasar el
+    recibo ya leído (la puerta de merge lo tiene en la mano) sin reabrirlo ni
+    duplicar el predicado. La declaración del proyecto la resuelve `contrato`
+    desde origin/main; con `ui = false` no hay UI salvo `preview: si` en el
+    ticket, con globs manda el diff y con `ui = true` o sin declarar rige el
+    recibo como siempre (fail closed). `--sin-preview` sigue siendo la clave
+    vacía del recibo, redundante ya en los proyectos sin UI.
     """
     from . import contrato
     from .nucleo import receipt
     from .registro import _pedidos_de_pr
+    if datos is not None:
+        return _ui_de_recibo(root, datos, contrato) is True
     encontrado = False
     for pedido in _pedidos_de_pr(root, pr):
         ruta = receipt(root, pedido)
         if not ruta.is_file():
             continue
         try:
-            datos = json.loads(ruta.read_text(encoding="utf-8"))
+            leido = json.loads(ruta.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             continue
-        if datos.get("pr") != pr:
+        if leido.get("pr") != pr:
             continue
         encontrado = True
-        proyecto = datos.get("project")
-        declarado = contrato.ui(proyecto) if proyecto else None
-        if declarado is False:
-            return _ticket_pide_preview(root, datos)
-        if "preview" not in datos or datos["preview"]:
-            return True
+        ui = _ui_de_recibo(root, leido, contrato)
+        if ui is not None:
+            return ui
     return False if encontrado else None
+
+
+# Alias privado: el nombre público es `ui_de_pr`; los llamadores viejos siguen
+# pasando por la misma función, no por una segunda copia del predicado.
+_ui_de_pr = ui_de_pr
 
 
 def _identidad(base: str | os.PathLike | None = None) -> frozenset[str]:
