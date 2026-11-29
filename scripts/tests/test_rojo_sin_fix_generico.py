@@ -22,10 +22,11 @@ sys.path.insert(0, str(_AQUI))
 sys.path.insert(0, str(_AQUI.parent))
 from integracion import salta_en_rapido  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 # El proceso del gate puede traer un `gestion` viejo (sin los lectores) y los
 # fixtures usan stubs: cargo el del árbol por ruta, sin depender del orden.
-_espec = importlib.util.spec_from_file_location("gestion", _AQUI.parent / "gestion.py")
+_espec = importlib.util.spec_from_file_location("gestion", script("gestion"))
 gestion = importlib.util.module_from_spec(_espec)
 _espec.loader.exec_module(gestion)
 

@@ -21,6 +21,7 @@ from worktree_fixture import lento
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 import install
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 SKILL = str(Path(__file__).resolve().parents[4])
 
@@ -72,7 +73,7 @@ for (const name of ['inbox', 'guard']) {
             corre_node(temp, code, env)
             result = corre_imports_checkout(project, env)
             self.assertIn(str(Path(SKILL, 'scripts/inbox.py')), result.stdout)
-            self.assertIn(str(Path(SKILL, 'scripts/gestion.py')), result.stdout)
+            self.assertIn(str(Path(SKILL, os.path.relpath(script("gestion"), SKILL))), result.stdout)
             # Una copia que vuelve a aparecer debe fallar, aunque la función sea idéntica.
             path = project/'.opencode/plugin/inbox.js'
             path.write_text(Path(SKILL, 'adapters/opencode/inbox.js').read_text())

@@ -29,6 +29,7 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "../../adapters/claude"))
 import inbox  # noqa: E402
 import umbrales  # noqa: E402
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 from dw import contrato  # noqa: E402
 
 # Candado global: mira toda la suite o todo el árbol; el gate incremental lo corre siempre.
@@ -41,6 +42,7 @@ sys.modules["wake_claude_umbrales"] = wake_claude
 _spec.loader.exec_module(wake_claude)
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+UMBRALES_PY = script("umbrales")
 # El candado recorre todo scripts/ y adapters/ (GATE): un tope como
 # `TOPE_GATE = 900` vivia en dev_worktree.py y la lista corta LECTORES no
 # lo veia. Fuera del candado: umbrales.py (el archivo unico) y los tests
@@ -102,7 +104,9 @@ class UmbralesTest(unittest.TestCase):
                     dirnames[:] = []
                     continue
                 for nombre in sorted(filenames):
-                    if not nombre.endswith(".py") or nombre in ("umbrales.py",):
+                    if not nombre.endswith(".py"):
+                        continue
+                    if os.path.abspath(os.path.join(dirpath, nombre)) == os.path.abspath(UMBRALES_PY):
                         continue
                     rel = os.path.relpath(os.path.join(dirpath, nombre), RAIZ)
                     with open(os.path.join(RAIZ, rel), encoding="utf-8") as f:

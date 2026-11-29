@@ -28,6 +28,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import consumidor  # noqa: E402
+from core.paths import script  # noqa: E402 -- nombre real del módulo movido
 import drenaje_fondo  # noqa: E402
 import gestion  # noqa: E402
 import harness  # noqa: E402
@@ -135,7 +136,7 @@ class RaizAbsolutaConsumidorTest(unittest.TestCase):
                 continue
             if "consumidor.asegurar(" in ruta.read_text(encoding="utf-8"):
                 puertas.add(ruta.name)
-        self.assertEqual(puertas, {"proyectos.py", "drenaje_fondo.py"})
+        self.assertEqual(puertas, {script("proyectos").name, "drenaje_fondo.py"})
 
 
 if __name__ == "__main__":
