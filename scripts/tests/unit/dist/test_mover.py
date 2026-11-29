@@ -204,6 +204,13 @@ class Detecciones(unittest.TestCase):
                                              'mock.patch("gate_cola.X")\n'})
         self.assertEqual(len(pendientes(q, "D5")), 1)
 
+    def test_d5_file_como_dato_solo_sobre_modulo_del_manifiesto(self):
+        p = plan({VIEJA: "X = 1\n",
+                  "scripts/tests/test_x.py":
+                      'mock.patch.object(gate_cola, "__file__", RUTA)\n'
+                      'mock.patch.object(otro, "__file__", RUTA)\n'})
+        self.assertEqual(len(pendientes(p, "D5")), 1)
+
     def test_d5_llamada_con_funcion_compuesta_no_explota(self):
         # Regresión: `_dotted` de una función lambda/expresión es None.
         p = plan({VIEJA: "X = 1\n",

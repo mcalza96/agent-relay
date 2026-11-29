@@ -193,6 +193,7 @@ class Contexto:
     mapa_nombres: dict = field(default_factory=dict)
     rutas_viejas: tuple = ()
     nombres_viejos: tuple = ()
+    claves: tuple = ()
     necesita_paths: bool = False
 
     def offset(self, nodo):
@@ -449,13 +450,30 @@ def _constante(nodo, ctx, padre):
         if ruta_vieja in valor and valor != ruta_vieja:
             _pendiente(ctx, nodo, "D2", f'"{valor}"')
             return
-    # D5 — __file__ como dato y nombre pelado en comparación/assert
-    if valor == "__file__":
+    # D5 — "__file__" como dato sobre un módulo del manifiesto, no cualquier texto
+    if valor == "__file__" and _archivo_de_manifiesto(padre, ctx):
         _pendiente(ctx, nodo, "D5", '"__file__"')
         return
     if valor in ctx.nombres_viejos and _en_assert_o_comparacion(padre):
         if not _bajo_mock_patch(nodo, ctx):
             _pendiente(ctx, nodo, "D5", f'"{valor}"')
+
+
+def _archivo_de_manifiesto(padre, ctx):
+    """¿El `"__file__"` se usa sobre un módulo del paquete (mock.patch, setattr)?"""
+    if not isinstance(padre, ast.Call):
+        return False
+    if not ("mock.patch" in (_dotted(padre.func) or "") or
+            (isinstance(padre.func, ast.Name) and padre.func.id in ("setattr", "getattr"))):
+        return False
+    if not padre.args:
+        return False
+    objetivo = padre.args[0]
+    if isinstance(objetivo, ast.Name):
+        return objetivo.id in ctx.bindings or objetivo.id in ctx.claves
+    if isinstance(objetivo, ast.Attribute):
+        return _dotted(objetivo) in ctx.claves
+    return False
 
 
 def _en_assert_o_comparacion(padre):
@@ -516,6 +534,18 @@ def _import(nodo, ctx, padre):
         _pendiente(ctx, nodo, "D5", _segmento(ctx.texto, nodo))
 
 
+def _ruta_armada_relevante(ctx, nodo):
+    """Aviso solo si la ruta armada puede esconder un nombre del paquete."""
+    segmento = _segmento(ctx.texto, nodo)
+    if not any(isinstance(p, ast.Constant) and isinstance(p.value, str) and ".py" in p.value
+               for p in nodo.values):
+        return False
+    if ctx.movido:
+        return True
+    return ctx.es_test and any(clave.split(".")[-1] + ".py" in segmento
+                               for clave in ctx.claves)
+
+
 def _recorrer(nodo, ctx, padre=None):
     if _regla_expr(nodo, ctx, padre):
         return
@@ -523,7 +553,7 @@ def _recorrer(nodo, ctx, padre=None):
         _constante(nodo, ctx, padre)
     elif isinstance(nodo, ast.Attribute) and nodo.attr in ("__name__", "__module__") \
             and isinstance(nodo.value, ast.Name) \
-            and (nodo.value.id in ctx.bindings or nodo.value.id in ctx.tabla):
+            and (nodo.value.id in ctx.bindings or nodo.value.id in ctx.claves):
         _pendiente(ctx, nodo, "D5", _segmento(ctx.texto, nodo))
     elif isinstance(nodo, ast.Attribute) and ctx.movido and _dotted(nodo) == "sys.modules":
         _pendiente(ctx, nodo, "D5", _segmento(ctx.texto, nodo))
@@ -535,9 +565,7 @@ def _recorrer(nodo, ctx, padre=None):
             _pendiente(ctx, nodo, "D4", _segmento(ctx.texto, nodo))
     elif isinstance(nodo, (ast.Import, ast.ImportFrom)):
         _import(nodo, ctx, padre)
-    elif isinstance(nodo, ast.JoinedStr) and any(
-            isinstance(p, ast.Constant) and isinstance(p.value, str) and ".py" in p.value
-            for p in nodo.values):
+    elif isinstance(nodo, ast.JoinedStr) and _ruta_armada_relevante(ctx, nodo):
         _aviso(ctx, nodo, "AVISO-RUTA", _segmento(ctx.texto, nodo))
     for hijo in ast.iter_child_nodes(nodo):
         _recorrer(hijo, ctx, nodo)
@@ -664,7 +692,7 @@ def _procesar(ctx, resultado):
         return
     ctx.offs = _offsets(ctx.texto)
     ctx.docstrings = _docstrings(ctx.arbol)
-    ctx.bindings = _bindings(ctx.arbol, ctx.tabla, ctx.es_dw)
+    ctx.bindings = _bindings(ctx.arbol, {c: ctx.tabla[c] for c in ctx.claves}, ctx.es_dw)
     _recorrer(ctx.arbol, ctx)
     # D7 — __file__ sin clasificar
     if ctx.movido:
@@ -817,6 +845,7 @@ def planificar(textos, paquete, decisiones=None, nombre_main=None,
         nombres_viejos.append(par.viejo.split(".")[-1])
     rutas_viejas = tuple(sorted(set(rutas_viejas), key=len, reverse=True))
     nombres_viejos = tuple(sorted(set(nombres_viejos)))
+    claves = tuple(p.viejo for p in plan.pares)
 
     implicados, lineas_ciclo = _ciclos(tabla, textos)
     por_mover = {p.vieja: p for p in plan.pares if p.estado == "a"}
@@ -841,7 +870,7 @@ def planificar(textos, paquete, decisiones=None, nombre_main=None,
                        nombre_main=nombre_main, movido=True, viejo=par.viejo,
                        es_dw="." in par.viejo, mapa_rutas=mapa_rutas,
                        mapa_nombres=mapa_nombres, rutas_viejas=rutas_viejas,
-                       nombres_viejos=nombres_viejos)
+                       nombres_viejos=nombres_viejos, claves=claves)
         _procesar(ctx, resultado)
         resultado[par.vieja] = puente
         resultado[par.nueva] = _aplicar(texto, plan.ediciones, par.vieja)
@@ -856,7 +885,7 @@ def planificar(textos, paquete, decisiones=None, nombre_main=None,
                        tabla=tabla, pares=plan.pares, decisiones=decisiones,
                        nombre_main=nombre_main, es_test="/tests/" in ruta,
                        mapa_rutas=mapa_rutas, mapa_nombres=mapa_nombres,
-                       rutas_viejas=rutas_viejas, nombres_viejos=nombres_viejos)
+                       rutas_viejas=rutas_viejas, nombres_viejos=nombres_viejos, claves=claves)
         if ruta.endswith(".py"):
             _procesar(ctx, resultado)
 
