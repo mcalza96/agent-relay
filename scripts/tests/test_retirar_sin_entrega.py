@@ -189,8 +189,11 @@ class DescartarSinReciboTest(_BaseTemporal):
         self._recibo().write_text(json.dumps({"id": self.ID, "status": "lanzado",
                                               "session": "ses_x"}))
         with mock.patch.object(dw_entrega, "abort", wraps=dw_entrega.abort) as abort:
-            resultado = dw_cierre.descartar(
-                self.root, self.ID, "detenido antes de entregar", "db")
+            try:
+                resultado = dw_cierre.descartar(
+                    self.root, self.ID, "detenido antes de entregar", "db")
+            except ValueError as e:
+                self.fail(f"sin fix: {e}")
         abort.assert_called_once_with(self.root, self.ID, "detenido antes de entregar", "db")
         self.assertEqual((resultado["status"], resultado["motivo"]),
                          ("descartado", "detenido antes de entregar"))
