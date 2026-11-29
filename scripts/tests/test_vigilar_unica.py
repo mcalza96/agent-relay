@@ -6,10 +6,13 @@ que corre en `--reap`.
 """
 import os
 import re
+import sys
 import unittest
 
 HERE = os.path.dirname(__file__)
 RAIZ = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, os.path.join(RAIZ, "scripts"))
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 NOMBRES = ("barrer_forms_colgados", "reap_borrados")
 
 
@@ -38,7 +41,7 @@ class VigilarUnicaTest(unittest.TestCase):
 
     def test_el_reap_llama_al_ciclo_del_nucleo(self):
         # El CLI público pasó al núcleo (P10); el reap vive en `relay wake`.
-        fuente = _fuente("scripts/wake.py")
+        fuente = _fuente(str(script("wake")))
         self.assertIn("vigilar.ciclo(", fuente)
         self.assertLess(fuente.index("_reap_try_lock"), fuente.index("vigilar.ciclo("))
 

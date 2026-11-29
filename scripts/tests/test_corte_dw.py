@@ -20,6 +20,7 @@ SCRIPTS = AQUI.parent
 sys.path.insert(0, str(SCRIPTS))
 
 import dev_worktree as _dw  # noqa: E402 -- solo para inspeccionar su superficie
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 # Candado global: mira toda la suite o todo el árbol; el gate incremental lo corre siempre.
 CANDADO_GLOBAL = True
@@ -32,7 +33,7 @@ PUENTE = {"prepare", "metadata", "lane", "SOLO_LECTURA", "close_sin_merge_comman
 
 
 def superficie_dev_worktree():
-    arbol = ast.parse((SCRIPTS / "dev_worktree.py").read_text())
+    arbol = ast.parse(script("dev_worktree").read_text(encoding="utf-8"))
     definidos, importados = set(), {}
     for nodo in arbol.body:
         if isinstance(nodo, (ast.FunctionDef, ast.AsyncDef if False else ast.FunctionDef,

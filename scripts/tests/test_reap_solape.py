@@ -23,8 +23,9 @@ from unittest.mock import patch
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import importlib.util  # noqa: E402
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 # P10: se prueba el Reap del nucleo (el adapter solo delega en `relay wake`).
-_spec_wake = importlib.util.spec_from_file_location("wake_nucleo_cli", os.path.join(HERE, "..", "wake.py"))
+_spec_wake = importlib.util.spec_from_file_location("wake_nucleo_cli", str(script("wake")))
 wake = importlib.util.module_from_spec(_spec_wake)
 sys.modules["wake_nucleo_cli"] = wake
 _spec_wake.loader.exec_module(wake)

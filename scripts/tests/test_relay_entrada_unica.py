@@ -36,6 +36,7 @@ RAIZ = SCRIPTS.parent
 sys.path.insert(0, str(SCRIPTS))
 import relay  # noqa: E402
 from core.bridge import destino_de, es_puente  # noqa: E402
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 # Candado global: mira toda la suite o todo el árbol; el gate incremental lo corre siempre.
 CANDADO_GLOBAL = True
@@ -235,7 +236,7 @@ class EntradaUnicaTest(unittest.TestCase):
         self.assertLessEqual(len(llamadas), 2, f"_fuentes se llamó {len(llamadas)} veces")
 
     def test_sin_tabla_de_modulos_a_mano(self):
-        fuente = (SCRIPTS / "relay.py").read_text(encoding="utf-8")
+        fuente = script("relay").read_text(encoding="utf-8")
         for mod in sorted(p.stem for p in SCRIPTS.glob("*.py") if p.stem != "relay"):
             with self.subTest(modulo=mod):
                 self.assertIsNone(re.search(rf"['\"]{mod}['\"]", fuente),
