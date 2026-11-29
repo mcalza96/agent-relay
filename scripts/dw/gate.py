@@ -283,6 +283,18 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
     return tip
 
 
+def _env_gate(project: str, tip: str, gate_base: str | None = None) -> dict:
+    """GATE_BASE/GATE_HEAD del comando declarado: un solo punto para entrega y regate."""
+    base = gate_base or os.environ.get("GATE_BASE")
+    if not base:
+        try:
+            base = git(project, "merge-base", refmain.REF, tip)
+        except ValueError:
+            base = None
+    return {**({"GATE_BASE": base} if base else {}),
+            "GATE_HEAD": os.environ.get("GATE_HEAD") or tip}
+
+
 def _verificar_gate(project: str, tip: str, fases=None, gate_base: str | None = None,
                     etapa: str | None = None):
     """(codigo, politica, salida): corre el gate y devuelve la salida combinada.
@@ -304,15 +316,7 @@ def _verificar_gate(project: str, tip: str, fases=None, gate_base: str | None = 
     entrega = contrato.gate_entrega(project) if etapa != _ETAPA_MERGEAR else None
     if entrega:
         comando = entrega
-        base = gate_base or os.environ.get("GATE_BASE")
-        if not base:
-            try:
-                base = git(project, "merge-base", refmain.REF, tip)
-            except ValueError:
-                base = None
-        if base:
-            extra["GATE_BASE"] = base
-        extra["GATE_HEAD"] = os.environ.get("GATE_HEAD") or tip
+        extra.update(_env_gate(project, tip, gate_base))
     if comando is None:
         verifier = Path(project) / "scripts/verificar-commit.sh"
         if not verifier.is_file():
@@ -373,32 +377,23 @@ def _comando_incremental(comando, modulos):
     return _seleccion._comando_incremental(comando, modulos) if _seleccion else None
 
 
-def _imports_de(texto):
-    return _seleccion._imports_de(texto) if _seleccion else set()
-
-
 def _stems_globales(project, revs, solo_tests_bajo=None):
     _adapter_chokepoint()
     return _seleccion._stems_globales(project, revs, solo_tests_bajo) if _seleccion else set()
 
 
-def _modulos_afectados(project, base, head, dirdesc, escalar=True):
+def _modulos_afectados(project, base, head, dirdesc):
+    """Selección del adapter: nunca escala (SUITE-AL-MERGEAR corre la completa)."""
     _adapter_chokepoint()
     if not _seleccion:
         return (None, "sin adapter")
-    if escalar:
-        return _seleccion._modulos_afectados(project, base, head, dirdesc)
-    return _seleccion._modulos_afectados(project, base, head, dirdesc, escalar=False)
+    return _seleccion._modulos_afectados(project, base, head, dirdesc)
 
 
 def _seleccion_gate(project: str, base: str | None, head: str, pr: int | None = None) -> tuple:
-    """("incremental", desde, modulos) o ("sin-seleccion", motivo): la previa de la entrega.
+    """("incremental", desde, modulos) o ("sin-seleccion", motivo), contra el destino.
 
-    Corre solo los tests que importan lo que cambió respecto del destino (más
-    los tests cambiados). Nunca escala: un diff que toca COMPARTIDOS o archivos que no son Python
-    también elige por importadores. Sin selección posible no hay tests que
-    correr; la completa la corre `mergear` sobre la fusión. `base` es el destino
-    de la entrega: medir contra main traía todos los tickets ya integrados en la línea.
+    Solo para el camino histórico sin `gate_entrega` (deuda, ver reporte); nunca escala.
     """
     import gestion
     forma = _forma_descubrimiento(gestion.gate(project))
@@ -409,7 +404,7 @@ def _seleccion_gate(project: str, base: str | None, head: str, pr: int | None = 
         desde = git(project, "merge-base", base or MAIN, head)
     except ValueError:
         return ("sin-seleccion", "sin merge-base con el destino en local")
-    modulos, motivo = _modulos_afectados(project, desde, head, forma[2], escalar=False)
+    modulos, motivo = _modulos_afectados(project, desde, head, forma[2])
     if not modulos:
         return ("sin-seleccion", motivo or "sin módulos afectados identificables")
     return ("incremental", desde, modulos)
@@ -417,14 +412,11 @@ def _seleccion_gate(project: str, base: str | None, head: str, pr: int | None = 
 
 def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: str | None = None,
                        pr: int | None = None, gate_base: str | None = None, clase: str = "mejora", espera: float = 0.0,
-                       sha_dev: str | None = None) -> str:
-    """Gate incremental de la entrega: solo `modulos`, nunca escala a la completa.
+                       sha_dev: str | None = None, comando: str | None = None) -> str:
+    """Corre `comando` (el declarado o el reescrito) en el camino único.
 
-    Corre solo `modulos`; si pasa, fila `ok-incremental` con `sha`/`tree`/
-    `base`/`modulos`, si no rojo incremental. No marca la caché verde por
-    árbol (ver `gate()`): el verde del árbol se reserva a la suite completa,
-    así el registro siempre corre completa aunque el árbol ya pasó incremental.
-    Sin JUnit la fila trae `modulos`.
+    Fila `entrega` con el comando declarado, `incremental` en el camino viejo.
+    No marca el verde del árbol: se reserva a la suite completa (ver `gate()`).
     """
     import gestion
     import shlex
@@ -433,13 +425,21 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
     tree = git(project, "rev-parse", f"{tip}^{{tree}}")
     if _verdes(project, tree):
         return tip  # mismo árbol ya verde: no se re-corre
-    comando = gestion.gate(project)
-    reescrito = _comando_incremental(comando, modulos)
-    if reescrito is None:
-        print("[gate-incremental] gate no reescribible al correr: sin selección, la completa corre al mergear")
-        return tip
-    argv, dirdesc = reescrito
-    print(f"[gate-incremental] base {base[:12]}: {' '.join(modulos)}")
+    declarado = comando is not None
+    extra = _env_gate(project, tip, gate_base) if declarado else {}
+    if declarado:
+        print(f"[gate-entrega] comando declarado: {comando}")
+    else:
+        # Camino histórico sin `gate_entrega`: solo para proyectos sin migrar (deuda, ver reporte).
+        reescrito = _comando_incremental(gestion.gate(project), modulos)
+        if reescrito is None:
+            print("[gate-incremental] gate no reescribible al correr: sin selección, la completa corre al mergear")
+            return tip
+        argv, dirdesc = reescrito
+        comando = shlex.join(argv)
+        anterior = os.environ.get(_contrato.CLAVE_RUTA)
+        extra[_contrato.CLAVE_RUTA] = dirdesc + (os.pathsep + anterior if anterior else "")
+        print(f"[gate-incremental] base {base[:12]}: {' '.join(modulos)}")
     inicio = datetime.now().astimezone().isoformat(timespec="seconds")
     try:
         carga = round(os.getloadavg()[0], 2)
@@ -447,14 +447,14 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
         carga = None
     t0 = time.monotonic()
     resultado, fallos, salida, politica = "rojo", None, "", None
-    anterior = os.environ.get(_contrato.CLAVE_RUTA)
     fila = {
         "inicio": inicio,
         "proyecto": os.path.basename(os.path.abspath(project)),
         "ticket": ticket, "pr": pr, "clase": clase,
         "sha": tip, "tree": tree,
-        "etapa": "incremental", "base": base, "modulos": modulos,
-        "gate_base": gate_base,
+        "etapa": "entrega" if declarado else "incremental",
+        "base": base, "modulos": modulos,
+        "comando": comando, "gate_base": gate_base,
         **({"sha_dev": sha_dev} if sha_dev else {}),
         "espera_s": round(espera, 2),
         "duracion_s": 0, "salida_por_hilo": True,
@@ -464,8 +464,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
     relativo = contrato.junit(project)
     try:
         codigo, salida, politica = _tres(_correr_en_temporal(
-            project, tip, shlex.join(argv),
-            extra_env={_contrato.CLAVE_RUTA: dirdesc + (os.pathsep + anterior if anterior else "")},
+            project, tip, comando, extra_env=extra,
             despues=(lambda temporal: _leer_junit(temporal, relativo, project)) if relativo else None))
         if salida:
             sys.stdout.write(salida)
@@ -504,19 +503,31 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
 def _gate_entrega(project: str, head: str, base: str | None, ticket: str | None = None,
                   pr: int | None = None, gate_base: str | None = None, clase: str = "mejora", espera: float = 0.0,
                   sha_dev: str | None = None) -> str:
-    """Previa de la entrega: solo la selección sobre el commit del dev, tal cual.
+    """Corre el `gate_entrega` declarado sin saber de módulos: Python, jest, da lo mismo.
 
-    Sin fusión con main, sin escalar a la completa, sin veredictos en el libro
-    ni rojos heredados: verde da recibo y el rojo nombra los tests que fallan.
+    Sin comando, guard histórico para proyectos sin migrar (deuda en el reporte).
     """
+    from . import contrato
+    comando = contrato.gate_entrega(project)
+    comun = dict(ticket=ticket, pr=pr, gate_base=gate_base, clase=clase,
+                 espera=espera, sha_dev=sha_dev)
+    if comando is not None:
+        return _gate_incremental(project, head, [], base, comando=comando, **comun)
     seleccion = _seleccion_gate(project, base, head, pr)
     if seleccion[0] != "incremental":
         print(f"[gate-seleccion] sin selección ({seleccion[1]}): la completa corre al mergear")
+        _registrar_gate(project, {
+            "inicio": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "proyecto": os.path.basename(os.path.abspath(project)),
+            "ticket": ticket, "pr": pr, "clase": clase, "sha": _commit(project, head),
+            "tree": git(project, "rev-parse", f"{head}^{{tree}}"),
+            "etapa": "entrega", "modo": "incremental", "resultado": "ok",
+            "tests": None, "fallos": [], "motivo": "sin gate_entrega",
+            **({"gate_base": gate_base} if gate_base else {}), **({"sha_dev": sha_dev} if sha_dev else {})})
         return head
     _, base_sha, modulos = seleccion
     print(f"[gate-seleccion] incremental sobre {base_sha[:12]}: {' '.join(modulos)}")
-    return _gate_incremental(project, head, modulos, base_sha, ticket=ticket, pr=pr, gate_base=gate_base,
-                             clase=clase, espera=espera, sha_dev=sha_dev)
+    return _gate_incremental(project, head, modulos, base_sha, **comun)
 
 
 # POLITICA-TESTS §2 (v1 solo avisa): el gate puede declarar un JUnit

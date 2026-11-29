@@ -73,6 +73,8 @@ def avanzar(root: str, entry: dict, data: dict) -> None:
     try:
         pr, sha = abrir_pr.asegurar(root, linea or data["id"])
         registro.register_pr(root, data["id"], pr, sha, via_linea=bool(linea))
+    except nucleo.Espera:
+        raise  # el motor la guarda como espera; el envoltorio no le borra el tipo
     except ValueError as exc:
         if linea:
             raise
@@ -82,4 +84,5 @@ def avanzar(root: str, entry: dict, data: dict) -> None:
         raise ValueError(
             f"{exc} Si main avanzó con conflicto, reubica el pedido {data['id']} "
             f"en su worktree con `{relay.cita('dev_worktree', 'reubicar', root, '--pedido', data['id'])}`; "
-            "si la fusión es limpia, no reubiques") from exc
+            "si la fusión es limpia, no reubiques. Tras reubicar, el motor empuja y "
+            "re-registra solo: no corras registrar-pr") from exc

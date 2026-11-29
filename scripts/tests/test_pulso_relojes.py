@@ -32,6 +32,7 @@ import estilo       # noqa: E402
 import panel        # noqa: E402
 import pulso        # noqa: E402
 import registros    # noqa: E402
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 import umbrales     # noqa: E402
 from test_panel import AbridorContado  # noqa: E402
 
@@ -82,7 +83,7 @@ class RegistroTest(unittest.TestCase):
         self.assertEqual(umbrales.POR_DEFECTO["kick_intervalo_s"], 300)
 
     def test_barrido_no_guarda_su_propia_copia_del_intervalo(self):
-        fuente = os.path.join(RAIZ, "barrido.py")
+        fuente = str(script("barrido"))
         arbol = ast.parse(open(fuente, encoding="utf-8").read())
         nombres = {n.targets[0].id for n in ast.walk(arbol)
                    if isinstance(n, ast.Assign) and len(n.targets) == 1

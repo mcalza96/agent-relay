@@ -14,6 +14,7 @@ import importlib
 import importlib.util
 import pkgutil
 import sys
+import time
 
 import consumidor
 import proyectos
@@ -23,6 +24,9 @@ import ruteo
 
 PREFIJO = "motor_"
 CLAVE = "motor"
+ESPACIADO_S = 60
+TOPE_TRANSITORIO = 3
+REVISION_MERGE_S = 600
 
 
 def encendido(proyecto: str) -> bool:
@@ -76,6 +80,42 @@ def _excepcion(root: str, entry: dict, data: dict, regla: str, motivo: str) -> b
     return True
 
 
+def _viva(root: str, numero) -> bool:
+    """¿Sigue viva la PR bloqueante? Recibo `delivered` con ese `pr`, sin `gh`."""
+    return any(dato.get("pr") == numero and dato.get("status") == "delivered"
+               for _pid, dato, _ruta in nucleo.recibos(root))
+
+
+def _aplazar(root: str, entry: dict, data: dict, regla: str, exc, ahora: float) -> bool:
+    """Guarda la espera en el recibo; solo `_excepcion` avisa, al agotar el tope."""
+    previa = data.get("espera") or {}
+    repetida = (previa.get("tipo") == exc.tipo and previa.get("de") == exc.de
+                and previa.get("commit") == data.get("commit"))
+    desde = previa.get("desde", ahora) if repetida else ahora
+    intentos = int(previa.get("intentos", 0)) + 1 if repetida else 1
+    if exc.tipo == "transitorio":
+        if intentos > TOPE_TRANSITORIO:
+            transicionar(root, data["id"], None, _quitar=("espera",))
+            cuando = time.strftime("%H:%M", time.localtime(desde))
+            return _excepcion(root, entry, data, regla,
+                              f"fallo transitorio tras {intentos} intentos desde {cuando}: {exc}")
+        proximo = ahora + ESPACIADO_S * 2 ** (intentos - 1)
+    else:
+        proximo = ahora + REVISION_MERGE_S
+    espera = {"regla": regla, "motivo": str(exc), "commit": data.get("commit"),
+              "tipo": exc.tipo, "de": exc.de, "desde": desde,
+              "intentos": intentos, "proximo": proximo}
+    transicionar(root, data["id"], None, espera=espera)
+    data["espera"] = espera
+    if exc.tipo == "merge" and not repetida:
+        ticket = entry.get("ticket") or data["id"]
+        ruteo.enviar(root, "estado", "motor",
+                     f"{ticket} espera el merge de la PR #{exc.de} (solapan archivos); "
+                     "el motor re-registra solo al entrar",
+                     ticket=ticket, objeto=data["id"])
+    return True
+
+
 def _espera(root: str, entry: dict, data: dict, regla: str, motivo: str,
             salida: bool = False) -> bool:
     """Deja el motivo en el recibo; avisa una vez si el hecho no tiene salida automática.
@@ -115,7 +155,7 @@ def _fallo(root: str, entry: dict, data: dict, regla: str, fase: str, exc: Excep
 def avanzar(root: str, directorio: str | None = None) -> bool:
     """Una pasada: True si cambió algún recibo. Idempotente."""
     activas = reglas(directorio)
-    avance, vistos = False, {}
+    avance, vistos, ahora = False, {}, time.time()
     for _pid, data, _path in nucleo.recibos(root):
         proyecto = data.get("project")
         if data.get("status") in nucleo.FINAL or not proyecto or data.get("retenido"):
@@ -130,11 +170,22 @@ def avanzar(root: str, directorio: str | None = None) -> bool:
                 data = transicionar(root, data["id"], None, _quitar=("excepcion",)); avance = True
             if data.get("espera") and data["espera"].get("commit") != data.get("commit"):
                 data = transicionar(root, data["id"], None, _quitar=("espera",)); avance = True
+            vigente = data.get("excepcion") or {}
+            pendiente_pm = (vigente.get("regla") is not None
+                            and vigente.get("commit") == data.get("commit"))
             for regla in activas:
                 # SIEMPRE reconcilia un hecho ya ocurrido con el motor apagado;
                 # las que crean trabajo siguen exigiendo el interruptor.
                 if not getattr(regla, "SIEMPRE", False) and not enc: continue
                 nombre, fase = regla.__name__.rpartition(".")[2][len(PREFIJO):], "aplica"
+                espera = data.get("espera") or {}
+                if (espera.get("regla") == nombre and espera.get("tipo")
+                        and espera.get("commit") == data.get("commit")
+                        and ahora < espera.get("proximo", 0)
+                        and (espera["tipo"] != "merge" or _viva(root, espera.get("de")))):
+                    continue  # (a) espera tomada por el motor, sin vencer
+                if pendiente_pm and nombre != "reconciliar":
+                    continue  # (b) pedido en manos del PM, con el mismo commit
                 antes = data.get("espera")
                 if not regla.aplica(root, entry, data):
                     if data.get("espera") != antes: avance = True
@@ -145,6 +196,8 @@ def avanzar(root: str, directorio: str | None = None) -> bool:
                 if data.get("espera"):  # ya ocurrió: no dejes el motivo viejo en el recibo
                     transicionar(root, data["id"], None, _quitar=("espera",))
                 break
+        except nucleo.Espera as exc:
+            avance = _aplazar(root, entry, data, nombre, exc, ahora) or avance
         except Exception as exc:
             avance = _fallo(root, entry, data, nombre, fase, exc) or avance
     return avance

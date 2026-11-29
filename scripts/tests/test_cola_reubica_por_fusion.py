@@ -14,14 +14,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dw import cierre as dw_cierre, entrega as dw_entrega, nucleo as dw_nucleo  # noqa: E402
-import test_dev_worktree as td  # noqa: E402
+from dw_fixture import DevWorktreeFixture  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
 
 @integracion
 @lento('fixture con git real: worktrees, entrega, fusión con conflicto y reubica')
-class ColaReubicaPorFusionTest(td.DevWorktreeFixture, unittest.TestCase):
+class ColaReubicaPorFusionTest(DevWorktreeFixture, unittest.TestCase):
     """Contrato del recibo y grafo de la entrega reubicada por fusión."""
 
     def reubicar(self, entry, modo=None):

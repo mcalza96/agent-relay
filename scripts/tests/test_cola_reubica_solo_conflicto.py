@@ -14,7 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dw import cierre as dw_cierre, entrega as dw_entrega, nucleo as dw_nucleo  # noqa: E402
-import test_dev_worktree as td  # noqa: E402
+from dw_fixture import DevWorktreeFixture  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
@@ -24,7 +24,7 @@ SHA = "a" * 40
 
 @integracion
 @lento('fixture con git real: worktrees, entrega y reubica en repos temporales')
-class ColaReubicaSoloConflictoTest(td.DevWorktreeFixture, unittest.TestCase):
+class ColaReubicaSoloConflictoTest(DevWorktreeFixture, unittest.TestCase):
     """Criterios 1 a 3: misma escena, con y sin `pr` en el recibo."""
 
     def reubicar(self, entry, modo=None):
