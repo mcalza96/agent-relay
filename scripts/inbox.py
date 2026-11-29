@@ -376,7 +376,6 @@ def identidad(cwd: str, sesion: str | None = None) -> tuple[str, str | None]:
     return root, buzon_propio(root, sesion=sesion)
 
 
-# SESION-RELEVADA: una sesión reemplazada no sigue actuando; el guard pregunta aquí.
 _TITULO_PM = re.compile(r"^\s*(PO|PM-[\w.-]+)")
 
 
@@ -1183,8 +1182,7 @@ def _cupo_ocioso(root: str, gestion: str, today: datetime.datetime, estado: dict
              + ", ".join(item["ticket"] for item, _ in quietos)], detalle, firma)
 
 
-# --- PO-PROACTIVO: `check` avisa al PO solo cuando la lista de oportunidades cambia ---
-# Reusa `_archivos_ticket`, recibos, `.lineas` y vigilancia; umbrales de UMBRALES-UNICO.
+# --- PO-PROACTIVO: `check` avisa al PO cuando cambia (reusa recibos, lineas, vigilancia) ---
 OPO_TERMINAL = ("closed", "dropped", "descartado", "fusionado")
 
 
