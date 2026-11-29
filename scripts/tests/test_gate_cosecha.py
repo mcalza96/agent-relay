@@ -74,11 +74,16 @@ class VeredictoTardioTest(ColaBase):
         return hijo
 
     def test_veredicto_en_la_fila_gana_al_informe_sin_veredicto(self):
-        gid = self.encolo("6" * 40, "entrega")["id"]
-        with mock.patch.object(gate_cola, "_correr_hijo", side_effect=self._doble_hijo(True)):
+        gid = self.encolo("6" * 40, "entrega", quien="PM-x", root="/r")["id"]
+        with mock.patch.object(gate_cola, "_correr_hijo", side_effect=self._doble_hijo(True)), \
+             mock.patch("inbox.send", return_value="M-1") as enviar:
             hechos = gate_cola.drenar([self.gest])
         self.assertEqual(hechos, [(gid, "ok")], hechos)
         self.assertEqual([p["estado"] for p in gate_cola._leer(self.gest)], ["ok"])
+        (root, quien, _origen, texto), _ = enviar.call_args
+        self.assertEqual((root, quien), ("/r", "PM-x"))
+        self.assertIn(f"[encargo] {gid} entrega (PM-x): ok", texto)
+        self.assertNotIn("sin veredicto", texto)
 
     def test_sin_veredicto_sigue_siendo_interrumpido_sin_veredicto_en_la_fila(self):
         gid = self.encolo("7" * 40, "entrega")["id"]

@@ -634,7 +634,7 @@ def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
                         final = _terminar(g, pedido["id"], estado,
                                           {"detalle": detalle} if detalle else None)
                         if pedido.get("root") and not _reintentar(g, final or {}) and not pedido.get("_avisado"):
-                            _avisar(pedido["root"], pedido, estado, pedido.get("sha") or "", causa=detalle)
+                            _avisar(pedido["root"], pedido, (final or {}).get("estado", estado), pedido.get("sha") or "", causa=(final or {}).get("detalle", detalle))
                         hechos.append((pedido["id"], (final or {}).get("estado", estado)))
             return hechos
         corrido = consumidor.correr(
