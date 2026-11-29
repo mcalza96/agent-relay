@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from core import main as refmain
 import json
+import os
 
 import roles
 
@@ -107,14 +108,20 @@ def _puerta_mergear(project: str, data: dict, number: int, merge_auto: bool) -> 
     """Entrada de `mergear --pr`: SHA si la PR ya está mergeada, si no None.
 
     Con el atajo se pasa directo al cierre (sin revisar preview, rojo ni
-    candados). Sin atajo se exige lo mismo que hoy (preview y rojo) en el
-    mismo orden; el llamador sigue al camino normal (`_merge_pr`).
+    candados). Sin atajo, preview solo se exige si la única regla de UI
+    (`aprobaciones.ui_de_pr`) dice que esta PR tiene UI; el rojo se sigue
+    exigiendo siempre, en el mismo orden. El llamador va a `_merge_pr`.
     """
     ya = _atajo_pr_mergeada(project, data, number)
     if ya is not None:
         return ya
-    if "preview" not in data and not merge_auto:
-        raise ValueError("registra el preview (dev_worktree.py preview) o --sin-preview antes del merge")
+    if not merge_auto and "preview" not in data:
+        import registros
+        from dw import aprobaciones
+        gestion = data.get("gestion")
+        root = os.path.join(gestion, registros.INBOX) if gestion else ""
+        if aprobaciones.ui_de_pr(root, number, datos=data) is not False:
+            raise ValueError("registra el preview (dev_worktree.py preview) o --sin-preview antes del merge")
     from dw.cierre import _exigir_rojo_registrado  # import diferido: cierre importa este módulo
     _exigir_rojo_registrado(data, number)
     return None
