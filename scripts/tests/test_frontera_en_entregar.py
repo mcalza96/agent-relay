@@ -98,6 +98,8 @@ class FronteraEnEntregarTest(unittest.TestCase):
         raise AssertionError(f"git inesperado en entrega: {args}")
 
     def git_frontera(self, project, *args):
+        if args[:3] == ("diff", "-M", "--name-status"):
+            return ""  # sin renames: el diff de este doble no mueve archivos
         if args == ("merge-base", BASE, HEAD):
             return BASE
         if args == ("show", f"{BASE}:scripts/frontera.py"):

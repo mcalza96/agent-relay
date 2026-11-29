@@ -367,7 +367,7 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
     # recarga `data` para que la fase 2 no lo tome por un cambio durante el gate.
     if (candados_ok or "").strip():
         from .aprobaciones import _registrar_candados_ok
-        _registrar_candados_ok(root, request_id, candados_ok)
+        _registrar_candados_ok(root, request_id, candados_ok, sha=observado["pr_head"])
         data = json.loads(path.read_text())
     if (estado_ok or "").strip():  # ESTADO-SIN-RETROCESO: ack firmado
         status.registrar_ack(root, request_id, "estado_ok", estado_ok)
