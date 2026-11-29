@@ -18,7 +18,7 @@ from integracion import integracion
 from worktree_fixture import lento
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-RAIZ = os.path.abspath(os.path.join(HERE, "..", ".."))
+RAIZ = os.path.abspath(os.path.join(HERE, "..", "..", "..", ".."))
 sys.path.insert(0, os.path.join(RAIZ, "scripts"))
 import harness as puerto  # noqa: E402
 

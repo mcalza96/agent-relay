@@ -18,12 +18,12 @@ from unittest import mock
 from integracion import salta_en_rapido
 
 HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, ".."))
+sys.path.insert(0, os.path.join(HERE, "..", ".."))
 import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
 import worktree_fixture  # noqa: E402
 
-ADAPTERS = os.path.normpath(os.path.join(HERE, "..", "..", "adapters"))
+ADAPTERS = os.path.normpath(os.path.join(HERE, "..", "..", "..", "..", "adapters"))
 RUTA = "adapters/opencode/harness.py"
 SIN_ADAPTER = "desconocido-x"
 INVALIDOS = ("", RUTA, SIN_ADAPTER)

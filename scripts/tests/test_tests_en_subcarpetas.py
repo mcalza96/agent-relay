@@ -245,6 +245,18 @@ class Movidos(unittest.TestCase):
                 f"{nombre}.py sigue en la raíz de scripts/tests/",
             )
 
+    def test_harness(self):
+        nombres = (
+            "test_barrido_instalado", "test_guard_puerto", "test_guard_diferencial",
+            "test_harness_contrato", "test_install_sin_perder_buzon",
+            "test_lanzar_harness_nombre", "test_status_solo_statuspy",
+        )
+        for nombre in nombres:
+            self.assertFalse(
+                (TESTS / f"{nombre}.py").exists(),
+                f"{nombre}.py sigue en la raíz de scripts/tests/",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

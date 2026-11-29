@@ -16,7 +16,7 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-RAIZ = os.path.abspath(os.path.join(HERE, "..", ".."))
+RAIZ = os.path.abspath(os.path.join(HERE, "..", "..", "..", ".."))
 LIB = os.path.join(RAIZ, "adapters", "lib", "shell_guard.js")
 CLAUDE = os.path.join(RAIZ, "adapters", "claude", "harness.py")
 HOOK = os.path.join(RAIZ, "adapters", "claude", "hook.js")
