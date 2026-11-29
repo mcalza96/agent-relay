@@ -4,6 +4,10 @@ Los tests puros no lanzan procesos; el candado 1 (mismo conteo y mismos fallos
 con `--workers 1` y `--workers 3`) está marcado de integración porque corre un
 árbol de muestra en intérpretes nuevos.
 """
+# El candado nuevo recorre `scripts/` para comprobar que ningún módulo del
+# núcleo importa unittest para repartir: el gate incremental lo corre siempre.
+CANDADO_GLOBAL = True
+
 import json
 import os
 import subprocess
