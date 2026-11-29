@@ -49,10 +49,10 @@ from core.paths import TICK_LOCK, queue_dir as qdir_of  # noqa: E402 (COLA-RUTA-
 # TICK-MODULO-UNICO: el núcleo se registra como `lanzar` para que cualquier
 # nombre de carga vea esta copia y no aparezca otra sin configurar.
 sys.modules["lanzar"] = sys.modules[__name__]
-
 MAX_GLOBAL = wake_nucleo.MAX_GLOBAL  # un solo tope, definido en el nucleo
 _REPO = str(_paths.REPO)
 ADAPTERS = puerto._dir_adapters()  # CIERRE: la ruta la conoce solo el puerto
+CAMPOS_REGISTRO = ("pm", "ticket", "prompt", "from", "id", "expected", "retry", "title", "project", "directory", "branch", "base", "gestion", "isolation", "linea", "harness", "auto", "rama_pr", "pr_retry")  # RETRY-PERSISTE-RAMA: abrir_pr escribe las dos últimas; entregar las lee del registro
 def propio(project: str | None = None) -> str:
     """Harness por defecto: lo declara la config; sin declaración, falla cerrado."""
     nombre = roles.harness("dev", project or _REPO) or roles.harness("dev", _REPO)
@@ -220,7 +220,7 @@ def _record_session_locked(root: str, entry: dict, sid: str) -> None:
     if prior and prior["session"] != sid:
         raise ValueError(f"pedido {entry['id']} asociado a dos sesiones; requiere revisión")
     if not prior:
-        record = {k: entry[k] for k in ("pm", "ticket", "prompt", "from", "id", "expected", "retry", "title", "project", "directory", "branch", "base", "gestion", "isolation", "linea", "harness", "auto") if k in entry}
+        record = {k: entry[k] for k in CAMPOS_REGISTRO if k in entry}
         record.update(ts=datetime.datetime.now().astimezone().isoformat(), session=sid, harness=entry.get("harness") or _dev_config(entry.get("project") or root)[0])
         _append_log(root, record)
     try:
