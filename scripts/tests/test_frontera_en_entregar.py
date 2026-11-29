@@ -22,6 +22,7 @@ from dw import entrega as dw_entrega, frontera_pr as dw_frontera_pr  # noqa: E40
 BASE = "a" * 40
 HEAD = "b" * 40
 TREE = "c" * 40
+FUSION = "d" * 40  # GATE-ENTREGA-FUSIONADO: el gate corre sobre F, no sobre el head
 
 _REGLA = Path(frontera.__file__).read_text(encoding="utf-8")
 _SIN_DEUDA = "# sin deuda\n"
@@ -75,6 +76,8 @@ class FronteraEnEntregarTest(unittest.TestCase):
         parchear(dw_entrega, "_reporte_cita", side_effect=lambda _e, _s: None)
         parchear(dw_entrega, "_recibo_previo", return_value=None)
         parchear(dw_entrega._gate, "_verdes", return_value=True)
+        parchear(dw_entrega._gate, "_fusion_entrega",
+                 side_effect=lambda _p, _b, _h: (BASE, FUSION, TREE))
         parchear(dw_entrega._gate, "gate", side_effect=self.gate_falso)
         parchear(dw_entrega, "completar", side_effect=self.completar_falso)
         # Git de `frontera_pr`: materializa el head sin un solo subproceso.
@@ -147,7 +150,7 @@ class FronteraEnEntregarTest(unittest.TestCase):
     def test_entrega_limpia_pasa_igual_que_hoy(self):
         datos = dw_entrega.deliver(str(self.root), self.entry["id"], HEAD, str(self.worktree))
         self.assertEqual(datos["commit"], HEAD)
-        self.assertEqual(self.gate_corridas, [(HEAD, "entrega")])
+        self.assertEqual(self.gate_corridas, [(FUSION, "entrega")])
         self.assertEqual(self.completadas, [(self.entry["id"], HEAD)])
         self.assertEqual(len(self.exigidas), 1)
 
@@ -164,7 +167,7 @@ class FronteraEnEntregarTest(unittest.TestCase):
             self.deuda_base + "R5 scripts/largo2.py:1001  # NUEVA\n")
         datos = dw_entrega.deliver(str(self.root), self.entry["id"], HEAD, str(self.worktree))
         self.assertEqual(datos["commit"], HEAD)
-        self.assertEqual(self.gate_corridas, [(HEAD, "entrega")])
+        self.assertEqual(self.gate_corridas, [(FUSION, "entrega")])
         self.assertEqual(self.completadas, [(self.entry["id"], HEAD)])
         # Sin motivo: entregar solo concilia, nunca mide el crecimiento.
         self.assertEqual(len(self.exigidas), 1)

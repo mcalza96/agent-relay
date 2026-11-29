@@ -196,7 +196,11 @@ class DevWorktreeFixture:
         # ENTREGA-SUITE: entregar corre el gate sobre el commit; en tests se dobla
         # (ningún test que entrega lanza la suite; test_entrega_suite lo configura).
         self.entrega_gate_mock = patch.object(dw_entrega, '_gate')
-        self.entrega_gate = _parchear(self,self.entrega_gate_mock).gate
+        self.gate_doble = _parchear(self, self.entrega_gate_mock)
+        self.entrega_gate = self.gate_doble.gate
+        # GATE-ENTREGA-FUSIONADO: `deliver` ahora pide (main, F, árbol de F) al
+        # chokepoint de fusión; el doble del módulo entero debe devolver la tupla.
+        self.gate_doble._fusion_entrega.return_value = ('b' * 40, 'f' * 40, 'e' * 40)
         self.temporal_original = dw_gate._correr_en_temporal
         def correr_temporal(*args, **kwargs):
             extras = dict(kwargs.get('extra_env') or {})
@@ -1071,23 +1075,22 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         return [c[-1] for c in comandos]
 
     def test_entrega_selectiva_corre_solo_afectados(self):
-        # GATE-DOS-NIVELES: la entrega corre solo los tests que importan lo
-        # cambiado (test_foo, no test_otro, sin discover); la fila dice modo
-        # incremental con los módulos.
+        # GATE-ENTREGA-FUSIONADO (M-1828): la entrega corre la suite completa
+        # sobre F = fusión(main, head), no la selección sobre el head. El verde
+        # queda por el árbol de F, que es el que el merge reutiliza. Se conserva
+        # el nombre declarado en frontera.txt: cambiarlo exigiría una fila T3
+        # nueva, que este ticket no puede pagar.
         self._proyecto_descubrimiento()
         e = self.launch()
         sha = self._corregir_en_rama(e, 'scripts/prod_foo.py', 'VALOR = 1\nOTRO = 2\n')
         comandos = self._entregar_espiando(e, sha)
         self.assertTrue(comandos)
-        for c in comandos:
-            self.assertNotIn('discover', c)
-        self.assertTrue(any('test_foo' in c for c in comandos))
-        self.assertFalse(any('test_otro' in c for c in comandos))
-        inc = [f for f in self._filas_gate()
-               if f.get('sha') == sha and f.get('etapa') == 'incremental']
-        self.assertEqual(len(inc), 1)
-        self.assertEqual((inc[0]['resultado'], inc[0]['modo'], inc[0]['modulos']),
-                         ('ok-incremental', 'incremental', ['test_foo']))
+        self.assertTrue(any('discover' in c for c in comandos))
+        completas = [f for f in self._filas_gate()
+                     if f.get('sha_dev') == sha and f.get('etapa') == 'entrega']
+        self.assertEqual(len(completas), 1)
+        self.assertEqual((completas[0]['resultado'], completas[0]['modo']), ('ok', 'completa'))
+        self.assertNotEqual(completas[0]['sha'], sha)  # gateó F, no el head
 
     def test_registro_siempre_completo_aunque_diff_de_un_modulo(self):
         # SUITE-AL-MERGEAR (invierte GATE-DOS-NIVELES): el registro corre la

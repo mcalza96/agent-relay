@@ -1,8 +1,9 @@
 """Candados GATE-ENTREGA-EN-LINEA y ENTREGA-PREVIA-SIMPLE: la previa se mide contra su destino, tal cual.
 
-Unidades con dobles en las costuras del gate (git, suite, caché y recibo):
+Unidades con dobles en las costuras del gate (fusión, git, suite, caché y recibo):
 la cola decide con el mismo veredicto que verá el PM, sin correr suites reales.
-La previa no fusiona, no hereda rojos y nombra los tests que fallan.
+GATE-ENTREGA-FUSIONADO: la previa corre sobre F = fusión(destino, head), sin
+heredar rojos; la cola sigue pasando el destino como `gate_base`.
 """
 import contextlib
 import os
@@ -39,6 +40,8 @@ class DestinoTest(unittest.TestCase):
              mock.patch.object(dw_entrega, "_recibo_previo", return_value=None), \
              mock.patch.object(dw_entrega._gate, "_verdes", return_value=False), \
              mock.patch.object(dw_entrega, "git", return_value=tree), \
+             mock.patch.object(dw_gate, "_fusion_entrega",
+                               return_value=("c" * 40, "f" * 40, tree)), \
              mock.patch("dw.nucleo.line", return_value={"branch": "pm/x"}), \
              mock.patch.object(gate_cola, "encolar") as encolar:
             dw_entrega.deliver("/inbox", "R-1", sha, "/inbox/wt")

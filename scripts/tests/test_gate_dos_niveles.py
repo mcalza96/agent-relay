@@ -1,8 +1,9 @@
-"""Candados GATE-DOS-NIVELES: la entrega corre lo rápido y lo afectado; el merge corre todo.
+"""Candados GATE-DOS-NIVELES: GATE-ENTREGA-FUSIONADO corre la completa en la entrega, sobre F.
 
-- La entrega con diff de un módulo corre solo sus tests (fila `modo:
-  incremental` con los `modulos`); el registro corre la misma selección sobre
-  el head exacto (SUITE-AL-MERGEAR) y la completa la corre mergear.
+- La entrega corre la suite completa sobre F = fusión(destino, head), con la
+  primitiva del merge; el verde queda por el árbol de F y el merge lo reutiliza
+  si main no se movió. La selección incremental sigue viva como mecanismo, pero
+  ya no es el gate de entrega (M-1828).
 - La entrega que toca COMPARTIDOS o un no-.py tampoco escala: corre la selección.
 - Ningún camino encola `tipo="post-merge"`: el tipo ya no existe en NIVEL,
   `encolar` lo rechaza y no quedan lectores del gate de main.
@@ -106,6 +107,7 @@ class SeleccionTest(unittest.TestCase):
         from dw import contrato
         with patch.object(dw_gate, "git", side_effect=git), \
              patch.object(contrato, "compartidos", return_value=compartidos), \
+             patch.object(dw_gate.fila_merge, "fusion", return_value="f" * 40), \
              patch.object(dw_gate, "_commit", side_effect=lambda p, s: s):
             yield project
 
@@ -129,24 +131,30 @@ class SeleccionTest(unittest.TestCase):
             seleccion = dw_gate._seleccion_gate(project, None, "a" * 40, None)
         self.assertEqual(seleccion[0], "sin-seleccion")
 
-    def test_gate_entrega_despacha_incremental_y_nunca_la_completa(self):
+    def test_gate_entrega_corre_la_completa_sobre_la_fusion(self):
         for cambiados, contenidos in ((["prod_foo.py"], None),
                                       (["scripts/dev_worktree.py"], CONTENIDOS_COMPARTIDO)):
             with self._seleccion(cambiados, contenidos) as project:
-                with patch.object(dw_gate, "gate",
-                                  side_effect=AssertionError("entrega: sin suite completa")) as completa, \
+                with patch.object(dw_gate, "gate", return_value="f" * 40) as completa, \
                      patch.object(dw_gate, "_gate_incremental",
-                                  return_value="a" * 40) as incremental:
-                    dw_gate._gate_entrega(project, "a" * 40, None, ticket="T-1")
-            completa.assert_not_called()
-            incremental.assert_called_once()
+                                  side_effect=AssertionError("entrega: sin selección")) as incremental:
+                    self.assertEqual(dw_gate._gate_entrega(project, "a" * 40, None,
+                                                           ticket="T-1"), "f" * 40)
+            completa.assert_called_once()
+            self.assertEqual(completa.call_args.args[1], "f" * 40)
+            self.assertEqual(completa.call_args.kwargs["etapa"], "entrega")
+            self.assertEqual(completa.call_args.kwargs["sha_dev"], "a" * 40)
+            self.assertTrue(completa.call_args.kwargs["por_fusion"])
+            incremental.assert_not_called()
 
-    def test_gate_entrega_sin_seleccion_no_corre_nada(self):
+    def test_gate_entrega_sin_seleccion_tambien_corre_sobre_la_fusion(self):
         with self._seleccion(["docs/nota.md"]) as project:
-            with patch.object(dw_gate, "gate", side_effect=AssertionError("sin completa")), \
+            with patch.object(dw_gate, "gate", return_value="f" * 40) as completa, \
                  patch.object(dw_gate, "_gate_incremental",
-                              side_effect=AssertionError("sin selección no hay tests")):
-                self.assertEqual(dw_gate._gate_entrega(project, "a" * 40, None), "a" * 40)
+                              side_effect=AssertionError("sin selección no hay gates parciales")):
+                self.assertEqual(dw_gate._gate_entrega(project, "a" * 40, None), "f" * 40)
+        completa.assert_called_once()
+        self.assertEqual(completa.call_args.args[1], "f" * 40)
 
     def test_incremental_no_marca_el_verde_del_arbol(self):
         # El verde por árbol se reserva a la suite completa: si el incremental

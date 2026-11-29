@@ -21,6 +21,7 @@ from .rojo import (_correr_rojo_sin_fix, _cruza_completa_pre_fix, _m_p_compartid
                    _cachear_rojo, _ruta_cache_rojo)
 from .fases import correr_fases  # PERF-29 M-634: antes en el módulo de cierre
 from . import contrato as _contrato  # GATE-NUCLEO: nombres del ecosistema
+from . import fila_merge  # GATE-ENTREGA-FUSIONADO: la fusión de entrega usa la primitiva del merge
 from .repite import HeadMovido, verificar_head  # GATE-NO-REPITE
 
 
@@ -122,6 +123,14 @@ class TopeExcedido(ValueError):
     """El gate no terminó antes del tope: ya está muerto y el gate queda rojo."""
 
 
+class ConflictoEntrega(Exception):
+    """Fusión de entrega con conflicto de texto: ni suite ni recibo, no es rojo.
+
+    No hereda de `ValueError` a propósito: la cola informa el conflicto como
+    error de infraestructura con el motivo literal, no como `rojo` de tests.
+    """
+
+
 def _tope_gate(project: str) -> int:
     """Tope del gate en segundos: `gate_tope_s` de umbrales (900 por defecto).
 
@@ -181,7 +190,8 @@ def _verdes(project: str, tree: str, marcar: bool = False, *, git=None) -> bool:
 
 def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = None, *,
          etapa: str | None = None, gate_base: str | None = None, clase: str = "mejora", espera: float = 0.0,
-         motivo: str | None = None, regate: str | None = None, sha_dev: str | None = None) -> str:
+         motivo: str | None = None, regate: str | None = None, sha_dev: str | None = None,
+         por_fusion: bool = False) -> str:
     """Veredicto del gate sobre el SHA exacto; verde retorna el SHA, rojo es ValueError.
 
     `motivo` deja constancia en la fila de por qué se corrió la completa.
@@ -206,6 +216,9 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
     dentro de mergear, sin cambiar el veredicto.
     Punto 6: las incrementales (`ok-incremental`, etapa "incremental") no marcan
     la caché verde ni sirven de base: solo la completa pasó en este árbol.
+    GATE-ENTREGA-FUSIONADO: con `por_fusion` el tip es F = fusión(main, head); se
+    corre la completa, igual que en mergear, y el verde queda por el árbol de F
+    (no por el del head), que es el que el merge busca cuando main no se movió.
     """
     _exigir_junit(project)
     tip = _commit(project, sha)
@@ -244,7 +257,8 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
     try:
         try:
             codigo, politica, salida = _verificar_gate(project, tip, fases=fases,
-                                                       gate_base=gate_base, etapa=etapa)
+                                                       gate_base=gate_base, etapa=etapa,
+                                                       por_fusion=por_fusion)
         except TopeExcedido:
             resultado = "tope"
             raise
@@ -284,7 +298,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
 
 
 def _verificar_gate(project: str, tip: str, fases=None, gate_base: str | None = None,
-                    etapa: str | None = None):
+                    etapa: str | None = None, por_fusion: bool = False):
     """(codigo, politica, salida): corre el gate y devuelve la salida combinada.
 
     No lanza por rojo (codigo != 0; el llamador decide con `fallos`); el
@@ -301,7 +315,9 @@ def _verificar_gate(project: str, tip: str, fases=None, gate_base: str | None = 
     extra = {}  # tiempos: `_leer_junit` ya los registra desde el JUnit
     # GATE-FAIL-FAST (enmienda 2): entrega y regate corren `gate_entrega` con
     # GATE_BASE/GATE_HEAD; mergear sigue corriendo la suite completa (SUITE-AL-MERGEAR).
-    entrega = contrato.gate_entrega(project) if etapa != _ETAPA_MERGEAR else None
+    # GATE-ENTREGA-FUSIONADO: la entrega sobre F también corre la completa: el
+    # verde por árbol de F es el que reutiliza el merge con main quieto.
+    entrega = contrato.gate_entrega(project) if etapa != _ETAPA_MERGEAR and not por_fusion else None
     if entrega:
         comando = entrega
         base = gate_base or os.environ.get("GATE_BASE")
@@ -504,19 +520,18 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
 def _gate_entrega(project: str, head: str, base: str | None, ticket: str | None = None,
                   pr: int | None = None, gate_base: str | None = None, clase: str = "mejora", espera: float = 0.0,
                   sha_dev: str | None = None) -> str:
-    """Previa de la entrega: solo la selección sobre el commit del dev, tal cual.
+    """Entrega sobre F = fusión(destino, head), con la primitiva del merge.
 
-    Sin fusión con main, sin escalar a la completa, sin veredictos en el libro
-    ni rojos heredados: verde da recibo y el rojo nombra los tests que fallan.
+    La suite completa corre sobre F (igual que en mergear) y el verde queda por
+    el árbol de F: si main no se movió, el merge lo reutiliza sin repetirla. Con
+    conflicto de texto no hay suite ni recibo, y se informa como conflicto.
     """
-    seleccion = _seleccion_gate(project, base, head, pr)
-    if seleccion[0] != "incremental":
-        print(f"[gate-seleccion] sin selección ({seleccion[1]}): la completa corre al mergear")
-        return head
-    _, base_sha, modulos = seleccion
-    print(f"[gate-seleccion] incremental sobre {base_sha[:12]}: {' '.join(modulos)}")
-    return _gate_incremental(project, head, modulos, base_sha, ticket=ticket, pr=pr, gate_base=gate_base,
-                             clase=clase, espera=espera, sha_dev=sha_dev)
+    try:
+        main, fusion, _ = _fusion_entrega(project, base, head)
+    except fila_merge.Conflicto as exc:
+        raise ConflictoEntrega(str(exc)) from exc
+    return gate(project, fusion, ticket=ticket, pr=pr, gate_base=main, etapa="entrega",
+                clase=clase, espera=espera, sha_dev=head, por_fusion=True)
 
 
 # POLITICA-TESTS §2 (v1 solo avisa): el gate puede declarar un JUnit
@@ -679,6 +694,25 @@ def _destino_entrega(root: str, entry: dict) -> str:
     """Ref que recibe la entrega: la línea del pedido o main."""
     from .nucleo import line
     return f"refs/heads/{line(root, entry['linea'])['branch']}" if entry.get("linea") else MAIN
+
+
+def _fusion_entrega(project: str, base: str | None, head: str) -> tuple[str, str, str]:
+    """(main, F, árbol de F): entrega sobre la fusión con la primitiva del merge.
+
+    `base` es el destino (rama de línea o main). El número y la vista que pide
+    `fila_merge.fusion` solo forman el mensaje de F; lo que se gatea y se guarda
+    en la caché es su árbol. Sin fusión propia: no se repite merge-tree aquí.
+    Conflicto de texto → `fila_merge.Conflicto`, informado como conflicto.
+    """
+    main = _commit(project, git(project, "rev-parse", base or MAIN))
+    try:
+        fusion = fila_merge.fusion(project, main, head, 0, {"headRefName": "entrega"})
+    except fila_merge.Conflicto as exc:
+        raise fila_merge.Conflicto(
+            f"conflicto de texto al fusionar {base or MAIN} con el head {head[:12]}; "
+            "la entrega no corre el gate ni escribe recibo; reubica el pedido y vuelve a entregar"
+        ) from exc
+    return main, fusion, git(project, "rev-parse", f"{fusion}^{{tree}}")
 
 
 def _previa_fusion(project: str, main: str, head: str) -> tuple:

@@ -338,12 +338,16 @@ def deliver(root: str, request_id: str, commit: str, cwd: str, *, regate: str | 
     old = _recibo_previo(root, request_id, sha)
     if old is not None:
         return old  # reentrega idempotente: sin gate
-    tree = git(entry["project"], "rev-parse", f"{sha}^{{tree}}")
+    # GATE-ENTREGA-FUSIONADO: la clave del verde es el árbol de F, no el del head;
+    # el merge lo encuentra cuando main no se movió. Conflicto = conflicto, no rojo.
+    destino = _gate._destino_entrega(root, entry)
+    _, fusion, tree = _gate._fusion_entrega(entry["project"], destino, sha)
     v = None if regate else _evidencia.evidencia_verde(entry["project"], tree)
     marca = not regate and _gate._verdes(entry["project"], tree)
     if v is not None or marca:
         try:
-            if marca: _gate.gate(entry["project"], sha, ticket=entry.get("ticket"), etapa="entrega")  # fila `cache`
+            if marca: _gate.gate(entry["project"], fusion, ticket=entry.get("ticket"), etapa="entrega",
+                                 sha_dev=sha, por_fusion=True)  # fila `cache` con clave de F
         except ValueError as exc:
             raise ValueError(f"entrega rechazada: gate en rojo sobre {sha[:12]}; no se escribe el recibo. "
                              f"Corrige y repite la entrega. {exc}") from exc
@@ -351,7 +355,7 @@ def deliver(root: str, request_id: str, commit: str, cwd: str, *, regate: str | 
     pedido = gate_cola.encolar(
         entry["project"], sha=sha, tipo="entrega", ticket=entry.get("ticket"),
         clase="mejora", quien=entry.get("pm"), etapa="entrega",
-        gate_base=_gate._destino_entrega(root, entry), root=root, request_id=request_id, regate=regate)
+        gate_base=destino, root=root, request_id=request_id, regate=regate)
     return {"id": request_id, "status": "gate-encolado", "sha": sha, "gate_pedido": pedido["id"],
             "siguiente": "avisa a tu PM y termina; el veredicto del gate le llega al PM"}
 
