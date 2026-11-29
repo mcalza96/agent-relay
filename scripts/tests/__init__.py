@@ -36,6 +36,14 @@ for _variable in _PUENTE:
 # test cambia la variable para apuntar su propio temporal (test_po_retiro,
 # test_config_en_temporal_propia_si_se_lee), se respeta. Se limpia al salir.
 import gestion as _gestion
+# LANZAR-NOMBRE-UNICO: `adapters/opencode/lanzar.py` se llama igual que el núcleo.
+# Producción lo carga por ruta con otro nombre (`puerto_opencode_lanzar`), pero
+# los tests que anteponen `adapters/opencode` al sys.path y luego hacen
+# `import lanzar` recibían el adapter según el orden de carga, y rompían a todos
+# los módulos siguientes (186 fallos con un orden distinto al del discover).
+# Ningún test usa el adapter por ese nombre: el núcleo queda fijado aquí, antes
+# de cualquier módulo de test.
+import lanzar as _lanzar_nucleo  # noqa: F401
 from unittest import mock as _mock  # import arriba: _sin_unittest() saca `unittest` de sys.modules
 
 _REPO_CODIGO = os.path.realpath(os.path.dirname(os.path.dirname(
