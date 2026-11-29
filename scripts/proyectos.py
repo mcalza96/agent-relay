@@ -28,6 +28,7 @@ from xml.sax.saxutils import escape
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import umbrales  # noqa: E402
+from core import paths as core_paths  # noqa: E402
 
 # Directorio del registro: override solo para tests.
 DIR_ENV = "AGENT_RELAY_DIR"
@@ -96,6 +97,31 @@ def base(casa: str | None = None) -> str:
             f"registro del usuario real bajo suite: {casa}; usa AGENT_RELAY_DIR "
             "o un HOME temporal (tests/__init__.py)")
     return casa
+
+
+def es_copia_de_skill(ruta) -> bool:
+    """¿`ruta` es la skill instalada o un snapshot del gate? Nunca lanza.
+
+    Compara realpath en los dos lados: `~/.agents/skills/...` es un symlink y
+    los snapshots viven bajo `base()/skill` (skill_al_dia.instantanea).
+    """
+    try:
+        objetivo = os.path.realpath(os.path.abspath(str(ruta)))
+        skill = os.path.realpath(str(core_paths.skill_dir()))
+        if objetivo == skill:
+            return True
+        snapshots = os.path.realpath(os.path.join(base(), "skill"))
+        return os.path.commonpath([objetivo, snapshots]) == snapshots
+    except Exception:  # realpath, commonpath, base(): ninguno puede tumbar el encolado
+        return False
+
+
+def texto_no_aplicacion(project, origen: str = "") -> str:
+    """Un solo texto para el rechazo: nombra la causa y cómo encolar bien."""
+    texto = (f"el repo resuelto ({project}) es la skill instalada o un snapshot suyo, "
+             "no la aplicación; encola desde el checkout de la aplicación o con "
+             "--repo <checkout de la aplicación>")
+    return f"{texto} ({origen})" if origen else texto
 
 
 def ruta(casa: str | None = None) -> str:
