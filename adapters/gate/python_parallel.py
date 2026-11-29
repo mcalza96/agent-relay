@@ -134,6 +134,15 @@ def _sumar_presupuestos(lineas) -> list:
     return salida
 
 
+def _cola_registro(registro: Path, limite: int = 40) -> str:
+    """La cola del `worker-N.log`: el rojo la necesita aunque el temporal se borre."""
+    try:
+        lineas = registro.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return "(sin log del worker)"
+    return "\n".join(lineas[-limite:])
+
+
 def _juntar_junit(rutas, destino: str) -> tuple:
     """Junta los JUnit parciales en uno solo y devuelve (casos, fallos, errores)."""
     raiz = ET.Element("testsuite", tests="0", failures="0", errors="0", skipped="0")
@@ -369,9 +378,29 @@ def _unidades(casos) -> dict:
     return por_modulo
 
 
+def _fallo_de_carga(casos, junit: str) -> int:
+    """Un `_FailedTest` es un error de carga, no un caso repartible.
+
+    El worker lo recargaría como clase sin `test_` y correría cero casos: el
+    error de import desaparecería en el merge. Lo corre el padre en serie, deja
+    el error en el JUnit nombrando el módulo y devuelve rojo antes de repartir.
+    """
+    import io
+
+    resultado = _clase_resultado()(io.StringIO(), False, 1)
+    for caso in casos:
+        caso.run(resultado)
+    os.makedirs(os.path.dirname(os.path.abspath(junit)), exist_ok=True)
+    resultado.escribir(junit)
+    for caso in casos:
+        print(f"[carga-rota] {caso.id()}: no se pudo importar el módulo")
+    return 1
+
+
 def correr(resto: list, junit: str, n: int) -> int:
     """Reparte los módulos en N intérpretes nuevos y deja el JUnit del contrato."""
     import unittest
+    import unittest.loader
 
     sys.path.insert(0, os.getcwd())
     cargador = unittest.TestLoader()
@@ -416,6 +445,9 @@ def correr(resto: list, junit: str, n: int) -> int:
                 casos.append(item)
 
     _aplanar(suite)
+    rotos = [caso for caso in casos if isinstance(caso, unittest.loader._FailedTest)]
+    if rotos:
+        return _fallo_de_carga(rotos, junit)
     if not casos:
         raiz = ET.Element("testsuite", tests="0", failures="0", errors="0", skipped="0")
         os.makedirs(os.path.dirname(os.path.abspath(junit)), exist_ok=True)
@@ -476,9 +508,11 @@ def correr(resto: list, junit: str, n: int) -> int:
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait()
-                raise AssertionError(f"worker {indice} colgado; ver {registro}") from None
+                raise AssertionError(f"worker {indice} colgado; ver {registro}\n"
+                                     f"{_cola_registro(registro)}") from None
             if codigo != 0 or not salida.exists():
-                raise AssertionError(f"worker {indice} falló ({codigo}); ver {registro}")
+                raise AssertionError(f"worker {indice} falló ({codigo}); ver {registro}\n"
+                                     f"{_cola_registro(registro)}")
             partiales.append(str(salida))
             texto = registro.read_text(encoding="utf-8", errors="replace")
             lineas_presupuesto.extend(l for l in texto.splitlines()
