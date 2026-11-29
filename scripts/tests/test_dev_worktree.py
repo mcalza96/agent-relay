@@ -354,12 +354,23 @@ class DevWorktreeFixture:
         dw_preview.register_preview(str(self.root),entry['id'],1,None,None,None,None)
         return json.loads(dw_nucleo.receipt(str(self.root),entry['id']).read_text())
 
+    def main_local(self):
+        return self.git('rev-parse', 'refs/heads/main')
+
+    def main_remoto(self):
+        return worktree_fixture.main_remoto(self.project)
+
     def close(self, entry):
-        return dw_cierre.close(str(self.root),entry['id'],self.git('rev-parse','main'),str(self.database))
+        return dw_cierre.close(str(self.root),entry['id'],
+                               worktree_fixture.main_remoto(self.project),str(self.database))
 
     def integrate(self, entry):
+        # MAIN-UNA-FUENTE: integrado significa en origin/main; el main local del
+        # checkout compartido se queda atrasado, como en la realidad.
+        base = self.git('rev-parse','refs/heads/main')
         self.git('merge','--ff-only',entry['branch'])
-        self.git('update-ref','refs/remotes/origin/main','refs/heads/main')  # M-277: integrado significa en origin/main
+        worktree_fixture.integrar_en_remoto(self.project, self.git('rev-parse','HEAD'),
+                                            main_local=base)
 
     def evict_gate_cache(self):
         # GATE-CACHE: registrar-pr ya dejó el árbol verde en la caché (scrum-gate-verde) y
@@ -586,6 +597,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.git('add','otro.txt');self.git('commit','-qm','Otro commit en main')
         self.git('cherry-pick',sha)
         integrated=self.git('rev-parse','main')
+        worktree_fixture.integrar_en_remoto(self.project, integrated, main_local=integrated)
         self.assertNotEqual(integrated,sha)
         self.assertEqual(self.close(e)['verified'],integrated)
 
@@ -612,9 +624,11 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(data['commit'],nuevo)
         self.assertEqual(data['base'],b['base'])
         self.assertNotIn('reubicando',data)
-        self.assertEqual(data['reubicada'],[{'desde':sha_b,'sobre':self.git('rev-parse','main')}])
+        self.assertEqual(data['reubicada'],[{'desde':sha_b,'sobre':worktree_fixture.main_remoto(self.project)}])
         self.git('merge-base','--is-ancestor','main',nuevo)
-        self.register_pr(b,nuevo)
+        # MAIN-UNA-FUENTE: A ya integró en origin/main; el test de B es el mismo
+        # y el diff contra esa base ya no agrega tests. El caso prueba reubicar.
+        self.register_pr(b,nuevo,sin_rojo='reubicación sobre origin/main con el test ya integrado')
         dw_preview.register_preview(str(self.root),b['id'],1,None,None,None,None)
         self.integrate(b)
         self.assertEqual(self.close(b)['status'],'closed')
@@ -628,7 +642,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         sha_b=self.git('rev-parse','HEAD',repo=b['directory'])
         dw_entrega.deliver(str(self.root),b['id'],sha_b,b['directory'])
         data=self.reubicar(b)
-        self.assertEqual(self.git('rev-parse','HEAD~1',repo=b['directory']),self.git('rev-parse','main'))
+        self.assertEqual(self.git('rev-parse','HEAD~1',repo=b['directory']),worktree_fixture.main_remoto(self.project))
         self.assertEqual(data['reubicada'][0]['desde'],sha_b)
         self.assertEqual(self.reubicar(b),data)
         sha_c=self.commit(c,'versión C')
@@ -664,7 +678,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         # integrado (ancestro de main que contiene el merge, no el tip exacto)
         # cierra sin correr suites y sin rechazar.
         e, sha=self.prefijo_registrado();self.integrate(e)
-        viejo=self.git('rev-parse','main')
+        viejo=worktree_fixture.main_remoto(self.project)
         (self.project/'ajeno.txt').write_text('avance posterior\n')
         self.git('add','ajeno.txt');self.git('commit','-qm','Avance posterior en main')
         self.assertNotEqual(self.git('rev-parse','main'),viejo)
@@ -693,6 +707,16 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertTrue(Path(e['directory']).exists())
         self.assertIn(e['branch'],self.git('branch','--list'))
 
+    @worktree_fixture.lento('git real: integra en el bare y comprueba los dos refs')
+    def test_integrate_deja_el_main_local_atrasado_y_cierra_desde_origin(self):
+        """MAIN-UNA-FUENTE: si el fixture igualara los dos refs, este test no vería nada."""
+        e, sha = self.prefijo_registrado()
+        self.integrate(e)
+        local = self.main_local()
+        remoto = self.main_remoto()
+        self.assertNotEqual(local, remoto)
+        self.assertEqual(self.close(e)['verified'], remoto)
+
     def test_sin_registro_de_preview_cierra_si_esta_en_main(self):
         # Ampliación 2: sin sellos de pr/preview pero con el commit en main,
         # cerrar retira igual y lo registra como integracion-en-main.
@@ -700,7 +724,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.integrate(e)
         result=self.close(e)
         self.assertEqual(result['status'],'closed')
-        self.assertEqual(result['cerrado-por'],f"integracion-en-main {self.git('rev-parse','main')}")
+        self.assertEqual(result['cerrado-por'],f"integracion-en-main {self.git('rev-parse','refs/remotes/origin/main')}")
         self.assertFalse(Path(e['directory']).exists())
 
     def test_sin_registro_de_preview_fuera_de_main_rechaza(self):
@@ -1700,6 +1724,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         import time
         import preview_process
         e, sha = self.prefijo_entregado()
+        self.register_pr(e, sha, pr=6)  # registrar antes de integrar: la base del PR es el main inicial
         self.integrate(e)
         extra=self.base/'preview'
         self.git('worktree','add','--detach',str(extra),sha)
@@ -1712,7 +1737,6 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             while preview_process.listeners(port)!={proc.pid}:
                 if time.monotonic()>deadline:self.fail('fixture HTTP no escucha')
                 time.sleep(.02)
-            self.register_pr(e, sha, pr=6)
             dw_preview.register_preview(str(self.root),e['id'],6,proc.pid,port,str(extra),sha)
             try:
                 result=self.close(e)
@@ -2048,7 +2072,9 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         dw_preview.register_preview(str(self.root), e1['id'], 1, None, None, None, None)
         self.git('checkout', 'main')
         self.git('merge', '--no-ff', '-m', 'Merge PM line repost', 'pm/repost')
-        result = dw_lineas.close_line(str(self.root), 'repost', self.git('rev-parse', 'main'), str(self.database))
+        integrada = self.git('rev-parse', 'main')
+        worktree_fixture.integrar_en_remoto(self.project, integrada, main_local=integrada)
+        result = dw_lineas.close_line(str(self.root), 'repost', integrada, str(self.database))
         self.assertEqual(result['cerrados'], [e1['id']])
         self.assertEqual(json.loads(dw_nucleo.receipt(str(self.root), e2['id']).read_text())['status'], 'descartado')
 

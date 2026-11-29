@@ -1,6 +1,7 @@
 """Registro de PR y helpers de preview previo al merge."""
 from __future__ import annotations
 
+from core import main as refmain
 from pathlib import Path
 import json
 import re
@@ -335,9 +336,9 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
     # cual (mergear lo integra por `sin-solapamiento`); solo el conflicto
     # rechaza, en segundos y sin gate. Sincronizar sin conflicto creaba un
     # head nuevo y un gate de más por cada merge ajeno.
-    git(entry["project"], "fetch", "origin", "main")
+    git(entry["project"], "fetch", "origin", refmain.NOMBRE)
     _traer_revision(entry["project"], pr, observado["pr_head"])
-    main = git(entry["project"], "rev-parse", "refs/remotes/origin/main")
+    main = git(entry["project"], "rev-parse", refmain.REF)
     cambia_matriz_harness = _cambia_matriz_harness(entry["project"], main, observado["pr_head"])
     via = f"--linea {entry['linea']}" if entry.get("linea") else f"--pedido {request_id}"
     # CONGELA-EN-CODIGO: la PR cuyo diff toque una ruta congelada se rechaza

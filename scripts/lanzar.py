@@ -13,6 +13,7 @@ resuelve por su cuenta.
 """
 from __future__ import annotations
 
+from core import main as refmain
 import datetime
 import glob
 import inspect
@@ -152,13 +153,11 @@ def _ticket_de_subject(subject: str) -> str | None:
 
 
 def _main_linea(project: str) -> str:
-    """Main contra el que se mide «fuera de main»: el remoto si existe, si no el local."""
-    for ref in ("refs/remotes/origin/main", "refs/heads/main"):
-        done = subprocess.run(["git", "-C", project, "rev-parse", "--verify", ref],
-                              capture_output=True, text=True)
-        if done.returncode == 0:
-            return done.stdout.strip()
-    raise ValueError("sin main local ni remoto: no se puede verificar la línea")
+    """Main contra el que se mide «fuera de main»: solo el ref remoto, nunca el local."""
+    sha_main = refmain.sha(project)
+    if not sha_main:
+        raise ValueError("sin " + refmain.REMOTO + ": no se puede verificar la línea")
+    return sha_main
 
 
 def exigir_linea_para_lanzar(root: str, name: str) -> dict:

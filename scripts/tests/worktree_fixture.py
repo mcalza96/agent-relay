@@ -144,6 +144,31 @@ def cleanup(project):
             shutil.rmtree(candidato, ignore_errors=True)
 
 
+def main_remoto(project):
+    """SHA de origin/main del fixture: la fuente que leen los flujos, nunca el main local."""
+    return subprocess.run(['git', '-C', str(project), 'rev-parse', 'refs/remotes/origin/main'],
+                          check=True, capture_output=True, text=True).stdout.strip()
+
+
+def integrar_en_remoto(project, sha, *, main_local):
+    """Deja origin/main en `sha` y el main local en `main_local`.
+
+    El fixture antes hacia `update-ref origin/main = main`: los dos refs
+    siempre iguales ocultaban la clase de error de leer el main local del
+    checkout compartido, que nadie sincroniza. El bare también avanza: si no,
+    el `fetch` de registrar-pr devuelve origin/main a su sitio.
+    """
+    subprocess.run(['git', '-C', str(project), 'update-ref',
+                    'refs/remotes/origin/main', sha], check=True, capture_output=True)
+    # El commit vive en el proyecto: push (con objetos) al remoto, no update-ref
+    # en un repo que todavía no lo tiene. Así el fetch posterior no retrocede.
+    subprocess.run(['git', '-C', str(project), 'push', '-q', '--force', 'origin',
+                    f'{sha}:refs/heads/main'], check=True, capture_output=True)
+    if main_local != sha:
+        subprocess.run(['git', '-C', str(project), 'reset', '--hard', main_local],
+                       check=True, capture_output=True)
+
+
 def crear_worktree(project, directorio, rama, base):
     """Crea un worktree del fixture por el helper git del núcleo (regla T1)."""
     from dw import nucleo as dw_nucleo

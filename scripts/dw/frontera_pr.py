@@ -10,6 +10,7 @@ del dueño, se mide solo en `registro.py` (registrar-pr) y `cierre.py` (merge).
 """
 from __future__ import annotations
 
+from core import main as refmain
 from pathlib import Path
 import os
 import shutil
@@ -102,7 +103,7 @@ def _frontera_de_main(project: str) -> list:
     """Violaciones de frontera de origin/main; [] sin dato (rige el rechazo de siempre)."""
     import frontera
     try:
-        main = git(project, "rev-parse", "refs/remotes/origin/main")
+        main = git(project, "rev-parse", refmain.REF)
         _t, violaciones, deuda, _c = _frontera_en(project, main, main)
         return detalle_frontera(*frontera.conciliar(deuda, violaciones))
     except Exception:

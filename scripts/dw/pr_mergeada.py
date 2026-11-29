@@ -13,6 +13,7 @@ Puertos de parche de la suite: todo lo que consulta `gh` pasa por
 """
 from __future__ import annotations
 
+from core import main as refmain
 import json
 
 import roles
@@ -48,8 +49,8 @@ def ya_mergeada(project: str, number: int, heads) -> str | None:
         vista = _vista_pr(project, number)
         if vista.get("state") != "MERGED" or vista.get("headRefOid") not in heads:
             return None
-        git(project, "fetch", "origin", "main")
-        main = git(project, "rev-parse", "refs/remotes/origin/main")
+        git(project, "fetch", "origin", refmain.NOMBRE)
+        main = git(project, "rev-parse", refmain.REF)
         if not _ancestor(project, vista["headRefOid"], main):
             return None
         return (vista.get("mergeCommit") or {}).get("oid") or None

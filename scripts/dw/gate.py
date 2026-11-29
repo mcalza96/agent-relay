@@ -1,6 +1,7 @@
 """Gate de verificación (candado, rojo-sin-fix, selección incremental)."""
 from __future__ import annotations
 
+from core import main as refmain
 from pathlib import Path
 from datetime import datetime
 import json
@@ -36,7 +37,7 @@ ENTORNO_SUITE = ("PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_
 # posición y cada fila es una sesión; mezclar tipos rompe `_agregar` y el cursor).
 GATES = "gates.jsonl"
 
-MAIN = "refs/remotes/origin/main"  # destino de una entrega sin línea (GATE-ENTREGA-EN-LINEA)
+MAIN = refmain.REF  # destino de una entrega sin línea (GATE-ENTREGA-EN-LINEA)
 
 # SUITE-AL-MERGEAR: etapa que corre la suite completa; `gate_entrega` se usa en
 # el resto. El valor vive aquí para no declarar una etapa nueva en el núcleo.
@@ -306,7 +307,7 @@ def _verificar_gate(project: str, tip: str, fases=None, gate_base: str | None = 
         base = gate_base or os.environ.get("GATE_BASE")
         if not base:
             try:
-                base = git(project, "merge-base", "refs/remotes/origin/main", tip)
+                base = git(project, "merge-base", refmain.REF, tip)
             except ValueError:
                 base = None
         if base:
@@ -794,7 +795,7 @@ def _candados_borrados(project: str, head: str, candados_ok: str | None = None) 
     """
     import candados
     motivo = (candados_ok or "").strip()
-    main = git(project, "rev-parse", "refs/remotes/origin/main")
+    main = git(project, "rev-parse", refmain.REF)
     base = git(project, "merge-base", main, _commit(project, head))
     borrados = candados.removed_net(project, base, _commit(project, head))
     if borrados and not motivo:

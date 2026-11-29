@@ -7,6 +7,7 @@ completa y con ese mismo `tree`. Una selección no cuenta.
 """
 from __future__ import annotations
 
+from core import main as refmain
 import os
 
 from . import gate, nucleo
@@ -110,7 +111,7 @@ def _avisar_dueno(project: str, fallos: list) -> None:
         return
 
 
-def sin_evidencia(project: str, filas: list, ref: str = "origin/main", desde: str | None = None) -> list:
+def sin_evidencia(project: str, filas: list, ref: str = refmain.REMOTO, desde: str | None = None) -> list:
     """[(sha, árbol, asunto)] de los commits de `ref` sin completa verde sobre su árbol."""
     orden = ["log", "--first-parent", "--format=%H\t%T\t%s", ref]
     if desde:
@@ -121,7 +122,7 @@ def sin_evidencia(project: str, filas: list, ref: str = "origin/main", desde: st
     return [tuple(c) for c in commits if not tiene_evidencia(filas, c[1])]
 
 
-def main(argv: list[str], project: str = ".", ref: str = "origin/main") -> int:
+def main(argv: list[str], project: str = ".", ref: str = refmain.REMOTO) -> int:
     desde = argv[argv.index("--desde") + 1] if "--desde" in argv else None
     faltan = sin_evidencia(project, gate._filas_gate(project), ref=ref, desde=desde)
     for sha, arbol, asunto in faltan:

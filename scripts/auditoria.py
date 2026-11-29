@@ -18,6 +18,7 @@ mano que el script da exactos.
 """
 from __future__ import annotations
 
+from core import main as refmain
 import argparse
 import collections
 import random
@@ -80,9 +81,9 @@ def comando_de(epic: str) -> list[str]:
 
 def fase0(repo: str, epic: str, alcance: list[str] | None = None) -> str:
     argv = comando_de(epic)
-    git(repo, "fetch", "-q", "origin", "main")
-    sha = git(repo, "rev-parse", "refs/remotes/origin/main^{commit}").strip()
-    corrido = [sha if a == "origin/main" else a for a in argv]
+    git(repo, "fetch", "-q", "origin", refmain.NOMBRE)
+    sha = git(repo, "rev-parse", refmain.COMMIT).strip()
+    corrido = [sha if a == refmain.REMOTO else a for a in argv]
     if sha not in corrido:
         raise ValueError("el comando de la épica debe buscar en origin/main")
     r = subprocess.run(["git", "-C", repo, *corrido[1:]], capture_output=True, text=True)
