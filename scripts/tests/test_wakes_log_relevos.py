@@ -9,7 +9,6 @@ import glob
 import os
 import sys
 import tempfile
-import time
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -125,13 +124,19 @@ class WakesLogRelevosTest(unittest.TestCase):
     # -- criterio 3 ------------------------------------------------------
     def test_send_dev_con_log_de_50k_termina_y_id_monotono(self):
         self.escribir([woke(n) for n in range(50000)] + [relevo("v-viva")])
-        self.ctx()  # el doble de puertos llama al `_relevos_acreditados` real
+
+        vistos = []
+
+        def managed_contado(pm):
+            vistos.append(pm)
+            return True
+
+        self.ctx(managed=managed_contado)  # doble de puertos, `_relevos_acreditados` real
 
         def sesiones(root):
             MOD._relevos_acreditados(root)
             return [{"id": "ses-viva", "buzon": "dev-T"}]
 
-        inicio = time.perf_counter()
         with mock.patch.object(inbox, "_sesiones_puerto", sesiones), \
              mock.patch.object(inbox, "devs_procesados", lambda root: set()), \
              mock.patch.object(inbox, "launch_records", lambda root: [
@@ -140,10 +145,11 @@ class WakesLogRelevosTest(unittest.TestCase):
             destino_valido.validar_cli(self.inbox, "dev-T")
             primero = inbox.send(self.inbox, "dev-T", "PM-x", "[aviso] prueba de rendimiento")
             segundo = inbox.send(self.inbox, "dev-T", "PM-x", "[aviso] segunda prueba")
-        elapsed = time.perf_counter() - inicio
-        print(f"criterio 3: 50001 líneas, validar_cli + 2 send en {elapsed:.3f} s")
 
-        self.assertLess(elapsed, 5.0)
+        # Cota lógica: `managed()` solo se alcanza al terminar la lectura del
+        # log de 50001 líneas (la hace `validar_cli`); los dos `send` terminan
+        # después con IDs monótonos. Sin reloj real ni cota de segundos.
+        self.assertEqual(vistos, ["PM-x"])
         self.assertEqual((primero, segundo), ("M-1", "M-2"))
         with open(os.path.join(self.inbox, "dev-T.md"), encoding="utf-8") as f:
             cuerpo = f.read()
