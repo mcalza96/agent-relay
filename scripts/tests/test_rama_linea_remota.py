@@ -7,6 +7,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import repo_base  # noqa: E402
 from dw import cierre, lineas
 from integracion import integracion
 from worktree_fixture import lento
@@ -15,24 +16,43 @@ from worktree_fixture import lento
 @integracion
 @lento("repo git y origin bare temporales")
 class RamaLineaRemota(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp_plantilla = tempfile.TemporaryDirectory(prefix="rama-linea-remota-plantilla-")
+        base = Path(cls.tmp_plantilla.name)
+        repo = base / "repo"
+        bare = base / "origin.git"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", "-b", "main", str(repo)],
+                       check=True, capture_output=True)
+        subprocess.run(["git", "init", "-q", "--bare", str(bare)],
+                       check=True, capture_output=True)
+        repo_base.ejecutar(repo, "config", "user.name", "Test")
+        repo_base.ejecutar(repo, "config", "user.email", "test@example.invalid")
+        (repo / "f").write_text("base\n")
+        repo_base.ejecutar(repo, "add", "f")
+        repo_base.ejecutar(repo, "commit", "-qm", "base")
+        repo_base.configurar_remote(repo, str(bare))
+        repo_base.ejecutar(repo, "push", "-q", "origin", "main")
+        repo_base.ejecutar(repo, "fetch", "-q", "origin")
+        cls.tpl_repo = repo
+        cls.tpl_bare = bare
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp_plantilla.cleanup()
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.base = Path(self.tmp.name)
         self.repo = self.base / "repo"
         self.bare = self.base / "origin.git"
+        repo_base.clonar(self.repo, origen=self.tpl_repo)
+        repo_base.clonar(self.bare, origen=self.tpl_bare)
+        repo_base.configurar_remote(self.repo, str(self.bare))
         self.root = self.base / "inbox"
         (self.root / ".lineas").mkdir(parents=True)
         (self.root / ".lanzar").mkdir()
-        subprocess.run(["git", "init", "-q", "-b", "main", str(self.repo)], check=True, capture_output=True)
-        subprocess.run(["git", "init", "-q", "--bare", str(self.bare)], check=True, capture_output=True)
-        self.git("config", "user.name", "Test")
-        self.git("config", "user.email", "test@example.invalid")
-        (self.repo / "f").write_text("base\n")
-        self.git("add", "f")
-        self.git("commit", "-qm", "base")
-        self.git("remote", "add", "origin", str(self.bare))
-        self.git("push", "-q", "origin", "main")
-        self.git("fetch", "-q", "origin")
 
     def tearDown(self):
         self.tmp.cleanup()

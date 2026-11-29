@@ -8,7 +8,6 @@
 """
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -17,10 +16,12 @@ from unittest import mock
 
 AQUI = Path(__file__).resolve().parent
 sys.path.insert(0, str(AQUI.parent))
+sys.path.insert(0, str(AQUI))
 
 import inbox  # noqa: E402
 import lanzables  # noqa: E402
 import proyectos  # noqa: E402
+import repo_base  # noqa: E402
 import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402
 from dw import cierre as dw_cierre  # noqa: E402
@@ -32,8 +33,7 @@ from worktree_fixture import lento  # noqa: E402
 
 
 def _git(repo, *args):
-    return subprocess.run(["git", "-C", str(repo), *args],
-                          capture_output=True, text=True, check=True).stdout.strip()
+    return repo_base.ejecutar(repo, *args)
 
 
 class MargenTopeTest(unittest.TestCase):
@@ -129,18 +129,30 @@ class LineaHuerfanaTest(unittest.TestCase):
 
     PID = "T-1--PM-a--001"
 
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp_plantilla = tempfile.TemporaryDirectory(prefix="ticket-previo-plantilla-")
+        repo = Path(cls.tmp_plantilla.name) / "app"
+        repo.mkdir()
+        _git(repo, "init", "-q", "-b", "main")
+        _git(repo, "config", "user.email", "t@example.test")
+        _git(repo, "config", "user.name", "T")
+        (repo / "base.txt").write_text("base\n")
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-qm", "base")
+        cls.tpl_repo = repo
+        cls.tpl_main = _git(repo, "rev-parse", "HEAD")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp_plantilla.cleanup()
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.base = Path(self.tmp.name).resolve()
         self.repo = self.base / "app"
-        self.repo.mkdir()
-        _git(self.repo, "init", "-q", "-b", "main")
-        _git(self.repo, "config", "user.email", "t@example.test")
-        _git(self.repo, "config", "user.name", "T")
-        (self.repo / "base.txt").write_text("base\n")
-        _git(self.repo, "add", ".")
-        _git(self.repo, "commit", "-qm", "base")
-        self.main = _git(self.repo, "rev-parse", "HEAD")
+        repo_base.clonar(self.repo, origen=self.tpl_repo)
+        self.main = self.tpl_main
         self.root = str(self.base / "inbox")
         (Path(self.root) / ".lanzar").mkdir(parents=True)
         (Path(self.root) / ".lineas").mkdir()

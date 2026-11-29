@@ -28,25 +28,42 @@ from integracion import integracion
 
 @integracion
 class LineaCierreLimpioTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp_plantilla = tempfile.TemporaryDirectory(prefix="linea-cierre-limpio-plantilla-")
+        base = Path(cls.tmp_plantilla.name).resolve()
+        repo = base / "repo"
+        bare = base / "origin.git"
+        repo_base.clonar(repo)
+        repo_base.escribir_config(repo, "[user]\n\temail = t@t\n\tname = t\n")
+        (repo / "f").write_text("base\n")
+        repo_base.ejecutar(repo, "add", "f")
+        repo_base.ejecutar(repo, "commit", "-qm", "base")
+        subprocess.run(["git", "init", "-q", "--bare", str(bare)],
+                       check=True, capture_output=True)
+        repo_base.configurar_remote(repo, str(bare))
+        repo_base.ejecutar(repo, "push", "-q", "origin", "main")
+        repo_base.ejecutar(repo, "fetch", "-q", "origin")
+        cls.tpl_repo = repo
+        cls.tpl_bare = bare
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp_plantilla.cleanup()
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.base = Path(self.tmp.name).resolve()
         self.repo = self.base / "repo"
         self.bare = self.base / "origin.git"
+        repo_base.clonar(self.repo, origen=self.tpl_repo)
+        repo_base.clonar(self.bare, origen=self.tpl_bare)
+        repo_base.configurar_remote(self.repo, str(self.bare))
         self.root = self.base / "inbox"
         self.gestion = self.base / "gestion"
         (self.root / ".lineas").mkdir(parents=True)
         (self.root / ".lanzar").mkdir()
         self.gestion.mkdir()
-        repo_base.clonar(self.repo)
-        (self.repo / "f").write_text("base\n")
-        self.git("add", "f")
-        self.git("commit", "-qm", "base")
-        subprocess.run(["git", "init", "-q", "--bare", str(self.bare)],
-                       check=True, capture_output=True)
-        self.git("remote", "add", "origin", str(self.bare))
-        self.git("push", "-q", "origin", "main")
-        self.git("fetch", "-q", "origin")
 
     def tearDown(self):
         self.tmp.cleanup()

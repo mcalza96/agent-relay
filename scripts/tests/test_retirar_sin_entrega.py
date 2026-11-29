@@ -25,18 +25,19 @@ from unittest import mock
 
 AQUI = Path(__file__).resolve().parent
 sys.path.insert(0, str(AQUI.parent))
+sys.path.insert(0, str(AQUI))
 
 from dw import cierre as dw_cierre  # noqa: E402
 from dw import entrega as dw_entrega  # noqa: E402
 from dw import nucleo as dw_nucleo  # noqa: E402
+import repo_base  # noqa: E402
 import harness  # noqa: E402
 import lanzar  # noqa: E402
 from integracion import integracion  # noqa: E402
 
 
 def _git(repo, *args):
-    return subprocess.run(["git", "-C", str(repo), *args],
-                          capture_output=True, text=True, check=True).stdout.strip()
+    return repo_base.ejecutar(repo, *args)
 
 
 class _BaseTemporal(unittest.TestCase):
@@ -109,17 +110,29 @@ class DescartarSinReciboTest(_BaseTemporal):
 
     ID = "T-9--PM-test--001"
 
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp_plantilla = tempfile.TemporaryDirectory(prefix="retirar-sin-entrega-plantilla-")
+        project = Path(cls.tmp_plantilla.name) / "app"
+        project.mkdir()
+        _git(project, "init", "-q", "-b", "main")
+        _git(project, "config", "user.email", "t@example.test")
+        _git(project, "config", "user.name", "T")
+        (project / "base.txt").write_text("base\n")
+        _git(project, "add", ".")
+        _git(project, "commit", "-qm", "base")
+        cls.tpl_project = project
+        cls.tpl_main = _git(project, "rev-parse", "HEAD")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp_plantilla.cleanup()
+
     def setUp(self):
         super().setUp()
         self.project = self.base / "app"
-        self.project.mkdir()
-        _git(self.project, "init", "-q", "-b", "main")
-        _git(self.project, "config", "user.email", "t@example.test")
-        _git(self.project, "config", "user.name", "T")
-        (self.project / "base.txt").write_text("base\n")
-        _git(self.project, "add", ".")
-        _git(self.project, "commit", "-qm", "base")
-        self.main = _git(self.project, "rev-parse", "HEAD")
+        repo_base.clonar(self.project, origen=self.tpl_project)
+        self.main = self.tpl_main
         self.workdir = str(self.base / "wt")
         _git(self.project, "worktree", "add", "-b", f"dev/{self.ID}", self.workdir, self.main)
         self.entry = {"id": self.ID, "project": str(self.project), "ticket": "T-9",

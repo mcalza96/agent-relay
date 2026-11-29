@@ -15,6 +15,8 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
+sys.path.insert(0, HERE)
+import repo_base  # noqa: E402
 import barrido  # noqa: E402
 import cierre_auto  # noqa: E402
 import gate_cola  # noqa: E402
@@ -36,29 +38,56 @@ def fila(ticket, estado):
 @integracion
 @lento('git real: repos temporales con origin/main para migrar y sincronizar')
 class StatusSincronizadoTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp_plantilla = tempfile.TemporaryDirectory(prefix="status-sincronizado-plantilla-")
+        base = cls.tmp_plantilla.name
+        ges = os.path.join(base, "gestion")
+        os.makedirs(ges)
+        subprocess.run(["git", "-C", ges, "init", "-q", "-b", "main"],
+                       check=True, capture_output=True)
+        subprocess.run(["git", "-C", ges, "config", "user.name", "t"],
+                       check=True, capture_output=True)
+        subprocess.run(["git", "-C", ges, "config", "user.email", "t@t"],
+                       check=True, capture_output=True)
+        with open(os.path.join(ges, "README.md"), "w", encoding="utf-8") as f:
+            f.write("gestion\n")
+        subprocess.run(["git", "-C", ges, "add", "README.md"],
+                       check=True, capture_output=True)
+        subprocess.run(["git", "-C", ges, "commit", "-qm", "base gestion"],
+                       check=True, capture_output=True)
+        origin = os.path.join(base, "origin.git")
+        subprocess.run(["git", "init", "--bare", "-q", origin],
+                       check=True, capture_output=True)
+        proj = os.path.join(base, "proj")
+        os.mkdir(proj)
+        subprocess.run(["git", "init", "-q", "-b", "main", proj],
+                       check=True, capture_output=True)
+        cls.tpl_ges = ges
+        cls.tpl_origin = origin
+        cls.tpl_proj = proj
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp_plantilla.cleanup()
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.ges = os.path.join(self.tmp.name, "gestion")
         self.root = os.path.join(self.ges, "inbox")
+        repo_base.clonar(self.ges, origen=self.tpl_ges)
         os.makedirs(os.path.join(self.root, ".lanzar"))
         os.makedirs(os.path.join(self.ges, "epic-x", "tickets"))
         env = mock.patch.dict(os.environ, {"SCRUM_GESTION": self.ges})
         env.start()
         self.addCleanup(env.stop)
         # La gestión también es repo: así `commitear` deja commits contables.
-        self.git(self.ges, "init", "-q", "-b", "main")
-        self.git(self.ges, "config", "user.name", "t")
-        self.git(self.ges, "config", "user.email", "t@t")
-        with open(os.path.join(self.ges, "README.md"), "w", encoding="utf-8") as f:
-            f.write("gestion\n")
-        self.git(self.ges, "add", "README.md")
-        self.git(self.ges, "commit", "-qm", "base gestion")
         self.origin = os.path.join(self.tmp.name, "origin.git")
         self.proj = os.path.join(self.tmp.name, "proj")
-        self.git(self.tmp.name, "init", "--bare", "-q", "origin.git")
-        self.git(self.tmp.name, "init", "-q", "-b", "main", "proj")
-        self.git(self.proj, "remote", "add", "origin", self.origin)
+        repo_base.clonar(self.origin, origen=self.tpl_origin)
+        repo_base.clonar(self.proj, origen=self.tpl_proj)
+        repo_base.configurar_remote(self.proj, self.origin)
 
     def git(self, cwd, *args):
         subprocess.run(["git", "-C", cwd, *args], check=True, capture_output=True)

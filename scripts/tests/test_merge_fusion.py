@@ -22,6 +22,7 @@ sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(HERE))
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
+import repo_base  # noqa: E402
 from dw import cierre as dw_cierre  # noqa: E402
 import pr_watch  # noqa: E402
 
@@ -29,45 +30,66 @@ FIXTURA = HERE / "fixtures" / "eco_falso"
 
 
 def _git(repo, *args):
-    return subprocess.run(["git", "-C", str(repo), *args],
-                          capture_output=True, text=True, check=True).stdout.strip()
+    return repo_base.ejecutar(repo, *args)
 
 
 @integracion
 class MergeFusionEcoFalsoTest(unittest.TestCase):
     """Tres candados con el runner sh: fusión limpia, rota y en conflicto."""
 
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp_plantilla = tempfile.TemporaryDirectory(prefix="merge-fusion-plantilla-")
+        base = Path(cls.tmp_plantilla.name)
+        project = base / "app"
+        repo_base.clonar(project)
+        repo_base.escribir_config(project, "[user]\n\temail = fixture@test\n\tname = Fixture\n")
+        gate = f"sh {shlex.quote(str(FIXTURA / 'correr.sh'))} ."
+        (project / ".scrum.toml").write_text(
+            f'gestion = "{base / "gestion"}"\ngate = "{gate}"\njunit = "resultados.xml"\n',
+            encoding="utf-8")
+        # `ejemplo_falla.prueba` queda fuera: siempre falla y el gate sería rojo
+        # también en el head y en main (el candado exige verde por separado).
+        shutil.copy(FIXTURA / "ejemplo_ok.prueba", project)
+        (project / "fusion.prueba").write_text(
+            "#!/bin/sh\n"
+            "# verde en cada rama por separado; rojo si las dos marcas coexisten\n"
+            "if [ -e de_pr.txt ] && [ -e de_main.txt ]; then exit 1; fi\n"
+            "exit 0\n", encoding="utf-8")
+        (project / "conflicto.txt").write_text("base\n", encoding="utf-8")
+        repo_base.ejecutar(project, "add", ".")
+        repo_base.ejecutar(project, "commit", "-qm", "base")
+        bare = base / "origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(bare)],
+                       check=True, capture_output=True)
+        repo_base.configurar_remote(project, str(bare))
+        repo_base.ejecutar(project, "push", "-q", "origin", "main")
+        cls.tpl_project = project
+        cls.tpl_bare = bare
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp_plantilla.cleanup()
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         base = Path(self.tmp.name)
         self.project = base / "app"
-        self.project.mkdir()
+        self.bare = base / "origin.git"
+        repo_base.clonar(self.project, origen=self.tpl_project)
+        repo_base.clonar(self.bare, origen=self.tpl_bare)
+        repo_base.configurar_remote(self.project, str(self.bare))
+        # El .scrum.toml de la plantilla apunta a su gestion: se reescribe y
+        # commitea para que el árbol quede limpio como antes.
+        gate = f"sh {shlex.quote(str(FIXTURA / 'correr.sh'))} ."
         self.gestion = base / "gestion"
         (self.gestion / ".sesiones").mkdir(parents=True)
-        self.bare = base / "origin.git"
-        subprocess.run(["git", "init", "-q", "--bare", str(self.bare)],
-                       check=True, capture_output=True)
-        _git(self.project, "init", "-q", "-b", "main")
-        _git(self.project, "config", "user.email", "fixture@test")
-        _git(self.project, "config", "user.name", "Fixture")
-        gate = f"sh {shlex.quote(str(FIXTURA / 'correr.sh'))} ."
         (self.project / ".scrum.toml").write_text(
             f'gestion = "{self.gestion}"\ngate = "{gate}"\njunit = "resultados.xml"\n',
             encoding="utf-8")
-        # `ejemplo_falla.prueba` queda fuera: siempre falla y el gate sería rojo
-        # también en el head y en main (el candado exige verde por separado).
-        shutil.copy(FIXTURA / "ejemplo_ok.prueba", self.project)
-        (self.project / "fusion.prueba").write_text(
-            "#!/bin/sh\n"
-            "# verde en cada rama por separado; rojo si las dos marcas coexisten\n"
-            "if [ -e de_pr.txt ] && [ -e de_main.txt ]; then exit 1; fi\n"
-            "exit 0\n", encoding="utf-8")
-        (self.project / "conflicto.txt").write_text("base\n", encoding="utf-8")
-        _git(self.project, "add", ".")
-        _git(self.project, "commit", "-qm", "base")
-        _git(self.project, "remote", "add", "origin", str(self.bare))
-        _git(self.project, "push", "-q", "origin", "main")
+        _git(self.project, "add", ".scrum.toml")
+        _git(self.project, "commit", "-qm", "gestion del test")
 
     def _pr_atrasada(self, *, fusion_rota=False, conflicto=False):
         """PR con `de_pr.txt`; main avanza en archivos ajenos (o con solape)."""

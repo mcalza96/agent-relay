@@ -16,7 +16,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dw import cierre as dw_cierre, nucleo as dw_nucleo
+import repo_base  # noqa: E402
 import dev_worktree as dw
 import install
 
@@ -27,27 +29,43 @@ OTRO = "OTRO-1--PM-falso--000002"
 
 @salta_en_rapido
 class RetiroCierreManualTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp_plantilla = tempfile.TemporaryDirectory(prefix="retiro-cierre-plantilla-")
+        project = Path(cls.tmp_plantilla.name) / "app"
+        project.mkdir()
+        repo_base.ejecutar(project, "init", "-q", "-b", "main")
+        repo_base.escribir_config(
+            project,
+            "[user]\n\temail = fixture@example.test\n\tname = Fixture\n"
+            "[core]\n\thooksPath = /dev/null\n")
+        (project / ".scrum.toml").write_text('gestion = "/tmp/GESTION-plantilla"\n')
+        (project / ".gitignore").write_text("node_modules/\n")
+        install.install(project)
+        repo_base.ejecutar(project, "add", ".")
+        repo_base.ejecutar(project, "commit", "-qm", "Base del fixture")
+        cls.tpl_project = project
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp_plantilla.cleanup()
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.base = Path(self.temp.name).resolve()
         self.project = self.base / "app"
-        self.project.mkdir()
+        repo_base.clonar(self.project, origen=self.tpl_project)
         self.root = self.base / "gestion" / "inbox"
         (self.root / ".lanzar").mkdir(parents=True)
-        self.git("init", "-q", "-b", "main")
-        self.git("config", "user.email", "fixture@example.test")
-        self.git("config", "user.name", "Fixture")
-        self.git("config", "core.hooksPath", "/dev/null")
+        # Rutas del test en archivos versionados: se reescriben y commitean.
         (self.project / ".scrum.toml").write_text(f'gestion = "{self.root.parent}"\n')
-        (self.project / ".gitignore").write_text("node_modules/\n")
-        install.install(self.project)
         gate = self.project / "scripts" / "verificar-commit.sh"
         gate.write_text(f'''#!/bin/sh
 printf "%s\\n" "$1" >> "{self.base}/gate.log"
 test ! -e "{self.base}/gate-red"
 ''')
-        self.git("add", ".")
-        self.git("commit", "-qm", "Base del fixture")
+        self.git("add", ".scrum.toml", "scripts/verificar-commit.sh")
+        self.git("commit", "-qm", "rutas del test")
         # El buzón conoce el proyecto por otro pedido; el manual no deja rastro en el log.
         with (self.root / ".lanzar" / "log").open("a") as f:
             f.write(json.dumps({"id": OTRO, "project": str(self.project)}) + "\n")
