@@ -18,7 +18,7 @@ import time
 from .gate import _candados_borrados, _carga_1m, _clasificar_total, _registrar_gate, _registrar_total, _traer_revision, MAIN, SOLO_TESTS, gate
 from .aprobaciones import exigir as _exigir_aprobacion, _registrar_candados_ok, MSJ_SIN_ROJO_CON_PEDIDO
 from .lineas import _borrar_rama_remota, _line_requests, _line_path, _revertir_integra, close_line, discard_line
-from .nucleo import LANZAR_DIR, SOLO_LECTURA, CheckoutConCambios, _ancestor, _binding, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _integrated, _location, _manual, _retirar_worktree, _traer_main, close_command, git, lane, metadata, receipt
+from .nucleo import LANZAR_DIR, SOLO_LECTURA, CheckoutConCambios, _ancestor, _binding, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _integrated, _location, _manual, _retirar_worktree, _traer_main, close_command, git, lane, marker_coincide, metadata, receipt
 from . import contrato as _contrato
 from . import fila_merge, pr_mergeada
 from .fila_merge import _fusion_temporal  # FILA-MERGE-ARBOL-EXACTO: vive en la fila; gate lo pide aquí
@@ -112,7 +112,7 @@ def close_sin_merge(root: str, request_id: str, reporte: str, db_path: str) -> d
     # antes de retirar nada; el revert también cubre la pausa (mismo chokepoint).
     revertido = _revertir_integra(root, entry, "cerrado sin merge")
     if Path(directory).exists():
-        if metadata(directory) != {key: entry[key] for key in keys if key != "session"}:
+        if not marker_coincide(metadata(directory), entry):
             raise ValueError("metadata no coincide")
         _clean(directory)
     present = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref],
@@ -152,7 +152,7 @@ def rebase(root: str, request_id: str, db_path: str, mode: str | None = None) ->
             f"la línea al día con `{_contrato.HERRAMIENTA} linea sincronizar {root} --linea {entry['linea']}`")
     _idle(root, entry)
     directory, project = entry["directory"], entry["project"]
-    if metadata(directory) != {key: entry[key] for key in ("id", "project", "branch", "base", "gestion", "directory")}:
+    if not marker_coincide(metadata(directory), entry):
         raise ValueError("metadata no coincide")
     pending = data.get("reubicando")
     if mode is None:
@@ -315,7 +315,7 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
         shutil.rmtree(directory)
         git(project, "worktree", "prune")
     elif exists:
-        if md != {key: entry[key] for key in ("id", "project", "branch", "base", "gestion", "directory")}:
+        if not marker_coincide(md, entry):
             raise ValueError("metadata no coincide")
         if not reanudado:
             cabeza = git(directory, "rev-parse", "HEAD")
@@ -751,7 +751,7 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str, detener: bo
     _revertir_integra(root, entry, "cerrado sin merge")
     directory = entry["directory"]
     if Path(directory).exists():
-        if metadata(directory) != {key: entry[key] for key in ("id", "project", "branch", "base", "gestion", "directory")}:
+        if not marker_coincide(metadata(directory), entry):
             raise ValueError("metadata no coincide")
     extra = _preview_extra(entry, data)
     if data.get("preview"):

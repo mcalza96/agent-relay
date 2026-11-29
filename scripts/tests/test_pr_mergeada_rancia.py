@@ -30,7 +30,7 @@ import inbox  # noqa: E402
 import umbrales  # noqa: E402
 from dw import cierre as dw_cierre  # noqa: E402
 from dw import pr_mergeada as dw_pr_mergeada  # noqa: E402
-from test_dev_worktree import DevWorktreeFixture  # noqa: E402
+from dw_fixture import DevWorktreeFixture  # noqa: E402
 
 
 class AvisoPrMergeadaTest(unittest.TestCase):
