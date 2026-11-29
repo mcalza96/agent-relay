@@ -165,10 +165,32 @@ class MotorRegistrarTest(unittest.TestCase):
         self._recibo(linea_integrada=HEAD)
         self._recibo("T-2--PM-test--002", linea_integrada=None)
         with self._parches():
+            self.assertTrue(motor.avanzar(self.root))
             self.assertFalse(motor.avanzar(self.root))
         self.assertEqual(self.creadas, [])
         self.assertEqual(self.registros, [])
+        espera = self._leer()["espera"]
+        self.assertEqual(espera["regla"], "registrar")
+        self.assertIn("línea n con 1 pedido sin integrar", espera["motivo"])
         self.assertEqual(self._encargos(), [])
+
+    def test_linea_cerrada_sin_pr_es_un_encargo(self):
+        ruta_linea = Path(self.root) / ".lineas" / "n.json"
+        linea = json.loads(ruta_linea.read_text())
+        linea["status"] = "closed"
+        ruta_linea.write_text(json.dumps(linea))
+        self._recibo()  # entregado, sin integrar y sin PR en una línea cerrada
+        with self._parches():
+            self.assertTrue(motor.avanzar(self.root))
+            self.assertFalse(motor.avanzar(self.root))
+        espera = self._leer()["espera"]
+        self.assertEqual(espera["regla"], "registrar")
+        self.assertEqual(espera["motivo"], "línea n cerrada sin PR")
+        avisos = self._encargos()
+        self.assertEqual(len(avisos), 1)
+        self.assertIn("T-1", avisos[0].text)
+        self.assertTrue(any(cmd in avisos[0].text
+                            for cmd in ("registrar-pr", "integrar", "descartar")))
 
     def test_idempotente(self):
         self._recibo(linea_integrada=HEAD)

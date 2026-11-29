@@ -9,7 +9,7 @@ convierte en una sola excepción con su `[encargo]`.
 """
 from __future__ import annotations
 
-from . import abrir_pr, nucleo, registro
+from . import abrir_pr, lineas, nucleo, registro
 
 ORDEN = 20
 
@@ -21,12 +21,42 @@ def _pendientes(root: str, linea: str) -> list[str]:
             and not data.get("linea_integrada")]
 
 
+def motivo_espera(root: str, entry: dict, data: dict) -> tuple[str, bool] | None:
+    """Por qué no se registra hoy; el bool dice si necesita decisión del PM."""
+    if data.get("status") != "delivered" or data.get("pr"):
+        return None
+    linea = entry.get("linea")
+    if not linea:
+        return None  # PR por pedido: `aplica` siempre da verdadero
+    pendientes = [pid for pid in _pendientes(root, linea) if pid != data["id"]]
+    if pendientes:
+        n = len(pendientes)
+        return f"línea {linea} con {n} pedido{'s' if n > 1 else ''} sin integrar", False
+    if lineas._pr_de_linea(root, linea) is not None and not lineas._corrige_devuelto(entry):
+        return None  # la línea está congelada por su PR: `integrar` reanuda solo
+    try:
+        ln = nucleo.line(root, linea)
+    except ValueError:
+        return f"pedido huérfano: línea {linea} sin registro", True
+    if ln.get("status") in ("closed", "discarded"):
+        return f"línea {linea} cerrada sin PR", True
+    if not data.get("linea_integrada"):
+        return f"pedido {data['id']} sin integrar en la línea {linea}", False
+    return None
+
+
 def aplica(root: str, entry: dict, data: dict) -> bool:
     if data.get("status") != "delivered" or data.get("pr"):
         return False
     if not entry.get("linea"):
         return True  # PR por pedido: no hay integración ni tope de línea que esperar
-    return bool(data.get("linea_integrada")) and not _pendientes(root, entry["linea"])
+    if bool(data.get("linea_integrada")) and not _pendientes(root, entry["linea"]):
+        return True
+    motivo = motivo_espera(root, entry, data)
+    if motivo:
+        import motor  # perezoso: motor importa la regla
+        motor._espera(root, entry, data, "registrar", motivo[0], salida=motivo[1])
+    return False
 
 
 def avanzar(root: str, entry: dict, data: dict) -> None:
