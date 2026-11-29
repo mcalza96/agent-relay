@@ -284,15 +284,20 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
 
 
 def _env_gate(project: str, tip: str, gate_base: str | None = None) -> dict:
-    """GATE_BASE/GATE_HEAD del comando declarado: un solo punto para entrega y regate."""
-    base = gate_base or os.environ.get("GATE_BASE")
+    """GATE_BASE/GATE_HEAD del comando declarado: un solo punto para entrega y regate.
+
+    Salen de los argumentos y del árbol, nunca del ambiente: el hijo de un gate
+    hereda los GATE_* del padre, y un gate anidado (un test) los tomaría por
+    suyos (GATE-BASE-AMBIENTAL).
+    """
+    base = gate_base
     if not base:
         try:
             base = git(project, "merge-base", refmain.REF, tip)
         except ValueError:
             base = None
     return {**({"GATE_BASE": base} if base else {}),
-            "GATE_HEAD": os.environ.get("GATE_HEAD") or tip}
+            "GATE_HEAD": tip}
 
 
 def _verificar_gate(project: str, tip: str, fases=None, gate_base: str | None = None,
