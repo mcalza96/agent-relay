@@ -28,14 +28,14 @@ _ENTORNO_GATE = ("PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_
 _SONDA = r"""
 import os, sys, unittest
 sys.path.insert(0, sys.argv[2])
-import test_dev_worktree as modulo
+import test_dw_cierre as modulo
 aperturas = []
 class Espia(unittest.TestSuite):
     def __init__(self, casos):
         super().__init__()
         aperturas.append(len(casos))
 modulo._SuiteParalela = Espia
-unittest.defaultTestLoader.discover(sys.argv[2], pattern='test_dev_worktree.py')
+unittest.defaultTestLoader.discover(sys.argv[2], pattern='test_dw_cierre.py')
 if aperturas:
     raise SystemExit('REDESPIERTO: load_tests abrió %d pool(es) en un gate anidado' % len(aperturas))
 print('SIN_REDESPERTAR')

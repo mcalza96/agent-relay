@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dw import cierre as dw_cierre, gate as dw_gate, nucleo as dw_nucleo, preview as dw_preview  # noqa: E402
 from dw import entrega as dw_entrega  # noqa: E402
 from integracion import salta_en_rapido  # noqa: E402
-from test_dev_worktree import DevWorktreeFixture  # noqa: E402
+from dw_fixture import DevWorktreeFixture  # noqa: E402
 import worktree_fixture  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
