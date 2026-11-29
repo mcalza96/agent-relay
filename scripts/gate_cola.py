@@ -327,7 +327,9 @@ def es_suite_completa(argv, directorio=None) -> bool:
     """True si la invocación no demuestra una selección acotada (fail-closed)."""
     a = list(argv)[1:]
     if "-k" in a or not (any(r in a for r in ("discover", "unit" + "test", "afectados", "py" + "test")) or "py" + "test" in str(argv[0])): return False
-    m = [n for n in os.listdir(directorio or os.path.join(os.path.dirname(os.path.abspath(__file__)), "tests")) if n.startswith("test_") and n.endswith("." + "py")]
+    raiz = directorio or os.path.join(os.path.dirname(os.path.abspath(__file__)), "tests")
+    m = [f for _r, _d, fs in os.walk(raiz) for f in fs
+         if f.startswith("test_") and f.endswith("." + "py")]
     p = "discover" in a and "-p" in a and a.index("-p") + 1 < len(a)
     n = sum(fnmatch.fnmatch(x, a[a.index("-p") + 1]) for x in m) if p else sum(x.endswith("." + "py") or "::" in x or "." in x and "/" not in x for x in a)
     return n * 2 >= len(m) if p else (not n or n * 2 >= len(m))
