@@ -342,3 +342,58 @@ class RelojSimulado:
 
 def reloj_simulado(inicio=0.0):
     return RelojSimulado(inicio)
+
+
+# IMPORT-SIN-EFECTOS: un solo hijo por llamada, sobre una copia de `scripts/`
+# sin tests, sin cachés y sin config. El guard de protocolo deja lanzar
+# procesos solo a una clase `@integracion`, y el proceso sale de aquí (el
+# fixture común), no del test: `procesos_permitidos.txt` no se toca.
+_HIJO_IMPORTAR = '''\
+import contextlib, importlib, io, json, sys
+sys.path.insert(0, sys.argv[1])
+fallos = {}
+for nombre in json.loads(sys.argv[2]):
+    try:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            importlib.import_module(nombre)
+    except BaseException as exc:
+        lineas = [linea for linea in str(exc).splitlines() if linea.strip()]
+        fallos[nombre] = "%s: %s" % (type(exc).__name__, lineas[-1] if lineas else "")
+print("IMPORTAR_AISLADO=" + json.dumps(fallos, sort_keys=True))
+'''
+
+# Variables que harían resolver la config fuera de la copia: la gestión
+# instalada, su alias, el aislamiento del propio chokepoint de la suite y el
+# registro de PM/sesiones del adapter. Sin ellas el hijo ve solo su temporal.
+_VARIABLES_AISLAMIENTO = ("SCRUM_GESTION", "GESTION", "SCRUM_TEST_REPO",
+                          "SCRUM_TEST_GESTION_DIR")
+
+
+def importar_aislado(modulos, extra=None):
+    """Importa `modulos` en UN hijo python sobre una copia desnuda de scripts/.
+
+    `extra` mapea nombre de módulo → código fuente para sondas escritas por el
+    test dentro de la copia. Devuelve `{modulo: "TipoError: última línea"}` solo
+    de los que fallan. El temporal se borra antes de devolver.
+    """
+    origen = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory(prefix="importar-aislado-") as temporal:
+        copia = Path(temporal) / "scripts"
+        shutil.copytree(origen, copia,
+                        ignore=shutil.ignore_patterns("tests", "__pycache__", "*.pyc"))
+        for nombre, fuente in (extra or {}).items():
+            (copia / f"{nombre}.py").write_text(fuente, encoding="utf-8")
+        entorno = entorno_limpio()
+        for clave in list(entorno):
+            if (clave in _VARIABLES_AISLAMIENTO or clave.startswith("AGENT_RELAY_")):
+                entorno.pop(clave, None)
+        corrida = subprocess.run(
+            [sys.executable, "-I", "-c", _HIJO_IMPORTAR, str(copia),
+             json.dumps(list(modulos) + list((extra or {})))],
+            cwd=temporal, env=entorno, capture_output=True, text=True, timeout=10)
+        lineas = [linea[len("IMPORTAR_AISLADO="):] for linea in corrida.stdout.splitlines()
+                  if linea.startswith("IMPORTAR_AISLADO=")]
+        if not lineas:
+            raise AssertionError(f"el hijo no informó: rc={corrida.returncode} "
+                                 f"stdout={corrida.stdout!r} stderr={corrida.stderr!r}")
+        return json.loads(lineas[-1])
