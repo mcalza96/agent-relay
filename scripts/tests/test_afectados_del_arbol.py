@@ -111,8 +111,13 @@ class AfectadosDelArbolTest(unittest.TestCase):
         previo = os.getcwd()
         os.chdir(arbol)
         self.addCleanup(os.chdir, previo)
+        # `_afectados` pide `--workers auto` y `_resolver_workers` lanza
+        # `carga.py workers` por subprocess: en este test unitario se dobla para
+        # que la selección siga corriendo en proceso (protocolo-tests, sin quitar
+        # el candado ni agregar líneas a procesos_permitidos.txt).
         with patch.object(python_unittest, "_modulos_afectados",
                           return_value=(["test_ada_nuevo", "test_ada_viejo"], None)), \
+             patch.object(python_unittest, "_resolver_workers", return_value=1), \
              contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             codigo = python_unittest._main(["afectados", "--junit", "junit.xml",
                                             "--base", "b", "--head", "h"])

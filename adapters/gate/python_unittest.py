@@ -28,7 +28,8 @@ Selección (GATE-FAIL-FAST, enmienda 2; SELECCION-LEE-FUENTES)
 `afectados --junit RUTA --base SHA --head SHA --dir DIR` es el contrato
 `gate_entrega`: corre los módulos que dependen de lo cambiado (import o ruta
 de .py leída) más los `CANDADO_GLOBAL`; lee `GATE_BASE`/`GATE_HEAD` del entorno.
-La suite completa la corre `gate` en mergear, como ya hacía main.
+Nunca escala a la completa: la corre `mergear` (SUITE-AL-MERGEAR). Los nombres
+con punto se convierten en rutas y la corrida usa `--workers auto`.
 """
 from __future__ import annotations
 
@@ -501,14 +502,10 @@ def _nombre_test(ruta: str, prefijo: str) -> str:
     return rel[:-3].replace("/", ".") if rel.endswith(".py") else rel.replace("/", ".")
 
 
-def _modulos_afectados(project: str, base: str, head: str, dirdesc: str, escalar: bool = True) -> tuple:
-    """(módulos | None, motivo), nombres con puntos; `escalar=False` (la previa) no se rinde ante COMPARTIDOS ni no-.py."""
+def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tuple:
+    """(módulos | None, motivo), nombres con puntos; nunca escala a la completa."""
     cambiados = [l for l in _git(project, "diff", "--name-only", "--no-renames", base, head).splitlines()
                  if l.strip()]
-    if escalar and any(c in _compartidos(project) for c in cambiados):
-        return None, "el diff toca COMPARTIDOS"
-    if escalar and any(not c.endswith(".py") for c in cambiados):
-        return None, "el diff toca no-.py"
     anclas = {Path(c).stem for c in cambiados}
     try:
         pys = [l for l in _git(project, "ls-tree", "-r", "--name-only", head).splitlines()
@@ -556,14 +553,9 @@ def _afectados(argv: list) -> int:
         print("afectados: GATE_BASE y GATE_HEAD son obligatorios", file=sys.stderr)
         return 2
     elegidos, motivo = _modulos_afectados(os.getcwd(), base, head, args.dir)
-    if elegidos is None or not elegidos:
-        # Sin selección posible (compartido o no-.py) o sin módulos elegidos:
-        # suite completa. Nunca un verde vacío.
-        print(f"[afectados] {motivo or 'sin módulos afectados'}: suite completa")
-        return _correr(["--junit", args.junit, "--", "discover", "-s", args.dir])
-    print(f"[afectados] {' '.join(elegidos)}")
+    print(f"[afectados] {' '.join(elegidos) or (motivo or 'sin módulos afectados')}")
     rutas = [os.path.join(args.dir, *m.split(".")) + ".py" for m in elegidos]
-    return _correr(["--junit", args.junit, "--", *rutas])
+    return _correr(["--junit", args.junit, "--workers", "auto", "--", *rutas])
 
 
 
