@@ -18,6 +18,7 @@ from unittest import mock
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 import wake  # noqa: E402
 import wake_nucleo  # noqa: E402
 
@@ -66,7 +67,7 @@ class CorteWakeNucleoTest(unittest.TestCase):
                         mal.append(f"{nombre}: patch en cadena a wake.{m}")
             self.assertEqual(mal, [], f"parches al modulo viejo: {mal}")
         with self.subTest("nucleo agnostico"):
-            src = open(os.path.join(HERE, "..", "wake_nucleo.py"), encoding="utf-8").read()
+            src = open(script("wake_nucleo"), encoding="utf-8").read()
             for marca in MARCADORES_HARNESS:
                 self.assertNotIn(marca, src, f"wake_nucleo menciona el harness: {marca}")
             arbol = ast.parse(src)

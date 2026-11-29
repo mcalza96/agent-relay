@@ -18,6 +18,7 @@ HERE = os.path.dirname(__file__)
 SCRIPTS = os.path.join(HERE, "..")
 ADAPTERS = os.path.join(HERE, "../../adapters")
 sys.path.insert(0, SCRIPTS)
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
 import wake_nucleo  # noqa: E402
@@ -209,7 +210,7 @@ class RetiroLimpiaTest(unittest.TestCase):
 
 class CandadosNucleoTest(unittest.TestCase):
     def test_nucleo_no_nombra_complementos(self):
-        for path in (os.path.join(SCRIPTS, "wake_nucleo.py"),
+        for path in (script("wake_nucleo"),
                      os.path.join(SCRIPTS, "vigilar.py"),
                      os.path.join(SCRIPTS, "dw", "nucleo.py"),
                      os.path.join(SCRIPTS, "harness.py")):

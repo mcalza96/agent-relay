@@ -21,6 +21,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 RAIZ = HERE.parent
 sys.path.insert(0, str(RAIZ))
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 from dw import estado as motor  # noqa: E402
 import inbox  # noqa: E402
@@ -207,7 +208,7 @@ class MotorLectorUnicoTest(unittest.TestCase):
     def test_grep_sin_sufijos_fuera_del_lector(self):
         # `inbox.py` queda exento en su parte de cola (punto 5 del ticket): el
         # writer sigue nombrando los sufijos; el estado ya lo pide al motor.
-        lectores = (("wake_nucleo.py", "estado_pedido"),
+        lectores = ((script("wake_nucleo"), "estado_pedido"),
                     ("status.py", "estado_derivado"),
                     ("pr_watch.py", "pedidos_vivos_por_linea"),
                     ("lanzables.py", "_evaluar_con_indice"))
@@ -229,7 +230,7 @@ class MotorLectorUnicoTest(unittest.TestCase):
                 self.assertNotIn(sufijo, texto, f"{rel} lee {sufijo}")
 
     def test_grep_sin_status_de_recibo_fuera_del_lector(self):
-        lectores = (("inbox.py", "pedido_abierto"), ("wake_nucleo.py", "estado_pedido"),
+        lectores = (("inbox.py", "pedido_abierto"), (script("wake_nucleo"), "estado_pedido"),
                     ("status.py", "estado_derivado"),
                     ("pr_watch.py", "pedidos_vivos_por_linea"),
                     ("lanzables.py", "_evaluar_con_indice"))

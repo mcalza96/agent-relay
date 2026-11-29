@@ -199,7 +199,7 @@ class CuotaAgotadaTest(unittest.TestCase):
     # -- candado 5 -------------------------------------------------------
     def test_texto_de_proveedor_solo_en_el_adapter(self):
         nucleo = Path(HERE).parent
-        for nombre in ("harness.py", "umbrales.py", "wake_nucleo.py", script("lanzar")):
+        for nombre in ("harness.py", "umbrales.py", script("wake_nucleo"), script("lanzar")):
             texto = (nucleo / nombre).read_text(encoding="utf-8").lower()
             self.assertNotIn("usage limit", texto, nombre)
         self.assertIn("usage limit", (nucleo / ".." / "adapters" / "codex" /

@@ -11,7 +11,9 @@ import sys
 import unittest
 
 HERE = os.path.dirname(__file__)
-NUCLEO = os.path.join(HERE, "..", "despertar_nucleo.py")
+sys.path.insert(0, os.path.join(HERE, ".."))
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
+NUCLEO = script("despertar_nucleo")
 
 
 class NucleoSinHarnessTest(unittest.TestCase):
