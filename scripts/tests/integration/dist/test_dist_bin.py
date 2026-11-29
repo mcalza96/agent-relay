@@ -30,7 +30,7 @@ from unittest import mock
 from integracion import integracion, salta_en_rapido
 from pathlib import Path
 
-AQUI = Path(__file__).resolve().parent
+AQUI = Path(__file__).resolve().parents[2]
 SCRIPTS = AQUI.parent
 
 sys.path.insert(0, str(SCRIPTS))

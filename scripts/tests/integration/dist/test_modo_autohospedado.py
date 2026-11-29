@@ -18,11 +18,11 @@ from integracion import salta_en_rapido
 from worktree_fixture import lento
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from dw import entrega as dw_entrega, nucleo as dw_nucleo
 import install
 
-REPO_SCRIPTS = Path(__file__).resolve().parents[1]
+REPO_SCRIPTS = Path(__file__).resolve().parents[3]
 
 
 @salta_en_rapido

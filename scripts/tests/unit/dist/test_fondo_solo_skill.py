@@ -16,7 +16,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import proyectos  # noqa: E402
@@ -114,7 +114,7 @@ class AislamientoDeTestsTest(unittest.TestCase):
     def test_toda_llamada_a_instalar_pasa_doble_de_ejecuta(self):
         """Ningún test de scripts/tests puede llamar launchctl de verdad."""
         vistos = 0
-        for ruta in sorted(glob.glob(os.path.join(HERE, "*.py"))):
+        for ruta in sorted(glob.glob(os.path.join(HERE, "**", "*.py"), recursive=True)):
             with open(ruta, encoding="utf-8") as f:
                 src = f.read()
             for m in re.finditer(

@@ -7,10 +7,10 @@ import unittest
 from unittest import mock
 from integracion import salta_en_rapido
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 import install
 
-SKILL = str(Path(__file__).resolve().parents[2])
+SKILL = str(Path(__file__).resolve().parents[4])
 
 
 @salta_en_rapido

@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parents[2]
 RAIZ = HERE.parents[1]
 sys.path.insert(0, str(RAIZ / "scripts"))
 
