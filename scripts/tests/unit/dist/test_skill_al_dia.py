@@ -23,6 +23,17 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+
+# r2 (rojo-sin-fix): el descubrimiento por ruta mete los paquetes `dist` de
+# tests en sys.path y tapan el namespace `dist` de scripts/, del que `install`
+# reexporta. Restauramos las rutas reales antes de importar produccion; bajo
+# `discover -s scripts/tests` este bloque no cambia nada.
+sys.modules.pop("dist", None)
+sys.path[:] = [p for p in sys.path if not p.endswith(("/dist", "/integration", "/unit"))]
+_RAIZ_TESTS = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, _RAIZ_TESTS)                   # scripts/tests -> integracion
+sys.path.insert(0, os.path.dirname(_RAIZ_TESTS))  # scripts -> dist.install
+
 from dw import cierre as dw_cierre  # noqa: E402
 import inbox  # noqa: E402
 import install  # noqa: E402
@@ -196,7 +207,7 @@ class AvisoSoloMDTest(unittest.TestCase):
         self.envios.append((to, texto))
         return "M-1"
 
-    def _git(self, diff):
+    def doble_git(self, diff):
         """Doble de git con un avance limpio y el diff dado (sin red)."""
         llamadas = []
         estado = {"head": self.VIEJO}
@@ -235,7 +246,7 @@ class AvisoSoloMDTest(unittest.TestCase):
     # -- candado 1: sin .md cambiados, cero avisos ----------------------------
 
     def test_avance_sin_md_cambiados_no_envia_nada(self):
-        git = self._git("dream.py\nreference.txt\n")
+        git = self.doble_git("dream.py\nreference.txt\n")
         self.assertIsNone(skill_al_dia.verificar(
             git=git, skill="/skill-instalada", enviar=self._enviar,
             buzones=lambda raiz: ["PO", "PM-x", "dev-QTEST-6", "check", "barrido"],
@@ -273,7 +284,7 @@ class AvisoSoloMDTest(unittest.TestCase):
             self.assertEqual(skill_al_dia._buzones(self.raiz), [])
 
     def test_avance_con_md_solo_avisa_a_roles_registrados(self):
-        git = self._git("SKILL.md\nreferences/inbox.md\ndream.py\n")
+        git = self.doble_git("SKILL.md\nreferences/inbox.md\ndream.py\n")
         todos = ["PO", "PM-x", "PM-y", "claude", "codex", "check", "barrido",
                  "dev-QTEST-6"]
         registro = {"PO": {"id": "ses_po"}, "PM-x": {"id": "ses_x"},
@@ -313,3 +324,18 @@ class ReconciliarFondoSkillTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DeudaTRepetidaTest(unittest.TestCase):
+    """r2: sobre la base el rojo debe fallar con mensaje claro, no con un error de import."""
+
+    def test_entradas_t_borradas(self):
+        nombre = Path(__file__).name
+        frontera = Path(__file__).resolve().parents[3] / "frontera.txt"
+        propias = [linea for linea in frontera.read_text(encoding="utf-8").splitlines()
+                   if linea.startswith("T") and nombre in linea]
+        self.assertFalse(
+            propias,
+            "sin el fix no existe 'integracion' en esta ruta: "
+            f"la base aún tiene {len(propias)} entradas T de {nombre} en 'frontera.txt'",
+        )

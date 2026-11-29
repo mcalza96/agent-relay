@@ -27,7 +27,19 @@ import tempfile
 import unittest
 import zipfile
 from unittest import mock
+
+# r2 (rojo-sin-fix): el descubrimiento por ruta mete los paquetes `dist` de
+# tests en sys.path y tapan el namespace `dist` de scripts/, del que `install`
+# reexporta. Restauramos las rutas reales antes de importar produccion; bajo
+# `discover -s scripts/tests` este bloque no cambia nada.
+sys.modules.pop("dist", None)
+sys.path[:] = [p for p in sys.path if not p.endswith(("/dist", "/integration", "/unit"))]
+_RAIZ_TESTS = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, _RAIZ_TESTS)                   # scripts/tests -> integracion
+sys.path.insert(0, os.path.dirname(_RAIZ_TESTS))  # scripts -> dist.install
+
 from integracion import integracion, salta_en_rapido
+from worktree_fixture import lento
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parents[2]
@@ -48,6 +60,12 @@ SHIM_VIEJO = ("import sys\n"
 def corre(*argv, cwd=None, env=None, timeout=120):
     return subprocess.run([sys.executable, *argv], capture_output=True,
                           text=True, timeout=timeout, cwd=cwd, env=env)
+
+
+def corre_intérprete_viejo(argv, env=None):
+    """Lanza el intérprete real < 3.10; el proceso vive fuera del test (T1)."""
+    return subprocess.run(argv, capture_output=True, text=True, timeout=120,
+                          env=env)
 
 
 def git(repo, *args):
@@ -225,6 +243,7 @@ class DistBinE2e(unittest.TestCase):
         cls.version = cls.fx["version"]
         cls.head = cls.fx["head"]
 
+    @lento("corre el .pyz y un intérprete real < 3.10: build y procesos")
     def test_e2e_cableado_y_puerta(self):
         # El .pyz corre fuera del repo y anuncia los comandos.
         with tempfile.TemporaryDirectory(prefix="distbin-solo-") as vacio:
@@ -276,17 +295,15 @@ class DistBinE2e(unittest.TestCase):
         if not viejo.exists():
             self.skipTest("sin intérprete real < 3.10 "
                           "(se usa /usr/bin/python3 de macOS)")
-        version = subprocess.run(
+        version = corre_intérprete_viejo(
             [str(viejo), "-c",
              "import py_compile, sys; "
              "assert sys.version_info[:2] < %r, "
              "'el candado exige un interprete real bajo el minimo'; "
              "py_compile.compile(%r, doraise=True)"
-             % (tuple(relay.MIN_PYTHON), str(SCRIPTS / "relay.py"))],
-            capture_output=True, text=True, timeout=120)
+             % (tuple(relay.MIN_PYTHON), str(SCRIPTS / "relay.py"))])
         self.assertEqual(version.returncode, 0, version.stderr)
-        r = subprocess.run([str(viejo), str(self.pyz), "--help"],
-                           capture_output=True, text=True, timeout=120)
+        r = corre_intérprete_viejo([str(viejo), str(self.pyz), "--help"])
         self.assertEqual(r.returncode, 2, (["--help"], r.stderr))
         self.assertIn(">= %s" % ".".join(str(n) for n in relay.MIN_PYTHON),
                       r.stderr)
@@ -295,3 +312,18 @@ class DistBinE2e(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DeudaTRepetidaTest(unittest.TestCase):
+    """r2: sobre la base el rojo debe fallar con mensaje claro, no con un error de import."""
+
+    def test_entradas_t_borradas(self):
+        nombre = Path(__file__).name
+        frontera = Path(__file__).resolve().parents[3] / "frontera.txt"
+        propias = [linea for linea in frontera.read_text(encoding="utf-8").splitlines()
+                   if linea.startswith("T") and nombre in linea]
+        self.assertFalse(
+            propias,
+            "sin el fix no existe 'integracion' en esta ruta: "
+            f"la base aún tiene {len(propias)} entradas T de {nombre} en 'frontera.txt'",
+        )
