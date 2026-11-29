@@ -632,6 +632,14 @@ def alta(raiz: str, ticket: str, titulo: str, pm: str, depende: str = "—",
     if len(rutas) > 1:
         raise ValueError(f"{ticket}: ticket duplicado en {', '.join(rutas)}")
     ruta = os.path.join(os.path.dirname(os.path.dirname(rutas[0])), "STATUS.md")
+    import focus  # perezoso: focus importa status de forma opcional
+    with open(rutas[0], encoding="utf-8") as f:
+        errores = focus.errores_cabecera(f.read())
+    if errores:
+        raise ValueError(
+            f"{ticket}: cabecera de clase inválida: {'; '.join(errores)}. "
+            "Escribe la clase en líneas propias justo después del título:\n\n"
+            f"# {titulo}\n\nclase: bug\nclase-validada: claude\n")
     hoy = hoy or datetime.date.today().isoformat()
     fila = (f"| {ticket} {titulo} | {pm.strip()} | {depende or '—'} | pending {hoy} "
             f"| — | {os.path.relpath(rutas[0], gr)} | {hoy} |")

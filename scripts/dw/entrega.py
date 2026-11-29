@@ -9,7 +9,7 @@ from . import gate as _gate
 from . import evidencia as _evidencia
 from . import contrato as _contrato
 from .frontera_pr import _conciliar_frontera
-from .nucleo import DECISIONES, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _location, _main_fresco, _reporte, _retirar_worktree, _seccion, _validar_blobs, git, line, metadata, receipt
+from .nucleo import DECISIONES, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _location, _main_fresco, _reporte, _retirar_worktree, _seccion, _validar_blobs, clase_del_pedido, git, line, metadata, receipt
 from .transicion import transicionar
 
 
@@ -350,7 +350,7 @@ def deliver(root: str, request_id: str, commit: str, cwd: str, *, regate: str | 
         return completar(root, request_id, sha)
     pedido = gate_cola.encolar(
         entry["project"], sha=sha, tipo="entrega", ticket=entry.get("ticket"),
-        clase="mejora", quien=entry.get("pm"), etapa="entrega",
+        clase=clase_del_pedido(entry), quien=entry.get("pm"), etapa="entrega",
         gate_base=_gate._destino_entrega(root, entry), root=root, request_id=request_id, regate=regate)
     return {"id": request_id, "status": "gate-encolado", "sha": sha, "gate_pedido": pedido["id"],
             "siguiente": "avisa a tu PM y termina; el veredicto del gate le llega al PM"}

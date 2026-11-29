@@ -484,6 +484,16 @@ def _ruta_ticket(entry: dict) -> Path | None:
     return next(iter(sorted(Path(entry["gestion"]).glob(f"*/tickets/{ticket}.md"))), None)
 
 
+def clase_del_pedido(entry: dict) -> str:
+    """Única primitiva de la clase de un pedido: la del ticket, o `mejora`.
+
+    La entrega y el merge la usan para encolar: un mismo pedido no puede tener
+    dos clases según quién lo encole.
+    """
+    import focus  # perezoso: focus no importa el núcleo al cargarse
+    return focus.clase_ticket(_ruta_ticket(entry))
+
+
 def _reporte(entry: dict) -> Path | None:
     """Ruta del reporte del ticket si el ticket existe en gestión; None si no hay ticket."""
     tk = _ruta_ticket(entry)
