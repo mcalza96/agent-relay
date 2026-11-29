@@ -25,7 +25,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parents[2]
 SCRIPTS = HERE.parent
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(HERE))
@@ -94,7 +94,7 @@ class SkillReescritaTest(_Base):
         (scripts / "gate_cola.py").write_text('''\
 import json, os, sys, time
 ses = os.path.join(sys.argv[2], ".sesiones")
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import m1
 with open(os.path.join(ses, "listo"), "w"):
     pass

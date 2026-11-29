@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-RAIZ = Path(__file__).resolve().parents[2]
+RAIZ = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(RAIZ / "scripts"))
 import install  # noqa: E402
 from dw import contrato  # noqa: E402

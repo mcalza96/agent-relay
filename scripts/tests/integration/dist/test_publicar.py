@@ -23,7 +23,7 @@ from unittest import mock
 from integracion import integracion
 from pathlib import Path
 
-AQUI = Path(__file__).resolve().parent
+AQUI = Path(__file__).resolve().parents[2]
 SCRIPTS = AQUI.parent
 from core.paths import script  # noqa: E402 -- fuente del módulo movido
 from dist import publish  # noqa: E402 -- el hijo `publicar.py` es su puente

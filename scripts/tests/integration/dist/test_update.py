@@ -29,7 +29,7 @@ import unittest
 from integracion import integracion
 from pathlib import Path
 
-AQUI = Path(__file__).resolve().parent
+AQUI = Path(__file__).resolve().parents[2]
 SCRIPTS = AQUI.parent
 
 sys.path.insert(0, str(SCRIPTS))

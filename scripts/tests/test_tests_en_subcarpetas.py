@@ -227,5 +227,24 @@ class ClaveRutaTest(unittest.TestCase):
         self.assertEqual(frontera.formatear_deuda(frontera.parse_deuda(linea)), linea)
 
 
+class Movidos(unittest.TestCase):
+    """ESTRUCTURA-TESTS-DIST: ningún test de `dist` queda en la raíz."""
+
+    def test_dist(self):
+        nombres = (
+            "test_cosecha_sin_hueco", "test_dist_bin", "test_entradas_del_repo",
+            "test_focus_despertar", "test_fondo_solo_skill",
+            "test_frontera_cero_enganche", "test_gate_presets",
+            "test_gate_proceso_estable", "test_install", "test_lanzar_base_al_dia",
+            "test_modo_autohospedado", "test_publicar", "test_skill_al_dia",
+            "test_skill_sigue_main", "test_update",
+        )
+        for nombre in nombres:
+            self.assertFalse(
+                (TESTS / f"{nombre}.py").exists(),
+                f"{nombre}.py sigue en la raíz de scripts/tests/",
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
