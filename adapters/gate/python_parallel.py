@@ -153,6 +153,42 @@ def _juntar_junit(rutas, destino: str) -> tuple:
     return len(casos), fallos, errores
 
 
+def _cola_registro(registro) -> str:
+    """Últimas 40 líneas del log del worker, leídas antes de cerrar el temporal."""
+    if not registro.exists():
+        return ""
+    lineas = registro.read_text(encoding="utf-8", errors="replace").splitlines()
+    return "\n".join(lineas[-40:])
+
+
+def _imprimir_trazas(junit: str, fallos: int, errores: int) -> None:
+    """Vuelca al stdout el detalle del JUnit agregado con el formato de unittest.
+
+    El JUnit es la única fuente: el `StringIO` de cada worker nunca se lee y no
+    se abre canal nuevo. Tope de 20 casos y 60 líneas por traza.
+    """
+    if fallos + errores == 0:
+        return
+    rotos = 0
+    for caso in ET.parse(junit).getroot().iter("testcase"):
+        nodo = caso.find("failure")
+        estado = "FAIL"
+        if nodo is None:
+            nodo = caso.find("error")
+            estado = "ERROR"
+        if nodo is None:
+            continue
+        rotos += 1
+        if rotos > 20:
+            continue
+        print("=" * 70)
+        print(f"{estado}: {caso.get('name')} ({caso.get('classname')})")
+        print("-" * 70)
+        print("\n".join((nodo.text or "").splitlines()[:60]))
+    if rotos > 20:
+        print(f"[paralelo] {rotos - 20} fallos más; detalle en {junit}")
+
+
 def _clase_resultado():
     """TextTestResult que acumula casos para JUnit (el mismo contrato del gate)."""
     import time
@@ -178,7 +214,11 @@ def _clase_resultado():
                 if mensaje:
                     nodo.set("message", str(mensaje))
                 if texto:
-                    nodo.text = str(texto)
+                    # `err[2]` es el objeto traceback: sin formatear, el JUnit
+                    # guarda `<traceback object at 0x…>` y el padre no tiene
+                    # traza que volcar. El formato es el mismo de unittest.
+                    nodo.text = (self._exc_info_to_string(texto, test)
+                                 if isinstance(texto, tuple) else str(texto))
             self.casos.append(caso)
 
         def _ok(self, test):
@@ -187,11 +227,11 @@ def _clase_resultado():
 
         def _fallo(self, test, err):
             super().addFailure(test, err)
-            self._caso(test, "failure", err[1], err[2])
+            self._caso(test, "failure", err[1], err)
 
         def _error(self, test, err):
             super().addError(test, err)
-            self._caso(test, "error", err[1], err[2])
+            self._caso(test, "error", err[1], err)
 
         def _salto(self, test, reason):
             super().addSkip(test, reason)
@@ -210,7 +250,7 @@ def _clase_resultado():
             if err is not None:
                 estado = ("failure" if issubclass(err[0], subtest.failureException)
                           else "error")
-                self._caso(subtest, estado, err[1], err[2])
+                self._caso(subtest, estado, err[1], err)
 
         def _escribir(self, ruta: str) -> None:
             raiz = ET.Element("testsuite", tests=str(self.testsRun),
@@ -431,14 +471,20 @@ def correr(resto: list, junit: str, n: int) -> int:
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait()
-                raise AssertionError(f"worker {indice} colgado; ver {registro}") from None
+                raise AssertionError(
+                    f"worker {indice} colgado; cola de {registro.name}:\n{_cola_registro(registro)}"
+                ) from None
             if codigo != 0 or not salida.exists():
-                raise AssertionError(f"worker {indice} falló ({codigo}); ver {registro}")
+                raise AssertionError(
+                    f"worker {indice} falló ({codigo}); cola de {registro.name}:\n"
+                    f"{_cola_registro(registro)}"
+                )
             partiales.append(str(salida))
             texto = registro.read_text(encoding="utf-8", errors="replace")
             lineas_presupuesto.extend(l for l in texto.splitlines()
                                       if l.startswith("[presupuesto-"))
         total, fallos, errores = _juntar_junit(partiales, junit)
+    _imprimir_trazas(junit, fallos, errores)
     for linea in _sumar_presupuestos(lineas_presupuesto):
         print(linea)
     if total == 0:
