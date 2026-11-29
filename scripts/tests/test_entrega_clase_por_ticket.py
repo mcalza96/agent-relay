@@ -153,7 +153,7 @@ class AltaCabeceraTest(unittest.TestCase):
         commitear = mock.patch.object(status.gmod, "commitear", return_value="abc1234")
         self.commitear = commitear.start()
         self.addCleanup(commitear.stop)
-        buzones = mock.patch.object(roles, "buzones_del_rol", return_value=["PO", "claude"])
+        buzones = mock.patch.object(roles, "buzones_del_rol", return_value=["claude"])
         buzones.start()
         self.addCleanup(buzones.stop)
 
