@@ -10,6 +10,8 @@ import sys
 import unittest
 from pathlib import Path
 
+CANDADO_GLOBAL = True
+
 TESTS = Path(__file__).resolve().parent
 SCRIPTS = TESTS.parent
 REPO = SCRIPTS.parent
