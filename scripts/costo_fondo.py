@@ -164,7 +164,8 @@ def _recorta(destino: str) -> None:
     """
     try:
         from carga import CARGA_MAX_LINEAS
-        from lanzar import _recorta_tick_log
+        from dw.nucleo import lanzar_modulo
+        _recorta_tick_log = lanzar_modulo()._recorta_tick_log
         _recorta_tick_log(destino, CARGA_MAX_LINEAS)
     except Exception:
         pass
@@ -317,7 +318,9 @@ def medir(n: int = N_POR_TAREA, tope_s: float = TOPE_S) -> int:
     """
     aqui = os.path.dirname(os.path.abspath(__file__))
     sys.path.insert(0, aqui)
-    import lanzar, harness as puerto  # noqa: E402
+    from dw.nucleo import lanzar_modulo
+    lanzar = lanzar_modulo()
+    import harness as puerto  # noqa: E402
     from dw import nucleo as nucleo_dw  # noqa: E402
     nombre = lanzar.propio()
     adapt = os.path.dirname(puerto.cargar(nucleo_dw.ADAPTERS, nombre).__file__)

@@ -29,7 +29,8 @@ def _puerto_de(root, nombre, puerto=None):
     """Inyección para tests; en producción, el puerto declarado por el registro."""
     if puerto is not None:
         return puerto(root, nombre) if callable(puerto) else puerto
-    import lanzar
+    from dw.nucleo import lanzar_modulo
+    lanzar = lanzar_modulo()
     import harness
     return harness.cargar(harness._dir_adapters(), nombre or lanzar.propio()).crear(root)
 
