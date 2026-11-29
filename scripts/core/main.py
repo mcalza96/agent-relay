@@ -25,7 +25,8 @@ def sha(project: str, git=None) -> str:
     """
     try:
         if git is not None:
-            return git(project, "rev-parse", "--verify", COMMIT).strip()
+            salida = git(project, "rev-parse", "--verify", COMMIT)
+            return salida.strip() if salida else ""
         done = subprocess.run(["git", "-C", project, "rev-parse", "--verify", COMMIT],
                               capture_output=True, text=True)
         return done.stdout.strip() if done.returncode == 0 else ""

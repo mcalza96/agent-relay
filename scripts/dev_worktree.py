@@ -2,7 +2,6 @@
 """Un worktree por pedido; una entrega por commit; retiro solo tras gate del integrado."""
 from __future__ import annotations
 
-from core import main as refmain
 import argparse
 import json
 import os
@@ -27,6 +26,9 @@ import roles as _roles
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Local: el corte de test_corte_dw solo expone argparse/json/os/sys y el
+    # puente dw; `core` se resuelve aquí, sin ensuciar la superficie del módulo.
+    from core import main as refmain
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="action", required=True)
     for action in ("entregar", "reubicar", "cerrar", "descartar", "registrar-pr", "registrar-preview", "integrar",

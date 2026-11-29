@@ -201,6 +201,9 @@ class LineaCierreLimpioTest(unittest.TestCase):
     def test_barrido_avisa_abierta_quieta_sin_propios(self):
         vieja = "2020-01-01T00:00:00+00:00"
         self.commit_vacio("base vieja", fecha=vieja)
+        # El barrido compara contra origin/main, no contra el main local: publica
+        # la base para que la línea "Sincroniza … con main" no parezca propia.
+        self.git("push", "-q", "origin", "main")
         self.line("quieta")
         reg_path = self.root / ".lineas/quieta.json"
         viejo = time.time() - 4 * 86400
