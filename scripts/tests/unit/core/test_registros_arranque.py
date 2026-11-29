@@ -16,8 +16,7 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, ".."))
-import registros  # noqa: E402
+import registros
 
 HOY = datetime.datetime(2026, 11, 25, 16, 0, 0,
                         tzinfo=datetime.timezone(datetime.timedelta(hours=-3)))

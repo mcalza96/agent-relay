@@ -257,6 +257,22 @@ class Movidos(unittest.TestCase):
                 f"{nombre}.py sigue en la raíz de scripts/tests/",
             )
 
+    def test_core(self):
+        """ESTRUCTURA-TESTS-CORE: ningún test de `core` queda en la raíz."""
+        nombres = (
+            "test_config_huerfana", "test_config_tomllib", "test_focus",
+            "test_fondo_path", "test_gate_fail_fast", "test_guard",
+            "test_junit_tabla", "test_pid_zombie", "test_protocolo_tests",
+            "test_reanclar_por_cola", "test_registro_sin_temporales",
+            "test_registros_arranque", "test_suite_sin_gestion_real",
+            "test_sync_reglas", "test_turno_trabado",
+        )
+        for nombre in nombres:
+            self.assertFalse(
+                (TESTS / f"{nombre}.py").exists(),
+                f"{nombre}.py sigue en la raíz de scripts/tests/",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

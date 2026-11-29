@@ -88,8 +88,11 @@ class SeleccionLeeFuentesTest(unittest.TestCase):
         self.assertEqual(dependencias("def f(:\n"), set())
 
     def test_compuestos_reales_se_eligen_siempre(self):
-        self.arbol.update(_reales("scripts/tests/test_focus.py",
-                                  "scripts/tests/test_identidad_por_rol.py"))
+        # `test_focus` se movió a unit/core/: se lee de su ruta nueva, pero la
+        # clave del árbol falso sigue en la raíz para fijar el nombre `test_focus`.
+        self.arbol["scripts/tests/test_focus.py"] = (
+            RAIZ / "scripts/tests/unit/core/test_focus.py").read_text(encoding="utf-8")
+        self.arbol.update(_reales("scripts/tests/test_identidad_por_rol.py"))
         modulos = self.seleccion("scripts/mod_a.py")
         self.assertIn("test_focus", modulos)
         self.assertIn("test_identidad_por_rol", modulos)

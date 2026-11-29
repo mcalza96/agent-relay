@@ -23,11 +23,9 @@ import unittest
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
-REPO = HERE.parent.parent  # raíz del checkout bajo prueba
-sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(HERE.parent))
+REPO = HERE.parent.parent.parent.parent  # raíz del checkout bajo prueba
 
-from integracion import salta_en_rapido  # noqa: E402
+from integracion import salta_en_rapido
 
 # Ejecuta el chokepoint también con discovery por -p de este módulo (sin
 # test_00_aisla_candado.py, `scripts/tests/__init__.py` no se importaría).
@@ -39,7 +37,7 @@ import roles  # noqa: E402
 @salta_en_rapido
 class SuiteSinGestionRealTest(unittest.TestCase):
     def test_gestion_de_la_suite_es_temporal_vacia_y_distinta_de_la_real(self):
-        repo = str(HERE.parent.parent)  # raíz del checkout bajo prueba
+        repo = str(HERE.parent.parent.parent.parent)  # raíz del checkout bajo prueba
         usada = gestion.raiz_gestion(repo)
         self.assertTrue(os.path.isdir(usada), usada)
         self.assertEqual(os.listdir(usada), [], usada)
@@ -80,7 +78,7 @@ class SuiteSinGestionRealTest(unittest.TestCase):
                 "import sys; "
                 "sys.path.insert(0, %r); sys.path.insert(0, %r); "
                 "import tests, roles; print(roles.po())"
-                % (str(HERE.parent), str(HERE))
+                % (str(HERE.parent.parent.parent), str(HERE.parent.parent))
             )
             corrida = subprocess.run([sys.executable, "-c", codigo], env=entorno,
                                      capture_output=True, text=True, check=True)
@@ -102,7 +100,7 @@ class SuiteSinGestionRealTest(unittest.TestCase):
         codigo = (
             "import sys; sys.path.insert(0, %r); "
             "import gestion; print(gestion.raiz_gestion(%r))"
-            % (str(HERE.parent), str(REPO))
+            % (str(HERE.parent.parent.parent), str(REPO))
         )
         corrida = subprocess.run([sys.executable, "-c", codigo], env=entorno,
                                  capture_output=True, text=True, check=True)
@@ -135,7 +133,7 @@ class SuiteSinGestionRealTest(unittest.TestCase):
             codigo = (
                 "import sys; sys.path.insert(0, %r); "
                 "import gestion; print(gestion.raiz_gestion(%r))"
-                % (str(HERE.parent), str(repo))
+                % (str(HERE.parent.parent.parent), str(repo))
             )
             corrida = subprocess.run([sys.executable, "-c", codigo], env=entorno,
                                      capture_output=True, text=True, check=True)
