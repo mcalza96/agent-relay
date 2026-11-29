@@ -166,11 +166,13 @@ class SuiteParalelaEnGateTest(unittest.TestCase):
                 encoding="utf-8")
         return tests
 
-    def _correr(self, workers, junit, tests):
+    def _correr(self, workers, junit, tests, *nombres):
+        pedidos = list(nombres) or ["discover", "-s", str(tests)]
+        entorno = dict(os.environ, PYTHONPATH=str(tests)) if nombres else None
         return subprocess.run(
             [sys.executable, str(ADAPTER), "correr", "--junit", str(junit),
-             "--workers", str(workers), "--", "discover", "-s", str(tests)],
-            cwd=str(RAIZ), capture_output=True, text=True, timeout=180)
+             "--workers", str(workers), "--", *pedidos],
+            cwd=str(RAIZ), capture_output=True, text=True, timeout=180, env=entorno)
 
     @lento("dos corridas con intérpretes reales sobre un árbol de muestra con fallo plantado")
     def test_mismo_conteo_y_fallos_con_1_y_3_workers(self):
@@ -196,6 +198,22 @@ class SuiteParalelaEnGateTest(unittest.TestCase):
             self.assertIn("[presupuesto-unitario]", paralelo.stdout)
             for modulo in ("test_mod_a", "test_mod_b", "test_mod_c"):
                 self.assertIn(modulo, paralelo.stdout)
+
+    @lento("dos corridas con intérpretes reales: la entrega pasa nombres de módulo, no discover")
+    def test_nombres_de_modulo_corren_igual_con_1_y_3_workers(self):
+        # PARALELO-CON-MODULOS (G-1646/G-1647): la entrega reescribe `discover`
+        # por nombres de módulo con PYTHONPATH; en paralelo corría 0 tests.
+        with tempfile.TemporaryDirectory(prefix="suite-paralela-") as temporal:
+            base = Path(temporal)
+            tests = self._arbol(base)
+            corridas = {}
+            for workers in (1, 3):
+                junit = base / f"nombres-{workers}.xml"
+                proc = self._correr(workers, junit, tests, "test_mod_a", "test_mod_b")
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                corridas[workers] = _casos_de_junit(junit)
+            self.assertEqual(len(corridas[1]), 5)
+            self.assertEqual(len(corridas[3]), len(corridas[1]))
 
 
 if __name__ == "__main__":
