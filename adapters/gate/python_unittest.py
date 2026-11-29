@@ -18,10 +18,8 @@ infraestructura, nunca verde:
 
     $ python3 adapters/gate/python_unittest.py correr --junit reports/junit.xml -- discover -s scripts/tests
 
-El XML se escribe al terminar la corrida, con `failure`/`error` por caso
-fallido; el gate lee ahí el conteo y los nombres, no las líneas `FAIL:`/`ERROR:`
-del log. Un proyecto sin JUnit nativo debe usar este adapter (o emitir el mismo
-contrato XML) para que el gate pueda dar un veredicto.
+El XML se escribe al terminar, con `failure`/`error` por caso; el gate lee ahí
+el conteo, no las líneas `FAIL:`/`ERROR:`. Sin JUnit nativo, emite el mismo XML.
 
 Selección (GATE-FAIL-FAST, enmienda 2; SELECCION-LEE-FUENTES)
 -------------------------------------------------------------
@@ -34,13 +32,16 @@ from __future__ import annotations
 
 import argparse
 import ast
+import importlib.util
 import os
 import re
 import subprocess
 import sys
 import time
 import tomllib
-import tmpdir
+_esp = importlib.util.spec_from_file_location("tmpdir", os.path.join(os.path.dirname(os.path.abspath(__file__)), "tmpdir.py"))
+tmpdir = importlib.util.module_from_spec(_esp)
+_esp.loader.exec_module(tmpdir)
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
