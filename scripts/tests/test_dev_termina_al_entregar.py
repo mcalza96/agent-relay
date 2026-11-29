@@ -39,7 +39,6 @@ class DevTerminaAlEntregarTest(unittest.TestCase):
         entry = {"id": PEDIDO, "project": "/tmp/app", "ticket": "T-1", "pm": "PM-test"}
         with patch.object(dw_entrega, "_validar_entrega", return_value=(entry, SHA)), \
              patch.object(dw_entrega, "_recibo_previo", return_value=None), \
-             patch.object(dw_entrega, "_avisar_base_vieja"), \
              patch.object(dw_entrega, "git", return_value="arbol"), \
              patch.object(dw_entrega, "_gate") as gate, \
              patch.object(gate_cola, "encolar", return_value={"id": "G-1"}):

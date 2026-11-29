@@ -502,13 +502,13 @@ def _nombre_test(ruta: str, prefijo: str) -> str:
     return rel[:-3].replace("/", ".") if rel.endswith(".py") else rel.replace("/", ".")
 
 
-def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tuple:
-    """(módulos | None, motivo). Recorre subcarpetas y devuelve nombres con puntos."""
+def _modulos_afectados(project: str, base: str, head: str, dirdesc: str, escalar: bool = True) -> tuple:
+    """(módulos | None, motivo), nombres con puntos; `escalar=False` (la previa) no se rinde ante COMPARTIDOS ni no-.py."""
     cambiados = [l for l in _git(project, "diff", "--name-only", "--no-renames", base, head).splitlines()
                  if l.strip()]
-    if any(c in _compartidos(project) for c in cambiados):
+    if escalar and any(c in _compartidos(project) for c in cambiados):
         return None, "el diff toca COMPARTIDOS"
-    if any(not c.endswith(".py") for c in cambiados):
+    if escalar and any(not c.endswith(".py") for c in cambiados):
         return None, "el diff toca no-.py"
     anclas = {Path(c).stem for c in cambiados}
     try:

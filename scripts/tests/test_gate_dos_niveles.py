@@ -3,7 +3,7 @@
 - La entrega con diff de un módulo corre solo sus tests (fila `modo:
   incremental` con los `modulos`); el registro corre la misma selección sobre
   el head exacto (SUITE-AL-MERGEAR) y la completa la corre mergear.
-- La entrega que toca COMPARTIDOS o un no-.py corre completa.
+- La entrega que toca COMPARTIDOS o un no-.py tampoco escala: corre la selección.
 - Ningún camino encola `tipo="post-merge"`: el tipo ya no existe en NIVEL,
   `encolar` lo rechaza y no quedan lectores del gate de main.
 - La fila de caché por árbol la escribe el gate, no el post-merge (reemplazo
@@ -84,15 +84,23 @@ CONTENIDOS_UN_MODULO = {
 }
 
 
+CONTENIDOS_COMPARTIDO = {
+    "scripts/dev_worktree.py": "VALOR = 1\n",
+    "tests/test_foo.py": "import unittest\nimport dev_worktree\n",
+    "tests/test_otro.py": "import unittest\n",
+    "scripts/tests/__init__.py": "",
+}
+
+
 class SeleccionTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
 
     @contextlib.contextmanager
-    def _seleccion(self, cambiados):
+    def _seleccion(self, cambiados, contenidos=None):
         project, _ = _proyecto_descubrimiento(Path(self.temp.name))
-        git = GitDoble(cambiados, CONTENIDOS_UN_MODULO)
+        git = GitDoble(cambiados, contenidos or CONTENIDOS_UN_MODULO)
         compartidos = {"scripts/dev_worktree.py", "scripts/tests/__init__.py",
                        "scripts/tests/integracion.py", "scripts/verificar-commit.sh", ".scrum.toml"}
         from dw import contrato
@@ -109,36 +117,36 @@ class SeleccionTest(unittest.TestCase):
         self.assertEqual(seleccion[0], "incremental")
         self.assertEqual(seleccion[2], ["test_foo"])
 
-    def test_entrega_compartidos_o_no_py_corre_completa(self):
-        # COMPARTIDOS y los no-.py son invisibles al grafo: suite completa.
-        for cambiados, motivo in ((["scripts/dev_worktree.py"], "el diff toca COMPARTIDOS"),
-                                  (["docs/nota.md"], "el diff toca no-.py")):
-            with self._seleccion(cambiados) as project:
-                self.assertEqual(dw_gate._seleccion_gate(project, None, "a" * 40, None),
-                                 ("completa", motivo))
+    def test_entrega_compartidos_corre_la_seleccion_no_la_completa(self):
+        # ENTREGA-PREVIA-SIMPLE: tocar COMPARTIDOS ya no escala; elige por importadores.
+        with self._seleccion(["scripts/dev_worktree.py"], CONTENIDOS_COMPARTIDO) as project:
+            seleccion = dw_gate._seleccion_gate(project, None, "a" * 40, None)
+        self.assertEqual(seleccion[0], "incremental")
+        self.assertEqual(seleccion[2], ["test_foo"])
 
-    def test_gate_registro_de_entrega_despacha_incremental(self):
-        # La entrega usa `_seleccion_gate`: con un módulo, incremental con sus
-        # módulos y sin llamar al gate completo.
-        with self._seleccion(["prod_foo.py"]) as project:
-            with patch.object(dw_gate, "gate",
-                              side_effect=AssertionError("entrega: sin suite completa")) as completa, \
-                 patch.object(dw_gate, "_gate_incremental",
-                              return_value="a" * 40) as incremental:
-                dw_gate._gate_registro(project, "a" * 40, None, ticket="T-1")
-        completa.assert_not_called()
-        incremental.assert_called_once()
-        self.assertEqual(incremental.call_args[0][2], ["test_foo"])
+    def test_entrega_sin_modulos_identificables_no_escala(self):
+        with self._seleccion(["docs/nota.md"]) as project:
+            seleccion = dw_gate._seleccion_gate(project, None, "a" * 40, None)
+        self.assertEqual(seleccion[0], "sin-seleccion")
 
-    def test_gate_registro_de_entrega_compartidos_despacha_completa(self):
-        # Con COMPARTIDOS la entrega cae a la suite completa.
-        with self._seleccion(["scripts/dev_worktree.py"]) as project:
-            with patch.object(dw_gate, "gate", return_value="a" * 40) as completa, \
+    def test_gate_entrega_despacha_incremental_y_nunca_la_completa(self):
+        for cambiados, contenidos in ((["prod_foo.py"], None),
+                                      (["scripts/dev_worktree.py"], CONTENIDOS_COMPARTIDO)):
+            with self._seleccion(cambiados, contenidos) as project:
+                with patch.object(dw_gate, "gate",
+                                  side_effect=AssertionError("entrega: sin suite completa")) as completa, \
+                     patch.object(dw_gate, "_gate_incremental",
+                                  return_value="a" * 40) as incremental:
+                    dw_gate._gate_entrega(project, "a" * 40, None, ticket="T-1")
+            completa.assert_not_called()
+            incremental.assert_called_once()
+
+    def test_gate_entrega_sin_seleccion_no_corre_nada(self):
+        with self._seleccion(["docs/nota.md"]) as project:
+            with patch.object(dw_gate, "gate", side_effect=AssertionError("sin completa")), \
                  patch.object(dw_gate, "_gate_incremental",
-                              side_effect=AssertionError("compartidos: sin incremental")) as incremental:
-                dw_gate._gate_registro(project, "a" * 40, None, ticket="T-1")
-        incremental.assert_not_called()
-        completa.assert_called_once()
+                              side_effect=AssertionError("sin selección no hay tests")):
+                self.assertEqual(dw_gate._gate_entrega(project, "a" * 40, None), "a" * 40)
 
     def test_incremental_no_marca_el_verde_del_arbol(self):
         # El verde por árbol se reserva a la suite completa: si el incremental
@@ -187,10 +195,9 @@ class WorkerTest(unittest.TestCase):
         return pedido
 
     def test_entrega_del_worker_usa_seleccion_y_no_completa(self):
-        # El worker de entrega corre `_gate_registro`, no el gate completo.
-        with patch.object(dw_gate, "_gate_registro",
+        # El worker de entrega corre `_gate_entrega`, no el gate completo.
+        with patch.object(dw_gate, "_gate_entrega",
                           return_value="a" * 40) as registro, \
-             patch.object(dw_gate, "con_main", side_effect=lambda p, sha: sha), \
              patch.object(dw_gate, "gate",
                           side_effect=AssertionError("entrega: sin suite completa")), \
              patch.object(dw_entrega, "completar",
