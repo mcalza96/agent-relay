@@ -9,7 +9,8 @@ from integracion import salta_en_rapido
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/"adapters/opencode"))
-import test_dev_worktree as fixtures
+import dw_fixture as fixtures
+from test_dw_cierre import SoloLecturaTest  # noqa: E402 -- movida al split de cierre
 from dw import nucleo as dw_nucleo
 import dev_worktree as dw  # noqa: E402 -- puente lanzar.py: patch.object(dw, "prepare")
 import gestion
@@ -21,15 +22,15 @@ import wake
 import wake_nucleo
 @salta_en_rapido
 class PipelineTest(unittest.TestCase):
-    setUp = fixtures.DevWorktreeTest.setUp
-    tearDown = fixtures.DevWorktreeTest.tearDown
-    git = fixtures.DevWorktreeTest.git
-    gh = fixtures.DevWorktreeTest.gh
-    register_pr = fixtures.DevWorktreeTest.register_pr
-    approve_head = fixtures.DevWorktreeTest.approve_head
-    commit = fixtures.DevWorktreeTest.commit
-    launch = fixtures.DevWorktreeTest.launch
-    deliver = fixtures.DevWorktreeTest.deliver
+    setUp = fixtures.DevWorktreeFixture.setUp
+    tearDown = fixtures.DevWorktreeFixture.tearDown
+    git = fixtures.DevWorktreeFixture.git
+    gh = fixtures.DevWorktreeFixture.gh
+    register_pr = fixtures.DevWorktreeFixture.register_pr
+    approve_head = fixtures.DevWorktreeFixture.approve_head
+    commit = fixtures.DevWorktreeFixture.commit
+    launch = fixtures.DevWorktreeFixture.launch
+    deliver = fixtures.DevWorktreeFixture.deliver
 
     def queue(self, ticket="T-1"):
         prompt=self.root.parent/(ticket+".md")
@@ -60,7 +61,7 @@ class PipelineTest(unittest.TestCase):
         self.assertFalse((Path(repo)/'ajeno.txt').exists())
 
     def test_ticket_solo_lectura_recibe_cierre_sin_merge_y_no_entregar(self):
-        fixtures.SoloLecturaTest.status(self,'solo lectura')
+        SoloLecturaTest.status(self,'solo lectura')
         request=self.queue()
         seen=[]
         def run(cmd,text,repo,observed,parse=None,vigia=None,env=None):

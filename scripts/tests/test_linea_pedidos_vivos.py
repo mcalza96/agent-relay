@@ -20,7 +20,7 @@ from unittest.mock import patch
 from integracion import salta_en_rapido
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_dev_worktree import DevWorktreeFixture  # noqa: E402
+from dw_fixture import DevWorktreeFixture  # noqa: E402
 from worktree_fixture import lento, revisar_ok  # noqa: E402
 from dw import cierre as dw_cierre, entrega as dw_entrega, lineas as dw_lineas, nucleo as dw_nucleo  # noqa: E402
 import inbox  # noqa: E402
