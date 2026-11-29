@@ -82,7 +82,18 @@ def _frontera_en(project: str, head: str, base: str) -> tuple[str, set, dict, li
         return "", set(), {}, []  # legado: el repo aún no tiene el mecanismo
     if not head_txt:
         raise ValueError(f"frontera: el head borró {_FRONTERA}; el mecanismo no se puede borrar")
-    return head_txt, violaciones, deuda, regla.crece(base_txt, head_txt)
+    # Renames del diff, solo `R<NNN>`: las copias `C` no cuentan (el original
+    # sigue existiendo y su fila nueva es deuda nueva). La normalización la
+    # hace el `frontera` importado, no la regla del head: una PR atrasada sin
+    # esta función se mide igual. `crece` sigue sin cambiar de firma.
+    renames = {}
+    diff = git(project, "diff", "-M", "--name-status", base_comun, _commit(project, head))
+    for linea in diff.splitlines():
+        partes = linea.split("\t")
+        if len(partes) == 3 and partes[0][:1] == "R" and partes[0][1:].isdigit():
+            renames[partes[1]] = partes[2]
+    return head_txt, violaciones, deuda, regla.crece(
+        frontera.renombrar_deuda(base_txt, renames), head_txt)
 
 
 def _estado_frontera(project: str, base: str, head: str):

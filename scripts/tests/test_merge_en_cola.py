@@ -210,7 +210,6 @@ class FlujoCompletoTest(Base):
             patch.object(dw_registro, "_rechazo_congela", return_value=None),
             patch.object(dw_registro, "_exigir_frontera", return_value=None),
             patch.object(dw_registro, "_ancestor", return_value=True),
-            patch.object(dw_registro, "_solapado_con_otro_pr", return_value=None),
             patch.object(dw_registro, "_rojo_sin_fix", return_value=None),
             patch("status.frenar", return_value=("ok", "")),
             patch("pr_watch.pull_identity", return_value=observado),

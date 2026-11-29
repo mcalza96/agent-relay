@@ -13,8 +13,6 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(__file__)
-SCRIPTS = os.path.join(HERE, "..")
-sys.path.insert(0, SCRIPTS)
 import harness as puerto  # noqa: E402
 
 ANCLA = "python3 /ruta/relay.py ancla"
@@ -93,7 +91,7 @@ class InstallSinPerderBuzonTest(unittest.TestCase):
                 self.assertEqual(cmds.count(BUZON), 2, cmds)
 
     def test_ruta_real_de_los_adapters_conserva_el_buzon(self):
-        base = os.path.join(HERE, "..", "..", "adapters")
+        base = os.path.join(HERE, "..", "..", "..", "..", "adapters")
         for nombre, relativo in (("claude", ".claude/settings.json"),
                                  ("codex", ".codex/hooks.json")):
             with self.subTest(adapter=nombre), tempfile.TemporaryDirectory() as repo:

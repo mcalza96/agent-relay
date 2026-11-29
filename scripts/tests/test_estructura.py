@@ -41,7 +41,8 @@ CANDADO_GLOBAL = True
 
 # Archivos propios de este ticket: son infraestructura, no módulos de la tabla.
 INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
-                   ("core", "layout"), ("core", "paths"), ("core", "main")})
+                   ("core", "layout"), ("core", "paths"), ("core", "main"),
+                   ("dist", "mover")})
 
 
 class _ProcesosFalsos:

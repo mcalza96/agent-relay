@@ -16,9 +16,8 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(__file__)
-SCRIPTS = os.path.join(HERE, "..")
-ADAPTERS = os.path.join(HERE, "../../adapters")
-sys.path.insert(0, SCRIPTS)
+SCRIPTS = os.path.join(HERE, "..", "..")
+ADAPTERS = os.path.join(HERE, "../../../../adapters")
 import harness as puerto  # noqa: E402
 from doble_ficticio import con_controles
 
@@ -211,7 +210,6 @@ class TestFalsoPolitica(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = self.tmp.name
-        sys.path.insert(0, SCRIPTS)
         import importlib.util
         spec = importlib.util.spec_from_file_location(
             "puerto_ficticio", os.path.join(ADAPTERS, "ficticio", "harness.py"))

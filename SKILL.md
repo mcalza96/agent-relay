@@ -190,7 +190,8 @@ Por defecto cada pedido va a su propia PR (`pm/<línea>` solo si el ticket decla
     directorio. El dev entrega un commit con `dev_worktree.py entregar`. El PM verifica; sin línea
     declarada, sube la rama del pedido y abre su PR con `registrar-pr --pedido`: una PR por pedido,
     sin integrar, congelar ni cerrar línea; si la rama quedó atrasada con fusión limpia, `mergear`
-    la integra y no se reubica. Solo con conflicto se reubica en el worktree del pedido con
+    la integra y no se reubica: `reubicar` rechaza esa puesta al día limpia de una PR registrada.
+    Solo con conflicto se reubica en el worktree del pedido con
     `dev_worktree.py reubicar` (resuelve allí los conflictos, nunca en una rama paralela ni con
     cherry-pick: la cabeza transplantada se rechaza). Los pedidos de línea no se reubican ni abren
     PR por pedido (`registrar-pr --pedido` los rechaza y deriva a `registrar-pr --linea`): el PM

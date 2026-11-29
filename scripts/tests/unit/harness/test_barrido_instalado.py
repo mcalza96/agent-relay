@@ -11,7 +11,6 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, ".."))
 import harness  # noqa: E402
 import inbox  # noqa: E402
 import proyectos  # noqa: E402
@@ -58,7 +57,7 @@ class BarridoInstaladoTest(unittest.TestCase):
 
     def test_respuesta_del_puerto_consultajobs(self):
         """La respuesta del puerto sale de los jobs que ve en launchd."""
-        bases = os.path.normpath(os.path.join(HERE, "..", "..", "adapters"))
+        bases = os.path.normpath(os.path.join(HERE, "..", "..", "..", "..", "adapters"))
         h = harness.cargar(bases, "opencode").crear(self.root)
         registrado = {self.repo: {"repo": self.repo, "gestion": self.gestion}}
         with mock.patch.object(proyectos, "leer", return_value=registrado), \

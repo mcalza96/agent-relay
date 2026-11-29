@@ -10,26 +10,59 @@ Candados del ticket:
 """
 import glob
 import os
+from pathlib import Path
 import sys
 import tempfile
 import unittest
 from unittest import mock
 
-from integracion import salta_en_rapido
+# r2: el descubrimiento por ruta mete `scripts/tests/integration` en sys.path y
+# deja los paquetes de tests `core`/`dist`/`harness` en sys.modules, tapando los
+# de produccion. La cabecera ya no toca sys.path ni sys.modules a nivel de
+# modulo: un helper quita SOLO esos dobles y carga `worktree_fixture` por ruta
+# (su cabecera pone `scripts/tests` y `scripts` en el path, igual que bajo
+# `discover -s scripts/tests`).
+import importlib.util
+
+
+def _preparar_imports():
+    for _nombre in ("core", "dist", "harness"):
+        _mod = sys.modules.get(_nombre)
+        _archivo = getattr(_mod, "__file__", "") or ""
+        if "/tests/integration/" in _archivo.replace(os.sep, "/"):
+            sys.modules.pop(_nombre, None)
+    for _ruta in list(sys.path):
+        _norm = _ruta.replace(os.sep, "/")
+        if "/tests/integration" in _norm or "/tests/unit" in _norm:
+            sys.path.remove(_ruta)
+    if "worktree_fixture" in sys.modules:
+        return
+    _raiz = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    _spec = importlib.util.spec_from_file_location(
+        "worktree_fixture", os.path.join(_raiz, "worktree_fixture.py"))
+    _modulo = importlib.util.module_from_spec(_spec)
+    sys.modules["worktree_fixture"] = _modulo
+    _spec.loader.exec_module(_modulo)
+
+
+_preparar_imports()
+
+from integracion import salta_en_rapido  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, ".."))
 import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
 import worktree_fixture  # noqa: E402
 
-ADAPTERS = os.path.normpath(os.path.join(HERE, "..", "..", "adapters"))
+ADAPTERS = os.path.normpath(os.path.join(HERE, "..", "..", "..", "..", "adapters"))
 RUTA = "adapters/opencode/harness.py"
 SIN_ADAPTER = "desconocido-x"
 INVALIDOS = ("", RUTA, SIN_ADAPTER)
 
 
 @salta_en_rapido
+@lento('fixture git real: init y worktree de la skill por test')
 class LanzarHarnessNombreTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -90,6 +123,21 @@ class LanzarHarnessNombreTest(unittest.TestCase):
                 self._lanzar(harness="opencode")
             cargar.assert_called_once()
         self.assertEqual(self._encolados(), [])
+
+
+class DeudaTRepetidaTest(unittest.TestCase):
+    """Sobre la base el rojo debe fallar con mensaje claro, no con un error de import."""
+
+    def test_entradas_t_borradas(self):
+        nombre = Path(__file__).name
+        frontera = Path(__file__).resolve().parents[3] / "frontera.txt"
+        propias = [linea for linea in frontera.read_text(encoding="utf-8").splitlines()
+                   if linea.startswith("T") and nombre in linea]
+        self.assertFalse(
+            propias,
+            "sin el fix no existe 'integracion' en esta ruta: "
+            f"la base aún tiene {len(propias)} entradas T de {nombre} en 'frontera.txt'",
+        )
 
 
 if __name__ == "__main__":

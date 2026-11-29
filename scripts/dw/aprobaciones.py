@@ -4,6 +4,7 @@ from __future__ import annotations
 from core import main as refmain
 from datetime import datetime, timezone
 import contextlib
+import fnmatch
 import io
 import json
 import os
@@ -13,6 +14,8 @@ import sys
 import roles
 import ruteo
 import tomllib
+
+from . import fila_merge
 
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 # `preview: si` en la cabecera del ticket (con o sin negrita), única forma de
@@ -80,38 +83,76 @@ def _ticket_pide_preview(root: str, datos: dict) -> bool:
     return False
 
 
-def _ui_de_pr(root: str, pr: int) -> bool | None:
-    """¿Tiene UI este PR? None si no hay entrega registrada que lo diga.
+def _ui_en_diff(globs, datos) -> bool:
+    """¿Algún archivo de `base...pr_head` calza con un glob declarado?
 
-    MERGE-PREVIEW-DECLARADO: `.scrum.toml` declara `ui` una vez por proyecto y
-    lo lee `contrato`. Con `ui = false` no hay UI salvo que el ticket pida
-    `preview: si`; con `ui = true` o sin declarar rige el recibo como siempre
-    (clave `preview` ausente o real son UI, fail closed). `--sin-preview`
-    sigue siendo solo la clave vacía del recibo, ahora redundante en los
-    proyectos que ya declararon `ui = false`.
+    PREVIEW-SOLO-UI: `ui = ["app/**"]` define «frontend» por el diff de la PR,
+    con rutas relativas al repo. Sin head o sin git se decide fail closed.
+    """
+    from .nucleo import git
+    head = datos.get("pr_head")
+    if not head:
+        return True
+    base = datos.get("base") or refmain.REMOTO
+    try:
+        salida = git(datos.get("project") or "", "diff", "--name-only",
+                     f"{base}...{head}")
+    except (ValueError, OSError):
+        return True
+    rutas = [linea.strip() for linea in salida.splitlines() if linea.strip()]
+    return any(fnmatch.fnmatch(ruta, globo) for globo in globs for ruta in rutas)
+
+
+def _ui_de_recibo(root, datos, contrato) -> bool | None:
+    """Único predicado de UI sobre un recibo; None si ese recibo no decide."""
+    proyecto = datos.get("project")
+    declarado = contrato.ui(proyecto) if proyecto else None
+    if declarado is False:
+        return _ticket_pide_preview(root, datos)
+    if isinstance(declarado, list):
+        return _ticket_pide_preview(root, datos) or _ui_en_diff(declarado, datos)
+    if "preview" not in datos or datos["preview"]:
+        return True
+    return None
+
+
+def ui_de_pr(root: str, pr: int, *, datos: dict | None = None) -> bool | None:
+    """Única regla de UI de una PR: la usan firmas, merge y avisos.
+
+    None si no hay entrega registrada que lo diga. `datos` permite pasar el
+    recibo ya leído (la puerta de merge lo tiene en la mano) sin reabrirlo ni
+    duplicar el predicado. La declaración del proyecto la resuelve `contrato`
+    desde origin/main; con `ui = false` no hay UI salvo `preview: si` en el
+    ticket, con globs manda el diff y con `ui = true` o sin declarar rige el
+    recibo como siempre (fail closed). `--sin-preview` sigue siendo la clave
+    vacía del recibo, redundante ya en los proyectos sin UI.
     """
     from . import contrato
     from .nucleo import receipt
     from .registro import _pedidos_de_pr
+    if datos is not None:
+        return _ui_de_recibo(root, datos, contrato) is True
     encontrado = False
     for pedido in _pedidos_de_pr(root, pr):
         ruta = receipt(root, pedido)
         if not ruta.is_file():
             continue
         try:
-            datos = json.loads(ruta.read_text(encoding="utf-8"))
+            leido = json.loads(ruta.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             continue
-        if datos.get("pr") != pr:
+        if leido.get("pr") != pr:
             continue
         encontrado = True
-        proyecto = datos.get("project")
-        declarado = contrato.ui(proyecto) if proyecto else None
-        if declarado is False:
-            return _ticket_pide_preview(root, datos)
-        if "preview" not in datos or datos["preview"]:
-            return True
+        ui = _ui_de_recibo(root, leido, contrato)
+        if ui is not None:
+            return ui
     return False if encontrado else None
+
+
+# Alias privado: el nombre público es `ui_de_pr`; los llamadores viejos siguen
+# pasando por la misma función, no por una segunda copia del predicado.
+_ui_de_pr = ui_de_pr
 
 
 def _identidad(base: str | os.PathLike | None = None) -> frozenset[str]:
@@ -147,20 +188,22 @@ def mismo_pedido(p: dict, project: str, sha: str | None, tipo: str, pr: int | No
                  etapa: str | None, carga: dict) -> bool:
     """Clave de duplicado vivo de `gate_cola.encolar` para el pedido vivo `p`.
 
-    Entrega y registro: `(sha, etapa)`. Merge: la PR (`project`, `pr`, `etapa`),
-    siempre que lo nuevo no pida algo distinto: head nulo o igual, `candados_ok`
-    nulo o igual, mismo `sin_rojo`. Así el merge automático y el `mergear`
-    manual (sin head) de una misma PR son un solo pedido, y un head nuevo sí entra.
+    Entrega y registro: `(sha, etapa)`. Merge: `(project, pr, etapa, head)`;
+    un head nulo adopta el que ya corre, pero un head distinto abre su gate.
+    `candados_ok` y `sin_rojo` NO son clave: dos actores que piden el mismo
+    merge con motivos distintos (G-1772/G-1773) reciben el G-id ya encolado.
+    Solo se adopta si el gate vivo está al menos tan autorizado como lo nuevo:
+    uno sin OK no puede tragarse un pedido que sí lo trae.
     """
     if tipo != "merge":
         return p.get("sha") == sha and p.get("etapa") == etapa
     if (p.get("tipo"), p.get("project"), p.get("pr"), p.get("etapa")) != ("merge", project, pr, etapa):
         return False
-    campos = ("head", "candados_ok", "sin_rojo")
-    vivo, nuevo = ({c: d.get(c) for c in campos} for d in (p, carga))
-    return ((vivo["head"] is None or nuevo["head"] in (None, vivo["head"]))
-            and nuevo["candados_ok"] in (None, vivo["candados_ok"])
-            and nuevo["sin_rojo"] == vivo["sin_rojo"])
+    vivo, nuevo = p.get("head"), carga.get("head")
+    if not (vivo is None or nuevo is None or vivo == nuevo):
+        return False
+    return all(p.get(campo) or not carga.get(campo)
+               for campo in ("candados_ok", "sin_rojo"))
 
 
 def alarma_merge_rojo(root: str, pedido: dict, estado: str, detalle: str | None) -> str | None:
@@ -464,7 +507,7 @@ def aprobar(root: str, pr: int, sha: str, nota: str | None = None,
     with path.open("a", encoding="utf-8") as archivo:
         archivo.write(json.dumps(fila, ensure_ascii=False) + "\n")
     # Una firma mergea si la PR ya cumple la política, aunque la complete
-    # una herencia por patch-id anterior a esta firma. La guarda de entrega
+    # una herencia por árbol fusionado anterior a esta firma. La guarda de entrega
     # `delivered` impide re-mergear una PR cerrada. El bloque vive en
     # `merge_si_cumple`, que también llama `registrar-pr` al completar.
     merge_auto = merge_si_cumple(root, pr, sha)
@@ -517,7 +560,7 @@ def _registrar_candados_ok(root: str, request_id: str, motivo: str | None, *,
         datos = {}
     firma = _sesion_firma(root)
     cambios = {"candados_ok": motivo}
-    fijado = datos.get("pr_head") or sha
+    fijado = sha or datos.get("pr_head")
     if fijado:
         cambios["candados_ok_head"] = fijado
     if firma is not None:
@@ -574,37 +617,10 @@ def _rechazar_doble_firma(root: str, project: str, pr: int, sha: str,
                              f"por PR y SHA (nunca dos firmas del mismo actor)")
 
 
-def _patch_id(project: str, sha: str) -> str | None:
-    """`git diff <merge-base(origin/main, sha)> sha | git patch-id --stable`.
-
-    None si no hay repo, no existe `origin/main` o el SHA no es consultable: en
-    ese caso no hay equivalencia que reclamar y `exigir` sigue como siempre.
-    """
-    if not (Path(project) / ".git").exists() or not _SHA.fullmatch(sha):
-        return None
-    import subprocess
-    from .nucleo import git
-    try:
-        base = git(project, "merge-base", refmain.REMOTO, sha)
-        diff = git(project, "diff", base, sha)
-    except (ValueError, OSError):
-        return None
-    if not diff:
-        return None
-    try:
-        resultado = subprocess.run(["git", "patch-id", "--stable"], input=diff,
-                                   capture_output=True, text=True)
-    except OSError:
-        return None
-    if resultado.returncode or not resultado.stdout.strip():
-        return None
-    return resultado.stdout.split()[0]
-
-
 def exigir(project: str, root: str, pr: int, sha: str, ui: bool | None = None) -> list[dict]:
     # MERGE-HEAD-DE-LA-PR: el juez solo admite el head que se va a mergear.
-    # La herencia por patch-id se aplica sobre ese head (sincronización), nunca
-    # sobre un sha distinto que un llamador quiera evaluar.
+    # La herencia por árbol fusionado se aplica sobre ese head (sincronización),
+    # nunca sobre un sha distinto que un llamador quiera evaluar.
     from .registro import head_de_pr
     head = head_de_pr(root, pr)
     if head is not None and sha != head:
@@ -640,23 +656,21 @@ def exigir(project: str, root: str, pr: int, sha: str, ui: bool | None = None) -
     heredadas = []
     pendientes_por_rol = sorted(requeridas - set(exactas))
 
-    # Un delta idéntico contra el merge-base es la MISMA aprobación, aunque la
+    # Un mismo árbol fusionado con main es la MISMA aprobación, aunque la
     # sincronización haya cambiado el head. Solo cubre el rol firmado (po no
     # cubre técnica ni al revés) y no escribe filas nuevas: se recalcula de git.
     if pendientes_por_rol:
-        propio = _patch_id(project, sha)
-        if propio is not None:
-            for rol in pendientes_por_rol:
-                for fila in filas:
-                    origen = fila.get("sha")
-                    if fila.get("por") != rol or origen == sha or not _SHA.fullmatch(origen or ""):
-                        continue
-                    if _patch_id(project, origen) == propio:
-                        usada = dict(fila)
-                        usada["heredada"] = f"heredada de {origen[:12]} (patch-id igual)"
-                        usadas.append(usada)
-                        heredadas.append(usada)
-                        break
+        for rol in pendientes_por_rol:
+            for fila in filas:
+                origen = fila.get("sha")
+                if fila.get("por") != rol or origen == sha or not _SHA.fullmatch(origen or ""):
+                    continue
+                if fila_merge.misma_fusion(project, origen, sha):
+                    usada = dict(fila)
+                    usada["heredada"] = f"heredada de {origen[:12]} (mismo árbol fusionado)"
+                    usadas.append(usada)
+                    heredadas.append(usada)
+                    break
 
     pendientes = sorted(requeridas - {f["por"] for f in usadas})
     if pendientes:

@@ -102,7 +102,7 @@ class SinTemporalesTest(unittest.TestCase):
     def test_las_clases_con_tmp_no_dejan_directorios(self):
         import test_buzon_huerfano
         import test_candados_base_pr
-        import test_focus
+        from unit.core import test_focus
         import test_idle_puerto
 
         clases = (test_candados_base_pr.CandadosBasePrTest,

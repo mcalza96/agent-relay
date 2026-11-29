@@ -13,11 +13,9 @@ from pathlib import Path
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.join(HERE, ".."))
 
-from integracion import integracion  # noqa: E402
-from core.paths import script  # noqa: E402 -- fuente real del módulo movido
+from integracion import integracion
+from core.paths import script  # fuente real del módulo movido
 
 # Sobre main (sin el módulo nuevo) cae a la copia vieja: el rojo es por el
 # zombie, no por un ImportError del módulo que agrega este ticket.
@@ -96,7 +94,7 @@ class PidZombieTest(unittest.TestCase):
 class SinKill0Test(unittest.TestCase):
     def test_ningun_py_de_produccion_prueba_vida_con_kill_0(self):
         # Candado 3: una sola función, un solo punto de edición.
-        raiz = Path(HERE).resolve().parents[1]
+        raiz = Path(HERE).resolve().parents[3]
         patron = re.compile(r"os\.kill\(\s*[^,()]+,\s*0\s*\)")
         hallados = []
         revisados = 0
@@ -113,7 +111,7 @@ class SinKill0Test(unittest.TestCase):
 
     def test_ningun_js_de_produccion_prueba_vida_con_kill_0_fuera_de_pidVivo(self):
         # Candado M-3112: process.kill(x, 0) solo dentro de la única función pidVivo.
-        raiz = Path(HERE).resolve().parents[1]
+        raiz = Path(HERE).resolve().parents[3]
         patron = re.compile(r"process\.kill\(\s*[^,()]+,\s*0\s*\)")
         hallados = []
         revisados = 0

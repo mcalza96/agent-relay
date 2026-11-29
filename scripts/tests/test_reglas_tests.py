@@ -19,6 +19,11 @@ Recorrido estático de `scripts/tests/*.py`, sin ejecutar nada:
   `time.time`/`time.monotonic`/`time.perf_counter` contra una constante: el
   trabajo se cuenta (llamadas, lecturas, procesos) o se usa reloj simulado.
   Los casos legítimos se nombran en `EXCEPCIONES_RELOJ` con motivo.
+- PATH: bajo `scripts/tests/unit/` e `integration/` las cabeceras no tocan
+  `sys.path` ni `sys.modules`: los pone el `__init__` del paquete. Sin
+  `sys.modules.pop`/`del`/asignación a nivel de módulo, sin `sys.path[:] = ...`
+  y sin `sys.path.insert/append` salvo `EXCEPCIONES_PATH` (archivo → motivo).
+  La excepción que no se usa falla, igual que `test_excepciones_en_uso`.
 
 Candado global: recorre todos los test_*.py; el gate incremental lo corre
 siempre.
@@ -72,6 +77,17 @@ EXCEPCIONES_RELOJ = {
          "`lento` espera 5 s en un Event, `bloque(tope=0.01)` debe devolver "
          "`NO_CALCULADO` en < 1 s. Es una comprobación del plazo de producción, "
          "no una medición de carga de la máquina."),
+}
+
+EXCEPCIONES_PATH = {
+    # archivo: motivo. Único insert que queda bajo unit/ o integration/: apunta
+    # fuera de scripts/tests y no es `scripts`. La ruta no existe (bug inocuo,
+    # fuera de alcance del ticket); `unit/__init__.py` pone `scripts`.
+    "test_fondo_solo_skill.py": (
+        "inserta `scripts/adapters/opencode` (ruta inexistente documentada como "
+        "fuera de alcance): no está bajo scripts/tests y no es `scripts`; lo "
+        "pone el `__init__` de `unit/`, así que el insert sobra pero no tapa "
+        "ningún paquete de producción."),
 }
 
 
@@ -286,6 +302,72 @@ def hallar_asserts_de_reloj(texto):
     return sorted(set(out))
 
 
+def _es_sys(nodo, atributo):
+    """True si el nodo es `sys.<atributo>`."""
+    return (isinstance(nodo, ast.Attribute) and nodo.attr == atributo
+            and isinstance(nodo.value, ast.Name) and nodo.value.id == "sys")
+
+
+def _es_modulos(nodo):
+    return _es_sys(nodo, "modules")
+
+
+def _es_path(nodo):
+    return _es_sys(nodo, "path")
+
+
+def hallar_path(texto):
+    """([(lineno, detalle)], [(lineno, detalle)]) de mutaciones de path/modules.
+
+    El primer par son violaciones (a nivel de módulo para `sys.modules`, en
+    cualquier nivel para `sys.path[:] = ...`); el segundo son los
+    `sys.path.insert/append` que `violaciones_path` contrasta con
+    `EXCEPCIONES_PATH`. Los dobles de `sys.modules` dentro de métodos (p. ej.
+    `_cargar`) no son violación: no corren al importar el módulo de test.
+    """
+    try:
+        arbol = _parse(texto)
+    except SyntaxError:
+        return [(-1, "no parsea")], []
+    rangos = [(n.lineno, n.end_lineno) for n in ast.walk(arbol)
+              if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
+    viol, inserts = [], []
+    for nodo in ast.walk(arbol):
+        if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Attribute):
+            f = nodo.func
+            if _es_modulos(f.value) and f.attr == "pop":
+                if not any(ini <= nodo.lineno <= fin for ini, fin in rangos):
+                    viol.append((nodo.lineno, 'sys.modules.pop a nivel de módulo'))
+            elif _es_path(f.value) and f.attr in ("insert", "append"):
+                inserts.append((nodo.lineno, f"sys.path.{f.attr}"))
+        elif isinstance(nodo, ast.Delete):
+            for objetivo in nodo.targets:
+                if isinstance(objetivo, ast.Subscript) and _es_modulos(objetivo.value):
+                    if not any(ini <= nodo.lineno <= fin for ini, fin in rangos):
+                        viol.append((nodo.lineno, "del sys.modules[...] a nivel de módulo"))
+        elif isinstance(nodo, ast.Assign):
+            for objetivo in nodo.targets:
+                if not isinstance(objetivo, ast.Subscript):
+                    continue
+                if _es_modulos(objetivo.value):
+                    if not any(ini <= nodo.lineno <= fin for ini, fin in rangos):
+                        viol.append((nodo.lineno, "sys.modules[...] = ... a nivel de módulo"))
+                elif _es_path(objetivo.value) and isinstance(objetivo.slice, ast.Slice):
+                    viol.append((nodo.lineno, "asignación a sys.path[:]"))
+    return sorted(set(viol)), sorted(set(inserts))
+
+
+def violaciones_path(ruta, texto):
+    """Líneas `archivo:lineno: detalle` sin excepción (más usadas)."""
+    viol, inserts = hallar_path(texto)
+    usadas = set()
+    if inserts and ruta.name in EXCEPCIONES_PATH:
+        usadas.add(ruta.name)
+    elif inserts:
+        viol = viol + [(lineno, detalle) for lineno, detalle in inserts]
+    return [f"{ruta.name}:{lineno}: {detalle}" for lineno, detalle in viol], usadas
+
+
 def violaciones_sleep(ruta, texto):
     """Líneas `archivo:lineno: detalle` sin marca ni excepción (más usadas)."""
     arbol = _parse(texto)
@@ -331,13 +413,14 @@ _LIBRETA = {}
 
 
 def _barrido():
-    """(viol_sleep, viol_hist, viol_reloj, usadas_s, usadas_h, usadas_r)."""
+    """(viol_s, viol_h, viol_r, viol_p, usadas_s, usadas_h, usadas_r, usadas_p)."""
     if "todo" in _LIBRETA:
         return _LIBRETA["todo"]
-    viol_s, viol_h, viol_r = [], [], []
-    usadas_s, usadas_h, usadas_r = set(), set(), set()
+    viol_s, viol_h, viol_r, viol_p = [], [], [], []
+    usadas_s, usadas_h, usadas_r, usadas_p = set(), set(), set(), set()
     for ruta in sorted(AQUI.rglob("*.py")):
-        if "fixtures" in ruta.relative_to(AQUI).parts:
+        partes = ruta.relative_to(AQUI).parts
+        if "fixtures" in partes:
             continue
         texto = ruta.read_text(encoding="utf-8")
         v, u = violaciones_sleep(ruta, texto)
@@ -349,8 +432,15 @@ def _barrido():
         v, u = violaciones_reloj(ruta, texto)
         viol_r.extend(v)
         usadas_r |= u
+        # `unit/__init__.py` e `integration/__init__.py` son los que SÍ ponen
+        # `scripts` en el path; no se juzgan a sí mismos.
+        if partes[0] in ("unit", "integration") and partes[-1] != "__init__.py":
+            v, u = violaciones_path(ruta, texto)
+            viol_p.extend(v)
+            usadas_p |= u
     _parse.cache_clear()
-    _LIBRETA["todo"] = (viol_s, viol_h, viol_r, usadas_s, usadas_h, usadas_r)
+    _LIBRETA["todo"] = (viol_s, viol_h, viol_r, viol_p,
+                        usadas_s, usadas_h, usadas_r, usadas_p)
     return _LIBRETA["todo"]
 
 
@@ -442,22 +532,30 @@ class ReglasTestsTest(unittest.TestCase):
     """Recorrido estático de scripts/tests/*.py (sin ejecutar nada)."""
 
     def test_sin_sleep_de_reloj_real_sin_marcar_ni_excepcion(self):
-        viol_s, _, _, _, _, _ = _barrido()
+        viol_s, _, _, _, _, _, _, _ = _barrido()
         self.assertEqual(viol_s, [])
 
     def test_sin_historial_real_en_unitarios(self):
-        _, viol_h, _, _, _, _ = _barrido()
+        _, viol_h, _, _, _, _, _, _ = _barrido()
         self.assertEqual(viol_h, [])
 
     def test_sin_assert_de_reloj_real_contra_constante(self):
-        _, _, viol_r, _, _, _ = _barrido()
+        _, _, viol_r, _, _, _, _, _ = _barrido()
         self.assertEqual(viol_r, [])
 
+    def test_cabeceras_sin_path_ni_modules(self):
+        _, _, _, viol_p, _, _, _, _ = _barrido()
+        self.assertEqual(viol_p, [])
+
     def test_excepciones_en_uso(self):
-        _, _, _, usadas_s, usadas_h, usadas_r = _barrido()
+        _, _, _, _, usadas_s, usadas_h, usadas_r, _ = _barrido()
         self.assertEqual(set(EXCEPCIONES_SLEEP) - usadas_s, set())
         self.assertEqual(set(EXCEPCIONES_HISTORIAL) - usadas_h, set())
         self.assertEqual(set(EXCEPCIONES_RELOJ) - usadas_r, set())
+
+    def test_excepciones_path_en_uso(self):
+        _, _, _, _, _, _, _, usadas_p = _barrido()
+        self.assertEqual(set(EXCEPCIONES_PATH) - usadas_p, set())
 
     def test_detectores_ven_esperas_e_historial(self):
         # Controles negativos sintéticos: el detector dispara sin marca y
@@ -478,6 +576,35 @@ class ReglasTestsTest(unittest.TestCase):
                           "    def test_x(self):\n"
                           "        import time; time.sleep(5)\n")
         self.assertTrue(_alcance_marcado(arbol, 5))
+
+    def test_detectores_ven_path_y_modules_en_cabeceras(self):
+        # Controles negativos sintéticos: un archivo plantado bajo `unit/x/`
+        # con el parche r2 o con el insert de `tests/unit` se detecta; el doble
+        # de `sys.modules` dentro de un método no (no corre al importar).
+        planta = Path("unit/x/test_planta.py")
+        r2 = ('import os\nimport sys\n'
+              "sys.modules.pop('dist', None)\n"
+              'sys.path[:] = [p for p in sys.path if p.endswith("/dist")]\n')
+        viol, _ = hallar_path(r2)
+        self.assertTrue(any("sys.modules.pop" in d for _, d in viol), viol)
+        self.assertTrue(any("sys.path[:]" in d for _, d in viol), viol)
+        self.assertTrue(violaciones_path(planta, r2)[0])
+
+        insert = ('import os\nimport sys\n'
+                  'sys.path.insert(0, os.path.dirname('
+                  'os.path.dirname(os.path.abspath(__file__))))\n')
+        viol, inserts = hallar_path(insert)
+        self.assertEqual(viol, [])
+        self.assertEqual(len(inserts), 1)
+        self.assertTrue(violaciones_path(planta, insert)[0])
+        self.assertEqual(violaciones_path(Path("unit/dist/test_fondo_solo_skill.py"),
+                                          insert)[1],
+                         {"test_fondo_solo_skill.py"})
+
+        doble = ('import sys\nclass T:\n'
+                 '    def setUp(self):\n'
+                 "        sys.modules['puerto_ficticio'] = 1\n")
+        self.assertEqual(hallar_path(doble), ([], []))
 
     def test_detector_de_reloj_marca_cronometro_y_no_conteo(self):
         # Candado 2: `time.monotonic()` contra literal se marca; contar

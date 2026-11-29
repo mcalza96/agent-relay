@@ -128,9 +128,10 @@ def close_sin_merge(root: str, request_id: str, reporte: str, db_path: str) -> d
                         sin_merge=True, reporte=str(report), **campos)
 
 
-def _rebasing(directory: str) -> bool:
-    return any((Path(directory) / git(directory, "rev-parse", "--git-path", name)).exists()
-               for name in ("rebase-merge", "rebase-apply"))
+def _reubicando_git(directory: str) -> str | None:
+    """Modo de la reubicación en curso, o None."""
+    return next((modo for name, modo in (("MERGE_HEAD", "merge"), ("rebase-merge", "rebase"), ("rebase-apply", "rebase"))
+                 if (Path(directory) / git(directory, "rev-parse", "--git-path", name)).exists()), None)
 
 
 def rebase(root: str, request_id: str, db_path: str, mode: str | None = None) -> dict:
@@ -166,17 +167,20 @@ def rebase(root: str, request_id: str, db_path: str, mode: str | None = None) ->
         onto = git(project, "rev-parse", target)
         if subprocess.run(["git", "-C", project, "merge-base", "--is-ancestor", onto, data["commit"]]).returncode == 0:
             return data
+        # SOLO-CONFLICTO: la fila ya integra una PR registrada con fusión limpia.
+        if data.get("pr") and subprocess.run(["git", "-C", project, "merge-tree", "--write-tree", "--no-messages", onto, data["commit"]], capture_output=True).returncode == 0:
+            raise ValueError(f"no hace falta reubicar: la fusión del pedido con origin/main {onto[:12]} es limpia y la fila de merge la integra; reubica solo con conflicto")
         pending = {"desde": data["commit"], "sobre": onto}
         _transicionar(root, request_id, _esperado=data, reubicando=pending)
         data = dict(data, reubicando=pending)
-        if subprocess.run(["git", "-C", directory, "rebase", onto], capture_output=True).returncode:
+        if subprocess.run(["git", "-C", directory, "merge", "--no-ff", "-m", f"Sincroniza {entry['branch']} con main {onto[:12]}", onto], capture_output=True).returncode:
             raise ValueError(f"conflicto al reubicar sobre {target.removeprefix('refs/remotes/')} {onto[:12]}: resuélvelo en {directory}, "
                              "haz git add y repite con --continuar (o --abortar)")
     elif not pending:
         raise ValueError("no hay reubicación en curso")
     elif mode == "abortar":
-        if _rebasing(directory):
-            git(directory, "rebase", "--abort")
+        if modo_git := _reubicando_git(directory):
+            git(directory, modo_git, "--abort")
         if git(directory, "rev-parse", "HEAD") != pending["desde"]:
             raise ValueError("el worktree no volvió a la entrega original; requiere revisión")
         _transicionar(root, request_id, _esperado=data, _quitar=("reubicando",))
@@ -187,15 +191,17 @@ def rebase(root: str, request_id: str, db_path: str, mode: str | None = None) ->
         unresolved = git(directory, "diff", "--name-only", "--diff-filter=U")
         if unresolved:
             raise ValueError("conflictos sin resolver: " + ", ".join(unresolved.splitlines()))
-        if _rebasing(directory):
-            done = subprocess.run(["git", "-C", directory, "-c", "core.editor=true", "rebase", "--continue"],
+        if modo_git := _reubicando_git(directory):
+            args = ["commit", "--no-edit"] if modo_git == "merge" else ["rebase", "--continue"]
+            done = subprocess.run(["git", "-C", directory, "-c", "core.editor=true", *args],
                                   capture_output=True, text=True)
             if done.returncode:
-                raise ValueError(f"git rebase --continue: {(done.stderr or done.stdout).strip()}")
+                raise ValueError(f"git {modo_git}: {(done.stderr or done.stdout).strip()}")
     head = git(directory, "rev-parse", "HEAD")
     if git(directory, "symbolic-ref", "HEAD") != f"refs/heads/{entry['branch']}":
         raise ValueError("el worktree no quedó en la rama del pedido")
     git(project, "merge-base", "--is-ancestor", pending["sobre"], head)
+    git(project, "merge-base", "--is-ancestor", pending["desde"], head)
     _clean(directory)
     cambios = {"commit": head, "reubicada": data.get("reubicada", []) + [pending]}
     if "preview_current" in data:
@@ -570,7 +576,7 @@ def _cerrar_merge_pedido(root: str, request_id: str, entry: dict, data: dict,
 # MERGE-RECHAZO-FILA: el `error:` de `mergear` deja una fila en el escritor del gate.
 _RECHAZOS_MERGE = (("sin-gate", "sin-gate"), ("candados", "candados"),
                    ("preview", "preview"), ("solape", "solapamiento|conflicto|compartidos|solape"),
-                   ("head-atrasado", "head|ahead|reubica"), ("cola", "cola"), ("tope", "tope"))
+                   ("head-movido", "head|ahead|reubica"), ("cola", "cola"), ("tope", "tope"))
 
 
 def _rechazo_merge(exc: BaseException, entry, data, pr, head, root) -> None:

@@ -410,9 +410,9 @@ def _entry(root: str, request_id: str) -> dict:
     expected, _ = _location(entry.get("project", ""), request_id)
     if entry.get("directory") != expected or not entry.get("base"):
         raise ValueError("pedido sin worktree administrado verificable")
-    # Toda entrega administrada usa dev/<id>: la rama legada se borró (cero
-    # usos en los datos). Se valida contra la rama registrada en el lanzamiento.
-    if entry.get("branch") != f"dev/{request_id}":
+    # Toda entrega administrada usa dev/<id>, salvo el retry que reusa la rama
+    # de su PR abierta (RETRY-MISMA-PR), registrada en el lanzamiento.
+    if entry.get("branch") not in (f"dev/{request_id}", entry.get("rama_pr")):
         raise ValueError("pedido sin worktree administrado verificable")
     _binding(root, entry["project"])
     return entry

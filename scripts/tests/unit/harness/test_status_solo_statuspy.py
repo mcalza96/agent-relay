@@ -16,7 +16,7 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-RAIZ = os.path.abspath(os.path.join(HERE, "..", ".."))
+RAIZ = os.path.abspath(os.path.join(HERE, "..", "..", "..", ".."))
 LIB = os.path.join(RAIZ, "adapters", "lib", "shell_guard.js")
 CLAUDE = os.path.join(RAIZ, "adapters", "claude", "harness.py")
 HOOK = os.path.join(RAIZ, "adapters", "claude", "hook.js")
@@ -31,7 +31,6 @@ def _cargar(nombre, ruta):
 
 
 claude = _cargar("harness_claude_statuspy", CLAUDE)
-sys.path.insert(0, os.path.join(RAIZ, "scripts"))
 import harness as puerto  # noqa: E402
 
 # Casos compartidos: los mismos para la regla pura, el guard de opencode y el

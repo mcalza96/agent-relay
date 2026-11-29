@@ -20,11 +20,10 @@ import concurrent.futures as _futuros
 from integracion import integracion, salta_en_rapido
 import tempfile
 
-GUARD = os.path.join(os.path.dirname(__file__), "../../adapters/opencode/guard.js")
-REGLAS = os.path.join(os.path.dirname(__file__), "../../adapters/lib/reglas_shell.js")
+GUARD = os.path.join(os.path.dirname(__file__), "../../../../adapters/opencode/guard.js")
+REGLAS = os.path.join(os.path.dirname(__file__), "../../../../adapters/lib/reglas_shell.js")
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-import firmas  # noqa: E402
+import firmas
 
 CANDADO_GLOBAL = True
 
