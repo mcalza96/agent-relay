@@ -104,8 +104,10 @@ def _copiar_scripts(destino: str, viejo: bool = False) -> None:
     for nombre in os.listdir(ORIGEN):
         if nombre.endswith(".py"):
             shutil.copy2(ORIGEN / nombre, os.path.join(destino, "scripts", nombre))
-    shutil.copytree(ORIGEN / "dw", os.path.join(destino, "scripts", "dw"),
-                    dirs_exist_ok=True)
+    for sub in os.listdir(ORIGEN):  # paquetes (dw, core, …): el árbol real, sin tests
+        if sub not in ("tests", "__pycache__") and (ORIGEN / sub).is_dir():
+            shutil.copytree(ORIGEN / sub, os.path.join(destino, "scripts", sub),
+                            dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
     if viejo:
         ruta = os.path.join(destino, "scripts", "status.py")
         fuente = Path(ruta).read_text(encoding="utf-8")
