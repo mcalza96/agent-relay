@@ -78,6 +78,8 @@ class FronteraOkRegistroTest(unittest.TestCase):
         return self.real_exigir(*args, **kwargs)
 
     def git_frontera(self, project, *args):
+        if args[:3] == ("diff", "-M", "--name-status"):
+            return ""  # sin renames: el diff de este doble no mueve archivos
         if args[:1] == ("merge-base",):
             return BASE
         if args == ("show", f"{BASE}:scripts/frontera.py"):

@@ -517,7 +517,7 @@ def _registrar_candados_ok(root: str, request_id: str, motivo: str | None, *,
         datos = {}
     firma = _sesion_firma(root)
     cambios = {"candados_ok": motivo}
-    fijado = datos.get("pr_head") or sha
+    fijado = sha or datos.get("pr_head")
     if fijado:
         cambios["candados_ok_head"] = fijado
     if firma is not None:
