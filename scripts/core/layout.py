@@ -97,7 +97,6 @@ MODULES: dict[str, tuple[str, str]] = {
     "dw.fallos": ("gate", "failures"),
     "dw.gate_estado": ("gate", "gate_status"),
     "gate_cola": ("gate", "queue"),
-    "gate_transitorio": ("gate", "transient"),
     "drenaje_fondo": ("gate", "drain"),
     "candados": ("gate", "locks"),
     "trinquete": ("gate", "ratchet"),

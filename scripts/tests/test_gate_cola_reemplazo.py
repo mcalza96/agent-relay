@@ -88,10 +88,10 @@ class ReemplazoTest(ColaBase):
 
     def test_solo_entregas_se_reemplazan(self):
         entrega = self.encolo("4" * 40)
-        registro = gate_cola.encolar(self.project, sha="5" * 40, tipo="registro",
-                                     ticket="T-1", etapa=None)
+        merge = gate_cola.encolar(self.project, sha="5" * 40, tipo="merge",
+                                  ticket="T-1", etapa="merge")
         self.assertEqual(self.filas()[entrega["id"]]["estado"], "encolado")
-        self.assertEqual(self.filas()[registro["id"]]["estado"], "encolado")
+        self.assertEqual(self.filas()[merge["id"]]["estado"], "encolado")
 
 
 class RojoCacheTest(ColaBase):

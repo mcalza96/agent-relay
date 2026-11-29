@@ -12,6 +12,23 @@ gate (o por clave; con PR/ticket, la del pedido más reciente) con estado, tests
 duración, espera, sha y log. Salida 0 si encontró la clave, 2 si no. Es solo lectura: no
 corre nada ni drena la cola.
 
+## La fila de gates (GATE-SIMPLE)
+
+Un solo gate corre a la vez (`gate_concurrencia`); la cola `gate-cola.jsonl` solo guarda lo vivo y tiene
+dos tipos, con el merge primero:
+
+- **Registro** (`registrar-pr`): no corre suite ni se encola. Comprueba firmas, origen y
+  `rojo-sin-fix` (una vez por head).
+- **Entrega** (`entregar`): previa que corre solo la selección de tests afectados sobre el commit del dev.
+  Verde da recibo; rojo nombra los tests y no escala a la completa.
+- **Merge** (`mergear`): la fila fusiona main en la PR (F), corre la suite completa una vez sobre F y empuja
+  ese mismo F a main, de modo que el árbol probado es el árbol mergeado. La fila de `gates.jsonl` por árbol es
+  la evidencia; un rojo saca la PR de la fila y volver pide head nuevo.
+
+No hay turnos aparte, rota entre gestiones, niveles de prioridad ni envejecimiento. Un fallo de infraestructura
+(worker muerto o hijo sin veredicto) se reintenta una vez dentro de la fila. La suite completa a mano se rechaza
+(SUITE-UNA-VEZ): solo corre dentro de la fila.
+
 ## A real failure this rule comes from
 
 A detector of contradictory figures was tuned on one flagship case plus synthetic examples. On the

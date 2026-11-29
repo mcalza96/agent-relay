@@ -1,8 +1,8 @@
 """Cola visible de gates: encolar sin bloquear y lanzar el drenador único.
 
-`entregar`, `registrar-pr` y `mergear` encolan en `<gestion>/.sesiones/gate-cola.jsonl`;
-cada pedido corre en su hijo. `NIVEL` es la única tabla de prioridad. Entrega y
-registro corren la selección sobre el head exacto; la completa va en mergear.
+`entregar` y `mergear` encolan en `<gestion>/.sesiones/gate-cola.jsonl`; cada pedido
+corre en su hijo, de a uno (`gate_concurrencia`). Solo hay dos tipos: el merge va
+primero y prueba la fusión F; la entrega corre la selección sobre el commit del dev.
 """
 from __future__ import annotations
 
@@ -11,18 +11,16 @@ import contextlib
 import fcntl
 import fnmatch
 import gestion as _g
-import gate_transitorio
 from dw import evidencia, gate_estado, nucleo
 from dw.transicion import transicionar
 import install
 import json
-import drenaje_fondo, motor, ruteo
+import drenaje_fondo, ruteo
 import os
 import signal
 import skill_al_dia
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from datetime import datetime
@@ -38,14 +36,14 @@ BLOQUEO = "gate-cola.lock"
 DRENADOR = "gate-drenador.lock"
 MENSAJE_DRENADOR = "la cola la drena el worker {pid}; se encola y listo"
 
-# GATE-COLA disposicion 3: prioridad única; merge > registro > entrega. La
-# completa se borró (GATE-DOS-NIVELES): `encolar` rechaza el tipo desconocido.
-NIVEL = {"merge": 0, "registro": 1, "entrega": 2}
+# Un solo tipo de cola por pedido: el merge pasa antes que la entrega.
+TIPOS = ("merge", "entrega")
+SIN_VEREDICTO = "sin veredicto"  # el hijo murió sin dejar veredicto: fallo de infraestructura
+REINTENTOS_MAX = 1  # un fallo de infraestructura se repite una vez dentro de la fila
 
 # Estados con trabajo pendiente o en curso; el resto es terminal.
 VIVOS = ("encolado", "corriendo")
 REEMPLAZADO = "reemplazado"  # GATE-COLA-REEMPLAZO: una entrega más nueva tomó el lugar
-ROJO_CACHE = "rojo-cache"   # GATE-COLA-REEMPLAZO: el árbol ya era rojo sobre la misma base
 
 
 def _sesiones(gestion: str) -> str:
@@ -108,8 +106,8 @@ def _drenador(gestion: str):
 
 
 def _orden(pedido: dict) -> tuple:
-    """Nivel, bug primero, encolado, secuencia."""
-    return (NIVEL[pedido["tipo"]], 0 if pedido.get("clase") == "bug" else 1,
+    """Merge primero, bug primero, encolado, secuencia."""
+    return (0 if pedido["tipo"] == "merge" else 1, 0 if pedido.get("clase") == "bug" else 1,
             pedido.get("encolado_ts", 0), pedido.get("seq", 0))
 
 
@@ -119,7 +117,7 @@ def encolar(project: str, *, sha: str, tipo: str, ticket: str | None = None,
             gate_base: str | None = None, **carga) -> dict:
     """Encola y vuelve; (sha, etapa) vivo devuelve el existente; el ticket manda."""
     if carga.get("root"): abs_root = _g.buzon(carga["root"]); carga["root"] = carga["root"] if os.path.isabs(carga["root"]) else abs_root
-    if tipo not in NIVEL:
+    if tipo not in TIPOS:
         raise ValueError(f"tipo de gate desconocido: {tipo!r}")
     gest = _g.raiz_gestion(project)
     nombre = os.path.basename(os.path.abspath(project))
@@ -221,7 +219,6 @@ def _marcar_avisado(gestion: str, pedido_id: str) -> None:
 
 
 linea_estado = gate_estado.linea_estado  # GATE-ESTADO-UNA-LINEA: el formateador vive en dw.gate_estado
-_motor_encendido = lambda project: motor.encendido(project)  # MOTOR-ENCENDER: el sufijo lo decide `linea_estado`
 
 
 def seccion_check(root: str, gestion: str, today: datetime) -> tuple[list[str], list[str]]:
@@ -230,7 +227,8 @@ def seccion_check(root: str, gestion: str, today: datetime) -> tuple[list[str], 
     import roles
     import umbrales
     lineas, flags = [], []
-    gate_transitorio.recoger(gestion)
+    with contextlib.suppress(Exception):  # corriendo con dueño y drenador muertos: se reencola y se despierta
+        if any(x[1] == "encolado" for x in reclamar_huerfanos(gestion)): _despertar(gestion)
     try:
         pedidos = _leer(gestion)
     except Exception as exc:
@@ -284,9 +282,24 @@ def reclamar_huerfanos(gestion: str) -> list:
     for pid in muertos:
         original = next((p for p in _leer(gestion) if p.get("id") == pid), None)
         if original is None: continue
-        if (nuevo := gate_transitorio.reintentar(gestion, original)): hechos.append((nuevo["id"], "encolado"))
+        if (nuevo := _reintentar(gestion, original)): hechos.append((nuevo["id"], "encolado"))
         else: _avisar(original.get("root") or "", original, "interrumpido", original.get("sha") or "", original.get("motivo") or "muerto")
     return hechos
+
+
+def _reintentar(gestion: str, pedido: dict) -> dict | None:
+    """Un `interrumpido` (worker muerto o hijo sin veredicto) vuelve a la fila una vez; agotado, None."""
+    if pedido.get("estado") != "interrumpido" or pedido.get("reintentos", 0) >= REINTENTOS_MAX: return None
+    with _bloqueo(gestion):
+        pedidos = _leer(gestion)
+        seq = max([p.get("seq", 0) for p in pedidos] + [0]) + 1
+        nuevo = {k: v for k, v in pedido.items() if k not in ("id", "seq", "estado", "inicio_ts", "inicio", "dueno", "drenador",
+                                                               "fin", "espera_s", "avisado_tope", "motivo", "detalle", "veredicto")}
+        nuevo.update(id=f"G-{seq}", seq=seq, estado="encolado", encolado_ts=time.time(), encolado=_ahora_iso(),
+                     reintentos=pedido.get("reintentos", 0) + 1, reencolado_de=pedido.get("id"), reencolado=True)
+        pedidos.append(nuevo)
+        _escribir(gestion, pedidos)
+        return dict(nuevo)
 
 
 def _concurrencia() -> int:
@@ -298,12 +311,11 @@ def _concurrencia() -> int:
         return max(1, int(umbrales.gate_concurrencia))
 
 
-# --- Turno unico (SUITE-UNA-VEZ): `con_turno` pone la marca en el ambiente del
-# proceso (único, venga de `__main__` o de otro `import`); `_correr_en_temporal`
-# la reenvía a la hija. Sin marca, `reclamar_turno` rechaza la suite completa.
-TURNOS_DIR_ENV = "GATE_COLA_TURNOS_DIR"
+# --- Guard SUITE-UNA-VEZ: la suite completa solo corre dentro de la fila. El hijo del
+# gate pone la marca en el ambiente del proceso (la reenvía `_correr_en_temporal`);
+# sin marca, `reclamar_turno` rechaza la suite completa. Un gate a la vez lo da el
+# drenador único con `gate_concurrencia`; no hay turnos aparte.
 TURNO_HIJO_ENV = "GATE_COLA_TURNO_HIJO"
-_TURNOS: list = []
 
 # Mensaje que enseña el guard al rechazar la suite manual.
 MENSAJE_SUITE_MANUAL = (
@@ -311,104 +323,6 @@ MENSAJE_SUITE_MANUAL = (
     "al llamar a `entregar`/`registrar-pr`, una vez por arbol, en `.sesiones/gates.jsonl`.\n"
     "Usa `-k` o módulos afectados; `-p` con patrón ancho cuenta como suite completa; diagnóstico con `gate_cola.encolar`. Sin variable para saltarse el candado."
 )
-
-
-def _dir_turnos() -> str:
-    base = os.environ.get(TURNOS_DIR_ENV) or os.path.join(tempfile.gettempdir(), "gate-cola-turnos")
-    os.makedirs(base, exist_ok=True)
-    return base
-
-
-def _cupos() -> int:
-    """El tope unico: relee el config en cada reclamo de turno."""
-    return _concurrencia()
-
-
-def _ruta_turno(indice: int, directorio: str | None = None) -> str:
-    return os.path.join(directorio or _dir_turnos(), f"turno-{indice}")
-
-
-def _dueno_turno(indice: int, directorio: str | None = None) -> int:
-    try:
-        with open(os.path.join(_ruta_turno(indice, directorio), "pid"), encoding="utf-8") as f:
-            return int(f.read().strip())
-    except (OSError, ValueError):
-        return 0
-
-
-def _tomar_turno(ruta: str) -> bool:
-    """True si este proceso se quedo con el turno; el huerfano se recupera."""
-    from pid_vivo import pid_vivo
-    pidfile = os.path.join(ruta, "pid")
-    try: os.mkdir(ruta)
-    except FileExistsError:
-        try:
-            with open(pidfile, encoding="utf-8") as f: dueno = int(f.read().strip())
-        except (OSError, ValueError): dueno = 0
-        if dueno == os.getpid() or (dueno and pid_vivo(dueno)): return False
-        with contextlib.suppress(OSError): os.remove(pidfile)
-        try: os.rmdir(ruta)
-        except OSError: return False
-    else:
-        with contextlib.suppress(OSError):
-            with open(pidfile, "w", encoding="utf-8") as f: f.write(str(os.getpid()))
-        return True
-    return _tomar_turno(ruta)
-
-
-def intentar_turno() -> int | None:
-    """Un turno libre del tope unico, o None (no espera). Recupera huerfanos."""
-    directorio = _dir_turnos()
-    with open(os.path.join(directorio, ".turno"), "a+") as candado:
-        fcntl.flock(candado, fcntl.LOCK_EX)
-        for indice in range(_cupos()):
-            if _tomar_turno(_ruta_turno(indice, directorio)):
-                return indice
-    return None
-
-
-def adquirir_turno(intervalo: float = 0.2) -> tuple:
-    """Bloquea hasta conseguir turno; devuelve (indice, espera_s)."""
-    inicio = time.monotonic()
-    while True:
-        indice = intentar_turno()
-        if indice is not None:
-            return indice, time.monotonic() - inicio
-        time.sleep(intervalo)
-
-
-def liberar_turno(indice: int, directorio: str | None = None) -> None:
-    """Suelta el turno propio en `directorio` (el de origen, no el vigente)."""
-    try:
-        base = directorio or _dir_turnos()
-        with open(os.path.join(base, ".turno"), "a+") as candado:
-            fcntl.flock(candado, fcntl.LOCK_EX)
-            if _dueno_turno(indice, base) == os.getpid():
-                ruta = _ruta_turno(indice, base)
-                os.remove(os.path.join(ruta, "pid"))
-                os.rmdir(ruta)
-    except OSError:
-        pass
-
-
-@contextlib.contextmanager
-def con_turno():
-    """Turno del worker (y de lo que corra suites en este proceso)."""
-    directorio = _dir_turnos()
-    if any(d == directorio for (_, _, d) in _TURNOS):
-        yield 0.0
-        return
-    indice, espera = adquirir_turno()
-    _TURNOS.append((indice, True, directorio))
-    previa = os.environ[TURNO_HIJO_ENV] if TURNO_HIJO_ENV in os.environ else None
-    os.environ[TURNO_HIJO_ENV] = "1"
-    try:
-        yield espera
-    finally:
-        if previa is None: os.environ.pop(TURNO_HIJO_ENV, None)
-        else: os.environ[TURNO_HIJO_ENV] = previa
-        _TURNOS.remove((indice, True, directorio))
-        liberar_turno(indice, directorio)
 
 
 def es_suite_completa(argv, directorio=None) -> bool:
@@ -423,8 +337,7 @@ def es_suite_completa(argv, directorio=None) -> bool:
 
 def reclamar_turno(argv, entorno=None):
     if not es_suite_completa(argv): return None, 0.0
-    if entorno is None: entorno = os.environ
-    if entorno.get(TURNO_HIJO_ENV): _TURNOS.append((-1, False, _dir_turnos())); return "heredado", 0.0
+    if (os.environ if entorno is None else entorno).get(TURNO_HIJO_ENV): return "heredado", 0.0
     raise SystemExit(MENSAJE_SUITE_MANUAL)
 
 
@@ -434,22 +347,12 @@ def reclamar_turno_con_salida(argv):
         sys.stderr.write(str(salida.code) + "\n"); os._exit(1)  # discovery traga SystemExit
 
 
-def soltar_turno() -> None:
-    """Suelta el reclamo del guard; la hija no libera el turno ajeno."""
-    if not _TURNOS:
-        return
-    indice, propio, directorio = _TURNOS.pop()
-    if propio:
-        liberar_turno(indice, directorio)
-
-
 def _avisar(root: str, pedido: dict, estado: str, sha: str,
             causa: str = "") -> str | None:
     """Un aviso por hecho y la vuelta al dev si el gate de entrega salió rojo."""
     if estado != "ok" and pedido.get("tipo") == "entrega" and pedido.get("request_id"):
         try: transicionar(root, pedido["request_id"], "lanzado")
         except ValueError: pass  # recibo ajeno o ya materializado: no es este gate
-    if estado == "ok" and pedido.get("tipo") == "registro" and not pedido.get("excepcion"): return None  # AVISO-ACCIONABLE; PM-DESPIERTA: el dev ya salió al entregar
     if estado == "rojo-base": return None  # MAIN-ROJO-UNA-REGLA: espera el arreglo; el dueño ya recibió su aviso único
     if pedido.get("tipo") == "merge" and estado != "ok":
         from dw import aprobaciones
@@ -604,13 +507,6 @@ def _instalar_registrador() -> None:
             modulo._registrar_gate = _escribir_fila
 
 
-def _ejecutar_medido(pedido: dict) -> tuple:
-    """Un pedido corre en este proceso (hijo) con un turno del tope unico."""
-    with con_turno():
-        _instalar_registrador()
-        return _ejecutar(pedido)
-
-
 # FONDO-RECARGA (R2): la foto del import sirve al relevo; el sha del hijo lo
 # decide `drenaje_fondo.head_hijo`, sin execv ni recarga a mitad de un gate.
 def _head_skill_instalada() -> str | None:
@@ -656,22 +552,22 @@ def _veredicto_hijo(gestion: str, pedido: dict) -> tuple | None:
 
 
 def _ejecutar_hijo(gestion: str, pedido_id: str) -> None:
-    """Hijo: toma turno, fija `inicio` y corre la suite; deja el veredicto."""
-    with con_turno():
-        ahora = time.time()
-        with _bloqueo(gestion):
-            pedidos = _leer(gestion)
-            for p in pedidos:
-                if p.get("id") == pedido_id:
-                    p.update(dueno=os.getpid(), inicio=_ahora_iso(), inicio_ts=ahora,
-                             espera_s=round(ahora - p.get("encolado_ts", ahora), 2))
-                    pedido = dict(p)
-                    break
-            else:
-                pedido = None
-            _escribir(gestion, pedidos)
-        _instalar_registrador()
-        estado, detalle = _ejecutar(pedido) if pedido else ("error", "pedido ausente")
+    """Hijo: pone la marca de la fila, fija `inicio` y corre la suite; deja el veredicto en el pedido."""
+    os.environ[TURNO_HIJO_ENV] = "1"  # el hijo es su propio proceso: la marca no se restaura
+    ahora = time.time()
+    with _bloqueo(gestion):
+        pedidos = _leer(gestion)
+        for p in pedidos:
+            if p.get("id") == pedido_id:
+                p.update(dueno=os.getpid(), inicio=_ahora_iso(), inicio_ts=ahora,
+                         espera_s=round(ahora - p.get("encolado_ts", ahora), 2))
+                pedido = dict(p)
+                break
+        else:
+            pedido = None
+        _escribir(gestion, pedidos)
+    _instalar_registrador()
+    estado, detalle = _ejecutar(pedido) if pedido else ("error", "pedido ausente")
     with _bloqueo(gestion):  # el veredicto vive en el pedido (REGISTRO-MINIMO): sin archivo aparte
         pedidos = _leer(gestion)
         for p in pedidos:
@@ -708,12 +604,7 @@ def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
         def trabajar():
             if any(candados.enter_context(_drenador(g)) is None for g in gestiones):
                 return consumidor.NO_CORRI
-            ruta = os.path.join(gestiones[0], ".sesiones", "gate-turno-rota.json")
-            inicio = 0
-            with contextlib.suppress(OSError, ValueError, TypeError, AttributeError):
-                with open(ruta, encoding="utf-8") as f:
-                    inicio = int(json.load(f).get("vuelta", 0))
-            n, vuelta, fallidas, vieja = _concurrencia(), 0, set(), False
+            n, fallidas, vieja = _concurrencia(), set(), False
             for g in gestiones: reclamar_huerfanos(g)
             with concurrent.futures.ThreadPoolExecutor(max_workers=n) as pool:
                 futuros, espera, relee = {}, {}, True  # DRENADOR-SIN-BUCLE-ACTIVO
@@ -725,32 +616,26 @@ def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
                     while not vieja and len(futuros) < n:
                         pend = [g for g in gestiones if g not in fallidas and any(p["estado"] == "encolado" for p in colas[g])]
                         if not pend: break
-                        g = sorted(pend, key=lambda x: (
-                            any(p["estado"] == "corriendo" for p in colas[x]),
-                            (gestiones.index(x) - inicio - vuelta) % len(gestiones)))[0]
+                        g = min(pend, key=lambda x: (any(p["estado"] == "corriendo" for p in colas[x]), gestiones.index(x)))
                         try: pedido = _reclamar(g)
                         except Exception as exc:
                             fallidas.add(g); print(f"aviso: no se pudo drenar la cola de {g}: {exc}", file=sys.stderr)
                             continue
                         if pedido is None: break
                         futuros[pool.submit(_correr_hijo, g, pedido)] = (g, pedido)
-                        vuelta += 1
                     if not futuros: break
                     evento, listos = esperar(futuros, rutas, espera); relee = evento != "plazo"
                     for futuro in listos:
                         g, pedido = futuros.pop(futuro)
                         try: estado, detalle = futuro.result()
                         except Exception as exc: estado, detalle = "error", str(exc)
-                        estado = gate_transitorio.clasificar(estado, detalle)
+                        if estado == "error" and SIN_VEREDICTO in (detalle or ""): estado = "interrumpido"
                         estado = evidencia.clasificar(estado, pedido)  # MAIN-ROJO-UNA-REGLA
                         final = _terminar(g, pedido["id"], estado,
                                           {"detalle": detalle} if detalle else None)
-                        if pedido.get("root") and not gate_transitorio.reintentar(g, final or {}) and not pedido.get("_avisado"):
+                        if pedido.get("root") and not _reintentar(g, final or {}) and not pedido.get("_avisado"):
                             _avisar(pedido["root"], pedido, estado, pedido.get("sha") or "", causa=detalle)
                         hechos.append((pedido["id"], (final or {}).get("estado", estado)))
-            with contextlib.suppress(OSError):
-                with open(ruta, "w", encoding="utf-8") as f:
-                    json.dump({"vuelta": inicio + 1}, f)
             return hechos
         corrido = consumidor.correr(
             "gate-drenador", _sesiones(gestiones[0]), trabajar,

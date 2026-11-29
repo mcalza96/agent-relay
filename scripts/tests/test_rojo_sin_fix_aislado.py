@@ -71,7 +71,6 @@ class Ids(unittest.TestCase):
 
 GATE_COLA = """\
 import os
-TURNOS_DIR_ENV = "GATE_COLA_TURNOS_DIR"
 def reclamar_turno(argv, entorno=None):
     descubre = "discover" in list(argv)[1:]
     with open(os.environ["AISLADO_TURNO_LOG"], "a", encoding="utf-8") as f:
@@ -79,8 +78,6 @@ def reclamar_turno(argv, entorno=None):
     if descubre:
         raise SystemExit({mensaje!r})
     return None, 0.0
-def soltar_turno():
-    pass
 """.format(mensaje=MENSAJE_SUITE_MANUAL)
 
 

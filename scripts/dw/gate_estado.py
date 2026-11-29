@@ -45,8 +45,8 @@ def _fila_resultado(gestion: str, pedido: dict) -> dict | None:
 
 def _sufijo_entrega(pedido: dict) -> str:
     """MOTOR-ENCENDER: cierre informativo de la entrega ok, en un solo punto."""
-    from gate_cola import _motor_encendido
-    if pedido.get("project") and _motor_encendido(pedido["project"]):
+    import motor
+    if pedido.get("project") and motor.encendido(pedido["project"]):
         return "verde; el motor integra"
     return "integra y lanza el siguiente"
 

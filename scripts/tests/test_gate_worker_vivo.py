@@ -44,10 +44,6 @@ class BaseVivo(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.project, self.gest = _proyecto(Path(self.temp.name))
-        self._turnos = mock.patch.dict(
-            os.environ, {gate_cola.TURNOS_DIR_ENV: str(Path(self.temp.name) / "turnos")})
-        self._turnos.start()
-        self.addCleanup(self._turnos.stop)
         # Candado anti-fuga (M-111/M-112): ningun camino lanza un proceso real.
         self._freno = mock.patch.object(
             subprocess, "Popen",

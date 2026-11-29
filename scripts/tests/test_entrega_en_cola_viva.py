@@ -128,12 +128,6 @@ class EntregaEnColaVivaTest(unittest.TestCase):
         self.assertIsNone(wake_nucleo._rechazo_entrega_en_cola(
             self.root, self.candidato("OTRO")))
 
-    def test_cola_de_registro_no_da_vida(self):
-        entrada = self.registro("ped-1")
-        self.en_cola(tipo="registro")
-        self.assertEqual(wake_nucleo.estado_pedido(entrada, self.root), "terminal")
-        self.assertIsNone(wake_nucleo._rechazo_entrega_en_cola(self.root, self.candidato()))
-
     # --- cuando la entrega termina, sigue la regla de hoy ---
 
     def test_entrega_terminada_ok_o_rojo_sigue_la_regla_de_hoy(self):

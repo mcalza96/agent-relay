@@ -208,8 +208,8 @@ class WorkerTest(unittest.TestCase):
 
 
 class SinPostMergeTest(unittest.TestCase):
-    def test_nivel_sin_post_merge(self):
-        self.assertEqual(gate_cola.NIVEL, {"merge": 0, "registro": 1, "entrega": 2})
+    def test_tipos_sin_post_merge(self):
+        self.assertEqual(gate_cola.TIPOS, ("merge", "entrega"))
 
     def test_encolar_rechaza_post_merge(self):
         with self.assertRaisesRegex(ValueError, "tipo de gate desconocido"):
