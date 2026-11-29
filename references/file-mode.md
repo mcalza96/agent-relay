@@ -137,6 +137,7 @@ El recibo `.delivery` no cambia el estado a closed *escrito*: `status.estado_der
 el tablero sale `closed` cuando la entrega está en `origin/main`, sin `status.py marcar`.
 Solo `deferred`, `dropped` (con nota) y `returned` se escriben a mano en la celda; los tickets
 con partes las declaran en `## Partes`; una enmienda que parte el trabajo declara `## Partes` antes de registrar la PR, porque con n ≥ 2 el título cierra solo con `(parte n/n)`.
+`deferred` sale con `status.py reactivar … --nota "<porqué>"`; `dropped` no sale.
 REGISTRO-EXIGE-PARTES: si el título declara una parte (empieza con el ID seguido de `(…)`, o trae `(parte k/n)`) y el ticket no tiene `## Partes` con n ≥ 2, `registrar-pr` rechaza antes del gate: `registrar-pr no registra el PR #N: el título declara una parte («<calificativo>») y el ticket <T> no tiene ## Partes; agrega ## Partes al ticket con una viñeta por parte (references/file-mode.md) o quita el calificativo del título; no se corre el gate`.
 La parte siguiente se vuelve lanzable cuando la anterior está en main y sus dependencias están cerradas.
 
