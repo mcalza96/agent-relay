@@ -3,8 +3,8 @@
 Siete criterios, con `git` doblado: ningún subproceso real. Los criterios 1 y 2
 son el rojo reproducido antes del fix (config del checkout atrasado y puerta que
 exigía `preview` sin mirar la declaración). R2 porta el cuerpo a
-`core/receipt_contract.py`: el git se inyecta igual que en `fuente_puerto` y
-`main.sha`, sin imports por cadena ni arista nueva en capas.txt.
+`core/receipt_contract.py`, que toma el git del puerto que ya usa
+`comando_rojo`: sin imports por cadena ni arista nueva en capas.txt.
 """
 import json
 import sys
@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # noqa: E402
 from core import main as refmain  # noqa: E402
-from dw import aprobaciones, contrato, nucleo as dw_nucleo, pr_mergeada  # noqa: E402
+from dw import aprobaciones, contrato, gate as dw_gate, nucleo as dw_nucleo, pr_mergeada  # noqa: E402
 
 PR = 7
 HEAD = "a" * 40
@@ -64,9 +64,10 @@ class Base(unittest.TestCase):
         # Checkout compartido atrasado: sin la línea `ui = false` en el árbol.
         (self.project / ".scrum.toml").write_text(self.base_config, encoding="utf-8")
         self.git = GitFalso(self.base_config)
-        parche = patch.object(dw_nucleo, "git", self.git)
-        parche.start()
-        self.addCleanup(parche.stop)
+        for modulo in (dw_nucleo, dw_gate):
+            parche = patch.object(modulo, "git", self.git)
+            parche.start()
+            self.addCleanup(parche.stop)
 
     def recibo(self, **extra):
         datos = {"id": PID, "project": str(self.project), "gestion": str(self.gestion),
@@ -128,14 +129,14 @@ class PreviewSoloUiTest(Base):
         self.git.falla = True
         (self.project / ".scrum.toml").write_text(
             self.base_config + "ui = false\n", encoding="utf-8")
-        self.assertIs(contrato.ui(str(self.project), git=self.git), False)
+        self.assertIs(contrato.ui(str(self.project)), False)
 
     def test_criterio_7_valores_invalidos(self):
         for valor in ('"no"', "[]"):
             with self.subTest(valor=valor):
                 self.git.config[".scrum.toml"] = self.base_config + f"ui = {valor}\n"
                 with self.assertRaisesRegex(ValueError, "ui"):
-                    contrato.ui(str(self.project), git=self.git)
+                    contrato.ui(str(self.project))
 
     def test_una_sola_regla_y_alias_privado(self):
         self.assertIs(aprobaciones._ui_de_pr, aprobaciones.ui_de_pr)

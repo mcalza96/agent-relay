@@ -209,7 +209,7 @@ def _config_de_ref(proyecto, git, ref):
     return _fusionar(reserva, config)
 
 
-def ui(proyecto, git=None):
+def ui(proyecto):
     """Declaración de UI: True, False, lista de globs o None (fail closed).
 
     MERGE-PREVIEW-DECLARADO y PREVIEW-SOLO-UI: una sola fuente, leída con el
@@ -219,14 +219,16 @@ def ui(proyecto, git=None):
     se asume nada; `ui = false` es sin UI y una lista no vacía de globs pide
     revisar el diff de la PR. Cualquier otro valor se rechaza.
 
-    `git` se inyecta como en `fuente_puerto` y `main.sha`: el contrato no
-    importa la capa de git y capas.txt no crece. Sin `git`, se lee el árbol.
+    El git se toma del mismo puerto que ya usa `comando_rojo` (`dw.gate.git`):
+    sin arista nueva en capas.txt, sin imports por cadena y sin cambiar la
+    firma pública de `ui`.
     """
     from . import main as refmain
+    from dw import gate as puerto
     # Mismo guard que `_patch_id`: sin `.git` no hay ref que consultar y se
     # lee el árbol como hoy, sin lanzar un git inútil.
-    datos = (_config_de_ref(proyecto, git, refmain.REF)
-             if git is not None and (Path(proyecto) / ".git").exists() else None)
+    datos = (_config_de_ref(proyecto, puerto.git, refmain.REF)
+             if (Path(proyecto) / ".git").exists() else None)
     if datos is None:
         datos = leer(proyecto)
     valor = datos.get("ui")
