@@ -12,9 +12,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, ".."))
-sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
+HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 import inbox  # noqa: E402
 import despertar  # noqa: E402

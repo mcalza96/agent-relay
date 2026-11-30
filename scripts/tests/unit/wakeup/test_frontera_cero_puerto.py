@@ -13,9 +13,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RAIZ = Path(HERE).parent.parent
-sys.path.insert(0, os.path.join(HERE, ".."))
 import harness as puerto  # noqa: E402
 import wake_nucleo  # noqa: E402
 

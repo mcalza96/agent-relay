@@ -14,8 +14,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, ".."))
+HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import inbox  # noqa: E402
 import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402

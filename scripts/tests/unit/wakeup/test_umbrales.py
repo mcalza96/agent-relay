@@ -24,9 +24,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, ".."))
-sys.path.insert(0, os.path.join(HERE, "../../adapters/claude"))
+HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import inbox  # noqa: E402
 import umbrales  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
@@ -35,13 +33,18 @@ from dw import contrato  # noqa: E402
 # Candado global: mira toda la suite o todo el árbol; el gate incremental lo corre siempre.
 CANDADO_GLOBAL = True
 
-_spec = importlib.util.spec_from_file_location(
-    "wake_claude_umbrales", os.path.join(HERE, "../../adapters/claude/wake.py"))
-wake_claude = importlib.util.module_from_spec(_spec)
-sys.modules["wake_claude_umbrales"] = wake_claude
-_spec.loader.exec_module(wake_claude)
+def _cargar_wake_claude():
+    _spec = importlib.util.spec_from_file_location(
+        "wake_claude_umbrales", os.path.join(HERE, "../../adapters/claude/wake.py"))
+    wake_claude = importlib.util.module_from_spec(_spec)
+    sys.modules["wake_claude_umbrales"] = wake_claude
+    _spec.loader.exec_module(wake_claude)
+    return wake_claude
 
-RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+wake_claude = _cargar_wake_claude()
+
+RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
 UMBRALES_PY = script("umbrales")
 # El candado recorre todo scripts/ y adapters/ (GATE): un tope como
 # `TOPE_GATE = 900` vivia en dev_worktree.py y la lista corta LECTORES no

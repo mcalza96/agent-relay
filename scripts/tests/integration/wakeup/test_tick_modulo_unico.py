@@ -32,15 +32,13 @@ from unittest import mock
 from integracion import integracion
 from core.paths import script  # fuente real del módulo movido
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPTS = os.path.abspath(os.path.join(HERE, ".."))
-sys.path.insert(0, SCRIPTS)
 # Núcleo primero, con scripts/ al frente: con adapters/opencode antepuesto,
 # `import lanzar` daría el adapter (sin MAX_GLOBAL, _puerto_lecturas ni
 # try_launch_one) y lo heredaría todo el proceso. El adapter ya no inyecta
 # nada en el núcleo desde R1; el path del adapter se antepone después.
 import lanzar  # noqa: E402
-sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import wake_nucleo  # noqa: E402
 
 ADAPTER = os.path.normpath(os.path.join(HERE, "../../adapters/opencode/lanzar.py"))

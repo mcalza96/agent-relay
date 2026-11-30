@@ -10,8 +10,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, ".."))
+HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import consumidor  # noqa: E402
 import despertar  # noqa: E402
 import inbox  # noqa: E402

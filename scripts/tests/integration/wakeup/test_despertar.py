@@ -17,8 +17,7 @@ import unittest
 from integracion import salta_en_rapido
 import unittest.mock  # noqa: F401  (patch.dict en el e2e)
 
-HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, ".."))
+HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import despertar  # noqa: E402
 import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
