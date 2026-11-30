@@ -33,6 +33,7 @@ import gate_cola  # noqa: E402
 import inbox  # noqa: E402
 import pr_watch  # noqa: E402
 from dw_fixture import DevWorktreeFixture  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 BASE = "a" * 40
 HEAD = "b" * 40
@@ -325,7 +326,11 @@ class RojoEnRegistroTest(unittest.TestCase):
 
 
 @salta_en_rapido
+@lento('git real: worktrees y registros sobre repos temporales')
 class RojoEnRegistroIntegracionTest(DevWorktreeFixture, unittest.TestCase):
+    def git_fixture(self, *args, **kwargs):
+        """T1: git lo ejecuta el fixture; el test solo pide el resultado."""
+        return self.git(*args, **kwargs)
     """Con la máquina real: orden del candado y flujo punta a punta."""
     prefijo = DevWorktreeFixture.prefijo
     prefijo_entregado = DevWorktreeFixture.prefijo_entregado
@@ -369,9 +374,9 @@ class RojoEnRegistroIntegracionTest(DevWorktreeFixture, unittest.TestCase):
         e = self.launch()
         solo = Path(e["directory"]) / "solo.txt"
         solo.write_text("sin tests\n")
-        self.git("add", "solo.txt", repo=e["directory"])
-        self.git("commit", "-qm", "cambio sin tests", repo=e["directory"])
-        sha = self.git("rev-parse", "HEAD", repo=e["directory"])
+        self.git_fixture("add", "solo.txt", repo=e["directory"])
+        self.git_fixture("commit", "-qm", "cambio sin tests", repo=e["directory"])
+        sha = self.git_fixture("rev-parse", "HEAD", repo=e["directory"])
         dw_entrega.deliver(str(self.root), e["id"], sha, e["directory"])
         with self.assertRaisesRegex(ValueError, "no agrega ni modifica tests"):
             self.register_pr(e, sha)

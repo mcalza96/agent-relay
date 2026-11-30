@@ -25,10 +25,10 @@ from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 BUZON = "/tmp/buzon-frontera-cero"
 LECTORES = (
     "scripts/archivar.py", str(script("archivo_sesiones")), "scripts/cierre_auto.py",
-    "scripts/comparar_harness.py", "scripts/dev_worktree.py", "scripts/dw/cierre.py",
+    "scripts/observe/compare_harness.py", "scripts/dev_worktree.py", "scripts/dw/cierre.py",
     "scripts/dw/congela.py", "scripts/dw/transicion.py", "scripts/inbox.py",
-    "scripts/lanzables.py", "scripts/observa.py", "scripts/observa_devs.py",
-    "scripts/pulso.py", "scripts/registros.py", "scripts/status.py",
+    "scripts/lanzables.py", "scripts/observe/observe.py", "scripts/observe/observe_devs.py",
+    "scripts/observe/pulse.py", "scripts/registros.py", "scripts/status.py",
     script("tick_plazo"), "scripts/umbrales.py", str(script("vigilar")),
     "scripts/wake_nucleo.py",
 )

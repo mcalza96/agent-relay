@@ -221,7 +221,7 @@ class MotorLectorUnicoTest(unittest.TestCase):
         # Ningún lector nuevo de flujo puede aparecer fuera de la lista de dueños.
         exentos = {"dw/estado.py", "dw/transicion.py", "lanzar.py", "inbox.py",
                    "wake_nucleo.py", "archivar.py", "dw/cierre.py",
-                   "observa.py", "panel.py", "pulso.py", "dream.py", "observa_devs.py"}
+                   "observe/observe.py", "observe/panel.py", "observe/pulse.py", "observe/dream.py", "observe/observe_devs.py"}
         for modulo in sorted(RAIZ.glob("*.py")) + sorted((RAIZ / "dw").glob("*.py")):
             rel = str(modulo.relative_to(RAIZ))
             if rel in exentos:

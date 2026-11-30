@@ -11,6 +11,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import argparse
 import ast
@@ -25,72 +26,12 @@ from pathlib import Path
 from core import main as refmain
 from core.bridge import es_puente
 from core.layout import LAUNCHERS, MODULES
+from _mover_datos import Edicion, Hallazgo, Par, Plan, con_base as _con_base, escrituras as _escrituras
 
 PUENTE = "from core.bridge import alias; alias(__name__)\n"
 _ADAPTERS = "adap" + "ters"  # R1: el directorio no se nombra en esta capa
 
-# --------------------------------------------------------------------------- #
-# Resultado del planificador
-# --------------------------------------------------------------------------- #
-
-@dataclass(frozen=True)
-class Edicion:
-    archivo: str
-    linea: int
-    regla: str
-    antes: str
-    despues: str
-    inicio: int
-    fin: int
-
-@dataclass(frozen=True)
-class Hallazgo:
-    archivo: str
-    linea: int
-    regla: str
-    fragmento: str
-
-@dataclass(frozen=True)
-class Par:
-    viejo: str
-    vieja: str
-    nueva: str
-    estado: str
-
-@dataclass
-class Plan:
-    paquete: str
-    pares: list = field(default_factory=list)
-    mv: list = field(default_factory=list)
-    ediciones: list = field(default_factory=list)
-    puentes: list = field(default_factory=list)
-    pendientes: list = field(default_factory=list)
-    avisos: list = field(default_factory=list)
-    textos: dict = field(default_factory=dict)
-    codigo: int = 0
-
-    @property
-    def por_mover(self):
-        return [p for p in self.pares if p.estado == "a"]
-
-    def editadas(self):
-        return {e.archivo for e in self.ediciones}
-
-    def con_puente(self):
-        return {vieja for vieja, _ in self.puentes}
-
-    def lineas(self):
-        """Salida humana: una línea por sitio, ordenada y determinista."""
-        filas = []
-        for e in self.ediciones:
-            filas.append((e.archivo, e.linea, "EDIT", f"{e.regla}: {e.antes} → {e.despues}"))
-        for h in self.pendientes:
-            filas.append((h.archivo, h.linea, "PENDIENTE", f"{h.regla}: {h.fragmento}"))
-        for h in self.avisos:
-            filas.append((h.archivo, h.linea, "AVISO", f"{h.regla}: {h.fragmento}"))
-        return [f"{tipo} {archivo}:{linea} {texto}"
-                for archivo, linea, tipo, texto in sorted(filas,
-                                                          key=lambda f: (f[0], f[1], f[2], f[3]))]
+# Resultado del planificador: dist/_mover_datos.py (tope R5).
 
 # --------------------------------------------------------------------------- #
 # Utilidades de AST / texto
@@ -175,6 +116,7 @@ class Contexto:
     nombres_viejos: tuple = ()
     claves: tuple = ()
     necesita_paths: bool = False
+    escrituras: set = field(default_factory=set)
 
     def offset(self, nodo):
         return self.offs[nodo.lineno - 1] + nodo.col_offset
@@ -211,7 +153,18 @@ class Decisiones:
                 ctx.pendientes.append(Hallazgo(ctx.ruta, linea, "D1",
                                                f"decisión {forma!r} no resuelve {valor!r}"))
                 return True
-            _editar(ctx, nodo, "D1", f'"{valor}"', f'"{nuevo}"')
+            segmento = _segmento(ctx.texto, nodo)
+            inicio = ctx.texto.find(segmento, ctx.offset(nodo))
+            if inicio < 0:
+                inicio, fin = ctx.offset(nodo), ctx.offset(nodo) + len(segmento)
+            else:
+                fin = inicio + len(segmento)
+            if re.match(r'(?i)[rbu]*["\']', segmento):
+                despues = f'"{nuevo}"'
+            else:
+                despues = nuevo  # parte de un f-string: no trae comillas
+            ctx.plan.ediciones.append(Edicion(ctx.ruta, ctx.linea_de(nodo), "D1",
+                                              f'"{valor}"', despues, inicio, fin))
             return True
         return False
 
@@ -243,6 +196,11 @@ def _valor_decision(forma, literal, dec, ctx):
             objetivo = f"{ctx.tabla[viejo][0]}/{ctx.tabla[viejo][1]}.py"
             return (prefijo + objetivo) if forma == "ruta" else \
                 (prefijo + f'{ctx.tabla[viejo][1]}.py' if prefijo else f'{ctx.tabla[viejo][1]}.py')
+    if forma == "ruta":
+        for par in ctx.pares:
+            for vieja in (par.vieja, par.vieja[len("scripts/"):]):
+                if vieja in literal:
+                    return literal.replace(vieja, par.nueva)
     # Un literal que no es nombre de archivo de la tabla solo puede conservarse.
     return None
 
@@ -269,6 +227,7 @@ def _consume(nodo, ctx):
     for hijo in ast.walk(nodo):
         if _es_archivo(hijo):
             ctx.consumidos.add(id(hijo))
+
 
 # --------------------------------------------------------------------------- #
 # Reglas M1-M11 y detecciones D1-D7 sobre un archivo
@@ -311,8 +270,9 @@ def _regla_expr(nodo, ctx, padre):
     if isinstance(nodo, ast.Call) and _dotted(nodo.func) == "os.path.dirname" \
             and len(nodo.args) == 1:
         arg = nodo.args[0]
-        if _es_archivo(arg) or (_es_llamada(arg, "os.path.abspath")
-                                or _es_llamada(arg, "os.path.realpath")):
+        propio = (_es_llamada(arg, "os.path.abspath")
+                  or _es_llamada(arg, "os.path.realpath")) and _es_archivo(arg.args[0])
+        if _es_archivo(arg) or propio:
             ctx.necesita_paths = True
             _editar(ctx, nodo, "M2", _segmento(ctx.texto, nodo),
                     _ancla_directorio(ctx, True))
@@ -359,16 +319,11 @@ def _regla_expr(nodo, ctx, padre):
     return _regla_global(nodo, ctx)
 
 def _regla_global(nodo, ctx):
-    """M7/M8/M9: reglas que aplican a cualquier `.py` del árbol."""
-    # M7 — X.__file__ donde X está ligado a un módulo del manifiesto
-    if isinstance(nodo, ast.Attribute) and nodo.attr == "__file__" \
-            and isinstance(nodo.value, ast.Name) and nodo.value.id in ctx.bindings:
-        viejo = ctx.bindings[nodo.value.id]
-        ctx.necesita_paths = True
-        _editar(ctx, nodo, "M7", _segmento(ctx.texto, nodo),
-                f'str(_paths.ruta_vieja("{viejo}"))')
-        return True
+    """M8/M9: reglas que aplican a cualquier `.py` del árbol.
 
+    M7 ya no reescribe `X.__file__`: el alias entrega el módulo nuevo, cuyo
+    `__file__` es el código. Solo M2/M4 tocan el `__file__` propio del movido.
+    """
     # M9 — nombre pelado en argumento no inicial de join/Path/joinpath
     if ctx.es_test and isinstance(nodo, ast.Call):
         objetivo = None
@@ -380,21 +335,57 @@ def _regla_global(nodo, ctx):
         if objetivo:
             hechos = False
             for arg in objetivo:
-                if isinstance(arg, ast.Constant) and isinstance(arg.value, str) \
-                        and arg.value in ctx.mapa_nombres:
+                if not (isinstance(arg, ast.Constant) and isinstance(arg.value, str)):
+                    continue
+                if ctx.decisiones and ctx.decisiones.literal(ctx, arg, arg.value):
+                    hechos = True
+                    continue
+                if id(arg) in ctx.escrituras and (arg.value in ctx.mapa_nombres
+                                                  or arg.value in ctx.mapa_rutas):
+                    _pendiente(ctx, arg, "D2", f'"{arg.value}"')
+                elif arg.value in ctx.mapa_nombres:
                     _editar(ctx, arg, "M9", f'"{arg.value}"',
                             f'"{ctx.mapa_nombres[arg.value]}"')
-                    hechos = True
+                elif _con_base(arg.value, ctx):
+                    _pendiente(ctx, arg, "D1", f'"{arg.value}"')
+                else:
+                    continue
+                hechos = True
             if hechos:
                 return True
 
+    # M9 — base + nombre exactos: `"dw" / "gate.py"` ES `dw/gate.py`.
+    if ctx.es_test and isinstance(nodo, ast.BinOp) and isinstance(nodo.op, ast.Div) \
+            and isinstance(nodo.left, ast.BinOp) and isinstance(nodo.left.op, ast.Div) \
+            and isinstance(nodo.left.right, ast.Constant) \
+            and isinstance(nodo.left.right.value, str) \
+            and isinstance(nodo.right, ast.Constant) and isinstance(nodo.right.value, str):
+        combinado = f"{nodo.left.right.value}/{nodo.right.value}"
+        if combinado in ctx.mapa_rutas and id(nodo.right) not in ctx.escrituras:
+            if ctx.decisiones and ctx.decisiones.literal(ctx, nodo.right, combinado):
+                return True
+            inicio = ctx.offset(nodo.left.right)
+            fin = ctx.offset(nodo.right) + len(_segmento(ctx.texto, nodo.right))
+            _editar(ctx, nodo, "M9", f'"{combinado}"',
+                    f'"{ctx.mapa_rutas[combinado]}"', inicio=inicio, fin=fin)
+            return True
+
     # M9 — operando derecho de `/`
     if ctx.es_test and isinstance(nodo, ast.BinOp) and isinstance(nodo.op, ast.Div) \
-            and isinstance(nodo.right, ast.Constant) and isinstance(nodo.right.value, str) \
-            and nodo.right.value in ctx.mapa_nombres:
+            and isinstance(nodo.right, ast.Constant) and isinstance(nodo.right.value, str):
         valor = nodo.right.value
-        _editar(ctx, nodo.right, "M9", f'"{valor}"', f'"{ctx.mapa_nombres[valor]}"')
-        return True
+        if ctx.decisiones and ctx.decisiones.literal(ctx, nodo.right, valor):
+            return True
+        if id(nodo.right) in ctx.escrituras and (valor in ctx.mapa_nombres
+                                                 or valor in ctx.mapa_rutas):
+            _pendiente(ctx, nodo.right, "D2", f'"{valor}"')
+            return True
+        if valor in ctx.mapa_nombres:
+            _editar(ctx, nodo.right, "M9", f'"{valor}"', f'"{ctx.mapa_nombres[valor]}"')
+            return True
+        if _con_base(valor, ctx):
+            _pendiente(ctx, nodo.right, "D1", f'"{valor}"')
+            return True
     return False
 
 def _constante(nodo, ctx, padre):
@@ -403,6 +394,9 @@ def _constante(nodo, ctx, padre):
         return
     if ctx.decisiones and ctx.decisiones.literal(ctx, nodo, valor):
         return
+    if id(nodo) in ctx.escrituras and (valor in ctx.mapa_rutas or valor in ctx.mapa_nombres):
+        _pendiente(ctx, nodo, "D2", f'"{valor}"')
+        return
     # M8 — la ruta vieja con carpeta ya dice que es ruta
     if ctx.es_test and valor in ctx.mapa_rutas:
         _editar(ctx, nodo, "M8", f'"{valor}"', f'"{ctx.mapa_rutas[valor]}"')
@@ -410,6 +404,9 @@ def _constante(nodo, ctx, padre):
     if valor in ctx.mapa_nombres:
         _pendiente(ctx, nodo, "D1" if ctx.es_test else "D3",
                    f'"{valor}"')
+        return
+    if ctx.es_test and _con_base(valor, ctx):
+        _pendiente(ctx, nodo, "D1", f'"{valor}"')
         return
     if not ctx.es_test and valor in ctx.rutas_viejas:
         _pendiente(ctx, nodo, "D3", f'"{valor}"')
@@ -555,25 +552,29 @@ def _asegurar_paths(ctx):
         seg = _segmento(ctx.texto, importe)
         inicio = sum(len(x) + 1 for x in ctx.texto.splitlines()[:importe.lineno - 1]) \
             + importe.col_offset
+        agregar = ", paths as _paths"
         if "(" in seg and seg.rstrip().endswith(")"):
-            inicio += seg.rindex(")")
+            cierre = seg.rindex(")")
+            inicio += cierre
+            if seg[:cierre].rstrip().endswith(","):
+                agregar = "paths as _paths"  # la coma ya está, no la duplica
         else:
             inicio += len(seg)
         ctx.plan.ediciones.append(Edicion(ctx.ruta, importe.lineno, "M5", "",
-                                          ", paths as _paths", inicio, inicio))
+                                          agregar, inicio, inicio))
         return
-    primero = None
-    for nodo in ctx.arbol.body:
-        if nodo is ctx.arbol.body[0] and isinstance(nodo, ast.Expr) \
-                and isinstance(nodo.value, ast.Constant) and isinstance(nodo.value.value, str):
-            continue
-        if isinstance(nodo, ast.ImportFrom) and nodo.module == "__future__":
-            continue
-        primero = nodo
-        break
-    inicio = ctx.offs[primero.lineno - 1] if primero else len(ctx.texto)
-    ctx.plan.ediciones.append(Edicion(ctx.ruta, primero.lineno if primero else 1, "M5",
-                                      "", "from core import paths as _paths\n", inicio, inicio))
+    # Sin `from core import`: reutiliza una línea `import ...` que ya exista. Sumar
+    # una línea cambiaría el tope de gate_cola.py, que decide el dueño (no el PO).
+    llano = next((n for n in ctx.arbol.body if isinstance(n, ast.Import)), None)
+    if llano is not None:
+        seg = _segmento(ctx.texto, llano)
+        final = ctx.offset(llano) + seg.find("#") if "#" in seg \
+            else ctx.offset(llano) + len(seg)
+        ctx.plan.ediciones.append(Edicion(ctx.ruta, llano.lineno, "M5", "",
+                                          ", core.paths as _paths", final, final))
+        return
+    ctx.plan.pendientes.append(Hallazgo(ctx.ruta, 1, "M5",
+                                        "sin línea de import que reutilizar"))
 
 def _bindings(arbol, tabla, es_dw):
     encontradas = {}
@@ -649,6 +650,7 @@ def _procesar(ctx, resultado):
     ctx.offs = _offsets(ctx.texto)
     ctx.docstrings = _docstrings(ctx.arbol)
     ctx.bindings = _bindings(ctx.arbol, {c: ctx.tabla[c] for c in ctx.claves}, ctx.es_dw)
+    ctx.escrituras = _escrituras(ctx.arbol) if ctx.es_test else set()
     _recorrer(ctx.arbol, ctx)
     # D7 — __file__ sin clasificar
     if ctx.movido:
@@ -804,7 +806,10 @@ def planificar(textos, paquete, decisiones=None, nombre_main=None,
         if "/" in rel_vieja:
             mapa_rutas[rel_vieja] = nueva_rel
             rutas_viejas.append(rel_vieja)
-        mapa_nombres[vieja_cola] = nueva_rel
+        # Solo un nombre pelado que YA ES la ruta vieja se reescribe (M9);
+        # `gate.py` viene de `dw/gate.py` y sin su base queda como D1.
+        if "/" not in rel_vieja:
+            mapa_nombres[vieja_cola] = nueva_rel
         rutas_viejas.append(par.vieja)
         nombres_viejos.append(par.viejo.split(".")[-1])
     rutas_viejas = tuple(sorted(set(rutas_viejas), key=len, reverse=True))

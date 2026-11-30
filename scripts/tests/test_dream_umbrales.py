@@ -30,6 +30,7 @@ sys.path.insert(0, HERE)
 from dw_fixture import DevWorktreeFixture  # noqa: E402
 import _junit_falso  # noqa: E402
 from dw import gate as dw_gate  # noqa: E402
+from core.paths import ruta_vieja  # noqa: E402
 import dream  # noqa: E402
 import gestion  # noqa: E402
 import umbrales  # noqa: E402
@@ -436,7 +437,7 @@ class UmbralesDreamChokepointTest(BaseUmbrales):
                                        10 * i) for i in range(1, 26)])
         self.gates(g, [_fila_gate(_iso_hace(1), i) for i in range(1, 26)])
         r = subprocess.run(
-            [sys.executable, os.path.join(HERE, "..", "dream.py"),
+            [sys.executable, str(ruta_vieja("dream")),
              "umbrales", g],
             capture_output=True, text=True, timeout=120)
         self.assertEqual(r.returncode, 0, r.stderr)

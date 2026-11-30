@@ -345,7 +345,7 @@ class DevolucionesTest(Base):
             d = self.devoluciones()
         self.assertEqual(d["por_causa"]["rojo-infra"], 0)
         self.assertEqual(d["por_causa"]["rojo-dev"], 2)
-        src = (Path(HERE).resolve().parents[1] / "scripts" / "pulso.py").read_text()
+        src = (Path(HERE).resolve().parents[1] / "scripts" / "observe/pulse.py").read_text()
         self.assertIn("umbrales.rojo_infra_ventana_s", src)
         self.assertNotIn("30 * 60", src)
 
@@ -429,9 +429,9 @@ class EstructuraTest(Base):
                             encontradas.add(objetivo.id)
             return encontradas
 
-        self.assertEqual(definiciones("pulso.py"), set(NOMBRES_GATE))
-        self.assertEqual(definiciones("observa.py"), set())
-        self.assertEqual(definiciones("dream.py"), set())
+        self.assertEqual(definiciones("observe/pulse.py"), set(NOMBRES_GATE))
+        self.assertEqual(definiciones("observe/observe.py"), set())
+        self.assertEqual(definiciones("observe/dream.py"), set())
 
     def test_toda_etapa_que_escribe_el_gate_esta_en_la_constante_del_pulso(self):
         raiz = Path(HERE).resolve().parents[1] / "scripts"
@@ -452,7 +452,7 @@ class EstructuraTest(Base):
         self.assertIn(pulso.ETAPA_ENTREGA_HOY, pulso.ETAPAS)
 
     def test_pulso_no_nombra_harness_ni_proyecto(self):
-        src = (Path(HERE).resolve().parents[1] / "scripts" / "pulso.py").read_text()
+        src = (Path(HERE).resolve().parents[1] / "scripts" / "observe/pulse.py").read_text()
         for marcador in ("opencode", "session_v2", "claude", "codex",
                          "antigravity", "agent-relay", "worktree"):
             self.assertNotIn(marcador, src.lower())
