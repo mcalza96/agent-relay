@@ -164,11 +164,13 @@ class CupoMaquinaTest(unittest.TestCase):
         with open(os.path.join(gestion, "inbox", ".pm-sessions.json"), "w",
                   encoding="utf-8") as f:
             json.dump({"PM-a": {"id": "ses-A", "harness": "opencode"}}, f)
-        with mock.patch.object(wake_nucleo, "puede_lanzar",
+        # CORTE-CAPAS-BOARD: `lanzables` trae el cupo de core.records; el doble
+        # se reapunta al nombre que usa el llamador, no al módulo de origen.
+        with mock.patch.object(lanzables, "puede_lanzar",
                                return_value=(False, "parte justa llena (4/4) y costos espera")):
             fila = lanzables.lanzables(gestion)[0]
         self.assertEqual(fila["motivo"], "parte justa llena (4/4) y costos espera")
-        with mock.patch.object(wake_nucleo, "puede_lanzar",
+        with mock.patch.object(lanzables, "puede_lanzar",
                                return_value=(False, "sin cupo de máquina (12/12)")):
             fila = lanzables.lanzables(gestion)[0]
         self.assertEqual(fila["motivo"], "sin cupo")

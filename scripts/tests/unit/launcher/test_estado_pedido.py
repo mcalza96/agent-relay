@@ -114,6 +114,9 @@ class EstadoPedidoTest(unittest.TestCase):
     def test_candado_estructural(self):
         raiz = Path(__file__).resolve().parents[3]
         archivos = [raiz / n for n in (script("lanzar"), script("lanzables"), script("wake_nucleo"))]
+        # CORTE-CAPAS-BOARD: el predicado bajó a core.records; el envoltorio de
+        # wake_loop ya no trae el filtro. El candado lee la casa donde vive.
+        archivos.append(raiz / "core" / "records.py")
         self.assertGreater(len(archivos), 0)  # PID-ZOMBIE: revisar mas de 0 archivos
         consumidores = {(script("wake_nucleo").name, "vivos_en"),
                         (script("wake_nucleo").name, "devs_sin_entregar")}
