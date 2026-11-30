@@ -20,6 +20,7 @@ HERE = os.path.dirname(__file__)
 RAIZ = os.path.join(HERE, "..", "..")
 sys.path.insert(0, os.path.join(HERE, ".."))
 import dream  # noqa: E402
+from core.paths import ruta_vieja  # noqa: E402
 
 I1 = "2026-11-18T09:33:06-03:00"
 I2 = "2026-11-18T10:15:00-03:00"
@@ -378,7 +379,7 @@ class EfectoTest(Base):
 class CliTest(Base):
     def _cli(self, *args):
         return subprocess.run(
-            [sys.executable, os.path.join(RAIZ, "scripts", "dream.py"), *args],
+            [sys.executable, str(ruta_vieja("dream")), *args],
             capture_output=True, text=True, cwd=RAIZ, timeout=60)
 
     def test_cli_estado_ok(self):
@@ -643,7 +644,7 @@ class RecalcularTest(Base):
     def test_cli_recalcular_ok(self):
         self._vieja_partida()
         r = subprocess.run(
-            [sys.executable, os.path.join(RAIZ, "scripts", "dream.py"),
+            [sys.executable, str(ruta_vieja("dream")),
              "recalcular", self.gestion],
             capture_output=True, text=True, cwd=RAIZ, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -651,7 +652,7 @@ class RecalcularTest(Base):
 
     def test_cli_negativo_gestion_sin_metricas(self):
         r = subprocess.run(
-            [sys.executable, os.path.join(RAIZ, "scripts", "dream.py"),
+            [sys.executable, str(ruta_vieja("dream")),
              "recalcular", self.gestion],
             capture_output=True, text=True, cwd=RAIZ, timeout=60)
         self.assertNotEqual(r.returncode, 0)

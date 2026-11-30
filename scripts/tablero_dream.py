@@ -296,7 +296,7 @@ def generar(gestion: str, repo: str, salida: str,
 </body>
 </html>
 """
-    directorio = os.path.dirname(os.path.abspath(salida))
+    directorio = os.path.split(os.path.abspath(salida))[0]
     os.makedirs(directorio, exist_ok=True)
     tmp = salida + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
