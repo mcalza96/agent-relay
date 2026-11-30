@@ -7,11 +7,14 @@ import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
 
 PUENTE = "from core.bridge import alias; alias(__name__)\n"
 TABLA = {"gate_cola": ("gate", "queue"), "dw.gate": ("gate", "runner"),
          "dw.nucleo": ("worktree", "state"), "focus": ("board", "focus")}
 ENTRADAS = ("focus",)
+
+import relay  # noqa: E402 -- el runner ya trae `scripts/` en el path
 
 
 def mover():
@@ -194,9 +197,6 @@ class AjusteRelay(unittest.TestCase):
         import sys
         from unittest import mock
 
-        raiz = Path(__file__).resolve().parents[3]
-        sys.path.insert(0, str(raiz / "scripts"))
-        import relay
         with tempfile.TemporaryDirectory() as temporal:
             base = Path(temporal)
             (base / "gate").mkdir()
@@ -212,11 +212,13 @@ class AjusteRelay(unittest.TestCase):
                     mock.patch.dict(sys.modules), contextlib.redirect_stderr(io.StringIO()):
                 for modulo in ("gate", "gate.queue", "gate_cola"):
                     sys.modules.pop(modulo, None)
-                sys.path.insert(0, str(base))
-                try:
-                    recibido["codigo"] = relay.main(["gate_cola", "--flag"])
-                finally:
-                    sys.path.remove(str(base))
+                paquete = ModuleType("gate")
+                paquete.__path__ = []
+                cola = ModuleType("gate.queue")
+                cola.main = lambda argv=None: 7 if argv == ["--flag"] else 1
+                sys.modules["gate"] = paquete
+                sys.modules["gate.queue"] = cola
+                recibido["codigo"] = relay.main(["gate_cola", "--flag"])
             self.assertEqual(recibido["codigo"], 7)
 
 

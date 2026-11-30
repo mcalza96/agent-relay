@@ -516,6 +516,8 @@ def _fuente_real(nombre, texto):
     El nombre importable sigue siendo el viejo: `importlib` lo resuelve
     por el alias del puente. Solo cambia el texto que se inspecciona.
     """
+    if texto is None:
+        return None
     if es_puente(texto):
         try:
             return _lee_modulo(destino_de(nombre)) or texto
@@ -525,22 +527,35 @@ def _fuente_real(nombre, texto):
 
 
 def _nombre_despacho(nombre):
-    """Destino importable si ya existe; si no, el nombre de siempre.
+    """Nombre importable para `import_module`: destino si el viejo ya no está.
 
-    Así el mismo despacho sirve con el puente vivo, con el puente retirado y
-    con módulos de la tabla que todavía no se movieron (`inbox`).
+    Con el puente vivo importar cualquiera de los dos nombres funciona (el
+    alias redirige); con el puente retirado solo funciona el destino.
     """
     if nombre in MODULES and _lee_modulo(nombre) is None:
         return destino_de(nombre)
     return nombre
 
 
+def _texto_despacho(nombre):
+    """Texto que se inspecciona: el fuente real, nunca el alias del puente.
+
+    Con el puente vivo `_fuente_real` resuelve al destino; sin puente (o con
+    una entrada de `MODULES` aún no movida, como `inbox`) se lee el destino
+    directamente. Es el único punto que decide QUÉ texto se lee.
+    """
+    texto = _fuente_real(nombre, _lee_modulo(nombre))
+    if texto is None and nombre in MODULES:
+        return _lee_modulo(destino_de(nombre))
+    return texto
+
+
 def _fuentes():
     """Pares (nombre, texto) de cada módulo declarado o `.py` suelto.
 
-    Los nombres de `MODULES` se leen por `destino_de`: el puente vivo o
-    retirado da el mismo fuente y la misma lista de comandos. El AST
-    decide qué tiene main(), igual en checkout que en zipapp.
+    Cada texto pasa por `_texto_despacho`: con el puente vivo o retirado se
+    lee el mismo fuente y la misma lista de comandos. El AST decide qué
+    tiene main(), igual en checkout que en zipapp.
     """
     base = ruta().parent
     if base.is_dir():
@@ -554,7 +569,7 @@ def _fuentes():
                            if "/" not in n and n.endswith(".py")}
     candidatos = sueltos | {c for c in MODULES if "." not in c}
     for nombre in sorted(candidatos):
-        texto = _lee_modulo(_nombre_despacho(nombre))
+        texto = _texto_despacho(nombre)
         if texto is not None:
             yield nombre, texto
 
@@ -595,7 +610,7 @@ def _lee_fuente(nombre):
         return None
     if nombre == _paths.ruta_vieja("relay").stem:
         return None
-    return _lee_modulo(_nombre_despacho(nombre))
+    return _texto_despacho(nombre)
 
 
 def linea_turno() -> str | None:
