@@ -102,7 +102,7 @@ class SinTemporalesTest(unittest.TestCase):
         from integration.cli import test_buzon_huerfano
         import test_candados_base_pr
         from unit.core import test_focus
-        import test_idle_puerto
+        from unit.worktree import test_idle_puerto
 
         clases = (test_candados_base_pr.CandadosBasePrTest,
                   test_focus.ClaimTest,
