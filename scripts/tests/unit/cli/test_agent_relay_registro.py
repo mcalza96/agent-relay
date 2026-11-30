@@ -113,6 +113,20 @@ class RegistroTest(unittest.TestCase):
         for paso in ("1)", "2)", "3)"):
             self.assertIn(paso, error.getvalue())
 
+    def test_panel_no_exige_registro(self):
+        """PANEL-SIN-REGISTRO: el dueño ve el panel desde su terminal sin alta."""
+        self.registrar()
+        llamado = []
+        modulo = mock.Mock()
+        modulo.main.side_effect = lambda argv: llamado.append(argv) or 0
+        with mock.patch.dict(os.environ, {"AGENT_RELAY_SESION": "ses_ajena"}), \
+             mock.patch.object(os, "getcwd", return_value=str(self.repo)), \
+             mock.patch.object(relay.skill_al_dia, "verificar", return_value=None), \
+             mock.patch.object(importlib, "import_module", return_value=modulo):
+            rc = relay.main(["panel", str(self.gestion)])
+        self.assertEqual(rc, 0)
+        self.assertEqual(llamado, [[str(self.gestion)]])
+
     def test_hash_viejo_tras_regenerar_exige_re_registro(self):
         self.registrar()
         config = self.repo / ".agent-relay" / "proyecto.toml"
