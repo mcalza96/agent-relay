@@ -906,6 +906,13 @@ def _pasada_barrido_fondo(casa: str | None) -> list[str]:
         gestion = entry.get("gestion", "")
         if gestion and os.path.isdir(buzon := os.path.join(gestion, "inbox")):
             salidas.extend(f"{repo}: {linea}" for linea in _tick_gestion(buzon, repo))
+            # DEMANDA-DEL-BARRIDO: una foto por pasada, con evaluación perezosa.
+            # Best-effort: sin foto el lector cierra fail-closed (hay demanda).
+            try:
+                import lanzables
+                lanzables.escribir_demanda(gestion, turno=turno)
+            except (Exception, SystemExit):
+                pass
     return salidas
 
 

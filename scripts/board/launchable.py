@@ -25,6 +25,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 import umbrales
 from core import receipt_contract
@@ -342,6 +343,62 @@ def _diff_pedido(entry: dict, gestion: str) -> set[str]:
     return archivos
 
 
+def _ruta_demanda_memo(gestion: str) -> str:
+    digesto = hashlib.sha256(os.path.realpath(gestion).encode()).hexdigest()
+    return os.path.join(tempfile.gettempdir(), "agent-relay-demanda-memo",
+                        digesto[:24] + ".json")
+
+
+def escribir_demanda(gestion: str, *, turno: int | None = None, ahora=None) -> bool:
+    """El barrido anota en cada pasada si la gestión tiene ALGO lanzable.
+
+    Evaluación perezosa: `any` corta en el primer lanzable, sin calcular la
+    lista ni mirar el cupo. Best-effort: un fallo al escribir no tumba el
+    barrido; el lector es fail-closed si el archivo no está.
+    """
+    hay = any(f["motivo"] is None for f in _iter_sin_cupo(gestion))
+    if turno is None:
+        import proyectos  # perezoso: el turno del fondo vive en el registro
+        turno = proyectos.turno_actual()
+    dato = {"gestion": os.path.realpath(gestion), "turno": turno,
+            "ts": time.time() if ahora is None else ahora, "demanda": bool(hay)}
+    path = _ruta_demanda_memo(gestion)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(dato, f, sort_keys=True)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+    return bool(hay)
+
+
+def demanda_de_barrido(gestion: str, *, ahora=None) -> bool:
+    """Demanda de otra gestión según el archivo del barrido.
+
+    Vigencia de a lo más una pasada: el turno del fondo no puede estar más de
+    una vuelta adelante y el sello no puede superar `barrido_intervalo_s`.
+    Fail-closed: sin archivo, vencido o ilegible = hay demanda.
+    """
+    path = _ruta_demanda_memo(gestion)
+    try:
+        with open(path, encoding="utf-8") as f:
+            dato = json.load(f)
+        if (dato.get("gestion") != os.path.realpath(gestion)
+                or not isinstance(dato.get("ts"), (int, float))
+                or not isinstance(dato.get("turno"), int)):
+            return True
+        if (time.time() if ahora is None else ahora) - dato["ts"] > umbrales.barrido_intervalo_s:
+            return True
+        import proyectos  # perezoso: el turno del fondo vive en el registro
+        if proyectos.turno_actual() - dato["turno"] > 1:
+            return True
+        return bool(dato.get("demanda"))
+    except (OSError, ValueError, TypeError):
+        return True
+
+
 def _repo_de(gestion: str) -> str:
     """Repo registrado para esta gestión, o '' si no aplica."""
     import proyectos
@@ -473,13 +530,13 @@ def _deps_fila(celdas: list[str], ticket: str) -> list[str]:
     return sorted(set(deps))
 
 
-def _evaluar_sin_cupo(gestion: str, lector=None) -> list[dict]:
-    """Motivos sin cupo: una sola lectura de recibos para toda la evaluación.
+def _iter_sin_cupo(gestion: str, lector=None):
+    """Motivos sin cupo, fila por fila: `any` corta en el primer lanzable.
 
-    La usan `lanzables` y `_tiene_demanda`; sin `puede_lanzar`, sin recursión.
-    El índice se comparte con `estado_derivado` (vía `_filas_status`) y se pasa
-    explícito a `_integrados_en_linea` y a `siguiente_parte`. Con `lector`
-    ninguna fuente se abre dos veces; sin él se abre un memo para esta pasada.
+    Sin `puede_lanzar`, sin recursión. El índice se comparte con
+    `estado_derivado` (vía `_filas_status`) y se pasa explícito a
+    `_integrados_en_linea` y a `siguiente_parte`. Con `lector` ninguna fuente
+    se abre dos veces; sin él se abre un memo para esta pasada.
     """
     from dw import estado as motor  # perezoso: el memo vive en el motor
     from status import con_indice_recibos  # perezoso: status importa cierre_auto
@@ -487,11 +544,16 @@ def _evaluar_sin_cupo(gestion: str, lector=None) -> list[dict]:
     memo = lector if lector is not None else motor.MemoLectura(gestion)
     indice = memo.indice(gestion)
     with con_indice_recibos(indice):
-        return _evaluar_con_indice(gestion, indice, memo)
+        yield from _evaluar_con_indice(gestion, indice, memo)
 
 
-def _evaluar_con_indice(gestion: str, indice, lector=None) -> list[dict]:
-    """El cuerpo de `_evaluar_sin_cupo` sobre el índice ya construido."""
+def _evaluar_sin_cupo(gestion: str, lector=None) -> list[dict]:
+    """La lista completa, para quien necesita todas las filas (panel y cupo)."""
+    return list(_iter_sin_cupo(gestion, lector))
+
+
+def _evaluar_con_indice(gestion: str, indice, lector=None):
+    """Generador: el cuerpo de `_iter_sin_cupo` sobre el índice ya construido."""
     from inbox import (_empieza, _estado, _filas_status, _lineas_abiertas,
                        mailboxes, pedido_abierto)  # perezoso: inbox importa lanzables
     from status import con_indice_recibos  # perezoso: el índice ya está construido
@@ -565,7 +627,6 @@ def _evaluar_con_indice(gestion: str, indice, lector=None) -> list[dict]:
             for archivo in _archivos_ticket(gestion, otro)[1]:
                 sin_linea.setdefault(archivo, set()).add(otro)
 
-    resultado = []
     for t in sorted(t for t, cs in por_ticket.items()
                     if any(_empieza(_estado(c), "open", "pending") for _, c in cs)):
         celdas = next(c for _, c in por_ticket[t]
@@ -632,12 +693,11 @@ def _evaluar_con_indice(gestion: str, indice, lector=None) -> list[dict]:
                             linea = nombre
                 elif not archivos:
                     motivo = "sin archivos declarados"
-        resultado.append({"ticket": t, "pm": pm, "files": sorted(archivos),
-                          "motivo": motivo, "linea": declarada,
-                          "avisar": aviso if motivo is None else None,
-                          "cumplidas": cumplidas if motivo is None else [],
-                          "alertas": _alertas_margen(repo, topes, archivos)})
-    return resultado
+        yield {"ticket": t, "pm": pm, "files": sorted(archivos),
+               "motivo": motivo, "linea": declarada,
+               "avisar": aviso if motivo is None else None,
+               "cumplidas": cumplidas if motivo is None else [],
+               "alertas": _alertas_margen(repo, topes, archivos)}
 
 
 def lanzables(gestion: str, *, avisar: bool = False, lector=None) -> list[dict]:
@@ -649,18 +709,10 @@ def lanzables(gestion: str, *, avisar: bool = False, lector=None) -> list[dict]:
     """
     from dw import estado as motor  # perezoso: el memo vive en el motor
     memo = lector if lector is not None else motor.MemoLectura(gestion)
-    # Una evaluación por gestión y refresco: el cupo pregunta por la demanda
-    # de las otras, pero no vuelve a abrir STATUS, recibos ni diffs de la nuestra.
-    evaluaciones: dict[str, list[dict]] = {}
-
-    def evaluar(g: str) -> list[dict]:
-        clave = os.path.realpath(g)
-        if clave not in evaluaciones:
-            evaluaciones[clave] = _evaluar_sin_cupo(g, memo)
-        return evaluaciones[clave]
-
-    resultado = evaluar(gestion)
-    demanda = lambda g: any(f["motivo"] is None for f in evaluar(g))
+    # Una sola evaluación por refresco: la nuestra. La demanda de las demás
+    # gestiones la escribió el barrido en su pasada; no se evalúan en vivo.
+    resultado = _evaluar_sin_cupo(gestion, memo)
+    demanda = lambda g: demanda_de_barrido(g)
     puede, razon = puede_lanzar(gestion, tope=MAX_GLOBAL, tiene_demanda=demanda, lector=memo)
     motivo = None if puede else ("sin cupo" if razon.startswith("sin cupo") else razon)
     if motivo is not None:
