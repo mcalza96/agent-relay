@@ -24,14 +24,14 @@ from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 import status  # noqa: E402
 from dw import nucleo  # noqa: E402
 
-LECTOR = "nucleo.py"
+LECTOR = "state.py"
 TERMINALES = ("descartado", "superseded")
 
 # Los Files del ticket, salvo el lector (que sí puede glob y nombrar estados).
 FICHEROS = tuple(RAIZ / r for r in (
-    "status.py", "lanzables.py", "pr_watch.py", script("wake_nucleo"), "inbox.py",
-    "al_dueno.py", "observe/compare_harness.py", "dw/registro.py", "dw/preview.py",
-    "dw/lineas.py",
+    "status.py", "lanzables.py", "worktree/pr_watch.py", script("wake_nucleo"), "inbox.py",
+    "al_dueno.py", "observe/compare_harness.py", "worktree/register.py", "worktree/preview.py",
+    "worktree/lines.py",
 ))
 
 

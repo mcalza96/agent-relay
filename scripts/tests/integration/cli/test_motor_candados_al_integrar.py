@@ -151,8 +151,8 @@ class MotorCandadosAlIntegrarTest(unittest.TestCase):
     @lento("git real: el setUp arma el repo temporal que exige el protocolo de tests")
     def test_la_condicion_vive_en_integrable(self):
         raiz = AQUI.parent
-        self.assertNotIn("_candados_borrados", (raiz / "dw/lineas.py").read_text())
-        arbol = ast.parse((raiz / "dw/integrable.py").read_text(encoding="utf-8"))
+        self.assertNotIn("_candados_borrados", (raiz / "worktree/lines.py").read_text())
+        arbol = ast.parse((raiz / "worktree/integrable.py").read_text(encoding="utf-8"))
         exigir = next(n for n in ast.walk(arbol)
                       if isinstance(n, ast.FunctionDef) and n.name == "exigir")
         llamadas = [n for n in ast.walk(exigir) if isinstance(n, ast.Call)

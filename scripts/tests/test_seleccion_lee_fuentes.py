@@ -31,7 +31,7 @@ class SeleccionLeeFuentesTest(unittest.TestCase):
         self.arbol = {
             ADAPTER: (AQUI / "test_seleccion_lee_fuentes.py").read_text(encoding="utf-8"),
             "scripts/mod_a.py": "x = 1\n",
-            "scripts/dw/lineas.py": "x = 1\n",
+            "scripts/worktree/lines.py": "x = 1\n",
             "scripts/tests/__init__.py": "",
             "scripts/tests/test_a.py": "import mod_a\n",
         }
@@ -59,7 +59,7 @@ class SeleccionLeeFuentesTest(unittest.TestCase):
         self.arbol["scripts/tests/test_lee.py"] = (
             'RAIZ = Path(__file__).parent.parent\n'
             f'TEXTO = (RAIZ / "{ruta_rel}").read_text()\n')
-        self.assertIn("test_lee", self.seleccion("scripts/dw/lineas.py"))
+        self.assertIn("test_lee", self.seleccion("scripts/worktree/lines.py"))
 
     def test_caso_pr_614_recibos_vigentes(self):
         # `test_status_un_recorrido` se movió a unit/sweep/: se lee de su ruta
@@ -67,7 +67,7 @@ class SeleccionLeeFuentesTest(unittest.TestCase):
         self.arbol.update(_reales("scripts/tests/test_recibos_vigentes.py"))
         self.arbol["scripts/tests/test_status_un_recorrido.py"] = (
             RAIZ / "scripts/tests/unit/sweep/test_status_un_recorrido.py").read_text(encoding="utf-8")
-        modulos = self.seleccion("scripts/dw/lineas.py")
+        modulos = self.seleccion("scripts/worktree/lines.py")
         self.assertIn("test_recibos_vigentes", modulos)
         self.assertIn("test_status_un_recorrido", modulos)
 

@@ -186,7 +186,7 @@ class ReglasM(unittest.TestCase):
 
     def test_m11_stem_igual_en_viejo_y_nuevo_no_cuenta(self):
         tabla = {"pr_watch": ("worktree", "pr_watch")}
-        p = plan({"scripts/pr_watch.py": "X = 1\n",
+        p = plan({"scripts/worktree/pr_watch.py": "X = 1\n",
                   "scripts/capas.txt": "board/launchable -> worktree/pr_watch\n"},
                  tabla=tabla, paquete="worktree")
         self.assertEqual(pendientes(p, "M11"), [])
@@ -306,7 +306,7 @@ class CausasVerificadas(unittest.TestCase):
         m = mover()
         tabla = dict(TABLA, frontera=("gate", "boundary"))
         dec = m.Decisiones({"paquete": "gate", "ticket": "T", "literal": [
-            {"archivo": "scripts/dw/frontera_pr.py", "literal": "scripts/frontera.py",
+            {"archivo": "scripts/worktree/pr_boundary.py", "literal": "scripts/frontera.py",
              "forma": "ruta"},
             {"archivo": "scripts/tests/test_frontera_en_entregar.py",
              "literal": ":scripts/frontera.py", "forma": "ruta"},
@@ -314,7 +314,7 @@ class CausasVerificadas(unittest.TestCase):
              "literal": "borró scripts/frontera.py", "forma": "ruta"},
         ]})
         textos = {VIEJA: "X = 1\n", DVIEJA: "X = 1\n", "scripts/frontera.py": "X = 1\n",
-                  "scripts/dw/frontera_pr.py": '_REGLA = "scripts/frontera.py"\n',
+                  "scripts/worktree/pr_boundary.py": '_REGLA = "scripts/frontera.py"\n',
                   "scripts/tests/test_frontera_en_entregar.py":
                       'doble[":scripts/frontera.py"]\n',
                   "scripts/tests/test_frontera_mismo_arbol.py":

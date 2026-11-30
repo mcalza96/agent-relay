@@ -326,7 +326,7 @@ class RegistroAntesDelGateTest(unittest.TestCase):
         return sorted(out)
 
     def test_comprobacion_va_antes_del_gate(self):
-        arbol = _arbol("scripts/dw/registro.py")
+        arbol = _arbol("scripts/worktree/register.py")
         register = next(n for n in arbol.body
                         if isinstance(n, ast.FunctionDef) and n.name == "register_pr")
         llamadas = self._llamadas(register)
@@ -338,8 +338,8 @@ class RegistroAntesDelGateTest(unittest.TestCase):
         self.assertLess(check[0], registra[0], "la comprobación debe ir antes de registrar")
 
     def test_ambas_vias_usan_la_misma_compuerta(self):
-        registro = _fuente("scripts/dw/registro.py")
-        cierre = _fuente("scripts/dw/cierre.py")
+        registro = _fuente("scripts/worktree/register.py")
+        cierre = _fuente("scripts/worktree/close.py")
         # registrar-pr trae el helper del merge: una sola compuerta, no dos.
         self.assertIn("cierre import _exigir_capacidades_harness", registro)
         self.assertIn("def _exigir_capacidades_harness", cierre)

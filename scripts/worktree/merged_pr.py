@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""PR-MERGEADA-RANCIA: atajo de PR ya mergeada (chokepoint, sin tope).
+
+Un recibo cuya PR ya está MERGED no se avisa como pendiente y se cierra sin
+revisar firmas, rojo, preview ni candados (el merge ya ocurrió). Vive aquí y
+no en `cierre.py`/`inbox.py` porque esos archivos están al tope de
+`scripts/frontera.txt` (R5) y la deuda solo puede achicarse (M-155):
+el glue en cada uno es de neto cero (una importación, una línea de llamada y
+las líneas que reemplaza).
+
+Puertos de parche de la suite: todo lo que consulta `gh` pasa por
+`_vista_pr`; los dobles la parchan en este módulo (`dw.pr_mergeada`).
+"""
+from __future__ import annotations
+
+from core import main as refmain
+import json
+import os
+
+import roles
+
+
+def _vista_pr(project: str, number: int) -> dict:
+    """Una sola consulta `pr view`: estado, merge, head y nombre de la rama de la PR.
+
+    Chokepoint de lectura del estado de una PR: la usa el cierre (`_merge_pr`),
+    el atajo de PR ya mergeada (`mergear`) y el chequeo (`inbox`), sin una
+    segunda consulta por PR y pasada.
+    """
+    import pr_watch  # import diferido: pr_watch importa inbox
+    return json.loads(pr_watch._gh(project, "pr", "view", str(number),
+                                   "--json", "state,mergeCommit,headRefOid,headRefName,headRepositoryOwner,title"))
+
+
+def ya_mergeada(project: str, number: int, heads) -> str | None:
+    """Oid del merge si la PR ya entró a main con un head conocido; si no, None.
+
+    Única verificación de «PR mergeada»: MERGED, `headRefOid` entre los heads
+    conocidos y el head ancestro de `origin/main`. Cualquier duda (sin red,
+    proyecto ausente, sin heads, fetch caído) devuelve None (fail-closed).
+
+    Usa los bindings de `cierre` (import diferido: `cierre` importa este módulo),
+    los mismos que usaba el atajo cuando vivía allí: la suite los parcha ahí.
+    """
+    from dw.cierre import _ancestor, git
+    heads = {h for h in heads if isinstance(h, str) and h}
+    if not heads:
+        return None
+    try:
+        vista = _vista_pr(project, number)
+        if vista.get("state") != "MERGED" or vista.get("headRefOid") not in heads:
+            return None
+        git(project, "fetch", "origin", refmain.NOMBRE)
+        main = git(project, "rev-parse", refmain.REF)
+        if not _ancestor(project, vista["headRefOid"], main):
+            return None
+        return (vista.get("mergeCommit") or {}).get("oid") or None
+    except Exception:
+        return None
+
+
+def _atajo_pr_mergeada(project: str, data: dict, number: int) -> str | None:
+    """SHA de cierre si la PR ya está MERGED con el `pr_head` en origin/main.
+
+    El merge ya ocurrió, así que no se revisa política de firmas, rojo ni
+    candados: se pasa directo al cierre. Head movido o fuera de main (o
+    cualquier duda) → None y el camino normal decide como si el atajo no
+    existiera. La verificación es `ya_mergeada`.
+    """
+    return ya_mergeada(project, number, [data.get("pr_head")])
+
+
+def constancia_pedido(root: str, pedido: dict) -> str | None:
+    """Constancia si el pedido de merge de una PR ya mergeada es redundante.
+
+    Heads conocidos: el del pedido o, sin él (CLI), los `pr_head` de los recibos
+    de la PR en cualquier estado (el cerrado los conserva). Sin verificación
+    completa devuelve None y el pedido sigue el camino de siempre.
+    """
+    pr = pedido.get("pr")
+    heads = [pedido.get("head")]
+    if not heads[0]:
+        from dw.nucleo import recibos
+        heads = [d.get("pr_head") for _, d, _ in recibos(root) if d.get("pr") == pr]
+    oid = ya_mergeada(pedido["project"], pr, heads)
+    return f"PR #{pr} ya mergeada ({oid[:12]})" if oid else None
+
+
+def _esperados_cierre(project: str, data: dict, tip: str) -> set:
+    """Commits que autorizan el cierre del worktree: el entregado y el `pr_head`.
+
+    El recibo trae `pr_head` cuando se registró PR; el head puede haberse
+    reubicado tras entregar, así que el worktree y la rama se comparan contra
+    ambos (antes solo contra el commit entregado).
+
+    Resuelve con el `_commit` de `cierre` (import diferido), el mismo que la
+    suite parcha para `close`.
+    """
+    from dw.cierre import _commit
+    esperados = {tip}
+    pr_head = data.get("pr_head")
+    if isinstance(pr_head, str) and pr_head:
+        esperados.add(_commit(project, pr_head))
+    return esperados
+
+
+def _puerta_mergear(project: str, data: dict, number: int, merge_auto: bool) -> str | None:
+    """Entrada de `mergear --pr`: SHA si la PR ya está mergeada, si no None.
+
+    Con el atajo se pasa directo al cierre (sin revisar preview, rojo ni
+    candados). Sin atajo, preview solo se exige si la única regla de UI
+    (`aprobaciones.ui_de_pr`) dice que esta PR tiene UI; el rojo se sigue
+    exigiendo siempre, en el mismo orden. El llamador va a `_merge_pr`.
+    """
+    ya = _atajo_pr_mergeada(project, data, number)
+    if ya is not None:
+        return ya
+    if not merge_auto and "preview" not in data:
+        import registros
+        from dw import aprobaciones
+        gestion = data.get("gestion")
+        root = os.path.join(gestion, registros.INBOX) if gestion else ""
+        if aprobaciones.ui_de_pr(root, number, datos=data) is not False:
+            raise ValueError("registra el preview (dev_worktree.py preview) o --sin-preview antes del merge")
+    from dw.cierre import _exigir_rojo_registrado  # import diferido: cierre importa este módulo
+    _exigir_rojo_registrado(data, number)
+    return None
+
+
+def _propuesta_mergeada(root: str, pid: str, datos: dict, ticket: str | None,
+                        cache: dict) -> str | None:
+    """Propone `mergear --pr` si la PR ya está MERGED, en vez del aviso de pendiente.
+
+    Una sola consulta gh por PR durante la pasada (la misma que usa el cierre),
+    cacheada en `cache`. Sin red o sin verificación, None (el aviso queda como
+    antes); nunca inventa un merge.
+    """
+    project, pr = datos.get("project"), datos.get("pr")
+    if (not isinstance(pr, int) or isinstance(pr, bool) or pr < 1
+            or not isinstance(project, str) or not project):
+        return None
+    clave = (project, pr)
+    if clave not in cache:
+        try:
+            vista = _vista_pr(project, pr)
+        except Exception:
+            vista = None
+        cache[clave] = vista
+    vista = cache[clave]
+    if not isinstance(vista, dict) or vista.get("state") != "MERGED":
+        return None
+    return (f"mergeada: PR #{pr} ({ticket or pid}) ya está mergeada; no es pendiente. "
+            f"Comando: python3 scripts/dev_worktree.py mergear {root} --pr {pr}")
+
+
+def _aviso_pr(root: str, pid: str, datos: dict, ticket: str | None, quieto: float,
+              cache: dict) -> tuple:
+    """Item (línea, etiqueta) de `_oportunidades` para un recibo con PR quieto.
+
+    PR mergeada → propone el cierre; si no, el aviso de espera de siempre con
+    el mismo texto y etiqueta (el llamador hace un solo `items.append`).
+    """
+    propuesta = _propuesta_mergeada(root, pid, datos, ticket, cache)
+    if propuesta is not None:
+        return (propuesta, f"PR #{datos['pr']}")
+    return ((f"espera: PR #{datos['pr']} ({ticket or pid}) registrado hace {quieto:.0f} min "
+             f"sin merge. Accion: avisa a {roles.tecnica(root)} para que revise y mergee "
+             f"(el PO no mergea)"), f"PR #{datos['pr']}")

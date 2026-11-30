@@ -40,8 +40,8 @@ class EtiquetaAccionTest(unittest.TestCase):
         self.assertEqual(len(defs), 1)
         archivos = (
             str(script("vigilar")), "scripts/wake_nucleo.py", "scripts/cierre_auto.py",
-            "scripts/pr_watch.py", str(script("skill_al_dia")), "scripts/dw/cierre.py",
-            "scripts/dw/gate.py", "scripts/dw/lineas.py", "scripts/dw/registro.py",
+            "scripts/worktree/pr_watch.py", str(script("skill_al_dia")), "scripts/worktree/close.py",
+            "scripts/dw/gate.py", "scripts/worktree/lines.py", "scripts/worktree/register.py",
             "adapters/opencode/wake.py", "adapters/opencode/harness.py", "adapters/opencode/lanzar.py",
         )
         permitidas = {f"[{e}]" for e in inbox.ETIQUETAS}
@@ -84,7 +84,7 @@ class EtiquetaAccionTest(unittest.TestCase):
                         and llamada.func.attr == "send" and isinstance(llamada.func.value, ast.Name)
                         and llamada.func.value.id == "inbox"):
                     continue
-                if archivo == "scripts/pr_watch.py" and llamada.lineno == 261:
+                if archivo == "scripts/worktree/pr_watch.py" and llamada.lineno == 261:
                     self.assertIn("[encargo] Cierre pendiente", (ROOT / archivo).read_text(encoding="utf-8"))
                     continue
                 prefijos_envio = prefijos(llamada.args[3])

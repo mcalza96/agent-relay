@@ -221,7 +221,7 @@ class CandadosNucleoTest(unittest.TestCase):
     def test_nucleo_no_nombra_complementos(self):
         for path in (script("wake_nucleo"),
                      os.path.join(SCRIPTS, "vigilar.py"),
-                     os.path.join(SCRIPTS, "dw/nucleo.py"),
+                     os.path.join(SCRIPTS, "worktree/state.py"),
                      os.path.join(SCRIPTS, "harness.py")):
             with open(path, encoding="utf-8") as f:
                 texto = f.read().lower()

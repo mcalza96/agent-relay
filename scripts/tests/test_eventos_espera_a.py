@@ -47,7 +47,7 @@ class ClasificadorTest(unittest.TestCase):
 
     def test_7_sin_espera_merge_por_solape(self):
         self.assertFalse(hasattr(registro, "_solapado_con_otro_pr"))
-        self.assertNotIn("Espera", (SCRIPTS / "dw/registro.py").read_text(encoding="utf-8"))
+        self.assertNotIn("Espera", (SCRIPTS / "worktree/register.py").read_text(encoding="utf-8"))
 
 
 class _RelojFixture(_MotorFixture):

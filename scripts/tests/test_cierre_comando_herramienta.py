@@ -28,7 +28,7 @@ from dw import lineas as dw_lineas  # noqa: E402
 from dw import nucleo as dw_nucleo  # noqa: E402
 from dw import registro as dw_registro  # noqa: E402
 
-FUENTES = ("dw/nucleo.py", "dw/registro.py", "dw/lineas.py")
+FUENTES = ("worktree/state.py", "worktree/register.py", "worktree/lines.py")
 MARCADORES = ("cerrar", "registrar-pr", "descartar", "INTERPRETE", "HERRAMIENTA", "shlex.join")
 
 

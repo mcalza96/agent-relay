@@ -9,10 +9,10 @@ R5 adapters/opencode/guard.js:852  # GUARD-PUERTO
 R5 adapters/opencode/harness.py:963  # WAKE-ADAPTER-FINO
 R5 adapters/opencode/wake.py:927  # WAKE-ADAPTER-FINO
 R5 scripts/observe/dream.py:1384  # ESTRUCTURA-CORTE-DREAM-INBOX
-R5 scripts/dw/cierre.py:966  # REFACTOR-NO-CRECE
-R5 scripts/dw/entrega.py:419  # REFACTOR-NO-CRECE
+R5 scripts/worktree/close.py:966  # REFACTOR-NO-CRECE
+R5 scripts/worktree/delivery.py:419  # REFACTOR-NO-CRECE
 R5 scripts/dw/gate.py:1154  # ESTRUCTURA-CORTE-GATE
-R5 scripts/dw/registro.py:955  # REFACTOR-NO-CRECE
+R5 scripts/worktree/register.py:955  # REFACTOR-NO-CRECE
 R5 scripts/gate_cola.py:917  # REFACTOR-NO-CRECE
 R5 scripts/inbox.py:1651  # ESTRUCTURA-CORTE-DREAM-INBOX
 R5 scripts/launcher/launch.py:922  # REFACTOR-NO-CRECE

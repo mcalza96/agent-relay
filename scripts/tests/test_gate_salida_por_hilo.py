@@ -279,7 +279,7 @@ class FasesEnDwFasesTest(unittest.TestCase):
         self.assertEqual((codigo, salida), (0, "echo a\necho b\n"))
         self.assertEqual(len(medido), 2)
 
-        fuente = (Path(__file__).resolve().parents[1] / "dw/cierre.py").read_text(encoding="utf-8")
+        fuente = (Path(__file__).resolve().parents[1] / "worktree/close.py").read_text(encoding="utf-8")
         definidas = {nodo.name for nodo in ast.walk(ast.parse(fuente))
                      if isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef))}
         self.assertFalse({"comandos", "correr_fases"} & definidas)

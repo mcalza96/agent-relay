@@ -155,9 +155,9 @@ class TecnicaDirectaTest(unittest.TestCase):
 
     def test_sin_literales_de_buzon_en_registro_y_cierre(self):
         patron = re.compile(r"""["'](?:PO|claude)["']""")
-        registro = (REPO / "scripts" / "dw/registro.py").read_text(encoding="utf-8")
+        registro = (REPO / "scripts/worktree/register.py").read_text(encoding="utf-8")
         self.assertEqual(patron.findall(registro), [])
-        cierre = (REPO / "scripts" / "dw/cierre.py").read_text(encoding="utf-8")
+        cierre = (REPO / "scripts/worktree/close.py").read_text(encoding="utf-8")
         hallados = [(i + 1, linea) for i, linea in enumerate(cierre.splitlines()) if patron.search(linea)]
         self.assertEqual(hallados, [])
 

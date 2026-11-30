@@ -53,7 +53,7 @@ PUNTOS = [
     "adapters/opencode/lanzar.py",
     "adapters/opencode/control.sh",
     "adapters/opencode/wake.py",
-    "scripts/pr_watch.py",
+    "scripts/worktree/pr_watch.py",
     "scripts/relay.py",
     "SKILL.md",
     "README.md",

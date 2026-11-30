@@ -306,8 +306,8 @@ class NucleoSinHarnessTest(unittest.TestCase):
                                 f"scripts/harness.py:{i}")
         # Ninguna línea del núcleo lee la variable de sesión de un harness
         # (el puerto pregunta a cada adapter por la suya) ni nombra codex.
-        for relativo in ("scripts/harness.py", "scripts/dw/cierre.py",
-                         "scripts/dw/aprobaciones.py"):
+        for relativo in ("scripts/harness.py", "scripts/worktree/close.py",
+                         "scripts/worktree/approvals.py"):
             for i, linea in enumerate(
                     (raiz / relativo).read_text(encoding="utf-8").splitlines(), 1):
                 self.assertNotRegex(linea, r"(?i)codex", f"{relativo}:{i}")
