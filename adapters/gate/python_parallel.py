@@ -440,24 +440,24 @@ def correr(resto: list, junit: str, n: int) -> int:
     args = [a for a in resto if a not in banderas]
     if args and args[0] == "discover":
         directorio, patron = ".", "test*.py"
-        i = 1
-        while i < len(args):
-            if args[i] in ("-s", "-p") and i + 1 < len(args):
-                if args[i] == "-s":
+        for i, arg in enumerate(args):
+            if arg in ("-s", "-p") and i + 1 < len(args):
+                if arg == "-s":
                     directorio = args[i + 1]
                 else:
                     patron = args[i + 1]
-                i += 2
-            else:
-                i += 1
         _importar_paquete(directorio)
         suite = cargador.discover(directorio, patron)
     else:
         rutas = [a for a in args if a.endswith(".py")]
         for ruta in rutas:
             _importar_paquete(os.path.dirname(ruta) or ".")
-        suite = unittest.TestSuite(cargador.discover(os.path.dirname(r) or ".",
-                                                     os.path.basename(r)) for r in rutas)
+        # RUTAS-HOMONIMAS: la raíz común da a cada módulo su nombre desde la
+        # raíz; dos homónimos dejan de chocar en `sys.modules`. Con una sola
+        # ruta la raíz es su carpeta: nombre y salida quedan como antes.
+        raiz = os.path.commonpath([os.path.dirname(os.path.abspath(r)) for r in rutas]) if rutas else "."
+        suite = unittest.TestSuite(cargador.discover(os.path.dirname(r) or ".", os.path.basename(r), raiz)
+                                   for r in rutas)
         if not rutas and args:
             # PARALELO-CON-MODULOS: nombres de módulo, antes descartados.
             for nombre in args:
