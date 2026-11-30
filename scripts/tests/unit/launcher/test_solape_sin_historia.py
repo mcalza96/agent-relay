@@ -135,9 +135,9 @@ class SolapeSinHistoriaTest(unittest.TestCase):
         original = pr_watch.pedidos_vivos_por_linea
         llamadas = []
 
-        def espia(root):
+        def espia(root, lector=None):  # el memo del refresco ahora va explícito
             llamadas.append(root)
-            return original(root)
+            return original(root, lector=lector)
 
         with mock.patch.object(pr_watch, "pedidos_vivos_por_linea", espia), \
                 mock.patch.object(inbox, "_devs_corriendo", return_value={}):

@@ -995,8 +995,12 @@ def _sin_barrido(root: str, gestion: str) -> list[str]:
             for r in rs if puerto.barrido_instalado(root, r) is False]
 
 
-def _filas_status(gestion: str) -> list[tuple[str, str, list[str]]]:
-    """[(epica, ticket, celdas)]; en el fondo vale la celda que él escribió."""
+def _filas_status(gestion: str, lector=None) -> list[tuple[str, str, list[str]]]:
+    """[(epica, ticket, celdas)]; en el fondo vale la celda que él escribió.
+
+    `lector` es el memo del refresco: se lo pasa a la derivación para que el
+    predicado de vida no vuelva a abrir las mismas fuentes por cada fila.
+    """
     import status  # noqa: E402  (perezoso: se importan entre sí)
     salida = []
     with status.con_ascendientes():  # un solo `gh pr list` por llamada, no por fila
@@ -1007,7 +1011,7 @@ def _filas_status(gestion: str) -> list[tuple[str, str, list[str]]]:
             if not m: continue
             e = status.estado_de(celdas[3])
             if not status.en_fondo() and e in status.DERIVADOS:
-                celdas = list(celdas); celdas[3] = status.estado_derivado(m.group(1), gestion, celda=celdas[3]) + celdas[3][len(e):]
+                celdas = list(celdas); celdas[3] = status.estado_derivado(m.group(1), gestion, celda=celdas[3], lector=lector) + celdas[3][len(e):]
             salida.append((os.path.basename(os.path.dirname(ruta)), m.group(1), celdas))
     return salida
 
