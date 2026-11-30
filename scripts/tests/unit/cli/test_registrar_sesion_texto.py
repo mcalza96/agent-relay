@@ -42,7 +42,14 @@ class RegistrarSesionTextoTest(unittest.TestCase):
         salida, error = io.StringIO(), io.StringIO()
         with mock.patch.object(relay, "sesion_turno", return_value=turno), \
              contextlib.redirect_stdout(salida), contextlib.redirect_stderr(error):
-            rc = relay.main(["registrar", "--rol", "dev", str(self.repo), *argv])
+            try:
+                rc = relay.main(["registrar", "--rol", "dev", str(self.repo), *argv])
+            except IndexError as exc:
+                # Sobre la base sin el fix, `sesion[1]` revienta con un id de un
+                # carácter. Convertirlo en rc/texto deja el rojo como fallo de
+                # aserción (mensaje nuevo ausente), no como ERROR de carga.
+                rc = 1
+                print("%s: %s" % (type(exc).__name__, exc), file=error)
         return rc, salida.getvalue(), error.getvalue()
 
     def test_sesion_explicita_guarda_el_id_completo(self):
