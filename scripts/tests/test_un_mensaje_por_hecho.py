@@ -167,7 +167,7 @@ class UnHecho(HechoBase):
         inbox.send(self.root, "mismo", "PM-x", "[bloqueo] hace falta")
         self.assertEqual(len(self.filas("mismo")), 1)
 
-    # El resultado de una entrega (clase `resultado`) usa la misma clave.
+    # La entrega en verde (clase `tecnico`, motor apagado) usa la misma clave.
     def test_11_resultado_de_una_entrega_reemplaza(self):
         pedido = {"id": "G-1", "ticket": "T-1", "pr": 7, "tipo": "entrega",
                   "estado": "ok", "sha": A, "quien": "PM-x"}
@@ -177,7 +177,7 @@ class UnHecho(HechoBase):
         filas = self.filas("PM-x")
         self.assertEqual(len(filas), 2)
         self.assertEqual(len([m for m in filas if m.unread]), 1)
-        self.assertIn("{clase:resultado}", filas[-1].text)
+        self.assertIn("{clase:tecnico}", filas[-1].text)
         self.assertIn("reemplazado por M-2", filas[0].text)
 
 
