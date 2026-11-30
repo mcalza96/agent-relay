@@ -17,6 +17,7 @@ import gestion
 import roles
 import umbrales
 from core.records import FINAL as RECIBO_FINAL, recibos as leer_recibos  # CORTE-CAPAS-MAILBOX
+from messaging import resuelto  # AVISO-OBSOLETO-SE-CIERRA: módulo nuevo del paquete
 
 AL_DUENO_RE = re.compile(r"\[al-due[ñn]o\]", re.IGNORECASE)
 # AVISOS-VIEJOS: cita de PR en el cuerpo («PR N» o «pr:…#N»).
@@ -243,7 +244,8 @@ def ya_escalado_dueno(root: str, asis: str, pm: str, m) -> bool:
     return _ya_enviado(root, asis, pm, m, "obligación vencida")
 
 
-def escala(root: str, pendientes: list, today, asis: str) -> tuple[list, list]:
+def escala(root: str, pendientes: list, today, asis: str,
+           memo: dict | None = None) -> tuple[list, list]:
     """ESCALA-DUENO: pendientes pasados dp_po_tecnica_min sin respuesta van al
     asistente en UN solo resumen por corrida, con la lista (sin duplicar:
     cada par buzón+ID ya avisado no se reenvía)."""
@@ -251,6 +253,9 @@ def escala(root: str, pendientes: list, today, asis: str) -> tuple[list, list]:
     import ruteo
     lineas, flags, nuevos = [], [], []
     umbral = inbox.umbrales.leer(root).get("dp_po_tecnica_min", 60)
+    # AVISO-OBSOLETO-SE-CIERRA: un hecho ya resuelto no se escala; su original
+    # queda leído con la nota, sin mensaje nuevo (fail-open si la consulta falla).
+    pendientes, _ = resuelto.revisar(root, pendientes, memo=memo)
     for pm, m in pendientes:
         age = inbox.age_hours(m.sent, today)
         hace = f"hace {age:.0f} h" if age is not None else "fecha ilegible"
@@ -282,7 +287,8 @@ def escala(root: str, pendientes: list, today, asis: str) -> tuple[list, list]:
     return lineas, flags
 
 
-def alarma(root: str, corte, today, asis: str) -> tuple[list, list]:
+def alarma(root: str, corte, today, asis: str,
+           memo: dict | None = None) -> tuple[list, list]:
     """ALARMA: [al-dueño] sin [decisión-dueño] que cite su M-NNN pasado
     al_dueno_min (10): UN aviso por corrida al asistente, con la lista
     (uno solo por mensaje)."""
@@ -290,7 +296,10 @@ def alarma(root: str, corte, today, asis: str) -> tuple[list, list]:
     import ruteo
     lineas, flags, sin_respuesta = [], [], []
     umbral = inbox.umbrales.leer(root)["al_dueno_min"]
-    for pm, m in preguntas_pendientes(root, corte):
+    # AVISO-OBSOLETO-SE-CIERRA: la pregunta cuyo hecho ya se resolvió no se
+    # re-avisa; el original queda leído con la nota (fail-open ante duda).
+    pendientes, _ = resuelto.revisar(root, preguntas_pendientes(root, corte), memo=memo)
+    for pm, m in pendientes:
         age = inbox.age_hours(m.sent, today)
         hace = f"hace {age * 60:.0f} min" if age is not None else "fecha ilegible"
         lineas.append(f"pregunta pendiente: {pm} {m.id} de {m.sender} {hace}: {m.text}")
