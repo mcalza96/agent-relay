@@ -118,7 +118,7 @@ def _review_pending(root: str, entry: dict, db_path: str | None = None) -> bool:
             return True
     sid = entry.get("session")
     if sid and _estado_puerto(root, sid) not in (None, "ocupada"):
-        return _turno_puerto(root, sid).get("outcome") == "succeeded"
+        return _superficie()._turno_puerto(root, sid).get("outcome") == "succeeded"
     return False
 
 

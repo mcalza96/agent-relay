@@ -10,7 +10,7 @@ import unicodedata
 
 import roles
 from core.records import sesiones  # CORTE-CAPAS-MAILBOX
-from messaging.store import mailboxes
+from messaging.store import mailboxes, named_mailbox
 
 try:
     import gestion  # type: ignore
