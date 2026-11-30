@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Reglas X1-X7 del modo retiro (R5). Reutiliza `Plan`/`Edicion` de `_mover_datos`.
+"""Reglas X1-X8 del modo retiro (R5). Reutiliza `Plan`/`Edicion` de `_mover_datos`.
 
 `planificar_retiro` es PURA: recibe `{ruta: texto}`, no toca disco ni llama a
 git. Las reglas X5/D5/D6 se apoyan en el recorrido de `mover` (se importa dentro
-de la función para no cerrar un ciclo); X1-X4 y X6-X7 son nuevas. Ninguna regla
-agrega líneas: X1 reescribe alias en sitio, X2/X3/X4 cambian cadenas y X7 solo
-borra filas de `frontera.txt`.
+de la función para no cerrar un ciclo); X1-X4 y X6-X8 son nuevas. Ninguna regla
+agrega líneas: X1 reescribe alias en sitio, X2/X3/X4/X8 cambian cadenas y X7
+solo borra filas de `frontera.txt`. X8 cierra las citas que X1-X5 no alcanzan.
 """
 from __future__ import annotations
 
@@ -212,6 +212,120 @@ def _x4_ruta(ctx, por_ruta, ast):
     caminar(ctx.arbol)
 
 
+_X8_COMIENZA = re.compile(r'(?i)[rbu]*["\']')
+_X8_KW = {"target", "name"}
+
+
+def _mapas_x8(borrar, tabla):
+    """Solo pares con puente borrado: nombre → destino, ruta → canónica, ya canónicos."""
+    completos, rutas, canonicos = {}, {}, set()
+    for par in borrar:
+        destino = destino_de(par.viejo, tabla)
+        completos[par.viejo] = destino
+        rel_vieja = par.vieja[len("scripts/"):]
+        nueva_rel = par.nueva[len("scripts/"):]
+        rutas[par.vieja] = par.nueva
+        rutas[rel_vieja] = nueva_rel
+        if "/" not in rel_vieja:
+            rutas[par.vieja.split("/")[-1]] = nueva_rel
+        canonicos.update((destino, nueva_rel, par.nueva))
+    return completos, rutas, canonicos
+
+
+def _x8_valor(valor, completos, rutas, canonicos):
+    """Cadena → canónico; None si no nombra el retiro (nada ajeno se toca)."""
+    if valor in rutas:
+        return rutas[valor]
+    if valor in completos:
+        return completos[valor]
+    if "." not in valor or valor in canonicos:
+        return None
+    partes = valor.split(".")
+    claves = sorted(completos, key=lambda c: (-len(c.split(".")), -len(c)))
+    salida, i, tocados = [], 0, 0
+    while i < len(partes):
+        canon = next((c for c in canonicos
+                      if c.count(".") + 1 <= len(partes) - i
+                      and partes[i:i + c.count(".") + 1] == c.split(".")), None)
+        if canon:
+            salida.extend(canon.split("."))
+            i += canon.count(".") + 1
+            continue
+        for clave in claves:
+            trozos = clave.split(".")
+            if partes[i:i + len(trozos)] == trozos:
+                salida.append(completos[clave])
+                i += len(trozos)
+                tocados += 1
+                break
+        else:
+            salida.append(partes[i])
+            i += 1
+    return ".".join(salida) if tocados else None
+
+
+def _x8_conservado(decisiones, ctx, nodo, valor):
+    """Un `[[literal]]` con forma «conservar» manda: X8 no lo reescribe."""
+    if decisiones is None:
+        return False
+    lineas = ctx.texto.splitlines()
+    linea = ctx.linea_de(nodo)
+    frag = lineas[linea - 1] if 0 < linea <= len(lineas) else ""
+    for dec in decisiones.literales:
+        if dec.get("archivo") != ctx.ruta or dec.get("literal") != valor:
+            continue
+        if dec.get("contexto") and dec["contexto"] not in frag:
+            continue
+        if dec.get("forma") == "conservar":
+            return True
+    return False
+
+
+def _x8_cadenas(ctx, completos, rutas, canonicos, decisiones):
+    """X8: nombres de módulo retirado y rutas de puente borrado en cadenas.
+
+    Solo el argumento directo (o `target=`/`name=`) de patch e import por cadena,
+    más las rutas literales. Nada de atributos ni literales anidados. Cita a
+    X1-X4/X5: si otra regla ya editó el segmento, X8 no lo toca. Emite `EDIT`
+    como X1, sin PENDIENTEs y sin shim de compatibilidad.
+    """
+    ocupados = [(e.inicio, e.fin) for e in ctx.plan.ediciones]
+    objetivos = set()
+    for llamada in ast.walk(ctx.arbol):
+        if not isinstance(llamada, ast.Call):
+            continue
+        if (_dotted(llamada.func) or "") not in _PARCHE | _IMPORT_DINAMICO:
+            continue
+        directos = llamada.args[:1] + [kw.value for kw in llamada.keywords
+                                      if kw.arg in _X8_KW]
+        for arg in directos:
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                objetivos.add(id(arg))
+    for nodo in ast.walk(ctx.arbol):
+        if not isinstance(nodo, ast.Constant) or not isinstance(nodo.value, str):
+            continue
+        valor = nodo.value
+        if id(nodo) not in objetivos and valor not in rutas:
+            continue
+        if id(nodo) in getattr(ctx, "docstrings", ()) \
+                or id(nodo) in getattr(ctx, "escrituras", ()):
+            continue
+        if _x8_conservado(decisiones, ctx, nodo, valor):
+            continue
+        inicio = ctx.offset(nodo)
+        segmento = _segmento(ctx.texto, nodo)
+        fin = inicio + len(segmento)
+        if not _X8_COMIENZA.match(segmento):
+            continue
+        if any(inicio < e_fin and e_inicio < fin for e_inicio, e_fin in ocupados):
+            continue
+        nuevo = _x8_valor(valor, completos, rutas, canonicos)
+        if nuevo is None or nuevo == valor:
+            continue
+        _editar(ctx, nodo, "X8", f'"{valor}"', f'"{nuevo}"', inicio=inicio, fin=fin)
+        ocupados.append((inicio, fin))
+
+
 def _decision_no_py(decisiones, ruta, texto, linea, valor):
     """Un `[[literal]]`/`[[revisado]]` decide una cita en un archivo no `.py`."""
     if decisiones is None:
@@ -336,6 +450,7 @@ def planificar_retiro(textos, paquete=None, decisiones=None, tabla=None,
     plan.borrados = [p.vieja for p in borrar]
     mapa_rutas, mapa_nombres, rutas_viejas, nombres_viejos = _mapas_rutas(plan.pares)
     por_nombre, por_dw, por_ruta = _mapas(plan.pares, tabla)
+    completos_x8, rutas_x8, canonicos_x8 = _mapas_x8(borrar, tabla)
     claves = tuple(p.viejo for p in plan.pares)
     resultado = {r: t for r, t in textos.items() if r not in plan.borrados}
 
@@ -354,6 +469,7 @@ def planificar_retiro(textos, paquete=None, decisiones=None, tabla=None,
         _x2_patch(ctx, por_nombre, ast)
         _x3_dinamico(ctx, por_nombre, ast)
         _x4_ruta(ctx, por_ruta, ast)
+        _x8_cadenas(ctx, completos_x8, rutas_x8, canonicos_x8, decisiones)
         resultado[ruta] = M._aplicar(ctx.texto, ctx.plan.ediciones, ruta)
 
     implicados, lineas_ciclo = M._ciclos(tabla, textos)  # D6, sin cambio
