@@ -189,6 +189,27 @@ def _juntar_junit(rutas, destino: str) -> tuple:
     return len(casos), fallos, errores
 
 
+def _imprimir_trazas(junit: str) -> None:
+    """Vuelca al stdout el detalle del JUnit agregado, con formato unittest."""
+    rotos = []
+    for caso in ET.parse(junit).getroot().iter("testcase"):
+        nodo = caso.find("failure")
+        estado = "FAIL"
+        if nodo is None:
+            nodo = caso.find("error")
+            estado = "ERROR"
+        if nodo is not None:
+            rotos.append((estado, caso.get("name"), caso.get("classname"),
+                          (nodo.text or "").splitlines()[:60]))
+    for estado, nombre, clase, traza in rotos[:20]:
+        print("=" * 70)
+        print(f"{estado}: {nombre} ({clase})")
+        print("-" * 70)
+        print("\n".join(traza))
+    if len(rotos) > 20:
+        print(f"[paralelo] {len(rotos) - 20} fallos más; detalle en {junit}")
+
+
 def _clase_resultado():
     """TextTestResult que acumula casos para JUnit (el mismo contrato del gate)."""
     import time
@@ -223,11 +244,11 @@ def _clase_resultado():
 
         def _fallo(self, test, err):
             super().addFailure(test, err)
-            self._caso(test, "failure", err[1], err[2])
+            self._caso(test, "failure", err[1], self._exc_info_to_string(err, test))
 
         def _error(self, test, err):
             super().addError(test, err)
-            self._caso(test, "error", err[1], err[2])
+            self._caso(test, "error", err[1], self._exc_info_to_string(err, test))
 
         def _salto(self, test, reason):
             super().addSkip(test, reason)
@@ -246,7 +267,7 @@ def _clase_resultado():
             if err is not None:
                 estado = ("failure" if issubclass(err[0], subtest.failureException)
                           else "error")
-                self._caso(subtest, estado, err[1], err[2])
+                self._caso(subtest, estado, err[1], self._exc_info_to_string(err, subtest))
 
         def _escribir(self, ruta: str) -> None:
             raiz = ET.Element("testsuite", tests=str(self.testsRun),
@@ -575,6 +596,8 @@ def correr(resto: list, junit: str, n: int) -> int:
         print(f"[metrica] {clave}={metricas[clave]:g}")
     print(f"[paralelo] junit unido: {total} casos, {fallos} fallos, {errores} errores "
           f"en {time.monotonic() - inicio:.3f} s")
+    if fallos + errores:
+        _imprimir_trazas(junit)
     for linea in _sumar_presupuestos(lineas_presupuesto):
         print(linea)
     if total == 0:
