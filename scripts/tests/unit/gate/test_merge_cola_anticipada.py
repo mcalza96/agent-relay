@@ -280,6 +280,7 @@ class ColaTresMergesTest(unittest.TestCase):
                 root=str(self.root), db_path="", head=HEADS[n], merge_auto=False,
                 origen={"request_id": f"r{n}", "pr": n})
         pedidos = [gate_cola._reclamar(str(self.gestion)) for _ in range(3)]  # turno del drenador
+        self.assertNotIn(None, pedidos, "sin F anticipada el drenador no reclama los tres pedidos")
 
         def correr(pedido):
             estado, detalle = gate_cola._ejecutar(pedido)
