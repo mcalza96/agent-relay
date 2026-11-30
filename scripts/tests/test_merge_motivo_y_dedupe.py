@@ -16,7 +16,7 @@ from dw import cierre as dw_cierre  # noqa: E402
 from dw import merge_previo  # noqa: E402
 import gate_cola  # noqa: E402
 import worktree_fixture  # noqa: E402
-from test_merge_en_cola import PID, PR, Base  # noqa: E402
+from unit.cli.test_merge_en_cola import PID, PR, Base  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 

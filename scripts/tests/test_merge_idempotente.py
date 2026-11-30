@@ -15,7 +15,7 @@ from dw import aprobaciones  # noqa: E402
 from dw import cierre as dw_cierre  # noqa: E402
 from dw import pr_mergeada as dw_pr_mergeada  # noqa: E402
 import gate_cola  # noqa: E402
-from test_merge_en_cola import PID, PR, Base  # noqa: E402
+from unit.cli.test_merge_en_cola import PID, PR, Base  # noqa: E402
 
 OID = "m" * 40
 LINEA = "L1"

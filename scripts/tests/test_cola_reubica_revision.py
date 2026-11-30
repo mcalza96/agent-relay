@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tests  # noqa: E402,F401 — activa el guard de protocolo y el aislamiento
 from dw import fila_merge, revision  # noqa: E402
-from test_motor_revisar import PEDIDO, PR, SHA, SHA_NUEVO, PM, TICKET  # noqa: E402
+from unit.cli.test_motor_revisar import PEDIDO, PR, SHA, SHA_NUEVO, PM, TICKET  # noqa: E402
 
 
 class FixtureRevision:

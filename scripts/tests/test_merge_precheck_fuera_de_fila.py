@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import roles  # noqa: E402
 import ruteo  # noqa: E402
 from dw import aprobaciones, frontera_pr, gate, merge_previo, pr_mergeada, registro  # noqa: E402
-from test_merge_en_cola import PID, PR, Base  # noqa: E402
+from unit.cli.test_merge_en_cola import PID, PR, Base  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
