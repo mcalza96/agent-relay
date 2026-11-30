@@ -69,6 +69,9 @@ class WorkerLogTest(unittest.TestCase):
             def __init__(self, argv, **kwargs):
                 kwargs["stdout"].write(WorkerLogTest.COLA.encode())
 
+            def poll(self):
+                return 0
+
             def wait(self, timeout=None):
                 return 1
 
@@ -83,6 +86,9 @@ class WorkerLogTest(unittest.TestCase):
             def __init__(self, argv, **kwargs):
                 kwargs["stdout"].write(b"worker sigue vivo\n")
                 self.muerto = False
+
+            def poll(self):
+                return 0
 
             def kill(self):
                 self.muerto = True
@@ -128,6 +134,9 @@ def _argv_worker(prueba, resto, tests):
         def __init__(self, argv, **kwargs):
             visto["argv"] = argv
             visto["entradas"].append(json.loads(Path(argv[7]).read_text(encoding="utf-8")))
+
+        def poll(self):
+            return 0
 
         def wait(self, timeout=None):
             return 1  # rojo para que `correr` pare antes de juntar JUnit

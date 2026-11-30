@@ -535,18 +535,11 @@ def correr(resto: list, junit: str, n: int) -> int:
             total, fallos, errores = _juntar_junit(partiales, junit)
     finally:
         # Joining (o matando) los workers va antes de borrar la base: ninguno
-        # queda escribiendo en un directorio ya retirado. Tolerante a dobles
-        # sin poll (tests): solo los Popen reales necesitan el kill.
+        # queda escribiendo en un directorio ya retirado.
         for _, proc, _, _ in trabajos:
-            sondea = getattr(proc, "poll", None)
-            if sondea is None:
-                continue
-            try:
-                if sondea() is None:
-                    proc.kill()
-                    proc.wait()
-            except Exception:
-                pass
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
         shutil.rmtree(base_corta, ignore_errors=True)
     for linea in _sumar_presupuestos(lineas_presupuesto):
         print(linea)
