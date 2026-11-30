@@ -14,6 +14,7 @@ Puertos de parche de la suite: todo lo que consulta `gh` pasa por
 from __future__ import annotations
 
 from core import main as refmain
+from core.records import deriva_returned, epoch, launch_records, recibos
 import json
 import os
 
@@ -153,16 +154,72 @@ def _propuesta_mergeada(root: str, pid: str, datos: dict, ticket: str | None,
             f"Comando: python3 scripts/relay.py dev_worktree mergear {root} --pr {pr}")
 
 
+def _estado_no_pendiente(root: str, pid: str, datos: dict, ticket: str | None) -> str | None:
+    """Estado real de una entrega ya resuelta, o None si sigue pendiente.
+
+    `deriva_returned` (capa 0, la misma que usa `review`) decide la devolución
+    vigente sobre el commit entregado; la PR mergeada ya se descartó antes. El
+    relanzamiento es un pedido del mismo ticket en `encolado`/`lanzado` creado
+    después del recibo (recibos y log de la cola, una sola fuente cada uno).
+    Sin fecha de entrega observable no se inventa relanzamiento (fail-closed).
+    Nunca propone revisar ni mergear: el estado manda sobre el tiempo quieto.
+    """
+    ticket = ticket or datos.get("ticket")
+    entregado = None
+    if ticket:
+        try:
+            from dw.nucleo import receipt
+            entregado = os.path.getmtime(receipt(root, pid))
+        except (OSError, ValueError):
+            pass
+    pedidos: dict = {}
+    if ticket:
+        for entry in launch_records(root):
+            if entry.get("ticket") == ticket and entry.get("id") != pid:
+                pedidos[entry.get("id")] = dict(entry)
+        for rid, rec, path in recibos(root):
+            if rec.get("ticket") != ticket or rid == pid:
+                continue
+            pedidos.setdefault(rid, {}).update(
+                {k: v for k, v in rec.items() if k != "id"})
+            pedidos[rid]["_path"] = str(path)
+    ronda = len(pedidos) + 1
+    relanzado = False
+    if entregado is not None:
+        for entry in pedidos.values():
+            if entry.get("status") not in ("encolado", "lanzado"):
+                continue
+            sello = epoch(entry.get("created")) or epoch(entry.get("ts"))
+            if sello is None:
+                try:
+                    sello = os.path.getmtime(entry["_path"])
+                except (KeyError, OSError):
+                    continue
+            if sello > entregado:
+                relanzado = True
+                break
+    devuelta = deriva_returned(datos, False)
+    if not (devuelta or relanzado):
+        return None
+    if devuelta and not relanzado:
+        ronda += 1
+    return f"devuelta, esperando R{ronda} ({ticket or pid}, PR #{datos['pr']})"
+
+
 def _aviso_pr(root: str, pid: str, datos: dict, ticket: str | None, quieto: float,
               cache: dict) -> tuple:
     """Item (línea, etiqueta) de `_oportunidades` para un recibo con PR quieto.
 
-    PR mergeada → propone el cierre; si no, el aviso de espera de siempre con
-    el mismo texto y etiqueta (el llamador hace un solo `items.append`).
+    PR mergeada → propone el cierre; devuelta o relanzada → dice el estado real;
+    si no, el aviso de espera de siempre con el mismo texto y etiqueta (el
+    llamador hace un solo `items.append`).
     """
     propuesta = _propuesta_mergeada(root, pid, datos, ticket, cache)
     if propuesta is not None:
         return (propuesta, f"PR #{datos['pr']}")
+    estado = _estado_no_pendiente(root, pid, datos, ticket)
+    if estado is not None:
+        return (estado, f"PR #{datos['pr']}")
     return ((f"espera: PR #{datos['pr']} ({ticket or pid}) registrado hace {quieto:.0f} min "
              f"sin merge. Accion: avisa a {roles.tecnica(root)} para que revise y mergee "
              f"(el PO no mergea)"), f"PR #{datos['pr']}")
