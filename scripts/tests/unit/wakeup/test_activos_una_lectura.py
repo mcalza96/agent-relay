@@ -14,22 +14,25 @@ import tempfile
 import unittest
 from unittest import mock
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPTS = os.path.normpath(os.path.join(HERE, ".."))
-sys.path.insert(0, SCRIPTS)
-sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))  # inyecta _reconcile_claims
 import gate_cola  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 # D-49 (M-975, núcleo primero): un `import lanzar` pelado resolvería al adapter si
 # un test antepuso `adapters/opencode` al sys.path, y el adapter ya no define
 # `_puerto`. El núcleo se carga por ruta bajo el nombre canónico, sin depender del
 # orden del sys.path ni inyectar atributos en el adapter.
-lanzar = sys.modules.get("lanzar")
-if lanzar is None or not hasattr(lanzar, "_puerto"):
-    _spec = importlib.util.spec_from_file_location("lanzar", script("lanzar"))
-    lanzar = importlib.util.module_from_spec(_spec)
-    sys.modules["lanzar"] = lanzar
-    _spec.loader.exec_module(lanzar)
+def _cargar_lanzar():
+    lanzar = sys.modules.get("lanzar")
+    if lanzar is None or not hasattr(lanzar, "_puerto"):
+        _spec = importlib.util.spec_from_file_location("lanzar", script("lanzar"))
+        lanzar = importlib.util.module_from_spec(_spec)
+        sys.modules["lanzar"] = lanzar
+        _spec.loader.exec_module(lanzar)
+    return lanzar
+
+
+lanzar = _cargar_lanzar()
 import wake_nucleo  # noqa: E402
 
 LANZAMIENTOS = 50

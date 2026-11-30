@@ -12,7 +12,7 @@ import tempfile
 import unittest
 import unittest.mock
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 ADAPTERS = os.path.abspath(os.path.join(HERE, "../../adapters"))
 
 
@@ -26,7 +26,6 @@ def cargar_driver():
 
 
 wake_codex = cargar_driver()
-sys.path.insert(0, os.path.join(HERE, ".."))
 import despertar_nucleo as nucleo  # noqa: E402
 import despertar  # noqa: E402
 import harness as puerto  # noqa: E402

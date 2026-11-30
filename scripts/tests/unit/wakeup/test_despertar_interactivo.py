@@ -9,8 +9,7 @@ import sys
 import tempfile
 import unittest
 
-HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, ".."))
+HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import despertar  # noqa: E402
 import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
@@ -111,7 +110,7 @@ class DespertarInteractivoTest(unittest.TestCase):
 class PluginBuzonRelayTest(unittest.TestCase):
     """Candado 6 del ticket: plugin revive en main y valida con la build instalada."""
 
-    RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
     PLUGIN = os.path.join(RAIZ, "adapters", "claude", "buzon-relay")
 
     def test_archivos_y_sin_rutas_relativas(self):

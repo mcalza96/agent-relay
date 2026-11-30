@@ -14,26 +14,29 @@ import unittest
 from integracion import salta_en_rapido
 from worktree_fixture import lento  # noqa: E402
 
-HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, ".."))
-sys.path.insert(0, os.path.join(HERE, "../../adapters/claude"))
+HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import despertar_nucleo as nucleo  # noqa: E402
 import inbox  # noqa: E402
 
 # Nombre unico: `wake` ya esta ocupado por el adapter de opencode en la suite.
 import importlib.util  # noqa: E402
 
-_spec = importlib.util.spec_from_file_location(
-    "wake_claude", os.path.join(HERE, "../../adapters/claude/wake.py"))
-wake = importlib.util.module_from_spec(_spec)
-sys.modules["wake_claude"] = wake
-_spec.loader.exec_module(wake)
+def _cargar_adapters():
+    _spec = importlib.util.spec_from_file_location(
+        "wake_claude", os.path.join(HERE, "../../adapters/claude/wake.py"))
+    wake = importlib.util.module_from_spec(_spec)
+    sys.modules["wake_claude"] = wake
+    _spec.loader.exec_module(wake)
 
-_spec_h = importlib.util.spec_from_file_location(
-    "puerto_claude_prueba", os.path.join(HERE, "../../adapters/claude/harness.py"))
-claude = importlib.util.module_from_spec(_spec_h)
-sys.modules["puerto_claude_prueba"] = claude
-_spec_h.loader.exec_module(claude)
+    _spec_h = importlib.util.spec_from_file_location(
+        "puerto_claude_prueba", os.path.join(HERE, "../../adapters/claude/harness.py"))
+    claude = importlib.util.module_from_spec(_spec_h)
+    sys.modules["puerto_claude_prueba"] = claude
+    _spec_h.loader.exec_module(claude)
+    return wake, claude
+
+
+wake, claude = _cargar_adapters()
 
 SID = "11111111-2222-3333-4444-555555555555"
 PM = "PM-cc"

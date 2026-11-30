@@ -20,9 +20,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPTS = os.path.join(HERE, "..")
-sys.path.insert(0, SCRIPTS)
 
 import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402

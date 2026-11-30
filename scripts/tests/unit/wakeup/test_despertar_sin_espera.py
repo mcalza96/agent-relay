@@ -18,8 +18,7 @@ import sys
 import tempfile
 import unittest
 
-HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, ".."))
+HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import despertar  # noqa: E402
 import despertar_nucleo as nucleo  # noqa: E402
 import inbox  # noqa: E402

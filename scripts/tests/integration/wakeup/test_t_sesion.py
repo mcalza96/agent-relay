@@ -18,13 +18,12 @@ import unittest
 from contextlib import closing
 from integracion import salta_en_rapido
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import archivar  # noqa: E402
 import despertar_nucleo  # noqa: E402
 import pm_sessions  # noqa: E402
 
-SHELL = os.path.join(os.path.dirname(__file__), "../../adapters/lib/shell_guard.js")
-GUARD = os.path.join(os.path.dirname(__file__), "../../adapters/opencode/guard.js")
+SHELL = os.path.join(os.path.dirname(__file__), "../../../../adapters/lib/shell_guard.js")
+GUARD = os.path.join(os.path.dirname(__file__), "../../../../adapters/opencode/guard.js")
 
 
 class RelevoLogTest(unittest.TestCase):

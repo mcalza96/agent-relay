@@ -24,9 +24,8 @@ import sys
 import tempfile
 import unittest
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPTS = os.path.join(HERE, "..")
-sys.path.insert(0, SCRIPTS)
 
 # Candado global: recorre scripts/; el gate incremental lo corre siempre.
 CANDADO_GLOBAL = True
