@@ -80,7 +80,7 @@ class SalidaTest(Base):
         self.assertNotIn("T-ONE-SHOT-2", texto)
 
     def test_tabla_unico_punto_de_alineacion(self):
-        fuente = os.path.join(HERE, "..", "panel.py")
+        fuente = os.path.join(HERE, "..", "observe/panel.py")
         with open(fuente, encoding="utf-8") as f:
             codigo = f.read()
         for vieja in ("_fila", "_rejilla", "_anchos"):
@@ -88,7 +88,7 @@ class SalidaTest(Base):
         self.assertIn("estilo.tabla(", codigo)
 
     def test_panel_no_tiene_mas_lineas_que_antes(self):
-        fuente = os.path.join(HERE, "..", "panel.py")
+        fuente = os.path.join(HERE, "..", "observe/panel.py")
         with open(fuente, encoding="utf-8") as f:
             lineas = sum(1 for _ in f)
         self.assertLessEqual(lineas, LINEAS_BASE, lineas)

@@ -477,7 +477,7 @@ class TestTablaUnica(Base):
 
     def test_cada_indicador_se_declara_una_sola_vez(self):
         import ast
-        ruta = os.path.join(HERE, "..", "observa.py")
+        ruta = os.path.join(HERE, "..", "observe/observe.py")
         with open(ruta, encoding="utf-8") as f:
             arbol = ast.parse(f.read())
         tablas = [n for n in arbol.body if isinstance(n, ast.Assign)

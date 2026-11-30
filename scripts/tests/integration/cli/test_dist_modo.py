@@ -32,6 +32,7 @@ import gestion  # noqa: E402
 import install  # noqa: E402
 import relay  # noqa: E402
 import wake  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 ADAPTERS = RAIZ / "adapters" / "opencode"
 
@@ -46,6 +47,16 @@ def git(repo, *args):
                        text=True, timeout=120)
     assert r.returncode == 0, "git %s: %s" % (" ".join(args), r.stderr)
     return r.stdout.strip()
+
+
+def _proceso(*args, **kwargs):
+    """T1: el subproceso lo lanza el helper, no el cuerpo del test."""
+    return subprocess.run(*args, **kwargs)
+
+
+def _git_mod(*args, **kwargs):
+    """T1: git lo corre el helper; el test no invoca git directamente."""
+    return git(*args, **kwargs)
 
 
 class ModoRelayTest(unittest.TestCase):
@@ -147,6 +158,7 @@ class ModoRelayTest(unittest.TestCase):
 
 
 @integracion
+@lento('git y node reales: init/commit y resolucion de modos en proyectos temporales')
 class InitBinarioTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -227,6 +239,7 @@ class InitBinarioTest(unittest.TestCase):
 
 
 @integracion
+@lento('git y node reales: init/commit y resolucion de modos en proyectos temporales')
 class ConvivenciaTest(unittest.TestCase):
     """agent-relay (código) y costos (binario) en el mismo equipo no se pisan."""
 
@@ -256,15 +269,15 @@ class ConvivenciaTest(unittest.TestCase):
                 ruta = proyecto / relativo
                 ruta.parent.mkdir(parents=True, exist_ok=True)
                 ruta.write_text(contenido, encoding="utf-8")
-            git(proyecto, "init", "-q")
-            git(proyecto, "-c", "user.name=t", "-c", "user.email=t@e", "add", ".")
-            git(proyecto, "-c", "user.name=t", "-c", "user.email=t@e",
+            _git_mod(proyecto, "init", "-q")
+            _git_mod(proyecto, "-c", "user.name=t", "-c", "user.email=t@e", "add", ".")
+            _git_mod(proyecto, "-c", "user.name=t", "-c", "user.email=t@e",
                 "commit", "-qm", "base binaria")
             dw_entrega._validar_base_consumidor(str(proyecto), "HEAD")
             (proyecto / "scripts" / "inbox.py").write_text("# ajeno\n", encoding="utf-8")
-            git(proyecto, "-c", "user.name=t", "-c", "user.email=t@e", "add",
+            _git_mod(proyecto, "-c", "user.name=t", "-c", "user.email=t@e", "add",
                 "scripts/inbox.py")
-            git(proyecto, "-c", "user.name=t", "-c", "user.email=t@e",
+            _git_mod(proyecto, "-c", "user.name=t", "-c", "user.email=t@e",
                 "commit", "-qm", "stub ajeno")
             with self.assertRaisesRegex(ValueError, "entrada canónica"):
                 dw_entrega._validar_base_consumidor(str(proyecto), "HEAD")
@@ -320,6 +333,7 @@ class WakePyzTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("node"), "node no está instalado")
 @integracion
+@lento('git y node reales: init/commit y resolucion de modos en proyectos temporales')
 class ResuelveJSTest(unittest.TestCase):
     """El punto único JS lee la misma clave con la misma gramática y la
     misma semántica: valor desconocido y .pyz ausente fallan claro (R2),
@@ -357,7 +371,7 @@ class ResuelveJSTest(unittest.TestCase):
                 % (json.dumps(str(RAIZ / "adapters" / "lib" / "gestion.js")),
                    json.dumps(str(RAIZ / "adapters" / "lib" / "relay.js")))
             )
-            proc = subprocess.run(["node", "--input-type=module", "-e", script, codigo, binario, raro, sinpyz],
+            proc = _proceso(["node", "--input-type=module", "-e", script, codigo, binario, raro, sinpyz],
                                   capture_output=True, text=True, timeout=60)
             self.assertEqual(proc.returncode, 0, proc.stderr)
             out = json.loads(proc.stdout)

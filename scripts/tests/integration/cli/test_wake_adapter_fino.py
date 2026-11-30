@@ -57,6 +57,7 @@ def _cargar_falso():
 
 
 @salta_en_rapido
+@lento('sqlite y sesiones reales: adaptador de wake en repos temporales')
 class DeteccionComunTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -270,6 +271,7 @@ class DeteccionComunTest(unittest.TestCase):
 
 
 @salta_en_rapido
+@lento('sqlite y sesiones reales: adaptador de wake en repos temporales')
 class TrabajoPendientePuertoTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -332,6 +334,7 @@ class TrabajoPendientePuertoTest(unittest.TestCase):
 
 
 @salta_en_rapido
+@lento('sqlite y sesiones reales: adaptador de wake en repos temporales')
 class ContratoRespaldoTest(unittest.TestCase):
     def test_respaldo_entra_por_detectar_terminados(self):
         ruta = os.path.join(ADAPTERS, "opencode", "wake.py")

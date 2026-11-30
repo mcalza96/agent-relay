@@ -152,7 +152,7 @@ class AtascosTest(Base):
 
 class ContratoTest(Base):
     def test_todo_evento_consumido_tiene_productor_vivo(self):
-        codigo = (RAIZ / "scripts" / "pulso.py").read_text(encoding="utf-8")
+        codigo = (RAIZ / "scripts" / "observe/pulse.py").read_text(encoding="utf-8")
         arbol = ast.parse(codigo)
         etapas = {"fusionado"}  # rama por defecto de `_corridas_gate`
         for nodo in ast.walk(arbol):

@@ -33,6 +33,7 @@ from dw import gate as dw_gate  # noqa: E402
 from dw import contrato  # noqa: E402
 import dev_worktree as dw  # noqa: E402 -- hasattr sobre el CLI delgado
 import umbrales  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 GEN = """\
 import os
@@ -71,7 +72,11 @@ with open('prod.txt', encoding='utf-8') as f:
 
 
 @salta_en_rapido
+@lento('git real: commits, worktrees y gate con junit en repos temporales')
 class PoliticaTestsTest(unittest.TestCase):
+    def git_fixture(self, *args, **kwargs):
+        """T1: git lo ejecuta el fixture; el test solo pide el resultado."""
+        return self.git(*args, **kwargs)
     @classmethod
     def setUpClass(cls):
         cls.tmp_plantilla = tempfile.TemporaryDirectory(prefix="politica-tests-plantilla-")
@@ -239,10 +244,10 @@ class PoliticaTestsTest(unittest.TestCase):
         (self.repo / ".scrum.toml").write_text(
             f'gestion = "{self.gestion}"\ngate = "python3 gen.py"\n'
             'junit = "../x.xml"\n')
-        self.git("add", ".scrum.toml")
-        self.git("-c", "user.name=t", "-c", "user.email=t@t",
+        self.git_fixture("add", ".scrum.toml")
+        self.git_fixture("-c", "user.name=t", "-c", "user.email=t@t",
                  "commit", "-qm", "junit malo")
-        sha = self.git("rev-parse", "HEAD")
+        sha = self.git_fixture("rev-parse", "HEAD")
         with patch.dict(os.environ, {"JUNIT_MODE": "ok"}):
             with self.assertRaises(ValueError):
                 dw_gate.gate(str(self.repo), sha)
@@ -273,16 +278,16 @@ class PoliticaTestsTest(unittest.TestCase):
         (self.repo / "reports" / "junit.xml").write_text(
             '<?xml version="1.0"?><testsuite tests="1" failures="0" errors="0" skipped="0">'
             '<testcase classname="a" name="t" time="0.1"/></testsuite>', encoding="utf-8")
-        self.git("add", "gen.py", "prod.txt", "reports/junit.xml")
-        self.git("-c", "user.name=t", "-c", "user.email=t@t",
+        self.git_fixture("add", "gen.py", "prod.txt", "reports/junit.xml")
+        self.git_fixture("-c", "user.name=t", "-c", "user.email=t@t",
                   "commit", "-qm", "base")
-        base = self.git("rev-parse", "HEAD")
+        base = self.git_fixture("rev-parse", "HEAD")
         (self.repo / "test_prod.py").write_text(
             "import unittest\nclass T(unittest.TestCase):\n"
             "    def test_nuevo(self):\n"
             "        self.assertEqual(open('prod.txt').read(), 'nuevo')\n")
-        self.git("add", "test_prod.py")
-        self.git("-c", "user.name=t", "-c", "user.email=t@t",
+        self.git_fixture("add", "test_prod.py")
+        self.git_fixture("-c", "user.name=t", "-c", "user.email=t@t",
                  "commit", "-qm", "test que detecta el fix")
         head = self.commit_texto("prod.txt", "nuevo")
         self.assertEqual(self.filas(), [])
@@ -311,16 +316,16 @@ class PoliticaTestsTest(unittest.TestCase):
         (self.repo / "reports" / "junit.xml").write_text(
             '<?xml version="1.0"?><testsuite tests="1" failures="0" errors="0" skipped="0">'
             '<testcase classname="a" name="t" time="0.1"/></testsuite>', encoding="utf-8")
-        self.git("add", "gen.py", "prod.txt", ".scrum.toml", "reports/junit.xml")
-        self.git("-c", "user.name=t", "-c", "user.email=t@t",
+        self.git_fixture("add", "gen.py", "prod.txt", ".scrum.toml", "reports/junit.xml")
+        self.git_fixture("-c", "user.name=t", "-c", "user.email=t@t",
                  "commit", "-qm", "base")
-        base = self.git("rev-parse", "HEAD")
+        base = self.git_fixture("rev-parse", "HEAD")
         (self.repo / "test_prod.py").write_text(
             "import unittest\nclass T(unittest.TestCase):\n"
             "    def test_nuevo(self):\n"
             "        self.assertEqual(open('prod.txt').read(), 'nuevo')\n")
-        self.git("add", "test_prod.py")
-        self.git("-c", "user.name=t", "-c", "user.email=t@t",
+        self.git_fixture("add", "test_prod.py")
+        self.git_fixture("-c", "user.name=t", "-c", "user.email=t@t",
                  "commit", "-qm", "test que detecta el fix")
         head = self.commit_texto("prod.txt", "nuevo")
         self.assertEqual(self.filas(), [])

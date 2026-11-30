@@ -24,6 +24,7 @@ import inbox  # noqa: E402
 import wake  # noqa: E402
 import wake_nucleo
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
+from worktree_fixture import lento  # noqa: E402
 
 # El modulo puerto opencode (R2 M-432): plist vive ahi. Se obtiene por el
 # loader cacheado de wake: un solo objeto en el proceso.
@@ -33,6 +34,7 @@ puerto_opencode = wake._puerto_mod()
 @salta_en_rapido
 
 @salta_en_rapido
+@lento('sqlite y sesiones reales: barridos y deteccion de terminados en temporales')
 class WakeTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

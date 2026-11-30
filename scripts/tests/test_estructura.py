@@ -42,7 +42,7 @@ CANDADO_GLOBAL = True
 # Archivos propios de este ticket: son infraestructura, no módulos de la tabla.
 INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    ("core", "layout"), ("core", "paths"), ("core", "main"),
-                   ("dist", "mover"),
+                   ("dist", "mover"), ("dist", "_mover_datos"),
                    ("launcher", "reservas")})  # LANZADOR-SIN-INCIERTO: nombre del ticket
 
 

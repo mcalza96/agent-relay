@@ -16,6 +16,7 @@ RAIZ = os.path.join(HERE, "..", "..")
 sys.path.insert(0, os.path.join(HERE, ".."))
 import dream  # noqa: E402
 import inbox as inbox_mod  # noqa: E402
+from core.paths import ruta_vieja  # noqa: E402
 
 
 class Base(unittest.TestCase):
@@ -401,7 +402,7 @@ class CostoTest(Base):
 class CliTest(Base):
     def _cli(self, *args):
         return subprocess.run(
-            [sys.executable, os.path.join(RAIZ, "scripts", "dream.py"),
+            [sys.executable, str(ruta_vieja("dream")),
              *args], capture_output=True, text=True, cwd=RAIZ, timeout=60)
 
     def test_cli_pmpo_ok(self):
