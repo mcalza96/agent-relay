@@ -532,8 +532,6 @@ def estado_pedido(entry: dict, root: str, db_path: str | None = None, puerto=Non
     """
     from dw import estado as motor  # perezoso: dw.estado no importa wake_nucleo
     pid = entry.get("id")
-    if dw_nucleo.nacio_muerta(root, entry):  # SESION-NACE-MUERTA: también libera el cupo
-        return "terminal"
     recibo = os.path.join(root, dw_nucleo.LANZAR_DIR, pid + ".delivery") if pid else ""
     sin_observacion = []
     maquina = motor.estado(root, entry, recibo=recibo, puerto=puerto,

@@ -13,7 +13,6 @@ from unittest.mock import patch
 import harness  # noqa: E402
 import inbox  # noqa: E402
 import wake_nucleo  # noqa: E402
-from dw import estado as motor  # noqa: E402
 from dw import nucleo as dw_nucleo  # noqa: E402
 
 SID = "ses_dd3617129"
@@ -29,6 +28,8 @@ def _hace(segundos):
 class _Puerto:
     """Solo observación del harness: sin política de vida ni mensajes propios."""
 
+    CAPACIDADES = frozenset({harness.LANZAR})
+
     def __init__(self, wait=499, mensajes=0, actividad=1200):
         self.visto = {"estado": "ocupada", "desde": _hace(actividad),
                       "wait": wait, "mensajes": mensajes}
@@ -37,6 +38,11 @@ class _Puerto:
         if sid != SID:
             raise KeyError(sid)
         return dict(self.visto)
+
+    def activas(self, root, entries):
+        # El harness sigue contando el pedido como activo: la muerte al nacer la
+        # decide el punto único (`dw.estado`), no la ausencia en esta lista.
+        return list(entries)
 
 
 class SesionNaceMuertaTest(unittest.TestCase):
@@ -49,16 +55,16 @@ class SesionNaceMuertaTest(unittest.TestCase):
                       "harness": "ficticio", "project": os.path.join(self.tmp.name, "app")}
 
     def _con_puerto(self, puerto):
-        parche = patch.object(harness, "cargar",
-                              return_value=SimpleNamespace(crear=lambda root: puerto))
+        modulo = SimpleNamespace(CAPACIDADES=puerto.CAPACIDADES,
+                                 crear=lambda root: puerto)
+        parche = patch.object(harness, "cargar", return_value=modulo)
         parche.start()
         self.addCleanup(parche.stop)
 
     def _abierto(self):
-        # El motor ve «lanzado» en ambos casos: solo cambia la observación.
-        with patch.object(motor, "estado", return_value="lanzado"):
-            return inbox.pedido_abierto(self.root, TICKET, retry=True,
-                                        registros=[self.entry])
+        # Sin parchear el motor: `pedido_abierto` pasa por el `estado()` real.
+        return inbox.pedido_abierto(self.root, TICKET, retry=True,
+                                    registros=[self.entry])
 
     def test_wait_499_sin_mensajes_la_da_por_terminada_y_descarta(self):
         self._con_puerto(_Puerto())

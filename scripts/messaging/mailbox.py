@@ -653,9 +653,6 @@ def pedido_abierto(root: str, ticket: str, *, retry: bool = False,
     no final, como siempre. `registros` es la lectura ya hecha del log.
     """
     from dw import estado as motor  # perezoso: dw.estado no importa inbox al cargar
-    # SESION-NACE-MUERTA: el predicado vive en dw.nucleo; se alcanza por motor
-    # (dw.estado ya importa nucleo) sin reabrir la arista mailbox -> state.
-    nacio_muerta = motor.nucleo.nacio_muerta
     qdir = queue_dir(root)
     for patron in ("*.json", "*.json.claim", "*.json.blocked"):
         for p in sorted(glob.glob(os.path.join(qdir, patron))):
@@ -666,14 +663,14 @@ def pedido_abierto(root: str, ticket: str, *, retry: bool = False,
                 continue
             if datos.get("ticket") == ticket:
                 pid = datos.get("id") or os.path.basename(p).split(".json")[0]
-                # SESION-NACE-MUERTA: muerta al nacer no abre el pedido; --retry sigue.
-                if motor.abierto(motor.estado(root, datos), retry=retry) and not nacio_muerta(root, datos):
+                if motor.abierto(motor.estado(root, datos), retry=retry):
                     return pid
     for e in registros if registros is not None else launch_records(root):
         if e.get("ticket") != ticket:
             continue
-        if motor.abierto(motor.estado(root, e), retry=retry) and not nacio_muerta(root, e):
-            return e.get("id")
+        pid = e.get("id")
+        if motor.abierto(motor.estado(root, e), retry=retry):
+            return pid
     return None
 
 
