@@ -306,7 +306,7 @@ class BordeTest(ColaBase):
         aqui = Path(__file__).resolve().parents[1]
         self.assertFalse((aqui / "suite_semaforo.py").exists())
         self.assertEqual(list(aqui.glob("__pycache__/suite_semaforo*")), [])
-        for raiz, salvo in ((aqui, {"gate_cola.py"}),
+        for raiz, salvo in ((aqui, {"queue.py"}),
                             (aqui / "dw", set()),
                             (aqui / "tests", {"test_gate_cola.py"})):
             usados = [q.name for q in sorted(raiz.glob("*.py"))

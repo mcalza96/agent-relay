@@ -87,7 +87,7 @@ class PrimitivaTest(unittest.TestCase):
 
     def test_tope_sale_de_umbrales(self):
         self.assertEqual(umbrales.drenador_espera_max_s, 1.0)
-        for nombre in ("gate_cola.py", "drenaje_fondo.py"):
+        for nombre in ("gate/queue.py", "gate/drain.py"):
             texto = (SCRIPTS / nombre).read_text()
             self.assertNotIn("drenador_espera_max_s =", texto)
             self.assertNotIn("1.0", texto)

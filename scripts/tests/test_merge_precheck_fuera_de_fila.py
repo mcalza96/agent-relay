@@ -160,7 +160,7 @@ class EstructuraTest(unittest.TestCase):
     def test_todo_encolar_de_merge_pasa_por_el_precheck(self):
         """Fuera de `gate_cola`, `encolar(tipo="merge")` solo nace en `encolar_merge`, tras `rechazo`."""
         for ruta in sorted(SCRIPTS.rglob("*.py")):
-            if "tests" in ruta.parts or ruta.name == "gate_cola.py":
+            if "tests" in ruta.parts or ruta.name == "queue.py":
                 continue
             arbol = ast.parse(ruta.read_text(encoding="utf-8"))
             for fn in ast.walk(arbol):

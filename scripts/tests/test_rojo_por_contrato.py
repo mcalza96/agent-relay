@@ -117,7 +117,7 @@ class RojoPorContratoTest(unittest.TestCase):
 
 class ContratoUnicoTest(unittest.TestCase):
     def test_rojo_no_nombra_lenguaje(self):
-        fuente = (_AQUI.parent / "dw" / "rojo.py").read_text(encoding="utf-8")
+        fuente = (_AQUI.parent / "gate/red.py").read_text(encoding="utf-8")
         self.assertEqual(TOKEN.findall(fuente), [])
 
     def test_mismo_juez_de_tests_en_gate_y_candados(self):
