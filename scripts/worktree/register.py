@@ -16,6 +16,20 @@ from dw.nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _repo
 from dw.transicion import transicionar
 from core.records import pedidos_de_pr  # CORTE-CAPAS-MAILBOX: capa 0
 
+MOTIVO_SHA_REVISADO = "el SHA revisado no corresponde al head real del PR"
+REGLA_REINTENTABLE = "registrar"
+
+
+def es_reintentable(regla: object, motivo: object) -> bool:
+    """Motivos que el motor resuelve solo: no despiertan al PM antes del tope.
+
+    AVISO-MOTOR-UNA-VEZ: el SHA revisado de `registrar` se arregla con reubicar
+    + re-registrar; el motivo queda en el recibo y el PM solo recibe un aviso
+    si persiste tras el tope. Otras reglas avisan como antes.
+    """
+    return (regla == REGLA_REINTENTABLE and isinstance(motivo, str)
+            and motivo.startswith(MOTIVO_SHA_REVISADO))
+
 
 def _decisiones_entrega(reporte: Path | None, shas: tuple = ()) -> tuple[str | None, bool]:
     """Decisiones de la ronda del head registrado, e identificadas (AVISOS-VIEJOS).
@@ -168,7 +182,7 @@ def _pr_registration(entry: dict, data: dict, pr: int, sha: str | None = None,
     if branch is not None and branch != observed["pr_branch"]:
         raise ValueError("la rama indicada no corresponde al PR real")
     if sha is not None and _commit(entry["project"], sha) != observed["pr_head"]:
-        raise ValueError("el SHA revisado no corresponde al head real del PR")
+        raise ValueError(MOTIVO_SHA_REVISADO)
     if data.get("reubicando"):
         raise ValueError("reubicación en curso; termina con reubicar --continuar o --abortar")
     if require_open:

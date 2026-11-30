@@ -83,18 +83,34 @@ def _aviso_excepcion(root: str, entry: dict, data: dict, regla: str, motivo: str
                         pm=entry.get("pm"), ticket=ticket, **kw)
 
 
+def _es_reintentable(regla: str, motivo: str) -> bool:
+    """¿El propio motor reintenta esta causa (reubicar + re-registrar)?"""
+    from dw import registro
+    return registro.es_reintentable(regla, motivo)
+
+
 def _excepcion(root: str, entry: dict, data: dict, regla: str, motivo: str) -> bool:
-    """Escribe el motivo nuevo; avisa solo si cambió la regla o el commit."""
+    """Escribe el motivo nuevo; avisa solo si cambió la regla o el commit.
+
+    AVISO-MOTOR-UNA-VEZ: la identidad del aviso es (regla, commit), nunca el
+    texto del motivo: reescribir la excepción no despierta al PM otra vez.
+    Con excepción vigente y sin `avisado_ts` no se sabe si ya se avisó: se avisa
+    (fail-closed). Los motivos reintentables se dejan en el recibo; solo `_seguimiento`
+    despierta al PM si la causa sigue igual tras el tope.
+    """
     nueva = {"regla": regla, "motivo": motivo, "commit": data.get("commit")}
-    if data.get("excepcion") == nueva:
+    if data.get("excepcion") == nueva and "avisado_ts" in data:
         return False
-    previa = data.get("excepcion") or {}; avisa = previa.get("regla") != regla or previa.get("commit") != nueva["commit"]
-    if avisa:
+    previa = data.get("excepcion") or {}
+    estrena = (previa.get("regla") != regla or previa.get("commit") != nueva["commit"]
+               or "avisado_ts" not in data)
+    if estrena:
         transicionar(root, data["id"], None, excepcion=nueva,
                      avisado_ts=time.time(),
                      _quitar=_MARCAS_AVISO[1:])
-        _aviso_excepcion(root, entry, data, regla, motivo,
-                         hecho=f"motor:{regla}", objeto=data["id"], head=data.get("commit"))
+        if not _es_reintentable(regla, motivo):
+            _aviso_excepcion(root, entry, data, regla, motivo,
+                             hecho=f"motor:{regla}", objeto=data["id"], head=data.get("commit"))
     else:
         transicionar(root, data["id"], None, excepcion=nueva)
     return True
@@ -130,7 +146,10 @@ def _seguimiento(root: str, entry: dict, data: dict, ahora: float, tope: float) 
         return False
     if "recordado_ts" not in data and ahora - data["avisado_ts"] > tope:
         transicionar(root, data["id"], None, recordado_ts=ahora)
-        _aviso_excepcion(root, entry, data, exc["regla"], exc.get("motivo", ""),
+        motivo = exc.get("motivo", "")
+        if _es_reintentable(exc["regla"], motivo):  # antes del tope solo estaba en el recibo
+            motivo = f"sigue igual tras el tope: {motivo}"
+        _aviso_excepcion(root, entry, data, exc["regla"], motivo,
                          hecho=f"motor:{exc['regla']}", objeto=data["id"],
                          head=data.get("commit"))
         return True
