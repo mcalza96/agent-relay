@@ -59,8 +59,13 @@ def vista(gestion: str, ahora) -> dict:
     altas = {}
     if not ciego:
         try:
+            from dw import estado as motor  # perezoso: el memo vive en el motor
+            memo = motor._AMBITO.get()
+            if memo is None or not motor._igual_ruta(getattr(memo, "gestion", ""), gestion):
+                memo = None
+            filas2 = memo.filas_status(gestion) if memo is not None else _filas_status(gestion)
             altas = {t: (c[6] if len(c) > 6 else "")
-                     for _e, t, c in _filas_status(gestion)}
+                     for _e, t, c in filas2}
         except (OSError, ValueError):
             ciego = True
     if ciego:

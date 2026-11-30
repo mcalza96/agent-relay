@@ -341,19 +341,32 @@ def _alertas_margen(repo: str, topes: dict[str, int], archivos: set[str]) -> lis
     return alertas
 
 
-def _integrados_en_linea(root: str, tickets, lineas, indice=None) -> set[str]:
+def _integrados_en_linea(root: str, tickets, lineas, indice=None, lector=None) -> set[str]:
     """Tickets integrados en alguna línea activa de `lineas`."""
     from dw.nucleo import _line_path  # perezoso: dw.entrega importa lanzables
     from inbox import _linea_activa  # perezoso: inbox importa lanzables
     from status import recibos  # perezoso: status importa dw.entrega
+    memo = lector
+    if memo is None:
+        from dw import estado as motor  # perezoso: el memo vive en el motor
+        memo = motor._AMBITO.get()
+        if memo is not None and not motor._igual_ruta(getattr(memo, "root", ""), root):
+            memo = None
     integrados = set()
     for linea in lineas:
         if not linea:
             continue
         try:
-            if not _linea_activa(json.loads(_line_path(root, linea).read_text())):
-                continue
+            datos = json.loads(_line_path(root, linea).read_text())
         except (OSError, ValueError):
+            continue
+        if memo is not None:
+            activa = memo.veredicto(datos.get("project") or "",
+                                    datos.get("branch") or "",
+                                    datos.get("base")) is None
+        else:
+            activa = _linea_activa(datos)
+        if not activa:
             continue
         integrados |= {t for t in tickets
                        if any(r.get("linea") == linea and r.get("linea_integrada")
@@ -415,32 +428,41 @@ def _deps_fila(celdas: list[str], ticket: str) -> list[str]:
     return sorted(set(deps))
 
 
-def _evaluar_sin_cupo(gestion: str) -> list[dict]:
+def _evaluar_sin_cupo(gestion: str, lector=None) -> list[dict]:
     """Motivos sin cupo: una sola lectura de recibos para toda la evaluación.
 
     La usan `lanzables` y `_tiene_demanda`; sin `puede_lanzar`, sin recursión.
     El índice se comparte con `estado_derivado` (vía `_filas_status`) y se pasa
-    explícito a `_integrados_en_linea` y a `siguiente_parte`.
+    explícito a `_integrados_en_linea` y a `siguiente_parte`. Con `lector` (o el
+    memo vigente del refresco) ninguna fuente se abre dos veces.
     """
+    from dw import estado as motor  # perezoso: el memo vive en el motor
     from dw.nucleo import IndiceRecibos  # perezoso: dw.nucleo no importa lanzables
     from status import con_indice_recibos  # perezoso: status importa cierre_auto
 
-    indice = IndiceRecibos(os.path.join(gestion, "inbox"))
-    with con_indice_recibos(indice):
-        return _evaluar_con_indice(gestion, indice)
+    with motor.refresco(gestion, lector) as memo:
+        indice = IndiceRecibos(os.path.join(gestion, "inbox"))
+        with con_indice_recibos(indice):
+            return _evaluar_con_indice(gestion, indice, memo)
 
 
-def _evaluar_con_indice(gestion: str, indice) -> list[dict]:
+def _evaluar_con_indice(gestion: str, indice, lector=None) -> list[dict]:
     """El cuerpo de `_evaluar_sin_cupo` sobre el índice ya construido."""
+    from dw import estado as motor  # perezoso: el memo vive en el motor
     from inbox import (_empieza, _estado, _filas_status, _lineas_abiertas,
                        mailboxes, pedido_abierto)  # perezoso: inbox importa lanzables
     from pr_watch import pedidos_vivos_por_linea  # perezoso: pr_watch importa inbox, que importa lanzables
+    from status import con_indice_recibos  # perezoso: el índice ya está construido
+    memo = lector if lector is not None else motor._AMBITO.get()
+    if memo is None or not motor._igual_ruta(getattr(memo, "gestion", ""), gestion):
+        memo = None  # sin memo: camino de hoy; lo habitual es venir con refresco
     root = os.path.join(gestion, "inbox")
     registros = indice.lanzamientos  # una sola lectura del log para toda la pasada
-    filas = _filas_status(gestion)
+    with con_indice_recibos(indice):
+        filas = memo.filas_status(gestion) if memo is not None else _filas_status(gestion)
     repo, topes = _topes_de(gestion)
     registros_linea = _registros_por_linea(gestion)
-    lineas_abiertas = _lineas_abiertas(root)
+    lineas_abiertas = memo.lineas(root) if memo is not None else _lineas_abiertas(root)
     # PREDECESOR-EN-LINEA: `cerrados` no se amplía con todas las líneas abiertas;
     # el candidato suma solo los integrados de SU línea al filtrar dependencias.
     por_ticket, cerrados = _lanzables_y_oportunidades_datos(filas, root, indice=indice)
@@ -575,27 +597,31 @@ def _evaluar_con_indice(gestion: str, indice) -> list[dict]:
     return resultado
 
 
-def lanzables(gestion: str, *, avisar: bool = False) -> list[dict]:
+def lanzables(gestion: str, *, avisar: bool = False, lector=None) -> list[dict]:
     """Única lista: evalúa sin cupo y aplica el cupo como último filtro.
 
     `avisar=True` lo pide el lanzador: avisa los hitos cumplidos al encolar.
+    Con `lector` (o sin él: se abre el memo del refresco) cada fuente se lee
+    una vez, incluido el conteo del cupo.
     """
+    from dw import estado as motor  # perezoso: el memo vive en el motor
     from wake_nucleo import MAX_GLOBAL, puede_lanzar  # perezoso: el tope vive en el núcleo
-    puede, razon = puede_lanzar(gestion, tope=MAX_GLOBAL)
-    motivo = None if puede else ("sin cupo" if razon.startswith("sin cupo") else razon)
-    resultado = _evaluar_sin_cupo(gestion)
-    if motivo is not None:
-        for fila in resultado:
-            if fila["motivo"] is None:
-                fila["motivo"] = motivo
-                fila["avisar"], fila["cumplidas"] = None, []
-    if avisar:  # el lanzador: aviso durable una sola vez por ticket y condición
-        for fila in resultado:
-            try:
-                _avisar_cumplidas(os.path.join(gestion, "inbox"), fila)
-            except Exception as exc:  # un aviso roto no corta la lista
-                print(f"aviso {fila['ticket']}: {exc}", file=sys.stderr)
-    return resultado
+    with motor.refresco(gestion, lector) as memo:
+        puede, razon = puede_lanzar(gestion, tope=MAX_GLOBAL)
+        motivo = None if puede else ("sin cupo" if razon.startswith("sin cupo") else razon)
+        resultado = _evaluar_sin_cupo(gestion, memo)
+        if motivo is not None:
+            for fila in resultado:
+                if fila["motivo"] is None:
+                    fila["motivo"] = motivo
+                    fila["avisar"], fila["cumplidas"] = None, []
+        if avisar:  # el lanzador: aviso durable una sola vez por ticket y condición
+            for fila in resultado:
+                try:
+                    _avisar_cumplidas(os.path.join(gestion, "inbox"), fila)
+                except Exception as exc:  # un aviso roto no corta la lista
+                    print(f"aviso {fila['ticket']}: {exc}", file=sys.stderr)
+        return resultado
 
 
 def _pm_de_lane(lane: str, pms: list[str]) -> str | None:
@@ -615,29 +641,41 @@ def _pm_de_lane(lane: str, pms: list[str]) -> str | None:
     return None
 
 
-def _entregas_abiertas(root: str) -> list[tuple[str, str, dict, str | None, str | None]]:
+def _entregas_abiertas(root: str, lector=None) -> list[tuple[str, str, dict, str | None, str | None]]:
     """(id, ruta, recibo, pm, ticket) de cada recibo no final de la cola.
 
     El pm y el ticket salen del lanzamiento en el log de la cola (unica fuente).
+    Con `lector` las dueñas salen del memo del refresco, sin releer líneas.
     """
     from dw.nucleo import FINAL, launch_records, recibos as leer_recibos
     from inbox import _linea_activa
     registros = {e.get("id"): e for e in launch_records(root)}
 
+    memo = lector
+    if memo is None:
+        from dw import estado as motor  # perezoso: el memo vive en el motor
+        memo = motor._AMBITO.get()
+        if memo is not None and not motor._igual_ruta(getattr(memo, "root", ""), root):
+            memo = None
     duenas: dict[str, str] = {}
-    try:
-        rutas = sorted(glob.glob(os.path.join(root, ".lineas", "*.json")))
-    except OSError:
-        rutas = []
-    for path in rutas:
+    if memo is not None:
+        for datos in memo.lineas(root):
+            if datos.get("linea") and datos.get("pm"):
+                duenas[datos["linea"]] = datos["pm"]
+    else:
         try:
-            with open(path, encoding="utf-8") as f:
-                datos = json.load(f)
-        except (OSError, ValueError):
-            continue
-        if (isinstance(datos, dict) and _linea_activa(datos)
-                and datos.get("linea") and datos.get("pm")):
-            duenas[datos["linea"]] = datos["pm"]
+            rutas = sorted(glob.glob(os.path.join(root, ".lineas", "*.json")))
+        except OSError:
+            rutas = []
+        for path in rutas:
+            try:
+                with open(path, encoding="utf-8") as f:
+                    datos = json.load(f)
+            except (OSError, ValueError):
+                continue
+            if (isinstance(datos, dict) and _linea_activa(datos)
+                    and datos.get("linea") and datos.get("pm")):
+                duenas[datos["linea"]] = datos["pm"]
     abiertas = []
     for pid, datos, path in leer_recibos(root):
         if datos.get("status") in FINAL:
