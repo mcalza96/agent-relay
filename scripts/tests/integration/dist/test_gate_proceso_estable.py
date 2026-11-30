@@ -14,6 +14,7 @@ Rojo sobre el main de hoy:
 1 y 2 son de integración (git real y procesos reales); 3 es unitario con doble
 de `Popen`. Sin sets ocultos, sin login y sin suite completa.
 """
+import contextlib
 import json
 import os
 import subprocess
@@ -236,6 +237,92 @@ sys.stderr.write("causa-del-hijo: modulo roto\\n")
         self.assertEqual(fila["estado"], "interrumpido")
         self.assertIn(gate_cola.SIN_VEREDICTO, fila["detalle"])
         self.assertIn(logs[0].name, fila["detalle"])
+
+
+@integracion
+@lento("hijo real que escribe veredicto y sale rc 0: sin suite ni reintentos")
+class VeredictoEscritoTest(_Base):
+    """VEREDICTO-PERDIDO R1: un hijo que dejó veredicto no es «interrumpido».
+
+    G-1650/G-1652/G-1654 terminaron `interrumpido` aunque la fila traía el
+    veredicto: el drenador leyó antes de que existiera (o en una copia sin él).
+    El doble es un proceso real, sin la suite, que fija `inicio_ts`, escribe el
+    veredicto `ok` y sale rc 0. `_veredicto_hijo` se fuerza a None para
+    reproducir esa lectura temprana: la fila, bajo `_bloqueo`, debe mandar.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.ses = self.sesion()
+        self.hijo = Path(self.tmp.name) / "hijo_veredicto.py"
+        self.hijo.write_text('''\
+import json, os, sys, time
+ruta = os.path.join(sys.argv[2], ".sesiones", "gate-cola.jsonl")
+
+def volcar(filas):
+    with open(ruta, "w") as f:
+        f.write("".join(json.dumps(x) + "\\n" for x in filas))
+
+with open(ruta) as f:
+    filas = [json.loads(l) for l in f.read().splitlines() if l.strip()]
+for fila in filas:
+    if fila["id"] == sys.argv[3]:
+        fila["inicio_ts"] = time.time()
+volcar(filas)
+sys.stderr.write("causa-del-hijo: veredicto escrito\\n")
+time.sleep(0.05)
+with open(ruta) as f:
+    filas = [json.loads(l) for l in f.read().splitlines() if l.strip()]
+for fila in filas:
+    if fila["id"] == sys.argv[3]:
+        fila["veredicto"] = {"estado": "ok", "detalle": "", "ts": time.time()}
+volcar(filas)
+''', encoding="utf-8")
+
+    def _avanzar(self, terminar=None):
+        pedido = self.encolo()
+        parches = [
+            mock.patch.object(gate_cola, "__file__", str(self.hijo)),
+            mock.patch.object(gate_cola, "_HEAD_SKILL_IMPORT", None),
+            mock.patch.object(gate_cola, "_head_skill_instalada", lambda: None),
+            mock.patch.object(gate_cola, "_veredicto_hijo", return_value=None),
+        ]
+        if terminar is not None:
+            parches.append(mock.patch.object(gate_cola, "_terminar", terminar))
+        with contextlib.ExitStack() as pila:
+            for parche in parches:
+                pila.enter_context(parche)
+            hechos = gate_cola.avanzar(self.gest)
+        fila = next(p for p in gate_cola._leer(self.gest) if p["id"] == pedido["id"])
+        return pedido, hechos, fila
+
+    def test_veredicto_de_la_fila_gana_a_la_lectura_sin_candado(self):
+        pedido, hechos, fila = self._avanzar()
+        self.assertEqual(hechos, [(pedido["id"], "ok")], hechos)
+        self.assertEqual(fila["estado"], "ok", fila)
+        self.assertNotIn(gate_cola.SIN_VEREDICTO, fila.get("detalle") or "", fila)
+        logs = list((self.ses / "gate-logs").glob("*.log"))
+        self.assertEqual(len(logs), 1, logs)
+        self.assertIn("causa-del-hijo: veredicto escrito", logs[0].read_text(encoding="utf-8"))
+
+    def test_el_terminar_anterior_si_daba_interrumpido_con_el_mismo_hijo(self):
+        """Reproducción: sin la lectura de la fila, el doble termina interrumpido."""
+        def anterior(gestion, pedido_id, estado, extra=None):
+            with gate_cola._bloqueo(gestion):
+                pedidos = gate_cola._leer(gestion)
+                for fila in pedidos:
+                    if fila.get("id") == pedido_id:
+                        if estado == "error" and gate_cola.SIN_VEREDICTO in ((extra or {}).get("detalle") or ""):
+                            estado = "interrumpido"
+                        fila["estado"], fila["fin"] = estado, gate_cola._ahora_iso()
+                        if extra:
+                            fila.update(extra)
+                gate_cola._escribir(gestion, pedidos)
+
+        pedido, hechos, fila = self._avanzar(anterior)
+        self.assertEqual(hechos, [(pedido["id"], "error")], hechos)
+        self.assertEqual(fila["estado"], "interrumpido", fila)
+        self.assertEqual(fila["veredicto"]["estado"], "ok", fila)
 
 
 class FailOpenTest(unittest.TestCase):
