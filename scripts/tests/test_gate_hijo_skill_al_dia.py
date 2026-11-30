@@ -24,7 +24,7 @@ import harness  # noqa: E402
 import install  # noqa: E402
 import skill_al_dia  # noqa: E402
 import umbrales  # noqa: E402
-from test_gate_cola import ColaBase  # noqa: E402
+from unit.gate.test_gate_cola import ColaBase  # noqa: E402
 
 A, B = "a" * 40, "b" * 40
 _CORRER_HIJO = gate_cola._correr_hijo  # ColaBase lo dobla: guardo el real
