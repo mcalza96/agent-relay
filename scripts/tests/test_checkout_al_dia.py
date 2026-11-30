@@ -129,10 +129,13 @@ class CheckoutAlDiaTest(unittest.TestCase):
 
     # -- candado 2: cambio con seguimiento -> no se toca + aviso -------------
 
-    def test_cambio_con_seguimiento_no_se_toca_y_deja_aviso_sin_buzon(self):
+    def test_cambio_con_seguimiento_no_se_toca_y_avisa_una_vez(self):
         remoto = self._subir_commit("del remoto")
         self._escribir("app.txt", "cambio local\n", anexar=True)
-        with mock.patch.object(barrido.inbox, "send") as enviar:
+        enviados = []
+        with mock.patch.object(
+                barrido.ruteo, "enviar",
+                side_effect=lambda root, clase, de, texto: enviados.append((clase, de, texto))) as enviar:
             salidas = self._pasada()
         self.assertEqual(self.head(), self.base_sha)
         self.assertNotEqual(self.head(), remoto)
@@ -140,7 +143,9 @@ class CheckoutAlDiaTest(unittest.TestCase):
         self.assertEqual(len(avisos), 1, salidas)
         self.assertIn("cambios", avisos[0])
         self.assertIn("checkout", avisos[0])
-        enviar.assert_not_called()  # aviso al log/panel, nunca a buzones por pasada
+        enviar.assert_called_once()
+        self.assertEqual(enviados[0][:2], ("decision", "barrido"))
+        self.assertIn("trabado", enviados[0][2])
 
     # -- candado 3: sin seguimiento sin choque -> avanza igual --------------
 
@@ -174,10 +179,85 @@ class CheckoutAlDiaTest(unittest.TestCase):
         local = self._commit_local("local\n")
         self._subir_commit_desde_clon()
 
-        avisos = self._avisos(self._pasada())
+        enviados = []
+        with mock.patch.object(
+                barrido.ruteo, "enviar",
+                side_effect=lambda root, clase, de, texto: enviados.append((clase, de, texto))):
+            avisos = self._avisos(self._pasada())
         self.assertEqual(self.head(), local)
         self.assertEqual(len(avisos), 1, avisos)
         self.assertIn("diverge", avisos[0])
+        self.assertEqual(len(enviados), 1, enviados)
+        self.assertIn("diverge", enviados[0][2])
+        self.assertIn("commits detrás de origin/main", enviados[0][2])
+
+    # -- CHECKOUT-TRABADO-AVISA: dedup por causa y borrado de marca -----------
+
+    def _staged(self, texto):
+        self._escribir("app.txt", texto + "\n", anexar=True)
+        self.git(self.proj, "add", "app.txt")
+
+    def _reset(self):
+        self.git(self.proj, "reset", "--hard", "-q", self.base_sha)
+
+    def _cached(self):
+        return self.git(self.proj, "diff", "--cached")
+
+    def test_trabado_avisa_una_vez_y_la_segunda_pasada_no_repite(self):
+        remoto = self._subir_commit("del remoto")
+        self._staged("cambio staged")
+        antes = self._cached()
+        enviados = []
+        with mock.patch.object(
+                barrido.ruteo, "enviar",
+                side_effect=lambda root, clase, de, texto: enviados.append((clase, de, texto))):
+            primera = self._pasada()
+            segunda = self._pasada()
+
+        self.assertEqual(len(enviados), 1, enviados)
+        clase, de, texto = enviados[0]
+        self.assertEqual((clase, de), ("decision", "barrido"))
+        self.assertTrue(texto.startswith("[decisión]"), texto)
+        self.assertIn(self.proj, texto)
+        self.assertIn("trabado", texto)
+        self.assertIn("commits detrás de origin/main", texto)
+        self.assertIn("git diff / git diff --cached", texto)
+        self.assertIn("respáldalos y sincroniza; nunca stash", texto)
+        self.assertEqual(len(self._avisos(primera)), 1, primera)  # línea del log se conserva
+        self.assertEqual(len(self._avisos(segunda)), 1, segunda)
+        self.assertEqual(self.head(), self.base_sha)
+        self.assertNotEqual(self.head(), remoto)
+        self.assertEqual(self._cached(), antes)
+        self.assertTrue(os.path.isfile(os.path.join(self.root, barrido._CHECKOUT_AVISO)))
+
+    def test_causa_cambia_reavisa(self):
+        self._subir_commit("del remoto")
+        self._staged("cambio staged")
+        enviados = []
+        with mock.patch.object(
+                barrido.ruteo, "enviar",
+                side_effect=lambda root, clase, de, texto: enviados.append((clase, de, texto))):
+            self._pasada()
+            self._reset()
+            self._commit_local("local\n")
+            self._subir_commit_desde_clon()
+            self._pasada()
+        self.assertEqual(len(enviados), 2, enviados)
+        self.assertIn("cambios", enviados[0][2])
+        self.assertIn("diverge", enviados[1][2])
+
+    def test_checkout_limpio_avanza_y_borra_la_marca(self):
+        remoto = self._subir_commit("del remoto")
+        self._staged("cambio staged")
+        marca = os.path.join(self.root, barrido._CHECKOUT_AVISO)
+        with mock.patch.object(barrido.ruteo, "enviar", return_value=None):
+            self._pasada()
+        self.assertTrue(os.path.isfile(marca))
+
+        self._reset()
+        self.assertEqual(self._pasada(), [])
+        self.assertFalse(os.path.exists(marca))
+        self.assertEqual(self.head(), remoto)
 
     # -- enganche: corre en la misma pasada que sincroniza la skill ---------
 

@@ -613,12 +613,7 @@ def depende(raiz: str, ticket: str, deps: str) -> str:
 
 def alta(raiz: str, ticket: str, titulo: str, pm: str, depende: str = "—",
          hoy: str | None = None) -> str:
-    """Agrega una fila `pending` al STATUS de la épica del ticket, con commit.
-
-    El ticket debe existir en `epic-*/tickets/<ID>.md`; el ID no puede tener fila
-    en ningún STATUS. Escribe por el mismo camino atómico de `marcar`: si otro
-    proceso tocó el tablero, relee y reintenta en vez de perder su fila.
-    """
+    """Alta `pending` del ticket en su STATUS: único, sin fila y camino atómico."""
     if not TICKET_RE.fullmatch(ticket):
         raise ValueError(f"{ticket}: ID de ticket inválido")
     if CELDA.search(titulo):
@@ -632,6 +627,11 @@ def alta(raiz: str, ticket: str, titulo: str, pm: str, depende: str = "—",
     if len(rutas) > 1:
         raise ValueError(f"{ticket}: ticket duplicado en {', '.join(rutas)}")
     ruta = os.path.join(os.path.dirname(os.path.dirname(rutas[0])), "STATUS.md")
+    import focus, roles  # perezoso: focus importa status de forma opcional
+    if errores := focus.errores_cabecera(focus.read(rutas[0]) or ""):
+        raise ValueError(f"{ticket}: cabecera de clase inválida ({'; '.join(errores)}). "
+                         f"Escribe en líneas propias tras el título:\n\n# {titulo}\n\n"
+                         f"clase: bug\nclase-validada: {roles.buzones_del_rol()[0]}\n")
     hoy = hoy or datetime.date.today().isoformat()
     fila = (f"| {ticket} {titulo} | {pm.strip()} | {depende or '—'} | pending {hoy} "
             f"| — | {os.path.relpath(rutas[0], gr)} | {hoy} |")

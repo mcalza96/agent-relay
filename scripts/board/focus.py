@@ -399,6 +399,15 @@ def _cabecera_ticket(text: str) -> tuple[dict[str, str], list[str]]:
     return campos, flags
 
 
+def errores_cabecera(texto: str) -> list[str]:
+    """Errores de la cabecera de clase de un ticket, sin copiar el regex.
+
+    Único acceso público: `check` y `alta` ven los mismos errores que
+    `clase_ticket` usa para degradar a `mejora`.
+    """
+    return _cabecera_ticket(texto)[1]
+
+
 def clase_ticket(path: str | os.PathLike | None) -> str:
     """Solo un ticket con cabecera válida y validación del PO tiene clase bug."""
     texto = read(path) if path is not None else None

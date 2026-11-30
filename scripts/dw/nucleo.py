@@ -518,7 +518,20 @@ def _commit(project: str, value: str) -> str:
 
 def _ruta_ticket(entry: dict) -> Path | None:
     ticket = entry.get("ticket") or entry["id"].split("--")[0]
-    return next(iter(sorted(Path(entry["gestion"]).glob(f"*/tickets/{ticket}.md"))), None)
+    gestion = entry.get("gestion")
+    if not gestion:
+        return None
+    return next(iter(sorted(Path(gestion).glob(f"*/tickets/{ticket}.md"))), None)
+
+
+def clase_del_pedido(entry: dict) -> str:
+    """Única primitiva de la clase de un pedido: la del ticket, o `mejora`.
+
+    La entrega y el merge la usan para encolar: un mismo pedido no puede tener
+    dos clases según quién lo encole.
+    """
+    import focus  # perezoso: focus no importa el núcleo al cargarse
+    return focus.clase_ticket(_ruta_ticket(entry))
 
 
 def _reporte(entry: dict) -> Path | None:

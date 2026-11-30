@@ -268,6 +268,8 @@ with open(entrada, encoding="utf-8") as f:
 cargador = unittest.TestLoader()
 grupos = []
 for trabajo in trabajos:
+    if trabajo.get("raiz") and trabajo["raiz"] not in sys.path:
+        sys.path.append(trabajo["raiz"])
     modulo = importlib.import_module(trabajo["modulo"])
     if trabajo.get("clases"):
         for clase in trabajo["clases"]:
@@ -323,6 +325,26 @@ def _directorio_tests(resto: list) -> str:
         if arg.endswith(".py"):
             return os.path.dirname(arg) or "."
     return "."
+
+
+def _paquete_raiz(archivo: str) -> str:
+    """Directorio del paquete más alto que contiene a `archivo` (su carpeta si no hay paquete)."""
+    actual = os.path.dirname(os.path.abspath(archivo))
+    while os.path.isfile(os.path.join(os.path.dirname(actual), "__init__.py")):
+        actual = os.path.dirname(actual)
+    return actual
+
+
+def _raiz_import(modulo: str) -> str:
+    """Directorio desde el que `modulo` se importa con el mismo nombre que en el padre.
+
+    El padre puede cargar por nombre (`integration.core.test_x`) o por ruta
+    (`test_x`, plano): el hijo necesita esa misma raíz en `sys.path`.
+    """
+    raiz = os.path.dirname(os.path.abspath(sys.modules[modulo].__file__))
+    for _ in range(modulo.count(".")):
+        raiz = os.path.dirname(raiz)
+    return raiz
 
 
 def _estimar(modulo: str, clases, medianas: dict) -> float:
@@ -401,14 +423,10 @@ def correr(resto: list, junit: str, n: int) -> int:
         return 5
 
     directorio = _directorio_tests(resto)
-    if not (args and args[0] == "discover") and not any(a.endswith(".py") for a in args):
-        # Con nombres, el directorio es el del módulo cargado: el hijo importa lo mismo.
-        # El directorio de tests es la raíz del nombre punteado, no la carpeta del módulo:
-        # `integration.core.test_x` vive dos niveles bajo `scripts/tests` (PARALELO-ANIDADO).
-        modulo = type(casos[0]).__module__
-        directorio = os.path.abspath(sys.modules[modulo].__file__)
-        for _ in range(modulo.count(".") + 1):
-            directorio = os.path.dirname(directorio)
+    if not (args and args[0] == "discover"):
+        # Con nombres o rutas, el directorio de tests es el paquete más alto que
+        # contiene al primer módulo, no su carpeta (PARALELO-RUTAS).
+        directorio = _paquete_raiz(sys.modules[type(casos[0]).__module__].__file__)
     dir_scripts = os.path.dirname(os.path.abspath(directorio))
     nucleo_dir = os.path.dirname(os.path.abspath(__file__))
     medianas = _medianas_duraciones(_ruta_duraciones())
@@ -420,10 +438,10 @@ def correr(resto: list, junit: str, n: int) -> int:
         # El módulo gigante se reparte por clase cuando no cabe en un worker.
         if peso and peso > peso_total / n and len(clases) > 1:
             for clase in clases:
-                unidades.append(({"modulo": modulo, "clases": [clase]},
+                unidades.append(({"modulo": modulo, "clases": [clase], "raiz": _raiz_import(modulo)},
                                  _estimar(modulo, [clase], medianas)))
         else:
-            unidades.append(({"modulo": modulo, "clases": None}, peso))
+            unidades.append(({"modulo": modulo, "clases": None, "raiz": _raiz_import(modulo)}, peso))
     grupos = _repartir_lpt(unidades, n)
     print(f"[paralelo] {n} intérpretes, {len(casos)} casos, {len(unidades)} trabajos")
 
