@@ -106,7 +106,14 @@ class RelevoPrSinDescarteTest(unittest.TestCase):
              mock.patch.object(dw_registro, 'git', return_value=''), \
              mock.patch.object(dw_registro, '_commit', return_value=HEAD), \
              mock.patch.object(dw_registro, '_integrated', return_value=None):
-            observado = dw_registro._pr_registration(entrada, datos, 2)
+            try:
+                observado = dw_registro._pr_registration(entrada, datos, 2)
+            except ValueError as exc:
+                # Sobre la base sin el fix, la guarda vieja rechaza el relevo #2
+                # con ValueError fuera de una aserción (ERROR de carga). Aquí se
+                # convierte en FAIL por aserción: el gate solo acepta rojo legítimo
+                # si el test falla por aserción, no si revienta.
+                self.fail(f"sin el relevo #2 con el mismo head, _pr_registration rechazó: {exc}")
 
         self.assertEqual(observado['pr_head'], HEAD)
         self.assertEqual(observado['pr_reemplazado'], 1)
