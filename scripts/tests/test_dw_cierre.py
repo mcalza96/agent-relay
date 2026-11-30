@@ -93,7 +93,7 @@ class DevWorktreeCierreTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         dw_cierre.mergear(str(self.root), e['id'], None, str(self.database))  # reintento idempotente
         self.assertEqual(self.main_remoto(), integrada)  # sin segundo merge
         self.assertEqual(sum('T-1 integrado' in a.text for a in inbox.messages(str(self.root), 'PM-test')), 1)
-        self.skill.assert_not_called()  # ya mergeado: no repite el post
+        self.skill.assert_called_once()  # punto 6: ya_mergeada también instala la skill
         self.assertFalse(Path(e['directory']).exists())
 
     def test_mergear_trae_el_merge_commit_remoto_antes_de_cerrar(self):
