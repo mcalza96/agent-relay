@@ -145,7 +145,8 @@ class MotorRevisarTest(unittest.TestCase):
 
     def test_un_solo_juez(self):
         raiz = Path(__file__).resolve().parents[3]
-        rutas = sorted((raiz / "dw").glob("*.py")) + sorted(raiz.glob("*.py"))
+        rutas = (sorted((raiz / "dw").glob("*.py"))
+                 + sorted((raiz / "worktree").glob("*.py")) + sorted(raiz.glob("*.py")))
         halladas = []
         for ruta in rutas:
             arbol = ast.parse(ruta.read_text())
@@ -157,8 +158,8 @@ class MotorRevisarTest(unittest.TestCase):
                 if nombre == "faltantes":
                     halladas.append((ruta.name, nodo.lineno))
         self.assertEqual(len(halladas), 1, halladas)
-        self.assertEqual(halladas[0][0], "aprobaciones.py")
-        exigir = next(n for n in ast.walk(ast.parse((raiz / "dw/aprobaciones.py").read_text()))
+        self.assertEqual(halladas[0][0], "approvals.py")
+        exigir = next(n for n in ast.walk(ast.parse((raiz / "worktree/approvals.py").read_text()))
                       if isinstance(n, ast.FunctionDef) and n.name == "exigir")
         self.assertTrue(exigir.lineno <= halladas[0][1] <= exigir.end_lineno)
 

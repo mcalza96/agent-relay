@@ -68,7 +68,7 @@ class TransicionUnicaTest(unittest.TestCase):
         """Candado estático: recorre `scripts/` (sin tests) buscando escritores."""
         encontrados = []
         for py in sorted(SCRIPTS.rglob("*.py")):
-            if "tests" in py.parts or py.name in ("transicion.py", "inbox.py"):
+            if "tests" in py.parts or py.name in ("transition.py", "inbox.py"):
                 continue
             fuente = py.read_text(encoding="utf-8")
             if not any(s in fuente for s in ("write_request", ".delivery", "receipt(")):

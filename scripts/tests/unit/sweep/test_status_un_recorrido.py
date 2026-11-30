@@ -33,8 +33,8 @@ FILES = (
     script("status"), script("cierre_auto"), "scripts/inbox.py",
     str(script("vigilar")), "scripts/wake_nucleo.py", "scripts/observe/dream_board.py",
     "scripts/observe/compare_harness.py", "scripts/observe/dream.py", script("lanzar"),
-    "scripts/dw/nucleo.py", "scripts/dw/entrega.py", "scripts/dw/lineas.py",
-    "scripts/dw/registro.py", "adapters/opencode/wake.py",
+    "scripts/worktree/state.py", "scripts/worktree/delivery.py", "scripts/worktree/lines.py",
+    "scripts/worktree/register.py", "adapters/opencode/wake.py",
 )
 
 

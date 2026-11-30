@@ -254,7 +254,7 @@ class MotorRegistrarTest(unittest.TestCase):
                     for ruta in SCRIPTS.rglob("*.py")
                     if "tests" not in ruta.parts
                     and patron.search(ruta.read_text(encoding="utf-8"))]
-        self.assertEqual(hallados, ["dw/abrir_pr.py"])
+        self.assertEqual(hallados, ["worktree/open_pr.py"])
 
 
 if __name__ == "__main__":

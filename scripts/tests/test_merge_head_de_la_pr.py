@@ -157,7 +157,8 @@ class MergeHeadDeLaPrTest(Base):
 
     def test_un_solo_resolvedor_del_head(self):
         raiz = Path(__file__).resolve().parents[1]
-        rutas = sorted((raiz / "dw").glob("*.py")) + sorted(raiz.glob("*.py"))
+        rutas = (sorted((raiz / "dw").glob("*.py"))
+                 + sorted((raiz / "worktree").glob("*.py")) + sorted(raiz.glob("*.py")))
 
         def nombre(llamada):
             return (llamada.func.id if isinstance(llamada.func, ast.Name)
@@ -174,15 +175,15 @@ class MergeHeadDeLaPrTest(Base):
                              for n in ast.walk(arbol)
                              if isinstance(n, ast.FunctionDef) and n.name == "head_de_pr"]
         self.assertEqual(len(definiciones), 1, definiciones)
-        self.assertEqual(definiciones[0][0], "dw/registro.py")
+        self.assertEqual(definiciones[0][0], "worktree/register.py")
 
-        arbol_ap = ast.parse((raiz / "dw" / "aprobaciones.py").read_text(encoding="utf-8"))
+        arbol_ap = ast.parse((raiz / "worktree/approvals.py").read_text(encoding="utf-8"))
         for funcion in ("merge_si_cumple", "exigir"):
             nodo = next(n for n in arbol_ap.body
                         if isinstance(n, ast.FunctionDef) and n.name == funcion)
             self.assertTrue(llamadas(nodo, "head_de_pr"), funcion)
 
-        for archivo in ("dw/revision.py", "dw/registro.py"):
+        for archivo in ("worktree/review.py", "worktree/register.py"):
             found = llamadas(ast.parse((raiz / archivo).read_text(encoding="utf-8")),
                              "merge_si_cumple")
             self.assertTrue(found, archivo)

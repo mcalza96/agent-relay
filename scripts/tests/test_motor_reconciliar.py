@@ -164,7 +164,7 @@ class MotorReconciliarTest(unittest.TestCase):
             self.assertEqual(hallados, [], f"{modulo} sigue en {hallados}")
 
     def test_cierra_sin_el_adapter(self):
-        fuente = (SCRIPTS / "dw" / "motor_reconciliar.py").read_text(encoding="utf-8")
+        fuente = (SCRIPTS / "worktree/engine_reconcile.py").read_text(encoding="utf-8")
         self.assertNotIn("adapters", fuente)
         antes = {m for m in sys.modules if m.startswith("adapters")}
         self._recibo(PID, pr_head=SHA)
@@ -181,7 +181,7 @@ class MotorReconciliarTest(unittest.TestCase):
         self.assertEqual(self._leer(PID)["status"], "closed")
 
     def test_solo_el_chokepoint_escribe_el_status(self):
-        fuente = (SCRIPTS / "dw" / "motor_reconciliar.py").read_text(encoding="utf-8")
+        fuente = (SCRIPTS / "worktree/engine_reconcile.py").read_text(encoding="utf-8")
         for prohibido in ("transicionar", "escribir_estado", "write_request", "inbox"):
             self.assertNotIn(prohibido, fuente)
         self.assertIn("cierre.close(root,", fuente)
@@ -193,7 +193,7 @@ class MotorReconciliarTest(unittest.TestCase):
         self.assertGreater(modulo.ORDEN, 10)
         for nombre in ("opencode", "codex", "claude"):
             self.assertNotIn(nombre,
-                             (SCRIPTS / "dw" / "motor_reconciliar.py").read_text().lower())
+                             (SCRIPTS / "worktree/engine_reconcile.py").read_text().lower())
 
 
 if __name__ == "__main__":

@@ -42,13 +42,14 @@ class FronteraCeroCierreTest(unittest.TestCase):
         """R1: `"adapters"` como componente de ruta del núcleo, sin `adapters/`."""
         with tempfile.TemporaryDirectory() as tmp:
             raiz = _arbol(Path(tmp))
-            nucleo = raiz.parent / "scripts" / "nucleo.py"
+            nucleo = raiz.parent / "scripts" / "worktree" / "state.py"
+            nucleo.parent.mkdir(parents=True, exist_ok=True)
             nucleo.write_text(
                 'import os\n'
                 'RUTA = os.path.join(os.path.dirname(__file__), "adapters", "x")\n',
                 encoding="utf-8")
             v = frontera.violaciones(raiz.parent)
-            self.assertIn(("R1", "scripts/nucleo.py", "adapters"), v)
+            self.assertIn(("R1", "scripts/worktree/state.py", "adapters"), v)
 
     def test_r3_ve_la_carga_por_ruta_de_un_modulo_del_nucleo(self):
         """R3: el adapter no carga `scripts/archivo_sesiones.py` por ruta."""

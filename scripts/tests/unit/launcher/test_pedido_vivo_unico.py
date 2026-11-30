@@ -160,7 +160,7 @@ class PedidoVivoUnicoTest(unittest.TestCase):
         import ast
         from pathlib import Path
         raiz = Path(__file__).resolve().parents[3]
-        fuente = (raiz / "pr_watch.py").read_text(encoding="utf-8")
+        fuente = (raiz / "worktree/pr_watch.py").read_text(encoding="utf-8")
         lineas = fuente.splitlines()
         func = next(n for n in ast.walk(ast.parse(fuente))
                     if isinstance(n, ast.FunctionDef)

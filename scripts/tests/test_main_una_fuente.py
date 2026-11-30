@@ -111,7 +111,7 @@ class Candado(unittest.TestCase):
             self.assertEqual(grafias_en(ruta), [])
 
     def test_sin_alias_local_en_cierre(self):
-        texto = (SCRIPTS / "dw" / "cierre.py").read_text(encoding="utf-8")
+        texto = (SCRIPTS / "worktree/close.py").read_text(encoding="utf-8")
         self.assertNotIn("con_local", texto)
 
 

@@ -36,9 +36,9 @@ AHORA = datetime.datetime(2026, 11, 24, 16, 0, 0,
 # (fuente, etapa) -> (archivo del productor, función que escribe, marca en el código).
 # `None` en etapa = la fuente completa, no una etapa particular.
 PRODUCTORES = {
-    ("gates", None): ("dw/origen.py", "_registrar_gate", "_puerta.GATES"),
+    ("gates", None): ("worktree/origin.py", "_registrar_gate", "_puerta.GATES"),
     ("gates", "fusionado"): ("dw/gate.py", "gate", "_registrar_gate"),
-    ("gates", "entrega"): ("dw/entrega.py", "deliver", 'etapa="entrega"'),
+    ("gates", "entrega"): ("worktree/delivery.py", "deliver", 'etapa="entrega"'),
     ("gates", "rojo-sin-fix"): ("dw/gate.py", "_fila_rojo", '"rojo-sin-fix"'),
     ("gates", "mergear-total"): ("dw/gate.py", "_registrar_total", '"mergear-total"'),
     ("metricas", None): (script("archivo_sesiones"), "archivar", '"metricas.jsonl"'),

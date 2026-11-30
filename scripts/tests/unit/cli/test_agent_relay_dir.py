@@ -233,7 +233,7 @@ class AgentRelayDirTest(unittest.TestCase):
         self.assertIn(stub, inst.install(p, check=True))
 
     def test_candado_6_un_solo_punto_de_comparacion(self):
-        for relativo in (script("install"), "dw/entrega.py"):
+        for relativo in (script("install"), "worktree/delivery.py"):
             texto = (_SCRIPTS / relativo).read_text(encoding="utf-8")
             self.assertNotIn("old == content", texto, relativo)
             self.assertNotIn("!= expected.strip()", texto, relativo)

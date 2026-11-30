@@ -76,7 +76,7 @@ class SeleccionEnLoteTest(unittest.TestCase):
         self.assertLessEqual(len(procesos), 3)
 
     def test_cambio_en_dw_entrega_elige_from_dw_import_entrega(self):
-        arbol = {"scripts/dw/entrega.py": "VALOR = 1\n",
+        arbol = {"scripts/worktree/delivery.py": "VALOR = 1\n",
                  "scripts/tests/test_solo.py": "from dw import entrega\n",
                  "scripts/tests/test_otro.py": "import unittest\n"}
         falso_run, procesos = _git_doble(arbol, "scripts/dw/entrega.py\n")

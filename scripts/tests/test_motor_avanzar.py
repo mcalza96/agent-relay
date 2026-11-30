@@ -177,7 +177,7 @@ class MotorAvanzarTest(unittest.TestCase):
             suelto.assert_called_once_with("motor", self.root)
 
     def test_el_motor_usa_la_primitiva(self):
-        fuente = (SCRIPTS / "motor.py").read_text(encoding="utf-8")
+        fuente = (SCRIPTS / "worktree/engine.py").read_text(encoding="utf-8")
         for prohibido in ("subprocess", "Popen", "launchctl", "time.sleep"):
             self.assertNotIn(prohibido, fuente)
         self.assertIn("consumidor.correr", fuente)
@@ -207,7 +207,7 @@ class MotorDescubreReglasTest(unittest.TestCase):
         self.assertIn("dw.motor_integrar", [m.__name__ for m in motor.reglas()])
 
     def test_ningun_nombre_de_harness_en_el_motor(self):
-        for ruta in (SCRIPTS / "motor.py", SCRIPTS / "dw" / "motor_integrar.py"):
+        for ruta in (SCRIPTS / "worktree/engine.py", SCRIPTS / "worktree/engine_integrate.py"):
             self.assertIsNone(re.search(r"opencode|codex|claude", ruta.read_text(), re.I), str(ruta))
 
 

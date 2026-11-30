@@ -154,7 +154,7 @@ class LanzarPorRutaConPuenteTest(unittest.TestCase):
         self.addCleanup(self._restaura, previos)
         with mock.patch.object(core.paths, "SCRIPTS", base / "scripts"), \
                 mock.patch.object(core.paths, "REPO", base), \
-                mock.patch.object(dw_nucleo, "__file__", str(base / "scripts" / "dw" / "nucleo.py")):
+                mock.patch.object(dw_nucleo, "__file__", str(base / "scripts/worktree/state.py")):
             modulo = dw_nucleo.lanzar_modulo()
         self.assertEqual(getattr(modulo, "MARCA", None), "destino-movido")
         self.assertIs(sys.modules[dw_nucleo._LANZAR_NOMBRE], modulo)

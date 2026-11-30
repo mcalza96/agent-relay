@@ -181,7 +181,7 @@ class CandadosTest(Base):
         for nombre, literal in (("al_dueno.py", "[encargo] escalar a"),
                                 ("al_dueno.py", "[encargo] pregunta al dueño"),
                                 (str(script("barrido")), "[encargo] restos del ciclo"),
-                                ("dw/aprobaciones.py", "[encargo] la firma de la PR")):
+                                ("worktree/approvals.py", "[encargo] la firma de la PR")):
             self.assertIn(literal, self.fuente(nombre))
 
     # 11

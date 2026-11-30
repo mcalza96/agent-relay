@@ -173,8 +173,8 @@ class MotorReciboUnicoTest(unittest.TestCase):
             if "tests" in py.parts or "write_request" not in py.read_text(encoding="utf-8"):
                 continue
             escritores.extend(_escritor_de_recibo(py))
-        self.assertEqual(set(escritores), {"dw/transicion.py"}, "\n".join(escritores))
-        fuente = (RAIZ / "dw" / "transicion.py").read_text(encoding="utf-8")
+        self.assertEqual(set(escritores), {"worktree/transition.py"}, "\n".join(escritores))
+        fuente = (RAIZ / "worktree/transition.py").read_text(encoding="utf-8")
         self.assertIn("write_request(str(path), vigente)", fuente)
 
 
