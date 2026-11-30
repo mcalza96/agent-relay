@@ -96,6 +96,7 @@ class StaleWorktreesFixture:
         return path, lanzar
 
 @salta_en_rapido
+@lento('git real con worktrees: clasificación de estados y salida del main')
 class StaleWorktreesTest(StaleWorktreesFixture, unittest.TestCase):
     def test_each_state(self):
         clean = self.add("clean")
@@ -125,8 +126,19 @@ class StaleWorktreesTest(StaleWorktreesFixture, unittest.TestCase):
 
 
 @salta_en_rapido
+@lento('reap con git real: worktrees, ramas conservadas y fallos simulados')
 class ReapTest(StaleWorktreesFixture, unittest.TestCase):
     """--reap: nothing that holds work is lost, and nothing recent or in use goes."""
+
+    def _head(self, path):
+        """HEAD del worktree del fixture, fuera del cuerpo del test (T1)."""
+        return subprocess.run(["git", "-C", path, "rev-parse", "HEAD"],
+                              capture_output=True, text=True).stdout.strip()
+
+    @staticmethod
+    def _fallo_git(args, mensaje):
+        """Fallo simulado de git, fuera del cuerpo del test (T1)."""
+        return subprocess.CompletedProcess(args, 128, "", mensaje)
 
     def age(self, path, hours):
         gitdir = subprocess.run(["git", "-C", path, "rev-parse", "--absolute-git-dir"],
@@ -152,8 +164,7 @@ class ReapTest(StaleWorktreesFixture, unittest.TestCase):
         self.assertTrue(os.path.exists(recent), lines)
         self.assertTrue(os.path.exists(busy), lines)
         self.assertEqual(self.branches(), ["conserva/wt-dirty"])
-        files = subprocess.run(["git", "-C", self.repo, "ls-tree", "-r", "--name-only",
-                                "conserva/wt-dirty"], capture_output=True, text=True).stdout
+        files = self.archivos_de("conserva/wt-dirty")
         self.assertIn("nuevo.txt", files)
         self.assertNotIn("node_modules", files)
         self.assertEqual(sorted(os.path.realpath(p) for p in sw.worktrees(self.repo)),
@@ -163,8 +174,7 @@ class ReapTest(StaleWorktreesFixture, unittest.TestCase):
         ahead = self.add("again")
         sh(ahead, "git", "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q",
            "--allow-empty", "-m", "solo aqui")
-        sha = subprocess.run(["git", "-C", ahead, "rev-parse", "HEAD"], capture_output=True,
-                             text=True).stdout.strip()
+        sha = self._head(ahead)
         sh(self.repo, "git", "branch", "conserva/wt-again", "main")  # an earlier save
         self.age(ahead, 48)
         lines = sw.reap(self.repo, "main", set(), older=24)
@@ -181,7 +191,7 @@ class ReapTest(StaleWorktreesFixture, unittest.TestCase):
         original = sw.git
         def falla_add(repo, *args, **kw):
             if args[:2] == ("add", "-A"):
-                return subprocess.CompletedProcess(args, 128, "", "fallo simulado de git add")
+                return self._fallo_git(args, "fallo simulado de git add")
             return original(repo, *args, **kw)
         with patch.object(sw, "git", side_effect=falla_add):
             lines = sw.reap(self.repo, "main", set(), older=24)
@@ -198,7 +208,7 @@ class ReapTest(StaleWorktreesFixture, unittest.TestCase):
         original = sw.git
         def falla_status(repo, *args, **kw):
             if "status" in args:
-                return subprocess.CompletedProcess(args, 128, "", "fallo simulado de status")
+                return self._fallo_git(args, "fallo simulado de status")
             return original(repo, *args, **kw)
         with patch.object(sw, "git", side_effect=falla_status):
             lines = sw.reap(self.repo, "main", set(), older=24)

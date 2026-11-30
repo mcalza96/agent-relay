@@ -23,6 +23,7 @@ import inbox  # noqa: E402
 import wake_nucleo  # noqa: E402
 import vigilar  # noqa: E402
 from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 from dw import nucleo as dw_nucleo  # noqa: E402
 from dw import cierre as dw_cierre  # noqa: E402
 from doble_ficticio import con_controles
@@ -68,6 +69,7 @@ class ReglaCwdTest(unittest.TestCase):
         return p
 
     @integracion
+    @lento('sleep real dentro del worktree: la regla lo mata por cwd')
     def test_mata_cwd_dentro(self):
         p = self._sleep_en(self.wt)
         res = wake_nucleo.terminar_procesos_worktree(self.wt, gracia_s=0.5)
@@ -76,6 +78,7 @@ class ReglaCwdTest(unittest.TestCase):
         self.assertIsNotNone(p.poll())
 
     @integracion
+    @lento('sleep real fuera del worktree: la regla no debe tocarlo')
     def test_no_toca_fuera(self):
         p = self._sleep_en(self.fuera)
         res = wake_nucleo.terminar_procesos_worktree(self.wt, gracia_s=0.5)
@@ -90,6 +93,7 @@ class ReglaCwdTest(unittest.TestCase):
         self.assertEqual(res["siguen"], [])
 
     @integracion
+    @lento('sleep real con directorio inválido: la regla no debe matar nada')
     def test_directorio_invalido_no_toca_nada(self):
         p = self._sleep_en(self.wt)
         res = wake_nucleo.terminar_procesos_worktree("", tabla={p.pid: self.wt})
@@ -184,7 +188,15 @@ class DeteccionLimpiaTest(unittest.TestCase):
 
 
 class RetiroLimpiaTest(unittest.TestCase):
+    def _sleep_en(self, cwd):
+        """Proceso real del fixture, nunca en el cuerpo del test (T1)."""
+        import subprocess
+        p = subprocess.Popen(["/bin/sleep", "60"], cwd=cwd)
+        self.addCleanup(_terminar_hijo, p)
+        return p
+
     @integracion
+    @lento('sleep real en el worktree: el retiro lo mata antes de fallar')
     def test_retirar_mata_antes_de_fallar(self):
         import contextlib
         import io
@@ -192,9 +204,7 @@ class RetiroLimpiaTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         wt = os.path.join(tmp.name, "wt-dev")
         os.makedirs(wt)
-        import subprocess
-        p = subprocess.Popen(["/bin/sleep", "60"], cwd=wt)
-        self.addCleanup(_terminar_hijo, p)
+        p = self._sleep_en(wt)
         with contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaises(ValueError):
                 dw_nucleo._retirar_worktree(tmp.name, wt)
