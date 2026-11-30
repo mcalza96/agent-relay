@@ -79,11 +79,20 @@ class MotorRevisarTest(unittest.TestCase):
     def _exigir(self, sha=SHA):
         return aprobaciones.exigir(str(self.project), str(self.root), PR, sha, ui=True)
 
+    def _exigir_o_error(self, sha=SHA):
+        """('ok', firmas) o ('error', mensaje): en base la falla es de aserción."""
+        try:
+            return "ok", self._exigir(sha)
+        except ValueError as exc:
+            return "error", str(exc)
+
     def _revisar(self, veredicto="ok", motivo="", por=PM, **resto):
         return self.revision().revisar(str(self.root), PEDIDO, veredicto, motivo, por, **resto)
 
     def test_sin_revision_no_bloquea(self):
-        self.assertEqual({f["por"] for f in self._exigir()}, {"po", "tecnica"})
+        estado, firmas = self._exigir_o_error()
+        self.assertEqual(estado, "ok", firmas)
+        self.assertEqual({f["por"] for f in firmas}, {"po", "tecnica"})
 
     def test_revision_ok_vigente_deja_pasar(self):
         datos = self._datos()
@@ -99,7 +108,9 @@ class MotorRevisarTest(unittest.TestCase):
                              "motivo": "viejo", "fecha": "2026-11-27T00:00:00+00:00"}
         datos["commit"] = SHA_NUEVO
         self._recibo(datos)
-        self.assertEqual({f["por"] for f in self._exigir(SHA_NUEVO)}, {"po", "tecnica"})
+        estado, firmas = self._exigir_o_error(SHA_NUEVO)
+        self.assertEqual(estado, "ok", firmas)
+        self.assertEqual({f["por"] for f in firmas}, {"po", "tecnica"})
 
     def test_devuelve_exige_motivo(self):
         with self.assertRaisesRegex(ValueError, "motivo"):
