@@ -47,7 +47,11 @@ class CierreLineaPostmergeTest(unittest.TestCase):
             try:
                 observado = pp.identity(4242)
             except ValueError as exc:
-                self.fail(f"identity abortó con el cwd borrado: {exc}")
+                # Punto 1: en la base sin el fix, la guarda vieja rechaza el cwd
+                # borrado con ValueError fuera de una aserción (ERROR de carga).
+                # Se convierte en FAIL por aserción: el gate solo acepta rojo
+                # legítimo si el test falla por aserción, no si revienta.
+                self.fail(f"punto 1: cwd no observable, identity abortó: {exc}")
             self.assertIsNone(observado)
         # Un error real de lsof (código inesperado) sigue propagándose.
         con_error = ["Sat Nov  7 23:42:58 2026\n",
