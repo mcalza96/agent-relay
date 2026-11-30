@@ -560,11 +560,14 @@ def asegurar_driver_registros(project) -> None:
     `$(git rev-parse --git-common-dir)/info/attributes`, compartido por todos
     los worktrees; la config se fija en el repo, nunca en el proyecto leído.
     """
+    # Sin repo no hay ni attributes ni config donde declarar el driver (p. ej.
+    # `relay update --destino` en un dir cualquiera, o un proyecto de test).
+    # La comprobación de archivo evita lanzar git en vano en esos casos.
+    if not (Path(str(project)) / ".git").exists():
+        return
     rutas = sorted(registros_por_linea(project))
     comun = _git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")
     if comun.returncode:
-        # Sin repo no hay ni attributes ni config donde declarar el driver
-        # (p. ej. `relay update --destino` en un dir cualquiera): no-op.
         return
     atributos = Path(comun.stdout.strip()) / "info" / "attributes"
     actual = atributos.read_bytes().decode("utf-8") if atributos.is_file() else ""
