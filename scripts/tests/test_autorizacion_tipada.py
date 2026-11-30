@@ -206,7 +206,7 @@ class Candados(AutorizacionBase):
 
     # 11
     def test_11_tipos_salen_de_acciones_y_adapters_no_importan(self):
-        fuente = Path(SCRIPTS, "autorizacion.py").read_text(encoding="utf-8")
+        fuente = Path(SCRIPTS, "messaging/authorization.py").read_text(encoding="utf-8")
         self.assertIn("roles.ACCIONES", fuente)
         self.assertEqual(set(autorizacion.TIPOS),
                          {a.split(":", 1)[1] for a in roles.ACCIONES
@@ -219,7 +219,7 @@ class Candados(AutorizacionBase):
                 ruta = os.path.join(base, nombre)
                 self.assertNotIn("autorizacion",
                                  Path(ruta).read_text(encoding="utf-8"), ruta)
-        fuente_inbox = Path(SCRIPTS, "inbox.py").read_text(encoding="utf-8")
+        fuente_inbox = Path(SCRIPTS, "messaging/mailbox.py").read_text(encoding="utf-8")
         self.assertIn('"--pide"', fuente_inbox)
         self.assertNotIn("def pedir(", fuente_inbox)
 

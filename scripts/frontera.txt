@@ -12,7 +12,7 @@ R5 scripts/worktree/close.py:966  # REFACTOR-NO-CRECE
 R5 scripts/worktree/delivery.py:419  # REFACTOR-NO-CRECE
 R5 scripts/worktree/register.py:955  # REFACTOR-NO-CRECE
 R5 scripts/gate/queue.py:917  # REFACTOR-NO-CRECE
-R5 scripts/inbox.py:1651  # ESTRUCTURA-CORTE-DREAM-INBOX
+R5 scripts/messaging/mailbox.py:1651  # ESTRUCTURA-CORTE-DREAM-INBOX
 R5 scripts/launcher/launch.py:922  # REFACTOR-NO-CRECE
 T1 scripts/tests/test_control.py::ControlTest.test_control_resuelve_gestion_absoluta_y_muestra_pendientes  # TESTS-TRINQUETE
 T1 scripts/tests/integration/observe/test_dream.py::EfectoTest.test_merge_sha_se_resuelve_por_git  # TESTS-TRINQUETE

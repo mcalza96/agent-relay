@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+"""RUTEO-POR-CLASE: tabla única de clase -> rol destinatario -> modo.
+
+Ningún emisor decide a qué buzón escribe: declara la clase y esta tabla decide.
+La documentación de la tabla vive en `references/inbox.md`; la lógica, solo aquí.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+
+# Una sola fila por clase: (rol, modo). `firma` se resuelve con `aprobaciones.politica`.
+TABLA = {
+    "firma": ("firma", "buzon-despierta"),
+    "autorizacion": ("tecnica", "buzon-despierta"),
+    "decision": ("po", "buzon-despierta"),
+    "al-dueno": ("al-dueno", "buzon-despierta"),
+    "tecnico": ("pm", "buzon-despierta"),
+    "resultado": ("pm", "buzon-silencioso"),
+    "estado": ("po", "consultable"),
+}
+CLASES = frozenset(TABLA)
+MODOS = frozenset({"buzon-despierta", "buzon-silencioso", "consultable"})
+_MARCA = re.compile(r"\{clase:([a-z-]+)\}$")
+
+# UN-MENSAJE-POR-HECHO: la clave (clase, objeto, head) vive en un índice, no en
+# el texto: los avisos tienen tope de 300 caracteres y la marca de clase va al final.
+_INDICE = ".hechos.jsonl"
+_ETIQUETA = re.compile(r"^\[([^\]]+)\]")
+_CITA = re.compile(r"\bM-\d+\b")
+_PIDE = frozenset("encargo|decision|decisión|decisión-dueño|bloqueo|al-dueño".split("|"))
+_RESponde = _PIDE - {"al-dueño"}
+_RECHAZO_PM_PO = (
+    "un PM no puede escribir {etiqueta} al buzón con rol po ({buzon}): "
+    "usa `relay estado` para informar estado, `status.py` para el avance del ticket, "
+    "`inbox send --pide …` para pedir una autorización (AUTORIZACION-TIPADA), "
+    "o `[decisión]` citando el `M-NNN` si respondes a una pregunta del PO"
+)
+
+
+def validar_clase(clase: str) -> None:
+    """Clase fuera de la tabla: ValueError, antes de escribir nada."""
+    if clase not in TABLA:
+        raise ValueError(f"clase de ruteo desconocida {clase!r}; usa una de {sorted(CLASES)}")
+
+
+def modo_de(clase: str) -> str:
+    validar_clase(clase)
+    return TABLA[clase][1]
+
+
+def _etiqueta(texto: str) -> str:
+    m = _ETIQUETA.match(texto or "")
+    return m.group(1).lower() if m else ""
+
+
+def validar_entrada(root: str, to: str, sender: str, texto: str) -> None:
+    """UN-MENSAJE-POR-HECHO: al buzón con rol po, un PM solo escribe lo que pide.
+
+    La aplicación ocurre en `inbox.send` (único camino); la regla vive aquí.
+    PO→PM, PM→PM, dev→PM y los remitentes de sistema siguen como antes.
+    """
+    import inbox
+    import roles
+    # `PO` es alias del buzón del rol: se compara la ruta resuelta, no el nombre.
+    if os.path.abspath(inbox.path_of(root, to)) != os.path.abspath(
+            inbox.path_of(root, roles.po(root))):
+        return
+    if (sender in (to, roles.po(root), roles.PO_POR_DEFECTO)
+            or sender in inbox.SISTEMA or not roles.es_pm(sender, root)):
+        return
+    etiqueta = _etiqueta(texto)
+    if etiqueta in _PIDE:
+        return
+    if etiqueta == "respuesta" and any(
+            _pedido_abierto(root, sender, c) for c in _CITA.findall(texto or "")):
+        return
+    raise ValueError(_RECHAZO_PM_PO.format(
+        etiqueta=f"[{etiqueta}]" if etiqueta else "sin etiqueta", buzon=to))
+
+
+def _pedido_abierto(root: str, pm: str, mid: str) -> bool:
+    """`mid` es un pedido del PO a `pm` que pide respuesta y sigue sin leer."""
+    import inbox
+    import roles
+    po = roles.po(root)
+    return any(m.id == mid and m.sender == po and m.unread
+               and _etiqueta(m.text) in _RESponde
+               for m in inbox.messages(root, pm))
+
+
+def _leer_hechos(root: str) -> list[dict]:
+    """El índice de hechos ya enviados (sobrevive a archivar el buzón)."""
+    try:
+        lineas = Path(root, _INDICE).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    filas = []
+    for linea in lineas:
+        try:
+            fila = json.loads(linea)
+        except ValueError:
+            continue
+        if isinstance(fila, dict):
+            filas.append(fila)
+    return filas
+
+
+def _escribir_hechos(root: str, change) -> None:
+    import inbox
+
+    def cambio(old: str):
+        filas = []
+        for linea in (old or "").splitlines():
+            try:
+                fila = json.loads(linea)
+            except ValueError:
+                continue
+            if isinstance(fila, dict):
+                filas.append(fila)
+        nuevas = change(filas)
+        return "".join(json.dumps(f, ensure_ascii=False) + "\n" for f in nuevas), None
+
+    inbox._locked_update(os.path.join(root, _INDICE), cambio)
+
+
+def _reemplazar(root: str, anterior: dict, mid: str) -> None:
+    """La fila sin leer del hecho anterior queda leída por el sistema y anotada."""
+    import inbox
+    sello = inbox.now()
+
+    def cambio(old: str) -> tuple[str, int]:
+        out, n = [], 0
+        for linea in old.splitlines():
+            fila = inbox.ROW.match(linea)
+            if fila:
+                celdas = [c.strip() for c in inbox.CELL.split(fila.group(2))]
+                if len(celdas) == 4:
+                    msg = inbox.Message(fila.group(1), *celdas)
+                    if msg.id == anterior.get("mid") and msg.unread:
+                        msg.read = sello
+                        msg.text = f"{msg.text} (sistema: reemplazado por {mid})"
+                        linea = msg.row()
+                        n += 1
+            out.append(linea)
+        return "\n".join(out) + "\n", n
+
+    try:
+        ruta = inbox.path_of(root, anterior.get("buzon") or "")
+    except ValueError:
+        return
+    if os.path.isfile(ruta):
+        inbox._locked_update(ruta, cambio)
+
+
+def _pedido(root: str, ticket: str | None, pr: int | None) -> dict:
+    """El recibo del pedido: lo que dice el ticket o lo que registroó la PR."""
+    from dw import nucleo
+    if ticket:
+        for pid, datos, _ruta in nucleo.recibos(root):
+            if pid == ticket or datos.get("ticket") == ticket:
+                return datos
+    if pr is not None:
+        from dw.registro import _pedidos_de_pr
+        ids = set(_pedidos_de_pr(root, pr))
+        for pid, datos, _ruta in nucleo.recibos(root):
+            if pid in ids:
+                return datos
+    return {}
+
+
+def _buzon_firma(root: str, pedido: dict, pr: int | None) -> list[str]:
+    """Buzones de los roles que firman esta PR según la política vigente."""
+    project = pedido.get("project")
+    if not project:
+        return []
+    from dw.aprobaciones import _ui_de_pr, politica
+    import roles
+    ui = _ui_de_pr(root, pr) if pr is not None else None
+    firmantes = politica(project, ui=(ui is not False))
+    return [b for rol in firmantes
+            if (b := roles.buzon_de_rol(rol, root))]
+
+
+def _destinos(root: str, clase: str, *, ticket: str | None,
+              pr: int | None, pm: str | None) -> list[str]:
+    """Buzones resolubles para la clase; `pm` es el destino explícito de la línea."""
+    if pm:
+        return [pm]
+    rol = TABLA[clase][0]
+    if rol == "al-dueno":
+        import al_dueno
+        return [al_dueno.asistente(root)]
+    if rol == "pm":
+        return [b for b in [_pedido(root, ticket, pr).get("pm")] if b]
+    pedido = _pedido(root, ticket, pr)
+    if rol == "firma":
+        return _buzon_firma(root, pedido, pr)
+    import roles
+    return [b for b in [roles.buzon_de_rol(rol, root)] if b]
+
+
+def hecho_merge(pr: int, head: str, desenlace: str) -> dict:
+    """La única forma de armar la clave de un merge para `enviar`."""
+    return {"hecho": "merge", "objeto": f"PR {pr}", "head": f"{head} · {desenlace}"}
+
+
+def enviar(root: str, clase: str, remitente: str, texto: str, *,
+           ticket: str | None = None, pr: int | None = None,
+           pm: str | None = None, objeto: str | None = None,
+           head: str | None = None, hecho: str | None = None) -> str | None:
+    """Única entrada: resuelve destino, marca la clase y envía por `inbox.send`.
+
+    Sin destinatario resoluble no descarta: va al asistente del dueño y el texto
+    lo dice. Un hecho que toca dos roles en el mismo buzón escribe una sola fila.
+    Con `hecho`, `objeto` y `head`, la clave es `(hecho, objeto, head, buzon)` y
+    la columna `clase` del índice guarda el hecho: emisores y clases distintos
+    del mismo hecho se ven entre sí. Sin `hecho`, la clave sigue siendo la de
+    hoy. Un head nuevo reemplaza la fila sin leer anterior.
+    """
+    validar_clase(clase)
+    if modo_de(clase) == "consultable":
+        # ESTADO-NO-ES-MENSAJE: ni buzón ni despertar; una fila por clave.
+        import estado_avisos
+        estado_avisos.anotar(root, remitente, texto, ticket=ticket, pr=pr, objeto=objeto)
+        return None
+    destinos = _destinos(root, clase, ticket=ticket, pr=pr, pm=pm)
+    sin_destino = not destinos
+    if sin_destino:
+        import al_dueno
+        destinos = [al_dueno.asistente(root)]
+        texto = re.sub(r"^\[[^\]]+\]", "[al-dueño]", texto or "", count=1)
+        if not texto.startswith("[al-dueño]"):
+            texto = f"[al-dueño] {texto}"
+        texto = f"{texto} (sin destinatario para {clase}; se envía por al-dueno)"
+    destinos = list(dict.fromkeys(destinos))
+    con_clave = objeto is not None and head is not None
+    clave = hecho if hecho is not None else clase
+    if con_clave:
+        objeto, head = str(objeto), str(head)
+        hechos = _leer_hechos(root)
+        enviados_ya = {(f.get("clase"), f.get("objeto"), f.get("head"), f.get("buzon"))
+                       for f in hechos}
+        restantes = [b for b in destinos if (clave, objeto, head, b) not in enviados_ya]
+        if not restantes:
+            return next((f.get("mid") for f in hechos
+                         if (f.get("clase"), f.get("objeto"), f.get("head"))
+                         == (clave, objeto, head) and f.get("buzon") in destinos), None)
+        destinos = restantes
+    marcado = f"{texto} {{clase:{clase}}}"
+    import inbox
+    mid = None
+    mids = {}
+    for buzon in destinos:
+        # El aviso de un ruteo sin destino lo firma el emisor de sistema canónico.
+        de = "check" if sin_destino else remitente
+        enviado = inbox.send(root, buzon, de, marcado)
+        mids[buzon] = enviado
+        mid = mid or enviado
+    if con_clave and mid:
+        def cambio(filas: list[dict]) -> list[dict]:
+            viejas = [f for f in filas if f.get("clase") == clave
+                      and f.get("objeto") == objeto and f.get("buzon") in destinos
+                      and f.get("head") != head]
+            for anterior in viejas:
+                _reemplazar(root, anterior, mids[anterior["buzon"]])
+            return [f for f in filas if f not in viejas] + [
+                {"clase": clave, "objeto": objeto, "head": head,
+                 "mid": mids[buzon], "buzon": buzon} for buzon in destinos]
+        _escribir_hechos(root, cambio)
+    return mid
+
+
+def clase_de(texto: str) -> str | None:
+    """La marca que `enviar` deja al final; la usa `inbox.send` si también la recibe."""
+    m = _MARCA.search(texto or "")
+    return m.group(1) if m else None

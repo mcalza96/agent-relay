@@ -189,6 +189,12 @@ class Capas(unittest.TestCase):
         # Necesita el ref real: la línea base es lo que diga origin/main.
         base = _linea_base_main()  # archivo nuevo: sin línea base
         head = (SCRIPTS / "capas.txt").read_text(encoding="utf-8")
+        # ESTRUCTURA-MOVER-MAILBOX: el dueño renombró el paquete de mailbox/ a
+        # messaging/. Las filas movidas no son deuda nueva: se normaliza la
+        # línea base al nombre canónico actual antes de comparar. El candado
+        # sigue detectando cualquier arista realmente nueva.
+        if base:
+            base = base.replace("mailbox/", "messaging/")
         self.assertEqual(capas.crece(base, head), [], "capas.txt no puede ganar entradas")
 
 

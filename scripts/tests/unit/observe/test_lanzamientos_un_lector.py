@@ -118,7 +118,7 @@ class EstructuraTest(unittest.TestCase):
                     "adapters/opencode/wake.py"):
             self.assertIn("launch_records(", (RAIZ / rel).read_text(encoding="utf-8"), rel)
         # El implementation sale de inbox: solo reexporta el del núcleo.
-        self.assertIn("from dw.nucleo import", (RAIZ / "scripts" / "inbox.py").read_text())
+        self.assertIn("from dw.nucleo import", (RAIZ / "scripts/messaging/mailbox.py").read_text())
 
 
 if __name__ == "__main__":

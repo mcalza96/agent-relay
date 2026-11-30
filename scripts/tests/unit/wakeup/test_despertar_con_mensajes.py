@@ -178,8 +178,8 @@ class CandadosTest(Base):
             merge = enviar.call_args.args[3]
         self.assertTrue(entrega.startswith("[encargo]"), entrega)
         self.assertTrue(merge.startswith("[aviso]"), merge)
-        for nombre, literal in (("al_dueno.py", "[encargo] escalar a"),
-                                ("al_dueno.py", "[encargo] pregunta al dueño"),
+        for nombre, literal in (("messaging/to_owner.py", "[encargo] escalar a"),
+                                ("messaging/to_owner.py", "[encargo] pregunta al dueño"),
                                 (str(script("barrido")), "[encargo] restos del ciclo"),
                                 ("worktree/approvals.py", "[encargo] la firma de la PR")):
             self.assertIn(literal, self.fuente(nombre))
