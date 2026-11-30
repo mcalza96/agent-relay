@@ -40,7 +40,7 @@ class PromptSinTableroTest(unittest.TestCase):
         prohibido = texto.split("4. Prohibido:")[1].split("5. Después de entregar")[0]
         self.assertEqual(texto.count("STATUS.md"), prohibido.count("STATUS.md"))
         self.assertIn("editar `STATUS.md`: el tablero se deriva de tu entrega", prohibido)
-        for paso in ("dev_worktree.py entregar", "gate_pedido", "no esperes el gate", "D-26b"):
+        for paso in ("scripts/relay.py dev_worktree entregar", "gate_pedido", "no esperes el gate", "D-26b"):
             self.assertIn(paso, texto)
 
 
