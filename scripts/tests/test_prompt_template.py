@@ -9,7 +9,7 @@ class CierreDelDev(unittest.TestCase):
     def test_cierre_tiene_ruta_fila_y_aviso(self):
         texto = TEMPLATE.read_text(encoding="utf-8")
         cierre = texto[texto.index("**Close, in this order."):]
-        for paso in ("<exact path>", "git commit --only", "## Logbook", "`reported`", "inbox.py send --to <PM>"):
+        for paso in ("<exact path>", "git commit --only", "## Logbook", "Do not edit `STATUS.md`", "inbox.py send --to <PM>"):
             self.assertIn(paso, cierre)
 
     def test_sin_fila_ni_aviso_no_es_entrega(self):

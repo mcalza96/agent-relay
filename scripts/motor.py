@@ -76,7 +76,8 @@ def _excepcion(root: str, entry: dict, data: dict, regla: str, motivo: str) -> b
                      f"[encargo] {entry.get('ticket') or data['id']}: el motor no pudo aplicar {regla} "
                      f"a {data['id']}: {motivo}. Resuélvelo y corre "
                      f"{relay.cita('dev_worktree', 'integrar', root, data['id'])}",
-                     pm=entry.get("pm"), ticket=entry.get("ticket") or data["id"])
+                     pm=entry.get("pm"), ticket=entry.get("ticket") or data["id"],
+                     hecho=f"motor:{regla}", objeto=data["id"], head=data.get("commit"))
     return True
 
 

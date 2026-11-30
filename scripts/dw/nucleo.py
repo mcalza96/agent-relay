@@ -14,14 +14,14 @@ import subprocess
 import sys
 import time
 
-from core.paths import QUEUE_DIRNAME, script as _script
+from core.paths import DEV_MARKER, QUEUE_DIRNAME, script as _script
 import harness as puerto  # CIERRE: única fuente de la ruta de adapters
 
 
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
-MARKER = "scrum-dev.json"
+MARKER = DEV_MARKER
 
 # Dueño de los campos gestionados del marker: quien escribe (entrega, lineas) y
 # quien compara (cierre) derivan de aquí. Claves extra del recibo (rama_pr,

@@ -676,7 +676,7 @@ def suelto(modulo: str, *args: str, lanzar=None) -> None:
     """FONDO-A-EVENTOS: todo evento entra por la primitiva (`asegurar`), que
     incrementa la generación y lanza solo si el consumidor está libre."""
     import consumidor
-    import relay  # el mismo relay (checkout o .pyz) que corre este evento
+    import relay  # el evento lanza el relay instalado, nunca el de un worktree de dev
     raiz = consumidor.raiz_absoluta(args[0])
     args = (raiz, *args[1:]) if raiz is not None else args
     # El lanzador conserva su candado en su directorio; el evento mira ese mismo.
@@ -684,7 +684,13 @@ def suelto(modulo: str, *args: str, lanzar=None) -> None:
     if modulo == "lanzar" and raiz is not None:
         from core.paths import TICK_LOCK, queue_dir
         candado = os.path.join(queue_dir(raiz), TICK_LOCK)
-    consumidor.asegurar(modulo, raiz, relay.invoca(modulo, *args),
+    argv = relay.invoca_consumidor(modulo, *args)
+    if argv is None:
+        if raiz is not None:
+            consumidor._linea(consumidor.ruta(raiz, modulo, "log"),
+                              "negado: sin relay instalado")
+        return
+    consumidor.asegurar(modulo, raiz, argv,
                         popen=lanzar, ruta_candado=candado)
 
 
