@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 import shutil
@@ -5,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from integracion import integracion, salta_en_rapido
 from unittest.mock import patch
@@ -93,8 +95,29 @@ def _fixture_base():
     return _BASE, _PLANTILLA
 
 
+def borrar_con_reintento(borrar, *, intentos=8):
+    """Único punto de borrado del fixture: reintenta SOLO ante ENOTEMPTY.
+
+    Un hijo del test (CLI simulado, git, gate) todavía puede escribir en el
+    árbol cuando se borra: `shutil.rmtree` falla con `[Errno 66] Directory not
+    empty`. Ocho intentos espaciados 0,05 s (0,35 s en total) absorben esa
+    carrera sin disfrazar otros errores ni subir un plazo: cualquier otro
+    OSError y el último ENOTEMPTY se propagan tal cual. La espera es un literal
+    (no un parámetro) para no violar el candado que prohíbe sleeps de duración
+    no literal.
+    """
+    for restantes in range(intentos - 1, -1, -1):
+        try:
+            borrar()
+            return
+        except OSError as exc:
+            if exc.errno != errno.ENOTEMPTY or not restantes:
+                raise
+            time.sleep(0.05)
+
+
 def _restaurar_copia(base, plantilla):
-    shutil.rmtree(base)
+    borrar_con_reintento(lambda: shutil.rmtree(base))
     repo_base.clonar(base, origen=plantilla)
 
 

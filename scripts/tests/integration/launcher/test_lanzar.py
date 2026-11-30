@@ -15,10 +15,12 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import inbox  # noqa: E402
+import harness  # noqa: E402 -- cargador público de adapters: fija la DB del fixture
 from dw.nucleo import lanzar_modulo  # noqa: E402
 lanzar = lanzar_modulo()  # noqa: E402
 import wake_nucleo  # noqa: E402
 import worktree_fixture
+from dw_fixture import borrar_con_reintento  # noqa: E402 -- borrado único del fixture
 
 
 @salta_en_rapido
@@ -47,12 +49,26 @@ class LanzarTest(unittest.TestCase):
         test_inbox.patch_puerto(self)
         self.env.start()
         self.addCleanup(self.env.stop)
+        # CUPO-DESDE-FIXTURE: el adapter opencode resuelve su DB al cargarse. Fijarla
+        # en el cargador (un solo punto) hace que todo conteo de cupo —lanzar, tick,
+        # dw.estado— lea la base aislada del fixture, nunca la DB real de la máquina
+        # aunque el ambiente traiga OPENCODE_DB de otro proyecto.
+        real_cargar = harness.cargar
+
+        def cargar_del_fixture(dir_adapters, nombre):
+            mod = real_cargar(dir_adapters, nombre)
+            mod.DB = self.db
+            return mod
+
+        parche_cargar = mock.patch.object(harness, "cargar", side_effect=cargar_del_fixture)
+        parche_cargar.start()
+        self.addCleanup(parche_cargar.stop)
         # patch max for tests? use defaults 1/4
         self.calls = []
 
     def tearDown(self):
         worktree_fixture.cleanup(self.project)
-        self.tmp.cleanup()
+        borrar_con_reintento(self.tmp.cleanup)
 
     def enqueue(self, *args, **kwargs):
         return inbox.lanzar(*args, **kwargs, project=self.project)
@@ -182,6 +198,35 @@ class LanzarTest(unittest.TestCase):
                                                    runner=self._runner_once("ses_12")), "ses_12")
         finally:
             lanzar.MAX_GLOBAL = old
+
+    def test_cupo_del_fixture_ignora_diez_devs_vivos_de_la_maquina(self):
+        """El cupo sale del fixture: diez devs vivos en la DB de la máquina no lo llenan."""
+        maquina = os.path.join(self.tmp.name, "maquina.db")
+        con = sqlite3.connect(maquina)
+        con.executescript(
+            "create table session_v2 (id text, title text, time_busy int, time_idle int);")
+        for n in range(10):
+            sid = f"ses_maquina_{n}"
+            titulo = f"dev MAQ-{n} [{sid}]"
+            con.execute("insert into session_v2 values (?,?,?,?)", (sid, titulo, 2, 1))
+            # En la base del fixture esas mismas sesiones ya terminaron: el cupo
+            # del test debe verlas idle, no los diez vivos de la máquina.
+            with sqlite3.connect(self.db) as fixture_db:
+                fixture_db.execute("insert into session_v2 values (?,?,?,?)",
+                                   (sid, titulo, 1, 2))
+        con.commit()
+        con.close()
+        self.enqueue(self.root, "PM-calidad", "CAL-99", self._prompt())
+        with open(os.path.join(self.root, ".lanzar", "log"), "a", encoding="utf-8") as f:
+            for n in range(10):
+                sid = f"ses_maquina_{n}"
+                f.write(json.dumps({"pm": "PM-calidad", "ticket": f"MAQ-{n}",
+                                    "id": f"ped-maq-{n}", "session": sid,
+                                    "title": f"dev MAQ-{n} [{sid}]"}) + "\n")
+        with mock.patch.dict(os.environ, {"OPENCODE_DB": maquina}), \
+             mock.patch.object(lanzar, "MAX_GLOBAL", 10):
+            sid = lanzar.try_launch_one(self.root, runner=self._runner_once("ses_del_fixture"))
+        self.assertEqual(sid, "ses_del_fixture")
 
     def test_dev_que_termina_sin_mensaje_deja_aviso_al_pm(self):
         # enqueue and launch, then simulate failed session
@@ -634,7 +679,7 @@ class FixtureAisladaTest(unittest.TestCase):
     def tearDown(self):
         worktree_fixture.cleanup(self.copia_a)
         worktree_fixture.cleanup(self.copia_b)
-        self.tmp.cleanup()
+        borrar_con_reintento(self.tmp.cleanup)
 
     def ejecutar(self, repo, *args):
         """Git del fixture, nunca `subprocess` ni un helper llamado `git`."""
