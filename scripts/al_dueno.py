@@ -74,6 +74,23 @@ def clase_de(m) -> str:
     return {"decision": "decisión", "bloqueo": "bloqueo"}.get(et, "encargo")
 
 
+def exige(root: str, m) -> str | None:
+    """Etiqueta si `m` exige respuesta; la `[decisión-dueño]` del asistente no.
+
+    DECISION-ASISTENTE-CIERRA (dueño 2026-11-29 «Corrige el bug»): el asistente
+    es quien responde las decisiones; la `[decisión-dueño]` que él escribe a un
+    PM transmite la decisión ya tomada, no pregunta, y el ack la cierra. Antes,
+    cada una quedaba pendiente hasta una cita y volvía escalada a su autor.
+    """
+    tipo = etiqueta(m)
+    if tipo != "decision":
+        return tipo
+    try:
+        return None if m.sender == asistente(root) else tipo
+    except ValueError:  # sin asistente resoluble: se mantiene la exigencia
+        return tipo
+
+
 def prs_mergeadas(root: str) -> set[int]:
     """PRs mergeadas según el registro local, sin red nueva.
 
