@@ -257,8 +257,11 @@ def enviar(root: str, clase: str, remitente: str, texto: str, *,
     Sin destinatario resoluble no descarta: va al asistente del dueño y el texto
     lo dice. Con `hecho`, el grupo del índice es (ticket, head, buzón): emisores
     distintos comparten un mensaje y un despertar dentro de la ventana de
-    `umbrales`; un head nuevo reemplaza la fila sin leer anterior. Sin `hecho`,
-    la clave sigue siendo `(clase, objeto, head, buzon)` de siempre.
+    `umbrales`; un head nuevo reemplaza la fila sin leer anterior. Un texto ya
+    enviado al grupo no se reenvía nunca: la ventana decide solo si los textos
+    distintos se juntan. Si la fila ya fue leída, el hecho nuevo envía un mensaje
+    nuevo que abre su propio grupo. Sin `hecho`, la clave sigue siendo
+    `(clase, objeto, head, buzon)` de siempre.
     """
     validar_clase(clase)
     if modo_de(clase) == "consultable":
@@ -292,21 +295,27 @@ def enviar(root: str, clase: str, remitente: str, texto: str, *,
                              == (clave, objeto, head) and f.get("buzon") in destinos), None)
             destinos = restantes
         else:
-            frescas = {f["buzon"]: f for f in hechos
-                       if f.get("hecho") and f.get("objeto") == objeto
-                       and f.get("head") == head and f.get("buzon") in destinos
-                       and ahora - f.get("ts", 0) <= _ventana(root)}
+            import inbox
+            grupo = [f for f in hechos if f.get("objeto") == objeto
+                     and f.get("head") == head and f.get("buzon") in destinos]
             plano = " ".join(texto.split())
+            # UN-MENSAJE-POR-HECHO: un texto ya enviado al grupo nunca se reenvía.
+            if any(plano in f.get("textos", []) for f in grupo):
+                return next((f["mid"] for f in grupo if f.get("hecho")), None)
+            # UN-AVISO-POR-ESTADO: solo se juntan las filas aún sin leer de la ventana.
+            sin_leer = {b: {m.id for m in inbox.messages(root, b) if m.unread}
+                        for b in destinos}
+            frescas = {f["buzon"]: f for f in grupo
+                       if f.get("hecho") and f.get("mid") in sin_leer.get(f.get("buzon"), ())
+                       and ahora - f.get("ts", 0) <= _ventana(root)}
             for buzon, fila in frescas.items():
-                if plano not in fila.get("textos", []):
-                    _juntar(root, buzon, fila["mid"], texto, clase,
-                            bool(fila.get("desperto")))
+                _juntar(root, buzon, fila["mid"], texto, clase,
+                        bool(fila.get("desperto")))
             if frescas:
+                vivos = {f["mid"] for f in frescas.values()}
                 def juntadas(filas: list[dict]) -> list[dict]:
                     for fila in filas:
-                        if (fila.get("hecho") and fila.get("objeto") == objeto
-                                and fila.get("head") == head
-                                and fila.get("buzon") in frescas):
+                        if fila.get("mid") in vivos:
                             fila["ts"] = ahora
                             fila["textos"] = fila.get("textos", []) + [plano]
                             fila["desperto"] = (bool(fila.get("desperto"))

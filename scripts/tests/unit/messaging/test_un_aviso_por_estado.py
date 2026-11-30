@@ -123,6 +123,56 @@ class UnAvisoPorEstadoTest(unittest.TestCase):
                                      objeto="T-1", head=SHA)
                 self.assertEqual(len(self.filas()), esperado)
 
+    # R2 · avisos perdidos: la fila leída no se toca; el hecho nuevo abre su grupo.
+    def test_05_fila_leida_del_grupo_envia_mensaje_nuevo_y_despierta(self):
+        with mock.patch.object(ruteo.time, "time", return_value=1000):
+            ruteo.enviar(self.root, "tecnico", "gate-cola", "[encargo] rojo de gate",
+                         pm="PM-x", ticket="T-1", hecho="rojo:gate",
+                         objeto="T-1", head=SHA)
+        self.assertEqual(self.suelto.call_count, 1)
+        self.assertEqual(inbox.ack(self.root, "PM-x", [self.filas()[0].id],
+                                   when="2026-11-30 10:00 -0300"), [])
+        self.assertFalse(self.filas()[0].unread)
+        with mock.patch.object(ruteo.time, "time", return_value=1001):
+            ruteo.enviar(self.root, "tecnico", "mergear", "[encargo] rojo de merge",
+                         pm="PM-x", ticket="T-1", hecho="rojo:merge",
+                         objeto="T-1", head=SHA)
+        self.assertEqual(self.suelto.call_count, 2)
+        self.assertEqual(len(self.filas()), 2)
+        self.assertIn("rojo de merge", self.filas()[-1].text)
+        self.assertEqual(len(self.hechos()), 2)
+
+    # R2 · regresión UN-MENSAJE-POR-HECHO: el mismo texto nunca se reenvía.
+    def test_06_mismo_texto_fuera_de_la_ventana_no_se_reenvia(self):
+        texto = "[encargo] rojo de gate en T-1"
+        with mock.patch.object(ruteo.time, "time", return_value=1000):
+            ruteo.enviar(self.root, "tecnico", "gate-cola", texto,
+                         pm="PM-x", ticket="T-1", hecho="rojo:gate",
+                         objeto="T-1", head=SHA)
+        with mock.patch.object(ruteo.time, "time", return_value=1121):
+            ruteo.enviar(self.root, "tecnico", "mergear", texto,
+                         pm="PM-x", ticket="T-1", hecho="rojo:merge",
+                         objeto="T-1", head=SHA)
+        self.assertEqual(self.suelto.call_count, 1)
+        self.assertEqual(len(self.filas()), 1)
+        self.assertEqual(len(self.hechos()), 1)
+
+    # R2 · la ventana solo decide juntar textos distintos.
+    def test_07_textos_distintos_dentro_de_la_ventana_se_juntan(self):
+        with mock.patch.object(ruteo.time, "time", return_value=1000):
+            ruteo.enviar(self.root, "tecnico", "gate-cola", "[encargo] rojo de gate",
+                         pm="PM-x", ticket="T-1", hecho="rojo:gate",
+                         objeto="T-1", head=SHA)
+            ruteo.enviar(self.root, "tecnico", "mergear", "[encargo] rojo de merge",
+                         pm="PM-x", ticket="T-1", hecho="rojo:merge",
+                         objeto="T-1", head=SHA)
+        self.assertEqual(self.suelto.call_count, 1)
+        self.assertEqual(len(self.filas()), 1)
+        self.assertIn("rojo de gate", self.filas()[0].text)
+        self.assertIn("rojo de merge", self.filas()[0].text)
+        self.assertEqual(len(self.hechos()), 1)
+        self.assertEqual(len(self.hechos()[0]["textos"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
