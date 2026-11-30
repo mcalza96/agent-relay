@@ -3,7 +3,8 @@
 Candado unitario, sin procesos reales: se observa la clase que `_avisar` le pasa
 a `ruteo.enviar`. Sobre main el primer test falla por ASERCIÓN (recibe
 `resultado`, modo `buzon-silencioso`), no por excepción ni error de import; los
-otros dos fijan que la entrega en rojo y el merge en verde no cambian.
+otros dos fijan que la entrega en rojo y el merge en verde no cambian. M-2441:
+con motor encendido el texto solo informa y la clase sigue siendo `resultado`.
 """
 import os
 import tempfile
@@ -11,6 +12,7 @@ import unittest
 from unittest import mock
 
 import gate_cola  # noqa: E402
+import motor  # noqa: E402
 import roles  # noqa: E402
 import ruteo  # noqa: E402
 
@@ -46,6 +48,20 @@ class EntregaOkDespiertaTest(unittest.TestCase):
         self.assertEqual(clases, ["resultado", "estado"])
         self.assertEqual([c.kwargs.get("pm") for c in enviar.call_args_list],
                          ["PM-x", None])
+
+    def test_entrega_ok_con_motor_apagado_envia_tecnico(self):
+        with mock.patch.object(motor, "encendido", return_value=False) as consulta:
+            clases, enviar = self._clases("ok", project="/proj")
+        self.assertEqual(clases, ["tecnico"])
+        self.assertEqual(enviar.call_args.kwargs.get("pm"), "PM-x")
+        consulta.assert_called_once_with("/proj")
+
+    def test_entrega_ok_con_motor_encendido_sigue_en_resultado(self):
+        with mock.patch.object(motor, "encendido", return_value=True) as consulta:
+            clases, enviar = self._clases("ok", project="/proj")
+        self.assertEqual(clases, ["resultado"])
+        self.assertEqual(enviar.call_args.kwargs.get("pm"), "PM-x")
+        consulta.assert_called_once_with("/proj")
 
 
 if __name__ == "__main__":
