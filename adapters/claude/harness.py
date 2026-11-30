@@ -19,7 +19,7 @@ MATRIZ = puerto.matriz(
     {puerto.GUARD: "GUARD-PUERTO", puerto.ENTORNO: "HARNESS-MATRIZ-F2",
      puerto.PERMISOS_RESUME: "HARNESS-MATRIZ-F2", puerto.MODELO_POR_ROL: "HARNESS-MATRIZ-F2",
      puerto.CUOTA: "HARNESS-MATRIZ-F2", puerto.ANCLA_COMPACTACION: "HARNESS-MATRIZ-F2"},
-    "claude 2.1.330: stop/agents --json/rm/--bg; scripts/tests/test_puerto_adapters.py::ClaudePuertoTest (dobles)")
+    "claude 2.1.330: stop/agents --json/rm/--bg; scripts/tests/unit/sweep/test_puerto_adapters.py::ClaudePuertoTest (dobles)")
 # MCP-HUERFANOS: sin proceso que relanzar; la regla por cwd del núcleo retira.
 MATRIZ[puerto.LIBERAR] = {"estado": "no-soporta",
                           "motivo": "sin estado que relance procesos: la regla por cwd retira"}
