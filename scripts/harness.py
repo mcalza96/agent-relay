@@ -739,15 +739,22 @@ def sesion_actual(dir_adapters=None):
     return None
 
 
+IDENTIDAD_RELAY = ("AGENT_RELAY_BUZON", "PM_LINE")
+
+
 def entorno_sin_sesiones(propio=None, env=None, dir_adapters=None) -> dict:
     """Copia de `env` sin las VARIABLES_SESION de los adapters salvo `propio`.
 
     El núcleo no nombra variables: se las pregunta a cada adapter. Un adapter
     que no carga se registra y sigue. Con `propio=None` las quita todas.
+    IDENTIDAD-NO-SE-HEREDA: la identidad del relay (IDENTIDAD_RELAY) se quita
+    siempre: un hijo (servicio, dev, drenador) nunca hereda el buzón de quien
+    lo lanzó (2026-11-29: el servicio reiniciado desde el PO dejó a cada PM
+    como PO).
     """
     if dir_adapters is None: dir_adapters = _dir_adapters()
     if env is None: env = os.environ
-    variables = set()
+    variables = set(IDENTIDAD_RELAY)
     for nombre in adaptadores(dir_adapters):
         if nombre == propio:
             continue  # el harness propio hereda su identidad, no la ajena
