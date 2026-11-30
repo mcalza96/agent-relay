@@ -42,14 +42,14 @@ class ProtocoloIdTest(unittest.TestCase):
         return None
 
     def test_permitido_con_prefijo_puede_lanzar(self):
-        # Rojo sin el fix: hoy el id `tests.test_ejec_dp...` no calza y el guard
+        # Rojo sin el fix: hoy el id `tests.unit.launcher.test_ejec_dp...` no calza y el guard
         # rechaza a una clase que está en procesos_permitidos.txt.
         self.assertIsNone(
-            self._error("tests.test_ejec_dp.OportunidadesTest.test_lanza"))
+            self._error("tests.unit.launcher.test_ejec_dp.OportunidadesTest.test_lanza"))
 
     def test_permitido_sin_prefijo_puede_lanzar(self):
         self.assertIsNone(
-            self._error("test_ejec_dp.OportunidadesTest.test_lanza"))
+            self._error("unit.launcher.test_ejec_dp.OportunidadesTest.test_lanza"))
 
     def test_no_permitido_con_prefijo_falla(self):
         error = self._error("tests.test_otro_modulo.OtraClase.test_lanza")
