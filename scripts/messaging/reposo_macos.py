@@ -22,6 +22,8 @@ import re
 import subprocess
 import time
 
+import umbrales
+
 from core import reposo
 
 _LINEA = re.compile(
@@ -29,7 +31,6 @@ _LINEA = re.compile(
 _SECS = re.compile(r"\b(\d+) secs\b")
 _WAKETIME = re.compile(r"\bsec\s*=\s*(\d+)")
 _CACHE_NOMBRE = "reposo.json"
-_HORAS = 48 * 3600
 
 _MEMO = None  # None = pasada sin leer; instalar() lo reinicia
 _RUTA_CACHE = None  # <gestion>/.sesiones/reposo.json; la fija instalar()
@@ -137,7 +138,8 @@ def leer() -> list[tuple[float, float]]:
         return guardado.get("intervalos") or []
     pares = _leer_pmset()
     fin = time.time()
-    recientes = reposo.intervalos(fin - _HORAS, fin, lambda _a, _b: pares)
+    recientes = reposo.intervalos(
+        fin - umbrales.reposo_cache_s, fin, lambda _a, _b: pares)
     if actual is not None:
         _guardar_cache(actual, recientes)
     return recientes

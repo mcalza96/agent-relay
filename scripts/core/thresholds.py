@@ -62,6 +62,11 @@ despertar_poll_s = 20
 barrido_presupuesto_s = 300
 barrido_cuota_minima_s = 60
 
+# RELOJ-SIN-REPOSO R5: cuánto del registro de `pmset` se guarda en caché.
+# Constante de máquina, fuera de POR_DEFECTO por el mismo candado que las
+# anteriores: ese dict se compara literal en `test_umbrales`.
+reposo_cache_s = 48 * 3600
+
 # CONFIRMACION-ARRANQUE (WAKE-ARRANQUE, decision wake-agnostico 2026-11-21):
 # tras `enviar`, el nucleo consulta `estado(sid)` hasta `arranque_espera_s`;
 # si la sesion no queda `ocupada`, reintenta `enviar` una sola vez con la
