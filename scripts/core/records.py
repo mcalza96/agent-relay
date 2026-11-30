@@ -700,7 +700,6 @@ def memoria(gestion: str, nombre: str) -> Memoria:
         m = _MEMORIAS[r] = Memoria(gestion, nombre)
     return m
 
-
 # --- CORTE-CAPAS-BOARD: lecturas puras que subían de board/ a worktree/gate ---
 # Una sola definición; los módulos de arriba reexportan (identidad conservada).
 
@@ -708,11 +707,9 @@ def memoria(gestion: str, nombre: str) -> Memoria:
 VIVOS = frozenset({"lanzado", "en_gate"})
 _LEGADO = frozenset({"vivo", "desconocido"})
 
-
 def vivo(estado: str) -> bool:
     """¿El dev sigue corriendo (o su gate esperando)? Vida estricta, sin cupo."""
     return estado in VIVOS or estado in _LEGADO
-
 
 # Derivación de `returned` (antes `worktree/review.py`).
 def vigente(data: dict) -> bool:
@@ -723,7 +720,6 @@ def vigente(data: dict) -> bool:
     return bool(isinstance(revision, dict) and commit
                 and revision.get("commit") == commit)
 
-
 def deriva_returned(recibo: dict, en_main: bool) -> bool:
     """¿La revisión `devuelve` del recibo deriva `returned`?"""
     if en_main or not isinstance(recibo, dict):
@@ -732,11 +728,9 @@ def deriva_returned(recibo: dict, en_main: bool) -> bool:
     return (isinstance(revision, dict) and revision.get("veredicto") == "devuelve"
             and vigente(recibo))
 
-
 # Ventana de duraciones (antes `gate/boundary.py`).
 DURACIONES = "duraciones-tests.jsonl"
 VENTANA_TEST = 5
-
 
 def _ventana_por_id(datos: dict, ventana: int) -> dict:
     """Últimas `ventana` entradas por clave: única definición de la ventana."""
