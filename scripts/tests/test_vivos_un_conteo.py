@@ -99,7 +99,7 @@ class EstructuraTest(unittest.TestCase):
     def test_fuera_del_nucleo_naide_combina_log_y_claims_para_contar(self):
         # `inbox.lanzar` mira claims y log para deduplicar un TICKET, no para
         # contar devs: no es el conteo del cupo y queda fuera de este candado.
-        for nombre in ("lanzables.py", "lanzar.py", "pulso.py", "carga.py",
+        for nombre in ("lanzables.py", "lanzar.py", "observe/pulse.py", "carga.py",
                        str(script("barrido"))):
             texto = (RAIZ / "scripts" / nombre).read_text(encoding="utf-8")
             lineas = texto.splitlines()
