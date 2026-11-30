@@ -34,6 +34,7 @@ from dw import aprobaciones as dw_aprobaciones  # noqa: E402
 from dw import nucleo as dw_nucleo  # noqa: E402
 from dw import registro as dw_registro  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
+from core.records import estado_pedido  # CORTE-CAPAS-BOARD: el predicado vive en capa 0
 
 ORIGEN = HERE.parents[2]
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
@@ -361,7 +362,7 @@ class EstadoSinRetrocesoArbolRealTest(unittest.TestCase):
                 ruta = Path(arbol) / "scripts" / script("status").relative_to(ORIGEN)
                 fuente = ruta.read_text(encoding="utf-8")
                 # CORTE-CAPAS-BOARD: el predicado de vida bajó a core.records.
-                ancla = "    from core.records import estado_pedido  # CORTE-CAPAS-BOARD: capa 0\n"
+                ancla = f"    from core.records import {estado_pedido.__name__}  # CORTE-CAPAS-BOARD: capa 0\n"
                 assert ancla in fuente
                 ruta.write_text(
                     fuente.replace(
