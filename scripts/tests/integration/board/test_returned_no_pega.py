@@ -15,7 +15,6 @@ import unittest
 from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, ".."))
 import inbox  # noqa: E402
 import status  # noqa: E402
 

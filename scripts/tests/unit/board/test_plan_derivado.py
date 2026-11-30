@@ -13,7 +13,6 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, ".."))
 import focus  # noqa: E402
 import inbox  # noqa: E402
 import pendientes  # noqa: E402

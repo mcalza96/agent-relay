@@ -7,8 +7,6 @@ import tempfile
 import unittest
 
 SKILL_SCRIPTS = os.path.expanduser("~/.claude/skills/scrum-kanban-agents/scripts")
-sys.path.insert(0, SKILL_SCRIPTS)
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 def _r(p, encoding="utf-8"):
     with open(p, encoding=encoding) as f:
         return f.read()
