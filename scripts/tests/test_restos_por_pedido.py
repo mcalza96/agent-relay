@@ -24,7 +24,10 @@ from dw import cierre as dw_cierre
 from dw import entrega as dw_entrega
 from dw import nucleo as dw_nucleo
 from dw import transicion as dw_transicion
-from dw.cierre import retirar_no_finales  # noqa: E402  (símbolo que agrega el PR: sin él la carga falla en la base)
+try:
+    from dw.cierre import retirar_no_finales  # símbolo que agrega el PR
+except ImportError:
+    retirar_no_finales = None
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
             "|---|---|---|---|---|---|---|\n")
@@ -193,6 +196,10 @@ class RetirarNoFinalesTest(RestosFixture, unittest.TestCase):
         return encolados, lanzado, entrega
 
     def _marcar_y_contar(self, estado):
+        self.assertIsNotNone(
+            retirar_no_finales,
+            "retirar_no_finales no existe: símbolo que agrega el PR",
+        )
         encolados, lanzado, entrega = self._preparar()
         antes = self.recibos()
         self.assertEqual(sum(s not in dw_nucleo.FINAL for s in antes.values()), 4)
