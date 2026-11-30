@@ -13,6 +13,8 @@ import unittest
 from unittest import mock
 
 import inbox  # noqa: E402
+import messaging.identity as identity  # noqa: E402
+import messaging.store as store  # noqa: E402
 
 T0 = "2026-10-30 00:40 -0300"
 DB_PATH = None  # la base del fixture la lee el adapter falso, no el núcleo
@@ -139,7 +141,7 @@ PUERTO_FALSO = types.SimpleNamespace(crear=lambda root: PuertoFalso(root))
 
 def patch_puerto(caso, db=None):
     """El núcleo descubre el adapter falso por datos, igual que en producción."""
-    parche = mock.patch.object(inbox, "_puertos", return_value=[PUERTO_FALSO])
+    parche = mock.patch.object(identity, "_puertos", return_value=[PUERTO_FALSO])
     parche.start()
     caso.addCleanup(parche.stop)
     if db is not None:
@@ -418,7 +420,9 @@ class InboxTest(unittest.TestCase):
             src = f.read()
         self.assertNotRegex(src, r"(?m)^\s*(import|from)\s+wake\b")
         self.assertNotRegex(src, r"find_session")
-        self.assertIn(".wakes.log", src)
+        # ESTRUCTURA-CORTE-INBOX: la lectura directa de `.wakes.log` vive en watch.py.
+        with open(os.path.join(os.path.dirname(inbox.__file__), "watch.py"), encoding="utf-8") as f:
+            self.assertIn(".wakes.log", f.read())
 
     def test_sin_db_sin_env_sin_titulo_vacio_y_exit_0(self):
         inbox.send(self.root, "PM-a", "PO", '[aviso] one', T0)
@@ -937,7 +941,7 @@ class IdMonotonoTest(unittest.TestCase):
             return encontrados
 
         err = io.StringIO()
-        with mock.patch.object(inbox, "parse", parse_viejo), contextlib.redirect_stderr(err):
+        with mock.patch.object(store, "parse", parse_viejo), contextlib.redirect_stderr(err):
             try:
                 resultado = inbox.ack(self.root, "PM-ui", ["M-2", "M-3"], T0, actor=huella)
             except IndexError:

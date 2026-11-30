@@ -61,7 +61,7 @@ for (const name of ['inbox', 'guard']) {
 }'''
             corre_node(temp, code, env)
             result = corre_imports_checkout(project, env)
-            self.assertIn(str(Path(SKILL, "scripts/messaging/mailbox.py")), result.stdout)
+            self.assertIn(str(Path(SKILL, "scripts/messaging/store.py")), result.stdout)
             self.assertIn(str(Path(SKILL, os.path.relpath(script("gestion"), SKILL))), result.stdout)
             # Una copia que vuelve a aparecer debe fallar, aunque la función sea idéntica.
             path = project/'.opencode/plugin/inbox.js'
