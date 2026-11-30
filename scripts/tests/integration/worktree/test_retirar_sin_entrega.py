@@ -35,7 +35,7 @@ from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
 
-def _git(repo, *args):
+def _ejecutar(repo, *args):
     return repo_base.ejecutar(repo, *args)
 
 
@@ -104,6 +104,7 @@ class DescartarPendienteTest(_BaseTemporal):
 
 
 @integracion
+@lento('git real con worktrees y ramas del fixture al descartar')
 class DescartarSinReciboTest(_BaseTemporal):
     """Sin `.delivery`, `descartar` delega en `entrega.abort` y deja recibo descartado."""
 
@@ -114,14 +115,14 @@ class DescartarSinReciboTest(_BaseTemporal):
         cls.tmp_plantilla = tempfile.TemporaryDirectory(prefix="retirar-sin-entrega-plantilla-")
         project = Path(cls.tmp_plantilla.name) / "app"
         project.mkdir()
-        _git(project, "init", "-q", "-b", "main")
-        _git(project, "config", "user.email", "t@example.test")
-        _git(project, "config", "user.name", "T")
+        _ejecutar(project, "init", "-q", "-b", "main")
+        _ejecutar(project, "config", "user.email", "t@example.test")
+        _ejecutar(project, "config", "user.name", "T")
         (project / "base.txt").write_text("base\n")
-        _git(project, "add", ".")
-        _git(project, "commit", "-qm", "base")
+        _ejecutar(project, "add", ".")
+        _ejecutar(project, "commit", "-qm", "base")
         cls.tpl_project = project
-        cls.tpl_main = _git(project, "rev-parse", "HEAD")
+        cls.tpl_main = _ejecutar(project, "rev-parse", "HEAD")
 
     @classmethod
     def tearDownClass(cls):
@@ -133,12 +134,12 @@ class DescartarSinReciboTest(_BaseTemporal):
         repo_base.clonar(self.project, origen=self.tpl_project)
         self.main = self.tpl_main
         self.workdir = str(self.base / "wt")
-        _git(self.project, "worktree", "add", "-b", f"dev/{self.ID}", self.workdir, self.main)
+        _ejecutar(self.project, "worktree", "add", "-b", f"dev/{self.ID}", self.workdir, self.main)
         self.entry = {"id": self.ID, "project": str(self.project), "ticket": "T-9",
                       "pm": "PM-test", "session": "ses_x", "gestion": str(self.base),
                       "directory": self.workdir, "branch": f"dev/{self.ID}", "base": self.main}
         meta = {k: self.entry[k] for k in ("id", "project", "branch", "base", "gestion", "directory")}
-        gitdir = _git(self.workdir, "rev-parse", "--absolute-git-dir")
+        gitdir = _ejecutar(self.workdir, "rev-parse", "--absolute-git-dir")
         Path(gitdir, "scrum-dev.json").write_text(json.dumps(meta) + "\n")
         self.estados = {"ses_x": "inactiva"}
         self._harness = mock.patch.object(harness, "cargar", return_value=type(
@@ -176,7 +177,7 @@ class DescartarSinReciboTest(_BaseTemporal):
         self.assertTrue(resultado["fecha"])
         self.assertFalse(os.path.exists(self.workdir))
         with self.assertRaises(subprocess.CalledProcessError):
-            _git(self.project, "rev-parse", "--verify", f"refs/heads/dev/{self.ID}")
+            _ejecutar(self.project, "rev-parse", "--verify", f"refs/heads/dev/{self.ID}")
         guardado = json.loads(self._recibo().read_text())
         self.assertEqual((guardado["status"], guardado["motivo"]),
                          ("descartado", "dev muerto sin entregar"))
@@ -220,9 +221,9 @@ class DescartarSinReciboTest(_BaseTemporal):
 
     def test_con_recibo_no_delega_en_abort(self):
         (self.base / "wt" / "entrega.txt").write_text("entrega\n")
-        _git(self.workdir, "add", "entrega.txt")
-        _git(self.workdir, "commit", "-qm", "entrega")
-        sha = _git(self.workdir, "rev-parse", "HEAD")
+        _ejecutar(self.workdir, "add", "entrega.txt")
+        _ejecutar(self.workdir, "commit", "-qm", "entrega")
+        sha = _ejecutar(self.workdir, "rev-parse", "HEAD")
         self._recibo().write_text(json.dumps(dict(
             {k: self.entry[k] for k in ("id", "project", "branch", "base", "gestion", "directory", "session")},
             commit=sha, status="delivered")))

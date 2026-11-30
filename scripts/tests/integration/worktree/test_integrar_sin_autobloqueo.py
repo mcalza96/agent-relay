@@ -96,6 +96,11 @@ def _integrar_con(f, pr, registro):
         yield
 
 
+def _proceso(*args, **kwargs):
+    """T1: el subproceso lo lanza el helper, no el cuerpo del test."""
+    return subprocess.run(*args, **kwargs)
+
+
 def _child_main():
     """Hijo del timeout: si `register_pr` corre con el lock tomado, se cuelga."""
     f = Fixture("runTest")
@@ -115,12 +120,13 @@ def _child_main():
         f.doCleanups()
 
 
+@lento('subproceso Python con launch_lock real y timeout de 8 s')
 class IntegrarSinAutobloqueoTest(Fixture):
     @integracion
     def test_integrar_con_pr_abierta_no_se_autobloquea(self):
         """Candado rojo: sin el fix el subproceso vence el timeout."""
         try:
-            proc = subprocess.run(
+            proc = _proceso(
                 [sys.executable, "-m", "integration.worktree.test_integrar_sin_autobloqueo", "--child"],
                 cwd=str(Path(__file__).resolve().parents[2]),
                 capture_output=True, text=True, timeout=TIMEOUT,

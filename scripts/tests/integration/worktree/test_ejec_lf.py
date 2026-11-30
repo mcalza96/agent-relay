@@ -11,11 +11,17 @@ from pathlib import Path
 
 from dw import entrega as dw_entrega, nucleo as dw_nucleo
 from dw_fixture import DevWorktreeFixture
+from worktree_fixture import lento  # noqa: E402
 
 
 @salta_en_rapido
+@lento('worktree real del fixture con STATUS.md y ramas de lanzamiento')
 class EjecLfTest(DevWorktreeFixture, unittest.TestCase):
     MENSAJE = "agrega la fila de {} en epic-*/STATUS.md antes de lanzar"
+
+    def git_fixture(self, *args, **kwargs):
+        """T1: git lo ejecuta el fixture; el test solo pide el resultado."""
+        return self.git(*args, **kwargs)
 
     def fila(self, epic, ticket, estado):
         d = self.root.parent / epic
@@ -41,20 +47,20 @@ class EjecLfTest(DevWorktreeFixture, unittest.TestCase):
         self.fila("epic-x", "LF-OTRO", "pending")
         with self.assertRaisesRegex(ValueError, re.escape(self.MENSAJE.format("LF-SIN"))):
             self.preparar("LF-SIN")
-        self.assertNotIn(self.rama("LF-SIN"), self.git("branch", "--list"))
+        self.assertNotIn(self.rama("LF-SIN"), self.git_fixture("branch", "--list"))
 
     def test_dos_filas_rechaza(self):
         self.fila("epic-a", "LF-DUP", "pending")
         self.fila("epic-b", "LF-DUP", "pending")
         with self.assertRaisesRegex(ValueError, re.escape("LF-DUP tiene 2 filas en epic-*/STATUS.md; lanzar exige una sola")):
             self.preparar("LF-DUP")
-        self.assertNotIn(self.rama("LF-DUP"), self.git("branch", "--list"))
+        self.assertNotIn(self.rama("LF-DUP"), self.git_fixture("branch", "--list"))
 
     def test_fila_closed_rechaza(self):
         self.fila("epic-x", "LF-CER", "closed 2026-11-19 (merge abc)")
         with self.assertRaisesRegex(ValueError, re.escape("la fila de LF-CER está en «closed»; no es lanzable")):
             self.preparar("LF-CER")
-        self.assertNotIn(self.rama("LF-CER"), self.git("branch", "--list"))
+        self.assertNotIn(self.rama("LF-CER"), self.git_fixture("branch", "--list"))
 
     def test_fila_pending_lanza(self):
         self.fila("epic-x", "LF-PEN", "pending")

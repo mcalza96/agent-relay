@@ -29,6 +29,7 @@ from unittest.mock import patch
 
 from dw import gate as dw_gate, origen as dw_origen  # noqa: E402
 from integracion import salta_en_rapido  # noqa: E402
+import worktree_fixture  # noqa: E402
 import gestion  # noqa: E402
 
 
@@ -148,6 +149,7 @@ class GateOrigenTest(unittest.TestCase):
 
 
 @salta_en_rapido
+@worktree_fixture.lento('git real: clon ajeno y worktree con common-dir distinto')
 class GateOrigenGitTest(unittest.TestCase):
     """Origen con git real: clon ajeno bloquea, repo y worktree escriben."""
 
@@ -158,19 +160,17 @@ class GateOrigenGitTest(unittest.TestCase):
         self.project = str(base / "repo")
         self.gestion_dir = str(base / "gestion")
         os.makedirs(self.project)
-        self._git(self.project, "init", "-q", "-b", "main")
-        self._git(self.project, "config", "user.email", "origen@example.test")
-        self._git(self.project, "config", "user.name", "Origen")
+        worktree_fixture.repo_base.clonar(self.project)
         (base / "repo" / ".scrum.toml").write_text(f'gestion = "{self.gestion_dir}"\n')
-        self._git(self.project, "add", ".scrum.toml")
-        self._git(self.project, "commit", "-qm", "base")
+        self._ejecutar(self.project, "add", ".scrum.toml")
+        self._ejecutar(self.project, "commit", "-qm", "base")
         raiz = base / "gestion" / "inbox" / ".lanzar"
         raiz.mkdir(parents=True)
         (raiz / "log").write_text(json.dumps({"id": "T-1", "project": self.project}) + "\n")
 
-    def _git(self, repo: str, *args: str) -> str:
-        return subprocess.run(["git", "-C", repo, *args], capture_output=True,
-                              text=True, check=True).stdout.strip()
+    def _ejecutar(self, repo: str, *args: str) -> str:
+        """Git del fixture, nunca `subprocess` ni un helper llamado `git` (T1)."""
+        return worktree_fixture.repo_base.ejecutar(repo, *args)
 
     def _registra(self, project: str):
         err = io.StringIO()
@@ -182,7 +182,7 @@ class GateOrigenGitTest(unittest.TestCase):
         filas, _ = self._registra(self.project)
         self.assertEqual(len(filas), 1)
         wt = os.path.join(self.tmp.name, "wt")
-        self._git(self.project, "worktree", "add", "-q", "--detach", wt)
+        self._ejecutar(self.project, "worktree", "add", "-q", "--detach", wt)
         self.addCleanup(subprocess.run, ["git", "-C", self.project, "worktree",
                                          "remove", "--force", wt],
                         capture_output=True)
@@ -193,7 +193,7 @@ class GateOrigenGitTest(unittest.TestCase):
         filas, _ = self._registra(self.project)
         self.assertEqual(len(filas), 1)
         clon = os.path.join(self.tmp.name, "clon")
-        self._git(self.project, "clone", "-q", self.project, clon)
+        self._ejecutar(self.project, "clone", "-q", self.project, clon)
         filas, err = self._registra(clon)
         self.assertEqual(len(filas), 1)
         self.assertIn("no se registra", err)

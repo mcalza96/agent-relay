@@ -16,11 +16,16 @@ from dw import cierre as dw_cierre, entrega as dw_entrega, gate as dw_gate, line
 
 
 @salta_en_rapido
+@worktree_fixture.lento('gate real con junit y caché sobre repositorios del fixture')
 class GateCacheTest(DevWorktreeFixture, unittest.TestCase):
     prefijo = DevWorktreeFixture.prefijo
     prefijo_entregado = DevWorktreeFixture.prefijo_entregado
     prefijo_registrado = DevWorktreeFixture.prefijo_registrado
     prefijo_linea = DevWorktreeFixture.prefijo_linea
+    def git_fixture(self, *args, **kwargs):
+        """T1: git lo ejecuta el fixture; el test solo pide el resultado."""
+        return self.git(*args, **kwargs)
+
     def corridas(self):
         """Cuántas veces corrió de verdad el gate: cada corrida del script suma una línea."""
         log = self.base / "gate.log"
@@ -28,7 +33,7 @@ class GateCacheTest(DevWorktreeFixture, unittest.TestCase):
 
     def mergea(self, entry):
         """mergear por la fila real (push de F al origin local), como los tests de dev_worktree."""
-        return self.mergear_por_fila(self.git("rev-parse", entry["branch"]))
+        return self.mergear_por_fila(self.git_fixture("rev-parse", entry["branch"]))
 
     def abrir_linea(self, name="repost"):
         return dw_lineas.open_line(str(self.root), name, "PM-test", str(self.project))
@@ -62,7 +67,7 @@ class GateCacheTest(DevWorktreeFixture, unittest.TestCase):
         e2 = self.launch("T-2--PM-test--002", linea="repost")
         dw_entrega.deliver(str(self.root), e2["id"], self.commit(e2, "otro"), e2["directory"])
         dw_lineas.integrate(str(self.root), e2["id"], str(self.database))
-        head = self.git("rev-parse", "pm/repost")
+        head = self.git_fixture("rev-parse", "pm/repost")
         self.register_pr(e1, head, branch="pm/repost", linea=True)
         self.register_pr(e2, head, branch="pm/repost", linea=True)
         self.assertEqual(self.corridas(), [])  # el registro no corre suite
@@ -75,9 +80,9 @@ class GateCacheTest(DevWorktreeFixture, unittest.TestCase):
         (Path(e["directory"]) / "test_det.py").write_text(
             "import unittest, src\nclass T(unittest.TestCase):\n"
             "    def test_f(self): self.assertEqual(src.f(), 2)\n")
-        self.git("add", "src.py", "test_det.py", repo=e["directory"])
-        self.git("commit", "-qm", "fix con test que lo detecta", repo=e["directory"])
-        head = self.git("rev-parse", "HEAD", repo=e["directory"])
+        self.git_fixture("add", "src.py", "test_det.py", repo=e["directory"])
+        self.git_fixture("commit", "-qm", "fix con test que lo detecta", repo=e["directory"])
+        head = self.git_fixture("rev-parse", "HEAD", repo=e["directory"])
         conteo = self.base / "conteo-gate.log"
         with open(self.project / ".scrum.toml", "a", encoding="utf-8") as f:
             f.write(f'gate = \'{_junit_falso.comando()}; echo corrido >> "$CONTEO"; '

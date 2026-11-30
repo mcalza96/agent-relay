@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from integracion import salta_en_rapido
+from worktree_fixture import lento  # noqa: E402
 import dw_fixture as fixtures  # noqa: E402
 from dw import aprobaciones as dw_aprobaciones  # noqa: E402
 from dw import entrega as dw_entrega, gate as dw_gate, nucleo as dw_nucleo, registro as dw_registro  # noqa: E402
@@ -22,6 +23,7 @@ import lanzar  # noqa: E402
 
 
 @salta_en_rapido
+@lento('gate lento con hilos y candado sobre repositorios del fixture')
 class GateFueraCandadoTest(fixtures.DevWorktreeFixture, unittest.TestCase):
     def _entregado(self, request="T-9--PM-test--001"):
         e = self.launch(request)

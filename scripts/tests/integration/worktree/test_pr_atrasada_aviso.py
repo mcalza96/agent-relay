@@ -21,26 +21,26 @@ from integracion import integracion  # noqa: E402
 from dw import registro as dw_registro  # noqa: E402
 import inbox  # noqa: E402
 import pr_watch  # noqa: E402
+import worktree_fixture  # noqa: E402
 
 LINEA = ("atrasada sin conflicto: firma; mergear la integra "
          "(regate incremental si hay solape). No pidas sincronizar.")
 
 
-def _git(project: Path, *args: str) -> str:
-    proc = subprocess.run(["git", "-C", str(project), *args],
-                          capture_output=True, text=True)
-    assert proc.returncode == 0, f"git {args}: {proc.stderr.strip()}"
-    return proc.stdout.strip()
+def ejecutar(project: Path, *args: str) -> str:
+    """Git del fixture, nunca `subprocess` ni un helper llamado `git` (T1)."""
+    return worktree_fixture.repo_base.ejecutar(project, *args)
 
 
 def _commit(project: Path, nombre: str, contenido: str) -> str:
     (project / nombre).write_text(contenido, encoding="utf-8")
-    _git(project, "add", nombre)
-    _git(project, "commit", "-q", "-m", nombre)
-    return _git(project, "rev-parse", "HEAD")
+    ejecutar(project, "add", nombre)
+    ejecutar(project, "commit", "-q", "-m", nombre)
+    return ejecutar(project, "rev-parse", "HEAD")
 
 
 @integracion
+@worktree_fixture.lento('git real con origin/main atrasado y avisos sobre repositorio temporal')
 class PrAtrasadaAvisoTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -52,14 +52,12 @@ class PrAtrasadaAvisoTest(unittest.TestCase):
         (self.root / ".lanzar").mkdir(parents=True)
         self.project = base / "app"
         self.project.mkdir()
-        _git(self.project, "init", "-q")
-        _git(self.project, "config", "user.email", "t@t.t")
-        _git(self.project, "config", "user.name", "t")
+        worktree_fixture.repo_base.clonar(self.project)
         (self.project / ".scrum.toml").write_text(
             'merge_autoriza = ["po", "tecnica"]\n', encoding="utf-8")
-        _git(self.project, "add", ".scrum.toml")
-        _git(self.project, "commit", "-q", "-m", "config")
-        self.rama = _git(self.project, "rev-parse", "--abbrev-ref", "HEAD")
+        ejecutar(self.project, "add", ".scrum.toml")
+        ejecutar(self.project, "commit", "-q", "-m", "config")
+        self.rama = ejecutar(self.project, "rev-parse", "--abbrev-ref", "HEAD")
 
     def _entry(self):
         return {"id": "AVISO--PM-x--001", "project": str(self.project),
@@ -80,27 +78,27 @@ class PrAtrasadaAvisoTest(unittest.TestCase):
     def test_head_atrasado_sin_conflicto_agrega_la_linea(self):
         # Nombre histórico: ya no agrega la línea.
         _commit(self.project, "base.txt", "base")
-        _git(self.project, "checkout", "-q", "-b", "feature")
+        ejecutar(self.project, "checkout", "-q", "-b", "feature")
         head = _commit(self.project, "nuevo.txt", "head")
-        _git(self.project, "checkout", "-q", self.rama)
+        ejecutar(self.project, "checkout", "-q", self.rama)
         main = _commit(self.project, "otro.txt", "main")
-        _git(self.project, "update-ref", "refs/remotes/origin/main", main)
+        ejecutar(self.project, "update-ref", "refs/remotes/origin/main", main)
         self.assertNotIn(LINEA, self._avisar(head))
 
     def test_head_al_dia_no_cambia_el_aviso(self):
         _commit(self.project, "base.txt", "base")
-        _git(self.project, "checkout", "-q", "-b", "feature")
+        ejecutar(self.project, "checkout", "-q", "-b", "feature")
         head = _commit(self.project, "nuevo.txt", "head")
-        _git(self.project, "update-ref", "refs/remotes/origin/main", head)
+        ejecutar(self.project, "update-ref", "refs/remotes/origin/main", head)
         self.assertNotIn(LINEA, self._avisar(head))
 
     def test_head_atrasado_con_conflicto_no_agrega_la_linea(self):
         _commit(self.project, "f.txt", "base")
-        _git(self.project, "checkout", "-q", "-b", "feature")
+        ejecutar(self.project, "checkout", "-q", "-b", "feature")
         head = _commit(self.project, "f.txt", "head")
-        _git(self.project, "checkout", "-q", self.rama)
+        ejecutar(self.project, "checkout", "-q", self.rama)
         main = _commit(self.project, "f.txt", "main-distinto")
-        _git(self.project, "update-ref", "refs/remotes/origin/main", main)
+        ejecutar(self.project, "update-ref", "refs/remotes/origin/main", main)
         self.assertNotIn(LINEA, self._avisar(head))
 
     def test_sin_origin_main_no_cambia_el_aviso(self):
