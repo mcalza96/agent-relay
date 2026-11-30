@@ -838,19 +838,16 @@ def vivos_en(root: str, *, estado_pedido=None, vivo_para=None,
     predicado_vida = vivo_para or globals()["vivo_para"]
     registros = launch_records(root)
     ids = {e.get("id") for e in registros}
-    try:
-        pedidos = gate_leer(os.path.dirname(os.path.abspath(root)))
-    except Exception:
-        pedidos = []
-    kw = {}
-    if db_path is not None:
-        kw["db_path"] = db_path
-    if puerto is not None:
-        kw["puerto"] = puerto
-    if lector is not None:  # el memo del refresco; los dobles no lo declararon
-        kw["lector"] = lector
-    activos = [e for e in registros
-               if predicado_vida(predicado_estado(e, root, pedidos=pedidos, **kw), cupo=True)]
+    pedidos = []
+    try: pedidos = gate_leer(os.path.dirname(os.path.abspath(root)))
+    except Exception: pass
+    kw = {k: v for k, v in (("db_path", db_path), ("puerto", puerto)) if v is not None}
+    from core import lecturas as _indice  # perezoso: el índice importa esta capa
+    lector = lector or _indice.lector_recibos_de(root)  # una foto por llamada
+    kw["lector"] = lector
+    finales = _indice.finales_recibos(lector.recibos(root))
+    activos = [e for e in registros if e.get("id") not in finales
+               and predicado_vida(predicado_estado(e, root, pedidos=pedidos, **kw), cupo=True)]
     for path in glob.glob(os.path.join(root, LANZAR_DIR, "*.json.claim")):
         pid = os.path.basename(path)[:-len(".json.claim")]
         if pid in ids:

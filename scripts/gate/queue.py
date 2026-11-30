@@ -47,13 +47,10 @@ REEMPLAZADO = "reemplazado"  # GATE-COLA-REEMPLAZO: una entrega más nueva tomó
 
 
 def _sesiones(gestion: str) -> str:
-    base = os.path.join(gestion, ".sesiones")
-    os.makedirs(base, exist_ok=True)
-    return base
+    base = os.path.join(gestion, ".sesiones"); os.makedirs(base, exist_ok=True); return base
 
 
-def _ahora_iso() -> str:
-    return datetime.now().astimezone().isoformat(timespec="seconds")
+def _ahora_iso() -> str: return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
 def _escribir(gestion: str, pedidos: list) -> None:
@@ -79,8 +76,7 @@ def _bloqueo(gestion: str):
     return _dentro()
 
 
-def _ruta_drenador(gestion: str) -> str:
-    return os.path.join(_sesiones(gestion), DRENADOR)
+def _ruta_drenador(gestion: str) -> str: return os.path.join(_sesiones(gestion), DRENADOR)
 
 
 @contextlib.contextmanager
@@ -462,8 +458,7 @@ def _ejecutar(pedido: dict) -> tuple:
 _MEDICION: tuple = (None, 0.0)
 
 
-def _rss_mb(maxrss: float, plataforma: str) -> float:
-    """`ru_maxrss` a MB: bytes en Darwin, KB en Linux."""
+def _rss_mb(maxrss: float, plataforma: str) -> float:  # ru_maxrss: bytes en Darwin, KB en Linux
     return round(maxrss / (1024.0 ** 2 if plataforma == "darwin" else 1024.0), 3)
 
 
@@ -577,6 +572,16 @@ def _ejecutar_hijo(gestion: str, pedido_id: str) -> None:
         _escribir(gestion, pedidos)
 
 
+def _vigia(gestion, intervalo, parar, muestrear=None):  # duración por muestra, un aviso si >2 s
+    import barrido; muestrear, avisado = muestrear or barrido.muestrear, False
+    while not parar.wait(intervalo):  # espera desde el FINAL de la muestra: no se pisa
+        try:
+            t0 = time.monotonic(); muestrear(gestion); d = round(time.monotonic() - t0, 3)
+            with open(barrido.ruta_vigia(gestion), "a", encoding="utf-8") as f: f.write(json.dumps({"ts": _ahora_iso(), "duracion_s": d}) + "\n")
+            if d > 2 and not avisado: avisado = True; ruteo.enviar(os.path.join(gestion, "inbox"), "resultado", "check", f"[aviso] vigía lento: {d} s en {gestion}", pm="PO")
+        except Exception as exc: print(f"[vigía] muestreo falló: {exc}", file=sys.stderr)
+
+
 def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
     """Drena en continuo: un hijo por pedido, sin barrera entre pedidos."""
     from drenaje_fondo import esperar, firmas, rechazar, relevar
@@ -590,11 +595,7 @@ def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
     hechos, vigias = [], []
     for g in gestiones:
         parar = threading.Event()
-        def _vigia(gestion=g):
-            while not parar.wait(intervalo):
-                try: barrido.muestrear(gestion)
-                except Exception as exc: print(f"[vigía] muestreo falló: {exc}", file=sys.stderr)
-        hilo = threading.Thread(target=_vigia, daemon=True)
+        hilo = threading.Thread(target=_vigia, args=(g, intervalo, parar), daemon=True)
         hilo.start()
         vigias.append((parar, hilo))
     with contextlib.ExitStack() as pila:
@@ -645,8 +646,7 @@ def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
         return hechos if corrido is None else corrido
 
 
-def avanzar(gestion: str, *, fondo: bool = True) -> list:
-    return drenar([gestion], fondo=fondo)
+def avanzar(gestion: str, *, fondo: bool = True) -> list: return drenar([gestion], fondo=fondo)
 
 
 def main(argv: list[str] | None = None) -> int:
