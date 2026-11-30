@@ -16,6 +16,7 @@ LAYERS: dict[str, int] = {
     "core": 0,
     "board": 1,
     "mailbox": 1,
+    "messaging": 1,
     "harness": 1,
     "worktree": 2,
     "gate": 2,
