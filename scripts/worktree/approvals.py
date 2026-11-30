@@ -16,10 +16,6 @@ import ruteo
 import tomllib
 
 from dw import fila_merge
-from core import puertos  # CORTE-CAPAS-MAILBOX: proveedor inscrito
-
-puertos.registrar("ui_de_pr", __name__, "_ui_de_pr")
-puertos.registrar("politica_firmas", __name__, "politica")
 
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 # `preview: si` en la cabecera del ticket (con o sin negrita), única forma de

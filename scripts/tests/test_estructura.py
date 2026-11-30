@@ -43,7 +43,7 @@ CANDADO_GLOBAL = True
 # Archivos propios de este ticket: son infraestructura, no módulos de la tabla.
 INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    ("core", "layout"), ("core", "paths"), ("core", "main"),
-                   ("core", "lecturas"), ("core", "puertos"),  # CORTE-CAPAS-MAILBOX
+                   ("core", "lecturas"),  # CORTE-CAPAS-MAILBOX
                    ("dist", "mover"), ("dist", "_mover_datos"),
                    ("launcher", "reservas")})  # LANZADOR-SIN-INCIERTO: nombre del ticket
 
@@ -178,7 +178,7 @@ class Capas(unittest.TestCase):
     def test_deuda_exacta(self):
         actual = capas.deuda(SCRIPTS)
         guardada = capas.parse((SCRIPTS / "capas.txt").read_text(encoding="utf-8"))
-        self.assertEqual(len(actual), 55, "deuda tras CORTE-CAPAS-MAILBOX debe ser 55 aristas")
+        self.assertEqual(len(actual), 61, "deuda tras CORTE-CAPAS-MAILBOX R3 debe ser 61 aristas")
         self.assertEqual(actual, guardada, "capas.txt debe ser exactamente la deuda medida")
         faltan, muertas = capas.violaciones(guardada, actual)
         self.assertEqual((faltan, muertas), ([], []))
@@ -186,9 +186,25 @@ class Capas(unittest.TestCase):
                          "el buzón ya no importa al lanzador")
 
     def test_familia_mailbox_en_cero(self):
-        """ESTRUCTURA-CORTE-CAPAS-MAILBOX: ninguna arista messaging → capa 2 o 3."""
-        familia = {o for o, _d, _t in capas.deuda(SCRIPTS) if o.startswith("messaging/")}
-        self.assertEqual(familia, set(), f"messaging todavía importa arriba: {sorted(familia)}")
+        """R3: verificamos solo las aristas cortadas de verdad (core/records + core/lecturas).
+
+        Las seis aristas que volvían por el service locator (`puertos`) se
+        reincorporaron a capas.txt y ya no son parte del corte; este candado
+        cubre únicamente lo que sí se bajó a capa 0.
+        """
+        deuda = capas.deuda(SCRIPTS)
+        for destino in ("worktree/state", "wakeup/sessions", "sweep/sweep",
+                        "worktree/merged_pr", "worktree/register"):
+            self.assertNotIn(("messaging/mailbox", destino, "ESTRUCTURA-BASE"), deuda, destino)
+        self.assertNotIn(("messaging/recipient", "wakeup/sessions", "ESTRUCTURA-BASE"), deuda)
+        self.assertNotIn(("messaging/routing", "worktree/state", "ESTRUCTURA-BASE"), deuda)
+        self.assertNotIn(("messaging/routing", "worktree/register", "ESTRUCTURA-BASE"), deuda)
+        self.assertNotIn(("core/records", "worktree/state", "ESTRUCTURA-BASE"), deuda)
+        self.assertNotIn(("core/lecturas", "worktree/state", "ESTRUCTURA-BASE"), deuda)
+        self.assertNotIn(("core/lecturas", "sweep/sweep", "ESTRUCTURA-BASE"), deuda)
+        self.assertNotIn(("core/lecturas", "wakeup/wake_loop", "ESTRUCTURA-BASE"), deuda)
+        self.assertNotIn(("core/lecturas", "wakeup/fresh_service", "ESTRUCTURA-BASE"), deuda)
+        self.assertNotIn(("messaging/to_owner", "worktree/state", "ESTRUCTURA-BASE"), deuda)
 
     @lento('git show origin/main: la línea base del candado es el ref real')
     @integracion
@@ -254,31 +270,6 @@ class CorteMailboxComportamiento(unittest.TestCase):
         self.assertEqual(lecturas.items_nuevos(vistos, "b", ["y", "z"]), ["z"])
         self.assertEqual(lecturas.procesos_en_worktree(
             tmp, tabla={1: tmp, 2: "/otro"}), [1])
-
-    def test_puertos_resuelven_el_mismo_proveedor(self):
-        from core import puertos
-        import dw.aprobaciones as aprobaciones
-        import dw.congela as congelados
-        import dw.lineas as lineas
-        import dw.transicion as transicion
-        import gate_cola
-        import despertar
-        esperados = {
-            "descongelar": (congelados, "exigir_descongelado"),
-            "quieto_linea": (lineas, "quieto_en_linea"),
-            "lock_lanzar": (transicion, "launch_lock_unico"),
-            "transicionar": (transicion, "transicionar"),
-            "seccion_check": (gate_cola, "seccion_check"),
-            "aviso_despertar": (despertar, "aviso_wake"),
-            "texto_pending": (despertar, "texto_pending"),
-            "retomar_pendientes": (despertar, "retomar_pendientes"),
-            "registrar_sesion": (despertar, "registrar_sesion"),
-            "ui_de_pr": (aprobaciones, "_ui_de_pr"),
-            "politica_firmas": (aprobaciones, "politica"),
-        }
-        for puerto, (modulo, nombre) in esperados.items():
-            self.assertEqual(puertos._ADAPTADORES.get(puerto),
-                             (modulo.__name__, nombre), puerto)
 
 
 class CorteDream(unittest.TestCase):

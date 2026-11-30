@@ -21,18 +21,17 @@ import unicodedata
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 
-import proyectos, roles, destino_valido
-from core import puertos  # CORTE-CAPAS-MAILBOX: servicios de capas superiores, invertidos
+import gate_cola, proyectos, roles, destino_valido
 from core.records import sesiones  # CORTE-CAPAS-MAILBOX: registro de sesiones en capa 0
 from core.lecturas import alarma_servicio, items_nuevos, procesos_en_worktree  # CORTE-CAPAS-MAILBOX
 import ruteo
 import umbrales
 import al_dueno
+from dw.congela import exigir_descongelado
 from core.records import FINAL, LANZAR_DIR, launch_records, line as leer_linea, recibos as leer_recibos  # CORTE-CAPAS-MAILBOX
+from dw.transicion import launch_lock_unico as launch_lock
+from dw.lineas import quieto_en_linea
 from core.paths import queue_dir  # COLA-RUTA-EN-CORE: la ruta de la cola es capa 0
-
-launch_lock = lambda root: puertos.llamar("lock_lanzar", root)  # proveedor inscrito arriba
-quieto_en_linea = lambda root, ticket: puertos.llamar("quieto_linea", root, ticket)  # ídem
 # Elegibilidad en un solo lugar (CUPO-OCIOSO R4). El tope único lo lee
 # lanzables de wake_nucleo.MAX_GLOBAL; CUPO_TOPE_DEV se borró de aquí y de allí.
 from lanzables import (_archivos_ticket, _deps_fila, _entregas_abiertas,
@@ -600,7 +599,8 @@ def _buzon_por_sesion(root: str, sesion: str, db_path: str | None = None) -> tup
 
 def pending(root: str, buzon: str | None = None, sesion: str | None = None) -> str:
     """Línea del hook (implementación en `despertar.py`, su núcleo)."""
-    return puertos.llamar("texto_pending", root, buzon, sesion)
+    import despertar  # diferido: despertar importa inbox
+    return despertar.texto_pending(root, buzon, sesion)
 
 
 def age_hours(sent: str, today: datetime.datetime) -> float | None:
@@ -754,7 +754,7 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
                     and status_recibo(root, e.get("id") or "") not in FINAL]
         if previous and not retry and _review_pending(root, previous[-1]):
             raise ValueError(f"{ticket} tiene una entrega pendiente de revisión; solo una devolución explícita del PM permite --retry")
-        puertos.llamar("descongelar", root, project, ticket, _archivos_ticket, gestion)
+        exigir_descongelado(root, project, ticket, _archivos_ticket, gestion)
         stamp = datetime.datetime.now().astimezone().strftime("%Y%m%d%H%M%S")
         uniq = f"{ticket}--{pm}--{stamp}-{os.getpid()}"
         path = os.path.join(qdir, f"{uniq}.json")
@@ -775,7 +775,8 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
     # SUPERSEDE-AL-ENTREGAR: el relanzamiento no toca la entrega anterior ni
     # le abre recibo propio; lo materializa entregar.
     if not retry:
-        puertos.llamar("transicionar", root, uniq, "encolado", **{k: v for k, v in data.items() if k not in ("id", "status")})
+        from dw.transicion import transicionar
+        transicionar(root, uniq, "encolado", **{k: v for k, v in data.items() if k not in ("id", "status")})
     return uniq
 
 
@@ -897,7 +898,8 @@ def resumen_wake(root: str, pm: str) -> str | None:
 
 def aviso_wake(root: str, pm: str, sid: str | None):
     """Constructor único del aviso (implementado en `despertar.py`, su núcleo)."""
-    return puertos.llamar("aviso_despertar", root, pm, sid)
+    import despertar  # diferido: despertar importa inbox
+    return despertar.aviso_wake(root, pm, sid)
 
 
 def _despertar_falla(ultimo: str | None) -> bool:
@@ -1446,7 +1448,7 @@ def diagnostico(root: str, today: datetime.datetime | None = None,
         for parte in (_vigilancia(root, gestion, today, estado, filas),
                       _enjambre(root, gestion, today, db, estado, filas),
                       _oportunidades(root, gestion, today, db, estado, filas, previo, lanz, (cupo_detalle, cupo_firma)),
-                      puertos.llamar("seccion_check", root, gestion, today)):
+                      gate_cola.seccion_check(root, gestion, today)):
             lineas.extend(parte[0])
             flags.extend(parte[1])
         lineas.extend(cupo_lineas)
@@ -1465,7 +1467,8 @@ def check(root: str, max_hours: float, today: datetime.datetime | None = None) -
     today = today or datetime.datetime.now().astimezone()
     flags = []
     with contextlib.suppress(Exception):  # DESPERTAR-PENDIENTE: best-effort, nunca rompe el check
-        puertos.llamar("retomar_pendientes", root)
+        import despertar
+        despertar.retomar_pendientes(root)
     for pm in mailboxes(root):
         seen = set()
         vivos = messages(root, pm)
@@ -1613,7 +1616,8 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print("ajena")
         elif args.cmd == "registrar":
-            entry = puertos.llamar("registrar_sesion", args.root, args.buzon, args.harness, args.sesion)
+            import despertar
+            entry = despertar.registrar_sesion(args.root, args.buzon, args.harness, args.sesion)
             print(f"{plain(args.buzon)}: {entry['harness']} {entry['id']}")
         else:
             try:

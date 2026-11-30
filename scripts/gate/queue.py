@@ -23,7 +23,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from core import puertos; puertos.registrar("seccion_check", __name__, "seccion_check")  # CORTE-CAPAS-MAILBOX: proveedor inscrito
+# CORTE-CAPAS-MAILBOX R3: sin service locator; `seccion_check` se llama directo desde el buzón.
 
 try:
     import resource

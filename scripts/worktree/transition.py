@@ -22,10 +22,6 @@ import os
 import threading
 
 from dw.nucleo import LANZAR_DIR, receipt
-from core import puertos  # CORTE-CAPAS-MAILBOX: se inscribe como proveedor de los puertos
-
-puertos.registrar("lock_lanzar", __name__, "launch_lock_unico")
-puertos.registrar("transicionar", __name__, "transicionar")
 
 _lock_hilo = threading.local()
 

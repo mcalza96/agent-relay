@@ -36,6 +36,12 @@ C1 launcher/background_cost -> cli/wake  # ESTRUCTURA-BASE
 C1 launcher/dev_drainer -> sweep/watch  # ESTRUCTURA-BASE
 C1 launcher/launch -> cli/dev_worktree  # ESTRUCTURA-BASE
 C1 launcher/launch -> cli/relay  # ESTRUCTURA-BASE
+C1 messaging/mailbox -> gate/queue  # ESTRUCTURA-BASE
+C1 messaging/mailbox -> wakeup/wake  # ESTRUCTURA-BASE
+C1 messaging/mailbox -> worktree/freeze  # ESTRUCTURA-BASE
+C1 messaging/mailbox -> worktree/lines  # ESTRUCTURA-BASE
+C1 messaging/mailbox -> worktree/transition  # ESTRUCTURA-BASE
+C1 messaging/routing -> worktree/approvals  # ESTRUCTURA-BASE
 C1 sweep/skill_sync -> cli/relay  # ESTRUCTURA-BASE
 C1 sweep/skill_sync -> dist/install  # ESTRUCTURA-BASE
 C1 sweep/stale_worktrees -> cli/dev_worktree  # ESTRUCTURA-BASE

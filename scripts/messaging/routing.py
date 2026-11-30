@@ -175,10 +175,10 @@ def _buzon_firma(root: str, pedido: dict, pr: int | None) -> list[str]:
     project = pedido.get("project")
     if not project:
         return []
-    from core import puertos  # CORTE-CAPAS-MAILBOX: proveedor inscrito en dw.aprobaciones
+    from dw.aprobaciones import _ui_de_pr, politica
     import roles
-    ui = puertos.llamar("ui_de_pr", root, pr) if pr is not None else None
-    firmantes = puertos.llamar("politica_firmas", project, ui=(ui is not False))
+    ui = _ui_de_pr(root, pr) if pr is not None else None
+    firmantes = politica(project, ui=(ui is not False))
     return [b for rol in firmantes
             if (b := roles.buzon_de_rol(rol, root))]
 
