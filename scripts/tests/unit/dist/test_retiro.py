@@ -160,6 +160,53 @@ class CasosReales(unittest.TestCase):
         self.assertNotIn("scripts/gate_cola.py", p.textos)
 
 
+class MatrizAB(unittest.TestCase):
+    """A (cadenas/nombres) + B (rutas a puente borrado): X8 emite EDIT como X1."""
+
+    def _x8(self, texto, ruta="scripts/tests/test_ab.py"):
+        p = plan({**arbol(), ruta: texto})
+        return p, [e.despues for e in reglas(p, "X8")]
+
+    def test_a_patch_un_nombre(self):
+        p, cambios = self._x8('from unittest import mock\n'
+                              'mock.patch(target="dw.gate", create=True)\n')
+        self.assertEqual(cambios, ['"gate.runner"'])
+        self.assertIn('mock.patch(target="gate.runner", create=True)',
+                      p.textos["scripts/tests/test_ab.py"])
+
+    def test_a_patch_varios_nombres(self):
+        p, cambios = self._x8('from unittest import mock\n'
+                              'mock.patch(target="dw.gate.dw.nucleo")\n')
+        self.assertEqual(cambios, ['"gate.runner.worktree.state"'])
+        self.assertIn('"gate.runner.worktree.state"',
+                      p.textos["scripts/tests/test_ab.py"])
+
+    def test_a_import_module(self):
+        p, cambios = self._x8('importlib.import_module(name="gate_cola")\n')
+        self.assertEqual(cambios, ['"gate.queue"'])
+        self.assertIn('import_module(name="gate.queue")',
+                      p.textos["scripts/tests/test_ab.py"])
+
+    def test_a_import_dunder(self):
+        p, cambios = self._x8('__import__(name="dw.gate")\n')
+        self.assertEqual(cambios, ['"gate.runner"'])
+        self.assertIn('__import__(name="gate.runner")',
+                      p.textos["scripts/tests/test_ab.py"])
+
+    def test_b_lectura_de_puente_borrado(self):
+        texto = ('R = (RAIZ / "scripts/gate_cola.py").read_text()\n'
+                 'N = "gate_cola.py"\n'
+                 'F = "scripts/gate/queue.py"\n'
+                 'O = "mi_gate_cola"\n')
+        p, cambios = self._x8(texto, "scripts/cliente.py")
+        self.assertEqual(sorted(cambios), ['"gate/queue.py"', '"scripts/gate/queue.py"'])
+        resultado = p.textos["scripts/cliente.py"]
+        self.assertIn('(RAIZ / "scripts/gate/queue.py")', resultado)
+        self.assertIn('N = "gate/queue.py"', resultado)
+        self.assertIn('F = "scripts/gate/queue.py"', resultado)
+        self.assertIn('O = "mi_gate_cola"', resultado)
+
+
 class Invariantes(unittest.TestCase):
     def test_idempotente_el_plan_sobre_el_resultado_no_tiene_nada(self):
         primero = plan({**arbol(), "scripts/cliente.py": "import gate_cola\n"})

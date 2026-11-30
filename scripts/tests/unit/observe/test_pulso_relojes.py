@@ -1,12 +1,13 @@
-"""PULSO-RELOJES: registro único, tabla de relojes y tope relativo de CPU.
+"""PULSO-RELOJES: registro único, datos de relojes y tope relativo de CPU.
 
-Candados (ticket + enmienda 19:4x):
+Candados (ticket + enmienda 19:4x + PANEL-LIVIANO):
 1. AST: ninguna cadencia suelta fuera de `umbrales.py`; `RELOJES` son las
    claves de intervalo de `POR_DEFECTO` (no un dict nuevo).
-2. Atraso sobre 2 períodos sale rojo con el semáforo de PANEL-ESTILO.
-3. Un reloj registrado sin corridas en 1 h dice «sin corridas», no se oculta.
-4. La tabla no abre lecturas nuevas: misma cuenta de aperturas con y sin filas.
-5. PULSO sobre el 10 % del resto del fondo: fila roja e intervalo duplicado.
+2. Atraso sobre 2 períodos sale rojo en el dato (`nivel`), no en una tabla.
+3. Un reloj registrado sin corridas en 1 h sigue en la foto, no se oculta.
+4. Los relojes no abren lecturas nuevas: misma cuenta de aperturas con y sin filas.
+5. PULSO sobre el 10 % del resto del fondo: dato rojo e intervalo duplicado.
+6. Reemplazo de lo que se dibujaba: ninguna vista vuelve a pintar RELOJES.
 
 Sin sesión: dobles de archivo y reloj inyectado, sin git ni capturas.
 """
@@ -66,8 +67,15 @@ class Base(unittest.TestCase):
     def reloj(self, nombre):
         return next(r for r in self.foto()["relojes"] if r["reloj"] == nombre)
 
-    def tabla(self, foto=None):
-        return panel.render_relojes(foto or self.foto(), 120, modo=PLANO)
+    def sin_tabla(self, foto=None):
+        """Reemplazo del candado dibujado: las vistas no muestran RELOJES."""
+        foto = foto or self.foto()
+        global_foto = dict(foto, maquina=None, proyectos=[], roles=[],
+                           lineas={"hoy": []})
+        for texto in (panel.render_maquina(foto, 120, PLANO),
+                      panel.render(foto, 120, modo=PLANO),
+                      panel.render_global(global_foto, 120, PLANO)):
+            self.assertNotIn("RELOJES", texto, texto)
 
 
 class RegistroTest(unittest.TestCase):
@@ -118,7 +126,7 @@ class TablaTest(Base):
         r = self.reloj("barrido")
         self.assertGreater(r["atraso"], 2 * r["cada"])
         self.assertEqual(r["nivel"], "malo")
-        self.assertIn("✖", self.tabla())
+        self.sin_tabla()
 
     def test_reloj_atrasado_un_periodo_es_amarillo(self):
         self.escribir([self.fila("sweep", minutos=5)])
@@ -126,7 +134,7 @@ class TablaTest(Base):
         self.assertGreater(r["atraso"], r["cada"])
         self.assertLessEqual(r["atraso"], 2 * r["cada"])
         self.assertEqual(r["nivel"], "regular")
-        self.assertIn("▲", self.tabla())
+        self.sin_tabla()
 
     def test_reloj_registrado_sin_corridas_no_se_oculta(self):
         self.escribir([])
@@ -134,9 +142,7 @@ class TablaTest(Base):
         esperados = {c.removesuffix("_intervalo_s") for c in umbrales.RELOJES} | {"pulso"}
         self.assertEqual(set(filas), esperados)
         self.assertTrue(all(r["corridas"] is None for r in filas.values()))
-        texto = self.tabla()
-        self.assertIn("RELOJES", texto)
-        self.assertEqual(texto.count("sin corridas"), len(filas))
+        self.sin_tabla()
 
     def test_tabla_no_abre_archivos_ni_fuentes_nuevas(self):
         self.escribir([self.fila("sweep"), self.fila("tick"),
@@ -150,12 +156,11 @@ class TablaTest(Base):
         self.assertEqual(len(filas), len(umbrales.RELOJES) + 1)
         self.assertEqual(len(estado.cursores), 6)   # sin fuente nueva
 
-    def test_columnas_de_la_tabla_son_las_del_ticket(self):
+    def test_las_vistas_no_dibujan_la_tabla_de_relojes(self):
         self.escribir([self.fila("sweep")])
-        texto = self.tabla()
-        for columna in ("reloj", "cada", "última", "atraso", "corridas 1h",
-                        "p50", "p90", "omitidas 1h", "CPU hoy"):
-            self.assertIn(columna, texto)
+        self.assertFalse(hasattr(panel, "render_relojes"))
+        self.assertFalse(hasattr(panel, "_bloque_relojes"))
+        self.sin_tabla()
 
 
 class TopeTest(Base):
@@ -175,7 +180,7 @@ class TopeTest(Base):
         self.assertEqual(r["nivel"], "malo")
         self.assertEqual(estado.factor, 2)
         self.assertEqual(foto["costo"]["cada_s"], 4.0)
-        self.assertIn("✖", self.tabla(foto))
+        self.sin_tabla(foto)
 
     def test_pulso_bajo_el_tope_no_duplica(self):
         estado, foto = self._pintada(5, 100)
