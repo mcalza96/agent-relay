@@ -17,17 +17,12 @@ import fcntl
 import json
 import os
 import subprocess
-import sys
 import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-
-HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-if HERE not in sys.path:
-    sys.path.insert(0, HERE)
 
 import estado_avisos  # noqa: E402
 import proyectos  # noqa: E402

@@ -8,15 +8,10 @@ antes de `_cerrar_merge_pedido`. Todo con dobles, sin git, red ni forja.
 """
 import json
 import os
-import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
-
-HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-if HERE not in sys.path:
-    sys.path.insert(0, HERE)
 
 from dw import cierre as dw_cierre  # noqa: E402
 
