@@ -1,16 +1,17 @@
-"""FILA-MERGE-ARBOL-EXACTO: la fila de merge por proyecto (GATE-SIMPLE, reglas R1 a R3).
+"""FILA-MERGE-COLA-ANTICIPADA: la fila de merge por proyecto (GATE-SIMPLE, reglas R1 a R3).
 
 Invariante: todo commit de `origin/main` tiene un árbol sobre el que la suite
 completa pasó antes de que el commit entrara.
 
 - R1. main solo avanza con un push de la fila a la rama local remota (ver `refmain.LOCAL`).
-- R2. `F` es el commit de fusión armado en local (padres: el main leído y el
-  head de la PR) y es el mismo commit que la completa probó.
-- R3. El push es fast-forward: si main avanzó, git lo rechaza y la fila arma un
-  `F` nuevo y prueba de nuevo (no es rojo), hasta `INTENTOS` veces.
+- R2. Cada `F_k` es el commit de fusión armado en local (padres: la fusión
+  anterior y el head de la PR k) y es el mismo commit que la completa probó.
+- R3. El push es fast-forward y en orden: F_k se empuja solo cuando F_{k-1} ya
+  entró; si main avanzó por fuera, la cadena se rearma desde la primera F
+  (es el único caso en que se repite una prueba).
 
 Aquí viven las primitivas (candado del proyecto, fusión, push, confirmación);
-el orden y la suite los lleva `cierre._ejecutar_merge`.
+el orden y la suite los lleva `cierre.mergear_cadena`.
 """
 from __future__ import annotations
 
@@ -27,7 +28,6 @@ import gestion
 
 from . import contrato as _contrato
 
-INTENTOS = 3  # pruebas del mismo head si main avanza entre la prueba y el push
 CONFIRMACIONES = 6  # lecturas de GitHub tras el push
 ESPERA_CONFIRMACION_S = 2.0
 
@@ -37,7 +37,7 @@ class Conflicto(ValueError):
 
 
 class MainAvanzo(ValueError):
-    """El push fue rechazado porque main avanzó; hay que probar de nuevo."""
+    """El push fue rechazado porque main avanzó por fuera; la cadena se rearma."""
 
 
 @contextlib.contextmanager
@@ -125,6 +125,20 @@ def fusion(project: str, main: str, head: str, number: int, vista: dict) -> str:
                         f"`{_contrato.HERRAMIENTA} linea sincronizar`; después vuelve a registrar el PR "
                         "y repite; no se mergeó")
     return _fusion_temporal(project, main, head, f"PR #{number}", mensaje=mensaje_fusion(project, number, vista))[1]
+
+
+def armar_cadena(project, base, pasos):
+    """F_1..F_n anticipada: F_k fusiona F_{k-1} (o `base` si k = 1) con head_k.
+
+    Un solo punto de armado: reutiliza `fusion`, sin segunda implementación.
+    `pasos` es [(number, head, vista)]; devuelve [F_1, .., F_n]. Conflicto en
+    un paso alza `Conflicto` igual que la fusión simple.
+    """
+    fusiones, anterior = [], base
+    for number, head, vista in pasos:
+        anterior = fusion(project, anterior, head, number, vista)
+        fusiones.append(anterior)
+    return fusiones
 
 
 def empujar(project: str, fusion_probada: str, main: str) -> None:

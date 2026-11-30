@@ -5,9 +5,11 @@ from core import main as refmain
 from core import receipt_contract
 from pathlib import Path
 from datetime import datetime
+import concurrent.futures
 import contextlib
 import fcntl
 import gate_cola
+import gestion
 import json
 import os
 import re
@@ -16,7 +18,8 @@ import shutil
 import subprocess
 import sys
 import time
-from dw.gate import _candados_borrados, _carga_1m, _clasificar_total, _registrar_gate, _registrar_total, _traer_revision, MAIN, SOLO_TESTS, gate
+import umbrales
+from dw.gate import TopeExcedido, _candados_borrados, _carga_1m, _clasificar_total, _registrar_gate, _registrar_total, _traer_revision, MAIN, SOLO_TESTS, gate
 from dw.aprobaciones import exigir as _exigir_aprobacion, _registrar_candados_ok, MSJ_SIN_ROJO_CON_PEDIDO
 from dw.lineas import _borrar_rama_remota, _line_requests, _line_path, _revertir_integra, close_line, discard_line
 from dw.nucleo import LANZAR_DIR, SOLO_LECTURA, CheckoutConCambios, _ancestor, _binding, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _integrated, _location, _manual, _retirar_worktree, _traer_main, close_command, git, lane, marker_coincide, metadata, receipt
@@ -406,32 +409,151 @@ def _etapa(etapas: dict | None, nombre: str):
         etapas[nombre] = etapas.get(nombre, 0.0) + time.perf_counter() - t0
 
 
+def _veredicto_cadena(puerta, fusion, base, number):
+    """Puerta de una F: verde (True, "") o rojo atribuido (False, detalle).
+
+    El tope excedido no es culpa de la PR: se propaga sin atribuir rojo.
+    """
+    try:
+        puerta(fusion, base, number)
+    except TopeExcedido:
+        raise
+    except Exception as exc:
+        detalle = str(exc).strip().splitlines()[0] if str(exc).strip() else "rojo"
+        return (False, detalle)
+    return (True, "")
+
+
+def mergear_cadena(project, pasos, *, ticket=None, etapas=None,
+                   _puerta=None, _vista=None, _base=None,
+                   _registrar=None, _listo=None):
+    """Cola anticipada (§1–5): arma F_1..F_n sobre la base con `fila_merge.fusion`,
+    corre las suites en paralelo (tope `gate_cola.concurrencia()`, sin otro tope)
+    y empuja en orden bajo el candado (solo el empuje va dentro).
+
+    `_registrar` publica cada F apenas se arma, antes de la suite: la fila de
+    atrás puede armar sobre ella. `_listo` solo se consulta para empujar: si la
+    fila de adelante salió roja, devuelve su base y se rearman las pendientes.
+
+    Si F_j sale roja se descarta y se rearman y reprueban solo las k > j, sin la
+    PR j; el rojo se le atribuye solo a ella. Si main avanza por fuera, la cadena
+    se rearma desde la primera F. Devuelve (empujados, rojos): [(number, F)] y
+    {number: detalle}. `pasos` es [(number, head, vista)].
+    """
+    puerta = _puerta or (lambda fusion, base, numero: gate(
+        project, fusion, ticket=ticket, pr=numero, gate_base=base, etapa="mergear"))
+    ver_vista = _vista or pr_mergeada._vista_pr
+    pendientes = list(pasos)
+    with _etapa(etapas, "fetch"):
+        base = _base if _base is not None else fila_merge.traer_main(project)
+    empujados, rojos = [], {}
+    while pendientes:
+        cadena = fila_merge.armar_cadena(project, base, pendientes)
+        if _registrar is not None:
+            _registrar(cadena)  # F anticipada antes de la suite: la de atrás ya arma sobre ella
+        with concurrent.futures.ThreadPoolExecutor(max_workers=gate_cola.concurrencia()) as pool:
+            veredictos = list(pool.map(lambda args: _veredicto_cadena(puerta, *args),
+                                       zip(cadena, [base, *cadena[:-1]],
+                                           [n for n, _, _ in pendientes])))
+        for (number, head, vista), fusion, (ok, detalle) in zip(
+                list(pendientes), cadena, veredictos):
+            if not ok:
+                rojos[number] = detalle
+                pendientes = [p for p in pendientes if p[0] != number]
+                break
+            if (ver_vista(project, number).get("headRefOid") or head) != head:
+                raise ValueError(f"el head del PR #{number} cambió durante el gate; "
+                                 "repite registrar-pr; no se mergeó")
+            if _listo is not None and (nueva := _listo(base)) is not None and nueva != base:
+                base = nueva  # la de adelante salió roja: rearmar sin ella y probar de nuevo
+                break
+            try:
+                with _etapa(etapas, "merge"), fila_merge.candado(project):
+                    fila_merge.empujar(project, fusion, base)
+            except fila_merge.MainAvanzo:
+                with _etapa(etapas, "fetch"):
+                    nuevo = fila_merge.traer_main(project)
+                if nuevo == base:
+                    raise ValueError("main no avanzó tras el rechazo del push; no se mergeó")
+                base = nuevo
+                break
+            base = fusion
+            empujados.append((number, fusion))
+            pendientes.pop(0)
+    return empujados, rojos
+
+
+def turno_fila(pedido: dict, base: str | None = None) -> str | None:
+    """F de adelante apenas se arma; con `base`, None si ya empujó y entró.
+
+    Si la fila de adelante salió roja o no cambia en `gate_tope_s` (umbral de
+    configuración), devuelve la base sobre la que se rearma; None = main.
+    """
+    raiz = gestion.raiz_gestion(pedido["project"])
+    tope = umbrales.leer(raiz).get("gate_tope_s", umbrales.POR_DEFECTO["gate_tope_s"])
+    inicio = time.monotonic()
+    while True:
+        merges = sorted((p for p in gate_cola._leer(raiz) if p.get("tipo") == "merge"),
+                        key=gate_cola._orden)
+        idx = next((i for i, p in enumerate(merges) if p["id"] == pedido["id"]), 0)
+        anterior = merges[idx - 1] if idx else None
+        if anterior is None:
+            return None
+        if base is None:
+            if anterior.get("estado") != "corriendo":
+                return anterior["fusion"] if anterior.get("empujado") else anterior.get("base")
+            if anterior.get("fusion"):
+                return anterior["fusion"]  # anticipada, antes de la suite de adelante
+        else:
+            if anterior.get("empujado") == base:
+                return None
+            if anterior.get("estado") != "corriendo":
+                return anterior.get("base") or fila_merge.traer_main(pedido["project"])
+        if time.monotonic() - inicio >= tope:
+            return anterior.get("base") if base is None else (anterior.get("base") or fila_merge.traer_main(pedido["project"]))
+        time.sleep(0.01)
+
+
+def _registrar_fila(pedido: dict, **campos) -> None:
+    """Escribe campos en la fila del pedido (bajo el candado de la cola)."""
+    raiz = gestion.raiz_gestion(pedido["project"])
+    with gate_cola._bloqueo(raiz):
+        filas = gate_cola._leer(raiz)
+        for fila in filas:
+            if fila["id"] == pedido["id"]:
+                fila.update(campos)
+        gate_cola._escribir(raiz, filas)
+
+
 def _ejecutar_merge(project: str, number: int, revisado: str, candados_ok: str | None = None, *,
                     ticket: str | None = None, post_merge: dict | None = None,
-                    etapas: dict | None = None, vista: dict | None = None) -> str:
-    """FILA-MERGE-ARBOL-EXACTO (R1 a R3), bajo el candado del proyecto: arma F (main leído + head),
-    corre la completa sobre ese F y empuja ese mismo F; si main avanza, F nuevo y a probar (sin
-    contar como rojo, `INTENTOS` veces). Devuelve F; GitHub debe marcar la PR mergeada."""
+                    etapas: dict | None = None, vista: dict | None = None,
+                    _pedido: dict | None = None) -> str:
+    """FILA-MERGE-COLA-ANTICIPADA: arma F fuera del candado, corre la completa
+    sobre ese F y empuja ese mismo F; solo el empuje va bajo el candado del
+    proyecto. Sin reintento ciego: si main avanzó por fuera, la cadena se
+    rearma sobre el main nuevo. Con pedido de la cola, la base es la F del merge
+    que va delante (o main si no hay) y la F propia se deja en el pedido para
+    el de atrás. Devuelve F; GitHub debe marcar la PR mergeada."""
     vista = vista or pr_mergeada._vista_pr(project, number)
     _candados_borrados(project, revisado, candados_ok)
-    for intento in range(fila_merge.INTENTOS):
-        with _etapa(etapas, "fetch"):
-            main = fila_merge.traer_main(project)
-        if intento == 0:
-            _exigir_frontera(project, main, revisado, candados_ok)  # FRONTERA-UNICA: respaldo del registro
-        fusion = fila_merge.fusion(project, main, revisado, number, vista)
-        gate(project, fusion, ticket=ticket, pr=number, gate_base=main, etapa="mergear")  # SUITE-AL-MERGEAR
-        with _etapa(etapas, "merge"):
-            if (pr_mergeada._vista_pr(project, number).get("headRefOid") or revisado) != revisado:
-                raise ValueError(f"el head del PR #{number} cambió durante el gate; repite registrar-pr; no se mergeó")
-            try:
-                fila_merge.empujar(project, fusion, main)
-                break
-            except fila_merge.MainAvanzo:
-                continue
-    else:
-        raise ValueError(f"origin/main avanzó {fila_merge.INTENTOS} veces mientras se probaba el PR #{number}; "
-                         "no se mergeó: repite mergear")
+    with _etapa(etapas, "fetch"):
+        main = fila_merge.traer_main(project)
+    _exigir_frontera(project, main, revisado, candados_ok)  # FRONTERA-UNICA: respaldo del registro
+    if _pedido is not None:
+        _registrar_fila(_pedido, base=_pedido.get("base"))  # la usa el de atrás si este sale rojo
+    base = (_pedido or {}).get("base") or main
+    registrar = (lambda cadena: _registrar_fila(_pedido, fusion=cadena[0])) if _pedido else None
+    listo = (lambda actual: turno_fila(_pedido, actual)) if _pedido else None
+    empujados, rojos = mergear_cadena(project, [(number, revisado, vista)],
+                                      ticket=ticket, etapas=etapas, _base=base,
+                                      _registrar=registrar, _listo=listo)
+    if rojos:
+        raise ValueError(rojos[number])
+    ((_, fusion),) = empujados
+    if _pedido is not None:
+        _pedido["fusion"] = fusion  # la fila de atrás arma sobre esta F
+        _registrar_fila(_pedido, fusion=fusion, empujado=fusion)
     with _etapa(etapas, "merge"):
         fila_merge.confirmar(project, number, pr_mergeada._vista_pr)
     if post_merge is not None:
@@ -445,8 +567,8 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
               harness_matrix_gate: bool = False, merge_auto: bool = False,
               etapas: dict | None = None, _pedido: dict | None = None) -> str:
     """Mergea solo el head dado (función: se evalúa si falta el merge) y cierra el total.
-    FILA-MERGE-ARBOL-EXACTO: un camino; la completa corre sobre el commit fusionado F y ese F
-    es el que se empuja a main (`_ejecutar_merge`), de a un merge por proyecto. En rojo no mergea.
+    FILA-MERGE-COLA-ANTICIPADA: un camino; la completa corre sobre el commit fusionado F y ese F
+    es el que se empuja a main (`_ejecutar_merge`); solo el empuje va bajo el candado. En rojo no mergea.
     Sin fila total en el camino encolado (el worker escribe su total al completar)."""
     estado = pr_mergeada._vista_pr(project, number)
     if estado.get("state") != "MERGED":
@@ -457,20 +579,20 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
         carga = _carga_1m()
         resultado, motivo, clasificado = "error", "error", False
         try:
-            with fila_merge.candado(project):
-                estado = pr_mergeada._vista_pr(project, number)  # con el turno: puede haber entrado ya
-                if estado.get("state") == "MERGED":
-                    sha = (estado.get("mergeCommit") or {}).get("oid")
-                    if not sha:
-                        raise ValueError(f"PR #{number} no quedó mergeado: {estado}")
-                else:
-                    with _etapa(etapas, "revision"):
-                        git(project, "fetch", "origin", refmain.NOMBRE)
-                        _traer_revision(project, number, revisado)
-                    if harness_matrix_gate:
-                        _exigir_capacidades_harness(project, git(project, "rev-parse", refmain.REF), revisado)
-                    sha = _ejecutar_merge(project, number, revisado, candados_ok, ticket=ticket,
-                                          post_merge=post_merge, etapas=etapas, vista=estado)
+            estado = pr_mergeada._vista_pr(project, number)  # puede haber entrado ya
+            if estado.get("state") == "MERGED":
+                sha = (estado.get("mergeCommit") or {}).get("oid")
+                if not sha:
+                    raise ValueError(f"PR #{number} no quedó mergeado: {estado}")
+            else:
+                with _etapa(etapas, "revision"):
+                    git(project, "fetch", "origin", refmain.NOMBRE)
+                    _traer_revision(project, number, revisado)
+                if harness_matrix_gate:
+                    _exigir_capacidades_harness(project, git(project, "rev-parse", refmain.REF), revisado)
+                sha = _ejecutar_merge(project, number, revisado, candados_ok, ticket=ticket,
+                                      post_merge=post_merge, etapas=etapas, vista=estado,
+                                      _pedido=_pedido)
             resultado, motivo = "ok", "arbol-exacto"
         except fila_merge.Conflicto:
             resultado, motivo, clasificado = "error", "conflicto", True
