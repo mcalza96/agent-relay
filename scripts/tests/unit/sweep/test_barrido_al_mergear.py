@@ -142,7 +142,12 @@ class DisparoMergeTest(Base):
                 self.repo, 7, "abc", post_merge={"root": self.root, "pm": "PM-x"})
         self.cierre_pedido()
         orden = [c[0] for c in self.llamadas]
-        self.assertLess(orden.index("skill"), orden.index("suelto"))
+        try:
+            i_skill = orden.index("skill")
+            i_suelto = orden.index("suelto")
+        except ValueError as exc:
+            self.fail(f"sin el consumidor barrido_maquina / _barrido_tras_merge que agrega el PR: {exc}")
+        self.assertLess(i_skill, i_suelto)
 
     def test_05_el_barrido_nunca_tumba_el_merge(self):
         self.parches_cierre()
