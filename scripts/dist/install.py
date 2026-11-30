@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from core import paths as _paths  # rutas del paquete movido
+from core import receipt_contract
 from gestion import raiz_gestion, modo_relay, ruta_binario
 import harness as puerto  # CIERRE: única fuente de la ruta de adapters
 from dw import contrato
@@ -426,6 +427,7 @@ def install(project, check=False, replace=False, modo=None, proponer=False, adap
             print("ancla no conectada en: " + ", ".join(fallidos), file=sys.stderr)
         if instalar_enganches(project, adapters_dir):
             print("enganche no instalado en algún adapter", file=sys.stderr)
+        receipt_contract.asegurar_driver_registros(str(project))
     if proponer and not check:
         proponer_gate(project)
     return errors

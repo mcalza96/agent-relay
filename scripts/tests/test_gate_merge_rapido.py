@@ -86,7 +86,7 @@ class AfinidadTest(unittest.TestCase):
         import importlib
         nombres = ("integration.gate.test_frontera", "unit.gate.test_frontera_cero_capa",
                    "unit.gate.test_frontera_cero_cierre",
-                   "test_frontera_cero_rol", "test_main_una_fuente", "test_reglas_tests",
+                   "unit.observe.test_frontera_cero_rol", "test_main_una_fuente", "test_reglas_tests",
                    "tests.integration.cli.test_relay_entrada_unica", "test_cola_minima", "test_gate_worker_log")
         for nombre in nombres:
             with self.subTest(modulo=nombre):

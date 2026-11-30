@@ -2,19 +2,15 @@
 el mensaje del commit diga «sin debilitar candados» y aunque el dev ya le haya avisado (regla 4)."""
 import json
 import os
-import subprocess
 import sys
 import unittest
 from integracion import salta_en_rapido
 
 import candados  # noqa: E402
 import inbox  # noqa: E402
+import repo_base  # noqa: E402
 from test_wake_reap import ReapFinishedTest, wake  # noqa: E402
-
-
-def git(repo, *args):
-    return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True,
-                          check=True).stdout.strip()
+from worktree_fixture import lento  # noqa: E402
 
 
 def commit(repo, files, msg):
@@ -23,19 +19,24 @@ def commit(repo, files, msg):
         os.makedirs(os.path.dirname(full), exist_ok=True)
         with open(full, "w", encoding="utf-8") as f:
             f.write(text)
-        git(repo, "add", path)
-    git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", msg)
-    return git(repo, "rev-parse", "--short", "HEAD")
+        repo_base.ejecutar(repo, "add", path)
+    repo_base.ejecutar(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", msg)
+    return repo_base.ejecutar(repo, "rev-parse", "--short", "HEAD")
+
+
+def agregados(repo, base, head):
+    return repo_base.ejecutar(repo, "diff", "--unified=0", base, head, "--")
 
 
 TEST = "test('a', () => {\n  assert.ok(x > 0, 'positivo');\n  expect(y).toBe(1);\n});\n"
 
 
+@lento('repo git temporal con commits, ramas y diffs reales de candados')
 @salta_en_rapido
 class CandadosTest(ReapFinishedTest):
     def setUp(self):
         super().setUp()
-        git(self.project, "init", "-q")
+        repo_base.ejecutar(self.project, "init", "-q")
         self.base = commit(self.project, {"lib/a.test.ts": TEST, "lib/a.ts": "assert(x)\n"}, "base")
 
     def test_lista_asserts_borrados_y_cambiados_solo_en_tests(self):
@@ -72,26 +73,26 @@ class CandadosTest(ReapFinishedTest):
 
     def test_neto_merge_de_sincronizacion_sin_borrados_falsos(self):
         # CANDADOS-NETO candado 3: main refactoriza un test (cambia una aserción,
-        # ya gateado en main) y el PR —que no toca ese test— lo fusiona. El neto
+        # ya gateada en main) y el PR —que no toca ese test— lo fusiona. El neto
         # merge-base..head no borra nada; con la punta de main como base, la
         # propia aserción de main se leería borrada (borrado falso).
-        rama = git(self.project, "branch", "--show-current")
-        git(self.project, "checkout", "-qb", "pr-neto")
+        rama = repo_base.ejecutar(self.project, "branch", "--show-current")
+        repo_base.ejecutar(self.project, "checkout", "-qb", "pr-neto")
         commit(self.project, {"lib/nuevo.test.ts":
                               "test('n', () => {\n  assert.ok(1);\n});\n"}, "PR agrega test")
-        pr = git(self.project, "rev-parse", "HEAD")
-        git(self.project, "checkout", "-q", rama)
+        pr = repo_base.ejecutar(self.project, "rev-parse", "HEAD")
+        repo_base.ejecutar(self.project, "checkout", "-q", rama)
         commit(self.project, {"lib/a.test.ts": TEST.replace("toBe(1)", "toBeDefined()")},
                "main refactoriza aserción")
-        main = git(self.project, "rev-parse", "HEAD")
-        base = git(self.project, "merge-base", main, pr)
+        main = repo_base.ejecutar(self.project, "rev-parse", "HEAD")
+        base = repo_base.ejecutar(self.project, "merge-base", main, pr)
         self.assertEqual(candados.removed_net(self.project, base, pr), [])
         self.assertNotEqual(candados.removed_net(self.project, main, pr), [])
-        git(self.project, "checkout", "-q", "pr-neto")
-        git(self.project, "-c", "user.name=t", "-c", "user.email=t@t",
-            "merge", "-q", "-m", "sync con main", rama)
-        head = git(self.project, "rev-parse", "HEAD")
-        base2 = git(self.project, "merge-base", main, head)
+        repo_base.ejecutar(self.project, "checkout", "-q", "pr-neto")
+        repo_base.ejecutar(self.project, "-c", "user.name=t", "-c", "user.email=t@t",
+                           "merge", "-q", "-m", "sync con main", rama)
+        head = repo_base.ejecutar(self.project, "rev-parse", "HEAD")
+        base2 = repo_base.ejecutar(self.project, "merge-base", main, head)
         self.assertEqual(candados.removed_net(self.project, base2, head), [])
 
     def test_neto_integra_revert_reintegra_cero_borrados(self):
@@ -103,22 +104,20 @@ class CandadosTest(ReapFinishedTest):
                  "    def test_b(self):\n        self.assertTrue(True)\n"
                  "    def test_c(self):\n        self.assertIn(1, [1])\n")
         commit(self.project, {"scripts/tests/test_nuevo.py": nuevo}, "integra")
-        git(self.project, "rm", "-q", "scripts/tests/test_nuevo.py")
-        git(self.project, "-c", "user.name=t", "-c", "user.email=t@t",
-            "commit", "-qm", "revert")
+        repo_base.ejecutar(self.project, "rm", "-q", "scripts/tests/test_nuevo.py")
+        repo_base.ejecutar(self.project, "-c", "user.name=t", "-c", "user.email=t@t",
+                           "commit", "-qm", "revert")
         full = os.path.join(self.project, "scripts/tests/test_nuevo.py")
         os.makedirs(os.path.dirname(full), exist_ok=True)
         with open(full, "w", encoding="utf-8") as f:
             f.write(nuevo)
-        git(self.project, "add", "scripts/tests/test_nuevo.py")
-        git(self.project, "-c", "user.name=t", "-c", "user.email=t@t",
-            "commit", "-qm", "reintegra")
-        head = git(self.project, "rev-parse", "HEAD")
+        repo_base.ejecutar(self.project, "add", "scripts/tests/test_nuevo.py")
+        repo_base.ejecutar(self.project, "-c", "user.name=t", "-c", "user.email=t@t",
+                           "commit", "-qm", "reintegra")
+        head = repo_base.ejecutar(self.project, "rev-parse", "HEAD")
         self.assertEqual(candados.removed_net(self.project, self.base, head), [])
-        agregados = subprocess.run(["git", "-C", self.project, "diff", "--unified=0",
-                                    self.base, head, "--"],
-                                   capture_output=True, text=True, check=True).stdout
-        self.assertEqual(sum(1 for l in agregados.splitlines()
+        agregados_txt = agregados(self.project, self.base, head)
+        self.assertEqual(sum(1 for l in agregados_txt.splitlines()
                              if l.startswith("+") and not l.startswith("+++")
                              and candados.ASSERTION.search(l)), 3)
 

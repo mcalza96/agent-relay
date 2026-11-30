@@ -23,7 +23,7 @@ MIN_PYTHON = (3, 10)
 # de `main()` en los módulos de `scripts/` (sin tabla a mano): cada módulo trae
 # su propio argparse, así que sus opciones llegan sin que este archivo las nombre.
 PROPIOS = ("init", "ancla", "generar", "registrar", "quien",
-           "verificar", "registro", "gate")
+           "verificar", "registro", "gate", "fusionar-registro")
 
 # `.agent-relay/` se GENERA desde lo versionado: config vigente (contrato.leer)
 # y roles. Tres archivos versionados, sin datos privados y con hash reproducible.
@@ -761,6 +761,34 @@ def cmd_gate(args) -> int:
     return evidencia.main(["--desde", args.desde] if args.desde else [], args.proyecto or os.getcwd())
 
 
+def cmd_fusionar_registro(args) -> int:
+    """DRIVER-REGISTRO: `%O %A %B %P` de git; solo lee esos tres archivos.
+
+    Es un PROPIO (sin sesión ni skill): lo invoca git en medio de una fusión.
+    Si la unión no decide, delega en `git merge-file` para dejar los marcadores
+    de siempre y devuelve 1; git ya sabe que eso es conflicto.
+    """
+    import subprocess
+
+    from core import receipt_contract
+
+    base = Path(args.base)
+    ours = Path(args.ours)
+    theirs = Path(args.theirs)
+    try:
+        texto, ok = receipt_contract.fusionar_registro(
+            base.read_bytes(), ours.read_bytes(), theirs.read_bytes())
+    except OSError as exc:
+        print("relay fusionar-registro: " + str(exc), file=sys.stderr)
+        ok = False
+    if ok:
+        ours.write_bytes(texto.encode("utf-8"))
+        return 0
+    subprocess.run(["git", "merge-file", str(ours), str(base), str(theirs)],
+                   capture_output=True)
+    return 1
+
+
 def build_parser(mods=None):
     import argparse
     mods = mods if mods is not None else modulos()
@@ -804,6 +832,12 @@ def build_parser(mods=None):
                    help="directorio de la sesión (por defecto, el actual)")
     p.add_argument("--sesion", default=None, help="id de sesión (registro .pm-sessions.json)")
     p.set_defaults(func=cmd_quien)
+    p = sub.add_parser("fusionar-registro", help="merge driver de git: %%O %%A %%B %%P")
+    p.add_argument("base", help="%%O: versión base del registro")
+    p.add_argument("ours", help="%%A: versión nuestra (se sobrescribe con la fusión)")
+    p.add_argument("theirs", help="%%B: versión del otro lado")
+    p.add_argument("path", nargs="?", default=None, help="%%P: ruta del registro")
+    p.set_defaults(func=cmd_fusionar_registro)
     for name in mods:
         if name in PROPIOS:
             continue  # ya tiene parser propio arriba
@@ -838,12 +872,16 @@ def main(argv=None) -> int:
             return 1
         # AGENT-RELAY-REGISTRO: toda acción delegada exige sesión registrada
         # con la versión vigente. `registrar` es la puerta (PROPIO, exento).
+        # PANEL-SIN-REGISTRO: un módulo de solo lectura lo declara él mismo
+        # (`SIN_REGISTRO = True`), sin tabla a mano aquí.
+        modulo = importlib.import_module(rest[0])
         try:
-            exigir_registro(os.getcwd())
+            if getattr(modulo, "SIN_REGISTRO", False) is not True:
+                exigir_registro(os.getcwd())
         except ValueError as exc:
             print("relay: " + str(exc), file=sys.stderr)
             return 1
-        rc = importlib.import_module(rest[0]).main(rest[1:])
+        rc = modulo.main(rest[1:])
         return rc if isinstance(rc, int) else 0
     args = build_parser().parse_args(rest)
     return args.func(args)

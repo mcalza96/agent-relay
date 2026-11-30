@@ -20,6 +20,7 @@ import teclado as teclado_mod
 import umbrales
 from dw.nucleo import recibos as leer_recibos
 
+SIN_REGISTRO = True  # PANEL-SIN-REGISTRO: solo lectura; `relay panel` no exige registro
 REFRESCO = 2.0       # D2
 MIN_REFRESCO = 1.0
 ANCHO_APILADO = 100
@@ -932,7 +933,6 @@ def main(argv=None, *, reloj=None, dormir=None, tty=None, salida=None,
     return _correr(estado,
                    lambda f: render(f, ancho, nombre=nombre, cada=args.cada, modo=modo),
                    **comun)
-
 
 if __name__ == "__main__":
     sys.exit(main())

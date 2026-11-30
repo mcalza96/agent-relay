@@ -16,6 +16,7 @@ HERE = Path(__file__).resolve().parent
 import frontera  # noqa: E402
 from dw import frontera_pr as dw_frontera_pr  # noqa: E402
 from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 CANDADO_GLOBAL = True
 
@@ -29,6 +30,7 @@ _REGLA_SIN_R2 = _REGLA_BASE.replace(_VIEJA, _NUEVA)
 assert _REGLA_SIN_R2 != _REGLA_BASE, "la regla de prueba debe cambiar R2"
 
 
+@lento('repo git temporal: registrar-pr compara la regla y la deuda del mismo árbol')
 @integracion
 class MismoArbolTest(unittest.TestCase):
     """Integración: crea un repo git temporal y materializa worktrees."""

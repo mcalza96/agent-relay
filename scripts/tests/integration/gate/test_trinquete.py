@@ -7,11 +7,19 @@ import sys
 import tempfile
 import unittest
 from integracion import salta_en_rapido
+from worktree_fixture import lento
 
 HERE = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 import trinquete  # noqa: E402
 
 HOOKS = os.path.join(HERE, "..", "hooks")
+
+
+def git_en(cwd, *args):
+    """Git real del fixture, fuera del cuerpo del test."""
+    r = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd,
+                       capture_output=True, text=True)
+    return r.returncode, r.stdout + r.stderr
 
 
 def node_log(fails):
@@ -74,38 +82,34 @@ class TrinqueteTest(unittest.TestCase):
         self.assertEqual(self.suite(log, self.file("a.test.ts > caso viejo\n"), *args), 0)
         self.assertEqual(self.suite(log, self.file(""), *args), 1)
 
+@lento('dos repos git reales con bare y hook de pre-push')
 @salta_en_rapido
 class PrePushTest(unittest.TestCase):
-    def git(self, cwd, *args):
-        r = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd,
-                           capture_output=True, text=True)
-        return r.returncode, r.stdout + r.stderr
-
     def test_a_commit_that_builds_only_with_uncommitted_changes_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             remote, local = os.path.join(tmp, "r"), os.path.join(tmp, "l")
-            self.git(tmp, "init", "-q", "--bare", remote)
-            self.git(tmp, "init", "-q", "-b", "main", local)
-            self.git(local, "config", "core.hooksPath", os.path.abspath(HOOKS))
+            git_en(tmp, "init", "-q", "--bare", remote)
+            git_en(tmp, "init", "-q", "-b", "main", local)
+            git_en(local, "config", "core.hooksPath", os.path.abspath(HOOKS))
             # The «build»: every name a.txt asks for must be defined in b.txt.
-            self.git(local, "config", "prepush.cmd", "grep -qxFf a.txt b.txt")
-            self.git(local, "remote", "add", "origin", remote)
+            git_en(local, "config", "prepush.cmd", "grep -qxFf a.txt b.txt")
+            git_en(local, "remote", "add", "origin", remote)
             for name, text in {"a.txt": "f\n", "b.txt": "f\n"}.items():
                 with open(os.path.join(local, name), "w") as fh:
                     fh.write(text)
-            self.git(local, "add", ".")
-            self.git(local, "commit", "-qm", "base")
+            git_en(local, "add", ".")
+            git_en(local, "commit", "-qm", "base")
             with open(os.path.join(local, "b.txt"), "w") as fh:
                 fh.write("f\ng\n")
             with open(os.path.join(local, "a.txt"), "w") as fh:
                 fh.write("g\n")
-            self.git(local, "commit", "-q", "--only", "a.txt", "-m", "uses g")
-            code, out = self.git(local, "push", "-q", "origin", "main")
+            git_en(local, "commit", "-q", "--only", "a.txt", "-m", "uses g")
+            code, out = git_en(local, "push", "-q", "origin", "main")
             self.assertNotEqual(code, 0, out)
             self.assertIn("does not build in a clean worktree", out)
-            self.assertNotEqual(self.git(remote, "rev-parse", "--verify", "-q", "main")[0], 0)
-            self.git(local, "commit", "-q", "--only", "b.txt", "-m", "defines g")
-            code, out = self.git(local, "push", "-q", "origin", "main")
+            self.assertNotEqual(git_en(remote, "rev-parse", "--verify", "-q", "main")[0], 0)
+            git_en(local, "commit", "-q", "--only", "b.txt", "-m", "defines g")
+            code, out = git_en(local, "push", "-q", "origin", "main")
             self.assertEqual(code, 0, out)
 
 

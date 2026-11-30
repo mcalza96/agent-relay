@@ -2,29 +2,24 @@
 import contextlib
 import io
 import os
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 from integracion import integracion
-from worktree_fixture import cleanup, init_desde_plantilla, lento
+from worktree_fixture import cleanup, init_desde_plantilla, lento, main_remoto
 
-import sys
 from dw import gate
 
 
 @integracion
 class GateEntornoTest(unittest.TestCase):
+    @lento("worktree temporal real de git: el gate filtra el entorno y clona de origin/main")
     def test_ignora_controles_exportados_y_usa_allowlist(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / "repo"
-            repo.mkdir()
-            subprocess.run(["git", "init", "-q", str(repo)], check=True)
-            subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c",
-                            "user.email=t@t", "commit", "--allow-empty", "-qm", "base"], check=True)
-            head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
-                                  check=True, capture_output=True, text=True).stdout.strip()
+            head = init_desde_plantilla(repo)
+            self.addCleanup(cleanup, repo)
             keys = ("SCRUM_GESTION", "AGENT_RELAY_BUZON", "OPENCODE_DB", "CODEX_TEST", "JUNIT_MODE",
                     "SCRUM_TEST_GATE_LOG", "SCRUM_TEST_RED")
             injected = {key: "must-not-pass" for key in keys}
