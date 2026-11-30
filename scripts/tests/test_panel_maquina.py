@@ -307,7 +307,7 @@ class PulsoTest(BaseMaquina):
                          {"cubierto": False, "registro": "carga"})
 
     def test_panel_mide_la_maquina_sin_leer_el_registro_de_carga(self):
-        fuente = os.path.join(HERE, "..", "panel.py")
+        fuente = os.path.join(HERE, "..", "observe/panel.py")
         with open(fuente, encoding="utf-8") as f:
             texto = f.read()
         self.assertNotIn("carga.jsonl", texto)

@@ -31,7 +31,7 @@ NOMBRES = frozenset({
 # SOLO puede achicarse: retirar una fila exige migrar ese lector a `registros`.
 PENDIENTES = frozenset({
     "scripts/inbox.py", "scripts/despertar_nucleo.py", "scripts/pm_sessions.py",
-    "scripts/comparar_harness.py", "adapters/opencode/harness.py",
+    "scripts/observe/compare_harness.py", "adapters/opencode/harness.py",
 })
 
 
@@ -137,7 +137,7 @@ class CatalogoTest(unittest.TestCase):
                          {"inicio": "2026-11-25T10:00:00-03:00",
                           "duracion_s": 42,
                           "fin": "2026-11-25T10:00:42-03:00"}),
-            "tokens": ("observa_devs.py", "ts",
+            "tokens": ("observe/observe_devs.py", "ts",
                        {"ts": "2026-11-25T10:00:00-03:00"}),
             "costo-fondo": (script("costo_fondo"), "inicio_s",
                             {"inicio_s": 1_700_000_000.0}),
@@ -385,7 +385,7 @@ class PuntoUnicoTest(unittest.TestCase):
         # Subconjunto estricto de los cinco lectores congelados del ticket.
         self.assertTrue(PENDIENTES <= frozenset({
             "scripts/inbox.py", "scripts/despertar_nucleo.py",
-            "scripts/pm_sessions.py", "scripts/comparar_harness.py",
+            "scripts/pm_sessions.py", "scripts/observe/compare_harness.py",
             "adapters/opencode/harness.py",
         }))
         for modulo in ("firmas", "observa", "dream", "tablero_dream",

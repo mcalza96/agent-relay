@@ -149,7 +149,7 @@ class CostoTest(Base):
 
 class EstaticoTest(unittest.TestCase):
     def test_panel_sin_tarifas_ni_nombres_de_modelo(self):
-        fuente = os.path.join(HERE, "..", "panel.py")
+        fuente = os.path.join(HERE, "..", "observe/panel.py")
         with open(fuente, encoding="utf-8") as f:
             codigo = f.read()
         for literal in ("hy4-flash-free", "claude-opus-5-5", "0.070", "0,070",

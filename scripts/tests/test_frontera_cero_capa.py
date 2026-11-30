@@ -77,7 +77,7 @@ class FronteraCeroCapaTest(unittest.TestCase):
         """R2: la marca del doble no puede ser una palabra que el núcleo use."""
         v = arbol_real.violaciones_reales()
         self.assertNotIn(("R2", "scripts/harness.py", "falso"), v)
-        self.assertNotIn(("R2", "scripts/observa.py", "falso"), v)
+        self.assertNotIn(("R2", "scripts/observe/observe.py", "falso"), v)
         self.assertFalse(any(r == "R2" and d == "falso" for r, _, d in v), v)
 
         dobles = []
