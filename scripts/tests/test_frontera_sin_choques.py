@@ -321,7 +321,11 @@ class ReubicarTest(DevWorktreeFixture, unittest.TestCase):
                               encoding="utf-8")
         self.integrate(a)
 
-        data = dw_cierre.rebase(str(self.root), b["id"], str(self.database))
+        try:
+            data = dw_cierre.rebase(str(self.root), b["id"], str(self.database))
+        except ValueError as exc:
+            self.fail(f"reubicar chocó sin el driver de registros que agrega el PR "
+                      f"(fusionar_registro/asegurar_driver_registros): {exc}")
         self.assertNotIn("reubicando", data)
         self.assertEqual(self.rev("HEAD", entry=b), data["commit"])
         texto = (Path(b["directory"]) / "scripts" / "frontera.txt").read_text()
