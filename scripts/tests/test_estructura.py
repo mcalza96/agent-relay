@@ -57,7 +57,8 @@ INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    ("messaging", "launch_queue"), ("messaging", "watch"),
                    ("messaging", "opportunities"),
                    ("dist", "mover"), ("dist", "_mover_datos"), ("dist", "_retiro"),
-                   ("launcher", "reservas")})  # LANZADOR-SIN-INCIERTO: nombre del ticket
+                   ("launcher", "reservas"),  # LANZADOR-SIN-INCIERTO: nombre del ticket
+                   ("messaging", "resuelto")})  # AVISO-OBSOLETO-SE-CIERRA: módulo nuevo
 
 
 class _ProcesosFalsos:

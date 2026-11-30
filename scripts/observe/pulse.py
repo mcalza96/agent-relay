@@ -9,7 +9,6 @@ import os
 import re
 import statistics
 import subprocess
-import cola_tickets
 import costo_fondo
 import firmas
 import pulso_roles
@@ -262,6 +261,10 @@ class _Serie:
                    if desde <= minuto * 60 <= hasta)
     def vals(self, clave: str, desde: float, hasta: float) -> list:
         return [v for t, v in self.crudos.get(clave, ()) if desde <= t <= hasta]
+    def ultimo_t(self, clave: str, desde: float, hasta: float) -> float | None:
+        """Sello más reciente de una clave; el valor del evento NO es un sello."""
+        return max((t for t, _ in self.crudos.get(clave, ()) if desde <= t <= hasta),
+                   default=None)
     def suma(self, clave: str, desde: float, hasta: float) -> float:
         return sum(v for t, v in self.crudos.get(clave, ())
                    if desde <= t <= hasta and isinstance(v, (int, float)))
@@ -638,7 +641,7 @@ class Pulso:
         carga = self._carga(memo)   # única evaluación de lanzables por pasada
         if self._sesiones:
             self._sesiones_roles = pulso_roles.sesiones(
-                self.gestion, self.ahora_ts, listos=carga["gates"]["tickets"].get("listos") or 0,
+                self.gestion, self.ahora_ts, listos=0,
                 mensajes={nombre: msgs for nombre, (_, msgs) in self._buzones.items()}, lector=memo)
         cob = self._cobertura_final()
         return {
@@ -737,11 +740,11 @@ class Pulso:
                 merges = sum(1 for t, ev in self._gate_eventos if desde <= t <= ahora
                              and ev.get("etapa") == "mergear-total" and ev.get("resultado") == "ok"
                              and (por_ticket.get(ev.get("ticket")) or ev.get("pm")) == pm)
-                despi = self.series["wakes"].vals("buzon:" + str(pm), desde, ahora)
+                despi = self.series["wakes"].ultimo_t("buzon:" + str(pm), desde, ahora)
                 harness = next((str(ev.get("harness")) for t, ev in self._tokens_eventos
                                 if ev.get("buzon") == pm and ev.get("harness")), None)
                 filas.append({"pm": pm, "harness": harness,
-                              "desp": ahora - max(despi) if despi else None,
+                              "desp": ahora - despi if despi is not None else None,
                               "lanz": len(propios), "relanz": relanz, "merges": merges,
                               "tok_devs": tok_d, "tok_pm": tok_p,
                               "tok_por_merge": round(tok_d / merges) if tok_d is not None and merges else None})
@@ -975,10 +978,7 @@ class Pulso:
         devs = self._devs_vivos
         encol = [p for p in self._pedidos if p.get("estado") == "encolado"]
         edades = [max(0.0, (self.ahora_ts - p["encolado_ts"]) / 60) for p in encol if isinstance(p.get("encolado_ts"), (int, float))]
-        gates = {"corriendo": self._corriendo, "encolados": len(encol), "ciego": self._gates_ciego, "antiguo_min": round(max(edades), 1) if edades else None, "vivos": [{"id": p.get("id"), "estado": p.get("estado"), "tipo": p.get("tipo"), "ticket": p.get("ticket"), "pr": p.get("pr"), "min": round(max(0.0, (self.ahora_ts - ts) / 60), 1) if isinstance((ts := p.get("inicio_ts") if p.get("estado") == "corriendo" else p.get("encolado_ts")), (int, float)) else None} for p in self._pedidos if p.get("estado") in ("encolado", "corriendo")], "tickets": cola_tickets.vista(
-            self.gestion, self.ahora,
-            filas_status=lector.filas_status(self.gestion) if lector is not None else None,
-            lector=lector)}
+        gates = {"corriendo": self._corriendo, "encolados": len(encol), "ciego": self._gates_ciego, "antiguo_min": round(max(edades), 1) if edades else None, "vivos": [{"id": p.get("id"), "estado": p.get("estado"), "tipo": p.get("tipo"), "ticket": p.get("ticket"), "pr": p.get("pr"), "min": round(max(0.0, (self.ahora_ts - ts) / 60), 1) if isinstance((ts := p.get("inicio_ts") if p.get("estado") == "corriendo" else p.get("encolado_ts")), (int, float)) else None} for p in self._pedidos if p.get("estado") in ("encolado", "corriendo")]}
         if self._ultima_carga is None:
             return {"devs": devs, "suites": None, "suites_cola": self._corriendo, "carga_1m": None, "cubierto": False, "registro": "carga", "gates": gates}
         t, ev = self._ultima_carga
