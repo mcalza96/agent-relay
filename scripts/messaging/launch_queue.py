@@ -1,0 +1,215 @@
+"""ESTRUCTURA-CORTE-INBOX: cola de lanzamiento, recibos y pedido abierto."""
+from __future__ import annotations
+
+import datetime
+import glob
+import json
+import os
+import re
+import subprocess
+
+import proyectos
+from core.paths import queue_dir  # COLA-RUTA-EN-CORE
+from core.records import (FINAL, LANZAR_DIR, launch_records,
+                          line as leer_linea, recibos as leer_recibos)  # CORTE-CAPAS-MAILBOX
+from dw.congela import exigir_descongelado
+from dw.transicion import launch_lock_unico as launch_lock
+from lanzables import (_archivos_ticket, _linea_ticket, _deps_fila,
+                       exigir_sesion_pm)
+from messaging.identity import _estado_puerto
+from messaging.store import FMT, NAME, now
+
+try:
+    import gestion  # type: ignore
+except ImportError:
+    gestion = None  # type: ignore
+
+
+def _superficie():
+    """Módulo público (`messaging.mailbox`): los parches por nombre siguen vigentes."""
+    from messaging import mailbox
+    return mailbox
+
+
+def pending(root: str, buzon: str | None = None, sesion: str | None = None) -> str:
+    """Línea del hook (implementación en `despertar.py`, su núcleo)."""
+    import despertar  # diferido: despertar importa inbox
+    return despertar.texto_pending(root, buzon, sesion)
+
+
+def age_hours(sent: str, today: datetime.datetime) -> float | None:
+    try:
+        return (today - datetime.datetime.strptime(sent, FMT)).total_seconds() / 3600
+    except ValueError:
+        return None
+
+
+def _infer_expected(ticket: str, prompt: str) -> str | None:
+    """artefacto esperado (reporte/ruta) inferido del ticket/prompt, sin bloquear."""
+    if not ticket or ticket == "CAL-?":
+        return None
+    try:
+        pp = os.path.abspath(prompt) if prompt else ""
+        m = re.search(r"/(epic-[^/]+)/", pp)
+        return os.path.join(m.group(1), "reports", f"{ticket}.md") if m else None
+    except Exception:
+        return None
+
+
+def write_request(path: str, data: dict) -> None:
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({k: v for k, v in data.items() if not k.startswith("_")}, f, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+def devs_procesados(root: str) -> set[str]:
+    """Devs que reap_finished ya procesó (el `.aviso-dev` de la cola): el registro que evita avisar
+    dos veces y el único que autoriza borrar su sesión, así que también dice que ya no corren."""
+    try:
+        with open(os.path.join(queue_dir(root), ".aviso-dev"), encoding="utf-8") as f:
+            return {line.strip() for line in f if line.strip()}
+    except FileNotFoundError:
+        return set()
+
+
+def status_recibo(root: str, pedido_id: str) -> str | None:
+    """`status` del recibo; None sin recibo legible (lector único)."""
+    return next((d.get("status") for pid, d, _ in leer_recibos(root) if pid == pedido_id), None)
+
+
+def pedido_abierto(root: str, ticket: str, *, retry: bool = False,
+                   registros: list[dict] | None = None) -> str | None:
+    """Id del primer pedido abierto de `ticket` (chokepoint); lo decide el motor.
+
+    La cola sigue siendo del writer de `inbox`; el estado de cada candidato lo
+    deriva `dw.estado`, igual que los otros lectores. `--retry` ignora un recibo
+    no final, como siempre. `registros` es la lectura ya hecha del log.
+    """
+    from dw import estado as motor  # perezoso: dw.estado no importa inbox al cargar
+    qdir = queue_dir(root)
+    for patron in ("*.json", "*.json.claim", "*.json.blocked"):
+        for p in sorted(glob.glob(os.path.join(qdir, patron))):
+            try:
+                with open(p, encoding="utf-8") as f:
+                    datos = json.load(f)
+            except (OSError, ValueError):
+                continue
+            if datos.get("ticket") == ticket:
+                pid = datos.get("id") or os.path.basename(p).split(".json")[0]
+                if motor.abierto(motor.estado(root, datos), retry=retry):
+                    return pid
+    for e in registros if registros is not None else _superficie().launch_records(root):
+        if e.get("ticket") != ticket:
+            continue
+        pid = e.get("id")
+        if motor.abierto(motor.estado(root, e), retry=retry):
+            return pid
+    return None
+
+
+def _review_pending(root: str, entry: dict, db_path: str | None = None) -> bool:
+    """Una entrega o un turno exitoso requiere devolución explícita del PM."""
+    expected = entry.get("expected")
+    if expected:
+        report = os.path.join(os.path.dirname(os.path.abspath(root)), expected)
+        since = datetime.datetime.fromisoformat(entry["ts"]).timestamp()
+        if os.path.isfile(report) and os.path.getmtime(report) >= since:
+            return True
+    sid = entry.get("session")
+    if sid and _estado_puerto(root, sid) not in (None, "ocupada"):
+        return _turno_puerto(root, sid).get("outcome") == "succeeded"
+    return False
+
+
+def read_dev_prompt(path: str, ticket: str) -> str:
+    """El prompt del dev; si no abre con `TO:`, se lo pone el lanzador desde el ticket
+    (`TO: dev-<ticket>`, la convención de los prompts reales) en vez de rechazarlo."""
+    with open(path, encoding="utf-8-sig") as file:
+        text = file.read()
+    if re.fullmatch(r"TO:[ \t]+\S.*", text.partition("\n")[0]):
+        return text
+    return f"TO: dev-{ticket}\n\n{text}"
+
+
+def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = None, *, retry: bool = False, project: str | None = None, linea: str | None = None, harness: str | None = None) -> str:
+    """Encola un pedido en la cola de `inbox`. Vuelve al instante con el id del pedido."""
+    sender = sender or pm
+    if not NAME.match(pm):
+        raise ValueError(f"bad pm {pm!r}")
+    if not re.match(r"^[A-Za-z0-9._-]+$", ticket):
+        raise ValueError(f"bad ticket {ticket!r}")
+    prompt = os.path.abspath(os.path.expanduser(prompt))
+    if not os.path.isfile(prompt):
+        raise ValueError(f"prompt not found: {prompt}")
+    if harness is not None:  # misma regla del despacho: ruta o nombre sin adapter se rechazan al encolar
+        import harness as _puerto
+        try: _puerto.cargar(_puerto._dir_adapters(), harness)
+        except (ValueError, LookupError) as exc: raise ValueError(f"harness invalido {harness!r}: usa el nombre de un adapter registrado o nada para el del servicio ({exc})") from exc
+    # Solo la cola del buzón se observa; la primitiva decide cuál es (2026-11-04).
+    buzon = gestion.buzon(root) if gestion else os.path.realpath(root)
+    if buzon != os.path.realpath(root):
+        raise ValueError(f"{root} es el proyecto, no el buzón; ¿quisiste decir {buzon}?")
+    if not os.path.isdir(root):
+        raise ValueError(f"no existe el buzón {root}")
+    origen = "resuelto desde --repo" if project is not None else "resuelto desde el cwd (sin --repo)"
+    if project is None:
+        result = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+        project = result.stdout.strip() if result.returncode == 0 else ""
+    project = os.path.realpath(project) if project else ""
+    if proyectos.es_copia_de_skill(project):
+        raise ValueError(proyectos.texto_no_aplicacion(project, origen))
+    if not project or not gestion or os.path.realpath(gestion.inbox_root(project)) != os.path.realpath(root):
+        raise ValueError("indica --repo con el repositorio de aplicación cuyo .scrum.toml apunta a este buzón")
+    from messaging.watch import _gestion_de  # diferido: watch lee este módulo
+    linea = linea or _linea_ticket(_gestion_de(root) or "", ticket)
+    if not linea:
+        exigir_sesion_pm(root, pm, project)  # antes lo exigía `pm_line` → `open_line`
+    if linea:
+        ln = leer_linea(root, linea)
+        if ln["pm"] != pm or os.path.realpath(ln["project"]) != project:
+            raise ValueError(f"la línea {linea} es de {ln['pm']} en {ln['project']}")
+    qdir = queue_dir(root)
+    os.makedirs(qdir, exist_ok=True)
+    # Un ticket no se encola dos veces: un solo predicado decide el pedido abierto.
+    with _superficie().launch_lock(root):
+        abierto = pedido_abierto(root, ticket, retry=retry)
+        if abierto:
+            # Solo nombra al pedido que frena; las frases históricas se conservan
+            # en el mensaje. La decisión ya la tomó `pedido_abierto`.
+            sid = next((e.get("session") for e in _superficie().launch_records(root)
+                        if e.get("id") == abierto), None)
+            estado = _superficie()._estado_puerto(root, sid) if sid else None
+            detalle = (f" con dev vivo {sid}" if estado == "ocupada"
+                       else " no observable" if estado in (None, "muerta") else "")
+            raise ValueError(f"en cola, no reintentes, mira inbox/{LANZAR_DIR}/log "
+                             f"(ticket {ticket} abierto: {abierto}{detalle})")
+        records = _superficie().launch_records(root)
+        previous = [e for e in records if e.get("ticket") == ticket
+                    and status_recibo(root, e.get("id") or "") not in FINAL]
+        if previous and not retry and _review_pending(root, previous[-1]):
+            raise ValueError(f"{ticket} tiene una entrega pendiente de revisión; solo una devolución explícita del PM permite --retry")
+        exigir_descongelado(root, project, ticket, _superficie()._deps_fila, gestion)
+        stamp = datetime.datetime.now().astimezone().strftime("%Y%m%d%H%M%S")
+        uniq = f"{ticket}--{pm}--{stamp}-{os.getpid()}"
+        path = os.path.join(qdir, f"{uniq}.json")
+        counter = 0
+        known_ids = {e.get("id") for e in records}
+        while os.path.exists(path) or os.path.basename(path)[:-5] in known_ids:
+            counter += 1
+            path = os.path.join(qdir, f"{uniq}-{counter}.json")
+        uniq = os.path.basename(path)[:-5]
+        expected = _infer_expected(ticket, prompt)
+        data = {"id": uniq, "pm": pm, "ticket": ticket, "prompt": prompt, "from": sender,
+                "created": now(), "status": "pending", "retry": retry, "project": project, "harness": harness}
+        if expected:
+            data["expected"] = expected
+        if linea:
+            data["linea"] = linea
+        _superficie().write_request(path, data)
+    # SUPERSEDE-AL-ENTREGAR: el relanzamiento no toca la entrega anterior ni
+    # le abre recibo propio; lo materializa entregar.
+    if not retry:
+        from dw.transicion import transicionar
+        transicionar(root, uniq, "encolado", **{k: v for k, v in data.items() if k not in ("id", "status")})
+    return uniq

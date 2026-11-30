@@ -67,7 +67,7 @@ class AvisosSistemaSinDespertarTest(unittest.TestCase):
         self.assertTrue('ruteo.enviar(root, "tecnico", "lanzador", texto, pm=buzon)'
                         in self.fuente("sweep/watch.py"), "falta clase tecnico en sweep/watch.py")
         self.assertTrue('ruteo.enviar(root, "tecnico", "check", f"[encargo] {texto} [{clave}]", pm=pm)'
-                        in self.fuente("messaging/mailbox.py"), "falta clase tecnico en messaging/mailbox.py")
+                        in self.fuente("messaging/opportunities.py"), "falta clase tecnico en messaging/opportunities.py")
         # El merge ok que solo informa baja a `resultado`.
         self.assertTrue('else "resultado" if pedido.get("tipo") == "entrega" or estado == "ok" else "tecnico"'
                         in self.fuente("gate/queue.py"), "falta clase resultado para merge ok en gate/queue.py")

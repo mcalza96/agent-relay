@@ -47,6 +47,10 @@ CANDADO_GLOBAL = True
 INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    ("core", "layout"), ("core", "paths"), ("core", "main"),
                    ("core", "lecturas"),  # CORTE-CAPAS-MAILBOX
+                   # ESTRUCTURA-CORTE-INBOX: particiones de messaging/mailbox.py
+                   ("messaging", "store"), ("messaging", "identity"),
+                   ("messaging", "launch_queue"), ("messaging", "watch"),
+                   ("messaging", "opportunities"),
                    ("dist", "mover"), ("dist", "_mover_datos"),
                    ("launcher", "reservas")})  # LANZADOR-SIN-INCIERTO: nombre del ticket
 
