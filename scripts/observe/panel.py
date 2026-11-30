@@ -15,6 +15,7 @@ import firmas
 import proyectos
 import pulso
 import pulso_roles
+import refresh_bg
 import roles
 import teclado as teclado_mod
 import umbrales
@@ -810,34 +811,6 @@ class PanelPestanas:
             cuerpo += "\n" + render_relojes(self.fotos[self.activa], ancho, modo)
         return barra + "\n" + cuerpo
 
-def _correr_pestanas(pestanas, *, cada, limite, reloj, teclado, out, ancho,
-                     modo=None) -> int:
-    """Bucle con teclado: `leer` reemplaza al `sleep` y la terminal se restaura."""
-    out.write("\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H")
-    hecho = 0
-    try:
-        teclado.activar()
-        pestanas.refresco(reloj())
-        while limite is None or hecho < limite:
-            out.write("\x1b[H\x1b[2J" + pestanas.dibujar(ancho, modo) + "\n")
-            out.flush()
-            hecho += 1
-            if limite is not None and hecho >= limite:
-                break
-            tecla = teclado.leer(cada * getattr(pestanas, "factor", 1))
-            if tecla is None:
-                pestanas.refresco(reloj())     # venció el intervalo: lee lo nuevo
-            elif pestanas.cambiar(tecla) == "salir":
-                break
-            # cambio de pestaña: redibuja la foto en memoria, sin leer nada
-    except KeyboardInterrupt:
-        pass
-    finally:
-        teclado.cerrar()
-        out.write("\x1b[?25h\x1b[?1049l")
-        out.flush()
-    return 0
-
 def _ancho_terminal() -> int:
     try:
         return os.get_terminal_size(sys.stdout.fileno()).columns
@@ -912,8 +885,8 @@ def main(argv=None, *, reloj=None, dormir=None, tty=None, salida=None,
             print("panel: " + str(exc), file=sys.stderr)
             return 2
         teclado = teclado or teclado_mod.Teclado(espera=args.cada)
-        return _correr_pestanas(pestanas, cada=args.cada, limite=limite,
-                                reloj=reloj, teclado=teclado, out=out, ancho=ancho, modo=modo)
+        return refresh_bg.correr(pestanas, cada=args.cada, limite=limite,
+                                 reloj=reloj, teclado=teclado, out=out, ancho=ancho, modo=modo)
 
     if args.gestion is None:
         try:
