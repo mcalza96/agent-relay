@@ -212,6 +212,13 @@ def reloj(root: str, repo: str | None = None, *, checar=None, ahora=None) -> lis
                objeto="check-parado", ahora=ts)
     if ts - ultimo < cadencia:
         return []
+    # SKILL-AL-DIA-TRAS-MERGE: el mismo tick del check lanza la skill como
+    # consumidor propio, antes del check y best-effort (wake/kick/_barrer siguen igual).
+    try:
+        import proyectos  # diferido: comparte import con `repo_de`
+        proyectos.suelto("skill_al_dia", root)
+    except Exception:
+        pass
     return (checar or hacer_check)(repo, root)
 
 

@@ -223,6 +223,10 @@ Por defecto cada pedido va a su propia PR (`pm/<línea>` solo si el ticket decla
     conserva la entrega. No se sustituye por unlock/remove/branch manuales. El barrido genérico conserva estas entregas. Los stashes son globales: no se mutan
     tampoco desde un worktree.
 
+    Vía urgente (solo dueño o claude): si por excepción el merge es directo (`gh pr merge`), ejecuta justo después
+    `relay skill_al_dia <inbox> --forzar` para instalar la skill sin esperar al próximo `mergear`. El guard bloquea
+    `--forzar` para agentes, igual que `gh pr merge`.
+
     **The shared checkout is nobody's to clean.** Several agents work in the same checkout, tree,
     and index. An agent commits only its own files (`git add <new file>`, `git commit --only
     <files>`) and never stashes, checks out, restores, resets, cleans, `add -A`s, `commit -a`s, or

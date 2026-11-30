@@ -2,9 +2,16 @@
 """Capas 2-3 de SKILL-AL-DIA: traer la skill instalada al día y avisar del texto.
 
 Punto único (SKILL-SIGUE-MAIN): `sincronizar()` hace `git fetch origin main`
-en el clon de la skill y delega en `verificar()`. El barrido lo llama en cada
-pasada y `mergear` tras cada merge; `relay <módulo>` sigue llamando a
+en el clon de la skill y delega en `verificar()`. Lo lanza el reloj del check
+(evento de despertar) como consumidor propio `relay skill_al_dia <inbox>`, y
+`mergear` lo llama tras cada merge; `relay <módulo>` sigue llamando a
 `verificar()` solo (con el último fetch, sin red).
+
+Con P2 (decisión D1 del dueño) el avance automático llega solo al commit
+first-parent más nuevo con una fila verde `completa` vigente del proyecto
+fuente; si `origin/main` va más allá, avisa una vez «retenida en <sha12>».
+`--forzar` avanza a `origin/main` sin mirar el libro. Sin proyecto fuente rige
+P1 (todo `origin/main`, como el contrato original).
 
 Capa 2: `verificar()` compara la skill instalada con
 `refs/remotes/origin/main`. Si está atrasada y el avance es fast-forward
@@ -24,7 +31,8 @@ locales (rev-parse, rev-list, status, merge de un ref ya traído, diff entre
 shas). Best-effort: si la skill no se puede comparar o avisar, la acción
 sigue sin ruido.
 
-Módulo librería (sin main): no queda expuesto como subcomando de relay.
+Expuesto como `relay skill_al_dia <inbox> [--forzar]` (D3): el `main()` mínimo
+reutiliza `sincronizar()` sin crear otro módulo.
 """
 from __future__ import annotations
 
@@ -52,6 +60,8 @@ RAMA_ESPERADA = refmain.NOMBRE
 REMITENTE = "relay"
 
 _MENSAJE_ATRASADA = "[bloqueo] skill atrasada en %d commits y no se puede avanzar: %s"
+_MENSAJE_RETENIDA = ("skill retenida en %s: main %s sin gate verde; "
+                     "`relay skill_al_dia --forzar` o el próximo `mergear` la instalan")
 _MARCA_BLOQUEO = ".skill-al-dia-bloqueo"
 
 
@@ -148,9 +158,9 @@ def estado(git, skill: str) -> dict:
             "atras": atras, "adelante": adelante}
 
 
-def avanzar(git, skill: str, remoto: str) -> str:
-    """Avanza la skill al ref ya traído, sin fetch. Devuelve el nuevo head."""
-    git(skill, "merge", "--ff-only", remoto)
+def avanzar(git, skill: str, remoto: str, destino: str | None = None) -> str:
+    """Avanza la skill al ref ya traído (o al sha verde, P2), sin fetch."""
+    git(skill, "merge", "--ff-only", destino or remoto)
     return git(skill, "rev-parse", "HEAD")
 
 
@@ -245,9 +255,132 @@ def _avisar_actualizada(enviar, buzones, raiz_buzon: str | None,
             pass
 
 
+# --- consumidor del reloj del check (SKILL-AL-DIA-TRAS-MERGE) --------------
+# El lock del clon es el más interno: se toma dentro de `.merge.lock` y de
+# `.barrido.lock`; dentro de él no se toma ninguno de los dos.
+
+
+def _ruta_candado(git, skill: str) -> str | None:
+    """`<git-dir>/skill_al_dia.lock`; fail-open si el git-dir no se resuelve."""
+    try:
+        gitdir = git(skill, "rev-parse", "--git-dir")
+    except Exception:
+        return None
+    if not gitdir:
+        return None
+    if not os.path.isabs(gitdir):
+        gitdir = os.path.join(skill, gitdir)
+    return os.path.join(gitdir, "skill_al_dia.lock")
+
+
+@contextlib.contextmanager
+def _candado_clon(git, skill: str, *, bloqueante: bool = False):
+    """flock del clon: no bloqueante desde `relay`, bloqueante al sincronizar."""
+    ruta = _ruta_candado(git, skill)
+    if ruta is None:
+        yield True
+        return
+    try:
+        candado = open(ruta, "a+")
+    except OSError:
+        yield True  # fail-open, como `sweep._exclusivo`
+        return
+    with candado:
+        try:
+            fcntl.flock(candado, fcntl.LOCK_EX | (0 if bloqueante else fcntl.LOCK_NB))
+        except OSError:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            fcntl.flock(candado, fcntl.LOCK_UN)
+
+
+def _merge_en_curso() -> bool:
+    """True si alguna gestión registrada tiene tomado su `.merge.lock`."""
+    import proyectos
+    for gestion in proyectos.gestiones():
+        ruta = os.path.join(gestion, _paths.QUEUE_DIRNAME, ".merge.lock")
+        try:
+            candado = open(ruta, "r")
+        except OSError:
+            continue
+        with candado:
+            try:
+                fcntl.flock(candado, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                return True
+    return False
+
+
+def _proyecto_fuente(git, skill: str) -> str | None:
+    """Registrado que autoriza `install.modo_auto_hospedado` o el del mismo remote."""
+    import proyectos
+    import install
+    registrados = [e.get("repo") for e in proyectos.lista() if e.get("repo")]
+    for repo in registrados:
+        try:
+            if install.modo_auto_hospedado(repo):
+                return repo
+        except Exception:
+            pass
+    try:
+        url = git(skill, "config", "--get", "remote.origin.url")
+    except Exception:
+        return None
+    if not url:
+        return None
+    for repo in registrados:
+        try:
+            if git(repo, "config", "--get", "remote.origin.url") == url:
+                return repo
+        except Exception:
+            pass
+    return None
+
+
+def _destino(git, skill: str, foto: dict, forzar: bool) -> tuple[str, str | None]:
+    """(sha hasta el que avanza, sha retenido o None). Sin libro legible, P1."""
+    if forzar:
+        return foto["remoto"], None
+    project = _proyecto_fuente(git, skill)
+    if project is None:
+        return foto["remoto"], None
+    try:
+        cadena = [s.strip() for s in git(skill, "rev-list", "--first-parent",
+                                        "%s..%s" % (foto["head"], foto["remoto"]))
+                  .splitlines() if s.strip()]
+    except Exception:
+        return foto["remoto"], None
+    if not cadena:
+        return foto["remoto"], None
+    from dw import evidencia
+    for sha in cadena:  # rev-list lista del más nuevo al más viejo
+        try:
+            arbol = git(skill, "rev-parse", sha + "^{tree}")
+            if evidencia.evidencia_verde(project, arbol, "completa"):
+                return sha, None if sha == foto["remoto"] else sha
+        except Exception:
+            continue
+    return foto["head"], foto["head"]  # retenida en el head, no en origin/main
+
+
+def _anotar_costo(raiz: str | None, t0: float, resultado: str) -> None:
+    """Una fila `tarea: skill` en `costo_fondo`; best-effort."""
+    if raiz is None or t0 is None:
+        return
+    try:
+        import costo_fondo
+        costo_fondo.anotar("skill", raiz, t0, resultado)
+    except Exception:
+        pass
+
+
 def verificar(git=None, skill: str | None = None, enviar=None, buzones=None,
               raiz_buzon: str | None = None, en_binario: bool | None = None,
-              reconciliar=None) -> str | None:
+              reconciliar=None, *, forzar: bool = False,
+              candado_tenido: bool = False, salida: dict | None = None) -> str | None:
     """Puerta de capa 2 (+ capa 3 y reconciliación al actualizar). None = sigue.
 
     Compara la skill instalada con refs/remotes/origin/main sin red. Si está
@@ -256,6 +389,12 @@ def verificar(git=None, skill: str | None = None, enviar=None, buzones=None,
     avanzar, devuelve el mensaje de rechazo («skill atrasada en N commits y no
     se puede avanzar: <causa>») y avisa al PO. Todo best-effort: lo que no se
     puede comparar o avisar no bloquea la acción.
+
+    Desde `relay` el flock del clon es no bloqueante: si otro proceso está
+    avanzando devuelve None sin mirar `status` ni avisar. `sincronizar()` ya
+    tiene el lock y pasa `candado_tenido=True`. Con P2 el destino es el último
+    árbol con gate verde; `forzar` llega a origin/main. `salida` (opcional)
+    deja el resultado para la fila de costo del consumidor.
 
     Los parámetros son el punto de sutura para los tests (dobles, sin
     procesos reales): `git(skill, *args) -> salida`, `enviar(raiz, to, texto)`,
@@ -278,54 +417,83 @@ def verificar(git=None, skill: str | None = None, enviar=None, buzones=None,
             skill = _skill_dir()
         except Exception:
             return None
-    try:
-        foto = estado(_git, skill)
-    except Exception:
+    gestor = (contextlib.nullcontext(True) if candado_tenido
+              else _candado_clon(_git, skill, bloqueante=False))
+    with gestor as tomado:
+        if not tomado:
+            return None
+        try:
+            foto = estado(_git, skill)
+        except Exception:
+            return None
+        if salida is not None:
+            salida["resultado"] = "al día"
+        if foto["atras"] <= 0:
+            return None
+        n = foto["atras"]
+        if foto["rama"] != RAMA_ESPERADA:
+            rama = foto["rama"] if foto["rama"] != "HEAD" else "detached HEAD"
+            causa = "otra rama %s" % rama
+        elif not foto["limpio"]:
+            causa = "cambios locales"
+        elif foto["adelante"] > 0:
+            causa = "divergencia"
+        else:
+            causa = None
+        if causa is not None:
+            mensaje = _MENSAJE_ATRASADA % (n, causa)
+            _avisar_bloqueo(enviar, raiz_buzon, mensaje, sha=foto["remoto"])
+            if salida is not None:
+                salida["resultado"] = "bloqueado: %s" % causa
+            return mensaje
+        destino, retenida = _destino(_git, skill, foto, forzar)
+        if retenida is not None:
+            mensaje = _MENSAJE_RETENIDA % (retenida[:12], foto["remoto"][:12])
+            _avisar_bloqueo(enviar, raiz_buzon, mensaje, sha=retenida)
+            if salida is not None:
+                salida["resultado"] = "retenida %s" % retenida[:12]
+        if destino == foto["head"]:
+            return None
+        try:
+            nuevo = avanzar(_git, skill, foto["remoto"], destino=destino)
+        except Exception as exc:
+            detalle = str(exc).strip().splitlines()[0] if str(exc).strip() else "falló"
+            mensaje = _MENSAJE_ATRASADA % (n, "no se pudo avanzar: %s" % detalle)
+            _avisar_bloqueo(enviar, raiz_buzon, mensaje, sha=foto["remoto"])
+            if salida is not None:
+                salida["resultado"] = "no se pudo avanzar"
+            return mensaje
+        if salida is not None and retenida is None:
+            salida["resultado"] = "avanzó %s" % nuevo[:12]
+        _avisar_actualizada(enviar, buzones, raiz_buzon, _git, skill,
+                            foto["head"], nuevo)
+        argv = [sys.executable, os.path.join(skill, "scripts", "proyectos.py"),
+                "reconciliar"]
+        try:
+            reconciliar(argv)
+        except Exception:
+            pass
         return None
-    if foto["atras"] <= 0:
-        return None
-    n = foto["atras"]
-    if foto["rama"] != RAMA_ESPERADA:
-        rama = foto["rama"] if foto["rama"] != "HEAD" else "detached HEAD"
-        causa = "otra rama %s" % rama
-    elif not foto["limpio"]:
-        causa = "cambios locales"
-    elif foto["adelante"] > 0:
-        causa = "divergencia"
-    else:
-        causa = None
-    if causa is not None:
-        mensaje = _MENSAJE_ATRASADA % (n, causa)
-        _avisar_bloqueo(enviar, raiz_buzon, mensaje, sha=foto["remoto"])
-        return mensaje
-    try:
-        nuevo = avanzar(_git, skill, foto["remoto"])
-    except Exception as exc:
-        detalle = str(exc).strip().splitlines()[0] if str(exc).strip() else "falló"
-        mensaje = _MENSAJE_ATRASADA % (n, "no se pudo avanzar: %s" % detalle)
-        _avisar_bloqueo(enviar, raiz_buzon, mensaje, sha=foto["remoto"])
-        return mensaje
-    _avisar_actualizada(enviar, buzones, raiz_buzon, _git, skill,
-                        foto["head"], nuevo)
-    argv = [sys.executable, os.path.join(skill, "scripts", "proyectos.py"),
-            "reconciliar"]
-    try:
-        reconciliar(argv)
-    except Exception:
-        pass
-    return None
 
 
 def sincronizar(git=None, skill: str | None = None, enviar=None, buzones=None,
                 raiz_buzon: str | None = None, en_binario: bool | None = None,
-                reconciliar=None) -> str | None:
+                reconciliar=None, *, forzar: bool = False,
+                consumidor: bool = False, salida: dict | None = None) -> str | None:
     """Único punto de avance de la skill instalada: fetch + `verificar()`.
 
     Trae `origin/main` al clon de la skill y delega en `verificar()` el
     fast-forward limpio (D-3b), los avisos a sesiones y el rechazo con aviso
-    al PO (una vez por sha). No agrega otra lógica de avance. Best-effort: si
-    el fetch falla devuelve un mensaje para el log del llamador, sin lanzar.
-    En modo binario no hay checkout que sincronizar: no-op.
+    al PO (una vez por sha). Best-effort: si el fetch falla devuelve un mensaje
+    para el log del llamador, sin lanzar. En modo binario no hay checkout que
+    sincronizar: no-op.
+
+    Como consumidor del reloj (`consumidor=True`) mira primero los `.merge.lock`
+    de las gestiones registradas: con un merge en curso sale sin fetch y anota
+    `omitido: merge en curso`. El lock del clon se sostiene durante fetch +
+    `verificar()`, bloqueante y acotado por el `timeout=120` de `_corre` de
+    quien lo tiene; el post-merge de `mergear` nunca pierde su avance. `forzar`
+    (D3) llega a origin/main sin mirar el libro de gate.
 
     Los parámetros son el punto de sutura para los tests (dobles de git y de
     buzón, sin procesos ni red reales).
@@ -343,14 +511,52 @@ def sincronizar(git=None, skill: str | None = None, enviar=None, buzones=None,
             skill = _skill_dir()
         except Exception:
             return None
-    try:
-        _git(skill, "fetch", "origin", refmain.NOMBRE)
-    except Exception as exc:
-        detalle = str(exc).strip().splitlines()[0] if str(exc).strip() else "falló"
-        return "skill sin sincronizar: fetch de origin/main falló (%s)" % detalle
-    return verificar(git=_git, skill=skill, enviar=enviar, buzones=buzones,
-                     raiz_buzon=raiz_buzon, en_binario=False,
-                     reconciliar=reconciliar)
+    if salida is None:
+        salida = {}
+    raiz = (raiz_buzon or _raiz_buzon()) if consumidor else raiz_buzon
+    t0 = None
+    if consumidor:
+        try:
+            import costo_fondo
+            t0 = costo_fondo.ahora_ms()
+        except Exception:
+            pass
+        try:
+            en_merge = _merge_en_curso()
+        except Exception:
+            en_merge = False
+        if en_merge:
+            _anotar_costo(raiz, t0, "omitido: merge en curso")
+            return None
+    with _candado_clon(_git, skill, bloqueante=True):
+        try:
+            _git(skill, "fetch", "origin", refmain.NOMBRE)
+        except Exception as exc:
+            detalle = str(exc).strip().splitlines()[0] if str(exc).strip() else "falló"
+            mensaje = "skill sin sincronizar: fetch de origin/main falló (%s)" % detalle
+            _anotar_costo(raiz, t0, mensaje)
+            return mensaje
+        rechazo = verificar(git=_git, skill=skill, enviar=enviar, buzones=buzones,
+                            raiz_buzon=raiz_buzon, en_binario=False,
+                            reconciliar=reconciliar, forzar=forzar,
+                            candado_tenido=True, salida=salida)
+    if consumidor:
+        _anotar_costo(raiz, t0, salida.get("resultado", "al día"))
+    return rechazo
+
+
+def main(argv: list[str]) -> int:
+    """`relay skill_al_dia <inbox> [--forzar]`: sincroniza e imprime el resultado."""
+    args = [a for a in argv if a != "--forzar"]
+    raiz = args[0] if args else _raiz_buzon()
+    if raiz is None:
+        print("skill_al_dia: falta la ruta del buzón", file=sys.stderr)
+        return 2
+    salida: dict = {}
+    rechazo = sincronizar(raiz_buzon=raiz, forzar="--forzar" in argv,
+                          consumidor=True, salida=salida)
+    print(rechazo or salida.get("resultado") or "skill al día")
+    return 0
 
 
 # --- GATE-PROCESO-ESTABLE -------------------------------------------------
@@ -429,3 +635,7 @@ def huerfano(pedido):
         wts = []
     return {"detectado_por": "pid %d %s" % (os.getpid(), " ".join(sys.argv)),
             "wt_en_disco": wts}
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
