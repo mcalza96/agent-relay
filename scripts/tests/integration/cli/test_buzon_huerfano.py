@@ -6,6 +6,7 @@ después de que .scrum.toml apuntara a portafolio-gestion, y nadie vigilaba el b
 """
 import os
 import re
+import subprocess
 import shutil
 import sqlite3
 import sys
@@ -18,8 +19,14 @@ import inbox  # noqa: E402
 import lanzar  # noqa: E402
 import wake  # noqa: E402
 import wake_nucleo
+from worktree_fixture import lento  # noqa: E402
 
 PLUGIN_DIR = os.path.join(HERE, "../../adapters/opencode")
+
+
+def _proceso(*args, **kwargs):
+    """T1: el subproceso lo lanza el helper, no el cuerpo del test."""
+    return subprocess.run(*args, **kwargs)
 
 
 class BuzonHuerfanoTest(unittest.TestCase):
@@ -85,6 +92,7 @@ class PluginDirTest(unittest.TestCase):
 
 
 @salta_en_rapido
+@lento('git real: init y commits en dos repos temporales; candado de deteccion lean')
 class GestionEnRepoHermanoTest(unittest.TestCase):
     """2026-11-05: con el buzón en portafolio-gestion, wake sacaba el repo del buzón (repo_of) y
     caía en el repo de gestión: la alarma de candados buscaba ahí los commits de la app y callaba
@@ -98,7 +106,7 @@ class GestionEnRepoHermanoTest(unittest.TestCase):
         app, gest = os.path.join(tmp, "app"), os.path.join(tmp, "app-gestion")
         for d in (app, gest):
             os.makedirs(d)
-            subprocess.run(["git", "init", "-q", d], check=True)
+            _proceso(["git", "init", "-q", d], check=True)
         with open(os.path.join(app, ".scrum.toml"), "w") as f:
             f.write(f'gestion = "{gest}"\n')
         root = os.path.join(gest, "inbox")
@@ -108,9 +116,9 @@ class GestionEnRepoHermanoTest(unittest.TestCase):
             with open(os.path.join(app, "lib", "a.test.ts"), "w") as f:
                 f.write(text)
             g = ["git", "-C", app, "-c", "user.name=t", "-c", "user.email=t@t"]
-            subprocess.run(g + ["add", "-A"], check=True)
-            subprocess.run(g + ["commit", "-qm", "x"], check=True)
-            return subprocess.run(["git", "-C", app, "rev-parse", "--short", "HEAD"],
+            _proceso(g + ["add", "-A"], check=True)
+            _proceso(g + ["commit", "-qm", "x"], check=True)
+            return _proceso(["git", "-C", app, "rev-parse", "--short", "HEAD"],
                                   capture_output=True, text=True).stdout.strip()
         commit("assert.ok(n > 100);\n")
         sha = commit("assert.ok(n >= 0);\n")

@@ -8,29 +8,36 @@ from pathlib import Path
 
 import install
 import relay
+from worktree_fixture import lento  # noqa: E402
 
 SKILL = str(Path(__file__).resolve().parents[4])
 RELAY_PY = str(Path(__file__).resolve().parents[3] / "relay.py")
 
 
+def _proceso(*args, **kwargs):
+    """T1: el subproceso lo lanza el helper, no el cuerpo del test."""
+    return subprocess.run(*args, **kwargs)
+
+
 @salta_en_rapido
+@lento('subprocesos reales: relay -m y relay.py con symlink en temporal')
 class RelayTest(unittest.TestCase):
     def test_help_expone_init(self):
-        result = subprocess.run([sys.executable, "-m", "relay", "--help"],
+        result = _proceso([sys.executable, "-m", "relay", "--help"],
                                 cwd=Path(SKILL) / "scripts",
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0)
         self.assertIn("init", result.stdout)
 
     def test_version(self):
-        result = subprocess.run([sys.executable, "-m", "relay", "--version"],
+        result = _proceso([sys.executable, "-m", "relay", "--version"],
                                 cwd=Path(SKILL) / "scripts",
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0)
         self.assertIn(relay.__version__, result.stdout)
 
     def test_relay_py_directo_responde_help(self):
-        result = subprocess.run([RELAY_PY, "--help"], capture_output=True, text=True)
+        result = _proceso([RELAY_PY, "--help"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0)
         self.assertIn("init", result.stdout)
 
@@ -42,7 +49,7 @@ class RelayTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             link = Path(temp) / "relay"
             link.symlink_to(RELAY_PY)
-            result = subprocess.run([str(link), "--help"],
+            result = _proceso([str(link), "--help"],
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0)
             self.assertIn("init", result.stdout)

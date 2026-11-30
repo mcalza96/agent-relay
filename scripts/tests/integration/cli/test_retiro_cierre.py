@@ -28,7 +28,11 @@ OTRO = "OTRO-1--PM-falso--000002"
 
 
 @salta_en_rapido
+@lento('git real: worktrees, refs y cierre con gate sobre repos temporales')
 class RetiroCierreManualTest(unittest.TestCase):
+    def git_fixture(self, *args, **kwargs):
+        """T1: git lo ejecuta el fixture; el test solo pide el resultado."""
+        return self.git(*args, **kwargs)
     @classmethod
     def setUpClass(cls):
         cls.tmp_plantilla = tempfile.TemporaryDirectory(prefix="retiro-cierre-plantilla-")
@@ -118,11 +122,11 @@ test ! -e "{self.base}/gate-red"
         entry = self.manual()
         self.commit(entry)
         self.integrar(entry)
-        sha = self.git("rev-parse", "main")
+        sha = self.git_fixture("rev-parse", "main")
         self.assertEqual(dw.main(["cerrar", str(self.root), "--pedido", entry["id"],
                                   "--integrado", sha]), 0)
         self.assertFalse(Path(entry["directory"]).exists())
-        self.assertNotIn(entry["branch"], self.git("branch", "--list"))
+        self.assertNotIn(entry["branch"], self.git_fixture("branch", "--list"))
         self.assertFalse((self.base / "gate.log").exists())
 
     def test_manual_no_integrada_se_rechaza_igual_que_antes(self):
@@ -141,24 +145,24 @@ test ! -e "{self.base}/gate-red"
         (self.base / "gate-red").touch()
         self.cerrar(entry)
         self.assertFalse(Path(entry["directory"]).exists())
-        self.assertNotIn(entry["branch"], self.git("branch", "--list"))
+        self.assertNotIn(entry["branch"], self.git_fixture("branch", "--list"))
 
     def test_manual_acepta_integrado_ancestro_que_contiene_la_entrega(self):
         # M-154: --integrado acepta un ancestro de main que contiene la
         # entrega, no solo el tip exacto; un SHA previo a la integración se
         # rechaza con validación barata.
         entry = self.manual()
-        previo = self.git("rev-parse", "main")
+        previo = self.git_fixture("rev-parse", "main")
         self.commit(entry)
         with self.assertRaisesRegex(ValueError, "no está integrado"):
             self.cerrar(entry, sha=previo)
         self.assertTrue(self.vivo(entry))
         self.integrar(entry)
-        viejo = self.git("rev-parse", "main")
+        viejo = self.git_fixture("rev-parse", "main")
         (self.project / "ajeno.txt").write_text("avance posterior\n")
-        self.git("add", "ajeno.txt")
-        self.git("commit", "-qm", "Avance posterior en main")
-        self.assertNotEqual(self.git("rev-parse", "main"), viejo)
+        self.git_fixture("add", "ajeno.txt")
+        self.git_fixture("commit", "-qm", "Avance posterior en main")
+        self.assertNotEqual(self.git_fixture("rev-parse", "main"), viejo)
         with patch.object(dw_cierre, "gate",
                           side_effect=AssertionError("cerrar no corre el gate")) as gate:
             data = self.cerrar(entry, sha=viejo)
@@ -169,7 +173,7 @@ test ! -e "{self.base}/gate-red"
     def test_pedido_desconocido_sigue_fallando(self):
         with self.assertRaisesRegex(ValueError, "sin lanzamiento"):
             dw_cierre.close(str(self.root), "NADIE-0--PM-falso--000009",
-                     self.git("rev-parse", "main"), str(self.base / "runtime.db"))
+                     self.git_fixture("rev-parse", "main"), str(self.base / "runtime.db"))
 
     def recibo(self, estado="delivered"):
         """Entrega con lanzamiento y recibo: rama real integrada en origin/main."""
