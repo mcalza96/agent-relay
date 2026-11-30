@@ -249,10 +249,11 @@ def _po(root: str, gestion: str | None, today: datetime.datetime, estado: dict) 
     lineas = ["PO:"] + oportunidades_lineas(items, quietas) + cupo_lineas
     if cupo_detalle:  # mismo detalle que viaja en el [oportunidades]
         lineas.append(f"cupo ocioso: {cupo_detalle}")
-    # AVISO-OBSOLETO-SE-CIERRA: lo ya resuelto no se proyecta como pendiente;
-    # la proyección no escribe, así que solo consulta (no marca).
+    # AVISO-OBSOLETO-SE-CIERRA (R2): lo ya resuelto no se proyecta como
+    # pendiente, pero la proyección ni escribe ni consulta la red: `red=False`
+    # resuelve las PRs con los recibos locales.
     pendientes, _ = resuelto.revisar(root, _decisiones_pendientes(root, corte),
-                                      marcar=False)
+                                      marcar=False, red=False)
     for pm, mensaje in pendientes:
         lineas.append(f"decision sin respuesta: {pm} {mensaje.id}: {mensaje.text}")
     lineas.extend(_cola_gates(gestion, today))
@@ -279,9 +280,9 @@ def _pm(root: str, gestion: str | None, buzon: str, today: datetime.datetime,
     for pid, _path, datos, _pm, ticket in abiertas:
         lineas.append(f"entrega: {pid} (status {datos.get('status') or '?'}, "
                       f"ticket {ticket or '?'}) {datos.get('linea') or ''}".rstrip())
-    pares, _ = resuelto.revisar(root, [(buzon, m) for m in inbox.messages(root, buzon)
-                                       if m.unread], marcar=False)
-    noleidos = [m for _, m in pares]
+    # R2: los encargos no se filtran nunca. Un sha en main en un [encargo]
+    # no significa que el encargo esté resuelto: sigue en el hook del PM.
+    noleidos = [m for m in inbox.messages(root, buzon) if m.unread]
     if not noleidos:
         lineas.append("no leidos: ninguno")
     for mensaje in noleidos:

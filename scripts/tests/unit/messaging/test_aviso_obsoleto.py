@@ -81,7 +81,7 @@ class AvisoObsoletoTest(unittest.TestCase):
     @mock.patch.object(resuelto, "_marcar")
     @mock.patch.object(resuelto, "_es_ancestro", return_value=False)
     def test_sha_fuera_de_main_se_envia(self, ancestro, marcar):
-        vigentes, resueltos = self.revisar("[aviso] revisa abc1234")
+        vigentes, resueltos = self.revisar("[aviso] revisa sha abc1234")
         self.assertEqual(len(vigentes), 1)
         self.assertEqual(resueltos, [])
         marcar.assert_not_called()
@@ -93,6 +93,33 @@ class AvisoObsoletoTest(unittest.TestCase):
         self.assertEqual(len(vigentes), 1)
         self.assertEqual(resueltos, [])
         marcar.assert_not_called()
+
+    # --- R2 (3): un hexadecimal suelto no es sha ---
+
+    @mock.patch.object(resuelto, "_marcar")
+    @mock.patch.object(resuelto, "_es_ancestro", return_value=True)
+    def test_numero_o_palabra_hex_suelta_no_es_sha(self, ancestro, marcar):
+        for texto in ("[aviso] revisa abc1234 sin etiqueta",
+                      "[aviso] paso el número 1234567"):
+            with self.subTest(texto=texto):
+                vigentes, resueltos = self.revisar(texto)
+                self.assertEqual(len(vigentes), 1)
+                self.assertEqual(resueltos, [])
+        ancestro.assert_not_called()  # nunca se consultó como sha
+        marcar.assert_not_called()
+
+    # --- R2 (2): una sola consulta de PR por pasada ---
+
+    @mock.patch.object(resuelto, "_marcar")
+    @mock.patch.object(resuelto, "_pr_estado", return_value="MERGED")
+    def test_una_sola_consulta_por_pr_por_pasada(self, pr, marcar):
+        pares = [(self.buzon, Mensaje("[aviso] PR [pr:owner/repo#256]", f"M-{i}"))
+                 for i in range(3)]
+        memo = {}
+        vigentes, resueltos = resuelto.revisar(self.root, pares, memo=memo)
+        self.assertEqual(vigentes, [])
+        self.assertEqual(len(resueltos), 3)
+        pr.assert_called_once_with("owner/repo", 256)
 
     # --- falla o sin referencia: se envía (fail-open) ---
 

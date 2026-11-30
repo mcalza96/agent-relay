@@ -20,10 +20,14 @@ import os
 import re
 import subprocess
 
-# PR explícita, con sha opcional; PR corta `repo#N`; sha suelto; ticket STATUS.
+# PR explícita, con sha opcional; PR corta `repo#N`; sha etiquetado; ticket STATUS.
 _PR_RE = re.compile(r"\[pr:(?P<repo>[^\]#]+)#(?P<num>\d+)(?:@(?P<sha>[0-9a-fA-F]{7,40}))?\]")
 _PR_CORTA_RE = re.compile(r"\b(?P<repo>[A-Za-z0-9_.-]+)#(?P<num>\d+)\b")
-_SHA_RE = re.compile(r"\b(?P<sha>[0-9a-fA-F]{7,40})\b")
+# R2: un hexadecimal suelto en el texto no es referencia. Solo vale el sha de
+# `[pr:…@sha]` (arriba) o uno etiquetado `sha|head|commit <sha>`.
+_SHA_ETIQUETA_RE = re.compile(r"\b(?:sha|head|commit)\s+(?P<sha>[0-9a-fA-F]{7,40})\b", re.IGNORECASE)
+# Valida una referencia ya extraída: el sha suelto entero, sin texto alrededor.
+_SHA_RE = re.compile(r"^(?P<sha>[0-9a-fA-F]{7,40})$")
 _TICKET_RE = re.compile(r"\b(?P<ticket>[A-Z][A-Z0-9]{1,}-\d+)\b")
 # `M-NNN` es un id de mensaje, no un ticket: dos letras como mínimo lo excluyen.
 _ESTADOS_RESUELTOS = ("merged", "closed")
@@ -34,10 +38,10 @@ def referencia_de(texto: str | None) -> str | None:
     """La primera referencia consultable del texto, o None (fail-open)."""
     if not texto:
         return None
-    for patron in (_PR_RE, _PR_CORTA_RE, _SHA_RE, _TICKET_RE):
+    for patron in (_PR_RE, _PR_CORTA_RE, _SHA_ETIQUETA_RE, _TICKET_RE):
         m = patron.search(texto)
         if m:
-            return m.group(0)
+            return m.group("sha") if patron is _SHA_ETIQUETA_RE else m.group(0)
     return None
 
 
@@ -89,8 +93,18 @@ def _estado_ticket(ticket: str, root: str | None) -> str:
     raise RuntimeError(f"ticket {ticket} no encontrado en STATUS")
 
 
-def _por_pr(repo: str, num: int, sha: str | None, root: str | None) -> str | None:
-    estado = str(_pr_estado(repo, num)).lower()
+def _por_pr(repo: str, num: int, sha: str | None, root: str | None,
+            memo: dict, red: bool) -> str | None:
+    clave = (repo, num)
+    if clave not in memo:
+        # R2: la proyección no consulta la red; en `check`, una sola consulta
+        # por PR por pasada. El memo se comparte entre revisar/escala/alarma.
+        if red:
+            memo[clave] = str(_pr_estado(repo, num)).lower()
+        else:
+            from messaging import to_owner  # diferido: to_owner importa este módulo
+            memo[clave] = "merged" if num in to_owner.prs_mergeadas(root) else "open"
+    estado = memo[clave]
     if estado in _ESTADOS_RESUELTOS:
         return f"PR {repo}#{num} {estado}"
     # PR abierta: el sha que trae puede estar ya en main.
@@ -112,18 +126,24 @@ def _por_ticket(ticket: str, root: str | None) -> str | None:
     return None
 
 
-def hecho_resuelto(referencia: str | None, *, root: str | None = None) -> str | None:
+def hecho_resuelto(referencia: str | None, *, root: str | None = None,
+                   memo: dict | None = None, red: bool = True) -> str | None:
     """Evidencia de que el hecho ya se resolvió, o None si sigue vigente o
     si la consulta falló. Nunca lanza: el aviso se envía como hoy ante duda.
+
+    `memo` comparte el estado de PR dentro de una pasada (una consulta por PR);
+    `red=False` sustituye `gh` por los recibos locales, para la proyección.
     """
     if not referencia or not referencia.strip():
         return None
+    memo = memo if isinstance(memo, dict) else {}
     try:
         if m := _PR_RE.search(referencia):
             return _por_pr(m.group("repo"), int(m.group("num")),
-                           m.group("sha"), root)
+                           m.group("sha"), root, memo, red)
         if m := _PR_CORTA_RE.search(referencia):
-            return _por_pr(m.group("repo"), int(m.group("num")), None, root)
+            return _por_pr(m.group("repo"), int(m.group("num")), None,
+                           root, memo, red)
         if m := _SHA_RE.search(referencia):
             return _por_sha(m.group("sha"), None, root)
         if m := _TICKET_RE.search(referencia):
@@ -141,14 +161,19 @@ def _marcar(root: str, buzon: str, mensaje, evidencia: str) -> None:
 
 
 def revisar(root: str, pares, *, marcar: bool = True,
-            consultar=None) -> tuple[list, list]:
+            consultar=None, memo: dict | None = None,
+            red: bool = True) -> tuple[list, list]:
     """(vigentes, resueltos) de `pares` = (buzon, mensaje).
 
     Cada mensaje se consulta antes de avisar: si su referencia ya se resolvió,
     no vuelve a enviarse y el original queda leído con la nota. `marcar=False`
-    es para proyecciones de solo lectura, que solo ocultan lo resuelto.
+    es para proyecciones de solo lectura, que solo ocultan lo resuelto. Un
+    `memo` compartido limita la red a una consulta por PR por pasada; `red=False`
+    la elimina del todo en la proyección.
     """
-    consultar = consultar or hecho_resuelto
+    memo = memo if isinstance(memo, dict) else {}
+    consultar = consultar or (lambda ref, *, root: hecho_resuelto(
+        ref, root=root, memo=memo, red=red))
     vigentes: list = []
     resueltos: list = []
     for buzon, mensaje in pares:
