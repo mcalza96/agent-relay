@@ -11,15 +11,11 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 import tempfile
 import threading
 import unittest
 from pathlib import Path
 from unittest import mock
-
-RAIZ = Path(__file__).resolve().parents[4]
-sys.path.insert(0, str(RAIZ / "scripts"))
 
 import gate_cola  # noqa: E402
 from core import lecturas as indice  # noqa: E402
