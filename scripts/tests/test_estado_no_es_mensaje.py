@@ -209,10 +209,17 @@ class EstadoNoEsMensajeTest(unittest.TestCase):
         inbox.send(str(self.root), "claude", "PM-x", "[bloqueo] sin respuesta", cuando)
         pendientes = [(pm, m) for pm in inbox.mailboxes(str(self.root))
                       for m in inbox.messages(str(self.root), pm)]
-        antes = len(inbox.messages(str(self.root), "claude"))
         al_dueno.escala(str(self.root), pendientes,
                         datetime.datetime.now().astimezone(), "claude")
-        self.assertEqual(len(inbox.messages(str(self.root), "claude")), antes)
+        # OBLIGACION-ABIERTA: antes el obligado era el propio buzón y no se
+        # escribía nada; ahora ese caso va por [al-dueño] (push al teléfono),
+        # nunca por un [encargo] de resumen a uno mismo.
+        propios = [m for m in inbox.messages(str(self.root), "claude")
+                   if m.sender == "check" and "escalar a claude" in m.text]
+        duenos = [m for m in inbox.messages(str(self.root), "claude")
+                  if m.sender == "check" and "[al-dueño] obligación vencida" in m.text]
+        self.assertEqual(propios, [])
+        self.assertEqual(len(duenos), 1)
 
     # 11
     def test_11_pr_sin_ui_no_da_fila_ni_firma_al_po(self):
