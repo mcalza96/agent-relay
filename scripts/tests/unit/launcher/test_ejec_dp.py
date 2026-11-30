@@ -658,5 +658,44 @@ class OportunidadesTest(unittest.TestCase):
         self.assertTrue(any("[oportunidades]" in f for f in flags))
 
 
+class DeudaTLauncherTest(unittest.TestCase):
+    """Candado 1 del ticket: la deuda T de los 7 archivos de launcher está saldada."""
+
+    def test_frontera_sin_deuda_ni_violaciones_t_en_launcher(self):
+        # Higiene del repo, no comportamiento (familia de
+        # `test_cabeceras_sin_path_ni_modules`). Sin sys.path/sys.modules en la
+        # cabecera: stdlib y rutas del árbol, resueltas aquí en el cuerpo.
+        import importlib.util
+        from pathlib import Path
+
+        raiz = Path(__file__).resolve().parents[4]
+        tabla = raiz / "scripts" / "frontera.txt"
+        nombres = {
+            "test_carga_maquina.py",
+            "test_ejec_dp.py",
+            "test_lanzar.py",
+            "test_lanzar_auto.py",
+            "test_lanzar_puerto.py",
+            "test_lanzar_sesion.py",
+            "test_lanzar_sin_guard.py",
+        }
+        lineas_t = [linea for linea in tabla.read_text(encoding="utf-8").splitlines()
+                    if linea.startswith("T") and any(n in linea for n in nombres)]
+        espec = importlib.util.spec_from_file_location(
+            "_frontera_launcher", str(raiz / "scripts" / "frontera.py"))
+        frontera = importlib.util.module_from_spec(espec)
+        espec.loader.exec_module(frontera)
+        violaciones = set()
+        for nombre in sorted(nombres):
+            for ruta in (raiz / "scripts" / "tests").rglob(nombre):
+                rel = ruta.relative_to(raiz).as_posix()
+                violaciones |= {v for v in frontera._violaciones_test(rel, ruta)
+                                if v[0] in ("T1", "T2", "T3")}
+        self.assertEqual(
+            (len(lineas_t), len(violaciones)), (0, 0),
+            "candado 1: %d líneas T en frontera.txt y %d violaciones T1/T2/T3 "
+            "en los 7 archivos de launcher" % (len(lineas_t), len(violaciones)))
+
+
 if __name__ == "__main__":
     unittest.main()
