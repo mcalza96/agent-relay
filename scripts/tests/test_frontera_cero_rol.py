@@ -2,7 +2,9 @@
 
 Candados (rojo sin el fix):
 1. Con `[roles.tecnica].buzon = "TECNICO"`, al_dueno, dream, focus, inbox y
-   dw/pr_mergeada usan TECNICO y nunca el nombre del harness.
+   dw/pr_mergeada usan TECNICO y nunca el nombre del harness. El asistente se
+   fija explícitamente (candado 2 de TECNICA-BUZON-PROPIO); sin esa clave
+   seguiría al PO declarado, no al técnico.
 2. El contador de vistos escrito con la clave histórica se lee una vez y el
    archivo de datos no se reescribe.
 3. No queda entrada R2 `:claude` bajo `scripts/` ni mención nueva en el árbol.
@@ -47,6 +49,7 @@ class FronteraCeroRolTest(unittest.TestCase):
         self.root = self.gestion / "inbox"
         (self.root / ".agent-relay").mkdir(parents=True)
         (self.root / ".agent-relay" / "proyecto.toml").write_text(
+            f'asistente_dueno = "{TECNICO}"\n'
             f'[roles.po]\nbuzon = "PO-A"\n[roles.tecnica]\nbuzon = "{TECNICO}"\n',
             encoding="utf-8")
         ticket = self.gestion / "epic-A" / "tickets" / "X-1.md"
