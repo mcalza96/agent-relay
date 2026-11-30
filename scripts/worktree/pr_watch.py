@@ -249,9 +249,44 @@ def _cerrar_por_chokepoint(root: Path, data: dict, pr: dict, sha: str) -> tuple[
         return False, f"MERGED #{pr['number']} → cierre.close falló ({exc}); se conserva el aviso"
 
 
+def _relevo_abierto(repo: str, name: str, pr: dict) -> dict | None:
+    """Otra PR abierta con el MISMO head que `pr` (relevo), o None.
+
+    El PM abre el relevo para re-registrar un head ya revisado tras cerrar la
+    PR anterior. Un fallo de consulta no inventa relevo: se conserva la
+    conducta de descartar y la pasada siguiente lo retoma.
+    """
+    head = (pr.get('head') or {}).get('sha')
+    if (not isinstance(head, str) or not SHA.fullmatch(head)
+            or not isinstance(name, str) or not name
+            or not isinstance(repo, str) or not repo):
+        return None
+    try:
+        _name, abiertas = _pulls(repo, name)
+    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        return None
+    for otra in abiertas:
+        if (otra.get('number') != pr.get('number')
+                and (otra.get('head') or {}).get('sha') == head):
+            return otra
+    return None
+
+
 def _descartar_por_chokepoint(root: Path, data: dict, pr: dict) -> tuple[bool, str]:
-    """Delega en dw.cierre.descartar: mismo retiro y mismo motivo del cauce."""
+    """Delega en dw.cierre.descartar: mismo retiro y mismo motivo del cauce.
+
+    RELEVO-PR-SIN-DESCARTE: si otra PR abierta comparte el head de esta PR
+    cerrada sin merge, no se descarta: el pedido sigue `delivered`, su recibo
+    apunta al relevo y el worktree no se retira.
+    """
     from dw import cierre
+    relevo = _relevo_abierto(data.get("project", ""), data.get("pr_repo", ""), pr)
+    if relevo is not None:
+        from dw.transicion import transicionar
+        transicionar(str(root), data['id'], pr=relevo['number'],
+                     pr_reemplazado=pr['number'])
+        return True, (f"CLOSED #{pr['number']} sin merge → relevo #{relevo['number']} "
+                      f"abierto con el mismo head; pedido sigue delivered")
     motivo = f'PR #{pr["number"]} cerrada sin merge'
     request = data['id']
     try:

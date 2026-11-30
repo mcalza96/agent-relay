@@ -143,10 +143,19 @@ def _pr_registration(entry: dict, data: dict, pr: int, sha: str | None = None,
     reemplazo = None
     if "pr" in data and data["pr"] != pr:
         viejo = data["pr"]
-        repo_viejo = pr_watch.pull_identity(entry["project"], viejo)["pr_repo"]
-        if not _pr_viejo_cerrado_sin_mergear(entry, viejo, repo_viejo):
-            raise ValueError(f"cierra el PR #{viejo} primero; "
-                             "ya existe un PR distinto registrado y no se sobrescribe")
+        identidad_vieja = pr_watch.pull_identity(entry["project"], viejo)
+        if not _pr_viejo_cerrado_sin_mergear(entry, viejo, identidad_vieja["pr_repo"]):
+            # RELEVO-PR-SIN-DESCARTE: el mismo head identifica al relevo y exime
+            # de cerrar la PR anterior. Sin identidad verificable de la PR nueva
+            # se falla cerrado con el mensaje de siempre.
+            try:
+                mismo_head = (pr_watch.pull_identity(entry["project"], pr)["pr_head"]
+                              == identidad_vieja["pr_head"])
+            except (ValueError, OSError, KeyError, TypeError, AttributeError, AssertionError):
+                mismo_head = False
+            if not mismo_head:
+                raise ValueError(f"cierra el PR #{viejo} primero; "
+                                 "ya existe un PR distinto registrado y no se sobrescribe")
         reemplazo = viejo
     observed = (pr_watch.pull_identity(entry["project"], pr, require_open=True)
                 if require_open else pr_watch.pull_identity(entry["project"], pr))
