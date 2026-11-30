@@ -341,8 +341,8 @@ return {
             const [rcmd, ...rargs] = relayCmdPara(project, relayPy, "dev_worktree", "mergear", inboxRoot, "--pr", "<N>");
             throw new Error(`bloqueado: ${gitRes.regla} (${gitRes.detalle}). A main de la aplicación se entra solo con ` +
               `\`${[rcmd, ...rargs].join(" ")}\`: ` +
-              `un pedido o una línea con su PR registrado, o un retoque tuyo (PR contra main de hasta +150 líneas, ` +
-              `gate sobre el head). Más grande, encárgalo a un PM.`);
+              `un pedido o una línea con su PR registrado. Todo cambio pasa por un PM: pídele el pedido, ` +
+              `él lo lanza, verifica y registra el PR antes del merge.`);
           }
           if (gitRes.regla === "git-cierre-administrado") {
             throw new Error(`bloqueado: ${gitRes.regla} (${gitRes.detalle}). El PO debe cerrar con preview apagado e integración verificada. Ejecuta: ${gitRes.command}.${gitRes.alternativa ? ` Si la entrega no se va a integrar, descártala con: ${gitRes.alternativa}.` : ""} Si falla, conserva el worktree y reporta el error; no uses force ni borres la rama a mano.`);
