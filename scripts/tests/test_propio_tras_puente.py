@@ -57,8 +57,8 @@ class PropioTrasPuenteTest(unittest.TestCase):
 
     @lento('subprocess: dos casos de test_wake en intérprete nuevo desde scripts/tests')
     def test_criterio_3_barrido_en_check_en_intérprete_nuevo(self):
-        r = _correr(["-m", "unittest", "test_wake.BarridoCheckTest",
-                     "test_wake.BarridoEnCheckTest"], cwd=HERE)
+        r = _correr(["-m", "unittest", "integration.cli.test_wake.BarridoCheckTest",
+                     "integration.cli.test_wake.BarridoEnCheckTest"], cwd=HERE)
         self.assertEqual(r.returncode, 0, r.stderr)
 
     @lento('subprocess: carga de test_wake, test_despertar* y test_lanzar* en intérprete propio')
@@ -68,7 +68,7 @@ class PropioTrasPuenteTest(unittest.TestCase):
         # Cargar los 20 módulos en el mismo orden ya detecta la sombra; los 20
         # completos los corre el gate en esta misma pasada, así que aquí solo
         # se ejecuta el primer caso de cada módulo.
-        modulos = (["test_wake"]
+        modulos = (["integration.cli.test_wake"]
                    + sorted(p.stem for p in HERE.glob("test_despertar*.py"))
                    + sorted(p.stem for p in HERE.glob("test_lanzar*.py")))
         sonda = (

@@ -41,6 +41,7 @@ import relay  # noqa: E402
 import roles, ruteo  # noqa: E402
 import wake_nucleo  # noqa: E402
 import tick_plazo  # noqa: E402
+from launcher import reservas  # noqa: E402  (LANZADOR-SIN-INCIERTO: política de reservas)
 from tick_plazo import _json_acotado  # noqa: E402,F401  (lo usa el adapter vía núcleo)
 from dw.transicion import transicionar  # noqa: E402
 from dw import abrir_pr  # noqa: E402  # RETRY-MISMA-PR: rama de la PR en el lanzamiento
@@ -72,7 +73,7 @@ _TICK_LOG_TRIM_BYTES = 256 * 1024
 # Plazo del ARRANQUE del CLI (_stream_run): si en 300 s no anuncia su sessionID,
 # se mata para no retener el turno. El drenador separado NO aplica este plazo:
 # un dev sano dura 10-60 min y debe correr hasta EOF (DRENADOR-PLAZO).
-_LIMITE_CLI_S = 300
+_LIMITE_CLI_S = 300; _REINTENTOS_INICIO = 2  # tope de devoluciones automáticas
 
 
 def _dev_config(project: str | None = None) -> tuple[str, str | None]:
@@ -259,10 +260,7 @@ def try_launch_one(root: str, binario: str | None = None, runner=None, db_path: 
         wake_nucleo.reanudar_cuota(root, nombre)
     cuota_vista = cuota_vista if cuota_vista is not None else set()
     with inbox.launch_lock(root):
-        reconciliar = getattr(_puerto_lecturas(root, db_path=db_path),
-                              "_reconcile_claims", None)
-        if reconciliar is not None:
-            reconciliar(root, db_path)
+        reservas._reconciliar_reservas(root, db_path)
         gcount, active = wake_nucleo.vivos_en(root, db_path=db_path)
         paused = inbox.pause(root)
         # CUPO-MAQUINA: la decisión la toma el núcleo (tope global + parte
@@ -325,7 +323,7 @@ def try_launch_one(root: str, binario: str | None = None, runner=None, db_path: 
         if entry is not None:
             claimed = entry["_path"] + ".claim"
             entry.update(status="launching", launcher_pid=os.getpid(),
-                         title=f"dev {entry['ticket']} [{entry['id']}]")
+                         title=reservas._titulo(entry), fase="reservado")
             inbox.write_request(entry["_path"], entry)
             os.rename(entry["_path"], claimed)
             entry["_path"] = claimed
@@ -496,7 +494,7 @@ def _launch_entry(root: str, entry: dict, binario: str | None, runner, db_path: 
         prompt_text = _ensure_close_block(raw_prompt, entry.get("pm", ""), root, entry["ticket"],
                                           entry.get("project"))
         abrir_pr.reusar_rama(root, entry)  # retry con PR abierta: rama de esa PR, sin dev/<id nuevo>
-        entry.update(dev_worktree.prepare(root, entry), isolation=1)
+        entry.update(dev_worktree.prepare(root, entry), isolation=1, fase="preparado")
         with inbox.launch_lock(root):
             inbox.write_request(entry["_path"], entry)
         # Los prompts anteriores contienen rutas absolutas del checkout compartido.
@@ -537,6 +535,8 @@ def _launch_entry(root: str, entry: dict, binario: str | None, runner, db_path: 
                    "ejecutar": _leyendo_salida(lambda cmd, text, repo, on, parse: _stream_run(
                        cmd, text, repo, on, parse, env=_env, vigia=drenador_dev.Vigia(root, entry, harness, lambda: sid))
                        if runner is None else runner(cmd, text))}
+        with inbox.launch_lock(root):
+            entry.update(fase="cli", cli_desde=int(time.time())); inbox.write_request(entry["_path"], entry)
         cli_attempted = True
         try:
             harness.lanzar(pedido)

@@ -342,6 +342,27 @@ def compartidos(proyecto):
     return set(leer(proyecto).get("compartidos") or ())
 
 
+def ruta_normal(ruta: str) -> str:
+    """Ruta relativa normalizada para comparar Files con la config del proyecto."""
+    return os.path.normpath(str(ruta).strip()).replace(os.sep, "/")
+
+
+def registros_por_linea(proyecto):
+    """Rutas declaradas como registros por línea, normalizadas; vacío sin clave.
+
+    REGISTROS-POR-LINEA: se leen por `leer` (lector único); cada ruta es
+    relativa al repo. Sin la clave, o con un valor que no es una lista, el
+    resultado es vacío y el comportamiento queda como hoy.
+    """
+    try:
+        rutas = leer(proyecto).get("registros_por_linea", ())
+    except (OSError, ValueError):
+        return set()
+    if not isinstance(rutas, (list, tuple)):
+        return set()
+    return {ruta_normal(r) for r in rutas if isinstance(r, str)}
+
+
 def rojo(proyecto):
     """Comando `rojo = "<cmd> {tests}"`, o None si no está declarado o se renunció.
 

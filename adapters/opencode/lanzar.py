@@ -8,9 +8,7 @@ asignar atributos en `scripts/`.
 """
 from __future__ import annotations
 
-import glob
 import importlib.util
-import json
 import os
 import sys
 
@@ -91,22 +89,5 @@ def _fallback_session_id(db_path: str | None, entry: dict) -> str | None:
 
 
 def _reconcile_claims(root: str, db_path: str | None = None) -> None:
-    # Solo recuperar una sesión con la identidad exacta del pedido, nunca por ticket.
-    buzon = _ctx()["inbox"]
-    nucleo = _ctx()["lanzar"]
-    pid_vivo = _ctx()["pid_vivo"]
-    records = {e.get("id"): e for e in buzon.launch_records(root)}
-    for path in glob.glob(os.path.join(nucleo.qdir_of(root), "*.json.claim")):
-        with open(path, encoding="utf-8") as f:
-            entry = json.load(f)
-        entry["_path"] = path
-        prior = records.get(entry.get("id"))
-        sid = prior.get("session") if prior else _fallback_session_id(db_path, entry)
-        if sid:
-            nucleo._record_session_locked(root, entry, sid)
-        elif (entry.get("launcher_pid") and entry.get("status") == "launching"
-              and not pid_vivo(entry["launcher_pid"])):
-            entry.update(status="uncertain", error="el lanzador terminó sin registrar sesión")
-            buzon.write_request(path, entry)
-            nucleo._notify_launch_error(
-                root, entry, "inicio incierto tras caída; reserva retenida, requiere reconciliación")
+    # LANZADOR-SIN-INCIERTO: la política vive en el núcleo; aquí solo se lee.
+    _ctx()["lanzar"].reservas._reconciliar_reservas(root, db_path)
