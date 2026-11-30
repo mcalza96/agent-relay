@@ -15,8 +15,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, ".."))
+HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import inbox  # noqa: E402
 import lanzar  # noqa: E402
 import pr_watch  # noqa: E402
@@ -160,7 +159,7 @@ class PedidoVivoUnicoTest(unittest.TestCase):
         """Regla de vida única: pr_watch no vuelve a mirar `directory`."""
         import ast
         from pathlib import Path
-        raiz = Path(__file__).resolve().parents[1]
+        raiz = Path(__file__).resolve().parents[3]
         fuente = (raiz / "pr_watch.py").read_text(encoding="utf-8")
         lineas = fuente.splitlines()
         func = next(n for n in ast.walk(ast.parse(fuente))

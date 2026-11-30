@@ -14,14 +14,12 @@ from unittest import mock
 
 from integracion import salta_en_rapido
 
-HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, ".."))
-sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
+HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import inbox  # noqa: E402
 from dw.nucleo import lanzar_modulo  # noqa: E402
 lanzar = lanzar_modulo()  # noqa: E402
 import lanzables  # noqa: E402
-import test_lanzar  # noqa: E402
+from integration.launcher import test_lanzar  # noqa: E402
 import umbrales  # noqa: E402
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"

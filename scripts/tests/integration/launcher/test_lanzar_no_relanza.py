@@ -14,9 +14,7 @@ from unittest import mock
 
 from integracion import integracion
 
-HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, ".."))
-sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
+HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import inbox  # noqa: E402
 import lanzar  # noqa: E402
 import lanzables  # noqa: E402

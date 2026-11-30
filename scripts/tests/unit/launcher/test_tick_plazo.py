@@ -14,20 +14,18 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-AQUI = Path(__file__).resolve().parent
+AQUI = Path(__file__).resolve().parents[2]
 SCRIPTS = AQUI.parent
 ADAPTER = SCRIPTS.parent / "adapters" / "opencode"
-sys.path.insert(0, str(SCRIPTS))
 
 import lanzar  # noqa: E402
 import tick_plazo  # noqa: E402
 import umbrales  # noqa: E402
 
-# Referencia directa al módulo del adapter antes de que se sustituya por el
-# núcleo en sys.modules (igual que hace `_db` en adapters/opencode/wake.py).
+# Referencia directa al módulo del adapter (igual que hace `_db`
+# en adapters/opencode/wake.py).
 _spec = importlib.util.spec_from_file_location("adapter_plazo", str(ADAPTER / "lanzar.py"))
 adapter = importlib.util.module_from_spec(_spec)
-sys.modules[_spec.name] = adapter
 _spec.loader.exec_module(adapter)
 
 

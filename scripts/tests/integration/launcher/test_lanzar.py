@@ -14,9 +14,7 @@ from integracion import salta_en_rapido
 from pathlib import Path
 from unittest import mock
 
-HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, ".."))
-sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
+HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import inbox  # noqa: E402
 from dw.nucleo import lanzar_modulo  # noqa: E402
 lanzar = lanzar_modulo()  # noqa: E402

@@ -3,4 +3,4 @@
 # @integracion o pasarla a dobles, se borra su línea. Nunca se agregan líneas.
 test_dream_ciclo.ReworkMergeGitLog
 test_dream_pmpo.CliTest
-test_ejec_dp.OportunidadesTest
+unit.launcher.test_ejec_dp.OportunidadesTest

@@ -14,12 +14,10 @@ from unittest import mock
 
 from integracion import salta_en_rapido
 
-HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, ".."))
-sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
+HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import inbox  # noqa: E402
 import lanzar  # noqa: E402
-import test_lanzar  # noqa: E402
+from integration.launcher import test_lanzar  # noqa: E402
 
 # El puerto es el mismo módulo que usa el núcleo (`lanzar.puerto`): no se
 # importa directo porque el path de los adapters lo sombrearía (circular).

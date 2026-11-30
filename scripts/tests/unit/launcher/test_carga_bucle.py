@@ -11,8 +11,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, ".."))
+HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import carga  # noqa: E402
 
 INBOX_JS = os.path.join(HERE, "../../adapters/opencode/inbox.js")
