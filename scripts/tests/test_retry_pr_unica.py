@@ -1,7 +1,7 @@
 """RETRY-PR-UNICA: el retry reusa la PR aunque el recibo no traiga `ticket`.
 
 C1-C8 y C10 con dobles: `gh`, `launch_records`, `pull_identity`, `git`,
-`register_pr`, `motor.despertar` y `time.sleep` son falsos. Reales son
+`register_pr`, `motor.despertar` y el reloj (`reloj_simulado`) son falsos. Reales son
 `rama_de_pr`, `reusar_rama`, `asegurar`, `aplica`, `avanzar` y `transicionar`.
 Sin red, sin reloj y sin fondo. La #790 (punto 4 / C9) no se toca aquí.
 """
@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -22,6 +21,7 @@ import inbox  # noqa: E402
 import motor  # noqa: E402
 import pr_watch  # noqa: E402
 from dw import abrir_pr, motor_registrar, nucleo, registro  # noqa: E402
+from worktree_fixture import reloj_simulado  # noqa: E402
 
 TICKET = "AVISO-SE-REPITE"
 OTRO = "PATRONES-DISPERSOS"
@@ -71,7 +71,6 @@ class Base(unittest.TestCase):
         patch.object(pr_watch, "pull_identity", side_effect=self._pull_identity).start()
         patch.object(registro, "register_pr", side_effect=self._registrar).start()
         patch.object(motor, "despertar", return_value=None).start()
-        patch.object(time, "sleep", side_effect=AssertionError("un test no duerme")).start()
 
     def _launch_records(self, root):
         return [dict(e) for e in self.entries.values()]
@@ -264,8 +263,9 @@ class AislamientoTest(Base):
         self.assertTrue(hasattr(nucleo.launch_records, "mock"))
         self.assertTrue(hasattr(pr_watch._gh, "mock"))
         self.assertTrue(hasattr(pr_watch.pull_identity, "mock"))
-        with self.assertRaises(AssertionError):
-            time.sleep(0)
+        reloj = reloj_simulado()  # reloj doble: ninguna prueba duerme el proceso
+        self.assertTrue(reloj.esperar(lambda: True, 5))
+        self.assertEqual(reloj.ahora(), 0.0)
 
 
 if __name__ == "__main__":
