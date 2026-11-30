@@ -53,14 +53,23 @@ class RetiroSinCandadoTest(unittest.TestCase):
     def test_retirar_worktree_sin_candado(self):
         directorio = self._worktree("dev-x")
         # Sin `git worktree lock`: el unlock estricto dice «fatal: ... is not locked».
-        dw_nucleo._retirar_worktree(self.project, directorio)
+        try:
+            dw_nucleo._retirar_worktree(self.project, directorio)
+        except ValueError as exc:
+            # En la base sin `unlock_tolerante` el unlock revienta: convertirlo en
+            # `self.fail` deja un FAIL por aserción (no un ERROR de carga).
+            self.fail(f"unlock_tolerante / _retirar_worktree no toleró el worktree sin candado: {exc}")
         self._assert_retirado(directorio)
 
     def test_retirar_linea_sin_candado(self):
         directorio = self._worktree("pm-x")
         ln = {"id": "x", "linea": "x", "project": self.project,
               "directory": directorio, "branch": "pm-x"}
-        dw_lineas._retirar_linea(self.root, ln, {"estado": "cerrada"}, forzado=False)
+        try:
+            dw_lineas._retirar_linea(self.root, ln, {"estado": "cerrada"}, forzado=False)
+        except ValueError as exc:
+            # Mismo patrón: en base es FAIL por aserción; con el fix no se atrapa.
+            self.fail(f"unlock_tolerante / _retirar_linea no toleró el worktree sin candado: {exc}")
         self._assert_retirado(directorio)
         registro = os.path.join(self.root, ".lineas", "x.json")
         with open(registro, encoding="utf-8") as f:
