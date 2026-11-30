@@ -383,10 +383,15 @@ def aviso_path_incompleto(path: str | None = None) -> str:
             + "; los gates del fondo pueden fallar sin causa en el codigo")
 
 
-def texto_plist_fondo(python: str | None = None, barrido_py: str | None = None,
+def texto_plist_fondo(python: str | None = None, relay_py: str | None = None,
                       casa: str | None = None, entorno: dict | None = None,
-                      path: str | None = None) -> str:
-    """Texto del plist del job único: `barrido.py --fondo` una vez al cargar.
+                      path: str | None = None, barrido_py: str | None = None) -> str:
+    """Texto del plist del job único: `relay.py barrido --fondo` al cargar.
+
+    ESTRUCTURA-ENTRADAS-RELAY: el fondo ejecuta la entrada fija (`relay.py`),
+    nunca el puente `barrido.py` por su ruta; el comando no se traduce.
+    `barrido_py` se acepta solo como alias histórico del parámetro (los
+    llamadores que lo pasan no cambian); su valor se ignora.
 
     Puro (sin escribir ni cargar nada). `casa` y `entorno` son dobles para
     los candados; `entorno` conserva las variables del plist anterior. `path`
@@ -394,8 +399,8 @@ def texto_plist_fondo(python: str | None = None, barrido_py: str | None = None,
     instalado, así el texto es estable venga de donde venga la llamada.
     """
     casa = casa or os.path.expanduser("~")
-    barrido_py = barrido_py or os.path.abspath(
-        os.path.join(str(_paths.SCRIPTS), "barrido.py"))
+    relay_py = relay_py or os.path.abspath(
+        os.path.join(str(_paths.SCRIPTS), "relay.py"))
     python = python or sys.executable
     bloque = bloque_path(path, entorno=entorno)
     return f"""<?xml version="1.0" encoding="UTF-8"?>
@@ -408,7 +413,8 @@ def texto_plist_fondo(python: str | None = None, barrido_py: str | None = None,
 \t<key>ProgramArguments</key>
 \t<array>
 \t\t<string>{python}</string>
-\t\t<string>{barrido_py}</string>
+\t\t<string>{relay_py}</string>
+\t\t<string>barrido</string>
 \t\t<string>--fondo</string>
 \t</array>
 \t<key>RunAtLoad</key>
@@ -448,19 +454,19 @@ def _exige_barrido_de_skill(agentes: str) -> None:
     real = os.path.realpath(os.path.expanduser("~/Library/LaunchAgents"))
     if os.path.realpath(agentes) != real:
         return
-    barrido = os.path.realpath(os.path.abspath(
-        os.path.join(str(_paths.SCRIPTS), "barrido.py")))
+    relay_py = os.path.realpath(os.path.abspath(
+        os.path.join(str(_paths.SCRIPTS), "relay.py")))
     import install
     skill = os.path.realpath(str(install.skill_dir()))
     try:
-        dentro = os.path.commonpath([barrido, skill]) == skill
+        dentro = os.path.commonpath([relay_py, skill]) == skill
     except ValueError:
         dentro = False
     if not dentro:
         raise ValueError(
             "fondo: rechazada la instalación del plist real "
             f"{os.path.join(agentes, ETIQUETA_FONDO + '.plist')}: "
-            f"barrido.py={barrido} está fuera de la skill {skill}")
+            f"relay.py={relay_py} está fuera de la skill {skill}")
 
 
 def instala_fondo(agentes: str | None = None, ejecuta=None,
@@ -542,14 +548,16 @@ ESPERA_PADRE_REINTENTOS = 600  # 120 s de tope para no colgar si la pasada es la
 
 
 def _padre_fondo(pid: int) -> bool:
-    """True si `pid` es una pasada `barrido.py --fondo` (el job del fondo)."""
+    """True si `pid` es una pasada del fondo (plist viejo o con relay)."""
     try:
         salida = subprocess.run(["ps", "-p", str(pid), "-o", "command="],
                                 capture_output=True, text=True, timeout=5)
     except Exception:
         return False
-    return (salida.returncode == 0 and "barrido.py" in salida.stdout
-            and "--fondo" in salida.stdout)
+    if salida.returncode != 0 or "--fondo" not in salida.stdout:
+        return False
+    return ("barrido.py" in salida.stdout
+            or ("relay.py" in salida.stdout and "barrido" in salida.stdout))
 
 
 def _vivo(pid: int) -> bool:

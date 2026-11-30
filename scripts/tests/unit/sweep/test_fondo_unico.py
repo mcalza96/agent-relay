@@ -63,13 +63,14 @@ class JobUnicoTest(unittest.TestCase):
     def test_plist_fondo_cadencia_y_entrada(self):
         import plistlib
         texto = proyectos.texto_plist_fondo(python="/opt/homebrew/bin/python3",
-                                            barrido_py="/skill/scripts/barrido.py",
+                                            relay_py="/skill/scripts/relay.py",
                                             casa="/home/otra")
         datos = plistlib.loads(texto.encode("utf-8"))
         self.assertEqual(datos["Label"], "cl.jitdata.relay.fondo")
         self.assertNotIn("StartInterval", datos)  # FONDO-A-EVENTOS: reconcilia al cargar
         self.assertEqual(datos["ProgramArguments"][-1], "--fondo")
-        self.assertEqual(datos["ProgramArguments"][-2], "/skill/scripts/barrido.py")
+        self.assertEqual(datos["ProgramArguments"][-3], "/skill/scripts/relay.py")
+        self.assertEqual(datos["ProgramArguments"][-2], "barrido")
 
     def test_instalar_para_registra_y_recarga_sin_migracion_legacy(self):
         # P3 (OK del dueño): `instala_fondo` ya no descarga ni borra `*.sweep`.
