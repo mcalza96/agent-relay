@@ -22,6 +22,7 @@ RAIZ = os.path.join(HERE, "..", "..")
 sys.path.insert(0, os.path.join(HERE, ".."))
 import pr_watch  # noqa: E402
 import tablero_dream  # noqa: E402
+from core.paths import ruta_vieja  # noqa: E402
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
             "|---|---|---|---|---|---|---|\n")
@@ -204,7 +205,7 @@ class CliTest(Base):
         self.todo_ok()
         with self.gh_ok():
             r = subprocess.run(
-                [sys.executable, os.path.join(RAIZ, "scripts", "tablero_dream.py"),
+                [sys.executable, str(ruta_vieja("tablero_dream")),
                  self.gestion, "--repo", self.repo, "--salida", self.repo_art],
                 capture_output=True, text=True, cwd=RAIZ, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)

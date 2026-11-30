@@ -35,7 +35,7 @@ RAIZ = SCRIPTS.parent
 
 import relay  # noqa: E402
 from core.bridge import destino_de, es_puente  # noqa: E402
-from core.paths import script  # noqa: E402 -- fuente real del módulo movido
+from core.paths import ruta_vieja, script  # noqa: E402 -- fuente real del módulo movido
 
 # Candado global: mira toda la suite o todo el árbol; el gate incremental lo corre siempre.
 CANDADO_GLOBAL = True
@@ -159,10 +159,18 @@ def _es_argv_sin_programa(nodo: ast.Call) -> bool:
 
 
 def bloque_main_compatible(path: Path) -> bool:
-    """El bloque __main__ llama main() o main(sys.argv[1:]) (M-229)."""
+    """El bloque __main__ llama main() o main(sys.argv[1:]) (M-229).
+
+    Si la ruta vieja ya es puente, se juzga el fuente del destino: el puente
+    no tiene bloque propio y hereda la convención del módulo movido.
+    """
     try:
-        arbol = ast.parse(path.read_text(encoding="utf-8"))
-    except (OSError, SyntaxError):
+        texto = path.read_text(encoding="utf-8")
+        if es_puente(texto):
+            destino = destino_de(path.stem).replace(".", "/")
+            texto = (SCRIPTS / (destino + ".py")).read_text(encoding="utf-8")
+        arbol = ast.parse(texto)
+    except (OSError, SyntaxError, KeyError):
         return False
     for nodo in ast.walk(arbol):
         if not isinstance(nodo, ast.If):
@@ -246,7 +254,7 @@ class EntradaUnicaTest(unittest.TestCase):
         # el uso. Todo módulo despachable por relay declara la convención en
         # su bloque __main__: main(sys.argv[1:]) o main().
         mods = sorted(p.stem for p in SCRIPTS.glob("*.py")
-                      if p.name != "relay.py" and con_main(p))
+                      if p.name != "relay.py" and con_main_resuelto(p))
         self.assertIn("dream", mods)
         for mod in mods:
             with self.subTest(modulo=mod):
@@ -263,7 +271,7 @@ class EntradaUnicaTest(unittest.TestCase):
         # proceso.
         with tempfile.TemporaryDirectory() as tmp:
             ausente = str(Path(tmp) / "no-existe")
-            directo = sale(str(SCRIPTS / "dream.py"), "umbrales", ausente)
+            directo = sale(str(ruta_vieja("dream")), "umbrales", ausente)
             por_relay = sale(str(SCRIPTS / "relay.py"), "dream", "umbrales",
                              ausente)
         self.assertEqual(por_relay, directo, "salida relay dream umbrales")

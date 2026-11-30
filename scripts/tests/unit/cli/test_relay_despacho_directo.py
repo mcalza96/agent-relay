@@ -107,7 +107,7 @@ class DespachoDirectoTest(unittest.TestCase):
     def test_lee_fuente_un_solo_modulo(self):
         texto = relay._lee_fuente("dream")
         self.assertIsNotNone(texto)
-        self.assertTrue(relay._declara_main(texto))
+        self.assertTrue(relay._despachable(texto, "dream"))
         self.assertIsNone(relay._lee_fuente("no_existe_zzz"))
         self.assertIsNone(relay._lee_fuente("relay"))
         self.assertIsNone(relay._lee_fuente("../relay"))
