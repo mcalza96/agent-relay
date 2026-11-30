@@ -196,9 +196,26 @@ def _marcar_avisado(gestion: str, pedido_id: str) -> None:
     with _bloqueo(gestion):
         pedidos = _leer(gestion)
         for p in pedidos:
-            if p.get("id") == pedido_id:
-                p["avisado_tope"] = True
+            if p.get("id") == pedido_id: p["avisado_tope"] = True
         _escribir(gestion, pedidos)
+
+
+def actualizar(gestion, fn):
+    """Muta la cola: bloquea, lee, aplica fn(pedidos), escribe y despierta si cambió."""
+    with _bloqueo(gestion):
+        cambiadas = fn(pedidos := _leer(gestion))
+        if cambiadas: _escribir(gestion, pedidos)
+    if cambiadas: _despertar(gestion)
+    return cambiadas
+
+
+def poner_en_espera(gestion, pedido_id, main_sha, tests):
+    """ROJO-ATRIBUIDO: el merge rojo por main espera; no se devuelve ni se reclama."""
+    def cambio(pedidos):
+        return [p.update(estado="espera", fin=_ahora_iso(), espera_main_sha=main_sha,
+                         espera_tests=list(tests or [])[:3])
+                for p in pedidos if p.get("id") == pedido_id]
+    actualizar(gestion, cambio)
 
 
 linea_estado = gate_estado.linea_estado  # GATE-ESTADO-UNA-LINEA: el formateador vive en dw.gate_estado
@@ -210,6 +227,9 @@ def seccion_check(root: str, gestion: str, today: datetime) -> tuple[list[str], 
     import roles
     import umbrales
     lineas, flags = [], []
+    with contextlib.suppress(Exception):  # ROJO-ATRIBUIDO: main avanza y las esperas vuelven
+        from dw import aprobaciones as _aprobaciones
+        _aprobaciones.reencolar_espera(gestion)
     with contextlib.suppress(Exception):  # huérfanos se reencolan; CHECK-DESPIERTA-ENCOLADOS: lo encolado por un dev (negado) también despierta
         if any(x[1] == "encolado" for x in reclamar_huerfanos(gestion)) or any(p.get("estado") == "encolado" for p in _leer(gestion)): _despertar(gestion)
     try:
@@ -263,8 +283,7 @@ def reclamar_huerfanos(gestion: str) -> list:
         if p.get("root"): _avisar(p["root"], p, estado, p.get("sha") or "")
         hechos.append((p["id"], estado))
     for pid in muertos:
-        original = next((p for p in _leer(gestion) if p.get("id") == pid), None)
-        if original is None: continue
+        if not (original := next((p for p in _leer(gestion) if p.get("id") == pid), None)): continue
         if (nuevo := _reintentar(gestion, original)): hechos.append((nuevo["id"], "encolado"))
         else: _avisar(original.get("root") or "", original, "interrumpido", original.get("sha") or "", original.get("motivo") or "muerto")
     return hechos
@@ -280,9 +299,7 @@ def _reintentar(gestion: str, pedido: dict) -> dict | None:
                                                                "fin", "espera_s", "avisado_tope", "motivo", "detalle", "veredicto")}
         nuevo.update(id=f"G-{seq}", seq=seq, estado="encolado", encolado_ts=time.time(), encolado=_ahora_iso(),
                      reintentos=pedido.get("reintentos", 0) + 1, reencolado_de=pedido.get("id"), reencolado=True)
-        pedidos.append(nuevo)
-        _escribir(gestion, pedidos)
-        return dict(nuevo)
+        pedidos.append(nuevo); _escribir(gestion, pedidos); return dict(nuevo)
 
 
 def concurrencia() -> int:
@@ -481,8 +498,7 @@ def _instalar_registrador() -> None:
     if getattr(original, "_medido", False): return
 
     def _escribir_fila(project: str, fila: dict) -> None:
-        if id_gate:
-            fila["gate_id"] = id_gate
+        if id_gate: fila["gate_id"] = id_gate
         _con_recursos(fila, *_MEDICION)
         original(project, fila)
     _escribir_fila._medido = True
@@ -503,8 +519,7 @@ def _head_skill_instalada() -> str | None:
             if not primero.startswith("gitdir:"): return None
             gitdir = Path(primero.split(":", 1)[1].strip()); gitdir = gitdir if gitdir.is_absolute() else raiz / gitdir
         head = (gitdir / "HEAD").read_text(encoding="utf-8").strip()
-        if head.startswith("ref:"):
-            head = (gitdir / head.split(":", 1)[1].strip()).read_text(encoding="utf-8").strip()
+        if head.startswith("ref:"): head = (gitdir / head.split(":", 1)[1].strip()).read_text(encoding="utf-8").strip()
         return head or None
     except Exception: return None
 
@@ -548,10 +563,8 @@ def _ejecutar_hijo(gestion: str, pedido_id: str) -> None:
             if p.get("id") == pedido_id:
                 p.update(dueno=os.getpid(), inicio=_ahora_iso(), inicio_ts=ahora,
                          espera_s=round(ahora - p.get("encolado_ts", ahora), 2))
-                pedido = dict(p)
-                break
-        else:
-            pedido = None
+                pedido = dict(p); break
+        else: pedido = None
         _escribir(gestion, pedidos)
     _instalar_registrador()
     estado, detalle = _ejecutar(pedido) if pedido else ("error", "pedido ausente")
@@ -638,9 +651,7 @@ def avanzar(gestion: str, *, fondo: bool = True) -> list:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    if len(argv) == 3 and argv[0] == "ejecutar":
-        _ejecutar_hijo(argv[1], argv[2])
-        return 0
+    if len(argv) == 3 and argv[0] == "ejecutar": _ejecutar_hijo(argv[1], argv[2]); return 0
     if argv[:1] == ["estado"]:
         return gate_estado._cmd_estado(argv[1:])  # solo lectura: no pasa por el fondo
     from drenaje_fondo import es_fondo, rechazar
