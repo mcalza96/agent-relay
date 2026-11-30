@@ -29,6 +29,46 @@ def _tabla_procesos(correr=None):
     return tabla
 
 
+def script_en(comando, top) -> bool:
+    """¿El script del comando corre código dentro de `top`?
+
+    Solo cuentan el primer token o el primer token no opción que le sigue: un
+    worktree que aparece como argumento posterior (por ejemplo un `entregar`)
+    no significa que ese código esté corriendo.
+    """
+    trozos = (comando or "").split()
+    if not trozos:
+        return False
+    candidatos = [trozos[0]]
+    for trozo in trozos[1:]:
+        if not trozo.startswith("-"):
+            candidatos.append(trozo)
+            break
+    raiz = os.path.realpath(top) if top else ""
+    for trozo in candidatos:
+        if not os.path.isabs(trozo):
+            continue
+        real = os.path.realpath(trozo)
+        if real == raiz or real.startswith(raiz + os.sep):
+            return True
+    return False
+
+
+def identidad(pid, *, correr=None):
+    """`ps -p PID -o lstart=,command=` con LC_ALL=C; None si el pid no está."""
+    ejecutar = subprocess.run if correr is None else correr
+    try:
+        r = ejecutar(["ps", "-p", str(pid), "-o", "lstart=,command="],
+                     capture_output=True, text=True,
+                     env=dict(os.environ, LC_ALL="C"))
+    except Exception:
+        return None
+    if getattr(r, "returncode", 0):
+        return None
+    texto = (getattr(r, "stdout", "") or "").strip()
+    return texto or None
+
+
 def _base_ejecutable(comando):
     """Base del ejecutable del comando (sin ruta, caja ni `.exe`), en minusculas."""
     trozos = (comando or "").split()

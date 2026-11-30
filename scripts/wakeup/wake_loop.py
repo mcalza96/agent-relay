@@ -24,6 +24,7 @@ import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
 import pid_vivo  # noqa: E402
 import pm_sessions  # noqa: E402
+import procesos  # noqa: E402
 import roles  # noqa: E402
 import ruteo  # noqa: E402
 import umbrales  # noqa: E402
@@ -323,11 +324,12 @@ def procesos_en_worktree(directorio: str, tabla=None) -> list[int]:
 
 def terminar_procesos_worktree(directorio: str, gracia_s: float = GRACIA_TERMINO_S,
                                tabla=None, matar=None, dormir=None,
-                               excluir=()) -> dict:
-    """Termina procesos con cwd en `directorio`; devuelve terminados/siguen/fallos.
+                               excluir=(), tabla_argv=None, identidad=None) -> dict:
+    """Termina procesos con cwd o script en `directorio`; terminados/siguen/fallos.
 
     Excluye este proceso y sus ancestros; SIGTERM y luego SIGKILL. Nada fuera
-    del directorio; una ruta no absoluta se rechaza sin tocar nada.
+    del directorio; una ruta no absoluta se rechaza sin tocar nada. Con `tabla`
+    y sin tabla de argv ni verificador es exactamente la regla de siempre.
     """
     if not directorio or not os.path.isabs(directorio):
         return {"terminados": [], "siguen": [],
@@ -339,19 +341,26 @@ def terminar_procesos_worktree(directorio: str, gracia_s: float = GRACIA_TERMINO
     except Exception:
         fuera = set(excluir) | {os.getpid()}
     top = os.path.realpath(directorio)
-    if tabla is None:
+
+    # Un llamador que entrega `tabla` sigue con la regla vieja: sin leer ps,
+    # sin identidad. Los cierres reales (sin tabla) sí usan argv e identidad.
+    def _argv():
+        if tabla_argv is not None:
+            return dict(tabla_argv)
+        if tabla is not None:
+            return None
         try:
-            vistos = _tabla_cwd()
-        except Exception as e:
-            return {"terminados": [], "siguen": [],
-                    "fallos": [f"no se pudo listar procesos: {e}"]}
+            return procesos._tabla_procesos()
+        except Exception:
+            return {}
+
+    if identidad is not None:
+        verificar = identidad
+    elif tabla is None:
+        verificar = procesos.identidad
     else:
-        try:
-            vistos = {int(p): os.path.realpath(c) for p, c in dict(tabla).items()}
-        except Exception as e:
-            return {"terminados": [], "siguen": [],
-                    "fallos": [f"tabla inválida: {e}"]}
-    cands = [p for p in _en_worktree(vistos, top) if p not in fuera]
+        verificar = None
+
     terminados: list[int] = []
     siguen: list[int] = []
     fallos: list[str] = []
@@ -366,31 +375,97 @@ def terminar_procesos_worktree(directorio: str, gracia_s: float = GRACIA_TERMINO
             duerme(0.1)
         return not pid_vivo.pid_vivo(pid)
 
-    for pid in cands:
-        try:
-            mata(pid, signal.SIGTERM)
-        except ProcessLookupError:
-            continue  # murió solo entre el listado y el TERM
-        except Exception as e:
-            fallos.append(f"{pid}: TERM falló: {e}")
-            continue
-        if _espera_muerte(pid, gracia_s):
-            terminados.append(pid)
-            continue
-        try:
-            mata(pid, signal.SIGKILL)
-        except ProcessLookupError:
-            terminados.append(pid)
-            continue
-        except Exception as e:
-            fallos.append(f"{pid}: KILL falló: {e}")
-            siguen.append(pid)
-            continue
-        if _espera_muerte(pid, 2.0):
-            terminados.append(pid)
+    def _candidatos():
+        if tabla is None:
+            try:
+                vistos = _tabla_cwd()
+            except Exception as e:
+                fallos.append(f"no se pudo listar procesos: {e}")
+                return []
         else:
-            siguen.append(pid)
-            fallos.append(f"{pid}: sigue vivo tras KILL")
+            try:
+                vistos = {int(p): os.path.realpath(c) for p, c in dict(tabla).items()}
+            except Exception as e:
+                fallos.append(f"tabla inválida: {e}")
+                return []
+        cands = set(_en_worktree(vistos, top))
+        for pid, entrada in (_argv() or {}).items():
+            try:
+                comando = entrada[1]
+            except (TypeError, IndexError, KeyError):
+                continue
+            if procesos.script_en(comando, top):
+                try:
+                    cands.add(int(pid))
+                except (TypeError, ValueError):
+                    pass
+        return sorted(cands)
+
+    def _id(pid):
+        try:
+            return verificar(pid)
+        except Exception:
+            return None
+
+    def _cambio(pid, ahora):
+        if ahora is None:
+            terminados.append(pid)  # ya no existe: no hay señal que enviar
+        else:
+            fallos.append(f"{pid}: identidad cambió")
+
+    def _cambio_si(pid, inicial):
+        if verificar is None:
+            return False
+        ahora = _id(pid)
+        if ahora == inicial:
+            return False
+        _cambio(pid, ahora)
+        return True
+
+    vistos_ya = set()
+    for _pasada in range(2):  # tope: un eslabón pudo lanzar sucesor antes del TERM
+        cands = [p for p in _candidatos() if p not in fuera and p not in vistos_ya]
+        if not cands:
+            break
+        inicial = {p: _id(p) for p in cands}
+        antes = len(terminados)
+        for pid in cands:
+            vistos_ya.add(pid)
+            if verificar is not None and inicial[pid] is None:
+                terminados.append(pid)  # ya no existe antes del TERM
+                continue
+            if _cambio_si(pid, inicial[pid]):
+                continue
+            try:
+                mata(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                continue  # murió solo entre el listado y el TERM
+            except Exception as e:
+                fallos.append(f"{pid}: TERM falló: {e}")
+                continue
+            if _espera_muerte(pid, gracia_s):
+                terminados.append(pid)
+                continue
+            # Solo se revalida a quien sigue vivo: un TERM reciente deja un
+            # zombi (`<defunct>`) que no es un cambio de identidad.
+            if _cambio_si(pid, inicial[pid]):
+                continue
+            try:
+                mata(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                terminados.append(pid)
+                continue
+            except Exception as e:
+                fallos.append(f"{pid}: KILL falló: {e}")
+                siguen.append(pid)
+                continue
+            if _espera_muerte(pid, 2.0):
+                terminados.append(pid)
+            else:
+                siguen.append(pid)
+                fallos.append(f"{pid}: sigue vivo tras KILL")
+        if len(terminados) == antes:
+            break
     return {"terminados": terminados, "siguen": siguen, "fallos": fallos}
 
 

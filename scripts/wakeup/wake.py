@@ -22,6 +22,7 @@ import time
 from core import paths as _paths  # rutas del paquete movido
 
 sys.path.insert(0, str(_paths.SCRIPTS))
+import consumidor  # noqa: E402
 import despertar_nucleo as nucleo  # noqa: E402
 import harness as puerto  # noqa: E402
 import costo_fondo  # noqa: E402
@@ -833,6 +834,10 @@ def main(argv: list[str]) -> int:
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
+    motivo = consumidor.negar_desde_dev("despertar", root)
+    if motivo:
+        print(motivo)
+        return 0
     rc, linea = esperar_y_despertar(root, inbox.plain(argv[1]))
     if linea is not None:
         print(linea)
