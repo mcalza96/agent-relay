@@ -21,16 +21,18 @@ import unicodedata
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 
-import gate_cola, pm_sessions, proyectos, roles, destino_valido
+import proyectos, roles, destino_valido
+from core import puertos  # CORTE-CAPAS-MAILBOX: servicios de capas superiores, invertidos
+from core.records import sesiones  # CORTE-CAPAS-MAILBOX: registro de sesiones en capa 0
+from core.lecturas import alarma_servicio, items_nuevos, procesos_en_worktree  # CORTE-CAPAS-MAILBOX
 import ruteo
 import umbrales
 import al_dueno
-from dw.congela import exigir_descongelado
-from dw.nucleo import FINAL, LANZAR_DIR, launch_records, line as leer_linea, recibos as leer_recibos
-from dw.pr_mergeada import _aviso_pr
-from dw.transicion import launch_lock_unico as launch_lock
-from dw.lineas import quieto_en_linea
+from core.records import FINAL, LANZAR_DIR, launch_records, line as leer_linea, recibos as leer_recibos  # CORTE-CAPAS-MAILBOX
 from core.paths import queue_dir  # COLA-RUTA-EN-CORE: la ruta de la cola es capa 0
+
+launch_lock = lambda root: puertos.llamar("lock_lanzar", root)  # proveedor inscrito arriba
+quieto_en_linea = lambda root, ticket: puertos.llamar("quieto_linea", root, ticket)  # ídem
 # Elegibilidad en un solo lugar (CUPO-OCIOSO R4). El tope único lo lee
 # lanzables de wake_nucleo.MAX_GLOBAL; CUPO_TOPE_DEV se borró de aquí y de allí.
 from lanzables import (_archivos_ticket, _deps_fila, _entregas_abiertas,
@@ -310,7 +312,7 @@ def ack_propio(root, pm, ids, when=None, sesion=None) -> list[str]:
     propio = buzon_propio(root, sesion=sesion)
     if not propio or plain(propio) != plain(pm):
         raise ValueError(f"ack del buzón {pm} rechazado para el actor {propio or sesion or 'sin identidad'}: no es su dueño")
-    reg = pm_sessions.registry(root).get(propio) or {}
+    reg = sesiones(root).get(propio) or {}
     huella = f"buzon={propio} pid={os.getpid()} ses={sesion or reg.get('id') or '-'} harness={reg.get('harness') or '-'}"
     return ack(root, pm, ids, when, actor=huella.replace("|", "/"))
 
@@ -339,7 +341,7 @@ def buzon_propio(root: str, titulo: str | None = None, sesion: str | None = None
     env = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
     if env:
         return env
-    records = pm_sessions.registry(root) if sesion else None
+    records = sesiones(root) if sesion else None
     if records is not None:
         for pm, entry in records.items():
             if entry["id"] == sesion and not entry.get("creating"):
@@ -350,11 +352,11 @@ def buzon_propio(root: str, titulo: str | None = None, sesion: str | None = None
         except Exception:
             cand, con_identidad = None, False
         if cand:
-            return None if records is not None and pm_sessions.managed(cand) else cand
+            return None if records is not None and roles.es_buzon_gestionado(cand) else cand
         if con_identidad:
             return None
     titulo = (titulo or "").strip()
-    if records is not None and pm_sessions.managed(plain(titulo)):
+    if records is not None and roles.es_buzon_gestionado(plain(titulo)):
         return None
     return titulo if titulo in mailboxes(root) else None
 
@@ -395,7 +397,7 @@ def _titulo_sesion(root: str, sesion: str, db_path: str | None = None) -> str | 
     if not m:
         return None
     buzon = plain(m.group(1))
-    return buzon if pm_sessions.managed(buzon) else None
+    return buzon if roles.es_buzon_gestionado(buzon) else None
 
 
 def relevo_estado(root: str, sesion: str, db_path: str | None = None) -> tuple[str, str | None, str | None]:
@@ -406,7 +408,7 @@ def relevo_estado(root: str, sesion: str, db_path: str | None = None) -> tuple[s
     if not sesion:
         return ("ajena", None, None)
     try:
-        records = pm_sessions.registry(root)
+        records = sesiones(root)
     except Exception:
         return ("ajena", None, None)
     for pm, entry in records.items():
@@ -414,7 +416,7 @@ def relevo_estado(root: str, sesion: str, db_path: str | None = None) -> tuple[s
             return ("vigente", pm, sesion)
     reclamos: list[str] = []
     env = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
-    if env and pm_sessions.managed(plain(env)):
+    if env and roles.es_buzon_gestionado(plain(env)):
         reclamos.append(plain(env))
     try:
         titulo = _titulo_sesion(root, sesion, db_path)
@@ -426,7 +428,7 @@ def relevo_estado(root: str, sesion: str, db_path: str | None = None) -> tuple[s
         leido, _ = _buzon_por_sesion(root, sesion, db_path)
     except Exception:
         leido = None
-    if leido and pm_sessions.managed(plain(leido)) and plain(leido) not in reclamos:
+    if leido and roles.es_buzon_gestionado(plain(leido)) and plain(leido) not in reclamos:
         reclamos.append(plain(leido))
     for buzon in reclamos:
         entry = records.get(buzon)
@@ -598,8 +600,7 @@ def _buzon_por_sesion(root: str, sesion: str, db_path: str | None = None) -> tup
 
 def pending(root: str, buzon: str | None = None, sesion: str | None = None) -> str:
     """Línea del hook (implementación en `despertar.py`, su núcleo)."""
-    import despertar  # diferido: despertar importa inbox
-    return despertar.texto_pending(root, buzon, sesion)
+    return puertos.llamar("texto_pending", root, buzon, sesion)
 
 
 def age_hours(sent: str, today: datetime.datetime) -> float | None:
@@ -753,7 +754,7 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
                     and status_recibo(root, e.get("id") or "") not in FINAL]
         if previous and not retry and _review_pending(root, previous[-1]):
             raise ValueError(f"{ticket} tiene una entrega pendiente de revisión; solo una devolución explícita del PM permite --retry")
-        exigir_descongelado(root, project, ticket, _archivos_ticket, gestion)
+        puertos.llamar("descongelar", root, project, ticket, _archivos_ticket, gestion)
         stamp = datetime.datetime.now().astimezone().strftime("%Y%m%d%H%M%S")
         uniq = f"{ticket}--{pm}--{stamp}-{os.getpid()}"
         path = os.path.join(qdir, f"{uniq}.json")
@@ -774,8 +775,7 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
     # SUPERSEDE-AL-ENTREGAR: el relanzamiento no toca la entrega anterior ni
     # le abre recibo propio; lo materializa entregar.
     if not retry:
-        from dw.transicion import transicionar
-        transicionar(root, uniq, "encolado", **{k: v for k, v in data.items() if k not in ("id", "status")})
+        puertos.llamar("transicionar", root, uniq, "encolado", **{k: v for k, v in data.items() if k not in ("id", "status")})
     return uniq
 
 
@@ -845,7 +845,7 @@ def _sesion_registrada(root: str, pm: str) -> str | None:
     Sin registro es «sin sesión», no atasco: mide actividad, no vigencia.
     """
     try:
-        entrada = pm_sessions.registry(root).get(pm)
+        entrada = sesiones(root).get(pm)
     except Exception:
         return None
     if isinstance(entrada, str):
@@ -897,8 +897,7 @@ def resumen_wake(root: str, pm: str) -> str | None:
 
 def aviso_wake(root: str, pm: str, sid: str | None):
     """Constructor único del aviso (implementado en `despertar.py`, su núcleo)."""
-    import despertar  # diferido: despertar importa inbox
-    return despertar.aviso_wake(root, pm, sid)
+    return puertos.llamar("aviso_despertar", root, pm, sid)
 
 
 def _despertar_falla(ultimo: str | None) -> bool:
@@ -1036,7 +1035,6 @@ def _guardar_estado(root: str, estado: dict) -> None:
 def _vigilancia(root: str, gestion: str, today: datetime.datetime, estado: dict,
                 filas: list[tuple[str, str, list[str]]]) -> tuple[list[str], list[str]]:
     """STOP/reported quietos: [bloqueo] al PO y al asistente, solo ítems nuevos."""
-    from barrido import items_nuevos
     u, asis, buzon_po = umbrales.leer(root), al_dueno.asistente(root), roles.po(root)
     lineas, flags, ahora = [], [], today.timestamp()
     vistos = estado.setdefault("vigilancia", {})
@@ -1088,7 +1086,6 @@ def _devs_corriendo(root: str, db=None) -> dict:
 
     LINEA-QUIETA-DEV-VIVO: `inactiva` con el `run` vivo; la vida sale de `wake_nucleo`.
     """
-    import wake_nucleo  # diferido: wake_nucleo importa inbox
     corriendo: dict = {}
     try:
         registros = launch_records(root)
@@ -1099,7 +1096,7 @@ def _devs_corriendo(root: str, db=None) -> dict:
         directorio = e.get("directory")
         if sid and (_estado_puerto(root, sid) == "ocupada"
                     or (directorio and os.path.isdir(directorio)
-                        and wake_nucleo.procesos_en_worktree(directorio))):
+                        and procesos_en_worktree(directorio))):
             corriendo.setdefault(e.get("pm") or "?", []).append(e.get("ticket") or "?")
     return corriendo
 
@@ -1114,11 +1111,11 @@ def _enjambre(root: str, gestion: str, today: datetime.datetime, db=None, estado
     filas = filas or []
     sids = []
     try:
-        registros = pm_sessions.registry(root)
+        registros = sesiones(root)
     except Exception:
         registros = {}
     for pm in registros:
-        if pm_sessions.managed(pm):
+        if roles.es_buzon_gestionado(pm):
             sid = _sesion_registrada(root, pm)
             if sid:
                 sids.append(sid)
@@ -1216,7 +1213,7 @@ def _pms_libres(root: str, db) -> list[str]:
     Ni PR abierto ni dev corriendo ocupan: se congela la línea, no el trabajo.
     """
     return sorted(pm for pm in mailboxes(root)
-                  if pm != roles.po(root) and pm_sessions.managed(pm))
+                  if pm != roles.po(root) and roles.es_buzon_gestionado(pm))
 
 
 def _minutos(texto: str, today: datetime.datetime) -> float | None:
@@ -1305,7 +1302,6 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
     avisados = estado.setdefault("avisados", {})
     if not isinstance(avisados, dict):
         avisados = estado["avisados"] = {}
-    from barrido import items_nuevos
     buzon_po = roles.po(root)
     claves = [f"opo:{c}" for _, c in items] + ([f"cupo:{cupo[1]}"] if cupo[1] else [])
     nuevas = set(items_nuevos(avisados, f"oportunidades:{buzon_po}", claves))
@@ -1450,7 +1446,7 @@ def diagnostico(root: str, today: datetime.datetime | None = None,
         for parte in (_vigilancia(root, gestion, today, estado, filas),
                       _enjambre(root, gestion, today, db, estado, filas),
                       _oportunidades(root, gestion, today, db, estado, filas, previo, lanz, (cupo_detalle, cupo_firma)),
-                      gate_cola.seccion_check(root, gestion, today)):
+                      puertos.llamar("seccion_check", root, gestion, today)):
             lineas.extend(parte[0])
             flags.extend(parte[1])
         lineas.extend(cupo_lineas)
@@ -1469,8 +1465,7 @@ def check(root: str, max_hours: float, today: datetime.datetime | None = None) -
     today = today or datetime.datetime.now().astimezone()
     flags = []
     with contextlib.suppress(Exception):  # DESPERTAR-PENDIENTE: best-effort, nunca rompe el check
-        import despertar
-        despertar.retomar_pendientes(root)
+        puertos.llamar("retomar_pendientes", root)
     for pm in mailboxes(root):
         seen = set()
         vivos = messages(root, pm)
@@ -1488,8 +1483,7 @@ def check(root: str, max_hours: float, today: datetime.datetime | None = None) -
                 estado = "entregado sin ack hace" if entregados[m.id] else "unread for"
                 flags.append(f"{pm}: {m.id} from {m.sender} {estado} {age:.0f} h")
     flags.extend(proyectos.sin_registro(root, today))
-    import servicio_fresco  # diferido: servicio_fresco importa inbox
-    flags.extend(servicio_fresco.alarma_servicio())
+    flags.extend(alarma_servicio())
     return flags
 
 
@@ -1619,8 +1613,7 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print("ajena")
         elif args.cmd == "registrar":
-            import despertar
-            entry = despertar.registrar_sesion(args.root, args.buzon, args.harness, args.sesion)
+            entry = puertos.llamar("registrar_sesion", args.root, args.buzon, args.harness, args.sesion)
             print(f"{plain(args.buzon)}: {entry['harness']} {entry['id']}")
         else:
             try:

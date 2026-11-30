@@ -157,15 +157,14 @@ def _reemplazar(root: str, anterior: dict, mid: str) -> None:
 
 def _pedido(root: str, ticket: str | None, pr: int | None) -> dict:
     """El recibo del pedido: lo que dice el ticket o lo que registroó la PR."""
-    from dw import nucleo
+    from core.records import pedidos_de_pr, recibos  # CORTE-CAPAS-MAILBOX: capa 0
     if ticket:
-        for pid, datos, _ruta in nucleo.recibos(root):
+        for pid, datos, _ruta in recibos(root):
             if pid == ticket or datos.get("ticket") == ticket:
                 return datos
     if pr is not None:
-        from dw.registro import _pedidos_de_pr
-        ids = set(_pedidos_de_pr(root, pr))
-        for pid, datos, _ruta in nucleo.recibos(root):
+        ids = set(pedidos_de_pr(root, pr))
+        for pid, datos, _ruta in recibos(root):
             if pid in ids:
                 return datos
     return {}
@@ -176,10 +175,10 @@ def _buzon_firma(root: str, pedido: dict, pr: int | None) -> list[str]:
     project = pedido.get("project")
     if not project:
         return []
-    from dw.aprobaciones import _ui_de_pr, politica
+    from core import puertos  # CORTE-CAPAS-MAILBOX: proveedor inscrito en dw.aprobaciones
     import roles
-    ui = _ui_de_pr(root, pr) if pr is not None else None
-    firmantes = politica(project, ui=(ui is not False))
+    ui = puertos.llamar("ui_de_pr", root, pr) if pr is not None else None
+    firmantes = puertos.llamar("politica_firmas", project, ui=(ui is not False))
     return [b for rol in firmantes
             if (b := roles.buzon_de_rol(rol, root))]
 

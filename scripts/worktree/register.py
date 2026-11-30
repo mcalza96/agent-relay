@@ -14,6 +14,7 @@ from dw.rojo import sin_rojo_vigente
 from dw.lineas import _line_requests
 from dw.nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _seccion, es_de_adapter, git, line, receipt, recibos as leer_recibos
 from dw.transicion import transicionar
+from core.records import pedidos_de_pr  # CORTE-CAPAS-MAILBOX: capa 0
 
 
 def _decisiones_entrega(reporte: Path | None, shas: tuple = ()) -> tuple[str | None, bool]:
@@ -447,9 +448,7 @@ def _preview_pr(entry, data, pr, pr_branch, *, require_open=False):
     return observed
 
 
-def _pedidos_de_pr(root: str, pr: int) -> list:
-    return [d.get("id") for _, d, _ in leer_recibos(root)
-            if d.get("pr") == pr and d.get("status") == "delivered"]
+_pedidos_de_pr = pedidos_de_pr  # CORTE-CAPAS-MAILBOX: única definición, en core.records
 
 
 def head_de_pr(root: str, pr: int) -> str | None:

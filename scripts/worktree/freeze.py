@@ -17,7 +17,9 @@ import os
 import re
 
 from core import receipt_contract
+from core import puertos  # CORTE-CAPAS-MAILBOX: se inscribe como proveedor del puerto
 
+puertos.registrar("descongelar", __name__, "exigir_descongelado")
 
 _CONGELA_RE = re.compile(r"(?im)^congela\s*:\s*(.+?)\s*$")
 _CONGELA_PARA_RE = re.compile(r"(?im)^congela-para\s*:\s*(.+?)\s*$")

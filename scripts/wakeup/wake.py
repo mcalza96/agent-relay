@@ -41,6 +41,13 @@ except ImportError:
 
 HARNESS_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 
+from core import puertos as _puertos  # CORTE-CAPAS-MAILBOX: proveedor inscrito
+for _puerto, _funcion in (("aviso_despertar", "aviso_wake"),
+                          ("texto_pending", "texto_pending"),
+                          ("retomar_pendientes", "retomar_pendientes"),
+                          ("registrar_sesion", "registrar_sesion")):
+    _puertos.registrar(_puerto, __name__, _funcion)
+
 
 def _propio():
     """Harness declarado en la config: una sola fuente, importada tarde para no cerrar ciclos.

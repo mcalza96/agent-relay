@@ -13,7 +13,9 @@ from dw import contrato as _contrato
 from dw import integrable, nucleo
 from dw.nucleo import CAMPOS_MARKER, FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _line_path, _main_fresco, _traer_main, git, line, metadata, receipt, recibos as leer_recibos
 from dw.transicion import escribir_estado, transicionar
+from core import puertos  # CORTE-CAPAS-MAILBOX: se inscribe como proveedor del puerto
 
+puertos.registrar("quieto_linea", __name__, "quieto_en_linea")
 
 TOPE_LINEA = 5  # dueño, 2026-11-10: el PR de la línea se abre al cerrarla o con 5 pedidos
 

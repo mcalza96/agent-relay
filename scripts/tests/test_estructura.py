@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import subprocess
 import sys
 import tarfile
@@ -42,6 +43,7 @@ CANDADO_GLOBAL = True
 # Archivos propios de este ticket: son infraestructura, no módulos de la tabla.
 INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    ("core", "layout"), ("core", "paths"), ("core", "main"),
+                   ("core", "lecturas"), ("core", "puertos"),  # CORTE-CAPAS-MAILBOX
                    ("dist", "mover"), ("dist", "_mover_datos"),
                    ("launcher", "reservas")})  # LANZADOR-SIN-INCIERTO: nombre del ticket
 
@@ -176,12 +178,17 @@ class Capas(unittest.TestCase):
     def test_deuda_exacta(self):
         actual = capas.deuda(SCRIPTS)
         guardada = capas.parse((SCRIPTS / "capas.txt").read_text(encoding="utf-8"))
-        self.assertEqual(len(actual), 72, "deuda tras COLA-RUTA-EN-CORE debe ser 72 aristas")
+        self.assertEqual(len(actual), 55, "deuda tras CORTE-CAPAS-MAILBOX debe ser 55 aristas")
         self.assertEqual(actual, guardada, "capas.txt debe ser exactamente la deuda medida")
         faltan, muertas = capas.violaciones(guardada, actual)
         self.assertEqual((faltan, muertas), ([], []))
         self.assertNotIn(("mailbox/mailbox", "launcher/launch", "ESTRUCTURA-BASE"), guardada,
                          "el buzón ya no importa al lanzador")
+
+    def test_familia_mailbox_en_cero(self):
+        """ESTRUCTURA-CORTE-CAPAS-MAILBOX: ninguna arista messaging → capa 2 o 3."""
+        familia = {o for o, _d, _t in capas.deuda(SCRIPTS) if o.startswith("messaging/")}
+        self.assertEqual(familia, set(), f"messaging todavía importa arriba: {sorted(familia)}")
 
     @lento('git show origin/main: la línea base del candado es el ref real')
     @integracion
@@ -196,6 +203,82 @@ class Capas(unittest.TestCase):
         if base:
             base = base.replace("mailbox/", "messaging/")
         self.assertEqual(capas.crece(base, head), [], "capas.txt no puede ganar entradas")
+
+
+class CorteMailboxComportamiento(unittest.TestCase):
+    """CORTE-CAPAS-MAILBOX: cada primitiva mudada conserva su comportamiento.
+
+    Las identidades prueban que no hay segunda copia; las llamadas sobre un
+    árbol temporal prueban que la casa nueva hace lo mismo que la vieja.
+    """
+
+    def test_lectores_de_la_cola_en_core(self):
+        import dw.nucleo as nucleo
+        from core import records
+        for nombre in ("line", "launch_records", "recibos", "FINAL", "LANZAR_DIR"):
+            self.assertIs(getattr(nucleo, nombre), getattr(records, nombre), nombre)
+        from core.records import pedidos_de_pr
+        from dw import registro
+        self.assertIs(registro._pedidos_de_pr, pedidos_de_pr)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "inbox"  # gestion/inbox: la raíz que espera launch_records
+            cola = root / ".lanzar"
+            cola.mkdir(parents=True)
+            (root / ".lineas").mkdir()
+            (root / ".lineas" / "x.json").write_text('{"pm": "PM-a"}', encoding="utf-8")
+            with (cola / "log").open("a", encoding="utf-8") as f:
+                f.write('{"id": "p1", "ticket": "T-1"}\nrota\n')
+            with (cola / "p1.delivery").open("w", encoding="utf-8") as f:
+                json.dump({"id": "p1", "status": "delivered", "pr": 7}, f)
+            self.assertEqual(records.launch_records(str(root)), [{"id": "p1", "ticket": "T-1"}])
+            self.assertEqual(records.line(str(root), "x"), {"pm": "PM-a"})
+            self.assertEqual([i for i, _d, _p in records.recibos(str(root))], ["p1"])
+            self.assertEqual(records.pedidos_de_pr(str(root), 7), ["p1"])
+            self.assertIn("closed", records.FINAL)
+
+    def test_sesiones_y_lecturas_en_core(self):
+        import barrido
+        import pm_sessions
+        import servicio_fresco
+        import wake_nucleo
+        from core import lecturas, records
+        self.assertIs(pm_sessions.registry, records.sesiones)
+        self.assertIs(barrido.items_nuevos, lecturas.items_nuevos)
+        self.assertIs(servicio_fresco.alarma_servicio, lecturas.alarma_servicio)
+        self.assertIs(wake_nucleo.procesos_en_worktree, lecturas.procesos_en_worktree)
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, ".pm-sessions.json").write_text('{"PM-a": {"id": "s1"}}', encoding="utf-8")
+            self.assertEqual(records.sesiones(tmp), {"PM-a": {"id": "s1"}})
+        vistos = {}
+        self.assertEqual(lecturas.items_nuevos(vistos, "b", ["x", "y"]), ["x", "y"])
+        self.assertEqual(lecturas.items_nuevos(vistos, "b", ["y", "z"]), ["z"])
+        self.assertEqual(lecturas.procesos_en_worktree(
+            tmp, tabla={1: tmp, 2: "/otro"}), [1])
+
+    def test_puertos_resuelven_el_mismo_proveedor(self):
+        from core import puertos
+        import dw.aprobaciones as aprobaciones
+        import dw.congela as congelados
+        import dw.lineas as lineas
+        import dw.transicion as transicion
+        import gate_cola
+        import despertar
+        esperados = {
+            "descongelar": (congelados, "exigir_descongelado"),
+            "quieto_linea": (lineas, "quieto_en_linea"),
+            "lock_lanzar": (transicion, "launch_lock_unico"),
+            "transicionar": (transicion, "transicionar"),
+            "seccion_check": (gate_cola, "seccion_check"),
+            "aviso_despertar": (despertar, "aviso_wake"),
+            "texto_pending": (despertar, "texto_pending"),
+            "retomar_pendientes": (despertar, "retomar_pendientes"),
+            "registrar_sesion": (despertar, "registrar_sesion"),
+            "ui_de_pr": (aprobaciones, "_ui_de_pr"),
+            "politica_firmas": (aprobaciones, "politica"),
+        }
+        for puerto, (modulo, nombre) in esperados.items():
+            self.assertEqual(puertos._ADAPTADORES.get(puerto),
+                             (modulo.__name__, nombre), puerto)
 
 
 class CorteDream(unittest.TestCase):

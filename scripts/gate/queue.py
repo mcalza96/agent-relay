@@ -23,6 +23,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
+from core import puertos; puertos.registrar("seccion_check", __name__, "seccion_check")  # CORTE-CAPAS-MAILBOX: proveedor inscrito
 
 try:
     import resource
@@ -78,7 +79,6 @@ def _escribir(gestion: str, pedidos: list) -> None:
 
 def _bloqueo(gestion: str):
     """Candado de archivo de la cola (solo mutaciones; leer no bloquea)."""
-    import contextlib
 
     @contextlib.contextmanager
     def _dentro():
