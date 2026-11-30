@@ -24,10 +24,11 @@ import re
 import subprocess
 import sys
 
-import pm_sessions
 import umbrales
 from core import receipt_contract
-from dw.congela import _congelado
+from core.records import (MAX_GLOBAL, REGISTRO_SESIONES, congelado as _congelado,  # CORTE-CAPAS-BOARD: capa 0
+                          pedidos_vivos_por_linea, puede_lanzar, sesiones)
+from core.roles import es_buzon_gestionado  # CORTE-CAPAS-BOARD: la regla vive en core
 
 def _linea_verde(gestion: str, linea: str) -> bool:
     """`linea-verde:` (HITOS-DECLARADOS): el head de la línea tiene evidencia verde en el libro.
@@ -243,12 +244,12 @@ def exigir_sesion_pm(root: str, pm: str, project: str) -> None:
     Con PR por pedido `lanzar` ya no abre la línea del PM, así que el candado de
     identidad se mantiene aquí, en el mismo camino que antes llegaba a `open_line`.
     """
-    registrados = pm_sessions.registry(root)
+    registrados = sesiones(root)
     if not registrados or pm in registrados:
         return  # sin registro de sesiones no hay identidad que exigir
     import relay  # perezoso: relay importa inbox
     alta = relay.cita_para(project, "wake", "--pm", root, pm, "--repo", project)
-    raise ValueError(f"{pm} no tiene sesión registrada en {os.path.join(root, pm_sessions.REGISTRY)}. "
+    raise ValueError(f"{pm} no tiene sesión registrada en {os.path.join(root, REGISTRO_SESIONES)}. "
                      f"Créala tú, no se le pide al dueño: {alta}")
 
 
@@ -309,13 +310,13 @@ def _registros_por_linea(gestion: str) -> set[str]:
 
 def _topes_de(gestion: str) -> tuple[str, dict[str, int]]:
     """(repo, `ruta:tope`) de las entradas R5 de `frontera.txt`; ('', {}) si no aplica."""
-    import frontera
+    from core.records import parse_deuda  # CORTE-CAPAS-BOARD: capa 0
     repo = _repo_de(gestion)
     if not repo:
         return "", {}
     try:
         with open(os.path.join(repo, "scripts", "frontera.txt"), encoding="utf-8") as f:
-            deuda = frontera.parse_deuda(f.read())
+            deuda = parse_deuda(f.read())
     except (OSError, ValueError):
         return "", {}
     return repo, {ruta: int(detalle) for (regla, ruta, detalle) in deuda
@@ -371,7 +372,7 @@ def _integrados_en_linea(root: str, tickets, lineas, indice=None, lector=None) -
 
 def _linea_llena(root: str, nombre: str) -> bool:
     """¿La línea llegó al tope de 5 pedidos integrados? Mismo recibo que `dw.lineas`."""
-    from dw.lineas import TOPE_LINEA, _line_requests  # perezoso: dw.lineas importa lanzables
+    from core.records import TOPE_LINEA, line_requests as _line_requests  # CORTE-CAPAS-BOARD: capa 0
     return sum(1 for d in _line_requests(root, nombre) if d.get("linea_integrada")) >= TOPE_LINEA
 
 
@@ -445,7 +446,6 @@ def _evaluar_con_indice(gestion: str, indice, lector=None) -> list[dict]:
     """El cuerpo de `_evaluar_sin_cupo` sobre el índice ya construido."""
     from inbox import (_empieza, _estado, _filas_status, _lineas_abiertas,
                        mailboxes, pedido_abierto)  # perezoso: inbox importa lanzables
-    from pr_watch import pedidos_vivos_por_linea  # perezoso: pr_watch importa inbox, que importa lanzables
     from status import con_indice_recibos  # perezoso: el índice ya está construido
     memo = lector  # lo pasa quien ya abrió el memo del refresco
     root = os.path.join(gestion, "inbox")
@@ -459,8 +459,8 @@ def _evaluar_con_indice(gestion: str, indice, lector=None) -> list[dict]:
     # el candidato suma solo los integrados de SU línea al filtrar dependencias.
     por_ticket, cerrados = _lanzables_y_oportunidades_datos(
         filas, root, indice=indice, lector=memo)
-    pms = sorted(p for p in set(mailboxes(root)) | set(pm_sessions.registry(root))
-                 if pm_sessions.managed(p))
+    pms = sorted(p for p in set(mailboxes(root)) | set(sesiones(root))
+                 if es_buzon_gestionado(p))
     # Una sola fuente de solape: los Files de los tickets con línea abierta y
     # pedido VIVO, indexados por línea. La línea abierta es la verdad (no el
     # texto de la fila); sus tickets salen de la única unión `launch_records` ×
@@ -597,10 +597,11 @@ def lanzables(gestion: str, *, avisar: bool = False, lector=None) -> list[dict]:
     Con `lector` (o sin él: se abre un memo para esta pasada) cada fuente se lee
     una vez, incluido el conteo del cupo.
     """
+    # La demanda es la única pieza que mira esta lista: se inyecta, no se importa.
+    demanda = lambda g: any(f["motivo"] is None for f in _evaluar_sin_cupo(g, lector))
     from dw import estado as motor  # perezoso: el memo vive en el motor
-    from wake_nucleo import MAX_GLOBAL, puede_lanzar  # perezoso: el tope vive en el núcleo
     memo = lector if lector is not None else motor.MemoLectura(gestion)
-    puede, razon = puede_lanzar(gestion, tope=MAX_GLOBAL, lector=memo)
+    puede, razon = puede_lanzar(gestion, tope=MAX_GLOBAL, tiene_demanda=demanda, lector=memo)
     motivo = None if puede else ("sin cupo" if razon.startswith("sin cupo") else razon)
     resultado = _evaluar_sin_cupo(gestion, memo)
     if motivo is not None:

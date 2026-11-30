@@ -497,7 +497,19 @@ def cuota_hasta(root: str, harness: str, ahora=None):
 # CUPO-MAQUINA: el tope dejó de ser un literal del núcleo; vive en umbrales.
 # MAX_GLOBAL queda como alias de compatibilidad para los consumidores y tests
 # que aún lo leen: la decisión la toma `puede_lanzar`, no esta constante.
-MAX_GLOBAL = umbrales.cupo_maquina
+from core.records import (MAX_GLOBAL, _nombre_proyecto,  # CORTE-CAPAS-BOARD: capa 0
+                          estado_pedido as _estado_pedido_base,
+                          vivo_para as _vivo_para_base)
+
+
+def estado_pedido(entry: dict, root: str, db_path=None, puerto=None, pedidos=None, lector=None) -> str:
+    """Vida del pedido: delega en la primitiva de capa 0."""
+    return _estado_pedido_base(entry, root, db_path=db_path, puerto=puerto, pedidos=pedidos, lector=lector)
+
+
+def vivo_para(estado: str, cupo: bool) -> bool:
+    """Política fail-closed: delega en la primitiva de capa 0."""
+    return _vivo_para_base(estado, cupo)
 
 
 def _rechazo_entrega_en_cola(root: str, candidate: dict, gestion: str | None = None) -> str | None:
@@ -522,75 +534,21 @@ def _rechazo_entrega_en_cola(root: str, candidate: dict, gestion: str | None = N
             "espera a que termine antes de relanzar")
 
 
-def estado_pedido(entry: dict, root: str, db_path: str | None = None, puerto=None,
-                  pedidos=None, lector=None) -> str:
-    """Vida del pedido: `vivo`, `terminal` o `desconocido`. Unico filtro del nucleo.
+# `estado_pedido`, `vivo_para`, `_nombre_proyecto` y `vivos_en` se reexportan
+# desde core.records (CORTE-CAPAS-BOARD): una sola definición; los dobles de
+# los tests siguen parcheando ESTOS nombres del módulo.
+from core.records import vivos_en as _vivos_en_base
 
-    Toda la derivacion vive en `dw.estado`: aqui solo se nombra la ruta del
-    recibo que antes se abria a mano (el motor la resuelve con el lector unico)
-    y se traduce la maquina a la vida de tres valores que esperan los dobles.
-    `pedidos` y `puerto` son la foto ya leida por `vivos_en`.
-    """
-    from dw import estado as motor  # perezoso: dw.estado no importa wake_nucleo
-    pid = entry.get("id")
-    recibo = os.path.join(root, dw_nucleo.LANZAR_DIR, pid + ".delivery") if pid else ""
-    sin_observacion = []
-    maquina = motor.estado(root, entry, recibo=recibo, puerto=puerto,
-                           pedidos=pedidos, db_path=db_path, lector=lector,
-                           desconocidos=sin_observacion)
-    if sin_observacion:
-        return "desconocido"
-    return "vivo" if motor.vivo(maquina) else "terminal"
-
-
-def vivo_para(estado: str, cupo: bool) -> bool:
-    """Politica fail-closed unica: `desconocido` cuenta solo para el cupo."""
-    return estado == "vivo" or (cupo and estado == "desconocido")
-
-
-def _nombre_proyecto(gestion: str) -> str:
-    """Nombre corto de la gestión para el motivo (`costos-gestion` → `costos`)."""
-    return os.path.basename(os.path.realpath(gestion)).removesuffix("-gestion")
-
-
-def vivos_en(root: str, *, estado_pedido=None, vivo_para=None,
-             db_path: str | None = None, puerto=None, lector=None) -> tuple[int, list[dict]]:
-    """Vivos de un buzón con el predicado de hoy, más las reservas sin session.
-
-    Unico conteo del cupo: `estado_pedido`/`vivo_para` (fail-closed) sobre los
-    `launch_records` y los `.json.claim` aún no logueados, igual que el
-    lanzador. Los `.json` en cola NO son vivos: no reservan cupo hasta claiming.
-    """
-    estado_pedido = estado_pedido or globals()["estado_pedido"]
-    vivo_para = vivo_para or globals()["vivo_para"]
-    registros = inbox.launch_records(root)
-    ids = {e.get("id") for e in registros}
-    # ESTADO-UNA-LECTURA: una sola apertura de la cola del gate por pasada,
-    # compartida por todos los pedidos; el predicado no la vuelve a abrir.
-    try:
-        import gate_cola  # perezoso: la cola no se abre en el camino terminal
-        pedidos = gate_cola._leer(os.path.dirname(os.path.abspath(root)))
-    except Exception:
-        pedidos = []
+def vivos_en(root, *, estado_pedido=None, vivo_para=None,
+             db_path=None, puerto=None, lector=None):
+    """Conteo del cupo con los predicados vigentes del núcleo."""
     kw = {}
-    if db_path is not None:
-        kw["db_path"] = db_path
-    if puerto is not None:
-        kw["puerto"] = puerto
     if lector is not None:  # el memo del refresco; los dobles no lo declararon
         kw["lector"] = lector
-    activos = [e for e in registros
-               if vivo_para(estado_pedido(e, root, pedidos=pedidos, **kw), cupo=True)]
-    for path in glob.glob(os.path.join(root, dw_nucleo.LANZAR_DIR, "*.json.claim")):
-        pid = os.path.basename(path)[:-len(".json.claim")]
-        if pid in ids:
-            continue
-        try:
-            with open(path, encoding="utf-8") as f:
-                activos.append(json.load(f))
-        except (OSError, ValueError):
-            continue
-    return len(activos), activos
+    return _vivos_en_base(root,
+                          estado_pedido=estado_pedido or globals()["estado_pedido"],
+                          vivo_para=vivo_para or globals()["vivo_para"],
+                          db_path=db_path, puerto=puerto, **kw)
 
 
 def _tiene_demanda(gestion: str) -> bool:
@@ -604,49 +562,20 @@ def _tiene_demanda(gestion: str) -> bool:
 
 
 def puede_lanzar(gestion: str, *, tope=None, estado_pedido=None, vivo_para=None,
-                 gestiones=None, tiene_demanda=None, vivos_local=None,
-                 db_path: str | None = None, puerto=None, lector=None) -> tuple[bool, str | None]:
-    """`(puede, motivo)`: tope de máquina y parte justa por proyecto.
-
-    El cupo que otro no usa se presta; nunca se mata a un dev vivo para
-    devolverlo. Sin registro para este proyecto rige N = 1. Los parámetros
-    son dobles para los candados.
-    """
-    estado_pedido = estado_pedido or globals()["estado_pedido"]
-    vivo_para = vivo_para or globals()["vivo_para"]
-    tiene_demanda = tiene_demanda or _tiene_demanda
-    tope = umbrales.cupo_maquina if tope is None else tope
-    if gestiones is None:
-        try:
-            import proyectos  # perezoso: el registro lo instaló FONDO-UNICO fase 1
-            gestiones = proyectos.gestiones()
-        except Exception:
-            gestiones = []
-    gestiones = [os.path.realpath(g) for g in gestiones]
-    yo = os.path.realpath(gestion)
-    if yo not in gestiones:
-        gestiones = [yo]  # sin registro para este proyecto: N = 1, conducta de hoy
-    parte = tope / len(gestiones)
-    conteo = {g: vivos_en(os.path.join(g, "inbox"), estado_pedido=estado_pedido,
-                          vivo_para=vivo_para, db_path=db_path, puerto=puerto,
-                          lector=lector)[0]
-              for g in gestiones}
-    # El lanzador ya hizo este conteo para su log: lo reutiliza, no cuenta dos veces.
-    if vivos_local is not None:
-        conteo[yo] = vivos_local
-    total = sum(conteo.values())
-    if total >= tope:
-        return False, f"sin cupo de máquina ({total}/{tope})"
-    propios = conteo[yo]
-    if propios < parte:
-        return True, None
-    for otra in gestiones:
-        if otra == yo:
-            continue
-        if conteo[otra] < parte and tiene_demanda(otra):
-            return False, (f"parte justa llena ({propios:g}/{parte:g}) y "
-                           f"{_nombre_proyecto(otra)} espera")
-    return True, None
+                 tiene_demanda=None, gestiones=None, vivos_local=None,
+                 db_path=None, puerto=None, lector=None) -> tuple[bool, str | None]:
+    """`(puede, motivo)`: delega en la primitiva de capa 0, inyectando el cupo."""
+    from core.records import puede_lanzar as _puede_lanzar
+    extra = {}
+    if lector is not None:  # el memo del refresco; los dobles no lo declararon
+        extra["lector"] = lector
+    return _puede_lanzar(
+        gestion, tope=tope,
+        vivos_en=lambda root, **kw: vivos_en(root, estado_pedido=estado_pedido,
+                                             vivo_para=vivo_para, **kw),
+        tiene_demanda=tiene_demanda if tiene_demanda is not None else _tiene_demanda,
+        gestiones=gestiones, vivos_local=vivos_local, db_path=db_path, puerto=puerto,
+        **extra)
 
 
 def devs_sin_entregar(root: str, harness: str) -> list[dict]:

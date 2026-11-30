@@ -49,7 +49,6 @@ def _ruta_nueva(clave: str) -> str:
 
 CAPAS_NUCLEO = frozenset({"", "dw", "hooks"}) | frozenset(LAYERS)
 IDENT = frozenset({"id", "name", "attr", "arg", "module"})
-_DEUDA_RE = re.compile(r"^(R[0-6]|R7|T[1-4])\s+(\S+)\s+#\s*(\S+)\s*$")
 
 # Enseñar en el rechazo: el mensaje dice qué usar y dónde está (alcance 4).
 # Una sola fuente: `conciliar` agrega esto al detalle de la violación sin deuda,
@@ -81,6 +80,7 @@ _JS_ID = re.compile(r"[A-Za-z_$][\w$]*")
 _JS_TEXTO = re.compile(r"(['\"])([^'\"]*)\1")
 _JS_COMENTARIO = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
 _TOKEN = re.compile(r"[^\W_]+")  # palabra = letras/dígitos; '_' y puntuación separan
+_DEUDA_RE = re.compile(r"^(R[0-6]|R7|T[1-4])\s+(\S+)\s+#\s*(\S+)\s*$")
 # R7 (LANZAR-LECTOR-CANDADO): el literal del directorio de cola solo vive en
 # core/paths.py (dueño) y en el lanzar.py. `(?![\w(])` deja fuera el método
 # `lanzar` y los tests no hacen política, como en R5.
@@ -527,6 +527,11 @@ def parse_deuda(texto: str | None) -> dict[tuple[str, str, str], str]:
                              f"{topes[clave]} y {detalle} en frontera.txt")
         topes[clave] = detalle
     return deuda
+
+
+# Formato de cada entrada (la regex canónica vive aquí):
+#   ^(R[0-6]|R7|T[1-4])\s+(\S+)\s+#\s*(\S+)\s*$
+# El test de base común clona esta fuente para derivar la regla con y sin T1.
 
 
 def formatear_deuda(deuda: dict[tuple[str, str, str], str]) -> str:
