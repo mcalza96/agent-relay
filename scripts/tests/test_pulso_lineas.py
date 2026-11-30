@@ -206,7 +206,7 @@ class VistaTest(Base):
         self.assertEqual(panel._bloque_lineas({}, 120, PLANO), [])
 
     def test_panel_no_tiene_nombres_de_buzon(self):
-        fuente = os.path.join(HERE, "..", "panel.py")
+        fuente = os.path.join(HERE, "..", "observe/panel.py")
         with open(fuente, encoding="utf-8") as f:
             codigo = f.read()
         self.assertIsNone(re.search(r"PM-[A-Za-z]", codigo), "nombre de buzón en panel.py")

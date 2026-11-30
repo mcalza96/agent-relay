@@ -207,14 +207,14 @@ class SalidaTest(Base):
 
 class EstructuraTest(unittest.TestCase):
     def test_panel_no_contiene_codigo_de_color(self):
-        fuente = os.path.join(HERE, "..", "panel.py")
+        fuente = os.path.join(HERE, "..", "observe/panel.py")
         with open(fuente, encoding="utf-8") as f:
             texto = f.read()
         self.assertNotIn("\\x1b[3", texto)
         self.assertIn("import estilo", texto)
 
     def test_los_colores_viven_solo_en_estilo(self):
-        fuente = os.path.join(HERE, "..", "estilo.py")
+        fuente = os.path.join(HERE, "..", "observe/style.py")
         with open(fuente, encoding="utf-8") as f:
             texto = f.read()
         for codigo in ("ACENTO = 36", "VERDE = 32", "AMARILLO = 33", "ROJO = 31"):

@@ -155,7 +155,7 @@ class CompararHarnessTest(unittest.TestCase):
         self.assertIn("sin dato", buf.getvalue())
 
     def test_sin_red_y_sin_procesos(self):
-        with open(os.path.join(HERE, "..", "comparar_harness.py"), encoding="utf-8") as fh:
+        with open(os.path.join(HERE, "..", "observe/compare_harness.py"), encoding="utf-8") as fh:
             arbol = ast.parse(fh.read())
         prohibidos = {"socket", "urllib", "http", "requests", "subprocess", "asyncio"}
         importados = set()

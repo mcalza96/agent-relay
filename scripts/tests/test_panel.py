@@ -226,7 +226,7 @@ class RenderTest(Base):
 
 class AislamientoTest(Base):
     def test_no_importa_observa_ni_dream_y_no_escribe(self):
-        fuente = (os.path.join(HERE, "..", "panel.py"))
+        fuente = (os.path.join(HERE, "..", "observe/panel.py"))
         with open(fuente, encoding="utf-8") as f:
             arbol = ast.parse(f.read())
         modulos = set()

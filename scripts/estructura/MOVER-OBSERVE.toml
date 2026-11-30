@@ -1,0 +1,233 @@
+# ESTRUCTURA-MOVER-OBSERVE · decisiones del codemod (commit 1)
+# Los pares viejo->nuevo NO se repiten: salen de core.layout.MODULES.
+# Cada decision se identifica por archivo y texto, nunca por numero de linea.
+
+ticket = "ESTRUCTURA-MOVER-OBSERVE"
+paquete = "observe"
+
+# ---------------------------------------------------------------------------
+# D1 - nombre pelado en tests: "ruta" cuando el valor se usa como path
+# (RAIZ / nombre, os.path.join, etc.); "nombre" cuando es etiqueta de programa;
+# "conservar" cuando es un dato congelado que debe seguir igual.
+# ---------------------------------------------------------------------------
+
+[[literal]]
+archivo = "scripts/tests/test_cola_ruta_en_core.py"
+literal = "observa.py"
+forma = "ruta"
+motivo = "nombre pasado a SCRIPTS / nombre para leer el fuente; tras el move el codigo vive en observe/observe.py"
+
+[[literal]]
+archivo = "scripts/tests/test_cola_ruta_en_core.py"
+literal = "pulso.py"
+forma = "ruta"
+motivo = "nombre pasado a SCRIPTS / nombre para leer el fuente; tras el move el codigo vive en observe/pulse.py"
+
+[[literal]]
+archivo = "scripts/tests/test_dream.py"
+literal = "dream.py"
+forma = "nombre"
+motivo = "valor de prog= en USO.format y _subcomandos_uso busca el sufijo dream.py; no es una ruta"
+
+[[literal]]
+archivo = "scripts/tests/test_dream_observa.py"
+literal = "dream.py"
+forma = "nombre"
+motivo = "valor de prog= en dream.USO.format; etiqueta del programa, no ruta"
+
+[[literal]]
+archivo = "scripts/tests/test_dream_poda.py"
+literal = "dream.py"
+forma = "nombre"
+motivo = "valor de prog= en dream.USO.format; etiqueta del programa, no ruta"
+
+[[literal]]
+archivo = "scripts/tests/test_motor_lector_unico.py"
+literal = "dream.py"
+forma = "ruta"
+motivo = "clave de exentos comparada con la ruta relativa a scripts/ de cada .py"
+
+[[literal]]
+archivo = "scripts/tests/test_motor_lector_unico.py"
+literal = "observa.py"
+forma = "ruta"
+motivo = "clave de exentos comparada con la ruta relativa a scripts/ de cada .py"
+
+[[literal]]
+archivo = "scripts/tests/test_motor_lector_unico.py"
+literal = "observa_devs.py"
+forma = "ruta"
+motivo = "clave de exentos comparada con la ruta relativa a scripts/ de cada .py"
+
+[[literal]]
+archivo = "scripts/tests/test_motor_lector_unico.py"
+literal = "panel.py"
+forma = "ruta"
+motivo = "clave de exentos comparada con la ruta relativa a scripts/ de cada .py"
+
+[[literal]]
+archivo = "scripts/tests/test_motor_lector_unico.py"
+literal = "pulso.py"
+forma = "ruta"
+motivo = "clave de exentos comparada con la ruta relativa a scripts/ de cada .py"
+
+[[literal]]
+archivo = "scripts/tests/test_pulso.py"
+literal = "pulso.py"
+forma = "ruta"
+motivo = "definiciones() abre raiz / nombre; tras el move el fuente esta en observe/pulse.py"
+
+[[literal]]
+archivo = "scripts/tests/test_pulso.py"
+literal = "observa.py"
+forma = "ruta"
+motivo = "definiciones() abre raiz / nombre; tras el move el fuente esta en observe/observe.py"
+
+[[literal]]
+archivo = "scripts/tests/test_pulso.py"
+literal = "dream.py"
+forma = "ruta"
+motivo = "definiciones() abre raiz / nombre; tras el move el fuente esta en observe/dream.py"
+
+[[literal]]
+archivo = "scripts/tests/test_recibo_un_lector.py"
+literal = "observa.py"
+forma = "ruta"
+motivo = "FICHEROS y CONGELADA son rutas relativas a scripts/ (RAIZ / nombre y filas R7)"
+
+[[literal]]
+archivo = "scripts/tests/test_recibo_un_lector.py"
+literal = "panel.py"
+forma = "ruta"
+motivo = "FICHEROS y CONGELADA son rutas relativas a scripts/ (RAIZ / nombre y filas R7)"
+
+[[literal]]
+archivo = "scripts/tests/test_recibo_un_lector.py"
+literal = "observa_devs.py"
+forma = "ruta"
+motivo = "FICHEROS y CONGELADA son rutas relativas a scripts/ (RAIZ / nombre y filas R7)"
+
+[[literal]]
+archivo = "scripts/tests/test_recibo_un_lector.py"
+literal = "dream.py"
+forma = "ruta"
+motivo = "FICHEROS y CONGELADA son rutas relativas a scripts/ (RAIZ / nombre y filas R7)"
+
+[[literal]]
+archivo = "scripts/tests/test_recibos_vigentes.py"
+literal = "comparar_harness.py"
+forma = "ruta"
+motivo = "FICHEROS arma RAIZ / r; tras el move el fuente esta en observe/compare_harness.py"
+
+[[literal]]
+archivo = "scripts/tests/test_registros.py"
+literal = "observa_devs.py"
+forma = "ruta"
+motivo = "productor se abre con os.path.join(HERE, '..', productor); el puente no tiene el literal 'ts'"
+
+[[literal]]
+archivo = "scripts/tests/test_vivos_un_conteo.py"
+literal = "pulso.py"
+forma = "ruta"
+motivo = "nombre se usa en RAIZ / 'scripts' / nombre para leer el fuente"
+
+[[literal]]
+archivo = "scripts/tests/unit/cli/test_relay_despacho_directo.py"
+literal = "dream.py"
+forma = "conservar"
+motivo = "leidos guarda self.name (basename) del .py leido bajo SCRIPTS; el puente scripts/dream.py sigue ahi con ese nombre"
+
+[[literal]]
+archivo = "scripts/tests/unit/dist/test_skill_al_dia.py"
+literal = "dream.py"
+forma = "conservar"
+motivo = "el git falso del fixture nombra dream.py; el assertNotIn debe cuadrar con ese dato congelado"
+
+[[literal]]
+archivo = "scripts/tests/unit/dist/test_skill_al_dia_2.py"
+literal = "dream.py"
+forma = "conservar"
+motivo = "el git falso del fixture nombra dream.py; el assertNotIn debe cuadrar con ese dato congelado"
+
+# ---------------------------------------------------------------------------
+# D2 - cadenas que CONTIENEN una ruta vieja sin ser iguales: se conservan
+# porque son datos/fixtures, no codigo que el codemod pueda reescribir.
+# ---------------------------------------------------------------------------
+
+[[literal]]
+archivo = "scripts/tests/integration/core/test_guard.py"
+literal = "python3 scripts/medir.py 2>&1 | tail"
+forma = "conservar"
+motivo = "comando de ejemplo en la tabla de permitidos del guard; el puente scripts/medir.py sigue existiendo"
+
+[[literal]]
+archivo = "scripts/tests/test_dream.py"
+literal = '''2026-11-19T01:57:26.138Z ses_frag_t "python3 -c " t = open('scripts/dream.py').read() resto( segundo-plano'''
+forma = "conservar"
+motivo = "fila de log historica congelada como fixture; la ruta es dato dentro del string, no codigo"
+
+[[literal]]
+archivo = "scripts/tests/test_frontera.py"
+literal = '''R1 scripts/x.py:adapters  # NUCLEO-MODULO-UNICO
+R5 scripts/dream.py:1384  # CORTE
+'''
+forma = "conservar"
+motivo = "fixture de frontera.crece: filas de ejemplo autocontenidas, no la frontera.txt real"
+
+[[literal]]
+archivo = "scripts/tests/test_frontera.py"
+literal = '''R1 scripts/x.py:adapters  # NUCLEO-MODULO-UNICO
+R5 scripts/dream.py:1200  # CORTE
+'''
+forma = "conservar"
+motivo = "fixture de frontera.crece con tope achicado: filas de ejemplo, no la frontera.txt real"
+
+# ---------------------------------------------------------------------------
+# D5 - casos marcados por deteccion que quedan IGUALES (son datos, no el
+# modulo estado/pulso): se revisan y se dejan sin cambio.
+# ---------------------------------------------------------------------------
+
+[[revisado]]
+archivo = "scripts/cli/dev_worktree.py"
+regla = "D5"
+motivo = "'estado' es la clave del dict corto (normaliza 'status'), no el modulo estado; el alias no la toca"
+
+[[revisado]]
+archivo = "scripts/despliegue.py"
+regla = "D5"
+motivo = "'estado' compara el nombre de la accion del CLI, no el modulo estado; el alias no la toca"
+
+[[revisado]]
+archivo = "scripts/gate_cola.py"
+regla = "D5"
+motivo = "'estado' es la clase de aviso elegida por el tipo de pedido, no el modulo estado; el alias no la toca"
+
+[[revisado]]
+archivo = "scripts/tests/test_pulso_relojes.py"
+regla = "D5"
+motivo = "'pulso' es el nombre del reloj en foto['relojes'], no el modulo pulso; el valor sigue vigente con el puente"
+
+# ---------------------------------------------------------------------------
+# main nuevo (FRONTERA-MOVIDOS, PR #817): test_frontera_movidos.py trae
+# fixtures congelados que describen el diff viejo->nuevo. Se conservan: el
+# codemod no debe reescribir la ruta vieja dentro de un fixture de renombre.
+# ---------------------------------------------------------------------------
+
+[[literal]]
+archivo = "scripts/tests/test_frontera_movidos.py"
+literal = """M\tscripts/dream.py\nA\tscripts/observe/dream.py\nA\tscripts/otro.py"""
+forma = "conservar"
+motivo = "fixture de renames_de_movidos: diff congelado viejo->nuevo, no la ruta real del modulo"
+
+[[literal]]
+archivo = "scripts/tests/test_frontera_movidos.py"
+literal = "R5 scripts/dream.py:1384  # CORTE\n"
+forma = "conservar"
+motivo = "fixture de renombrar_deuda: fila vieja de ejemplo, se conserva para probar que la fila movida no crece"
+
+[[literal]]
+archivo = "scripts/tests/test_frontera_movidos.py"
+literal = "scripts/dream.py"
+contexto = '{"scripts/dream.py":'
+forma = "conservar"
+motivo = "clave del dict esperado por renames_de_movidos: es la ruta vieja del fixture, no una ruta a reescribir"
