@@ -6,8 +6,10 @@ memo explícito cada ámbito vuelve a consultar la forja y cada `estado` relee
 recibos: el test es rojo en main. Sin sesión ni capturas: todo con dobles.
 """
 import datetime
+import hashlib
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -170,6 +172,48 @@ class LecturasLanzablesTest(unittest.TestCase):
         self.assertLessEqual(c["gate_cola"], 4, c)
         self.assertLessEqual(c["filas_status"], 4, c)
         self.assertEqual(c["diffs_repetidos"], 0, c)
+
+    def test_diff_una_vez_por_par_de_shas_aun_entre_refrescos(self):
+        memo_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, memo_dir, ignore_errors=True)
+        pares = Counter()
+        real_run = subprocess.run
+
+        def git_falso(args, **kw):
+            if args and args[0] == "git":
+                cmd = args[3] if len(args) > 3 else ""
+                if cmd == "rev-parse":
+                    rama = args[5] if len(args) > 5 else "?"
+                    sha = hashlib.sha256(rama.encode()).hexdigest()
+                    return CompletedProcess(args, 0, sha + "\n", "")
+                if cmd == "diff":
+                    base, _, punta = args[-1].partition("...")
+                    if base == BASE and punta:
+                        pares[args[-1]] += 1
+                return CompletedProcess(args, 0, "", "")
+            return real_run(args, **kw)
+
+        def ruta_memo(clave):
+            digesto = hashlib.sha256(json.dumps(clave, sort_keys=True).encode()).hexdigest()
+            return os.path.join(memo_dir, digesto[:24] + ".json")
+
+        parches = [
+            mock.patch.object(lanzables, "_ruta_diff_memo", ruta_memo),
+            mock.patch.object(pr_watch, "_gh", return_value="[]"),
+            mock.patch.object(proyectos, "gestiones",
+                              return_value=[self.gestion, self.otra]),
+            mock.patch.object(cierra_trailer, "repo_de",
+                              return_value=self.proyecto),
+            mock.patch("subprocess.run", side_effect=git_falso),
+        ]
+        from contextlib import ExitStack
+        with ExitStack() as pila:
+            for parche in parches:
+                pila.enter_context(parche)
+            pulso.foto(self.gestion, ahora=AHORA)
+            pulso.foto(self.gestion, ahora=AHORA)
+        self.assertEqual(len(pares), N, dict(pares))
+        self.assertTrue(all(n == 1 for n in pares.values()), dict(pares))
 
 
 if __name__ == "__main__":

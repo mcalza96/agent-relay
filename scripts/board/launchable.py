@@ -18,11 +18,13 @@ from __future__ import annotations
 import datetime
 import fnmatch
 import glob
+import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 
 import umbrales
 from core import receipt_contract
@@ -268,29 +270,75 @@ def _diff_linea(linea: dict) -> set[str]:
     return {_ruta_relativa("", l, linea["project"]) for l in r.stdout.splitlines() if l.strip()}
 
 
+def _sha_rama(repo: str, rama: str) -> str | None:
+    """Punta de la rama como sha: el diff entre dos commits es inmutable."""
+    try:
+        r = subprocess.run(["git", "-C", repo, "rev-parse", "--verify", f"{rama}^{{commit}}"],
+                           capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None
+
+
+def _ruta_diff_memo(clave: tuple) -> str:
+    digesto = hashlib.sha256(json.dumps(clave, sort_keys=True).encode()).hexdigest()
+    return os.path.join(tempfile.gettempdir(), "agent-relay-diff-memo", digesto[:24] + ".json")
+
+
+def _diff_guardado(clave: tuple, consultar) -> set[str]:
+    """Memo en disco por par de shas; sin git fallido se guarda la foto del diff."""
+    path = _ruta_diff_memo(clave)
+    try:
+        with open(path, encoding="utf-8") as f:
+            return set(json.load(f))
+    except (OSError, ValueError, TypeError):
+        pass
+    archivos = consultar()
+    if archivos is not None:
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(sorted(archivos), f)
+        except OSError:
+            pass
+    return archivos if archivos is not None else set()
+
+
 def _diff_pedido(entry: dict, gestion: str) -> set[str]:
-    """Diff vivo del pedido: `base...rama` más su worktree (`git status --porcelain`)."""
+    """Diff del pedido: `base...rama` (memo por par de shas) + `git status` del worktree."""
     repo = entry.get("project")
     if not repo:
         return set()
-    comandos = []
-    if entry.get("base") and entry.get("branch"):
-        comandos.append(["-C", repo, "diff", "--name-only", "--no-renames",
-                         f"{entry['base']}...{entry['branch']}"])
-    if entry.get("directory"):
-        comandos.append(["-C", entry["directory"], "status", "--porcelain"])
     archivos = set()
-    for i, args in enumerate(comandos):
+    if entry.get("base") and entry.get("branch"):
+        base = entry["base"]
+        rama = _sha_rama(repo, entry["branch"]) or entry["branch"]
+        clave = (os.path.realpath(repo), base, rama)
+
+        def consultar():
+            try:
+                r = subprocess.run(["git", "-C", repo, "diff", "--name-only", "--no-renames",
+                                    f"{base}...{rama}"], capture_output=True, text=True, timeout=20)
+            except (OSError, subprocess.SubprocessError):
+                return None
+            if r.returncode != 0:
+                return None
+            return {linea.split(" -> ")[-1].strip().strip('"')
+                    for linea in r.stdout.splitlines() if linea.strip()}
+
+        archivos |= {_ruta_relativa(gestion, ruta, repo)
+                     for ruta in _diff_guardado(clave, consultar) if ruta}
+    if entry.get("directory"):
         try:
-            r = subprocess.run(["git", *args], capture_output=True, text=True, timeout=20)
+            r = subprocess.run(["git", "-C", entry["directory"], "status", "--porcelain"],
+                               capture_output=True, text=True, timeout=20)
         except (OSError, subprocess.SubprocessError):
-            continue
-        if r.returncode != 0:
-            continue
-        for linea in r.stdout.splitlines():
-            ruta = (linea[3:] if i else linea).split(" -> ")[-1].strip().strip('"')
-            if ruta:
-                archivos.add(_ruta_relativa(gestion, ruta, repo))
+            return archivos
+        if r.returncode == 0:
+            for linea in r.stdout.splitlines():
+                ruta = linea[3:].split(" -> ")[-1].strip().strip('"')
+                if ruta:
+                    archivos.add(_ruta_relativa(gestion, ruta, repo))
     return archivos
 
 
