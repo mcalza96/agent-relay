@@ -1,7 +1,7 @@
 """Preguntas al dueño: entrega al asistente, alarma y modo asistente.
 
-ASISTENTE-DUENO (dueño 2026-11-23): una sola fuente para el buzón del
-asistente (`asistente_dueno` en .scrum.toml, default el rol técnico); la etiqueta
+ASISTENTE-DUENO (dueño 2026-11-23, afinado 2026-11-27): una sola fuente para el
+buzón del asistente (`asistente_dueno` en .scrum.toml, default el rol PO); la etiqueta
 `[al-dueño]` llega siempre a ese buzón; `check` le avisa pasado
 `al_dueno_min` (10) sin `[decisión-dueño]` que cite; y su despertar entrega
 la instrucción del canal directo. Núcleo puro: stdlib más
@@ -69,14 +69,21 @@ def cita_pr_mergeada(texto: str | None, mergeadas: set[int]) -> bool:
 
 
 def asistente(root: str) -> str:
-    """Buzón del asistente del dueño: `asistente_dueno` en .scrum.toml, o el rol técnico.
+    """Buzón del asistente del dueño: `asistente_dueno`, o el buzón del rol PO.
 
     Una sola fuente. Se busca la clave subiendo desde el buzón y luego en
     el cwd (el checkout desde donde corre el comando); la primera que la
-    declare gana. Sin la clave, resuelve `roles.tecnica(root)`.
+    declare gana. Sin la clave manda el `[roles.po].buzon` declarado más
+    cercano; si ninguna config lo declara, se mantiene el buzón compartido
+    histórico (el de la instalación actual, donde po y técnica coinciden).
+
+    Decisión del dueño (2026-11-27): al separar el buzón técnico, los
+    `[al-dueño]` siguen en el asistente del dueño. Antes se caía en
+    `roles.tecnica(root)` y se habrían ido a la sesión técnica. Sin PO
+    resoluble falla cerrado: nunca se inventa un buzón.
     """
+    candidatos = []
     if gestion is not None:
-        candidatos = []
         d = os.path.abspath(root)
         while True:
             candidatos.append(d)
@@ -94,7 +101,22 @@ def asistente(root: str) -> str:
                 continue
             if valor:
                 return valor
-    return roles.tecnica(root)
+        # Sin clave: solo un `buzon` DECLARADO para po cuenta; las config que
+        # nombran el rol sin buzón (p. ej. la del repo) no inventan destino.
+        for cand in candidatos:
+            try:
+                entrada = roles.config(cand)["roles"].get("po") or {}
+            except Exception:
+                continue
+            if entrada.get("buzon"):
+                return entrada["buzon"]
+    buzon = roles.po()
+    if not buzon:
+        raise ValueError("sin buzón declarado para el rol po: el asistente del dueño no se inventa")
+    # Ninguna config declaró buzones: `roles.po()` da el nombre abstracto del
+    # rol. El asistente sigue en el buzón compartido de siempre (el de la
+    # instalación actual, donde po y técnica coinciden), no en el del rol.
+    return roles.buzon_historico()
 
 
 def instruccion(root: str, pm: str, noleidos: list) -> str | None:

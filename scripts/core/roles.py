@@ -215,8 +215,46 @@ def es_pm(buzon: str | None, base: str | os.PathLike | None = None) -> bool:
     Predicado único (origen: `pm_sessions.managed`). Sustituye a los
     `startswith("PM-")` repetidos; `publicar`, `vigilar`, `relay`,
     `archivo_sesiones`, `pm_sessions` y el wake lo consultan aquí.
+
+    Un buzón `tecnica` propio NO es PM: no lanza ni recibe tickets. Para
+    despertar/fijar sesiones de roles con sesión usa `es_buzon_gestionado`.
     """
     return bool(buzon) and (buzon == po(base) or buzon.startswith("PM-"))
+
+
+# Roles que tienen sesión principal gestionada. Un buzón declarado para uno de
+# estos roles se despierta, recibe `skill_al_dia` y entra en el reparto de
+# clases, sin por eso ser PM (no lanza ni recibe tickets).
+ROLES_CON_SESION = frozenset({"po", "tecnica"})
+
+
+def es_buzon_gestionado(buzon: str | None, base: str | os.PathLike | None = None) -> bool:
+    """¿Tiene `buzon` una sesión gestionada: rol con sesión o línea `PM-`?
+
+    Punto único para `pm_sessions.managed`. `es_pm` NO cambia de significado:
+    un buzón técnico propio cuenta aquí (se despierta) pero sigue sin ser PM.
+    Además del PO y las líneas `PM-` (que ya cubre `es_pm`), solo cuenta el
+    buzón DECLARADO para un rol con sesión: los defaults históricos no crean
+    sesiones (sin config, `tecnica()` devuelve el buzón viejo aunque nadie lo
+    haya declarado).
+    """
+    if not buzon:
+        return False
+    if es_pm(buzon, base):
+        return True
+    roles = config(base)["roles"]
+    return any((roles.get(rol) or {}).get("buzon") == buzon
+               for rol in ROLES_CON_SESION)
+
+
+def buzon_historico() -> str:
+    """Buzón compartido por `po` y `tecnica` antes de separar los buzones.
+
+    Lo usa el default del asistente cuando ninguna config declara buzones:
+    en la instalación actual ambos roles siguen ahí, así que el asistente
+    no cambia de destino. No es un buzón inventado: es el que ya regía.
+    """
+    return BUZON_TECNICO_HISTORICO
 
 
 def roles_de_buzon(buzon: str, base: str | os.PathLike | None = None) -> frozenset[str]:

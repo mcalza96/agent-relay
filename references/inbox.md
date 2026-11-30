@@ -90,7 +90,9 @@ It moves and never deletes; whoever commits a `STATUS.md` or focus file commits 
 - `[al-dueño]` is always delivered to the assistant's mailbox, like
   `[decisión-dueño]`: the assistant asks and comes back with `[decisión-dueño]`.
 - The assistant's mailbox is `asistente_dueno = "<mailbox>"` in `.scrum.toml`,
-  read as the other keys; without it the default is `claude`, so nothing breaks.
+  read as the other keys; without it the default is the buzón declared for the
+  `po` role (`claude` in today's config), so nothing breaks. The code never
+  falls back to the technical buzón.
 - `check` warns the assistant when an `[al-dueño]` goes more than 10 min
   (`al_dueno_min` in `umbrales.json`) without a `[decisión-dueño]` citing its
   M-NNN. One notice per message.
@@ -98,6 +100,40 @@ It moves and never deletes; whoever commits a `STATUS.md` or focus file commits 
   instruction: take the question to the owner now through its harness direct
   channel, with the M-NNN and the options. The core only sets the priority and
   the text; the concrete channel is set by the assistant's harness adapter.
+
+## Buzón técnico propio (TECNICA-BUZON-PROPIO)
+
+El dueño separó solo las PR sin UI: las firma la sesión técnica sola; las PR con
+UI siguen con doble firma; el asistente del dueño sigue siendo el buzón del PO.
+
+- Se declara en la config de la **gestión**, junto a los otros buzones de rol:
+
+  ```toml
+  [roles.po]
+  buzon = "claude"
+  [roles.tecnica]
+  buzon = "tecnica"
+  ```
+
+  Sin declarar `tecnica` rige el buzón histórico (`claude`): la config de hoy no
+  cambia. El harness/modelo de la sesión técnica se declara en la config del
+  proyecto (`[roles.tecnica]`), como hasta ahora; el núcleo no nombra harness ni
+  modelo.
+- Un buzón declarado para un rol con sesión (`po`, `tecnica`) cuenta como
+  gestionado (`pm_sessions.managed` → `roles.es_buzon_gestionado`): se despierta,
+  recibe `skill_al_dia` y participa en el reparto por clase. `roles.es_pm` NO
+  cambia de significado: un buzón técnico no es PM, no lanza ni recibe tickets.
+- `ruteo.enviar` con clase `firma` entrega a los buzones de
+  `aprobaciones.politica`: sin UI solo a `tecnica`; con UI a `po` y `tecnica`.
+  La constancia al PO sin UI es clase `estado` (`consultable`): no escribe fila
+  en su buzón ni lo despierta.
+- Línea base antes/después del paso operativo, solo lectura:
+  `relay medir rojos-post-merge <gestion> --desde AAAA-MM-DD [--hasta AAAA-MM-DD]`.
+  Cuenta por día las PRs con firma, cuántas con UI y sin UI (según quién firmó) y
+  los gates con `rojo_heredado`. Más de 1 rojo heredado atribuible a una firma
+  solo técnica en 7 días hace volver a la doble firma (decisión del dueño).
+- El paso operativo (declarar `tecnica = "<buzón>"` y levantar la sesión) lo hace
+  el PO después del merge; el dev no toca la gestión.
 
 ## Devs and PMs never ask the human with a question tool
 
