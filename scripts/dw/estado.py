@@ -218,17 +218,20 @@ class MemoLectura:
                     ["git", "-C", ck, "for-each-ref",
                      "--format=%(refname:short) %(objectname)", "refs/heads/"],
                     capture_output=True, text=True)
+                if done.returncode:  # git no leyó el repo: no es un barrido vacío
+                    raise OSError(done.stderr or "for-each-ref falló")
                 ramas = {}
-                if done.returncode == 0:
-                    for linea in done.stdout.splitlines():
-                        rama, _, head = linea.partition(" ")
-                        if rama and head:
-                            ramas[rama] = head
+                for linea in done.stdout.splitlines():
+                    rama, _, head = linea.partition(" ")
+                    if rama and head:
+                        ramas[rama] = head
                 done = subprocess.run(
                     ["git", "-C", ck, "for-each-ref", "--format=%(refname:short)",
                      "--merged=" + refmain.REF, "refs/heads/"],
                     capture_output=True, text=True)
-                mergeadas = set(done.stdout.split()) if done.returncode == 0 else set()
+                if done.returncode:  # sin merged fiable tampoco hay veredicto propio
+                    raise OSError(done.stderr or "for-each-ref --merged falló")
+                mergeadas = set(done.stdout.split())
                 lote = (ramas, mergeadas, sha)
             except Exception:
                 lote = None
