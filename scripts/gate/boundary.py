@@ -500,6 +500,9 @@ def violaciones(raiz: Path | str) -> set[tuple[str, str, str]]:
 
 # `parse_deuda` se reexporta desde core.records (CORTE-CAPAS-BOARD): el parseo
 # de `frontera.txt` es una lectura pura y no necesita la capa del gate.
+# Formato de cada entrada (la regex canónica vive en core.records):
+#   ^(R[0-6]|R7|T[1-4])\s+(\S+)\s+#\s*(\S+)\s*$
+# El test de base común clona esta fuente para derivar la regla con y sin T1.
 
 
 def formatear_deuda(deuda: dict[tuple[str, str, str], str]) -> str:
