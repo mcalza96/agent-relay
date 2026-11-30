@@ -141,6 +141,8 @@ class BuzonAnidadoTest(Base):
                                return_value=[(1, {"id": "R-1", "project": str(self.G),
                                                   "status": "open"}, "")]), \
              mock.patch.object(motor, "encendido", return_value=True), \
+             mock.patch.object(relay, "invoca_consumidor",
+                               side_effect=lambda mod, *args: ["python3", "relay.py", mod, *args]), \
              mock.patch.object(consumidor.subprocess, "Popen", side_effect=popen):
             root = gate_cola._leer(str(self.G))[0]["root"]
             with pm_sessions.locked(root):
@@ -148,9 +150,10 @@ class BuzonAnidadoTest(Base):
             motor.despertar(root)
             inbox.send(root, "PM-x", "gate-cola", "[encargo] merge T integrado",
                        clase="estado")
-        self.assertEqual(hijos, [
-            ("motor", [self.raiz], self.raiz),
-            ("despertar", [self.raiz, "PM-x"], self.raiz)])
+        # MERGE-OK-SILENCIOSO: el aviso de merge ok va en `resultado`/`estado`
+        # (modo silencioso/consultable), así que ya no suelta el evento `despertar`.
+        # El hijo `motor` sigue: lo pide el recibo abierto, no el aviso del gate.
+        self.assertEqual(hijos, [("motor", [self.raiz], self.raiz)])
         self.assertFalse((self.buzon / "inbox").exists())
         self.assertEqual([p for p in self.buzon.iterdir()
                           if p.is_dir() and (p / ".consumidores").exists()], [])

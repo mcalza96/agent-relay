@@ -51,6 +51,15 @@ def modo_de(clase: str) -> str:
     return TABLA[clase][1]
 
 
+def despierta_por_modo(clase: str | None) -> bool:
+    """Única regla de despertar para remitentes de sistema: el modo de la clase.
+
+    La etiqueta no interviene. Una clase sin fila en la tabla no despierta
+    (fail-closed): el emisor debe declarar una clase conocida para abrir un turno.
+    """
+    return clase in TABLA and modo_de(clase) == "buzon-despierta"
+
+
 def _etiqueta(texto: str) -> str:
     m = _ETIQUETA.match(texto or "")
     return m.group(1).lower() if m else ""

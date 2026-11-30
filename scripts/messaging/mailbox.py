@@ -68,10 +68,10 @@ DESPIERTAN = frozenset("encargo|decisión-dueño|al-dueño|bloqueo|listo|técnic
 INFORMATIVAS = frozenset("aviso|respuesta|reporte".split("|"))
 
 
-def despierta(texto: str) -> bool:
-    """¿Despierta? Una etiqueta nueva sí: nunca detiene el flujo."""
-    m = ETIQUETA_RE.match(texto or "")
-    et = m.group(1).lower() if m else ""
+def despierta(texto: str, sender: str = "", clase: str | None = None) -> bool:
+    """SISTEMA: modo de la clase; humanos y PO: la etiqueta de siempre."""
+    if sender in SISTEMA: return ruteo.despierta_por_modo(clase or ruteo.clase_de(texto))
+    et = (m.group(1).lower() if (m := ETIQUETA_RE.match(texto or "")) else "")
     return et in DESPIERTAN or et not in INFORMATIVAS or bool(_aviso_imperativo(texto))
 
 
@@ -267,7 +267,7 @@ def send(root: str, to: str, sender: str, text: str, when: str | None = None,
 
     mid = _locked_update(path_of(root, to), change)
     # Solo lo que pide acción despierta; aviso_wake lleva los informativos después.
-    if despierta(text):
+    if despierta(text, sender, clase):
         proyectos.suelto("despertar", root, to)  # DESPERTAR-POR-EVENTO: sin esperar a nadie
     # ASISTENTE-DUENO: [decisión-dueño] y [al-dueño] llegan SIEMPRE al asistente.
     asis = al_dueno.asistente(root)
@@ -1295,7 +1295,7 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
         sha = re.search(r"entrega ([0-9a-f]{12}) sin integrar", texto)
         clave += f":{sha.group(1) if sha else 'vacía'}"  # M-775: otra entrega, otro atasco
         if not any(clave in m.text for m in messages(root, pm)):
-            ruteo.enviar(root, "resultado", "check", f"[encargo] {texto} [{clave}]", pm=pm)
+            ruteo.enviar(root, "tecnico", "check", f"[encargo] {texto} [{clave}]", pm=pm)
     lineas = oportunidades_lineas(items, quietas)
     flags: list[str] = list(flags_q)
     opo = estado.setdefault("oportunidades", {})
