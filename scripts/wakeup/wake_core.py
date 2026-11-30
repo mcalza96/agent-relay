@@ -24,8 +24,17 @@ import contextlib
 import datetime
 import fcntl
 import os
+import re
+
+import umbrales  # configuración del proyecto, no un harness (WAKE-AGRUPADO)
 
 FORMATO = "%Y-%m-%d %H:%M %z"
+
+# WAKE-AGRUPADO: estas etiquetas pueden esperar al siguiente despertar si el
+# buzón despertó hace menos de `ventana_wake_s`. Todo lo demás abre turno al
+# tiro, como hoy. El umbral vive en `umbrales`, no aquí.
+AGRUPABLES = frozenset({"aviso", "oportunidades"})
+_ETIQUETA = re.compile(r"^\[([^\]]+)\]")
 
 # Tope anti-cuelgue del bucle (DESPERTAR-SIN-ESPERA rework M-85): si los
 # dobles o el log no avanzan, el bucle entregaria en infinito con memoria y
@@ -81,6 +90,42 @@ def no_despertable_anunciado(root: str, pm: str, sid: str) -> bool:
     except FileNotFoundError:
         pass
     return False
+
+
+def etiqueta_de(texto: str) -> str:
+    """Etiqueta `[…]` de un mensaje; '' si no trae (WAKE-AGRUPADO)."""
+    m = _ETIQUETA.match(texto or "")
+    return m.group(1).lower() if m else ""
+
+
+def ultimo_despertar(root: str, pm: str) -> float | None:
+    """Epoch del último `woke` de este buzón en `.wakes.log`, o None.
+
+    Solo el log, igual que `ids_anunciados`: sin archivo de estado nuevo y sin
+    leer el transcript del harness. Otras decisiones (`busy`, `skipped`,
+    `agrupado`) no cuentan como despertar.
+    """
+    ultimo = None
+    try:
+        with open(ruta_log(root), encoding="utf-8") as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) > 6 and parts[3] == pm and parts[4] == "woke":
+                    try:
+                        ts = datetime.datetime.strptime(
+                            " ".join(parts[:3]), FORMATO).timestamp()
+                    except ValueError:
+                        continue
+                    if ultimo is None or ts > ultimo:
+                        ultimo = ts
+    except FileNotFoundError:
+        pass
+    return ultimo
+
+
+def es_agrupable(mensaje) -> bool:
+    """¿Este mensaje puede esperar al siguiente despertar? (WAKE-AGRUPADO)"""
+    return etiqueta_de(getattr(mensaje, "text", "") or "") in AGRUPABLES
 
 
 @contextlib.contextmanager
@@ -150,6 +195,21 @@ def bucle_despertar(root: str, pm: str, *,
         nuevos = [m for m in msgs if m.id not in anunciados(sid)]
         if not nuevos:
             return "nothing new unread"
+        # WAKE-AGRUPADO: solo si TODO lo nuevo es agrupable y el buzón despertó
+        # hace menos de la ventana. Los mensajes quedan sin leer y el próximo
+        # despertar los lleva juntos (ids = [m.id for m in no_leidos()]).
+        if all(es_agrupable(m) for m in nuevos):
+            try:
+                ventana = float(umbrales.leer(root).get("ventana_wake_s", 0))
+            except Exception:
+                ventana = 0
+            ultimo = ultimo_despertar(root, pm)
+            if ventana > 0 and ultimo is not None:
+                ahora = datetime.datetime.now().astimezone().timestamp()
+                if ahora - ultimo < ventana:
+                    what = f"agrupado: {sid} espera {' '.join(m.id for m in nuevos)}"
+                    registrar_decision(what)
+                    return what
         if ocupada(sid):
             what = f"busy: {sid}"
             registrar_decision(what)
