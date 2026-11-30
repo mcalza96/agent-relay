@@ -10,6 +10,7 @@ import datetime
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -24,6 +25,7 @@ import inbox  # noqa: E402
 from sweep import machine_sweep  # noqa: E402
 import pr_watch  # noqa: E402
 import umbrales  # noqa: E402
+from core import projects  # noqa: E402
 from core import reposo  # noqa: E402
 from messaging import reposo_macos  # noqa: E402
 
@@ -62,6 +64,7 @@ class ReposoBase(unittest.TestCase):
             encoding="utf-8")
         self.addCleanup(setattr, reposo, "FUENTE", reposo.FUENTE)
         self.addCleanup(setattr, reposo_macos, "_MEMO", reposo_macos._MEMO)
+        self.addCleanup(setattr, reposo_macos, "_RUTA_CACHE", reposo_macos._RUTA_CACHE)
         reposo.FUENTE = None
         reposo_macos._MEMO = None
 
@@ -300,6 +303,70 @@ class RelojGateTest(ReposoBase):
             texto = gate_status.linea_estado(str(self.gestion), pedido)
         self.assertIn("corriendo hace 5 s", texto)
         self.assertNotIn("corriendo hace 60 s", texto)
+
+
+class WaketimeCacheTest(ReposoBase):
+    """R5: `sysctl kern.waketime` decide cuándo se vuelve a correr `pmset`."""
+
+    WAKETIME = "{ sec = 1796074742, usec = 245094 } Mon Nov 30 18:39:02 2026\n"
+    LOG_VIEJO = (
+        "2026-11-01 10:00:00 -0300 Sleep               \t"
+        "Entering Sleep state due to 'Clamshell Sleep':TCPKeepAlive=active 3600 secs\n"
+        "2026-11-01 11:00:00 -0300 Wake                \t"
+        "Wake from Deep Idle [CDNVA] : due to lid SMC.OutboxNotEmpty\n"
+    )
+
+    def _correr(self, llamadas, falla_sysctl=False):
+        def correr(argv, **_kwargs):
+            if argv[0] == "sysctl":
+                llamadas["sysctl"] += 1
+                if falla_sysctl:
+                    raise OSError("sysctl no disponible")
+                return subprocess.CompletedProcess(argv, 0, self.WAKETIME, b"")
+            if argv[0] == "pmset":
+                llamadas["pmset"] += 1
+                return subprocess.CompletedProcess(
+                    argv, 0, self.LOG_VIEJO + LOG_MACOS, b"")
+            raise AssertionError(f"proceso inesperado: {argv}")
+        return correr
+
+    def _ventana(self):
+        desde = datetime.datetime(
+            2026, 11, 30, 17, 30, tzinfo=datetime.timezone(datetime.timedelta(hours=-3)))
+        return desde, desde + datetime.timedelta(minutes=60)
+
+    def test_dos_pasadas_sin_despertar_no_corre_pmset_en_la_segunda(self):
+        """R5 punto 4: con el mismo waketime, la segunda pasada no llama a `pmset`."""
+        llamadas = {"sysctl": 0, "pmset": 0}
+        desde, hasta = self._ventana()
+        with patch.object(projects, "gestiones", return_value=[str(self.gestion)]), \
+                patch.object(reposo_macos.subprocess, "run",
+                             side_effect=self._correr(llamadas)):
+            reposo_macos.instalar()  # pasada 1: sin JSON, corre pmset y lo guarda
+            self.assertEqual(reposo.minutos_despierto(desde, hasta), 0.0)
+            self.assertEqual(llamadas, {"sysctl": 1, "pmset": 1})
+
+            guardado = json.loads(
+                (self.gestion / ".sesiones" / "reposo.json").read_text(encoding="utf-8"))
+            self.assertEqual(guardado["waketime"], "1796074742")
+            self.assertEqual(len(guardado["intervalos"]), 1)  # el de 11-01 quedó fuera
+
+            reposo_macos.instalar()  # pasada 2: mismo waketime
+            self.assertEqual(reposo.minutos_despierto(desde, hasta), 0.0)
+            self.assertEqual(llamadas["pmset"], 1)  # cero pmset en la segunda
+            self.assertEqual(llamadas["sysctl"], 2)
+
+    def test_sin_sysctl_corre_pmset_como_antes(self):
+        """R5 punto 3: si falla `sysctl`, se cae a `pmset` como en R3."""
+        llamadas = {"sysctl": 0, "pmset": 0}
+        desde, hasta = self._ventana()
+        with patch.object(projects, "gestiones", return_value=[str(self.gestion)]), \
+                patch.object(reposo_macos.subprocess, "run",
+                             side_effect=self._correr(llamadas, falla_sysctl=True)):
+            reposo_macos.instalar()
+            self.assertEqual(reposo.minutos_despierto(desde, hasta), 0.0)
+            self.assertEqual(llamadas, {"sysctl": 1, "pmset": 1})
+            self.assertFalse((self.gestion / ".sesiones" / "reposo.json").exists())
 
 
 if __name__ == "__main__":
