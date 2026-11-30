@@ -1,0 +1,68 @@
+"""REGISTRAR-SESION-TEXTO: `registrar --sesion` guarda el id entero.
+
+Unitario: gestión y repo temporales, sin git ni subprocesos. El turno se dobla:
+lo que importa es el valor que cmd_registrar pasa al registro de sesiones.
+"""
+import contextlib
+import io
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import archivo_sesiones  # noqa: E402
+import relay  # noqa: E402
+
+_ROLES = ('[roles.po]\nbuzon = "PO"\n'
+          '[roles.tecnica]\nbuzon = "claude"\n')
+
+
+class RegistrarSesionTextoTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name)
+        self.repo = self.base / "repo"
+        self.gestion = self.base / "gestion"
+        (self.repo / ".agent-relay").mkdir(parents=True)
+        (self.gestion / "inbox").mkdir(parents=True)
+        (self.repo / ".scrum.toml").write_text(
+            f'gestion = "{self.gestion}"\ngate = "gate de prueba"\n',
+            encoding="utf-8")
+        (self.repo / ".agent-relay" / "proyecto.toml").write_text(
+            _ROLES, encoding="utf-8")
+        relay.generar(self.repo)
+        parche = mock.patch.dict(os.environ, {"AGENT_RELAY_BUZON": "claude"},
+                                 clear=False)
+        parche.start()
+        self.addCleanup(parche.stop)
+
+    def registrar(self, argv, turno=None):
+        salida, error = io.StringIO(), io.StringIO()
+        with mock.patch.object(relay, "sesion_turno", return_value=turno), \
+             contextlib.redirect_stdout(salida), contextlib.redirect_stderr(error):
+            rc = relay.main(["registrar", "--rol", "dev", str(self.repo), *argv])
+        return rc, salida.getvalue(), error.getvalue()
+
+    def test_sesion_explicita_guarda_el_id_completo(self):
+        rc, _, error = self.registrar(["--sesion", "abc-123"])
+        self.assertEqual((rc, error), (0, ""))
+        filas = archivo_sesiones.registrados(self.gestion)
+        self.assertEqual(len(filas), 1)
+        self.assertEqual(filas[0]["sesion"], "abc-123")
+        self.assertIsNone(filas[0]["harness"])
+
+    def test_id_de_un_caracter_se_rechaza(self):
+        rc, _, error = self.registrar(["--sesion", "b"])
+        self.assertEqual(rc, 1)
+        self.assertIn("id de sesión de un solo carácter", error)
+        self.assertEqual(archivo_sesiones.registrados(self.gestion), [])
+
+    def test_sin_sesion_explicita_sigue_tomando_el_turno(self):
+        rc, _, error = self.registrar([], turno=("opencode", "ses-del-turno"))
+        self.assertEqual((rc, error), (0, ""))
+        filas = archivo_sesiones.registrados(self.gestion)
+        self.assertEqual(len(filas), 1)
+        self.assertEqual(filas[0]["sesion"], "ses-del-turno")
+        self.assertEqual(filas[0]["harness"], "opencode")
