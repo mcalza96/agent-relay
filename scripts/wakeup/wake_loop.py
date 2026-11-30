@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import datetime
 import fcntl
+import importlib
 import glob
 import json
 import os
@@ -31,6 +32,7 @@ import umbrales  # noqa: E402
 from core import main as refmain  # noqa: E402
 from core.lecturas import (_en_worktree, _tabla_cwd,  # noqa: E402  CORTE-CAPAS-MAILBOX: capa 0
                            procesos_en_worktree)
+from core import bridge as _bridge  # noqa: E402
 from dw import nucleo as dw_nucleo  # noqa: E402
 
 BLOQUEO_LOG = ".wake-bloqueos.log"
@@ -38,7 +40,6 @@ BLOQUEO_LOG = ".wake-bloqueos.log"
 VIGILANTE_LOG = ".vigilante-turnos.log"
 
 REAP_LOCK_NAME = "reap.lock"
-
 def log_path(root: str) -> str:
     return nucleo.ruta_log(root)
 
@@ -672,7 +673,8 @@ def contexto(root=None) -> dict:
     for nombre in ("proyectos", "focus", "pr_watch", "stale_worktrees", "vigilar",
                    "barrido", "despertar_nucleo", "lanzar", "tick_plazo"):
         try:
-            extra[nombre] = __import__(nombre)
+            destino = _bridge.destino_de(nombre) if nombre in _bridge.MODULES else nombre
+            extra[nombre] = importlib.import_module(destino)
         except (ImportError, ValueError):
             extra[nombre] = None
     extra["nucleo"] = sys.modules[__name__]  # este módulo ya está cargado

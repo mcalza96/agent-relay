@@ -26,7 +26,9 @@ from pathlib import Path
 from core import main as refmain
 from core.bridge import es_puente
 from core.layout import LAUNCHERS, MODULES
-from _mover_datos import Edicion, Hallazgo, Par, Plan, con_base as _con_base, escrituras as _escrituras
+from _mover_datos import (Edicion, Hallazgo, Par, Plan, Decisiones, _segmento,
+                          con_base as _con_base, escrituras as _escrituras)
+import _retiro
 
 PUENTE = "from core.bridge import alias; alias(__name__)\n"
 _ADAPTERS = "adap" + "ters"  # R1: el directorio no se nombra en esta capa
@@ -46,9 +48,6 @@ def _offsets(texto):
 
 def _linea_de(offs, inicio):
     return bisect.bisect_right(offs, inicio)
-
-def _segmento(texto, nodo):
-    return ast.get_source_segment(texto, nodo) or ast.unparse(nodo)
 
 def _dotted(nodo):
     """Nombre puntado de un atributo simple (`os.path.dirname`)."""
@@ -123,86 +122,6 @@ class Contexto:
 
     def linea_de(self, nodo):
         return nodo.lineno
-
-class Decisiones:
-    """Decisiones del manifiesto: literales y casos revisados."""
-
-    def __init__(self, crudo=None):
-        crudo = crudo or {}
-        self.literales = list(crudo.get("literal", []))
-        self.revisados = list(crudo.get("revisado", []))
-        self.usadas = set()
-        self.paquete = crudo.get("paquete")
-        self.ticket = crudo.get("ticket")
-
-    def literal(self, ctx, nodo, valor):
-        """Aplica un `[[literal]]` si calza; devuelve True si consumió el sitio."""
-        linea = ctx.linea_de(nodo)
-        texto_linea = ctx.texto.splitlines()[linea - 1]
-        for i, dec in enumerate(self.literales):
-            if dec.get("archivo") != ctx.ruta or valor != dec.get("literal"):
-                continue
-            if dec.get("contexto") and dec["contexto"] not in texto_linea:
-                continue
-            self.usadas.add(("literal", i))
-            forma = dec.get("forma")
-            if forma == "conservar":
-                return True
-            nuevo = _valor_decision(forma, valor, dec, ctx)
-            if nuevo is None:
-                ctx.pendientes.append(Hallazgo(ctx.ruta, linea, "D1",
-                                               f"decisión {forma!r} no resuelve {valor!r}"))
-                return True
-            segmento = _segmento(ctx.texto, nodo)
-            inicio = ctx.texto.find(segmento, ctx.offset(nodo))
-            if inicio < 0:
-                inicio, fin = ctx.offset(nodo), ctx.offset(nodo) + len(segmento)
-            else:
-                fin = inicio + len(segmento)
-            if re.match(r'(?i)[rbu]*["\']', segmento):
-                despues = f'"{nuevo}"'
-            else:
-                despues = nuevo  # parte de un f-string: no trae comillas
-            ctx.plan.ediciones.append(Edicion(ctx.ruta, ctx.linea_de(nodo), "D1",
-                                              f'"{valor}"', despues, inicio, fin))
-            return True
-        return False
-
-    def suprime(self, ctx, regla, fragmento):
-        for i, dec in enumerate(self.revisados):
-            if dec.get("archivo") != ctx.ruta or dec.get("regla") != regla:
-                continue
-            if dec.get("contexto") and dec["contexto"] not in fragmento:
-                continue
-            self.usadas.add(("revisado", i))
-            return True
-        return False
-
-    def muertas(self):
-        todas = {("literal", i) for i in range(len(self.literales))}
-        todas |= {("revisado", i) for i in range(len(self.revisados))}
-        return sorted(todas - self.usadas, key=str)
-
-def _valor_decision(forma, literal, dec, ctx):
-    """Valor nuevo de un `[[literal]]`: sin adivinar, solo desde la tabla."""
-    for par in ctx.pares:
-        vieja, nueva, viejo = par.vieja, par.nueva, par.viejo
-        cola = vieja.split("/")[-1]
-        prefijo = vieja[:-len(cola)]
-        if literal == cola:
-            return f"{ctx.tabla[viejo][0]}/{ctx.tabla[viejo][1]}.py" if forma == "ruta" \
-                else f'{ctx.tabla[viejo][1]}.py'
-        if literal == prefijo + cola:
-            objetivo = f"{ctx.tabla[viejo][0]}/{ctx.tabla[viejo][1]}.py"
-            return (prefijo + objetivo) if forma == "ruta" else \
-                (prefijo + f'{ctx.tabla[viejo][1]}.py' if prefijo else f'{ctx.tabla[viejo][1]}.py')
-    if forma == "ruta":
-        for par in ctx.pares:
-            for vieja in (par.vieja, par.vieja[len("scripts/"):]):
-                if vieja in literal:
-                    return literal.replace(vieja, par.nueva)
-    # Un literal que no es nombre de archivo de la tabla solo puede conservarse.
-    return None
 
 def _editar(ctx, nodo, regla, antes, despues, *, inicio=None, fin=None):
     if inicio is None:
@@ -897,13 +816,15 @@ def leer_arbol(raiz):
             textos[ruta.relative_to(raiz).as_posix()] = ruta.read_text(encoding="utf-8")
     return textos
 
-def aplicar(plan, raiz, *, git_mv=None):
+def aplicar(plan, raiz, *, git_mv=None, git_rm=None):
     """Escribe SOLO si el plan está limpio; devuelve False sin tocar nada."""
     if plan.codigo != 0:
         return False
     raiz = Path(raiz)
     mover = git_mv or (lambda v, n: subprocess.run(
         ["git", "-C", str(raiz), "mv", v, n], check=True, capture_output=True))
+    borrar = git_rm or (lambda r: subprocess.run(
+        ["git", "-C", str(raiz), "rm", "-q", "--", r], check=True, capture_output=True))
     modos = {}
     for vieja, nueva in plan.mv:
         modos[nueva] = stat.S_IMODE((raiz / vieja).stat().st_mode)
@@ -911,8 +832,9 @@ def aplicar(plan, raiz, *, git_mv=None):
         mover(vieja, nueva)
     destinos = {n for _, n in plan.mv}
     for ruta, texto in sorted(plan.textos.items()):
-        if ruta not in plan.editadas() and ruta not in plan.con_puente() \
-                and ruta not in destinos:
+        if ruta in plan.borrados or (ruta not in plan.editadas()
+                                     and ruta not in plan.con_puente()
+                                     and ruta not in destinos):
             continue
         destino = raiz / ruta
         if destino.exists() and destino.read_text(encoding="utf-8") == texto:
@@ -924,15 +846,32 @@ def aplicar(plan, raiz, *, git_mv=None):
     for vieja, nueva in plan.mv:
         if vieja in plan.con_puente():
             os.chmod(raiz / vieja, modos[nueva])
+    for ruta in plan.borrados:
+        borrar(ruta)
     return True
+
+def plan_retiro(textos, paquete=None, decisiones=None, tabla=None, launchers=None,
+                entradas=None, nombre_main=None):
+    """Plan del modo retiro: la misma interfaz pura que `planificar`."""
+    return _retiro.planificar_retiro(textos, paquete, decisiones, tabla,
+                                     launchers, entradas, nombre_main)
 
 def _cargar_manifiesto(ruta):
     try:
         datos = tomllib.loads(Path(ruta).read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError) as error:
         raise ValueError(f"manifiesto inválido: {error}") from error
-    if not isinstance(datos.get("paquete"), str) or not isinstance(datos.get("ticket"), str):
+    modo = datos.get("modo")
+    if modo not in (None, "mover", "retiro"):
+        raise ValueError(f"modo desconocido: {modo}")
+    if modo == "retiro":
+        if not isinstance(datos.get("ticket"), str):
+            raise ValueError("manifiesto inválido: falta 'ticket'")
+    elif not isinstance(datos.get("paquete"), str) \
+            or not isinstance(datos.get("ticket"), str):
         raise ValueError("manifiesto inválido: faltan 'paquete' o 'ticket'")
+    if "retirar" in datos and not isinstance(datos["retirar"], bool):
+        raise ValueError("manifiesto inválido: 'retirar' debe ser booleano")
     for dec in datos.get("literal", []):
         if not all(k in dec for k in ("archivo", "literal", "forma")) \
                 or dec["forma"] not in ("ruta", "nombre", "conservar"):
@@ -948,26 +887,33 @@ def main(argv=None):
     parser.add_argument("--paquete")
     parser.add_argument("--raiz", default=".")
     parser.add_argument("--revisar", action="store_true")
+    parser.add_argument("--retiro", action="store_true")
     args = parser.parse_args(argv)
     raiz = Path(args.raiz).resolve()
 
-    if args.paquete and not args.manifiesto and not args.revisar:
+    manifiesto = args.manifiesto
+    if args.retiro and manifiesto is None:
+        candidato = raiz / "scripts" / "estructura" / "RETIRO.toml"
+        if candidato.is_file():
+            manifiesto = "scripts/estructura/RETIRO.toml"
+    if args.paquete and not manifiesto and not args.revisar and not args.retiro:
         print("uso: --paquete sin manifiesto solo con --revisar", file=sys.stderr)
         return 1
-    if not args.paquete and not args.manifiesto:
-        print("uso: hace falta --paquete o --manifiesto", file=sys.stderr)
+    if not args.paquete and not manifiesto and not args.retiro:
+        print("uso: hace falta --paquete, --manifiesto o --retiro", file=sys.stderr)
         return 1
     try:
-        decisiones = _cargar_manifiesto(raiz / args.manifiesto) if args.manifiesto \
+        decisiones = _cargar_manifiesto(raiz / manifiesto) if manifiesto \
             else Decisiones()
     except ValueError as error:
         print(error, file=sys.stderr)
         return 1
+    retiro = args.retiro or decisiones.modo == "retiro"
     paquete = args.paquete or decisiones.paquete
     if decisiones.paquete and args.paquete and decisiones.paquete != args.paquete:
         print("el paquete del manifiesto y --paquete difieren", file=sys.stderr)
         return 1
-    if paquete not in {paq for paq, _ in MODULES.values()}:
+    if paquete is not None and paquete not in {paq for paq, _ in MODULES.values()}:
         print(f"paquete desconocido: {paquete}", file=sys.stderr)
         return 1
 
@@ -977,9 +923,20 @@ def main(argv=None):
         print("árbol sucio: git status --porcelain no está vacío", file=sys.stderr)
         return 1
 
-    plan = planificar(leer_arbol(raiz), paquete, decisiones=decisiones)
+    textos = leer_arbol(raiz)
+    if retiro:
+        textos.update(_retiro.leer_no_py(raiz))
+        plan = plan_retiro(textos, paquete, decisiones=decisiones)
+    else:
+        plan = planificar(textos, paquete, decisiones=decisiones)
+        if decisiones.retirar:
+            plan = _retiro.combinar(plan, decisiones, MODULES, LAUNCHERS,
+                                    _retiro.ENTRADAS, None)
     for linea in plan.lineas():
         print(linea)
+    if retiro:
+        for linea in plan.conteos():
+            print(linea)
     if plan.codigo != 0:
         return plan.codigo
     if args.revisar:

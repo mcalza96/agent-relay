@@ -1,0 +1,229 @@
+"""Modo retiro del codemod: una regla X por caso, sin git y sin tocar el árbol.
+
+La carga del mover se hace POR RUTA dentro de una función (cabecera limpia),
+igual que en `test_mover.py`. Todo entra como `{ruta: texto}` en memoria.
+"""
+import importlib.util
+import tempfile
+import unittest
+from pathlib import Path
+from types import ModuleType
+
+PUENTE = "from core.bridge import alias; alias(__name__)\n"
+TABLA = {"gate_cola": ("gate", "queue"), "dw.gate": ("gate", "runner"),
+         "dw.nucleo": ("worktree", "state"), "focus": ("board", "focus")}
+ENTRADAS = ("focus",)
+
+import relay  # noqa: E402 -- el runner ya trae `scripts/` en el path
+
+
+def mover():
+    ruta = Path(__file__).resolve().parents[3] / "dist" / "mover.py"
+    spec = importlib.util.spec_from_file_location("mover_retiro_bajo_prueba", ruta)
+    modulo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(modulo)
+    return modulo
+
+
+def arbol():
+    return {
+        "scripts/gate_cola.py": PUENTE,
+        "scripts/gate/queue.py": "X = 1\n",
+        "scripts/dw/gate.py": PUENTE,
+        "scripts/gate/runner.py": "Y = 1\n",
+        "scripts/dw/nucleo.py": PUENTE,
+        "scripts/worktree/state.py": "Z = 1\n",
+        "scripts/focus.py": PUENTE,
+        "scripts/board/focus.py": "W = 1\n",
+    }
+
+
+def plan(textos, decisiones=None, tabla=None, paquete=None, entradas=ENTRADAS):
+    return mover().plan_retiro(textos, paquete, decisiones=decisiones,
+                               tabla=tabla or TABLA, launchers=(), entradas=entradas)
+
+
+def reglas(resultado, regla):
+    return [e for e in resultado.ediciones if e.regla == regla]
+
+
+def pendientes(resultado, regla):
+    return [p for p in resultado.pendientes if p.regla == regla]
+
+
+class ReglasX(unittest.TestCase):
+    """Cada regla con su caso real y, cuando aplica, su vecino PENDIENTE."""
+
+    def test_x1_imports_conserva_el_nombre_local(self):
+        cliente = ("import gate_cola\nfrom gate_cola import X\n"
+                   "from dw import nucleo\nimport dw.nucleo\n")
+        p = plan({**arbol(), "scripts/cliente.py": cliente})
+        self.assertEqual(sorted(e.despues for e in reglas(p, "X1")),
+                         ["from worktree import state as nucleo", "gate.queue",
+                          "gate.queue as gate_cola"])
+        self.assertEqual([h.fragmento for h in pendientes(p, "X1")], ["import dw.nucleo"])
+        self.assertEqual(len(p.textos["scripts/cliente.py"].splitlines()), 4)
+
+    def test_x2_patch_por_cadena(self):
+        p = plan({**arbol(), "scripts/tests/test_x.py":
+                  'with mock.patch("gate_cola.X") as m: pass\n'})
+        self.assertEqual([e.despues for e in reglas(p, "X2")], ['"gate.queue.X"'])
+        self.assertIn('mock.patch("gate.queue.X")', p.textos["scripts/tests/test_x.py"])
+
+    def test_x3_import_dinamico_y_cadena_armada_pendiente(self):
+        cliente = ('importlib.import_module("gate_cola")\n'
+                   '__import__("gate_cola")\n'
+                   'importlib.import_module("dw" + ".nucleo")\n')
+        p = plan({**arbol(), "scripts/cliente.py": cliente})
+        self.assertEqual(sorted(e.despues for e in reglas(p, "X3")),
+                         ['"gate.queue"', '"gate.queue"'])
+        self.assertEqual(len(pendientes(p, "X3")), 1)
+        self.assertIn('"dw" + ".nucleo"', pendientes(p, "X3")[0].fragmento)
+
+    def test_x4_ruta_vieja_segun_uso(self):
+        cliente = ('R = _paths.ruta_vieja("gate_cola")\n'
+                   'N = _paths.ruta_vieja("gate_cola").name\n'
+                   'import os.path\n'
+                   'B = os.path.basename(_paths.ruta_vieja("gate_cola"))\n')
+        p = plan({**arbol(), "scripts/cliente.py": cliente})
+        self.assertEqual(sorted(e.despues for e in reglas(p, "X4")),
+                         ['"gate_cola.py"', '"gate_cola.py"',
+                          '_paths.ruta_nueva("gate_cola")'])
+        texto = p.textos["scripts/cliente.py"]
+        self.assertIn('N = "gate_cola.py"', texto)
+        self.assertIn('B = "gate_cola.py"', texto)
+        self.assertIn('R = _paths.ruta_nueva("gate_cola")', texto)
+
+    def test_x5_literales_de_mover(self):
+        p = plan({**arbol(), "scripts/tests/test_x.py":
+                  'A = "scripts/gate_cola.py"\nB = "dw/gate.py"\n'
+                  'C = ("gate_cola.py",)\n'})
+        self.assertEqual(sorted(e.despues for e in reglas(p, "M8")),
+                         ['"gate/runner.py"', '"scripts/gate/queue.py"'])
+        self.assertEqual(len(pendientes(p, "D1")), 1)
+
+    def test_x6_no_py_solo_pendiente(self):
+        texto = "en adapters/lib/x.js: usa scripts/gate_cola.py\n"
+        p = plan({**arbol(), "adapters/lib/x.js": texto})
+        self.assertEqual([h.regla for h in pendientes(p, "X6")], ["X6"])
+        self.assertEqual(reglas(p, "X6"), [])
+        self.assertEqual(p.textos["adapters/lib/x.js"], texto)
+
+    def test_x7_frontera_y_capas(self):
+        p = plan({**arbol(),
+                  "scripts/frontera.txt": "R5 scripts/gate_cola.py:10  # JUGUETE\n"
+                                          "R5 scripts/gate/queue.py:20  # VIVA\n",
+                  "scripts/capas.txt": "gate_cola -> core\n"})
+        self.assertEqual([e.despues for e in reglas(p, "X7")], [""])
+        self.assertEqual("R5 scripts/gate_cola.py:10" not in p.textos["scripts/frontera.txt"], True)
+        self.assertIn("R5 scripts/gate/queue.py:20", p.textos["scripts/frontera.txt"])
+        self.assertEqual([h.regla for h in pendientes(p, "X7")], ["X7"])
+        self.assertEqual(p.textos["scripts/capas.txt"], "gate_cola -> core\n")
+
+    def test_conteos_por_regla(self):
+        p = plan({**arbol(), "scripts/cliente.py": "import gate_cola\n"})
+        self.assertIn("EDIT X1: 1", p.conteos())
+        self.assertIn("BORRADO X7: 3", p.conteos())
+
+
+class CasosReales(unittest.TestCase):
+    def test_borra_puente_y_reescribe_importador(self):
+        p = plan({**arbol(), "scripts/cliente.py": "import gate_cola\n"})
+        self.assertEqual(p.codigo, 0)
+        self.assertIn("scripts/gate_cola.py", p.borrados)
+        self.assertIn("scripts/dw/gate.py", p.borrados)
+        self.assertIn("import gate.queue as gate_cola", p.textos["scripts/cliente.py"])
+
+    def test_entrada_no_se_borra_pero_sus_importadores_se_reescriben(self):
+        p = plan({**arbol(), "scripts/cliente.py": "from focus import X\n"})
+        self.assertNotIn("scripts/focus.py", p.borrados)
+        self.assertIn("from board.focus import X", p.textos["scripts/cliente.py"])
+
+    def test_par_en_a_se_salta(self):
+        p = plan({"scripts/gate_cola.py": "X = 1\n"})
+        self.assertEqual(p.borrados, [])
+        self.assertEqual(p.ediciones, [])
+        self.assertEqual(p.codigo, 0)
+
+    def test_retirar_en_manifiesto_mover_deja_el_paquete_sin_puente(self):
+        m = mover()
+        decisiones = m.Decisiones({"paquete": "gate", "ticket": "T", "retirar": True})
+        textos = {"scripts/gate_cola.py": "X = 1\n",
+                  "scripts/cliente.py": "import gate_cola\n"}
+        base = m.planificar(textos, "gate", decisiones=decisiones,
+                            tabla=TABLA, launchers=())
+        p = m._retiro.combinar(base, decisiones, TABLA, (), ENTRADAS, None)
+        self.assertEqual(p.mv, [("scripts/gate_cola.py", "scripts/gate/queue.py")])
+        self.assertEqual(p.borrados, [])  # `git mv` ya retiró la vieja
+        self.assertEqual(p.puentes, [])
+        self.assertIn("import gate.queue as gate_cola", p.textos["scripts/cliente.py"])
+        self.assertNotIn("scripts/gate_cola.py", p.textos)
+
+
+class Invariantes(unittest.TestCase):
+    def test_idempotente_el_plan_sobre_el_resultado_no_tiene_nada(self):
+        primero = plan({**arbol(), "scripts/cliente.py": "import gate_cola\n"})
+        self.assertEqual(primero.codigo, 0)
+        segundo = plan(primero.textos)
+        self.assertEqual(segundo.ediciones, [])
+        self.assertEqual(segundo.borrados, [])
+        self.assertEqual(segundo.pendientes, [])
+        self.assertEqual(segundo.codigo, 0)
+
+    def test_pendiente_no_escribe_ni_borra(self):
+        m = mover()
+        p = plan({**arbol(), "scripts/cliente.py": "import dw.nucleo\n"})
+        self.assertEqual(p.codigo, 2)
+        with tempfile.TemporaryDirectory() as temporal:
+            raiz = Path(temporal)
+            (raiz / "scripts").mkdir()
+            (raiz / "scripts" / "gate_cola.py").write_text(PUENTE, encoding="utf-8")
+            borrados = []
+            aplicado = m.aplicar(p, raiz,
+                                 git_mv=lambda v, n: self.fail("mv con pendiente"),
+                                 git_rm=borrados.append)
+            self.assertFalse(aplicado)
+            self.assertEqual(borrados, [])
+            self.assertEqual((raiz / "scripts" / "gate_cola.py").read_text(encoding="utf-8"),
+                             PUENTE)
+
+
+class AjusteRelay(unittest.TestCase):
+    """El despacho sobrevive al puente retirado (criterio 5)."""
+
+    def test_despacha_un_nombre_cuyo_puente_ya_no_esta(self):
+        import contextlib
+        import io
+        import sys
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as temporal:
+            base = Path(temporal)
+            (base / "gate").mkdir()
+            (base / "gate" / "__init__.py").write_text("", encoding="utf-8")
+            (base / "gate" / "queue.py").write_text(
+                "def main(argv=None):\n    return 7 if argv == ['--flag'] else 1\n",
+                encoding="utf-8")
+            # No hay `scripts/gate_cola.py`: el puente ya se retiró.
+            recibido = {}
+            with mock.patch.object(relay, "ruta", return_value=base / "relay.py"), \
+                    mock.patch.object(relay.skill_al_dia, "verificar", return_value=None), \
+                    mock.patch.object(relay, "exigir_registro", return_value=None), \
+                    mock.patch.dict(sys.modules), contextlib.redirect_stderr(io.StringIO()):
+                for modulo in ("gate", "gate.queue", "gate_cola"):
+                    sys.modules.pop(modulo, None)
+                paquete = ModuleType("gate")
+                paquete.__path__ = []
+                cola = ModuleType("gate.queue")
+                cola.main = lambda argv=None: 7 if argv == ["--flag"] else 1
+                sys.modules["gate"] = paquete
+                sys.modules["gate.queue"] = cola
+                try:
+                    recibido["codigo"] = relay.main(["gate_cola", "--flag"])
+                except SystemExit as salida:
+                    self.fail(f"el puente retirado debe despachar por destino_de, no caer a argparse (exit {salida.code})")
+            self.assertEqual(recibido["codigo"], 7)
+
+
+if __name__ == "__main__":
+    unittest.main()

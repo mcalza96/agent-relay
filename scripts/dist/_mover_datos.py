@@ -1,6 +1,11 @@
-"""Resultados del planificador MOVER y helpers puros de detección (R5)."""
+"""Resultados del planificador MOVER/RETIRO y helpers puros de detección (R5)."""
 import ast
+import re
 from dataclasses import dataclass, field
+
+
+def _segmento(texto, nodo):
+    return ast.get_source_segment(texto, nodo) or ast.unparse(nodo)
 
 
 @dataclass(frozen=True)
@@ -37,6 +42,7 @@ class Plan:
     mv: list = field(default_factory=list)
     ediciones: list = field(default_factory=list)
     puentes: list = field(default_factory=list)
+    borrados: list = field(default_factory=list)
     pendientes: list = field(default_factory=list)
     avisos: list = field(default_factory=list)
     textos: dict = field(default_factory=dict)
@@ -64,6 +70,103 @@ class Plan:
         return [f"{tipo} {archivo}:{linea} {texto}"
                 for archivo, linea, tipo, texto in sorted(filas,
                                                           key=lambda f: (f[0], f[1], f[2], f[3]))]
+
+    def conteos(self):
+        """Conteos por regla, para que el revisor no tenga que leer el diff."""
+        contados = {}
+        for e in self.ediciones:
+            clave = f"EDIT {e.regla}"
+            contados[clave] = contados.get(clave, 0) + 1
+        for h in self.pendientes:
+            clave = f"PENDIENTE {h.regla}"
+            contados[clave] = contados.get(clave, 0) + 1
+        for ruta in self.borrados:
+            contados["BORRADO X7"] = contados.get("BORRADO X7", 0) + 1
+        return [f"{clave}: {contados[clave]}" for clave in sorted(contados)]
+
+
+class Decisiones:
+    """Decisiones del manifiesto: literales, casos revisados, modo y retirar."""
+
+    def __init__(self, crudo=None):
+        crudo = crudo or {}
+        self.literales = list(crudo.get("literal", []))
+        self.revisados = list(crudo.get("revisado", []))
+        self.usadas = set()
+        self.paquete = crudo.get("paquete")
+        self.ticket = crudo.get("ticket")
+        self.modo = crudo.get("modo")
+        self.retirar = crudo.get("retirar", False)
+
+    def literal(self, ctx, nodo, valor):
+        """Aplica un `[[literal]]` si calza; devuelve True si consumió el sitio."""
+        linea = ctx.linea_de(nodo)
+        texto_linea = ctx.texto.splitlines()[linea - 1]
+        for i, dec in enumerate(self.literales):
+            if dec.get("archivo") != ctx.ruta or valor != dec.get("literal"):
+                continue
+            if dec.get("contexto") and dec["contexto"] not in texto_linea:
+                continue
+            self.usadas.add(("literal", i))
+            forma = dec.get("forma")
+            if forma == "conservar":
+                return True
+            nuevo = _valor_decision(forma, valor, dec, ctx)
+            if nuevo is None:
+                ctx.pendientes.append(Hallazgo(ctx.ruta, linea, "D1",
+                                               f"decisión {forma!r} no resuelve {valor!r}"))
+                return True
+            segmento = _segmento(ctx.texto, nodo)
+            inicio = ctx.texto.find(segmento, ctx.offset(nodo))
+            if inicio < 0:
+                inicio, fin = ctx.offset(nodo), ctx.offset(nodo) + len(segmento)
+            else:
+                fin = inicio + len(segmento)
+            if re.match(r'(?i)[rbu]*["\']', segmento):
+                despues = f'"{nuevo}"'
+            else:
+                despues = nuevo  # parte de un f-string: no trae comillas
+            ctx.plan.ediciones.append(Edicion(ctx.ruta, ctx.linea_de(nodo), "D1",
+                                              f'"{valor}"', despues, inicio, fin))
+            return True
+        return False
+
+    def suprime(self, ctx, regla, fragmento):
+        for i, dec in enumerate(self.revisados):
+            if dec.get("archivo") != ctx.ruta or dec.get("regla") != regla:
+                continue
+            if dec.get("contexto") and dec["contexto"] not in fragmento:
+                continue
+            self.usadas.add(("revisado", i))
+            return True
+        return False
+
+    def muertas(self):
+        todas = {("literal", i) for i in range(len(self.literales))}
+        todas |= {("revisado", i) for i in range(len(self.revisados))}
+        return sorted(todas - self.usadas, key=str)
+
+
+def _valor_decision(forma, literal, dec, ctx):
+    """Valor nuevo de un `[[literal]]`: sin adivinar, solo desde la tabla."""
+    for par in ctx.pares:
+        vieja, nueva, viejo = par.vieja, par.nueva, par.viejo
+        cola = vieja.split("/")[-1]
+        prefijo = vieja[:-len(cola)]
+        if literal == cola:
+            return f"{ctx.tabla[viejo][0]}/{ctx.tabla[viejo][1]}.py" if forma == "ruta" \
+                else f'{ctx.tabla[viejo][1]}.py'
+        if literal == prefijo + cola:
+            objetivo = f"{ctx.tabla[viejo][0]}/{ctx.tabla[viejo][1]}.py"
+            return (prefijo + objetivo) if forma == "ruta" else \
+                (prefijo + f'{ctx.tabla[viejo][1]}.py' if prefijo else f'{ctx.tabla[viejo][1]}.py')
+    if forma == "ruta":
+        for par in ctx.pares:
+            for vieja in (par.vieja, par.vieja[len("scripts/"):]):
+                if vieja in literal:
+                    return literal.replace(vieja, par.nueva)
+    # Un literal que no es nombre de archivo de la tabla solo puede conservarse.
+    return None
 
 
 def con_base(valor, ctx):

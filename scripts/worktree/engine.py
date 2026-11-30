@@ -18,6 +18,7 @@ import time
 
 import consumidor
 import proyectos
+from core.bridge import destino_de
 from dw import contrato, nucleo
 from dw.transicion import transicionar
 import ruteo
@@ -54,7 +55,7 @@ def reglas(directorio: str | None = None) -> list:
         halladas = []
         for viejo, (paquete, nuevo) in MODULES.items():
             if paquete != "worktree" or not nuevo.startswith("engine_"): continue
-            modulo = importlib.import_module(viejo)
+            modulo = importlib.import_module(destino_de(viejo))
             # El puente aliasa al módulo nuevo: conservar el nombre importable
             # de siempre mantiene igual avisos y claves de excepción.
             modulo.__name__ = viejo

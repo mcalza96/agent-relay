@@ -14,6 +14,9 @@ from __future__ import annotations
 import sys
 import time
 
+from core.bridge import destino_de
+from core.layout import MODULES
+
 TRAMO_WINDOWS = 0.1
 FLECHAS = {"A": "↑", "B": "↓", "C": "→", "D": "←"}
 FLECHAS_WIN = {"M": "→", "K": "←", "H": "↑", "P": "↓"}
@@ -22,7 +25,7 @@ ENTER = ("\n", "\r")     # Unix y Windows, para expandir/contraer filas
 
 def _modulo(nombre):
     try:
-        return __import__(nombre)
+        return __import__(destino_de(nombre) if nombre in MODULES else nombre)
     except ImportError:
         return None
 
