@@ -7,6 +7,9 @@ violaba R3; (c) un directorio nuevo con solo `harness.py` no era descubierto por
 tras preguntarle la ruta (M-4870). Ninguna aserión se relaja: los casos sintéticos
 siguen siendo rojos con la regla vieja.
 """
+
+AFINIDAD = "arbol"  # el gate junta a los consumidores del árbol en un worker
+
 import sys
 import tempfile
 import unittest

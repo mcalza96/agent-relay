@@ -14,6 +14,9 @@
 6. Los argumentos llegan: relay <mod> <subcomando real> sale igual que el
    .py directo (código y salida), no solo --help.
 """
+
+AFINIDAD = "arbol"  # el gate junta a los consumidores del árbol en un worker
+
 import ast
 import contextlib
 import importlib
@@ -33,6 +36,7 @@ TESTS = Path(__file__).resolve().parents[2]
 SCRIPTS = TESTS.parent
 RAIZ = SCRIPTS.parent
 
+import arbol_real  # noqa: E402
 import relay  # noqa: E402
 from core.bridge import destino_de, es_puente  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
@@ -199,7 +203,7 @@ class EntradaUnicaTest(unittest.TestCase):
         # test_argumentos_llegan_al_modulo; la paridad que se candadea es la
         # delegación al main() del módulo, idéntica en ambos caminos.
         import skill_al_dia
-        mods = sorted(p.stem for p in SCRIPTS.glob("*.py")
+        mods = sorted(p.stem for p in arbol_real.archivos("scripts/*.py")
                       if p.name != "relay.py" and con_main_resuelto(p))
         self.assertIn("inbox", mods)
         original = skill_al_dia.verificar
@@ -219,7 +223,7 @@ class EntradaUnicaTest(unittest.TestCase):
         # subcomando desconocido con SystemExit(2). 0 intérpretes.
         # RELAY-UNA-LECTURA: `build_parser` → `modulos` → `_fuentes` releía
         # todo scripts/*.py por librería; se calcula una vez y se comparte.
-        libs = sorted(p.stem for p in SCRIPTS.glob("*.py")
+        libs = sorted(p.stem for p in arbol_real.archivos("scripts/*.py")
                       if p.name not in ("relay.py",) and not con_main_resuelto(p))
         self.assertIn("firmas", libs)
         fuentes = relay._fuentes
@@ -236,7 +240,7 @@ class EntradaUnicaTest(unittest.TestCase):
 
     def test_sin_tabla_de_modulos_a_mano(self):
         fuente = script("relay").read_text(encoding="utf-8")
-        for mod in sorted(p.stem for p in SCRIPTS.glob("*.py") if p.stem != "relay"):
+        for mod in sorted(p.stem for p in arbol_real.archivos("scripts/*.py") if p.stem != "relay"):
             with self.subTest(modulo=mod):
                 self.assertIsNone(re.search(rf"['\"]{mod}['\"]", fuente),
                                    f"relay.py nombra {mod} a mano")
@@ -245,7 +249,7 @@ class EntradaUnicaTest(unittest.TestCase):
         # M-229: dream pasaba sys.argv entero y 'relay dream <cmd>' imprimía
         # el uso. Todo módulo despachable por relay declara la convención en
         # su bloque __main__: main(sys.argv[1:]) o main().
-        mods = sorted(p.stem for p in SCRIPTS.glob("*.py")
+        mods = sorted(p.stem for p in arbol_real.archivos("scripts/*.py")
                       if p.name != "relay.py" and con_main(p))
         self.assertIn("dream", mods)
         for mod in mods:

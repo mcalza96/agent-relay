@@ -7,6 +7,7 @@ pasada para que `test_cabe_en_el_presupuesto` mida trabajo, no reloj.
 """
 from __future__ import annotations
 
+import os
 from collections import Counter
 from pathlib import Path
 from unittest.mock import patch
@@ -18,6 +19,7 @@ _resultado = None
 _lecturas = None
 _parses = None
 _pasadas = 0
+_ARCHIVOS = {}
 
 
 def _pasar():
@@ -34,6 +36,8 @@ def _pasar():
             _resultado = frontera.violaciones(RAIZ)
         _lecturas, _parses = lecturas, parses
         _pasadas += 1
+        if os.environ.get("DW_PARALELO_ACTIVO"):
+            print("[metrica] arbol.pasadas=1", flush=True)
     return _resultado
 
 
@@ -46,3 +50,10 @@ def conteo():
     """(lecturas, parseos, pasadas) de la pasada compartida."""
     _pasar()
     return _lecturas, _parses, _pasadas
+
+
+def archivos(sufijo="*.py"):
+    """Listado del árbol de una sola pasada, memoizado por sufijo y proceso."""
+    if sufijo not in _ARCHIVOS:
+        _ARCHIVOS[sufijo] = sorted(RAIZ.rglob(sufijo))
+    return list(_ARCHIVOS[sufijo])

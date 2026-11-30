@@ -5,7 +5,10 @@ deuda de `frontera.txt` y las violaciones coincidan en los dos sentidos, y que
 `crece` no permita subir deuda sin el OK del dueño. Todo con tempdirs: ni un
 subproceso, ni red, ni la gestión real.
 """
+
 from __future__ import annotations
+
+AFINIDAD = "arbol"  # el gate junta a los consumidores del árbol en un worker
 
 import json
 import os

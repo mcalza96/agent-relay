@@ -5,6 +5,9 @@ Dos lectores del mismo árbol no coincidían: el merge en paralelo descartaba lo
 candadean las dos mitades: la cola del `worker-N.log` sobrevive al temporal, y
 ningún test importa un módulo que no está en el árbol.
 """
+
+AFINIDAD = "arbol"  # el gate junta a los consumidores del árbol en un worker
+
 # Candado global: recorre `scripts/tests/` para resolver los imports contra el árbol.
 CANDADO_GLOBAL = True
 
@@ -23,6 +26,7 @@ for _ruta in (str(RAIZ), str(RAIZ / "scripts"), str(Path(__file__).resolve().par
     if _ruta not in sys.path:
         sys.path.insert(0, _ruta)
 
+import arbol_real  # noqa: E402
 import python_parallel as nucleo  # noqa: E402
 
 # `test_estructura` sintetiza estos dos módulos con un doble dentro del test.
@@ -252,7 +256,9 @@ def _importes_rotos(directorio: Path, raiz: Path) -> list:
     nombres con puntos; el resto se resuelve contra stdlib y lo instalado.
     """
     nombres = set(sys.stdlib_module_names) | set(sys.builtin_module_names)
-    for ruta in raiz.rglob("*.py"):
+    listado = (arbol_real.archivos() if raiz == arbol_real.RAIZ
+               else raiz.rglob("*.py"))
+    for ruta in listado:
         if any(parte.startswith(".") for parte in ruta.relative_to(raiz).parts):
             continue
         nombres.add(ruta.stem)

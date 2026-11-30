@@ -9,6 +9,9 @@ Candados (rojo sin el fix):
    archivo de datos no se reescribe.
 3. No queda entrada R2 `:claude` bajo `scripts/` ni mención nueva en el árbol.
 """
+
+AFINIDAD = "arbol"  # el gate junta a los consumidores del árbol en un worker
+
 import datetime
 import sys
 import tempfile

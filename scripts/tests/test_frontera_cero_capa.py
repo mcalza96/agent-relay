@@ -8,6 +8,9 @@ Rojos sin el fix, uno por entrada borrada de `frontera.txt`:
 
 Ninguna aserción se relaja: cada caso sintético sigue siendo rojo donde debe.
 """
+
+AFINIDAD = "arbol"  # el gate junta a los consumidores del árbol en un worker
+
 import ast
 import sys
 import tempfile

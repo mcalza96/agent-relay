@@ -28,6 +28,9 @@ Recorrido estático de `scripts/tests/*.py`, sin ejecutar nada:
 Candado global: recorre todos los test_*.py; el gate incremental lo corre
 siempre.
 """
+
+AFINIDAD = "arbol"  # el gate junta a los consumidores del árbol en un worker
+
 import ast
 import functools
 import re
@@ -39,6 +42,8 @@ from pathlib import Path
 CANDADO_GLOBAL = True
 
 AQUI = Path(__file__).resolve().parent
+import arbol_real  # noqa: E402
+
 MARCAS = {"integracion", "salta_en_rapido"}
 TOPE_SLEEP_S = 1
 HISTORIA = ("log", "blame", "rev-list", "rev-parse")
@@ -418,7 +423,7 @@ def _barrido():
         return _LIBRETA["todo"]
     viol_s, viol_h, viol_r, viol_p = [], [], [], []
     usadas_s, usadas_h, usadas_r, usadas_p = set(), set(), set(), set()
-    for ruta in sorted(AQUI.rglob("*.py")):
+    for ruta in (p for p in arbol_real.archivos() if AQUI in p.parents):
         partes = ruta.relative_to(AQUI).parts
         if "fixtures" in partes:
             continue

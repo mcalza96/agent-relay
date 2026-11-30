@@ -61,17 +61,43 @@ class PropioTrasPuenteTest(unittest.TestCase):
                      "integration.cli.test_wake.BarridoEnCheckTest"], cwd=HERE)
         self.assertEqual(r.returncode, 0, r.stderr)
 
-    @lento('subprocess: selección de test_wake, test_despertar* y test_lanzar* en intérprete propio')
+    @lento('subprocess: carga de test_wake, test_despertar* y test_lanzar* en intérprete propio')
     def test_criterio_4_seleccion_sigue_verde(self):
-        # `test_wake` primero: varios test_lanzar anteponen adapters/opencode al
-        # sys.path y, aislados, hacen sombra al puerto `harness` (fallo de
-        # orden previo a la #693, no de este fix). El gate corre la selección
-        # en un solo intérprete, que es lo que este criterio comprueba.
+        # El defecto está en el IMPORT: `test_wake` primero y los test_lanzar
+        # anteponen adapters/opencode al sys.path, que hace sombra a `harness`.
+        # Cargar los 20 módulos en el mismo orden ya detecta la sombra; los 20
+        # completos los corre el gate en esta misma pasada, así que aquí solo
+        # se ejecuta el primer caso de cada módulo.
         modulos = (["integration.cli.test_wake"]
                    + sorted(p.stem for p in HERE.glob("test_despertar*.py"))
                    + sorted(p.stem for p in HERE.glob("test_lanzar*.py")))
-        r = _correr(["-m", "unittest", *modulos], cwd=HERE, timeout=600)
-        self.assertEqual(r.returncode, 0, r.stderr)
+        sonda = (
+            "import unittest, unittest.loader\n"
+            f"modulos = {modulos!r}\n"
+            "cargador = unittest.TestLoader()\n"
+            "suite = cargador.loadTestsFromNames(modulos)\n"
+            "por_modulo, rotos = {}, []\n"
+            "def aplanar(s):\n"
+            "    for caso in s:\n"
+            "        if isinstance(caso, unittest.TestSuite):\n"
+            "            aplanar(caso)\n"
+            "        elif isinstance(caso, unittest.loader._FailedTest):\n"
+            "            rotos.append(str(caso))\n"
+            "        else:\n"
+            "            por_modulo.setdefault(caso.__class__.__module__, []).append(caso)\n"
+            "aplanar(suite)\n"
+            "if rotos:\n"
+            "    print('[carga-rota] ' + ', '.join(rotos))\n"
+            "    raise SystemExit(1)\n"
+            "elegidos = [sorted(v, key=lambda c: c.id())[0] for v in por_modulo.values()]\n"
+            "if len(elegidos) != len(modulos):\n"
+            "    print('[carga-incompleta] %d de %d' % (len(elegidos), len(modulos)))\n"
+            "    raise SystemExit(1)\n"
+            "r = unittest.TextTestRunner(verbosity=0).run(unittest.TestSuite(elegidos))\n"
+            "raise SystemExit(0 if r.wasSuccessful() else 1)\n"
+        )
+        r = _correr(["-c", sonda], cwd=HERE)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
 
 
 if __name__ == "__main__":
