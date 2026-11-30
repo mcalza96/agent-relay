@@ -31,6 +31,7 @@ import umbrales  # noqa: E402
 from core import main as refmain  # noqa: E402
 from core.lecturas import (_en_worktree, _tabla_cwd,  # noqa: E402  CORTE-CAPAS-MAILBOX: capa 0
                            procesos_en_worktree)
+from core import bridge as _bridge  # noqa: E402
 from dw import nucleo as dw_nucleo  # noqa: E402
 
 BLOQUEO_LOG = ".wake-bloqueos.log"
@@ -743,7 +744,7 @@ def contexto(root=None) -> dict:
     for nombre in ("proyectos", "focus", "pr_watch", "stale_worktrees", "vigilar",
                    "barrido", "despertar_nucleo", "lanzar", "tick_plazo"):
         try:
-            extra[nombre] = __import__(nombre)
+            extra[nombre] = __import__(_bridge.destino_de(nombre) if nombre in _bridge.MODULES else nombre)
         except (ImportError, ValueError):
             extra[nombre] = None
     extra["nucleo"] = sys.modules[__name__]  # este módulo ya está cargado

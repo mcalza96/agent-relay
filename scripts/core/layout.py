@@ -31,6 +31,10 @@ LAYERS: dict[str, int] = {
 # archivo de raíz queda; por eso no cuentan como reexporte.
 LAUNCHERS: tuple[str, ...] = ("relay", "install")
 
+# Los stubs `PY_ENTRY` de proyectos de usuario y el modo auto-hospedado de
+# `dist/install.py`. Quedan fijos (duda 2): migrar `PY_ENTRY` es otro ticket.
+ENTRADAS: tuple[str, ...] = ("inbox", "focus", "archivar", "gestion")
+
 MODULES: dict[str, tuple[str, str]] = {
     # core (0)
     "gestion": ("core", "config"),

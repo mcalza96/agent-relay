@@ -65,6 +65,7 @@ if _ERROR_PYTHON is not None:
 from core import paths as _paths  # noqa: E402 -- rutas del paquete movido
 sys.path.insert(0, str(_paths.SCRIPTS))
 from core.bridge import destino_de, es_puente  # puentes despachan si su destino tiene main (R2)
+from core.layout import MODULES
 from install import install as instalar
 import install as _install  # noqa: E402 -- misma fuente que skill_al_dia._skill_dir
 from dw import contrato
@@ -523,35 +524,39 @@ def _fuente_real(nombre, texto):
     return texto
 
 
-def _fuentes():
-    """Pares (nombre, texto) de cada .py junto a este relay.
+def _nombre_despacho(nombre):
+    """Destino importable si ya existe; si no, el nombre de siempre.
 
-    En el checkout son archivos junto a relay.py; dentro del zipapp el
-    padre es el propio relay.pyz (un archivo, no un directorio) y el
-    glob da vacío, así que se leen del zip. Sin tabla a mano: el AST
-    decide qué tiene main(), igual en ambos casos.
+    Así el mismo despacho sirve con el puente vivo, con el puente retirado y
+    con módulos de la tabla que todavía no se movieron (`inbox`).
+    """
+    if nombre in MODULES and _lee_modulo(nombre) is None:
+        return destino_de(nombre)
+    return nombre
+
+
+def _fuentes():
+    """Pares (nombre, texto) de cada módulo declarado o `.py` suelto.
+
+    Los nombres de `MODULES` se leen por `destino_de`: el puente vivo o
+    retirado da el mismo fuente y la misma lista de comandos. El AST
+    decide qué tiene main(), igual en checkout que en zipapp.
     """
     base = ruta().parent
     if base.is_dir():
-        for path in sorted(base.glob("*.py")):
-            try:
-                texto = path.read_text(encoding="utf-8")
-            except OSError:
-                continue
-            yield path.stem, _fuente_real(path.stem, texto)
-        return
-    pyz = _pyz()
-    if pyz is not None:
-        with zipfile.ZipFile(str(pyz)) as z:
-            for nombre in sorted(z.namelist()):
-                if "/" in nombre or not nombre.endswith(".py"):
-                    continue
-                try:
-                    texto = z.read(nombre).decode("utf-8")
-                except (KeyError, UnicodeDecodeError):
-                    continue
-                stem = nombre[:len(nombre) - len(".py")]
-                yield stem, _fuente_real(stem, texto)
+        sueltos = {p.stem for p in base.glob("*.py")}
+    else:
+        sueltos = set()
+        pyz = _pyz()
+        if pyz is not None:
+            with zipfile.ZipFile(str(pyz)) as z:
+                sueltos = {n[:-3] for n in z.namelist()
+                           if "/" not in n and n.endswith(".py")}
+    candidatos = sueltos | {c for c in MODULES if "." not in c}
+    for nombre in sorted(candidatos):
+        texto = _lee_modulo(_nombre_despacho(nombre))
+        if texto is not None:
+            yield nombre, texto
 
 
 def modulos() -> dict:
@@ -590,7 +595,7 @@ def _lee_fuente(nombre):
         return None
     if nombre == _paths.ruta_vieja("relay").stem:
         return None
-    return _lee_modulo(nombre)
+    return _lee_modulo(_nombre_despacho(nombre))
 
 
 def linea_turno() -> str | None:
@@ -882,7 +887,7 @@ def main(argv=None) -> int:
         # con la versión vigente. `registrar` es la puerta (PROPIO, exento).
         # PANEL-SIN-REGISTRO: un módulo de solo lectura lo declara él mismo
         # (`SIN_REGISTRO = True`), sin tabla a mano aquí.
-        modulo = importlib.import_module(rest[0])
+        modulo = importlib.import_module(_nombre_despacho(rest[0]))
         try:
             if getattr(modulo, "SIN_REGISTRO", False) is not True:
                 exigir_registro(os.getcwd())

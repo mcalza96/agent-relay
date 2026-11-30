@@ -9,6 +9,7 @@ from pathlib import Path
 
 from core import paths as _paths  # rutas del paquete movido
 from core import receipt_contract
+from core.layout import ENTRADAS
 from gestion import raiz_gestion, modo_relay, ruta_binario
 import harness as puerto  # CIERRE: única fuente de la ruta de adapters
 from dw import contrato
@@ -43,7 +44,7 @@ def entrada_vigente(relative: str, texto: str | None, content: str) -> bool:
 
 # Módulos que en modo auto-hospedado (D-12) viven como fuentes versionadas en el
 # propio repo en vez de como stubs que cargan la skill.
-MODULOS_FUENTE = ("inbox", "focus", "archivar", "gestion")
+MODULOS_FUENTE = ENTRADAS
 
 # Rutas de checkouts autorizados por el dueño para el modo auto-hospedado.
 # Se leen solo del entorno del lanzador; ningún archivo versionado del
@@ -150,7 +151,7 @@ def modo(project) -> str:
 def entries(modo="codigo", adapters_dir=None):
     files = {**entradas_enganches(adapters_dir), **_ENTRADAS_UNA_LINEA}
     stub = PY_BINARIO if modo == "binario" else PY_ENTRY
-    for name in ("inbox", "focus", "archivar", "gestion"):
+    for name in ENTRADAS:
         files[f"scripts/{name}.py"] = stub.format(name=name)
     return files
 

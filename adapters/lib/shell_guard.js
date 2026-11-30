@@ -222,7 +222,11 @@ export function statusSoloStatuspy(cmd, workdir = "") {
       if (rutasStatus(m[1]).length) return recorte;
     }
     const bases = palabras.map(w => basename(w));
-    if (bases.includes("status.py")) continue;
+    const rutas = palabras.map(w => String(w).replace(/\\/g, "/"));
+    const esTablero = bases.includes("status.py")
+      || rutas.some(w => /(?:^|\/)board\/status\.py$/.test(w))
+      || (bases.includes("relay.py") && palabras.includes("status"));
+    if (esTablero) continue;
     if (bases.includes("tee")) return recorte;
     if (bases.includes("sed") && palabras.some(w => /(?:^|\s)-[^\s]*i/.test(w))) return recorte;
     if (/\bopen\s*\(/.test(texto) && /['"][wax+]+['"]/.test(texto)) return recorte;

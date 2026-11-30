@@ -1,0 +1,406 @@
+#!/usr/bin/env python3
+"""Reglas X1-X7 del modo retiro (R5). Reutiliza `Plan`/`Edicion` de `_mover_datos`.
+
+`planificar_retiro` es PURA: recibe `{ruta: texto}`, no toca disco ni llama a
+git. Las reglas X5/D5/D6 se apoyan en el recorrido de `mover` (se importa dentro
+de la función para no cerrar un ciclo); X1-X4 y X6-X7 son nuevas. Ninguna regla
+agrega líneas: X1 reescribe alias en sitio, X2/X3/X4 cambian cadenas y X7 solo
+borra filas de `frontera.txt`.
+"""
+from __future__ import annotations
+
+import ast
+import re
+import subprocess
+from pathlib import Path
+
+from core.bridge import destino_de, es_puente
+from core.layout import ENTRADAS, LAUNCHERS, MODULES
+from _mover_datos import Decisiones, Edicion, Hallazgo, Par, Plan, _segmento
+
+_PARCHE = {"mock.patch", "patch.object", "patch", "unittest.mock.patch",
+           "unittest.mock.patch.object"}
+_IMPORT_DINAMICO = {"importlib.import_module", "__import__"}
+_BASENAME = {"os.path.basename", "basename"}
+
+
+def _dotted(nodo):
+    partes = []
+    while isinstance(nodo, ast.Attribute):
+        partes.append(nodo.attr)
+        nodo = nodo.value
+    if not isinstance(nodo, ast.Name):
+        return None
+    partes.append(nodo.id)
+    return ".".join(reversed(partes))
+
+
+def _editar(ctx, nodo, regla, antes, despues, *, inicio=None, fin=None):
+    if inicio is None:
+        inicio = ctx.offset(nodo)
+    if fin is None:
+        fin = inicio + len(_segmento(ctx.texto, nodo))
+    ctx.plan.ediciones.append(Edicion(ctx.ruta, ctx.linea_de(nodo), regla,
+                                      antes, despues, inicio, fin))
+
+
+def _pendiente(ctx, nodo, regla, fragmento):
+    if ctx.decisiones and ctx.decisiones.suprime(ctx, regla, fragmento):
+        return
+    ctx.plan.pendientes.append(Hallazgo(ctx.ruta, ctx.linea_de(nodo), regla, fragmento))
+
+
+def pares_de_retiro(textos, paquete, tabla=None, launchers=None, entradas=None):
+    """Pares en (b) se retiran; (a) se saltan; (?) sigue saliendo 1.
+
+    `LAUNCHERS ∪ ENTRADAS` entran en (b) para reescribir importadores, pero no
+    se borran. `install` (lanzador que quedó como código) no tiene estado de
+    puente: se salta sin ensuciar el retiro con un (?) ajeno.
+    """
+    tabla = MODULES if tabla is None else tabla
+    launchers = LAUNCHERS if launchers is None else launchers
+    entradas = ENTRADAS if entradas is None else entradas
+    pares = []
+    for viejo, (paq, nuevo) in tabla.items():
+        if paquete is not None and paq != paquete:
+            continue
+        vieja = "scripts/" + "/".join(viejo.split(".")) + ".py"
+        nueva = f"scripts/{paq}/{nuevo}.py"
+        vieja_texto = textos.get(vieja)
+        nueva_texto = textos.get(nueva)
+        if vieja_texto is None and nueva_texto is None:
+            continue
+        vieja_es_puente = vieja_texto is not None and es_puente(vieja_texto)
+        nueva_es_codigo = nueva_texto is not None and not es_puente(nueva_texto)
+        if vieja_es_puente and nueva_es_codigo:
+            estado = "b"
+        elif vieja_texto is None and nueva_es_codigo:
+            estado = "r"  # ya retirado: el plan siguiente no tiene nada que hacer
+        elif vieja_texto is not None and not vieja_es_puente and nueva_texto is None:
+            estado = "a"
+        else:
+            estado = "?"
+        if viejo in launchers or viejo in entradas:
+            if estado not in ("b", "r"):
+                continue  # el archivo queda; no es un puente retirable
+        pares.append(Par(viejo, vieja, nueva, estado))
+    return pares
+
+
+def _mapas(pares, tabla):
+    """Nombre viejo → destino importable, nombre `dw` → destino, ruta → destino."""
+    por_nombre, por_dw, por_ruta = {}, {}, {}
+    for par in pares:
+        destino = destino_de(par.viejo, tabla)
+        por_nombre[par.viejo] = destino
+        if par.viejo.startswith("dw."):
+            por_dw[par.viejo[3:]] = destino
+        por_ruta[par.viejo] = destino
+    return por_nombre, por_dw, por_ruta
+
+
+def _mapas_rutas(pares):
+    """Mapas de literales que alimentan M8/M9/D1/D2/D3 (X5)."""
+    mapa_rutas, mapa_nombres, rutas_viejas, nombres_viejos = {}, {}, [], []
+    for par in pares:
+        cola = par.vieja.split("/")[-1]
+        nueva_rel = par.nueva[len("scripts/"):]
+        rel_vieja = par.vieja[len("scripts/"):]
+        mapa_rutas[par.vieja] = par.nueva
+        if "/" in rel_vieja:
+            mapa_rutas[rel_vieja] = nueva_rel
+            rutas_viejas.append(rel_vieja)
+        if "/" not in rel_vieja:
+            mapa_nombres[cola] = nueva_rel
+        rutas_viejas.append(par.vieja)
+        nombres_viejos.append(par.viejo.split(".")[-1])
+    return (mapa_rutas, mapa_nombres,
+            tuple(sorted(set(rutas_viejas), key=len, reverse=True)),
+            tuple(sorted(set(nombres_viejos))))
+
+
+def _x1_imports(ctx, por_nombre, por_dw, ast):
+    """X1: imports al nombre viejo, sin agregar líneas y conservando el alias."""
+    for nodo in ast.walk(ctx.arbol):
+        if isinstance(nodo, ast.Import):
+            for alias in nodo.names:
+                if alias.name.startswith("dw.") and alias.name[3:] in por_dw:
+                    _pendiente(ctx, nodo, "X1", _segmento(ctx.texto, nodo))
+                elif alias.name in por_nombre:
+                    local = alias.asname or alias.name
+                    reemplazo = f"{por_nombre[alias.name]} as {local}"
+                    _editar(ctx, alias, "X1", _segmento(ctx.texto, alias), reemplazo)
+        elif isinstance(nodo, ast.ImportFrom) and nodo.level == 0 and nodo.module:
+            if nodo.module in por_nombre:
+                inicio = ctx.texto.find(nodo.module, ctx.offset(nodo))
+                if inicio < 0:
+                    inicio = ctx.offset(nodo)
+                _editar(ctx, nodo, "X1", nodo.module, por_nombre[nodo.module],
+                        inicio=inicio, fin=inicio + len(nodo.module))
+            elif nodo.module == "dw" and len(nodo.names) == 1 \
+                    and nodo.names[0].name in por_dw:
+                alias = nodo.names[0]
+                paquete, nombre = por_dw[alias.name].rsplit(".", 1)
+                local = alias.asname or alias.name
+                _editar(ctx, nodo, "X1", _segmento(ctx.texto, nodo),
+                        f"from {paquete} import {nombre} as {local}")
+            elif nodo.module.startswith("dw."):
+                _pendiente(ctx, nodo, "X1", _segmento(ctx.texto, nodo))
+
+
+def _x2_patch(ctx, por_nombre, ast):
+    """X2: cadenas `viejo.X` en mock.patch / patch.object."""
+    for nodo in ast.walk(ctx.arbol):
+        if not isinstance(nodo, ast.Call):
+            continue
+        nombre = _dotted(nodo.func) or ""
+        if nombre not in _PARCHE and not nombre.endswith(".patch.object"):
+            continue
+        for arg in nodo.args:
+            if not (isinstance(arg, ast.Constant) and isinstance(arg.value, str)):
+                continue
+            for viejo in sorted(por_nombre, key=len, reverse=True):
+                if arg.value == viejo or arg.value.startswith(viejo + "."):
+                    nuevo = por_nombre[viejo] + arg.value[len(viejo):]
+                    _editar(ctx, arg, "X2", f'"{arg.value}"', f'"{nuevo}"')
+                    break
+
+
+def _x3_dinamico(ctx, por_nombre, ast):
+    """X3: `importlib.import_module`/`__import__` literales; cadena armada → PENDIENTE."""
+    for nodo in ast.walk(ctx.arbol):
+        if not isinstance(nodo, ast.Call) or not nodo.args:
+            continue
+        if (_dotted(nodo.func) or "") not in _IMPORT_DINAMICO:
+            continue
+        arg = nodo.args[0]
+        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+            if arg.value in por_nombre:
+                _editar(ctx, arg, "X3", f'"{arg.value}"', f'"{por_nombre[arg.value]}"')
+        elif isinstance(arg, ast.BinOp) and isinstance(arg.op, ast.Add):
+            armado = "".join(h.value for h in ast.walk(arg)
+                             if isinstance(h, ast.Constant) and isinstance(h.value, str))
+            if armado in por_nombre:
+                _pendiente(ctx, arg, "X3", _segmento(ctx.texto, arg))
+
+
+def _x4_ruta(ctx, por_ruta, ast):
+    """X4: `ruta_vieja` de un par retirado → `ruta_nueva`, o constante en `.name`/basename."""
+    def caminar(nodo, anc=()):
+        if isinstance(nodo, ast.Call) and _dotted(nodo.func) == "_paths.ruta_vieja" \
+                and nodo.args and isinstance(nodo.args[0], ast.Constant) \
+                and nodo.args[0].value in por_ruta:
+            viejo = nodo.args[0].value
+            cola = viejo.split(".")[-1] + ".py"
+            objetivo = next((a for a in reversed(anc)
+                             if (isinstance(a, ast.Attribute) and a.attr == "name")
+                             or (isinstance(a, ast.Call)
+                                 and _dotted(a.func) in _BASENAME)), None)
+            if objetivo is None:
+                destino = f'_paths.ruta_nueva("{viejo}")'
+                inicio = ctx.offset(nodo)
+                fin = inicio + len(_segmento(ctx.texto, nodo))
+            else:
+                destino = f'"{cola}"'
+                inicio = ctx.offset(objetivo)
+                fin = inicio + len(_segmento(ctx.texto, objetivo))
+            _editar(ctx, nodo, "X4", _segmento(ctx.texto, nodo), destino,
+                    inicio=inicio, fin=fin)
+            return
+        for hijo in ast.iter_child_nodes(nodo):
+            caminar(hijo, anc + (nodo,))
+    caminar(ctx.arbol)
+
+
+def _decision_no_py(decisiones, ruta, texto, linea, valor):
+    """Un `[[literal]]`/`[[revisado]]` decide una cita en un archivo no `.py`."""
+    if decisiones is None:
+        return False
+    lineas = texto.splitlines()
+    frag = lineas[linea - 1] if 0 < linea <= len(lineas) else ""
+    for lista, clave in ((decisiones.literales, "literal"),
+                         (decisiones.revisados, "revisado")):
+        for i, dec in enumerate(lista):
+            if dec.get("archivo") != ruta:
+                continue
+            if clave == "literal" and dec.get("literal") != valor:
+                continue
+            if clave == "revisado" and dec.get("regla") != "X6":
+                continue
+            if dec.get("contexto") and dec["contexto"] not in frag:
+                continue
+            decisiones.usadas.add((clave, i))
+            return True
+    return False
+
+
+def _x6_no_py(textos, pares, decisiones, plan):
+    """X6: cada cita de una ruta retirada en no-`.py` sale como PENDIENTE."""
+    tokens = set()
+    for par in pares:
+        if par.estado != "b":
+            continue
+        cola = par.vieja.split("/")[-1][:-3]
+        tokens.update((cola + ".py", par.vieja, par.vieja[len("scripts/"):]))
+        if "." in par.viejo:
+            tokens.add("dw/" + cola + ".py")
+    for ruta in sorted(textos):
+        if ruta.endswith(".py") or ruta in ("scripts/frontera.txt", "scripts/capas.txt"):
+            continue
+        texto = textos[ruta]
+        vistos = set()
+        for token in sorted(tokens, key=len, reverse=True):
+            patron = r"(?<![A-Za-z0-9_/])" + re.escape(token) + r"(?![A-Za-z0-9_])"
+            for hallazgo in re.finditer(patron, texto):
+                linea = texto.count("\n", 0, hallazgo.start()) + 1
+                if (token, linea) in vistos:
+                    continue
+                vistos.add((token, linea))
+                if _decision_no_py(decisiones, ruta, texto, linea, token):
+                    continue
+                plan.pendientes.append(Hallazgo(ruta, linea, "X6", token))
+
+
+def _x7_frontera_capas(textos, resultado, plan, borrar, decisiones):
+    """X7: borra filas de frontera con rutas retiradas; capas solo se verifica."""
+    borrados = {p.vieja for p in borrar}
+    borrados |= {p.vieja[len("scripts/"):] for p in borrar}
+    texto = textos.get("scripts/frontera.txt")
+    if texto is not None:
+        lineas, desplazamiento = [], 0
+        for numero, crudo in enumerate(texto.splitlines(keepends=True), 1):
+            partes = crudo.split()
+            ruta = partes[1].split(":", 1)[0] if len(partes) > 1 and \
+                re.fullmatch(r"R\d+", partes[0]) else None
+            if ruta in borrados:
+                inicio, fin = desplazamiento, desplazamiento + len(crudo)
+                plan.ediciones.append(Edicion("scripts/frontera.txt", numero, "X7",
+                                              ruta, "", inicio, fin))
+            else:
+                lineas.append(crudo)
+            desplazamiento += len(crudo)
+        if any(e.archivo == "scripts/frontera.txt" for e in plan.ediciones):
+            resultado["scripts/frontera.txt"] = "".join(lineas)
+    capas = textos.get("scripts/capas.txt")
+    if capas is not None:
+        viejos = set()
+        for par in borrar:
+            viejos.update((par.vieja, par.vieja[len("scripts/"):]))
+            viejos.add(par.viejo)
+        for numero, linea in enumerate(capas.splitlines(), 1):
+            if any(v in linea for v in viejos):
+                if decisiones and decisiones.suprime(
+                        _Ctx("scripts/capas.txt", capas, plan), "X7", linea):
+                    continue
+                plan.pendientes.append(Hallazgo("scripts/capas.txt", numero, "X7",
+                                                linea.strip()))
+
+
+class _Ctx:
+    """Contexto mínimo para `Decisiones.suprime` sobre un archivo sin AST."""
+    ruta = ""
+    texto = ""
+
+    def __init__(self, ruta, texto, plan):
+        self.ruta, self.texto, self.plan = ruta, texto, plan
+
+    def linea_de(self, _nodo):
+        return 1
+
+
+def planificar_retiro(textos, paquete=None, decisiones=None, tabla=None,
+                      launchers=None, entradas=None, nombre_main=None):
+    """Calcula el plan del retiro sin git, sin disco y sin borrar nada."""
+    import mover as M
+    tabla = MODULES if tabla is None else tabla
+    launchers = LAUNCHERS if launchers is None else launchers
+    entradas = ENTRADAS if entradas is None else entradas
+    decisiones = decisiones if decisiones is not None else Decisiones()
+    nombre_main = M.refmain.NOMBRE if nombre_main is None else nombre_main
+    plan = Plan(paquete=paquete or "*")
+    plan.pares = pares_de_retiro(textos, paquete, tabla, launchers, entradas)
+    ambiguos = [p for p in plan.pares if p.estado == "?"]
+    if ambiguos:
+        for par in ambiguos:
+            plan.pendientes.append(Hallazgo(par.vieja, 1, "ESTADO",
+                                            f"{par.vieja} / {par.nueva}"))
+        plan.codigo = 1
+        plan.textos = dict(textos)
+        return plan
+
+    borrar = [p for p in plan.pares if p.estado == "b"
+              and p.viejo not in launchers and p.viejo not in entradas]
+    plan.borrados = [p.vieja for p in borrar]
+    mapa_rutas, mapa_nombres, rutas_viejas, nombres_viejos = _mapas_rutas(plan.pares)
+    por_nombre, por_dw, por_ruta = _mapas(plan.pares, tabla)
+    claves = tuple(p.viejo for p in plan.pares)
+    resultado = {r: t for r, t in textos.items() if r not in plan.borrados}
+
+    for ruta in sorted(textos):
+        if ruta in plan.borrados or not ruta.endswith(".py") \
+                or ruta in ("scripts/frontera.txt", "scripts/capas.txt"):
+            continue
+        ctx = M.Contexto(ruta=ruta, texto=textos[ruta], arbol=None, offs=[], plan=plan,
+                         tabla=tabla, pares=plan.pares, decisiones=decisiones,
+                         nombre_main=nombre_main, es_test="/tests/" in ruta,
+                         mapa_rutas=mapa_rutas, mapa_nombres=mapa_nombres,
+                         rutas_viejas=rutas_viejas, nombres_viejos=nombres_viejos,
+                         claves=claves)
+        M._procesar(ctx, resultado)  # X5 (M8/M9/D1/D2/D3) y D5, sin cambio
+        _x1_imports(ctx, por_nombre, por_dw, ast)
+        _x2_patch(ctx, por_nombre, ast)
+        _x3_dinamico(ctx, por_nombre, ast)
+        _x4_ruta(ctx, por_ruta, ast)
+        resultado[ruta] = M._aplicar(ctx.texto, ctx.plan.ediciones, ruta)
+
+    implicados, lineas_ciclo = M._ciclos(tabla, textos)  # D6, sin cambio
+    for par in plan.pares:
+        if par.viejo in implicados:
+            destino = lineas_ciclo.get((par.viejo, par.viejo))
+            ruta, linea = destino if destino else (par.vieja, 1)
+            if decisiones.suprime(_Ctx(ruta, textos.get(ruta, ""), plan), "D6", "ciclo"):
+                continue
+            plan.pendientes.append(Hallazgo(ruta, linea, "D6",
+                                            "ciclo de import por módulo del manifiesto"))
+
+    _x7_frontera_capas(textos, resultado, plan, borrar, decisiones)
+    _x6_no_py(textos, plan.pares, decisiones, plan)
+    for tipo, i in decisiones.muertas():
+        plan.avisos.append(Hallazgo("manifiesto", 0, "DECISION-MUERTA", f"{tipo}[{i}]"))
+    if plan.pendientes:
+        plan.codigo = 2
+    plan.textos = resultado
+    return plan
+
+
+def combinar(plan_mover, decisiones, tabla, launchers, entradas, nombre_main):
+    """`retirar = true`: el mismo plan mueve y retira, sin dejar puente."""
+    plan = planificar_retiro(plan_mover.textos, plan_mover.paquete, decisiones,
+                             tabla, launchers, entradas, nombre_main)
+    plan.mv = list(plan_mover.mv)
+    movidas = {vieja for vieja, _ in plan_mover.mv}
+    plan.borrados = [r for r in plan.borrados if r not in movidas]
+    plan.ediciones = list(plan_mover.ediciones) + plan.ediciones
+    plan.pendientes = list(plan_mover.pendientes) + plan.pendientes
+    plan.avisos = list(plan_mover.avisos) + plan.avisos
+    plan.codigo = plan_mover.codigo or plan.codigo
+    plan.puentes = []  # se borran en el mismo comando
+    return plan
+
+
+def leer_no_py(raiz):
+    """Archivos versionados no `.py` (X6), tal como los ve `git ls-files`."""
+    r = subprocess.run(["git", "-C", str(raiz), "ls-files"],
+                       capture_output=True, text=True)
+    textos = {}
+    if r.returncode != 0:
+        return textos
+    for ruta in r.stdout.split():
+        if ruta.endswith(".py"):
+            continue
+        try:
+            textos[ruta] = (Path(raiz) / ruta).read_text(encoding="utf-8",
+                                                        errors="replace")
+        except OSError:
+            continue
+    return textos
