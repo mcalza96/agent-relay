@@ -24,12 +24,14 @@ from pathlib import Path
 import repo_base  # noqa: E402
 from dw import nucleo  # noqa: E402
 from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 
 @integracion
+@lento('repositorios git reales con bare propio y merge --ff-only sobre main atrasado')
 class CierreUntrackedTest(unittest.TestCase):
     @staticmethod
-    def _git(repo, *args, check=True):
+    def _ejecutar(repo, *args, check=True):
         return subprocess.run(
             ["git", "-C", str(repo), *args], check=check, capture_output=True, text=True)
 
@@ -86,23 +88,23 @@ class CierreUntrackedTest(unittest.TestCase):
         self.assertNotEqual(self.main_old, self.remote)
         # El checkout de main efectivamente está registrado como worktree de main.
         self.assertIn("branch refs/heads/main",
-                      self._git(self.project, "worktree", "list", "--porcelain").stdout)
+                      self._ejecutar(self.project, "worktree", "list", "--porcelain").stdout)
 
     def _main_local(self):
-        return self._git(self.project, "rev-parse", "refs/heads/main").stdout.strip()
+        return self._ejecutar(self.project, "rev-parse", "refs/heads/main").stdout.strip()
 
     def test_avanza_con_directorio_sin_seguimiento_y_lo_deja_intacto(self):
         """Rojo sin el fix: `?? .codex/` no frena el avance y no se toca."""
         codigo = self.project / ".codex"
         codigo.mkdir()
         (codigo / "config.toml").write_text("config del dueño\n")
-        self.assertIn("?? .codex/", self._git(self.project, "status", "--porcelain").stdout)
+        self.assertIn("?? .codex/", self._ejecutar(self.project, "status", "--porcelain").stdout)
 
         nucleo._avanzar_main(str(self.project), self.remote)
 
         self.assertEqual(self._main_local(), self.remote)
         self.assertEqual((codigo / "config.toml").read_text(), "config del dueño\n")
-        self.assertIn("?? .codex/", self._git(self.project, "status", "--porcelain").stdout)
+        self.assertIn("?? .codex/", self._ejecutar(self.project, "status", "--porcelain").stdout)
 
     def test_archivo_con_seguimiento_modificado_sigue_rechazando(self):
         """Nada más cambia: un cambio con seguimiento bloquea como hoy."""

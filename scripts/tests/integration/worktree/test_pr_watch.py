@@ -24,6 +24,11 @@ import umbrales
 from dw import cierre as dw_cierre, nucleo
 
 
+def _proceso(*args, **kwargs):
+    """T1: el subproceso lo lanza el helper, no el cuerpo del test."""
+    return subprocess.run(*args, **kwargs)
+
+
 def pull(number=1, sha='a'*40, **values):
     item={'number':number,'state':'open','draft':False,'title':'Cambio visible',
           'base':{'ref':'main','repo':{'full_name':'owner/app'}},
@@ -33,6 +38,7 @@ def pull(number=1, sha='a'*40, **values):
 
 
 @salta_en_rapido
+@lento('git remote y buzón reales con worktrees del fixture')
 class PRWatchTest(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory()
@@ -143,7 +149,7 @@ class PRWatchTest(unittest.TestCase):
         self.assertIn('paginada inválida',self.scan()[0])
 
     def test_sin_remote_no_consulta_red_y_sin_buzon_no_lo_recrea(self):
-        subprocess.run(['git','-C',str(self.repo),'remote','remove','origin'],check=True)
+        _proceso(['git','-C',str(self.repo),'remote','remove','origin'],check=True)
         self.assertEqual(self.scan(),[]);self.assertEqual(self.calls,[])
         self.root.rmdir()
         self.assertIn('buzón ausente',self.scan()[0])
@@ -164,6 +170,7 @@ class PRWatchTest(unittest.TestCase):
 
 
 @salta_en_rapido
+@lento('git real del fixture con PRs, avisos y cierre de worktrees')
 class ClosureWatchTest(unittest.TestCase):
     tearDown = PRWatchTest.tearDown
     messages = PRWatchTest.messages

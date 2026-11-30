@@ -23,6 +23,7 @@ from dw import registro as dw_registro  # noqa: E402
 import estado_avisos  # noqa: E402
 import inbox  # noqa: E402
 import pr_watch  # noqa: E402
+import worktree_fixture  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[4]
 PR_SIN_UI = 11
@@ -125,11 +126,12 @@ class TecnicaDirectaTest(unittest.TestCase):
             self._recibo(pr, preview=None)
         entradas = {self._pid(pr): self._entry(pr) for pr in prs}
         eventos = []
+        reloj = worktree_fixture.reloj_simulado()
         sha_por_pr = {pr: ("d" if pr == 21 else "e") * 40 for pr in prs}
 
         def merge_falso(project, number, head, *args, **kwargs):
             eventos.append((number, "entra", time.monotonic()))
-            time.sleep(0.6)
+            reloj.dormir(0.6)
             eventos.append((number, "sale", time.monotonic()))
             return sha_por_pr[number]
 
@@ -164,6 +166,44 @@ class TecnicaDirectaTest(unittest.TestCase):
         skill = (REPO / "SKILL.md").read_text(encoding="utf-8")
         self.assertNotIn("se reubica y se vuelve a registrar", skill)
         self.assertIn("solo si mergear rechaza por conflicto de texto", skill)
+
+
+class DeudaTWorktreeTest(unittest.TestCase):
+    """Candado 1 del ticket: la deuda T de los 18 archivos de worktree está saldada."""
+
+    def test_frontera_sin_deuda_ni_violaciones_t_en_worktree(self):
+        # Higiene del repo, no comportamiento (familia de
+        # `test_cabeceras_sin_path_ni_modules`). Sin sys.path/sys.modules en la
+        # cabecera: stdlib y rutas del árbol, resueltas aquí en el cuerpo.
+        import importlib.util
+
+        nombres = (
+            "test_acelerar_despertar.py", "test_cierre_untracked.py",
+            "test_ejec_lf.py", "test_entrega_suite.py", "test_firma_delta.py",
+            "test_gate_cache.py", "test_gate_fuera_candado.py", "test_gate_origen.py",
+            "test_integrar_sin_autobloqueo.py", "test_lanzar_dependencias.py",
+            "test_linea_solo_codigo.py", "test_merge_auto_robusto.py",
+            "test_pr_atrasada_aviso.py", "test_pr_watch.py",
+            "test_registro_merge_base.py", "test_retirar_sin_entrega.py",
+            "test_supersede_al_entregar.py", "test_tecnica_directa.py",
+        )
+        tabla = REPO / "scripts" / "frontera.txt"
+        lineas_t = [linea for linea in tabla.read_text(encoding="utf-8").splitlines()
+                    if linea.startswith("T") and any(n in linea for n in nombres)]
+        espec = importlib.util.spec_from_file_location(
+            "_frontera_worktree", str(REPO / "scripts" / "frontera.py"))
+        frontera = importlib.util.module_from_spec(espec)
+        espec.loader.exec_module(frontera)
+        violaciones = set()
+        for nombre in nombres:
+            for ruta in (REPO / "scripts" / "tests").rglob(nombre):
+                rel = ruta.relative_to(REPO).as_posix()
+                violaciones |= {v for v in frontera._violaciones_test(rel, ruta)
+                                if v[0] in ("T1", "T2", "T3")}
+        self.assertEqual(
+            (len(lineas_t), len(violaciones)), (0, 0),
+            "candado 1: %d líneas T en frontera.txt y %d violaciones T1/T2/T3 "
+            "en worktree/" % (len(lineas_t), len(violaciones)))
 
 
 if __name__ == "__main__":
