@@ -20,7 +20,7 @@ import inbox  # noqa: E402
 import motor  # noqa: E402
 import pr_watch  # noqa: E402
 from dw import motor_registrar, motor_reconciliar, nucleo, registro  # noqa: E402
-from test_motor_pr_por_pedido import _MotorFixture  # noqa: E402
+from unit.cli.test_motor_pr_por_pedido import _MotorFixture  # noqa: E402
 from test_motor_registrar import HEAD, PID, SHA  # noqa: E402
 from worktree_fixture import reloj_simulado  # noqa: E402
 
