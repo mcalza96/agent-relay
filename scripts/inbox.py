@@ -1389,7 +1389,7 @@ def _decisiones_pendientes(root: str, corte: datetime.datetime) -> list[tuple[st
             citas.setdefault(cid, []).append((pm2, m2))
     mergeadas = al_dueno.prs_mergeadas(root)
     exigentes = [(pm, m) for pm, m in todas
-                 if m.sender not in SISTEMA and al_dueno.etiqueta(m)
+                 if m.sender not in SISTEMA and al_dueno.exige(root, m)
                  and not al_dueno.cita_pr_mergeada(m.text, mergeadas)
                  and pm_sessions.managed(m.sender) and _desde_corte(m, corte)]
     pendientes = []
