@@ -15,7 +15,7 @@ from __future__ import annotations
 LAYERS: dict[str, int] = {
     "core": 0,
     "board": 1,
-    "mailbox": 1,
+    "messaging": 1,
     "harness": 1,
     "worktree": 2,
     "gate": 2,
@@ -53,15 +53,15 @@ MODULES: dict[str, tuple[str, str]] = {
     "focus": ("board", "focus"),
     "archivar": ("board", "archive"),
     "cierre_pr": ("board", "pr_close"),
-    # mailbox (1)
-    "inbox": ("mailbox", "mailbox"),
-    "al_dueno": ("mailbox", "to_owner"),
-    "destino_valido": ("mailbox", "recipient"),
-    "ruteo": ("mailbox", "routing"),
-    "estado_avisos": ("mailbox", "state_notices"),
+    # messaging (1)
+    "inbox": ("messaging", "mailbox"),
+    "al_dueno": ("messaging", "to_owner"),
+    "destino_valido": ("messaging", "recipient"),
+    "ruteo": ("messaging", "routing"),
+    "estado_avisos": ("messaging", "state_notices"),
     # AUTORIZACION-TIPADA: mismo nivel que sus imports (inbox, ruteo, roles):
     # no agrega aristas a capas.txt, que solo puede bajar.
-    "autorizacion": ("mailbox", "authorization"),
+    "autorizacion": ("messaging", "authorization"),
     # harness (1) — el puerto vive en harness/__init__.py (DUDA 2a)
     "harness": ("harness", "__init__"),
     "harness_evidencia": ("harness", "evidence"),

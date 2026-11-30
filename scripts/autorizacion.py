@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 
 import inbox
 import roles
@@ -131,10 +132,14 @@ def cita(root: str, tipo: str, ticket: str | None, motivo: str,
     return roles.autorizacion_citada(root, tipo, ticket, motivo, base)
 
 
-if __name__ == "__main__":
-    # Solo inspección: `python3 autorizacion.py <inbox> [tipo]` lista pendientes.
-    import sys
-    raiz = sys.argv[1] if len(sys.argv) > 1 else ""
-    filtro = sys.argv[2] if len(sys.argv) > 2 else None
+def main(argv) -> int:
+    """Solo inspección: `python3 autorizacion.py <inbox> [tipo]` lista pendientes."""
+    raiz = argv[0] if len(argv) > 0 else ""
+    filtro = argv[1] if len(argv) > 1 else None
     for buzon, mensaje, meta in pendientes(raiz, tipo=filtro):
         print(f"{mensaje.id} {buzon} {meta['tipo']} {meta['ticket']} {meta['head']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

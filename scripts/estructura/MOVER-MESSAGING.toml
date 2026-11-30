@@ -1,0 +1,339 @@
+# ESTRUCTURA-MOVER-MAILBOX · decisiones del codemod (commit 1) — R4
+# Enmienda PAQUETE-MESSAGING: el paquete se llama messaging/, no mailbox/
+# (G-2007: el módulo mailbox de la stdlib le ganaba al namespace).
+# Los pares viejo->nuevo NO se repiten: salen de core.layout.MODULES.
+# Cada decisión se identifica por archivo y texto, nunca por número de línea.
+# Base R4: 06547de6. Re-evaluadas sobre el árbol actual: las decisiones que
+# apuntaban a tests movidos por #831 se re-deciden en scripts/tests/unit/worktree/.
+
+ticket = "ESTRUCTURA-MOVER-MAILBOX"
+paquete = "messaging"
+
+# ---------------------------------------------------------------------------
+# D5 - "inbox" es el nombre del directorio de gestión, no el módulo inbox.py.
+# Enmienda FILES-REVISAR (PO 2026-11-30): los sitios de producción quedan
+# igual. Se agrupan por archivo; core/config.py concentra dos sitios.
+# ---------------------------------------------------------------------------
+
+[[revisado]]
+archivo = "adapters/opencode/harness.py"
+regla = "D5"
+motivo = '"inbox" es el nombre del directorio de gestión, no el módulo inbox.py; el alias no lo toca'
+
+[[revisado]]
+archivo = "scripts/board/status.py"
+regla = "D5"
+motivo = '"inbox" es el nombre del directorio de gestión, no el módulo inbox.py; el alias no lo toca'
+
+[[revisado]]
+archivo = "scripts/core/config.py"
+regla = "D5"
+motivo = '"inbox" es el nombre del directorio de gestión (dos sitios), no el módulo inbox.py; el alias no lo toca'
+
+[[revisado]]
+archivo = "scripts/core/roles.py"
+regla = "D5"
+motivo = '"inbox" es el nombre del directorio de gestión, no el módulo inbox.py; el alias no lo toca'
+
+[[revisado]]
+archivo = "scripts/core/thresholds.py"
+regla = "D5"
+motivo = '"inbox" es el nombre del directorio de gestión, no el módulo inbox.py; el alias no lo toca'
+
+[[revisado]]
+archivo = "scripts/estado_avisos.py"
+regla = "D5"
+motivo = '"inbox" es el nombre del directorio de gestión, no el módulo inbox.py; el alias no lo toca'
+
+[[revisado]]
+archivo = "scripts/harness_evidencia.py"
+regla = "D5"
+motivo = '"inbox" es el nombre del directorio de gestión, no el módulo inbox.py; el alias no lo toca'
+
+[[revisado]]
+archivo = "scripts/launcher/background_cost.py"
+regla = "D5"
+motivo = '"inbox" es el nombre del directorio de gestión, no el módulo inbox.py; el alias no lo toca'
+
+[[revisado]]
+archivo = "scripts/sweep/watch.py"
+regla = "D5"
+motivo = '"inbox" es el nombre del directorio de gestión, no el módulo inbox.py; el alias no lo toca'
+
+[[revisado]]
+archivo = "scripts/tests/test_etiqueta_accion.py"
+regla = "D5"
+motivo = '"inbox" es el nombre de la variable AST bajo inspección, no el módulo inbox.py; el alias no lo toca'
+
+[[revisado]]
+archivo = "scripts/tests/unit/worktree/test_ruteo_por_clase.py"
+regla = "D5"
+motivo = '"inbox" es el nombre de `func.value.id` bajo inspección en el AST (emisor de sistema), no el módulo inbox.py; el alias no lo toca'
+
+# ---------------------------------------------------------------------------
+# D2 / D3 de producción - el texto del comando sigue válido con el puente.
+# Enmienda FILES-REVISAR (PO 2026-11-30).
+# ---------------------------------------------------------------------------
+
+[[revisado]]
+archivo = "scripts/board/pending.py"
+regla = "D2"
+contexto = "Comando: python3 scripts/inbox.py lanzar"
+motivo = "el comando impuesto en el texto sigue siendo válido gracias al puente scripts/inbox.py; se conserva"
+
+[[revisado]]
+archivo = "scripts/observe/observe.py"
+regla = "D3"
+contexto = "inbox.py"
+motivo = "el recuento de comandos reconoce el texto inbox.py del puente, que sigue vigente; se conserva"
+
+# ---------------------------------------------------------------------------
+# D1 en tests - nombres pelados que SÍ son rutas relativas a scripts/. M8/M9
+# los reescribe con la ruta nueva cuando la forma es "ruta"; "nombre" cuando
+# se compara contra un basename.
+# ---------------------------------------------------------------------------
+
+[[literal]]
+archivo = "scripts/tests/integration/cli/test_dist_modo.py"
+literal = "inbox.py"
+forma = "conservar"
+motivo = "nombre pelado del stub que install/relay init escriben en el proyecto temporal; el puente scripts/inbox.py sigue en esa ruta"
+
+[[literal]]
+archivo = "scripts/tests/integration/cli/test_dist_modo.py"
+literal = "scripts/inbox.py"
+forma = "conservar"
+motivo = "ruta del stub instalado en el fixture (no el fuente de la skill); install.entries la crea como scripts/inbox.py"
+
+[[literal]]
+archivo = "scripts/tests/integration/dist/test_modo_autohospedado.py"
+literal = "inbox.py"
+forma = "conservar"
+motivo = "el rework del fixture se aplica al stub scripts/inbox.py que install crea en el proyecto temporal, no al fuente movido"
+
+[[literal]]
+archivo = "scripts/tests/integration/dist/test_modo_autohospedado.py"
+literal = "scripts/inbox.py"
+forma = "conservar"
+motivo = "ruta del stub en el checkout/fake_skill del fixture; install.entries la sigue creando como scripts/inbox.py"
+
+[[literal]]
+archivo = "scripts/tests/test_estado_no_es_mensaje.py"
+literal = "estado_avisos.py"
+forma = "ruta"
+motivo = "se abre como raiz / scripts / nombre; el fuente vive en messaging/state_notices.py"
+
+[[literal]]
+archivo = "scripts/tests/test_estado_no_es_mensaje.py"
+literal = "ruteo.py"
+forma = "ruta"
+motivo = "se abre como raiz / scripts / nombre; el fuente vive en messaging/routing.py"
+
+[[literal]]
+archivo = "scripts/tests/test_motor_lector_unico.py"
+literal = "inbox.py"
+forma = "ruta"
+motivo = "clave de exentos y ruta leida con RAIZ / nombre; el fuente con pedido_abierto vive en messaging/mailbox.py"
+
+[[literal]]
+archivo = "scripts/tests/test_recibo_un_lector.py"
+literal = "inbox.py"
+forma = "ruta"
+motivo = "FICHEROS y CONGELADA son rutas relativas a scripts/ (RAIZ / nombre y filas R7)"
+
+[[literal]]
+archivo = "scripts/tests/unit/worktree/test_recibos_vigentes.py"
+literal = "inbox.py"
+forma = "ruta"
+motivo = "FICHEROS arma RAIZ / r sobre la tupla de la línea 31; el fuente vivo pasa a messaging/mailbox.py"
+
+[[literal]]
+archivo = "scripts/tests/unit/worktree/test_recibos_vigentes.py"
+literal = "al_dueno.py"
+forma = "ruta"
+motivo = "FICHEROS arma RAIZ / r sobre la tupla de la línea 32; el fuente vivo pasa a messaging/to_owner.py"
+
+[[literal]]
+archivo = "scripts/tests/unit/worktree/test_ruteo_por_clase.py"
+literal = "inbox.py"
+forma = "ruta"
+motivo = "se compara con os.path.relpath(..., SCRIPTS) en la línea 90; la ruta viva es messaging/mailbox.py"
+
+[[literal]]
+archivo = "scripts/tests/unit/worktree/test_ruteo_por_clase.py"
+literal = "ruteo.py"
+forma = "ruta"
+motivo = "se compara con os.path.relpath(..., SCRIPTS) en la línea 90; la ruta viva es messaging/routing.py"
+
+[[literal]]
+archivo = "scripts/tests/unit/worktree/test_transicion_unica.py"
+literal = "inbox.py"
+forma = "nombre"
+motivo = "se compara con py.name en el rglob de la línea 70; el basename con write_request pasa a mailbox.py, no el puente inbox.py"
+
+[[literal]]
+archivo = "scripts/tests/unit/sweep/test_linea_derivada.py"
+literal = "inbox.py"
+forma = "ruta"
+motivo = "se lee con SCRIPTS / modulo; el fuente vivo pasa a messaging/mailbox.py"
+
+[[literal]]
+archivo = "scripts/tests/unit/wakeup/test_despertar_con_mensajes.py"
+literal = "al_dueno.py"
+forma = "ruta"
+motivo = "self.fuente(nombre) abre bajo scripts/; el fuente con los encargos pasa a messaging/to_owner.py"
+
+# ---------------------------------------------------------------------------
+# D1 en test_guard.py - el mismo nombre pelado tiene dos usos distintos en el
+# mismo archivo: copiar/conservar el ayudante con su nombre de siempre (D1 y
+# D2) frente a las rutas de copia que M9 ya reescribe. Se acota por contexto.
+# ---------------------------------------------------------------------------
+
+[[literal]]
+archivo = "scripts/tests/integration/core/test_guard.py"
+literal = "inbox.py"
+forma = "conservar"
+motivo = "todos los sitios son copias del ayudante en `copia/`, `relscripts/` y la tupla `for _f in`: rutas de fixture sobre scripts/inbox.py, no el fuente movido"
+
+# ---------------------------------------------------------------------------
+# D2 en tests - comandos y texto congelado. El puente mantiene válido el
+# comando; reescribirlo cambiaría lo que el guard/wake comparan.
+# ---------------------------------------------------------------------------
+
+[[literal]]
+archivo = "scripts/tests/integration/cli/test_wake.py"
+literal = 'python3 /x/skill/scripts/inbox.py read '
+forma = "conservar"
+motivo = "comando leido por wake; el puente scripts/inbox.py sigue ejecutable y el texto comparado no cambia"
+
+[[literal]]
+archivo = "scripts/tests/integration/cli/test_wake.py"
+literal = 'python3 /x/skill/scripts/inbox.py send '
+forma = "conservar"
+motivo = "comando send reconocido por wake; el puente sigue ejecutable y el texto comparado no cambia"
+
+[[literal]]
+archivo = "scripts/tests/integration/core/test_guard.py"
+literal = '/scripts/inbox.py send inbox --msg "el comando rm no aplica"'
+forma = "conservar"
+motivo = "caso congelado del guard sobre el comando del puente; no es una ruta a reescribir"
+
+[[literal]]
+archivo = "scripts/tests/integration/core/test_guard.py"
+literal = '/scripts/inbox.py send inbox --msg "menciona mv en el texto"'
+forma = "conservar"
+motivo = "caso congelado del guard sobre el comando del puente; no es una ruta a reescribir"
+
+[[literal]]
+archivo = "scripts/tests/integration/core/test_guard.py"
+literal = "/scripts/inbox.py read inbox PO"
+forma = "conservar"
+motivo = "caso congelado del guard sobre el comando del puente; no es una ruta a reescribir"
+
+[[literal]]
+archivo = "scripts/tests/integration/core/test_guard.py"
+literal = "python3 /s/scripts/inbox.py"
+forma = "conservar"
+motivo = "prefijo de los casos con $ del guard; el puente sigue ejecutable en esa ruta"
+
+[[literal]]
+archivo = "scripts/tests/integration/core/test_guard.py"
+literal = "/scripts/inbox.py read /g/inbox --to pm"
+forma = "conservar"
+motivo = "caso del guard sobre skill y copia; el comando del puente sigue siendo el que se compara"
+
+[[literal]]
+archivo = "scripts/tests/integration/core/test_guard.py"
+literal = "python3 scripts/inbox.py read /g/inbox --to pm"
+forma = "conservar"
+motivo = "caso relativo del guard; el comando del puente sigue siendo el que se compara"
+
+[[literal]]
+archivo = "scripts/tests/integration/core/test_guard.py"
+literal = "python3 /tmp/otra/scripts/inbox.py read /g/inbox"
+forma = "conservar"
+motivo = "caso fuera de skill del guard; el puente sigue ejecutable en esa ruta"
+
+[[literal]]
+archivo = "scripts/tests/integration/core/test_guard.py"
+literal = "python3 scripts/inbox.py read "
+forma = "conservar"
+motivo = "prefijo del comando leido en la sesión; el puente sigue ejecutable y wake lo reconoce"
+
+[[literal]]
+archivo = "scripts/tests/integration/core/test_guard.py"
+literal = "python3 scripts/inbox.py send "
+forma = "conservar"
+motivo = "prefijo del comando enviado en la sesión; el puente sigue ejecutable y wake lo reconoce"
+
+[[literal]]
+archivo = "scripts/tests/integration/wakeup/test_t_sesion.py"
+literal = "python3 scripts/inbox.py registrar /i PM-ejecutable --harness claude --sesion ses_X"
+forma = "conservar"
+motivo = "lista BLOQUEA de t_sesion: el puente sigue ejecutable y el comando comparado no cambia"
+
+[[literal]]
+archivo = "scripts/tests/integration/wakeup/test_t_sesion.py"
+literal = "python3 scripts/inbox.py send /i --to PO --from x hola"
+forma = "conservar"
+motivo = "lista BLOQUEA de t_sesion: el puente sigue ejecutable y el comando comparado no cambia"
+
+[[literal]]
+archivo = "scripts/tests/integration/wakeup/test_t_sesion.py"
+literal = "python3 scripts/inbox.py read /i PM-ejecutable"
+forma = "conservar"
+motivo = "lista PASA de t_sesion: el puente sigue ejecutable y el comando comparado no cambia"
+
+[[literal]]
+archivo = "scripts/tests/integration/wakeup/test_t_sesion.py"
+literal = "python3 scripts/inbox.py check /i"
+forma = "conservar"
+motivo = "lista PASA de t_sesion: el puente sigue ejecutable y el comando comparado no cambia"
+
+[[literal]]
+archivo = "scripts/tests/integration/wakeup/test_t_sesion.py"
+literal = "python3 scripts/inbox.py registrar "
+forma = "conservar"
+motivo = "prefijo del registrar en el fixture; el puente sigue ejecutable y el comando comparado no cambia"
+
+[[literal]]
+archivo = "scripts/tests/integration/wakeup/test_t_sesion.py"
+literal = "python3 scripts/inbox.py read "
+forma = "conservar"
+motivo = "prefijo del read en el fixture; el puente sigue ejecutable y el comando comparado no cambia"
+
+[[literal]]
+archivo = "scripts/tests/test_autorizacion_tipada.py"
+literal = "hay que tocar scripts/inbox.py"
+forma = "conservar"
+motivo = "es el texto del argumento que la CLI debe rechazar por ruta incompleta, no un archivo que el test abra"
+
+[[literal]]
+archivo = "scripts/tests/test_dream_observa.py"
+literal = '2026-11-19T02:53:00.169Z ses_a "python3 scripts/inbox.py read inbox/ PM-x" segundo-plano'
+forma = "conservar"
+motivo = "fila de log histórica congelada como fixture; el comando dentro del string es dato, no código"
+
+[[literal]]
+archivo = "scripts/tests/unit/launcher/test_ejec_dp.py"
+literal = "scripts/inbox.py lanzar"
+forma = "conservar"
+motivo = "afirma el texto que imprime el lanzador; el comando del puente sigue siendo el mismo"
+
+# ---------------------------------------------------------------------------
+# R4 - rutas de stubs instalados por install.entries / relay init en fixtures.
+# El proyecto temporal siempre recibe scripts/inbox.py; reescribir la ruta del
+# fixture apunta a un archivo que install NO crea (D1/D8 verificado en verde).
+# ---------------------------------------------------------------------------
+
+[[literal]]
+archivo = "scripts/tests/integration/dist/test_install.py"
+literal = "scripts/inbox.py"
+forma = "conservar"
+motivo = "el checkout instalado por install.entries crea scripts/inbox.py como stub; es la ruta del fixture, no el fuente de la skill"
+
+[[literal]]
+archivo = "scripts/tests/unit/cli/test_agent_relay_dir.py"
+literal = "scripts/inbox.py"
+forma = "conservar"
+motivo = "el stub alterado en el proyecto de entradas es scripts/inbox.py, creado por install; no es el fuente movido"
