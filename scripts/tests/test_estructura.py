@@ -178,7 +178,7 @@ class Capas(unittest.TestCase):
     def test_deuda_exacta(self):
         actual = capas.deuda(SCRIPTS)
         guardada = capas.parse((SCRIPTS / "capas.txt").read_text(encoding="utf-8"))
-        self.assertEqual(len(actual), 50, "deuda tras CORTE-CAPAS-BOARD debe ser 50 aristas")
+        self.assertEqual(len(actual), 51, "deuda tras CORTE-CAPAS-BOARD R5 debe ser 51 aristas")
         self.assertEqual(actual, guardada, "capas.txt debe ser exactamente la deuda medida")
         faltan, muertas = capas.violaciones(guardada, actual)
         self.assertEqual((faltan, muertas), ([], []))
@@ -207,15 +207,15 @@ class Capas(unittest.TestCase):
         self.assertNotIn(("messaging/to_owner", "worktree/state", "ESTRUCTURA-BASE"), deuda)
 
     def test_familia_board_en_cero(self):
-        """CORTE-CAPAS-BOARD: ninguna de las 11 aristas cortadas vuelve al grafo.
+        """CORTE-CAPAS-BOARD R5: ninguna de las 10 aristas cortadas vuelve al grafo.
 
-        Las 7 aristas que siguen en capas.txt están reportadas por Alcance 3
+        Las 8 aristas que siguen en capas.txt están reportadas por Alcance 3
         (no caben en los destinos 1–3 sin un cambio de arquitectura); este
         candado bloquea exactamente lo que sí se bajó de capa.
         """
         deuda = capas.deuda(SCRIPTS)
         cortadas = (
-            ("board/archive", "gate/boundary"), ("board/archive", "worktree/state"),
+            ("board/archive", "worktree/state"),
             ("board/launchable", "wakeup/sessions"), ("board/launchable", "gate/boundary"),
             ("board/launchable", "wakeup/wake_loop"), ("board/launchable", "worktree/freeze"),
             ("board/launchable", "worktree/lines"), ("board/launchable", "worktree/pr_watch"),
@@ -299,6 +299,7 @@ class CorteBoardComportamiento(unittest.TestCase):
         import archivar
         import dw.estado as motor
         import frontera
+        import gate.boundary as boundary
         import gate_cola
         import pendientes
         import pm_sessions
@@ -311,8 +312,8 @@ class CorteBoardComportamiento(unittest.TestCase):
 
         pares = (
             (motor.vivo, records.vivo), (revision.deriva_returned, records.deriva_returned),
-            (frontera.indices_ventana_duraciones, records.indices_ventana_duraciones),
-            (archivar.indices_ventana_duraciones, records.indices_ventana_duraciones),
+            (frontera.indices_ventana_duraciones, boundary.indices_ventana_duraciones),
+            (archivar.frontera.indices_ventana_duraciones, boundary.indices_ventana_duraciones),
             (gate_cola._leer, records.gate_leer), (pendientes.gate_leer, records.gate_leer),
             (congelamiento._congelado, records.congelado),
             (lineas._line_requests, records.line_requests),

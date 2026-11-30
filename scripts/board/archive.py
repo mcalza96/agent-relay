@@ -48,8 +48,8 @@ import re
 import sys
 
 from core import paths as _paths  # rutas del paquete movido
-from core.records import DURACIONES, VENTANA_TEST, indices_ventana_duraciones  # CORTE-CAPAS-BOARD: capa 0
 sys.path.insert(0, str(_paths.SCRIPTS))
+import frontera  # noqa: E402
 import inbox  # noqa: E402
 import gestion  # noqa: E402
 from core.paths import queue_dir  # noqa: E402 (COLA-RUTA-EN-CORE)
@@ -401,7 +401,7 @@ def duraciones(repo: str, dry: bool = False) -> list[str]:
     así que `frontera.historial_duraciones` devuelve lo mismo. Mismo inode y
     candado que el `append` del cronómetro (`dw.fallos._registrar_tiempos`).
     """
-    ruta = os.path.join(gestion.raiz_gestion(repo), ".sesiones", DURACIONES)
+    ruta = os.path.join(gestion.raiz_gestion(repo), ".sesiones", frontera.DURACIONES)
     try:
         f = open(ruta, "r" if dry else "r+", encoding="utf-8")
     except FileNotFoundError:
@@ -410,7 +410,7 @@ def duraciones(repo: str, dry: bool = False) -> list[str]:
         fcntl.flock(f, fcntl.LOCK_SH if dry else fcntl.LOCK_EX)
         try:
             lineas = f.read().splitlines(keepends=True)
-            conservar = indices_ventana_duraciones(lineas)
+            conservar = frontera.indices_ventana_duraciones(lineas)
             quedan = [lineas[i] for i in sorted(conservar)]
             recortadas = len(lineas) - len(quedan)
             if recortadas and not dry:
@@ -421,8 +421,8 @@ def duraciones(repo: str, dry: bool = False) -> list[str]:
             fcntl.flock(f, fcntl.LOCK_UN)
     if not recortadas:
         return []
-    return [f"{DURACIONES}: {recortadas} líneas recortadas "
-            f"({len(lineas)} → {len(quedan)}, ventana {VENTANA_TEST})"]
+    return [f"{frontera.DURACIONES}: {recortadas} líneas recortadas "
+            f"({len(lineas)} → {len(quedan)}, ventana {frontera.VENTANA_TEST})"]
 
 
 def archive(repo: str, now: datetime.datetime | None = None, dry: bool = False,

@@ -1,3 +1,4 @@
+C1 board/archive -> gate/boundary  # ESTRUCTURA-BASE
 C1 board/focus -> cli/relay  # ESTRUCTURA-BASE
 C1 board/launchable -> cli/relay  # ESTRUCTURA-BASE
 C1 board/launchable -> worktree/state  # ESTRUCTURA-BASE
