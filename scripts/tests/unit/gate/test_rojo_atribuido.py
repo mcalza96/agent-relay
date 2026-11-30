@@ -3,7 +3,6 @@
 Cinco criterios, sin suite ni subprocesos: el runner de atribución, el ruteo y
 el libro de fallos de main se doblan en el chokepoint real. Nunca se mergea.
 """
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,8 +11,6 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parents[2]
 ROOT = SCRIPTS.parent
-sys.path.insert(0, str(SCRIPTS))
-sys.path.insert(0, str(SCRIPTS / "tests"))
 
 import frontera  # noqa: E402
 import gate_cola  # noqa: E402
@@ -121,14 +118,14 @@ class EsperaTest(AtribucionBase):
     # Criterio 4: mismo sha de main
     def test_mismo_sha_de_main_no_reencola(self):
         gest = self._fila(MAIN)
-        self.assertEqual(gate_cola.reencolar_espera(gest), [])
+        self.assertEqual(aprobaciones.reencolar_espera(gest), [])
         self.assertEqual(gate_cola._leer(gest)[0]["estado"], "espera")
 
     # Criterio 4: main avanza con el gate de esos tests en verde
     def test_main_avanza_y_pasa_reencola_la_fila(self):
         gest = self._fila(MAIN)
         with mock.patch.object(gate_cola.nucleo, "git", return_value="b" * 40):
-            self.assertEqual(gate_cola.reencolar_espera(gest), ["G-7"])
+            self.assertEqual(aprobaciones.reencolar_espera(gest), ["G-7"])
         fila = gate_cola._leer(gest)[0]
         self.assertEqual(fila["estado"], "encolado")
         self.assertNotIn("espera_main_sha", fila)
@@ -138,7 +135,7 @@ class EsperaTest(AtribucionBase):
     def test_main_avanza_sin_arreglar_el_test_no_reencola(self):
         gest = self._fila(MAIN, fallos=[TEST])
         with mock.patch.object(gate_cola.nucleo, "git", return_value="b" * 40):
-            self.assertEqual(gate_cola.reencolar_espera(gest), [])
+            self.assertEqual(aprobaciones.reencolar_espera(gest), [])
         self.assertEqual(gate_cola._leer(gest)[0]["estado"], "espera")
 
 

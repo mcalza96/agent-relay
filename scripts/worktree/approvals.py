@@ -206,6 +206,45 @@ def mismo_pedido(p: dict, project: str, sha: str | None, tipo: str, pr: int | No
                for campo in ("candados_ok", "sin_rojo"))
 
 
+def reencolar_espera(gestion: str, *, main_sha: str | None = None) -> list:
+    """Vuelven a la cola las esperas cuyo main cambió y ya no falla sus tests.
+
+    La decisión vive junto a la atribución y usa el libro de MAIN-ROJO-UNA-REGLA;
+    `gate_cola.py` aporta solo sus primitivas (tiene tope propio de líneas).
+    """
+    import time
+    from dw import evidencia, gate as dw_gate, nucleo
+    import gate_cola
+    ids = []
+    with gate_cola._bloqueo(gestion):
+        pedidos = gate_cola._leer(gestion)
+        for p in pedidos:
+            if p.get("estado") != "espera":
+                continue
+            project = p.get("project") or ""
+            sha = main_sha
+            if sha is None:
+                try:
+                    sha = nucleo.git(project, "rev-parse", dw_gate.MAIN)
+                except Exception:
+                    continue
+            if not sha or sha == p.get("espera_main_sha"):
+                continue
+            if set(evidencia.fallos_de_main(project)) & set(p.get("espera_tests") or []):
+                continue
+            ahora = datetime.now().astimezone().isoformat(timespec="seconds")
+            p.update(estado="encolado", encolado_ts=time.time(), encolado=ahora,
+                     reencolado_de=p.get("id"), reencolado=True, fin=None)
+            p.pop("espera_main_sha", None)
+            p.pop("espera_tests", None)
+            ids.append(p.get("id"))
+        if ids:
+            gate_cola._escribir(gestion, pedidos)
+    if ids:
+        gate_cola._despertar(gestion)
+    return ids
+
+
 def _atribuir_merge(pedido: dict, detalle: str | None) -> tuple:
     """(veredicto, razón, tests, sha de main): atribuye el rojo con el runner del gate."""
     from dw import gate as dw_gate

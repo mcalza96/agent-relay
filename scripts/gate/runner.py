@@ -124,7 +124,7 @@ def _detalle_rechazo(codigo: int, fallos: list | None, incremental: bool) -> str
 def tests_del_detalle(detalle: str | None) -> list[str]:
     """Los tests que nombra el aviso de rojo, como máximo tres (costo acotado).
 
-    El JUnit da `modulo.Clase > test`, y `unittest` quiere puntos: se normaliza
+    El JUnit da `modulo.Clase > test` y el cargador quiere puntos: se normaliza
     aquí, en el único lector del aviso, para que el runner reciba selectores.
     """
     lista = str(detalle or "").partition("tests fallidos:")[2]
