@@ -1376,10 +1376,11 @@ _CACHE_DECISIONES: dict = {}
 
 
 def _decisiones_pendientes(root: str, corte: datetime.datetime) -> list[tuple[str, Message]]:
-    """Pendientes [decisión-dueño]/[bloqueo] sin cita de respuesta (R2-R5, AVISOS-VIEJOS)."""
+    """Pendientes que exigen acción sin salida observable (OBLIGACION-ABIERTA, R2-R5)."""
     todas: list[tuple[str, Message]] = [(pm, m) for pm in mailboxes(root)
                                         for m in messages(root, pm)]
-    clave = (os.path.abspath(root), corte, tuple((pm, m.id, m.text, m.unread) for pm, m in todas))
+    cerrados = al_dueno.recibos_cerrados(root)
+    clave = (os.path.abspath(root), corte, tuple((pm, m.id, m.text, m.unread) for pm, m in todas), tuple(sorted(cerrados)))
     if clave in _CACHE_DECISIONES:
         return _CACHE_DECISIONES[clave]
     orden = {(pm, m.id): i for i, (pm, m) in enumerate(todas)}
@@ -1389,9 +1390,7 @@ def _decisiones_pendientes(root: str, corte: datetime.datetime) -> list[tuple[st
             citas.setdefault(cid, []).append((pm2, m2))
     mergeadas = al_dueno.prs_mergeadas(root)
     exigentes = [(pm, m) for pm, m in todas
-                 if m.sender not in SISTEMA and al_dueno.exige(root, m)
-                 and not al_dueno.cita_pr_mergeada(m.text, mergeadas)
-                 and pm_sessions.managed(m.sender) and _desde_corte(m, corte)]
+                 if al_dueno.exigente(m, root, pm, mergeadas, cerrados) and _desde_corte(m, corte)]
     pendientes = []
     for pm, m in exigentes:
         pat = re.compile(r"\b" + re.escape(pm) + r"\s+" + re.escape(m.id) + r"\b")

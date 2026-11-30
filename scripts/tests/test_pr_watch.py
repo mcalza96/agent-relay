@@ -555,9 +555,12 @@ class ClosureWatchTest(unittest.TestCase):
         self.closed['state']='open';self.closed.pop('merged_at',None)
         self.preparar_linea(31)
         antiguo=(datetime.datetime.now().astimezone()-datetime.timedelta(minutes=31)).strftime(inbox.FMT)
+        # OBLIGACION-ABIERTA: la [decisión-dueño] del PO es respuesta ya dada
+        # (enmienda #797); la obligación abierta que exime la línea es un
+        # [bloqueo] de dev sin respuesta citada.
         (self.root/'PM-urgencias.md').write_text(
             inbox.HEADER.format(pm='PM-urgencias')
-            + f'| M-1 | PO | {antiguo} | [decisión-dueño] urgencias-x: ¿descartamos? | unread |\n')
+            + f'| M-1 | dev-X | {antiguo} | [bloqueo] urgencias-x: ¿descartamos? | unread |\n')
         corte=(datetime.datetime.now().astimezone()-datetime.timedelta(minutes=60)).strftime(inbox.FMT)
         lineas,_=self.oportunidades(estado={'corte_arranque':corte})
         self.assertFalse(any('línea quieta' in linea for linea in lineas))

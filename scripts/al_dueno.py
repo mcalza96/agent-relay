@@ -16,11 +16,13 @@ import re
 import gestion
 import roles
 import umbrales
-from dw.nucleo import recibos as leer_recibos
+from dw.nucleo import FINAL as RECIBO_FINAL, recibos as leer_recibos
 
 AL_DUENO_RE = re.compile(r"\[al-due[ñn]o\]", re.IGNORECASE)
 # AVISOS-VIEJOS: cita de PR en el cuerpo («PR N» o «pr:…#N»).
 PR_CITA_RE = re.compile(r"\bPR\s*#?\s*(\d+)\b|\bpr:[^\s]*?#(\d+)\b", re.IGNORECASE)
+# OBLIGACION-ABIERTA: pregunta en [encargo]/[decisión] del asistente a un PM.
+PREGUNTA_RE = re.compile(r"\?|dime cu[aá]l", re.IGNORECASE)
 
 _MERGEADAS_CACHE: dict = {}
 
@@ -36,6 +38,40 @@ def etiqueta(m) -> str | None:
     if not mm:
         return None
     return "decision" if mm.group(1).lower().startswith("decisi") else "bloqueo"
+
+
+def recibos_cerrados(root: str) -> frozenset[str]:
+    """Tickets con salida observable en el recibo (lector único de la cola)."""
+    return frozenset(str(d["ticket"]) for _, d, _ in leer_recibos(root)
+                     if d.get("ticket") and d.get("status") in RECIBO_FINAL)
+
+
+def exigente(m, root: str, pm: str, mergeadas: set[int],
+             cerrados: frozenset[str]) -> bool:
+    """OBLIGACION-ABIERTA: exige acción hasta una salida observable; el ack no cierra.
+
+    [bloqueo] de cualquier remitente fuera del sistema (dev no managed incluido);
+    [decisión-dueño] solo de un PM (la del asistente es respuesta ya dada,
+    regresión #797); [encargo]/[decisión] con pregunta del asistente a un PM.
+    """
+    import inbox  # diferido: inbox importa este módulo
+    if m.sender in inbox.SISTEMA or cita_pr_mergeada(m.text, mergeadas):
+        return False
+    et = etiqueta(m)
+    if et == "bloqueo":
+        return not any(t in (m.text or "") for t in cerrados)
+    if et == "decision":  # enmienda 1 (#802): `exige` es la única fuente
+        return (roles.es_pm(m.sender, root) and exige(root, m) is not None
+                and m.sender != roles.po(root))
+    return bool(re.match(r"\s*\[(encargo|decisi[oó]n)\](?:\s|$)", m.text or "", re.I)
+                and roles.es_pm(pm, root) and m.sender == asistente(root)
+                and PREGUNTA_RE.search(m.text or ""))
+
+
+def clase_de(m) -> str:
+    """Etiqueta legible del pendiente en las líneas y el resumen."""
+    et = etiqueta(m)
+    return {"decision": "decisión", "bloqueo": "bloqueo"}.get(et, "encargo")
 
 
 def exige(root: str, m) -> str | None:
@@ -202,6 +238,11 @@ def ya_avisada(root: str, asis: str, pm: str, m) -> bool:
     return _ya_enviado(root, asis, pm, m, "pregunta al dueño sin respuesta")
 
 
+def ya_escalado_dueno(root: str, asis: str, pm: str, m) -> bool:
+    """El [al-dueño] por este par buzón+M-NNN ya se emitió (uno solo)."""
+    return _ya_enviado(root, asis, pm, m, "obligación vencida")
+
+
 def escala(root: str, pendientes: list, today, asis: str) -> tuple[list, list]:
     """ESCALA-DUENO: pendientes pasados dp_po_tecnica_min sin respuesta van al
     asistente en UN solo resumen por corrida, con la lista (sin duplicar:
@@ -213,24 +254,31 @@ def escala(root: str, pendientes: list, today, asis: str) -> tuple[list, list]:
     for pm, m in pendientes:
         age = inbox.age_hours(m.sent, today)
         hace = f"hace {age:.0f} h" if age is not None else "fecha ilegible"
-        clase = "decisión" if etiqueta(m) == "decision" else "bloqueo"
+        clase = clase_de(m)
         lineas.append(f"{clase} pendiente: {pm} {m.id} de {m.sender} {hace}: {m.text}")
         flags.append(f"{pm}: {clase} {m.id} pendiente {hace}")
-        if age is not None and age * 60 >= umbral and not ya_escalado(root, asis, pm, m):
-            nuevos.append((pm, m, clase, hace))
+        if age is not None and age * 60 >= umbral:
+            ya = ya_escalado_dueno(root, asis, pm, m) if pm == asis \
+                else ya_escalado(root, asis, pm, m)
+            if not ya:
+                nuevos.append((pm, m, clase, hace))
     if nuevos:
-        # ESTADO-NO-ES-MENSAJE: si todos los pendientes viven en el buzón que
-        # recibe el resumen, escalar sería un mensaje a uno mismo. El dato queda
-        # en `relay estado`; no se escribe ninguna fila.
-        if {pm for pm, _ in pendientes} == {asis}:
-            return lineas, flags
+        # OBLIGACION-ABIERTA: el obligado es el asistente → canal al-dueño
+        # (clase que ordena el push), no un [encargo] a su propio buzón.
+        propios = [(pm, m, clase, hace) for pm, m, clase, hace in nuevos if pm == asis]
+        for _pm, m, _clase, hace in propios:
+            ruteo.enviar(root, "al-dueno", "check",
+                         f"[al-dueño] obligación vencida: {asis} {m.id} de {m.sender} {hace}: {m.text}")
+            flags.append(f"{asis}: obligación {m.id} escalada al dueño")
         # R5 (fix 3): UN resumen por corrida hacia el asistente, con la lista.
-        detalle = "; ".join(
-            f"{pm} {m.id} ({clase} de {m.sender} {hace}): {m.text}"
-            for pm, m, clase, hace in nuevos)
-        ruteo.enviar(root, "al-dueno", "check",
-                     f"[encargo] escalar a {roles.tecnica(root)}: {len(nuevos)} pendientes sin respuesta: {detalle}")
-        flags.append(f"{asis}: resumen {len(nuevos)} pendientes escalados")
+        ajenos = [(pm, m, clase, hace) for pm, m, clase, hace in nuevos if pm != asis]
+        if ajenos:
+            detalle = "; ".join(
+                f"{pm} {m.id} ({clase} de {m.sender} {hace}): {m.text}"
+                for pm, m, clase, hace in ajenos)
+            ruteo.enviar(root, "al-dueno", "check",
+                         f"[encargo] escalar a {roles.tecnica(root)}: {len(ajenos)} pendientes sin respuesta: {detalle}")
+            flags.append(f"{asis}: resumen {len(ajenos)} pendientes escalados")
     return lineas, flags
 
 
