@@ -14,9 +14,11 @@ import subprocess
 import sys
 import time
 
+from datetime import datetime, timezone
 from core.paths import DEV_MARKER, QUEUE_DIRNAME, script as _script
 from dw import contrato as _contrato  # CIERRE-COMANDO-HERRAMIENTA: única fuente del nombre de la herramienta
 import harness as puerto  # CIERRE: única fuente de la ruta de adapters
+import umbrales
 
 
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -566,6 +568,50 @@ def _seccion(reporte: Path | None, titulo: str) -> str | None:
 
 
 
+def nacio_muerta(root: str, entry: dict, port=None, ahora: datetime | None = None) -> bool:
+    """¿El puerto observa una sesión muerta al nacer?
+
+    La observación la da `estado(sid)` del harness con tres nombres neutrales:
+    `wait` (código del wait inicial), `mensajes` (cuántos vio) y `desde` o
+    `actividad` (ISO de la última actividad). Si el puerto aún no da el código,
+    `ultimo_turno(sid)` lo dice igual: sin idle que cierre el wait y sin trabajo
+    observable. Con wait fallido, sin mensajes y sin actividad reciente, el
+    núcleo la considera terminada o idle; la regla vive aquí y no en ningún
+    adapter (D-49). Sin observación completa se sigue bloqueando.
+    """
+    sid = entry.get("session")
+    if not sid:
+        return False
+    try:
+        if port is None:
+            nombre = entry.get("harness") or lanzar_modulo().propio(entry.get("project") or root)
+            port = puerto.cargar(ADAPTERS, nombre).crear(root)
+        visto = port.estado(sid)
+        texto = visto.get("actividad") or visto.get("desde")
+        espera = visto.get("wait")
+        if espera is None:
+            turno = port.ultimo_turno(sid)
+            if turno.get("outcome") or turno.get("herramientas") or turno.get("shell"):
+                return False
+            mensajes = turno.get("mensajes", 0)
+            texto = turno.get("cuando") or texto
+        else:
+            if isinstance(espera, bool) or not isinstance(espera, (int, float)) or espera < 400:
+                return False
+            mensajes = visto.get("mensajes", 0)
+        if mensajes != 0 or not texto:
+            return False
+        cuando = datetime.fromisoformat(str(texto).replace("Z", "+00:00"))
+        ahora = ahora or datetime.now(timezone.utc)
+        if cuando.tzinfo is None:
+            cuando = cuando.replace(tzinfo=ahora.tzinfo)
+        umbral = float(umbrales.leer(root).get(
+            "ocupada_frescura_s", umbrales.POR_DEFECTO["ocupada_frescura_s"]))
+        return (ahora - cuando).total_seconds() >= umbral
+    except Exception:
+        return False
+
+
 def _idle(root: str, entry: dict, db_path: str = "") -> None:
     """La sesión del dev terminó: el adapter de su harness la informa inactiva o muerta, o ya la procesó
     el reap, que es el único que la borra; una sesión que el adapter no conoce sin ese registro no
@@ -593,7 +639,8 @@ def _idle(root: str, entry: dict, db_path: str = "") -> None:
             except (OSError, ValueError, KeyError):
                 entregado = False
     try:
-        estado = harness.cargar(ADAPTERS, nombre).crear(root).estado(sid)["estado"]
+        port = harness.cargar(ADAPTERS, nombre).crear(root)
+        estado = port.estado(sid)["estado"]
     except harness.NoSoportado as exc:
         if entregado:
             return
@@ -607,6 +654,10 @@ def _idle(root: str, entry: dict, db_path: str = "") -> None:
             return
         raise ValueError(f"runtime no observable ({nombre}): {exc}") from exc
     if estado == "ocupada":
+        # SESION-NACE-MUERTA: el wait fallido sin trabajo ni actividad reciente
+        # la observa terminada; no se interrumpe a quien nunca trabajó.
+        if nacio_muerta(root, entry, port=port):
+            return
         if entregado:
             _detener(root, entry)
             return

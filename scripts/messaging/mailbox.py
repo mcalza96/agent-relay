@@ -26,7 +26,7 @@ import ruteo
 import umbrales
 import al_dueno
 from dw.congela import exigir_descongelado
-from dw.nucleo import FINAL, LANZAR_DIR, launch_records, line as leer_linea, recibos as leer_recibos
+from dw.nucleo import FINAL, LANZAR_DIR, launch_records, line as leer_linea, nacio_muerta, recibos as leer_recibos
 from dw.pr_mergeada import _aviso_pr
 from dw.transicion import launch_lock_unico as launch_lock
 from dw.lineas import quieto_en_linea
@@ -662,14 +662,14 @@ def pedido_abierto(root: str, ticket: str, *, retry: bool = False,
                 continue
             if datos.get("ticket") == ticket:
                 pid = datos.get("id") or os.path.basename(p).split(".json")[0]
-                if motor.abierto(motor.estado(root, datos), retry=retry):
+                # SESION-NACE-MUERTA: muerta al nacer no abre el pedido; --retry sigue.
+                if motor.abierto(motor.estado(root, datos), retry=retry) and not nacio_muerta(root, datos):
                     return pid
     for e in registros if registros is not None else launch_records(root):
         if e.get("ticket") != ticket:
             continue
-        pid = e.get("id")
-        if motor.abierto(motor.estado(root, e), retry=retry):
-            return pid
+        if motor.abierto(motor.estado(root, e), retry=retry) and not nacio_muerta(root, e):
+            return e.get("id")
     return None
 
 
