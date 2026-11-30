@@ -51,20 +51,39 @@ def destino_de(viejo: str, tabla=None) -> str:
     return paquete if nuevo == "__init__" else f"{paquete}.{nuevo}"
 
 
+def _archivo_del_llamador():
+    """__file__ del módulo que ejecutó `alias` (el puente de una línea)."""
+    try:
+        return sys._getframe(2).f_globals.get("__file__")
+    except ValueError:
+        return None
+
+
 def alias(viejo, *, tabla=None, importar=None, argv=None, salir=None):
     """Registra el alias o, si el archivo corre como `__main__`, delega en main.
 
     Los parámetros con valor por defecto son puntos de inyección para los
-    candados (módulos de juguete y captura del código de salida).
+    candados (módulos de juguete y captura del código de salida). Si el nombre
+    no está en la tabla —cargar el puente con `spec_from_file_location` bajo un
+    nombre sintético— se resuelve por el stem del `__file__` del puente.
     """
     tabla = MODULES if tabla is None else tabla
     importar = importlib.import_module if importar is None else importar
     como_script = viejo == "__main__"
+    argv = argv if argv is not None else sys.argv
     if como_script:
-        viejo = Path((argv if argv is not None else sys.argv)[0]).stem
+        viejo = Path(argv[0]).stem
+    if viejo not in tabla:
+        archivo = _archivo_del_llamador()
+        candidato = Path(archivo).stem if archivo else ""
+        if candidato not in tabla:
+            raise ValueError(
+                f"puente {archivo or '<sin __file__>'}: ni {viejo!r} ni su stem "
+                f"{candidato!r} están en la tabla de módulos")
+        viejo = candidato
     modulo = importar(destino_de(viejo, tabla))
     if como_script:
-        rc = modulo.main(list(argv[1:] if argv is not None else sys.argv[1:]))
+        rc = modulo.main(list(argv[1:]))
         (salir or sys.exit)(rc if isinstance(rc, int) else 0)
     sys.modules[viejo] = modulo
     return modulo

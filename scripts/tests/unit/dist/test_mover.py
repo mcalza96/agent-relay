@@ -4,6 +4,7 @@ Sin git, sin reloj y sin tocar el árbol real: todo entra como `{ruta: texto}`.
 La carga del mover se hace POR RUTA dentro de una función, como `_opencode()`
 en `test_barrido_nucleo`: la cabecera no modifica `sys.path` ni `sys.modules`.
 """
+import ast
 import importlib.util
 import tempfile
 import unittest
@@ -64,6 +65,11 @@ class ReglasM(unittest.TestCase):
                          ["str(_paths.SCRIPTS)", "_paths.SCRIPTS"])
         self.assertIn("C = os.path.dirname('/otro/x.py')", p.textos[NUEVA])
 
+    def test_m2_dirname_de_parametro_no_se_toca(self):
+        p = plan({VIEJA: "A = os.path.dirname(os.path.abspath(scripts))\n"})
+        self.assertEqual(reglas(p, "M2"), [])
+        self.assertIn("os.path.abspath(scripts)", p.textos[NUEVA])
+
     def test_m2_dw_ancla_la_carpeta_vieja(self):
         p = plan({DVIEJA: "A = os.path.dirname(__file__)\n"})
         self.assertEqual([e.despues for e in reglas(p, "M2")],
@@ -117,11 +123,11 @@ class ReglasM(unittest.TestCase):
         p = plan({VIEJA: "X = 1\n",
                   "scripts/produccion.py": "import gate_cola\nR = gate_cola.__file__\n"
                                            "O = otro.__file__\n"})
-        self.assertEqual([e.despues for e in reglas(p, "M7")],
-                         ['str(_paths.ruta_vieja("gate_cola"))'])
-        self.assertIn("O = otro.__file__", p.textos["scripts/produccion.py"])
-        self.assertIn("from core import paths as _paths",
+        self.assertEqual(reglas(p, "M7"), [])
+        self.assertIn("import gate_cola\nR = gate_cola.__file__",
                       p.textos["scripts/produccion.py"])
+        self.assertIn("O = otro.__file__", p.textos["scripts/produccion.py"])
+        self.assertNotIn("paths as _paths", p.textos["scripts/produccion.py"])
 
     def test_m8_ruta_con_carpeta_en_test_y_vecino_contenido(self):
         p = plan({VIEJA: "X = 1\n", DVIEJA: "X = 1\n",
@@ -240,6 +246,74 @@ class Detecciones(unittest.TestCase):
     def test_aviso_de_ruta_armada_no_falla(self):
         p = plan({VIEJA: 'R = f"{base}/gate_cola.py"\n'})
         self.assertTrue(p.avisos)
+        self.assertEqual(p.codigo, 0)
+
+
+class CausasVerificadas(unittest.TestCase):
+    """Una causa por test; cada uno falla con el mover anterior y pasa con este."""
+
+    def test_causa_1_file_importado_no_se_reescribe(self):
+        p = plan({VIEJA: "X = 1\n",
+                  "scripts/tests/test_x.py":
+                      "import gate_cola\nR = gate_cola.__file__\nO = otro.__file__\n"})
+        self.assertEqual(reglas(p, "M7"), [])
+        self.assertIn("R = gate_cola.__file__", p.textos["scripts/tests/test_x.py"])
+        self.assertNotIn("paths as _paths", p.textos["scripts/tests/test_x.py"])
+
+    def test_causa_2_nombre_pelado_con_base_dw_queda_d1(self):
+        p = plan({DVIEJA: "X = 1\n",
+                  "scripts/tests/test_x.py":
+                      'S = os.path.join(HERE, "gate.py")\n'
+                      'T = HERE / "gate.py"\n'})
+        self.assertEqual(reglas(p, "M9"), [])
+        self.assertEqual(len(pendientes(p, "D1")), 2)
+        self.assertIn('os.path.join(HERE, "gate.py")', p.textos["scripts/tests/test_x.py"])
+        self.assertIn('T = HERE / "gate.py"', p.textos["scripts/tests/test_x.py"])
+
+    def test_causa_2_base_mas_nombre_exacto_reescribe_la_cadena(self):
+        p = plan({DVIEJA: "X = 1\n",
+                  "scripts/tests/test_x.py": 'R = RAIZ / "dw" / "gate.py"\n'})
+        self.assertEqual([e.despues for e in reglas(p, "M9")], ['"gate/runner.py"'])
+        self.assertIn('R = RAIZ / "gate/runner.py"', p.textos["scripts/tests/test_x.py"])
+
+    def test_causa_3_escritura_en_fixture_queda_d2(self):
+        p = plan({VIEJA: "X = 1\n",
+                  "scripts/tests/test_x.py":
+                      'modulo = raiz / "scripts" / "gate_cola.py"\n'
+                      'modulo.write_text("X = 1\\n", encoding="utf-8")\n'})
+        self.assertEqual(reglas(p, "M9"), [])
+        self.assertEqual(len(pendientes(p, "D2")), 1)
+        self.assertIn('"gate_cola.py"', p.textos["scripts/tests/test_x.py"])
+
+    def test_causa_4_m5_reutiliza_linea_existente_sin_sintaxis_rota(self):
+        p = plan({VIEJA: "from core import (\n    X,\n)\nA = __file__\n"})
+        texto = p.textos[NUEVA]
+        self.assertEqual([e.despues for e in reglas(p, "M5")], ["paths as _paths"])
+        self.assertEqual(len(texto.splitlines()), 4)
+        ast.parse(texto)  # antes: "X,\n, paths as _paths" no parseaba
+
+    def test_causa_5_regla_declarable_como_ruta(self):
+        m = mover()
+        tabla = dict(TABLA, frontera=("gate", "boundary"))
+        dec = m.Decisiones({"paquete": "gate", "ticket": "T", "literal": [
+            {"archivo": "scripts/dw/frontera_pr.py", "literal": "scripts/frontera.py",
+             "forma": "ruta"},
+            {"archivo": "scripts/tests/test_frontera_en_entregar.py",
+             "literal": ":scripts/frontera.py", "forma": "ruta"},
+            {"archivo": "scripts/tests/test_frontera_mismo_arbol.py",
+             "literal": "borró scripts/frontera.py", "forma": "ruta"},
+        ]})
+        p = plan({VIEJA: "X = 1\n", DVIEJA: "X = 1\n", "scripts/frontera.py": "X = 1\n",
+                  "scripts/dw/frontera_pr.py": '_REGLA = "scripts/frontera.py"\n',
+                  "scripts/tests/test_frontera_en_entregar.py":
+                      'doble[":scripts/frontera.py"]\n',
+                  "scripts/tests/test_frontera_mismo_arbol.py":
+                      'assert "borró scripts/frontera.py" in msj\n'},
+                 decisiones=dec, tabla=tabla)
+        self.assertEqual(sorted(e.despues for e in reglas(p, "D1")),
+                         ['":scripts/gate/boundary.py"',
+                          '"borró scripts/gate/boundary.py"',
+                          '"scripts/gate/boundary.py"'])
         self.assertEqual(p.codigo, 0)
 
 
