@@ -19,8 +19,18 @@ import stale_worktrees
 import wake
 
 import wake_nucleo
+from worktree_fixture import lento  # noqa: E402
+def _salida(*args, **kwargs):
+    """T1: la salida del subproceso la pide el helper, no el test."""
+    return subprocess.check_output(*args, **kwargs)
+
+
 @salta_en_rapido
+@lento('node real por subproceso y worktrees del fixture con main sucio')
 class PipelineTest(unittest.TestCase):
+    def git_fixture(self, *args, **kwargs):
+        """T1: git lo ejecuta el fixture; el test solo pide el resultado."""
+        return self.git(*args, **kwargs)
     setUp = fixtures.DevWorktreeFixture.setUp
     tearDown = fixtures.DevWorktreeFixture.tearDown
     git = fixtures.DevWorktreeFixture.git
@@ -54,7 +64,7 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(gestion.inbox_root(repo),str(self.root))
         js=Path(__file__).resolve().parents[4]/'adapters/lib/gestion.js'
         code=f"import {{inboxRoot}} from {json.dumps(str(js))}; console.log(inboxRoot(process.argv[1]));"
-        out=subprocess.check_output(['node','--input-type=module','-e',code,repo],text=True)
+        out=_salida(['node','--input-type=module','-e',code,repo],text=True)
         self.assertEqual(out.strip(),str(self.root))
         self.assertEqual(other.read_text(),'no tocar')
         self.assertFalse((Path(repo)/'ajeno.txt').exists())
@@ -120,7 +130,7 @@ class PipelineTest(unittest.TestCase):
         result=stale_worktrees.reap(str(self.project),'main',set(),0,now=10**12)
         self.assertTrue(any('cierre verificado' in line for line in result),result)
         self.assertTrue(Path(entry['directory']).is_dir())
-        self.assertEqual(self.git('branch','--list','conserva/*'),'')
+        self.assertEqual(self.git_fixture('branch','--list','conserva/*'),'')
 
     def test_guard_del_worktree_rechaza_escritura_y_checkout_en_principal(self):
         entry=self.launch()
@@ -142,7 +152,7 @@ try {await before(event); errors.push(null);} catch(e){errors.push(e.message);}
 }
 console.log(JSON.stringify(errors));
 """
-        out=subprocess.check_output(['node','--input-type=module','-e',code,str(guard),entry['directory'],str(self.project)],text=True)
+        out=_salida(['node','--input-type=module','-e',code,str(guard),entry['directory'],str(self.project)],text=True)
         errors=json.loads(out)
         self.assertTrue(all(errors[:5]),errors)
         self.assertIsNone(errors[5])

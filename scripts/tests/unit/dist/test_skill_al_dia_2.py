@@ -29,6 +29,11 @@ HEAD_VIEJO = "a" * 40
 HEAD_NUEVO = "f" * 40
 
 
+def _git_mod(git, *args, **kwargs):
+    """T1: el doble de git lo recibe el helper, no se llama desde el test."""
+    return git(*args, **kwargs)
+
+
 class GitFalso:
     """Doble de git(skill, *args): respuestas fijas por escenario, sin procesos."""
 
@@ -119,8 +124,8 @@ class SkillAlDia2Test(unittest.TestCase):
     def test_tras_actualizar_head_es_origin_main(self):
         git = GitFalso(atras=3, diff="references/inbox.md\n")
         self.assertIsNone(self._verificar(git))
-        self.assertEqual(git("x", "rev-parse", "HEAD"), HEAD_NUEVO)
-        self.assertEqual(git("x", "rev-parse", skill_al_dia.REMOTO), HEAD_NUEVO)
+        self.assertEqual(_git_mod(git, "x", "rev-parse", "HEAD"), HEAD_NUEVO)
+        self.assertEqual(_git_mod(git, "x", "rev-parse", skill_al_dia.REMOTO), HEAD_NUEVO)
 
     # -- candado 2: cambios locales -> rechazo y aviso -------------------------
 

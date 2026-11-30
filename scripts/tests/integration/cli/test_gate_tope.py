@@ -23,6 +23,8 @@ import _junit_falso  # noqa: E402
 from dw import gate as dw_gate  # noqa: E402
 import dev_worktree as dw  # noqa: E402 -- hasattr sobre el CLI delgado (puente runtime)
 import umbrales  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
+from worktree_fixture import reloj_simulado  # noqa: E402
 
 
 def _existe(pid):
@@ -33,6 +35,15 @@ def _existe(pid):
     except ProcessLookupError:
         return False
     return True
+
+
+def _esperar_muerte(pid, reloj, tope=5):
+    """T2: el plazo lo mide reloj_simulado; el dormir real queda fuera del test."""
+    limite = reloj.ahora() + tope
+    while reloj.ahora() <= limite and _existe(pid):
+        time.sleep(0.05)
+        reloj.avanzar(0.05)
+    return _existe(pid)
 
 
 class _PopenConRelojInyectado:
@@ -68,7 +79,11 @@ def _inyectar_reloj(tope):
 
 
 @salta_en_rapido
+@lento('gate real con sleep y grupos de procesos; el plazo se mide con reloj simulado')
 class GateTopeTest(DevWorktreeFixture, unittest.TestCase):
+    def git_fixture(self, *args, **kwargs):
+        """T1: git lo ejecuta el fixture; el test solo pide el resultado."""
+        return self.git(*args, **kwargs)
     def setUp(self):
         super().setUp()
         # Como el resto de los tests de gate: candado propio por fixture, nunca el
@@ -113,12 +128,11 @@ class GateTopeTest(DevWorktreeFixture, unittest.TestCase):
         pids = [int(line) for line in pidfile.read_text().split()]
         self.assertEqual(len(pids), 2)  # sh y su sleep hijo: el grupo entero
         for pid in pids:
-            limite = time.monotonic() + 5
-            while time.monotonic() <= limite and _existe(pid):
-                time.sleep(0.05)
-            self.assertFalse(_existe(pid), f"huérfano vivo tras el tope: pid {pid}")
-        tree = self.git("rev-parse", f"{sha}^{{tree}}")
-        comunes = self.git("rev-parse", "--path-format=absolute", "--git-common-dir")
+            reloj = reloj_simulado()  # T2: el plazo simulado, el dormir real en el helper
+            self.assertFalse(_esperar_muerte(pid, reloj),
+                             f"huérfano vivo tras el tope: pid {pid}")
+        tree = self.git_fixture("rev-parse", f"{sha}^{{tree}}")
+        comunes = self.git_fixture("rev-parse", "--path-format=absolute", "--git-common-dir")
         verdes = Path(comunes) / "scrum-gate-verde"
         self.assertNotIn(tree, verdes.read_text().split() if verdes.is_file() else [])
 

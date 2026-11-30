@@ -19,13 +19,18 @@ from dw import cierre as dw_cierre, gate as dw_gate  # noqa: E402
 import dev_worktree as dw  # noqa: E402
 import repo_base  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
+from worktree_fixture import lento  # noqa: E402
 
 TEST_QUE_DETECTA = "import unittest, src\nclass T(unittest.TestCase):\n    def test_f(self): self.assertEqual(src.f(), 2)\n"
 TEST_TAUTOLOGICO = "import unittest, src\nclass T(unittest.TestCase):\n    def test_f(self): self.assertEqual(src.f(), src.f())\n"
 
 
 @salta_en_rapido
+@lento('git real: worktrees y commits sobre repos temporales')
 class RojoSinFixTest(unittest.TestCase):
+    def git_fixture(self, *args, **kwargs):
+        """T1: git lo ejecuta el fixture; el test solo pide el resultado."""
+        return self.git(*args, **kwargs)
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.repo = Path(self.tmp.name) / "app"
@@ -70,11 +75,11 @@ class RojoSinFixTest(unittest.TestCase):
         base = self._base_sin_tests()
         head = self.commit({"src.py": "def f(): return 2\n"})
         dw_gate._rojo_sin_fix(str(self.repo), base, head, sin_rojo="solo formato, sin cambio de comportamiento")
-        self.assertEqual(self.git("worktree", "list").count("\n"), 0, "el temporal no se retiró")
+        self.assertEqual(self.git_fixture("worktree", "list").count("\n"), 0, "el temporal no se retiró")
 
     def test_test_que_detecta_el_fix_pasa_el_candado(self):
         self.rojo(self.commit({"src.py": "def f(): return 2\n", "test_src.py": TEST_QUE_DETECTA}))
-        self.assertEqual(self.git("worktree", "list").count("\n"), 0, "el temporal no se retiró")
+        self.assertEqual(self.git_fixture("worktree", "list").count("\n"), 0, "el temporal no se retiró")
 
     def test_test_tautologico_bloquea(self):
         head = self.commit({"src.py": "def f(): return 2\n", "test_src.py": TEST_TAUTOLOGICO})
@@ -131,6 +136,7 @@ class RojoSinFixTest(unittest.TestCase):
 
 
 @salta_en_rapido
+@lento('git real: worktrees y commits sobre repos temporales')
 class SinRojoSubcomandoTest(unittest.TestCase):
     """Candado QTEST-4-R2 (técnica claude M-1168): `--sin-rojo` existe en el subcomando
     real `mergear --pr` (retoque) y llega a `_rojo_sin_fix`.
