@@ -21,6 +21,7 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from integracion import salta_en_rapido
+from worktree_fixture import lento  # noqa: E402
 # Nucleo primero, con scripts/ al frente: si adapters/opencode se antepone
 # antes de `import lanzar`, ese nombre resuelve al adapter (sin
 # try_launch_one ni propio) y lo hereda todo el proceso. El adapter ya no
@@ -151,6 +152,7 @@ class RapidezTest(unittest.TestCase):
 
 
 @salta_en_rapido
+@lento('carga.registrar muestrea el proceso real con ps')
 class TickLiderTest(unittest.TestCase):
     """`carga.registrar` escribe la fila completa (usa `ps` real); la llama el fondo."""
 

@@ -12,11 +12,13 @@ from unittest import mock
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from integracion import integracion  # noqa: E402
 import lanzar  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 FALSO = "import time; print('SID-1', flush=True); time.sleep(60)"
 
 
 @integracion
+@lento('lanza un CLI real con su propia sesión y grupo de procesos')
 class LanzarSesionTest(unittest.TestCase):
     def test_el_cli_nace_en_su_propia_sesion_y_grupo(self):
         vistos = []

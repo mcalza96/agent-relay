@@ -9,19 +9,20 @@ import io
 import json
 import os
 import sqlite3
-import subprocess
 import sys
 import tempfile
 import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from integracion import integracion  # noqa: E402
 import inbox  # noqa: E402
 # adapters/opencode al frente: `lanzar` es el núcleo parcheado por el adapter,
 # no el de scripts/ (que no define `_reconcile_claims` y rompe módulos después).
 import lanzar  # noqa: E402
 import test_inbox  # noqa: E402  (doble del puerto, mismo que en test_inbox)
 import umbrales  # noqa: E402 (UMBRALES-UNICO: unico lugar de los dp_*)
+import worktree_fixture  # noqa: E402
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
 HOY = datetime.datetime(2026, 11, 19, 12, 0, tzinfo=TZ)
@@ -371,6 +372,8 @@ class DPTest(unittest.TestCase):
         self.assertIn("FLAG PM-a: ATASCO", out)
 
 
+@integracion
+@worktree_fixture.lento('git real del fixture: clonar, commit y merge en la vigilancia de oportunidades')
 class OportunidadesTest(unittest.TestCase):
     """Candados PO-PROACTIVO: cada tipo dispara, lista igual no reenvia,
     lista vacia no envia nada, umbral desde umbrales.json."""
@@ -427,21 +430,13 @@ class OportunidadesTest(unittest.TestCase):
 
     def repo(self):
         d = os.path.join(self.tmp.name, "app")
-        os.makedirs(d)
-        env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1")
-        base = ("git", "-c", "user.email=t@t", "-c", "user.name=t", "-C", d)
+        worktree_fixture.repo_base.clonar(d)
+        self.addCleanup(worktree_fixture.cleanup, d)
 
-        def git(*args):
-            r = subprocess.run([*base, *args], capture_output=True, text=True, env=env)
-            assert r.returncode == 0, (args, r.stderr)
-            return r.stdout.strip()
-        git("init")
-        git("branch", "-M", "main")
-        with open(os.path.join(d, "f.txt"), "w", encoding="utf-8") as f:
-            f.write("a\n")
-        git("add", ".")
-        git("commit", "-m", "base")
-        return d, git
+        def ejecutar(*args):
+            """Git del fixture, nunca `subprocess` ni un helper llamado `git`."""
+            return worktree_fixture.repo_base.ejecutar(d, *args)
+        return d, ejecutar
 
     def linea(self, nombre, repo, rama, base, pm="PM-a"):
         os.makedirs(os.path.join(self.root, ".lineas"), exist_ok=True)
@@ -478,15 +473,15 @@ class OportunidadesTest(unittest.TestCase):
         inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
         self.fila("QQ-1", estado="open 2026-11-19", dep="QQ-0")
         self.ticket("QQ-1", ["scripts/a.py"])
-        d, git = self.repo()
-        base = git("rev-parse", "HEAD")
-        git("checkout", "-b", "pm/x")
+        d, ejecutar = self.repo()
+        base = ejecutar("rev-parse", "HEAD")
+        ejecutar("checkout", "-b", "pm/x")
         with open(os.path.join(d, "g.txt"), "w") as f:
             f.write("b\n")
-        git("add", ".")
-        git("commit", "-m", "trabajo")
-        git("checkout", "main")
-        git("merge", "--no-ff", "pm/x", "-m", "integra")
+        ejecutar("add", ".")
+        ejecutar("commit", "-m", "trabajo")
+        ejecutar("checkout", "main")
+        ejecutar("merge", "--no-ff", "pm/x", "-m", "integra")
         self.linea("x", d, "pm/x", base)
         self.fila("QQ-7", estado="reported 2026-11-19 11:30 -0300",
                   updated="2026-11-19 11:30 -0300")
@@ -636,16 +631,16 @@ class OportunidadesTest(unittest.TestCase):
 
     def test_cierre_solo_si_mergeado(self):
         inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
-        d, git = self.repo()
-        base = git("rev-parse", "HEAD")
-        git("checkout", "-b", "pm/y")
+        d, ejecutar = self.repo()
+        base = ejecutar("rev-parse", "HEAD")
+        ejecutar("checkout", "-b", "pm/y")
         with open(os.path.join(d, "g.txt"), "w") as f:
             f.write("b\n")
-        git("add", ".")
-        git("commit", "-m", "trabajo")
-        git("checkout", "main")
+        ejecutar("add", ".")
+        ejecutar("commit", "-m", "trabajo")
+        ejecutar("checkout", "main")
         self.linea("y", d, "pm/y", base)
-        git("checkout", "-b", "pm/z", "main")
+        ejecutar("checkout", "-b", "pm/z", "main")
         self.linea("z", d, "pm/z", base)
         lineas, flags = self.diagnostico()
         self.assertFalse(any("cierre pendiente" in line for line in lineas))
@@ -664,6 +659,45 @@ class OportunidadesTest(unittest.TestCase):
         self.assertEqual(len(po), 2)
         self.assertIn("[oportunidades]", po[1].text)
         self.assertTrue(any("[oportunidades]" in f for f in flags))
+
+
+class DeudaTLauncherTest(unittest.TestCase):
+    """Candado 1 del ticket: la deuda T de los 7 archivos de launcher está saldada."""
+
+    def test_frontera_sin_deuda_ni_violaciones_t_en_launcher(self):
+        # Higiene del repo, no comportamiento (familia de
+        # `test_cabeceras_sin_path_ni_modules`). Sin sys.path/sys.modules en la
+        # cabecera: stdlib y rutas del árbol, resueltas aquí en el cuerpo.
+        import importlib.util
+        from pathlib import Path
+
+        raiz = Path(__file__).resolve().parents[4]
+        tabla = raiz / "scripts" / "frontera.txt"
+        nombres = {
+            "test_carga_maquina.py",
+            "test_ejec_dp.py",
+            "test_lanzar.py",
+            "test_lanzar_auto.py",
+            "test_lanzar_puerto.py",
+            "test_lanzar_sesion.py",
+            "test_lanzar_sin_guard.py",
+        }
+        lineas_t = [linea for linea in tabla.read_text(encoding="utf-8").splitlines()
+                    if linea.startswith("T") and any(n in linea for n in nombres)]
+        espec = importlib.util.spec_from_file_location(
+            "_frontera_launcher", str(raiz / "scripts" / "frontera.py"))
+        frontera = importlib.util.module_from_spec(espec)
+        espec.loader.exec_module(frontera)
+        violaciones = set()
+        for nombre in sorted(nombres):
+            for ruta in (raiz / "scripts" / "tests").rglob(nombre):
+                rel = ruta.relative_to(raiz).as_posix()
+                violaciones |= {v for v in frontera._violaciones_test(rel, ruta)
+                                if v[0] in ("T1", "T2", "T3")}
+        self.assertEqual(
+            (len(lineas_t), len(violaciones)), (0, 0),
+            "candado 1: %d líneas T en frontera.txt y %d violaciones T1/T2/T3 "
+            "en los 7 archivos de launcher" % (len(lineas_t), len(violaciones)))
 
 
 if __name__ == "__main__":
