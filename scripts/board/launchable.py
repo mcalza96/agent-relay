@@ -26,6 +26,7 @@ import sys
 
 import pm_sessions
 import umbrales
+from core import receipt_contract
 from dw.congela import _congelado
 
 def _linea_verde(gestion: str, linea: str) -> bool:
@@ -248,13 +249,24 @@ def _diff_linea(linea: dict) -> set[str]:
     return {l for l in r.stdout.splitlines() if l.strip()} if r.returncode == 0 else set()
 
 
+def _repo_de(gestion: str) -> str:
+    """Repo registrado para esta gestión, o '' si no aplica."""
+    import proyectos
+    g = os.path.realpath(gestion)
+    return next((e["repo"] for e in proyectos.leer().values()
+                 if os.path.realpath(e.get("gestion", "")) == g), "")
+
+
+def _registros_por_linea(gestion: str) -> set[str]:
+    """REGISTROS-POR-LINEA: Files que no bloquean choque ni congelamiento."""
+    repo = _repo_de(gestion)
+    return receipt_contract.registros_por_linea(repo) if repo else set()
+
+
 def _topes_de(gestion: str) -> tuple[str, dict[str, int]]:
     """(repo, `ruta:tope`) de las entradas R5 de `frontera.txt`; ('', {}) si no aplica."""
     import frontera
-    import proyectos
-    g = os.path.realpath(gestion)
-    repo = next((e["repo"] for e in proyectos.leer().values()
-                 if os.path.realpath(e.get("gestion", "")) == g), None)
+    repo = _repo_de(gestion)
     if not repo:
         return "", {}
     try:
@@ -383,6 +395,7 @@ def _evaluar_con_indice(gestion: str, indice) -> list[dict]:
     registros = indice.lanzamientos  # una sola lectura del log para toda la pasada
     filas = _filas_status(gestion)
     repo, topes = _topes_de(gestion)
+    registros_linea = _registros_por_linea(gestion)
     lineas_abiertas = _lineas_abiertas(root)
     # PREDECESOR-EN-LINEA: `cerrados` no se amplía con todas las líneas abiertas;
     # el candidato suma solo los integrados de SU línea al filtrar dependencias.
@@ -444,6 +457,10 @@ def _evaluar_con_indice(gestion: str, indice) -> list[dict]:
         celdas = next(c for _, c in por_ticket[t]
                       if _empieza(_estado(c), "open", "pending"))
         _, archivos, declarada = _datos_ticket(gestion, t)
+        # REGISTROS-POR-LINEA: una entrada por línea se edita en zona distinta;
+        # no choca ni congela, pero sigue siendo un Files declarado del ticket.
+        tocados = {a for a in archivos
+                   if receipt_contract.ruta_normal(a) not in registros_linea}
         pm = _pm_de_lane(celdas[1] if len(celdas) > 1 else "", pms)
         linea = next((n for n, d in sorted(duenos.items()) if d == pm), None)
         motivo = None
@@ -465,8 +482,8 @@ def _evaluar_con_indice(gestion: str, indice) -> list[dict]:
                 deps = [d for d in _deps_fila(celdas, t) + dep_parte if d not in cerradas_aqui]
                 pendientes, cumplidas, aviso = _hitos(
                     gestion, celdas, por_ticket, cerradas_aqui, root)
-                rechazo = _congelado(gestion, archivos, t)
-                choque = sorted(archivos & (set(solape) | set(sin_linea)))
+                rechazo = _congelado(gestion, tocados, t)
+                choque = sorted(tocados & (set(solape) | set(sin_linea)))
                 if siguiente and not anterior:
                     motivo = "parte anterior sin integrar: " + siguiente
                 elif deps:
