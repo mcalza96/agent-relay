@@ -99,8 +99,8 @@ class UnaSolaPrimitivaTest(unittest.TestCase):
     """Criterio 2: la clase no se escribe a mano en ningún `encolar(`."""
 
     def test_entrega_y_aprobaciones_usan_solo_clase_del_pedido(self):
-        for nombre in ("entrega.py", "aprobaciones.py"):
-            arbol = ast.parse((SCRIPTS / "dw" / nombre).read_text(encoding="utf-8"))
+        for nombre in ("dw/entrega.py", "dw/aprobaciones.py"):
+            arbol = ast.parse((SCRIPTS / nombre).read_text(encoding="utf-8"))
             llamadas = [n for n in ast.walk(arbol)
                         if isinstance(n, ast.Call) and _es_encolar(n)]
             self.assertTrue(llamadas, f"{nombre}: no encola nada")

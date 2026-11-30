@@ -86,19 +86,20 @@ class FronteraTest(unittest.TestCase):
 
     def test_adapter_nuevo_queda_vetado_sin_tocar_la_deuda(self):
         """Un directorio nuevo `adapters/x/` con código público entra rojo."""
-        temp, raiz, _ = _arbol()
+        temp, raiz, rutas = _arbol()
         with temp:
             (raiz / "adapters" / "x").mkdir()
             (raiz / "adapters" / "x" / "harness.py").write_text(
                 "MARCAS = ()\ndef crear(root): pass\n", encoding="utf-8")
             (raiz / "adapters" / "x" / "wake.py").write_text(
                 "def nueva_capacidad(): pass\n", encoding="utf-8")
-            nucleo = raiz / "scripts" / "nucleo.py"
-            nucleo.write_text(nucleo.read_text(encoding="utf-8") + "\nX_CLIENTE = 1\n",
-                              encoding="utf-8")
+            nucleo = raiz / "scripts" / "worktree" / "state.py"
+            nucleo.parent.mkdir(parents=True, exist_ok=True)
+            nucleo.write_text(rutas["scripts/nucleo.py"].read_text(encoding="utf-8")
+                              + "\nX_CLIENTE = 1\n", encoding="utf-8")
             v = frontera.violaciones(raiz)
             self.assertIn(("R4", "adapters/x/wake.py", "nueva_capacidad"), v)
-            self.assertIn(("R2", "scripts/nucleo.py", "x"), v)  # nombre de dir = marca
+            self.assertIn(("R2", "scripts/worktree/state.py", "x"), v)  # nombre de dir = marca
 
     def test_rojo_en_verde_marca_que_la_lista_vieja_no_veia(self):
         """Captura el hueco viejo: `OPENCODE` en un identificador pasaba el

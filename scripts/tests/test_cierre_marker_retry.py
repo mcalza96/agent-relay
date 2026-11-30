@@ -21,7 +21,8 @@ ENTRY = dict(zip(CAMPOS, ("T-1--PM-x--001", "proj", "dev/T-1--PM-x--001",
 
 
 def _fuente(modulo):
-    return (SCRIPTS / "dw" / f"{modulo}.py").read_text(encoding="utf-8")
+    from core import paths as _paths
+    return _paths.script("dw." + modulo).read_text(encoding="utf-8")
 
 
 def _llamadas_coincide(fuente):

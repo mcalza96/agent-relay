@@ -48,7 +48,7 @@ class MergeUnCaminoTest(unittest.TestCase):
         self.assertEqual(vivos, [], "atajos de merge que deben seguir borrados")
 
     def test_mergear_llama_a_gate_una_sola_vez(self):
-        fuente = (SCRIPTS / "dw" / "cierre.py").read_text(encoding="utf-8")
+        fuente = (SCRIPTS / "dw/cierre.py").read_text(encoding="utf-8")
         llamadas = [n for n in ast.walk(ast.parse(fuente))
                     if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "gate"]
         self.assertEqual(len(llamadas), 1, "mergear debe tener una sola llamada a gate()")

@@ -59,7 +59,7 @@ class DeclaraParteTest(unittest.TestCase):
         self.assertIsNone(cierre_pr.declara_parte("MOTOR-XY (parcial)", TICKET))
 
     def test_un_solo_parseo_de_titulos(self):
-        fuente = (SCRIPTS / "dw" / "registro.py").read_text(encoding="utf-8")
+        fuente = (SCRIPTS / "dw/registro.py").read_text(encoding="utf-8")
         self.assertEqual([l for l in fuente.splitlines()
                           if "re.compile(" in l and "parte" in l.lower()], [])
         self.assertNotIn(r"\(", fuente)

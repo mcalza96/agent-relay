@@ -23,7 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 import lanzables  # noqa: E402
 from unit.board import test_solape_a_la_linea as base  # noqa: E402
 
-REGISTRO = os.path.join(HERE, "../../..", "dw", "registro.py")
+REGISTRO = os.path.join(HERE, "../../..", "dw/registro.py")
 
 
 class RegistroNoJuzgaFilesTest(unittest.TestCase):

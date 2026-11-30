@@ -48,19 +48,24 @@ def despertar(root: str, proyecto: str | None = None) -> None:
 
 
 def reglas(directorio: str | None = None) -> list:
-    """Módulos `motor_*` ordenados por `ORDEN`; `directorio` solo para pruebas."""
+    """Reglas ordenadas por `ORDEN`; `directorio` solo para pruebas."""
     if directorio is None:
-        import dw
-        buscar, paquete = list(dw.__path__), "dw."
-    else:
-        buscar, paquete = [directorio], ""
+        from core.layout import MODULES
+        halladas = []
+        for viejo, (paquete, nuevo) in MODULES.items():
+            if paquete != "worktree" or not nuevo.startswith("engine_"): continue
+            modulo = importlib.import_module(viejo)
+            # El puente aliasa al módulo nuevo: conservar el nombre importable
+            # de siempre mantiene igual avisos y claves de excepción.
+            modulo.__name__ = viejo
+            halladas.append((modulo.ORDEN, nuevo, modulo))
+        return [m for _o, _n, m in sorted(halladas, key=lambda t: t[:2])]
+    buscar = [directorio]
     halladas = []
     for info in pkgutil.iter_modules(buscar):
         if not info.name.startswith(PREFIJO): continue
-        if paquete: modulo = importlib.import_module(paquete + info.name)
-        else:
-            spec = info.module_finder.find_spec(info.name)
-            modulo = importlib.util.module_from_spec(spec); spec.loader.exec_module(modulo)
+        spec = info.module_finder.find_spec(info.name)
+        modulo = importlib.util.module_from_spec(spec); spec.loader.exec_module(modulo)
         halladas.append((modulo.ORDEN, info.name, modulo))
     return [m for _o, _n, m in sorted(halladas, key=lambda t: t[:2])]
 

@@ -207,7 +207,7 @@ class MotorDescubreReglasTest(unittest.TestCase):
         self.assertIn("dw.motor_integrar", [m.__name__ for m in motor.reglas()])
 
     def test_ningun_nombre_de_harness_en_el_motor(self):
-        for ruta in (SCRIPTS / "motor.py", SCRIPTS / "dw" / "motor_integrar.py"):
+        for ruta in (SCRIPTS / "motor.py", SCRIPTS / "dw/motor_integrar.py"):
             self.assertIsNone(re.search(r"opencode|codex|claude", ruta.read_text(), re.I), str(ruta))
 
 

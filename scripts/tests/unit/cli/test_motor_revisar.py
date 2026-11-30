@@ -145,7 +145,8 @@ class MotorRevisarTest(unittest.TestCase):
 
     def test_un_solo_juez(self):
         raiz = Path(__file__).resolve().parents[3]
-        rutas = sorted((raiz / "dw").glob("*.py")) + sorted(raiz.glob("*.py"))
+        rutas = (sorted((raiz / "dw").glob("*.py"))
+                 + sorted((raiz / "worktree").glob("*.py")) + sorted(raiz.glob("*.py")))
         halladas = []
         for ruta in rutas:
             arbol = ast.parse(ruta.read_text())

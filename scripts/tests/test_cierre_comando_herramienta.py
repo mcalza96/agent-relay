@@ -28,7 +28,7 @@ from dw import lineas as dw_lineas  # noqa: E402
 from dw import nucleo as dw_nucleo  # noqa: E402
 from dw import registro as dw_registro  # noqa: E402
 
-FUENTES = ("nucleo.py", "registro.py", "lineas.py")
+FUENTES = ("dw/nucleo.py", "dw/registro.py", "dw/lineas.py")
 MARCADORES = ("cerrar", "registrar-pr", "descartar", "INTERPRETE", "HERRAMIENTA", "shlex.join")
 
 
@@ -96,7 +96,7 @@ class ComandoHerramientaTest(unittest.TestCase):
     def test_ningun_comando_sugerido_arma_rutas_con_file(self):
         culpables = []
         for nombre in FUENTES:
-            texto = (SCRIPTS / "dw" / nombre).read_text(encoding="utf-8")
+            texto = (SCRIPTS / nombre).read_text(encoding="utf-8")
             for numero, linea in enumerate(texto.splitlines(), 1):
                 if "__file__" in linea and any(m in linea for m in MARCADORES):
                     culpables.append(f"{nombre}:{numero}: {linea.strip()}")

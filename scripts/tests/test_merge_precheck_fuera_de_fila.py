@@ -179,7 +179,7 @@ class EstructuraTest(unittest.TestCase):
                 self.assertTrue(previas and min(previas) < llamadas[0].lineno)
 
     def test_worker_conserva_sus_chequeos(self):
-        fuente = (SCRIPTS / "dw" / "cierre.py").read_text(encoding="utf-8")
+        fuente = (SCRIPTS / "dw/cierre.py").read_text(encoding="utf-8")
         cuerpo = fuente[fuente.index("def _ejecutar_merge"):fuente.index("def _merge_pr")]
         self.assertIn("_candados_borrados(", cuerpo)
         self.assertIn("_exigir_frontera(", cuerpo)

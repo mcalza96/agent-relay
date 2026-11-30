@@ -144,7 +144,7 @@ class LibroGateTest(unittest.TestCase):
 
     def test_k_sale_de_umbrales(self):
         self.assertEqual(umbrales.libro_gate_avisos_k, 20)
-        self.assertNotIn("20", (SCRIPTS / "dw" / "origen.py").read_text(encoding="utf-8"))
+        self.assertNotIn("20", (SCRIPTS / "dw/origen.py").read_text(encoding="utf-8"))
 
     # 8-13: `_filas_gate` no se repite.
 

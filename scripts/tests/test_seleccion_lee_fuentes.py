@@ -9,6 +9,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from core import paths as _paths
+
 AQUI = Path(__file__).resolve().parent
 RAIZ = AQUI.parent.parent
 sys.path.insert(0, str(AQUI.parent))
@@ -53,9 +55,10 @@ class SeleccionLeeFuentesTest(unittest.TestCase):
         return modulos
 
     def test_ruta_literal_elige_el_test_que_la_lee(self):
+        ruta_rel = _paths.script("dw.lineas").relative_to(_paths.SCRIPTS).as_posix()
         self.arbol["scripts/tests/test_lee.py"] = (
             'RAIZ = Path(__file__).parent.parent\n'
-            'TEXTO = (RAIZ / "dw/lineas.py").read_text()\n')
+            f'TEXTO = (RAIZ / "{ruta_rel}").read_text()\n')
         self.assertIn("test_lee", self.seleccion("scripts/dw/lineas.py"))
 
     def test_caso_pr_614_recibos_vigentes(self):

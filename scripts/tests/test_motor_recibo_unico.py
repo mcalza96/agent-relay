@@ -174,7 +174,7 @@ class MotorReciboUnicoTest(unittest.TestCase):
                 continue
             escritores.extend(_escritor_de_recibo(py))
         self.assertEqual(set(escritores), {"dw/transicion.py"}, "\n".join(escritores))
-        fuente = (RAIZ / "dw" / "transicion.py").read_text(encoding="utf-8")
+        fuente = (RAIZ / "dw/transicion.py").read_text(encoding="utf-8")
         self.assertIn("write_request(str(path), vigente)", fuente)
 
 

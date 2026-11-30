@@ -1,0 +1,266 @@
+# Manifiesto del codemod ESTRUCTURA-MOVER-WORKTREE (enmienda MOVER-SCRIPT, R2).
+# Reutiliza el R1 (c49c5b3f); cambian solo las rutas que ya movió MOVER-OBSERVE.
+# Los pares viejo→nuevo salen de core/layout.MODULES; aquí solo las decisiones.
+ticket = "ESTRUCTURA-MOVER-WORKTREE"
+paquete = "worktree"
+
+# --------------------------------------------------------------------------- #
+# D1 — nombre pelado: la forma la decide el uso que le da el test.
+# --------------------------------------------------------------------------- #
+
+[[literal]]
+archivo = "scripts/tests/test_merge_precheck_fuera_de_fila.py"
+literal = "aprobaciones.py"
+forma = "nombre"
+contexto = "ruta.name"
+motivo = "se compara con ruta.name del fuente movido: el stem nuevo es approvals.py"
+
+[[literal]]
+archivo = "scripts/tests/test_motor_lector_unico.py"
+literal = "pr_watch.py"
+forma = "ruta"
+contexto = "pedidos_vivos_por_linea"
+motivo = "los dos sitios abren el fuente bajo RAIZ: la ruta nueva es worktree/pr_watch.py"
+
+[[literal]]
+archivo = "scripts/tests/test_recibo_un_lector.py"
+literal = "pr_watch.py"
+forma = "ruta"
+contexto = "FICHEROS = ("
+motivo = "FICHEROS abre el fuente bajo RAIZ: la ruta nueva es worktree/pr_watch.py"
+
+[[literal]]
+archivo = "scripts/tests/test_recibo_un_lector.py"
+literal = "pr_watch.py"
+forma = "nombre"
+contexto = "CONGELADA = {"
+motivo = "es clave de deuda leída de frontera.txt, no una ruta: el nombre pelado no cambia"
+
+[[literal]]
+archivo = "scripts/tests/test_recibos_vigentes.py"
+literal = "nucleo.py"
+forma = "nombre"
+contexto = "LECTOR ="
+motivo = "constante de nombre de lector que no se usa como ruta: el stem nuevo es state.py"
+
+[[literal]]
+archivo = "scripts/tests/test_recibos_vigentes.py"
+literal = "pr_watch.py"
+forma = "ruta"
+contexto = "lanzables.py"
+motivo = "FICHEROS abre el fuente bajo RAIZ: la ruta nueva es worktree/pr_watch.py"
+
+[[literal]]
+archivo = "scripts/tests/test_transicion_unica.py"
+literal = "transicion.py"
+forma = "nombre"
+contexto = "py.name in"
+motivo = "se compara con py.name: el stem nuevo es transition.py"
+
+[[literal]]
+archivo = "scripts/tests/test_transicion_unica.py"
+literal = "pr_watch.py"
+forma = "nombre"
+contexto = "py.parent.name"
+motivo = "se compara con py.name: el módulo conserva el stem pr_watch.py"
+
+[[literal]]
+archivo = "scripts/tests/unit/cli/test_motor_revisar.py"
+literal = "aprobaciones.py"
+forma = "nombre"
+contexto = "halladas[0][0]"
+motivo = "se compara con ruta.name del fuente movido: el stem nuevo es approvals.py"
+
+[[literal]]
+archivo = "scripts/tests/unit/sweep/test_linea_derivada.py"
+literal = "pr_watch.py"
+forma = "ruta"
+contexto = "pendientes.py"
+motivo = "abre el fuente bajo SCRIPTS: la ruta nueva es worktree/pr_watch.py"
+
+# --------------------------------------------------------------------------- #
+# D2 — el fragmento contiene una ruta vieja que no se puede reescribir sola.
+# --------------------------------------------------------------------------- #
+
+[[literal]]
+archivo = "scripts/tests/test_afectados_del_arbol.py"
+literal = "scripts/dw/entrega.py\n"
+forma = "conservar"
+contexto = "_git_doble(arbol"
+motivo = "salida de git doble: el ancla por stem sigue siendo entrega y test_solo importa dw.entrega por el puente"
+
+[[literal]]
+archivo = "scripts/tests/test_entrega_corre_gate_entrega.py"
+literal = "scripts/dw/entrega.py\n"
+forma = "conservar"
+contexto = 'return "scripts/dw/entrega.py'
+motivo = "salida de git doble: el ancla por stem sigue siendo entrega y el gate global se elige por CANDADO_GLOBAL"
+
+[[literal]]
+archivo = "scripts/tests/test_rojo_carga_legitima.py"
+literal = "ImportError: cannot import name 'nuevo' from 'dw.lineas' (…/dw/lineas.py)"
+forma = "conservar"
+contexto = "ImportError:"
+motivo = "mensaje de error fabricado: es dato de entrada, no una ruta que el test abra"
+
+[[literal]]
+archivo = "scripts/tests/test_rojo_carga_legitima.py"
+literal = "M\tscripts/dw/lineas.py\n"
+forma = "conservar"
+motivo = "diff fabricado coherente con el mensaje anterior: el clasificador solo compara stems"
+
+[[literal]]
+archivo = "scripts/tests/test_seleccion_lee_fuentes.py"
+literal = "import status\nR = (RAIZ / \"dw/lineas.py\").read_text()\n"
+forma = "conservar"
+contexto = "dependencias("
+motivo = "entrada sintética de _dependencias_de: comprueba el stem lineas, sin tocar el disco"
+
+[[literal]]
+archivo = "scripts/tests/unit/cli/test_motor_revisar.py"
+literal = "sin el fix no existe dw/revision.py"
+forma = "conservar"
+contexto = "self.fail("
+motivo = "mensaje de fallo nunca alcanzado: dw.revision sigue importable por el puente"
+
+# --------------------------------------------------------------------------- #
+# D5 — casos marcados por detección que se revisan y quedan igual.
+# --------------------------------------------------------------------------- #
+
+[[revisado]]
+archivo = "scripts/cli/dev_worktree.py"
+regla = "D5"
+contexto = '"preview"'
+motivo = "valor de tipo de registro en una comparación de datos; el alias no cambia cadenas"
+
+[[revisado]]
+archivo = "scripts/observe/compare_harness.py"
+regla = "D5"
+contexto = '"entrega"'
+motivo = "clave de etapa en texto comparado entre árboles; no es un nombre de módulo (la movió MOVER-OBSERVE)"
+
+[[revisado]]
+archivo = "scripts/dw/aprobaciones.py"
+regla = "D5"
+contexto = '"preview"'
+motivo = "tipo de recibo en datos; el alias deja el mismo objeto bajo ambos nombres"
+
+[[revisado]]
+archivo = "scripts/dw/cierre.py"
+regla = "D5"
+contexto = '"preview"'
+motivo = "tipo de recibo en mensajes y comparaciones; no depende del nombre del módulo"
+
+[[revisado]]
+archivo = "scripts/dw/estado.py"
+regla = "D5"
+contexto = '"entrega"'
+motivo = "módulo no movido en esta PR (queda como puente); el dato de etapa sigue igual"
+
+[[revisado]]
+archivo = "scripts/dw/gate.py"
+regla = "D5"
+contexto = '"entrega"'
+motivo = "módulo del paquete gate, no se mueve aquí; el dato de etapa sigue igual"
+
+[[revisado]]
+archivo = "scripts/dw/gate_estado.py"
+regla = "D5"
+contexto = '"entrega"'
+motivo = "módulo del paquete gate, no se mueve aquí; el dato de etapa sigue igual"
+
+[[revisado]]
+archivo = "scripts/dw/nucleo.py"
+regla = "D5"
+contexto = "sys.modules"
+motivo = "lanzar_modulo carga por ruta con _script('lanzar') y compara __file__ del objeto; el alias deja dw.nucleo apuntando al mismo código"
+
+[[revisado]]
+archivo = "scripts/dw/pr_mergeada.py"
+regla = "D5"
+contexto = '"preview"'
+motivo = "tipo de registro en un mensaje; traducir mensajes está fuera del plan"
+
+[[revisado]]
+archivo = "scripts/dw/preview.py"
+regla = "D5"
+contexto = '"preview"'
+motivo = "tipo de preview en comparaciones de datos; el alias no cambia la cadena"
+
+[[revisado]]
+archivo = "scripts/gate_cola.py"
+regla = "D5"
+contexto = '"entrega"'
+motivo = "etapa de la cola en datos y mensajes; no es el nombre de un módulo"
+
+[[revisado]]
+archivo = "scripts/observe/observe.py"
+regla = "D5"
+contexto = '"entrega"'
+motivo = "etapa observada en datos; el alias no cambia la cadena (la movió MOVER-OBSERVE)"
+
+[[revisado]]
+archivo = "scripts/observe/pulse.py"
+regla = "D5"
+contexto = '"entrega"'
+motivo = "etapa del pulso en datos; el alias no cambia la cadena (la movió MOVER-OBSERVE)"
+
+[[revisado]]
+archivo = "scripts/observe/pulse.py"
+regla = "D5"
+contexto = '"registro"'
+motivo = "etapa del pulso en datos; el alias no cambia la cadena (la movió MOVER-OBSERVE)"
+
+[[revisado]]
+archivo = "scripts/tests/test_cierre_marker_retry.py"
+regla = "D5"
+contexto = '"nucleo"'
+motivo = "variable local ligada por 'from dw import nucleo', no una comparación de identidad"
+
+[[revisado]]
+archivo = "scripts/tests/test_gate_cola.py"
+regla = "D5"
+contexto = '"entrega"'
+motivo = "etapa en una aserción de texto; el dato no depende del módulo"
+
+[[revisado]]
+archivo = "scripts/tests/test_gate_no_repite.py"
+regla = "D5"
+contexto = '"origen"'
+motivo = "etapa en una aserción de texto; el dato no depende del módulo"
+
+[[revisado]]
+archivo = "scripts/tests/test_integrar_registra.py"
+regla = "D5"
+contexto = '"entrega"'
+motivo = "etapa en datos del doble; el alias no cambia la cadena"
+
+[[revisado]]
+archivo = "scripts/tests/test_wake_sin_inundar.py"
+regla = "D5"
+contexto = '"__file__"'
+motivo = "parche de dato sobre __file__; lanzar_modulo no lo consulta porque usa _script('lanzar')"
+
+[[revisado]]
+archivo = "scripts/tests/unit/cli/test_buzon_anidado_tras_merge.py"
+regla = "D5"
+contexto = '"motor"'
+motivo = "etapa en datos del doble; el alias no cambia la cadena"
+
+[[revisado]]
+archivo = "scripts/tests/unit/cli/test_gate_dos_niveles.py"
+regla = "D5"
+contexto = '"entrega"'
+motivo = "etapa en datos del doble; el alias no cambia la cadena"
+
+[[revisado]]
+archivo = "scripts/tests/unit/cli/test_gate_estado_una_linea.py"
+regla = "D5"
+contexto = '"entrega"'
+motivo = "etapa en datos del doble; el alias no cambia la cadena"
+
+[[revisado]]
+archivo = "scripts/wakeup/wake_loop.py"
+regla = "D5"
+contexto = '"entrega"'
+motivo = "etapa del bucle en datos; el alias no cambia la cadena"
