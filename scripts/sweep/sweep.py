@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
-"""Barrido del núcleo: vigilancia, archivo y check. No despierta buzones: `inbox.send`
-lo hace en su proceso (DESPERTAR-POR-EVENTO); el adapter aporta reap y pty."""
+"""Barrido periódico del núcleo: vigilancia, archivo y check.
+
+No despierta buzones: el despertar lo lanza `inbox.send` en su propio proceso
+(DESPERTAR-POR-EVENTO, `despertar.esperar_y_despertar`). El adapter solo aporta
+sus pasos propios (reap, pty).
+"""
 from __future__ import annotations
 
 from core import main as refmain
@@ -8,7 +12,6 @@ import ctypes
 import ctypes.util
 import contextlib
 import datetime
-import hashlib
 import json
 from pathlib import Path
 import os
@@ -20,6 +23,7 @@ from core import paths as _paths  # rutas del repo: sin __file__ propio tras el 
 from core.lecturas import items_nuevos  # CORTE-CAPAS-MAILBOX: capa 0
 
 sys.path.insert(0, str(_paths.SCRIPTS))
+from sweep import foco  # FOCO-COHERENTE R2: el juez vive en su propio módulo
 import archivar
 import consumidor
 import costo_fondo
@@ -37,6 +41,10 @@ import skill_al_dia
 import umbrales
 import vigilar
 import wake_nucleo
+
+# FOCO-COHERENTE R2: compatibilidad con los candados que invocaban el juez aquí.
+foco_coherente = foco.foco_coherente
+FOCO_HUELLA = foco.FOCO_HUELLA
 
 
 # LINEA-CIERRE-LIMPIO punto 3: una línea open sin commits propios sobre main
@@ -484,7 +492,11 @@ def restos_de_lineas(root: str, repo: str) -> list[str]:
 
 
 def _avisar_nuevos(root: str, marca: str, claves: list[str], mensaje) -> list[str]:
-    """Dedup por buzón con `items_nuevos`; avisa solo lo nuevo. Sin claves borra la marca."""
+    """Dedup por buzón con `items_nuevos` y marca en `root`; avisa solo lo nuevo.
+
+    `mensaje(nuevos)` arma el texto; retorna los ítems nuevos. Con `claves` vacía
+    la marca se borra: el estado siguiente vuelve a contar como nuevo.
+    """
     ruta = os.path.join(root, marca)
     vistos: dict = {}
     try:
@@ -508,11 +520,18 @@ def _avisar_nuevos(root: str, marca: str, claves: list[str], mensaje) -> list[st
     return nuevos
 
 
+
+
+
+
 _TOPE_AVISO_PR = 300  # AVISOS-CORTOS: una línea, con la URL incluida
 
 
 def _gate_resumen(project: str, pr: int, head: str) -> str:
-    """`gate <resultado> <corridos>/<fallidos>/<errores>`; sin fila, `gate sin fila`."""
+    """`gate <resultado> <corridos>/<fallidos>/<errores>` de la fila del head.
+
+    Sin fila legible, `gate sin fila`: el aviso nunca inventa un resultado.
+    """
     import gestion
     ruta = Path(gestion.raiz_gestion(project), ".sesiones", "gates.jsonl")
     try:
@@ -533,7 +552,9 @@ def _gate_resumen(project: str, pr: int, head: str) -> str:
 def linea_aviso_pr(entry: dict, data: dict, *, firmas: list[str], reporte: Path | None,
                     decisiones: str | None, atrasada: str | None, token: str, alcance: str,
                     mirar: str | None = None, root: str | None = None, margen: int = 0) -> str:
-    """Cuerpo de la línea; `margen` son los caracteres que quien llama añade fuera."""
+    """El cuerpo de la línea; el `[encargo]` lo pone quien llama (AST del gate).
+    `margen`: caracteres que quien llama agrega fuera del cuerpo (etiqueta y marca
+    de clase), para que el aviso entero, no solo el cuerpo, quepa en el tope."""
     tope = _TOPE_AVISO_PR - margen
     url = f"https://github.com/{data['pr_repo']}/pull/{data['pr']}"
     head = data["pr_head"][:12]
@@ -622,8 +643,13 @@ def _avanzar_checkout_registrado(repo: str, casa: str | None = None) -> list[str
 
 def _sincronizar_skill(root: str, repo: str | None = None,
                        casa: str | None = None) -> list[str]:
-    """SKILL-SIGUE-MAIN + CHECKOUT-AL-DIA, best-effort: sin buzón real no hay git
-    (protocolo-tests M-49); el checkout solo se toca si el repo está registrado."""
+    """SKILL-SIGUE-MAIN + CHECKOUT-AL-DIA: una vez por pasada, best-effort.
+
+    Sin buzón real no hay avisos que dedup ni sesiones que despertar: los
+    candados con roots falsos no lanzan git (protocolo-tests M-49). El checkout
+    solo se toca si el repo está registrado (el fondo llama a `barrer` una vez
+    por proyecto registrado).
+    """
     salidas: list[str] = []
     if os.path.isdir(root):
         try:
@@ -637,8 +663,12 @@ def _sincronizar_skill(root: str, repo: str | None = None,
 
 
 def _commitear_pendiente(repo: str) -> list[str]:
-    """GESTION-COMMITEADA: deja la gestión sin cambios pendientes. Best-effort:
-    con repo falso no hay `.git` y no se lanza ningún proceso."""
+    """GESTION-COMMITEADA: una pasada deja la gestión sin cambios sin commitear.
+
+    Best-effort: el barrido nunca se cae por un commit fallido (`commitear` ya
+    dejó la línea en el log). Con un repo falso de tests no hay `.git` y no se
+    lanza ningún proceso.
+    """
     try:
         gr = gestion.raiz_gestion(repo)
         rutas = gestion.pendientes(gr)
@@ -707,51 +737,6 @@ def check_y_archivar(repo: str, root: str) -> list[str]:
     costo_fondo.anotar("sweep", root, t0, "hizo")
     marcar_barrido(repo)
     return salidas
-
-
-FOCO_HUELLA = ".foco-coherente.json"
-TOPE_AVISO_FOCO = 20
-
-
-def foco_coherente(repo: str, root: str, *, enviar=None, archivar=None, checar=None) -> list[str]:
-    """`archivar` + `check_dir` una vez por pasada; `[aviso]` al PO dedup por huella."""
-    if not os.path.isdir(root):
-        return []
-    try:
-        foco = os.path.join(gestion.raiz_gestion(repo), "focus")
-    except Exception:
-        return []
-    if not os.path.isfile(os.path.join(foco, "PROJECT.md")):
-        return []
-    if gestion.en_suite() and (archivar is None or checar is None):
-        return []  # la suite nunca escribe la gestión real
-    try:
-        import focus
-        movidos = (archivar or focus.archivar)(foco)
-        flags = (checar or (lambda carpeta: focus.check_dir(carpeta, 60, 12000)))(foco)
-    except Exception as exc:
-        return [f"foco: juez no disponible ({exc})"]
-    huella = hashlib.sha256("\n".join(sorted(flags)).encode("utf-8")).hexdigest()
-    marca = os.path.join(root, FOCO_HUELLA)
-    try:
-        with open(marca, encoding="utf-8") as f: previo = json.load(f)
-    except (OSError, ValueError):
-        previo = {}
-    try:
-        with open(marca, "w", encoding="utf-8") as f: json.dump({"huella": huella}, f)
-    except OSError:
-        pass
-    salidas = [f"foco: {len(movidos)} movidos, {len(flags)} flags"]
-    if not flags or (isinstance(previo, dict) and previo.get("huella") == huella):
-        return salidas
-    visibles = flags[:TOPE_AVISO_FOCO]
-    texto = "[aviso] foco coherente (flags que nadie corrigió): " + "; ".join(visibles)
-    if len(flags) > len(visibles): texto += f" · +{len(flags) - len(visibles)} más"
-    try:
-        (enviar or ruteo.enviar)(root, "decision", "barrido", texto)
-    except Exception:
-        pass  # un aviso fallido nunca tumba la pasada
-    return salidas + [f"foco: aviso al PO con {len(flags)} flags"]
 
 
 def reloj_check(repo: str, root: str, *, ahora=None) -> list[str]:
@@ -836,7 +821,7 @@ def _barrer(repo: str, root: str, *, ahora=None, tabla=None, leer=None, send=Non
     salidas: list[str] = []
     try:
         # FOCO-COHERENTE: una sola vez por pasada, antes de que el juez lea.
-        salidas.extend(foco_coherente(repo, root))
+        salidas.extend(foco.foco_coherente(repo, root))
         salidas.extend(_sincronizar_skill(root, repo, casa=casa) + verificar_harnesses(repo))  # una vez por pasada
         for nombre, buzones in sorted(por_harness.items()):
             h = (modulo := harness.cargar(adapters, nombre)).crear(root)

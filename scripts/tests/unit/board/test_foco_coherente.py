@@ -4,20 +4,23 @@ Ningún test escribe la gestión real: cada caso arma un foco temporal. Los
 candados duros son (1) las palabras de cada fila movida quedan byte a byte
 idénticas y una segunda corrida no cambia nada; (2) decisiones sin fila;
 (3) mapa de líneas solo en el ancla del PO; (4) reanclaje por diferencia;
-(5) aviso al PO dedup por huella.
+(5) aviso al PO dedup por huella; (6) focus.py y sweep.py no crecen >30 líneas sobre main.
 """
 import collections
 import datetime
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPTS = os.path.abspath(os.path.join(HERE, ".."))
+REPO = os.path.abspath(os.path.join(SCRIPTS, ".."))
 
 import tests  # noqa: F401, E402 -- aísla la gestión de la máquina en los tests
+from integracion import integracion  # noqa: E402 -- el candado de tamaño lee git
 import despertar  # noqa: E402
 import focus  # noqa: E402
 import inbox  # noqa: E402
@@ -245,6 +248,30 @@ class FocoCoherenteTest(unittest.TestCase):
         self.assertEqual(len(enviados), 2)  # huella nueva sí avisa
         with open(os.path.join(self.buzon, barrido.FOCO_HUELLA), encoding="utf-8") as f:
             self.assertEqual(len(json.load(f)["huella"]), 64)
+
+
+# BASE-SIN-TICKET: la main de la que partió FOCO-COHERENTE (R1 y R2), antes de este trabajo.
+BASE_SIN_TICKET = "e527faedfe59c3026ff156cda4b4e435a8c35d7e"
+
+
+class TamanoSinCrecerTest(unittest.TestCase):
+    """R5: focus.py y sweep.py crecen a lo más 30 líneas sobre la main sin este ticket."""
+
+    def lineas_base(self, ruta):
+        for ref in (BASE_SIN_TICKET, "origin/main"):
+            proc = subprocess.run(["git", "-C", REPO, "show", f"{ref}:scripts/{ruta}"],
+                                  capture_output=True, text=True, timeout=120)
+            if proc.returncode == 0:
+                return len(proc.stdout.splitlines())
+        self.fail(f"sin línea base para scripts/{ruta}: ni {BASE_SIN_TICKET} ni origin/main")
+
+    @integracion
+    def test_foco_y_sweep_no_crecen_mas_de_30_lineas(self):
+        for ruta in ("board/focus.py", "sweep/sweep.py"):
+            with open(os.path.join(SCRIPTS, ruta), encoding="utf-8") as f:
+                actual = len(f.read().splitlines())
+            base = self.lineas_base(ruta)
+            self.assertLessEqual(actual, base + 30, f"scripts/{ruta}: {actual} > {base}+30")
 
 
 if __name__ == "__main__":
