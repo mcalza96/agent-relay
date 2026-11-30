@@ -56,7 +56,7 @@ def _pms_libres(root: str, db) -> list[str]:
 
 
 def _minutos(texto: str, today: datetime.datetime) -> float | None:
-    """Minutos entre `today` y el texto (FMT, o solo fecha = medianoche)."""
+    """Minutos entre `today` y Updated (FMT); sin hora, fail-closed."""
     try:
         momento = datetime.datetime.strptime(texto.strip(), FMT)
     except ValueError:
@@ -64,10 +64,13 @@ def _minutos(texto: str, today: datetime.datetime) -> float | None:
         if not m:
             return None
         try:
-            momento = datetime.datetime.strptime(m.group(1), "%Y-%m-%d")
+            dia = datetime.datetime.strptime(m.group(1), "%Y-%m-%d").date()
         except ValueError:
             return None
-        momento = momento.replace(tzinfo=today.tzinfo)
+        if dia >= today.date():  # hoy (o futuro): sin hora no se sabe la edad
+            return None
+        momento = datetime.datetime.combine(dia, datetime.time(23, 59),
+                                             tzinfo=today.tzinfo)
     return (today - momento).total_seconds() / umbrales.SEG_POR_MIN
 
 
