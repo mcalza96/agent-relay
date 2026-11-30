@@ -21,6 +21,9 @@ ADAPTERS = os.path.join(HERE, "..", "..", "adapters")
 import destino_valido  # noqa: E402
 import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
+import core.records as core_records  # noqa: E402
+import messaging.identity as identity  # noqa: E402
+import messaging.launch_queue as launch_queue  # noqa: E402
 import pm_sessions  # noqa: E402
 import roles  # noqa: E402
 
@@ -137,11 +140,11 @@ class WakesLogRelevosTest(unittest.TestCase):
             MOD._relevos_acreditados(root)
             return [{"id": "ses-viva", "buzon": "dev-T"}]
 
-        with mock.patch.object(inbox, "_sesiones_puerto", sesiones), \
-             mock.patch.object(inbox, "devs_procesados", lambda root: set()), \
-             mock.patch.object(inbox, "launch_records", lambda root: [
+        with mock.patch.object(identity, "sesiones_puerto", sesiones), \
+             mock.patch.object(launch_queue, "devs_procesados", lambda root: set()), \
+             mock.patch.object(core_records, "launch_records", lambda root: [
                  {"session": "ses-viva", "ticket": "T-1", "status": "running"}]), \
-             mock.patch.object(inbox, "_estado_puerto", lambda root, sid: "ocupada"):
+             mock.patch.object(identity, "estado_puerto", lambda root, sid: "ocupada"):
             destino_valido.validar_cli(self.inbox, "dev-T")
             primero = inbox.send(self.inbox, "dev-T", "PM-x", "[aviso] prueba de rendimiento")
             segundo = inbox.send(self.inbox, "dev-T", "PM-x", "[aviso] segunda prueba")
@@ -162,12 +165,12 @@ class WakesLogRelevosTest(unittest.TestCase):
         self.escribir([vieja] * 6000 + [relevo("v-vigente")])
         self.assertTrue(os.path.getsize(self.log) > 256 * 1024)
 
-        with mock.patch.object(inbox, "_sesiones_puerto", lambda root: [
+        with mock.patch.object(identity, "sesiones_puerto", lambda root: [
                  {"id": "ses-viva", "buzon": "dev-T"}]), \
-             mock.patch.object(inbox, "devs_procesados", lambda root: set()), \
-             mock.patch.object(inbox, "launch_records", lambda root: [
+             mock.patch.object(launch_queue, "devs_procesados", lambda root: set()), \
+             mock.patch.object(core_records, "launch_records", lambda root: [
                  {"session": "ses-viva", "ticket": "T-1", "status": "running"}]), \
-             mock.patch.object(inbox, "_estado_puerto", lambda root, sid: "ocupada"):
+             mock.patch.object(identity, "estado_puerto", lambda root, sid: "ocupada"):
             self.assertTrue(inbox._dev_buzon_vivo(self.inbox, "dev-T"))
 
         archivados = glob.glob(os.path.join(self.inbox, "archivo", "wakes-*.log"))

@@ -12,10 +12,12 @@ import proyectos
 from core.paths import queue_dir  # COLA-RUTA-EN-CORE
 from core.records import (FINAL, LANZAR_DIR, launch_records,
                           line as leer_linea, recibos as leer_recibos)  # CORTE-CAPAS-MAILBOX
+from core import records as core_records
 from dw.congela import exigir_descongelado
 from dw.transicion import launch_lock_unico as launch_lock
-from lanzables import (_archivos_ticket, _linea_ticket, _deps_fila,
-                       exigir_sesion_pm)
+import lanzables
+from lanzables import _linea_ticket, _deps_fila, exigir_sesion_pm
+from messaging import identity
 from messaging.identity import estado_puerto
 from messaging.store import FMT, NAME, now, gestion_de
 
@@ -23,12 +25,6 @@ try:
     import gestion  # type: ignore
 except ImportError:
     gestion = None  # type: ignore
-
-
-def _superficie():
-    """Módulo público (`messaging.mailbox`): los parches por nombre siguen vigentes."""
-    from messaging import mailbox
-    return mailbox
 
 
 def pending(root: str, buzon: str | None = None, sesion: str | None = None) -> str:
@@ -99,7 +95,7 @@ def pedido_abierto(root: str, ticket: str, *, retry: bool = False,
                 pid = datos.get("id") or os.path.basename(p).split(".json")[0]
                 if motor.abierto(motor.estado(root, datos), retry=retry):
                     return pid
-    for e in registros if registros is not None else _superficie().launch_records(root):
+    for e in registros if registros is not None else core_records.launch_records(root):
         if e.get("ticket") != ticket:
             continue
         pid = e.get("id")
@@ -118,7 +114,7 @@ def _review_pending(root: str, entry: dict, db_path: str | None = None) -> bool:
             return True
     sid = entry.get("session")
     if sid and estado_puerto(root, sid) not in (None, "ocupada"):
-        return _superficie().turno_puerto(root, sid).get("outcome") == "succeeded"
+        return identity.turno_puerto(root, sid).get("outcome") == "succeeded"
     return False
 
 
@@ -171,24 +167,24 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
     qdir = queue_dir(root)
     os.makedirs(qdir, exist_ok=True)
     # Un ticket no se encola dos veces: un solo predicado decide el pedido abierto.
-    with _superficie().launch_lock(root):
+    with launch_lock(root):
         abierto = pedido_abierto(root, ticket, retry=retry)
         if abierto:
             # Solo nombra al pedido que frena; las frases históricas se conservan
             # en el mensaje. La decisión ya la tomó `pedido_abierto`.
-            sid = next((e.get("session") for e in _superficie().launch_records(root)
+            sid = next((e.get("session") for e in core_records.launch_records(root)
                         if e.get("id") == abierto), None)
-            estado = _superficie()._estado_puerto(root, sid) if sid else None
+            estado = identity.estado_puerto(root, sid) if sid else None
             detalle = (f" con dev vivo {sid}" if estado == "ocupada"
                        else " no observable" if estado in (None, "muerta") else "")
             raise ValueError(f"en cola, no reintentes, mira inbox/{LANZAR_DIR}/log "
                              f"(ticket {ticket} abierto: {abierto}{detalle})")
-        records = _superficie().launch_records(root)
+        records = core_records.launch_records(root)
         previous = [e for e in records if e.get("ticket") == ticket
                     and status_recibo(root, e.get("id") or "") not in FINAL]
         if previous and not retry and _review_pending(root, previous[-1]):
             raise ValueError(f"{ticket} tiene una entrega pendiente de revisión; solo una devolución explícita del PM permite --retry")
-        exigir_descongelado(root, project, ticket, _superficie()._archivos_ticket, gestion)
+        exigir_descongelado(root, project, ticket, lanzables._archivos_ticket, gestion)
         stamp = datetime.datetime.now().astimezone().strftime("%Y%m%d%H%M%S")
         uniq = f"{ticket}--{pm}--{stamp}-{os.getpid()}"
         path = os.path.join(qdir, f"{uniq}.json")
@@ -205,7 +201,7 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
             data["expected"] = expected
         if linea:
             data["linea"] = linea
-        _superficie().write_request(path, data)
+        write_request(path, data)
     # SUPERSEDE-AL-ENTREGAR: el relanzamiento no toca la entrega anterior ni
     # le abre recibo propio; lo materializa entregar.
     if not retry:

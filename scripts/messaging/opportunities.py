@@ -14,13 +14,8 @@ import ruteo
 import umbrales
 from core import main as refmain
 from core.lecturas import items_nuevos
+from messaging import store
 from messaging.store import FMT, SISTEMA, Message, mailboxes, messages, estado
-
-
-def _superficie():
-    """Módulo público (`messaging.mailbox`): los parches por nombre siguen vigentes."""
-    from messaging import mailbox
-    return mailbox
 
 
 # --- PO-PROACTIVO: `check` avisa al PO cuando cambia (reusa recibos, lineas, vigilancia) ---
@@ -29,7 +24,7 @@ OPO_TERMINAL = ("closed", "dropped", "descartado", "fusionado")
 
 def _linea_activa(ln: dict) -> bool:
     """Único predicado: `_linea_en_main` es None ⇒ activa (o duda, fail-closed)."""
-    return _superficie()._linea_en_main(ln.get("project") or "", ln.get("branch") or "",
+    return _linea_en_main(ln.get("project") or "", ln.get("branch") or "",
                           ln.get("base")) is None
 
 
@@ -46,7 +41,7 @@ def _lineas_abiertas(root: str) -> list[dict]:
                 datos = json.load(f)
         except (OSError, ValueError):
             continue
-        if isinstance(datos, dict) and datos.get("branch") and _superficie()._linea_activa(datos):
+        if isinstance(datos, dict) and datos.get("branch") and _linea_activa(datos):
             lineas.append(datos)
     return lineas
 
@@ -56,7 +51,7 @@ def _pms_libres(root: str, db) -> list[str]:
 
     Ni PR abierto ni dev corriendo ocupan: se congela la línea, no el trabajo.
     """
-    return sorted(pm for pm in _superficie().mailboxes(root)
+    return sorted(pm for pm in store.mailboxes(root)
                   if pm != roles.po(root) and roles.es_buzon_gestionado(pm))
 
 
@@ -136,7 +131,7 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
     for texto, clave, pm in quietas:  # el aviso va al PM de la línea, no al PO
         sha = re.search(r"entrega ([0-9a-f]{12}) sin integrar", texto)
         clave += f":{sha.group(1) if sha else 'vacía'}"  # M-775: otra entrega, otro atasco
-        if not any(clave in m.text for m in _superficie().messages(root, pm)):
+        if not any(clave in m.text for m in store.messages(root, pm)):
             ruteo.enviar(root, "tecnico", "check", f"[encargo] {texto} [{clave}]", pm=pm)
     lineas = oportunidades_lineas(items, quietas)
     flags: list[str] = list(flags_q)
@@ -217,8 +212,8 @@ _CACHE_DECISIONES: dict = {}
 
 def decisiones_pendientes(root: str, corte: datetime.datetime) -> list[tuple[str, Message]]:
     """Pendientes que exigen acción sin salida observable (OBLIGACION-ABIERTA, R2-R5)."""
-    todas: list[tuple[str, Message]] = [(pm, m) for pm in _superficie().mailboxes(root)
-                                        for m in _superficie().messages(root, pm)]
+    todas: list[tuple[str, Message]] = [(pm, m) for pm in store.mailboxes(root)
+                                        for m in store.messages(root, pm)]
     cerrados = al_dueno.recibos_cerrados(root)
     clave = (os.path.abspath(root), corte, tuple((pm, m.id, m.text, m.unread) for pm, m in todas), tuple(sorted(cerrados)))
     if clave in _CACHE_DECISIONES:
@@ -226,17 +221,17 @@ def decisiones_pendientes(root: str, corte: datetime.datetime) -> list[tuple[str
     orden = {(pm, m.id): i for i, (pm, m) in enumerate(todas)}
     citas: dict[str, list[tuple[str, Message]]] = {}
     for pm2, m2 in todas:
-        for cid in _superficie().re.findall(r"\bM-\d+\b", m2.text):
+        for cid in re.findall(r"\bM-\d+\b", m2.text):
             citas.setdefault(cid, []).append((pm2, m2))
     mergeadas = al_dueno.prs_mergeadas(root)
     exigentes = [(pm, m) for pm, m in todas
                  if al_dueno.exigente(m, root, pm, mergeadas, cerrados) and _desde_corte(m, corte)]
     pendientes = []
     for pm, m in exigentes:
-        pat = _superficie().re.compile(r"\b" + _superficie().re.escape(pm) + r"\s+" + _superficie().re.escape(m.id) + r"\b")
+        pat = re.compile(r"\b" + re.escape(pm) + r"\s+" + re.escape(m.id) + r"\b")
         if not any((pm2, m2) != (pm, m)
                    and (pat.search(m2.text) or pm2 in (pm, m.sender)) and (
-                       _superficie().re.match(r"\[respuesta\](?:\s|$)", m2.text, _superficie().re.I)
+                       re.match(r"\[respuesta\](?:\s|$)", m2.text, re.I)
                        and (orden[(pm2, m2.id)] > orden[(pm, m.id)] if pm2 == pm
                             else _fecha_estricta(m2, m))
                        or m2.sender not in SISTEMA

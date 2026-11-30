@@ -11,19 +11,17 @@ import proyectos
 import roles
 import ruteo
 import umbrales
+from core import lecturas
+from core import records as core_records
 from core.lecturas import items_nuevos, procesos_en_worktree  # CORTE-CAPAS-MAILBOX
 from core.records import FINAL, sesiones  # CORTE-CAPAS-MAILBOX
+from dw import lineas as lineas_mod
 from dw.lineas import quieto_en_linea
+from messaging import identity, launch_queue, opportunities, store
 from messaging.identity import estado_puerto, sesiones_puerto, turno_puerto, ms_de
 from messaging.launch_queue import devs_procesados, status_recibo, write_request
 from messaging.opportunities import corte_arranque, decisiones_pendientes, edad_fila
 from messaging.store import BLOQUEO_RE, Message, messages, estado as estado_de_fila
-
-
-def _superficie():
-    """Módulo público (`messaging.mailbox`): los parches por nombre siguen vigentes."""
-    from messaging import mailbox
-    return mailbox
 
 
 # --- EJEC-DP: diagnostico de PM parado + vigilancia, todo en `check` (sin comando nuevo) ---
@@ -43,13 +41,13 @@ def _dev_buzon_vivo(root: str, buzon: str) -> bool:
     except OSError:
         pass
     terminales = FINAL | {"finished", "verified"}  # legados sin recibo real
-    procesados = _superficie().devs_procesados(root)
-    sesiones = _superficie()._sesiones_puerto(root)
-    for pedido in _superficie().launch_records(root):
+    procesados = launch_queue.devs_procesados(root)
+    sesiones = identity.sesiones_puerto(root)
+    for pedido in core_records.launch_records(root):
         sid = pedido.get("session")
         if not sid or sid in procesados or pedido.get("status") in terminales:
             continue
-        if _superficie()._estado_puerto(root, sid) != "ocupada":
+        if identity.estado_puerto(root, sid) != "ocupada":
             continue
         s = next((s for s in sesiones if s.get("id") == sid), {})
         destino = s.get("buzon")
@@ -57,7 +55,7 @@ def _dev_buzon_vivo(root: str, buzon: str) -> bool:
             destino = f"dev-{pedido['ticket']}"
         if destino != buzon:
             continue
-        if pedido.get("id") and _superficie().status_recibo(root, pedido["id"]) in terminales:
+        if pedido.get("id") and launch_queue.status_recibo(root, pedido["id"]) in terminales:
             continue
         return True
     return False
@@ -106,7 +104,7 @@ def _ultima_actividad(root: str, sid: str | None):
     """Última actividad del puerto en ms desde época, o None sin datos."""
     if not sid:
         return None
-    return ms_de(_superficie().turno_puerto(root, sid).get("cuando"))
+    return ms_de(identity.turno_puerto(root, sid).get("cuando"))
 
 
 def _conteo_wakes(root: str, pm: str, ids: list[str],
@@ -128,7 +126,7 @@ def resumen_wake(root: str, pm: str) -> str | None:
     """Resumen del wake al superar el tope de reenvíos (M-598), o la instrucción
     ASISTENTE-DUENO si el buzón del asistente tiene [al-dueño] sin leer. None si
     no hay nada (el wake entrega el cuerpo normal)."""
-    noleidos = [m for m in _superficie().messages(root, pm) if m.unread]
+    noleidos = [m for m in store.messages(root, pm) if m.unread]
     if not noleidos:
         return None
     partes = []
@@ -188,7 +186,7 @@ def _diagnostico_buzon(root: str, pm: str, noleidos: list[Message], lineas: list
         nl = "ninguno"
     if pendientes is None:
         _e = _cargar_estado(root)
-        pendientes = _superficie()._decisiones_pendientes(root, corte_arranque(_e, today))
+        pendientes = opportunities.decisiones_pendientes(root, corte_arranque(_e, today))
         _guardar_estado(root, _e)
     abiertos = sorted(f"{pm2} {m2.id}" for pm2, m2 in pendientes
                       if m2.sender == pm and BLOQUEO_RE.search(m2.text))
@@ -268,7 +266,7 @@ def _cargar_estado(root: str) -> dict:
 
 
 def _guardar_estado(root: str, estado: dict) -> None:
-    _superficie().write_request(os.path.join(root, ESTADO_CHECK), estado)
+    launch_queue.write_request(os.path.join(root, ESTADO_CHECK), estado)
 
 
 def _vigilancia(root: str, gestion: str, today: datetime.datetime, estado: dict,
@@ -290,7 +288,7 @@ def _vigilancia(root: str, gestion: str, today: datetime.datetime, estado: dict,
             reg = {"epic": epic, "hash": huella, "visto": ahora, "po": False, "tecnica": False}
             vistos[ticket] = reg
         quieto = (ahora - reg["visto"]) / 60
-        detalle = _superficie().quieto_en_linea(root, ticket)
+        detalle = lineas_mod.quieto_en_linea(root, ticket)
         lineas.append(f"vigilancia: {ticket} ({epic}) quieto hace {quieto:.0f} min: {motivo}{detalle}")
         datos[ticket] = (epic, motivo, detalle, quieto)
         if quieto >= u["dp_stop_min"]:
@@ -327,15 +325,15 @@ def _devs_corriendo(root: str, db=None) -> dict:
     """
     corriendo: dict = {}
     try:
-        registros = _superficie().launch_records(root)
+        registros = core_records.launch_records(root)
     except Exception:
         return corriendo
     for e in registros:
         sid = e.get("session")
         directorio = e.get("directory")
-        if sid and (_superficie()._estado_puerto(root, sid) == "ocupada"
+        if sid and (identity.estado_puerto(root, sid) == "ocupada"
                     or (directorio and os.path.isdir(directorio)
-                        and _superficie().procesos_en_worktree(directorio))):
+                        and lecturas.procesos_en_worktree(directorio))):
             corriendo.setdefault(e.get("pm") or "?", []).append(e.get("ticket") or "?")
     return corriendo
 
@@ -355,7 +353,7 @@ def _enjambre(root: str, gestion: str, today: datetime.datetime, db=None, estado
         registros = {}
     for pm in registros:
         if roles.es_buzon_gestionado(pm):
-            sid = _superficie()._sesion_registrada(root, pm)
+            sid = _sesion_registrada(root, pm)
             if sid:
                 sids.append(sid)
     ultima = None
@@ -364,7 +362,7 @@ def _enjambre(root: str, gestion: str, today: datetime.datetime, db=None, estado
         if tc is not None and (ultima is None or tc > ultima):
             ultima = tc
     abiertos = sorted({t for _, t, c in filas if _empieza(estado_de_fila(c), "open", "pending")})
-    corriendo = _superficie()._devs_corriendo(root)
+    corriendo = _devs_corriendo(root)
     if ultima is None:
         return ["enjambre: sin actividad PM registrada, no se evalúa"], []
     quieto = (today.timestamp() * 1000 - ultima) / umbrales.MS_POR_MIN

@@ -67,12 +67,6 @@ def aviso_no_respuesta(root: str, sender: str) -> str:
 
 
 
-def _superficie():
-    """Módulo público (`messaging.mailbox`): los parches por nombre siguen vigentes."""
-    from messaging import mailbox
-    return mailbox
-
-
 @dataclass
 class Message:
     id: str
@@ -112,7 +106,7 @@ def parse(text: str) -> list[Message]:
 def messages(root: str, pm: str) -> list[Message]:
     try:
         with open(path_of(root, pm), encoding="utf-8") as f:
-            return _superficie().parse(f.read())
+            return parse(f.read())
     except FileNotFoundError:
         return []
 
@@ -147,7 +141,7 @@ def _archived_max(root: str, pm: str) -> int:
         m = ARCHIVED.match(os.path.basename(path))
         if m and m.group("pm") == pm:
             with open(path, encoding="utf-8") as f:
-                top = max([top] + [int(x.id[2:]) for x in _superficie().parse(f.read())])
+                top = max([top] + [int(x.id[2:]) for x in parse(f.read())])
     return top
 
 
@@ -260,7 +254,7 @@ def send(root: str, to: str, sender: str, text: str, when: str | None = None,
         try:
             with open(seq, encoding="utf-8") as f: n = int(f.read())
         except (OSError, ValueError): n = 0
-        n = max([n] + [int(m.id[2:]) for m in _superficie().parse(old)] + [_archived_max(root, to)])
+        n = max([n] + [int(m.id[2:]) for m in parse(old)] + [_archived_max(root, to)])
         mid = f"M-{n + 1}"
         with open(seq, "w", encoding="utf-8") as f: f.write(str(n + 1))
         row = Message(mid, sender, when or now(), text, "unread").row()
@@ -268,12 +262,12 @@ def send(root: str, to: str, sender: str, text: str, when: str | None = None,
 
     mid = _locked_update(path_of(root, to), change)
     # Solo lo que pide acción despierta; aviso_wake lleva los informativos después.
-    if _superficie().despierta(text, sender, clase):
+    if despierta(text, sender, clase):
         proyectos.suelto("despertar", root, to)  # DESPERTAR-POR-EVENTO: sin esperar a nadie
     # ASISTENTE-DUENO: [decisión-dueño] y [al-dueño] llegan SIEMPRE al asistente.
     asis = al_dueno.asistente(root)
     if (DECISION_RE.search(text) or al_dueno.AL_DUENO_RE.search(text)) and to != asis and sender != asis:
-        _superficie().send(root, asis, sender, text, when)
+        send(root, asis, sender, text, when)
     return mid
 
 
@@ -288,7 +282,7 @@ def ack(root: str, pm: str, ids: list[str], when=None, actor="") -> list[str]:
         for line in old.splitlines():
             m = ROW.match(line)
             if m and m.group(1) in ids:
-                msgs = _superficie().parse(line)
+                msgs = parse(line)
                 if not msgs:
                     print(f"aviso: fila {m.group(1)} no parseada, se salta", file=sys.stderr)
                 else:
@@ -325,7 +319,7 @@ def _linea_mensaje(m: Message, root: str) -> str:
 
 
 def read(root: str, pm: str, todos: bool = False) -> str:
-    vivos = _superficie().messages(root, pm)
+    vivos = messages(root, pm)
     mostrados = vivos if todos else [m for m in vivos if m.unread]
     if not mostrados:
         return f"{pm}: no unread messages." if not todos else f"{pm}: no messages."

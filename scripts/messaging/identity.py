@@ -10,18 +10,12 @@ import unicodedata
 
 import roles
 from core.records import sesiones  # CORTE-CAPAS-MAILBOX
-from messaging.store import mailboxes, named_mailbox
+from messaging import store
 
 try:
     import gestion  # type: ignore
 except ImportError:
     gestion = None  # type: ignore
-
-
-def _superficie():
-    """Módulo público (`messaging.mailbox`): los parches por nombre siguen vigentes."""
-    from messaging import mailbox
-    return mailbox
 
 
 def buzon_propio(root: str, titulo: str | None = None, sesion: str | None = None,
@@ -49,7 +43,7 @@ def buzon_propio(root: str, titulo: str | None = None, sesion: str | None = None
     titulo = (titulo or "").strip()
     if records is not None and roles.es_buzon_gestionado(plain(titulo)):
         return None
-    return titulo if titulo in _superficie().mailboxes(root) else None
+    return titulo if titulo in store.mailboxes(root) else None
 
 
 def identidad(cwd: str, sesion: str | None = None) -> tuple[str, str | None]:
@@ -78,7 +72,7 @@ def _titulo_sesion(root: str, sesion: str, db_path: str | None = None) -> str | 
     Solo cuenta si nombra un buzón gestionado (`PM-*`, `PO`).
     """
     titulo = None
-    for s in _superficie()._sesiones_puerto(root):
+    for s in sesiones_puerto(root):
         if s.get("id") == sesion:
             titulo = s.get("titulo")
             break
@@ -175,7 +169,7 @@ def _puertos() -> list:
 
 def sesiones_puerto(root: str) -> list[dict]:
     sesiones: list[dict] = []
-    for mod in _superficie()._puertos():
+    for mod in _puertos():
         try:
             sesiones.extend(mod.crear(root).sesiones(root) or [])
         except Exception:
@@ -184,7 +178,7 @@ def sesiones_puerto(root: str) -> list[dict]:
 
 
 def turno_puerto(root: str, sid: str) -> dict:
-    for mod in _superficie()._puertos():
+    for mod in _puertos():
         try:
             turno = mod.crear(root).ultimo_turno(sid)
         except Exception:
@@ -195,7 +189,7 @@ def turno_puerto(root: str, sid: str) -> dict:
 
 
 def estado_puerto(root: str, sid: str) -> str | None:
-    for mod in _superficie()._puertos():
+    for mod in _puertos():
         try:
             est = mod.crear(root).estado(sid)
         except Exception:
@@ -257,15 +251,15 @@ def _buzon_por_sesion(root: str, sesion: str, db_path: str | None = None) -> tup
     sesion = (sesion or "").strip()
     if not sesion:
         return None, False
-    turno = _superficie().turno_puerto(root, sesion)
+    turno = turno_puerto(root, sesion)
     if not turno:
         return None, False
     a = destinatario_de(turno.get("primer_prompt") or turno.get("prompt") or "")
     permitidos = ({a} if a else set()) | firmantes_de(turno)
     real = os.path.realpath(root)
-    cajas = set(_superficie().mailboxes(root))
+    cajas = set(store.mailboxes(root))
     cwd = turno.get("directorio") or ""
-    for s in _superficie()._sesiones_puerto(root):
+    for s in sesiones_puerto(root):
         if s.get("id") == sesion and s.get("directorio"):
             cwd = s["directorio"]
             break
@@ -283,7 +277,7 @@ def _buzon_por_sesion(root: str, sesion: str, db_path: str | None = None) -> tup
         path = os.path.join(cwd or "", os.path.expanduser(m.group("root").strip("'\"")))
         if real == os.path.realpath(path):
             return pm, bool(permitidos)
-        named = named_mailbox(path)
+        named = store.named_mailbox(path)
         if named and real == os.path.realpath(named):
             return pm, bool(permitidos)
     return None, bool(permitidos)
