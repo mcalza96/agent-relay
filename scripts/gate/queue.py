@@ -498,8 +498,7 @@ def _instalar_registrador() -> None:
     if getattr(original, "_medido", False): return
 
     def _escribir_fila(project: str, fila: dict) -> None:
-        if id_gate:
-            fila["gate_id"] = id_gate
+        if id_gate: fila["gate_id"] = id_gate
         _con_recursos(fila, *_MEDICION)
         original(project, fila)
     _escribir_fila._medido = True
@@ -520,8 +519,7 @@ def _head_skill_instalada() -> str | None:
             if not primero.startswith("gitdir:"): return None
             gitdir = Path(primero.split(":", 1)[1].strip()); gitdir = gitdir if gitdir.is_absolute() else raiz / gitdir
         head = (gitdir / "HEAD").read_text(encoding="utf-8").strip()
-        if head.startswith("ref:"):
-            head = (gitdir / head.split(":", 1)[1].strip()).read_text(encoding="utf-8").strip()
+        if head.startswith("ref:"): head = (gitdir / head.split(":", 1)[1].strip()).read_text(encoding="utf-8").strip()
         return head or None
     except Exception: return None
 
@@ -653,9 +651,7 @@ def avanzar(gestion: str, *, fondo: bool = True) -> list:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    if len(argv) == 3 and argv[0] == "ejecutar":
-        _ejecutar_hijo(argv[1], argv[2])
-        return 0
+    if len(argv) == 3 and argv[0] == "ejecutar": _ejecutar_hijo(argv[1], argv[2]); return 0
     if argv[:1] == ["estado"]:
         return gate_estado._cmd_estado(argv[1:])  # solo lectura: no pasa por el fondo
     from drenaje_fondo import es_fondo, rechazar
