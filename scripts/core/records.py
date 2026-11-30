@@ -791,21 +791,17 @@ def vivo_para(estado: str, cupo: bool) -> bool:
     return estado == "vivo" or (cupo and estado == "desconocido")
 
 
-def sesion_viva(entry: dict, root: str, *, puerto=None,
-                db_path: str | None = None) -> bool:
+def sesion_viva(entry: dict, root: str, *, puerto=None) -> bool:
     """La prueba de vida del barrido: `activas` del puerto sobre la sesión.
 
     Sin sesión no hay vida; sin puerto observable se decide fail-closed
-    (sigue viva, no se retira nada).
+    (sigue viva, no se retira nada). Quien llama construye el puerto: esta
+    capa no importa al núcleo (ESTRUCTURA-BASE).
     """
     if not entry.get("session"):
         return False
     if puerto is None:
-        try:
-            from dw.nucleo import lanzar_modulo
-            puerto = lanzar_modulo()._puerto(entry, root, db_path=db_path)
-        except Exception:
-            return True
+        return True
     try:
         return bool(puerto.activas(root, [entry]))
     except Exception:

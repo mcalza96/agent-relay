@@ -533,7 +533,13 @@ def retirar_huerfanos(root: str, *, registros=None, lector=None, puerto=None,
             continue
         entry = dict(por_id.get(pid, {}))
         entry.setdefault("session", datos.get("session"))
-        if sesion_viva(entry, root, puerto=puerto, db_path=db_path):
+        observable = puerto
+        if observable is None and entry.get("session"):
+            try:  # dw.estado ya conoce el núcleo: la capa 0 no importa hacia arriba
+                observable = nucleo.lanzar_modulo()._puerto(entry, root, db_path=db_path)
+            except Exception:
+                continue  # sin puerto no se inventa muerte
+        if sesion_viva(entry, root, puerto=observable):
             continue
         motivo = f"recibo huérfano: pedido {nuevo}"
         if datos.get("status") == "en_gate":
