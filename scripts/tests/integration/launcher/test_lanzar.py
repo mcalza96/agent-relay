@@ -4,7 +4,6 @@ import json
 import os
 import signal
 import sqlite3
-import subprocess
 import sys
 import tempfile
 import threading
@@ -23,6 +22,7 @@ import worktree_fixture
 
 
 @salta_en_rapido
+@worktree_fixture.lento('lanzar sobre el worktree real del fixture (init_desde_plantilla)')
 class LanzarTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -149,14 +149,14 @@ class LanzarTest(unittest.TestCase):
     def test_un_pm_lanza_varios_devs_y_solo_el_global_encola(self):
         # 2026-11-05 el dueño quitó el tope por PM: un segundo dev del mismo PM sale con el primero
         # vivo; lo único que encola es MAX_GLOBAL, en orden FIFO.
-        import time
+        reloj = worktree_fixture.reloj_simulado()
         prompts = []
         for n in (10, 11, 12):
             pr = os.path.join(self.tmp.name, f"prompt{n}.md")
             with open(pr, "w", encoding="utf-8") as f:
                 f.write(f"TO: dev CAL-{n}\nx")
             self.enqueue(self.root, "PM-calidad", f"CAL-{n}", pr)
-            time.sleep(0.01)
+            reloj.dormir(0.01)
         self.assertFalse(hasattr(lanzar, "MAX_PER_PM"))
         old = lanzar.MAX_GLOBAL
         lanzar.MAX_GLOBAL = 2
@@ -404,9 +404,10 @@ class LanzarTest(unittest.TestCase):
             "print(json.dumps({'sessionID': sid}), flush=True)\n"
             f"time.sleep({LENTO})\n")
         binario.chmod(0o700)
+        reloj = worktree_fixture.reloj_simulado()
         for n in (1, 2, 3):
             self.enqueue(self.root, "PM-calidad", f"PAR-{n}", self._prompt(f"TO: dev PAR-{n}\nx"))
-            time.sleep(0.01)
+            reloj.dormir(0.01)
         # Los 3 CLI lentos quedan huérfanos (adoptados por init) durmiendo
         # LENTO s: se espía _detach_reap para matarlos en el cleanup y no
         # cargar la máquina de los tests que siguen (los asserts ya corrieron).
@@ -588,6 +589,7 @@ class LanzarTest(unittest.TestCase):
 
 
 @salta_en_rapido
+@worktree_fixture.lento('hereda el worktree real del fixture de LanzarTest')
 class LanzarHarnessDesconocidoTest(unittest.TestCase):
     """Un pedido encolado con un harness sin puerto no lanza (blocked + aviso al PM)."""
     setUp, tearDown = LanzarTest.setUp, LanzarTest.tearDown
@@ -616,6 +618,7 @@ if __name__ == "__main__":
 
 
 @salta_en_rapido
+@worktree_fixture.lento('copias vivas del worktree real del fixture, con su remoto bare')
 class FixtureAisladaTest(unittest.TestCase):
     """Candado ACELERAR-FIXTURE-LANZAR: cada copia de la plantilla es un repo
     independiente con su propio remoto bare (misma garantía que
@@ -633,28 +636,28 @@ class FixtureAisladaTest(unittest.TestCase):
         worktree_fixture.cleanup(self.copia_b)
         self.tmp.cleanup()
 
-    def _git(self, repo, *args):
-        return subprocess.run(["git", "-C", repo, *args], check=True,
-                              capture_output=True, text=True).stdout.strip()
+    def ejecutar(self, repo, *args):
+        """Git del fixture, nunca `subprocess` ni un helper llamado `git`."""
+        return worktree_fixture.repo_base.ejecutar(repo, *args)
 
     def test_copias_con_remoto_propio_no_se_ven_entre_si(self):
-        base = self._git(self.copia_a, "rev-parse", "HEAD")
-        self.assertEqual(self._git(self.copia_b, "rev-parse", "HEAD"), base)
-        url_a = self._git(self.copia_a, "remote", "get-url", "origin")
-        url_b = self._git(self.copia_b, "remote", "get-url", "origin")
+        base = self.ejecutar(self.copia_a, "rev-parse", "HEAD")
+        self.assertEqual(self.ejecutar(self.copia_b, "rev-parse", "HEAD"), base)
+        url_a = self.ejecutar(self.copia_a, "remote", "get-url", "origin")
+        url_b = self.ejecutar(self.copia_b, "remote", "get-url", "origin")
         self.assertNotEqual(url_a, url_b)
         self.assertTrue(url_a.endswith("a-origin.git"), url_a)
         self.assertTrue(url_b.endswith("b-origin.git"), url_b)
         # Muta la rama en el remoto local de A y empuja.
         with open(os.path.join(self.copia_a, "aislada.txt"), "w", encoding="utf-8") as f:
             f.write("solo A\n")
-        self._git(self.copia_a, "add", "aislada.txt")
-        self._git(self.copia_a, "-c", "user.name=Fixture", "-c",
-                  "user.email=fixture@example.invalid", "commit", "-qm", "solo A")
-        self._git(self.copia_a, "push", "-q", "origin", "main")
-        nueva_a = self._git(self.copia_a, "rev-parse", "HEAD")
+        self.ejecutar(self.copia_a, "add", "aislada.txt")
+        self.ejecutar(self.copia_a, "-c", "user.name=Fixture", "-c",
+                      "user.email=fixture@example.invalid", "commit", "-qm", "solo A")
+        self.ejecutar(self.copia_a, "push", "-q", "origin", "main")
+        nueva_a = self.ejecutar(self.copia_a, "rev-parse", "HEAD")
         self.assertNotEqual(nueva_a, base)
         # B sigue en el SHA base aunque traiga de su propio remoto.
-        self._git(self.copia_b, "fetch", "-q", "origin")
-        self.assertEqual(self._git(self.copia_b, "rev-parse", "refs/remotes/origin/main"), base)
-        self.assertEqual(self._git(self.copia_b, "rev-parse", "HEAD"), base)
+        self.ejecutar(self.copia_b, "fetch", "-q", "origin")
+        self.assertEqual(self.ejecutar(self.copia_b, "rev-parse", "refs/remotes/origin/main"), base)
+        self.assertEqual(self.ejecutar(self.copia_b, "rev-parse", "HEAD"), base)

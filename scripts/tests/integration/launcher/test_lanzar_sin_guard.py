@@ -18,6 +18,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 import inbox  # noqa: E402
 import lanzar  # noqa: E402
 from integration.launcher import test_lanzar  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 # El puerto es el mismo módulo que usa el núcleo (`lanzar.puerto`): no se
 # importa directo porque el path de los adapters lo sombrearía (circular).
@@ -37,6 +38,7 @@ def _cargar_ficticio_sin_guard(real_cargar):
 
 
 @salta_en_rapido
+@lento('lanzamiento con/sin GUARD sobre el worktree real del fixture de LanzarTest')
 class LanzarSinGuardTest(unittest.TestCase):
     setUp, tearDown = test_lanzar.LanzarTest.setUp, test_lanzar.LanzarTest.tearDown
     enqueue, _prompt = test_lanzar.LanzarTest.enqueue, test_lanzar.LanzarTest._prompt
