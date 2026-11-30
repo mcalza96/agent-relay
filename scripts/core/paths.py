@@ -2,9 +2,8 @@
 
 Los módulos movidos cambian de carpeta y sus 56 usos de `__file__` dejan de
 significar lo mismo; cada movimiento pasa los suyos a `path()` / `script()`.
-Ningún módulo se mueve en ESTRUCTURA-BASE: `script()` devuelve hoy la ruta
-vieja y, cuando un paquete ya esté movido, la nueva —sin que el importador
-tenga que saber cuál.
+`fuente()` resuelve la ruta de carga (vieja o nueva, sin que el importador
+tenga que saber cuál); `script()` devuelve el argv de ejecución vía relay.
 """
 from __future__ import annotations
 
@@ -59,14 +58,66 @@ def ruta_nueva(viejo: str) -> Path:
     return SCRIPTS / paquete / nombre
 
 
-def script(viejo: str) -> Path:
-    """Ruta EJECUTABLE/NOMBRABLE del módulo: la nueva si ya se movió, hoy la vieja."""
+def fuente(viejo: str) -> Path:
+    """Ruta de la FUENTE real del módulo: la nueva si ya se movió, hoy la vieja.
+
+    Para quien CARGA código (runpy, import por ruta), no para quien lo ejecuta.
+    """
     nueva = ruta_nueva(viejo)
     try:
         movida = (nueva.is_file() and not es_puente(nueva.read_text(encoding="utf-8")))
     except OSError:
         movida = False
     return nueva if movida else ruta_vieja(viejo)
+
+
+class _Entrada:
+    """Ruta de la fuente que, al iterarse, es el argv de ejecución por relay.
+
+    Sigue siendo `os.PathLike` para quien CARGA el módulo (runpy, import por
+    ruta, tests que leen el fuente), y se desempaqueta como `[relay.py, cmd]`
+    para quien lo EJECUTA. Así los llamadores no cambian: la misma llamada
+    `script(nombre)` sirve a los dos, sin dos funciones que se puedan confundir.
+    """
+
+    def __init__(self, fuente: Path, comando: str):
+        object.__setattr__(self, "_fuente", fuente)
+        object.__setattr__(self, "_comando", comando)
+
+    def __getattr__(self, nombre):
+        return getattr(self._fuente, nombre)
+
+    def __fspath__(self):
+        return os.fspath(self._fuente)
+
+    def __str__(self):
+        return str(self._fuente)
+
+    def __eq__(self, otro):
+        # Iguala por el valor de la fuente envuelta, no por identidad: un
+        # `script(nombre)` y la ruta del archivo donde vive ese módulo son la
+        # misma entrada. Path y str equivalentes también comparan igual.
+        if isinstance(otro, _Entrada):
+            otro = otro._fuente
+        if isinstance(otro, (str, os.PathLike)):
+            return os.fspath(self._fuente) == os.fspath(otro)
+        return NotImplemented
+
+    def __hash__(self):
+        return hash(os.fspath(self._fuente))
+
+    def __iter__(self):
+        return iter((str(ruta_vieja("relay")), self._comando))
+
+
+def script(viejo: str) -> _Entrada:
+    """Entrada de un módulo: ruta de carga y argv `[relay.py, nombre]`.
+
+    ESTRUCTURA-ENTRADAS-RELAY (DUDA 4): desde aquí ninguna entrada ejecuta un
+    puente por su ruta. `python3 <relay.py> <nombre> <args>` es la única forma
+    de arrancarlo; los nombres de comando no se traducen.
+    """
+    return _Entrada(fuente(viejo), viejo)
 
 
 def ruta(relativo: str) -> Path:

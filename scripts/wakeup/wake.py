@@ -485,7 +485,7 @@ def aviso_wake(root: str, pm: str, sid: str | None) -> AvisoWake:
     ASISTENTE-DUENO va antes; pasado el tope M-598 va solo el resumen.
     """
     todos = [m for m in inbox.messages(root, pm) if m.unread]
-    script = str(_paths.script("inbox"))
+    script = " ".join(_paths.script("inbox"))
     if _paso_tope(root, pm, todos):
         return AvisoWake(inbox.resumen_wake(root, pm) or f"{pm}: tienes pendientes, haz ack",
                          [m.id for m in todos])

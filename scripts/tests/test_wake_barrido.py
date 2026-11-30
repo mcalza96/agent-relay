@@ -60,8 +60,8 @@ class BarridoInstaladoTest(unittest.TestCase):
         self.assertEqual(datos["ProgramArguments"],
                          ["/opt/homebrew/bin/python3",
                           os.path.abspath(os.path.join(os.path.dirname(__file__),
-                                                       "../../scripts/barrido.py")),
-                          "--fondo"])
+                                                       "../../scripts/relay.py")),
+                          "barrido", "--fondo"])
         self.assertTrue(datos["RunAtLoad"])
         self.assertNotIn("adapters/", texto)
 

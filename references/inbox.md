@@ -1,7 +1,7 @@
 # Inbox: PMs tell each other, and the reading is proven
 
 El PO y el técnico son un solo rol (lo ocupa la sesión de claude) con un solo buzón,
-que resuelve `scripts/roles.py`: lo que antes iba al PO y lo que va a claude llega
+que resuelve `scripts/relay.py roles`: lo que antes iba al PO y lo que va a claude llega
 al mismo lugar. Los PMs escriben directo a claude para todo lo técnico y de prioridad.
 `relay estado <gestión> --rol <rol>` consulta firmas, decisiones y salud sin despertar a nadie (ESTADO-POR-ROL).
 
@@ -16,7 +16,7 @@ nothing shows whether the other PM read it.
 - **`inbox/` is live state, not history: put it in `.gitignore`.** Versioned, the mailboxes were
   always dirty, so devs saw «someone else's changes» and stashed them, and a `reset` or `checkout`
   wiped them (2026-11-04). The archive below is the history.
-- `scripts/inbox.py send inbox/ --to PM-ui --from PM-ui-2 "<message>"` appends a row with an id
+- `scripts/relay.py inbox send inbox/ --to PM-ui --from PM-ui-2 "<message>"` appends a row with an id
   (`M-<n>`), the sender, the time, and `unread`. Writes are locked: PMs send at the same time.
 - A message is a pointer plus one or two sentences: the hash, the ticket, the file. Anything longer
   goes in a file the message names.
@@ -41,7 +41,7 @@ nothing shows whether the other PM read it.
 
 ## Clases de mensaje de sistema (RUTEO-POR-CLASE)
 
-Ningún emisor elige buzón: declara una clase y `scripts/ruteo.py` decide el destino
+Ningún emisor elige buzón: declara una clase y `scripts/relay.py ruteo` decide el destino
 con `roles.buzon_de_rol` (o el recibo del pedido para el PM de la línea). Esa tabla
 es la única fuente; aquí solo se documenta. Todo mensaje así lleva al final la
 marca `{clase:<clase>}` para poder medir el buzón por clase.
@@ -64,7 +64,7 @@ clase cuando el remitente está en `inbox.SISTEMA`; la CLI de un agente no cambi
 
 ## The mailbox stays short
 
-The sweep runs `scripts/archivar.py` (D-283). Read rows older than 48 hours move to
+The sweep runs `scripts/relay.py archivar` (D-283). Read rows older than 48 hours move to
 `inbox/archivo/<mailbox>-AAAA-MM.md`; unread rows never move. `send` numbers past the highest id
 of the live file and of the mailbox's archive files, so an id is never handed out twice, even after
 a restore. Lines of `.wakes.log` older than 7 days move to `inbox/archivo/wakes-AAAA-MM.log`.
@@ -282,4 +282,4 @@ la primera página de PRs. No requiere webhook ni otro servicio.
 
 Con PR en revisión se congela la línea, no el trabajo: el barrido de oportunidades sigue
 listando como lanzables los tickets siguientes sin choque con los archivos del PR, y el PM los
-integra después del merge (`scripts/inbox.py`: `_oportunidades`, `_archivos_pr_por_pm`).
+integra después del merge (`scripts/relay.py inbox`: `_oportunidades`, `_archivos_pr_por_pm`).

@@ -150,7 +150,7 @@ def _propuesta_mergeada(root: str, pid: str, datos: dict, ticket: str | None,
     if not isinstance(vista, dict) or vista.get("state") != "MERGED":
         return None
     return (f"mergeada: PR #{pr} ({ticket or pid}) ya está mergeada; no es pendiente. "
-            f"Comando: python3 scripts/dev_worktree.py mergear {root} --pr {pr}")
+            f"Comando: python3 scripts/relay.py dev_worktree mergear {root} --pr {pr}")
 
 
 def _aviso_pr(root: str, pid: str, datos: dict, ticket: str | None, quieto: float,

@@ -1269,7 +1269,7 @@ def _linea_en_main(project: str, branch: str, base: str | None) -> str | None:
 
 
 def _orden_drop(gestion: str, t: str) -> str:
-    return f"python3 scripts/status.py marcar {gestion} {t} dropped --nota <porque>"
+    return f"python3 scripts/relay.py status marcar {gestion} {t} dropped --nota <porque>"
 
 
 def _visto_tecnico(reg: dict) -> bool:

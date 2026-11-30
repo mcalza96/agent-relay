@@ -261,10 +261,10 @@ def _aviso_falta_preview(root: str, pr: int, pedidos: list) -> str | None:
         if datos.get("linea"):
             linea = datos["linea"]
     if linea is not None:
-        comando = (f"python3 scripts/dev_worktree.py registrar-preview {root} "
+        comando = (f"python3 scripts/relay.py dev_worktree registrar-preview {root} "
                    f"--linea {linea} --sin-preview")
     else:
-        comando = (f"python3 scripts/dev_worktree.py registrar-preview {root} "
+        comando = (f"python3 scripts/relay.py dev_worktree registrar-preview {root} "
                    f"--pedido {pedidos[0]} --sin-preview")
     texto = (f"[encargo] la firma de la PR #{pr} está completa sin UI pero no hay "
              f"preview registrado: sin preview se sigue asumiendo UI y no se mergea. "

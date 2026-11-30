@@ -31,7 +31,7 @@ class DevTerminaAlEntregarTest(unittest.TestCase):
         self.assertIn("gate_pedido", texto)
         self.assertIn("termina", texto)
         self.assertIn("no esperes el gate", texto)
-        self.assertIn("dev_worktree.py entregar", texto)
+        self.assertIn("scripts/relay.py dev_worktree entregar", texto)
         self.assertIn("D-26b", texto)
 
     def test_gate_encolado_dice_siguiente(self):

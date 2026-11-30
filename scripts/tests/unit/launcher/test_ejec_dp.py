@@ -348,7 +348,7 @@ class DPTest(unittest.TestCase):
         lanz = [line for line in lineas if line.startswith("oportunidad:")]
         texto = "\n".join(lanz)
         self.assertIn("lanzable: QQ-1", texto)  # dep cerrada, sin choque
-        self.assertIn("scripts/inbox.py lanzar", texto)
+        self.assertIn("python3 scripts/relay.py inbox lanzar", texto)
         self.assertIn("--pm PM-a --ticket QQ-1", texto)
         self.assertIn("sin archivos declarados: QQ-5", texto)  # se lista, no lanzable
         self.assertNotIn("lanzable: QQ-5", texto)
