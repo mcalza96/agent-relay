@@ -20,11 +20,10 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, ".."))
 import lanzables  # noqa: E402
-import test_solape_a_la_linea as base  # noqa: E402
+from unit.board import test_solape_a_la_linea as base  # noqa: E402
 
-REGISTRO = os.path.join(HERE, "..", "dw", "registro.py")
+REGISTRO = os.path.join(HERE, "../../..", "dw", "registro.py")
 
 
 class RegistroNoJuzgaFilesTest(unittest.TestCase):
