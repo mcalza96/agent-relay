@@ -46,24 +46,25 @@ def normalizar(datos) -> dict:
             "listos": listos, "esperando": len(filas) - listos, "ciego": False}
 
 
-def vista(gestion: str, ahora) -> dict:
-    """Motivos del lanzador y espera desde el STATUS; ilegible dice `CIEGO`."""
+def vista(gestion: str, ahora, filas_status=None, lector=None) -> dict:
+    """Motivos del lanzador y espera desde el STATUS; ilegible dice `CIEGO`.
+
+    `filas_status` lo pasa quien ya leyó el STATUS en esta pasada; `lector` es
+    el memo del refresco y se lo reparte al lanzador. Sin ellos rige el camino
+    de hoy, para los llamadores que no vienen de `pulso`.
+    """
     import lanzables
     from inbox import _filas_status
     ciego = any(not os.access(p, os.R_OK) for p in
                 glob.glob(os.path.join(gestion, "epic-*", "STATUS.md")))
     try:
-        filas = lanzables.lanzables(gestion)   # la evalúa el lanzador
+        filas = lanzables.lanzables(gestion, lector=lector)   # la evalúa el lanzador
     except (OSError, ValueError, RuntimeError):
         filas, ciego = [], True
     altas = {}
     if not ciego:
         try:
-            from dw import estado as motor  # perezoso: el memo vive en el motor
-            memo = motor._AMBITO.get()
-            if memo is None or not motor._igual_ruta(getattr(memo, "gestion", ""), gestion):
-                memo = None
-            filas2 = memo.filas_status(gestion) if memo is not None else _filas_status(gestion)
+            filas2 = filas_status if filas_status is not None else _filas_status(gestion)
             altas = {t: (c[6] if len(c) > 6 else "")
                      for _e, t, c in filas2}
         except (OSError, ValueError):

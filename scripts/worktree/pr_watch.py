@@ -285,12 +285,13 @@ def _minutos_iso(texto: str, today: datetime.datetime) -> float | None:
     return (today - momento).total_seconds() / umbrales.SEG_POR_MIN
 
 
-def pedidos_vivos_por_linea(root: str) -> dict[str, list[dict]]:
+def pedidos_vivos_por_linea(root: str, lector=None) -> dict[str, list[dict]]:
     """Única unión `launch_records` × línea; el motor decide si el pedido vive.
 
     La comparten `lanzables` (solape de Files) y `lineas_quietas`: un nombre
     reabierto no hereda pedidos muertos (SOLAPE-SIN-HISTORIA). La existencia
-    del worktree NO da vida (PEDIDO-VIVO-UNICO).
+    del worktree NO da vida (PEDIDO-VIVO-UNICO). `lector` es el memo que pasa
+    `lanzables` en el refresco; sin él rige el camino de hoy.
     """
     from dw import estado as motor  # perezoso: dw.estado no importa pr_watch
     from wake_nucleo import estado_pedido, vivo_para  # perezoso: ya preguntan al motor
@@ -299,12 +300,13 @@ def pedidos_vivos_por_linea(root: str) -> dict[str, list[dict]]:
         nombre = entry.get("linea")
         if not nombre:
             continue
-        maquina = motor.estado(root, entry)
+        maquina = motor.estado(root, entry, lector=lector)
         if maquina in motor.TERMINALES:
             continue
         # El recibo lo decide el motor; sin recibo rige el mismo predicado del
         # cupo de siempre: vivo_para(estado_pedido(entry, root), cupo=True).
-        if maquina in motor.CON_RECIBO or vivo_para(estado_pedido(entry, root), cupo=True):
+        if maquina in motor.CON_RECIBO or vivo_para(
+                estado_pedido(entry, root, lector=lector), cupo=True):
             por_linea.setdefault(nombre, []).append(entry)
     return por_linea
 

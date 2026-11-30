@@ -522,7 +522,7 @@ def _rechazo_entrega_en_cola(root: str, candidate: dict, gestion: str | None = N
 
 
 def estado_pedido(entry: dict, root: str, db_path: str | None = None, puerto=None,
-                  pedidos=None) -> str:
+                  pedidos=None, lector=None) -> str:
     """Vida del pedido: `vivo`, `terminal` o `desconocido`. Unico filtro del nucleo.
 
     Toda la derivacion vive en `dw.estado`: aqui solo se nombra la ruta del
@@ -535,7 +535,7 @@ def estado_pedido(entry: dict, root: str, db_path: str | None = None, puerto=Non
     recibo = os.path.join(root, dw_nucleo.LANZAR_DIR, pid + ".delivery") if pid else ""
     sin_observacion = []
     maquina = motor.estado(root, entry, recibo=recibo, puerto=puerto,
-                           pedidos=pedidos, db_path=db_path,
+                           pedidos=pedidos, db_path=db_path, lector=lector,
                            desconocidos=sin_observacion)
     if sin_observacion:
         return "desconocido"
@@ -553,7 +553,7 @@ def _nombre_proyecto(gestion: str) -> str:
 
 
 def vivos_en(root: str, *, estado_pedido=None, vivo_para=None,
-             db_path: str | None = None, puerto=None) -> tuple[int, list[dict]]:
+             db_path: str | None = None, puerto=None, lector=None) -> tuple[int, list[dict]]:
     """Vivos de un buzón con el predicado de hoy, más las reservas sin session.
 
     Unico conteo del cupo: `estado_pedido`/`vivo_para` (fail-closed) sobre los
@@ -576,6 +576,8 @@ def vivos_en(root: str, *, estado_pedido=None, vivo_para=None,
         kw["db_path"] = db_path
     if puerto is not None:
         kw["puerto"] = puerto
+    if lector is not None:  # el memo del refresco; los dobles no lo declararon
+        kw["lector"] = lector
     activos = [e for e in registros
                if vivo_para(estado_pedido(e, root, pedidos=pedidos, **kw), cupo=True)]
     for path in glob.glob(os.path.join(root, dw_nucleo.LANZAR_DIR, "*.json.claim")):
@@ -602,7 +604,7 @@ def _tiene_demanda(gestion: str) -> bool:
 
 def puede_lanzar(gestion: str, *, tope=None, estado_pedido=None, vivo_para=None,
                  gestiones=None, tiene_demanda=None, vivos_local=None,
-                 db_path: str | None = None, puerto=None) -> tuple[bool, str | None]:
+                 db_path: str | None = None, puerto=None, lector=None) -> tuple[bool, str | None]:
     """`(puede, motivo)`: tope de máquina y parte justa por proyecto.
 
     El cupo que otro no usa se presta; nunca se mata a un dev vivo para
@@ -625,7 +627,8 @@ def puede_lanzar(gestion: str, *, tope=None, estado_pedido=None, vivo_para=None,
         gestiones = [yo]  # sin registro para este proyecto: N = 1, conducta de hoy
     parte = tope / len(gestiones)
     conteo = {g: vivos_en(os.path.join(g, "inbox"), estado_pedido=estado_pedido,
-                          vivo_para=vivo_para, db_path=db_path, puerto=puerto)[0]
+                          vivo_para=vivo_para, db_path=db_path, puerto=puerto,
+                          lector=lector)[0]
               for g in gestiones}
     # El lanzador ya hizo este conteo para su log: lo reutiliza, no cuenta dos veces.
     if vivos_local is not None:

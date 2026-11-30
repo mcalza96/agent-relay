@@ -3,8 +3,6 @@
 Los cinco lectores preguntan y traducen con `vivo`/`abierto`."""
 from __future__ import annotations
 
-from contextlib import contextmanager
-from contextvars import ContextVar
 import glob
 import json
 import os
@@ -39,12 +37,8 @@ _SUFIJOS = (".json", ".json.claim", ".json.blocked", ".json.discarded")
 _recibos_por_sello: dict = {}
 
 
-# Memo del refresco: cada fuente se lee una vez por pasada. `foto` lo abre y lo
-# pasa; los caminos sin `lector` explícito lo ven igual vía `_AMBITO`, así las
-# firmas que los tests doblan con dobles fijos no cambian.
-_AMBITO: ContextVar = ContextVar("dw_memo_lectura", default=None)
-
-
+# Memo del refresco: cada fuente se lee una vez por pasada. `foto` lo crea y lo
+# pasa explícito por `lector=`; no hay contexto implícito que lo filtre.
 def _igual_ruta(a: str, b: str) -> bool:
     if os.path.normpath(a or "") == os.path.normpath(b or ""):
         return True
@@ -86,6 +80,7 @@ class MemoLectura:
         self._veredictos: dict = {}
         self._lineas: dict = {}
         self._filas: dict = {}
+        self._indices: dict = {}
         self.vivos: dict = {}  # conteo del cupo ya hecho en esta pasada
 
     def recibos(self, root: str) -> dict:
@@ -277,45 +272,36 @@ class MemoLectura:
             self._lineas[ck] = salida
         return self._lineas[ck]
 
+    def indice(self, gestion: str):
+        """Un índice de recibos por gestión y refresco, compartido por la derivación."""
+        ck = _clave(gestion)
+        if ck not in self._indices:
+            from dw.nucleo import IndiceRecibos  # perezoso: dw.nucleo no importa estado
+            self._indices[ck] = IndiceRecibos(os.path.join(ck, "inbox"))
+        return self._indices[ck]
+
     def filas_status(self, gestion: str) -> list:
         """Filas del STATUS con derivado, una vez por gestión y refresco."""
         ck = _clave(gestion)
         if ck not in self._filas:
             import inbox  # perezoso: inbox importa dw.estado
-            self._filas[ck] = inbox._filas_status(ck)
+            from status import con_indice_recibos  # perezoso: status importa dw.entrega
+            with con_indice_recibos(self.indice(gestion)):
+                self._filas[ck] = inbox._filas_status(ck, lector=self)
         return self._filas[ck]
 
 
-@contextmanager
-def refresco(gestion: str, lector=None):
-    """Memo vigente durante el `with`: lo crea si no hay uno para la gestión.
-
-    Un memo de otra gestión no se reutiliza (el cupo evalúa gestiones ajenas):
-    en ese caso se abre uno propio para no mezclar fuentes.
-    """
-    memo = lector if lector is not None else _AMBITO.get()
-    if memo is None or not _igual_ruta(getattr(memo, "gestion", ""), gestion):
-        memo = MemoLectura(gestion)
-    token = _AMBITO.set(memo)
-    try:
-        yield memo
-    finally:
-        _AMBITO.reset(token)
-
-
 def _para(lector, root: str):
-    """Memo vigente para este `root`, o None (camino de hoy, sin memo)."""
-    memo = lector if lector is not None else _AMBITO.get()
-    if memo is not None and _igual_ruta(getattr(memo, "root", ""), root):
-        return memo
+    """Memo para este `root`, o None (camino de hoy, sin memo)."""
+    if lector is not None and _igual_ruta(getattr(lector, "root", ""), root):
+        return lector
     return None
 
 
 def _para_gestion(lector, gestion: str):
-    """Memo vigente para esta gestión, o None (camino de hoy, sin memo)."""
-    memo = lector if lector is not None else _AMBITO.get()
-    if memo is not None and _igual_ruta(getattr(memo, "gestion", ""), gestion):
-        return memo
+    """Memo para esta gestión, o None (camino de hoy, sin memo)."""
+    if lector is not None and _igual_ruta(getattr(lector, "gestion", ""), gestion):
+        return lector
     return None
 
 
@@ -347,8 +333,8 @@ def _entrada(root: str, pedido, lector=None) -> dict:
 
 
 def _en_cola(root: str, pid, ticket, lector=None) -> str | None:
-    if _para(lector, root) is not None:
-        memo = lector if lector is not None else _AMBITO.get()
+    memo = _para(lector, root)
+    if memo is not None:
         return memo.en_cola(root, pid, ticket)
     base = os.path.join(root, nucleo.LANZAR_DIR)
     for sufijo in _SUFIJOS:
@@ -498,10 +484,8 @@ def estado(root: str, pedido, *, recibo=None, puerto=None, pedidos=None,
         return "sin_entrega"
     try:
         if puerto is None:
-            memo = lector if lector is not None else _AMBITO.get()
-            lanzar = (memo.modulo_lanzar if memo is not None
-                      and _igual_ruta(getattr(memo, "root", ""), root)
-                      else nucleo.lanzar_modulo)
+            memo = _para(lector, root)
+            lanzar = memo.modulo_lanzar if memo is not None else nucleo.lanzar_modulo
             _puerto = lanzar()._puerto  # perezoso: lanzar importa wake_nucleo
             puerto = _puerto(entry, root, db_path=db_path)
         corriendo = bool(puerto.activas(root, [entry]))
@@ -516,8 +500,8 @@ def _procesado(root: str, sid: str | None, lector=None) -> bool:
     """El reap ya procesó la sesión: terminal, igual que en el lector original."""
     if not sid:
         return False
-    if _para(lector, root) is not None:
-        memo = lector if lector is not None else _AMBITO.get()
+    memo = _para(lector, root)
+    if memo is not None:
         return sid in memo.procesados(root)
     try:
         import inbox  # perezoso: inbox importa status, que importa dw.entrega

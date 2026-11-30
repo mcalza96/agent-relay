@@ -59,14 +59,7 @@ def _lineas(root, lector=None):
     """Buzón PM -> `pm/<línea>` abierta; vacío si el registro de líneas falla."""
     import inbox
     try:
-        if lector is not None:
-            abiertas = lector.lineas(root)
-        else:
-            from dw import estado as motor  # perezoso: el memo vive en el motor
-            memo = motor._AMBITO.get()
-            abiertas = (memo.lineas(root) if memo is not None
-                        and motor._igual_ruta(getattr(memo, "root", ""), root)
-                        else inbox._lineas_abiertas(root))
+        abiertas = lector.lineas(root) if lector is not None else inbox._lineas_abiertas(root)
         return {ln["pm"]: "pm/" + str(ln["linea"])
                 for ln in abiertas if ln.get("pm") and ln.get("linea")}
     except (OSError, ValueError, TypeError):
