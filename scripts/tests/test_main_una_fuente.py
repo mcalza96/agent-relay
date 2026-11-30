@@ -8,7 +8,10 @@ ref, y por eso no cuenta. Los test dejan el main local distinto del remoto:
 lo que antes pasaba porque los dos eran iguales ahora tiene que pasar por la
 primitiva.
 """
+
 from __future__ import annotations
+
+AFINIDAD = "arbol"  # el gate junta a los consumidores del árbol en un worker
 
 import ast
 import os

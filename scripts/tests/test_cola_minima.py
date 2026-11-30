@@ -5,6 +5,9 @@ umbrales sin lector murieron con la fila única del merge. Este candado falla mi
 alguno de esos nombres exista como identificador en `scripts/` (definición, uso, import
 o atributo); los textos de mensajes y comentarios no cuentan. Y `gate_cola.py` no crece.
 """
+
+AFINIDAD = "arbol"  # el gate junta a los consumidores del árbol en un worker
+
 import ast
 import sys
 import unittest
@@ -13,6 +16,7 @@ from pathlib import Path
 CANDADO_GLOBAL = True  # recorre scripts/: el gate incremental lo corre siempre
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
+import arbol_real  # noqa: E402
 
 ELIMINADOS = frozenset({
     "_tomar_turno", "intentar_turno", "adquirir_turno", "liberar_turno", "soltar_turno",
@@ -44,7 +48,7 @@ class ColaMinimaTest(unittest.TestCase):
     def test_ningun_nombre_eliminado_existe_en_scripts(self):
         # Este archivo nombra los símbolos en ELIMINADOS: se salta a sí mismo.
         vivos = []
-        for ruta in sorted(SCRIPTS.rglob("*.py")):
+        for ruta in (p for p in arbol_real.archivos() if SCRIPTS in p.parents):
             if ruta == Path(__file__).resolve():
                 continue
             arbol = ast.parse(ruta.read_text(encoding="utf-8"))

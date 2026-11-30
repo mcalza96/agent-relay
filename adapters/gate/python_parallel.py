@@ -27,6 +27,7 @@ RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 VENTANA_DURACIONES = 5
 TOPE_WORKER_S = 300
 DURACIONES_NOMBRE = "duraciones-tests.jsonl"
+UMBRAL_DIVIDIR_S = 4.0  # 3b: una unidad pesada se ofrece por clase
 _MARCA_PARALELO = "dw-paralelo-activo"
 
 
@@ -86,6 +87,31 @@ def _repartir_lpt(unidades, n: int) -> list:
         grupos[indice].append(clave)
         cargas[indice] += float(peso)
     return grupos
+
+
+def _juntar_afinidad(unidades):
+    """Une en una sola unidad las que declaran la misma etiqueta opaca."""
+    sueltas, por = [], {}
+    for trabajo, peso in unidades:
+        etiqueta = trabajo.get("afinidad") if isinstance(trabajo, dict) else None
+        (por.setdefault(etiqueta, []) if etiqueta else sueltas).append((trabajo, peso))
+    for etiqueta, miembros in por.items():
+        sueltas.append(({"afinidad": etiqueta, "trabajos": [t for t, _ in miembros]},
+                        sum(float(p) for _, p in miembros)))
+    return sueltas
+
+
+def _planes(por_modulo, medianas, n):
+    """Módulo entero, o una unidad por clase si pesa más que el umbral."""
+    salida = []
+    for modulo, clases in por_modulo.items():
+        peso, obj = _estimar(modulo, None, medianas), sys.modules.get(modulo)
+        if peso > UMBRAL_DIVIDIR_S and len(clases) > 1 and not hasattr(obj, "setUpModule"):
+            salida += [({"modulo": modulo, "clases": [c]}, _estimar(modulo, [c], medianas))
+                       for c in clases]
+        else:
+            salida.append(({"modulo": modulo, "clases": None}, peso))
+    return salida
 
 
 _PRESUPUESTO_RE = re.compile(r"^\[presupuesto-([^\]]+)\]\s*(.*)$")
@@ -248,7 +274,9 @@ import importlib
 import io
 import os
 import sys
-cwd, scripts, tests, nucleo_dir, entrada, salida = sys.argv[1:7]
+import time
+cwd, scripts, tests, nucleo_dir, entrada, salida, indice = sys.argv[1:8]
+inicio = time.monotonic()
 for ruta in (cwd, scripts, tests, nucleo_dir):
     if ruta and ruta not in sys.path:
         sys.path.insert(0, ruta)
@@ -274,7 +302,9 @@ try:
 except Exception:
     pass
 with open(entrada, encoding="utf-8") as f:
-    trabajos = json.load(f)["trabajos"]
+    planes = json.load(f)["trabajos"]
+trabajos = [t for plan in planes for t in
+            (plan["trabajos"] if "afinidad" in plan else [plan])]
 cargador = unittest.TestLoader()
 grupos = []
 for trabajo in trabajos:
@@ -289,6 +319,9 @@ for trabajo in trabajos:
 resultado = nucleo._clase_resultado()(io.StringIO(), False, 1)
 unittest.TestSuite(grupos).run(resultado)
 resultado.escribir(salida)
+suma = sum(float(c.get("time", 0) or 0) for c in resultado.casos)
+print("[paralelo] worker %s: %.3f s, suma de duraciones %.3f s, %d trabajos"
+      % (indice, time.monotonic() - inicio, suma, len(trabajos)), flush=True)
 '''.replace("import importlib\n", "import importlib\nimport json\n", 1)
 
 
@@ -313,13 +346,9 @@ def _nombre_paquete(directorio: str) -> tuple[str, str]:
 
 
 def _importar_paquete(directorio: str) -> None:
-    """El `__init__` del paquete de tests es el chokepoint (núcleo fijado, gestión
-    aislada, presupuestos): se importa antes de cargar cualquier módulo de test,
-    venga la carga por discover, por ruta o por nombre (PARALELO-PAQUETE).
-
-    ROJO-COMO-DISCOVER: un `__init__` que revienta no es un test. Con carga por
-    ruta plana el módulo se importa sin el paquete, así que el error del paquete
-    no debe volverse `_FailedTest` ni teñir el veredicto del gate.
+    """El `__init__` es el chokepoint (PARALELO-PAQUETE): se importa antes que
+    cualquier módulo, venga la carga por discover, ruta o nombre. Un `__init__`
+    que revienta no es un test y no debe volverse `_FailedTest`.
     """
     paquete, raiz = _nombre_paquete(directorio)
     if paquete not in sys.modules and os.path.isfile(
@@ -388,11 +417,8 @@ def _unidades(casos) -> dict:
 
 
 def _fallo_de_carga(casos, junit: str) -> int:
-    """Un `_FailedTest` es un error de carga, no un caso repartible.
-
-    El worker lo recargaría como clase sin `test_` y correría cero casos: el
-    error de import desaparecería en el merge. Lo corre el padre en serie, deja
-    el error en el JUnit nombrando el módulo y devuelve rojo antes de repartir.
+    """Un `_FailedTest` es un error de carga: el worker correría cero casos y
+    el import roto desaparecería. Lo corre el padre y devuelve rojo.
     """
     import io
 
@@ -408,9 +434,11 @@ def _fallo_de_carga(casos, junit: str) -> int:
 
 def correr(resto: list, junit: str, n: int) -> int:
     """Reparte los módulos en N intérpretes nuevos y deja el JUnit del contrato."""
+    import time
     import unittest
     import unittest.loader
 
+    inicio = time.monotonic()
     sys.path.insert(0, os.getcwd())
     cargador = unittest.TestLoader()
     banderas = [a for a in resto if a in ("-q", "-v", "-f")]
@@ -436,8 +464,7 @@ def correr(resto: list, junit: str, n: int) -> int:
         suite = unittest.TestSuite(cargador.discover(os.path.dirname(r) or ".",
                                                      os.path.basename(r)) for r in rutas)
         if not rutas and args:
-            # PARALELO-CON-MODULOS: la entrega pasa nombres de módulo (como
-            # `python3 -m unittest mod`); antes se descartaban y corrían 0 tests.
+            # PARALELO-CON-MODULOS: nombres de módulo, antes descartados.
             for nombre in args:
                 spec = importlib.util.find_spec(nombre.split(".")[0])  # sin ejecutar el módulo
                 if spec and spec.origin:
@@ -472,25 +499,21 @@ def correr(resto: list, junit: str, n: int) -> int:
     nucleo_dir = os.path.dirname(os.path.abspath(__file__))
     medianas = _medianas_duraciones(_ruta_duraciones())
     por_modulo = _unidades(casos)
-    peso_total = sum(_estimar(m, None, medianas) for m in por_modulo)
     unidades = []
-    for modulo, clases in por_modulo.items():
-        peso = _estimar(modulo, None, medianas)
-        # El módulo gigante se reparte por clase cuando no cabe en un worker.
-        if peso and peso > peso_total / n and len(clases) > 1:
-            for clase in clases:
-                unidades.append(({"modulo": modulo, "clases": [clase], "raiz": _raiz_import(modulo)},
-                                 _estimar(modulo, [clase], medianas)))
-        else:
-            unidades.append(({"modulo": modulo, "clases": None, "raiz": _raiz_import(modulo)}, peso))
-    grupos = _repartir_lpt(unidades, n)
+    for plan, peso in _planes(por_modulo, medianas, n):
+        plan = dict(plan)
+        plan["raiz"] = _raiz_import(plan["modulo"])
+        obj = sys.modules.get(plan["modulo"])
+        if getattr(obj, "AFINIDAD", None):
+            plan["afinidad"] = obj.AFINIDAD
+        unidades.append((plan, peso))
+    grupos = _repartir_lpt(_juntar_afinidad(unidades), n)
     print(f"[paralelo] {n} intérpretes, {len(casos)} casos, {len(unidades)} trabajos")
 
-    lineas_presupuesto = []
+    lineas_presupuesto, lineas_worker, metricas = [], [], {}
     partiales = []
     trabajos = []
-    # Base corta por corrida, bajo /tmp y agnóstica al lenguaje: el TMPDIR
-    # heredado puede ser largo y recortar el aviso de 300 caracteres.
+    # Base corta: el TMPDIR heredado recortaría el aviso de 300 caracteres.
     base_corta = tempfile.mkdtemp(prefix="dw-w-", dir="/tmp")
     try:
         with tempfile.TemporaryDirectory(prefix="dw-suite-paralela-") as temporal:
@@ -514,7 +537,7 @@ def correr(resto: list, junit: str, n: int) -> int:
                 with registro.open("wb") as volcado:
                     proc = subprocess.Popen(
                         [sys.executable, "-c", _BOOTSTRAP, os.getcwd(), dir_scripts,
-                         str(Path(directorio).resolve()), nucleo_dir, str(entrada), str(salida)],
+                         str(Path(directorio).resolve()), nucleo_dir, str(entrada), str(salida), str(indice)],
                         cwd=os.getcwd(), env=entorno, stdout=volcado, stderr=subprocess.STDOUT)
                 trabajos.append((indice, proc, salida, registro))
             for indice, proc, salida, registro in trabajos:
@@ -530,17 +553,28 @@ def correr(resto: list, junit: str, n: int) -> int:
                                          f"{_cola_registro(registro)}")
                 partiales.append(str(salida))
                 texto = registro.read_text(encoding="utf-8", errors="replace")
-                lineas_presupuesto.extend(l for l in texto.splitlines()
-                                          if l.startswith("[presupuesto-"))
+                for linea in texto.splitlines():
+                    if linea.startswith("[presupuesto-"):
+                        lineas_presupuesto.append(linea)
+                    elif linea.startswith("[paralelo] worker "):
+                        lineas_worker.append(linea)
+                    elif linea.startswith("[metrica]"):
+                        clave, _, valor = linea[10:].partition("=")
+                        metricas[clave] = metricas.get(clave, 0.0) + float(valor)
             total, fallos, errores = _juntar_junit(partiales, junit)
     finally:
-        # Joining (o matando) los workers va antes de borrar la base: ninguno
-        # queda escribiendo en un directorio ya retirado.
+        # Nadie escribe en la base ya retirada.
         for _, proc, _, _ in trabajos:
             if proc.poll() is None:
                 proc.kill()
                 proc.wait()
         shutil.rmtree(base_corta, ignore_errors=True)
+    for linea in sorted(lineas_worker):
+        print(linea)
+    for clave in sorted(metricas):
+        print(f"[metrica] {clave}={metricas[clave]:g}")
+    print(f"[paralelo] junit unido: {total} casos, {fallos} fallos, {errores} errores "
+          f"en {time.monotonic() - inicio:.3f} s")
     for linea in _sumar_presupuestos(lineas_presupuesto):
         print(linea)
     if total == 0:
