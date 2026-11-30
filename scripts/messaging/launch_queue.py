@@ -189,7 +189,7 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
                     and status_recibo(root, e.get("id") or "") not in FINAL]
         if previous and not retry and _review_pending(root, previous[-1]):
             raise ValueError(f"{ticket} tiene una entrega pendiente de revisión; solo una devolución explícita del PM permite --retry")
-        exigir_descongelado(root, project, ticket, _superficie()._deps_fila, gestion)
+        exigir_descongelado(root, project, ticket, _superficie()._archivos_ticket, gestion)
         stamp = datetime.datetime.now().astimezone().strftime("%Y%m%d%H%M%S")
         uniq = f"{ticket}--{pm}--{stamp}-{os.getpid()}"
         path = os.path.join(qdir, f"{uniq}.json")
