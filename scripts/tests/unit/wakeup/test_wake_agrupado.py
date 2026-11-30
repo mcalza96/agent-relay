@@ -15,10 +15,10 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from sweep import skill_sync  # noqa: E402 -- módulo dueño, no el alias skill_al_dia
 import despertar_nucleo as nucleo  # noqa: E402 -- núcleo real del despertar
 import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
-import skill_al_dia  # noqa: E402
 import umbrales  # noqa: E402
 
 
@@ -66,7 +66,8 @@ class BaseAgrupacion(unittest.TestCase):
             construir_aviso=lambda ids: " ".join(ids),
             entregar=entregar,
             registrar_decision=registrar,
-            mensaje_sin_sesion=lambda: "skipped")
+            mensaje_sin_sesion=lambda: "skipped",
+            ventana_s=float(umbrales.leer(self.root).get("ventana_wake_s", 0)))
 
 
 class VentanaAgrupacionTest(BaseAgrupacion):
@@ -136,6 +137,68 @@ class VentanaAgrupacionTest(BaseAgrupacion):
                            entregados, registro)
         self.assertEqual(len(entregados), 1, f"sin log no debía agrupar: {linea}")
 
+    def test_ultimo_despertar_no_lee_desde_el_principio(self):
+        """R2: con un log grande solo se lee la cola, nunca desde el inicio."""
+        ruta = nucleo.ruta_log(self.root)
+        futuro = datetime.datetime.now().astimezone() + datetime.timedelta(days=1)
+        # FORMATO es a minuto: sin segundos para que el timestamp escrito y el
+        # esperado sean exactamente el mismo.
+        reciente = (datetime.datetime.now().astimezone() - datetime.timedelta(minutes=1))
+        reciente = reciente.replace(second=0, microsecond=0)
+        with open(ruta, "w", encoding="utf-8") as f:
+            # Trampa al principio: fuera de la cola de 256 KB. El código viejo
+            # la lee y gana al ser el timestamp mayor; el nuevo no la ve.
+            f.write(f"{futuro.strftime(nucleo.FORMATO)} PM-x woke ses-vieja for M-viejo\n")
+            f.write("[relleno] " * 30000 + "\n")
+            f.write(f"{reciente.strftime(nucleo.FORMATO)} PM-x woke ses-nueva for M-nuevo\n")
+
+        seeks = []
+        real_open = open
+
+        class ConEspia:
+            def __init__(self, f):
+                self._f = f
+
+            def __enter__(self):
+                self._f.__enter__()
+                return self
+
+            def __exit__(self, *args):
+                return self._f.__exit__(*args)
+
+            def seek(self, *args, **kwargs):
+                seeks.append(args)
+                return self._f.seek(*args, **kwargs)
+
+            def tell(self):
+                return self._f.tell()
+
+            def read(self, *args, **kwargs):
+                return self._f.read(*args, **kwargs)
+
+            def __iter__(self):
+                return iter(self._f)
+
+        def abrir(nombre, *args, **kwargs):
+            f = real_open(nombre, *args, **kwargs)
+            return ConEspia(f) if nombre == ruta else f
+
+        with mock.patch("builtins.open", side_effect=abrir):
+            ultimo = nucleo.ultimo_despertar(self.root, "PM-x")
+
+        self.assertGreaterEqual(
+            len(seeks), 2, f"el log se leyó desde el principio, sin seek a la cola: {seeks}")
+        self.assertIsNotNone(ultimo)
+        self.assertAlmostEqual(ultimo, reciente.timestamp(), delta=2,
+                               msg="se usó el woke del principio, fuera de la cola")
+
+
+class InterfazPublicaTest(unittest.TestCase):
+    def test_reemplazar_es_publico_en_routing(self):
+        from messaging import routing
+        self.assertTrue(callable(getattr(routing, "reemplazar", None)),
+                        "routing no expone reemplazar; skill_sync tendría que usar _reemplazar")
+
 
 GIT_MD = lambda skill, *args: "SKILL.md\n"  # noqa: E731 -- doble de `git diff --name-only`
 
@@ -161,7 +224,7 @@ class AvisoSkillTest(unittest.TestCase):
         with mock.patch.object(inbox, "mailboxes",
                                return_value=["PM-activo", "PM-vacio"]), \
                 mock.patch.object(pm_sessions, "registry", return_value=registro):
-            skill_al_dia._avisar_actualizada(
+            skill_sync._avisar_actualizada(
                 enviar, None, self.root, GIT_MD, "/skill", "viejo", "nuevo")
         self.assertEqual(enviados, ["PM-activo"],
                          f"el buzón inactivo recibió el aviso: {enviados}")
@@ -172,8 +235,8 @@ class AvisoSkillTest(unittest.TestCase):
         with mock.patch.object(inbox, "mailboxes", return_value=["PM-activo"]), \
                 mock.patch.object(pm_sessions, "registry", return_value=registro):
             for sha in ("aaa", "bbb", "ccc"):
-                skill_al_dia._avisar_actualizada(
-                    skill_al_dia._enviar, None, self.root, GIT_MD, "/skill", "viejo", sha)
+                skill_sync._avisar_actualizada(
+                    skill_sync._enviar, None, self.root, GIT_MD, "/skill", "viejo", sha)
         sin_leer = [m for m in inbox.messages(self.root, "PM-activo")
                     if m.unread and m.text.startswith("[aviso] skill actualizada")]
         self.assertEqual(len(sin_leer), 1,

@@ -26,13 +26,12 @@ import fcntl
 import os
 import re
 
-import umbrales  # configuración del proyecto, no un harness (WAKE-AGRUPADO)
-
 FORMATO = "%Y-%m-%d %H:%M %z"
 
 # WAKE-AGRUPADO: estas etiquetas pueden esperar al siguiente despertar si el
-# buzón despertó hace menos de `ventana_wake_s`. Todo lo demás abre turno al
-# tiro, como hoy. El umbral vive en `umbrales`, no aquí.
+# buzón despertó hace menos de `ventana_s`. Todo lo demás abre turno al tiro,
+# como hoy. El umbral lo lee quien llama (WAKE-AGRUPADO R2): el núcleo sigue
+# importando solo stdlib y recibe el valor ya resuelto.
 AGRUPABLES = frozenset({"aviso", "oportunidades"})
 _ETIQUETA = re.compile(r"^\[([^\]]+)\]")
 
@@ -98,29 +97,44 @@ def etiqueta_de(texto: str) -> str:
     return m.group(1).lower() if m else ""
 
 
+COLA_BYTES = 256 * 1024
+
+
 def ultimo_despertar(root: str, pm: str) -> float | None:
     """Epoch del último `woke` de este buzón en `.wakes.log`, o None.
 
     Solo el log, igual que `ids_anunciados`: sin archivo de estado nuevo y sin
     leer el transcript del harness. Otras decisiones (`busy`, `skipped`,
     `agrupado`) no cuentan como despertar.
+
+    WAKE-AGRUPADO R2: el log crece sin cota (333 100 líneas medida), así que se
+    lee solo la cola: `seek` al final, `seek` a `fin - COLA_BYTES` y se recorre
+    hacia atrás hasta el primer `woke` del buzón. La primera línea del bloque
+    se descarta porque el `seek` puede caer a mitad de una línea. Si en la
+    cola no aparece un `woke` del buzón, se devuelve None (no se sigue hacia
+    atrás: el costo de la decisión debe ser constante).
     """
-    ultimo = None
     try:
-        with open(ruta_log(root), encoding="utf-8") as f:
-            for line in f:
-                parts = line.split()
-                if len(parts) > 6 and parts[3] == pm and parts[4] == "woke":
-                    try:
-                        ts = datetime.datetime.strptime(
-                            " ".join(parts[:3]), FORMATO).timestamp()
-                    except ValueError:
-                        continue
-                    if ultimo is None or ts > ultimo:
-                        ultimo = ts
+        with open(ruta_log(root), "rb") as f:
+            f.seek(0, os.SEEK_END)
+            fin = f.tell()
+            inicio = max(0, fin - COLA_BYTES)
+            f.seek(inicio)
+            bloque = f.read()
     except FileNotFoundError:
-        pass
-    return ultimo
+        return None
+    lineas = bloque.splitlines()
+    if inicio:
+        lineas = lineas[1:]  # potencialmente incompleta: se descarta entera
+    for linea in reversed(lineas):
+        parts = linea.decode("utf-8", "replace").split()
+        if len(parts) > 6 and parts[3] == pm and parts[4] == "woke":
+            try:
+                return datetime.datetime.strptime(
+                    " ".join(parts[:3]), FORMATO).timestamp()
+            except ValueError:
+                continue
+    return None
 
 
 def es_agrupable(mensaje) -> bool:
@@ -145,7 +159,7 @@ def bucle_despertar(root: str, pm: str, *,
                     construir_aviso, entregar, registrar_decision,
                     mensaje_sin_sesion, observar_ronda=None,
                     avisar_sin_sesion=None, tras_entregar=None,
-                    despertable=None) -> str:
+                    despertable=None, ventana_s: float = 0) -> str:
     """Despierta la sesion del buzon mientras lleguen ids no leidos nuevos.
 
     `no_leidos()` lista mensajes con `.id`; `anunciados(sid)` los ya
@@ -163,6 +177,10 @@ def bucle_despertar(root: str, pm: str, *,
     anunciar suma una ronda; al llegar a `TOPE_RONDAS` se registra y se
     devuelve un `error:` explicito en vez de entregar en infinito. Un turno
     sano usa 1-3 rondas; el tope solo salta si `anunciados` no avanza.
+
+    `ventana_s` viene resuelta por el llamador (WAKE-AGRUPADO R2): 0 desactiva
+    la agrupación. El núcleo no lee configuración, solo decide con lo que le
+    entregan, para seguir importando únicamente stdlib.
     """
     rondas = 0
     while True:
@@ -199,14 +217,10 @@ def bucle_despertar(root: str, pm: str, *,
         # hace menos de la ventana. Los mensajes quedan sin leer y el próximo
         # despertar los lleva juntos (ids = [m.id for m in no_leidos()]).
         if all(es_agrupable(m) for m in nuevos):
-            try:
-                ventana = float(umbrales.leer(root).get("ventana_wake_s", 0))
-            except Exception:
-                ventana = 0
             ultimo = ultimo_despertar(root, pm)
-            if ventana > 0 and ultimo is not None:
+            if ventana_s > 0 and ultimo is not None:
                 ahora = datetime.datetime.now().astimezone().timestamp()
-                if ahora - ultimo < ventana:
+                if ahora - ultimo < ventana_s:
                     what = f"agrupado: {sid} espera {' '.join(m.id for m in nuevos)}"
                     registrar_decision(what)
                     return what

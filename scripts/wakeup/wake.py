@@ -707,7 +707,8 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
                 mensaje_sin_sesion=lambda: f"skipped: no hay sesion {harness} para {buzon} (hook+check)",
                 observar_ronda=lambda msgs: wake_nucleo._stale_bloqueos(root, buzon, msgs),
                 avisar_sin_sesion=lambda msgs: wake_nucleo._notify_po_bloqueo(
-                    root, buzon, msgs, "sin sesion"))
+                    root, buzon, msgs, "sin sesion"),
+                ventana_s=float(umbrales.leer(root).get("ventana_wake_s", 0)))
     # DESPERTAR-CUENTA-WAKES: tras entregar, el bucle da otra vuelta y devuelve
     # «nothing new unread»; el wake se cuenta por la decisión registrada.
     costo_fondo.anotar("despertar", root, t0, costo_fondo.clasificar(

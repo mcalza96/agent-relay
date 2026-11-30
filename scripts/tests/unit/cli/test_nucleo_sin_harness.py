@@ -21,11 +21,8 @@ class NucleoSinHarnessTest(unittest.TestCase):
             return f.read()
 
     def test_solo_importa_stdlib(self):
-        # WAKE-AGRUPADO: `umbrales` es la configuración única del proyecto
-        # (exigida por el ticket), no un harness: el núcleo sigue sin conocer
-        # a ningún driver. El allowlist es explícito y de una sola entrada.
-        permitidos = sys.stdlib_module_names | {"umbrales"}
         arbol = ast.parse(self.fuente())
+        stdlib = sys.stdlib_module_names
         for nodo in ast.walk(arbol):
             if isinstance(nodo, ast.Import):
                 modulos = [a.name.split(".")[0] for a in nodo.names]
@@ -34,7 +31,7 @@ class NucleoSinHarnessTest(unittest.TestCase):
             else:
                 continue
             for mod in modulos:
-                self.assertIn(mod, permitidos, f"el nucleo importa {mod}, fuera de stdlib/umbrales")
+                self.assertIn(mod, stdlib, f"el nucleo importa {mod}, fuera de stdlib")
 
     def test_driver_opencode_expone_las_tres_operaciones(self):
         import despertar_nucleo as nucleo

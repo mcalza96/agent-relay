@@ -148,7 +148,7 @@ def _buzones(raiz: str) -> list:
 def _reemplazar_avisos_anteriores(raiz: str, buzon: str, mid: str | None) -> None:
     """WAKE-AGRUPADO: los avisos de skill sin leer previos quedan reemplazados.
 
-    Usa `ruteo._reemplazar` (el único que marca la fila anterior como leída y
+    Usa `ruteo.reemplazar` (el único que marca la fila anterior como leída y
     anota el reemplazo) para que un mismo buzón no acumule avisos sin leer.
     """
     if not mid:
@@ -160,7 +160,7 @@ def _reemplazar_avisos_anteriores(raiz: str, buzon: str, mid: str | None) -> Non
                   and (m.text or "").startswith("[aviso] skill actualizada")]
     for anterior in anteriores:
         try:
-            ruteo._reemplazar(raiz, {"buzon": buzon, "mid": anterior.id}, mid)
+            ruteo.reemplazar(raiz, {"buzon": buzon, "mid": anterior.id}, mid)
         except Exception:
             pass
 
