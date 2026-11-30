@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import datetime
 import fcntl
+import importlib
 import glob
 import json
 import os
@@ -39,7 +40,6 @@ BLOQUEO_LOG = ".wake-bloqueos.log"
 VIGILANTE_LOG = ".vigilante-turnos.log"
 
 REAP_LOCK_NAME = "reap.lock"
-
 def log_path(root: str) -> str:
     return nucleo.ruta_log(root)
 
@@ -744,7 +744,8 @@ def contexto(root=None) -> dict:
     for nombre in ("proyectos", "focus", "pr_watch", "stale_worktrees", "vigilar",
                    "barrido", "despertar_nucleo", "lanzar", "tick_plazo"):
         try:
-            extra[nombre] = __import__(_bridge.destino_de(nombre) if nombre in _bridge.MODULES else nombre)
+            destino = _bridge.destino_de(nombre) if nombre in _bridge.MODULES else nombre
+            extra[nombre] = importlib.import_module(destino)
         except (ImportError, ValueError):
             extra[nombre] = None
     extra["nucleo"] = sys.modules[__name__]  # este módulo ya está cargado
