@@ -15,6 +15,7 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from integracion import integracion  # noqa: E402
 import inbox  # noqa: E402
 # adapters/opencode al frente: `lanzar` es el núcleo parcheado por el adapter,
 # no el de scripts/ (que no define `_reconcile_claims` y rompe módulos después).
@@ -371,6 +372,8 @@ class DPTest(unittest.TestCase):
         self.assertIn("FLAG PM-a: ATASCO", out)
 
 
+@integracion
+@worktree_fixture.lento('git real del fixture: clonar, commit y merge en la vigilancia de oportunidades')
 class OportunidadesTest(unittest.TestCase):
     """Candados PO-PROACTIVO: cada tipo dispara, lista igual no reenvia,
     lista vacia no envia nada, umbral desde umbrales.json."""
