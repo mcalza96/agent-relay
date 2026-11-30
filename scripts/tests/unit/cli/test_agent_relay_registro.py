@@ -117,13 +117,15 @@ class RegistroTest(unittest.TestCase):
         """PANEL-SIN-REGISTRO: el dueño ve el panel desde su terminal sin alta."""
         self.registrar()
         llamado = []
-        modulo = mock.Mock()
+        modulo = mock.Mock(SIN_REGISTRO=True)
         modulo.main.side_effect = lambda argv: llamado.append(argv) or 0
         with mock.patch.dict(os.environ, {"AGENT_RELAY_SESION": "ses_ajena"}), \
              mock.patch.object(os, "getcwd", return_value=str(self.repo)), \
              mock.patch.object(relay.skill_al_dia, "verificar", return_value=None), \
              mock.patch.object(importlib, "import_module", return_value=modulo):
             rc = relay.main(["panel", str(self.gestion)])
+        import panel
+        self.assertIs(panel.SIN_REGISTRO, True)
         self.assertEqual(rc, 0)
         self.assertEqual(llamado, [[str(self.gestion)]])
 

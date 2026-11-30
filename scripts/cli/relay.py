@@ -24,9 +24,6 @@ MIN_PYTHON = (3, 10)
 # su propio argparse, así que sus opciones llegan sin que este archivo las nombre.
 PROPIOS = ("init", "ancla", "generar", "registrar", "quien",
            "verificar", "registro", "gate", "fusionar-registro")
-# PANEL-SIN-REGISTRO: delegados de solo lectura que no exigen sesión
-# registrada. El dueño los corre desde su terminal, sin harness ni buzón.
-SOLO_LECTURA = ("panel",)
 
 # `.agent-relay/` se GENERA desde lo versionado: config vigente (contrato.leer)
 # y roles. Tres archivos versionados, sin datos privados y con hash reproducible.
@@ -875,13 +872,16 @@ def main(argv=None) -> int:
             return 1
         # AGENT-RELAY-REGISTRO: toda acción delegada exige sesión registrada
         # con la versión vigente. `registrar` es la puerta (PROPIO, exento).
+        # PANEL-SIN-REGISTRO: un módulo de solo lectura lo declara él mismo
+        # (`SIN_REGISTRO = True`), sin tabla a mano aquí.
+        modulo = importlib.import_module(rest[0])
         try:
-            if pedido not in SOLO_LECTURA:
+            if getattr(modulo, "SIN_REGISTRO", False) is not True:
                 exigir_registro(os.getcwd())
         except ValueError as exc:
             print("relay: " + str(exc), file=sys.stderr)
             return 1
-        rc = importlib.import_module(rest[0]).main(rest[1:])
+        rc = modulo.main(rest[1:])
         return rc if isinstance(rc, int) else 0
     args = build_parser().parse_args(rest)
     return args.func(args)
