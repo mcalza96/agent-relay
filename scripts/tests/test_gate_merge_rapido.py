@@ -84,7 +84,8 @@ class AfinidadTest(unittest.TestCase):
 
     def test_los_consumidores_del_arbol_declaran_la_etiqueta(self):
         import importlib
-        nombres = ("test_frontera", "test_frontera_cero_capa", "test_frontera_cero_cierre",
+        nombres = ("integration.gate.test_frontera", "unit.gate.test_frontera_cero_capa",
+                   "unit.gate.test_frontera_cero_cierre",
                    "unit.observe.test_frontera_cero_rol", "test_main_una_fuente", "test_reglas_tests",
                    "tests.integration.cli.test_relay_entrada_unica", "test_cola_minima", "test_gate_worker_log")
         for nombre in nombres:

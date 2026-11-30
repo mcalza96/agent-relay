@@ -24,7 +24,7 @@ import harness  # noqa: E402
 import install  # noqa: E402
 import skill_al_dia  # noqa: E402
 import umbrales  # noqa: E402
-from test_gate_cola import ColaBase  # noqa: E402
+from unit.gate.test_gate_cola import ColaBase  # noqa: E402
 
 A, B = "a" * 40, "b" * 40
 _CORRER_HIJO = gate_cola._correr_hijo  # ColaBase lo dobla: guardo el real
@@ -149,7 +149,7 @@ class HijoSkillTest(ColaBase):
         asegura.assert_called_once()
 
     def test_correr_hijo_no_fija_el_head_del_import(self):
-        arbol = ast.parse((Path(__file__).resolve().parents[1] / "gate_cola.py").read_text(
+        arbol = ast.parse((Path(__file__).resolve().parents[1] / "gate/queue.py").read_text(
             encoding="utf-8"))
         for nodo in ast.walk(arbol):
             if not isinstance(nodo, ast.Call):

@@ -121,7 +121,7 @@ class Candados(Base):
         self.assertFalse(hasattr(umbrales, "despertar_plazo_s"))
 
     def test_4_el_arriendo_no_tiene_copia_en_los_consumidores(self):
-        for nombre in (script("lanzar"), "gate_cola.py", script("despertar"),
+        for nombre in (script("lanzar"), "gate/queue.py", script("despertar"),
                        script("tick_plazo")):
             fuente = (AQUI.parent / nombre).read_text(encoding="utf-8")
             self.assertNotIn("_escribir_arriendo", fuente, nombre)

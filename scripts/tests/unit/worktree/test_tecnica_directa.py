@@ -191,7 +191,7 @@ class DeudaTWorktreeTest(unittest.TestCase):
         lineas_t = [linea for linea in tabla.read_text(encoding="utf-8").splitlines()
                     if linea.startswith("T") and any(n in linea for n in nombres)]
         espec = importlib.util.spec_from_file_location(
-            "_frontera_worktree", str(REPO / "scripts" / "frontera.py"))
+            "_frontera_worktree", str(REPO / "scripts/gate/boundary.py"))
         frontera = importlib.util.module_from_spec(espec)
         espec.loader.exec_module(frontera)
         violaciones = set()

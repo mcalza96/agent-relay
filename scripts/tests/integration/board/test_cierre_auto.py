@@ -285,7 +285,7 @@ class DeudaTBoardTest(unittest.TestCase):
         lineas_t = [linea for linea in tabla.read_text(encoding="utf-8").splitlines()
                     if linea.startswith("T") and nombre in linea]
         espec = importlib.util.spec_from_file_location(
-            "_frontera_board", str(raiz / "scripts" / "frontera.py"))
+            "_frontera_board", str(raiz / "scripts/gate/boundary.py"))
         frontera = importlib.util.module_from_spec(espec)
         espec.loader.exec_module(frontera)
         ruta = Path(__file__).resolve()

@@ -66,7 +66,7 @@ class ColaMinimaTest(unittest.TestCase):
             gate_cola.encolar("/tmp/app", sha="a" * 40, tipo="registro")
 
     def test_gate_cola_no_crece(self):
-        lineas = len((SCRIPTS / "gate_cola.py").read_text(encoding="utf-8").splitlines())
+        lineas = len((SCRIPTS / "gate/queue.py").read_text(encoding="utf-8").splitlines())
         self.assertLessEqual(lineas, TOPE_LINEAS, f"gate_cola.py tiene {lineas} líneas")
 
 

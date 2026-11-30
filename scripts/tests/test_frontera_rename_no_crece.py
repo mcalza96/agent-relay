@@ -153,7 +153,7 @@ class RenameNoCreceIntegracionTest(unittest.TestCase):
         return self.ejecutar("rev-parse", "HEAD")
 
     def _base(self):
-        self.escribir("scripts/frontera.py", _REGLA)
+        self.escribir("scripts/gate/boundary.py", _REGLA)
         self.escribir("scripts/frontera.txt", self.DEUDA_VIEJA)
         self.escribir(self.VIEJA, self.CODIGO)
         return self.commit("base con fila T1")
