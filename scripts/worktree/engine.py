@@ -12,12 +12,14 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import json
 import pkgutil
 import sys
 import time
 
 import consumidor
 import proyectos
+from core.bridge import destino_de
 from dw import contrato, nucleo
 from dw.transicion import transicionar
 import ruteo
@@ -54,7 +56,7 @@ def reglas(directorio: str | None = None) -> list:
         halladas = []
         for viejo, (paquete, nuevo) in MODULES.items():
             if paquete != "worktree" or not nuevo.startswith("engine_"): continue
-            modulo = importlib.import_module(viejo)
+            modulo = importlib.import_module(destino_de(viejo))
             # El puente aliasa al módulo nuevo: conservar el nombre importable
             # de siempre mantiene igual avisos y claves de excepción.
             modulo.__name__ = viejo
@@ -96,6 +98,29 @@ def _excepcion(root: str, entry: dict, data: dict, regla: str, motivo: str) -> b
     else:
         transicionar(root, data["id"], None, excepcion=nueva)
     return True
+
+
+def _vence_seguimiento(data: dict, ahora: float, tope: float) -> bool:
+    """¿Toca recordar o escalar la excepción vigente? Misma condición que `_seguimiento`."""
+    exc = data.get("excepcion") or {}
+    if not exc.get("regla") or exc.get("commit") != data.get("commit") or "avisado_ts" not in data:
+        return False
+    if "recordado_ts" not in data:
+        return ahora - data["avisado_ts"] > tope
+    return "escalado_ts" not in data and ahora - data["recordado_ts"] > tope
+
+
+def _releer(root: str, data: dict) -> dict:
+    """El recibo tal como quedó en disco (con el motivo recién escrito)."""
+    try:
+        return json.loads(nucleo.receipt(root, data["id"]).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return data
+
+
+def _sin_excepcion(root: str, data: dict) -> dict:
+    """La causa ya no está: se borra la excepción con sus marcas, sin aviso."""
+    return transicionar(root, data["id"], None, _quitar=("excepcion",) + _MARCAS_AVISO)
 
 
 def _seguimiento(root: str, entry: dict, data: dict, ahora: float, tope: float) -> bool:
@@ -215,9 +240,13 @@ def avanzar(root: str, directorio: str | None = None) -> bool:
             vigente = data.get("excepcion") or {}
             pendiente_pm = (vigente.get("regla") is not None
                             and vigente.get("commit") == data.get("commit"))
-            if pendiente_pm and _seguimiento(
-                    root, entry, data, ahora, umbrales.leer(proyecto).get("gate_tope_s", 900)):
-                avance = True
+            tope = umbrales.leer(proyecto).get("gate_tope_s", 900)
+            # AVISO-ESTADO-ACTUAL: antes de recordar o escalar se reintenta la
+            # pasada. Si la causa desapareció, la excepción se borra sin aviso;
+            # si sigue, el recordatorio lleva el motivo de ahora, no el guardado.
+            reintento = pendiente_pm and _vence_seguimiento(data, ahora, tope)
+            if reintento:
+                pendiente_pm = False
             for regla in activas:
                 # SIEMPRE reconcilia un hecho ya ocurrido con el motor apagado;
                 # las que crean trabajo siguen exigiendo el interruptor.
@@ -240,11 +269,20 @@ def avanzar(root: str, directorio: str | None = None) -> bool:
                 avance = True
                 if data.get("espera"):  # ya ocurrió: no dejes el motivo viejo en el recibo
                     transicionar(root, data["id"], None, _quitar=("espera",))
+                if reintento:  # la regla pasó: la excepción vieja ya no es verdad
+                    _sin_excepcion(root, data)
                 break
+            else:
+                if reintento:  # ninguna regla calza: no queda nada que pedirle al PM
+                    _sin_excepcion(root, data); avance = True
         except nucleo.Espera as exc:
+            if reintento:  # el motor volvió a tomar el pedido: la excepción caducó
+                data = _sin_excepcion(root, data)
             avance = _aplazar(root, entry, data, nombre, exc, ahora) or avance
         except Exception as exc:
             avance = _fallo(root, entry, data, nombre, fase, exc) or avance
+            if reintento:  # sigue fallando: recuerda o escala con el motivo recién visto
+                avance = _seguimiento(root, entry, _releer(root, data), ahora, tope) or avance
     return avance
 
 

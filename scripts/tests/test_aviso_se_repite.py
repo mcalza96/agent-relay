@@ -82,7 +82,7 @@ class AvisoSeRepiteTest(unittest.TestCase):
         self.assertFalse(self._avanzar(TOPE))
         self.assertEqual(len(self.enviados), 1, "el tope estricto aún no recuerda")
 
-        self.assertTrue(self._avanzar(TOPE + 1))
+        self.assertTrue(self._falla(TOPE + 1))  # al vencer se reintenta: sigue el mismo fallo
         self.assertEqual(len(self.enviados), 2)
         self.assertEqual(self.enviados[1][2], texto, "el recordatorio es el mismo encargo")
         self.assertEqual(self._leer().get("recordado_ts"), TOPE + 1)

@@ -70,7 +70,6 @@ def _escribir(gestion: str, pedidos: list) -> None:
 
 def _bloqueo(gestion: str):
     """Candado de archivo de la cola (solo mutaciones; leer no bloquea)."""
-
     @contextlib.contextmanager
     def _dentro():
         _sesiones(gestion)
@@ -151,10 +150,9 @@ def _reclamar(gestion: str) -> dict | None:
     """El primer encolado por prioridad pasa a corriendo (atomico)."""
     with _bloqueo(gestion):
         pedidos = _leer(gestion)
-        # FILA-MERGE-ARBOL-EXACTO: un merge a la vez; con uno corriendo, los demás esperan su turno.
-        hay_merge = any(p.get("estado") == "corriendo" and p.get("tipo") == "merge" for p in pedidos)
-        vivos = sorted((p for p in pedidos if p.get("estado") == "encolado"
-                        and not (hay_merge and p.get("tipo") == "merge")), key=_orden)
+        # MERGE-COLA-ANTICIPADA: merges en paralelo hasta el tope; el empuje impone el orden.
+        libres = _concurrencia() - sum(1 for p in pedidos if p.get("estado") == "corriendo" and p.get("tipo") == "merge")
+        vivos = sorted((p for p in pedidos if p.get("estado") == "encolado" and (p.get("tipo") != "merge" or libres > 0)), key=_orden)
         if not vivos: return None
         elegido = vivos[0]
         elegido.update(estado="corriendo", drenador=os.getpid())  # RELEVO-DRENADOR
@@ -287,13 +285,14 @@ def _reintentar(gestion: str, pedido: dict) -> dict | None:
         return dict(nuevo)
 
 
-def _concurrencia() -> int:
+def concurrencia() -> int:
     """Suites a la vez: lector único de umbrales, que relee el config cada vez."""
     import umbrales
-    try:
-        return max(1, int(umbrales.gate_concurrencia_efectiva()))
-    except (AttributeError, TypeError, ValueError):
-        return max(1, int(umbrales.gate_concurrencia))
+    try: return max(1, int(umbrales.gate_concurrencia_efectiva()))
+    except (AttributeError, TypeError, ValueError): return max(1, int(umbrales.gate_concurrencia))
+
+
+def _concurrencia() -> int: return concurrencia()  # nombre interno: la cola y sus tests
 
 
 # Guard SUITE-UNA-VEZ: la suite completa solo corre dentro de la fila; el hijo pone la
@@ -393,6 +392,7 @@ def continuar_merge(pedido: dict) -> dict:
     from dw.registro import _pedidos_de_pr
     root = pedido["root"]
     origen = pedido.get("origen") or {}
+    pedido["base"] = dw_cierre.turno_fila(pedido)  # fuera de .merge.lock: F de adelante
     comun = dict(db_path=pedido["db_path"], candados_ok=pedido.get("candados_ok"),
                  head=pedido.get("head"), merge_auto=pedido.get("merge_auto", False),
                  _pedido=pedido)
