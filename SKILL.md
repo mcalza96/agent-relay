@@ -132,8 +132,9 @@ Por defecto cada pedido va a su propia PR (`pm/<línea>` solo si el ticket decla
 
    Read `references/closing.md`.
 8. **One-shot devs, strictly.** Each dev session receives exactly one task: one ticket part or
-   one return. It writes the report, sets its row to `reported`, and stops. It does not accept a
-   second task, a follow-up question, or a «while you're at it».
+   one return. It writes the report, registers it with `entregar`, notifies the PM, and stops (the
+   board row is derived; it does not edit it). It does not accept a second task, a follow-up
+   question, or a «while you're at it».
    - Questions for the dev go into the next task's prompt, in a new session.
    - The PM checks this in the runtime's records: a session with more than one prompt is a process failure,
      and it is recorded.

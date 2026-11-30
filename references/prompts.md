@@ -24,14 +24,15 @@ prompt points to, the dev does not know it.
    - publishing.
 6. **Say where to stop.** Give the ticket part and the STOP point. Say what to do if a gate change
    seems necessary: stop and report.
-7. **Say how to report.** Give the report path, the row to update on the board, and the state to
-   set. Ask for the logbook (`traceability.md`).
+7. **Say how to report.** Give the report path and the `dev_worktree.py entregar` command. Ask for
+   the logbook (`traceability.md`).
 8. **Say that the session is one-shot.** One task, then stop. Any other request in that session
    gets the answer «new session». Don't send follow-up questions to a session that has already
    reported. Put them in the next task's prompt.
 
 9. **End with the close block of the template, always.** Deliverable at an exact path, the epic's
-   commit rule, report, row in `reported`, and a mailbox notice to the PM. It is the same when the
+   commit rule, report, `dev_worktree.py entregar`, and a mailbox notice to the PM. The board row is
+   derived; the dev does not edit it. It is the same when the
    deliverable is a plan or a ticket and not code. Why: on 2026-11-03 the prompts for R-37 and
    R-38 asked only for a ticket file. Both devs wrote it (19:10 and 19:59), but none set a row or
    wrote to the PM. The PM looked in the worktrees and the commits, found nothing, and launched
@@ -55,8 +56,9 @@ En su lugar:
    y abre el PR. El PO presenta localhost y los cambios al dueño; tras su merge apaga el preview
    y ejecuta el gate integrado y el cierre con
    `dev_worktree.py cerrar --integrado <SHA>` (flujo completo en `file-mode.md`).
-   El dev sigue siendo one-shot con `TO:` y una sola tarea; al terminar escribe su reporte, pone su
-   fila en `reported` y avisa al PM por buzón: `inbox.py send --to PM-x` citando ticket y ruta del reporte.
+   El dev sigue siendo one-shot con `TO:` y una sola tarea; al terminar escribe su reporte, lo
+   registra con `dev_worktree.py entregar` y avisa al PM por buzón: `inbox.py send --to PM-x` citando
+   ticket y ruta del reporte.
    `wake.py` despierta al PM.
 
 `subagent` para devs queda **reemplazado** por este flujo. Tampoco se usa para crear PM:

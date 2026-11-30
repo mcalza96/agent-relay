@@ -29,8 +29,8 @@ lines of work; `references/focus-log.md`).
   ticket file), and commits through `gestion.commitear` like `marcar`.
 - Each agent edits **only its own row**.
 - States are `pending → in progress → reported → (returned → in progress →) closed`.
-  Move a row with `scripts/status.py marcar <raíz> TICKET ESTADO [--nota …]`: it accepts only these
-  states (plus `deferred` and `dropped`) along these arrows, and writes the date in `Updated`.
+  `pending`/`in progress`/`reported`/`closed` se derivan de los recibos y de `origin/main`; a mano
+  `scripts/status.py marcar <raíz> TICKET` solo para `deferred`, `dropped` y `returned`.
 - `dropped` abandons a ticket without delivery: it is final like `closed`, is reached from `pending`,
   `in progress`, `deferred` or `reported`, and requires `--nota` with the reason. Rows that say
   `superseded` or `descartado` are corrected by hand to `dropped`.
