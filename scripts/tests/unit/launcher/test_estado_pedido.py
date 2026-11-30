@@ -9,13 +9,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, ".."))
+HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # Nucleo primero, con scripts/ al frente: con adapters/opencode antepuesto,
 # `import lanzar` daria el adapter (sin propio ni _puerto) y el proceso entero
 # lo heredaria. El adapter ya no inyecta nada en el nucleo desde R1.
 import lanzar  # noqa: E402
-sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import inbox  # noqa: E402
 import wake_nucleo  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
@@ -108,13 +106,13 @@ class EstadoPedidoTest(unittest.TestCase):
         self.assertIn(json.dumps(entry), Path(log).read_text(encoding="utf-8").splitlines())
 
     def test_un_solo_tope(self):
-        raiz = Path(__file__).resolve().parents[1]
+        raiz = Path(__file__).resolve().parents[3]
         lanzables = (raiz / script("lanzables")).read_text(encoding="utf-8")
         self.assertNotIn("CUPO_TOPE_DEV", lanzables)
         self.assertIn("MAX_GLOBAL", lanzables)
 
     def test_candado_estructural(self):
-        raiz = Path(__file__).resolve().parents[1]
+        raiz = Path(__file__).resolve().parents[3]
         archivos = [raiz / n for n in (script("lanzar"), script("lanzables"), script("wake_nucleo"))]
         self.assertGreater(len(archivos), 0)  # PID-ZOMBIE: revisar mas de 0 archivos
         consumidores = {(script("wake_nucleo").name, "vivos_en"),

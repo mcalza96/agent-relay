@@ -14,9 +14,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, ".."))
-sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
+HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import inbox  # noqa: E402
 # adapters/opencode al frente: `lanzar` es el núcleo parcheado por el adapter,
 # no el de scripts/ (que no define `_reconcile_claims` y rompe módulos después).

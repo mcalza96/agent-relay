@@ -14,14 +14,12 @@ from unittest import mock
 
 from integracion import salta_en_rapido
 
-HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, ".."))
-sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
+HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import gestion  # noqa: E402
 import inbox  # noqa: E402
 import lanzar  # noqa: E402
 import wake_nucleo  # noqa: E402
-import test_lanzar  # noqa: E402
+from integration.launcher import test_lanzar  # noqa: E402
 
 THREAD = "01a1fe38-bfbc-7e10-86a5-5d1b385346a3"
 STREAM = (json.dumps({"type": "thread.started", "thread_id": THREAD}) + "\n"

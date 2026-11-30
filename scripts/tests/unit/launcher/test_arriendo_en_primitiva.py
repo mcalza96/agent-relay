@@ -15,8 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-AQUI = Path(__file__).resolve().parent
-sys.path.insert(0, str(AQUI.parent))
+AQUI = Path(__file__).resolve().parents[2]
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 import consumidor  # noqa: E402
 import gestion  # noqa: E402

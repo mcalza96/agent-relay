@@ -19,9 +19,7 @@ import time
 import unittest
 from unittest import mock
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, ".."))
-sys.path.insert(0, HERE)
+HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from integracion import salta_en_rapido
 # Nucleo primero, con scripts/ al frente: si adapters/opencode se antepone
 # antes de `import lanzar`, ese nombre resuelve al adapter (sin
@@ -29,7 +27,6 @@ from integracion import salta_en_rapido
 # inyecta PROPIO desde R1: `propio()` lee la config al usarla. El path del
 # adapter se antepone despues, para carga/inbox/arbol_real como antes.
 import lanzar  # noqa: E402
-sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import carga  # noqa: E402
 import inbox  # noqa: E402
 import arbol_real  # noqa: E402

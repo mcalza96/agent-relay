@@ -9,8 +9,7 @@ import sys
 import unittest
 from unittest import mock
 
-HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
+HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from integracion import integracion  # noqa: E402
 import lanzar  # noqa: E402
 

@@ -13,8 +13,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, ".."))
+HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import consumidor  # noqa: E402
 import gate_cola  # noqa: E402
 import gestion  # noqa: E402
