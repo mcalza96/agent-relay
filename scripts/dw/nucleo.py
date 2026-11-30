@@ -14,7 +14,7 @@ import subprocess
 import sys
 import time
 
-from core.paths import QUEUE_DIRNAME, script as _script
+from core.paths import DEV_MARKER, QUEUE_DIRNAME, script as _script
 from . import contrato as _contrato  # CIERRE-COMANDO-HERRAMIENTA: única fuente del nombre de la herramienta
 import harness as puerto  # CIERRE: única fuente de la ruta de adapters
 
@@ -22,7 +22,7 @@ import harness as puerto  # CIERRE: única fuente de la ruta de adapters
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
-MARKER = "scrum-dev.json"
+MARKER = DEV_MARKER
 
 # Dueño de los campos gestionados del marker: quien escribe (entrega, lineas) y
 # quien compara (cierre) derivan de aquí. Claves extra del recibo (rama_pr,
@@ -519,7 +519,20 @@ def _commit(project: str, value: str) -> str:
 
 def _ruta_ticket(entry: dict) -> Path | None:
     ticket = entry.get("ticket") or entry["id"].split("--")[0]
-    return next(iter(sorted(Path(entry["gestion"]).glob(f"*/tickets/{ticket}.md"))), None)
+    gestion = entry.get("gestion")
+    if not gestion:
+        return None
+    return next(iter(sorted(Path(gestion).glob(f"*/tickets/{ticket}.md"))), None)
+
+
+def clase_del_pedido(entry: dict) -> str:
+    """Única primitiva de la clase de un pedido: la del ticket, o `mejora`.
+
+    La entrega y el merge la usan para encolar: un mismo pedido no puede tener
+    dos clases según quién lo encole.
+    """
+    import focus  # perezoso: focus no importa el núcleo al cargarse
+    return focus.clase_ticket(_ruta_ticket(entry))
 
 
 def _reporte(entry: dict) -> Path | None:

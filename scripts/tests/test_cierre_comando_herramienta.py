@@ -70,6 +70,7 @@ class ComandoHerramientaTest(unittest.TestCase):
                 dw_registro.register_pr("/tmp/inbox", "T-1", 7, "a" * 40)
         mensaje = str(contexto.exception)
         self.assertNotIn("__file__", mensaje)
+        self.assertIn(f"{_contrato.INTERPRETE} {_contrato.HERRAMIENTA} registrar-pr", mensaje)
         inicio = mensaje.index(f"{_contrato.INTERPRETE} {_contrato.HERRAMIENTA} registrar-pr")
         self._corre_ayuda(mensaje[inicio:])
 
@@ -88,6 +89,7 @@ class ComandoHerramientaTest(unittest.TestCase):
                  patch.object(inbox, "_linea_activa", return_value=True):
                 texto = dw_lineas.quieto_en_linea(str(root), "T-1")
         self.assertNotIn("__file__", texto)
+        self.assertIn(f"{_contrato.INTERPRETE} {_contrato.HERRAMIENTA} descartar", texto)
         inicio = texto.index(f"{_contrato.INTERPRETE} {_contrato.HERRAMIENTA} descartar")
         self._corre_ayuda(texto[inicio:].split(" (vía descartar")[0])
 
