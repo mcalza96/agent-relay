@@ -21,6 +21,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+import tempfile
 
 import gestion
 import harness as puerto  # CIERRE: el puerto es la única fuente de la ruta de adapters
@@ -74,29 +75,79 @@ def _raiz_por_defecto() -> str:
     return gestion.raiz_gestion(repo)
 
 
-_TOPE_NIVELES = 6
+def _tope_raiz(partida: str) -> str:
+    """Techo de la subida: la raíz git de `partida`, sin lanzar git.
+
+    Un checkout trae `.git` (directorio o archivo), así que el techo es el
+    equivalente a `git rev-parse --show-toplevel`. Si `partida` no está en
+    ningún repo, el techo es el proyecto mismo: un `mkdtemp()` es hijo directo
+    de `gettempdir()` y subir al padre dejaría ver la config de otra sesión.
+    """
+    temp = os.path.abspath(tempfile.gettempdir())
+    nivel = partida
+    while True:
+        if nivel == temp:
+            return nivel
+        gitdir = os.path.join(nivel, ".git")
+        if os.path.isdir(gitdir) or os.path.isfile(gitdir):
+            return nivel
+        superior = os.path.dirname(nivel)
+        if superior == nivel or superior == temp:
+            return nivel
+        nivel = superior
 
 
-def _raiz(base: str | os.PathLike | None) -> str:
-    """Directorio cuya configuración se consulta.
+def _raiz(base: str | os.PathLike | None,
+          tope: str | os.PathLike | None = None) -> str:
+    """Directorio cuya configuración se consulta, sin salir del proyecto.
 
-    Sube desde `base` hasta encontrar un directorio con config (los buzones
-    viven en `<gestion>/inbox` y la config, un nivel arriba). Los nombres de
-    archivo los decide `contrato.ruta`: aquí solo se comprueba existencia.
+    Sube desde `base` hasta encontrar config (los buzones viven en
+    `<gestion>/inbox` y la config, un nivel arriba), pero nunca por encima de
+    la raíz git que contiene `base`. `tope` inyecta esa raíz en los tests con
+    dobles, sin git real. Los nombres de archivo los decide `contrato.ruta`.
     """
     if base is None:
         return _raiz_por_defecto()
     orig = os.fspath(base)
     partida = os.path.dirname(os.path.abspath(orig)) if os.path.isfile(orig) else os.path.abspath(orig)
+    limite = _tope_raiz(partida)
+    if tope is not None:
+        candidato = os.path.abspath(os.fspath(tope))
+        try:
+            if os.path.commonpath((candidato, partida)) == candidato:
+                limite = candidato
+        except ValueError:  # unidades distintas: no puede acotar
+            pass
     nivel = partida
-    for _ in range(_TOPE_NIVELES):
+    while True:
         if contrato.ruta(nivel) is not None:
             return nivel
+        if nivel == limite:
+            break
         superior = os.path.dirname(nivel)
         if superior == nivel:
             break
         nivel = superior
     return partida
+
+
+def candado_tmpdir() -> None:
+    """Falla si `gettempdir()` o alguno de sus padres trae config del proyecto.
+
+    El mensaje nombra el directorio intruso para que el gate sepa dónde está la
+    contaminación. Lo invoca el test `CANDADO_GLOBAL` de `test_tmpdir_aislado`,
+    que el gate incremental corre siempre.
+    """
+    nivel = os.path.abspath(tempfile.gettempdir())
+    while True:
+        if contrato.ruta(nivel) is not None:
+            raise ValueError(
+                f"TMPDIR-AISLADO: directorio intruso {nivel} contiene config "
+                f"del proyecto (gettempdir() o uno de sus padres)")
+        superior = os.path.dirname(nivel)
+        if superior == nivel:
+            break
+        nivel = superior
 
 
 def ruta_config(base: str | os.PathLike | None = None) -> str | None:

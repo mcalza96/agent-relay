@@ -14,6 +14,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -487,45 +488,59 @@ def correr(resto: list, junit: str, n: int) -> int:
 
     lineas_presupuesto = []
     partiales = []
-    with tempfile.TemporaryDirectory(prefix="dw-suite-paralela-") as temporal:
-        base = Path(temporal)
-        trabajos = []
-        for indice, grupo in enumerate(grupos):
-            entrada = base / f"entrada-{indice}.json"
-            salida = base / f"junit-{indice}.xml"
-            registro = base / f"worker-{indice}.log"
-            candado = base / f"lock-{indice}"
-            candado.mkdir()
-            entrada.write_text(json.dumps({"trabajos": grupo}), encoding="utf-8")
-            entorno = dict(os.environ)
-            entorno["VERIFICAR_COMMIT_LOCK_DIR"] = str(candado)
-            entorno["SCRUM_LOCK_DIR"] = str(candado)
-            entorno["SCRUM_PUERTO_DESDE"] = str(3100 + indice * 25)
-            entorno["SCRUM_PUERTO_HASTA"] = str(3124 + indice * 25)
-            entorno["DW_PARALELO_ACTIVO"] = "1"
-            entorno["PATH"] = entorno.get("PATH", "") + os.pathsep + _MARCA_PARALELO
-            with registro.open("wb") as volcado:
-                proc = subprocess.Popen(
-                    [sys.executable, "-c", _BOOTSTRAP, os.getcwd(), dir_scripts,
-                     str(Path(directorio).resolve()), nucleo_dir, str(entrada), str(salida)],
-                    cwd=os.getcwd(), env=entorno, stdout=volcado, stderr=subprocess.STDOUT)
-            trabajos.append((indice, proc, salida, registro))
-        for indice, proc, salida, registro in trabajos:
-            try:
-                codigo = proc.wait(timeout=TOPE_WORKER_S)
-            except subprocess.TimeoutExpired:
+    trabajos = []
+    # Base corta por corrida, bajo /tmp y agnóstica al lenguaje: el TMPDIR
+    # heredado puede ser largo y recortar el aviso de 300 caracteres.
+    base_corta = tempfile.mkdtemp(prefix="dw-w-", dir="/tmp")
+    try:
+        with tempfile.TemporaryDirectory(prefix="dw-suite-paralela-") as temporal:
+            base = Path(temporal)
+            for indice, grupo in enumerate(grupos):
+                entrada = base / f"entrada-{indice}.json"
+                salida = base / f"junit-{indice}.xml"
+                registro = base / f"worker-{indice}.log"
+                candado = base / f"lock-{indice}"
+                candado.mkdir()
+                entrada.write_text(json.dumps({"trabajos": grupo}), encoding="utf-8")
+                entorno = dict(os.environ)
+                entorno["TMPDIR"] = os.path.join(base_corta, f"w{indice}")
+                os.makedirs(entorno["TMPDIR"], exist_ok=True)
+                entorno["VERIFICAR_COMMIT_LOCK_DIR"] = str(candado)
+                entorno["SCRUM_LOCK_DIR"] = str(candado)
+                entorno["SCRUM_PUERTO_DESDE"] = str(3100 + indice * 25)
+                entorno["SCRUM_PUERTO_HASTA"] = str(3124 + indice * 25)
+                entorno["DW_PARALELO_ACTIVO"] = "1"
+                entorno["PATH"] = entorno.get("PATH", "") + os.pathsep + _MARCA_PARALELO
+                with registro.open("wb") as volcado:
+                    proc = subprocess.Popen(
+                        [sys.executable, "-c", _BOOTSTRAP, os.getcwd(), dir_scripts,
+                         str(Path(directorio).resolve()), nucleo_dir, str(entrada), str(salida)],
+                        cwd=os.getcwd(), env=entorno, stdout=volcado, stderr=subprocess.STDOUT)
+                trabajos.append((indice, proc, salida, registro))
+            for indice, proc, salida, registro in trabajos:
+                try:
+                    codigo = proc.wait(timeout=TOPE_WORKER_S)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+                    raise AssertionError(f"worker {indice} colgado; ver {registro}\n"
+                                         f"{_cola_registro(registro)}") from None
+                if codigo != 0 or not salida.exists():
+                    raise AssertionError(f"worker {indice} falló ({codigo}); ver {registro}\n"
+                                         f"{_cola_registro(registro)}")
+                partiales.append(str(salida))
+                texto = registro.read_text(encoding="utf-8", errors="replace")
+                lineas_presupuesto.extend(l for l in texto.splitlines()
+                                          if l.startswith("[presupuesto-"))
+            total, fallos, errores = _juntar_junit(partiales, junit)
+    finally:
+        # Joining (o matando) los workers va antes de borrar la base: ninguno
+        # queda escribiendo en un directorio ya retirado.
+        for _, proc, _, _ in trabajos:
+            if proc.poll() is None:
                 proc.kill()
                 proc.wait()
-                raise AssertionError(f"worker {indice} colgado; ver {registro}\n"
-                                     f"{_cola_registro(registro)}") from None
-            if codigo != 0 or not salida.exists():
-                raise AssertionError(f"worker {indice} falló ({codigo}); ver {registro}\n"
-                                     f"{_cola_registro(registro)}")
-            partiales.append(str(salida))
-            texto = registro.read_text(encoding="utf-8", errors="replace")
-            lineas_presupuesto.extend(l for l in texto.splitlines()
-                                      if l.startswith("[presupuesto-"))
-        total, fallos, errores = _juntar_junit(partiales, junit)
+        shutil.rmtree(base_corta, ignore_errors=True)
     for linea in _sumar_presupuestos(lineas_presupuesto):
         print(linea)
     if total == 0:
