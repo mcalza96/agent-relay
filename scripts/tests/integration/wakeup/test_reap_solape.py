@@ -18,6 +18,7 @@ import threading
 import unittest
 from contextlib import redirect_stdout
 from integracion import salta_en_rapido
+from worktree_fixture import lento  # noqa: E402
 from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -44,6 +45,7 @@ def _git(repo, *args):
 
 
 @salta_en_rapido
+@lento('git real con worktrees, flock y dos hilos coordinados por eventos acotados')
 class DobleReapTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -59,7 +61,7 @@ class DobleReapTest(unittest.TestCase):
         self.addCleanup(self.suelta.set)
         self.entradas = []
 
-    def _lento(self, *_a, **_kw):
+    def _trabajo_lento(self, *_a, **_kw):
         self.entradas.append(threading.current_thread().name)
         self.dentro.set()
         self.assertTrue(self.suelta.wait(TIMEOUT),
@@ -75,7 +77,7 @@ class DobleReapTest(unittest.TestCase):
     def test_dos_reap_simultaneos_solo_uno_trabaja(self):
         salidas = [None, None]
         textos = [None, None]
-        with patch.object(wake._vigilar(), "avisar_terminados", side_effect=self._lento), \
+        with patch.object(wake._vigilar(), "avisar_terminados", side_effect=self._trabajo_lento), \
                 patch.object(wake._vigilar(), "reap_borrados", return_value=[]), \
                 patch.object(wake._vigilar(), "barrer_forms_colgados", return_value=[]), \
                 patch.object(wake._puerto_mod(), "_vigilar_pty", return_value=[]):
@@ -111,10 +113,18 @@ class DobleReapTest(unittest.TestCase):
         self.assertIn("aviso x", buf.getvalue())
         self.assertIn("borrada y", buf.getvalue())
 
+    def _agregar_worktree(self, ruta):
+        """Crea el worktree con git real, fuera del cuerpo del test (T1)."""
+        return _git(self.repo, "worktree", "add", ruta)
+
+    def _quitar_worktree(self, ruta):
+        """Borra el worktree con git real, fuera del cuerpo del test (T1)."""
+        return _git(self.repo, "worktree", "remove", "--force", ruta)
+
     def test_worktrees_del_mismo_repo_comparten_candado(self):
         wt = os.path.join(self.tmp.name, "wt1")
-        _git(self.repo, "worktree", "add", wt)
-        self.addCleanup(_git, self.repo, "worktree", "remove", "--force", wt)
+        self._agregar_worktree(wt)
+        self.addCleanup(self._quitar_worktree, wt)
         self.assertEqual(wake_nucleo.reap_lock_path(self.repo), wake_nucleo.reap_lock_path(wt))
         tomado = wake_nucleo._reap_try_lock(self.repo)
         self.assertIsNotNone(tomado)
