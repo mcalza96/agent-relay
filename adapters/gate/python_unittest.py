@@ -527,6 +527,11 @@ def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tupl
              if r.startswith(prefijo) and Path(r).name.startswith("test")}
     nombres = {r: _nombre_test(r, prefijo) for r in tests}
     elegidos = {nombre for r, nombre in nombres.items() if nombre in alcanzados}
+    # GATE-SELECTOR-SUBCARPETA: un test bajo subcarpeta no está en `alcanzados`
+    # (su nombre punteado no es su stem), así que se siembra por su nombre
+    # punteado. Un cambio de producción no agrega nada aquí: el resto de la
+    # selección sigue exactamente igual.
+    elegidos |= {nombres[r] for r in tests if r in cambiados}
     paquete = Path(dirdesc.rstrip("/")).name
     if elegidos:
         # BOOTSTRAP-SELECCION: `test_dev_worktree.py` fija que la selección
