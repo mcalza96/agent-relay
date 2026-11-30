@@ -77,8 +77,12 @@ class ExtraTest(Base):
 
     def test_retomar_que_falla_nunca_rompe_al_consumidor(self):
         lanzados = []
+        # CORTE-CAPAS-CORE: el gancho se inscribe en `core.consumer`; se dobla
+        # allí para que el Ctrl-Z siga cubriendo el best-effort del evento.
         with mock.patch("gestion.en_suite", return_value=False), \
-                mock.patch.object(despertar, "retomar_pendientes", side_effect=RuntimeError) as retomar:
+                mock.patch.object(consumidor, "_ASEGURAR",
+                                  [mock.Mock(side_effect=RuntimeError)]) as _ganchos:
+            retomar = _ganchos[0]
             self.assertIsNone(consumidor.asegurar(
                 "lanzar", self.raiz, ["true"], popen=lambda *a, **k: lanzados.append(a)))
         retomar.assert_called_once()

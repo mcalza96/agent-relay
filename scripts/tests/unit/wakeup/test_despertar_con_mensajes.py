@@ -137,7 +137,8 @@ class CandadosTest(Base):
         self.send("[aviso] M-1 viejo", "PM-x", when=T0)
         self.send("[aviso] M-2 viejo", "PM-x", when=T0)
         nucleo.registrar(self.root, "PM-x", "woke ses-1 for M-1")
-        with mock.patch.object(inbox.proyectos, "sin_registro", return_value=[]), \
+        # CORTE-CAPAS-CORE R3: `sin_registro` vive en su casa nueva, `messaging.unregistered`.
+        with mock.patch.object(inbox.unregistered, "sin_registro", return_value=[]), \
              mock.patch.object(servicio_fresco, "alarma_servicio", return_value=[]):
             flags = inbox.check(self.root, 4, LUEGO)
         self.assertTrue(any("M-1" in f and "entregado sin ack" in f for f in flags), flags)

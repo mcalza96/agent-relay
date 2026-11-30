@@ -8,14 +8,6 @@ C1 board/status -> worktree/approvals  # ESTRUCTURA-BASE
 C1 board/status -> worktree/delivery  # ESTRUCTURA-BASE
 C1 board/status -> worktree/state  # ESTRUCTURA-BASE
 C1 board/status -> worktree/transition  # ESTRUCTURA-BASE
-C1 core/config -> worktree/state  # ESTRUCTURA-BASE
-C1 core/consumer -> launcher/launch  # ESTRUCTURA-BASE
-C1 core/consumer -> wakeup/wake  # ESTRUCTURA-BASE
-C1 core/projects -> cli/relay  # ESTRUCTURA-BASE
-C1 core/projects -> dist/install  # ESTRUCTURA-BASE
-C1 core/projects -> messaging/mailbox  # ESTRUCTURA-BASE
-C1 core/receipt_contract -> gate/runner  # ESTRUCTURA-BASE
-C1 core/roles -> harness/__init__  # ESTRUCTURA-BASE
 C1 gate/drain -> dist/install  # ESTRUCTURA-BASE
 C1 gate/queue -> dist/install  # ESTRUCTURA-BASE
 C1 gate/queue -> sweep/skill_sync  # ESTRUCTURA-BASE

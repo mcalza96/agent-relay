@@ -24,7 +24,7 @@ import sys
 import tempfile
 
 import gestion
-import harness as puerto  # CIERRE: el puerto es la única fuente de la ruta de adapters
+from core import adapters_dir as _adapters  # CORTE-CAPAS-CORE: capa 0, sin subir al puerto
 from core import paths as _paths
 from dw import contrato
 
@@ -53,7 +53,7 @@ def es_autorizacion(accion: str) -> bool:
     return accion in AUTORIZABLES or accion.startswith("autoriza:")
 # CIERRE: un harness se declara con harness.py; lo descubre el puerto, no wake.py.
 def harnesses_conocidos(dir_adapters=None) -> frozenset[str]:
-    return frozenset(puerto.adaptadores(dir_adapters or puerto._dir_adapters()))
+    return frozenset(_adapters.adaptadores(dir_adapters or _adapters.dir_adapters()))
 
 
 _ROLES_BASE = {"po": PO_POR_DEFECTO, "tecnica": TECNICA_POR_DEFECTO}

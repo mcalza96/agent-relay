@@ -61,8 +61,8 @@ def en_suite() -> bool:
         "unittest" in sys.modules or "pytest" in sys.modules)
 
 # ROLES-CONFIG R6: los nombres los decide `contrato.NOMBRES` (un solo lugar).
-# Import perezoso: contrato ya importa gestion de forma perezosa en
-# `comando_rojo`; no invertimos ese sentido.
+# CORTE-CAPAS-CORE: `comando_rojo` ya está en `gate/red.py`; aquí sigue siendo
+# import perezoso para no invertir el sentido contrato → configuración.
 
 
 def _nombres_config():
@@ -175,10 +175,10 @@ def raiz_gestion(repo: str) -> str:
                 and os.path.realpath(base) == os.path.realpath(repo_aislado)):
             return os.path.normpath(gestion_aislada)
     if raw is None and os.path.isfile(os.path.join(base, ".git")):
-        # `dev_worktree.metadata` es solo un re-export de `dw.nucleo.metadata`.
-        # Importar el fachado aquí metía un ciclo: dev_worktree -> dw.cierre ->
+        # CORTE-CAPAS-CORE: `metadata` bajó a `core.worktree_marker`. Antes
+        # importar el fachado metía un ciclo: dev_worktree -> dw.cierre ->
         # pr_watch -> relay -> skill_al_dia -> roles.po() -> raiz_gestion.
-        from dw.nucleo import metadata
+        from core.worktree_marker import metadata
         managed = metadata(base)
         if managed:
             raw = managed["gestion"]
