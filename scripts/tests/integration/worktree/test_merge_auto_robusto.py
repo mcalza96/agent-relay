@@ -11,6 +11,7 @@ camino viejo se reemplaza por su equivalente sobre `continuar_merge`.
 import json
 import os
 import subprocess
+from subprocess import CalledProcessError  # noqa: E402
 import sys
 import tempfile
 import unittest
@@ -234,7 +235,7 @@ class AprobarSubprocesoTest(Base):
         # solo se construye el error del viejo hijo; nunca se lanza un proceso.
         # «Sigue en línea» significa que el único camino es el worker: rojo,
         # aviso y `mergear` llamado una sola vez, sin reintento en el padre.
-        viejo_fallo = subprocess.CalledProcessError(2, "mergear")
+        viejo_fallo = CalledProcessError(2, "mergear")
         self.assertIsInstance(viejo_fallo, Exception)
         self._receipt(preview=None)
         with patch.object(dw_cierre, "mergear", side_effect=ValueError("boom")) as worker, \
@@ -251,6 +252,7 @@ class AprobarSubprocesoTest(Base):
         self.assertEqual(fila["merge_auto"]["estado"], "merge-encolado")
 
 
+@worktree_fixture.lento('lock real de git y reintento de fetch sobre repositorio temporal')
 class FetchConReintentoTest(unittest.TestCase):
     def _repo(self, base):
         repo = base / "app"

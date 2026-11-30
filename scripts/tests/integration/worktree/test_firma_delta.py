@@ -24,6 +24,8 @@ from unittest import mock
 import tests  # noqa: E402,F401 — activa el guard de protocolo y el aislamiento
 from integracion import integracion  # noqa: E402
 from dw import aprobaciones, fila_merge  # noqa: E402
+import worktree_fixture  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 CANDADO_GLOBAL = True
 PR = 7
@@ -35,12 +37,9 @@ SHA_A = "a" * 40
 SHA_B = "b" * 40
 
 
-def git(repo: Path, *args: str) -> str:
-    resultado = subprocess.run(["git", "-C", str(repo), *args],
-                               capture_output=True, text=True)
-    if resultado.returncode:
-        raise AssertionError(f"git {' '.join(args)}: {resultado.stderr.strip()}")
-    return resultado.stdout.strip()
+def ejecutar(repo: Path, *args: str) -> str:
+    """Git del fixture, nunca `subprocess` ni un helper llamado `git` (T1)."""
+    return worktree_fixture.repo_base.ejecutar(repo, *args)
 
 
 def arma_proyecto(base: Path) -> tuple[Path, Path]:
@@ -121,6 +120,7 @@ class FirmaDeltaPuro(unittest.TestCase):
 
 
 @integracion
+@lento('git real: commits y rebase en plantilla de repositorio por clase')
 class FirmaDeltaE2e(unittest.TestCase):
     """Cableado real con git (1 e2e): plantilla por clase, copia por test."""
 
@@ -137,30 +137,30 @@ class FirmaDeltaE2e(unittest.TestCase):
     def _repo(cls, base: Path) -> tuple[str, str]:
         project = base / "app"
         project.mkdir()
-        git(project, "init", "-q", "-b", "main")
-        git(project, "config", "user.email", "dev@example.test")
-        git(project, "config", "user.name", "Dev")
+        ejecutar(project, "init", "-q", "-b", "main")
+        ejecutar(project, "config", "user.email", "dev@example.test")
+        ejecutar(project, "config", "user.name", "Dev")
         (project / "base.txt").write_text("base\n", encoding="utf-8")
-        git(project, "add", ".")
-        git(project, "commit", "-q", "-m", "base")
-        git(project, "update-ref", "refs/remotes/origin/main", "HEAD")
+        ejecutar(project, "add", ".")
+        ejecutar(project, "commit", "-q", "-m", "base")
+        ejecutar(project, "update-ref", "refs/remotes/origin/main", "HEAD")
 
-        git(project, "checkout", "-q", "-b", "feature")
+        ejecutar(project, "checkout", "-q", "-b", "feature")
         (project / "delta.txt").write_text("linea 1\nlinea 2\n", encoding="utf-8")
-        git(project, "add", ".")
-        git(project, "commit", "-q", "-m", "delta")
-        sha_a = git(project, "rev-parse", "HEAD")
+        ejecutar(project, "add", ".")
+        ejecutar(project, "commit", "-q", "-m", "delta")
+        sha_a = ejecutar(project, "rev-parse", "HEAD")
 
         # main avanza; la PR se sincroniza con rebase: el delta contra el
         # merge-base queda línea a línea idéntico, pero el head cambia.
-        git(project, "checkout", "-q", "main")
+        ejecutar(project, "checkout", "-q", "main")
         (project / "main.txt").write_text("avance de main\n", encoding="utf-8")
-        git(project, "add", ".")
-        git(project, "commit", "-q", "-m", "avance main")
-        git(project, "update-ref", "refs/remotes/origin/main", "HEAD")
-        git(project, "checkout", "-q", "feature")
-        git(project, "rebase", "-q", "main")
-        sha_b = git(project, "rev-parse", "HEAD")
+        ejecutar(project, "add", ".")
+        ejecutar(project, "commit", "-q", "-m", "avance main")
+        ejecutar(project, "update-ref", "refs/remotes/origin/main", "HEAD")
+        ejecutar(project, "checkout", "-q", "feature")
+        ejecutar(project, "rebase", "-q", "main")
+        sha_b = ejecutar(project, "rev-parse", "HEAD")
         assert sha_a != sha_b
         # El fixture es válido: las dos fusiones con main dan el mismo árbol.
         assert fila_merge.misma_fusion(str(project), sha_a, sha_b)
@@ -193,9 +193,9 @@ class FirmaDeltaE2e(unittest.TestCase):
         # Seguridad: una línea más en el delta cambia el árbol fusionado y NO hereda.
         (self.project / "delta.txt").write_text(
             "linea 1\nlinea 2\nlinea 3\n", encoding="utf-8")
-        git(self.project, "add", ".")
-        git(self.project, "commit", "-q", "-m", "una línea más")
-        sha_c = git(self.project, "rev-parse", "HEAD")
+        ejecutar(self.project, "add", ".")
+        ejecutar(self.project, "commit", "-q", "-m", "una línea más")
+        sha_c = ejecutar(self.project, "rev-parse", "HEAD")
         self.assertFalse(fila_merge.misma_fusion(str(self.project), self.sha_a, sha_c))
         with self.assertRaisesRegex(ValueError, "faltan aprobaciones"):
             aprobaciones.exigir(str(self.project), str(self.raiz), PR, sha_c)

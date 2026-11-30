@@ -15,11 +15,17 @@ from unittest.mock import patch
 from dw import entrega as dw_entrega, nucleo as dw_nucleo  # noqa: E402
 from integracion import salta_en_rapido  # noqa: E402
 from dw_fixture import DevWorktreeFixture  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 import inbox  # noqa: E402
 
 
 @salta_en_rapido
+@lento('worktree real del fixture con dependencias y ramas')
 class LanzarDependenciasTest(DevWorktreeFixture, unittest.TestCase):
+    def git_fixture(self, *args, **kwargs):
+        """T1: git lo ejecuta el fixture; el test solo pide el resultado."""
+        return self.git(*args, **kwargs)
+
     def fila(self, ticket, depende, estado):
         d = self.root.parent / "epic-x"
         d.mkdir(parents=True, exist_ok=True)
@@ -48,7 +54,7 @@ class LanzarDependenciasTest(DevWorktreeFixture, unittest.TestCase):
                 ValueError,
                 re.escape("DEP-HIJO no se lanza: predecesor abierto DEP-PRED")):
             dw_entrega.prepare(str(self.root), self.entry())
-        self.assertNotIn(self.rama(), self.git("branch", "--list"))
+        self.assertNotIn(self.rama(), self.git_fixture("branch", "--list"))
         self.assertFalse(self.directorio().exists())
 
     def test_2_excepcion_decision_dueño_admite(self):
@@ -57,7 +63,7 @@ class LanzarDependenciasTest(DevWorktreeFixture, unittest.TestCase):
                   "pending 2026-11-23")
         data = dw_entrega.prepare(str(self.root), self.entry("DEP-HIJO2"))
         self.assertTrue(Path(data["directory"]).is_dir())
-        self.assertIn(self.rama("DEP-HIJO2"), self.git("branch", "--list"))
+        self.assertIn(self.rama("DEP-HIJO2"), self.git_fixture("branch", "--list"))
 
     def test_2b_excepcion_decisiones_admite(self):
         self.fila("DEP-PRED3", "—", "in progress 2026-11-23")
@@ -75,7 +81,7 @@ class LanzarDependenciasTest(DevWorktreeFixture, unittest.TestCase):
         pedido = self.entry("DEP-HIJO4")
         with self.assertRaisesRegex(ValueError, re.escape("predecesor abierto DEP-PRED4")):
             dw_entrega.prepare(str(self.root), dict(pedido))
-        self.assertNotIn(self.rama("DEP-HIJO4"), self.git("branch", "--list"))
+        self.assertNotIn(self.rama("DEP-HIJO4"), self.git_fixture("branch", "--list"))
 
         texto = p.read_text()
         self.assertIn(abierta, texto)
@@ -89,7 +95,7 @@ class LanzarDependenciasTest(DevWorktreeFixture, unittest.TestCase):
         self.fila("DEP-HIJO6", "depende: M-3002, D-24, FOO", "pending 2026-11-23")
         data = dw_entrega.prepare(str(self.root), self.entry("DEP-HIJO6"))
         self.assertTrue(Path(data["directory"]).is_dir())
-        self.assertIn(self.rama("DEP-HIJO6"), self.git("branch", "--list"))
+        self.assertIn(self.rama("DEP-HIJO6"), self.git_fixture("branch", "--list"))
 
     def test_dependencia_inexistente_rechaza_nombrandola(self):
         # Rojo sin el fix: se rechaza como «predecesor abierto BAR».
@@ -97,7 +103,7 @@ class LanzarDependenciasTest(DevWorktreeFixture, unittest.TestCase):
         with self.assertRaisesRegex(
                 ValueError, re.escape("dependencia inexistente BAR: corrige la fila")):
             dw_entrega.prepare(str(self.root), self.entry("DEP-HIJO7"))
-        self.assertNotIn(self.rama("DEP-HIJO7"), self.git("branch", "--list"))
+        self.assertNotIn(self.rama("DEP-HIJO7"), self.git_fixture("branch", "--list"))
         self.assertFalse(self.directorio("DEP-HIJO7").exists())
 
     def test_reutiliza_lectura_de_inbox_sin_segundo_parseo(self):

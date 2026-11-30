@@ -12,6 +12,7 @@ from pathlib import Path
 
 from integracion import salta_en_rapido
 import dw_fixture as fixtures  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 import inbox  # noqa: E402
 from dw import entrega as dw_entrega  # noqa: E402
 from dw import lineas as dw_lineas  # noqa: E402
@@ -20,6 +21,7 @@ from dw import registro as dw_registro  # noqa: E402
 
 
 @salta_en_rapido
+@lento('worktrees y entregas reales del fixture con relanzamientos')
 class SupersedeAlEntregarTest(fixtures.DevWorktreeFixture, unittest.TestCase):
     prefijo = fixtures.DevWorktreeFixture.prefijo
     prefijo_linea = fixtures.DevWorktreeFixture.prefijo_linea

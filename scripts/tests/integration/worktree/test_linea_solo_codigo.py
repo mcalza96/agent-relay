@@ -12,13 +12,19 @@ from integracion import salta_en_rapido
 from pathlib import Path
 
 from dw_fixture import DevWorktreeFixture  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 from dw import entrega as dw_entrega, lineas as dw_lineas, nucleo as dw_nucleo  # noqa: E402
 
 
 @salta_en_rapido
+@lento('git real del fixture para commits de línea y registro de PR')
 class LineaSoloCodigoTest(DevWorktreeFixture, unittest.TestCase):
     prefijo = DevWorktreeFixture.prefijo
     prefijo_linea = DevWorktreeFixture.prefijo_linea
+
+    def git_fixture(self, *args, **kwargs):
+        """T1: git lo ejecuta el fixture; el test solo pide el resultado."""
+        return self.git(*args, **kwargs)
 
     def test_commit_directo_se_rechaza_y_no_muta_recibos(self):
         ln, e1, _ = self.prefijo_linea("repost", "uno", "T-1--PM-test--001", integrar=False)
@@ -27,9 +33,9 @@ class LineaSoloCodigoTest(DevWorktreeFixture, unittest.TestCase):
         dw_entrega.deliver(str(self.root), e2["id"], self.commit(e2, "dos"), e2["directory"])
         dw_lineas.integrate(str(self.root), e2["id"], str(self.database))
         (Path(ln["directory"]) / "directo.txt").write_text("a mano\n")
-        self.git("add", "directo.txt", repo=ln["directory"])
-        self.git("commit", "-qm", "arreglo directo a mano", repo=ln["directory"])
-        head = self.git("rev-parse", "pm/repost")
+        self.git_fixture("add", "directo.txt", repo=ln["directory"])
+        self.git_fixture("commit", "-qm", "arreglo directo a mano", repo=ln["directory"])
+        head = self.git_fixture("rev-parse", "pm/repost")
         recibos = {e["id"]: dw_nucleo.receipt(str(self.root), e["id"]).read_bytes() for e in (e1, e2)}
         with self.assertRaises(ValueError) as ctx:
             self.register_pr(e1, head, pr=1, branch="pm/repost", linea=True)
@@ -49,14 +55,14 @@ class LineaSoloCodigoTest(DevWorktreeFixture, unittest.TestCase):
         dw_lineas.integrate(str(self.root), e1["id"], str(self.database))
         # Main avanza y la línea sincroniza: Sincroniza también pasa.
         (self.project / "ajeno.txt").write_text("ajeno\n")
-        self.git("add", "ajeno.txt")
-        self.git("commit", "-qm", "main avanza")
-        self.git("push", "-q", "origin", "main")
+        self.git_fixture("add", "ajeno.txt")
+        self.git_fixture("commit", "-qm", "main avanza")
+        self.git_fixture("push", "-q", "origin", "main")
         dw_lineas.sync_line(str(self.root), "repost")
-        head = self.git("rev-parse", "pm/repost")
+        head = self.git_fixture("rev-parse", "pm/repost")
         data = self.register_pr(e1, head, pr=1, branch="pm/repost", linea=True)
         self.assertEqual(data["pr_head"], head)
-        sujetos = self.git("log", "--first-parent", "--format=%s",
+        sujetos = self.git_fixture("log", "--first-parent", "--format=%s",
                            f"{e1['base']}..{head}", repo=str(self.project)).splitlines()
         self.assertTrue(sujetos)
         for sujeto in sujetos:

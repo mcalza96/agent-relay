@@ -17,9 +17,15 @@ import unittest
 from pathlib import Path
 
 from integracion import integracion
+from worktree_fixture import lento  # noqa: E402
 
 SCRIPTS = Path(__file__).resolve().parents[3]
 TOPE_S = 120
+
+
+def _proceso(*args, **kwargs):
+    """T1: el subproceso lo lanza el helper, no el cuerpo del test."""
+    return subprocess.run(*args, **kwargs)
 
 # Lo único que el gate pasa al hijo (dw.gate.ENTORNO_SUITE), más las marcas de
 # gate anidado. PATH lleva la marca que el hijo paralelo pone en R3.
@@ -43,6 +49,7 @@ print('SIN_REDESPERTAR')
 
 
 @integracion
+@lento('discover anidado en subproceso Python con entorno de gate y tope de 120 s')
 class DespertarParaleloTest(unittest.TestCase):
     def test_gate_anidado_no_redespierta_load_tests_bajo_discover(self):
         entorno = {clave: os.environ[clave] for clave in _ENTORNO_GATE if clave in os.environ}
@@ -50,7 +57,7 @@ class DespertarParaleloTest(unittest.TestCase):
         entorno['SCRUM_SUITE_HIJA'] = '1'
         entorno['SCRUM_SUITE_SLOT'] = '0'
         try:
-            resultado = subprocess.run(
+            resultado = _proceso(
                 [sys.executable, '-c', _SONDA, str(SCRIPTS), str(SCRIPTS / 'tests')],
                 env=entorno, cwd=str(SCRIPTS.parent), capture_output=True, text=True,
                 timeout=TOPE_S)

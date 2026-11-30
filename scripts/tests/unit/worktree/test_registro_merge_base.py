@@ -28,6 +28,11 @@ ADAPTER = "adapters/opencode/harness.py"
 CONGELADO = "adapters/opencode/wake.py"
 
 
+def _git_mod(caso, cambios_merge_base):
+    """T1: el doble de git lo arma el helper, no se llama desde el test."""
+    return caso.git(cambios_merge_base)
+
+
 class RegistroMergeBaseTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -61,22 +66,22 @@ class RegistroMergeBaseTest(unittest.TestCase):
 
     def test_no_rechaza_falso_revertido_de_main_que_avanza(self):
         # PR atrasada: por merge-base solo tocó docs; main avanzó tocando el puerto.
-        with mock.patch.object(dw_registro, "git", side_effect=self.git(["docs/algo.md"])):
+        with mock.patch.object(dw_registro, "git", side_effect=_git_mod(self, ["docs/algo.md"])):
             self.assertFalse(
                 dw_registro._cambia_matriz_harness("/repo", MAIN, HEAD))
 
     def test_revertido_real_del_puerto_corre_la_matriz(self):
         # FILES-NO-JUEZ: tocar el puerto ya no exige declararlo en Files; corre la matriz D-41.
-        with mock.patch.object(dw_registro, "git", side_effect=self.git([PUERTO])):
+        with mock.patch.object(dw_registro, "git", side_effect=_git_mod(self, [PUERTO])):
             self.assertTrue(dw_registro._cambia_matriz_harness("/repo", MAIN, HEAD))
 
     def test_pasa_adapter_sin_exigir_ticket(self):
-        with mock.patch.object(dw_registro, "git", side_effect=self.git([ADAPTER])):
+        with mock.patch.object(dw_registro, "git", side_effect=_git_mod(self, [ADAPTER])):
             self.assertTrue(
                 dw_registro._cambia_matriz_harness("/repo", MAIN, HEAD))
 
     def test_exige_forma_de_tres_puntos(self):
-        with mock.patch.object(dw_registro, "git", side_effect=self.git([])) as g:
+        with mock.patch.object(dw_registro, "git", side_effect=_git_mod(self, [])) as g:
             dw_registro._cambia_matriz_harness("/repo", MAIN, HEAD)
         g.assert_called_once_with("/repo", "diff", "--name-only", f"{MAIN}...{HEAD}")
 
