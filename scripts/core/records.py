@@ -887,9 +887,14 @@ def puede_lanzar(gestion: str, *, tope=None, vivos_en=None, tiene_demanda=None,
 
 # Pedidos vivos por línea (antes `worktree/pr_watch.py`): una sola unión
 # `launch_records` × línea, con el mismo predicado del cupo.
-def pedidos_vivos_por_linea(root: str) -> dict[str, list[dict]]:
-    """Única unión `launch_records` × línea; el motor decide si el pedido vive."""
+def pedidos_vivos_por_linea(root: str, *, predicado=None) -> dict[str, list[dict]]:
+    """Única unión `launch_records` × línea; el motor decide si el pedido vive.
+
+    `predicado` es el criterio de vida que inyecta el llamador; por defecto rige
+    el mismo `vivo_para(estado_pedido(...), cupo=True)` de siempre.
+    """
     from dw import estado as motor  # perezoso: el motor y el índice comparten lectura
+    decide = predicado or (lambda entry: vivo_para(estado_pedido(entry, root), cupo=True))
     por_linea: dict[str, list[dict]] = {}
     for entry in launch_records(root):
         nombre = entry.get("linea")
@@ -898,7 +903,7 @@ def pedidos_vivos_por_linea(root: str) -> dict[str, list[dict]]:
         maquina = motor.estado(root, entry)
         if maquina in motor.TERMINALES:
             continue
-        if maquina in motor.CON_RECIBO or vivo_para(estado_pedido(entry, root), cupo=True):
+        if maquina in motor.CON_RECIBO or decide(entry):
             por_linea.setdefault(nombre, []).append(entry)
     return por_linea
 

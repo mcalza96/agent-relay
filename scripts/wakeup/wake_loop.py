@@ -496,7 +496,19 @@ def cuota_hasta(root: str, harness: str, ahora=None):
 # CUPO-MAQUINA: el tope dejó de ser un literal del núcleo; vive en umbrales.
 # MAX_GLOBAL queda como alias de compatibilidad para los consumidores y tests
 # que aún lo leen: la decisión la toma `puede_lanzar`, no esta constante.
-from core.records import MAX_GLOBAL, _nombre_proyecto, estado_pedido, vivo_para  # CORTE-CAPAS-BOARD: capa 0
+from core.records import (MAX_GLOBAL, _nombre_proyecto,  # CORTE-CAPAS-BOARD: capa 0
+                          estado_pedido as _estado_pedido_base,
+                          vivo_para as _vivo_para_base)
+
+
+def estado_pedido(entry: dict, root: str, db_path=None, puerto=None, pedidos=None) -> str:
+    """Vida del pedido: delega en la primitiva de capa 0."""
+    return _estado_pedido_base(entry, root, db_path=db_path, puerto=puerto, pedidos=pedidos)
+
+
+def vivo_para(estado: str, cupo: bool) -> bool:
+    """Política fail-closed: delega en la primitiva de capa 0."""
+    return _vivo_para_base(estado, cupo)
 
 
 def _rechazo_entrega_en_cola(root: str, candidate: dict, gestion: str | None = None) -> str | None:

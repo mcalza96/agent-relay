@@ -331,7 +331,10 @@ class EstadoSinRetrocesoArbolRealTest(unittest.TestCase):
             encoding="utf-8")
         # El pedido se cuenta en el paralelo: en el padre se decide rápido;
         # el hijo sí recorre el predicado real y necesita la config del árbol.
-        parche = mock.patch.object(wake_nucleo, "estado_pedido",
+        # CORTE-CAPAS-BOARD: `status._tickets_sin_pedido_vivo` trae el predicado
+        # desde core.records; el doble se reapunta a la casa que usa el llamador.
+        from core import records
+        parche = mock.patch.object(records, "estado_pedido",
                                    return_value="desconocido")
         self.entrar = contextlib.ExitStack()
         self.addCleanup(self.entrar.close)
@@ -357,7 +360,8 @@ class EstadoSinRetrocesoArbolRealTest(unittest.TestCase):
             if roto:
                 ruta = Path(arbol) / "scripts" / script("status").relative_to(ORIGEN)
                 fuente = ruta.read_text(encoding="utf-8")
-                ancla = "    import wake_nucleo  # perezoso: el predicado de vida vive en el núcleo\n"
+                # CORTE-CAPAS-BOARD: el predicado de vida bajó a core.records.
+                ancla = "    from core.records import estado_pedido  # CORTE-CAPAS-BOARD: capa 0\n"
                 assert ancla in fuente
                 ruta.write_text(
                     fuente.replace(

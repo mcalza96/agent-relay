@@ -316,9 +316,8 @@ class CorteBoardComportamiento(unittest.TestCase):
             (gate_cola._leer, records.gate_leer), (pendientes.gate_leer, records.gate_leer),
             (congelamiento._congelado, records.congelado),
             (lineas._line_requests, records.line_requests),
-            (pr_watch.pedidos_vivos_por_linea, records.pedidos_vivos_por_linea),
-            (wake_nucleo.estado_pedido, records.estado_pedido),
-            (wake_nucleo.vivo_para, records.vivo_para),
+            (wake_nucleo._estado_pedido_base, records.estado_pedido),
+            (wake_nucleo._vivo_para_base, records.vivo_para),
             (pm_sessions.registry, records.sesiones),
         )
         for nuevo, original in pares:

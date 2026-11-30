@@ -21,7 +21,7 @@ import umbrales
 from dw.nucleo import FINAL, Espera, fallo, recibos as leer_recibos
 from dw.transicion import escribir_estado
 import cierre_pr  # noqa: E402
-from core.records import pedidos_vivos_por_linea  # CORTE-CAPAS-BOARD: capa 0, identidad única
+from core.records import estado_pedido, vivo_para  # CORTE-CAPAS-BOARD: capa 0
 
 REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*")
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -286,7 +286,11 @@ def _minutos_iso(texto: str, today: datetime.datetime) -> float | None:
     return (today - momento).total_seconds() / umbrales.SEG_POR_MIN
 
 
-# `pedidos_vivos_por_linea` se reexporta desde core.records (CORTE-CAPAS-BOARD).
+def pedidos_vivos_por_linea(root: str) -> dict[str, list[dict]]:
+    """Única regla de vida: la une core.records con el predicado que inyectamos."""
+    from core import records
+    return records.pedidos_vivos_por_linea(
+        root, predicado=lambda entry: vivo_para(estado_pedido(entry, root), cupo=True))
 
 
 def lineas_quietas(root: str, today: datetime.datetime, db,
