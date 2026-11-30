@@ -270,7 +270,7 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
     if entry.get("linea") and not via_linea:
         raise ValueError(
             f"el pedido {request_id} está en la línea {entry['linea']}: no se registra PR por pedido; "
-            f"el PM integra y abre un solo PR por línea: {_contrato.INTERPRETE} {Path(__file__).resolve()} "
+            f"el PM integra y abre un solo PR por línea: {_contrato.INTERPRETE} {_contrato.HERRAMIENTA} "
             f"registrar-pr {root} --linea {entry['linea']} --pr {pr} --sha {sha}")
     if via_linea and entry.get("linea"):
         _exigir_linea_solo_codigo(root, entry["linea"])

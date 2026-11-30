@@ -15,6 +15,7 @@ import sys
 import time
 
 from core.paths import DEV_MARKER, QUEUE_DIRNAME, script as _script
+from . import contrato as _contrato  # CIERRE-COMANDO-HERRAMIENTA: única fuente del nombre de la herramienta
 import harness as puerto  # CIERRE: única fuente de la ruta de adapters
 
 
@@ -654,7 +655,7 @@ def _integrated(entry: dict, sha: str, tip: str) -> None:
 
 
 def close_command(root: str, request_id: str, sha: str = "<SHA-main>") -> str:
-    return shlex.join(["python3", str(Path(__file__).resolve()), "cerrar", str(Path(root).resolve()),
+    return shlex.join([_contrato.INTERPRETE, _contrato.HERRAMIENTA, "cerrar", str(Path(root).resolve()),
                        "--pedido", request_id, "--integrado", sha, "--sincronizar"])
 
 
@@ -676,7 +677,7 @@ def lane(gestion: str, ticket: str) -> str | None:
 
 
 def close_sin_merge_command(root: str, request_id: str, reporte: str = "<ruta-del-reporte>") -> str:
-    return shlex.join(["python3", str(Path(__file__).resolve()), "cerrar", str(Path(root).resolve()),
+    return shlex.join([_contrato.INTERPRETE, _contrato.HERRAMIENTA, "cerrar", str(Path(root).resolve()),
                        "--pedido", request_id, "--sin-merge", "--reporte", reporte])
 
 
