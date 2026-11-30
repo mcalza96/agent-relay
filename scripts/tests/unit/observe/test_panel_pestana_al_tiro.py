@@ -4,7 +4,8 @@ Candados (todos fallan en main con una aserción, sin importar un módulo nuevo)
 una tecla `→` se procesa y redibuja antes de 0,2 s con el refresco aún en curso;
 con un refresco en curso no se lanza un segundo y la foto nueva no toca
 `activa`, `fila` ni `abierta`; `q` durante el refresco sale antes de 0,2 s con
-la terminal restaurada.
+la terminal restaurada. El refresco lento se simula con un evento con tope:
+la frontera T2 prohíbe `time.sleep` real en tests unitarios.
 """
 import io
 import os
@@ -20,8 +21,8 @@ from unit.observe.test_panel import AHORA  # noqa: E402
 from unit.observe.test_panel_maquina import BaseMaquina  # noqa: E402
 from unit.observe.test_panel_pestanas import TecladoFalso  # noqa: E402
 
-LIMITE = 0.2       # ticket: tecla/salida al instante frente a un refresco de 2 s
-SLEEP = 2.0        # refresco falso lento, como el refresco real (21-26 s)
+LIMITE = 0.2       # ticket: tecla/salida al instante frente a un refresco ocupado
+TOPE = 0.5         # duración simulada del refresco (evento con tope, sin sleep real)
 
 
 class SalidaCronometrada:
@@ -55,11 +56,12 @@ class PestanaAlTiroTest(BaseMaquina):
     def test_tecla_durante_refresco_redibuja_al_instante(self):
         self.fixtures()
         self.dos()
-        estado = {"en_curso": False}
+        liberar, estado = threading.Event(), {"en_curso": False}
+        self.addCleanup(liberar.set)
 
         def lento(_pestanas, ahora=None):
             estado["en_curso"] = True
-            time.sleep(SLEEP)
+            liberar.wait(TOPE)
             estado["en_curso"] = False
 
         salida = SalidaCronometrada(observar=lambda: estado["en_curso"])
@@ -71,7 +73,7 @@ class PestanaAlTiroTest(BaseMaquina):
         cuadros = salida.cuadros()
         self.assertGreaterEqual(len(cuadros), 2)
         _, texto, en_curso = cuadros[1]     # el cuadro que sigue a la tecla `→`
-        self.assertLess(texto and cuadros[1][0] - inicio, LIMITE)
+        self.assertLess(cuadros[1][0] - inicio, LIMITE)
         self.assertIn("▌1 Global▐", texto)  # la tecla se aplicó en memoria
         self.assertTrue(en_curso)           # el refresco sigue en curso al dibujar
 
@@ -83,11 +85,13 @@ class PestanaAlTiroTest(BaseMaquina):
         estado.fila, estado.abierta = 2, 1
         estado.cambiar("→")                 # activa: 2 → 0
         activa, fila, abierta = estado.activa, estado.fila, estado.abierta
+        liberar = threading.Event()
+        self.addCleanup(liberar.set)
         veces, listo = {"n": 0}, threading.Event()
 
         def lento(ahora=None):
             veces["n"] += 1
-            time.sleep(0.3)
+            liberar.wait(TOPE)
             estado.fotos = [{"marca": "nueva"}]   # una referencia, atómica
             listo.set()
 
@@ -98,7 +102,8 @@ class PestanaAlTiroTest(BaseMaquina):
                             reloj=self.reloj(), dormir=lambda s: None,
                             tty=True, casa=self.casa)
         self.assertEqual(rc, 0)
-        self.assertTrue(listo.wait(2))      # una espera, sin bucle de `sleep`
+        liberar.set()                       # suelta al hilo, sin espera fija
+        self.assertTrue(listo.wait(2))      # una espera con tope
         self.assertEqual(veces["n"], 1)     # con uno en curso, no se lanza otro
         self.assertEqual(estado.fotos[0]["marca"], "nueva")
         self.assertEqual(estado.activa, activa)
@@ -108,9 +113,11 @@ class PestanaAlTiroTest(BaseMaquina):
     def test_q_durante_refresco_sale_y_restaura_la_terminal(self):
         self.fixtures()
         self.dos()
+        liberar = threading.Event()
+        self.addCleanup(liberar.set)
 
         def lento(_pestanas, ahora=None):
-            time.sleep(SLEEP)
+            liberar.wait(TOPE)
 
         salida = SalidaCronometrada()
         inicio = time.monotonic()
