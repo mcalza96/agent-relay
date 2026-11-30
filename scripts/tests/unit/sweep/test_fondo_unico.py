@@ -14,7 +14,6 @@ import os
 import sys
 import tempfile
 import threading
-import time
 import unittest
 from unittest import mock
 
@@ -23,6 +22,7 @@ import barrido  # noqa: E402
 import gate_cola  # noqa: E402
 import proyectos  # noqa: E402
 import umbrales  # noqa: E402
+from worktree_fixture import reloj_simulado  # noqa: E402
 
 
 
@@ -307,13 +307,16 @@ class DrenajeGateFondoTest(unittest.TestCase):
         pico = [0]
         activos = [0]
         cerrojo = threading.Lock()
+        reloj = reloj_simulado()
+        barrera = threading.Barrier(2)  # pico real sin dormir: los dos workers coinciden
 
         def falso(pedido):
             with cerrojo:
                 activos[0] += 1
                 pico[0] = max(pico[0], activos[0])
             try:
-                time.sleep(0.02)
+                barrera.wait(timeout=5)
+                reloj.dormir(0.02)
                 return "ok", ""
             finally:
                 with cerrojo:
@@ -329,6 +332,44 @@ class DrenajeGateFondoTest(unittest.TestCase):
                              ["ok", "ok"])
 
 
+
+
+class DeudaTSweepTest(unittest.TestCase):
+    """Candado 1 del ticket: la deuda T de los 6 archivos de sweep está saldada."""
+
+    def test_frontera_sin_deuda_ni_violaciones_t_en_sweep(self):
+        # Higiene del repo, no comportamiento (familia de
+        # `test_cabeceras_sin_path_ni_modules`). Sin sys.path/sys.modules en la
+        # cabecera: stdlib y rutas del árbol, resueltas aquí en el cuerpo.
+        import importlib.util
+        from pathlib import Path
+
+        raiz = Path(__file__).resolve().parents[4]
+        tabla = raiz / "scripts" / "frontera.txt"
+        nombres = {
+            "test_fondo_unico.py",
+            "test_gestion_commiteada.py",
+            "test_linea_cierre_limpio.py",
+            "test_mcp_huerfanos.py",
+            "test_rama_en_worktree.py",
+            "test_stale_worktrees.py",
+        }
+        lineas_t = [linea for linea in tabla.read_text(encoding="utf-8").splitlines()
+                    if linea.startswith("T") and any(n in linea for n in nombres)]
+        espec = importlib.util.spec_from_file_location(
+            "_frontera_sweep", str(raiz / "scripts" / "frontera.py"))
+        frontera = importlib.util.module_from_spec(espec)
+        espec.loader.exec_module(frontera)
+        violaciones = set()
+        for nombre in sorted(nombres):
+            for ruta in (raiz / "scripts" / "tests").rglob(nombre):
+                rel = ruta.relative_to(raiz).as_posix()
+                violaciones |= {v for v in frontera._violaciones_test(rel, ruta)
+                                if v[0] in ("T1", "T2", "T3")}
+        self.assertEqual(
+            (len(lineas_t), len(violaciones)), (0, 0),
+            "candado 1: %d líneas T en frontera.txt y %d violaciones T1/T2/T3 "
+            "en los 6 archivos de sweep" % (len(lineas_t), len(violaciones)))
 
 
 if __name__ == "__main__":
