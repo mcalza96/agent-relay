@@ -11,6 +11,7 @@ núcleo no crece de 983 líneas y la deuda R5 no sube.
 """
 from __future__ import annotations
 
+import math
 import os
 import subprocess
 import sys
@@ -19,11 +20,14 @@ import time
 from core import paths as _paths  # rutas del repo: sin __file__ propio tras el movimiento
 
 import barrido
+import consumidor
 import costo_fondo
-import gestion
 import despertar
+import estado_avisos
+import gestion
 import inbox
 import pm_sessions
+import proyectos
 import umbrales
 import wake_nucleo
 
@@ -221,3 +225,48 @@ def barrer_maquina(repos, *, presupuesto=None, minimo=None, tiene=None,
         salidas.append(f"{repo}: " + ("barrido" if ok else "error, sigue el siguiente"))
     marcar_atencion(atendidos, raiz=raiz, reloj=reloj)
     return salidas
+
+
+def _tras_merge(repo: str, root: str, *, reloj=None) -> bool:
+    """Una pasada de este proyecto: barrido, marcas y fila de costo; no encadena."""
+    reloj = reloj or time.time
+    t0 = reloj() * 1000.0
+    salidas = barrido.barrer(repo)
+    omitido = any("otro barrido en curso" in str(s) for s in salidas or [])
+    barrido.marcar_barrido(repo)
+    marcar_atencion([repo], raiz=lambda _repo: root, reloj=reloj)
+    costo_fondo.anotar(
+        "sweep", root, t0,
+        "omitido: otro barrido en curso" if omitido else "hizo: tras-merge")
+    return False
+
+
+def main(argv: list[str] | None = None) -> int:
+    """`relay barrido_maquina <buzón>`: consumidor suelto de un solo proyecto.
+
+    Sin reloj propio: la cadencia la pone `asegurar` (flock + generación) y el
+    arriendo usa el presupuesto de una pasada. Los merges seguidos se funden.
+    """
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if len(argv) != 1 or argv[0].startswith("-"):
+        print("uso: barrido_maquina <buzón>", file=sys.stderr)
+        return 2
+    try:
+        root = gestion.buzon(argv[0])
+    except ValueError as exc:
+        print(f"barrido_maquina: {exc}", file=sys.stderr)
+        return 2
+    repo = estado_avisos.repo_de(root)
+    if not repo:
+        print(f"barrido_maquina: {root} sin repo registrado", file=sys.stderr)
+        return 1
+    consumidor.correr(
+        "barrido_maquina", root,
+        lambda: _tras_merge(repo, root),
+        relanzar=lambda: proyectos.suelto("barrido_maquina", root),
+        tope=math.inf, plazo_s=umbrales.barrido_presupuesto_s)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

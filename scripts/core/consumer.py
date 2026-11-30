@@ -312,8 +312,13 @@ def asegurar(nombre, raiz, argv, *, log=None, env=None, popen=None, ruta_candado
         _linea(log, f"lanza g={g}")
 
 
-def correr(nombre, raiz, trabajar, *, relanzar, tope=TOPE, ruta_candado=None, log=None, soltar=None, ocupado=None):
-    """Trabaja bajo el flock, SUELTA y recién después relee la generación; falla con rastro."""
+def correr(nombre, raiz, trabajar, *, relanzar, tope=TOPE, ruta_candado=None, log=None, soltar=None, ocupado=None, plazo_s=None):
+    """Trabaja bajo el flock, SUELTA y recién después relee la generación; falla con rastro.
+
+    Con `plazo_s` toma además el arriendo común: un dueño colgado se releva en
+    el siguiente `asegurar`, que lo mata y libera su flock. Sin plazo siguen
+    igual el lanzador, el gate y el despertador.
+    """
     raiz = _raiz_validada(raiz)
     if raiz is None: return None
     log = log or ruta(raiz, nombre, "log")
@@ -325,11 +330,23 @@ def correr(nombre, raiz, trabajar, *, relanzar, tope=TOPE, ruta_candado=None, lo
             _linea(log, ocupado or f"ocupado g={_numero(ruta(raiz, nombre, 'gen'))}"); return None
         soltar = lambda: gestor.__exit__(None, None, None)
     g0 = _numero(ruta(raiz, nombre, "gen")); _linea(log, f"tomó g={g0}"); fallo = None
+    fin = None
+    if plazo_s is not None:
+        arrendado = adquirir_plazo(
+            nombre, raiz, avisar=lambda motivo: _linea(log, motivo),
+            tomar_flock=lambda: soltar, plazo_s=plazo_s, ruta_candado=ruta_candado)
+        if arrendado is None:
+            soltar()
+            return None
+        fin, _ = arrendado
     try:
         try: avance = trabajar()
         except Exception as exc:
             fallo = exc; avance = False; _linea(log, f"falló g={g0}: {type(exc).__name__}: {exc}")
-    finally: soltar()
+    finally:
+        soltar()
+        if fin is not None:
+            borrar_plazo(nombre, raiz, os.getpid(), fin, ruta_candado=ruta_candado)
     if avance is NO_CORRI: return None
     g1 = _numero(ruta(raiz, nombre, "gen"))
     sin = _numero(ruta(raiz, nombre, "sin"), 0, 0) if avance else _numero(ruta(raiz, nombre, "sin"), 1)
