@@ -45,7 +45,7 @@ ticket, or a measurement and not code:**
    al dueño y hace el merge; después apaga el preview y retira el worktree con
    `dev_worktree.py cerrar`, sujeto al gate del SHA integrado. El dev no borra su worktree ni inicia
    un preview adicional por su cuenta.
-4. Set your row in `STATUS.md` to `reported`, with the time from `date` and the report path.
+4. Do not edit `STATUS.md`: the board row is derived from your `entregar` receipt and the PR (`status.py`).
 5. Tell the PM: `inbox.py send --to <PM> --from dev-<ID> <inbox root> "[aviso] <ID> reported: <report path>"`.
 
-A task that ends without steps 4 and 5 counts as not delivered, even if the file exists.
+A task that ends without `entregar` (step 3) and the notice to the PM (step 5) counts as not delivered, even if the file exists.

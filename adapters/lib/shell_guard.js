@@ -251,7 +251,8 @@ export function enforceStatusSoloStatuspy(root, event) {
   if (disparo === null) return;
   logBloqueo(root, event.sessionID || "unknown", String(disparo), "status-solo-statuspy");
   throw new Error(`bloqueado: status-solo-statuspy (${disparo.replace(/"/g, "'")}). ` +
-    "El tablero lo escribe solo `python3 scripts/status.py marcar <raíz> <ticket> <estado>`. " +
+    "`pending`/`in progress`/`reported`/`closed` se derivan de los recibos; a mano solo " +
+    "`status.py marcar <raíz> <ticket> deferred|dropped|returned`. Un dev no edita el tablero. " +
     "La red para recuperar lo que se pierda es GESTION-COMMITEADA.");
 }
 
