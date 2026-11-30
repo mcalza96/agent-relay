@@ -63,21 +63,22 @@ def con_forja(consultar):
         _SESION.reset(sesion)
 
 
-def _prs(gr, repo, consultar, ambito=None):
-    """Lista de PRs mergeadas: memo de la pasada, o el puerto."""
+def _prs(gr, repo, consultar, ambito=None, lector=None):
+    """Lista de PRs mergeadas: memo del refresco, o del ámbito, o el puerto."""
     real = os.path.realpath(repo)
-    if ambito is not None:
-        memo = ambito.__dict__.setdefault("cierres_pr", {})
-        if real in memo:
-            return memo[real]
+    memo = lector if lector is not None else ambito
+    if memo is not None:
+        cierre = memo.__dict__.setdefault("cierres_pr", {})
+        if real in cierre:
+            return cierre[real]
     try:
         prs = consultar(real, LIMITE)
         if not isinstance(prs, list):
             prs = []
     except Exception:
         prs = []
-    if ambito is not None:
-        memo[real] = prs
+    if memo is not None:
+        cierre[real] = prs
     return prs
 
 
@@ -87,12 +88,13 @@ def _sha(pr):
     return sha if isinstance(sha, str) and SHA_RE.fullmatch(sha) else None
 
 
-def _partes(gr, ticket, ambito):
-    """Partes declaradas del ticket: una lectura por ticket, memo de la pasada."""
+def _partes(gr, ticket, ambito, lector=None):
+    """Partes declaradas del ticket: una lectura por ticket, memo del refresco."""
     import status  # perezoso: reusa el lector único de `## Partes`
-    if ambito is None:
+    memo = lector if lector is not None else ambito
+    if memo is None:
         return status.partes(gr, ticket)
-    memo = ambito.__dict__.setdefault("cierres_partes", {})
+    memo = memo.__dict__.setdefault("cierres_partes", {})
     clave = (os.path.realpath(gr), ticket)
     if clave not in memo:
         memo[clave] = status.partes(gr, ticket)
@@ -107,7 +109,7 @@ def _cierra_titulo(titulo, declaradas):
     return not m or int(m.group(1)) >= int(m.group(2))
 
 
-def ganador(ticket, gr, ambito=None, consultar=None):
+def ganador(ticket, gr, ambito=None, consultar=None, lector=None):
     """PR mergeada que cierra `ticket`, o None. Sin forja: None, sin error."""
     puesto = consultar or _FORJA.get() or _PUERTO
     if puesto is None:
@@ -115,10 +117,10 @@ def ganador(ticket, gr, ambito=None, consultar=None):
     repo = cierra_trailer.repo_de(gr)
     if not repo:
         return None
-    declaradas = len(_partes(gr, ticket, ambito))
+    declaradas = len(_partes(gr, ticket, ambito, lector))
     # Coincidencia exacta del ID: `MOTOR-XY` no cierra `MOTOR-X`.
     id_re = _id_re(ticket)
-    for pr in _prs(gr, repo, puesto, ambito):
+    for pr in _prs(gr, repo, puesto, ambito, lector):
         if not isinstance(pr, dict):
             continue
         titulo, sha = pr.get("title"), _sha(pr)
@@ -131,12 +133,12 @@ def ganador(ticket, gr, ambito=None, consultar=None):
     return None
 
 
-def cerrado(ticket, gr, ambito=None, consultar=None) -> bool:
-    return ganador(ticket, gr, ambito, consultar) is not None
+def cerrado(ticket, gr, ambito=None, consultar=None, lector=None) -> bool:
+    return ganador(ticket, gr, ambito, consultar, lector) is not None
 
 
-def razon(ticket, gr, ambito=None, consultar=None) -> str | None:
-    pr = ganador(ticket, gr, ambito, consultar)
+def razon(ticket, gr, ambito=None, consultar=None, lector=None) -> str | None:
+    pr = ganador(ticket, gr, ambito, consultar, lector)
     if pr is None:
         return None
     numero = pr.get("number")

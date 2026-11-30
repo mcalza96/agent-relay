@@ -597,13 +597,22 @@ def lanzables(gestion: str, *, avisar: bool = False, lector=None) -> list[dict]:
     Con `lector` (o sin él: se abre un memo para esta pasada) cada fuente se lee
     una vez, incluido el conteo del cupo.
     """
-    # La demanda es la única pieza que mira esta lista: se inyecta, no se importa.
-    demanda = lambda g: any(f["motivo"] is None for f in _evaluar_sin_cupo(g, lector))
     from dw import estado as motor  # perezoso: el memo vive en el motor
     memo = lector if lector is not None else motor.MemoLectura(gestion)
+    # Una evaluación por gestión y refresco: el cupo pregunta por la demanda
+    # de las otras, pero no vuelve a abrir STATUS, recibos ni diffs de la nuestra.
+    evaluaciones: dict[str, list[dict]] = {}
+
+    def evaluar(g: str) -> list[dict]:
+        clave = os.path.realpath(g)
+        if clave not in evaluaciones:
+            evaluaciones[clave] = _evaluar_sin_cupo(g, memo)
+        return evaluaciones[clave]
+
+    resultado = evaluar(gestion)
+    demanda = lambda g: any(f["motivo"] is None for f in evaluar(g))
     puede, razon = puede_lanzar(gestion, tope=MAX_GLOBAL, tiene_demanda=demanda, lector=memo)
     motivo = None if puede else ("sin cupo" if razon.startswith("sin cupo") else razon)
-    resultado = _evaluar_sin_cupo(gestion, memo)
     if motivo is not None:
         for fila in resultado:
             if fila["motivo"] is None:

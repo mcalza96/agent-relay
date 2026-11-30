@@ -776,14 +776,22 @@ def estado_pedido(entry: dict, root: str, db_path: str | None = None, puerto=Non
     """Vida del pedido: `vivo`, `terminal` o `desconocido`."""
     from dw import estado as motor  # perezoso: el motor comparte el lector único
     pid = entry.get("id")
+    clave = (os.path.realpath(root), pid, entry.get("ticket"))
+    if (lector is not None and puerto is None and db_path is None
+            and getattr(lector, "estados", None) is not None
+            and clave in lector.estados):
+        return lector.estados[clave]
     recibo = os.path.join(root, LANZAR_DIR, pid + ".delivery") if pid else ""
     sin_observacion = []
     maquina = motor.estado(root, entry, recibo=recibo, puerto=puerto,
                            pedidos=pedidos, db_path=db_path,
                            desconocidos=sin_observacion, lector=lector)
-    if sin_observacion:
-        return "desconocido"
-    return "vivo" if motor.vivo(maquina) else "terminal"
+    vida = ("desconocido" if sin_observacion
+            else "vivo" if motor.vivo(maquina) else "terminal")
+    if (lector is not None and puerto is None and db_path is None
+            and getattr(lector, "estados", None) is not None):
+        lector.estados[clave] = vida
+    return vida
 
 
 def vivo_para(estado: str, cupo: bool) -> bool:
@@ -801,12 +809,26 @@ def vivos_en(root: str, *, estado_pedido=None, vivo_para=None,
     """Vivos de un buzón con el predicado de hoy, más las reservas sin sesión."""
     predicado_estado = estado_pedido or globals()["estado_pedido"]
     predicado_vida = vivo_para or globals()["vivo_para"]
-    registros = launch_records(root)
+    gestion = os.path.dirname(os.path.abspath(root))
+    clave = os.path.realpath(root)
+    if (lector is not None and estado_pedido is None and vivo_para is None
+            and db_path is None and puerto is None
+            and getattr(lector, "vivos", None) is not None
+            and clave in lector.vivos):
+        return lector.vivos[clave]
+    registros = (lector.lanzamientos(root) if lector is not None
+                 and hasattr(lector, "lanzamientos") else launch_records(root))
     ids = {e.get("id") for e in registros}
-    try:
-        pedidos = gate_leer(os.path.dirname(os.path.abspath(root)))
-    except Exception:
-        pedidos = []
+    colas = lector.__dict__.setdefault("colas", {}) if lector is not None else None
+    if colas is not None and gestion in colas:
+        pedidos = colas[gestion]  # la cola del refresco, sin abrirla dos veces
+    else:
+        try:
+            pedidos = gate_leer(gestion)
+        except Exception:
+            pedidos = []
+        if colas is not None:
+            colas[gestion] = pedidos
     kw = {}
     if db_path is not None:
         kw["db_path"] = db_path
@@ -825,7 +847,12 @@ def vivos_en(root: str, *, estado_pedido=None, vivo_para=None,
                 activos.append(json.load(f))
         except (OSError, ValueError):
             continue
-    return len(activos), activos
+    conteo = (len(activos), activos)
+    if (lector is not None and estado_pedido is None and vivo_para is None
+            and db_path is None and puerto is None
+            and getattr(lector, "vivos", None) is not None):
+        lector.vivos[clave] = conteo
+    return conteo
 
 
 def puede_lanzar(gestion: str, *, tope=None, vivos_en=None, tiene_demanda=None,

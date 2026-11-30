@@ -39,15 +39,6 @@ _recibos_por_sello: dict = {}
 
 # Memo del refresco: cada fuente se lee una vez por pasada. `foto` lo crea y lo
 # pasa explícito por `lector=`; no hay contexto implícito que lo filtre.
-def _igual_ruta(a: str, b: str) -> bool:
-    if os.path.normpath(a or "") == os.path.normpath(b or ""):
-        return True
-    try:  # `/tmp` y `/private/tmp` son el mismo directorio en macOS
-        return os.path.realpath(a or "") == os.path.realpath(b or "")
-    except (OSError, ValueError):
-        return False
-
-
 def _clave(ruta: str) -> str:
     """Clave canónica del memo: `/tmp` y `/private/tmp` son el mismo."""
     try:
@@ -69,6 +60,7 @@ class MemoLectura:
         self.gestion, self.root = gestion, os.path.join(gestion, "inbox")
         self._recibos: dict = {}
         self._por_ticket: dict = {}
+        self._por_ruta: dict = {}
         self._lanzamientos: dict = {}
         self._procesados: dict = {}
         self._firmas: dict = {}
@@ -82,6 +74,7 @@ class MemoLectura:
         self._filas: dict = {}
         self._indices: dict = {}
         self.vivos: dict = {}  # conteo del cupo ya hecho en esta pasada
+        self.estados: dict = {}  # vida ya derivada en esta pasada, por pedido
 
     def recibos(self, root: str) -> dict:
         clave = _clave(root)
@@ -99,6 +92,15 @@ class MemoLectura:
                     indice.setdefault(ticket, (datos, path))
             self._por_ticket[clave] = indice
         return self._por_ticket[clave]
+
+    def por_ruta(self, root: str) -> dict:
+        """Recibos por nombre de archivo: la ruta puntual no escanea la cola."""
+        clave = _clave(root)
+        if clave not in self._por_ruta:
+            self._por_ruta[clave] = {
+                os.path.basename(path): datos
+                for datos, path in self.recibos(clave).values()}
+        return self._por_ruta[clave]
 
     def procesados(self, root: str) -> set:
         clave = _clave(root)
@@ -126,7 +128,7 @@ class MemoLectura:
         if clave not in self._pedidos:
             try:
                 import gate_cola  # perezoso: la cola no se abre fuera del refresco
-                self._pedidos[clave] = gate_cola._leer(clave)
+                self._pedidos[clave] = gate_cola._leer(gestion)
             except Exception as exc:
                 self._pedidos[clave] = []
                 self._pedidos_error[clave] = exc
@@ -165,8 +167,8 @@ class MemoLectura:
             return index.get(pid)
         return index.get("ticket:" + str(ticket)) if ticket else None
 
-    def en_gate_idx(self, gestion: str) -> set:
-        """Claves (id o ticket) con entrega viva en la cola del gate ya leída."""
+    def en_gate_idx(self, gestion: str, pedidos=None) -> set:
+        """Claves (id o ticket) con entrega viva; la cola ya leída se reutiliza."""
         ck = _clave(gestion)
         if ck not in self._gate:
             try:
@@ -175,7 +177,7 @@ class MemoLectura:
             except Exception:
                 vivos = ("encolado", "corriendo")
             index = set()
-            for p in self.pedidos(ck):
+            for p in (self.pedidos(gestion) if pedidos is None else pedidos):
                 if (isinstance(p, dict) and p.get("tipo") == "entrega"
                         and p.get("estado") in vivos):
                     for k in (p.get("request_id"), p.get("ticket")):
@@ -289,22 +291,22 @@ class MemoLectura:
             import inbox  # perezoso: inbox importa dw.estado
             from status import con_indice_recibos  # perezoso: status importa dw.entrega
             with con_indice_recibos(self.indice(gestion)):
-                self._filas[ck] = inbox._filas_status(ck, lector=self)
+                self._filas[ck] = inbox._filas_status(gestion, lector=self)
         return self._filas[ck]
 
 
 def _para(lector, root: str):
-    """Memo para este `root`, o None (camino de hoy, sin memo)."""
-    if lector is not None and _igual_ruta(getattr(lector, "root", ""), root):
-        return lector
-    return None
+    """El memo del refresco, sea cual sea la ruta que se consulte.
+
+    `MemoLectura` indexa cada fuente por su propia clave de ruta, así que un
+    mismo memo atiende todas las gestiones que mide el cupo sin mezclar fuentes.
+    """
+    return lector
 
 
 def _para_gestion(lector, gestion: str):
-    """Memo para esta gestión, o None (camino de hoy, sin memo)."""
-    if lector is not None and _igual_ruta(getattr(lector, "gestion", ""), gestion):
-        return lector
-    return None
+    """El memo del refresco, para cualquier gestión del cupo."""
+    return lector
 
 
 def _recibos_de(root: str) -> dict:
@@ -367,8 +369,7 @@ def _recibo(root: str, pid, ticket, ruta=None, lector=None) -> dict | None:
             if found:
                 return found[0]
             if objetivo:
-                return next((datos for datos, path in memo.recibos(root).values()
-                             if os.path.basename(path) == objetivo), None)
+                return memo.por_ruta(root).get(objetivo)
             return None
         return memo.por_ticket(root).get(ticket, (None,))[0] if ticket else None
     recibos = _recibos_de(root)
@@ -402,8 +403,8 @@ def _en_gate(root: str, pid, ticket, pedidos, lector=None) -> bool:
             pedidos = gate_cola._leer(gestion)
         except Exception:
             return False
-    if memo is not None and pedidos is memo.pedidos(gestion):
-        return str(pid or ticket) in memo.en_gate_idx(gestion)
+    if memo is not None:
+        return str(pid or ticket) in memo.en_gate_idx(gestion, pedidos)
     return any(p.get("tipo") == "entrega"
                and ((pid and p.get("request_id") == pid)
                     or (not pid and ticket and p.get("ticket") == ticket))
