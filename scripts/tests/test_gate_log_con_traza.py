@@ -20,7 +20,7 @@ for _ruta in (str(RAIZ), str(RAIZ / "scripts"), str(Path(__file__).resolve().par
 from integracion import integracion
 from worktree_fixture import lento
 import python_parallel as nucleo
-import test_suite_paralela
+from integration.gate import test_suite_paralela
 
 ADAPTER = RAIZ / "adapters" / "gate" / "python_unittest.py"
 

@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import drenaje_fondo  # noqa: E402
 import gate_cola  # noqa: E402
 import umbrales  # noqa: E402
-from test_gate_cola import ColaBase  # noqa: E402
+from unit.gate.test_gate_cola import ColaBase  # noqa: E402
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 MIN = drenaje_fondo.PLAZO_MIN_S
