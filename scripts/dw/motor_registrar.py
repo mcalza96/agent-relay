@@ -9,7 +9,9 @@ convierte en una sola excepción con su `[encargo]`.
 """
 from __future__ import annotations
 
-from . import abrir_pr, lineas, nucleo, registro
+import pr_watch
+
+from . import abrir_pr, lineas, nucleo, registro, transicion
 
 ORDEN = 20
 
@@ -68,11 +70,41 @@ def aplica(root: str, entry: dict, data: dict) -> bool:
     return False
 
 
+def _cerrar_superseded(root: str, entry: dict, data: dict, pr_nueva: int) -> None:
+    """Cierra la PR de las entregas superseded por este pedido, si sigue abierta."""
+    if entry.get("linea"):
+        return
+    ticket = abrir_pr.ticket_de(root, data["id"], data)
+    if not ticket:
+        return
+    por_id = abrir_pr.tickets_por_id(root)
+    fallos = []
+    for pid, datos, _ruta in nucleo.recibos(root):
+        if (datos.get("status") != "superseded"
+                or datos.get("superseded_by") != data["id"]
+                or abrir_pr.ticket_de(root, pid, datos, por_id) != ticket):
+            continue
+        anterior = datos.get("pr") or datos.get("pr_abierta")
+        if not anterior or anterior == pr_nueva:
+            continue
+        project = datos.get("project") or entry["project"]
+        if lineas._pr_sigue_abierta(project, anterior) is not True:
+            continue
+        try:
+            pr_watch._gh(project, "pr", "close", str(anterior), "--comment",
+                         f"Reemplazada por #{pr_nueva} ({data['id']})")
+        except Exception as exc:  # un `gh` que falla no deshace el registro
+            fallos.append(f"#{anterior}: {exc}")
+    if fallos:
+        transicion.transicionar(root, data["id"], None, cierre_pr_fallido=fallos)
+
+
 def avanzar(root: str, entry: dict, data: dict) -> None:
     linea = entry.get("linea")
     try:
         pr, sha = abrir_pr.asegurar(root, linea or data["id"])
         registro.register_pr(root, data["id"], pr, sha, via_linea=bool(linea))
+        _cerrar_superseded(root, entry, data, pr)
     except nucleo.Espera:
         raise  # el motor la guarda como espera; el envoltorio no le borra el tipo
     except ValueError as exc:

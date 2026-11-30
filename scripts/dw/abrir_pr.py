@@ -11,7 +11,7 @@ import re
 
 import pr_watch
 
-from . import lineas, nucleo
+from . import lineas, nucleo, transicion
 
 _NUMERO = re.compile(r"/pull/(\d+)\s*$")
 
@@ -62,16 +62,34 @@ def _crear(project: str, branch: str, titulo: str, cuerpo: str) -> int:
     return int(encontrado.group(1))
 
 
+def tickets_por_id(root: str) -> dict[str, str]:
+    """id → ticket según el log de lanzamientos; completa recibos escritos sin `ticket`."""
+    return {e["id"]: e["ticket"] for e in nucleo.launch_records(root)
+            if e.get("id") and e.get("ticket")}
+
+
+def ticket_de(root: str, pid: str, datos: dict, por_id: dict | None = None) -> str | None:
+    """Ticket del recibo o, si no lo trae, del lanzamiento con el mismo id."""
+    if datos.get("ticket"):
+        return datos["ticket"]
+    por_id = tickets_por_id(root) if por_id is None else por_id
+    return por_id.get(pid)
+
+
 def rama_de_pr(root: str, ticket: str):
     """(rama, pr) de la PR viva del ticket; None si el ticket no tiene PR registrada.
 
-    El recibo es la única fuente: el lanzamiento no consulta GitHub. La PR abierta
-    se verifica después en `asegurar` contra las pulls de `origin`.
+    El recibo y el log de lanzamientos son las únicas fuentes: el lanzamiento no
+    consulta GitHub. La PR abierta se verifica después en `asegurar` contra las
+    pulls de `origin`. Un recibo viejo sin `ticket` se resuelve por su `id`.
     """
-    for _pid, datos, _ruta in nucleo.recibos(root):
-        if datos.get("ticket") != ticket or datos.get("status") in nucleo.FINAL:
+    por_id = tickets_por_id(root)
+    for pid, datos, _ruta in nucleo.recibos(root):
+        if ticket_de(root, pid, datos, por_id) != ticket or datos.get("status") in nucleo.FINAL:
             continue
-        pr, rama = datos.get("pr"), datos.get("pr_branch") or datos.get("branch")
+        pr = datos.get("pr") or datos.get("pr_abierta")
+        rama = (datos.get("pr_branch") or datos.get("pr_abierta_rama")
+                or datos.get("branch"))
         if pr and rama:
             return rama, pr
     return None
@@ -112,8 +130,15 @@ def asegurar(root: str, nombre: str) -> tuple[int, str]:
     registrada = _registrada(root, nombre, project) if es_linea else None
     existente = registrada or _de_la_rama(project, branch)
     if existente is not None:
-        return existente
-    titulo = ", ".join(dict.fromkeys(ticket for _id, ticket, _sha in pedidos))
-    cuerpo = "\n".join(f"- {ticket} ({pid}) {entregado or sha}"
-                       for pid, ticket, entregado in pedidos)
-    return _crear(project, branch, titulo, cuerpo), sha
+        resultado = existente
+    else:
+        titulo = ", ".join(dict.fromkeys(ticket for _id, ticket, _sha in pedidos))
+        cuerpo = "\n".join(f"- {ticket} ({pid}) {entregado or sha}"
+                           for pid, ticket, entregado in pedidos)
+        resultado = _crear(project, branch, titulo, cuerpo), sha
+    if not es_linea:
+        # RETRY-PR-UNICA: anotar apenas se conoce la PR, antes de `register_pr`.
+        # No usar `pr`: `motor_registrar.aplica` lo lee como «ya registrado».
+        transicion.transicionar(root, nombre, None,
+                                pr_abierta=resultado[0], pr_abierta_rama=branch)
+    return resultado
