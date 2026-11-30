@@ -316,7 +316,11 @@ def _huella_ancla(texto: str) -> str:
 
 
 def _anclas_entregadas(root: str) -> dict:
-    """{buzon: {sid: {huella, ts}}} del estado del despertar."""
+    """{buzon: {sid: {huella, ts, filas}}} del estado del despertar.
+
+    `filas` es {D-id: status}: lo que ese sid ya recibió, para reenviar solo
+    lo nuevo cuando cambia la huella (REANCLAJE-POR-DIFERENCIA).
+    """
     try:
         with open(os.path.join(root, ANCLA_ESTADO), encoding="utf-8") as f:
             datos = json.load(f)
@@ -325,7 +329,8 @@ def _anclas_entregadas(root: str) -> dict:
         return {}
 
 
-def _anotar_ancla(root: str, buzon: str, sid: str, huella: str, ts: float) -> None:
+def _anotar_ancla(root: str, buzon: str, sid: str, huella: str, ts: float,
+                  filas: dict | None = None) -> None:
     """Registra el ancla entregada al sid. Nunca impide despertar."""
     try:
         datos = _anclas_entregadas(root)
@@ -333,7 +338,7 @@ def _anotar_ancla(root: str, buzon: str, sid: str, huella: str, ts: float) -> No
         if not isinstance(por_buzon, dict):
             por_buzon = {}
             datos[buzon] = por_buzon
-        por_buzon[sid] = {"huella": huella, "ts": ts}
+        por_buzon[sid] = {"huella": huella, "ts": ts, "filas": filas or {}}
         ruta = os.path.join(root, ANCLA_ESTADO)
         tmp = ruta + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
@@ -343,30 +348,70 @@ def _anotar_ancla(root: str, buzon: str, sid: str, huella: str, ts: float) -> No
         pass
 
 
-def _debe_traer_ancla(h, root: str, buzon: str, sid: str, huella: str) -> bool:
-    """Una sola regla (ANCLA-UNA-VEZ): el despertar antepone el ancla solo si:
+ANCLA_FILA = re.compile(r"^D-[A-Z]*\d+$")
 
-    a. el sid no la recibió todavía (sin registro por buzón y sid);
-    b. la huella del ancla cambió desde la última entregada a ese sid;
-    c. el puerto informa que la sesión compactó después de la última ancla.
 
-    Con `None` (el puerto no sabe, o no trae la pregunta) (c) no aplica y el
-    ancla post-compactación queda a cargo de `conectar_ancla`.
-    """
+def _filas_ancla(texto: str) -> dict[str, str]:
+    """Los ids y estados del ancla, nunca las palabras del dueño."""
+    filas: dict[str, str] = {}
+    columnas: list[str] | None = None
+    for linea in texto.splitlines():
+        if not linea.startswith("|"):
+            continue
+        c = [x.strip() for x in linea.strip().strip("|").split("|")]
+        if c and c[0] == "Id":
+            columnas = c
+            continue
+        if not c or not ANCLA_FILA.match(c[0]):
+            continue
+        if columnas and "Status" in columnas and len(c) == len(columnas):
+            filas[c[0]] = c[columnas.index("Status")]
+        elif len(c) >= 2:
+            filas[c[0]] = c[-1]
+    return filas
+
+
+def _motivo_ancla(h, root: str, buzon: str, sid: str, huella: str) -> tuple[str | None, dict | None]:
+    """(a) sesión nueva, (b) huella cambiada, (c) compactó, o None."""
     registro = _anclas_entregadas(root).get(buzon)
     previo = registro.get(sid) if isinstance(registro, dict) else None
     if not isinstance(previo, dict):
-        return True
+        return "a", None
     if previo.get("huella") != huella:
-        return True
+        return "b", previo
     pregunta = getattr(h, "compacto_desde", None)
     if pregunta is None:
-        return False
+        return None, previo
     try:
         compacto = pregunta(sid, previo.get("ts"))
     except Exception:
-        return False
-    return compacto is True
+        return None, previo
+    return ("c", previo) if compacto is True else (None, previo)
+
+
+def _diferencia_ancla(texto: str, previo: dict | None) -> str:
+    """Solo las filas D nuevas o con status distinto del entregado a ese sid."""
+    entregadas = (previo or {}).get("filas")
+    if not isinstance(entregadas, dict):
+        return texto  # legado sin ids guardados: se entrega entera
+    actuales = _filas_ancla(texto)
+    nuevas = [linea for linea, ident in ((l, _celda_id(l)) for l in texto.splitlines())
+              if ident in actuales and entregadas.get(ident) != actuales[ident]]
+    if not nuevas:
+        return texto  # cambió otra cosa del ancla: entera, nunca se pierde el cambio
+    return "Cambio de ancla desde tu último despertar (solo lo nuevo):\n\n" + "\n".join(nuevas)
+
+
+def _celda_id(linea: str) -> str | None:
+    if not linea.startswith("|"):
+        return None
+    c = [x.strip() for x in linea.strip().strip("|").split("|")]
+    return c[0] if c and ANCLA_FILA.match(c[0]) else None
+
+
+def _debe_traer_ancla(h, root: str, buzon: str, sid: str, huella: str) -> bool:
+    """ANCLA-UNA-VEZ: (a) nueva, (b) huella cambiada o (c) compactación."""
+    return _motivo_ancla(h, root, buzon, sid, huella)[0] is not None
 
 
 def _compactar_si_corresponde(h, root: str, buzon: str, sid: str, vista: dict) -> None:
@@ -626,16 +671,21 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
                 vista["ids"] = base.ids
                 ancla = _texto_ancla(proyecto)
                 vista["huella"] = None
-                if (ancla and vista["sid"]
-                        and (vista.get("forzar_ancla")
-                             or _debe_traer_ancla(h, root, buzon, vista["sid"],
-                                                  _huella_ancla(ancla)))):
-                    vista["huella"] = _huella_ancla(ancla)
+                vista["filas"] = None
+                huella = _huella_ancla(ancla) if ancla else ""
+                motivo, previo = (_motivo_ancla(h, root, buzon, vista["sid"], huella)
+                                  if ancla and vista["sid"] else (None, None))
+                if ancla and vista["sid"] and (vista.get("forzar_ancla") or motivo):
+                    vista["huella"] = huella
+                    vista["filas"] = _filas_ancla(ancla)
+                    # (a) y (c) entregan entera; (b) solo lo nuevo desde la huella.
+                    entregada = (ancla if motivo != "b" or vista.get("forzar_ancla")
+                                 else _diferencia_ancla(ancla, previo))
                     # D4: solo se calcula cuando el ancla va a entregarse
                     # (inicio de sesión, compactación o cambio de huella), no
                     # en cada despertar. Mismo bloque acotado que `relay ancla`.
                     bloque = relay.pendientes_bloque(proyecto, buzon, root=root)
-                    aviso = f"{ancla}\n\n{bloque}\n\n{base}"
+                    aviso = f"{entregada}\n\n{bloque}\n\n{base}"
                 else:
                     aviso = str(base)
                 # ESTADO-NO-ES-MENSAJE: la salud encabeza el aviso que ya se
@@ -690,7 +740,7 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
                         return False
                 if vista["huella"] is not None:
                     _anotar_ancla(root, buzon, sid, vista["huella"],
-                                  time.time() * 1000.0)
+                                  time.time() * 1000.0, vista.get("filas"))
                 return True
 
             linea = nucleo.bucle_despertar(
