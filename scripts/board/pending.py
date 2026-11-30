@@ -20,6 +20,7 @@ import threading
 
 import al_dueno
 import focus
+from core import reposo
 from core.records import GATE_VIVOS, gate_leer, gate_orden  # CORTE-CAPAS-BOARD: capa 0
 import inbox
 import lanzables
@@ -65,7 +66,7 @@ def firmas_pendientes(root: str, today: datetime.datetime, umbral: float | None 
         if "pr" not in datos:
             continue
         try:
-            quieto = (ahora - os.path.getmtime(path)) / umbrales.SEG_POR_MIN
+            quieto = reposo.minutos_despierto(os.path.getmtime(path), ahora)
         except OSError:
             continue
         if quieto <= umbral:
@@ -131,7 +132,7 @@ def oportunidades_items(root: str, gestion: str, today: datetime.datetime,
             actual = actuales.get(ticket)
             if actual is None or actual[1] != reg.get("hash"):
                 continue
-            quieto = (ahora - reg["visto"]) / umbrales.SEG_POR_MIN
+            quieto = reposo.minutos_despierto(reg["visto"], ahora)
             asis = al_dueno.asistente(root)  # identidad del rol, nunca un nombre a mano
             items.append((f"plazo vencido: {ticket} ({actual[0]}) quieto hace {quieto:.0f} min pese a los "
                           f"avisos a PO y {asis}. Accion: interven a mano (reasigna o cierra el ticket)",

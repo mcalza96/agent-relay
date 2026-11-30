@@ -6,7 +6,7 @@ ok, 1 flagged, 2 usage error.
 """
 from __future__ import annotations
 
-from core import main as refmain, paths as _paths
+from core import main as refmain, paths as _paths, reposo
 import argparse
 import contextlib
 import datetime
@@ -914,7 +914,7 @@ def _min_desde(enviado: str, today: datetime.datetime) -> float:
         t = datetime.datetime.strptime(enviado.strip(), "%Y-%m-%d %H:%M %z")
     except ValueError:
         return 0.0
-    return (today - t).total_seconds() / 60
+    return reposo.minutos_despierto(t, today)
 
 
 def _diagnostico_buzon(root: str, pm: str, noleidos: list[Message], lineas: list, sid: str | None,
@@ -932,7 +932,7 @@ def _diagnostico_buzon(root: str, pm: str, noleidos: list[Message], lineas: list
         if tc is None:
             sesion_txt, inactiva, mins = f"sesion {sid}: sin actividad", True, None
         else:
-            mins = (today.timestamp() * 1000 - tc) / umbrales.MS_POR_MIN
+            mins = reposo.minutos_despierto(tc / 1000, today)
             estado = "inactiva" if mins > u["dp_atasco_min"] else "activa"
             sesion_txt = f"sesion {sid}: {estado} hace {mins:.0f} min"
             inactiva = mins > u["dp_atasco_min"]
@@ -983,9 +983,7 @@ def _gestion_de(root: str) -> str | None:
     """Carpeta de gestion si la raiz es su inbox (tiene epic-*/STATUS.md al lado)."""
     g = os.path.dirname(os.path.abspath(root))
     import status
-    if status.hay_status(g):
-        return g
-    return None
+    return g if status.hay_status(g) else None
 
 
 def _sin_barrido(root: str, gestion: str) -> list[str]:
@@ -1056,7 +1054,7 @@ def _vigilancia(root: str, gestion: str, today: datetime.datetime, estado: dict,
         if not isinstance(reg, dict) or reg.get("hash") != huella:
             reg = {"epic": epic, "hash": huella, "visto": ahora, "po": False, "tecnica": False}
             vistos[ticket] = reg
-        quieto = (ahora - reg["visto"]) / 60
+        quieto = reposo.minutos_despierto(reg["visto"], ahora)
         detalle = quieto_en_linea(root, ticket)
         lineas.append(f"vigilancia: {ticket} ({epic}) quieto hace {quieto:.0f} min: {motivo}{detalle}")
         datos[ticket] = (epic, motivo, detalle, quieto)
@@ -1064,9 +1062,9 @@ def _vigilancia(root: str, gestion: str, today: datetime.datetime, estado: dict,
             candidatas_po.append(f"quieto:{ticket}")
         if quieto >= u["dp_po_tecnica_min"]:
             candidatas_asis.append(f"quieto:{ticket}")
-    nuevas_po = set(items_nuevos(avisados, f"vigilancia:{buzon_po}", candidatas_po))
+    nuevas_po = set(items_nuevos(avisados, f"vigilancia:{buzon_po}", candidatas_po or avisados.get(f"vigilancia:{buzon_po}", [])))
     nuevas_asis = (nuevas_po if asis == buzon_po else
-                   set(items_nuevos(avisados, f"vigilancia:{asis}", candidatas_asis)))
+                   set(items_nuevos(avisados, f"vigilancia:{asis}", candidatas_asis or avisados.get(f"vigilancia:{asis}", []))))
     for ticket, (epic, motivo, detalle, quieto) in datos.items():
         clave = f"quieto:{ticket}"
         base = f"[bloqueo] {ticket} ({epic}) quieto hace {quieto:.0f} min"
@@ -1134,7 +1132,7 @@ def _enjambre(root: str, gestion: str, today: datetime.datetime, db=None, estado
     corriendo = _devs_corriendo(root)
     if ultima is None:
         return ["enjambre: sin actividad PM registrada, no se evalúa"], []
-    quieto = (today.timestamp() * 1000 - ultima) / umbrales.MS_POR_MIN
+    quieto = reposo.minutos_despierto(ultima / 1000, today)
     base = (f"enjambre: devs corriendo: {sum(len(v) for v in corriendo.values())}; "
             f"PM quieto hace {quieto:.0f} min; abiertos/pending: "
             f"{', '.join(abiertos) if abiertos else 'ninguno'}")
@@ -1235,7 +1233,7 @@ def _minutos(texto: str, today: datetime.datetime) -> float | None:
         except ValueError:
             return None
         momento = momento.replace(tzinfo=today.tzinfo)
-    return (today - momento).total_seconds() / umbrales.SEG_POR_MIN
+    return reposo.minutos_despierto(momento, today)
 
 
 def _edad_fila(celdas: list[str], today: datetime.datetime) -> float | None:
@@ -1444,6 +1442,8 @@ def diagnostico(root: str, today: datetime.datetime | None = None,
             lineas.append("vigilancia: sin STATUS junto al buzón, solo buzón")
             _guardar_estado(root, estado)  # R5 fix 1: persiste el corte aunque no haya STATUS
             return lineas, flags
+        if reposo.pasada_muda(estado, today):  # primera pasada tras despertar: muda
+            _guardar_estado(root, estado); return lineas, flags
         filas = _filas_status(gestion)
         previo = _previo_vigilancia(estado)
         lanz = lanzables(gestion)  # una sola lista: check, cupo ocioso y F2

@@ -47,6 +47,7 @@ CANDADO_GLOBAL = True
 INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    ("core", "layout"), ("core", "paths"), ("core", "main"),
                    ("core", "lecturas"),  # CORTE-CAPAS-MAILBOX
+                    ("core", "reposo"),  # RELOJ-SIN-REPOSO: reloj común de capa 0
                    ("dist", "mover"), ("dist", "_mover_datos"), ("dist", "_retiro"),
                    ("launcher", "reservas")})  # LANZADOR-SIN-INCIERTO: nombre del ticket
 

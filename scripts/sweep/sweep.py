@@ -20,7 +20,9 @@ import sys
 import time
 
 from core import paths as _paths  # rutas del repo: sin __file__ propio tras el movimiento
+from core import reposo  # RELOJ-SIN-REPOSO: la única medida de tiempo despierto
 from core.lecturas import items_nuevos  # CORTE-CAPAS-MAILBOX: capa 0
+from core.records import VIVOS, launch_records, recibos  # LINEA-VIVA: capa 0
 
 sys.path.insert(0, str(_paths.SCRIPTS))
 import archivar
@@ -418,7 +420,7 @@ def _commits_propios(project: str, branch: str, main: str) -> list[str]:
 
 
 def _dias_quieta(root: str, name: str, project: str, branch: str) -> float | None:
-    """Días desde la última actividad de la línea (tip de la rama o registro)."""
+    """Días despiertos desde la última actividad de la línea (tip o registro)."""
     import time
     momentos = []
     tip = _git(project, "log", "-1", "--format=%ct", branch)
@@ -431,7 +433,22 @@ def _dias_quieta(root: str, name: str, project: str, branch: str) -> float | Non
         momentos.append(os.path.getmtime(os.path.join(root, ".lineas", f"{name}.json")))
     except OSError:
         pass
-    return (time.time() - max(momentos)) / 86400 if momentos else None
+    return (reposo.minutos_despierto(max(momentos), time.time()) / 1440
+            if momentos else None)
+
+
+def _linea_con_pedido_vivo(root: str, name: str) -> bool:
+    """Línea con dev vivo o recibo en `lanzado`/`en_gate`: no es descartable."""
+    por_id = {e.get("id"): e.get("linea") for e in launch_records(root)}
+    for pid, datos, _ruta in recibos(root):
+        if datos.get("status") in VIVOS and (datos.get("linea") or por_id.get(pid)) == name:
+            return True
+    try:
+        corriendo = {t for ts in inbox._devs_corriendo(root).values() for t in ts}
+    except Exception:
+        return False
+    return any(e.get("linea") == name and e.get("ticket") in corriendo
+               for e in launch_records(root))
 
 
 def restos_de_lineas(root: str, repo: str) -> list[str]:
@@ -466,6 +483,8 @@ def restos_de_lineas(root: str, repo: str) -> list[str]:
                 continue  # inactiva: la recoge el fondo; sin main: sin conclusión
             if _commits_propios(project, branch, sha_main):
                 continue
+            if _linea_con_pedido_vivo(root, name):
+                continue  # pedido vivo: aunque lo demás esté quieto, no se descarta
             quieta = _dias_quieta(root, name, project, branch)
             if quieta is not None and quieta > LINEA_ABANDONADA_DIAS:
                 restos.append(
@@ -486,11 +505,13 @@ def restos_de_lineas(root: str, repo: str) -> list[str]:
     return restos
 
 
-def _avisar_nuevos(root: str, marca: str, claves: list[str], mensaje) -> list[str]:
+def _avisar_nuevos(root: str, marca: str, claves: list[str], mensaje,
+                   clave_de=None) -> list[str]:
     """Dedup por buzón con `items_nuevos` y marca en `root`; avisa solo lo nuevo.
 
-    `mensaje(nuevos)` arma el texto; retorna los ítems nuevos. Con `claves` vacía
-    la marca se borra: el estado siguiente vuelve a contar como nuevo.
+    `mensaje(nuevos)` arma el texto; retorna los ítems nuevos. `clave_de` da la
+    identidad estable del hecho (el texto puede variar: «hace 2 dias»); con
+    `claves` vacía la marca se borra y el estado siguiente vuelve a contar.
     """
     ruta = os.path.join(root, marca)
     vistos: dict = {}
@@ -501,7 +522,9 @@ def _avisar_nuevos(root: str, marca: str, claves: list[str], mensaje) -> list[st
             vistos = datos
     except (OSError, ValueError):
         pass
-    nuevos = items_nuevos(vistos, roles.po(root), claves)
+    ids = [clave_de(c) if clave_de else c for c in claves]
+    nuevos_ids = set(items_nuevos(vistos, roles.po(root), ids))
+    nuevos = [c for c, i in zip(claves, ids) if i in nuevos_ids]
     try:
         if claves:
             with open(ruta, "w", encoding="utf-8") as f:
@@ -583,10 +606,15 @@ def linea_aviso_pr(entry: dict, data: dict, *, firmas: list[str], reporte: Path 
 def _avisar_restos(root: str, repo: str) -> list[str]:
     """Avisa al PO solo de los restos nuevos (dedup por buzón, `items_nuevos`)."""
     restos = restos_de_lineas(root, repo)
+    def clave(resto):
+        partes = resto.split()
+        if resto.startswith("rama huerfana"):
+            return "rama:" + (partes[2] if len(partes) > 2 else resto)
+        return "linea:" + (partes[1] if resto.startswith("linea ") else resto)
     _avisar_nuevos(
         root, _RESTOS_AVISO, restos,
         lambda nuevos: "[encargo] restos del ciclo de lineas (requieren decisión):\n"
-        + "\n".join(f"- {r}" for r in nuevos))
+        + "\n".join(f"- {r}" for r in nuevos), clave)
     return restos
 
 
