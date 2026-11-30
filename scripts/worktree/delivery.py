@@ -9,7 +9,7 @@ from dw import gate as _gate
 from dw import evidencia as _evidencia
 from dw import contrato as _contrato
 from dw.frontera_pr import _conciliar_frontera
-from dw.nucleo import CAMPOS_MARKER, DECISIONES, FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _location, _main_fresco, _reporte, _retirar_worktree, _seccion, _validar_blobs, clase_del_pedido, git, line, metadata, receipt
+from dw.nucleo import CAMPOS_MARKER, DECISIONES, FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _location, _main_fresco, _reporte, _retirar_worktree, _seccion, _validar_blobs, clase_del_pedido, git, line, metadata, receipt, refmain
 from dw.transicion import transicionar
 
 
@@ -39,8 +39,7 @@ def _validar_base_auto_hospedada(project: str, base: str, main: str) -> None:
             raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}")
     for name in install.MODULOS_FUENTE:
         fuente = install.contenido_fuente(name)
-        if fuente is None:
-            raise ValueError("sin skill instalada no se valida el modo auto-hospedado")
+        if fuente is None: raise ValueError("sin skill instalada no se valida el modo auto-hospedado")
         if _blob(project, main, f"scripts/{name}{_contrato.EXT}") != fuente.strip():
             raise ValueError(f"la skill está desfasada de origin/main: scripts/{name}{_contrato.EXT}")
 
@@ -205,7 +204,9 @@ def prepare(root: str, entry: dict) -> dict:
 # 2026-11-13: de 31 devoluciones, varias fueron de forma (reporte copiado, sin SHA, base vieja);
 # entregar lo comprueba una vez para todos.
 def _cambiados(entry: dict, sha: str) -> list:
-    return git(entry["project"], "diff", "--name-only", entry["base"], sha).splitlines()
+    # Tres puntos = merge-base(origin/main, sha)..sha; sin él, base del pedido.
+    try: return git(entry["project"], "diff", "--name-only", f"{refmain.REMOTO}...{sha}").splitlines()
+    except ValueError: return git(entry["project"], "diff", "--name-only", entry["base"], sha).splitlines()
 
 
 def _sin_copias_de_gestion(entry: dict, sha: str) -> None:
@@ -223,8 +224,7 @@ def _reporte_cita(entry: dict, sha: str) -> None:
     reporte = _reporte(entry)
     if reporte is None:
         return
-    if not reporte.is_file():
-        raise ValueError(f"falta el reporte {reporte}: escríbelo con el SHA {sha[:8]} antes de entregar")
+    if not reporte.is_file(): raise ValueError(f"falta el reporte {reporte}: escríbelo con el SHA {sha[:8]} antes de entregar")
     texto = reporte.read_text(encoding="utf-8", errors="replace")
     if sha[:8] not in texto:
         raise ValueError(f"el reporte {reporte} no cita el SHA entregado {sha[:8]}")
