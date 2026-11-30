@@ -670,12 +670,53 @@ def _descartar_pendiente(root: str, request_id: str, motivo: str) -> dict:
     return data
 
 
-def _es_stub_lanzado(path: Path) -> bool:
-    """El `.delivery` de lanzamiento (sin commit) no es una entrega: RECIBO-LANZADO."""
+def _es_stub_sin_entrega(path: Path) -> bool:
+    """Recibo sin commit de un pedido que nunca entregó: se retira como `abort`."""
     if not path.exists():
         return False
     data = json.loads(path.read_text())
-    return data.get("status") == "lanzado" and not data.get("commit")
+    return data.get("status") in ("lanzado", "encolado", "bloqueado", "sin_entrega") \
+        and not data.get("commit")
+
+
+def retirar_restos(project: str, entry: dict, tip: str | None, extra: str | None = None,
+                   retirar=_retirar_worktree) -> None:
+    """Único retiro de worktree, preview extra y rama: lo comparten `descartar` y `reap`.
+
+    Cada llamador declara el chokepoint de retiro: `descartar` lo nombra y el
+    candado MCP-HUERFANOS comprueba que el retiro pasa por él.
+    """
+    retirar(project, entry["directory"], forzado=True)
+    if extra is not None:
+        retirar(project, extra, forzado=True)
+    branch_ref = f"refs/heads/{entry['branch']}"
+    present = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref],
+                             capture_output=True, text=True)
+    if tip is not None and present.returncode == 0:
+        git(project, "update-ref", "-d", branch_ref, tip)
+
+
+def retirar_no_finales(root: str, ticket: str, motivo: str, db_path: str) -> dict:
+    """Un `dropped`/`deferred` retira los pedidos no finales del ticket; las entregas siguen."""
+    if not motivo or not motivo.strip():
+        raise ValueError("retirar los pedidos de un ticket exige un motivo")
+    import inbox
+    from .nucleo import FINAL, launch_records, recibos
+    estados = {pid: datos.get("status") for pid, datos, _ in recibos(root)}
+    retirados, conservados = [], []
+    for entry in launch_records(root):
+        if entry.get("ticket") != ticket or not entry.get("id"):
+            continue
+        pid = entry["id"]
+        sit = estados.get(pid)
+        if sit in FINAL or (sit is not None and sit not in
+                            ("encolado", "lanzado", "bloqueado", "sin_entrega")):
+            conservados.append(pid)
+            continue
+        descartar(root, pid, motivo, db_path)
+        retirados.append(pid)
+    return {"ticket": ticket, "retirados": retirados, "conservados": conservados,
+            "aviso": f"; conservado {', '.join(conservados)} (entrega con PR)" if conservados else ""}
 
 
 def descartar(root: str, request_id: str, motivo: str, db_path: str, detener: bool = False) -> dict:
@@ -697,7 +738,7 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str, detener: bo
                 raise
             return _descartar_pendiente(root, request_id, motivo)
         path = receipt(root, request_id)
-        if _es_stub_lanzado(path):
+        if _es_stub_sin_entrega(path):
             # Stub sin commit: se retira bajo el candado para que `abort` lo vea
             # como pedido sin recibo (abort rechaza cualquier `.delivery` presente).
             path.unlink()
@@ -759,14 +800,7 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str, detener: bo
     if data.get("preview"):
         import preview_process
         preview_process.stop(data["preview"])
-    _retirar_worktree(project, directory, forzado=True)
-    if extra is not None:
-        _retirar_worktree(project, extra, forzado=True)
-    branch_ref = f"refs/heads/{entry['branch']}"
-    present = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref],
-                             capture_output=True, text=True)
-    if present.returncode == 0:
-        git(project, "update-ref", "-d", branch_ref, tip)
+    retirar_restos(project, entry, tip, extra=extra, retirar=_retirar_worktree)
     return _sin_vivos(root, entry, _transicionar(root, request_id, "descartado", _esperado=data,
                       motivo=motivo.strip(),
                       fecha=datetime.now().astimezone().isoformat(timespec="seconds")))

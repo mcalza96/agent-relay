@@ -28,6 +28,7 @@ import procesos  # noqa: E402
 import roles  # noqa: E402
 import ruteo  # noqa: E402
 import umbrales  # noqa: E402
+from core import main as refmain  # noqa: E402
 from dw import nucleo as dw_nucleo  # noqa: E402
 
 BLOQUEO_LOG = ".wake-bloqueos.log"
@@ -894,6 +895,16 @@ def ciclo_incremental(repo: str, root: str, correr, candidatas_fn,
         correr()
     finally:
         barrido.CANDIDATAS_REAP.pop(root, None)
+    # Un solo enganche del barrido genérico: el reap usa su `--older-than` de
+    # siempre y conserva las entregas (regla 12). Ningún umbral nuevo.
+    try:
+        from sweep import stale_worktrees
+        for linea in stale_worktrees.reap(repo, refmain.NOMBRE, stale_worktrees.in_use(),
+                                          stale_worktrees.OLDER_POR_DEFECTO,
+                                          now=ahora_s, dry=en_seco):
+            log(root, "worktrees", linea)
+    except Exception as exc:
+        log(root, "worktrees", f"reap falló: {exc}")
     duracion = time.monotonic() - t0
     if not en_seco:
         todos = _cursor_leer(root)
