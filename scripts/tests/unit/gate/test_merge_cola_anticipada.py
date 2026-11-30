@@ -6,7 +6,9 @@ Un test por cada criterio §1–4 del ticket, cada uno en rojo sobre main
 `fila_merge.armar_cadena` y `cierre.mergear_cadena`.
 """
 import contextlib
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from dw import cierre as dw_cierre, fila_merge  # noqa: E402
@@ -177,6 +179,95 @@ class CadenaEstructuraTest(unittest.TestCase):
             if evento[0] in ("fusion", "puerta"):
                 self.assertFalse(any(a < i < b for a, b in zip(dentro, fuera)),
                                  f"{evento} dentro del candado")
+
+
+class ColaTresMergesTest(unittest.TestCase):
+    """Integración: tres pedidos de merge reales por `gate_cola`, tres suites.
+
+    Reales son la cola, `continuar_merge`, `close._ejecutar_merge` y
+    `mergear_cadena`; dobles, el gate (contador de suites) y el git (fusión,
+    main y empuje). La F se lee de la fila que va delante, como en producción.
+    """
+
+    def setUp(self):
+        temporal = tempfile.TemporaryDirectory(prefix="cola-tres-")
+        self.addCleanup(temporal.cleanup)
+        base = Path(temporal.name)
+        self.project = base / "app"
+        self.project.mkdir()
+        self.gestion = base / "gestion"
+        self.gestion.mkdir()
+        self.root = self.gestion / "inbox"
+        (self.root / ".lanzar").mkdir(parents=True)
+        (self.project / ".scrum.toml").write_text(
+            f'gestion = "{self.gestion}"\ngate = "doble"\n', encoding="utf-8")
+        self.main, self.fusiones, self.suites, self.empujes = "M0", [], [], []
+
+        def fusion(project, base, head, number, vista):
+            self.fusiones.append((base, head, number))
+            return f"F{number}({base}+{head})"
+
+        def puerta(project, fusion_sha, *, ticket=None, pr=None, gate_base=None, **kw):
+            self.suites.append(fusion_sha)
+
+        def empujar(project, fusion_sha, base):
+            self.empujes.append((fusion_sha, base))
+            self.main = fusion_sha
+
+        @contextlib.contextmanager
+        def candado(project):
+            yield
+
+        def traer_main(project):
+            return self.main
+
+        def vista_pr(project, number):
+            return {"state": "OPEN", "headRefOid": HEADS[number]}
+
+        def mergear(root, request_id, pr, **kw):
+            pedido = kw["_pedido"]
+            return dw_cierre._ejecutar_merge(
+                str(self.project), pr, pedido["sha"], ticket=f"T-{pr}",
+                _pedido=pedido, vista=vista_pr(str(self.project), pr))
+
+        parches = [
+            mock.patch.object(gate_cola, "_despertar", lambda g: None),
+            mock.patch.object(gate_cola, "_avisar", lambda *a, **k: None),
+            mock.patch.object(gate_cola, "_concurrencia", return_value=2),
+            mock.patch.object(dw_cierre, "mergear", side_effect=mergear),
+            mock.patch.object(dw_cierre, "_candados_borrados", return_value=None),
+            mock.patch.object(dw_cierre, "_exigir_frontera", return_value=None),
+            mock.patch.object(dw_cierre, "gate", side_effect=puerta),
+            mock.patch.object(dw_cierre.pr_mergeada, "_vista_pr", side_effect=vista_pr),
+            mock.patch.object(fila_merge, "fusion", side_effect=fusion),
+            mock.patch.object(fila_merge, "traer_main", side_effect=traer_main),
+            mock.patch.object(fila_merge, "empujar", side_effect=empujar),
+            mock.patch.object(fila_merge, "candado", side_effect=candado),
+            mock.patch.object(fila_merge, "confirmar", return_value=None),
+        ]
+        for parche in parches:
+            parche.start()
+            self.addCleanup(parche.stop)
+
+    def test_tres_pedidos_pasan_por_la_cola_con_tres_suites_y_cada_f_sobre_la_anterior(self):
+        pedidos = [gate_cola.encolar(
+            str(self.project), sha=HEADS[n], tipo="merge", pr=n, ticket=f"T-{n}",
+            root=str(self.root), db_path="", head=HEADS[n], merge_auto=False,
+            origen={"request_id": f"r{n}", "pr": n}) for n in (1, 2, 3)]
+        for pedido in pedidos:
+            estado, detalle = gate_cola._ejecutar(pedido)
+            self.assertEqual(estado, "ok", detalle)
+            gate_cola._terminar(str(self.gestion), pedido["id"], estado)  # turno del drenador
+
+        self.assertEqual(len(self.suites), 3)  # exactamente 3 suites, ninguna repetida
+        self.assertEqual(len(set(self.suites)), 3)
+        esperadas = ["F1(M0+h1)", "F2(F1(M0+h1)+h2)", "F3(F2(F1(M0+h1)+h2)+h3)"]
+        self.assertEqual([b for b, _, _ in self.fusiones], ["M0", esperadas[0], esperadas[1]])
+        self.assertEqual(self.suites, esperadas)
+        filas = {p["id"]: p for p in gate_cola._leer(str(self.gestion))}
+        self.assertEqual([filas[p["id"]]["fusion"] for p in pedidos], esperadas)
+        self.assertEqual([f for f, _ in self.empujes], esperadas)  # empuje en orden
+        self.assertEqual(self.main, esperadas[-1])
 
 
 if __name__ == "__main__":
