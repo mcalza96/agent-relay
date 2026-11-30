@@ -514,7 +514,8 @@ def _cerrar_merge_linea(root: str, name: str, entradas: list, result: dict,
                f"{'; sin integrar: ' + ', '.join(result['sin_integrar']) if result['sin_integrar'] else ''}"
                f"{tras}. "
                f"{'Candados-ok: ' + candados_ok.strip() + '. ' if (candados_ok or '').strip() else ''}"
-               f"{aviso}El tablero deriva el estado de los recibos."), pm=pm)
+               f"{aviso}El tablero deriva el estado de los recibos."), pm=pm,
+                 **ruteo.hecho_merge(pr, (entradas[0][1] or {}).get("pr_head"), "ok"))
     return result
 
 
@@ -569,7 +570,8 @@ def _cerrar_merge_pedido(root: str, request_id: str, entry: dict, data: dict,
                f"[encargo] {entry['id'].split('--')[0]} integrado: PR #{number} mergeado en main {sha[:12]} "
                f"(pedido {request_id}); preview apagado, worktree y rama retirados, despliegue {despliegue}. "
                f"{'Candados-ok: ' + candados_ok.strip() + '. ' if (candados_ok or '').strip() else ''}"
-               f"{aviso}El tablero deriva el estado de los recibos."), pm=pm)
+               f"{aviso}El tablero deriva el estado de los recibos."), pm=pm,
+                 **ruteo.hecho_merge(number, data.get("pr_head"), "ok"))
     return result
 
 

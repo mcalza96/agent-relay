@@ -368,10 +368,18 @@ def _avisar(root: str, pedido: dict, estado: str, sha: str,
     destinos = [pedido.get("quien"), roles.po(root) if pedido.get("tipo") == "merge" else None]
     destinos = list(dict.fromkeys(d for d in destinos if d))
     resultado = None
+    clave = (ruteo.hecho_merge(pedido["pr"], pedido["head"], "ok")
+             if pedido.get("tipo") == "merge" and estado == "ok" and pedido.get("head") else None)
     for buzon in destinos:
         try:
             clase = "estado" if pedido.get("tipo") == "merge" and buzon == roles.po(root) else "resultado" if pedido.get("tipo") == "entrega" else "tecnico"
-            resultado = ruteo.enviar(root, clase, "gate-cola", texto, pm=pedido.get("quien") if clase != "estado" else None, ticket=pedido.get("id"), pr=pedido.get("pr"), objeto=pedido.get("ticket") or pedido.get("id"), head=pedido.get("sha")) or resultado
+            comun = clave if clase != "estado" else None
+            resultado = ruteo.enviar(
+                root, clase, "gate-cola", texto,
+                pm=pedido.get("quien") if clase != "estado" else None,
+                ticket=pedido.get("id"), pr=pedido.get("pr"),
+                **(comun or dict(objeto=pedido.get("ticket") or pedido.get("id"),
+                                 head=pedido.get("sha")))) or resultado
         except Exception as exc:
             print(f"aviso: no se pudo avisar a {buzon} del gate {pedido['id']}: {exc}", file=sys.stderr)
     return resultado

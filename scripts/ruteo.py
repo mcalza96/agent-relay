@@ -202,16 +202,23 @@ def _destinos(root: str, clase: str, *, ticket: str | None,
     return [b for b in [roles.buzon_de_rol(rol, root)] if b]
 
 
+def hecho_merge(pr: int, head: str, desenlace: str) -> dict:
+    """La única forma de armar la clave de un merge para `enviar`."""
+    return {"hecho": "merge", "objeto": f"PR {pr}", "head": f"{head} · {desenlace}"}
+
+
 def enviar(root: str, clase: str, remitente: str, texto: str, *,
            ticket: str | None = None, pr: int | None = None,
            pm: str | None = None, objeto: str | None = None,
-           head: str | None = None) -> str | None:
+           head: str | None = None, hecho: str | None = None) -> str | None:
     """Única entrada: resuelve destino, marca la clase y envía por `inbox.send`.
 
     Sin destinatario resoluble no descarta: va al asistente del dueño y el texto
     lo dice. Un hecho que toca dos roles en el mismo buzón escribe una sola fila.
-    Con `objeto` y `head`, la clave (clase, objeto, head) hace el envío idempotente
-    y un head nuevo reemplaza la fila sin leer anterior.
+    Con `hecho`, `objeto` y `head`, la clave es `(hecho, objeto, head, buzon)` y
+    la columna `clase` del índice guarda el hecho: emisores y clases distintos
+    del mismo hecho se ven entre sí. Sin `hecho`, la clave sigue siendo la de
+    hoy. Un head nuevo reemplaza la fila sin leer anterior.
     """
     validar_clase(clase)
     if modo_de(clase) == "consultable":
@@ -230,16 +237,17 @@ def enviar(root: str, clase: str, remitente: str, texto: str, *,
         texto = f"{texto} (sin destinatario para {clase}; se envía por al-dueno)"
     destinos = list(dict.fromkeys(destinos))
     con_clave = objeto is not None and head is not None
+    clave = hecho if hecho is not None else clase
     if con_clave:
         objeto, head = str(objeto), str(head)
         hechos = _leer_hechos(root)
         enviados_ya = {(f.get("clase"), f.get("objeto"), f.get("head"), f.get("buzon"))
                        for f in hechos}
-        restantes = [b for b in destinos if (clase, objeto, head, b) not in enviados_ya]
+        restantes = [b for b in destinos if (clave, objeto, head, b) not in enviados_ya]
         if not restantes:
             return next((f.get("mid") for f in hechos
                          if (f.get("clase"), f.get("objeto"), f.get("head"))
-                         == (clase, objeto, head) and f.get("buzon") in destinos), None)
+                         == (clave, objeto, head) and f.get("buzon") in destinos), None)
         destinos = restantes
     marcado = f"{texto} {{clase:{clase}}}"
     import inbox
@@ -253,13 +261,13 @@ def enviar(root: str, clase: str, remitente: str, texto: str, *,
         mid = mid or enviado
     if con_clave and mid:
         def cambio(filas: list[dict]) -> list[dict]:
-            viejas = [f for f in filas if f.get("clase") == clase
+            viejas = [f for f in filas if f.get("clase") == clave
                       and f.get("objeto") == objeto and f.get("buzon") in destinos
                       and f.get("head") != head]
             for anterior in viejas:
                 _reemplazar(root, anterior, mids[anterior["buzon"]])
             return [f for f in filas if f not in viejas] + [
-                {"clase": clase, "objeto": objeto, "head": head,
+                {"clase": clave, "objeto": objeto, "head": head,
                  "mid": mids[buzon], "buzon": buzon} for buzon in destinos]
         _escribir_hechos(root, cambio)
     return mid

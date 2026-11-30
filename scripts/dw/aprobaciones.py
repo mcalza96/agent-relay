@@ -210,9 +210,9 @@ def alarma_merge_rojo(root: str, pedido: dict, estado: str, detalle: str | None)
     """Un merge rojo, tope o error avisa una vez por hecho, desde un solo punto.
 
     Reemplaza al viejo `[bloqueo]` de `_ejecutar_merge`: tolera head nulo, dice
-    el origen del merge y elige el destino con la tabla de `ruteo`. La clave de
-    UN-MENSAJE-POR-HECHO guarda `merge-rojo`, la PR y el head más la primera
-    línea del detalle, así dos rojos iguales dejan una sola fila sin leer.
+    el origen del merge y elige el destino con la tabla de `ruteo`. Su clave es
+    la común de `hecho_merge`: dos rojos iguales dejan una sola fila y el ok de
+    otro emisor reemplaza la que siga sin leer.
     """
     import ruteo
     datos = pedido or {}
@@ -221,9 +221,9 @@ def alarma_merge_rojo(root: str, pedido: dict, estado: str, detalle: str | None)
     head = datos.get("head") or datos.get("sha") or "head sin fijar"
     lineas = str(detalle or "").strip().splitlines()
     primera = lineas[0] if lineas else "falló sin detalle"
-    objeto, hecho_head = f"PR {pr}", f"{head} · {primera}"
-    if any(f.get("clase") == "merge-rojo" and f.get("objeto") == objeto
-           and f.get("head") == hecho_head for f in ruteo._leer_hechos(root)):
+    clave = ruteo.hecho_merge(pr, head, primera)
+    if any(f.get("clase") == clave["hecho"] and f.get("objeto") == clave["objeto"]
+           and f.get("head") == clave["head"] for f in ruteo._leer_hechos(root)):
         return None
     origen = "merge_auto" if datos.get("merge_auto") else "mergear"
     texto = (f"[bloqueo] merge del PR #{pr} sobre {head}: {primera}. "
@@ -234,17 +234,14 @@ def alarma_merge_rojo(root: str, pedido: dict, estado: str, detalle: str | None)
     con_autorizacion = bool(re.search(r"candados?|frontera", primera, re.IGNORECASE))
     if con_autorizacion:
         mid = ruteo.enviar(root, "autorizacion", "mergear", texto,
-                           pr=pr, ticket=datos.get("id"))
+                           pr=pr, ticket=datos.get("id"), **clave)
         texto += (f' Pide autorización con `mergear --pr {pr} --candados-ok "<motivo>"`'
                   f' ({mid or "sin id de autorización"}).')
     ruteo.enviar(root, "tecnico", "mergear", texto, pr=pr, pm=pm,
-                 ticket=datos.get("id"))
+                 ticket=datos.get("id"), **clave)
     if not con_autorizacion:
         ruteo.enviar(root, "estado", "mergear", texto, pr=pr,
                      ticket=datos.get("id"))
-    ruteo._escribir_hechos(
-        root, lambda filas: filas + [{"clase": "merge-rojo", "objeto": objeto,
-                                     "head": hecho_head}])
     return texto
 
 
