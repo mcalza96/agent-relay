@@ -24,6 +24,7 @@ from core import paths as _paths  # rutas del paquete movido
 sys.path.insert(0, str(_paths.SCRIPTS))
 import consumidor  # noqa: E402
 import despertar_nucleo as nucleo  # noqa: E402
+import estado_avisos  # noqa: E402 -- CHECK-PARADO: reloj del check en el despertar
 import harness as puerto  # noqa: E402
 import costo_fondo  # noqa: E402
 import inbox  # noqa: E402
@@ -553,6 +554,13 @@ def despertar(root: str, buzon: str, crear=None) -> tuple[int, str | None]:
     para los dobles de los tests (igual que el `run` de cada driver).
     """
     t0 = costo_fondo.ahora_ms()
+    # CHECK-PARADO: el reloj del check corre en el despertar por evento, no en
+    # `_barrer` (que dependía de que alguien corriera `inbox check`). Un fallo
+    # del reloj no impide despertar al buzón.
+    try:
+        estado_avisos.reloj(root)
+    except (Exception, SystemExit):
+        costo_fondo.anotar("sweep", root, t0, "error")
     try:
         return _despertar(root, buzon, t0, crear)
     except Exception:

@@ -719,7 +719,7 @@ def verificar_harnesses(repo: str, *, correr=None, humo=None, crear=None,
 
 # La cadencia del check y el archivo la imponía el barrido del adapter; vive aquí
 # desde que el barrido lo corre todo el núcleo (WAKE-ADAPTER-FINO P1).
-BARRIDO_MARCA = ".barrido-check"
+BARRIDO_MARCA = estado_avisos.MARCA_CHECK
 # PULSO-RELOJES: la cadencia vive en `umbrales.POR_DEFECTO`, que es el único
 # registro (`umbrales.RELOJES` son sus claves de intervalo).
 
@@ -729,32 +729,37 @@ def check_y_archivar(repo: str, root: str) -> list[str]:
     if not os.path.isdir(root):  # dobles de test y buzones mudos: sin marca ni efectos
         return []
     t0 = costo_fondo.ahora_ms()
-    marca = os.path.join(root, BARRIDO_MARCA)
     try:
-        if time.time() - os.path.getmtime(marca) < umbrales.POR_DEFECTO["kick_intervalo_s"]:
+        if time.time() - os.path.getmtime(os.path.join(root, BARRIDO_MARCA)) < umbrales.POR_DEFECTO["kick_intervalo_s"]:
             costo_fondo.anotar("sweep", root, t0, "omitido: barrido reciente")
             return []
     except OSError:
         pass
     try:
-        open(marca, "w").close()
-    except OSError:
-        pass
-    try:
-        inbox.main(["check", root, "--sin-barrido"])
-    except (Exception, SystemExit) as exc:
-        print(f"inbox check: {exc}", file=sys.stderr)
-    salidas: list[str] = []
-    try:
-        for linea in archivar.archive(repo, tables=True):
-            wake_nucleo.log(root, "archivo", linea)
-            salidas.append(linea)
+        salidas = estado_avisos.hacer_check(repo, root)
     except (Exception, SystemExit):
         costo_fondo.anotar("sweep", root, t0, "error")
         raise
+    for linea in salidas:
+        wake_nucleo.log(root, "archivo", linea)
     costo_fondo.anotar("sweep", root, t0, "hizo")
     marcar_barrido(repo)
     return salidas
+
+
+def reloj_check(repo: str, root: str, *, ahora=None) -> list[str]:
+    """El reloj del check, llamado por un evento (no por `_barrer`).
+
+    La cadencia y el aviso viven en `estado_avisos.reloj`; aquí se inyecta la
+    única vía de check (`check_y_archivar`) y se deja el error en `costo_fondo`
+    sin tumbar al evento que llamó.
+    """
+    t0 = costo_fondo.ahora_ms()
+    try:
+        return estado_avisos.reloj(root, repo, checar=check_y_archivar, ahora=ahora)
+    except (Exception, SystemExit):
+        costo_fondo.anotar("sweep", root, t0, "error")
+        raise
 
 
 BARRIDO_LOCK = ".barrido.lock"
@@ -814,18 +819,26 @@ def _barrer(repo: str, root: str, *, ahora=None, tabla=None, leer=None, send=Non
             continue
         por_harness.setdefault(nombre, []).append(pm)
 
-    salidas = _sincronizar_skill(root, repo, casa=casa) + verificar_harnesses(repo)  # una vez por pasada
-    for nombre, buzones in sorted(por_harness.items()):
-        h = (modulo := harness.cargar(adapters, nombre)).crear(root)
-        salidas.extend(servicio_fresco.revision_servicio(root, nombre, modulo, h, ahora=ahora, tabla=tabla, leer=leer, enviar=send, casa=casa))
-        propios = getattr(modulo, "_propios_barrido", lambda _repo: ())(repo)
-        vigilar.ciclo(h, root, propios=propios)
-    motor.despertar(root)
-    salidas.extend(f"restos: {r}" for r in _avisar_restos(root, repo))
-    # GESTION-COMMITEADA: al final de la pasada, después de todos los escritos.
-    salidas.extend(_commitear_pendiente(repo))
-    salidas.extend(check_y_archivar(repo, root))
-    salidas.extend(f"estado: alarma {cl}" for cl in estado_avisos.revisar_alarma(root))
+    salidas: list[str] = []
+    try:
+        salidas.extend(_sincronizar_skill(root, repo, casa=casa) + verificar_harnesses(repo))  # una vez por pasada
+        for nombre, buzones in sorted(por_harness.items()):
+            h = (modulo := harness.cargar(adapters, nombre)).crear(root)
+            salidas.extend(servicio_fresco.revision_servicio(root, nombre, modulo, h, ahora=ahora, tabla=tabla, leer=leer, enviar=send, casa=casa))
+            propios = getattr(modulo, "_propios_barrido", lambda _repo: ())(repo)
+            vigilar.ciclo(h, root, propios=propios)
+        motor.despertar(root)
+        salidas.extend(f"restos: {r}" for r in _avisar_restos(root, repo))
+        # GESTION-COMMITEADA: al final de la pasada, después de todos los escritos.
+        salidas.extend(_commitear_pendiente(repo))
+    finally:
+        # CHECK-PARADO: una excepción de una etapa previa no salta el check ni
+        # la alarma de estado; el error original sigue propagándose.
+        try:
+            salidas.extend(check_y_archivar(repo, root))
+            salidas.extend(f"estado: alarma {cl}" for cl in estado_avisos.revisar_alarma(root))
+        except (Exception, SystemExit):
+            pass  # el check ya dejó su error en costo_fondo; no tapa al original
     return salidas
 
 
