@@ -6,13 +6,9 @@ Un test por cada criterio §1–4 del ticket, cada uno en rojo sobre main
 `fila_merge.armar_cadena` y `cierre.mergear_cadena`.
 """
 import contextlib
-import sys
 import unittest
-from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dw import cierre as dw_cierre, fila_merge  # noqa: E402
 import gate_cola  # noqa: E402
 

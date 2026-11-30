@@ -166,12 +166,9 @@ def _reclamar(gestion: str) -> dict | None:
     """El primer encolado por prioridad pasa a corriendo (atomico)."""
     with _bloqueo(gestion):
         pedidos = _leer(gestion)
-        # MERGE-COLA-ANTICIPADA: los merges corren en paralelo hasta el tope
-        # (sus suites prueban F_1..F_n); el orden lo impone el empuje, no el reclamo.
-        merges = sum(1 for p in pedidos if p.get("estado") == "corriendo" and p.get("tipo") == "merge")
-        tope = _concurrencia()
-        vivos = sorted((p for p in pedidos if p.get("estado") == "encolado"
-                        and not (p.get("tipo") == "merge" and merges >= tope)), key=_orden)
+        # MERGE-COLA-ANTICIPADA: merges en paralelo hasta el tope; el empuje impone el orden.
+        libres = _concurrencia() - sum(1 for p in pedidos if p.get("estado") == "corriendo" and p.get("tipo") == "merge")
+        vivos = sorted((p for p in pedidos if p.get("estado") == "encolado" and (p.get("tipo") != "merge" or libres > 0)), key=_orden)
         if not vivos: return None
         elegido = vivos[0]
         elegido.update(estado="corriendo", drenador=os.getpid())  # RELEVO-DRENADOR
