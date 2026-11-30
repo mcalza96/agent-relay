@@ -22,6 +22,9 @@ PROMPT = RAIZ / "templates" / "PROMPT.md"
 PROMPTS = RAIZ / "references" / "prompts.md"
 SKILL = RAIZ / "SKILL.md"
 GUARD = RAIZ / "adapters" / "lib" / "shell_guard.js"
+REGLA_ROJA = ("Un test nuevo debe fallar en main con una aserción sobre el resultado esperado, "
+              "no con una excepción ni con un error de import. Si el bug es justo una excepción, "
+              "el test la captura y verifica el resultado que debería haber.")
 
 
 class PromptSinTableroTest(unittest.TestCase):
@@ -42,6 +45,19 @@ class PromptSinTableroTest(unittest.TestCase):
         self.assertIn("editar `STATUS.md`: el tablero se deriva de tu entrega", prohibido)
         for paso in ("scripts/relay.py dev_worktree entregar", "gate_pedido", "no esperes el gate", "D-26b"):
             self.assertIn(paso, texto)
+
+    def test_candado_5_prompt_canonico_dice_como_debe_fallar_el_test_rojo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            raiz = Path(tmp)
+            gestion = raiz / "gestion"
+            (gestion / "epic-Q" / "tickets").mkdir(parents=True)
+            ruta = Path(lanzar._prompt_canonico(str(raiz), str(gestion), "QQ-1", ["scripts/a.py"]))
+            canonico = ruta.read_text(encoding="utf-8")
+        for fuente, contenido in (("plantilla", PROMPT.read_text(encoding="utf-8")),
+                                  ("canonico", canonico)):
+            with self.subTest(fuente=fuente):
+                self.assertIn(REGLA_ROJA, contenido)
+                self.assertIn("no con una excepción ni con un error de import", contenido)
 
 
 class TextosDelDevTest(unittest.TestCase):

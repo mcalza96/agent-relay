@@ -692,7 +692,7 @@ def _prompt_canonico(root: str, gestion_dir: str, ticket: str, archivos: list) -
         "3. Entrega (D-26b): corre los tests de lo que tocaste; haz commit de tus archivos; nombra cada ruta fuera de Files en `## Decisiones fuera del ticket` con una línea de porqué; "
         f"escribe {ruta_reporte} citando el SHA (`git rev-parse HEAD`); regístralo con "
         f"`python3 {os.path.abspath(str(_paths.ruta_vieja('relay')))} dev_worktree entregar`. "
-        "Sin el SHA la entrega no vale.\n"
+        "Sin el SHA la entrega no vale. Un test nuevo debe fallar en main con una aserción sobre el resultado esperado, no con una excepción ni con un error de import. Si el bug es justo una excepción, el test la captura y verifica el resultado que debería haber.\n"
         "4. Prohibido: push, PR, merge o preview; publicar; cambiar modelo o configuración; "
         "editar `STATUS.md`: el tablero se deriva de tu entrega; leer sets ocultos. "
         "Lo que necesite sesión va en `## Qué mirar con sesión` del reporte.\n"
