@@ -45,6 +45,7 @@ import wake_nucleo
 LINEA_ABANDONADA_DIAS = 3
 
 _RESTOS_AVISO = ".barrido-restos"
+_CHECKOUT_AVISO = ".barrido-checkout"  # CHECKOUT-TRABADO-AVISA: marca propia del aviso de checkout trabado
 
 # --- VIGIA-MEMORIA (decision del dueno 18:4x): UNA muestra por pasada -------
 # El hilo lo abre y lo cierra `gate_cola.drenar`; aqui solo vive la muestra:
@@ -497,6 +498,35 @@ def items_nuevos(vistos: dict, buzon: str, claves: list[str]) -> list[str]:
     return nuevos
 
 
+def _avisar_nuevos(root: str, marca: str, claves: list[str], mensaje) -> list[str]:
+    """Dedup por buzón con `items_nuevos` y marca en `root`; avisa solo lo nuevo.
+
+    `mensaje(nuevos)` arma el texto; retorna los ítems nuevos. Con `claves` vacía
+    la marca se borra: el estado siguiente vuelve a contar como nuevo.
+    """
+    ruta = os.path.join(root, marca)
+    vistos: dict = {}
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            datos = json.loads(f.read())
+        if isinstance(datos, dict):
+            vistos = datos
+    except (OSError, ValueError):
+        pass
+    nuevos = items_nuevos(vistos, roles.po(root), claves)
+    try:
+        if claves:
+            with open(ruta, "w", encoding="utf-8") as f:
+                json.dump(vistos, f)
+        elif os.path.isfile(ruta):
+            os.remove(ruta)
+    except OSError:
+        pass
+    if nuevos:
+        ruteo.enviar(root, "decision", "barrido", mensaje(nuevos))
+    return nuevos
+
+
 
 
 
@@ -565,30 +595,10 @@ def linea_aviso_pr(entry: dict, data: dict, *, firmas: list[str], reporte: Path 
 def _avisar_restos(root: str, repo: str) -> list[str]:
     """Avisa al PO solo de los restos nuevos (dedup por buzón, `items_nuevos`)."""
     restos = restos_de_lineas(root, repo)
-    marca = os.path.join(root, _RESTOS_AVISO)
-    buzon = roles.po(root)
-    vistos: dict = {}
-    try:
-        with open(marca, encoding="utf-8") as f:
-            datos = json.loads(f.read())
-        if isinstance(datos, dict):
-            vistos = datos
-    except (OSError, ValueError):
-        pass
-    nuevos = items_nuevos(vistos, buzon, restos)
-    try:
-        if restos:
-            with open(marca, "w", encoding="utf-8") as f:
-                json.dump(vistos, f)
-        elif os.path.isfile(marca):
-            os.remove(marca)
-    except OSError:
-        pass
-    if not nuevos:
-        return []
-    texto = ("[encargo] restos del ciclo de lineas (requieren decisión):\n"
-             + "\n".join(f"- {r}" for r in nuevos))
-    ruteo.enviar(root, "decision", "barrido", texto)
+    _avisar_nuevos(
+        root, _RESTOS_AVISO, restos,
+        lambda nuevos: "[encargo] restos del ciclo de lineas (requieren decisión):\n"
+        + "\n".join(f"- {r}" for r in nuevos))
     return restos
 
 
@@ -597,21 +607,44 @@ def _avanzar_checkout_registrado(repo: str, casa: str | None = None) -> list[str
 
     Llama al mismo punto que `mergear`/`cerrar` (`dw.nucleo._traer_main`,
     fetch + `_avanzar_main`): avance directo, sin reescribir historia. Con
-    cambios con seguimiento o main divergente `_avanzar_main` se niega; aquí
-    eso se convierte en un aviso para el log/panel, nunca en un mensaje a
-    buzones ni en una excepción que tumbe el barrido.
+    cambios con seguimiento o main divergente `_avanzar_main` se niega: la
+    negativa sigue en el log y además entrega un ítem al mismo dedup de los
+    restos. Nunca una excepción que tumbe el barrido ni un toque al checkout.
     """
     if not repo:
         return []
-    registrados = {os.path.realpath(r) for r in proyectos.leer(casa=casa)}
-    if os.path.realpath(os.path.abspath(repo)) not in registrados:
+    regs = proyectos.leer(casa=casa)
+    real = os.path.realpath(os.path.abspath(repo))
+    if real not in {os.path.realpath(r) for r in regs}:
         return []
+    gestion_de = next((datos.get("gestion") for r, datos in regs.items()
+                       if os.path.realpath(r) == real), None)
+    root = os.path.join(os.path.realpath(gestion_de), "inbox") if gestion_de else ""
+
+    def avisar(claves: list[str]) -> None:
+        if root and os.path.isdir(root):
+            _avisar_nuevos(root, _CHECKOUT_AVISO, claves, lambda nuevos: "\n".join(nuevos))
+
+    dw_nucleo = None
     try:
         from dw import nucleo as dw_nucleo
         dw_nucleo._traer_main(repo)
     except Exception as exc:
         detalle = str(exc).strip().splitlines()[0] if str(exc).strip() else "sin causa"
+        por_cambios = dw_nucleo is not None and isinstance(exc, dw_nucleo.CheckoutConCambios)
+        por_divergencia = "diverge" in detalle.lower()
+        if por_cambios or por_divergencia:
+            ruta = getattr(exc, "checkout", None) or repo
+            try:
+                atraso = int(dw_nucleo.git(repo, "rev-list", "--count", "HEAD..origin/main"))
+            except (AttributeError, TypeError, ValueError):
+                atraso = 0
+            avisar([f"[decisión] checkout {ruta} trabado: {detalle}, "
+                    f"{atraso} commits detrás de origin/main — "
+                    f"revisa los cambios rastreados de {ruta} (git diff / git diff --cached), "
+                    "respáldalos y sincroniza; nunca stash"])
         return [f"checkout-al-dia: {repo}: no se tocó ({detalle})"]
+    avisar([])  # al día: se borra la marca y el próximo bloqueo vuelve a avisar
     return []
 
 
