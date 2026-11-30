@@ -231,7 +231,7 @@ class MotorLectorUnicoTest(unittest.TestCase):
                 self.assertNotIn(sufijo, texto, f"{rel} lee {sufijo}")
 
     def test_grep_sin_status_de_recibo_fuera_del_lector(self):
-        lectores = (("messaging/mailbox.py", "pedido_abierto"), (script("wake_nucleo"), "estado_pedido"),
+        lectores = (("messaging/launch_queue.py", "pedido_abierto"), (script("wake_nucleo"), "estado_pedido"),
                     (script("status"), "estado_derivado"),
                     ("worktree/pr_watch.py", "pedidos_vivos_por_linea"),
                     (script("lanzables"), "_evaluar_con_indice"))

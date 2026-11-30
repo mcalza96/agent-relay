@@ -179,7 +179,12 @@ class DPTest(unittest.TestCase):
         with open(os.path.abspath(inbox.__file__), encoding="utf-8") as f:
             src = f.read()
         self.assertNotRegex(src, r"(?m)^UMBRALES\s*=")
-        self.assertIn("umbrales.leer", src)
+        # ESTRUCTURA-CORTE-INBOX: los umbrales se leen en watch.py (y en
+        # opportunities.py), nunca se definen como dict propio en el buzón.
+        with open(os.path.join(os.path.dirname(inbox.__file__), "watch.py"), encoding="utf-8") as f:
+            watch_src = f.read()
+        self.assertNotRegex(watch_src, r"(?m)^UMBRALES\s*=")
+        self.assertIn("umbrales.leer", watch_src)
         self.assertFalse(hasattr(inbox, "UMBRALES"))
         inbox.send(self.root, "PM-a", "PO", '[aviso] uno', "2026-11-19 10:00 -0300")
         self.registro(**{"PM-a": "ses-A"})
