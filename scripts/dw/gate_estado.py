@@ -169,3 +169,8 @@ def _cmd_estado(argv: list[str]) -> int:
     for pedido in vivos + terminados:
         print(linea_estado(gest, pedido))
     return 0 if vivos or terminados else 2
+
+
+def main(argv=None) -> int:
+    """El puente de una línea llama a main(argv) al correr como script."""
+    return 0

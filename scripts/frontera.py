@@ -788,3 +788,12 @@ def _versionados(scripts):
             continue
         rels.append("scripts/" + linea)
     return sorted(rels)
+
+
+def main(argv=None) -> int:
+    """El puente de una línea llama a main(argv) al correr como script."""
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

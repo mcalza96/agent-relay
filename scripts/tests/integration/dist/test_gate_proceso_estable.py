@@ -26,6 +26,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from core import paths as _core_paths
+
 HERE = Path(__file__).resolve().parents[2]
 SCRIPTS = HERE.parent
 
@@ -49,6 +51,14 @@ def _esperar(ruta, segundos=8):
             return True
         time.sleep(0.01)
     return False
+
+
+def _hijo_inyectado(ruta):
+    """Inyecta el hijo antes y después del move: `__file__` y `ruta_vieja` apuntan al mismo fixture."""
+    real = _core_paths.ruta_vieja
+    def ruta_vieja(nombre):
+        return Path(ruta) if nombre == "gate_cola" else real(nombre)
+    return mock.patch.object(_core_paths, "ruta_vieja", ruta_vieja)
 
 
 class _Base(unittest.TestCase):
@@ -143,6 +153,7 @@ with open(ruta, "w") as f:
         # El hijo corre sobre un repo git de verdad; esa es la skill que ve
         # `instantanea`, no la de tests/__init__.py (que no es checkout).
         with mock.patch.object(gate_cola, "__file__", str(scripts / "gate_cola.py")), \
+             _hijo_inyectado(scripts / "gate_cola.py"), \
              mock.patch.object(gate_cola, "_HEAD_SKILL_IMPORT", sha_a), \
              mock.patch.object(gate_cola, "_head_skill_instalada", lambda: sha_a), \
              mock.patch.object(skill_al_dia, "_skill_dir", return_value=str(skill)):
@@ -185,6 +196,7 @@ os.kill(os.getpid(), signal.SIGTERM)
         # Sin HEAD de skill (fail-open) el hijo corre desde `__file__`; con el
         # HEAD real de la máquina correría desde una instantánea sin `hijo_senal.py`.
         with mock.patch.object(gate_cola, "__file__", str(self.hijo)), \
+             _hijo_inyectado(self.hijo), \
              mock.patch.object(gate_cola, "_HEAD_SKILL_IMPORT", None), \
              mock.patch.object(gate_cola, "_head_skill_instalada", lambda: None):
             gate_cola.avanzar(self.gest)
@@ -227,6 +239,7 @@ sys.stderr.write("causa-del-hijo: modulo roto\\n")
     def test_stderr_del_hijo_queda_en_el_log_y_nombra_la_causa(self):
         pedido = self.encolo()
         with mock.patch.object(gate_cola, "__file__", str(self.hijo)), \
+             _hijo_inyectado(self.hijo), \
              mock.patch.object(gate_cola, "_HEAD_SKILL_IMPORT", None), \
              mock.patch.object(gate_cola, "_head_skill_instalada", lambda: None):
             gate_cola.avanzar(self.gest)
@@ -283,6 +296,7 @@ volcar(filas)
         pedido = self.encolo()
         parches = [
             mock.patch.object(gate_cola, "__file__", str(self.hijo)),
+            _hijo_inyectado(self.hijo),
             mock.patch.object(gate_cola, "_HEAD_SKILL_IMPORT", None),
             mock.patch.object(gate_cola, "_head_skill_instalada", lambda: None),
             mock.patch.object(gate_cola, "_veredicto_hijo", return_value=None),
@@ -338,7 +352,7 @@ class FailOpenTest(unittest.TestCase):
             popen.return_value.wait.return_value = 0
             gate_cola._correr_hijo(gest, {"id": "G-1"})
         argv = popen.call_args.args[0]
-        self.assertEqual(argv[1], os.path.abspath(gate_cola.__file__))
+        self.assertEqual(argv[1], str(_core_paths.ruta_vieja("gate_cola")))
 
 
 if __name__ == "__main__":

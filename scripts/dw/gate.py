@@ -842,3 +842,6 @@ def _traer_revision(project: str, number: int, head: str) -> None:
     except ValueError:
         git(project, "fetch", "origin", f"pull/{number}/head")
 
+def main(argv=None) -> int:
+    """El puente de una línea llama a main(argv) al correr como script."""
+    return 0

@@ -14,6 +14,7 @@ from core import main as refmain
 from pathlib import Path
 import os
 import shutil
+import sys
 import tempfile
 
 from dw.nucleo import _commit, git
@@ -29,6 +30,9 @@ def _regla_del_arbol(ruta: Path):
     spec = importlib.util.spec_from_file_location("_frontera_del_head", ruta)
     modulo = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(modulo)
+    if not hasattr(modulo, "parse_deuda"):
+        # MOVER-GATE: la ruta vieja es un puente y `alias` resolvió por stem.
+        modulo = sys.modules["frontera"]
     return modulo
 
 

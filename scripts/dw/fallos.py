@@ -231,3 +231,8 @@ def conteo(resumen: dict | None) -> dict | None:
 def _fallos(resumen: dict | None) -> list | None:
     """Nombres del JUnit: único lector de fallos del gate."""
     return (resumen or {}).get("nombres") or None
+
+
+def main(argv=None) -> int:
+    """El puente de una línea llama a main(argv) al correr como script."""
+    return 0
