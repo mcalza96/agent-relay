@@ -15,6 +15,7 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from integracion import integracion
 from worktree_fixture import lento
 
 RAIZ = Path(__file__).resolve().parents[4]
@@ -41,6 +42,7 @@ def _correr_adapter(rutas, junit, raiz):
         cwd=str(raiz), capture_output=True, text=True, timeout=120, env=entorno)
 
 
+@integracion
 class RunnerHomonimosTest(unittest.TestCase):
     def _arbol(self, base):
         tests = base / "tests"
