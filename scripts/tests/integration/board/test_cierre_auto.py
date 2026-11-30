@@ -13,8 +13,6 @@ import unittest
 from integracion import salta_en_rapido
 
 HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, ".."))
-sys.path.insert(0, HERE)
 import repo_base  # noqa: E402
 import cierre_auto  # noqa: E402
 import inbox  # noqa: E402

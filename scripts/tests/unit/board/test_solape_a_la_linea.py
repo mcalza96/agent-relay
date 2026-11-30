@@ -12,7 +12,6 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, ".."))
 import inbox  # noqa: E402
 import lanzables  # noqa: E402
 

@@ -14,8 +14,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, ".."))
-sys.path.insert(0, HERE)
 import cierre_auto  # noqa: E402
 import inbox  # noqa: E402
 import lanzables  # noqa: E402
@@ -179,7 +177,7 @@ class EstadoDerivadoTest(unittest.TestCase):
         self.assertIn("entrega en origin/main", cambios[0])
 
     def test_punto_unico_ast_sin_escritura_de_derivados_fuera_de_status(self):
-        raiz = Path(HERE).parents[0]
+        raiz = Path(HERE).parents[2]
         modulos = list(raiz.glob("*.py")) + list(raiz.glob("dw/*.py"))
         self.assertGreater(len(modulos), 0)
         escriben = []
