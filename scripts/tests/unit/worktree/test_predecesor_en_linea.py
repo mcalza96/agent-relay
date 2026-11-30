@@ -13,6 +13,7 @@ from unittest import mock
 
 HERE = os.path.dirname(__file__)
 import inbox  # noqa: E402
+from messaging import opportunities  # noqa: E402 -- dueño de _linea_en_main tras R6
 from dw import entrega as dw_entrega  # noqa: E402
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
@@ -104,7 +105,11 @@ class PredecesorEnLineaTest(unittest.TestCase):
         self.recibo("PRED", "x", integrada=True)
         # Sin campo `status`: «cerrada» = head en main, lo decide el doble de
         # `_linea_en_main` (los unitarios no pueden lanzar git real).
-        with mock.patch.object(inbox, "_linea_en_main", return_value="a" * 40), \
+        cabeza = "a" * 40
+        # Tras R6 `_linea_activa` resuelve el predicado en `opportunities`
+        # (módulo dueño), no en la fachada: el mismo head debe morder en los dos.
+        with mock.patch.object(opportunities, "_linea_en_main", return_value=cabeza), \
+             mock.patch.object(inbox, "_linea_en_main", return_value=cabeza), \
              self.assertRaisesRegex(ValueError, "predecesor abierto PRED"):
             dw_entrega._exigir_predecesores_cerrados(self.gestion, self.entry("SUC", "x"))
 

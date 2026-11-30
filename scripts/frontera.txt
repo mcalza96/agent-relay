@@ -12,7 +12,6 @@ R5 scripts/worktree/close.py:966  # REFACTOR-NO-CRECE
 R5 scripts/worktree/delivery.py:419  # REFACTOR-NO-CRECE
 R5 scripts/worktree/register.py:955  # REFACTOR-NO-CRECE
 R5 scripts/gate/queue.py:917  # REFACTOR-NO-CRECE
-R5 scripts/messaging/mailbox.py:1651  # ESTRUCTURA-CORTE-DREAM-INBOX
 R5 scripts/launcher/launch.py:922  # REFACTOR-NO-CRECE
 T1 scripts/tests/test_dw_cierre.py::DevWorktreeCierreTest.test_cerrar_acepta_sha_ancestro_que_contiene_el_merge  # TESTS-TRINQUETE
 T1 scripts/tests/test_dw_cierre.py::DevWorktreeCierreTest.test_cerrar_rechaza_sha_que_no_contiene_la_entrega  # TESTS-TRINQUETE
