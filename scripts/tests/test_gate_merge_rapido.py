@@ -48,11 +48,17 @@ class _WorkerLinea:
     """Escribe en el log del worker la línea que el padre debe reenviar."""
 
     def __call__(self, argv, **kwargs):
-        indice = int(argv[-1])
+        # Dos layouts: con índice final (fix) o sin él (base f26a13fa). El junit
+        # es el arg que termina en .xml; el índice, el último arg totalmente
+        # numérico (0 si no hay). Así la base da rojo por aserción, no ValueError.
+        argumentos = [str(a) for a in argv]
+        junit = next(a for a in reversed(argumentos) if a.endswith(".xml"))
+        numericos = [a for a in argumentos if a.isdigit()]
+        indice = int(numericos[-1]) if numericos else 0
         kwargs["stdout"].write(
             f"[paralelo] worker {indice}: 1.250 s, suma de duraciones 0.500 s, 2 trabajos\n"
             .encode())
-        Path(argv[-2]).write_text(
+        Path(junit).write_text(
             '<testsuite tests="1" failures="0" errors="0" skipped="0">'
             '<testcase name="test_pasa" classname="m.Caso" time="0.500"/>'
             '</testsuite>', encoding="utf-8")
