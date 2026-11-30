@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from pathlib import Path
 
 # Una sola fila por clase: (rol, modo). `firma` se resuelve con `aprobaciones.politica`.
@@ -49,6 +50,15 @@ def validar_clase(clase: str) -> None:
 def modo_de(clase: str) -> str:
     validar_clase(clase)
     return TABLA[clase][1]
+
+
+def despierta_por_modo(clase: str | None) -> bool:
+    """Única regla de despertar para remitentes de sistema: el modo de la clase.
+
+    La etiqueta no interviene. Una clase sin fila en la tabla no despierta
+    (fail-closed): el emisor debe declarar una clase conocida para abrir un turno.
+    """
+    return clase in TABLA and modo_de(clase) == "buzon-despierta"
 
 
 def _etiqueta(texto: str) -> str:
@@ -201,6 +211,38 @@ def _destinos(root: str, clase: str, *, ticket: str | None,
     return [b for b in [roles.buzon_de_rol(rol, root)] if b]
 
 
+def _ventana(root: str) -> float:
+    """UN-AVISO-POR-ESTADO: la ventana es un número de la config de relojes."""
+    import umbrales
+    return float(umbrales.leer(root).get("aviso_ventana_s", 0))
+
+
+def _juntar(root: str, buzon: str, mid: str, texto: str, clase: str,
+            desperto: bool) -> None:
+    """Suma un hecho al mensaje sin leer; no abre turno si el grupo ya despertó."""
+    import inbox
+    nuevo = " ".join(texto.split()).replace("|", "\\|")
+
+    def cambio(old: str):
+        out = []
+        for linea in old.splitlines():
+            m = inbox.ROW.match(linea)
+            if m:
+                celdas = [c.strip() for c in inbox.CELL.split(m.group(2))]
+                if len(celdas) == 4:
+                    msg = inbox.Message(m.group(1), *celdas)
+                    if msg.id == mid and msg.unread:
+                        msg.text = f"{_MARCA.sub('', msg.text).rstrip()} · {nuevo} {{clase:{clase}}}"
+                        linea = msg.row()
+            out.append(linea)
+        return "\n".join(out) + "\n", None
+
+    inbox._locked_update(inbox.path_of(root, buzon), cambio)
+    if not desperto and despierta_por_modo(clase):
+        import proyectos
+        proyectos.suelto("despertar", root, buzon)
+
+
 def hecho_merge(pr: int, head: str, desenlace: str) -> dict:
     """La única forma de armar la clave de un merge para `enviar`."""
     return {"hecho": "merge", "objeto": f"PR {pr}", "head": f"{head} · {desenlace}"}
@@ -213,11 +255,13 @@ def enviar(root: str, clase: str, remitente: str, texto: str, *,
     """Única entrada: resuelve destino, marca la clase y envía por `inbox.send`.
 
     Sin destinatario resoluble no descarta: va al asistente del dueño y el texto
-    lo dice. Un hecho que toca dos roles en el mismo buzón escribe una sola fila.
-    Con `hecho`, `objeto` y `head`, la clave es `(hecho, objeto, head, buzon)` y
-    la columna `clase` del índice guarda el hecho: emisores y clases distintos
-    del mismo hecho se ven entre sí. Sin `hecho`, la clave sigue siendo la de
-    hoy. Un head nuevo reemplaza la fila sin leer anterior.
+    lo dice. Con `hecho`, el grupo del índice es (ticket, head, buzón): emisores
+    distintos comparten un mensaje y un despertar dentro de la ventana de
+    `umbrales`; un head nuevo reemplaza la fila sin leer anterior. Un texto ya
+    enviado al grupo no se reenvía nunca: la ventana decide solo si los textos
+    distintos se juntan. Si la fila ya fue leída, el hecho nuevo envía un mensaje
+    nuevo que abre su propio grupo. Sin `hecho`, la clave sigue siendo
+    `(clase, objeto, head, buzon)` de siempre.
     """
     validar_clase(clase)
     if modo_de(clase) == "consultable":
@@ -237,17 +281,50 @@ def enviar(root: str, clase: str, remitente: str, texto: str, *,
     destinos = list(dict.fromkeys(destinos))
     con_clave = objeto is not None and head is not None
     clave = hecho if hecho is not None else clase
+    ahora = time.time() if con_clave else 0
     if con_clave:
         objeto, head = str(objeto), str(head)
         hechos = _leer_hechos(root)
-        enviados_ya = {(f.get("clase"), f.get("objeto"), f.get("head"), f.get("buzon"))
-                       for f in hechos}
-        restantes = [b for b in destinos if (clave, objeto, head, b) not in enviados_ya]
-        if not restantes:
-            return next((f.get("mid") for f in hechos
-                         if (f.get("clase"), f.get("objeto"), f.get("head"))
-                         == (clave, objeto, head) and f.get("buzon") in destinos), None)
-        destinos = restantes
+        if hecho is None:
+            enviados_ya = {(f.get("clase"), f.get("objeto"), f.get("head"), f.get("buzon"))
+                           for f in hechos}
+            restantes = [b for b in destinos if (clave, objeto, head, b) not in enviados_ya]
+            if not restantes:
+                return next((f.get("mid") for f in hechos
+                             if (f.get("clase"), f.get("objeto"), f.get("head"))
+                             == (clave, objeto, head) and f.get("buzon") in destinos), None)
+            destinos = restantes
+        else:
+            import inbox
+            grupo = [f for f in hechos if f.get("objeto") == objeto
+                     and f.get("head") == head and f.get("buzon") in destinos]
+            plano = " ".join(texto.split())
+            # UN-MENSAJE-POR-HECHO: un texto ya enviado al grupo nunca se reenvía.
+            if any(plano in f.get("textos", []) for f in grupo):
+                return next((f["mid"] for f in grupo if f.get("hecho")), None)
+            # UN-AVISO-POR-ESTADO: solo se juntan las filas aún sin leer de la ventana.
+            sin_leer = {b: {m.id for m in inbox.messages(root, b) if m.unread}
+                        for b in destinos}
+            frescas = {f["buzon"]: f for f in grupo
+                       if f.get("hecho") and f.get("mid") in sin_leer.get(f.get("buzon"), ())
+                       and ahora - f.get("ts", 0) <= _ventana(root)}
+            for buzon, fila in frescas.items():
+                _juntar(root, buzon, fila["mid"], texto, clase,
+                        bool(fila.get("desperto")))
+            if frescas:
+                vivos = {f["mid"] for f in frescas.values()}
+                def juntadas(filas: list[dict]) -> list[dict]:
+                    for fila in filas:
+                        if fila.get("mid") in vivos:
+                            fila["ts"] = ahora
+                            fila["textos"] = fila.get("textos", []) + [plano]
+                            fila["desperto"] = (bool(fila.get("desperto"))
+                                                or despierta_por_modo(clase))
+                    return filas
+                _escribir_hechos(root, juntadas)
+            destinos = [b for b in destinos if b not in frescas]
+            if not destinos:
+                return next((f["mid"] for f in frescas.values()), None)
     marcado = f"{texto} {{clase:{clase}}}"
     import inbox
     mid = None
@@ -260,14 +337,19 @@ def enviar(root: str, clase: str, remitente: str, texto: str, *,
         mid = mid or enviado
     if con_clave and mid:
         def cambio(filas: list[dict]) -> list[dict]:
-            viejas = [f for f in filas if f.get("clase") == clave
-                      and f.get("objeto") == objeto and f.get("buzon") in destinos
-                      and f.get("head") != head]
+            viejas = [f for f in filas if f.get("objeto") == objeto
+                      and f.get("buzon") in destinos and f.get("head") != head
+                      and ((hecho is None and f.get("clase") == clave)
+                           or (hecho is not None and f.get("hecho")))]
             for anterior in viejas:
                 _reemplazar(root, anterior, mids[anterior["buzon"]])
-            return [f for f in filas if f not in viejas] + [
-                {"clase": clave, "objeto": objeto, "head": head,
-                 "mid": mids[buzon], "buzon": buzon} for buzon in destinos]
+            nuevas = [{"clase": clave, "objeto": objeto, "head": head,
+                       "mid": mids[buzon], "buzon": buzon} for buzon in destinos]
+            if hecho is not None:
+                for fila in nuevas:
+                    fila.update(hecho=True, ts=ahora, textos=[plano],
+                                desperto=despierta_por_modo(clase))
+            return [f for f in filas if f not in viejas] + nuevas
         _escribir_hechos(root, cambio)
     return mid
 

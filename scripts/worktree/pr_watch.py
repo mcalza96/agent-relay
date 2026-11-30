@@ -21,6 +21,7 @@ import umbrales
 from dw.nucleo import FINAL, Espera, fallo, recibos as leer_recibos
 from dw.transicion import escribir_estado
 import cierre_pr  # noqa: E402
+from core.records import estado_pedido, vivo_para  # CORTE-CAPAS-BOARD: capa 0
 
 REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*")
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -249,9 +250,44 @@ def _cerrar_por_chokepoint(root: Path, data: dict, pr: dict, sha: str) -> tuple[
         return False, f"MERGED #{pr['number']} → cierre.close falló ({exc}); se conserva el aviso"
 
 
+def _relevo_abierto(repo: str, name: str, pr: dict) -> dict | None:
+    """Otra PR abierta con el MISMO head que `pr` (relevo), o None.
+
+    El PM abre el relevo para re-registrar un head ya revisado tras cerrar la
+    PR anterior. Un fallo de consulta no inventa relevo: se conserva la
+    conducta de descartar y la pasada siguiente lo retoma.
+    """
+    head = (pr.get('head') or {}).get('sha')
+    if (not isinstance(head, str) or not SHA.fullmatch(head)
+            or not isinstance(name, str) or not name
+            or not isinstance(repo, str) or not repo):
+        return None
+    try:
+        _name, abiertas = _pulls(repo, name)
+    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        return None
+    for otra in abiertas:
+        if (otra.get('number') != pr.get('number')
+                and (otra.get('head') or {}).get('sha') == head):
+            return otra
+    return None
+
+
 def _descartar_por_chokepoint(root: Path, data: dict, pr: dict) -> tuple[bool, str]:
-    """Delega en dw.cierre.descartar: mismo retiro y mismo motivo del cauce."""
+    """Delega en dw.cierre.descartar: mismo retiro y mismo motivo del cauce.
+
+    RELEVO-PR-SIN-DESCARTE: si otra PR abierta comparte el head de esta PR
+    cerrada sin merge, no se descarta: el pedido sigue `delivered`, su recibo
+    apunta al relevo y el worktree no se retira.
+    """
     from dw import cierre
+    relevo = _relevo_abierto(data.get("project", ""), data.get("pr_repo", ""), pr)
+    if relevo is not None:
+        from dw.transicion import transicionar
+        transicionar(str(root), data['id'], pr=relevo['number'],
+                     pr_reemplazado=pr['number'])
+        return True, (f"CLOSED #{pr['number']} sin merge → relevo #{relevo['number']} "
+                      f"abierto con el mismo head; pedido sigue delivered")
     motivo = f'PR #{pr["number"]} cerrada sin merge'
     request = data['id']
     try:
@@ -285,28 +321,12 @@ def _minutos_iso(texto: str, today: datetime.datetime) -> float | None:
     return (today - momento).total_seconds() / umbrales.SEG_POR_MIN
 
 
-def pedidos_vivos_por_linea(root: str) -> dict[str, list[dict]]:
-    """Única unión `launch_records` × línea; el motor decide si el pedido vive.
-
-    La comparten `lanzables` (solape de Files) y `lineas_quietas`: un nombre
-    reabierto no hereda pedidos muertos (SOLAPE-SIN-HISTORIA). La existencia
-    del worktree NO da vida (PEDIDO-VIVO-UNICO).
-    """
-    from dw import estado as motor  # perezoso: dw.estado no importa pr_watch
-    from wake_nucleo import estado_pedido, vivo_para  # perezoso: ya preguntan al motor
-    por_linea: dict[str, list[dict]] = {}
-    for entry in inbox.launch_records(root):
-        nombre = entry.get("linea")
-        if not nombre:
-            continue
-        maquina = motor.estado(root, entry)
-        if maquina in motor.TERMINALES:
-            continue
-        # El recibo lo decide el motor; sin recibo rige el mismo predicado del
-        # cupo de siempre: vivo_para(estado_pedido(entry, root), cupo=True).
-        if maquina in motor.CON_RECIBO or vivo_para(estado_pedido(entry, root), cupo=True):
-            por_linea.setdefault(nombre, []).append(entry)
-    return por_linea
+def pedidos_vivos_por_linea(root: str, lector=None) -> dict[str, list[dict]]:
+    """Única regla de vida: la une core.records con el predicado que inyectamos."""
+    from core import records
+    return records.pedidos_vivos_por_linea(
+        root, predicado=lambda entry: vivo_para(estado_pedido(entry, root), cupo=True),
+        lector=lector)
 
 
 def lineas_quietas(root: str, today: datetime.datetime, db,

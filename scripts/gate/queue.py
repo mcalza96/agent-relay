@@ -5,6 +5,7 @@ hijo (`gate_concurrencia`): merge primero, sobre la fusión F; entrega sobre el 
 from __future__ import annotations
 
 import concurrent.futures, core.paths as _paths
+from core.records import GATE_VIVOS as VIVOS, gate_leer as _leer, gate_orden as _orden  # CORTE-CAPAS-BOARD: capa 0
 import contextlib
 import fcntl
 import fnmatch
@@ -41,7 +42,7 @@ SIN_VEREDICTO = "sin veredicto"  # el hijo murió sin dejar veredicto: fallo de 
 REINTENTOS_MAX = 1  # un fallo de infraestructura se repite una vez dentro de la fila
 
 # Estados con trabajo pendiente o en curso; el resto es terminal.
-VIVOS = ("encolado", "corriendo")
+# VIVOS se reexporta desde core.records (CORTE-CAPAS-BOARD).
 REEMPLAZADO = "reemplazado"  # GATE-COLA-REEMPLAZO: una entrega más nueva tomó el lugar
 
 
@@ -53,16 +54,6 @@ def _sesiones(gestion: str) -> str:
 
 def _ahora_iso() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
-
-
-def _leer(gestion: str) -> list:
-    """Todos los pedidos (el archivo puede no existir: cola vacia)."""
-    try:
-        with open(os.path.join(_sesiones(gestion), COLA), encoding="utf-8") as f:
-            filas = [json.loads(l) for l in f.read().splitlines() if l.strip()]
-    except OSError:
-        return []
-    return [({**p, "root": _g.buzon(os.path.join(gestion, p["root"]))} if p.get("root") and not os.path.isabs(p["root"]) else p) for p in filas if isinstance(p, dict)]
 
 
 def _escribir(gestion: str, pedidos: list) -> None:
@@ -100,12 +91,6 @@ def _drenador(gestion: str):
                             ruta_candado=_ruta_drenador(gestion),
                             mensaje=MENSAJE_DRENADOR) as dueno:
         yield dueno
-
-
-def _orden(pedido: dict) -> tuple:
-    """Merge primero, bug primero, encolado, secuencia."""
-    return (0 if pedido["tipo"] == "merge" else 1, 0 if pedido.get("clase") == "bug" else 1,
-            pedido.get("encolado_ts", 0), pedido.get("seq", 0))
 
 
 def encolar(project: str, *, sha: str, tipo: str, ticket: str | None = None,
@@ -369,7 +354,7 @@ def _avisar(root: str, pedido: dict, estado: str, sha: str,
     resultado = None; clave = ruteo.hecho_merge(pedido["pr"], pedido["head"], "ok") if pedido.get("tipo") == "merge" and estado == "ok" and pedido.get("head") else None
     for buzon in destinos:
         try:
-            clase = "estado" if pedido.get("tipo") == "merge" and buzon == roles.po(root) else "resultado" if pedido.get("tipo") == "entrega" else "tecnico"
+            clase = "estado" if pedido.get("tipo") == "merge" and buzon == roles.po(root) else "resultado" if pedido.get("tipo") == "entrega" or estado == "ok" else "tecnico"
             resultado = ruteo.enviar(root, clase, "gate-cola", texto, pm=pedido.get("quien") if clase != "estado" else None, ticket=pedido.get("id"), pr=pedido.get("pr"), **(clave if clase != "estado" and clave else dict(objeto=pedido.get("ticket") or pedido.get("id"), head=pedido.get("sha")))) or resultado
         except Exception as exc:
             print(f"aviso: no se pudo avisar a {buzon} del gate {pedido['id']}: {exc}", file=sys.stderr)

@@ -14,7 +14,7 @@ export SCRUM_SKILL="$SKILL"
 # El aviso solo cubre el buzón propio: la identidad viaja en AGENT_RELAY_BUZON.
 KEY="PM-smoke-$$"
 export AGENT_RELAY_BUZON="$KEY"
-python3 "$SKILL/scripts/inbox.py" send "$DIR/inbox" --to "$KEY" --from PO "smoke test" >/dev/null
+python3 "$SKILL/scripts/relay.py" inbox send "$DIR/inbox" --to "$KEY" --from PO "smoke test" >/dev/null
 OUT=$(cd "$DIR" && perl -e 'alarm 180; exec @ARGV' opencode run --standalone \
   "Without using any tool: if this message names an inbox with unread messages, reply with that inbox name exactly; otherwise reply NO." 2>&1)
 if printf '%s' "$OUT" | grep -q "$KEY"; then

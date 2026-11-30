@@ -502,7 +502,7 @@ def _launch_entry(root: str, entry: dict, binario: str | None, runner, db_path: 
         prompt_text = re.sub("(" + re.escape(root) + r")(?=/|[\s\"'`]|$)|" + re.escape(entry["project"]) + r"(?=/|[\s\"'`]|$)",
                              lambda match: match.group(0) if match.group(1) else entry["directory"], prompt_text)
         prompt_text = _rutas_de_gestion(prompt_text, entry["gestion"], entry["directory"])
-        helper = os.path.abspath(_paths.script("dev_worktree"))
+        helper = " ".join(_paths.script("dev_worktree"))
         if dev_worktree.lane(entry["gestion"], entry["ticket"]) == dev_worktree.SOLO_LECTURA:
             prompt_text += (f"\n\nTicket de solo lectura ({entry['id']}): lee en {entry['directory']}, base {entry['base']}. "
                             "No hagas commit, push, PR, merge ni preview, y no edites el código. Escribe el reporte en gestión "
@@ -518,7 +518,7 @@ def _launch_entry(root: str, entry: dict, binario: str | None, runner, db_path: 
                             "No saques capturas ni verifiques con login: lo que necesite sesión va en `## Qué mirar con sesión` "
                             "del reporte y el PO lo muestra al dueño. No hagas push, PR ni merge. El PM verifica, sube la rama y abre el PR; "
                             "el PO presenta localhost con los cambios al dueño y autoriza/ejecuta el merge. "
-                            "El PO registra PR/preview mediante dev_worktree.py registrar-preview (references/pr-preview.md). "
+                            f"El PO registra PR/preview mediante {helper} registrar-preview ({os.path.abspath(str(_paths.ruta('references/pr-preview.md')))}). "
                             "Después ejecuta el cierre único que apaga el preview y retira worktree/rama con gate integrado verde; "
                             "el dev conserva su worktree hasta ese cierre y no crea previews duplicados. "
                             "Los stashes se comparten entre worktrees: no los uses.\n")
@@ -680,19 +680,19 @@ def _prompt_canonico(root: str, gestion_dir: str, ticket: str, archivos: list) -
     Lleva la ruta del ticket, el reporte esperado, D-26b y las reglas de la
     skill. Vive en `.lanzar/prompts-auto/`: es del lanzador, no del ticket.
     """
-    ruta_ticket = _ruta_ticket(gestion_dir, ticket) or os.path.join(gestion_dir, ticket + ".md")
-    esperado = _esperado_canonico(gestion_dir, ticket) or f"epic-?/reports/{ticket}.md"
-    raiz_repo = os.path.dirname(ADAPTERS)
+    ruta_ticket = os.path.abspath(_ruta_ticket(gestion_dir, ticket) or os.path.join(gestion_dir, ticket + ".md")); ruta_reporte = os.path.abspath(os.path.join(gestion_dir, _esperado_canonico(gestion_dir, ticket) or f"epic-?/reports/{ticket}.md"))
+    skill_md, prompts_md = [os.path.abspath(str(_paths.ruta(r))) for r in ("SKILL.md", "references/prompts.md")]; archivos_citados = [os.path.abspath(str(_paths.REPO / a)) for a in archivos]
     texto = (
         f"TO: dev-{ticket}\n\n"
         "Sesión nueva, un solo encargo, one-shot. No tienes memoria de trabajo anterior: "
         "todo lo que necesitas está en los archivos que cita este prompt.\n\n"
         f"1. Lee el ticket: {ruta_ticket}. Es la única fuente de la tarea. "
-        f"Archivos estimados de la tarea: {', '.join(archivos) if archivos else '(los que declare el ticket)'}; Files no es lista cerrada.\n"
-        f"2. Lee las reglas de la skill en {raiz_repo}/SKILL.md y {raiz_repo}/references/prompts.md antes de empezar (reporte y aviso al PM).\n"
+        f"Archivos estimados de la tarea: {', '.join(archivos_citados) if archivos_citados else '(los que declare el ticket)'}; Files no es lista cerrada.\n"
+        f"2. Lee las reglas de la skill en {skill_md} y {prompts_md} antes de empezar (reporte y aviso al PM).\n"
         "3. Entrega (D-26b): corre los tests de lo que tocaste; haz commit de tus archivos; nombra cada ruta fuera de Files en `## Decisiones fuera del ticket` con una línea de porqué; "
-        f"escribe {gestion_dir}/{esperado} citando el SHA (`git rev-parse HEAD`); regístralo con "
-        "`dev_worktree.py entregar`. Sin el SHA la entrega no vale.\n"
+        f"escribe {ruta_reporte} citando el SHA (`git rev-parse HEAD`); regístralo con "
+        f"`python3 {os.path.abspath(str(_paths.ruta_vieja('relay')))} dev_worktree entregar`. "
+        "Sin el SHA la entrega no vale. Un test nuevo debe fallar en main con una aserción sobre el resultado esperado, no con una excepción ni con un error de import. Si el bug es justo una excepción, el test la captura y verifica el resultado que debería haber.\n"
         "4. Prohibido: push, PR, merge o preview; publicar; cambiar modelo o configuración; "
         "editar `STATUS.md`: el tablero se deriva de tu entrega; leer sets ocultos. "
         "Lo que necesite sesión va en `## Qué mirar con sesión` del reporte.\n"

@@ -144,10 +144,11 @@ class DependeTest(unittest.TestCase):
         self.assertEqual(len(traba), 1)
         aviso = traba[0]
         self.assertIn("espera a A-DESC", aviso)
-        self.assertIn(f"status.py depende {self.gestion} DEP-HIJO DEP-OTRA", aviso)
-        self.assertIn(f"status.py marcar {self.gestion} DEP-HIJO dropped", aviso)
-        self.assertLess(aviso.index("status.py depende"),
-                        aviso.index("status.py marcar"))
+        depende = f"python3 scripts/relay.py status depende {self.gestion}"
+        marcar = f"python3 scripts/relay.py status marcar {self.gestion}"
+        self.assertIn(f"{depende} DEP-HIJO DEP-OTRA", aviso)
+        self.assertIn(f"{marcar} DEP-HIJO dropped", aviso)
+        self.assertLess(aviso.index(depende), aviso.index(marcar))
 
     def test_aviso_sin_deps_restantes_propone_guion(self):
         filas = [self._fila_av("DEP-HIJO", "depende: A-DESC",
@@ -160,7 +161,7 @@ class DependeTest(unittest.TestCase):
             lineas, _flags = inbox._oportunidades(self.root, self.gestion, HOY,
                                                    None, {}, filas, {}, lanz)
         aviso = [ln for ln in lineas if "traba:" in ln][0]
-        self.assertIn(f"status.py depende {self.gestion} DEP-HIJO —", aviso)
+        self.assertIn(f"python3 scripts/relay.py status depende {self.gestion} DEP-HIJO —", aviso)
 
 
 if __name__ == "__main__":

@@ -20,7 +20,7 @@ import threading
 
 import al_dueno
 import focus
-import gate_cola
+from core.records import GATE_VIVOS, gate_leer, gate_orden  # CORTE-CAPAS-BOARD: capa 0
 import inbox
 import lanzables
 import roles
@@ -112,7 +112,7 @@ def oportunidades_items(root: str, gestion: str, today: datetime.datetime,
         if motivo is None:
             destino = f" --linea {item['linea']}" if item.get("linea") else ""
             items.append((f"lanzable: {t} ({epic}, {', '.join(item['files'])}). "
-                          f"Comando: python3 scripts/inbox.py lanzar {root} --pm {pm} --ticket {t}"
+                          f"Comando: python3 scripts/relay.py inbox lanzar {root} --pm {pm} --ticket {t}"
                           f"{destino} --prompt <ruta-al-prompt> --repo <repo>", t))
         else:
             items.append((f"sin archivos declarados: {t} ({epic}) no trae `## Files`, no es lanzable. "
@@ -147,7 +147,7 @@ def oportunidades_items(root: str, gestion: str, today: datetime.datetime,
             if not all(_empieza(e, *OPO_TERMINAL) for e in estados):
                 continue
             items.append((f"traba: {t} ({epic}) espera a {d} ({', '.join(estados)}), que no se va a entregar. "
-                          f"Accion: python3 scripts/status.py depende {gestion} {t} {','.join(x for x in _deps_fila(celdas, t) if x != d) or '—'}, o mueve {t} a dropped: {_orden_drop(gestion, t)}", f"{t}<-{d}"))
+                          f"Accion: python3 scripts/relay.py status depende {gestion} {t} {','.join(x for x in _deps_fila(celdas, t) if x != d) or '—'}, o mueve {t} a dropped: {_orden_drop(gestion, t)}", f"{t}<-{d}"))
 
     return items, quietas, flags_q
 
@@ -181,11 +181,11 @@ def _cola_gates(gestion: str | None, today: datetime.datetime) -> list[str]:
     if not gestion:
         return ["cola-gates: sin gestión"]
     try:
-        pedidos = gate_cola._leer(gestion)
+        pedidos = gate_leer(gestion)
     except Exception as exc:
         return [f"cola-gates: sin lectura ({exc})"]
-    vivos = sorted((p for p in pedidos if p.get("estado") in gate_cola.VIVOS),
-                   key=gate_cola._orden)
+    vivos = sorted((p for p in pedidos if p.get("estado") in GATE_VIVOS),
+                   key=gate_orden)
     if not vivos:
         return ["cola-gates: vacia"]
     espera_n = sum(1 for p in vivos if p.get("estado") == "encolado")

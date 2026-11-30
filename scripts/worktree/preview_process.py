@@ -38,10 +38,10 @@ def identity(pid):
     rows = _run('lsof', '-a', '-p', str(pid), '-d', 'cwd', '-Fn').splitlines()
     paths = [row[1:] for row in rows if row.startswith('n')]
     if len(paths) != 1:
-        state = _run('ps', '-p', str(pid), '-o', 'stat=')
-        if not state or state.startswith('Z'):
-            return None
-        raise ValueError('cwd del proceso no observable')
+        # Cwd no observable (p. ej. directorio borrado): no se puede afirmar que
+        # sea el preview del pedido, así que se trata como no-preview y el
+        # cierre sigue. `_run` ya propaga cualquier error real de lsof.
+        return None
     return {'pid': pid, 'started': started, 'cwd': str(Path(paths[0]).resolve())}
 
 

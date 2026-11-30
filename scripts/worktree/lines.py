@@ -11,10 +11,11 @@ import subprocess
 from urllib.parse import quote
 from dw import contrato as _contrato
 from dw import integrable, nucleo
+from core.records import TOPE_LINEA, line_requests as _line_requests  # CORTE-CAPAS-BOARD: capa 0
 from dw.nucleo import CAMPOS_MARKER, FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _line_path, _main_fresco, _traer_main, git, line, metadata, receipt, recibos as leer_recibos, unlock_tolerante
 from dw.transicion import escribir_estado, transicionar
 
-TOPE_LINEA = 5  # dueño, 2026-11-10: el PR de la línea se abre al cerrarla o con 5 pedidos
+# TOPE_LINEA y `_line_requests` se reexportan desde core.records (CORTE-CAPAS-BOARD).
 
 
 def _borrar_rama_remota(project: str, rama: str) -> str | None:
@@ -36,11 +37,6 @@ def _borrar_rama_remota(project: str, rama: str) -> str | None:
             raise
     subprocess.run(["git", "-C", project, "fetch", "origin", "--prune", "--quiet"], capture_output=True)
     return None
-
-
-def _line_requests(root: str, name: str) -> list[dict]:
-    return [data for _pid, data, _ in leer_recibos(root)
-            if data.get("linea") == name and data.get("status") not in FINAL]
 
 
 def _pr_de_linea(root: str, name: str) -> int | None:
@@ -482,6 +478,22 @@ def _vivos_tras_head(root: str, name: str, project: str, pr_head: str | None) ->
     return tras
 
 
+def _integrado_en(project: str, commit: str, sha: str) -> bool:
+    """CIERRE-LINEA-POSTMERGE: ascendencia o árbol idéntico al del merge.
+
+    Un sync posterior al merge deja la punta fuera por ascendencia pero con el
+    mismo contenido; eso también es integración y no debe abortar el cierre.
+    Solo vale si `--integrado` es un merge commit: un squash también deja el
+    árbol idéntico y sigue rechazándose (candado `test_squash_de_la_linea`).
+    """
+    if _ancestor(project, commit, sha):
+        return True
+    if len(git(project, "rev-list", "--parents", "-n", "1", sha).split()) <= 2:
+        return False
+    return (git(project, "rev-parse", f"{commit}^{{tree}}")
+            == git(project, "rev-parse", f"{sha}^{{tree}}"))
+
+
 def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchronize: bool = False,
                *, pr_head: str | None = None) -> dict:
     """Cierra lo que la PR integró y retira la rama si su punta está en main.
@@ -501,10 +513,11 @@ def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchron
     branch_ref = f"refs/heads/{ln['branch']}"
     local = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref], capture_output=True, text=True)
     head = local.stdout.strip() if local.returncode == 0 else None
-    if not pr_head and head and not _ancestor(project, head, sha):
+    # CIERRE-LINEA-POSTMERGE: la integración se comprueba ANTES de sincronizar.
+    if not pr_head and head and not _integrado_en(project, head, sha):
         raise ValueError(f"{ln['branch']} no está contenida en {sha[:12]} por ascendencia: mergea su PR con "
                          "merge commit (no squash ni rebase) y repite")
-    if pr_head and not _ancestor(project, pr_head, sha):
+    if pr_head and not _integrado_en(project, pr_head, sha):
         raise ValueError(f"el head de la PR {pr_head[:12]} no está en ese SHA ({sha[:12]}): mergea con merge commit y repite")
     aviso = _cierre._traer_main_con_aviso(project) if synchronize else None
 
@@ -523,10 +536,18 @@ def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchron
         integrada = dato.get("linea_integrada")
         return bool(integrada) and _ancestor(project, integrada, pr_head)
 
+    # CIERRE-LINEA-POSTMERGE: se decide el retiro ANTES de tocar los recibos.
+    # Si la línea no se retira se conservan, y si el retiro no puede hacerse se
+    # falla aquí: ningún recibo queda cerrado sin haber retirado la línea.
+    sin_retiro = bool(vivos_tras) or bool(head and not _ancestor(project, head, sha))
+    if not sin_retiro:
+        directory = ln["directory"]
+        if Path(directory).exists() and _on_line(ln) != head:
+            raise ValueError("la línea avanzó durante el cierre")
     closed = [_cierre.close(root, d["id"], sha, db_path)["id"]
               for d in pending if en_pr(d) and d.get("id") not in vivos_tras]
     left = [d["id"] for d in pending if not en_pr(d) or d.get("id") in vivos_tras]
-    if vivos_tras or (head and not _ancestor(project, head, sha)):
+    if sin_retiro:
         # Decisión «A»: con vivos o con la punta fuera de main no se retira una
         # rama con trabajo; la línea sigue abierta con cerrados/sin_integrar.
         with inbox.launch_lock(root):
@@ -535,10 +556,6 @@ def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchron
             escribir_estado(str(path), actual)
         return _con_aviso(dict(actual, cerrados=closed, sin_integrar=left, vivos=vivos_tras))
     with inbox.launch_lock(root):
-        directory = ln["directory"]
-        if Path(directory).exists():
-            if _on_line(ln) != head:
-                raise ValueError("la línea avanzó durante el cierre")
         return _con_aviso(_retirar_linea(
             root, ln, {"closed": sha, "cerrados": closed, "sin_integrar": left},
             forzado=False, head=head))

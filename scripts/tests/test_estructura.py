@@ -10,6 +10,9 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
+import plistlib
+import re
 import subprocess
 import sys
 import tarfile
@@ -178,7 +181,7 @@ class Capas(unittest.TestCase):
     def test_deuda_exacta(self):
         actual = capas.deuda(SCRIPTS)
         guardada = capas.parse((SCRIPTS / "capas.txt").read_text(encoding="utf-8"))
-        self.assertEqual(len(actual), 61, "deuda tras CORTE-CAPAS-MAILBOX R3 debe ser 61 aristas")
+        self.assertEqual(len(actual), 51, "deuda tras CORTE-CAPAS-BOARD R5 debe ser 51 aristas")
         self.assertEqual(actual, guardada, "capas.txt debe ser exactamente la deuda medida")
         faltan, muertas = capas.violaciones(guardada, actual)
         self.assertEqual((faltan, muertas), ([], []))
@@ -205,6 +208,26 @@ class Capas(unittest.TestCase):
         self.assertNotIn(("core/lecturas", "wakeup/wake_loop", "ESTRUCTURA-BASE"), deuda)
         self.assertNotIn(("core/lecturas", "wakeup/fresh_service", "ESTRUCTURA-BASE"), deuda)
         self.assertNotIn(("messaging/to_owner", "worktree/state", "ESTRUCTURA-BASE"), deuda)
+
+    def test_familia_board_en_cero(self):
+        """CORTE-CAPAS-BOARD R5: ninguna de las 10 aristas cortadas vuelve al grafo.
+
+        Las 8 aristas que siguen en capas.txt están reportadas por Alcance 3
+        (no caben en los destinos 1–3 sin un cambio de arquitectura); este
+        candado bloquea exactamente lo que sí se bajó de capa.
+        """
+        deuda = capas.deuda(SCRIPTS)
+        cortadas = (
+            ("board/archive", "worktree/state"),
+            ("board/launchable", "wakeup/sessions"), ("board/launchable", "gate/boundary"),
+            ("board/launchable", "wakeup/wake_loop"), ("board/launchable", "worktree/freeze"),
+            ("board/launchable", "worktree/lines"), ("board/launchable", "worktree/pr_watch"),
+            ("board/pending", "gate/queue"),
+            ("board/status", "wakeup/wake_loop"), ("board/status", "worktree/review"),
+        )
+        for origen, destino in cortadas:
+            self.assertNotIn((origen, destino, "ESTRUCTURA-BASE"), deuda,
+                             f"{origen} → {destino} volvió al grafo")
 
     @lento('git show origin/main: la línea base del candado es el ref real')
     @integracion
@@ -270,6 +293,59 @@ class CorteMailboxComportamiento(unittest.TestCase):
         self.assertEqual(lecturas.items_nuevos(vistos, "b", ["y", "z"]), ["z"])
         self.assertEqual(lecturas.procesos_en_worktree(
             tmp, tabla={1: tmp, 2: "/otro"}), [1])
+
+
+class CorteBoardComportamiento(unittest.TestCase):
+    """CORTE-CAPAS-BOARD: cada primitiva mudada conserva identidad y conducta."""
+
+    def test_identidad_de_las_primitivas_en_core(self):
+        import archivar
+        import dw.estado as motor
+        import frontera
+        import gate.boundary as boundary
+        import gate_cola
+        import pendientes
+        import pm_sessions
+        import wake_nucleo
+        import worktree.freeze as congelamiento
+        import worktree.lines as lineas
+        import worktree.pr_watch as pr_watch
+        import worktree.review as revision
+        from core import records
+
+        pares = (
+            (motor.vivo, records.vivo), (revision.deriva_returned, records.deriva_returned),
+            (frontera.indices_ventana_duraciones, boundary.indices_ventana_duraciones),
+            (archivar.frontera.indices_ventana_duraciones, boundary.indices_ventana_duraciones),
+            (gate_cola._leer, records.gate_leer), (pendientes.gate_leer, records.gate_leer),
+            (congelamiento._congelado, records.congelado),
+            (lineas._line_requests, records.line_requests),
+            (wake_nucleo._estado_pedido_base, records.estado_pedido),
+            (wake_nucleo._vivo_para_base, records.vivo_para),
+            (pm_sessions.registry, records.sesiones),
+        )
+        for nuevo, original in pares:
+            self.assertIs(nuevo, original, getattr(original, "__name__", str(original)))
+
+    def test_lecturas_mudadas_en_arbol_temporal(self):
+        from core import records
+        with tempfile.TemporaryDirectory() as tmp:
+            sesiones = Path(tmp, ".sesiones")
+            sesiones.mkdir()
+            lineas = [json.dumps({"id": "mismo.test"}) for _ in range(7)]
+            (sesiones / records.DURACIONES).write_text("\n".join(lineas), encoding="utf-8")
+            self.assertEqual(sorted(records.indices_ventana_duraciones(lineas)), [2, 3, 4, 5, 6])
+            (sesiones / records.COLA_GATES).write_text(
+                json.dumps({"id": "G-1", "estado": "encolado"}) + "\n", encoding="utf-8")
+            self.assertEqual([p["id"] for p in records.gate_leer(tmp)], ["G-1"])
+            decisiones = Path(tmp, "decisiones")
+            decisiones.mkdir()
+            (decisiones / "d.md").write_text("estado: vigente\ncongela: scripts/a.py\n",
+                                             encoding="utf-8")
+            self.assertIn("scripts/a.py", records.congelado(tmp, {"scripts/a.py"}, "T-1") or "")
+            recibo = {"commit": "abc", "revision": {"commit": "abc", "veredicto": "devuelve"}}
+            self.assertTrue(records.deriva_returned(recibo, False))
+            self.assertFalse(records.deriva_returned(recibo, True))
 
 
 class CorteDream(unittest.TestCase):
@@ -418,6 +494,149 @@ class Motor(unittest.TestCase):
             clave = "dw." + stem if "dw." + stem in MODULES else stem
             descubiertos.append(por_viejo.get(clave, por_nuevo.get(stem, stem)))
         self.assertEqual(descubiertos, self.ESPERADOS)
+
+
+class Entradas(unittest.TestCase):
+    """ESTRUCTURA-ENTRADAS-RELAY: el relay es la única forma de arrancar un módulo.
+
+    Las citas que NOMBRAN un archivo (docstrings, `compartidos`, `_REGLA`, los
+    manifiestos históricos de `scripts/estructura/`) no son entradas: cambiarlas
+    rompería la carga por ruta o la reproducibilidad de los movimientos. Lo que
+    aquí se prohíbe es la forma EJECUTABLE: `python3 … scripts/<viejo>.py` y
+    `` `scripts/<viejo>.py <comando>` ``.
+    """
+
+    # (invocación por python, invocación citada en texto) — el mismo par de
+    # patrones que se usa en el reporte con `git grep`.
+    # El segundo patrón exige un VERBO de comando real (no un verbo de prosa
+    # como "automates" o "archiva": esas citas nombran el archivo, no lo ejecutan).
+    VERBOS = frozenset({
+        "send", "read", "ack", "lanzar", "alta", "marcar", "depende", "hook",
+        "claim", "check", "suite", "list", "registrar-preview", "mergear",
+        "<repo>", "<list>", "<log>", "<directory>",
+    })
+    PATRONES = (
+        re.compile(r"python3?\s+[^\n]*?scripts/([A-Za-z_][A-Za-z0-9_]*)\.py\s+([A-Za-z_][A-Za-z0-9_-]*|<[^>]+>|\[[^\]]+\])"),
+        re.compile(r"`scripts/([A-Za-z_][A-Za-z0-9_]*)\.py\s+([A-Za-z_][A-Za-z0-9_-]*|<[^>]+>)"),
+    )
+    FIJAS = frozenset({"relay", "install"})
+
+    def _versionados(self):
+        # Sin subproceso: el árbol de trabajo del gate está limpio, así que
+        # recorrerlo equivale a `git ls-files` y el test sigue siendo unitario.
+        for raiz, directorios, archivos in os.walk(REPO):
+            directorios[:] = [d for d in directorios if d not in
+                              (".git", "__pycache__", ".codegraph", "node_modules")]
+            for nombre in archivos:
+                ruta = Path(raiz) / nombre
+                relativo = ruta.relative_to(REPO).as_posix()
+                if relativo.startswith("scripts/tests/") or relativo.startswith("scripts/estructura/"):
+                    continue
+                yield relativo
+
+    @staticmethod
+    def _texto_versionado(relativo):
+        # Los versionados binarios no son texto; el parsing del candado vive
+        # fuera del test para que ningún `except` trague un fallo en él.
+        try:
+            return (REPO / relativo).read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            return None
+
+    def test_nadie_ejecuta_un_puente(self):
+        # Control positivo: el candado no está vacío.
+        for patron in self.PATRONES:
+            self.assertIsNotNone(patron.search(
+                "python3 scripts/inbox.py send x" if patron is self.PATRONES[0]
+                else "`scripts/inbox.py send x`"))
+        vistos = []
+        for relativo in self._versionados():
+            texto = self._texto_versionado(relativo)
+            if texto is None:
+                continue
+            for indice, patron in enumerate(self.PATRONES):
+                for m in patron.finditer(texto):
+                    if m.group(1) in self.FIJAS:
+                        continue
+                    verbo = m.group(2)
+                    if indice == 0 and (verbo.startswith(("<", "[")) or verbo not in self.VERBOS):
+                        # `python3 scripts/dream.py <cmd>` documenta el USO;
+                        # no es una orden que alguien ejecuta.
+                        continue
+                    if indice == 1 and verbo not in self.VERBOS:
+                        continue
+                    linea = texto.count("\n", 0, m.start()) + 1
+                    vistos.append(f"{relativo}:{linea} scripts/{m.group(1)}.py")
+        self.assertEqual(vistos, [], "ninguna entrada puede ejecutar un puente por ruta")
+
+    def test_plist_instalado_usa_relay(self):
+        import proyectos
+        from core import paths as _paths
+
+        with tempfile.TemporaryDirectory() as tmp:
+            casa = Path(tmp) / "casa"
+            casa.mkdir()
+            texto = proyectos.texto_plist_fondo(casa=str(casa))
+            argv = plistlib.loads(texto.encode("utf-8"))["ProgramArguments"]
+            self.assertEqual(argv[1], str(_paths.ruta_vieja("relay")), argv)
+            self.assertEqual(argv[2:], ["barrido", "--fondo"], argv)
+
+            # Alcance 4: una instalación temporal existente se regenera sola.
+            skill = Path(tmp) / "skill"
+            (skill / "scripts").mkdir(parents=True)
+            relay_dest = skill / "scripts" / "relay.py"
+            relay_dest.write_text("# relay de la skill temporal\n")
+            agentes = Path(tmp) / "LaunchAgents"
+            agentes.mkdir()
+            fuente = skill / "scripts" / "proyectos.py"
+            fuente.write_text("")
+            destino = None
+            with (mock.patch.dict(os.environ, {"SCRUM_SKILL": str(skill)}),
+                  mock.patch.object(_paths, "SCRIPTS", fuente.parent)):
+                import install
+                with mock.patch.object(install, "skill_dir", return_value=skill):
+                    destino = proyectos.instala_fondo(
+                        agentes=str(agentes), ejecuta=lambda argv: None, casa=str(casa))
+            datos = plistlib.loads(Path(destino).read_bytes())
+            self.assertEqual(datos["ProgramArguments"][2:], ["barrido", "--fondo"])
+            self.assertEqual(datos["ProgramArguments"][1], str(relay_dest))
+
+    def test_prompt_dev_cita_rutas_existentes(self):
+        from launcher import launch
+        from core import paths as _paths
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            skill = base / "skill"
+            (skill / "scripts").mkdir(parents=True)
+            (skill / "scripts" / "relay.py").write_text("# relay\n")
+            (skill / "references").mkdir()
+            for relativo in ("SKILL.md", "references/prompts.md", "references/pr-preview.md"):
+                (skill / relativo).write_text("# fixture\n")
+            gestion = base / "gestion"
+            ticket = gestion / "epic-x" / "tickets" / "T-1.md"
+            ticket.parent.mkdir(parents=True)
+            ticket.write_text("# ticket\n")
+            reporte = gestion / "epic-x" / "reports" / "T-1.md"
+            reporte.parent.mkdir(parents=True)
+            reporte.write_text("# reporte\n")
+            with (mock.patch.object(_paths, "REPO", skill),
+                  mock.patch.object(_paths, "SCRIPTS", skill / "scripts")):
+                ruta = launch._prompt_canonico(
+                    str(base / ".lanzar"), str(gestion), "T-1",
+                    ["SKILL.md", "references/prompts.md"])
+                prompt = Path(ruta).read_text(encoding="utf-8")
+
+                citadas = re.findall(
+                    r"(?<![\w/])/(?:[A-Za-z0-9_.~-]+/)*[A-Za-z0-9_.~-]+", prompt)
+                self.assertTrue(citadas, "el prompt debe citar rutas absolutas")
+                for citada in citadas:
+                    # El punto final de la frase no es parte de la ruta.
+                    limpia = citada.rstrip(".,;:")
+                    self.assertTrue(os.path.exists(limpia),
+                                    f"ruta inexistente en el prompt: {limpia}")
+                self.assertIn("scripts/relay.py dev_worktree entregar", prompt)
+                self.assertNotIn("scripts/dev_worktree.py", prompt)
 
 
 if __name__ == "__main__":

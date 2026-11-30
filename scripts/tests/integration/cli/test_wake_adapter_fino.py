@@ -494,7 +494,8 @@ class BarridoAgnosticoTest(unittest.TestCase):
     def test_plist_unico_apunta_al_nucleo(self):
         import proyectos
         texto = proyectos.texto_plist_fondo(python="/usr/bin/python3", casa=self.tmp.name)
-        self.assertIn("barrido.py", texto)
+        self.assertIn("relay.py", texto)
+        self.assertIn("barrido", texto)
         self.assertIn("--fondo", texto)
         self.assertNotIn("adapters/", texto)
 

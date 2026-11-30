@@ -93,7 +93,8 @@ class Panel:
     def __init__(self, gestion, cada=REFRESCO, abrir=None, ahora=None, casa=None, medir=False):
         self.gestion, self.cada, self.casa, self.medir = gestion, cada, casa, medir
         self.contador = ContadorBytes(abrir)
-        self.estado = pulso.Pulso(gestion, ahora=ahora, abrir=self.contador)
+        # Sin PO/PM en el refresco de una gestión: parámetro, no atributo ajeno.
+        self.estado = pulso.Pulso(gestion, ahora=ahora, abrir=self.contador, sesiones=False)
         self.inicio, self.n, self.arranque_ms, self.factor = time.perf_counter(), 0, None, 1
 
     def refresco(self, ahora=None) -> dict:
@@ -214,7 +215,6 @@ def _roles(detalle: dict) -> dict:
 
 
 # --- Formato (funciones puras de la foto y del ancho) ---
-
 def _n(valor) -> str:
     if valor is None or isinstance(valor, bool):
         return "—"

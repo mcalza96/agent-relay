@@ -55,18 +55,18 @@ def _min(root, buzon, ahora_ts, mensajes=None):
     return round(max(0.0, (ahora_ts - max(sellos)) / 60), 1) if sellos else None
 
 
-def _lineas(root):
+def _lineas(root, lector=None):
     """Buzón PM -> `pm/<línea>` abierta; vacío si el registro de líneas falla."""
     import inbox
     try:
-        abiertas = inbox._lineas_abiertas(root)
+        abiertas = lector.lineas(root) if lector is not None else inbox._lineas_abiertas(root)
         return {ln["pm"]: "pm/" + str(ln["linea"])
                 for ln in abiertas if ln.get("pm") and ln.get("linea")}
     except (OSError, ValueError, TypeError):
         return {}
 
 
-def sesiones(root, ahora_ts=None, puerto=None, listos=None, mensajes=None) -> dict:
+def sesiones(root, ahora_ts=None, puerto=None, listos=None, mensajes=None, lector=None) -> dict:
     """Lee el registro y el puerto UNA vez; devuelve el estado PO/PM del proyecto.
 
     `listos` y `mensajes` son lo que `pulso` ya calculó en la misma pasada:
@@ -85,7 +85,7 @@ def sesiones(root, ahora_ts=None, puerto=None, listos=None, mensajes=None) -> di
         po = roles.po(raiz)
     except Exception:
         return dict(VACIO)
-    abiertas = _lineas(raiz)
+    abiertas = _lineas(raiz, lector)
     puertos, ciego = {}, [False]
 
     def estado_de(sid, nombre):

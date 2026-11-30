@@ -7,17 +7,28 @@ import sys
 
 FONDO_ARGV = "--fondo"
 FONDO_SCRIPT = "barrido.py"
+FONDO_RELAY = "relay.py"          # ESTRUCTURA-ENTRADAS-RELAY: entrada fija
+FONDO_COMANDO = "barrido"         # el nombre de comando no se traduce
 MENSAJE_SOLO_FONDO = (
     "[drenar] la cola la drena solo el fondo: el job de launchd "
-    "`barrido.py --fondo`. Un dev se encola y listo; no corre avanzar ni "
+    "`relay.py barrido --fondo`. Un dev se encola y listo; no corre avanzar ni "
     "drenar desde su sesión (sus gates hijos mueren al cerrarla).")
 
 
 def es_fondo(argv=None) -> bool:
-    """True solo para el argv del job de fondo; nunca mira variables de harness."""
+    """True solo para el argv del job de fondo; nunca mira variables de harness.
+
+    Acepta el plist viejo (`barrido.py --fondo`) y el nuevo
+    (`relay.py barrido --fondo`) para que una instalación sin actualizar no se
+    rompa durante la transición.
+    """
     argv = list(sys.argv if argv is None else argv)
-    return bool(argv) and os.path.basename(argv[0]) == FONDO_SCRIPT \
-        and FONDO_ARGV in argv[1:]
+    if not argv or FONDO_ARGV not in argv[1:]:
+        return False
+    if os.path.basename(argv[0]) == FONDO_SCRIPT:
+        return True
+    return (os.path.basename(argv[0]) == FONDO_RELAY
+            and len(argv) > 1 and argv[1] == FONDO_COMANDO)
 
 
 def rechazar(fondo: bool) -> bool:

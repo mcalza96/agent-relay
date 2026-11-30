@@ -105,7 +105,9 @@ def _seguimiento(root: str, entry: dict, data: dict, ahora: float, tope: float) 
         return False
     if "recordado_ts" not in data and ahora - data["avisado_ts"] > tope:
         transicionar(root, data["id"], None, recordado_ts=ahora)
-        _aviso_excepcion(root, entry, data, exc["regla"], exc.get("motivo", ""))
+        _aviso_excepcion(root, entry, data, exc["regla"], exc.get("motivo", ""),
+                         hecho=f"motor:{exc['regla']}", objeto=data["id"],
+                         head=data.get("commit"))
         return True
     if ("recordado_ts" in data and "escalado_ts" not in data
             and ahora - data["recordado_ts"] > tope):
