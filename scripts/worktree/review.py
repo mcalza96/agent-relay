@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+from core.records import deriva_returned, vigente  # CORTE-CAPAS-BOARD: capa 0, identidad única
 
 _VEREDICTOS = ("ok", "devuelve")
 
@@ -36,29 +37,6 @@ def _autorizado(root: str, pedido: str, por: str | None) -> dict:
         raise ValueError(f"{buzon} no es el PM dueño de {pedido} ({dueno}) ni el PO; "
                          "no puede revisar")
     return entry
-
-
-def vigente(data: dict) -> bool:
-    """¿La revisión corresponde al commit entregado que hay en el recibo?"""
-    if not isinstance(data, dict):
-        return False
-    revision, commit = data.get("revision"), data.get("commit")
-    return bool(isinstance(revision, dict) and commit
-                and revision.get("commit") == commit)
-
-
-def deriva_returned(recibo: dict, en_main: bool) -> bool:
-    """¿La revisión `devuelve` del recibo deriva `returned`?
-
-    `en_main` es el veredicto de ascendencia del recibo: un merge en main es
-    posterior a cualquier devolución y la apaga. Si no, exige veredicto
-    `devuelve` vigente sobre el commit entregado. MOTOR-RETURNED-DERIVADO.
-    """
-    if en_main or not isinstance(recibo, dict):
-        return False
-    revision = recibo.get("revision")
-    return (isinstance(revision, dict) and revision.get("veredicto") == "devuelve"
-            and vigente(recibo))
 
 
 def _recibos(root: str, pr: int):
