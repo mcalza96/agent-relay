@@ -171,7 +171,8 @@ class UnHecho(HechoBase):
     def test_11_resultado_de_una_entrega_reemplaza(self):
         pedido = {"id": "G-1", "ticket": "T-1", "pr": 7, "tipo": "entrega",
                   "estado": "ok", "sha": A, "quien": "PM-x"}
-        with mock.patch.object(gate_cola, "linea_estado", return_value="gate ok"):
+        with mock.patch.object(gate_cola.gate_estado, "motor_integra", return_value=True), \
+             mock.patch.object(gate_cola, "linea_estado", return_value="gate ok"):
             gate_cola._avisar(self.root, pedido, "ok", A)
             gate_cola._avisar(self.root, dict(pedido, id="G-2", sha=B), "ok", B)
         filas = self.filas("PM-x")
