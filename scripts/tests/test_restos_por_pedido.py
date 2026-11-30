@@ -24,6 +24,7 @@ from dw import cierre as dw_cierre
 from dw import entrega as dw_entrega
 from dw import nucleo as dw_nucleo
 from dw import transicion as dw_transicion
+from dw.cierre import retirar_no_finales  # noqa: E402  (símbolo que agrega el PR: sin él la carga falla en la base)
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
             "|---|---|---|---|---|---|---|\n")
@@ -206,7 +207,7 @@ class RetirarNoFinalesTest(RestosFixture, unittest.TestCase):
         self.assertIn("conservado", salida)
         self.assertIn(entrega["id"], salida)
         # Idempotente: una segunda pasada no duplica ni reescribe la entrega.
-        dw_cierre.retirar_no_finales(str(self.root), "T-1", "sin cupo", str(self.database))
+        retirar_no_finales(str(self.root), "T-1", "sin cupo", str(self.database))
         self.assertEqual(self.recibos(), despues)
         return ids
 
