@@ -36,7 +36,7 @@ sys.path.insert(0, str(_paths.SCRIPTS))
 import cierre_auto as _parseo  # noqa: E402 (parser puro, sin IO ni glob)
 import cierre_pr, cierra_trailer  # noqa: E401,E402
 import gestion as gmod  # noqa: E402
-from dw.entrega import _EXCEPCION_RE  # noqa: E402 (un solo regex: no se copia)
+from dw.entrega import _EXCEPCION_RE, retirar_no_finales  # noqa: E402 (regex único y retiro inyectado)
 from dw.estado import vivo as _vivo  # noqa: E402 (única vida, también para la celda)
 
 cierre_auto = sys.modules[__name__]  # punto de parcheo histórico (`_filas`)
@@ -543,22 +543,21 @@ def _escribir_decision(raiz: str, ticket: str, estado: str, nota: str | None, ho
     gmod.commitear(gr, [os.path.relpath(os.path.abspath(ruta), gr)], f"gestion: status.py {verbo} {ticket} {estado}")
     return f"{ticket}: {actual} → {estado} en {ruta}"
 
-
-def marcar(raiz: str, ticket: str, nuevo: str, nota: str | None = None, hoy: str | None = None) -> str:
-    """Escribe SOLO una decisión a mano; los estados derivados se rechazan."""
+def marcar(raiz: str, ticket: str, nuevo: str, nota: str | None = None, hoy: str | None = None, retirar=None) -> str:
+    """Escribe SOLO una decisión a mano; `dropped`/`deferred` retiran los pedidos del ticket."""
     if nuevo in DERIVADOS: raise ValueError(f"{ticket}: {nuevo} se deriva de los recibos y de main; no se escribe a mano")
     if nuevo not in MANUALES: raise ValueError(f"«{nuevo}» no es un estado a mano; usa uno de: {', '.join(MANUALES)} ({', '.join(DERIVADOS)} se derivan)")
     if nuevo in CON_NOTA and not (nota or "").strip(): raise ValueError(f"{ticket}: {nuevo} exige --nota con el porqué")
-    return _escribir_decision(raiz, ticket, nuevo, nota, hoy, "marcar")
-
+    resultado = _escribir_decision(raiz, ticket, nuevo, nota, hoy, "marcar")
+    if nuevo in ("dropped", "deferred"):
+        resultado += (retirar or retirar_no_finales)(_root(raiz), ticket, nota or nuevo, "").get("aviso", "")
+    return resultado
 
 def reactivar(raiz: str, ticket: str, nota: str | None = None, hoy: str | None = None) -> str:
     """Vuelve al flujo derivado una fila `deferred`, por el camino de `marcar`."""
     if not (nota or "").strip(): raise ValueError(f"{ticket}: reactivar exige --nota con el porqué")
     derivado, base = estado_derivado(ticket, raiz, celda="pending"), " ".join(nota.split())
     return _escribir_decision(raiz, ticket, derivado, f"reactivado: {base}", hoy, "reactivar")
-
-
 
 def _deps_de_argumento(ticket: str, deps: str) -> list[str]:
     """IDs de `A,B,C` (o `—`/vacío = ninguna), en orden y sin repetidos."""

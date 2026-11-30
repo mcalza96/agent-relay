@@ -47,6 +47,7 @@ import time
 import dev_worktree
 
 CLIENT = re.compile(r"\(\d+\)|\[local\]")
+OLDER_POR_DEFECTO = 24.0  # el `--older-than` de siempre; lo reusa el barrido del núcleo
 
 
 def git(repo: str, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
@@ -137,24 +138,26 @@ def conserve(repo: str, path: str) -> str:
     return f"{branch} {commit[:8]}"
 
 
-def dev_huerfano(meta: dict) -> tuple[bool, str]:
-    """(retirable, motivo): terminal o sin recibo y terminal; con vida se conserva."""
+def dev_huerfano(meta: dict) -> tuple[bool, str, bool]:
+    """(retirable, motivo, con_recibo): con recibo final o `sin_entrega` vencido se retira todo."""
     root = os.path.join(meta["gestion"], "inbox") if meta.get("gestion") else ""
     pid = meta.get("id")
     if not root or not pid or not os.path.isdir(root):
-        return False, "entrega aislada pendiente de cierre verificado"
+        return False, "entrega aislada pendiente de cierre verificado", False
     import dw.nucleo
     import inbox
     import wake_nucleo
     ilegibles = []
     estados = {rid: d.get("status") for rid, d, _ in dw.nucleo.recibos(root, ilegibles)}
     if pid in estados or pid in {os.path.basename(p)[:-len(".delivery")] for p in ilegibles}:
-        return (estado := estados.get(pid, "ilegible")) in dw.nucleo.FINAL, f"entrega {estado} sin integrar"
+        estado = estados.get(pid, "ilegible")
+        retirable = estado in dw.nucleo.FINAL or estado == "sin_entrega"
+        return retirable, f"entrega {estado} sin integrar", True
     entry = next((e for e in inbox.launch_records(root) if e.get("id") == pid), None)
     if entry is None:
-        return False, "entrega aislada pendiente de cierre verificado"
+        return False, "entrega aislada pendiente de cierre verificado", False
     terminal = wake_nucleo.estado_pedido(entry, root) == "terminal"
-    return terminal, "" if terminal else "entrega aislada pendiente de cierre verificado"
+    return terminal, "" if terminal else "entrega aislada pendiente de cierre verificado", False
 
 
 def reap(repo: str, base: str, busy: set[str], older: float, now: float | None = None,
@@ -163,7 +166,7 @@ def reap(repo: str, base: str, busy: set[str], older: float, now: float | None =
     done = []
     for path in worktrees(repo):
         meta = dev_worktree.metadata(path)
-        retirable, motivo = dev_huerfano(meta) if meta else (False, "")
+        retirable, motivo, con_recibo = dev_huerfano(meta) if meta else (False, "", False)
         if meta and not retirable:
             done.append(f"kept {path}: {motivo}")
             continue
@@ -177,7 +180,12 @@ def reap(repo: str, base: str, busy: set[str], older: float, now: float | None =
             done.append(f"kept {path}: in use")
             continue
         if state == "MISSING":
-            done.append(f"pruned {path}")
+            if not dry:  # `git worktree prune` no toma entradas locked: se levanta primero.
+                git(repo, "worktree", "unlock", path)
+                git(repo, "worktree", "prune")
+            sigue = any(os.path.realpath(w) == os.path.realpath(path) for w in worktrees(repo))
+            done.append(f"FAILED {path}: sigue registrado tras unlock/prune" if sigue
+                        else f"pruned {path}")
             continue
         hours = (now - active) / 3600
         if hours < older:
@@ -192,7 +200,20 @@ def reap(repo: str, base: str, busy: set[str], older: float, now: float | None =
                 done.append(f"FAILED {path}: {e}")
                 continue
         # El candado protege una integracion pendiente: solo se levanta al
-        # retirable, despues de conservar su trabajo y antes de borrar.
+        # retirable, despues de conservar su trabajo y antes de borrar. Un pedido
+        # con recibo se lleva por delante su rama `dev/*` con `cierre.retirar_restos`.
+        r = None
+        if retirable and not dry and con_recibo:
+            from dw import cierre
+            rama = meta.get("branch")
+            tip = None
+            if rama:
+                ref = git(repo, "rev-parse", f"refs/heads/{rama}^{{commit}}")
+                if ref.returncode == 0:
+                    tip = ref.stdout.strip()
+            cierre.retirar_restos(repo, meta, tip)
+            done.append(f"removed {path} ({state.lower()}){saved}; rama y candado retirados")
+            continue
         if retirable and not dry and locked(repo, path):
             u = git(repo, "worktree", "unlock", path)
             if u.returncode != 0:
@@ -264,7 +285,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("repo", nargs="?", default=".")
     ap.add_argument("--base", default=refmain.NOMBRE)
     ap.add_argument("--reap", action="store_true")
-    ap.add_argument("--older-than", type=float, default=24.0, metavar="HOURS")
+    ap.add_argument("--older-than", type=float, default=OLDER_POR_DEFECTO, metavar="HOURS")
     ap.add_argument("--pg-root", default=None)
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args(argv)

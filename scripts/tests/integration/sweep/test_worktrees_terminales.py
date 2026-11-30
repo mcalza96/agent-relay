@@ -69,14 +69,14 @@ class WorktreesTerminalesTest(unittest.TestCase):
     def reap(self):
         return "\n".join(sw.reap(self.repo, "main", set(), older=24))
 
-    def test_1_superseded_se_retira_y_la_rama_queda(self):
+    def test_1_superseded_se_retira_con_rama(self):
         path, _ = self.add_dev("SUP-1", "superseded")
         out = self.reap()
         self.assertIn("removed", out, out)
         self.assertFalse(os.path.exists(path), out)
-        self.assertIn("dev/SUP-1", self.branches(), out)
+        self.assertNotIn("dev/SUP-1", self.branches(), out)
 
-    def test_2_archivado_se_retira(self):
+    def test_2_archivado_se_retira_con_rama(self):
         path, recibo = self.add_dev("SUP-2", "superseded")
         archivo = os.path.join(self.lanzar, "archivo", "2026-11")
         os.makedirs(archivo, exist_ok=True)
@@ -84,7 +84,7 @@ class WorktreesTerminalesTest(unittest.TestCase):
         out = self.reap()
         self.assertIn("removed", out, out)
         self.assertFalse(os.path.exists(path), out)
-        self.assertIn("dev/SUP-2", self.branches(), out)
+        self.assertNotIn("dev/SUP-2", self.branches(), out)
 
     def test_3_delivered_se_conserva_y_el_mensaje_dice_delivered(self):
         path, recibo = self.add_dev("ENT-3", "delivered")

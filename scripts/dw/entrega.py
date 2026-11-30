@@ -9,7 +9,7 @@ from . import gate as _gate
 from . import evidencia as _evidencia
 from . import contrato as _contrato
 from .frontera_pr import _conciliar_frontera
-from .nucleo import CAMPOS_MARKER, DECISIONES, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _location, _main_fresco, _reporte, _retirar_worktree, _seccion, _validar_blobs, clase_del_pedido, git, line, metadata, receipt
+from .nucleo import CAMPOS_MARKER, DECISIONES, FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _location, _main_fresco, _reporte, _retirar_worktree, _seccion, _validar_blobs, clase_del_pedido, git, line, metadata, receipt
 from .transicion import transicionar
 
 
@@ -283,8 +283,8 @@ def _superseder_entregas_anteriores(root: str, entry: dict, request_id: str) -> 
     """Único escritor de `superseded`: el relanzamiento reemplaza al intento anterior.
 
     SUPERSEDE-AL-ENTREGAR (PR 328): marcarlo al lanzar dejaba una línea con PR
-    sin pedidos. Solo la entrega `delivered` del mismo ticket cuenta; las demás
-    se dejan intactas, bajo el mismo `launch_lock` que el recibo.
+    sin pedidos. El momento no cambia (al entregar); se supera todo recibo no
+    final del ticket (`delivered`, `lanzado`, `encolado`, `bloqueado`, `sin_entrega`).
     """
     if not entry.get("retry") or not entry.get("ticket"):
         return
@@ -297,9 +297,19 @@ def _superseder_entregas_anteriores(root: str, entry: dict, request_id: str) -> 
         if not path.exists():
             continue
         data = json.loads(path.read_text(encoding="utf-8"))
-        if data.get("status") != "delivered":
+        if data.get("status") in FINAL:
             continue
+        from . import estado as _estado  # un dev vivo se detiene como `descartar --detener`
+        if _estado.vivo(_estado.estado(root, prev)):
+            from . import cierre as _cierre
+            _cierre._detener(root, prev)
         transicionar(root, pid, "superseded", superseded_by=request_id)
+
+
+def retirar_no_finales(root: str, ticket: str, motivo: str, db_path: str) -> dict:
+    """Punto de entrada del comando: el retiro vive en `cierre`, sin import cruzado."""
+    from . import cierre as _cierre
+    return _cierre.retirar_no_finales(root, ticket, motivo, db_path)
 
 
 def completar(root: str, request_id: str, sha: str) -> dict:
