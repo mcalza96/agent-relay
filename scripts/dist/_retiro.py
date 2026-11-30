@@ -245,7 +245,10 @@ def _x6_no_py(textos, pares, decisiones, plan):
         if "." in par.viejo:
             tokens.add("dw/" + cola + ".py")
     for ruta in sorted(textos):
-        if ruta.endswith(".py") or ruta in ("scripts/frontera.txt", "scripts/capas.txt"):
+        # El manifiesto de decisiones NOMBRA rutas por diseño: es el archivo que
+        # las decide, no una cita que haya que reescribir ni un pendiente.
+        if ruta.endswith(".py") or ruta.endswith(".toml") \
+                or ruta in ("scripts/frontera.txt", "scripts/capas.txt"):
             continue
         texto = textos[ruta]
         vistos = set()
