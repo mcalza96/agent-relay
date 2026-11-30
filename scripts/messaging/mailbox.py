@@ -21,13 +21,14 @@ import unicodedata
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 
-import gate_cola, pm_sessions, proyectos, roles, destino_valido
+import gate_cola, proyectos, roles, destino_valido
+from core.records import sesiones  # CORTE-CAPAS-MAILBOX: registro de sesiones en capa 0
+from core.lecturas import alarma_servicio, items_nuevos, procesos_en_worktree  # CORTE-CAPAS-MAILBOX
 import ruteo
 import umbrales
 import al_dueno
 from dw.congela import exigir_descongelado
-from dw.nucleo import FINAL, LANZAR_DIR, launch_records, line as leer_linea, recibos as leer_recibos
-from dw.pr_mergeada import _aviso_pr
+from core.records import FINAL, LANZAR_DIR, launch_records, line as leer_linea, recibos as leer_recibos  # CORTE-CAPAS-MAILBOX
 from dw.transicion import launch_lock_unico as launch_lock
 from dw.lineas import quieto_en_linea
 from core.paths import queue_dir  # COLA-RUTA-EN-CORE: la ruta de la cola es capa 0
@@ -310,7 +311,7 @@ def ack_propio(root, pm, ids, when=None, sesion=None) -> list[str]:
     propio = buzon_propio(root, sesion=sesion)
     if not propio or plain(propio) != plain(pm):
         raise ValueError(f"ack del buzón {pm} rechazado para el actor {propio or sesion or 'sin identidad'}: no es su dueño")
-    reg = pm_sessions.registry(root).get(propio) or {}
+    reg = sesiones(root).get(propio) or {}
     huella = f"buzon={propio} pid={os.getpid()} ses={sesion or reg.get('id') or '-'} harness={reg.get('harness') or '-'}"
     return ack(root, pm, ids, when, actor=huella.replace("|", "/"))
 
@@ -339,7 +340,7 @@ def buzon_propio(root: str, titulo: str | None = None, sesion: str | None = None
     env = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
     if env:
         return env
-    records = pm_sessions.registry(root) if sesion else None
+    records = sesiones(root) if sesion else None
     if records is not None:
         for pm, entry in records.items():
             if entry["id"] == sesion and not entry.get("creating"):
@@ -350,11 +351,11 @@ def buzon_propio(root: str, titulo: str | None = None, sesion: str | None = None
         except Exception:
             cand, con_identidad = None, False
         if cand:
-            return None if records is not None and pm_sessions.managed(cand) else cand
+            return None if records is not None and roles.es_buzon_gestionado(cand) else cand
         if con_identidad:
             return None
     titulo = (titulo or "").strip()
-    if records is not None and pm_sessions.managed(plain(titulo)):
+    if records is not None and roles.es_buzon_gestionado(plain(titulo)):
         return None
     return titulo if titulo in mailboxes(root) else None
 
@@ -395,7 +396,7 @@ def _titulo_sesion(root: str, sesion: str, db_path: str | None = None) -> str | 
     if not m:
         return None
     buzon = plain(m.group(1))
-    return buzon if pm_sessions.managed(buzon) else None
+    return buzon if roles.es_buzon_gestionado(buzon) else None
 
 
 def relevo_estado(root: str, sesion: str, db_path: str | None = None) -> tuple[str, str | None, str | None]:
@@ -406,7 +407,7 @@ def relevo_estado(root: str, sesion: str, db_path: str | None = None) -> tuple[s
     if not sesion:
         return ("ajena", None, None)
     try:
-        records = pm_sessions.registry(root)
+        records = sesiones(root)
     except Exception:
         return ("ajena", None, None)
     for pm, entry in records.items():
@@ -414,7 +415,7 @@ def relevo_estado(root: str, sesion: str, db_path: str | None = None) -> tuple[s
             return ("vigente", pm, sesion)
     reclamos: list[str] = []
     env = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
-    if env and pm_sessions.managed(plain(env)):
+    if env and roles.es_buzon_gestionado(plain(env)):
         reclamos.append(plain(env))
     try:
         titulo = _titulo_sesion(root, sesion, db_path)
@@ -426,7 +427,7 @@ def relevo_estado(root: str, sesion: str, db_path: str | None = None) -> tuple[s
         leido, _ = _buzon_por_sesion(root, sesion, db_path)
     except Exception:
         leido = None
-    if leido and pm_sessions.managed(plain(leido)) and plain(leido) not in reclamos:
+    if leido and roles.es_buzon_gestionado(plain(leido)) and plain(leido) not in reclamos:
         reclamos.append(plain(leido))
     for buzon in reclamos:
         entry = records.get(buzon)
@@ -845,7 +846,7 @@ def _sesion_registrada(root: str, pm: str) -> str | None:
     Sin registro es «sin sesión», no atasco: mide actividad, no vigencia.
     """
     try:
-        entrada = pm_sessions.registry(root).get(pm)
+        entrada = sesiones(root).get(pm)
     except Exception:
         return None
     if isinstance(entrada, str):
@@ -1036,7 +1037,6 @@ def _guardar_estado(root: str, estado: dict) -> None:
 def _vigilancia(root: str, gestion: str, today: datetime.datetime, estado: dict,
                 filas: list[tuple[str, str, list[str]]]) -> tuple[list[str], list[str]]:
     """STOP/reported quietos: [bloqueo] al PO y al asistente, solo ítems nuevos."""
-    from barrido import items_nuevos
     u, asis, buzon_po = umbrales.leer(root), al_dueno.asistente(root), roles.po(root)
     lineas, flags, ahora = [], [], today.timestamp()
     vistos = estado.setdefault("vigilancia", {})
@@ -1088,7 +1088,6 @@ def _devs_corriendo(root: str, db=None) -> dict:
 
     LINEA-QUIETA-DEV-VIVO: `inactiva` con el `run` vivo; la vida sale de `wake_nucleo`.
     """
-    import wake_nucleo  # diferido: wake_nucleo importa inbox
     corriendo: dict = {}
     try:
         registros = launch_records(root)
@@ -1099,7 +1098,7 @@ def _devs_corriendo(root: str, db=None) -> dict:
         directorio = e.get("directory")
         if sid and (_estado_puerto(root, sid) == "ocupada"
                     or (directorio and os.path.isdir(directorio)
-                        and wake_nucleo.procesos_en_worktree(directorio))):
+                        and procesos_en_worktree(directorio))):
             corriendo.setdefault(e.get("pm") or "?", []).append(e.get("ticket") or "?")
     return corriendo
 
@@ -1114,11 +1113,11 @@ def _enjambre(root: str, gestion: str, today: datetime.datetime, db=None, estado
     filas = filas or []
     sids = []
     try:
-        registros = pm_sessions.registry(root)
+        registros = sesiones(root)
     except Exception:
         registros = {}
     for pm in registros:
-        if pm_sessions.managed(pm):
+        if roles.es_buzon_gestionado(pm):
             sid = _sesion_registrada(root, pm)
             if sid:
                 sids.append(sid)
@@ -1216,7 +1215,7 @@ def _pms_libres(root: str, db) -> list[str]:
     Ni PR abierto ni dev corriendo ocupan: se congela la línea, no el trabajo.
     """
     return sorted(pm for pm in mailboxes(root)
-                  if pm != roles.po(root) and pm_sessions.managed(pm))
+                  if pm != roles.po(root) and roles.es_buzon_gestionado(pm))
 
 
 def _minutos(texto: str, today: datetime.datetime) -> float | None:
@@ -1305,7 +1304,6 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
     avisados = estado.setdefault("avisados", {})
     if not isinstance(avisados, dict):
         avisados = estado["avisados"] = {}
-    from barrido import items_nuevos
     buzon_po = roles.po(root)
     claves = [f"opo:{c}" for _, c in items] + ([f"cupo:{cupo[1]}"] if cupo[1] else [])
     nuevas = set(items_nuevos(avisados, f"oportunidades:{buzon_po}", claves))
@@ -1488,8 +1486,7 @@ def check(root: str, max_hours: float, today: datetime.datetime | None = None) -
                 estado = "entregado sin ack hace" if entregados[m.id] else "unread for"
                 flags.append(f"{pm}: {m.id} from {m.sender} {estado} {age:.0f} h")
     flags.extend(proyectos.sin_registro(root, today))
-    import servicio_fresco  # diferido: servicio_fresco importa inbox
-    flags.extend(servicio_fresco.alarma_servicio())
+    flags.extend(alarma_servicio())
     return flags
 
 

@@ -16,9 +16,16 @@ import functools
 import glob
 import json
 import os
+import re
+from pathlib import Path
 from typing import NamedTuple
 
-from dw.nucleo import LANZAR_DIR  # única definición del directorio de la cola
+from core.paths import QUEUE_DIRNAME
+
+# CORTE-CAPAS-MAILBOX: la cola y sus lectores bajan a capa 0. `dw.nucleo` y el
+# buzón importan de aquí; una sola definición, sin copia.
+LANZAR_DIR = QUEUE_DIRNAME
+_NOMBRE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 SES = ".sesiones"
 INBOX = "inbox"
@@ -83,6 +90,85 @@ def gestion_de(root: str) -> str:
     """`<gestion>/inbox` -> `<gestion>`; cualquier otra raíz se devuelve tal cual."""
     base = os.path.abspath(root)
     return os.path.dirname(base) if os.path.basename(base) == INBOX else base
+
+
+# --- CORTE-CAPAS-MAILBOX: lectores de la cola y de los recibos (capa 0) -------
+
+def _id(value: str) -> str:
+    if not _NOMBRE_ID.fullmatch(value):
+        raise ValueError("id de pedido inválido")
+    return value
+
+
+def _line_path(root: str, name: str) -> Path:
+    return Path(root) / ".lineas" / f"{_id(name)}.json"
+
+
+def line(root: str, name: str) -> dict:
+    """Rama de integración de un PM (pm/<línea>): sus devs parten de ella y sale en un solo PR."""
+    path = _line_path(root, name)
+    if not path.is_file():
+        raise ValueError(f"la línea {name} no existe; ábrela con dev_worktree.py linea abrir")
+    return json.loads(path.read_text())
+
+
+def launch_records(root: str) -> list[dict]:
+    """Único lector del log de la cola de lanzamientos: la línea rota se salta."""
+    path = Path(gestion_de(root)) / INBOX / LANZAR_DIR / "log"
+    out: list[dict] = []
+    try:
+        lineas = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        return out
+    for linea_texto in lineas:
+        if not linea_texto.strip():
+            continue
+        try:
+            entrada = json.loads(linea_texto)
+        except ValueError:
+            continue
+        if isinstance(entrada, dict):
+            out.append(entrada)
+    return out
+
+
+SIN_ENTREGA = frozenset({"descartado", "superseded", "dropped"})
+FINAL = SIN_ENTREGA | {"closed"}
+
+
+# CORTE-CAPAS-MAILBOX: el registro de sesiones es un JSON de la gestión; el
+# buzón lo lee sin importar la capa 2. `pm_sessions.registry` reexporta aquí.
+REGISTRO_SESIONES = ".pm-sessions.json"
+
+
+def sesiones(root: str) -> dict:
+    try:
+        return json.loads(Path(root, REGISTRO_SESIONES).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+
+
+def pedidos_de_pr(root: str, pr: int) -> list:
+    """Ids de las entregas `delivered` que registran la PR `pr` (capa 0)."""
+    return [d.get("id") for _, d, _ in recibos(root)
+            if d.get("pr") == pr and d.get("status") == "delivered"]
+
+
+def recibos(root: str, ilegibles: list | None = None):
+    """Único lector de los recibos de la cola: (id, datos, ruta) por recibo legible."""
+    vivos = Path(root) / QUEUE_DIRNAME
+    rutas = list(vivos.glob("*.delivery")) + list((vivos / "archivo").rglob("*.delivery"))
+    for path in sorted(set(rutas)):
+        try:
+            datos = json.loads(path.read_text())
+        except (OSError, ValueError):
+            if ilegibles is not None:
+                ilegibles.append(path)
+            continue
+        if isinstance(datos, dict):
+            yield datos.get("id") or path.stem, datos, path
+        elif ilegibles is not None:
+            ilegibles.append(path)
 
 
 @functools.lru_cache(maxsize=8192)

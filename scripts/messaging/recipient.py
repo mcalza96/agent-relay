@@ -8,14 +8,14 @@ from __future__ import annotations
 import difflib
 
 import al_dueno
-import pm_sessions
 import roles
+from core.records import sesiones  # CORTE-CAPAS-MAILBOX: capa 0
 
 
 def registro(root: str) -> dict:
     """`.pm-sessions.json`; si no se puede leer, falla cerrado (no se escribe nada)."""
     try:
-        datos = pm_sessions.registry(root)
+        datos = sesiones(root)
     except Exception as exc:
         raise ValueError(f"no se puede leer el registro de sesiones: {exc}") from exc
     if not isinstance(datos, dict):
