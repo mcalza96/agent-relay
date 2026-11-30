@@ -29,6 +29,8 @@ import roles  # noqa: E402
 import ruteo  # noqa: E402
 import umbrales  # noqa: E402
 from core import main as refmain  # noqa: E402
+from core.lecturas import (_en_worktree, _tabla_cwd,  # noqa: E402  CORTE-CAPAS-MAILBOX: capa 0
+                           procesos_en_worktree)
 from dw import nucleo as dw_nucleo  # noqa: E402
 
 BLOQUEO_LOG = ".wake-bloqueos.log"
@@ -277,50 +279,6 @@ def _propios_y_ancestros() -> set[int]:
         p = arbol[p]
         cadena.add(p)
     return cadena
-
-
-def _tabla_cwd() -> dict[int, str]:
-    """{pid: cwd} de todos los procesos, en una sola llamada de solo lectura."""
-    try:
-        r = subprocess.run(["lsof", "-a", "-d", "cwd"],
-                           capture_output=True, text=True)
-    except Exception:
-        return {}
-    if r.returncode:
-        return {}
-    tabla: dict[int, str] = {}
-    for ln in (r.stdout or "").splitlines():
-        partes = ln.split(None, 8)
-        if len(partes) != 9 or partes[0] == "COMMAND" or partes[3] != "cwd":
-            continue
-        try:
-            tabla[int(partes[1])] = os.path.realpath(partes[8])
-        except ValueError:
-            continue
-    return tabla
-
-
-def _en_worktree(vistos: dict[int, str], top: str) -> list[int]:
-    """Pids de la tabla con cwd dentro de `top` (ya con realpath)."""
-    return sorted(p for p, c in vistos.items()
-                  if c == top or c.startswith(top + os.sep))
-
-
-def procesos_en_worktree(directorio: str, tabla=None) -> list[int]:
-    """Pids con cwd dentro de `directorio`; nunca fuera de él.
-
-    `tabla` ({pid: cwd}) es el doble de los tests; por defecto se lee del
-    sistema. Solo lectura: no mata nada.
-    """
-    top = os.path.realpath(directorio)
-    if tabla is None:
-        vistos = _tabla_cwd()
-    else:
-        try:
-            vistos = {int(p): os.path.realpath(c) for p, c in dict(tabla).items()}
-        except Exception:
-            return []
-    return _en_worktree(vistos, top)
 
 
 def terminar_procesos_worktree(directorio: str, gracia_s: float = GRACIA_TERMINO_S,

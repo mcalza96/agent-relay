@@ -3,7 +3,7 @@
 
 Candado funcional: con una línea rota en el log, tick, reap y check ven los
 mismos N−1 registros y ninguno levanta. Candado estático: las tres funciones
-copiadas ya no existen y el único lector del log vive en `dw.nucleo`.
+copiadas ya no existen y el único lector del log vive en `core.records` (`dw.nucleo` solo reexporta).
 """
 from __future__ import annotations
 
@@ -111,14 +111,15 @@ class EstructuraTest(unittest.TestCase):
 
     def test_log_tiene_un_solo_lector_y_los_lectores_llaman_al_canonico(self):
         self.assertEqual(nucleo.LANZAR_DIR, ".lanzar")
-        self.assertEqual(nucleo.launch_records.__module__, "worktree.state")
+        self.assertEqual(nucleo.launch_records.__module__, "core.records")
         for rel in ("scripts/observe/dream.py", str(script("archivo_sesiones")),
                     "scripts/observe/compare_harness.py", script("lanzables"),
                     str(script("vigilar")), str(script("wake_nucleo")),
                     "adapters/opencode/wake.py"):
             self.assertIn("launch_records(", (RAIZ / rel).read_text(encoding="utf-8"), rel)
-        # El implementation sale de inbox: solo reexporta el del núcleo.
-        self.assertIn("from dw.nucleo import", (RAIZ / "scripts/messaging/mailbox.py").read_text())
+        # El implementation sale de inbox: CORTE-CAPAS-MAILBOX bajó los lectores a
+        # core/records (capa 0), así que el buzón importa de ahí y no de dw.nucleo.
+        self.assertIn("from core.records import", (RAIZ / "scripts/messaging/mailbox.py").read_text())
 
 
 if __name__ == "__main__":

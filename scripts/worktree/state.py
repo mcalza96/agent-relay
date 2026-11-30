@@ -15,6 +15,8 @@ import sys
 import time
 
 from core.paths import DEV_MARKER, QUEUE_DIRNAME, script as _script
+from core.records import (FINAL, LANZAR_DIR, SIN_ENTREGA, _id, _line_path,
+                          launch_records, line, recibos)  # CORTE-CAPAS-MAILBOX: capa 0
 from dw import contrato as _contrato  # CIERRE-COMANDO-HERRAMIENTA: única fuente del nombre de la herramienta
 import harness as puerto  # CIERRE: única fuente de la ruta de adapters
 
@@ -170,13 +172,6 @@ def _validar_blobs(project: str, base: str, entradas: dict) -> None:
 
 
 
-def _id(value: str) -> str:
-    if not NAME.fullmatch(value):
-        raise ValueError("id de pedido inválido")
-    return value
-
-
-
 def _gitdir(path: str) -> Path | None:
     dot = Path(path) / ".git"
     if not dot.is_file():
@@ -215,18 +210,6 @@ def _location(project: str, request_id: str) -> tuple[str, str]:
     return str(parent / _id(request_id)), f"dev/{request_id}"
 
 
-
-def _line_path(root: str, name: str) -> Path:
-    return Path(root) / ".lineas" / f"{_id(name)}.json"
-
-
-
-def line(root: str, name: str) -> dict:
-    """Rama de integración de un PM (pm/<línea>): sus devs parten de ella y sale en un solo PR."""
-    path = _line_path(root, name)
-    if not path.is_file():
-        raise ValueError(f"la línea {name} no existe; ábrela con dev_worktree.py linea abrir")
-    return json.loads(path.read_text())
 
 
 
@@ -306,9 +289,6 @@ def _binding(root: str, project: str) -> str:
 
 
 
-LANZAR_DIR = QUEUE_DIRNAME   # alias local del directorio de la cola (dueño: core.paths)
-
-
 # LANZAR-POR-RUTA: un solo resolutor del lanzador por ruta. Vive aquí, donde
 # ya está LANZAR_DIR, y no importa lanzar al cargar el módulo: lanzar importa
 # inbox, que a su vez importa este núcleo. Ningún sitio resuelve el lanzador
@@ -348,63 +328,6 @@ def lanzar_modulo():
 
 def receipt(root: str, request_id: str) -> Path:
     return Path(root) / LANZAR_DIR / f"{_id(request_id)}.delivery"
-
-
-def launch_records(root: str) -> list[dict]:
-    """Único lector del log de la cola de lanzamientos: la línea rota se salta.
-
-    Acepta el buzón o la gestión. PODA-LANZAR decide qué líneas se archivan
-    junto con su recibo; este lector no cambia esa política. El log NO entra al
-    catálogo de `registros`: como `append`, el podador genérico lo recortaría
-    antes de `_poda_recibos` y vaciaría el vivo.
-    """
-    import registros
-    path = Path(registros.gestion_de(root)) / registros.INBOX / LANZAR_DIR / "log"
-    out: list[dict] = []
-    try:
-        lineas = path.read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeError):
-        return out
-    for linea in lineas:
-        if not linea.strip():
-            continue
-        try:
-            entrada = json.loads(linea)
-        except ValueError:
-            continue
-        if isinstance(entrada, dict):
-            out.append(entrada)
-    return out
-
-
-# RECIBOS-VIGENTES: un solo lector y una sola definición de «terminal».
-# `SIN_ENTREGA` son los estados que nunca entregaron; `FINAL` les agrega `closed`.
-SIN_ENTREGA = frozenset({"descartado", "superseded", "dropped"})
-FINAL = SIN_ENTREGA | {"closed"}
-
-
-def recibos(root: str, ilegibles: list | None = None):
-    """Único lector de los recibos de la cola de lanzamientos: (id, datos, ruta) por recibo legible.
-
-    PODA-LANZAR mueve los recibos terminales al archivo mensual (`AAAA-MM`) de la cola: el
-    lector único decide mirar también el archivo, así el estado derivado no
-    cambia por podar. `ilegibles`, si se pasa, recibe las rutas que no se
-    pudieron interpretar: el lector decide quién entrega, pero no calla el
-    recibo roto.
-    """
-    vivos = Path(root) / QUEUE_DIRNAME
-    rutas = list(vivos.glob("*.delivery")) + list((vivos / "archivo").rglob("*.delivery"))
-    for path in sorted(set(rutas)):
-        try:
-            datos = json.loads(path.read_text())
-        except (OSError, ValueError):
-            if ilegibles is not None:
-                ilegibles.append(path)
-            continue
-        if isinstance(datos, dict):
-            yield datos.get("id") or path.stem, datos, path
-        elif ilegibles is not None:
-            ilegibles.append(path)
 
 
 class IndiceRecibos:
