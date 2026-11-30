@@ -325,7 +325,7 @@ def pedidos_vivos_por_linea(root: str, lector=None) -> dict[str, list[dict]]:
     """Única regla de vida: la une core.records con el predicado que inyectamos."""
     from core import records
     return records.pedidos_vivos_por_linea(
-        root, predicado=lambda entry: vivo_para(estado_pedido(entry, root, lector=lector), cupo=True),
+        root, predicado=lambda entry: vivo_para(estado_pedido(entry, root), cupo=True),
         lector=lector)
 
 
