@@ -62,7 +62,11 @@ class SesionNaceMuertaTest(unittest.TestCase):
 
     def test_wait_499_sin_mensajes_la_da_por_terminada_y_descarta(self):
         self._con_puerto(_Puerto())
-        self.assertIsNone(dw_nucleo._idle(self.root, self.entry, ""))
+        try:
+            idle = dw_nucleo._idle(self.root, self.entry, "")
+        except ValueError as exc:
+            self.fail(f"sesión muerta al nacer no observada como terminada/idle: {exc}")
+        self.assertIsNone(idle)
         self.assertIsNone(self._abierto())
         self.assertEqual(wake_nucleo.estado_pedido(self.entry, self.root), "terminal")
 
