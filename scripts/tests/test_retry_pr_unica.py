@@ -163,7 +163,7 @@ class ResuelveTicketTest(Base):
         rama = self.entries[R1]["branch"]
         entrada = dict(self.entries[R2])
         self.assertIs(abrir_pr.reusar_rama(self.root, entrada), entrada)
-        self.assertEqual((entrada["branch"], entrada["rama_pr"], entrada["pr_retry"]),
+        self.assertEqual((entrada["branch"], entrada.get("rama_pr"), entrada.get("pr_retry")),
                          (rama, rama, PR_VIEJA))
         sin_retry = dict(self.entries[R2], retry=False)
         self.assertIs(abrir_pr.reusar_rama(self.root, sin_retry), sin_retry)
