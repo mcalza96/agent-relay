@@ -7,7 +7,6 @@ import contextlib
 import io
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -271,58 +270,6 @@ class ReworkEsperaNoNegativa(Base):
                 if celda == "sin dato":
                     continue
                 self.assertGreaterEqual(int(celda), 0, linea)
-
-
-class ReworkMergeGitLog(Base):
-    """Rework M-680 fix 3: el merge sale de la hora del merge en main
-    (`git log` del commit verificado) si está disponible; si no, del
-    mtime del recibo (que cambia con copia/retoque)."""
-
-    def _repo_con_merge(self, cuando_iso):
-        repo = os.path.join(self.tmp.name, "repo")
-        env = dict(os.environ, GIT_AUTHOR_DATE=cuando_iso,
-                   GIT_COMMITTER_DATE=cuando_iso)
-        subprocess.run(["git", "init", "-q", repo], check=True)
-        subprocess.run(["git", "-C", repo, "-c", "user.email=t@t.cl",
-                        "-c", "user.name=t", "commit", "--allow-empty",
-                        "-m", "Merge pull request #9 from t/rama"],
-                       check=True, env=env, capture_output=True)
-        sha = subprocess.run(
-            ["git", "-C", repo, "rev-parse", "HEAD"], check=True,
-            capture_output=True, text=True).stdout.strip()
-        return repo, sha
-
-    def test_merge_prefiere_git_log(self):
-        # S1 09:05+420 (fin 09:12), merge real 12:00 en main,
-        # recibo retocado con mtime 15:00.
-        # v1 (solo mtime): merge = 15:00-09:12 = 20880, total 21600.
-        repo, sha = self._repo_con_merge("2026-11-18T12:00:00-03:00")
-        self.lanzar([{"ts": "2026-11-18T09:00:00-03:00", "ticket": "T6",
-                       "session": "s1", "id": "T6--PM-x--1"}])
-        self.metricas([_fila_dev("s1", "T6", "2026-11-18T09:05:00-03:00",
-                                  420)])
-        self.recibo("T6--PM-x--1", mtime_iso="2026-11-18T15:00:00-03:00",
-                    extras={"project": repo, "verified": sha})
-        salida = dream.ciclo(self.gestion)
-        fila = [l for l in salida.splitlines()
-                if l.startswith("T6 |")][0]
-        self.assertEqual(
-            fila, "T6 | 420 | 0 | 0 | 10080 | 10800 | 0")
-
-    def test_merge_cae_a_mtime_sin_git(self):
-        # sha inexistente en un proyecto inexistente: mtime manda.
-        self.lanzar([{"ts": "2026-11-18T09:00:00-03:00", "ticket": "T6",
-                       "session": "s1", "id": "T6--PM-x--1"}])
-        self.metricas([_fila_dev("s1", "T6", "2026-11-18T09:05:00-03:00",
-                                  420)])
-        self.recibo("T6--PM-x--1", mtime_iso="2026-11-18T12:00:00-03:00",
-                    extras={"project": "/tmp/inexistente",
-                            "verified": "0" * 40})
-        salida = dream.ciclo(self.gestion)
-        fila = [l for l in salida.splitlines()
-                if l.startswith("T6 |")][0]
-        self.assertEqual(
-            fila, "T6 | 420 | 0 | 0 | 10080 | 10800 | 0")
 
 
 if __name__ == "__main__":

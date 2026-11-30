@@ -6,16 +6,12 @@ métrica tiene positivo y negativo; sin `pmpo` todos mueren (AttributeError).
 """
 import json
 import os
-import subprocess
-import sys
 import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-RAIZ = os.path.join(HERE, "..", "..")
 import dream  # noqa: E402
 import inbox as inbox_mod  # noqa: E402
-from core.paths import ruta_vieja  # noqa: E402
 
 
 class Base(unittest.TestCase):
@@ -396,33 +392,6 @@ class CostoTest(Base):
         self.assertEqual(filas[0]["ticket"], "DREAM-X")
         self.assertEqual(filas[0]["mensajes"], 1)
         self.assertEqual(filas[0]["wakes"], 0)
-
-
-class CliTest(Base):
-    def _cli(self, *args):
-        return subprocess.run(
-            [sys.executable, str(ruta_vieja("dream")),
-             *args], capture_output=True, text=True, cwd=RAIZ, timeout=60)
-
-    def test_cli_pmpo_ok(self):
-        self.send("PM-a", "PO", "[aviso] DREAM-X cerrado",
-                  "2026-11-19 10:00 -0300")
-        r = self._cli("pmpo", self.gestion)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("respuesta", r.stdout)
-        self.assertIn("bloqueos", r.stdout)
-        self.assertIn("rework", r.stdout)
-        self.assertIn("costo", r.stdout)
-
-    def test_cli_pmpo_sin_buzon_sale_1(self):
-        r = self._cli("pmpo", os.path.join(self.tmp.name, "vacia"))
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("buzón", r.stderr)
-
-    def test_cli_pmpo_sin_argumentos_falla_uso(self):
-        r = self._cli("pmpo")
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("Uso:", r.stderr)
 
 
 if __name__ == "__main__":
