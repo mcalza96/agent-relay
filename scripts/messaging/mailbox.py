@@ -21,7 +21,7 @@ import unicodedata
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 
-import gate_cola, proyectos, roles, destino_valido
+import gate_cola, proyectos, roles, destino_valido, messaging.resuelto as resuelto  # AVISO-OBSOLETO-SE-CIERRA
 from core.records import sesiones  # CORTE-CAPAS-MAILBOX: registro de sesiones en capa 0
 from core.lecturas import alarma_servicio, items_nuevos, procesos_en_worktree  # CORTE-CAPAS-MAILBOX
 import ruteo
@@ -1423,7 +1423,7 @@ def diagnostico(root: str, today: datetime.datetime | None = None,
         estado = _cargar_estado(root)
         corte = _corte_arranque(estado, today)
         wakes = _lineas_wakes(root)  # semántica legacy: cuenta todas las wakes
-        pendientes = _decisiones_pendientes(root, corte)
+        pendientes, _ = resuelto.revisar(root, _decisiones_pendientes(root, corte))  # AVISO-OBSOLETO-SE-CIERRA
         for pm in mailboxes(root):
             noleidos = [m for m in messages(root, pm) if m.unread]
             linea, flag = _diagnostico_buzon(root, pm, noleidos, wakes,

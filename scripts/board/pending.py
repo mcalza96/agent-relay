@@ -26,6 +26,7 @@ import lanzables
 import roles
 import umbrales
 from dw.pr_mergeada import _aviso_pr  # CORTE-CAPAS-MAILBOX: fuente directa
+from messaging import resuelto  # AVISO-OBSOLETO-SE-CIERRA: módulo nuevo del paquete
 from inbox import (_decisiones_pendientes, _deps_fila, _empieza,
                    _entregas_abiertas, _estado,
                    _lanzables_y_oportunidades_datos, _orden_drop, OPO_TERMINAL)
@@ -248,7 +249,11 @@ def _po(root: str, gestion: str | None, today: datetime.datetime, estado: dict) 
     lineas = ["PO:"] + oportunidades_lineas(items, quietas) + cupo_lineas
     if cupo_detalle:  # mismo detalle que viaja en el [oportunidades]
         lineas.append(f"cupo ocioso: {cupo_detalle}")
-    for pm, mensaje in _decisiones_pendientes(root, corte):
+    # AVISO-OBSOLETO-SE-CIERRA: lo ya resuelto no se proyecta como pendiente;
+    # la proyección no escribe, así que solo consulta (no marca).
+    pendientes, _ = resuelto.revisar(root, _decisiones_pendientes(root, corte),
+                                      marcar=False)
+    for pm, mensaje in pendientes:
         lineas.append(f"decision sin respuesta: {pm} {mensaje.id}: {mensaje.text}")
     lineas.extend(_cola_gates(gestion, today))
     lineas.extend(_planes(gestion, filas, lanz))
@@ -274,7 +279,9 @@ def _pm(root: str, gestion: str | None, buzon: str, today: datetime.datetime,
     for pid, _path, datos, _pm, ticket in abiertas:
         lineas.append(f"entrega: {pid} (status {datos.get('status') or '?'}, "
                       f"ticket {ticket or '?'}) {datos.get('linea') or ''}".rstrip())
-    noleidos = [m for m in inbox.messages(root, buzon) if m.unread]
+    pares, _ = resuelto.revisar(root, [(buzon, m) for m in inbox.messages(root, buzon)
+                                       if m.unread], marcar=False)
+    noleidos = [m for _, m in pares]
     if not noleidos:
         lineas.append("no leidos: ninguno")
     for mensaje in noleidos:
