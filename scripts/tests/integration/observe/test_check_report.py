@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from integracion import salta_en_rapido
+from worktree_fixture import lento  # noqa: E402
 
 import check_report as cr  # noqa: E402
 
@@ -93,6 +94,7 @@ class StaticFlags(unittest.TestCase):
 
 
 @salta_en_rapido
+@lento('intérprete real: re-ejecuta los comandos del reporte con --run')
 class Rerun(unittest.TestCase):
     def test_all_match(self):
         code, out = run_main(REPORT, "--run")

@@ -191,7 +191,7 @@ class EstadoNoEsMensajeTest(unittest.TestCase):
     # 9
     def test_09_sin_puertos_en_el_nucleo_ni_import_en_adapters(self):
         raiz = Path(__file__).resolve().parents[4]
-        nombres = ("estado_avisos.py", "ruteo.py")
+        nombres = ("messaging/state_notices.py", "messaging/routing.py")
         prohibidos = ("claude", "codex", "opencode", "cursor")
         for nombre in nombres:
             texto = (raiz / "scripts" / nombre).read_text(encoding="utf-8")

@@ -30,7 +30,7 @@ FILAS = (
 
 # Files `.py` del ticket, relativos a la raíz de la aplicación.
 FILES = (
-    script("status"), script("cierre_auto"), "scripts/inbox.py",
+    script("status"), script("cierre_auto"), "scripts/messaging/mailbox.py",
     str(script("vigilar")), "scripts/wake_nucleo.py", "scripts/observe/dream_board.py",
     "scripts/observe/compare_harness.py", "scripts/observe/dream.py", script("lanzar"),
     "scripts/worktree/state.py", "scripts/worktree/delivery.py", "scripts/worktree/lines.py",

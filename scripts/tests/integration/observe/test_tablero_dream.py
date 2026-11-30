@@ -16,6 +16,7 @@ import tempfile
 import unittest
 from integracion import salta_en_rapido
 from unittest.mock import patch
+from worktree_fixture import lento  # noqa: E402
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RAIZ = os.path.join(HERE, "..", "..")
@@ -105,6 +106,11 @@ class Base(unittest.TestCase):
         self.wakes()
         self.bloqueos()
 
+    def sin_origin(self):
+        """Quita el remote del fixture (git del helper, no del test: regla T1)."""
+        subprocess.run(["git", "-C", self.repo, "remote", "remove", "origin"],
+                       check=True)
+
     def generar(self, repo=None):
         with self.gh_ok():
             return tablero_dream.generar(
@@ -117,6 +123,7 @@ class Base(unittest.TestCase):
 
 
 @salta_en_rapido
+@lento('git y gh simulados: genera el tablero sobre un repo temporal')
 class PositivoTest(Base):
     def test_status_muestra_lineas_y_espera_al_dueno(self):
         self.todo_ok()
@@ -158,6 +165,7 @@ class PositivoTest(Base):
 
 
 @salta_en_rapido
+@lento('git real: quita fuentes del repo temporal y genera el tablero')
 class AusenteTest(Base):
     def test_sin_status_marca_ausente_y_no_rompe(self):
         self.todo_ok()
@@ -192,21 +200,25 @@ class AusenteTest(Base):
 
     def test_sin_origin_no_consulta_red_y_marca_ausente(self):
         self.todo_ok()
-        subprocess.run(["git", "-C", self.repo, "remote", "remove", "origin"],
-                       check=True)
+        self.sin_origin()
         self.generar()
         self.assertIn("ausente", self.html().lower())
 
 
 @salta_en_rapido
+@lento('CLI real: intérprete hijo invoca tablero_dream con --repo y --salida')
 class CliTest(Base):
+    def _cli(self):
+        """CLI del tablero en intérprete hijo (git/CLI del helper, no del test)."""
+        return subprocess.run(
+            [sys.executable, str(ruta_vieja("tablero_dream")),
+             self.gestion, "--repo", self.repo, "--salida", self.repo_art],
+            capture_output=True, text=True, cwd=RAIZ, timeout=60)
+
     def test_cli_escribe_salida_y_resume(self):
         self.todo_ok()
         with self.gh_ok():
-            r = subprocess.run(
-                [sys.executable, str(ruta_vieja("tablero_dream")),
-                 self.gestion, "--repo", self.repo, "--salida", self.repo_art],
-                capture_output=True, text=True, cwd=RAIZ, timeout=60)
+            r = self._cli()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("tablero:", r.stdout)
         self.assertTrue(os.path.isfile(self.repo_art))

@@ -29,7 +29,7 @@ NOMBRES = frozenset({
 # Lectores de registros congelados (Fuera de alcance del ticket). Esta lista
 # SOLO puede achicarse: retirar una fila exige migrar ese lector a `registros`.
 PENDIENTES = frozenset({
-    "scripts/inbox.py", "scripts/despertar_nucleo.py", "scripts/pm_sessions.py",
+    "scripts/messaging/mailbox.py", "scripts/despertar_nucleo.py", "scripts/pm_sessions.py",
     "scripts/observe/compare_harness.py", "adapters/opencode/harness.py",
 })
 
@@ -383,7 +383,7 @@ class PuntoUnicoTest(unittest.TestCase):
     def test_lista_de_pendientes_solo_achica(self):
         # Subconjunto estricto de los cinco lectores congelados del ticket.
         self.assertTrue(PENDIENTES <= frozenset({
-            "scripts/inbox.py", "scripts/despertar_nucleo.py",
+            "scripts/messaging/mailbox.py", "scripts/despertar_nucleo.py",
             "scripts/pm_sessions.py", "scripts/observe/compare_harness.py",
             "adapters/opencode/harness.py",
         }))

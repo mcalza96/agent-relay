@@ -872,12 +872,16 @@ def main(argv=None) -> int:
             return 1
         # AGENT-RELAY-REGISTRO: toda acción delegada exige sesión registrada
         # con la versión vigente. `registrar` es la puerta (PROPIO, exento).
+        # PANEL-SIN-REGISTRO: un módulo de solo lectura lo declara él mismo
+        # (`SIN_REGISTRO = True`), sin tabla a mano aquí.
+        modulo = importlib.import_module(rest[0])
         try:
-            exigir_registro(os.getcwd())
+            if getattr(modulo, "SIN_REGISTRO", False) is not True:
+                exigir_registro(os.getcwd())
         except ValueError as exc:
             print("relay: " + str(exc), file=sys.stderr)
             return 1
-        rc = importlib.import_module(rest[0]).main(rest[1:])
+        rc = modulo.main(rest[1:])
         return rc if isinstance(rc, int) else 0
     args = build_parser().parse_args(rest)
     return args.func(args)

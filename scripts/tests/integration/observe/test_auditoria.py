@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from integracion import salta_en_rapido
 from pathlib import Path
+from worktree_fixture import lento  # noqa: E402
 
 import auditoria  # noqa: E402
 
@@ -19,6 +20,7 @@ COMANDO = "git grep -nE 'setTimeout\\(|sleep\\(' origin/main -- . ':(exclude)ven
 
 
 @salta_en_rapido
+@lento('git real: comandos sobre el repo temporal de la auditoría')
 class AuditoriaTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -96,6 +98,39 @@ class AuditoriaTest(unittest.TestCase):
         self.assertIn(f"components/a.tsx:2 @ {self.sha[:8]}: const t = setTimeout(() => {{", salida)
         self.assertIn(f"scripts/s.sh:1 @ {self.sha[:8]}: sleep(2)", salida)
         self.assertEqual(auditoria.muestrear(self.repo, r, 1, self.sha, semilla=3).count("## "), 1)
+
+
+class DeudaTObserveTest(unittest.TestCase):
+    """Candado 1 del ticket: la deuda T de observe/ está saldada en los 6 archivos."""
+
+    def test_frontera_sin_deuda_ni_violaciones_t_en_observe(self):
+        # Higiene del repo, no comportamiento (familia de BOARD-T/WAKEUP-T).
+        # Sin sys.path/sys.modules en la cabecera: stdlib y rutas resueltas aquí.
+        import importlib.util
+        from pathlib import Path
+
+        raiz = Path(__file__).resolve().parents[4]
+        tabla = raiz / "scripts" / "frontera.txt"
+        nombres = (
+            "test_auditoria.py", "test_check_report.py", "test_dream.py",
+            "test_dream_observa.py", "test_dream_umbrales.py", "test_tablero_dream.py",
+        )
+        lineas_t = [linea for linea in tabla.read_text(encoding="utf-8").splitlines()
+                    if linea.startswith("T") and any(n in linea for n in nombres)]
+        espec = importlib.util.spec_from_file_location(
+            "_frontera_observe", str(raiz / "scripts/gate/boundary.py"))
+        frontera = importlib.util.module_from_spec(espec)
+        espec.loader.exec_module(frontera)
+        violaciones = set()
+        for nombre in nombres:
+            ruta = (raiz / "scripts/tests/integration/observe" / nombre).resolve()
+            rel = ruta.relative_to(raiz).as_posix()
+            violaciones.update(v for v in frontera._violaciones_test(rel, ruta)
+                               if v[0] in ("T1", "T2", "T3"))
+        self.assertEqual(
+            (len(lineas_t), len(violaciones)), (0, 0),
+            "candado 1: %d líneas T en frontera.txt y %d violaciones T1/T2/T3 en observe/"
+            % (len(lineas_t), len(violaciones)))
 
 
 if __name__ == "__main__":

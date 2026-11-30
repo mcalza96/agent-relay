@@ -115,11 +115,12 @@ def main(argv: list[str] | None = None) -> int:
     who = parser.add_mutually_exclusive_group(required=True)
     who.add_argument("--pedido")
     who.add_argument("--pr", type=int, help="busca la entrega pendiente que registró este PR; "
-                     f"sin entrega, es un retoque del PO (hasta +{_cierre.TOPE_RETOQUE} líneas, gate sobre el head)")
+                     "sin entrega registrada rechaza: el PO pide el cambio a un PM, que lo lanza, "
+                     "verifica y registra")
     parser.add_argument("--candados-ok", metavar="MOTIVO", help="acepta que el PR borre aserciones; el motivo "
                         "queda en el recibo")
     parser.add_argument("--sin-rojo", metavar="MOTIVO", help="el rojo-sin-fix pasa sin probar nada o en verde "
-                        "en la base (solo retoque); el motivo queda en la salida")
+                        "en la base (solo con pedido registrado); el motivo queda en la salida")
     parser.add_argument("--head", default=None, help="head exacto firmado (merge automático desde aprobar)")
     parser.add_argument("--merge-auto", action="store_true", help="merge automático tras firma completa")
     parser = sub.add_parser("preview", help="PO: levanta y registra el preview de una entrega en un comando")

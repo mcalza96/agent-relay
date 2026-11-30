@@ -503,6 +503,21 @@ def _exigir_rojo_registrado(data: dict, number: int) -> None:
         "(o declara la excepción de refactor con OK del dueño); no se mergeó")
 
 
+def _barrido_tras_merge(root: str) -> None:
+    """Dispara el barrido completo tras un cierre de `mergear`, best-effort.
+
+    Cada cierre lo lanza como consumidor suelto; flock y generación funden los
+    merges seguidos en una sola pasada. `gh pr merge`/la UI no pasan por aquí:
+    los cubre el próximo cierre de `mergear` sobre esa PR (atajo `ya_mergeada`),
+    que llega a este mismo punto. Nunca cambia el resultado ni el error del merge.
+    """
+    try:
+        import proyectos  # núcleo, como ya hace `_rechazo_merge`
+        proyectos.suelto("barrido_maquina", root)
+    except (Exception, SystemExit):
+        pass
+
+
 def _cerrar_merge_linea(root: str, name: str, entradas: list, result: dict,
                         pedidos: list, pr: int, sha: str,
                         candados_ok: str | None = None) -> dict:
@@ -522,6 +537,7 @@ def _cerrar_merge_linea(root: str, name: str, entradas: list, result: dict,
                f"{'Candados-ok: ' + candados_ok.strip() + '. ' if (candados_ok or '').strip() else ''}"
                f"{aviso}El tablero deriva el estado de los recibos."), pm=pm,
                  **ruteo.hecho_merge(pr, (entradas[0][1] or {}).get("pr_head"), "ok"))
+    _barrido_tras_merge(root)
     return result
 
 
@@ -567,6 +583,7 @@ def _cerrar_merge_pedido(root: str, request_id: str, entry: dict, data: dict,
     except ValueError as exc:
         raise ValueError(f"merge hecho ({sha[:12]}) pero el cierre quedó pendiente: {exc}. "
                          f"Cuando se resuelva: {close_command(root, request_id, sha)}") from exc
+    _barrido_tras_merge(root)
     if data.get("status") == "closed":  # reintento de algo ya cerrado: el PM ya fue avisado
         return result
     despliegue = (result.get("despliegue") or {}).get("estado", "desconocido")
