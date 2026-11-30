@@ -122,6 +122,10 @@ POR_DEFECTO: dict[str, float] = _Umbrales({
     "gracia_cierre_min": 30,
     # Tope del gate de dev_worktree (antes TOPE_GATE en ese archivo).
     "gate_tope_s": 900,
+    # UN-AVISO-POR-ESTADO: ventana corta para juntar avisos de máquina sobre
+    # el mismo ticket en un solo mensaje y despertar. Vive aquí, con los
+    # relojes, no como tope escrito en `messaging/routing.py`.
+    "aviso_ventana_s": 120,
     # Umbrales del dream (p90 de tickets/gates sanos, DREAM-UMBRALES): 0 =
     # sin umbral (sin umbral vigente no hay atípicos; 0 nunca cuenta como
     # «todo es atípico», ver `dream.umbrales`). Los aplica el dueño
