@@ -218,7 +218,10 @@ class AjusteRelay(unittest.TestCase):
                 cola.main = lambda argv=None: 7 if argv == ["--flag"] else 1
                 sys.modules["gate"] = paquete
                 sys.modules["gate.queue"] = cola
-                recibido["codigo"] = relay.main(["gate_cola", "--flag"])
+                try:
+                    recibido["codigo"] = relay.main(["gate_cola", "--flag"])
+                except SystemExit as salida:
+                    self.fail(f"el puente retirado debe despachar por destino_de, no caer a argparse (exit {salida.code})")
             self.assertEqual(recibido["codigo"], 7)
 
 
