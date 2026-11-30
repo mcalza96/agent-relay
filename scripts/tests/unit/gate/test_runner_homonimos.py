@@ -15,7 +15,7 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from integracion import integracion
+from worktree_fixture import lento
 
 RAIZ = Path(__file__).resolve().parents[4]
 ADAPTER = RAIZ / "adapters" / "gate" / "python_unittest.py"
@@ -28,7 +28,19 @@ CUERPO = (
 )
 
 
-@integracion
+def _correr_adapter(rutas, junit, raiz):
+    """Lanza el adapter en un intérprete propio; único punto con subprocess."""
+    entorno = dict(os.environ)
+    entorno.pop("DW_PARALELO_ACTIVO", None)
+    entorno["PATH"] = os.pathsep.join(
+        parte for parte in entorno.get("PATH", "").split(os.pathsep)
+        if parte and parte != "dw-paralelo-activo")
+    return subprocess.run(
+        [sys.executable, str(ADAPTER), "correr", "--junit", str(junit),
+         "--workers", "2", "--", *rutas],
+        cwd=str(raiz), capture_output=True, text=True, timeout=120, env=entorno)
+
+
 class RunnerHomonimosTest(unittest.TestCase):
     def _arbol(self, base):
         tests = base / "tests"
@@ -44,6 +56,7 @@ class RunnerHomonimosTest(unittest.TestCase):
                 encoding="utf-8")
         return tests
 
+    @lento("corrida real con dos intérpretes: dos homónimos en una sola corrida")
     def test_dos_homonimos_en_la_misma_corrida(self):
         with tempfile.TemporaryDirectory(prefix="homonimos-") as temporal:
             base = Path(temporal)
@@ -51,15 +64,7 @@ class RunnerHomonimosTest(unittest.TestCase):
             rutas = [str(tests / carpeta / "observe" / NOMBRE)
                      for carpeta in ("gprimero", "gsegundo")]
             junit = base / "junit.xml"
-            entorno = dict(os.environ)
-            entorno.pop("DW_PARALELO_ACTIVO", None)
-            entorno["PATH"] = os.pathsep.join(
-                parte for parte in entorno.get("PATH", "").split(os.pathsep)
-                if parte and parte != "dw-paralelo-activo")
-            proc = subprocess.run(
-                [sys.executable, str(ADAPTER), "correr", "--junit", str(junit),
-                 "--workers", "2", "--", *rutas],
-                cwd=str(RAIZ), capture_output=True, text=True, timeout=120, env=entorno)
+            proc = _correr_adapter(rutas, junit, RAIZ)
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             self.assertTrue(junit.exists(), proc.stdout + proc.stderr)
             casos = [(caso.get("classname"), caso.get("name"))
