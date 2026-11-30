@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from integracion import salta_en_rapido
+from worktree_fixture import lento
 
 HERE = os.path.dirname(__file__)
 import repo_base  # noqa: E402
@@ -32,6 +33,7 @@ def tablero(*filas):
 
 
 @salta_en_rapido
+@lento('git real: repos temporales con bare y clones; el estado derivado se decide leyendo main')
 class CierreTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -265,6 +267,35 @@ class CierreTest(unittest.TestCase):
         self.assertEqual(status.estado_derivado("T-12", self.gestion), "closed")
         self.assertEqual(self.estado(ruta, "T-12")[3], "reported")
         self.assertEqual(self.avisos("PO"), [])
+
+
+class DeudaTBoardTest(unittest.TestCase):
+    """Candado 1 del ticket: la deuda T de test_cierre_auto.py está saldada."""
+
+    def test_frontera_sin_deuda_ni_violaciones_t_en_board(self):
+        # Higiene del repo, no comportamiento (familia de
+        # `test_cabeceras_sin_path_ni_modules`). Sin sys.path/sys.modules en la
+        # cabecera: stdlib y rutas del árbol, resueltas aquí en el cuerpo.
+        import importlib.util
+        from pathlib import Path
+
+        raiz = Path(__file__).resolve().parents[4]
+        tabla = raiz / "scripts" / "frontera.txt"
+        nombre = Path(__file__).name
+        lineas_t = [linea for linea in tabla.read_text(encoding="utf-8").splitlines()
+                    if linea.startswith("T") and nombre in linea]
+        espec = importlib.util.spec_from_file_location(
+            "_frontera_board", str(raiz / "scripts" / "frontera.py"))
+        frontera = importlib.util.module_from_spec(espec)
+        espec.loader.exec_module(frontera)
+        ruta = Path(__file__).resolve()
+        rel = ruta.relative_to(raiz).as_posix()
+        violaciones = {v for v in frontera._violaciones_test(rel, ruta)
+                       if v[0] in ("T1", "T2", "T3")}
+        self.assertEqual(
+            (len(lineas_t), len(violaciones)), (0, 0),
+            "candado 1: %d líneas T en frontera.txt y %d violaciones T1/T2/T3 "
+            "en %s" % (len(lineas_t), len(violaciones), nombre))
 
 
 if __name__ == "__main__":
