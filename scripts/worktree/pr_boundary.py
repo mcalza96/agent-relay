@@ -24,8 +24,17 @@ _REGLA = "scripts/frontera.py"
 
 
 def _regla_del_arbol(ruta: Path):
-    """Carga `frontera.py` del head con nombre propio, sin pisar el `frontera` importado."""
+    """Carga `frontera.py` del head con nombre propio, sin pisar el `frontera` importado.
+
+    REGLA-ARBOL-PUENTE: si en el head es un puente de una línea (ESTRUCTURA-MOVER),
+    se carga el módulo destino del mismo árbol, no el puente: su `exec` importaría
+    el paquete nuevo desde el proceso, que puede no tenerlo.
+    """
     import importlib.util
+    from core import bridge
+    if "alias(__name__)" in ruta.read_text(encoding="utf-8"):
+        destino = ruta.parent.joinpath(*bridge.destino_de(ruta.stem).split("."))
+        ruta = destino.with_suffix(".py") if destino.with_suffix(".py").is_file() else destino / "__init__.py"
     spec = importlib.util.spec_from_file_location("_frontera_del_head", ruta)
     modulo = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(modulo)
