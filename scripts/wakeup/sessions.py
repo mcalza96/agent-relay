@@ -16,6 +16,7 @@ import uuid
 
 import gestion
 import roles
+from core.records import REGISTRO_SESIONES, sesiones  # CORTE-CAPAS-MAILBOX: capa 0
 
 
 def _anotar_relevo(root: str, pm: str, old: str, new: str) -> None:
@@ -26,7 +27,7 @@ def _anotar_relevo(root: str, pm: str, old: str, new: str) -> None:
     despertar_nucleo.registrar(root, pm, f"relevo {old} -> {new}")
 
 
-REGISTRY = ".pm-sessions.json"
+REGISTRY = REGISTRO_SESIONES
 
 
 def _propio():
@@ -58,11 +59,7 @@ def managed(pm: str) -> bool:
     return roles.es_buzon_gestionado(pm)
 
 
-def registry(root: str) -> dict:
-    try:
-        return json.loads(Path(root, REGISTRY).read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return {}
+registry = sesiones  # CORTE-CAPAS-MAILBOX: única definición, en core.records
 
 
 @contextmanager

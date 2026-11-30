@@ -20,6 +20,7 @@ import sys
 import time
 
 from core import paths as _paths  # rutas del repo: sin __file__ propio tras el movimiento
+from core.lecturas import items_nuevos  # CORTE-CAPAS-MAILBOX: capa 0
 
 sys.path.insert(0, str(_paths.SCRIPTS))
 import archivar
@@ -483,20 +484,6 @@ def restos_de_lineas(root: str, repo: str) -> list[str]:
                 f"complétalo con `python3 {dev_worktree} linea descartar "
                 f"{root} --linea {name} --motivo \"registro sin rama ni worktree\"`")
     return restos
-
-
-def items_nuevos(vistos: dict, buzon: str, claves: list[str]) -> list[str]:
-    """De `claves`, solo las que no estaban en el aviso anterior a `buzón`.
-
-    El dedup pasa a ser por ítem: se guarda la lista actual, no una firma de la
-    lista, así un ítem nuevo se nombra sin arrastrar los fijos. Si un ítem
-    desaparece, deja de contar como avisado (igual que el dedup de lista).
-    """
-    actuales = list(dict.fromkeys(claves))
-    anteriores = set(vistos.get(buzon) or ())
-    nuevos = [c for c in actuales if c not in anteriores]
-    vistos[buzon] = actuales
-    return nuevos
 
 
 def _avisar_nuevos(root: str, marca: str, claves: list[str], mensaje) -> list[str]:

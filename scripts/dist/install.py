@@ -248,8 +248,12 @@ def entradas_plugins() -> dict:
 
 
 def comando_ancla() -> str:
-    """El comando canónico que imprime el ancla; install no sabe qué imprime."""
-    return shlex.join([sys.executable, str(_paths.script("relay")), "ancla"])
+    """El comando canónico que imprime el ancla; install no sabe qué imprime.
+
+    ANCLA-RELAY-PUENTE (M-2124): entra por el mismo puente que `comando_driver`,
+    definido una sola vez en `receipt_contract.argv_relay_puente`.
+    """
+    return shlex.join(receipt_contract.argv_relay_puente("ancla"))
 
 
 # F4 (GATE-PRESETS): presets del contrato del gate. `vitest` pertenece a GATE-TS

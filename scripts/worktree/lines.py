@@ -11,9 +11,8 @@ import subprocess
 from urllib.parse import quote
 from dw import contrato as _contrato
 from dw import integrable, nucleo
-from dw.nucleo import CAMPOS_MARKER, FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _line_path, _main_fresco, _traer_main, git, line, metadata, receipt, recibos as leer_recibos
+from dw.nucleo import CAMPOS_MARKER, FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _line_path, _main_fresco, _traer_main, git, line, metadata, receipt, recibos as leer_recibos, unlock_tolerante
 from dw.transicion import escribir_estado, transicionar
-
 
 TOPE_LINEA = 5  # dueño, 2026-11-10: el PR de la línea se abre al cerrarla o con 5 pedidos
 
@@ -429,7 +428,7 @@ def _retirar_linea(root: str, ln: dict, estado: dict, *, forzado: bool,
     import inbox
     project, directory, branch = ln["project"], ln["directory"], ln["branch"]
     if Path(directory).exists():
-        git(project, "worktree", "unlock", directory)
+        unlock_tolerante(project, directory)
         git(project, "worktree", "remove", directory, *(["--force"] if forzado else []))
     ref = f"refs/heads/{branch}"
     presente = subprocess.run(["git", "-C", project, "rev-parse", "--verify", ref],

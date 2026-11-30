@@ -16,7 +16,7 @@ import re
 import gestion
 import roles
 import umbrales
-from dw.nucleo import FINAL as RECIBO_FINAL, recibos as leer_recibos
+from core.records import FINAL as RECIBO_FINAL, recibos as leer_recibos  # CORTE-CAPAS-MAILBOX
 
 AL_DUENO_RE = re.compile(r"\[al-due[ñn]o\]", re.IGNORECASE)
 # AVISOS-VIEJOS: cita de PR en el cuerpo («PR N» o «pr:…#N»).
