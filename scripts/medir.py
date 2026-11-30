@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""`medir buzon <gestion> --rol <rol> --desde <AAAA-MM-DD> [--hasta ...]`.
+"""`medir buzon …` y `medir rojos-post-merge …`: observación solo lectura.
 
-Mide un buzón de la gestión: mensajes, caracteres, tokens (caracteres / 4),
-lotes de `ack`, tabla por emisor/etiqueta/clase y porcentaje citado. Solo
-lectura: no escribe en buzones, archivo, `.sesiones/` ni estado.
+`buzon` mide mensajes, caracteres, tokens, lotes de `ack`, tabla por
+emisor/etiqueta/clase y porcentaje citado. `rojos-post-merge` cuenta PRs con
+firma, quién firmó (`.sesiones/aprobaciones.jsonl`) y gates posteriores con
+`rojo_heredado` (`.sesiones/gates.jsonl`): la línea base para el cambio de
+buzón técnico. Ninguno escribe en buzones, archivo, `.sesiones/` ni estado.
 
 El recorrido buzón vivo + archivo mensual es `observa.lee_buzon` (único
 lector, compartido con `observa_ack`). El buzón de un rol lo decide
@@ -149,6 +151,106 @@ def _texto(r: dict) -> str:
     return "\n".join(lineas)
 
 
+def _jsonl(ruta: str) -> list[dict]:
+    """Filas dict de un jsonl; archivo ausente o roto = sin datos (solo lectura)."""
+    try:
+        with open(ruta, encoding="utf-8") as archivo:
+            lineas = archivo.read().splitlines()
+    except OSError:
+        return []
+    filas = []
+    for linea in lineas:
+        try:
+            fila = json.loads(linea)
+        except ValueError:
+            continue
+        if isinstance(fila, dict):
+            filas.append(fila)
+    return filas
+
+
+def medir_rojos_post_merge(gestion: str, desde: str, hasta: str) -> dict:
+    """PRs firmados y gates con `rojo_heredado` posteriores, por día.
+
+    Solo lectura de `.sesiones/aprobaciones.jsonl` y `.sesiones/gates.jsonl`.
+    La UI se infiere de la política que dejó huella en la firma: si aparece
+    `po` la PR es con UI (`merge_autoriza`); si solo `tecnica`, sin UI
+    (`merge_autoriza_sin_ui`). Un gate con `rojo_heredado` cuenta solo si su
+    día está en la ventana y no es anterior al de la firma de esa PR.
+    """
+    for fecha in (desde, hasta):
+        try:
+            datetime.date.fromisoformat(fecha)
+        except ValueError as exc:
+            raise ValueError(f"fecha inválida: {fecha}") from exc
+    if desde > hasta:
+        raise ValueError(f"ventana invertida: {desde} > {hasta}")
+
+    sesiones = os.path.join(gestion, ".sesiones")
+    por_pr: dict[int, dict] = {}
+    for fila in _jsonl(os.path.join(sesiones, "aprobaciones.jsonl")):
+        pr = fila.get("pr")
+        dia = _dia(fila.get("fecha") or "")
+        if not isinstance(pr, int) or isinstance(pr, bool) or dia is None:
+            continue
+        if not (desde <= dia <= hasta):
+            continue
+        dato = por_pr.setdefault(pr, {"dia": dia, "por": set()})
+        if dia < dato["dia"]:
+            dato["dia"] = dia
+        if fila.get("por") in ("po", "tecnica"):
+            dato["por"].add(fila["por"])
+
+    merges = [{"pr": pr, "dia": d["dia"], "con_ui": "po" in d["por"],
+               "firmas": sorted(d["por"])} for pr, d in sorted(por_pr.items())]
+
+    rojos = []
+    for fila in _jsonl(os.path.join(sesiones, "gates.jsonl")):
+        if not fila.get("rojo_heredado"):
+            continue
+        dia = _dia(fila.get("inicio") or fila.get("fin") or "")
+        if dia is None or not (desde <= dia <= hasta):
+            continue
+        merge_dia = por_pr.get(fila.get("pr"), {}).get("dia")
+        if merge_dia is not None and dia < merge_dia:
+            continue
+        rojos.append({"pr": fila.get("pr"), "dia": dia})
+
+    def filas_del_dia(dia: str) -> dict:
+        ms = [m for m in merges if m["dia"] == dia]
+        firmas: dict[str, int] = {}
+        for m in ms:
+            for rol in m["firmas"]:
+                firmas[rol] = firmas.get(rol, 0) + 1
+        return {"merges": len(ms),
+                "sin_ui": sum(not m["con_ui"] for m in ms),
+                "con_ui": sum(m["con_ui"] for m in ms),
+                "firmas": firmas,
+                "rojos_heredados": sum(r["dia"] == dia for r in rojos)}
+
+    diario = {dia: filas_del_dia(dia) for dia in sorted(
+        {m["dia"] for m in merges} | {r["dia"] for r in rojos})}
+    total = {"merges": len(merges),
+             "sin_ui": sum(not m["con_ui"] for m in merges),
+             "con_ui": sum(m["con_ui"] for m in merges),
+             "firmas": {rol: sum(rol in m["firmas"] for m in merges)
+                        for rol in ("po", "tecnica")},
+             "rojos_heredados": len(rojos)}
+    return {"desde": desde, "hasta": hasta, "por_dia": diario,
+            "total": total, "merges": merges, "rojos": rojos}
+
+
+def _texto_rojos(r: dict) -> str:
+    lineas = [f"ventana: {r['desde']} → {r['hasta']}", "",
+              f"{'día':<12}{'merges':>8}{'sin_ui':>8}{'con_ui':>8}{'rojos_heredados':>17}"]
+    for dia, m in [*r["por_dia"].items(), ("total", r["total"])]:
+        lineas.append(f"{dia:<12}{m['merges']:>8}{m['sin_ui']:>8}{m['con_ui']:>8}"
+                      f"{m['rojos_heredados']:>17}")
+    lineas += ["", "firmas (por PR): " + ", ".join(
+        f"{rol}={n}" for rol, n in sorted(r["total"]["firmas"].items()))]
+    return "\n".join(lineas)
+
+
 def _parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="medir", description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="comando", required=True)
@@ -160,11 +262,26 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--desde", required=True, help="AAAA-MM-DD (inclusive)")
     p.add_argument("--hasta", help="AAAA-MM-DD (inclusive)")
     p.add_argument("--json", action="store_true", help="salida JSON")
+    r = sub.add_parser("rojos-post-merge", help="PRs mergeados y rojos heredados posteriores")
+    r.add_argument("gestion", help="carpeta de la gestión (la que contiene .sesiones/)")
+    r.add_argument("--desde", required=True, help="AAAA-MM-DD (inclusive)")
+    r.add_argument("--hasta", help="AAAA-MM-DD (inclusive)")
+    r.add_argument("--json", action="store_true", help="salida JSON")
     return ap
 
 
 def main(argv=None) -> int:
     args = _parser().parse_args(sys.argv[1:] if argv is None else argv)
+    if args.comando == "rojos-post-merge":
+        hasta = args.hasta or datetime.date.today().isoformat()
+        try:
+            r = medir_rojos_post_merge(args.gestion, args.desde, hasta)
+        except ValueError as exc:
+            print(f"medir: {exc}", file=sys.stderr)
+            return 2
+        print(json.dumps(r, ensure_ascii=False, indent=2, sort_keys=True) if args.json
+              else _texto_rojos(r))
+        return 0
     if args.buzon:
         buzon = args.buzon
     else:

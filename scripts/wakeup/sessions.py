@@ -49,8 +49,13 @@ def _tabla_sesiones():
     return _TABLA
 
 def managed(pm: str) -> bool:
-    """Predicado «es PM»: vive en `roles.py`, aquí solo se delega."""
-    return roles.es_pm(pm)
+    """¿ Este buzón tiene sesión gestionada? La regla vive en `roles.py`.
+
+    Incluye los buzones declarados para roles con sesión (`po`, `tecnica`),
+    no solo al PO y las líneas `PM-`: un buzón técnico propio se despierta
+    sin convertirse en PM (no lanza ni recibe tickets).
+    """
+    return roles.es_buzon_gestionado(pm)
 
 
 def registry(root: str) -> dict:

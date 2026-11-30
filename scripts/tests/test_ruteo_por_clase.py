@@ -161,7 +161,9 @@ class Candados(RuteoBase):
     def test_08_tecnico_sin_pm_va_al_asistente_con_etiqueta(self):
         self.config()
         ruteo.enviar(self.root, "tecnico", "check", "[bloqueo] sin PM resoluble")
-        asis = self.filas("claude")
+        # TECNICA-BUZON-PROPIO candado 1: sin clave, el asistente es el PO
+        # declarado, no el técnico.
+        asis = self.filas("PO")
         self.assertEqual(len(asis), 1)
         self.assertTrue(asis[0].text.startswith("[al-dueño]"), asis[0].text)
         self.assertIn("{clase:tecnico}", asis[0].text)
