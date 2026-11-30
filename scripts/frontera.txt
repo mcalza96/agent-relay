@@ -12,7 +12,7 @@ R5 scripts/worktree/close.py:966  # REFACTOR-NO-CRECE
 R5 scripts/worktree/delivery.py:419  # REFACTOR-NO-CRECE
 R5 scripts/worktree/register.py:955  # REFACTOR-NO-CRECE
 R5 scripts/gate/queue.py:917  # REFACTOR-NO-CRECE
-R5 scripts/inbox.py:1651  # ESTRUCTURA-CORTE-DREAM-INBOX
+R5 scripts/messaging/mailbox.py:1651  # ESTRUCTURA-CORTE-DREAM-INBOX
 R5 scripts/launcher/launch.py:922  # REFACTOR-NO-CRECE
 T1 scripts/tests/integration/gate/test_candados.py::CandadosTest.test_neto_integra_revert_reintegra_cero_borrados  # TESTS-TRINQUETE
 T1 scripts/tests/integration/gate/test_candados.py::CandadosTest.test_neto_merge_de_sincronizacion_sin_borrados_falsos  # TESTS-TRINQUETE

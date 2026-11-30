@@ -80,7 +80,7 @@ class DeduplicacionPorHecho(unittest.TestCase):
         self.assertEqual([h["head"] for h in self.hechos()], ["c" * 40])
 
     def test_no_queda_lista_paralela_de_claves(self):
-        fuente = Path(SCRIPTS, "ruteo.py").read_text(encoding="utf-8")
+        fuente = Path(SCRIPTS, "messaging/routing.py").read_text(encoding="utf-8")
         self.assertNotIn("_CON_CLAVE", fuente)
 
 

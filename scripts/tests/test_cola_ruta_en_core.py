@@ -52,7 +52,7 @@ def _fuentes_produccion():
 
 class ColaRutaEnCore(unittest.TestCase):
     def test_inbox_no_importa_lanzar(self):
-        self.assertFalse(_importa_lanzar(_arbol(SCRIPTS / "inbox.py")),
+        self.assertFalse(_importa_lanzar(_arbol(SCRIPTS / "messaging/mailbox.py")),
                          "inbox.py importa lanzar: la arista mailbox -> launcher vuelve")
 
     def test_un_solo_lugar_arma_la_ruta_de_la_cola(self):

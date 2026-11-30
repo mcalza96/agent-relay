@@ -87,7 +87,7 @@ class Candados(RuteoBase):
             for nombre in sorted(files):
                 if not nombre.endswith(".py"):
                     continue
-                if os.path.relpath(os.path.join(base, nombre), SCRIPTS) in ("ruteo.py", "inbox.py"):
+                if os.path.relpath(os.path.join(base, nombre), SCRIPTS) in ("messaging/routing.py", "messaging/mailbox.py"):
                     continue
                 ruta = os.path.join(base, nombre)
                 arbol = ast.parse(Path(ruta).read_text(encoding="utf-8"))
@@ -113,7 +113,7 @@ class Candados(RuteoBase):
                     continue
                 ruta = os.path.join(base, nombre)
                 self.assertNotIn("ruteo", Path(ruta).read_text(encoding="utf-8"), ruta)
-        fuente = Path(os.path.join(SCRIPTS, "ruteo.py")).read_text(encoding="utf-8")
+        fuente = Path(os.path.join(SCRIPTS, "messaging/routing.py")).read_text(encoding="utf-8")
         for prohibida in ("harness", "forja"):
             self.assertNotIn(prohibida, fuente)
 

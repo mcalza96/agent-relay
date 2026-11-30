@@ -32,10 +32,10 @@ import pr_watch  # noqa: E402
 from dw import nucleo  # noqa: E402
 
 FICHEROS = ("worktree/pr_watch.py", "observe/observe.py", "observe/panel.py", "observe/observe_devs.py",
-            "inbox.py", "observe/dream.py")
+            "messaging/mailbox.py", "observe/dream.py")
 # Deuda R7 congelada por LANZAR-LECTOR-CANDADO (paso 4): solo puede achicar.
 CONGELADA = {"pr_watch.py": 1, "observe/observe.py": 4, "observe/panel.py": 2,
-             "observe/observe_devs.py": 4, "inbox.py": 8, "observe/dream.py": 1}
+             "observe/observe_devs.py": 4, "messaging/mailbox.py": 8, "observe/dream.py": 1}
 
 
 def _literales_delivery():

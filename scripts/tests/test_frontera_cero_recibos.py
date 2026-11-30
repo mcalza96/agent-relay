@@ -26,7 +26,7 @@ BUZON = "/tmp/buzon-frontera-cero"
 LECTORES = (
     "scripts/archivar.py", str(script("archivo_sesiones")), "scripts/cierre_auto.py",
     "scripts/observe/compare_harness.py", "scripts/dev_worktree.py", "scripts/worktree/close.py",
-    "scripts/worktree/freeze.py", "scripts/worktree/transition.py", "scripts/inbox.py",
+    "scripts/worktree/freeze.py", "scripts/worktree/transition.py", "scripts/messaging/mailbox.py",
     "scripts/lanzables.py", "scripts/observe/observe.py", "scripts/observe/observe_devs.py",
     "scripts/observe/pulse.py", "scripts/registros.py", "scripts/status.py",
     script("tick_plazo"), "scripts/umbrales.py", str(script("vigilar")),

@@ -28,8 +28,8 @@ TERMINALES = ("descartado", "superseded")
 
 # Los Files del ticket, salvo el lector (que sí puede glob y nombrar estados).
 FICHEROS = tuple(RAIZ / r for r in (
-    "status.py", "lanzables.py", "worktree/pr_watch.py", script("wake_nucleo"), "inbox.py",
-    "al_dueno.py", "observe/compare_harness.py", "worktree/register.py", "worktree/preview.py",
+    "status.py", "lanzables.py", "worktree/pr_watch.py", script("wake_nucleo"), "messaging/mailbox.py",
+    "messaging/to_owner.py", "observe/compare_harness.py", "worktree/register.py", "worktree/preview.py",
     "worktree/lines.py",
 ))
 

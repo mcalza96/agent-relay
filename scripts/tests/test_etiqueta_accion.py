@@ -33,7 +33,7 @@ class EtiquetaAccionTest(unittest.TestCase):
         self.assertEqual(len(inbox.messages(self.tmp.name, "PM-test")), len(inbox.ETIQUETAS))
 
     def test_conjunto_unico_y_remitentes_automaticos_etiquetados(self):
-        core = ast.parse((ROOT / "scripts/inbox.py").read_text())
+        core = ast.parse((ROOT / "scripts/messaging/mailbox.py").read_text())
         defs = [n for n in ast.walk(core) if isinstance(n, (ast.Assign, ast.AnnAssign)) and
                 any(isinstance(t, ast.Name) and t.id == "ETIQUETAS"
                     for t in (n.targets if isinstance(n, ast.Assign) else [n.target]))]
