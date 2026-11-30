@@ -30,10 +30,12 @@ class _Montaje(Base):
         parche.start()
         self.addCleanup(parche.stop)
 
-    def _sin_revision(self):
+    def _devuelve(self, motivo):
         ruta = self.root / ".lanzar" / f"{PID}.delivery"
         datos = json.loads(ruta.read_text(encoding="utf-8"))
-        datos.pop("revision", None)
+        datos["revision"] = {"veredicto": "devuelve", "commit": self.sha,
+                             "por": "PM-x", "motivo": motivo,
+                             "fecha": "2026-11-30T00:00:00+00:00"}
         ruta.write_text(json.dumps(datos), encoding="utf-8")
 
     def _auto(self, pr=PR, head=None):
@@ -55,11 +57,12 @@ class _Montaje(Base):
 @integracion
 @lento("repo git temporal: la cola y la firma leen el head real")
 class MotivoTest(_Montaje):
-    def test_firma_antes_de_revision_dice_que_falta(self):
-        self._sin_revision()
+    def test_firma_con_devuelve_vigente_dice_el_motivo(self):
+        self._devuelve("faltó evidencia")
         fila = self._firmar("claude")
         self.assertEqual(fila["merge_auto"]["estado"], "merge-pendiente")
-        self.assertIn("falta la revisión del PM", fila["merge_auto"]["aviso"])
+        self.assertIn(f"el PM devolvió el pedido {PID}: faltó evidencia",
+                      fila["merge_auto"]["aviso"])
         self.assertIn(PID, fila["merge_auto"]["aviso"])
         self.assertEqual(self._pedidos(), [])
         worktree_fixture.revisar_ok(self.root, PID, self.sha)

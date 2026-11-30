@@ -1,9 +1,11 @@
-"""La revisión del PM/PO queda escrita en el recibo y el merge la exige.
+"""La revisión del PM/PO queda escrita en el recibo; solo `devuelve` frena el merge.
 
-`revisar` es el único escritor del veredicto; `exigir` (en `aprobaciones`) es el
-único lector que lo hace cumplir. `vigente` ata la revisión al commit entregado:
-una entrega nueva la deja sin efecto sin borrar nada. MOTOR-REVISAR.
-una revisión ok vale para un commit con el mismo árbol fusionado con main (COLA-REUBICA-REVISION).
+`revisar` es el único escritor del veredicto; `exigir` (en `aprobaciones`) aplica
+el freno de `devueltas`, que reutiliza `deriva_returned`. `revisar ok` sigue
+disparando `merge_si_cumple` pero ya no es requisito (MERGE-SIN-SEGUNDA-REVISION).
+`vigente` ata la revisión al commit entregado: una entrega nueva la deja sin
+efecto sin borrar nada. MOTOR-REVISAR. Una revisión ok vale para un commit con el
+mismo árbol fusionado con main (COLA-REUBICA-REVISION), solo para informar.
 """
 from __future__ import annotations
 
@@ -59,17 +61,32 @@ def deriva_returned(recibo: dict, en_main: bool) -> bool:
             and vigente(recibo))
 
 
-def faltantes(root: str, pr: int) -> list[str]:
-    """Pedidos de la PR sin revisión `ok` vigente sobre su commit entregado."""
-    from dw import fila_merge
+def _recibos(root: str, pr: int):
+    """(pedido, datos) de los recibos de la PR; `{}` si no se pueden leer."""
     from dw.nucleo import receipt
     from dw.registro import _pedidos_de_pr
-    sin_revision = []
     for pedido in _pedidos_de_pr(root, pr):
         try:
-            datos = json.loads(receipt(root, pedido).read_text(encoding="utf-8"))
+            yield pedido, json.loads(receipt(root, pedido).read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            datos = {}
+            yield pedido, {}
+
+
+def devueltas(root: str, pr: int) -> list[str]:
+    """Frenos del PM: `devuelve` vigente sobre el commit entregado."""
+    frenos = []
+    for pedido, datos in _recibos(root, pr):
+        if deriva_returned(datos, False):
+            frenos.append(f"el PM devolvió el pedido {pedido}: "
+                          f"{datos['revision'].get('motivo', '')}")
+    return frenos
+
+
+def faltantes(root: str, pr: int) -> list[str]:
+    """Pedidos sin `ok` vigente: solo informa, `exigir` ya no la llama."""
+    from dw import fila_merge
+    sin_revision = []
+    for pedido, datos in _recibos(root, pr):
         revision = datos.get("revision") or {}
         if (not isinstance(revision, dict) or revision.get("veredicto") != "ok"
                 or not (vigente(datos) or (
