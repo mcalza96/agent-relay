@@ -23,6 +23,7 @@ import tempfile
 import unittest
 from integracion import salta_en_rapido
 from unittest.mock import patch
+from worktree_fixture import lento  # noqa: E402
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from dw_fixture import DevWorktreeFixture  # noqa: E402
@@ -91,6 +92,7 @@ class BaseUmbrales(unittest.TestCase):
 
 
 @salta_en_rapido
+@lento('worktree y gate reales: registra la fila de duración del gate')
 class GateRegistroTest(DevWorktreeFixture, unittest.TestCase):
     prefijo = DevWorktreeFixture.prefijo
     prefijo_registrado = DevWorktreeFixture.prefijo_registrado
@@ -178,7 +180,21 @@ class GateRegistroTest(DevWorktreeFixture, unittest.TestCase):
 
 
 @salta_en_rapido
+@lento('git real: fecha del último cambio de umbrales.json en el repo temporal')
 class UmbralesTest(BaseUmbrales):
+    def _commitar_con_fecha(self, gestion, fecha):
+        """Repo temporal con umbrales.json cometido en `fecha` (git del helper, T1)."""
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=gestion,
+                       check=True)
+        env = dict(os.environ, GIT_AUTHOR_NAME="T", GIT_AUTHOR_EMAIL="t@t",
+                   GIT_COMMITTER_NAME="T", GIT_COMMITTER_EMAIL="t@t",
+                   GIT_AUTHOR_DATE=fecha, GIT_COMMITTER_DATE=fecha)
+        self.umbrales_json(gestion, {})
+        subprocess.run(["git", "add", "umbrales.json"], cwd=gestion, check=True)
+        subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=T",
+                        "commit", "-qm", "umbrales"], cwd=gestion, check=True,
+                       env=env)
+
     def test_proyecto_con_n20_propone_p90_del_proyecto(self):
         g = self.gestion()
         self.metricas(g, [_fila_ticket(f"ses{i}", f"T-{i}", _iso_hace(1),
@@ -271,19 +287,9 @@ class UmbralesTest(BaseUmbrales):
 
     def test_ventana_desde_ultimo_cambio_del_archivo(self):
         g = self.gestion()
-        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=g,
-                       check=True)
-        env = dict(os.environ, GIT_AUTHOR_NAME="T", GIT_AUTHOR_EMAIL="t@t",
-                   GIT_COMMITTER_NAME="T", GIT_COMMITTER_EMAIL="t@t")
         hace_10 = (datetime.datetime.now().astimezone()
                    - datetime.timedelta(days=10)).isoformat(timespec="seconds")
-        env["GIT_AUTHOR_DATE"] = hace_10
-        env["GIT_COMMITTER_DATE"] = hace_10
-        self.umbrales_json(g, {})
-        subprocess.run(["git", "add", "umbrales.json"], cwd=g, check=True)
-        subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=T",
-                        "commit", "-qm", "umbrales"], cwd=g, check=True,
-                       env=env)
+        self._commitar_con_fecha(g, hace_10)
         # 1 fila anterior al cambio (fuera) + 20 sanas recientes (dentro).
         self.metricas(g, [_fila_ticket("vieja", "T-0", _iso_hace(20), 5)]
                       + [_fila_ticket(f"ses{i}", f"T-{i}", _iso_hace(1),
@@ -299,19 +305,9 @@ class UmbralesTest(BaseUmbrales):
 
     def test_ventana_maximo_30_dias(self):
         g = self.gestion()
-        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=g,
-                       check=True)
-        env = dict(os.environ, GIT_AUTHOR_NAME="T", GIT_AUTHOR_EMAIL="t@t",
-                   GIT_COMMITTER_NAME="T", GIT_COMMITTER_EMAIL="t@t")
         hace_60 = (datetime.datetime.now().astimezone()
                    - datetime.timedelta(days=60)).isoformat(timespec="seconds")
-        env["GIT_AUTHOR_DATE"] = hace_60
-        env["GIT_COMMITTER_DATE"] = hace_60
-        self.umbrales_json(g, {})
-        subprocess.run(["git", "add", "umbrales.json"], cwd=g, check=True)
-        subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=T",
-                        "commit", "-qm", "umbrales"], cwd=g, check=True,
-                       env=env)
+        self._commitar_con_fecha(g, hace_60)
         self.metricas(g, [_fila_ticket("vieja", "T-0", _iso_hace(40), 5),
                            _fila_ticket("nueva", "T-1", _iso_hace(1), 50)])
         dream.umbrales([g])
@@ -360,6 +356,7 @@ class UmbralesTest(BaseUmbrales):
 
 
 @salta_en_rapido
+@lento('CLI real: intérprete hijo invoca dream umbrales')
 class UmbralesDreamChokepointTest(BaseUmbrales):
     """Candados UMBRALES-DREAM (dueño vía claude M-636, PO M-234): un solo
     lector (`dream` vía `umbrales.leer`), `ticket_p90_s`/`gate_p90_s` en
@@ -370,6 +367,13 @@ class UmbralesDreamChokepointTest(BaseUmbrales):
         ts = (datetime.datetime.now().astimezone()
               - datetime.timedelta(days=dias)).timestamp()
         os.utime(os.path.join(gestion, "umbrales.json"), (ts, ts))
+
+    def _cli_umbrales(self, gestion):
+        """Umbrales en intérprete hijo (CLI del helper, no del test: regla T1)."""
+        return subprocess.run(
+            [sys.executable, str(ruta_vieja("dream")),
+             "umbrales", gestion],
+            capture_output=True, text=True, timeout=120)
 
     def test_ticket_p90_en_archivo_es_valido_y_dream_lo_ve_vigente(self):
         g = self.gestion()
@@ -434,10 +438,7 @@ class UmbralesDreamChokepointTest(BaseUmbrales):
         self.metricas(g, [_fila_ticket(f"ses{i}", f"T-{i}", _iso_hace(1),
                                        10 * i) for i in range(1, 26)])
         self.gates(g, [_fila_gate(_iso_hace(1), i) for i in range(1, 26)])
-        r = subprocess.run(
-            [sys.executable, str(ruta_vieja("dream")),
-             "umbrales", g],
-            capture_output=True, text=True, timeout=120)
+        r = self._cli_umbrales(g)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("ticket: actual sin umbral → propuesto 230 s "
                       "(proyecto, n=25)", r.stdout)

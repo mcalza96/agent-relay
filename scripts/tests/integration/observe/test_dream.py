@@ -15,6 +15,7 @@ import tempfile
 import unittest
 from integracion import salta_en_rapido
 from unittest import mock
+from worktree_fixture import lento  # noqa: E402
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RAIZ = os.path.join(HERE, "..", "..")
@@ -258,6 +259,7 @@ class PrepararTest(Base):
 
 
 @salta_en_rapido
+@lento('git real del checkout: resuelve el sha del merge y su fecha')
 class EfectoTest(Base):
     """DREAM-F5: `efecto` compara frecuencia por 100 sesiones de la firma
     a ambos lados del merge (`inicio < merge` vs `inicio >= merge`).
@@ -273,6 +275,16 @@ class EfectoTest(Base):
     D1 = "2026-11-18T10:00:00-03:00"
     D2 = "2026-11-18T11:00:00-03:00"
     OTRA = {"clase": "repeticion", "clave": "otra firma", "n": 1}
+
+    def _sha_y_fecha(self):
+        """SHA de HEAD y fecha del commit del checkout (git del helper, regla T1)."""
+        sha = subprocess.run(
+            ["git", "rev-parse", "HEAD"], capture_output=True, text=True,
+            cwd=RAIZ, timeout=60).stdout.strip()
+        iso = subprocess.run(
+            ["git", "log", "-1", "--format=%cI", sha], capture_output=True,
+            text=True, cwd=RAIZ, timeout=60).stdout.strip()
+        return sha, iso
 
     def test_baja_efecto_real(self):
         self.metricas([
@@ -336,12 +348,7 @@ class EfectoTest(Base):
         self.assertIn("sin con qué comparar", str(ctx.exception))
 
     def test_merge_sha_se_resuelve_por_git(self):
-        sha = subprocess.run(
-            ["git", "rev-parse", "HEAD"], capture_output=True, text=True,
-            cwd=RAIZ, timeout=60).stdout.strip()
-        iso = subprocess.run(
-            ["git", "log", "-1", "--format=%cI", sha], capture_output=True,
-            text=True, cwd=RAIZ, timeout=60).stdout.strip()
+        sha, iso = self._sha_y_fecha()
         self.assertTrue(sha and iso)
         antes = (dream._parse_iso(iso)
                  - datetime.timedelta(days=1)).isoformat()
@@ -375,6 +382,7 @@ class EfectoTest(Base):
 
 
 @salta_en_rapido
+@lento('CLI real: intérprete hijo invoca dream con cada subcomando')
 class CliTest(Base):
     def _cli(self, *args):
         return subprocess.run(
@@ -463,6 +471,7 @@ class CliTest(Base):
 
 
 @salta_en_rapido
+@lento('CLI real: intérprete hijo invoca dream recalcular')
 class RecalcularTest(Base):
     """DREAM-F2c: `recalcular` re-deriva firmas desde el .gz con el
     firmas.py vigente (punto único) y reescribe atómico.
@@ -474,6 +483,13 @@ class RecalcularTest(Base):
     """
 
     SID = "ses_vieja_partida"
+
+    def _cli_recalcular(self):
+        """Recalcular en intérprete hijo (CLI del helper, no del test: regla T1)."""
+        return subprocess.run(
+            [sys.executable, str(ruta_vieja("dream")),
+             "recalcular", self.gestion],
+            capture_output=True, text=True, cwd=RAIZ, timeout=60)
 
     def _tool(self, cmd, salida="sal", exit=0):
         return {"content": [{
@@ -642,18 +658,12 @@ class RecalcularTest(Base):
 
     def test_cli_recalcular_ok(self):
         self._vieja_partida()
-        r = subprocess.run(
-            [sys.executable, str(ruta_vieja("dream")),
-             "recalcular", self.gestion],
-            capture_output=True, text=True, cwd=RAIZ, timeout=60)
+        r = self._cli_recalcular()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("recalculadas: 1 de 1 filas", r.stdout)
 
     def test_cli_negativo_gestion_sin_metricas(self):
-        r = subprocess.run(
-            [sys.executable, str(ruta_vieja("dream")),
-             "recalcular", self.gestion],
-            capture_output=True, text=True, cwd=RAIZ, timeout=60)
+        r = self._cli_recalcular()
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("metricas.jsonl", r.stderr)
 

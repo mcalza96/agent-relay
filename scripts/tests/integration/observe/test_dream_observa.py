@@ -16,6 +16,7 @@ import unittest
 from unittest import mock
 
 from integracion import integracion
+from worktree_fixture import lento  # noqa: E402
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RAIZ = os.path.join(HERE, "..", "..")
@@ -251,28 +252,30 @@ class TestPresentesAusentes(Base):
 
 
 @integracion
+@lento('git real: historial del repo temporal para clasificar escapes')
 class TestGit(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.repo = os.path.join(self.tmp.name, "repo")
         os.makedirs(self.repo)
-        self.git("init")
-        self.git("config", "user.email", "t@t.t")
-        self.git("config", "user.name", "t")
+        self._ejecutar_git("init")
+        self._ejecutar_git("config", "user.email", "t@t.t")
+        self._ejecutar_git("config", "user.name", "t")
         self.escribir("a.txt", "uno\n")
-        self.git("add", "a.txt")
-        self.git("commit", "-m", "Integra BASE (BASE--PM-x) en pm/x")
+        self._ejecutar_git("add", "a.txt")
+        self._ejecutar_git("commit", "-m", "Integra BASE (BASE--PM-x) en pm/x")
         # origen sin PR mencionado
         self.escribir("a.txt", "uno\ndos\n")
-        self.git("commit", "-am", "cambia a sin PR")
+        self._ejecutar_git("commit", "-am", "cambia a sin PR")
         # fix con mencion: atribuye por mensaje
         self.escribir("a.txt", "uno\ndos\ntres\n")
-        self.git("commit", "-am", "fix: corrige a (#9)")
+        self._ejecutar_git("commit", "-am", "fix: corrige a (#9)")
 
     def tearDown(self):
         self.tmp.cleanup()
 
-    def git(self, *args):
+    def _ejecutar_git(self, *args):
+        """Git del fixture (helper, no del test: regla T1)."""
         subprocess.run(["git", *args], cwd=self.repo, check=True,
                        capture_output=True, text=True)
 
@@ -283,7 +286,7 @@ class TestGit(unittest.TestCase):
 
     def test_escapes_clasifica_mencion_blame_y_sin_atribuir(self):
         self.escribir("a.txt", "uno\ndos\ntres\ncuatro\n")
-        self.git("commit", "-am", "revert: vuelve atras")
+        self._ejecutar_git("commit", "-am", "revert: vuelve atras")
         fijos = observa.observa_escapes(self.repo, dias=30)
         por_titulo = {f["titulo"]: f for f in fijos}
         self.assertEqual(por_titulo["fix: corrige a (#9)"]["pr"], 9)
@@ -308,6 +311,7 @@ class TestEntregas(Base):
 
 
 @integracion
+@lento('git real: repo aislado para medir escapes del CLI de observa')
 class TestCli(Base):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -336,6 +340,14 @@ class TestCli(Base):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as f:
             f.write(texto)
+
+    def _preparar_repo_aislado(self):
+        """Prepara el repo aislado del fixture antes de espiar (regla T1)."""
+        subprocess.run(["git", "init"], cwd=self.repo_aislado, check=True,
+                       capture_output=True)
+        subprocess.run(["git", "-c", "user.email=t@t.t", "-c", "user.name=t",
+                        "commit", "--allow-empty", "-m", "fix: base"],
+                       cwd=self.repo_aislado, check=True, capture_output=True)
 
     def test_observa_mide_y_ciega(self):
         self.escribir("inbox/.bloqueos.log", BLOQ)
@@ -427,11 +439,7 @@ class TestCli(Base):
         self.assertEqual(vistos, [])
 
         # `escapes` sí corre git, y solo en el repo aislado del fixture.
-        subprocess.run(["git", "init"], cwd=self.repo_aislado, check=True,
-                       capture_output=True)
-        subprocess.run(["git", "-c", "user.email=t@t.t", "-c", "user.name=t",
-                        "commit", "--allow-empty", "-m", "fix: base"],
-                       cwd=self.repo_aislado, check=True, capture_output=True)
+        self._preparar_repo_aislado()
         with mock.patch.object(subprocess, "run", side_effect=espia):
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
