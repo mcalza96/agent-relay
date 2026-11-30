@@ -21,7 +21,7 @@ import motor  # noqa: E402
 import pr_watch  # noqa: E402
 from dw import motor_registrar, motor_reconciliar, nucleo, registro  # noqa: E402
 from unit.cli.test_motor_pr_por_pedido import _MotorFixture  # noqa: E402
-from test_motor_registrar import HEAD, PID, SHA  # noqa: E402
+from unit.worktree.test_motor_registrar import HEAD, PID, SHA  # noqa: E402
 from worktree_fixture import reloj_simulado  # noqa: E402
 
 SCRIPTS = Path(__file__).resolve().parents[1]
@@ -47,7 +47,7 @@ class ClasificadorTest(unittest.TestCase):
 
     def test_7_sin_espera_merge_por_solape(self):
         self.assertFalse(hasattr(registro, "_solapado_con_otro_pr"))
-        self.assertNotIn("Espera", (SCRIPTS / "dw" / "registro.py").read_text(encoding="utf-8"))
+        self.assertNotIn("Espera", (SCRIPTS / "worktree/register.py").read_text(encoding="utf-8"))
 
 
 class _RelojFixture(_MotorFixture):

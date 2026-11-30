@@ -265,8 +265,8 @@ class SeleccionDevWorktreeTest(unittest.TestCase):
         cierre = (AQUI / "test_dw_cierre.py").read_text(encoding="utf-8")
         self.arbol = {
             "scripts/carga.py": "x = 1\n",
-            "scripts/dw/preview.py": "def preparar(): pass\n",
-            "scripts/dw/cierre.py": "def cerrar(): pass\n",
+            "scripts/worktree/preview.py": "def preparar(): pass\n",
+            "scripts/worktree/close.py": "def cerrar(): pass\n",
             "scripts/tests/__init__.py": "",
             "scripts/tests/test_carga.py": "import carga\n",
             "scripts/tests/test_dw_preview.py": preview,
@@ -295,7 +295,7 @@ class SeleccionDevWorktreeTest(unittest.TestCase):
         self.assertEqual(self.seleccion("scripts/carga.py"), ["test_carga"])
 
     def test_diff_preview_elige_preview_y_no_cierre(self):
-        self.assertEqual(self.seleccion("scripts/dw/preview.py"), ["test_dw_preview"])
+        self.assertEqual(self.seleccion("scripts/worktree/preview.py"), ["test_dw_preview"])
 
 
 class PresupuestoGlobalesTest(unittest.TestCase):

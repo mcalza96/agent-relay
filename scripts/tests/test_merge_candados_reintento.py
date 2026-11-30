@@ -110,7 +110,7 @@ class CandadosOkReintentoTest(Base):
     # (a'') 3
     def test_03_una_sola_lectura_y_una_sola_primitiva_en_los_dos_caminos(self):
         arbol = ast.parse((Path(__file__).resolve().parents[1]
-                           / "dw/aprobaciones.py").read_text())
+                           / "worktree/approvals.py").read_text())
         lecturas = [n.lineno for n in ast.walk(arbol)
                     if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
                     and n.func.attr == "get" and n.args

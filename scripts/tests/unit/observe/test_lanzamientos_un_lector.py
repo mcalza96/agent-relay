@@ -111,7 +111,7 @@ class EstructuraTest(unittest.TestCase):
 
     def test_log_tiene_un_solo_lector_y_los_lectores_llaman_al_canonico(self):
         self.assertEqual(nucleo.LANZAR_DIR, ".lanzar")
-        self.assertEqual(nucleo.launch_records.__module__, "dw.nucleo")
+        self.assertEqual(nucleo.launch_records.__module__, "worktree.state")
         for rel in ("scripts/observe/dream.py", str(script("archivo_sesiones")),
                     "scripts/observe/compare_harness.py", script("lanzables"),
                     str(script("vigilar")), str(script("wake_nucleo")),

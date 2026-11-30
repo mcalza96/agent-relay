@@ -132,7 +132,7 @@ class CandadosBasePrTest(unittest.TestCase):
         params = list(inspect.signature(dw_gate._candados_borrados).parameters)
         self.assertEqual(params, ["project", "head", "candados_ok"])
         raiz = Path(__file__).resolve().parents[1]
-        for nombre in ("dw/gate.py", "dw/cierre.py"):
+        for nombre in ("dw/gate.py", "worktree/close.py"):
             arbol = ast.parse((raiz / nombre).read_text(encoding="utf-8"))
             for nodo in ast.walk(arbol):
                 if isinstance(nodo, ast.FunctionDef) and nodo.name == "_candados_borrados":

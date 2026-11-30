@@ -23,7 +23,7 @@ import status  # noqa: E402
 from dw import aprobaciones, fila_merge, motor_registrar, registro, rojo  # noqa: E402
 from dw import nucleo  # noqa: E402
 from unit.cli.test_motor_pr_por_pedido import _MotorFixture  # noqa: E402
-from test_motor_registrar import PID  # noqa: E402
+from unit.worktree.test_motor_registrar import PID  # noqa: E402
 
 X = "f" * 40          # head viejo, registrado en el recibo
 Y = "d" * 40          # head local tras la reubicación (HEAD del doble de git)

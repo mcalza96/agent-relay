@@ -172,14 +172,14 @@ class EstructuraTest(unittest.TestCase):
                                     and k.value.value == "merge" for k in n.keywords)]
                 if not llamadas:
                     continue
-                self.assertEqual((ruta.name, fn.name), ("aprobaciones.py", "encolar_merge"),
+                self.assertEqual((ruta.name, fn.name), ("approvals.py", "encolar_merge"),
                                  f"{ruta}:{fn.name} encola un merge sin pasar por el precheck")
                 previas = [n.lineno for n in ast.walk(fn) if isinstance(n, ast.Call)
                            and getattr(n.func, "id", "") == "rechazo"]
                 self.assertTrue(previas and min(previas) < llamadas[0].lineno)
 
     def test_worker_conserva_sus_chequeos(self):
-        fuente = (SCRIPTS / "dw" / "cierre.py").read_text(encoding="utf-8")
+        fuente = (SCRIPTS / "worktree/close.py").read_text(encoding="utf-8")
         cuerpo = fuente[fuente.index("def _ejecutar_merge"):fuente.index("def _merge_pr")]
         self.assertIn("_candados_borrados(", cuerpo)
         self.assertIn("_exigir_frontera(", cuerpo)

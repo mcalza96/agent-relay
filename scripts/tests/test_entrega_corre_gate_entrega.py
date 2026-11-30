@@ -195,7 +195,7 @@ class SeleccionGlobalTest(unittest.TestCase):
         from dw import contrato
         from adapters.gate import python_unittest as adapter
         arbol = {
-            "scripts/dw/entrega.py": "VALOR = 1\n",
+            "scripts/worktree/delivery.py": "VALOR = 1\n",
             "scripts/tests/__init__.py": "",
             "scripts/tests/test_dev_worktree.py": "from dw import entrega\n",
             "scripts/tests/test_reglas_tests.py": "CANDADO_GLOBAL = True\n",
