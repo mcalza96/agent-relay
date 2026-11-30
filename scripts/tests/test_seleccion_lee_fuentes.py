@@ -59,8 +59,11 @@ class SeleccionLeeFuentesTest(unittest.TestCase):
         self.assertIn("test_lee", self.seleccion("scripts/dw/lineas.py"))
 
     def test_caso_pr_614_recibos_vigentes(self):
-        self.arbol.update(_reales("scripts/tests/test_recibos_vigentes.py",
-                                  "scripts/tests/test_status_un_recorrido.py"))
+        # `test_status_un_recorrido` se movió a unit/sweep/: se lee de su ruta
+        # nueva, pero la clave del árbol falso sigue en la raíz para fijar el nombre.
+        self.arbol.update(_reales("scripts/tests/test_recibos_vigentes.py"))
+        self.arbol["scripts/tests/test_status_un_recorrido.py"] = (
+            RAIZ / "scripts/tests/unit/sweep/test_status_un_recorrido.py").read_text(encoding="utf-8")
         modulos = self.seleccion("scripts/dw/lineas.py")
         self.assertIn("test_recibos_vigentes", modulos)
         self.assertIn("test_status_un_recorrido", modulos)
