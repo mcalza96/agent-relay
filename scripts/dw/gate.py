@@ -592,7 +592,9 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
     `fases.correr_fases` cronometra cada fase."""
     if tope is None:
         tope = _tope_gate(project)
-    base = tempfile.mkdtemp(prefix="gate-")
+    # Raíz corta: el aviso de 300 caracteres cita la ruta del reporte; un
+    # TMPDIR largo del sistema la haría recortar (AVISOS-CORTOS).
+    base = tempfile.mkdtemp(prefix="g-", dir="/tmp")
     temporal = os.path.join(base, "wt")
     tmp_suite = os.path.join(base, "tmp")  # TMPDIR-AISLADO: uno por corrida, agnóstico al lenguaje
     os.makedirs(tmp_suite, exist_ok=True)
