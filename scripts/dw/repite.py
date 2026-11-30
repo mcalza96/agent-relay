@@ -44,3 +44,8 @@ def verificar_head(pedido: dict, *, actual: str | None = None) -> None:
     _registrar_gate(pedido["project"], fila)
     raise HeadMovido(f"el head del PR #{pr} cambió durante el gate "
                      f"({registrado[:12]} → {actual[:12]}); no se registra")
+
+
+def main(argv=None) -> int:
+    """El puente de una línea llama a main(argv) al correr como script."""
+    return 0

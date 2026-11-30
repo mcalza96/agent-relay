@@ -30,8 +30,8 @@ def rechazar(fondo: bool) -> bool:
 
 # `encolar` lanza el drenador ya (G-786 esperó 1218 s con 0 gates corriendo).
 def _argv_drenar(vacias: int) -> list[str]:
-    import gate_cola
-    return [sys.executable, os.path.abspath(gate_cola.__file__), "drenar", str(vacias)]
+    import core.paths
+    return [sys.executable, str(core.paths.ruta_vieja("gate_cola")), "drenar", str(vacias)]
 
 
 def despertar(gestion: str, popen=None) -> None:
@@ -123,3 +123,12 @@ def esperar(futuros, rutas, estado, *, wait=concurrent.futures.wait):
     estado["firmas"] = vistas
     estado["plazo"] = min(plazo * 2, tope) if evento == "plazo" else PLAZO_MIN_S
     return evento, listos
+
+
+def main(argv=None) -> int:
+    """El puente de una línea llama a main(argv) al correr como script."""
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

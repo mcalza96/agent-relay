@@ -501,7 +501,7 @@ def _instalar_registrador() -> None:
         original(project, fila)
     _escribir_fila._medido = True
     for nombre, modulo in list(sys.modules.items()):
-        if nombre.startswith("dw.") and getattr(modulo, "_registrar_gate", None) is original:
+        if getattr(modulo, "_registrar_gate", None) is original:
             modulo._registrar_gate = _escribir_fila
 
 
@@ -674,4 +674,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.exit(main(sys.argv[1:]))

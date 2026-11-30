@@ -449,3 +449,8 @@ def _completas(ruta: str):
     _COMPLETAS.clear()
     _COMPLETAS[ruta] = (version, completas)
     return completas
+
+
+def main(argv=None) -> int:
+    """El puente de una línea llama a main(argv) al correr como script."""
+    return 0
