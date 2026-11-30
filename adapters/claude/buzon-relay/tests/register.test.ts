@@ -19,6 +19,7 @@ type Opciones = {
   estados?: string[]
   sesionEnv?: string
   sesionApi?: string  // lo que `$.session.id()` devuelve
+  entornos?: unknown[]  // env de cada inbox read (el kit lo expone en e.init.env)
 }
 
 function preparar(on: any, o: Opciones) {
@@ -50,6 +51,7 @@ function preparar(on: any, o: Opciones) {
       }
     }
     o.argv.push(e.argv)
+    o.entornos?.push(e.init?.env ?? null)
     const ids = o.ids ?? []
     const cuerpo = ids.map(id => `${id} · from fixture`).join('\n')
     return {
@@ -246,4 +248,22 @@ test('Candado API: sin id en el evento ni en el entorno, usa $.session.id()', as
   const vigilado = await $.classic.SessionStart({ source: 'startup', cwd: RAIZ, session_id: '' })
   expect(quienArgv.at(-1)).toEqual(quienEsperado('ses_api'))
   expect(vigilado.watchPaths).toEqual([BUZON])
+})
+
+test('Candado sesión al leer: inbox read recibe AGENT_RELAY_SESION con el id de la sesión', async ($, on) => {
+  const argv: unknown[][] = []
+  const avisos: string[] = []
+  const entornos: unknown[] = []
+  let mtimeMs = 1000
+  const reloj = preparar(on, {
+    mtime: () => mtimeMs, argv, avisos, entornos, ids: ['M-1'], sesionEnv: 'ses_relay',
+  })
+  await $.session.start(origen)
+  mtimeMs = 2000
+  await cambio($, reloj)
+  expect(argv).toHaveLength(1)
+  expect(entornos.at(-1)).toMatchObject({
+    AGENT_RELAY_SESION: 'ses_relay',
+    AGENT_RELAY_BUZON: 'PM-prueba',
+  })
 })

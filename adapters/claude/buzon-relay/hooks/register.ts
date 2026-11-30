@@ -21,6 +21,15 @@ let rutaBuzon: string | null = null
 
 type Quien = { inbox: string; buzon: string | null }
 
+// `sesion_turno` y `exigir_registro` leen estas variables cuando el puerto no
+// tiene reloj: el plugin conoce la sesión y el buzón y se los pasa al delegado.
+function entorno(sesion: string | undefined, buzon?: string | null) {
+  return {
+    ...(sesion ? { AGENT_RELAY_SESION: sesion } : {}),
+    ...(buzon ? { AGENT_RELAY_BUZON: buzon } : {}),
+  }
+}
+
 // IDENTIDAD-POR-REGISTRO: el plugin no adivina rutas. `relay quien` (el núcleo)
 // dice la carpeta de buzones y el buzón de esta sesión; sin respuesta, no vigila.
 async function argvDe($: any): Promise<string[] | null> {
@@ -42,7 +51,7 @@ async function quien(
 ): Promise<Quien | null> {
   const orden = [...argv, 'quien', cwd, ...(sesion ? ['--sesion', sesion] : [])]
   try {
-    const r = await $.process.run(orden, { cwd, timeoutMs: 15_000 })
+    const r = await $.process.run(orden, { cwd, timeoutMs: 15_000, env: entorno(sesion) })
     if (r.exitCode !== 0) return null
     const d: unknown = JSON.parse(r.stdout)
     if (!d || typeof d !== 'object') return null
@@ -112,7 +121,8 @@ export const register: Register = on => {
       return next(e)
     }
 
-    const q = await quien($, argv, e.cwd.replace(/[\\/]+$/, ''), await idSesion($, e))
+    const sesion = await idSesion($, e)
+    const q = await quien($, argv, e.cwd.replace(/[\\/]+$/, ''), sesion)
     if (!q?.buzon) {
       $.ui.status(q ? 'buzón: sin buzón resuelto' : 'buzón: relay quien falló')
       return next(e)
@@ -136,7 +146,7 @@ export const register: Register = on => {
       try {
         const root = raizFija
         const r = await $.process.run([...argv, 'inbox', 'read', root, buzon], {
-          cwd: e.cwd, timeoutMs: 15_000,
+          cwd: e.cwd, timeoutMs: 15_000, env: entorno(sesion, buzon),
         })
         if (r.exitCode !== 0) {
           $.ui.status(`buzón: error al leer (${r.exitCode})`)
