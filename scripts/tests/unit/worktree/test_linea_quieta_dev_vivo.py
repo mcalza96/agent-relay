@@ -61,7 +61,7 @@ class LineaQuietaDevVivoTest(unittest.TestCase):
     def dev(self, estado="inactiva", pids=(4242,)):
         """Dobles del puerto y del registro de procesos: ningún test lanza lsof/ps."""
         with mock.patch.object(inbox, "_estado_puerto", return_value=estado), \
-                mock.patch.object(wake_nucleo, "procesos_en_worktree",
+                mock.patch.object(inbox, "procesos_en_worktree",
                                   return_value=list(pids)):
             yield
 

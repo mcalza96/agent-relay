@@ -524,16 +524,24 @@ def _git(project, *args) -> subprocess.CompletedProcess:
                           capture_output=True, text=True)
 
 
+def argv_relay_puente(*argumentos: str) -> list[str]:
+    """El argv de entrada al relay que arranca: intérprete + puente `scripts/relay.py`.
+
+    ANCLA-RELAY-PUENTE (M-2124): único lugar donde se decide la ruta ejecutable
+    del relay, compartido por `comando_ancla` y `comando_driver`. El relay real
+    vive en `cli/relay.py`, al que el puente delega; invocar el `cli` directo no
+    arranca porque no lleva `scripts/` en `sys.path` (medido en este árbol).
+    """
+    return [sys.executable, str(_paths.ruta_vieja("relay")), *argumentos]
+
+
 def comando_driver() -> str:
     """`sys.executable` más la entrada fija instalada, igual que `comando_ancla`.
 
     La entrada ejecutable es el puente `scripts/relay.py` de la skill en uso
-    (no una copia dentro del proyecto). El relay real vive en `cli/relay.py`,
-    al que ese puente delega; invocar el `cli` directamente no arranca porque
-    no lleva `scripts/` en `sys.path` (medido en este árbol).
+    (no una copia dentro del proyecto). Ver `argv_relay_puente`, la fuente única.
     """
-    return shlex.join([sys.executable, str(_paths.ruta_vieja("relay")),
-                       SUBCOMANDO, "%O", "%A", "%B", "%P"])
+    return shlex.join(argv_relay_puente(SUBCOMANDO, "%O", "%A", "%B", "%P"))
 
 
 def _sin_bloque(texto: str) -> str:

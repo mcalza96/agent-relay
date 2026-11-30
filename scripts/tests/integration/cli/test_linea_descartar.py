@@ -141,13 +141,15 @@ class LineaDescartarTest(unittest.TestCase):
         line = self.abrir()
         sha = self.git_fixture("rev-parse", "HEAD", repo=line["directory"])
         calls = []
-        original_git = dw_lineas.git
+        # El fix movió el unlock a `unlock_tolerante`, que resuelve `git` en
+        # `dw.nucleo` (alias de `worktree/state.py`), no en `dw.lineas`.
+        original_git = dw_nucleo.git
         with self.gh_descartar(calls):
             def fail_remove(repo, *args):
                 if args[:2] == ("worktree", "unlock"):
                     raise ValueError("fallo local simulado")
                 return original_git(repo, *args)
-            with patch.object(dw_lineas, "git", side_effect=fail_remove):
+            with patch.object(dw_nucleo, "git", side_effect=fail_remove):
                 with self.assertRaisesRegex(ValueError, "fallo local simulado"):
                     dw_lineas.discard_line(str(self.root), "repost", "reintento")
             self.assertTrue(Path(line["directory"]).exists())

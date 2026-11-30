@@ -25,7 +25,8 @@ import inbox
 import lanzables
 import roles
 import umbrales
-from inbox import (_aviso_pr, _decisiones_pendientes, _deps_fila, _empieza,
+from dw.pr_mergeada import _aviso_pr  # CORTE-CAPAS-MAILBOX: fuente directa
+from inbox import (_decisiones_pendientes, _deps_fila, _empieza,
                    _entregas_abiertas, _estado,
                    _lanzables_y_oportunidades_datos, _orden_drop, OPO_TERMINAL)
 

@@ -18,7 +18,6 @@ import re
 
 from core import receipt_contract
 
-
 _CONGELA_RE = re.compile(r"(?im)^congela\s*:\s*(.+?)\s*$")
 _CONGELA_PARA_RE = re.compile(r"(?im)^congela-para\s*:\s*(.+?)\s*$")
 _CONGELA_DUENO_RE = re.compile(r"(?im)^congela-due[ñn]o\s*:\s*(.+?)\s*$")

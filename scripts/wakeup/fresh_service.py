@@ -11,10 +11,10 @@ import harness
 import proyectos
 import roles
 from inbox import launch_records, send
+from core.lecturas import ESTADO_SERVICIO, alarma_servicio  # CORTE-CAPAS-MAILBOX: capa 0
 
 
 # Tabla de procesos y lector inyectados; huella y alarma viven en el estado del fondo.
-ESTADO_SERVICIO = "servicio_obsoleto"
 ESTADO_HUELLA = "servicio_huella"
 
 
@@ -47,14 +47,6 @@ def _alarma_servicio(casa, nombre, fila=None):
     else: nuevo = nombre not in actual; actual[nombre] = dict(fila, avisado=True)
     proyectos._guardar_estado(datos, casa)
     return nuevo
-
-
-def alarma_servicio(casa=None):
-    """Flag de `check`: obsoleto con devs vivos nunca se reinicia solo."""
-    datos = proyectos._leer_estado(casa)
-    return [f"servicio {n} obsoleto (pid {f.get('pid')}) con {f.get('vivos')} devs vivos: "
-            "sin reinicio, se reintenta en la próxima pasada"
-            for n, f in sorted((datos.get(ESTADO_SERVICIO) or {}).items())]
 
 
 def revision_servicio(root, nombre, modulo, h, *, ahora=None, tabla=None, leer=None,
