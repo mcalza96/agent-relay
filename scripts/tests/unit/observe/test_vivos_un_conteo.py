@@ -118,15 +118,18 @@ class EstructuraTest(unittest.TestCase):
             self.assertNotIn(funcion, definidas, f"{nombre}:{funcion} sigue vivo")
 
     def test_el_nucleo_es_el_unico_lugar_que_combina_ambas_fuentes(self):
-        texto = script("wake_nucleo").read_text(encoding="utf-8")
-        lineas = texto.splitlines()
+        # CORTE-CAPAS-BOARD: el candado sigue al predicado a core.records (M-5731).
+        fuentes = (script("wake_nucleo"), RAIZ / "scripts" / "core" / "records.py")
         combinan = set()
-        for nodo in ast.walk(ast.parse(texto)):
-            if not isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            cuerpo = self._cuerpo(nodo, lineas)
-            if "launch_records(" in cuerpo and "*.json.claim" in cuerpo:
-                combinan.add(nodo.name)
+        for ruta in fuentes:
+            texto = ruta.read_text(encoding="utf-8")
+            lineas = texto.splitlines()
+            for nodo in ast.walk(ast.parse(texto)):
+                if not isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    continue
+                cuerpo = self._cuerpo(nodo, lineas)
+                if "launch_records(" in cuerpo and "*.json.claim" in cuerpo:
+                    combinan.add(nodo.name)
         self.assertEqual(combinan, {"vivos_en"})
 
 
