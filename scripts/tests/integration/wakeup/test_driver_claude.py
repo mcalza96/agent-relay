@@ -77,6 +77,7 @@ def aviso_sistema(n):
 
 
 @salta_en_rapido
+@lento('carga los adapters Claude desde disco y lee transcripciones del puerto real')
 class DriverClaudeTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

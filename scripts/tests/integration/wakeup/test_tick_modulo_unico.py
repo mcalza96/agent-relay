@@ -30,6 +30,7 @@ from pathlib import Path
 from unittest import mock
 
 from integracion import integracion
+from worktree_fixture import lento  # noqa: E402
 from core.paths import script  # fuente real del módulo movido
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -81,11 +82,16 @@ print(wake_nucleo.estado_pedido(entry, {root!r}, db_path={db!r}))
 
 
 @integracion
+@lento('subprocesos Python reales cargan el adapter como __main__ y aíslan módulos')
 class TickModuloUnico(unittest.TestCase):
+    def _correr_sonda(self, sonda, cwd):
+        """Lanza la sonda aislada, fuera del cuerpo del test (T1)."""
+        return subprocess.run([sys.executable, "-c", sonda], cwd=cwd,
+                              capture_output=True, text=True, timeout=120)
+
     def test_import_lanzar_en_el_tick_es_el_nucleo_configurado(self):
         with tempfile.TemporaryDirectory() as cwd:
-            out = subprocess.run([sys.executable, "-c", SONDA], cwd=cwd,
-                                 capture_output=True, text=True, timeout=120)
+            out = self._correr_sonda(SONDA, cwd)
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual(out.stdout.strip().splitlines()[-1], "True opencode", out.stdout + out.stderr)
 
@@ -115,8 +121,7 @@ class TickModuloUnico(unittest.TestCase):
                                    entrada=os.path.join(tmp.name, "entrada.json"),
                                    root=root, db=db)
         with tempfile.TemporaryDirectory() as cwd:
-            out = subprocess.run([sys.executable, "-c", sonda], cwd=cwd,
-                                 capture_output=True, text=True, timeout=120)
+            out = self._correr_sonda(sonda, cwd)
         self.assertEqual(out.returncode, 0, out.stderr)
         # Con la segunda copia el puerto real diría «terminal»; con la copia
         # única se usa el puerto del núcleo y el pedido queda «vivo».
