@@ -124,6 +124,7 @@ MODULES: dict[str, tuple[str, str]] = {
     # observe (3)
     "pulso": ("observe", "pulse"),
     "panel": ("observe", "panel"),
+    "refresh_bg": ("observe", "refresh_bg"),
     "teclado": ("observe", "keys"),
     "observa": ("observe", "observe"),
     "observa_devs": ("observe", "observe_devs"),
