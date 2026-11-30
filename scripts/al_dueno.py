@@ -60,9 +60,9 @@ def exigente(m, root: str, pm: str, mergeadas: set[int],
     et = etiqueta(m)
     if et == "bloqueo":
         return not any(t in (m.text or "") for t in cerrados)
-    if et == "decision":
-        return (roles.es_pm(m.sender, root)
-                and m.sender not in (asistente(root), roles.po(root)))
+    if et == "decision":  # enmienda 1 (#802): `exige` es la única fuente
+        return (roles.es_pm(m.sender, root) and exige(root, m) is not None
+                and m.sender != roles.po(root))
     return bool(re.match(r"\s*\[(encargo|decisi[oó]n)\](?:\s|$)", m.text or "", re.I)
                 and roles.es_pm(pm, root) and m.sender == asistente(root)
                 and PREGUNTA_RE.search(m.text or ""))
