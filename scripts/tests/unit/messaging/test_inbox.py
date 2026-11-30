@@ -418,7 +418,9 @@ class InboxTest(unittest.TestCase):
             src = f.read()
         self.assertNotRegex(src, r"(?m)^\s*(import|from)\s+wake\b")
         self.assertNotRegex(src, r"find_session")
-        self.assertIn(".wakes.log", src)
+        # ESTRUCTURA-CORTE-INBOX: la lectura directa de `.wakes.log` vive en watch.py.
+        with open(os.path.join(os.path.dirname(inbox.__file__), "watch.py"), encoding="utf-8") as f:
+            self.assertIn(".wakes.log", f.read())
 
     def test_sin_db_sin_env_sin_titulo_vacio_y_exit_0(self):
         inbox.send(self.root, "PM-a", "PO", '[aviso] one', T0)
