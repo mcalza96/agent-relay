@@ -21,6 +21,7 @@ REPO = os.path.abspath(os.path.join(SCRIPTS, ".."))
 
 import tests  # noqa: F401, E402 -- aísla la gestión de la máquina en los tests
 from integracion import integracion  # noqa: E402 -- el candado de tamaño lee git
+from worktree_fixture import lento  # noqa: E402 -- el gate lo declara como integración
 import despertar  # noqa: E402
 import focus  # noqa: E402
 import inbox  # noqa: E402
@@ -265,6 +266,7 @@ class TamanoSinCrecerTest(unittest.TestCase):
                 return len(proc.stdout.splitlines())
         self.fail(f"sin línea base para scripts/{ruta}: ni {BASE_SIN_TICKET} ni origin/main")
 
+    @lento("git show de la main previa: la línea base del candado es un ref real")
     @integracion
     def test_foco_y_sweep_no_crecen_mas_de_30_lineas(self):
         for ruta in ("board/focus.py", "sweep/sweep.py"):
