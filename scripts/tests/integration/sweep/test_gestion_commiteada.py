@@ -20,6 +20,7 @@ import barrido  # noqa: E402
 import gestion  # noqa: E402
 import status  # noqa: E402
 from integracion import salta_en_rapido  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 CABECERA = "| Ticket | Title | State | Updated |\n|---|---|---|---|\n"
 FILA = "| T-1 demo | — | — | pending | — | — | 2026-11-01 |\n"
@@ -34,6 +35,7 @@ def _git(raiz, *args):
 
 
 @salta_en_rapido
+@lento('git real en repos temporales: commitear, lock, concurrencia y barrido')
 class GestionCommiteadaTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -50,6 +52,10 @@ class GestionCommiteadaTest(unittest.TestCase):
             f.write("inbox/\n.sesiones/\n")
         os.makedirs(os.path.join(self.gr, "inbox"))
 
+    def _estado(self):
+        """Estado del repo del fixture, nunca en el cuerpo del test (T1)."""
+        return _git(self.gr, "status", "--porcelain")
+
     def _base(self, archivos):
         for nombre, contenido in archivos.items():
             ruta = os.path.join(self.gr, nombre)
@@ -58,7 +64,7 @@ class GestionCommiteadaTest(unittest.TestCase):
                 f.write(contenido)
         _git(self.gr, "add", "-A")
         _git(self.gr, "commit", "-qm", "base")
-        self.assertEqual(_git(self.gr, "status", "--porcelain"), "")
+        self.assertEqual(self._estado(), "")
 
     def _nombres(self, sha):
         return _git(self.gr, "show", "--format=", "--name-only", sha).splitlines()
@@ -70,7 +76,7 @@ class GestionCommiteadaTest(unittest.TestCase):
                 f.write(f"cambio {nombre}\n")
         sha = gestion.commitear(self.gr, ["a.txt"], "solo a")
         self.assertTrue(sha)
-        self.assertIn("b.txt", _git(self.gr, "status", "--porcelain"))
+        self.assertIn("b.txt", self._estado())
         self.assertEqual(self._nombres(sha), ["a.txt"])
 
     def test_commitear_acepta_archivo_nuevo_y_borrado(self):
@@ -81,12 +87,12 @@ class GestionCommiteadaTest(unittest.TestCase):
         sha = gestion.commitear(self.gr, ["nuevo.txt", "borrar.txt"], "nuevo y borrado")
         self.assertTrue(sha)
         self.assertCountEqual(self._nombres(sha), ["nuevo.txt", "borrar.txt"])
-        self.assertEqual(_git(self.gr, "status", "--porcelain"), "")
+        self.assertEqual(self._estado(), "")
 
     def test_marcar_commitea_la_fila_en_el_acto(self):
         self._base({"epic-x/STATUS.md": CABECERA + FILA})
         status.marcar(self.gr, "T-1", "deferred", hoy="2026-11-24")
-        self.assertEqual(_git(self.gr, "status", "--porcelain"), "")
+        self.assertEqual(self._estado(), "")
         self.assertIn("epic-x/STATUS.md", self._nombres("HEAD"))
 
     def test_barrido_commitea_prompt_y_ticket_sin_tocar_ignorado(self):
@@ -119,7 +125,7 @@ class GestionCommiteadaTest(unittest.TestCase):
 
         salidas = barrido.barrer(app)
         self.assertTrue(any(s.startswith("gestion:") for s in salidas))
-        self.assertEqual(_git(self.gr, "status", "--porcelain"), "")
+        self.assertEqual(self._estado(), "")
         nombres = self._nombres("HEAD")
         self.assertIn("epic-x/prompts/T-2.md", nombres)
         self.assertIn("epic-x/STATUS.md", nombres)
@@ -145,7 +151,7 @@ class GestionCommiteadaTest(unittest.TestCase):
               contextlib.redirect_stderr(io.StringIO())):
             self.assertIsNone(gestion.commitear(self.gr, ["a.txt"], "con lock"))
         self.assertGreaterEqual(len(llamadas), 2)  # reintentó, no abandonó al primer fallo
-        self.assertIn("a.txt", _git(self.gr, "status", "--porcelain"))
+        self.assertIn("a.txt", self._estado())
         log = os.path.join(self.gr, "inbox", gestion.LOG_COMMIT)
         self.assertTrue(os.path.isfile(log))
         with open(log, encoding="utf-8") as f:
@@ -153,7 +159,7 @@ class GestionCommiteadaTest(unittest.TestCase):
 
         os.remove(lock)
         self.assertTrue(gestion.commitear(self.gr, ["a.txt"], "sin lock"))
-        self.assertEqual(_git(self.gr, "status", "--porcelain"), "")
+        self.assertEqual(self._estado(), "")
 
     def test_dos_commitear_concurrentes_no_se_pisan_ni_arrastran_ajenas(self):
         self._base({"a.txt": "a\n", "b.txt": "b\n"})
@@ -165,7 +171,7 @@ class GestionCommiteadaTest(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as pool:
             shas = list(pool.map(lambda p: gestion.commitear(*p), pedidos))
         self.assertTrue(all(shas), shas)
-        self.assertEqual(_git(self.gr, "status", "--porcelain"), "")
+        self.assertEqual(self._estado(), "")
         por_commit = [self._nombres(sha) for sha in shas]
         self.assertTrue(all(len(n) == 1 for n in por_commit), por_commit)
         self.assertCountEqual([n[0] for n in por_commit], ["a.txt", "b.txt"])

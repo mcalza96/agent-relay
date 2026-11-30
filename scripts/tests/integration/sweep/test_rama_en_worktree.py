@@ -14,6 +14,7 @@ from pathlib import Path
 
 import barrido
 from integracion import integracion
+from worktree_fixture import lento  # noqa: E402
 
 
 @integracion
@@ -52,6 +53,7 @@ class RamaEnWorktreeTest(unittest.TestCase):
 
     # Rojo sin el fix: `pm/x` registrada y checked out en un worktree adicional
     # hoy sale como «rama huerfana + pm/x»; con el fix no genera ningún resto.
+    @lento('git real: worktree adicional con la línea viva checked out')
     def test_linea_viva_en_worktree_no_genera_resto(self):
         self.line("x")
         self.worktree("x")
@@ -60,6 +62,7 @@ class RamaEnWorktreeTest(unittest.TestCase):
 
     # Una `pm/y` sin registro sigue saliendo como huérfana, pero con el nombre
     # limpio en el comando (sin el marcador `+ ` de la salida humana).
+    @lento('git real: rama huérfana checked out en un worktree')
     def test_rama_sin_registro_sale_huerfana_con_nombre_limpio(self):
         self.worktree("y")
         restos = barrido.restos_de_lineas(str(self.root), str(self.repo))
