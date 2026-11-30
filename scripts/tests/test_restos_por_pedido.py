@@ -177,15 +177,11 @@ class TransicionTest(unittest.TestCase):
         permitidas = ("lanzado", "encolado", "bloqueado", "sin_entrega")
         for sit in permitidas:
             with self.subTest(sit=sit):
-                resultado = f"NO-PERMITIDA:{sit}"
                 try:
                     resultado = dw_transicion._validar(sit, "superseded", {}, {})
-                except ValueError:
-                    pass
-                self.assertIsNone(
-                    resultado,
-                    f"la arista {sit} → superseded la agrega el PR",
-                )
+                except ValueError as e:
+                    self.fail(f"arista {sit} → superseded no permitida: la agrega el PR ({e})")
+                self.assertIsNone(resultado, f"arista {sit} → superseded debe ser None")
         for sit in ("closed", "descartado"):
             with self.subTest(sit=sit):
                 with self.assertRaisesRegex(ValueError, "no permitida"):
