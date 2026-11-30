@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
-"""Núcleo de la suite paralela (SUITE-PARALELA-EN-GATE).
-
-Reparto LPT por medianas de `duraciones-tests.jsonl`, JUnit agregado y suma de
-`[presupuesto-*]`. Nada aquí importa un adapter: el adapter de Python solo
-pide el N y delega en este ejecutable, que lanza los intérpretes de trabajo.
+"""Núcleo de la suite paralela (SUITE-PARALELA-EN-GATE): reparto LPT por
+medianas, JUnit agregado y suma de `[presupuesto-*]`. No importa adapters;
+solo recibe el N y lanza los intérpretes de trabajo.
 """
 from __future__ import annotations
 
@@ -121,10 +119,7 @@ _PRE_PROCESOS = re.compile(r"^top \d+ tests por procesos \((\d+)\)(?::\s*(.*))?$
 
 
 def _detalles(cuerpos) -> str:
-    pedazos = []
-    for cuerpo in cuerpos:
-        if cuerpo and cuerpo not in pedazos:
-            pedazos.append(cuerpo)
+    pedazos = list(dict.fromkeys(c for c in cuerpos if c))
     return ": " + ", ".join(pedazos) if pedazos else ""
 
 
@@ -277,15 +272,9 @@ def _clase_resultado():
             raiz.extend(self.casos)
             ET.ElementTree(raiz).write(ruta, encoding="utf-8", xml_declaration=True)
 
-        startTest = _comenzar
-        addSuccess = _ok
-        addFailure = _fallo
-        addError = _error
-        addSkip = _salto
-        addExpectedFailure = _esperado
-        addUnexpectedSuccess = _inesperado
-        addSubTest = _subtest
-        escribir = _escribir
+        startTest, addSuccess, addFailure, addError = _comenzar, _ok, _fallo, _error
+        addSkip, addExpectedFailure, addUnexpectedSuccess = _salto, _esperado, _inesperado
+        addSubTest, escribir = _subtest, _escribir
 
     return _Resultado
 
@@ -347,12 +336,8 @@ print("[paralelo] worker %s: %.3f s, suma de duraciones %.3f s, %d trabajos"
 
 
 def _nombre_paquete(directorio: str) -> tuple[str, str]:
-    """(nombre con puntos, raíz de imports) de un directorio bajo `tests/`.
-
-    Bajo `tests/` el nombre es relativo a esa raíz (`unit.dist`, no `dist`):
-    así el paquete de tests no ocupa el nombre de `scripts/dist`. Fuera de ese
-    árbol se conserva el nombre y el padre de siempre.
-    """
+    """(nombre con puntos, raíz de imports): bajo `tests/` el nombre es relativo
+    a esa raíz (`unit.dist`, no `dist`); fuera se conserva el de siempre."""
     ruta = os.path.abspath(directorio)
     actual = ruta
     while True:
@@ -368,9 +353,7 @@ def _nombre_paquete(directorio: str) -> tuple[str, str]:
 
 def _importar_paquete(directorio: str) -> None:
     """El `__init__` es el chokepoint (PARALELO-PAQUETE): se importa antes que
-    cualquier módulo, venga la carga por discover, ruta o nombre. Un `__init__`
-    que revienta no es un test y no debe volverse `_FailedTest`.
-    """
+    cualquier módulo; si revienta no es un test ni un `_FailedTest`."""
     paquete, raiz = _nombre_paquete(directorio)
     if paquete not in sys.modules and os.path.isfile(
             os.path.join(os.path.abspath(directorio), "__init__.py")):
@@ -404,11 +387,8 @@ def _paquete_raiz(archivo: str) -> str:
 
 
 def _raiz_import(modulo: str) -> str:
-    """Directorio desde el que `modulo` se importa con el mismo nombre que en el padre.
-
-    El padre puede cargar por nombre (`integration.core.test_x`) o por ruta
-    (`test_x`, plano): el hijo necesita esa misma raíz en `sys.path`.
-    """
+    """Raíz desde la que `modulo` se importa con el mismo nombre que en el padre
+    (por nombre `integration.core.test_x` o por ruta plana)."""
     raiz = os.path.dirname(os.path.abspath(sys.modules[modulo].__file__))
     for _ in range(modulo.count(".")):
         raiz = os.path.dirname(raiz)
@@ -423,12 +403,8 @@ def _estimar(modulo: str, clases, medianas: dict) -> float:
 
 
 def _unidades(casos) -> dict:
-    """{módulo: {clase: [casos]}}, la unidad de reparto del adapter.
-
-    El módulo es el nombre completo (`unit.core.test_x`), no el primer
-    segmento: con todo en la raíz el nombre completo y el primer segmento
-    coinciden, así que el reparto de hoy no cambia.
-    """
+    """{módulo: {clase: [casos]}}; el módulo es el nombre completo, no el primer
+    segmento (con todo en la raíz coinciden, así el reparto no cambia)."""
     por_modulo: dict = {}
     for caso in casos:
         modulo = caso.id().rsplit(".", 2)[0]
@@ -438,9 +414,7 @@ def _unidades(casos) -> dict:
 
 
 def _fallo_de_carga(casos, junit: str) -> int:
-    """Un `_FailedTest` es un error de carga: el worker correría cero casos y
-    el import roto desaparecería. Lo corre el padre y devuelve rojo.
-    """
+    """Un `_FailedTest` es un error de carga: el padre lo corre y devuelve rojo."""
     import io
 
     resultado = _clase_resultado()(io.StringIO(), False, 1)
