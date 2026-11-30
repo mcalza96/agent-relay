@@ -8,20 +8,11 @@ evento se dobla `proyectos.suelto`; la generación se ejerce venciendo
 import contextlib
 import json
 import os
-import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
 from unittest import mock
-
-TESTS = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-HERE = os.path.dirname(TESTS)
-for _ruta in (HERE, TESTS):
-    if _ruta not in sys.path:
-        sys.path.insert(0, _ruta)
-os.environ["PYTHONPATH"] = os.pathsep.join(
-    dict.fromkeys([HERE, TESTS, *(p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p)]))
 
 import barrido  # noqa: E402
 import barrido_maquina  # noqa: E402
