@@ -619,13 +619,12 @@ def exigir(project: str, root: str, pr: int, sha: str, ui: bool | None = None) -
     if head is not None and sha != head:
         raise ValueError(f"el sha {sha[:12]} no es el head registrado de la PR #{pr} "
                          f"({head[:12]}); las firmas y el merge van sobre el head exacto")
-    # MOTOR-REVISAR: la revisión del PM es otra condición del mismo juez.
-    # `faltantes` solo se llama aquí; un pedido sin `revisar ok` vigente
-    # bloquea el merge aunque estén todas las firmas sobre el head.
-    from dw.revision import faltantes
-    sin_revision = faltantes(root, pr)
-    if sin_revision:
-        raise ValueError(f"falta la revisión del PM: {', '.join(sin_revision)}")
+    # MERGE-SIN-SEGUNDA-REVISION: la firma técnica basta para encolar. El PM
+    # conserva el freno de `devuelve` vigente sobre el commit entregado.
+    from dw.revision import devueltas
+    frenos = devueltas(root, pr)
+    if frenos:
+        raise ValueError("; ".join(frenos))
     if ui is None:
         ui = _ui_de_pr(root, pr) is not False
     requeridas = set(politica(project, ui=ui))
