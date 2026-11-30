@@ -26,6 +26,8 @@ CON_RECIBO = frozenset({"entregado", "integrado", "registrado", "firmado",
 # VIVOS se reexporta desde core.records (CORTE-CAPAS-BOARD).
 ABIERTOS = VIVOS | frozenset({"encolado", "bloqueado"})
 TERMINALES = frozenset({"cerrado", "sin_entrega", "descartado", "superseded"})
+# RECIBO-HUERFANO-SE-RETIRA: estados en vuelo que el barrido puede retirar.
+RETIRABLES = frozenset({"encolado", "lanzado", "en_gate"})
 # Con PR registrada el trabajo ya salió del vuelo: la integra `mergear`.
 CON_PR = frozenset({"registrado", "firmado", "mergeado"})
 
@@ -81,6 +83,10 @@ class MemoLectura:
         if clave not in self._recibos:
             self._recibos[clave] = _recibos_de(clave)
         return self._recibos[clave]
+
+    def refrescar_recibos(self, root: str) -> None:
+        """Tras retirar un recibo, olvida la foto para que el refresco no la reuse."""
+        self._recibos.pop(_clave(root), None)
 
     def por_ticket(self, root: str) -> dict:
         clave = _clave(root)
@@ -501,6 +507,49 @@ def estado(root: str, pedido, *, recibo=None, puerto=None, pedidos=None,
     if corriendo and nucleo.nacio_muerta(root, entry):
         return "sin_entrega"
     return "lanzado" if corriendo else "sin_entrega"
+
+
+def retirar_huerfanos(root: str, *, registros=None, lector=None, puerto=None,
+                      db_path: str | None = None) -> list[str]:
+    """Retira a `superseded` los recibos huérfanos del barrido, sin borrar nada.
+
+    Todas las condiciones a la vez: en vuelo, sin commit, pedido más nuevo del
+    mismo ticket y sin sesión viva (la prueba del puerto). Devuelve los ids
+    retirados para que el memo del refresco descarte su foto anterior.
+    """
+    from core.records import pedido_mas_nuevo, sesion_viva
+    from dw import transicion  # perezoso: el único escritor de recibos
+
+    memo = _para(lector, root)
+    registros = registros if registros is not None else (
+        memo.lanzamientos(root) if memo is not None else nucleo.launch_records(root))
+    por_id = {e.get("id"): e for e in registros if isinstance(e, dict) and e.get("id")}
+    recibos = memo.recibos(root) if memo is not None else _recibos_de(root)
+    retirados = []
+    for pid, (datos, _path) in sorted(recibos.items()):
+        if datos.get("status") not in RETIRABLES or datos.get("commit"):
+            continue
+        nuevo = pedido_mas_nuevo(root, datos.get("ticket"), pid, registros=registros)
+        if nuevo is None:
+            continue
+        entry = dict(por_id.get(pid, {}))
+        entry.setdefault("session", datos.get("session"))
+        observable = puerto
+        if observable is None and entry.get("session"):
+            try:  # vía pública del lanzador: sin acceso a nombres privados ajenos
+                observable = nucleo.lanzar_modulo().puerto_de_sesion(
+                    entry, root, db_path=db_path)
+            except Exception:
+                continue  # sin puerto no se inventa muerte
+        if sesion_viva(entry, root, puerto=observable):
+            continue
+        motivo = f"recibo huérfano: pedido {nuevo}"
+        if datos.get("status") == "en_gate":
+            # TABLA no permite en_gate → superseded: `sin_entrega` es el puente.
+            transicion.transicionar(root, pid, "sin_entrega", motivo=motivo)
+        transicion.transicionar(root, pid, "superseded", superseded_by=nuevo, motivo=motivo)
+        retirados.append(pid)
+    return retirados
 
 
 def _procesado(root: str, sid: str | None, lector=None) -> bool:

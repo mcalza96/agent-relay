@@ -799,6 +799,41 @@ def vivo_para(estado: str, cupo: bool) -> bool:
     return estado == "vivo" or (cupo and estado == "desconocido")
 
 
+def sesion_viva(entry: dict, root: str, *, puerto=None) -> bool:
+    """La prueba de vida del barrido: `activas` del puerto sobre la sesión.
+
+    Sin sesión no hay vida; sin puerto observable se decide fail-closed
+    (sigue viva, no se retira nada). Quien llama construye el puerto: esta
+    capa no importa al núcleo (ESTRUCTURA-BASE).
+    """
+    if not entry.get("session"):
+        return False
+    if puerto is None:
+        return True
+    try:
+        return bool(puerto.activas(root, [entry]))
+    except Exception:
+        return True
+
+
+def pedido_mas_nuevo(root: str, ticket: str, id_actual: str, *, registros=None,
+                     sello=None) -> str | None:
+    """Id del pedido posterior del mismo ticket; sin sellos comparables, None."""
+    registros = launch_records(root) if registros is None else registros
+    actual = next((e for e in registros if e.get("id") == id_actual), {})
+    t = sello if sello is not None else epoch(actual.get("ts") or actual.get("created"))
+    if t is None:
+        return None
+    nuevos = []
+    for e in registros:
+        if not e.get("id") or e.get("id") == id_actual or e.get("ticket") != ticket:
+            continue
+        s = epoch(e.get("ts") or e.get("created"))
+        if s is not None and s > t:
+            nuevos.append((s, e["id"]))
+    return max(nuevos)[1] if nuevos else None
+
+
 def _nombre_proyecto(gestion: str) -> str:
     """Nombre corto de la gestión para el motivo."""
     return os.path.basename(os.path.realpath(gestion)).removesuffix("-gestion")

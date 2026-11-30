@@ -795,6 +795,13 @@ def barrer(repo: str, **kw) -> list[str]:
 def _barrer(repo: str, root: str, *, ahora=None, tabla=None, leer=None, send=None, casa=None) -> list[str]:
     adapters = harness._dir_adapters()
     registros = pm_sessions.registry(root)
+    # RECIBO-HUERFANO-SE-RETIRA: el retiro es del barrido, no de las lecturas
+    # (`lanzables`, panel, `check`). Una sola vez por pasada, antes de evaluarlas.
+    from dw import estado as motor_recibos
+    try:
+        motor_recibos.retirar_huerfanos(root)
+    except (Exception, SystemExit):
+        pass  # fail-closed: un puerto caído no tumba la pasada ni inventa muerte
 
     por_harness: dict[str, list[str]] = {}
     for pm, entry in registros.items():

@@ -450,6 +450,9 @@ def _evaluar_con_indice(gestion: str, indice, lector=None) -> list[dict]:
     memo = lector  # lo pasa quien ya abrió el memo del refresco
     root = os.path.join(gestion, "inbox")
     registros = indice.lanzamientos  # una sola lectura del log para toda la pasada
+    from dw import estado as motor  # perezoso: el motor decide la vida del pedido
+    # RECIBO-HUERFANO-SE-RETIRA: esta lista es de lectura; el retiro vive en el
+    # barrido (`sweep._barrer`), que lo llama una vez por pasada, antes que aquí.
     with con_indice_recibos(indice):
         filas = memo.filas_status(gestion) if memo is not None else _filas_status(gestion)
     repo, topes = _topes_de(gestion)
@@ -498,7 +501,6 @@ def _evaluar_con_indice(gestion: str, indice, lector=None) -> list[dict]:
     # registros ya leídos con el MISMO predicado de `pedidos_vivos_por_linea`:
     # un pedido con línea ya está en `solape`, y uno con recibo final o dev
     # muerto no bloquea. Así no se cuenta dos veces ni se reabren los recibos.
-    from dw import estado as motor  # perezoso: dw.estado no importa lanzables
     sin_linea: dict[str, set[str]] = {}
     for entry in registros:
         if entry.get("linea") or not entry.get("id"):
