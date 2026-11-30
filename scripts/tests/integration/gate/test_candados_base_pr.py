@@ -7,13 +7,12 @@ sincronización trajo de main y cuenta su reescritura como aserción borrada;
 el merge-base no lista nada. El fix mueve la base al chokepoint:
 `_candados_borrados` la calcula él mismo y ningún llamador se la pasa.
 
-Todo con repos temporales; sin red ni checkout real.
+Todo con repos temporales del fixture; sin red ni checkout real.
 """
 import ast
 import inspect
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -22,14 +21,11 @@ from pathlib import Path
 from dw import gate as dw_gate  # noqa: E402
 import candados  # noqa: E402
 from integracion import salta_en_rapido  # noqa: E402
+import repo_base as repo_fixture  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 TEST = "test('a', () => {\n  assert.ok(x > 0, 'positivo');\n  expect(y).toBe(1);\n});\n"
 VIEJA = "expect(y).toBe(1);"
-
-
-def git(repo, *args):
-    return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True,
-                          check=True).stdout.strip()
 
 
 def commit(repo, files, msg):
@@ -38,89 +34,90 @@ def commit(repo, files, msg):
         os.makedirs(os.path.dirname(full), exist_ok=True)
         with open(full, "w", encoding="utf-8") as f:
             f.write(text)
-        git(repo, "add", path)
-    git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", msg)
-    return git(repo, "rev-parse", "HEAD")
+        repo_fixture.ejecutar(repo, "add", path)
+    repo_fixture.ejecutar(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", msg)
+    return repo_fixture.ejecutar(repo, "rev-parse", "HEAD")
 
 
-def repo_base(test):
+def repo_nuevo(test):
     repo = tempfile.mkdtemp()
     test.addCleanup(shutil.rmtree, repo, True)
-    git(repo, "init", "-q", "-b", "main")
+    repo_fixture.ejecutar(repo, "init", "-q", "-b", "main")
     base = commit(repo, {"lib/a.test.ts": TEST}, "base")
     return repo, base
 
 
 def fija_origin_main(repo, sha):
     """El mergear siempre trae origin/main: la ref existe al juzgar."""
-    git(repo, "update-ref", "refs/remotes/origin/main", sha)
+    repo_fixture.ejecutar(repo, "update-ref", "refs/remotes/origin/main", sha)
 
 
+@lento('repo git temporal: candados contra el merge-base de origin/main')
 @salta_en_rapido
 class CandadosBasePrTest(unittest.TestCase):
     def test_diagnostico_base_vieja_lista_lo_que_trajo_la_sincronizacion(self):
         # G = base del gate registrado antes de sincronizar; main1 reescribe
         # una aserción y el PR sincronizado la fusiona sin tocar ese test.
-        repo, base = repo_base(self)
-        git(repo, "checkout", "-qb", "pr")
+        repo, base = repo_nuevo(self)
+        repo_fixture.ejecutar(repo, "checkout", "-qb", "pr")
         commit(repo, {"lib/nuevo.test.ts": "test('n', () => {\n  assert.ok(1);\n});\n"},
                "PR agrega test")
-        git(repo, "checkout", "-q", "main")
+        repo_fixture.ejecutar(repo, "checkout", "-q", "main")
         main1 = commit(repo, {"lib/a.test.ts": TEST.replace("toBe(1)", "toBeDefined()")},
                        "main reescribe aserción")
-        git(repo, "checkout", "-q", "pr")
-        git(repo, "-c", "user.name=t", "-c", "user.email=t@t",
-            "merge", "-q", "-m", "sync con main", "main")
-        head = git(repo, "rev-parse", "HEAD")
+        repo_fixture.ejecutar(repo, "checkout", "-q", "pr")
+        repo_fixture.ejecutar(repo, "-c", "user.name=t", "-c", "user.email=t@t",
+                              "merge", "-q", "-m", "sync con main", "main")
+        head = repo_fixture.ejecutar(repo, "rev-parse", "HEAD")
         g = base  # lo que recibía `_candados_borrados` (el camino de mergear)
         vieja = candados.removed_net(repo, g, head)
         self.assertEqual([(p, linea) for _, p, linea in vieja],
                          [("lib/a.test.ts", VIEJA)])
-        mb = git(repo, "merge-base", main1, head)
+        mb = repo_fixture.ejecutar(repo, "merge-base", main1, head)
         self.assertEqual(mb, main1)
         self.assertEqual(candados.removed_net(repo, mb, head), [])
 
     def test_sincronizada_con_reescritura_de_main_no_rechaza(self):
-        repo, _ = repo_base(self)
-        git(repo, "checkout", "-qb", "pr")
+        repo, _ = repo_nuevo(self)
+        repo_fixture.ejecutar(repo, "checkout", "-qb", "pr")
         commit(repo, {"lib/nuevo.test.ts": "test('n', () => {\n  assert.ok(1);\n});\n"},
                "PR agrega test")
-        git(repo, "checkout", "-q", "main")
+        repo_fixture.ejecutar(repo, "checkout", "-q", "main")
         main1 = commit(repo, {"lib/a.test.ts": TEST.replace("toBe(1)", "toBeDefined()")},
                        "main reescribe aserción")
         fija_origin_main(repo, main1)
-        git(repo, "checkout", "-q", "pr")
-        git(repo, "-c", "user.name=t", "-c", "user.email=t@t",
-            "merge", "-q", "-m", "sync con main", "main")
-        head = git(repo, "rev-parse", "HEAD")
+        repo_fixture.ejecutar(repo, "checkout", "-q", "pr")
+        repo_fixture.ejecutar(repo, "-c", "user.name=t", "-c", "user.email=t@t",
+                              "merge", "-q", "-m", "sync con main", "main")
+        head = repo_fixture.ejecutar(repo, "rev-parse", "HEAD")
         self.assertIsNone(dw_gate._candados_borrados(repo, head))
 
     def test_borrado_propio_rechaza_sin_sincronizar(self):
-        repo, base = repo_base(self)
+        repo, base = repo_nuevo(self)
         fija_origin_main(repo, base)
-        git(repo, "checkout", "-qb", "pr")
+        repo_fixture.ejecutar(repo, "checkout", "-qb", "pr")
         commit(repo, {"lib/a.test.ts": TEST.replace("  expect(y).toBe(1);\n", "")},
                "PR borra aserción propia")
-        head = git(repo, "rev-parse", "HEAD")
+        head = repo_fixture.ejecutar(repo, "rev-parse", "HEAD")
         with self.assertRaisesRegex(ValueError, "candados"):
             dw_gate._candados_borrados(repo, head)
         self.assertEqual(dw_gate._candados_borrados(repo, head, "limpieza aprobada"),
                          "limpieza aprobada")
 
     def test_borrado_propio_rechaza_sincronizada(self):
-        repo, base = repo_base(self)
-        git(repo, "checkout", "-qb", "pr")
+        repo, base = repo_nuevo(self)
+        repo_fixture.ejecutar(repo, "checkout", "-qb", "pr")
         commit(repo, {"lib/a.test.ts": TEST.replace("  expect(y).toBe(1);\n", "")},
                "PR borra aserción propia")
-        git(repo, "checkout", "-q", "main")
+        repo_fixture.ejecutar(repo, "checkout", "-q", "main")
         main1 = commit(repo, {"lib/otro.test.ts": "test('o', () => {\n  assert.ok(2);\n});\n"},
                        "main agrega test ajeno")
         fija_origin_main(repo, main1)
-        git(repo, "checkout", "-q", "pr")
-        git(repo, "-c", "user.name=t", "-c", "user.email=t@t",
-            "merge", "-q", "-m", "sync con main", "main")
-        head = git(repo, "rev-parse", "HEAD")
-        self.assertEqual(git(repo, "merge-base", main1, head), main1)
+        repo_fixture.ejecutar(repo, "checkout", "-q", "pr")
+        repo_fixture.ejecutar(repo, "-c", "user.name=t", "-c", "user.email=t@t",
+                              "merge", "-q", "-m", "sync con main", "main")
+        head = repo_fixture.ejecutar(repo, "rev-parse", "HEAD")
+        self.assertEqual(repo_fixture.ejecutar(repo, "merge-base", main1, head), main1)
         with self.assertRaisesRegex(ValueError, "candados"):
             dw_gate._candados_borrados(repo, head)
         self.assertEqual(dw_gate._candados_borrados(repo, head, "cambio de comportamiento"),

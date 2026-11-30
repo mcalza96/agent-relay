@@ -27,8 +27,15 @@ from dw import registro as dw_registro  # noqa: E402
 from integracion import integracion  # noqa: E402
 import repo_base  # noqa: E402
 import arbol_real  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 CANDADO_GLOBAL = True
+
+
+def correr_suite_hijo(codigo, cwd, entorno):
+    """Lanza el intérprete de la suite desde el fixture, no desde el test."""
+    return subprocess.run([sys.executable, "-c", codigo], cwd=cwd,
+                          capture_output=True, text=True, env=entorno)
 
 
 def _arbol():
@@ -408,6 +415,7 @@ class FixtureTrinqueteTest(unittest.TestCase):
         self.assertEqual(reloj.ahora(), 3600)
         self.assertFalse(reloj.esperar(lambda: False, tope=5, paso=1))
 
+    @lento("fixture git real: clona la plantilla dos veces y mide las preparaciones")
     @integracion
     def test_fixture_comun_clona_la_plantilla_una_sola_vez(self):
         """Reusa el fixture que ya existía: una plantilla, muchos clones."""
@@ -422,6 +430,7 @@ class FixtureTrinqueteTest(unittest.TestCase):
             wf.cleanup(primera)
             wf.cleanup(segunda)
 
+    @lento("intérprete hijo real: verifica que el cronómetro no escriba el JSONL")
     @integracion
     def test_cronometro_escribe_la_duracion_en_un_solo_archivo(self):
         """El cronómetro se fue: nadie escribe el JSONL de duraciones.
@@ -438,8 +447,7 @@ class FixtureTrinqueteTest(unittest.TestCase):
                 "    def test_x(self): pass\n"
                 "unittest.main(exit=False)\n")
             entorno = dict(entorno_limpio(), SCRUM_TEST_DURACIONES=str(ruta))
-            proc = subprocess.run([sys.executable, "-c", codigo_suite], cwd=tmp,
-                                  capture_output=True, text=True, env=entorno)
+            proc = correr_suite_hijo(codigo_suite, tmp, entorno)
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertFalse(ruta.exists(), "el cronómetro volvió a escribir duraciones")
 
@@ -457,6 +465,7 @@ class FixtureTrinqueteTest(unittest.TestCase):
                              {"corridos": 1, "fallidos": 0, "errores": 0, "saltados": 0})
 
 
+@lento('repo git temporal: registrar-pr concilia la frontera sin correr el gate')
 @integracion
 class FronteraChokepointTest(unittest.TestCase):
     """Rojo-en-verde en el punto real: `registrar-pr` rechaza sin gastar gate."""

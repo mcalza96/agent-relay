@@ -24,6 +24,7 @@ import gate_cola  # noqa: E402
 import inbox  # noqa: E402
 import umbrales  # noqa: E402
 from dw import gate as dw_gate  # noqa: E402
+from worktree_fixture import reloj_simulado  # noqa: E402
 
 
 def _proyecto(base: Path):
@@ -97,12 +98,13 @@ class AvanzarTest(ColaBase):
             pico = [0]
             activos = [0]
             candado = threading.Lock()
+            reloj = reloj_simulado()
 
             def _falso(pedido):
                 with candado:
                     activos[0] += 1
                     pico[0] = max(pico[0], activos[0])
-                time.sleep(0.02)
+                reloj.dormir(0.02)
                 with candado:
                     activos[0] -= 1
                 return "ok", ""
