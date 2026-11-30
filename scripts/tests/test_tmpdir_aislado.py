@@ -2,8 +2,9 @@
 
 Cinco criterios: el allowlist del gate no hereda TMPDIR/TMP/TEMP y `_correr_en_temporal`
 fija las tres a un temp propio por corrida; el adapter reparte un subdirectorio por
-worker; no queda carga de `tmpdir.py` ni módulo que aislar; `_raiz()` no sale de la
-raíz git; y el candado nombra el directorio intruso. `CANDADO_GLOBAL = True` hace que
+worker sobre una base corta por corrida; no queda carga de `tmpdir.py` ni módulo
+que aislar; `_raiz()` no sale de la raíz git; y el candado nombra el directorio
+intruso. `CANDADO_GLOBAL = True` hace que
 el gate incremental corra siempre este módulo. Sin git real nuevo: dobles y AST.
 """
 from __future__ import annotations
@@ -64,17 +65,19 @@ class NucleoTest(unittest.TestCase):
 
 
 class AdapterTest(unittest.TestCase):
-    def test_cada_worker_recibe_un_subdirectorio_del_temp_heredado(self):
+    def test_cada_worker_recibe_un_subdirectorio_de_base_corta(self):
         arbol = _arbol(PARALELO)
         asignadas = [n for n in ast.walk(arbol) if isinstance(n, ast.Assign)
                      and any(isinstance(t, ast.Subscript) and isinstance(t.slice, ast.Constant)
                              and t.slice.value == "TMPDIR" for t in n.targets)]
         self.assertEqual(len(asignadas), 1, "una sola traducción de TMPDIR en el adapter")
         destino = ast.get_source_segment(PARALELO.read_text(encoding="utf-8"), asignadas[0])
-        self.assertIn('os.environ.get("TMPDIR", tempfile.gettempdir())', destino)
-        self.assertIn('f"w{indice}"', destino)
+        self.assertIn('os.path.join(base_corta, f"w{indice}")', destino)
+        self.assertNotIn('os.environ.get("TMPDIR"', destino)
         texto = PARALELO.read_text(encoding="utf-8")
+        self.assertIn('tempfile.mkdtemp(prefix="dw-w-", dir="/tmp")', texto)
         self.assertIn("os.makedirs(entorno[\"TMPDIR\"], exist_ok=True)", texto)
+        self.assertIn("shutil.rmtree(base_corta, ignore_errors=True)", texto)
 
     def test_no_queda_carga_de_tmpdir_ni_llamada_al_bootstrap_viejo(self):
         for ruta in (PARALELO, SERIAL):
