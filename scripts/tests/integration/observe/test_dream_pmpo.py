@@ -16,6 +16,8 @@ HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 RAIZ = os.path.join(HERE, "..", "..")
 import inbox as inbox_mod  # noqa: E402
 from core.paths import ruta_vieja  # noqa: E402
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 
 class Base(unittest.TestCase):
@@ -83,6 +85,8 @@ class Base(unittest.TestCase):
                         f"| 2026-11-19 |\n")
 
 
+@integracion
+@lento('lanza scripts/dream.py como proceso real')
 class CliTest(Base):
     def _cli(self, *args):
         return subprocess.run(

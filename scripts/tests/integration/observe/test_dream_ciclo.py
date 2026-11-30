@@ -12,6 +12,8 @@ import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import dream  # noqa: E402
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 
 def _epoch(iso):
@@ -67,6 +69,8 @@ class Base(unittest.TestCase):
         return path
 
 
+@integracion
+@lento('crea repo con git init y consulta git log reales')
 class ReworkMergeGitLog(Base):
     """Rework M-680 fix 3: el merge sale de la hora del merge en main
     (`git log` del commit verificado) si está disponible; si no, del
