@@ -77,12 +77,9 @@ class MotorRevisarTest(unittest.TestCase):
         return json.loads((self.root / ".lanzar" / f"{PEDIDO}.delivery").read_text())
 
     def _exigir(self, sha=SHA):
-        return aprobaciones.exigir(str(self.project), str(self.root), PR, sha, ui=True)
-
-    def _exigir_o_error(self, sha=SHA):
         """('ok', firmas) o ('error', mensaje): en base la falla es de aserción."""
         try:
-            return "ok", self._exigir(sha)
+            return "ok", aprobaciones.exigir(str(self.project), str(self.root), PR, sha, ui=True)
         except ValueError as exc:
             return "error", str(exc)
 
@@ -90,7 +87,7 @@ class MotorRevisarTest(unittest.TestCase):
         return self.revision().revisar(str(self.root), PEDIDO, veredicto, motivo, por, **resto)
 
     def test_sin_revision_no_bloquea(self):
-        estado, firmas = self._exigir_o_error()
+        estado, firmas = self._exigir()
         self.assertEqual(estado, "ok", firmas)
         self.assertEqual({f["por"] for f in firmas}, {"po", "tecnica"})
 
@@ -99,7 +96,8 @@ class MotorRevisarTest(unittest.TestCase):
         datos["revision"] = {"veredicto": "ok", "commit": SHA, "por": PM,
                              "motivo": "", "fecha": "2026-11-27T00:00:00+00:00"}
         self._recibo(datos)
-        firmas = self._exigir()
+        estado, firmas = self._exigir()
+        self.assertEqual(estado, "ok", firmas)
         self.assertEqual({f["por"] for f in firmas}, {"po", "tecnica"})
 
     def test_devuelve_de_entrega_anterior_no_bloquea_la_nueva(self):
@@ -108,7 +106,7 @@ class MotorRevisarTest(unittest.TestCase):
                              "motivo": "viejo", "fecha": "2026-11-27T00:00:00+00:00"}
         datos["commit"] = SHA_NUEVO
         self._recibo(datos)
-        estado, firmas = self._exigir_o_error(SHA_NUEVO)
+        estado, firmas = self._exigir(SHA_NUEVO)
         self.assertEqual(estado, "ok", firmas)
         self.assertEqual({f["por"] for f in firmas}, {"po", "tecnica"})
 
