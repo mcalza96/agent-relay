@@ -121,6 +121,52 @@ def _detalle_rechazo(codigo: int, fallos: list | None, incremental: bool) -> str
     return detalle + ("; tests fallidos: " + ", ".join(str(f) for f in fallos[:3]) if fallos else "")
 
 
+def tests_del_detalle(detalle: str | None) -> list[str]:
+    """Los tests que nombra el aviso de rojo, como máximo tres (costo acotado).
+
+    El JUnit da `modulo.Clase > test`, y `unittest` quiere puntos: se normaliza
+    aquí, en el único lector del aviso, para que el runner reciba selectores.
+    """
+    lista = str(detalle or "").partition("tests fallidos:")[2]
+    return [n.strip().replace(" > ", ".") for n in lista.split(",")
+            if n.strip()][:3]
+
+
+def atribuir_rojo(project: str, base: str, tests: list[str]) -> tuple[str, str]:
+    """Corre solo `tests` (≤3) sobre `base` en el worktree temporal del gate.
+
+    Devuelve (veredicto, detalle) con veredicto `main-rojo` (fallan en main),
+    `pr-rojo` (pasan en main) o `no-concluyente`. Usa la plantilla `rojo`
+    declarada con selección explícita: nunca corre la suite. Fail-closed: sin
+    comando, sin resultados, error de carga/tope o código raro no concluye.
+    """
+    seleccion = [str(t).strip() for t in (tests or [])[:3] if str(t).strip()]
+    if not seleccion:
+        return "no-concluyente", "sin tests en el aviso"
+    try:
+        plantilla = _contrato.rojo(project)
+        if not plantilla or "{tests}" not in plantilla:
+            return "no-concluyente", "sin comando rojo declarado"
+        comando = plantilla.replace(
+            "{tests}", " ".join(shlex.quote(t) for t in seleccion))
+        codigo, _salida, politica = _tres(_correr_en_temporal(
+            project, _commit(project, base), comando,
+            despues=lambda temporal: _resumen_junit(project, temporal)))
+        resumen = politica[0] if politica else None
+        if resumen is None or not resumen.get("tests"):
+            return "no-concluyente", "la corrida no dejó resultados"
+        if resumen.get("errores") or codigo not in (0, 1):
+            return "no-concluyente", f"el runner de atribución falló (código {codigo})"
+        if resumen.get("fallidos"):
+            nombres = list(map(str, resumen.get("nombres") or seleccion))[:3]
+            return "main-rojo", ", ".join(nombres)
+        if codigo == 0:
+            return "pr-rojo", ""
+        return "no-concluyente", f"código {codigo} sin fallos declarados"
+    except Exception as exc:
+        return "no-concluyente", str(exc).strip().splitlines()[0] or type(exc).__name__
+
+
 class TopeExcedido(ValueError):
     """El gate no terminó antes del tope: ya está muerto y el gate queda rojo."""
 

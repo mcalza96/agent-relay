@@ -201,6 +201,61 @@ def _marcar_avisado(gestion: str, pedido_id: str) -> None:
         _escribir(gestion, pedidos)
 
 
+def poner_en_espera(gestion: str, pedido_id: str | None, main_sha: str, tests: list) -> None:
+    """ROJO-ATRIBUIDO: el merge rojo por main espera el arreglo; no se devuelve.
+
+    La fila deja de estar viva (no la reclama el drenador) pero conserva su carga
+    y el sha de main que la frenó, para reencolarla cuando main avance.
+    """
+    with _bloqueo(gestion):
+        pedidos = _leer(gestion)
+        for p in pedidos:
+            if p.get("id") == pedido_id:
+                p.update(estado="espera", fin=_ahora_iso(),
+                         espera_main_sha=main_sha, espera_tests=list(tests or [])[:3])
+                break
+        _escribir(gestion, pedidos)
+
+
+def reencolar_espera(gestion: str, *, main_sha: str | None = None) -> list:
+    """Vuelven a la cola las filas en espera cuyo main cambió y ya no falla sus tests.
+
+    `fallos_de_main` es el mismo libro de MAIN-ROJO-UNA-REGLA: si alguno de los
+    tests de la espera sigue rojo, la fila se queda; con el mismo sha de main no
+    se reencola (ni se desperta al drenador).
+    """
+    from dw import evidencia, gate as dw_gate, nucleo
+    ids = []
+    with _bloqueo(gestion):
+        pedidos = _leer(gestion)
+        cambiado = False
+        for p in pedidos:
+            if p.get("estado") != "espera":
+                continue
+            project = p.get("project") or ""
+            sha = main_sha
+            if sha is None:
+                try:
+                    sha = nucleo.git(project, "rev-parse", dw_gate.MAIN)
+                except Exception:
+                    continue
+            if not sha or sha == p.get("espera_main_sha"):
+                continue
+            if set(evidencia.fallos_de_main(project)) & set(p.get("espera_tests") or []):
+                continue
+            p.update(estado="encolado", encolado_ts=time.time(), encolado=_ahora_iso(),
+                     reencolado_de=p.get("id"), reencolado=True, fin=None)
+            for clave in ("espera_main_sha", "espera_tests"):
+                p.pop(clave, None)
+            ids.append(p.get("id"))
+            cambiado = True
+        if cambiado:
+            _escribir(gestion, pedidos)
+    if ids:
+        _despertar(gestion)
+    return ids
+
+
 linea_estado = gate_estado.linea_estado  # GATE-ESTADO-UNA-LINEA: el formateador vive en dw.gate_estado
 
 
@@ -210,6 +265,8 @@ def seccion_check(root: str, gestion: str, today: datetime) -> tuple[list[str], 
     import roles
     import umbrales
     lineas, flags = [], []
+    with contextlib.suppress(Exception):  # ROJO-ATRIBUIDO: main avanza y las esperas vuelven a la cola
+        reencolar_espera(gestion)
     with contextlib.suppress(Exception):  # huérfanos se reencolan; CHECK-DESPIERTA-ENCOLADOS: lo encolado por un dev (negado) también despierta
         if any(x[1] == "encolado" for x in reclamar_huerfanos(gestion)) or any(p.get("estado") == "encolado" for p in _leer(gestion)): _despertar(gestion)
     try:
