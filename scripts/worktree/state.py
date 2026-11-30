@@ -15,7 +15,8 @@ import sys
 import time
 
 from datetime import datetime, timezone
-from core.paths import DEV_MARKER, QUEUE_DIRNAME, script as _script
+from core.paths import QUEUE_DIRNAME, script as _script
+from core.worktree_marker import MARKER, _gitdir, gitdir, metadata  # CORTE-CAPAS-CORE: capa 0
 from core.records import (FINAL, LANZAR_DIR, SIN_ENTREGA, _id, _line_path,
                           launch_records, line, recibos)  # CORTE-CAPAS-MAILBOX: capa 0
 from dw import contrato as _contrato  # CIERRE-COMANDO-HERRAMIENTA: única fuente del nombre de la herramienta
@@ -25,8 +26,6 @@ import umbrales
 
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
-
-MARKER = DEV_MARKER
 
 # Dueño de los campos gestionados del marker: quien escribe (entrega, lineas) y
 # quien compara (cierre) derivan de aquí. Claves extra del recibo (rama_pr,
@@ -185,29 +184,6 @@ def _validar_blobs(project: str, base: str, entradas: dict) -> None:
         if not install.entrada_vigente(relative, entrega._blob(project, base, relative), expected):
             raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}")
 
-
-
-def _gitdir(path: str) -> Path | None:
-    dot = Path(path) / ".git"
-    if not dot.is_file():
-        return None
-    text = dot.read_text().strip()
-    if not text.startswith("gitdir: "):
-        return None
-    return (Path(path) / text[8:]).resolve()
-
-
-
-def metadata(path: str) -> dict | None:
-    """Solo worktrees creados por este ciclo; no consulta Git ni infiere la app del buzón."""
-    gd = _gitdir(path)
-    marker = gd / MARKER if gd else None
-    if marker is None or not marker.is_file():
-        return None
-    data = json.loads(marker.read_text())
-    if not isinstance(data, dict) or data.get("directory") != str(Path(path).resolve()):
-        raise ValueError("metadata de worktree inconsistente")
-    return data
 
 
 def marker_coincide(marker: dict | None, entry: dict) -> bool:

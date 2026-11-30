@@ -17,6 +17,7 @@ import sys
 import subprocess
 
 import gate_cola, proyectos, roles, destino_valido
+from messaging import unregistered  # CORTE-CAPAS-CORE: `sin_registro` vive con su único llamador
 from core.records import sesiones, FINAL, LANZAR_DIR, launch_records, line as leer_linea, recibos as leer_recibos  # CORTE-CAPAS-MAILBOX
 from core.lecturas import alarma_servicio, items_nuevos, procesos_en_worktree  # CORTE-CAPAS-MAILBOX
 import ruteo
@@ -147,7 +148,7 @@ def check(root: str, max_hours: float, today: datetime.datetime | None = None) -
             elif age > max_hours:
                 estado = "entregado sin ack hace" if entregados[m.id] else "unread for"
                 flags.append(f"{pm}: {m.id} from {m.sender} {estado} {age:.0f} h")
-    flags.extend(proyectos.sin_registro(root, today))
+    flags.extend(unregistered.sin_registro(root, today))
     flags.extend(alarma_servicio())
     return flags
 

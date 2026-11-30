@@ -171,7 +171,8 @@ class CondicionesTest(Base):
     def test_reevaluacion_pasa_por_el_consumidor_que_ya_existe(self):
         # merge, gate terminado y decisión registrada despiertan al lanzador
         # con `consumidor.asegurar`; no hay reloj ni proceso nuevo.
-        with mock.patch.object(relay, "invoca", return_value=["cmd"]), \
+        # CORTE-CAPAS-CORE: `invoca_consumidor` bajó a capa 0; se dobla allí.
+        with mock.patch.object(consumidor, "invoca_consumidor", return_value=["cmd"]), \
              mock.patch.object(consumidor, "asegurar") as asegurar:
             proyectos.suelto("lanzar", self.root, lanzar=lambda *a, **k: None)
         self.assertEqual(asegurar.call_args[0][0], "lanzar")

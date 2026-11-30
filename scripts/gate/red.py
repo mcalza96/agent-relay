@@ -19,11 +19,25 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from dw import contrato
+from gate import comando_rojo as _construccion
+import gestion
+
 
 def _puerta():
     """El módulo dw/gate, ya cargado a la hora de correr."""
     from dw import gate
     return gate
+
+
+def comando_rojo(proyecto, rutas):
+    """(comando, extra_env, tests) del rojo acotado; un solo punto de decisión.
+
+    CORTE-CAPAS-CORE R3: la construcción con literales de lenguaje vive en el
+    módulo hermano de `gate`, fuera del núcleo; aquí solo se delega. El contrato
+    sigue decidiendo el `rojo` y los patrones; el gate, la descubierta.
+    """
+    return _construccion.construir(proyecto, rutas, contrato, gestion, _puerta())
 
 
 def _m_p_compartidos(project: str, m_desde: str, m_hasta: str,
@@ -296,9 +310,8 @@ def _correr_rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | No
             "rojo sin el fix: el PR no agrega ni modifica tests ejecutables sobre la base. "
             "Agrega al menos un test que falle sin el fix, o declara la excepción de refactor "
             'sin cambio de comportamiento con --sin-rojo "<motivo>" en registrar-pr; no se registra')
-    from dw import contrato
     declarado = contrato.rojo(project) is not None
-    comando, extra, corridos = contrato.comando_rojo(project, rutas)
+    comando, extra, corridos = comando_rojo(project, rutas)
     if comando is None:
         return None  # renuncia en [gate_sin]: no corre el rojo (punto 4)
     muestra = ", ".join(corridos[:3]) + (" …" if len(corridos) > 3 else "")

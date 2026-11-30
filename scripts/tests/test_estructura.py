@@ -47,6 +47,9 @@ CANDADO_GLOBAL = True
 INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    ("core", "layout"), ("core", "paths"), ("core", "main"),
                    ("core", "lecturas"),  # CORTE-CAPAS-MAILBOX
+                   ("core", "worktree_marker"), ("core", "adapters_dir"),  # CORTE-CAPAS-CORE
+                   ("messaging", "unregistered"),  # CORTE-CAPAS-CORE
+                   ("gate", "comando_rojo"),  # CORTE-CAPAS-CORE R3: fuera del núcleo
                    # ESTRUCTURA-CORTE-INBOX: particiones de messaging/mailbox.py
                    ("messaging", "store"), ("messaging", "identity"),
                    ("messaging", "launch_queue"), ("messaging", "watch"),
@@ -196,7 +199,7 @@ class Capas(unittest.TestCase):
     def test_deuda_exacta(self):
         actual = capas.deuda(SCRIPTS)
         guardada = capas.parse((SCRIPTS / "capas.txt").read_text(encoding="utf-8"))
-        self.assertEqual(len(actual), 51, "deuda tras CORTE-CAPAS-BOARD R5 debe ser 51 aristas")
+        self.assertEqual(len(actual), 43, "deuda tras CORTE-CAPAS-CORE debe ser 43 aristas")
         self.assertEqual(actual, guardada, "capas.txt debe ser exactamente la deuda medida")
         faltan, muertas = capas.violaciones(guardada, actual)
         self.assertEqual((faltan, muertas), ([], []))

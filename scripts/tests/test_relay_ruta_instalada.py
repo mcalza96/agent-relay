@@ -34,7 +34,8 @@ class RelayRutaInstaladaTest(unittest.TestCase):
     def _con(self, propia, instalada_dir):
         return (mock.patch.object(paths, "ruta_vieja", return_value=propia),
                 mock.patch.object(proyectos, "base", return_value=str(self.base)),
-                mock.patch.object(install, "skill_dir", return_value=instalada_dir))
+                # CORTE-CAPAS-CORE: `skill_dir` ya vive en `core.paths`.
+                mock.patch.object(paths, "skill_dir", return_value=instalada_dir))
 
     def test_desde_instantanea_cita_la_skill_instalada(self):
         a, b, c = self._con(self.instantanea, self.instalada.parent.parent)

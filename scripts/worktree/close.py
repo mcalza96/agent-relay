@@ -508,7 +508,8 @@ def turno_fila(pedido: dict, base: str | None = None) -> str | None:
             if anterior.get("empujado") == base:
                 return None
             if anterior.get("estado") != "corriendo":
-                return anterior.get("base") or fila_merge.traer_main(pedido["project"])
+                # TURNO-FILA-TERMINADA: terminada, solo obliga a rearmar si la cadena propia se armó sobre su F.
+                return None if base != anterior.get("fusion") else anterior.get("base") or fila_merge.traer_main(pedido["project"])
         if time.monotonic() - inicio >= tope:
             return anterior.get("base") if base is None else (anterior.get("base") or fila_merge.traer_main(pedido["project"]))
         time.sleep(0.01)

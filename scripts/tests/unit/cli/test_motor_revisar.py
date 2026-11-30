@@ -1,8 +1,9 @@
-"""MOTOR-REVISAR: la revisión del PM se escribe y el merge la exige.
+"""MOTOR-REVISAR: la revisión del PM se escribe; hoy solo `devuelve` frena.
 
 Candados rojos sin el fix: `dw/revision.py` no existe, `exigir` no mira
 revisiones, la CLI no tiene la acción `revisar` y la doctrina no nombra
-el comando. Los diez tests son 1:1 con la sección «Candados» del ticket.
+el comando. MERGE-SIN-SEGUNDA-REVISION cambió los dos casos que exigían `ok`
+por su par del nuevo criterio; los diez tests siguen siendo 1:1.
 """
 import ast
 from contextlib import redirect_stdout
@@ -76,31 +77,38 @@ class MotorRevisarTest(unittest.TestCase):
         return json.loads((self.root / ".lanzar" / f"{PEDIDO}.delivery").read_text())
 
     def _exigir(self, sha=SHA):
-        return aprobaciones.exigir(str(self.project), str(self.root), PR, sha, ui=True)
+        """('ok', firmas) o ('error', mensaje): en base la falla es de aserción."""
+        try:
+            return "ok", aprobaciones.exigir(str(self.project), str(self.root), PR, sha, ui=True)
+        except ValueError as exc:
+            return "error", str(exc)
 
     def _revisar(self, veredicto="ok", motivo="", por=PM, **resto):
         return self.revision().revisar(str(self.root), PEDIDO, veredicto, motivo, por, **resto)
 
-    def test_sin_revision_no_mergea(self):
-        with self.assertRaisesRegex(ValueError, PEDIDO):
-            self._exigir()
+    def test_sin_revision_no_bloquea(self):
+        estado, firmas = self._exigir()
+        self.assertEqual(estado, "ok", firmas)
+        self.assertEqual({f["por"] for f in firmas}, {"po", "tecnica"})
 
     def test_revision_ok_vigente_deja_pasar(self):
         datos = self._datos()
         datos["revision"] = {"veredicto": "ok", "commit": SHA, "por": PM,
                              "motivo": "", "fecha": "2026-11-27T00:00:00+00:00"}
         self._recibo(datos)
-        firmas = self._exigir()
+        estado, firmas = self._exigir()
+        self.assertEqual(estado, "ok", firmas)
         self.assertEqual({f["por"] for f in firmas}, {"po", "tecnica"})
 
-    def test_entrega_nueva_invalida_la_revision(self):
+    def test_devuelve_de_entrega_anterior_no_bloquea_la_nueva(self):
         datos = self._datos()
-        datos["revision"] = {"veredicto": "ok", "commit": SHA, "por": PM,
-                             "motivo": "", "fecha": "2026-11-27T00:00:00+00:00"}
+        datos["revision"] = {"veredicto": "devuelve", "commit": SHA, "por": PM,
+                             "motivo": "viejo", "fecha": "2026-11-27T00:00:00+00:00"}
         datos["commit"] = SHA_NUEVO
         self._recibo(datos)
-        with self.assertRaisesRegex(ValueError, PEDIDO):
-            self._exigir(SHA_NUEVO)
+        estado, firmas = self._exigir(SHA_NUEVO)
+        self.assertEqual(estado, "ok", firmas)
+        self.assertEqual({f["por"] for f in firmas}, {"po", "tecnica"})
 
     def test_devuelve_exige_motivo(self):
         with self.assertRaisesRegex(ValueError, "motivo"):
@@ -155,7 +163,7 @@ class MotorRevisarTest(unittest.TestCase):
                     continue
                 nombre = nodo.func.id if isinstance(nodo.func, ast.Name) else (
                     nodo.func.attr if isinstance(nodo.func, ast.Attribute) else "")
-                if nombre == "faltantes":
+                if nombre == "devueltas":
                     halladas.append((ruta.name, nodo.lineno))
         self.assertEqual(len(halladas), 1, halladas)
         self.assertEqual(halladas[0][0], "approvals.py")

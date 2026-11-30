@@ -1,0 +1,64 @@
+// Hook PreToolUse de Codex: traduce el evento y delega la política en adapters/lib.
+// El binario 0.171.0 reescribe solo el campo `command` del exec_command (no
+// acepta un flag de background), así que el segundo plano se codifica en el
+// propio comando: `nohup … > log 2>&1 &`. No se instala: STOP del dueño.
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { aplicarReglasCompartidas, logBloqueo } from "../lib/shell_guard.js";
+import { isLongCommand } from "../lib/reglas_shell.js";
+import { inboxRoot } from "../lib/gestion.js";
+
+const BINARIO_PM = "codex";
+
+function eventoDesdePayload(payload) {
+  const nombre = String(payload?.tool_name || "").toLowerCase();
+  if (nombre !== "bash" && nombre !== "shell") return null;
+  const input = Object.assign({}, payload.tool_input || {});
+  if (payload.cwd && !input.workdir) input.workdir = payload.cwd;
+  return { tool: "bash", input, sessionID: payload.session_id || "unknown" };
+}
+
+function comillas(value) {
+  return "'" + String(value).replace(/'/g, "'\\''") + "'";
+}
+
+function leerPayload(aplicar) {
+  let datos = "";
+  process.stdin.on("data", parte => datos += parte).on("end", () => {
+    try { aplicar(JSON.parse(datos || "{}")); }
+    catch (error) { console.error(String((error && error.message) || error)); process.exit(2); }
+  });
+}
+
+// La política es una sola: isLongCommand. El adapter decide cómo traducirla
+// al contrato de Codex (updatedInput.command) y registra el mismo `segundo-plano`.
+function _segundoPlano(payload) {
+  const e = eventoDesdePayload(payload);
+  if (!e) return null;
+  const cmd = e.input.command || "";
+  if (e.input.run_in_background === true || /\bnohup\b/.test(cmd)) return null; // ya está en background
+  if (!isLongCommand(cmd, e.input.workdir || "", "codex", "codex")) return null;
+  const dir = e.input.workdir || "";
+  logBloqueo(inboxRoot(dir), e.sessionID, cmd, "segundo-plano");
+  const sid = String(e.sessionID).replace(/[^A-Za-z0-9._-]/g, "_");
+  const log = join(tmpdir(), `segundo-plano-${sid}.log`);
+  return { hookSpecificOutput: {
+    hookEventName: "PreToolUse", permissionDecision: "allow",
+    updatedInput: { command: `nohup sh -c ${comillas(cmd)} > ${comillas(log)} 2>&1 &` },
+    additionalContext: `segundo-plano: la salida queda en ${log}; lee el log con tail -f.`,
+  } };
+}
+
+export function crear() {
+  const guard = () => leerPayload(payload => {
+    const e = eventoDesdePayload(payload);
+    if (!e) return;
+    const dir = e.input.workdir || "";
+    aplicarReglasCompartidas(inboxRoot(dir), e, dir, BINARIO_PM);
+    const salida = _segundoPlano(payload);
+    if (salida) console.log(JSON.stringify(salida));
+  });
+  return { id: "scrum-kanban-agents.codex.hook", traducir: eventoDesdePayload, guard, segundoPlano: _segundoPlano };
+}
+
+export default crear();

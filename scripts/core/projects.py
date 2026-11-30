@@ -289,7 +289,7 @@ def gestiones(casa: str | None = None) -> list:
     return sorted(vistas)
 
 
-def _repo_de(gestion: str, raiz: str) -> str:
+def repo_de(gestion: str, raiz: str) -> str:
     """Repo que declara `gestion` en su `.scrum.toml`, o la propia gestion."""
     import gestion as g
     for config in sorted(glob.glob(os.path.join(raiz, "*", ".scrum.toml"))):
@@ -301,43 +301,8 @@ def _repo_de(gestion: str, raiz: str) -> str:
     return gestion
 
 
-def sin_registro(root: str, hoy=None, raiz: str | None = None,
-                 casa: str | None = None) -> list[str]:
-    """Gestiones de la maquina con correo viejo sin leer y sin registrar.
-
-    Descubre por `.sesiones/carga.jsonl`, el dato que el plugin ya escribe en
-    cada gestion que toca: no agrega lista nueva. `root` es un buzón
-    `<gestion>/inbox` y `raiz` (su directorio padre) es doble para candados.
-    Omite registradas y `[[pausado]]`. Solo lee: no registra nada.
-    """
-    import inbox
-    hoy = hoy or datetime.datetime.now().astimezone()
-    raiz = raiz or os.path.dirname(os.path.dirname(os.path.abspath(root)))
-    registradas = {os.path.realpath(e.get("gestion", "")) for e in lista(casa)}
-    excluidas = registradas | {os.path.realpath(p) for p in pausados(casa)}
-    flags = []
-    for ruta in sorted(glob.glob(os.path.join(raiz, "*", ".sesiones", "carga.jsonl"))):
-        gestion = os.path.dirname(os.path.dirname(ruta))
-        if os.path.realpath(gestion) in excluidas:
-            continue
-        buzon = os.path.join(gestion, "inbox")
-        if not os.path.isdir(buzon):
-            continue
-        viejo = None
-        for pm in inbox.mailboxes(buzon):
-            for m in inbox.messages(buzon, pm):
-                if not m.unread:
-                    continue
-                horas = inbox.age_hours(m.sent, hoy)
-                if horas is not None and horas * 60 > umbrales.LINEA_QUIETA_MIN:
-                    viejo = horas if viejo is None else max(viejo, horas)
-        if viejo is None:
-            continue
-        repo = _repo_de(gestion, raiz)
-        flags.append(
-            f"sin registro: {gestion}: correo sin leer hace {viejo:.0f} h; "
-            f'[[proyecto]] repo = "{repo}" gestion = "{gestion}"')
-    return flags
+# Nombre viejo usado por otros módulos: el mismo objeto, no una segunda copia.
+_repo_de = repo_de
 
 
 def path_launchd(path: str | None = None) -> str:
@@ -456,8 +421,7 @@ def _exige_barrido_de_skill(agentes: str) -> None:
         return
     relay_py = os.path.realpath(os.path.abspath(
         os.path.join(str(_paths.SCRIPTS), "relay.py")))
-    import install
-    skill = os.path.realpath(str(install.skill_dir()))
+    skill = os.path.realpath(str(_paths.skill_dir()))
     try:
         dentro = os.path.commonpath([relay_py, skill]) == skill
     except ValueError:
@@ -684,7 +648,6 @@ def suelto(modulo: str, *args: str, lanzar=None) -> None:
     """FONDO-A-EVENTOS: todo evento entra por la primitiva (`asegurar`), que
     incrementa la generación y lanza solo si el consumidor está libre."""
     import consumidor
-    import relay  # el evento lanza el relay instalado, nunca el de un worktree de dev
     raiz = consumidor.raiz_absoluta(args[0])
     args = (raiz, *args[1:]) if raiz is not None else args
     # El lanzador conserva su candado en su directorio; el evento mira ese mismo.
@@ -692,7 +655,7 @@ def suelto(modulo: str, *args: str, lanzar=None) -> None:
     if modulo == "lanzar" and raiz is not None:
         from core.paths import TICK_LOCK, queue_dir
         candado = os.path.join(queue_dir(raiz), TICK_LOCK)
-    argv = relay.invoca_consumidor(modulo, *args)
+    argv = consumidor.invoca_consumidor(modulo, *args)
     if argv is None:
         if raiz is not None:
             consumidor._linea(consumidor.ruta(raiz, modulo, "log"),

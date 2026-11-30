@@ -253,7 +253,8 @@ class ConsumidorTest(Base):
             archivo.write_text("", encoding="utf-8")
         with (mock.patch.object(paths, "ruta_vieja", return_value=instantanea),
               mock.patch.object(proyectos, "base", return_value=str(base)),
-              mock.patch.object(install, "skill_dir", return_value=instalada.parent.parent),
+              # CORTE-CAPAS-CORE: `skill_dir` ya vive en `core.paths`.
+              mock.patch.object(paths, "skill_dir", return_value=instalada.parent.parent),
               mock.patch.object(consumidor, "worktree_de_dev",
                                 side_effect=lambda p: "/dev/wt" if str(p) == str(instantanea) else None)):
             argv = relay.invoca_consumidor("barrido_maquina", self.root)

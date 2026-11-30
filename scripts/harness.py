@@ -33,6 +33,11 @@ import zipfile
 import zipimport
 from datetime import datetime, timezone
 from procesos import _tabla_procesos, _base_ejecutable, proceso_por_ejecutable  # noqa: F401
+# CORTE-CAPAS-CORE: la ruta y el descubrimiento bajaron a `core.adapters_dir`;
+# el puerto reexporta los mismos objetos (una sola definición por nombre).
+from core.adapters_dir import (_ADAPTERS, _CARPETA_ADAPTERS, _ZIPAPP,
+                               NOMBRE_RE, adaptadores,
+                               dir_adapters as _dir_adapters)
 
 # Capacidades declarables. BASICA cubre sesiones/encontrar/estado/enviar
 # (con `muerta` informada por el adapter) y `activas` (cupo del lanzador);
@@ -62,13 +67,6 @@ FECHA_EVIDENCIA = "2026-11-22"
 # Raiz neutral para instalar el adapter en el candado estructural: `crear`
 # solo guarda el path, no toca disco.
 _RAIZ_CANDADO = os.path.abspath(os.sep)
-_PARTES = os.path.abspath(__file__).split(os.sep)
-_ZIPAPP = next((os.sep.join(_PARTES[:i + 1]) for i, p in enumerate(_PARTES) if p.endswith(".pyz")), None)
-_CARPETA_ADAPTERS = "adapters"  # única fuente del nombre de carpeta, dentro y fuera del zip
-_ADAPTERS = os.path.join(_ZIPAPP or os.sep.join(_PARTES[:-2]), _CARPETA_ADAPTERS)
-
-
-def _dir_adapters() -> str: return _ADAPTERS
 
 
 def contexto(root=None) -> dict:
@@ -191,9 +189,6 @@ PRIMITIVAS = {
 # Vista inversa para el contrato; el literal mantiene `compacto_desde` en la blanca de `frontera`.
 _PRIMITIVA_CAPACIDAD = {"compacto_desde": ANCLA_COMPACTACION}
 _PRIMITIVA_CAPACIDAD.update({f.split("(")[0]: c for c, fs in PRIMITIVAS.items() for f in fs})
-
-NOMBRE_RE = re.compile(r"^[a-z][a-z0-9-]*$")
-
 
 class NoSoportado(NotImplementedError):
     """El harness declara ausente esta capacidad: no se finge, se informa."""
@@ -403,21 +398,6 @@ def lanzar_proceso(pedido: dict, cmd: list, leer_sid) -> str:
                 raise CuotaAgotada(err or out or "", reanudar, pedido.get("harness"))
         raise RuntimeError(err or f"CLI terminó con código {code} sin sessionID")
     return vistos[0]
-
-
-def adaptadores(dir_adapters: str) -> list:
-    """Nombres con `harness.py`, ordenados; también dentro del zipapp."""
-    prefijo = _CARPETA_ADAPTERS + "/"
-    if _ZIPAPP:
-        with zipfile.ZipFile(_ZIPAPP) as z:
-            n = [x.split("/")[1] for x in z.namelist()
-                 if x.startswith(prefijo) and x.count("/") == 2 and x.endswith("harness.py")]
-        return sorted({x for x in n if NOMBRE_RE.match(x)})
-    try:
-        entradas = sorted(os.listdir(dir_adapters))
-    except OSError: return []
-    return [n for n in entradas if NOMBRE_RE.match(n)
-            and os.path.isfile(os.path.join(dir_adapters, n, "harness.py"))]
 
 
 if _ZIPAPP:  # los adapters cargan hermanos por ruta; ese archivo vive en el .pyz
