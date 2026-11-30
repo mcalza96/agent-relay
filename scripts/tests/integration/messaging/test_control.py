@@ -6,7 +6,6 @@ import tempfile
 import unittest
 from integracion import salta_en_rapido
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import inbox
 
 
@@ -25,7 +24,7 @@ class ControlTest(unittest.TestCase):
             sqlite=fakebin/'sqlite3'; sqlite.write_text('#!/bin/sh\nexit 0\n'); sqlite.chmod(0o755)
             env={k:v for k,v in os.environ.items() if k not in ('SCRUM_GESTION','GESTION')}
             env['PATH']=str(fakebin)+os.pathsep+env['PATH']
-            script=Path(__file__).resolve().parents[2]/'adapters/opencode/control.sh'
+            script=Path(__file__).resolve().parents[4]/'adapters/opencode/control.sh'
             for invocation in [str(script), str(script.relative_to(script.parents[2]))]:
                 result=subprocess.run(['bash',invocation,str(project)],cwd=script.parents[2], env=env,capture_output=True,text=True)
                 self.assertEqual(result.returncode,0,result.stderr)

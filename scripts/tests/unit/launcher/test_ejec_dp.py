@@ -20,7 +20,7 @@ import inbox  # noqa: E402
 # adapters/opencode al frente: `lanzar` es el núcleo parcheado por el adapter,
 # no el de scripts/ (que no define `_reconcile_claims` y rompe módulos después).
 import lanzar  # noqa: E402
-import test_inbox  # noqa: E402  (doble del puerto, mismo que en test_inbox)
+import unit.messaging.test_inbox as test_inbox  # noqa: E402  (doble del puerto; test_inbox se movió a unit/messaging/)
 import umbrales  # noqa: E402 (UMBRALES-UNICO: unico lugar de los dp_*)
 import worktree_fixture  # noqa: E402
 

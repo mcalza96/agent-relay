@@ -6,8 +6,7 @@ import unittest
 import re
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "scripts"))
+ROOT = Path(__file__).resolve().parents[4]
 import inbox
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 

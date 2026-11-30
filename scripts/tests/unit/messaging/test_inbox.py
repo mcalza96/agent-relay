@@ -12,7 +12,6 @@ import types
 import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import inbox  # noqa: E402
 
 T0 = "2026-10-30 00:40 -0300"
@@ -630,7 +629,7 @@ class InboxTest(unittest.TestCase):
     def test_inbox_js_pasa_titulo_y_sesion_a_pending(self):
         # Candado de superficie: si inbox.js vuelve a llamar pending sin el título o sin el
         # sessionID, la sesión pierde su identidad y el aviso general sobra; este test lo delata.
-        js = os.path.join(os.path.dirname(__file__), "..", "..", "adapters", "opencode", "inbox.js")
+        js = os.path.join(os.path.dirname(__file__), "..", "..", "..", "..", "adapters", "opencode", "inbox.js")
         with open(os.path.abspath(js), encoding="utf-8") as f:
             src = f.read()
         self.assertIn("--titulo", src)

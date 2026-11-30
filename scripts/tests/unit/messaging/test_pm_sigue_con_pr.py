@@ -12,7 +12,6 @@ import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import inbox  # noqa: E402
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))

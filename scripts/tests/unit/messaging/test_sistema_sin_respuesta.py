@@ -16,8 +16,7 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCRIPTS = os.path.dirname(HERE)
-sys.path.insert(0, SCRIPTS)
+SCRIPTS = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 import inbox  # noqa: E402
 
 CANDADO_GLOBAL = True  # recorre scripts/ con AST; el gate incremental lo corre siempre
