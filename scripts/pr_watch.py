@@ -18,7 +18,7 @@ import inbox
 import ruteo
 import relay
 import umbrales
-from dw.nucleo import FINAL, fallo, recibos as leer_recibos
+from dw.nucleo import FINAL, Espera, fallo, recibos as leer_recibos
 from dw.transicion import escribir_estado
 import cierre_pr  # noqa: E402
 
@@ -26,10 +26,41 @@ REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*"
 SHA = re.compile(r"[0-9a-f]{40}")
 
 
+def _nombre_de_github(repo: str) -> str | None:
+    """owner/name del remoto de GitHub, o None si no lo es (vía anterior)."""
+    origin = subprocess.run(['git', '-C', repo, 'config', '--get', 'remote.origin.url'],
+                            capture_output=True, text=True)
+    if origin.returncode:
+        return None
+    url = origin.stdout.strip()
+    if '://' in url:
+        host = urlsplit(url).netloc.rsplit('@', 1)[-1].split(':', 1)[0]
+    else:
+        m = re.match(r'(?:[^@:/]+@)?([^:/]+):', url)
+        host = m.group(1) if m else ''
+    if host.lower() not in ('github.com', 'www.github.com'):
+        return None
+    try:
+        return _origin_name(url)
+    except ValueError:
+        return None
+
+
 def _gh(repo: str, *args: str) -> str:
+    # El nombre ya está en el remoto: un solo punto evita el `gh repo view`
+    # (GraphQL) de pull_identity, _pulls y despliegue._repo a la vez.
+    if args[:2] == ('repo', 'view'):
+        nombre = _nombre_de_github(repo)
+        if nombre:
+            return nombre + '\n'
     result = subprocess.run(['gh', *args], cwd=repo, capture_output=True, text=True)
     if result.returncode:
-        raise fallo(f"gh {' '.join(args)}", result.stderr.strip())
+        stderr = result.stderr.strip()
+        if 'rate limit' in stderr.lower():
+            lineas = [linea for linea in stderr.splitlines() if linea.strip()]
+            raise Espera(f"gh {' '.join(args)}: {stderr}", tipo='transitorio',
+                         de=lineas[0] if lineas else '')
+        raise fallo(f"gh {' '.join(args)}", stderr)
     return result.stdout
 
 
