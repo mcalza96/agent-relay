@@ -441,13 +441,21 @@ def cmd_registrar(args) -> int:
               "(buzón %r)" % buzon, file=sys.stderr)
         return 1
     rol = args.rol or "?"
-    sesion = args.sesion or sesion_turno()
+    sesion = args.sesion
+    harness = None
+    if not sesion:
+        turno = sesion_turno()
+        if turno:
+            harness, sesion = turno
+    if sesion is not None and len(sesion) == 1:
+        print("relay registrar: id de sesión de un solo carácter no válido; "
+              "entrega el id completo", file=sys.stderr)
+        return 1
     try:
         archivo_sesiones.registrar(
             gestion.raiz_gestion(os.path.abspath(proyecto)),
             rol=rol, hash=actual, buzon=buzon,
-            harness=sesion[0] if sesion else None,
-            sesion=sesion[1] if sesion else None)
+            harness=harness, sesion=sesion)
     except OSError as exc:
         print("relay registrar: no se pudo escribir el registro: " + str(exc),
               file=sys.stderr)
