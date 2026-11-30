@@ -111,7 +111,7 @@ class LiteralEnCodigoTest(unittest.TestCase):
         self.assertEqual(lineas_ejecutables(fuente), [])
 
     def test_docstring_de_frontera_no_cuenta(self):
-        ruta = RAIZ / "frontera.py"
+        ruta = RAIZ / "gate/boundary.py"
         self.assertEqual(lineas_ejecutables(ruta.read_text(encoding="utf-8")), [])
 
 

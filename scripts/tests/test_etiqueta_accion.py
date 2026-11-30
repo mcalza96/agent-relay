@@ -41,7 +41,7 @@ class EtiquetaAccionTest(unittest.TestCase):
         archivos = (
             str(script("vigilar")), "scripts/wake_nucleo.py", "scripts/cierre_auto.py",
             "scripts/worktree/pr_watch.py", str(script("skill_al_dia")), "scripts/worktree/close.py",
-            "scripts/dw/gate.py", "scripts/worktree/lines.py", "scripts/worktree/register.py",
+            "scripts/gate/runner.py", "scripts/worktree/lines.py", "scripts/worktree/register.py",
             "adapters/opencode/wake.py", "adapters/opencode/harness.py", "adapters/opencode/lanzar.py",
         )
         permitidas = {f"[{e}]" for e in inbox.ETIQUETAS}

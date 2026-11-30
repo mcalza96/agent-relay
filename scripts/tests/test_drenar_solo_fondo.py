@@ -25,7 +25,7 @@ import drenaje_fondo  # noqa: E402
 import gate_cola  # noqa: E402
 import umbrales  # noqa: E402
 
-DEV_ARGV = [str(SCRIPTS / "gate_cola.py"), "avanzar", "<gestion>"]
+DEV_ARGV = [str(SCRIPTS / "gate/queue.py"), "avanzar", "<gestion>"]
 FONDO_ARGV = [str(SCRIPTS / "barrido.py"), "--fondo"]
 
 
@@ -95,7 +95,7 @@ class SoloFondoTest(DrenarSoloFondoBase):
         self.assertTrue(drenaje_fondo.es_fondo(FONDO_ARGV))
         self.assertFalse(drenaje_fondo.es_fondo(DEV_ARGV))
         self.assertFalse(drenaje_fondo.es_fondo(
-            [str(SCRIPTS / "gate_cola.py"), "avanzar", self.gest, "--fondo"]))
+            [str(SCRIPTS / "gate/queue.py"), "avanzar", self.gest, "--fondo"]))
         self.assertFalse(drenaje_fondo.es_fondo([]))
 
 

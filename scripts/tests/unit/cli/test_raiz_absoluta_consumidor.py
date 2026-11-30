@@ -135,7 +135,7 @@ class RaizAbsolutaConsumidorTest(unittest.TestCase):
                 continue
             if "consumidor.asegurar(" in ruta.read_text(encoding="utf-8"):
                 puertas.add(ruta.name)
-        self.assertEqual(puertas, {script("proyectos").name, "drenaje_fondo.py"})
+        self.assertEqual(puertas, {script("proyectos").name, "drain.py"})
 
 
 if __name__ == "__main__":

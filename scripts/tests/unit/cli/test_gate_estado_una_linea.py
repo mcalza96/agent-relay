@@ -183,7 +183,7 @@ class Candado5Test(EstadoBase):
                 antes["dw.origen"]._medido = True
         self.addCleanup(restaurar)
         with mock.patch.object(sys, "argv",
-                               ["gate_cola.py", "ejecutar", str(self.gest), "G-7"]):
+                               ["queue.py", "ejecutar", str(self.gest), "G-7"]):
             gate_cola._instalar_registrador()
         fila = {"proyecto": "app", "inicio": gate_cola._ahora_iso(),
                 "sha": SHA, "resultado": "ok"}

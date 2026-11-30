@@ -30,7 +30,7 @@ CANDADO_GLOBAL = True
 
 def _arbol(raiz: Path) -> Path:
     """Esqueleto mínimo: el puerto y la regla son propios (exentos de R1)."""
-    for rel in ("scripts/harness.py", "scripts/frontera.py"):
+    for rel in ("scripts/harness.py", "scripts/gate/boundary.py"):
         destino = raiz / rel
         destino.parent.mkdir(parents=True, exist_ok=True)
         destino.write_text("", encoding="utf-8")

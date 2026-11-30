@@ -39,7 +39,7 @@ def _arbol():
     rutas = {}
     for rel, texto in {
         "scripts/harness.py": "_PRIMITIVA_CAPACIDAD = {'estado': 'BASICA'}\n",
-        "scripts/frontera.py": "",
+        "scripts/gate/boundary.py": "",
         "scripts/nucleo.py": "import adapters.nuevo.mod\nVALOR = 'OPENCODE'\n",
         "adapters/opencode/harness.py":
             "MARCAS = ('marca_opencode',)\nimport nucleo\ndef crear(root): pass\n"
@@ -277,7 +277,7 @@ class TrinqueteTest(unittest.TestCase):
         """Arbol mínimo con un test de muestra; devuelve (temp, raiz)."""
         temp = tempfile.TemporaryDirectory()
         raiz = Path(temp.name)
-        for rel in ("scripts/harness.py", "scripts/frontera.py", "scripts/frontera.txt",
+        for rel in ("scripts/harness.py", "scripts/gate/boundary.py", "scripts/frontera.txt",
                     "scripts/tests/__init__.py"):
             destino = raiz / rel
             destino.parent.mkdir(parents=True, exist_ok=True)

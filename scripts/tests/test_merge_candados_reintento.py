@@ -201,7 +201,7 @@ class CandadosOkReintentoTest(Base):
     # 9
     def test_09_los_topes_no_suben(self):
         raiz = Path(__file__).resolve().parents[1]
-        self.assertLessEqual(len((raiz / "gate_cola.py").read_text().splitlines()), 917)
+        self.assertLessEqual(len((raiz / "gate/queue.py").read_text().splitlines()), 917)
         self.assertLessEqual(len((raiz / "frontera.txt").read_text().splitlines()), 926)
 
 
