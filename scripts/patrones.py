@@ -20,6 +20,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
+from core import main as refmain
 from core.paths import ADAPTERS, QUEUE_DIRNAME  # único punto que conoce adapters y la cola
 
 # Prefijos de ref de git que son solo grafía, no decisión distinta.
@@ -40,7 +41,7 @@ _RUIDO = frozenset({
 # Vocabulario de estado/rol/buzón que sí es una decisión de configuración.
 VOCABULARIO = frozenset({
     "delivered", "closed", "reported", "pending", "revisado", "integrado",
-    "verificado", "in progress", "buzón", "buzon", "inbox", "main", "origin",
+    "verificado", "in progress", "buzón", "buzon", "inbox", refmain.NOMBRE, "origin",
     "integrada", "abierto", "devuelto", "rechazado", "aprobado", "listo",
 })
 
@@ -48,7 +49,7 @@ VOCABULARIO = frozenset({
 # MAIN-UNA-FUENTE (main), COLA-RUTA-EN-CORE (el nombre de la cola lo da
 # core.paths: QUEUE_DIRNAME, sin reescribirlo aquí) y contrato.fuente_puerto
 # (harness.py / __init__.py del puerto).
-CONOCIDAS = frozenset({"main", QUEUE_DIRNAME, "harness.py", "__init__.py"})
+CONOCIDAS = frozenset({refmain.NOMBRE, QUEUE_DIRNAME, "harness.py", "__init__.py"})
 
 # Extensiones de archivo que cuentan como nombre de archivo repetido.
 _EXTENSIONES = re.compile(
