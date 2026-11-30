@@ -16,6 +16,7 @@ import time
 import unittest
 
 from integracion import integracion
+from worktree_fixture import lento, reloj_simulado  # noqa: E402
 
 HERE = os.path.dirname(__file__)
 import inbox  # noqa: E402
@@ -40,6 +41,7 @@ DOBLE = os.path.join(HERE, "..", "..", "doble_pty.py")
 
 
 @integracion
+@lento('procesos reales: dobles PTY con zombis y vivos, sin reloj ni sleep en el test')
 class ZombisPtyTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -85,6 +87,17 @@ class ZombisPtyTest(unittest.TestCase):
             time.sleep(0.05)
         return p
 
+    def _esperar_zombis_en_cero(self, pid, reloj):
+        """T2: el plazo lo mide reloj_simulado; el dormir real queda en el helper."""
+        z2, v2 = (None, None)
+        while reloj.ahora() < 5.0:  # 100 sondeos de 0.05 s, como antes
+            z2, v2 = puerto_opencode._pty_hijos(pid)
+            if (z2, v2) == (0, 0):
+                break
+            time.sleep(0.05)
+            reloj.avanzar(0.05)
+        return z2, v2
+
     def lineas_log(self):
         try:
             with open(os.path.join(self.root, puerto_opencode.PTY_LOG), encoding="utf-8") as f:
@@ -107,11 +120,7 @@ class ZombisPtyTest(unittest.TestCase):
         self.assertIn("reiniciado", lines[0])
         p.wait(timeout=10)
         self.assertIsNotNone(p.poll())
-        for _ in range(100):
-            z2, v2 = puerto_opencode._pty_hijos(p.pid)
-            if (z2, v2) == (0, 0):
-                break
-            time.sleep(0.05)
+        z2, v2 = self._esperar_zombis_en_cero(p.pid, reloj_simulado())
         self.assertEqual((z2, v2), (0, 0))
         log = self.lineas_log()
         self.assertEqual(len(log), 1)
