@@ -207,6 +207,8 @@ class MemoLectura:
         if ck not in self._lotes:
             lote = None
             try:
+                if not project:  # sin repo no hay barrido: manda el doble
+                    raise OSError("sin proyecto")
                 from core import main as refmain  # perezoso: main es la única ref leída
                 sha = refmain.sha(ck)
                 done = subprocess.run(
@@ -225,7 +227,7 @@ class MemoLectura:
                      "--merged=" + refmain.REF, "refs/heads/"],
                     capture_output=True, text=True)
                 if done.returncode:  # sin merged fiable tampoco hay veredicto propio
-                    raise OSError(done.stderr or "for-each-ref --merged falló")
+                    raise OSError(done.stderr or "for-each-ref falló")
                 mergeadas = set(done.stdout.split())
                 lote = (ramas, mergeadas, sha)
             except Exception:
@@ -235,7 +237,7 @@ class MemoLectura:
 
     def veredicto(self, project: str, branch: str, base: str | None):
         """El mismo veredicto de `_linea_activa`, una vez por (proyecto, rama, base)."""
-        if not project or not branch:
+        if not branch:
             return None
         clave = (_clave(project), branch, base)
         if clave not in self._veredictos:
