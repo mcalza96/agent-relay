@@ -210,14 +210,15 @@ def reencolar_espera(gestion: str, *, main_sha: str | None = None) -> list:
     """Vuelven a la cola las esperas cuyo main cambió y ya no falla sus tests.
 
     La decisión vive junto a la atribución y usa el libro de MAIN-ROJO-UNA-REGLA;
-    `gate_cola.py` aporta solo sus primitivas (tiene tope propio de líneas).
+    la cola expone `actualizar` como única API pública de mutación (tope 677).
+    Sin gate de main, `fallos_de_main` no conoce el sha nuevo: se reencola igual,
+    una sola vez por sha (la fila deja de estar en `espera`).
     """
     import time
     from dw import evidencia, gate as dw_gate, nucleo
     import gate_cola
-    ids = []
-    with gate_cola._bloqueo(gestion):
-        pedidos = gate_cola._leer(gestion)
+    def cambio(pedidos):
+        ids = []
         for p in pedidos:
             if p.get("estado") != "espera":
                 continue
@@ -238,11 +239,8 @@ def reencolar_espera(gestion: str, *, main_sha: str | None = None) -> list:
             p.pop("espera_main_sha", None)
             p.pop("espera_tests", None)
             ids.append(p.get("id"))
-        if ids:
-            gate_cola._escribir(gestion, pedidos)
-    if ids:
-        gate_cola._despertar(gestion)
-    return ids
+        return ids
+    return gate_cola.actualizar(gestion, cambio)
 
 
 def _atribuir_merge(pedido: dict, detalle: str | None) -> tuple:
@@ -280,7 +278,7 @@ def alarma_merge_rojo(root: str, pedido: dict, estado: str, detalle: str | None)
         veredicto, razon, tests, main = _atribuir_merge(datos, detalle)
         if veredicto == "main-rojo":
             texto = (f"[bloqueo] main rojo: {', '.join(tests[:3]) or razon}, "
-                     f"último merge {main[:12]} (PR #{pr}); la PR #{pr} espera el arreglo "
+                     f"main {main[:12]} ya falla esos tests; la PR #{pr} espera el arreglo "
                      "y no se devuelve.")
             import gestion as _gestion
             gest = (_gestion.raiz_gestion(datos["project"]) if datos.get("project")

@@ -70,7 +70,8 @@ class AtribuirTest(AtribucionBase):
     def test_main_rojo_avisa_al_po_sin_pm_y_deja_la_fila_en_espera(self):
         texto, corrida = self.alarma("main-rojo", "mod.XTest > test_roto")
         self.assertIn("main rojo", texto)
-        self.assertIn(MAIN[:12], texto)
+        self.assertIn(f"main {MAIN[:12]} ya falla esos tests", texto)
+        self.assertNotIn("último merge", texto)
         self.assertIn("estado", self.clases())
         self.assertNotIn("tecnico", self.clases())
         self.assertNotIn("resultado", self.clases())
@@ -102,8 +103,6 @@ class EsperaTest(AtribucionBase):
         Path(gest, ".sesiones").mkdir(parents=True, exist_ok=True)
         fila = {**self.pedido(), "tipo": "merge", "sha": HEAD, "estado": "espera",
                 "espera_main_sha": sha, "espera_tests": [TEST]}
-        with gate_cola._bloqueo(gest):
-            gate_cola._escribir(gest, [fila])
         parches = (
             mock.patch.object(gate_cola.nucleo, "git", return_value=MAIN),
             mock.patch.object(gate_cola.evidencia, "fallos_de_main",
@@ -113,6 +112,10 @@ class EsperaTest(AtribucionBase):
         for parche in parches:
             parche.start()
             self.addCleanup(parche.stop)
+        def escribir(pedidos):
+            pedidos.append(fila)
+            return [fila["id"]]
+        gate_cola.actualizar(gest, escribir)  # API pública: sin _bloqueo/_escribir en el test
         return gest
 
     # Criterio 4: mismo sha de main
@@ -137,6 +140,16 @@ class EsperaTest(AtribucionBase):
         with mock.patch.object(gate_cola.nucleo, "git", return_value="b" * 40):
             self.assertEqual(aprobaciones.reencolar_espera(gest), [])
         self.assertEqual(gate_cola._leer(gest)[0]["estado"], "espera")
+
+    # Devolución M-2478 punto 3: sin gate de main, reencola una sola vez por sha
+    def test_main_cambia_sin_gate_reencola_una_sola_vez_por_sha(self):
+        gest = self._fila(MAIN)  # sin fallos: no hay gate de main para el sha nuevo
+        with mock.patch.object(gate_cola.nucleo, "git", return_value="c" * 40):
+            self.assertEqual(aprobaciones.reencolar_espera(gest), ["G-7"])
+            self.assertEqual(aprobaciones.reencolar_espera(gest), [])
+        filas = gate_cola._leer(gest)
+        self.assertEqual(len(filas), 1)
+        self.assertEqual(filas[0]["estado"], "encolado")
 
 
 class FronteraTest(unittest.TestCase):

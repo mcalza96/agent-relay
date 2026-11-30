@@ -196,20 +196,26 @@ def _marcar_avisado(gestion: str, pedido_id: str) -> None:
     with _bloqueo(gestion):
         pedidos = _leer(gestion)
         for p in pedidos:
-            if p.get("id") == pedido_id:
-                p["avisado_tope"] = True
+            if p.get("id") == pedido_id: p["avisado_tope"] = True
         _escribir(gestion, pedidos)
+
+
+def actualizar(gestion, fn):
+    """Muta la cola: bloquea, lee, aplica fn(pedidos), escribe y despierta si cambió."""
+    with _bloqueo(gestion):
+        cambiadas = fn(pedidos := _leer(gestion))
+        if cambiadas: _escribir(gestion, pedidos)
+    if cambiadas: _despertar(gestion)
+    return cambiadas
 
 
 def poner_en_espera(gestion, pedido_id, main_sha, tests):
     """ROJO-ATRIBUIDO: el merge rojo por main espera; no se devuelve ni se reclama."""
-    with _bloqueo(gestion):
-        pedidos = _leer(gestion)
-        for p in pedidos:
-            if p.get("id") == pedido_id:
-                p.update(estado="espera", fin=_ahora_iso(), espera_main_sha=main_sha,
-                         espera_tests=list(tests or [])[:3]); break
-        _escribir(gestion, pedidos)
+    def cambio(pedidos):
+        return [p.update(estado="espera", fin=_ahora_iso(), espera_main_sha=main_sha,
+                         espera_tests=list(tests or [])[:3])
+                for p in pedidos if p.get("id") == pedido_id]
+    actualizar(gestion, cambio)
 
 
 linea_estado = gate_estado.linea_estado  # GATE-ESTADO-UNA-LINEA: el formateador vive en dw.gate_estado
@@ -277,8 +283,7 @@ def reclamar_huerfanos(gestion: str) -> list:
         if p.get("root"): _avisar(p["root"], p, estado, p.get("sha") or "")
         hechos.append((p["id"], estado))
     for pid in muertos:
-        original = next((p for p in _leer(gestion) if p.get("id") == pid), None)
-        if original is None: continue
+        if not (original := next((p for p in _leer(gestion) if p.get("id") == pid), None)): continue
         if (nuevo := _reintentar(gestion, original)): hechos.append((nuevo["id"], "encolado"))
         else: _avisar(original.get("root") or "", original, "interrumpido", original.get("sha") or "", original.get("motivo") or "muerto")
     return hechos
@@ -294,9 +299,7 @@ def _reintentar(gestion: str, pedido: dict) -> dict | None:
                                                                "fin", "espera_s", "avisado_tope", "motivo", "detalle", "veredicto")}
         nuevo.update(id=f"G-{seq}", seq=seq, estado="encolado", encolado_ts=time.time(), encolado=_ahora_iso(),
                      reintentos=pedido.get("reintentos", 0) + 1, reencolado_de=pedido.get("id"), reencolado=True)
-        pedidos.append(nuevo)
-        _escribir(gestion, pedidos)
-        return dict(nuevo)
+        pedidos.append(nuevo); _escribir(gestion, pedidos); return dict(nuevo)
 
 
 def concurrencia() -> int:
@@ -561,10 +564,8 @@ def _ejecutar_hijo(gestion: str, pedido_id: str) -> None:
             if p.get("id") == pedido_id:
                 p.update(dueno=os.getpid(), inicio=_ahora_iso(), inicio_ts=ahora,
                          espera_s=round(ahora - p.get("encolado_ts", ahora), 2))
-                pedido = dict(p)
-                break
-        else:
-            pedido = None
+                pedido = dict(p); break
+        else: pedido = None
         _escribir(gestion, pedidos)
     _instalar_registrador()
     estado, detalle = _ejecutar(pedido) if pedido else ("error", "pedido ausente")
