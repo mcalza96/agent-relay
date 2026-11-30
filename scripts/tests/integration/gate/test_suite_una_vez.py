@@ -23,6 +23,13 @@ from worktree_fixture import lento  # noqa: E402
 COMPLETA = ["unittest", "discover", "-s", "scripts/tests"]
 
 
+def discover_en_hijo(raiz, entorno):
+    """El discover real lo lanza el fixture, no el test."""
+    return subprocess.run(
+        [sys.executable, "-m", "unittest", "discover", "-s", "scripts/tests"],
+        cwd=str(raiz), env=entorno, capture_output=True, text=True, timeout=120)
+
+
 def _paquete_de_juguete(destino: Path) -> Path:
     """Paquete temporal: el `__init__` llama al guard y hay 2 tests de juguete."""
     paquete = destino / "pkgjuguete"
@@ -124,14 +131,13 @@ class SuiteManualRechazadaTest(unittest.TestCase):
             self.assertIn("Ran 2", proc.stdout + proc.stderr)
             self.assertEqual(modo_file.read_text(), "heredado")
 
+    @lento("lanza unittest discover en un hijo sin red: comprueba el rechazo de la suite completa")
     @integracion
     def test_discover_sin_marca_sale_distinto_de_cero_con_mensaje(self):
         raiz = Path(core.paths.ruta_vieja("gate_cola")).resolve().parents[1]
         entorno = {k: v for k, v in os.environ.items()
                    if k != gate_cola.TURNO_HIJO_ENV}
-        proc = subprocess.run(
-            [sys.executable, "-m", "unittest", "discover", "-s", "scripts/tests"],
-            cwd=str(raiz), env=entorno, capture_output=True, text=True, timeout=120)
+        proc = discover_en_hijo(raiz, entorno)
         self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("[suite-completa]", proc.stderr)
         combinado = proc.stdout + proc.stderr

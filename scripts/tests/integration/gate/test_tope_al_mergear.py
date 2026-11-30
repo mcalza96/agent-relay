@@ -30,6 +30,7 @@ LITERAL = "tope-nucleo"  # el literal vive en tests/, fuera del núcleo escanead
 
 import frontera as tope  # noqa: E402
 from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 
 def lineas_ejecutables(texto: str) -> list[int]:
@@ -56,7 +57,7 @@ def _nucleo_py():
                 yield Path(raiz) / nombre
 
 
-def _git(repo, *args):
+def git_en(repo, *args):
     proc = subprocess.run(["git", "-C", repo, "-c", "user.name=t",
                            "-c", "user.email=t@t", *args],
                           capture_output=True, text=True, timeout=60)
@@ -65,11 +66,12 @@ def _git(repo, *args):
     return proc.stdout.strip()
 
 
+@lento('repo git temporal: solo lo versionado, sin tests')
 @integracion
 class VersionadoTest(unittest.TestCase):
     def test_solo_lo_versionado_y_sin_tests(self):
         with tempfile.TemporaryDirectory() as tmp:
-            _git(tmp, "init", "-q")
+            git_en(tmp, "init", "-q")
             scripts = os.path.join(tmp, "scripts")
             os.makedirs(os.path.join(scripts, "tests"))
             prod = os.path.join(scripts, "a.py")
@@ -79,8 +81,8 @@ class VersionadoTest(unittest.TestCase):
                 f.write("y = 2\n")
             with open(os.path.join(scripts, "tests", "test_x.py"), "w", encoding="utf-8") as f:
                 f.write("z = 3\n")
-            _git(tmp, "add", "scripts/a.py", "scripts/tests/test_x.py")
-            _git(tmp, "commit", "-qm", "base")
+            git_en(tmp, "add", "scripts/a.py", "scripts/tests/test_x.py")
+            git_en(tmp, "commit", "-qm", "base")
             with open(os.path.join(scripts, "nuevo.py"), "w", encoding="utf-8") as f:
                 f.write("w = 4\n")
             vistos = tope.archivos_nucleo(scripts=scripts)

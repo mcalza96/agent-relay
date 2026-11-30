@@ -26,6 +26,36 @@ import repo_base  # noqa: E402
 TEST_QUE_DETECTA = "import unittest, src\nclass T(unittest.TestCase):\n    def test_f(self): self.assertEqual(src.f(), 2)\n"
 
 
+def git_en(repo, *args):
+    return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True,
+                          check=True).stdout.strip()
+
+
+def commitar(repo, files):
+    for ruta, texto in files.items():
+        destino = Path(repo, ruta)
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        destino.write_text(texto)
+        git_en(repo, "add", ruta)
+    git_en(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c")
+    return git_en(repo, "rev-parse", "HEAD")
+
+
+def dos_procesos(args, entorno):
+    """Los dos hijos concurrentes los lanza el fixture, no el test."""
+    p1 = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True, env=entorno)
+    p2 = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True, env=entorno)
+    try:
+        return p1, p2, p1.communicate(timeout=240), p2.communicate(timeout=240)
+    except subprocess.TimeoutExpired:
+        p1.kill()
+        p2.kill()
+        raise
+
+
+@lento('repo git temporal: conjuntos compartidos calculados con git real')
 @salta_en_rapido
 class ConjuntosCompartidosTest(unittest.TestCase):
     """`_m_p_compartidos` devuelve M, P y COMPARTIDOS tocados (con git real, sin suites)."""
@@ -38,24 +68,11 @@ class ConjuntosCompartidosTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def git(self, *args):
-        return subprocess.run(["git", "-C", self.repo, *args], capture_output=True, text=True,
-                              check=True).stdout.strip()
-
-    def commit(self, files):
-        for ruta, texto in files.items():
-            destino = Path(self.repo, ruta)
-            destino.parent.mkdir(parents=True, exist_ok=True)
-            destino.write_text(texto)
-            self.git("add", ruta)
-        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c")
-        return self.git("rev-parse", "HEAD")
-
     def test_devuelve_m_p_y_tocados(self):
-        self.git("checkout", "-qb", "pr")
-        h = self.commit({"mio.txt": "mio\n"})
-        self.git("checkout", "-q", "main")
-        b1 = self.commit({"ajeno.txt": "ajeno\n", "scripts/dev_worktree.py": "x\n"})
+        git_en(self.repo, "checkout", "-qb", "pr")
+        h = commitar(self.repo, {"mio.txt": "mio\n"})
+        git_en(self.repo, "checkout", "-q", "main")
+        b1 = commitar(self.repo, {"ajeno.txt": "ajeno\n", "scripts/dev_worktree.py": "x\n"})
         from dw import contrato
         compartidos = {"scripts/dev_worktree.py", "scripts/tests/__init__.py",
                        "scripts/tests/integracion.py", "scripts/verificar-commit.sh", ".scrum.toml"}
@@ -66,6 +83,7 @@ class ConjuntosCompartidosTest(unittest.TestCase):
         self.assertEqual(tocados, ["scripts/dev_worktree.py"])
 
 
+@lento('repo git temporal con suite acotada: veredicto rojo cacheado por head')
 @salta_en_rapido
 class RojoReusoTest(unittest.TestCase):
     def setUp(self):
@@ -76,25 +94,14 @@ class RojoReusoTest(unittest.TestCase):
         self.gestion = str(base / "gestion")
         os.makedirs(self.gestion)
         Path(self.repo, ".scrum.toml").write_text('gestion = "%s"\n' % self.gestion)
-        self.b0 = self.commit({"src.py": "def f(): return 1\n", "test_base.py": (
+        self.b0 = commitar(self.repo, {"src.py": "def f(): return 1\n", "test_base.py": (
             "import unittest, src\nclass B(unittest.TestCase):\n    def test_existe(self): self.assertTrue(callable(src.f))\n")})
-        self.git("checkout", "-qb", "pr")
-        self.h0 = self.commit({"src.py": "def f(): return 2\n", "test_src.py": TEST_QUE_DETECTA})
-        self.git("checkout", "-q", "main")
+        git_en(self.repo, "checkout", "-qb", "pr")
+        self.h0 = commitar(self.repo, {"src.py": "def f(): return 2\n", "test_src.py": TEST_QUE_DETECTA})
+        git_en(self.repo, "checkout", "-q", "main")
 
     def tearDown(self):
         self.tmp.cleanup()
-
-    def git(self, *args):
-        return subprocess.run(["git", "-C", self.repo, *args], capture_output=True, text=True,
-                              check=True).stdout.strip()
-
-    def commit(self, files):
-        for ruta, texto in files.items():
-            Path(self.repo, ruta).write_text(texto)
-            self.git("add", ruta)
-        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c")
-        return self.git("rev-parse", "HEAD")
 
     def rojo(self, base, head, **kwargs):
         return dw_gate._rojo_sin_fix(self.repo, base, head, ticket="T", pr=7, **kwargs)
@@ -105,11 +112,11 @@ class RojoReusoTest(unittest.TestCase):
                 if json.loads(l).get("etapa") == "rojo-sin-fix"]
 
     def _main_avanza_y_pr_se_pone_al_dia(self):
-        b1 = self.commit({"otro.txt": "main avanza\n"})
-        self.git("checkout", "-q", "pr")
-        self.git("-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", "-m", "sync main", "main")
-        h1 = self.git("rev-parse", "HEAD")
-        self.git("checkout", "-q", "main")
+        b1 = commitar(self.repo, {"otro.txt": "main avanza\n"})
+        git_en(self.repo, "checkout", "-q", "pr")
+        git_en(self.repo, "-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", "-m", "sync main", "main")
+        h1 = git_en(self.repo, "rev-parse", "HEAD")
+        git_en(self.repo, "checkout", "-q", "main")
         return b1, h1
 
     @lento("git real: repo temporal con la rama del PR y una corrida acotada de unittest")
@@ -131,7 +138,7 @@ class RojoReusoTest(unittest.TestCase):
         # El head ya evaluado no vuelve a correr ni deja fila aunque main avance
         # (la base no entra en la clave del veredicto).
         self.assertIsNone(self.rojo(self.b0, self.h0))
-        b1 = self.commit({"ajeno.txt": "nada que ver\n"})
+        b1 = commitar(self.repo, {"ajeno.txt": "nada que ver\n"})
         with patch.object(dw_gate, "_correr_en_temporal",
                           wraps=dw_gate._correr_en_temporal) as correr:
             self.assertIsNone(self.rojo(b1, self.h0))
@@ -154,9 +161,9 @@ class RojoReusoTest(unittest.TestCase):
     def test_cambia_test_recorre(self):
         # Head nuevo (cambia un test del PR): se evalúa de nuevo, con su fila.
         self.assertIsNone(self.rojo(self.b0, self.h0))
-        self.git("checkout", "-q", "pr")
-        h1 = self.commit({"test_src.py": TEST_QUE_DETECTA.replace("src.f(), 2", "src.f(), 999")})
-        self.git("checkout", "-q", "main")
+        git_en(self.repo, "checkout", "-q", "pr")
+        h1 = commitar(self.repo, {"test_src.py": TEST_QUE_DETECTA.replace("src.f(), 2", "src.f(), 999")})
+        git_en(self.repo, "checkout", "-q", "main")
         with patch.object(dw_gate, "_correr_en_temporal",
                           wraps=dw_gate._correr_en_temporal) as correr:
             self.assertIsNone(self.rojo(self.b0, h1))
@@ -172,7 +179,7 @@ class RojoReusoTest(unittest.TestCase):
         self.assertIsNone(self.rojo(self.b0, self.h0))
         self.assertEqual([(f["base"], f["head"], f["cache"]) for f in self.filas()],
                          [(self.b0, self.h0, None)])
-        head_solo = self.commit({"solo.txt": "sin tests\n"})
+        head_solo = commitar(self.repo, {"solo.txt": "sin tests\n"})
         self.assertEqual(self.rojo(self.b0, head_solo, sin_rojo="solo formato"), "solo formato")
         self.assertEqual(self.rojo(self.b0, head_solo, sin_rojo="solo formato"), "solo formato")
         with self.assertRaises(ValueError):
@@ -187,11 +194,11 @@ class RojoReusoTest(unittest.TestCase):
         # no de main. Main mergea el PR (B1) y PR-B sale de B1 cambiando solo
         # src_b.py, SIN tests: es otro head, corre y falla por falta de tests.
         self.assertIsNone(self.rojo(self.b0, self.h0))
-        self.git("-c", "user.name=t", "-c", "user.email=t@t",
+        git_en(self.repo, "-c", "user.name=t", "-c", "user.email=t@t",
                  "merge", "-q", "--no-ff", "-m", "merge pr", "pr")
-        b1 = self.git("rev-parse", "HEAD")
-        self.git("checkout", "-qb", "pr-b")
-        hb = self.commit({"src_b.py": "def g(): return 1\n"})
+        b1 = git_en(self.repo, "rev-parse", "HEAD")
+        git_en(self.repo, "checkout", "-qb", "pr-b")
+        hb = commitar(self.repo, {"src_b.py": "def g(): return 1\n"})
         with patch.object(dw_gate, "_correr_en_temporal",
                           wraps=dw_gate._correr_en_temporal) as correr:
             with self.assertRaises(ValueError) as ctx:
@@ -204,13 +211,13 @@ class RojoReusoTest(unittest.TestCase):
         # H1 = merge de main en H0: es otro head. Ya no se reusa el veredicto de
         # H0 entre heads: se evalúa H1 una vez y deja su fila (cache None).
         self.assertIsNone(self.rojo(self.b0, self.h0))
-        self.git("checkout", "-q", "main")
-        b1 = self.commit({"test_base.py": (
+        git_en(self.repo, "checkout", "-q", "main")
+        b1 = commitar(self.repo, {"test_base.py": (
             "import unittest, src\nclass B(unittest.TestCase):\n    def test_existe(self): self.assertTrue(callable(src.f))  # ajeno\n")})
-        self.git("checkout", "-q", "pr")
-        self.git("-c", "user.name=t", "-c", "user.email=t@t",
+        git_en(self.repo, "checkout", "-q", "pr")
+        git_en(self.repo, "-c", "user.name=t", "-c", "user.email=t@t",
                  "merge", "-q", "-m", "sync main", "main")
-        h1 = self.git("rev-parse", "HEAD")
+        h1 = git_en(self.repo, "rev-parse", "HEAD")
         with patch.object(dw_gate, "_correr_en_temporal",
                           wraps=dw_gate._correr_en_temporal) as correr:
             self.assertIsNone(self.rojo(b1, h1))
@@ -220,6 +227,7 @@ class RojoReusoTest(unittest.TestCase):
                          (b1, h1, None, "rojo"))
 
 
+@lento('candado de archivo real con fecha vieja sobre el directorio del gate')
 @salta_en_rapido
 class RojoCandadoHuerfanoTest(unittest.TestCase):
     """Menor 1 (técnica R2): un lock sin pid legible y viejo se reclama, no gira."""
@@ -252,6 +260,7 @@ class RojoCandadoHuerfanoTest(unittest.TestCase):
         self.assertFalse(os.path.exists(lock))
 
 
+@lento('dos intérpretes reales concurrentes: el candado del head corre una sola vez')
 @salta_en_rapido
 class RojoConcurrenteTest(unittest.TestCase):
     """Candado 4: dos registros concurrentes del mismo head corren el rojo una sola vez."""
@@ -268,39 +277,18 @@ class RojoConcurrenteTest(unittest.TestCase):
         self.gestion = str(base / "gestion")
         os.makedirs(self.gestion)
         Path(self.repo, ".scrum.toml").write_text('gestion = "%s"\n' % self.gestion)
-        self.b0 = self.commit({"src.py": "def f(): return 1\n", "test_base.py": (
+        self.b0 = commitar(self.repo, {"src.py": "def f(): return 1\n", "test_base.py": (
             "import unittest, src\nclass B(unittest.TestCase):\n    def test_existe(self): self.assertTrue(callable(src.f))\n")})
-        self.h0 = self.commit({"src.py": "def f(): return 2\n", "test_src.py": TEST_QUE_DETECTA})
+        self.h0 = commitar(self.repo, {"src.py": "def f(): return 2\n", "test_src.py": TEST_QUE_DETECTA})
 
     def tearDown(self):
         self.tmp.cleanup()
-
-    def git(self, *args):
-        return subprocess.run(["git", "-C", self.repo, *args], capture_output=True, text=True,
-                              check=True).stdout.strip()
-
-    def commit(self, files):
-        for ruta, texto in files.items():
-            Path(self.repo, ruta).write_text(texto)
-            self.git("add", ruta)
-        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c")
-        return self.git("rev-parse", "HEAD")
 
     def test_concurrentes_corren_una_vez(self):
         scripts = str(Path(__file__).resolve().parents[3])
         env = dict(os.environ, PYTHONPATH=scripts)
         args = [sys.executable, "-c", self.DRIVER, self.repo, self.b0, self.h0]
-        p1 = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              text=True, env=env)
-        p2 = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              text=True, env=env)
-        try:
-            o1, e1 = p1.communicate(timeout=240)
-            o2, e2 = p2.communicate(timeout=240)
-        except subprocess.TimeoutExpired:
-            p1.kill()
-            p2.kill()
-            raise
+        p1, p2, (o1, e1), (o2, e2) = dos_procesos(args, env)
         self.assertEqual((p1.returncode, p2.returncode), (0, 0), f"{e1}\n{e2}")
         # El ganador vuelca la salida de la corrida; el que reusa solo imprime.
         # En ambos, la última línea es el veredicto.
