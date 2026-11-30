@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from core import main as refmain
+from core import receipt_contract
 from pathlib import Path
 from datetime import datetime
 import contextlib
@@ -161,6 +162,11 @@ def rebase(root: str, request_id: str, db_path: str, mode: str | None = None) ->
         if git(directory, "rev-parse", "HEAD") != data["commit"]:
             raise ValueError("el worktree avanzó después de entregar")
         _clean(directory)
+        # Los registros por línea se fusionan como conjuntos: el driver se
+        # asegura aquí, antes del `merge-tree` de SOLO-CONFLICTO y del `merge`.
+        # `_fusion_temporal` no es punto común de esta rama (reubicar usa git
+        # merge en el worktree), así que el punto perezoso va en cada rama.
+        receipt_contract.asegurar_driver_registros(project)
         # REUBICAR-SOBRE-ORIGIN: el main local del checkout compartido nadie lo
         # sincroniza; la base es `MAIN` (origin/main), la misma que usan gate y merge.
         target = MAIN

@@ -15,6 +15,7 @@ el orden y la suite los lleva `cierre._ejecutar_merge`.
 from __future__ import annotations
 
 from core import main as refmain
+from core import receipt_contract
 import contextlib
 import fcntl
 import json
@@ -112,6 +113,10 @@ def mensaje_fusion(project: str, number: int, vista: dict) -> str:
 
 def fusion(project: str, main: str, head: str, number: int, vista: dict) -> str:
     """F: la fusión de `main` y `head` con el mensaje de GitHub. Conflicto → `Conflicto`."""
+    # Único punto de gate y mergear: `_fusion_temporal` solo se llama desde
+    # aquí, pero la previa ya corre `merge-tree`, así que el driver se fija
+    # antes de esa primera lectura (perezoso y barato).
+    receipt_contract.asegurar_driver_registros(project)
     previa = _git(project, "merge-tree", "--write-tree", "--no-messages", "--name-only", main, head)
     if previa.returncode == 1:
         raise Conflicto(f"el PR #{number} atrasa origin/main con conflictos de texto: "

@@ -515,6 +515,17 @@ def parse_deuda(texto: str | None) -> dict[tuple[str, str, str], str]:
         sep = "::" if regla.startswith("T") else ":"
         ruta, _, detalle = ruta_detalle.partition(sep)
         deuda[(regla, ruta, detalle)] = ticket
+    # Dos topes distintos para la misma ruta no son conjuntos: `_cubre` usa
+    # `any` y dejaría pasar el más laxo. Falla cerrado en el lector único.
+    topes: dict[tuple[str, str], str] = {}
+    for regla, ruta, detalle in deuda:
+        if regla not in _NUMERICAS:
+            continue
+        clave = (regla, ruta)
+        if clave in topes and topes[clave] != detalle:
+            raise ValueError(f"dos topes para {regla} {ruta}: "
+                             f"{topes[clave]} y {detalle} en frontera.txt")
+        topes[clave] = detalle
     return deuda
 
 
