@@ -13,8 +13,11 @@ import fnmatch
 import os
 import re
 import shlex
+import subprocess
 import sys
 import tomllib
+
+from core import paths as _paths
 from pathlib import Path
 
 # Capacidad -> clave(s) en .scrum.toml. `rojo` necesita el comando y el glob
@@ -425,6 +428,173 @@ def _detalle(registro):
     if estado == "no-soporta":
         return f"no soportada; motivo: {registro['motivo']}"
     return "declarada; " + ", ".join(f"{k}={v!r}" for k, v in registro["valores"].items())
+
+
+
+# --- fusión de registros por línea y driver de git (FRONTERA-SIN-CHOQUES) ---
+INICIO = "# BEGIN agent-relay-registros"
+FIN = "# END agent-relay-registros"
+ATRIBUTO = "merge=agent-relay-registro"
+CLAVE_CONFIG = "merge.agent-relay-registro.driver"
+SUBCOMANDO = "fusionar-registro"
+
+
+# --- función pura ----------------------------------------------------------
+def _lineas(texto):
+    """Lista de líneas, o None si alguna entrada no se puede leer como texto."""
+    if isinstance(texto, bytes):
+        try:
+            texto = texto.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+    if not isinstance(texto, str):
+        return None
+    return texto.splitlines()
+
+
+def _es_cabecera(linea: str) -> bool:
+    limpia = linea.strip()
+    return not limpia or limpia.startswith("#")
+
+
+def _clave(linea: str) -> str:
+    return linea.split("#", 1)[0].strip()
+
+
+def fusionar_registro(base, ours, theirs) -> tuple[str, bool]:
+    """`(texto, ok)` para un registro con una entrada por línea.
+
+    Conjunto `(A∩B) ∪ (A−base) ∪ (B−base)` sobre líneas completas: así se unen
+    borrados de ambos lados y un renombre vale borrado más alta. El orden es el
+    de `ours` sin lo borrado; cada alta de `theirs` va tras su vecina anterior
+    que haya sobrevivido, o al final. `ok=False` (y el caller cae a texto)
+    si cabeceras cambiadas distinto, clave con dos motivos o texto ilegible.
+    """
+    b, a, c = _lineas(base), _lineas(ours), _lineas(theirs)
+    if b is None or a is None or c is None:
+        return "", False
+
+    cab_b = [x for x in b if _es_cabecera(x)]
+    cab_a = [x for x in a if _es_cabecera(x)]
+    cab_c = [x for x in c if _es_cabecera(x)]
+    if cab_a != cab_b and cab_c != cab_b and cab_a != cab_c:
+        return "", False
+
+    ent_b = [x for x in b if not _es_cabecera(x)]
+    ent_a = [x for x in a if not _es_cabecera(x)]
+    ent_c = [x for x in c if not _es_cabecera(x)]
+    sb, sa, sc = set(ent_b), set(ent_a), set(ent_c)
+    resultado = (sa & sc) | (sa - sb) | (sc - sb)
+
+    por_clave: dict[str, str] = {}
+    for linea in resultado:
+        clave = _clave(linea)
+        if clave in por_clave and por_clave[clave] != linea:
+            return "", False
+        por_clave[clave] = linea
+
+    salida: list[str] = []
+    vistos: set[str] = set()
+    for linea in ent_a:
+        if linea in resultado and linea not in vistos:
+            salida.append(linea)
+            vistos.add(linea)
+    for i, linea in enumerate(ent_c):
+        if linea not in resultado or linea in vistos:
+            continue
+        vecina = next((otra for otra in reversed(ent_c[:i]) if otra in vistos), None)
+        if vecina is None:
+            salida.append(linea)
+        else:
+            salida.insert(salida.index(vecina) + 1, linea)
+        vistos.add(linea)
+
+    cabecera = cab_a if cab_a != cab_b else cab_c
+    texto = "\n".join(cabecera + salida)
+    if any((x.endswith(b"\n") if isinstance(x, bytes) else
+            isinstance(x, str) and x.endswith("\n"))
+           for x in (base, ours, theirs)):
+        texto += "\n"
+    return texto, True
+
+
+# --- instalación del driver ------------------------------------------------
+def _git(project, *args) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(project), *args],
+                          capture_output=True, text=True)
+
+
+def comando_driver() -> str:
+    """`sys.executable` más la entrada fija instalada, igual que `comando_ancla`.
+
+    La entrada ejecutable es el puente `scripts/relay.py` de la skill en uso
+    (no una copia dentro del proyecto). El relay real vive en `cli/relay.py`,
+    al que ese puente delega; invocar el `cli` directamente no arranca porque
+    no lleva `scripts/` en `sys.path` (medido en este árbol).
+    """
+    return shlex.join([sys.executable, str(_paths.ruta_vieja("relay")),
+                       SUBCOMANDO, "%O", "%A", "%B", "%P"])
+
+
+def _sin_bloque(texto: str) -> str:
+    """Quita el bloque marcado sin tocar ninguna otra línea (bytes intactos)."""
+    dentro = False
+    conservadas = []
+    for linea in texto.splitlines(keepends=True):
+        contenido = linea.rstrip("\r\n")
+        if contenido.strip() == INICIO:
+            dentro = True
+            continue
+        if contenido.strip() == FIN:
+            dentro = False
+            continue
+        if not dentro:
+            conservadas.append(linea)
+    return "".join(conservadas)
+
+
+def asegurar_driver_registros(project) -> None:
+    """Declara el driver para las rutas de la config; sin clave, lo retira.
+
+    Idempotente: solo escribe si el contenido cambió. El bloque vive en
+    `$(git rev-parse --git-common-dir)/info/attributes`, compartido por todos
+    los worktrees; la config se fija en el repo, nunca en el proyecto leído.
+    """
+    # Sin repo no hay ni attributes ni config donde declarar el driver (p. ej.
+    # `relay update --destino` en un dir cualquiera, o un proyecto de test).
+    # La comprobación de archivo evita lanzar git en vano en esos casos.
+    if not (Path(str(project)) / ".git").exists():
+        return
+    rutas = sorted(registros_por_linea(project))
+    comun = _git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if comun.returncode:
+        return
+    atributos = Path(comun.stdout.strip()) / "info" / "attributes"
+    actual = atributos.read_bytes().decode("utf-8") if atributos.is_file() else ""
+
+    deseado = _sin_bloque(actual)
+    if rutas:
+        if deseado and not deseado.endswith("\n"):
+            deseado += "\n"
+        bloque = [INICIO]
+        bloque += [f"{ruta} {ATRIBUTO}" for ruta in rutas]
+        bloque += [FIN, ""]
+        deseado += "\n".join(bloque)
+    if deseado != actual:
+        atributos.parent.mkdir(parents=True, exist_ok=True)
+        atributos.write_bytes(deseado.encode("utf-8"))
+
+    valor = _git(project, "config", "--get", CLAVE_CONFIG)
+    actual_config = valor.stdout.strip() if valor.returncode == 0 else None
+    querido = comando_driver() if rutas else None
+    if actual_config == querido:
+        return
+    if querido is None:
+        _git(project, "config", "--unset", CLAVE_CONFIG)
+        return
+    fijar = _git(project, "config", CLAVE_CONFIG, querido)
+    if fijar.returncode:
+        raise ValueError(f"git config {CLAVE_CONFIG}: {fijar.stderr.strip()}")
 
 
 def main(argv=None):

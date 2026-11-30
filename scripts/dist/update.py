@@ -31,6 +31,7 @@ import zipfile
 from pathlib import Path
 
 from core import paths as _paths  # rutas del paquete movido
+from core import receipt_contract
 
 sys.path.insert(0, str(_paths.SCRIPTS))
 import relay  # noqa: E402 -- exige python3 >= mínimo antes de actualizar
@@ -263,6 +264,7 @@ def actualizar(destino: Path, gh: str = "gh", releases: str = RELEASES,
                 "sin cambios" % (TOKEN_ENV, TOKEN_ENV, releases))
         verifica(pyz, sha)
         instala(pyz, destino)
+    receipt_contract.asegurar_driver_registros(str(destino.parent))
     return tag
 
 
