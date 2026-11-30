@@ -77,8 +77,24 @@ __version__ = "0.1.0"
 
 
 def ruta() -> Path:
-    """Ruta canónica a este relay (punto único de construcción)."""
-    return _paths.ruta_vieja("relay")
+    """Ruta canónica a este relay (punto único de construcción).
+
+    RELAY-RUTA-INSTALADA: las instantáneas `<base>/skill/<sha12>` existen solo
+    para que el hijo del gate corra código fijo. Lo que este relay cita a un
+    agente o lanza como consumidor apunta a la skill instalada; si no, una
+    instantánea vieja se hereda de mensaje en mensaje y de proceso en proceso.
+    """
+    propia = _paths.ruta_vieja("relay")
+    try:
+        import proyectos
+        instantaneas = os.path.realpath(os.path.join(proyectos.base(), "skill"))
+        if os.path.commonpath([os.path.realpath(propia), instantaneas]) == instantaneas:
+            instalada = Path(str(_install.skill_dir())) / "scripts" / "relay.py"
+            if instalada.is_file():
+                return instalada
+    except Exception:  # sin base o sin skill instalada: la ruta propia de siempre
+        pass
+    return propia
 
 
 def _pyz():
