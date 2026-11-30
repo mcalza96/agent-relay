@@ -18,7 +18,7 @@ import dev_worktree  # noqa: E402
 import inbox  # noqa: E402
 import lanzables  # noqa: E402
 import motor  # noqa: E402
-import test_motor_registrar  # noqa: E402
+from unit.worktree import test_motor_registrar  # noqa: E402
 from dw import abrir_pr, nucleo, registro  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 
