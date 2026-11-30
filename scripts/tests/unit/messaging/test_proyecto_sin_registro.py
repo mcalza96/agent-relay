@@ -13,8 +13,6 @@ import tempfile
 import unittest
 from unittest import mock
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, ".."))
 import inbox  # noqa: E402
 import proyectos  # noqa: E402
 import umbrales  # noqa: E402

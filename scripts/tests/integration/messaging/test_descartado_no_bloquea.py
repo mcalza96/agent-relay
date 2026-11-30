@@ -14,8 +14,6 @@ from unittest import mock
 from integracion import integracion
 
 
-HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, ".."))
 import inbox  # noqa: E402
 import worktree_fixture  # noqa: E402
 from worktree_fixture import lento  # noqa: E402

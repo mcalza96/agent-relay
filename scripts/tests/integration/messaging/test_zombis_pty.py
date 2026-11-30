@@ -18,22 +18,25 @@ import unittest
 from integracion import integracion
 
 HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, ".."))
-sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import inbox  # noqa: E402
 import importlib.util  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 # P10: la politica del reap vive en el nucleo; el adapter es solo un stub.
-_spec_wake = importlib.util.spec_from_file_location("wake_nucleo_cli", str(script("wake")))
-wake = importlib.util.module_from_spec(_spec_wake)
-sys.modules["wake_nucleo_cli"] = wake
-_spec_wake.loader.exec_module(wake)
+def _cargar_wake():
+    _spec_wake = importlib.util.spec_from_file_location("wake_nucleo_cli", str(script("wake")))
+    wake = importlib.util.module_from_spec(_spec_wake)
+    sys.modules["wake_nucleo_cli"] = wake
+    _spec_wake.loader.exec_module(wake)
+    return wake
+
+
+wake = _cargar_wake()
 
 # El modulo puerto opencode (R2 M-432): pty y plist viven ahi. Se obtiene
 # por el loader cacheado de wake: un solo objeto en el proceso.
 puerto_opencode = wake._puerto_mod()
 
-DOBLE = os.path.join(HERE, "doble_pty.py")
+DOBLE = os.path.join(HERE, "..", "..", "doble_pty.py")
 
 
 @integracion

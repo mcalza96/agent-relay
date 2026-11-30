@@ -13,7 +13,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import inbox  # noqa: E402
 
 HOY = datetime.datetime(2026, 11, 24, 19, 30, tzinfo=datetime.timezone(datetime.timedelta(hours=-3)))
