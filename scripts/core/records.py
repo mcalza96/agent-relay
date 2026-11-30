@@ -12,7 +12,6 @@ Sin adaptadores, sin proyecto y sin escritura: solo stdlib y solo lectura.
 from __future__ import annotations
 
 import datetime
-import fnmatch
 import functools
 import glob
 import json
@@ -23,6 +22,15 @@ from pathlib import Path
 from typing import NamedTuple
 
 from core.paths import QUEUE_DIRNAME
+
+# CORTE-CAPAS-BOARD R8: la ventana de duraciones y los congelamientos viven en
+# core.lecturas (capa 0). Se reexportan con el mismo nombre: una sola definición,
+# sin copias y sin cambio de comportamiento para ningún llamador.
+from core.lecturas import (
+    DURACIONES, VENTANA_TEST, _ventana_por_id, indices_ventana_duraciones,
+    _CONGELA_RE, _CONGELA_PARA_RE, _CONGELA_DUENO_RE, _CONGELA_ESTADO_RE,
+    congelamientos, congelado,
+)
 
 # CORTE-CAPAS-MAILBOX: la cola y sus lectores bajan a capa 0. `dw.nucleo` y el
 # buzón importan de aquí; una sola definición, sin copia.
@@ -728,30 +736,6 @@ def deriva_returned(recibo: dict, en_main: bool) -> bool:
     return (isinstance(revision, dict) and revision.get("veredicto") == "devuelve"
             and vigente(recibo))
 
-# Ventana de duraciones (antes `gate/boundary.py`).
-DURACIONES = "duraciones-tests.jsonl"
-VENTANA_TEST = 5
-
-def _ventana_por_id(datos: dict, ventana: int) -> dict:
-    """Últimas `ventana` entradas por clave: única definición de la ventana."""
-    return {k: v[-ventana:] for k, v in datos.items()}
-
-
-def indices_ventana_duraciones(lineas, ventana: int = VENTANA_TEST) -> set[int]:
-    """Índices de las últimas `ventana` líneas por id de un JSONL de duraciones."""
-    por_id: dict[str, list[int]] = {}
-    for i, linea in enumerate(lineas):
-        try:
-            id_test = json.loads(linea)["id"]
-        except (ValueError, KeyError, TypeError):
-            continue
-        if not isinstance(id_test, str):
-            continue
-        por_id.setdefault(id_test, []).append(i)
-    return {i for indices in _ventana_por_id(por_id, ventana).values()
-            for i in indices}
-
-
 # Cola del gate: solo lectura (antes `gate/queue.py`).
 COLA_GATES = "gate-cola.jsonl"
 GATE_VIVOS = ("encolado", "corriendo")
@@ -947,57 +931,3 @@ def line_requests(root: str, name: str) -> list[dict]:
     """Pedidos no finales de una línea: una sola lectura de recibos."""
     return [data for _pid, data, _ in recibos(root)
             if data.get("linea") == name and data.get("status") not in FINAL]
-
-
-# Congelamientos declarados en `decisiones/` (antes `worktree/freeze.py`).
-_CONGELA_RE = re.compile(r"(?im)^congela\s*:\s*(.+?)\s*$")
-_CONGELA_PARA_RE = re.compile(r"(?im)^congela-para\s*:\s*(.+?)\s*$")
-_CONGELA_DUENO_RE = re.compile(r"(?im)^congela-due[ñn]o\s*:\s*(.+?)\s*$")
-_CONGELA_ESTADO_RE = re.compile(r"(?im)^estado\s*:\s*(.+?)\s*$")
-
-
-def congelamientos(gestion_dir: str) -> list[tuple[str, list[str], set[str]]]:
-    """[(decisión, globs, exentos)] con congelamiento vigente."""
-    out = []
-    try:
-        rutas = sorted(glob.glob(os.path.join(gestion_dir, "decisiones", "*.md")))
-    except Exception:
-        return []
-    for ruta in rutas:
-        try:
-            with open(ruta, encoding="utf-8") as f:
-                texto = f.read()
-        except OSError:
-            continue
-        m = _CONGELA_ESTADO_RE.search(texto)
-        estado = (m.group(1).strip().lower() if m else "")
-        if not (estado.startswith("vigente") or estado.startswith("temporal")):
-            continue
-        mc = _CONGELA_RE.search(texto)
-        if not mc:
-            continue
-        globs = [g for g in re.split(r"[,\s]+", mc.group(1).strip()) if g]
-        if not globs:
-            continue
-        exentos = set()
-        for rx in (_CONGELA_PARA_RE, _CONGELA_DUENO_RE):
-            me = rx.search(texto)
-            if me:
-                exentos.update(t for t in re.split(r"[,\s]+", me.group(1).strip()) if t)
-        out.append((os.path.basename(ruta), globs, exentos))
-    return out
-
-
-def congelado(gestion_dir: str, archivos, ticket: str) -> str | None:
-    """El congelamiento que `ticket` rompería al tocar `archivos`, o None."""
-    if not archivos or not ticket:
-        return None
-    for decision, globs, exentos in congelamientos(gestion_dir):
-        if ticket in exentos:
-            continue
-        for patron in globs:
-            for a in sorted(archivos):
-                if fnmatch.fnmatchcase(a, patron) or fnmatch.fnmatchcase(a.lstrip("./"), patron):
-                    return (f"la decisión {decision} congela `{patron}` "
-                            f"y {ticket} toca `{a}`")
-    return None
