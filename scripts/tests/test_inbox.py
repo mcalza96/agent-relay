@@ -984,5 +984,49 @@ class IdMonotonoTest(unittest.TestCase):
             self.assertEqual(f.read(), "4")
 
 
+class ObligacionAbiertaTest(unittest.TestCase):
+    """OBLIGACION-ABIERTA: qué exige `_decisiones_pendientes` y qué la cierra."""
+
+    CORTE = "2026-11-29 00:00 -0300"
+    TARDE = "2026-11-29 09:00 -0300"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = os.path.join(self.tmp.name, "inbox")
+        os.makedirs(self.root)
+        with open(os.path.join(self.root, inbox.ESTADO_CHECK), "w", encoding="utf-8") as f:
+            json.dump({"corte_arranque": self.CORTE}, f)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def pares(self):
+        corte = datetime.datetime.strptime(self.CORTE, inbox.FMT)
+        return [(pm, m.id) for pm, m in inbox._decisiones_pendientes(self.root, corte)]
+
+    def test_encargo_con_pregunta_de_claude_exige_y_el_ack_no_la_cierra(self):
+        # f: el [encargo] con pregunta del asistente a un PM es obligación
+        # abierta aunque el PM la haya ackeado sin responder.
+        inbox.send(self.root, "PM-tests", "claude",
+                   "[encargo] dime cuál de las dos prefieres: ¿A o B?", self.TARDE)
+        inbox.ack(self.root, "PM-tests", ["M-1"])
+        self.assertIn(("PM-tests", "M-1"), self.pares())
+
+    def test_encargo_sin_pregunta_no_exige(self):
+        inbox.send(self.root, "PM-tests", "claude",
+                   "[encargo] revisa el gate cuando puedas", self.TARDE)
+        inbox.ack(self.root, "PM-tests", ["M-1"])
+        self.assertEqual(self.pares(), [])
+
+    def test_decision_dueno_del_asistente_no_exige_pero_la_del_pm_si(self):
+        # Enmienda 1 (regresión #797): lo que claude manda es respuesta dada;
+        # lo que un PM manda al buzón del asistente sigue exigiendo respuesta.
+        inbox.send(self.root, "PM-calidad", "claude", "[decisión-dueño] aprobado", self.TARDE)
+        inbox.ack(self.root, "PM-calidad", ["M-1"])
+        self.assertEqual(self.pares(), [])
+        inbox.send(self.root, "claude", "PM-calidad", "[decisión-dueño] subir el cupo", self.TARDE)
+        self.assertIn(("claude", "M-1"), self.pares())
+
+
 if __name__ == "__main__":
     unittest.main()
