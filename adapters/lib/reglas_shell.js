@@ -112,6 +112,16 @@ function managedCloseBlocked(words, target) {
 const pushesMain = (args) => args.filter(word => !word.startsWith("-")).slice(1)
   .some(spec => ["main", "refs/heads/main"].includes(spec.replace(/^\+/, "").split(":").pop()));
 
+// D3: `--forzar` instala main sin gate, igual que `gh pr merge`: solo la hace
+// el dueño o claude, nunca un agente.
+const esSkillForzar = (words) => {
+  const prog = (words[0] || "").split("/").pop();
+  if (/^relay(\.pyz?)?$/.test(prog)) return words[1] === "skill_al_dia";
+  if (/^python3?$/.test(prog) && /^relay(\.pyz?)?$/.test((words[1] || "").split("/").pop()))
+    return words[2] === "skill_al_dia";
+  return false;
+};
+
 export function isGitBlocked(cmd, cwd, isShared, isApp = () => false) {
   let dir = cwd;
   for (const words of shellSegments(cmd.split("<<")[0])) {
@@ -121,6 +131,8 @@ export function isGitBlocked(cmd, cwd, isShared, isApp = () => false) {
       continue;
     }
     while (/^\w+=/.test(words[0] || "")) words.shift();
+    if (esSkillForzar(words) && words.includes("--forzar"))
+      return { blocked: true, regla: "integrar-a-main", detalle: "relay skill_al_dia --forzar" };
     if (words[0] === "gh" && words[1] === "pr" && words[2] === "merge")
       return { blocked: true, regla: "integrar-a-main", detalle: "gh pr merge" };
     if (words.shift() !== "git") continue;

@@ -1,11 +1,14 @@
 """Candados SKILL-SIGUE-MAIN: la skill instalada sigue a main sin mergear.
 
 Un avance de `origin/main` hecho fuera de `mergear` (merge a mano) llega a la
-skill en la próxima pasada del barrido: `barrido.barrer` llama una sola vez por
-pasada a `skill_al_dia.sincronizar()` (fetch + `verificar()`, único punto de
-avance, fast-forward limpio D-3b). Con cambios locales, otra rama o
-divergencia no se toca nada y el PO recibe un solo aviso por sha (la segunda
-pasada con el mismo sha no repite). `mergear` pasa por el mismo punto.
+skill en el próximo tick del reloj del check (evento de despertar): el
+consumidor propio `relay skill_al_dia <inbox>` llama una sola vez por tick a
+`skill_al_dia.sincronizar()` (fetch + `verificar()`, único punto de avance,
+fast-forward limpio D-3b); `mergear` pasa por el mismo punto. Con P2 solo se
+instala el árbol más nuevo con gate verde `completa`, y si main va más allá
+avisa una vez «retenida en <sha12>»; `--forzar` llega a origin/main. Con
+cambios locales, otra rama o divergencia no se toca nada y el PO recibe un
+solo aviso por sha (la segunda pasada con el mismo sha no repite).
 
 Sin procesos ni red reales (protocolo-tests M-49): doble de git en
 `skill_al_dia._corre` y en `dw_cierre.git`, doble de `inbox.send` y de

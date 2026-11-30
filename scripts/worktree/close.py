@@ -638,6 +638,9 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
                 harness_matrix_gate=data.get("harness_matrix_gate", False),
                 post_merge={"root": root, "pm": entry["pm"]},
                 merge_auto=merge_auto, etapas={} if merge_auto else None, _pedido=_pedido)
+            if ya_mergeada is not None:
+                _actualizar_skill_instalada(root, entry["pm"],
+                                            ticket=entry.get("ticket"), pr=number)
         except (ValueError, OSError, KeyError) as exc:
             _rechazo_merge(exc, locals().get("entry"), locals().get("data"), pr, head, root)
             raise
