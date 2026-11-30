@@ -5,13 +5,56 @@ y colgado se releva en el siguiente `asegurar`. El drenador y el despertador no
 tienen plazo (su turno puede durar más que cualquier reloj).
 """
 from __future__ import annotations
-import contextlib, fcntl, json, os, subprocess, sys, tempfile, time
+import contextlib, fcntl, json, os, subprocess, sys, tempfile, time, zipfile
 from datetime import datetime
+from pathlib import Path
 
 from pid_vivo import pid_vivo
+from core import paths as _paths
+from core import receipt_contract as _contrato
 from core.paths import DEV_MARKER
 
 TOPE, NO_CORRI = 3, object()
+
+# Recorte del log del consumidor (coría en `lanzar._recorta_tick_log`, capa 2).
+# Las dos constantes viajan con la primitiva: una sola definición.
+TICK_LOG_MAX_LINES = 2000
+_TICK_LOG_TRIM_BYTES = 256 * 1024
+
+# Ganchos best-effort al asegurar: el puerto de arriba inscribe aquí su
+# `retomar_pendientes` al cargar, en vez de importarlo esta capa.
+_ASEGURAR: list = []
+
+
+def al_asegurar(fn):
+    """Inscribe un gancho best-effort que corre al asegurar un evento."""
+    _ASEGURAR.append(fn)
+    return fn
+
+
+def recorta_log(path, tope=TICK_LOG_MAX_LINES):
+    """Recorta un log a las últimas `tope` líneas (best-effort).
+
+    Dos eventos pueden recortar a la vez: perder una línea de este log de
+    depuración es aceptable, crecer sin cota no. Muerta por debajo de este
+    tamaño, ni se lee.
+    """
+    try:
+        if os.path.getsize(path) <= _TICK_LOG_TRIM_BYTES:
+            return
+    except OSError:
+        return
+    try:
+        with open(path, encoding="utf-8") as f:
+            lineas = f.readlines()
+    except OSError:
+        return
+    if len(lineas) > tope:
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                f.writelines(lineas[-tope:])
+        except OSError:
+            pass
 
 # Código que está corriendo: punto único para las guardas de worktree de dev.
 _CODIGO = os.path.abspath(__file__)
@@ -238,14 +281,9 @@ def _numero(path, subir=0, fijar=None):
 
 def _linea(log, texto):
     with contextlib.suppress(OSError):
-        import importlib
-        nucleo = importlib.import_module("dw" + ".nucleo")  # sin arista estática nueva en capas.txt
-        nucleo.lanzar_modulo()  # registra la copia canónica en sys.modules["lanzar"]
-        lanzar = importlib.import_module("lanzar")  # deuda viva en capas.txt; ya es la canónica
-        _recorta_tick_log = lanzar._recorta_tick_log
         with open(log, "a", encoding="utf-8") as f:
             f.write(f"{datetime.now().astimezone().isoformat(timespec='seconds')} {texto}\n")
-        _recorta_tick_log(log)
+        recorta_log(log)
 
 
 def try_flock(path):
@@ -291,9 +329,9 @@ def asegurar(nombre, raiz, argv, *, log=None, env=None, popen=None, ruta_candado
         return
     if gestion.en_suite(): return
     if nombre != "despertar":  # DESPERTAR-PENDIENTE: el evento retoma, best-effort
-        with contextlib.suppress(Exception, SystemExit):
-            import despertar
-            despertar.retomar_pendientes(raiz)  # ya validada por la primitiva
+        for gancho in tuple(_ASEGURAR):
+            with contextlib.suppress(Exception, SystemExit):
+                gancho(raiz)  # inscrito por wakeup.wake al cargar
     ahora = time.time() if ahora is None else ahora
     decision, causa, _ = _relevo(raiz, nombre, ahora=ahora, es_vivo=es_vivo,
                                  matar=matar, ruta_candado=ruta_candado)
@@ -355,3 +393,70 @@ def correr(nombre, raiz, trabajar, *, relanzar, tope=TOPE, ruta_candado=None, lo
         else: _linea(log, "tope")
     if fallo: raise fallo
     return avance
+
+
+# --- argv del consumidor (DEV-SIN-HUERFANOS / FONDO-A-EVENTOS) -------------
+# La ruta ejecutable la decide `argv_relay_puente`; aquí se aplican solo las
+# dos excepciones que ya existían: binario y relay de worktree de dev.
+# R3: `cli/relay.py` inscribe aquí quien decide su ruta (igual que
+# `al_asegurar`), para que el evento consulte al relay sin importarlo: capa 0
+# no sube a la capa 4 y el argv sigue siendo el instalado de siempre.
+_RUTA_RELAY = None
+
+
+def registrar_ruta_relay(fn):
+    """Inscribe al relay como fuente de su propia ruta; devuelve la función."""
+    global _RUTA_RELAY
+    _RUTA_RELAY = fn
+    return fn
+
+
+def _ruta_activa() -> Path:
+    """La ruta que dice el relay si está cargado; la propia en caso contrario."""
+    return (_RUTA_RELAY or _ruta_relay)()
+
+
+def _ruta_relay() -> Path:
+    """Ruta canónica de este relay: instantánea → skill instalada, si la hay."""
+    propia = _paths.ruta_vieja("relay")
+    try:
+        import proyectos
+        instantaneas = os.path.realpath(os.path.join(proyectos.base(), "skill"))
+        if os.path.commonpath([os.path.realpath(propia), instantaneas]) == instantaneas:
+            instalada = Path(str(_paths.skill_dir())) / "scripts" / "relay.py"
+            if instalada.is_file():
+                return instalada
+    except Exception:  # sin base o sin skill instalada: la ruta propia de siempre
+        pass
+    return propia
+
+
+def _pyz_relay():
+    """El .pyz que contiene a este relay, o None si corre desde el checkout."""
+    base = _ruta_activa().parent
+    if base.is_file() and zipfile.is_zipfile(str(base)):
+        return base
+    return None
+
+
+def invoca_relay(modulo: str, *args: str) -> list | None:
+    """argv canónico para llamar a un submódulo vía este mismo relay."""
+    argv = _contrato.argv_relay_puente(modulo, *args)
+    argv[0] = "python3"                           # intérprete literal de hoy
+    argv[1] = str(_pyz_relay() or _ruta_activa())  # binario o checkout, igual que hoy
+    return argv
+
+
+def invoca_consumidor(modulo: str, *args: str) -> list | None:
+    """argv del consumidor: el relay instalado, nunca el de un worktree de dev.
+
+    En modo binario y en el checkout normal es `invoca_relay` de siempre. Si
+    este relay corre desde un worktree de dev, el evento se lanza con el relay
+    de la skill instalada; si esa skill falta o también es de dev, no hay argv.
+    """
+    if _pyz_relay() is not None or worktree_de_dev(_ruta_activa()) is None:
+        return invoca_relay(modulo, *args)
+    destino = Path(str(_paths.skill_dir())) / "scripts" / "relay.py"
+    if not destino.is_file() or worktree_de_dev(destino) is not None:
+        return None
+    return ["python3", str(destino), modulo, *args]

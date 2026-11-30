@@ -43,15 +43,23 @@ def _fila_resultado(gestion: str, pedido: dict) -> dict | None:
     return max(candidatas, key=lambda f: f.get("inicio") or "") if candidatas else None
 
 
-def _sufijo_entrega(pedido: dict) -> str:
-    """MOTOR-ENCENDER: cierre informativo de la entrega ok, en un solo punto."""
+def motor_integra(pedido: dict) -> bool:
+    """MOTOR-ENCENDER: única consulta a si el motor integra la entrega del pedido.
+
+    La comparten el sufijo del texto y la clase del aviso, para no preguntar dos veces.
+    """
     import motor
-    if pedido.get("project") and motor.encendido(pedido["project"]):
+    return bool(pedido.get("project") and motor.encendido(pedido["project"]))
+
+
+def _sufijo_entrega(pedido: dict, integra: bool | None = None) -> str:
+    """MOTOR-ENCENDER: cierre informativo de la entrega ok, en un solo punto."""
+    if (motor_integra(pedido) if integra is None else integra):
         return "verde; el motor integra"
     return "integra y lanza el siguiente"
 
 
-def linea_estado(gestion: str, pedido: dict) -> str:
+def linea_estado(gestion: str, pedido: dict, *, integra: bool | None = None) -> str:
     """Una línea para un gate: vivos (lugar/espera) y terminados (tests/fallo)."""
     from gate_cola import VIVOS, _leer, _orden  # lector único de la cola
     gest = _raiz_estado(gestion)
@@ -87,7 +95,7 @@ def linea_estado(gestion: str, pedido: dict) -> str:
     # compacto que el aviso de entrega ya emitía, sin fila que enriquecer.
     if pedido.get("tipo") == "entrega" and not pedido.get("encolado"):
         linea = f"gate {id_gate} {estado}: entrega sobre {(pedido.get('sha') or '')[:12]}"
-        return linea + (f": {_sufijo_entrega(pedido)}" if estado == "ok" else "")
+        return linea + (f": {_sufijo_entrega(pedido, integra)}" if estado == "ok" else "")
 
     partes = [f"{cabecera}: {estado}"]
     fila = _fila_resultado(gest, pedido)
@@ -124,7 +132,7 @@ def linea_estado(gestion: str, pedido: dict) -> str:
         partes.append(_una_linea(detalle))
     linea = " · ".join(partes)
     if estado == "ok" and pedido.get("tipo") == "entrega":
-        linea += f": {_sufijo_entrega(pedido)}"  # MOTOR-ENCENDER: mismo cierre, un solo punto
+        linea += f": {_sufijo_entrega(pedido, integra)}"  # MOTOR-ENCENDER: mismo cierre, un solo punto
     return linea
 
 

@@ -67,70 +67,26 @@ sys.path.insert(0, str(_paths.SCRIPTS))
 from core.bridge import destino_de, es_puente  # puentes despachan si su destino tiene main (R2)
 from core.layout import MODULES
 from install import install as instalar
-import install as _install  # noqa: E402 -- misma fuente que skill_al_dia._skill_dir
 from dw import contrato
 import archivo_sesiones
 import gestion
 import roles
 import skill_al_dia
+# FONDO-A-EVENTOS: ruta y argv del relay viven en capa 0 (`core.consumer`);
+# este módulo reexporta los MISMOS objetos, sin segunda definición.
+from consumidor import (  # noqa: E402
+    _pyz_relay as _pyz, _ruta_relay as ruta, invoca_relay as invoca,
+    invoca_consumidor, registrar_ruta_relay,
+)
+
+
+@registrar_ruta_relay
+def _ruta_inscrita():
+    """La ruta la decide este módulo; el evento la consulta sin importarnos."""
+    return ruta()
+
 
 __version__ = "0.1.0"
-
-
-def ruta() -> Path:
-    """Ruta canónica a este relay (punto único de construcción).
-
-    RELAY-RUTA-INSTALADA: las instantáneas `<base>/skill/<sha12>` existen solo
-    para que el hijo del gate corra código fijo. Lo que este relay cita a un
-    agente o lanza como consumidor apunta a la skill instalada; si no, una
-    instantánea vieja se hereda de mensaje en mensaje y de proceso en proceso.
-    """
-    propia = _paths.ruta_vieja("relay")
-    try:
-        import proyectos
-        instantaneas = os.path.realpath(os.path.join(proyectos.base(), "skill"))
-        if os.path.commonpath([os.path.realpath(propia), instantaneas]) == instantaneas:
-            instalada = Path(str(_install.skill_dir())) / "scripts" / "relay.py"
-            if instalada.is_file():
-                return instalada
-    except Exception:  # sin base o sin skill instalada: la ruta propia de siempre
-        pass
-    return propia
-
-
-def _pyz():
-    """El .pyz que contiene a este relay, o None si corre desde el checkout."""
-    base = ruta().parent
-    if base.is_file() and zipfile.is_zipfile(str(base)):
-        return base
-    return None
-
-
-def invoca(modulo: str, *args: str) -> list:
-    """argv canónico para llamar a un submódulo vía este mismo relay.
-
-    Mecánico (este relay, sin leer claves): para el ejecutable de un
-    proyecto (clave relay de su .scrum.toml), `resuelve()` y `cita_para()`.
-    El JS comparte la forma en `adapters/lib/relay.js`. Empaquetado apunta
-    al .pyz (`python3 relay.pyz/relay.py` no corre); en el checkout a relay.py.
-    """
-    return ["python3", str(_pyz() or ruta()), modulo, *args]
-
-
-def invoca_consumidor(modulo: str, *args: str) -> list | None:
-    """argv del consumidor: el relay instalado, nunca el de un worktree de dev.
-
-    En modo binario y en el checkout normal es `invoca()` de siempre. Si este
-    relay corre desde un worktree de dev, el evento se lanza con el relay de la
-    skill instalada; si esa skill falta o también es de dev, no hay argv.
-    """
-    import consumidor
-    if _pyz() is not None or consumidor.worktree_de_dev(ruta()) is None:
-        return invoca(modulo, *args)
-    destino = Path(str(_install.skill_dir())) / "scripts" / "relay.py"
-    if not destino.is_file() or consumidor.worktree_de_dev(destino) is not None:
-        return None
-    return ["python3", str(destino), modulo, *args]
 
 
 def cita(modulo: str, *args: str) -> str:

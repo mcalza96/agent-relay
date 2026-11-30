@@ -235,15 +235,14 @@ def ui(proyecto):
     se asume nada; `ui = false` es sin UI y una lista no vacía de globs pide
     revisar el diff de la PR. Cualquier otro valor se rechaza.
 
-    El git se toma del mismo puerto que ya usa `comando_rojo` (`dw.gate.git`):
+    El git es la primitiva de este contrato (`_git_texto`, sobre `_git`):
     sin arista nueva en capas.txt, sin imports por cadena y sin cambiar la
     firma pública de `ui`.
     """
     from . import main as refmain
-    from dw import gate as puerto
     # Mismo guard que `_patch_id`: sin `.git` no hay ref que consultar y se
     # lee el árbol como hoy, sin lanzar un git inútil.
-    datos = (_config_de_ref(proyecto, puerto.git, refmain.REF)
+    datos = (_config_de_ref(proyecto, _git_texto, refmain.REF)
              if (Path(proyecto) / ".git").exists() else None)
     if datos is None:
         datos = leer(proyecto)
@@ -370,7 +369,7 @@ def rojo(proyecto):
     """Comando `rojo = "<cmd> {tests}"`, o None si no está declarado o se renunció.
 
     Con renuncia en `[gate_sin]` no se corre el rojo (la fila lleva `sin:
-    ["rojo"]`, punto 4). Sin clave rige el default de hoy, que arma `comando_rojo`.
+    ["rojo"]`, punto 4). Sin clave rige el default de hoy, que arma el gate.
     """
     if matriz(proyecto)["rojo"]["estado"] == "no-soporta":
         return None
@@ -388,37 +387,8 @@ def es_test(proyecto, ruta):
                for g in tests_glob(proyecto).split(",") if g.strip())
 
 
-def comando_rojo(proyecto, rutas):
-    """(comando, extra_env, tests) del rojo acotado; un solo punto de decisión.
-
-    Con `rojo` declarado manda la plantilla: el proyecto decide cómo pasar de
-    rutas a módulos (en agent-relay lo hace `adapters/gate/python_unittest.py`).
-    Sin la clave sigue el default del punto 4 hasta que GATE-NUCLEO active D3.
-    """
-    rutas = sorted(p for p in rutas if es_test(proyecto, p))
-    plantilla = rojo(proyecto)
-    if plantilla is not None:
-        prueba = " ".join(shlex.quote(p) for p in rutas)
-        return plantilla.replace("{tests}", prueba), None, list(rutas)
-    from dw import gate  # nombre viejo: el alias lo resuelve; `from .` ya no apunta a dw/
-    import gestion
-    comando_gate = gestion.gate(proyecto)
-    forma = gate._forma_descubrimiento(comando_gate)
-    modulos = sorted(p[:-3].replace("/", ".") for p in rutas if p.endswith(".py"))
-    pys = [r for r in rutas if r.endswith(".py")]
-    if forma is not None:
-        dirdesc = forma[2]
-        pref = "" if dirdesc in (".", "./") else dirdesc.rstrip("/") + "/"
-        if pys and all(r.startswith(pref) and "/" not in r[len(pref):] for r in pys):
-            stems = sorted(Path(r).stem for r in pys)
-            reescrito = gate._comando_incremental(comando_gate, stems)
-            if reescrito is not None:
-                argv, dd = reescrito
-                anterior = os.environ.get("PYTHONPATH", "")
-                partes = [p for p in anterior.split(os.pathsep) if p and p != dd]
-                extra = {"PYTHONPATH": os.pathsep.join([dd] + partes)}
-                return shlex.join(argv), extra, stems
-    return "python3 -m unittest " + " ".join(modulos), None, modulos
+# CORTE-CAPAS-CORE: `comando_rojo` subió a `gate/red.py`, su único llamador;
+# el contrato conserva `rojo` y `es_test`, que deciden los patrones del test.
 
 
 def _detalle(registro):
@@ -522,6 +492,18 @@ def fusionar_registro(base, ours, theirs) -> tuple[str, bool]:
 def _git(project, *args) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-C", str(project), *args],
                           capture_output=True, text=True)
+
+
+def _git_texto(project, *args) -> str:
+    """La misma primitiva, con la forma que `_config_de_ref` ya consumía.
+
+    `dw.nucleo.git` devolvía `stdout.strip()` y convertía el código de salida
+    en `ValueError`; aquí se obtiene de `_git` sin segunda llamada ni copia.
+    """
+    resultado = _git(project, *args)
+    if resultado.returncode:
+        raise ValueError(f"git {' '.join(args)}: {resultado.stderr.strip()}")
+    return resultado.stdout.strip()
 
 
 def argv_relay_puente(*argumentos: str) -> list[str]:

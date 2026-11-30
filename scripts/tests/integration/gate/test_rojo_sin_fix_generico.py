@@ -30,6 +30,7 @@ _espec.loader.exec_module(gestion)
 
 from dw import contrato  # noqa: E402
 from dw import gate as dw_gate  # noqa: E402
+from dw import rojo as comandos_rojo  # noqa: E402  CORTE-CAPAS-CORE: casa nueva
 
 RUN = ("#!/bin/sh\n"
        "junit=resultados.xml\n"
@@ -66,7 +67,7 @@ class SinClaveTest(unittest.TestCase):
             rutas = ["scripts/tests/test_x.py", "lib/a.test.ts"]
             self.assertEqual([p for p in rutas if contrato.es_test(td, p)], rutas)
             with patch("gestion.gate", return_value="python3 -m unittest discover -s scripts/tests"):
-                comando, extra, corridos = contrato.comando_rojo(td, ["scripts/tests/test_x.py"])
+                comando, extra, corridos = comandos_rojo.comando_rojo(td, ["scripts/tests/test_x.py"])
             self.assertEqual((comando, extra, corridos),
                              ("python3 -m unittest test_x",
                               {"PYTHONPATH": "scripts/tests" + os.pathsep + "/falso/wt/scripts"},
@@ -157,7 +158,7 @@ class RojoGenericoTest(unittest.TestCase):
         tests = [p for p in rutas if contrato.es_test(str(self.repo), p)]
         self.assertEqual(tests, ["tests/detecta.spec.ts"])
         self.assertEqual(contrato.rojo(str(self.repo)), "sh run.sh {tests}")
-        comando, extra, corridos = contrato.comando_rojo(str(self.repo), rutas)
+        comando, extra, corridos = comandos_rojo.comando_rojo(str(self.repo), rutas)
         self.assertEqual((comando, extra, corridos),
                          ("sh run.sh tests/detecta.spec.ts", None, tests))
 
