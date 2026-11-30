@@ -94,10 +94,12 @@ class PublicarTest(unittest.TestCase):
         repo = base / "repo"
         shutil.copytree(str(SCRIPTS), str(repo / "scripts"),
                         ignore=shutil.ignore_patterns("tests", "__pycache__"))
-        corre_git(repo, "init", "-q")
+        corre_git(repo, "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+            "init", "-q")
         corre_git(repo, "-c", "user.name=t", "-c", "user.email=t@e",
             "add", "scripts")
-        corre_git(repo, "-c", "user.name=t", "-c", "user.email=t@e",
+        corre_git(repo, "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+            "-c", "user.name=t", "-c", "user.email=t@e",
             "commit", "-qm", "fixture")
         cls.plantilla = repo
 
