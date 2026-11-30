@@ -10,14 +10,22 @@ from dw import gate as dw_gate  # noqa: F401 -- ancla de la selección increment
 class DevWorktreeGateTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.TestCase):
     @worktree_fixture.lento('git real: worktree de entrega, origin bare local y recibo en disco')
     def test_registrar_pr_no_encola_y_el_recibo_ya_trae_la_pr(self):
-        # REGISTRO-SIN-SUITE: registrar-pr no corre suite ni agrega pedidos a la
-        # cola del gate; al volver, el recibo ya trae la PR.
+        # REGISTRO-SIN-SUITE: registrar-pr no corre suite; con la firma ya
+        # vigente encola solo el merge de esta PR/head (criterio 1). El recibo
+        # ya trae la PR.
         e, sha = self.prefijo_entregado()
         gestion = str(self.root.parent)
         antes = list(gate_cola._leer(gestion))
         with patch.object(dw_gate, 'gate', side_effect=AssertionError('registrar-pr no corre suite')):
             resultado = self.register_pr(e, sha)
-        self.assertEqual(list(gate_cola._leer(gestion)), antes)
+        filas = list(gate_cola._leer(gestion))
+        ids_antes = {f['id'] for f in antes}
+        nuevas = [f for f in filas if f['id'] not in ids_antes]
+        self.assertEqual(len(nuevas), 1, filas)
+        self.assertEqual([f for f in filas if f['id'] in ids_antes], antes)
+        merge = nuevas[0]
+        self.assertEqual((merge['tipo'], merge['pr'], merge['head']), ('merge', 1, sha))
+        self.assertTrue(merge['merge_auto'])
         self.assertNotEqual(resultado.get('status'), 'gate-encolado')
         recibo = json.loads(dw_nucleo.receipt(str(self.root), e['id']).read_text())
         self.assertEqual((recibo['pr'], recibo['pr_head']), (1, sha))
