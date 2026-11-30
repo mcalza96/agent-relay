@@ -6,8 +6,8 @@ Una decisión con estado vigente o temporal puede declarar
 exentos). El lanzador de `inbox` rechaza el pedido y `dw.registro.register_pr`
 rechaza la PR cuando tocan una ruta congelada, citando la decisión.
 
-Este módulo no importa `inbox`: la dependencia va hacia acá (solo stdlib),
-para no crear ciclos.
+Este módulo no importa `inbox`: la dependencia va hacia acá (stdlib y el lector
+único de la config), para no crear ciclos.
 """
 from __future__ import annotations
 
@@ -15,6 +15,8 @@ import fnmatch
 import glob
 import os
 import re
+
+from core import receipt_contract
 
 
 _CONGELA_RE = re.compile(r"(?im)^congela\s*:\s*(.+?)\s*$")
@@ -96,6 +98,11 @@ def exigir_descongelado(root: str, project: str, ticket: str,
             gdir = None
     if not gdir:
         gdir = os.path.dirname(os.path.abspath(root))
-    rechazo = _congelado(gdir, archivos_ticket(gdir, ticket)[1], ticket)
+    # REGISTROS-POR-LINEA: al lanzar, las rutas declaradas como registros por
+    # línea no congelan (sí siguen congelando al registrar la PR).
+    ignorar = receipt_contract.registros_por_linea(project)
+    archivos = {a for a in archivos_ticket(gdir, ticket)[1]
+                if receipt_contract.ruta_normal(a) not in ignorar}
+    rechazo = _congelado(gdir, archivos, ticket)
     if rechazo is not None:
         raise ValueError(f"lanzar no encola {ticket}: {rechazo}")

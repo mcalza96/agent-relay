@@ -6,6 +6,9 @@
 
 gate = "python3 adapters/gate/python_unittest.py correr --junit reports/junit.xml --workers auto -- discover -s scripts/tests"
 gate_entrega = "python3 adapters/gate/python_unittest.py afectados --junit reports/junit.xml"
+# REGISTROS-POR-LINEA: rutas relativas al repo cuyas entradas se editan por
+# línea; no bloquean lanzamientos por choque de Files ni por congelamiento.
+registros_por_linea = ["scripts/frontera.txt", "scripts/capas.txt"]
 # Versión mínima de la skill que sabe leer esta carpeta (SKILL.md metadata).
 skill_min = "0.10.0"
 junit = "reports/junit.xml"
