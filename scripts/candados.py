@@ -21,6 +21,39 @@ import sys
 from dw import contrato
 
 ASSERTION = re.compile(r"\b(assert\w*|expect)\s*[.(]|\.should\b|\bassert\s")
+SKIP = re.compile(r"@unittest\.skip\w*\b|self\.skipTest\s*\(|pytest\.mark\.skip\w*\b")
+NUEVO_TEST = re.compile(r"\+\s*(?:def test_\w*|class\s+\w*Test\b|test\s*\()")
+
+
+def _skips_en_diff(diff: str, ref: str, repo: str) -> list[tuple[str, str, str]]:
+    """(ref, path, line) por skip agregado a un test que ya existía (M-2124).
+
+    El diff de un test NUEVO con skip no cuenta: en el mismo hunk aparece la
+    función/clase que lo crea. Saltar un test ajeno sí cuenta como candado.
+    """
+    out: list[tuple[str, str, str]] = []
+    path = None
+    hunk: list[str] = []
+
+    def volcar() -> None:
+        if not hunk or not path or not contrato.es_test(repo, path):
+            return
+        if any(NUEVO_TEST.search(linea) for linea in hunk):
+            return
+        out.extend((ref, path, linea[1:].strip()) for linea in hunk if SKIP.search(linea))
+
+    for line in diff.splitlines():
+        if line.startswith("diff --git "):
+            volcar()
+            hunk = []
+            path = line.split(" a/", 1)[-1].split(" b/", 1)[0]
+        elif line.startswith("@@"):
+            volcar()
+            hunk = []
+        elif line.startswith("+") and not line.startswith("+++"):
+            hunk.append(line)
+    volcar()
+    return out
 
 
 def _borrados_en_diff(diff: str, ref: str, repo: str) -> list[tuple[str, str, str]]:
@@ -45,11 +78,11 @@ def removed(repo: str, shas: list[str]) -> list[tuple[str, str, str]]:
     out = []
     for sha in shas:
         try:
-            diff = subprocess.run(["git", "-C", repo, "show", "--format=", "--unified=0", sha],
+            diff = subprocess.run(["git", "-C", repo, "show", "--format=", "--unified=3", sha],
                                   capture_output=True, text=True, timeout=30).stdout
         except (OSError, subprocess.SubprocessError):
             continue
-        out.extend(_borrados_en_diff(diff, sha, repo))
+        out.extend(_borrados_en_diff(diff, sha, repo) + _skips_en_diff(diff, sha, repo))
     return out
 
 
@@ -61,11 +94,11 @@ def removed_net(repo: str, base: str, head: str) -> list[tuple[str, str, str]]:
     figuran; solo lo que falta en el head respecto de la base.
     """
     try:
-        diff = subprocess.run(["git", "-C", repo, "diff", "--unified=0", base, head, "--"],
+        diff = subprocess.run(["git", "-C", repo, "diff", "--unified=3", base, head, "--"],
                               capture_output=True, text=True, timeout=30).stdout
     except (OSError, subprocess.SubprocessError):
         return []
-    return _borrados_en_diff(diff, head, repo)
+    return _borrados_en_diff(diff, head, repo) + _skips_en_diff(diff, head, repo)
 
 
 def summary(found: list[tuple[str, str, str]], files: int = 3) -> str:

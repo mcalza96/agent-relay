@@ -176,6 +176,22 @@ def _avisar_cumplidas(root: str, fila: dict, enviar=None) -> bool:
 _LINEA_DECLARADA_RE = re.compile(r"\*\*Línea:\*\*\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 
 
+def _ruta_relativa(gestion: str, ruta: str, repo: str | None = None) -> str:
+    """Files y diff a la misma raíz: relativa al repo (M-2124, rutas absolutas)."""
+    limpia = receipt_contract.ruta_normal(ruta)
+    if not os.path.isabs(limpia):
+        return limpia
+    raiz = repo or _repo_de(gestion)
+    if raiz:
+        try:
+            rel = os.path.relpath(os.path.realpath(limpia), os.path.realpath(raiz))
+            if rel != ".." and not rel.startswith("../"):
+                return receipt_contract.ruta_normal(rel)
+        except (OSError, ValueError):
+            pass
+    return limpia.lstrip("/")
+
+
 def _datos_ticket(gestion: str, ticket: str) -> tuple[bool, set[str], str | None]:
     """(encontrado, Files, `**Línea:**` de la cabecera), en una sola lectura.
 
@@ -207,7 +223,7 @@ def _datos_ticket(gestion: str, ticket: str) -> tuple[bool, set[str], str | None
             primero = re.match(r"\s*[-*]\s+`([^`\s]+)`", linea)
             for m in re.findall(r"`([^`]+)`", linea):
                 if "/" in m or (primero and m == primero.group(1)):
-                    archivos.add(m.strip())
+                    archivos.add(_ruta_relativa(gestion, m.strip()))
     return True, archivos, declarada
 
 
@@ -246,7 +262,35 @@ def _diff_linea(linea: dict) -> set[str]:
                            capture_output=True, text=True, timeout=20)
     except (OSError, KeyError, subprocess.SubprocessError):
         return set()
-    return {l for l in r.stdout.splitlines() if l.strip()} if r.returncode == 0 else set()
+    if r.returncode != 0:
+        return set()
+    return {_ruta_relativa("", l, linea["project"]) for l in r.stdout.splitlines() if l.strip()}
+
+
+def _diff_pedido(entry: dict, gestion: str) -> set[str]:
+    """Diff vivo del pedido: `base...rama` más su worktree (`git status --porcelain`)."""
+    repo = entry.get("project")
+    if not repo:
+        return set()
+    comandos = []
+    if entry.get("base") and entry.get("branch"):
+        comandos.append(["-C", repo, "diff", "--name-only", "--no-renames",
+                         f"{entry['base']}...{entry['branch']}"])
+    if entry.get("directory"):
+        comandos.append(["-C", entry["directory"], "status", "--porcelain"])
+    archivos = set()
+    for i, args in enumerate(comandos):
+        try:
+            r = subprocess.run(["git", *args], capture_output=True, text=True, timeout=20)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if r.returncode != 0:
+            continue
+        for linea in r.stdout.splitlines():
+            ruta = (linea[3:] if i else linea).split(" -> ")[-1].strip().strip('"')
+            if ruta:
+                archivos.add(_ruta_relativa(gestion, ruta, repo))
+    return archivos
 
 
 def _repo_de(gestion: str) -> str:
@@ -416,10 +460,13 @@ def _evaluar_con_indice(gestion: str, indice) -> list[dict]:
         if nombre not in duenos:
             continue
         for e in pedidos:
-            t = e.get("ticket")
-            if not t:
+            # DIFF-VIVO: lo que el pedido ya cambió choca aunque su ticket no lo declare.
+            t = e.get("ticket") or e.get("id")
+            for archivo in _diff_pedido(e, gestion):
+                solape.setdefault(archivo, {}).setdefault(nombre, set()).add(t)
+            if not e.get("ticket"):
                 continue
-            for archivo in _archivos_ticket(gestion, t)[1]:
+            for archivo in _archivos_ticket(gestion, e["ticket"])[1]:
                 solape.setdefault(archivo, {}).setdefault(nombre, set()).add(t)
     # SOLAPE-DESDE-DIFF: lo que la línea ya cambió cuenta aunque ningún Files lo
     # declare (sin ticket que esperar: el archivo decide la línea); los Files de
@@ -447,6 +494,8 @@ def _evaluar_con_indice(gestion: str, indice) -> list[dict]:
         if maquina in motor.TERMINALES | motor.CON_PR or not motor.abierto(maquina):
             continue
         otro = entry.get("ticket")
+        for archivo in _diff_pedido(entry, gestion):
+            sin_linea.setdefault(archivo, set()).add(otro or entry["id"])
         if otro:
             for archivo in _archivos_ticket(gestion, otro)[1]:
                 sin_linea.setdefault(archivo, set()).add(otro)

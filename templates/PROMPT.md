@@ -6,7 +6,10 @@ This is a new session. You have no memory of earlier work. Everything you need i
 says `reported`, stop. If you get any other request in this session, answer that it needs a new
 session, and do not do it.
 
-**Task:** ticket `<absolute path>/<ID>.md`, part <A>. Stop at the STOP of that part.
+**Task:** ticket `<absolute path>/<ID>.md`, part <A>. Stop at the STOP of that part. `## Files` is an
+estimate: touch what the task needs, name each path outside Files under `## Decisiones fuera del
+ticket` with one line saying why, and run the tests of what you touched. Only a design or scope
+decision is a STOP — a file is not.
 
 **Read first, in this order:**
 1. `<path>/EPIC.md`: lanes, suite commands, and the rules that never break.
@@ -35,8 +38,9 @@ ticket, or a measurement and not code:**
 2. Haz `git commit --only <tus archivos> -m ...` en el worktree asignado.
 3. Write `<path>/reports/<ID>.md` with that SHA (`git rev-parse HEAD`). Paste every output literally,
    with its `$ command`. Include `## Decisiones fuera del ticket` (always; «Ninguna» if none: every
-   dependency, compatibility shim or scope choice the ticket did not ask for; `entregar` rejects a
-   report without it) and `## Qué mirar con sesión` when there is something to see. End the
+   dependency, compatibility shim, scope choice, and every path touched outside Files with its why;
+   `entregar` compares the diff with Files and that section and rejects a report without it) and
+   `## Qué mirar con sesión` when there is something to see. End the
    report with `## Logbook`: at most 10 lines, no times. Cover the phases you followed, what you
    repeated and why, where you got stuck, and what would have saved you time.
    Then register the SHA with the `dev_worktree.py entregar` command the launcher gave you: it

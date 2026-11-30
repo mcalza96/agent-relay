@@ -22,10 +22,15 @@ prompt points to, the dev does not know it.
    - hidden sets it must not read;
    - commits, overrides, and model or settings changes;
    - publishing.
+   `## Files` is an estimate, not a STOP list: the dev touches what the task needs, names every
+   path outside Files under `## Decisiones fuera del ticket` with one line saying why, and runs
+   the tests of what it touched. Scope is judged by the ticket's criteria; only a design or scope
+   decision stops the dev.
 6. **Say where to stop.** Give the ticket part and the STOP point. Say what to do if a gate change
    seems necessary: stop and report.
-7. **Say how to report.** Give the report path and the `dev_worktree.py entregar` command. Ask for
-   the logbook (`traceability.md`).
+7. **Say how to report.** Give the report path and the `dev_worktree.py entregar` command: it compares
+   the diff with Files and with `## Decisiones fuera del ticket`, and rejects an undeclared path.
+   Ask for the logbook (`traceability.md`).
 8. **Say that the session is one-shot.** One task, then stop. Any other request in that session
    gets the answer «new session». Don't send follow-up questions to a session that has already
    reported. Put them in the next task's prompt.

@@ -29,14 +29,9 @@ def _validar_base_consumidor(project: str, main: str) -> None:
 
 
 def _validar_base_auto_hospedada(project: str, base: str, main: str) -> None:
-    """En modo auto-hospedado (D-12) la base trae fuentes, no stubs.
+    """Base auto-hospedada (D-12): fuentes contra origin/main, plugins contra el commit base.
 
-    Los cuatro módulos fuente se comparan contra origin/main recién traído
-    (D12-BASE), no contra la skill instalada: lo que debe rechazarse es una
-    skill desfasada de main, no que la línea cambie el buzón en su ticket.
-    Los plugins de OpenCode se comprueban como entradas canónicas en el
-    commit base. Solo se mira la base, origin/main y la configuración local;
-    nunca el ticket.
+    No contra la skill instalada: se rechaza una skill desfasada de main, no un buzón cambiado en el ticket.
     """
     import install
     for relative, expected in install.entradas_plugins().items():
@@ -76,14 +71,10 @@ def _ticket_de_entry(entry: dict) -> str | None:
 
 
 def _exigir_predecesores_cerrados(gestion: str, entry: dict) -> None:
-    """Rechaza el lanzamiento si el ticket tiene un predecesor abierto en STATUS.
+    """Predecesor abierto en STATUS = no tener todas sus filas en closed.
 
-    Reutiliza `_filas_status` y `_deps_fila` de inbox, y su noción de `cerrados`
-    en lanzables: no hay segundo parseo del tablero. Ignora las referencias
-    (`M-NNN`, `D-NN`) de la prosa histórica; si el token restante no tiene fila
-    en ningún STATUS, la fila está mal: fail-closed pidiendo corregirla. Abierto
-    = no tener todas sus filas en closed; al cerrar la del predecesor, el mismo
-    pedido pasa sin cambios. La cita de una excepción en la fila lo admite igual.
+    Reusa `_filas_status`/`_deps_fila` de inbox y los `cerrados` de lanzables. Ignora referencias
+    (`M-NNN`, `D-NN`); token sin fila es fail-closed. Una excepción citada lo admite igual.
     """
     import inbox
     ticket = _ticket_de_entry(entry)
@@ -113,10 +104,9 @@ def _exigir_predecesores_cerrados(gestion: str, entry: dict) -> None:
 
 
 def _exigir_fila_lanzable(gestion: str, entry: dict) -> None:
-    """Rechaza el lanzamiento sin UNA fila lanzable en epic-*/STATUS.md.
+    """Exige UNA fila en epic-*/STATUS.md; el estado lo deriva `status.estado_derivado`.
 
-    El estado lo deriva `status.estado_derivado`: nadie escribe la celda al
-    lanzar. Con --retry se salta el estado, nunca la exigencia de fila única.
+    Con --retry se salta el estado, nunca la exigencia de fila única.
     """
     import status
     ticket = _ticket_de_entry(entry)
@@ -212,9 +202,8 @@ def prepare(root: str, entry: dict) -> dict:
     return data
 
 
-# 2026-11-13: de 31 devoluciones de una semana, varias fueron de forma y se revisaban a mano: el
-# reporte copiado dentro de la rama, el reporte sin el SHA entregado, la base vieja. entregar lo
-# comprueba una vez para todos.
+# 2026-11-13: de 31 devoluciones, varias fueron de forma (reporte copiado, sin SHA, base vieja);
+# entregar lo comprueba una vez para todos.
 def _cambiados(entry: dict, sha: str) -> list:
     return git(entry["project"], "diff", "--name-only", entry["base"], sha).splitlines()
 
@@ -224,8 +213,7 @@ def _sin_copias_de_gestion(entry: dict, sha: str) -> None:
     if gestion == Path(entry["project"]).resolve():
         return
     blob = lambda *a: git(entry["project"], *a)  # COPIA-POR-HASH (M-4220): copia = misma ruta y mismo contenido
-    copias = [p for p in _cambiados(entry, sha)
-              if (gestion / p).is_file() and blob("ls-tree", "--object-only", sha, "--", p) == blob("hash-object", str(gestion / p))]
+    copias = [p for p in _cambiados(entry, sha) if (gestion / p).is_file() and blob("ls-tree", "--object-only", sha, "--", p) == blob("hash-object", str(gestion / p))]
     if copias:
         raise ValueError("la rama trae copias de archivos de gestión: " + ", ".join(copias[:5]) +
                          ". Los reportes y capturas viven solo en gestión; sácalos de la rama con git rm.")
@@ -243,6 +231,23 @@ def _reporte_cita(entry: dict, sha: str) -> None:
     if _seccion(reporte, DECISIONES) is None:
         raise ValueError(f"el reporte {reporte} no trae `## {DECISIONES}`: lista lo que decidiste sin que "
                          "el ticket lo pidiera (dependencias, compatibilidad, alcance) o escribe «Ninguna».")
+
+
+def _files_vs_decisiones(entry: dict, sha: str, root: str) -> None:
+    """FILES-ESTIMACION: fuera de Files solo pasa lo nombrado en `## Decisiones fuera del ticket`."""
+    ticket = _ticket_de_entry(entry)
+    if not ticket:
+        return
+    gestion = entry.get("gestion") or str(Path(root).resolve().parent)
+    from lanzables import _archivos_ticket, _ruta_relativa
+    declarados = {_ruta_relativa(gestion, a) for a in _archivos_ticket(gestion, ticket)[1]}
+    if not declarados:
+        return  # sin estimación declarada no hay lista con qué comparar
+    texto = _seccion(_reporte(entry), DECISIONES) or ""
+    nombrados = {_ruta_relativa(gestion, m.group(1) or m.group(2)) for m in re.finditer(r"`([^`]+)`|([^\s,;:]+/[^\s,;:]+)", texto)}
+    faltan = sorted({_ruta_relativa(gestion, p) for p in _cambiados(entry, sha)} - declarados - nombrados)
+    if faltan:
+        raise ValueError(f"el diff trae rutas fuera de Files sin nombrar en `## {DECISIONES}`: " + ", ".join(faltan))
 
 
 def pedido_vivo(root: str, request_id: str) -> dict:
@@ -264,6 +269,7 @@ def _validar_entrega(root: str, request_id: str, commit: str, cwd: str) -> tuple
     _clean(entry["directory"])
     _sin_copias_de_gestion(entry, sha)
     _reporte_cita(entry, sha)
+    _files_vs_decisiones(entry, sha, root)
     # FRONTERA-EN-ENTREGAR: solo conciliar (violación sin deuda, entrada muerta)
     # sobre el commit y su base; crecer se mide en registrar-pr, no aquí.
     _conciliar_frontera(entry["project"], entry["base"], sha, quien=entry.get("pm"))
@@ -280,11 +286,9 @@ def _recibo_previo(root: str, request_id: str, sha: str) -> dict | None:
 
 
 def _superseder_entregas_anteriores(root: str, entry: dict, request_id: str) -> None:
-    """Único escritor de `superseded`: el relanzamiento reemplaza al intento anterior.
+    """Único escritor de `superseded`: al entregar se supera el intento no final del ticket.
 
-    SUPERSEDE-AL-ENTREGAR (PR 328): marcarlo al lanzar dejaba una línea con PR
-    sin pedidos. El momento no cambia (al entregar); se supera todo recibo no
-    final del ticket (`delivered`, `lanzado`, `encolado`, `bloqueado`, `sin_entrega`).
+    SUPERSEDE-AL-ENTREGAR (PR 328): marcarlo al lanzar dejaba una línea con PR sin pedidos.
     """
     if not entry.get("retry") or not entry.get("ticket"):
         return
@@ -313,12 +317,9 @@ def retirar_no_finales(root: str, ticket: str, motivo: str, db_path: str) -> dic
 
 
 def completar(root: str, request_id: str, sha: str) -> dict:
-    """Fase 2 de entregar: revalida el HEAD y escribe el recibo bajo `launch_lock`.
+    """Fase 2: revalida el HEAD y escribe el recibo bajo `launch_lock`; idempotente por SHA.
 
-    La llama `deliver` (arbol ya verde, en el mismo proceso) y el worker de la
-    cola (tras el gate verde). Idempotente por SHA (reentrega: sin gate). Las
-    validaciones de contenido (limpieza, copias de gestion, reporte) ya
-    corrieron en la fase 1: el commit es inmutable y no se repiten.
+    La llama `deliver` y el worker tras el gate verde; las validaciones de contenido ya corrieron en fase 1.
     """
     import inbox
     entry = pedido_vivo(root, request_id)
@@ -387,10 +388,9 @@ def _sin_vivos(root: str, entry: dict, resultado: dict) -> dict:
 
 
 def abort(root: str, request_id: str, motivo: str, db_path: str) -> dict:
-    """Salida pre-entrega: detiene el dev y libera el pedido sin entrega.
+    """Salida pre-entrega: exige dev idle, retira worktree/rama y rechaza si ya hay recibo.
 
-    CUELLOS.md: `reubicar`/`descartar` exigen commit, así que una base vieja no
-    tenía salida. Con recibo se rechaza; exige dev idle y retira worktree/rama.
+    CUELLOS.md: `reubicar`/`descartar` exigen commit; una base vieja no tenía salida.
     """
     import inbox
     from datetime import datetime
