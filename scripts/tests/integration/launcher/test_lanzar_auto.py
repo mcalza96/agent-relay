@@ -21,6 +21,7 @@ lanzar = lanzar_modulo()  # noqa: E402
 import lanzables  # noqa: E402
 from integration.launcher import test_lanzar  # noqa: E402
 import umbrales  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
             "|---|---|---|---|---|---|---|\n")
@@ -29,6 +30,7 @@ STREAM_CODEX = (json.dumps({"type": "thread.started", "thread_id": "hilo-auto"})
 
 
 @salta_en_rapido
+@lento('tick de auto sobre el worktree real del fixture de LanzarTest')
 class LanzarAutoTest(unittest.TestCase):
     setUp, tearDown = test_lanzar.LanzarTest.setUp, test_lanzar.LanzarTest.tearDown
     _prompt = test_lanzar.LanzarTest._prompt

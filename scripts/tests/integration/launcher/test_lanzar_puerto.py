@@ -20,6 +20,7 @@ import inbox  # noqa: E402
 import lanzar  # noqa: E402
 import wake_nucleo  # noqa: E402
 from integration.launcher import test_lanzar  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 THREAD = "01a1fe38-bfbc-7e10-86a5-5d1b385346a3"
 STREAM = (json.dumps({"type": "thread.started", "thread_id": THREAD}) + "\n"
@@ -27,6 +28,7 @@ STREAM = (json.dumps({"type": "thread.started", "thread_id": THREAD}) + "\n"
 
 
 @salta_en_rapido
+@lento('lanzamiento por puerto sobre el worktree real del fixture de LanzarTest')
 class LanzarPuertoTest(unittest.TestCase):
     setUp, tearDown = test_lanzar.LanzarTest.setUp, test_lanzar.LanzarTest.tearDown
     enqueue, _prompt = test_lanzar.LanzarTest.enqueue, test_lanzar.LanzarTest._prompt
