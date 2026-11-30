@@ -9,6 +9,7 @@ import concurrent.futures
 import contextlib
 import fcntl
 import gate_cola
+import gestion
 import json
 import os
 import re
@@ -427,7 +428,7 @@ def mergear_cadena(project, pasos, *, ticket=None, etapas=None,
                    _puerta=None, _vista=None, _base=None,
                    _registrar=None, _listo=None):
     """Cola anticipada (§1–5): arma F_1..F_n sobre la base con `fila_merge.fusion`,
-    corre las suites en paralelo (tope `gate_cola._concurrencia()`, sin otro tope)
+    corre las suites en paralelo (tope `gate_cola.concurrencia()`, sin otro tope)
     y empuja en orden bajo el candado (solo el empuje va dentro).
 
     `_registrar` publica cada F apenas se arma, antes de la suite: la fila de
@@ -450,7 +451,7 @@ def mergear_cadena(project, pasos, *, ticket=None, etapas=None,
         cadena = fila_merge.armar_cadena(project, base, pendientes)
         if _registrar is not None:
             _registrar(cadena)  # F anticipada antes de la suite: la de atrás ya arma sobre ella
-        with concurrent.futures.ThreadPoolExecutor(max_workers=gate_cola._concurrencia()) as pool:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=gate_cola.concurrencia()) as pool:
             veredictos = list(pool.map(lambda args: _veredicto_cadena(puerta, *args),
                                        zip(cadena, [base, *cadena[:-1]],
                                            [n for n, _, _ in pendientes])))
@@ -482,17 +483,17 @@ def mergear_cadena(project, pasos, *, ticket=None, etapas=None,
     return empujados, rojos
 
 
-def _turno_fila(pedido: dict, base: str | None = None) -> str | None:
+def turno_fila(pedido: dict, base: str | None = None) -> str | None:
     """F de adelante apenas se arma; con `base`, None si ya empujó y entró.
 
     Si la fila de adelante salió roja o no cambia en `gate_tope_s` (umbral de
     configuración), devuelve la base sobre la que se rearma; None = main.
     """
-    gestion = gate_cola._g.raiz_gestion(pedido["project"])
-    tope = umbrales.leer(gestion).get("gate_tope_s", umbrales.POR_DEFECTO["gate_tope_s"])
+    raiz = gestion.raiz_gestion(pedido["project"])
+    tope = umbrales.leer(raiz).get("gate_tope_s", umbrales.POR_DEFECTO["gate_tope_s"])
     inicio = time.monotonic()
     while True:
-        merges = sorted((p for p in gate_cola._leer(gestion) if p.get("tipo") == "merge"),
+        merges = sorted((p for p in gate_cola._leer(raiz) if p.get("tipo") == "merge"),
                         key=gate_cola._orden)
         idx = next((i for i, p in enumerate(merges) if p["id"] == pedido["id"]), 0)
         anterior = merges[idx - 1] if idx else None
@@ -515,13 +516,13 @@ def _turno_fila(pedido: dict, base: str | None = None) -> str | None:
 
 def _registrar_fila(pedido: dict, **campos) -> None:
     """Escribe campos en la fila del pedido (bajo el candado de la cola)."""
-    gestion = gate_cola._g.raiz_gestion(pedido["project"])
-    with gate_cola._bloqueo(gestion):
-        filas = gate_cola._leer(gestion)
+    raiz = gestion.raiz_gestion(pedido["project"])
+    with gate_cola._bloqueo(raiz):
+        filas = gate_cola._leer(raiz)
         for fila in filas:
             if fila["id"] == pedido["id"]:
                 fila.update(campos)
-        gate_cola._escribir(gestion, filas)
+        gate_cola._escribir(raiz, filas)
 
 
 def _ejecutar_merge(project: str, number: int, revisado: str, candados_ok: str | None = None, *,
@@ -543,7 +544,7 @@ def _ejecutar_merge(project: str, number: int, revisado: str, candados_ok: str |
         _registrar_fila(_pedido, base=_pedido.get("base"))  # la usa el de atrás si este sale rojo
     base = (_pedido or {}).get("base") or main
     registrar = (lambda cadena: _registrar_fila(_pedido, fusion=cadena[0])) if _pedido else None
-    listo = (lambda actual: _turno_fila(_pedido, actual)) if _pedido else None
+    listo = (lambda actual: turno_fila(_pedido, actual)) if _pedido else None
     empujados, rojos = mergear_cadena(project, [(number, revisado, vista)],
                                       ticket=ticket, etapas=etapas, _base=base,
                                       _registrar=registrar, _listo=listo)

@@ -16,6 +16,7 @@ from unittest import mock
 
 from dw import cierre as dw_cierre, fila_merge  # noqa: E402
 import gate_cola  # noqa: E402
+import gestion as modulo_gestion  # noqa: E402
 import umbrales  # noqa: E402
 
 HEADS = {1: "h1", 2: "h2", 3: "h3"}
@@ -73,7 +74,7 @@ class CadenaDoble:
              mock.patch.object(fila_merge, "traer_main", side_effect=lambda project: self.main),
              mock.patch.object(fila_merge, "empujar", side_effect=self.empujar),
              mock.patch.object(fila_merge, "candado", side_effect=self.candado),
-             mock.patch.object(gate_cola, "_concurrencia", return_value=self.tope)]
+             mock.patch.object(gate_cola, "concurrencia", return_value=self.tope)]
         for parche in p:
             parche.start()
             test.addCleanup(parche.stop)
@@ -167,8 +168,8 @@ class CadenaEstructuraTest(unittest.TestCase):
         doble.parches(self)
         self.assertEqual(fila_merge.armar_cadena("proyecto", "M0", _pasos(1, 2, 3)),
                          ["F1(M0+h1)", "F2(F1(M0+h1)+h2)", "F3(F2(F1(M0+h1)+h2)+h3)"])
-        # Punto 2: el tope de suites es `queue._concurrencia`, sin otro tope.
-        with mock.patch.object(gate_cola, "_concurrencia", return_value=2) as tope:
+        # Punto 2: el tope de suites es `queue.concurrencia`, sin otro tope.
+        with mock.patch.object(gate_cola, "concurrencia", return_value=2) as tope:
             doble.correr(1, 2, 3)
             self.assertTrue(tope.called)
         # Punto 6: el candado solo protege el empuje; fusión y suite van fuera.
@@ -256,7 +257,7 @@ class ColaTresMergesTest(unittest.TestCase):
         parches = [
             mock.patch.object(gate_cola, "_despertar", lambda g: None),
             mock.patch.object(gate_cola, "_avisar", lambda *a, **k: None),
-            mock.patch.object(gate_cola, "_concurrencia", return_value=3),
+            mock.patch.object(gate_cola, "concurrencia", return_value=3),
             mock.patch.object(umbrales, "leer", return_value={"gate_tope_s": 0.2}),
             mock.patch.object(dw_cierre, "mergear", side_effect=mergear),
             mock.patch.object(dw_cierre, "_candados_borrados", return_value=None),
@@ -318,10 +319,10 @@ class TurnoAcotadoTest(unittest.TestCase):
                 {"id": "G-2", "tipo": "merge", "estado": "corriendo", "encolado_ts": 2, "seq": 2},
             ])
             pedido = {"id": "G-2", "project": "proyecto"}
-            with mock.patch.object(gate_cola._g, "raiz_gestion", return_value=gestion), \
+            with mock.patch.object(modulo_gestion, "raiz_gestion", return_value=gestion), \
                  mock.patch.object(umbrales, "leer", return_value={"gate_tope_s": 0.1}):
-                self.assertEqual(dw_cierre._turno_fila(pedido), "M0")
-                self.assertEqual(dw_cierre._turno_fila(pedido, "F1(M0+h1)"), "M0")
+                self.assertEqual(dw_cierre.turno_fila(pedido), "M0")
+                self.assertEqual(dw_cierre.turno_fila(pedido, "F1(M0+h1)"), "M0")
 
     def test_adelante_rojo_devuelve_su_base_no_su_f_anticipada(self):
         with tempfile.TemporaryDirectory(prefix="turno-rojo-") as gestion:
@@ -331,9 +332,9 @@ class TurnoAcotadoTest(unittest.TestCase):
                 {"id": "G-2", "tipo": "merge", "estado": "corriendo", "encolado_ts": 2, "seq": 2},
             ])
             pedido = {"id": "G-2", "project": "proyecto"}
-            with mock.patch.object(gate_cola._g, "raiz_gestion", return_value=gestion):
-                self.assertEqual(dw_cierre._turno_fila(pedido), "M0")
-                self.assertEqual(dw_cierre._turno_fila(pedido, "F1(M0+h1)"), "M0")
+            with mock.patch.object(modulo_gestion, "raiz_gestion", return_value=gestion):
+                self.assertEqual(dw_cierre.turno_fila(pedido), "M0")
+                self.assertEqual(dw_cierre.turno_fila(pedido, "F1(M0+h1)"), "M0")
 
 
 if __name__ == "__main__":
