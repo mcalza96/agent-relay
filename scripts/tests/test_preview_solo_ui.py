@@ -68,6 +68,11 @@ class Base(unittest.TestCase):
             parche = patch.object(modulo, "git", self.git)
             parche.start()
             self.addCleanup(parche.stop)
+        # CORTE-CAPAS-CORE: `ui()` ya no importa el puerto; toma el git del
+        # contrato. El candado sigue al punto único, no al módulo viejo.
+        parche = patch.object(contrato, "_git_texto", self.git)
+        parche.start()
+        self.addCleanup(parche.stop)
 
     def recibo(self, **extra):
         datos = {"id": PID, "project": str(self.project), "gestion": str(self.gestion),

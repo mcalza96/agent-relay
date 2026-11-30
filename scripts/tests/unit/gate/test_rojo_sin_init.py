@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 from dw import contrato  # noqa: E402
 from dw import gate as dw_gate  # noqa: E402
+from dw import rojo as comandos_rojo  # noqa: E402  CORTE-CAPAS-CORE: casa nueva
 
 GATE = "python3 -m unittest discover -s scripts/tests"
 
@@ -54,7 +55,7 @@ class ArgvRojoTest(unittest.TestCase):
         # ROJO-POR-CONTRATO: el comando lo arma el contrato; rojo.py no nombra
         # lenguaje. El filtro de `__init__` sigue en el chokepoint del gate.
         with patch("gestion.gate", return_value=GATE):
-            comando, extra, corridos = contrato.comando_rojo(
+            comando, extra, corridos = comandos_rojo.comando_rojo(
                 "proyecto", ["scripts/tests/__init__.py", "scripts/tests/test_x.py"])
         self.assertEqual(comando, "python3 -m unittest test_x")
         self.assertNotIn("__init__", comando)
@@ -62,7 +63,7 @@ class ArgvRojoTest(unittest.TestCase):
 
     def test_rojo_solo_init_no_pasa_init(self):
         with patch("gestion.gate", return_value=GATE):
-            comando, extra, corridos = contrato.comando_rojo(
+            comando, extra, corridos = comandos_rojo.comando_rojo(
                 "proyecto", ["scripts/tests/__init__.py"])
         self.assertEqual(comando, "python3 -m unittest")
         self.assertNotIn("__init__", comando)
