@@ -22,6 +22,7 @@ import fcntl
 import json
 import os
 import re
+import sys
 import tempfile
 import time
 
@@ -30,6 +31,7 @@ import umbrales
 NOMBRE = "estado-avisos.jsonl"
 DIR = ".sesiones"
 CLASE = "estado"
+MARCA_CHECK = ".barrido-check"
 
 
 def ruta(root: str) -> str:
@@ -149,6 +151,68 @@ def linea(fila: dict, ahora=None) -> str:
     minutos = max(0.0, (ts - float(fila.get("ultimo", ts))) / umbrales.SEG_POR_MIN)
     return (f"estado: {fila.get('clave', '?')} hace {minutos:.0f} min: "
             f"{fila.get('texto', '')}")
+
+
+# CHECK-PARADO: el reloj del check vive en un camino de eventos que ya corre.
+# La cadencia la impone la marca con `kick_intervalo_s` (sin número nuevo);
+# esta capa solo decide si toca y anuncia el episodio parado. `revisar_alarma`
+# hace la dedup por episodio y emite el `[al-dueño]` cuando toca.
+
+
+def marca_check(root: str) -> str:
+    """La marca de cadencia del check, dentro del buzón."""
+    return os.path.join(root, MARCA_CHECK)
+
+
+def repo_de(root: str) -> str | None:
+    """Repo de la app de este buzón; None si la gestión no lo registra."""
+    import proyectos  # diferido: núcleo, sin ciclo con inbox
+    gestion = os.path.dirname(os.path.abspath(root))
+    for entrada in proyectos.lista():
+        if os.path.realpath(entrada.get("gestion") or "") == os.path.realpath(gestion):
+            return entrada.get("repo") or None
+    return None
+
+
+def hacer_check(repo: str, root: str) -> list[str]:
+    """El check con `--sin-barrido` y el archivo: una sola primitiva, sin barrido."""
+    import archivar  # diferido: archivar e inbox traen los suyos
+    try:
+        open(marca_check(root), "w").close()
+    except OSError:
+        pass
+    try:
+        import inbox  # diferido: inbox importa ruteo, que importa este módulo
+        inbox.main(["check", root, "--sin-barrido"])
+    except (Exception, SystemExit) as exc:
+        print(f"inbox check: {exc}", file=sys.stderr)
+    return list(archivar.archive(repo, tables=True))
+
+
+def reloj(root: str, repo: str | None = None, *, checar=None, ahora=None) -> list[str]:
+    """Cadencia del check y aviso de reloj parado, desde un evento que ya corre.
+
+    `checar` es el punto de inyección: `sweep.reloj_check` pasa su propio
+    `check_y_archivar`, así no hay segunda vía de check. Sin `repo`, solo
+    actúa si el buzón pertenece a una gestión con repo registrado.
+    """
+    import inbox  # diferido: ver `hacer_check`
+    ts = _ts(ahora)
+    try:
+        ultimo = os.path.getmtime(marca_check(root))
+    except OSError:
+        ultimo = 0.0
+    if repo is None:
+        repo = repo_de(root)
+        if repo is None or not inbox._gestion_de(root):
+            return []  # buzón de test o gestión sin repo: ni check ni aviso
+    cadencia = umbrales.POR_DEFECTO["kick_intervalo_s"]
+    if ultimo and ts - ultimo > 3 * cadencia:
+        anotar(root, "check", "[al-dueño] reloj del check parado",
+               objeto="check-parado", ahora=ts)
+    if ts - ultimo < cadencia:
+        return []
+    return (checar or hacer_check)(repo, root)
 
 
 def _marca_alarma(cl: str, desde: float) -> str:
