@@ -21,12 +21,14 @@ import proyectos
 from dw import contrato, nucleo
 from dw.transicion import transicionar
 import ruteo
+import umbrales
 
 PREFIJO = "motor_"
 CLAVE = "motor"
 ESPACIADO_S = 60
 TOPE_TRANSITORIO = 3
 REVISION_MERGE_S = 600
+_MARCAS_AVISO = ("avisado_ts", "recordado_ts", "escalado_ts")
 
 
 def encendido(proyecto: str) -> bool:
@@ -63,21 +65,52 @@ def reglas(directorio: str | None = None) -> list:
     return [m for _o, _n, m in sorted(halladas, key=lambda t: t[:2])]
 
 
+def _aviso_excepcion(root: str, entry: dict, data: dict, regla: str, motivo: str, **kw) -> str | None:
+    """Un solo texto para el aviso inicial y para su recordatorio."""
+    import relay
+    pid, ticket = data["id"], entry.get("ticket") or data["id"]
+    return ruteo.enviar(root, "tecnico", "motor",
+                        f"[encargo] {ticket}: el motor no pudo aplicar {regla} "
+                        f"a {pid}: {motivo}. Resuélvelo y corre "
+                        f"{relay.cita('dev_worktree', 'integrar', root, pid)}",
+                        pm=entry.get("pm"), ticket=ticket, **kw)
+
+
 def _excepcion(root: str, entry: dict, data: dict, regla: str, motivo: str) -> bool:
     """Escribe el motivo nuevo; avisa solo si cambió la regla o el commit."""
     nueva = {"regla": regla, "motivo": motivo, "commit": data.get("commit")}
     if data.get("excepcion") == nueva:
         return False
     previa = data.get("excepcion") or {}; avisa = previa.get("regla") != regla or previa.get("commit") != nueva["commit"]
-    transicionar(root, data["id"], None, excepcion=nueva)
     if avisa:
-        import inbox, relay
-        ruteo.enviar(root, "tecnico", "motor",
-                     f"[encargo] {entry.get('ticket') or data['id']}: el motor no pudo aplicar {regla} "
-                     f"a {data['id']}: {motivo}. Resuélvelo y corre "
-                     f"{relay.cita('dev_worktree', 'integrar', root, data['id'])}",
-                     pm=entry.get("pm"), ticket=entry.get("ticket") or data["id"])
+        transicionar(root, data["id"], None, excepcion=nueva,
+                     avisado_ts=time.time(),
+                     _quitar=_MARCAS_AVISO[1:])
+        _aviso_excepcion(root, entry, data, regla, motivo)
+    else:
+        transicionar(root, data["id"], None, excepcion=nueva)
     return True
+
+
+def _seguimiento(root: str, entry: dict, data: dict, ahora: float, tope: float) -> bool:
+    """Un recordatorio y, tras otro tope, un escalamiento al PO; nunca se repiten."""
+    exc = data.get("excepcion") or {}
+    if not exc.get("regla") or exc.get("commit") != data.get("commit") or "avisado_ts" not in data:
+        return False
+    if "recordado_ts" not in data and ahora - data["avisado_ts"] > tope:
+        transicionar(root, data["id"], None, recordado_ts=ahora)
+        _aviso_excepcion(root, entry, data, exc["regla"], exc.get("motivo", ""))
+        return True
+    if ("recordado_ts" in data and "escalado_ts" not in data
+            and ahora - data["recordado_ts"] > tope):
+        transicionar(root, data["id"], None, escalado_ts=ahora)
+        pid, head = data["id"], exc["commit"]
+        ruteo.enviar(root, "decision", "motor",
+                     f"[encargo] {entry.get('ticket') or pid}: {pid} sin acción del PM tras "
+                     f"recordatorio ({exc['regla']}, commit {head}): {exc.get('motivo', '')}",
+                     objeto=pid, head=head)
+        return True
+    return False
 
 
 def _viva(root: str, numero) -> bool:
@@ -167,12 +200,16 @@ def avanzar(root: str, directorio: str | None = None) -> bool:
             except ValueError: continue
             previa = data.get("excepcion")
             if previa and (data.get("linea_integrada") or previa.get("commit") != data.get("commit")):
-                data = transicionar(root, data["id"], None, _quitar=("excepcion",)); avance = True
+                data = transicionar(root, data["id"], None,
+                                    _quitar=("excepcion",) + _MARCAS_AVISO); avance = True
             if data.get("espera") and data["espera"].get("commit") != data.get("commit"):
                 data = transicionar(root, data["id"], None, _quitar=("espera",)); avance = True
             vigente = data.get("excepcion") or {}
             pendiente_pm = (vigente.get("regla") is not None
                             and vigente.get("commit") == data.get("commit"))
+            if pendiente_pm and _seguimiento(
+                    root, entry, data, ahora, umbrales.leer(proyecto).get("gate_tope_s", 900)):
+                avance = True
             for regla in activas:
                 # SIEMPRE reconcilia un hecho ya ocurrido con el motor apagado;
                 # las que crean trabajo siguen exigiendo el interruptor.
