@@ -200,6 +200,10 @@ def estado(root: str, pedido, *, recibo=None, puerto=None, pedidos=None,
         if desconocidos is not None:
             desconocidos.append(pid)
         return "lanzado"  # fail-closed: sin puerto no se inventa vida ni muerte
+    # SESION-NACE-MUERTA: único punto de decisión. `pedido_abierto` y `estado_pedido`
+    # heredan de aquí, sin preguntarle al predicado por su cuenta.
+    if corriendo and nucleo.nacio_muerta(root, entry):
+        return "sin_entrega"
     return "lanzado" if corriendo else "sin_entrega"
 
 
