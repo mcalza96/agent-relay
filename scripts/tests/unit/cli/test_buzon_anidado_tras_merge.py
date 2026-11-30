@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""BUZON-ANIDADO-TRAS-MERGE: la raíz del buzón se resuelve una sola vez.
+
+Siete candados sobre una gestión temporal `<G>/inbox`. Tras cada merge reaparecía
+`<G>/inbox/inbox` porque la cola guardaba `root='inbox'` relativo y ningún
+consumidor validaba que la raíz fuera un buzón.
+"""
+import ast
+import contextlib
+import io
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import consumidor  # noqa: E402
+import despertar  # noqa: E402
+import gate_cola  # noqa: E402
+import gestion  # noqa: E402
+import inbox  # noqa: E402
+import motor  # noqa: E402
+import pm_sessions  # noqa: E402
+import relay  # noqa: E402
+from dw import aprobaciones  # noqa: E402
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        base = Path(self.temp.name)
+        self.G = base / "gestion"
+        self.buzon = self.G / "inbox"
+        self.buzon.mkdir(parents=True)
+        (self.G / ".scrum.toml").write_text('gestion = "."\n', encoding="utf-8")
+        (self.buzon / ".consumidores").mkdir()
+        (self.buzon / "PM-x.md").write_text("", encoding="utf-8")
+        anterior = os.getcwd()
+        os.chdir(self.G)
+        self.addCleanup(os.chdir, anterior)
+        self.raiz = os.path.realpath(str(self.buzon))
+
+    def pedido(self, root):
+        """Un pedido viejo en la cola, con el root tal cual llegó del merge."""
+        fila = {"id": "G-1", "seq": 1, "project": str(self.G), "sha": "a" * 40,
+                "ticket": "T", "tipo": "merge", "estado": "encolado",
+                "quien": "PM-x", "root": root, "encolado_ts": 1.0}
+        with gate_cola._bloqueo(str(self.G)):
+            gate_cola._escribir(str(self.G), [fila])
+
+
+class BuzonAnidadoTest(Base):
+    def test_1_en_curso_no_fabrica_buzon_anidado(self):
+        anidado = self.buzon / "inbox"
+        with contextlib.suppress(ValueError, SystemExit):
+            with despertar._en_curso(str(anidado), "PM-x"):
+                pass
+        with contextlib.suppress(ValueError, SystemExit, OSError):
+            despertar._marcar(str(anidado), "PM-x")
+        self.assertFalse(anidado.exists(), "se fabricó <buzón>/inbox")
+
+    def test_2_buzon_rechaza_anidado_aunque_exista(self):
+        anidado = self.buzon / "inbox"
+        anidado.mkdir()
+        with self.assertRaises(ValueError):
+            gestion.buzon(str(anidado))
+        with contextlib.redirect_stderr(io.StringIO()):
+            rc = despertar.main([str(anidado), "PM-x"])
+        self.assertEqual(rc, 2)
+        lanzados = []
+        with mock.patch.object(gestion, "en_suite", return_value=False), \
+             mock.patch.object(consumidor.subprocess, "Popen",
+                               side_effect=lambda a, **k: lanzados.append(a)), \
+             contextlib.redirect_stderr(io.StringIO()):
+            consumidor.asegurar("motor", str(anidado), ["cmd"])
+        self.assertEqual(lanzados, [])
+        self.assertFalse((anidado / ".consumidores").exists())
+
+    def test_3_encolar_merge_guarda_raiz_absoluta(self):
+        with mock.patch.object(gate_cola, "_despertar", lambda g: None), \
+             mock.patch("dw.merge_previo.prechequear", return_value=None):
+            salida = aprobaciones.encolar_merge(
+                {"id": "X", "gestion": str(self.G), "project": str(self.G),
+                 "ticket": "T", "pm": "PM-x"},
+                root="inbox", candados_ok=None, head="a" * 40, pr=1)
+        fila = next(p for p in gate_cola._leer(str(self.G))
+                    if p["id"] == salida["gate_pedido"])
+        self.assertEqual(fila["root"], self.raiz)
+
+    def test_4_pedido_viejo_relativo_se_resuelve_contra_la_gestion(self):
+        for cwd in (self.G / ".sesiones", self.buzon):
+            with self.subTest(cwd=str(cwd)):
+                cwd.mkdir(parents=True, exist_ok=True)
+                self.pedido("inbox")
+                vistos = []
+                anterior = os.getcwd()
+                os.chdir(cwd)
+                try:
+                    with mock.patch("barrido.muestrear", return_value=None), \
+                         mock.patch("drenaje_fondo.relevar", return_value=False), \
+                         mock.patch.object(gate_cola, "_reintentar", return_value=None), \
+                         mock.patch.object(gate_cola, "_correr_hijo",
+                                           return_value=("verde", "ok")), \
+                         mock.patch.object(gate_cola, "_avisar",
+                                           side_effect=lambda root, *a, **k: vistos.append(root)), \
+                         mock.patch.object(consumidor, "correr",
+                                           side_effect=lambda n, r, trabajar, **k: trabajar()):
+                        gate_cola.drenar([str(self.G)])
+                finally:
+                    os.chdir(anterior)
+                self.assertEqual(vistos, [self.raiz])
+
+    def test_5_merge_simulado_no_deja_rastros_bajo_el_buzon(self):
+        self.pedido("inbox")
+        hijos = []
+
+        def popen(argv, **kw):
+            cwd = kw.get("cwd") or os.getcwd()
+            anterior = os.getcwd()
+            os.chdir(cwd)
+            try:
+                if argv[2] == "motor":
+                    with contextlib.suppress(SystemExit, ValueError):
+                        motor.main(argv[3:])
+                elif argv[2] == "despertar":
+                    with contextlib.suppress(SystemExit, ValueError):
+                        despertar.main(argv[3:])
+                hijos.append((argv[2], argv[3:], cwd))
+            finally:
+                os.chdir(anterior)
+
+        prompt = Path(self.temp.name) / "prompt.md"
+        prompt.write_text("TO: dev T\n haz", encoding="utf-8")
+        os.chdir(self.buzon)  # cwd del hijo del gate, donde se fabricaba el anidado
+        with mock.patch.object(gestion, "en_suite", return_value=False), \
+             mock.patch.object(despertar, "despertar", return_value=(0, "woke M-1")), \
+             mock.patch.object(inbox.destino_valido, "validar", lambda root, to: None), \
+             mock.patch.object(motor.nucleo, "recibos",
+                               return_value=[(1, {"id": "R-1", "project": str(self.G),
+                                                  "status": "open"}, "")]), \
+             mock.patch.object(motor, "encendido", return_value=True), \
+             mock.patch.object(consumidor.subprocess, "Popen", side_effect=popen):
+            root = gate_cola._leer(str(self.G))[0]["root"]
+            with pm_sessions.locked(root):
+                pass
+            motor.despertar(root)
+            inbox.send(root, "PM-x", "gate-cola", "[encargo] merge T integrado",
+                       clase="estado")
+        self.assertEqual(hijos, [
+            ("motor", [self.raiz], self.raiz),
+            ("despertar", [self.raiz, "PM-x"], self.raiz)])
+        self.assertFalse((self.buzon / "inbox").exists())
+        self.assertEqual([p for p in self.buzon.iterdir()
+                          if p.is_dir() and (p / ".consumidores").exists()], [])
+        self.assertTrue((self.buzon / ".pm-sessions.lock").exists())
+        self.assertFalse((self.buzon / "inbox" / ".pm-sessions.lock").exists())
+
+    def test_6_lanzar_usa_la_primitiva(self):
+        prompt = Path(self.temp.name) / "prompt.md"
+        prompt.write_text("TO: dev T\n haz", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError,
+                                    "es el proyecto, no el buzón; ¿quisiste decir .*/inbox"):
+            inbox.lanzar(str(self.G), "PM-x", "T", str(prompt))
+        arbol = ast.parse(Path(inbox.__file__).read_text(encoding="utf-8"))
+        definidas = {n.name for n in ast.walk(arbol)
+                     if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        self.assertNotIn("_is_repo_root", definidas)
+
+    def test_7_pm_sessions_no_abre_lock_fuera_del_buzon(self):
+        anidado = self.buzon / "inbox"
+        anidado.mkdir()
+        with self.assertRaises(ValueError):
+            with pm_sessions.locked(str(anidado)):
+                pass
+        self.assertFalse((anidado / ".pm-sessions.lock").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -13,7 +13,7 @@ from pathlib import Path
 from subprocess import CompletedProcess
 from unittest.mock import patch
 
-from test_motor_pr_por_pedido import _MotorFixture  # noqa: E402  (pone scripts/ en el path)
+from unit.cli.test_motor_pr_por_pedido import _MotorFixture  # noqa: E402  (pone scripts/ en el path)
 from test_motor_registrar import PID, SHA  # noqa: E402
 
 import cierra_trailer  # noqa: E402

@@ -54,7 +54,7 @@ class TextosDelDevTest(unittest.TestCase):
         self.assertIn("Do not edit `STATUS.md`", PROMPT.read_text(encoding="utf-8"))
 
     def test_candado_3_lo_prometido_ya_esta_cubierto(self):
-        fuente = (Path(HERE) / "test_estado_derivado.py").read_text(encoding="utf-8")
+        fuente = (Path(HERE) / "unit/board/test_estado_derivado.py").read_text(encoding="utf-8")
         self.assertIn("def test_pr_registrada_abierta_da_reported_y_sin_pr_da_in_progress", fuente)
         self.assertIn("def test_marcar_rechaza_los_derivados_y_dice_que_se_derivan", fuente)
 
