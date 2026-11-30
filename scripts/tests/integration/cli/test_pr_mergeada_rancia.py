@@ -29,6 +29,7 @@ import umbrales  # noqa: E402
 from dw import cierre as dw_cierre  # noqa: E402
 from dw import pr_mergeada as dw_pr_mergeada  # noqa: E402
 from dw_fixture import DevWorktreeFixture  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 
 class AvisoPrMergeadaTest(unittest.TestCase):
@@ -80,6 +81,7 @@ class AvisoPrMergeadaTest(unittest.TestCase):
 
 
 @salta_en_rapido
+@lento('git real: push/fetch/merge y worktrees en PR head')
 class CheckPrMergeadaTest(unittest.TestCase):
     """Por `_oportunidades`: la PR MERGED no genera «registrado sin merge»."""
 
@@ -138,7 +140,11 @@ class CheckPrMergeadaTest(unittest.TestCase):
 
 
 @salta_en_rapido
+@lento('git real: push/fetch/merge y worktrees en PR head')
 class MergearPrMergeadaTest(DevWorktreeFixture, unittest.TestCase):
+    def git_fixture(self, *args, **kwargs):
+        """T1: git lo ejecuta el fixture; el test solo pide el resultado."""
+        return self.git(*args, **kwargs)
     """`mergear --pr` sobre PR MERGED cierra sin política; sobre OPEN rechaza."""
     prefijo = DevWorktreeFixture.prefijo
     prefijo_registrado = DevWorktreeFixture.prefijo_registrado
@@ -160,11 +166,11 @@ class MergearPrMergeadaTest(DevWorktreeFixture, unittest.TestCase):
         data.pop("rojo", None)
         inbox_module = sys.modules["inbox"]
         inbox_module.write_request(str(path), data)
-        self.git("push", "-q", "origin", e["branch"])
-        self.git("fetch", "-q", "origin", e["branch"])
-        self.git("merge", "-q", "--ff-only", e["branch"])
-        self.git("push", "-q", "origin", "main")
-        main = self.git("rev-parse", "refs/remotes/origin/main")
+        self.git_fixture("push", "-q", "origin", e["branch"])
+        self.git_fixture("fetch", "-q", "origin", e["branch"])
+        self.git_fixture("merge", "-q", "--ff-only", e["branch"])
+        self.git_fixture("push", "-q", "origin", "main")
+        main = self.git_fixture("rev-parse", "refs/remotes/origin/main")
 
         def gh_extra(*args):
             if args[:2] == ("pr", "merge"):
@@ -182,7 +188,7 @@ class MergearPrMergeadaTest(DevWorktreeFixture, unittest.TestCase):
             result = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
         self.assertEqual(result["status"], "closed")
         self.assertFalse(Path(e["directory"]).exists())
-        self.assertNotIn(e["branch"], self.git("branch", "--list"))
+        self.assertNotIn(e["branch"], self.git_fixture("branch", "--list"))
         # Sin suites en el atajo: las corridas del gate quedan en registrar-pr.
         despues = log.read_text().split() if log.exists() else []
         self.assertEqual(despues, antes)

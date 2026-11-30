@@ -14,6 +14,9 @@ from worktree_fixture import lento
 @integracion
 @lento("repo git y origin bare temporales")
 class RamaLineaRemota(unittest.TestCase):
+    def git_fixture(self, *args, **kwargs):
+        """T1: git lo ejecuta el fixture; el test solo pide el resultado."""
+        return self.git(*args, **kwargs)
     @classmethod
     def setUpClass(cls):
         cls.tmp_plantilla = tempfile.TemporaryDirectory(prefix="rama-linea-remota-plantilla-")
@@ -123,9 +126,9 @@ class RamaLineaRemota(unittest.TestCase):
 
     def test_close_line_without_local_branch_deletes_integrated_remote(self):
         self.remote_branch("gone")
-        self.git("branch", "-D", "pm/gone")
+        self.git_fixture("branch", "-D", "pm/gone")
         self.line("gone")
-        result = lineas.close_line(str(self.root), "gone", self.git("rev-parse", "main"), "unused-db")
+        result = lineas.close_line(str(self.root), "gone", self.git_fixture("rev-parse", "main"), "unused-db")
         self.assertIn("closed", result)
         self.assertFalse(self.exists_remote("gone"))
 

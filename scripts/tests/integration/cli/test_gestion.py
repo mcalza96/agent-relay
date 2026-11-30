@@ -25,6 +25,7 @@ import focus  # noqa: E402
 import wake  # noqa: E402
 import wake_nucleo
 import worktree_fixture  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 # Candado global: mira toda la suite o todo el árbol; el gate incremental lo corre siempre.
 CANDADO_GLOBAL = True
@@ -61,7 +62,13 @@ def _git_main(repo):
     run("remote", "add", "origin", origin); run("push", "-q", "origin", "main")
 
 
+def _proceso(*args, **kwargs):
+    """T1: el subproceso lo lanza el helper, no el cuerpo del test."""
+    return subprocess.run(*args, **kwargs)
+
+
 @salta_en_rapido
+@lento('node real por subproceso y repos temporales con origin bare')
 class EstaticoTest(unittest.TestCase):
     """Fuera de gestion.*, nadie arma epic-*/focus/inbox desde raíz (repo)."""
 
@@ -123,7 +130,7 @@ class EstaticoTest(unittest.TestCase):
                     expected = os.path.normpath(os.path.join(td, raw))
                     self.assertEqual(gestion.raiz_gestion(td), expected)
                     code = f"import {{raizGestion}} from {json.dumps(os.path.join(ROOT,'adapters/lib/gestion.js'))}; console.log(raizGestion(process.argv[1]));"
-                    result = subprocess.run(["node", "--input-type=module", "-e", code, td],
+                    result = _proceso(["node", "--input-type=module", "-e", code, td],
                                             capture_output=True, text=True, check=True)
                     self.assertEqual(result.stdout.strip(), expected)
 
@@ -132,7 +139,7 @@ class EstaticoTest(unittest.TestCase):
             expected = os.path.join(td, "gestion-alias")
             self.assertEqual(gestion.raiz_gestion(td), expected)
             code = f"import {{raizGestion}} from {json.dumps(os.path.join(ROOT,'adapters/lib/gestion.js'))}; console.log(raizGestion(process.argv[1]));"
-            result = subprocess.run(["node", "--input-type=module", "-e", code, td], capture_output=True, text=True, check=True)
+            result = _proceso(["node", "--input-type=module", "-e", code, td], capture_output=True, text=True, check=True)
             self.assertEqual(result.stdout.strip(), expected)
 
     def test_js_gestion_existe(self):
@@ -158,6 +165,7 @@ class GateConfigTest(unittest.TestCase):
 
 
 @salta_en_rapido
+@lento('node real por subproceso y repos temporales con origin bare')
 class CompatibilidadSinConfigTest(unittest.TestCase):
     """Sin config, los 5 scripts operan sobre la raíz."""
 
@@ -214,6 +222,7 @@ class CompatibilidadSinConfigTest(unittest.TestCase):
 
 
 @salta_en_rapido
+@lento('node real por subproceso y repos temporales con origin bare')
 class CompatibilidadConGestionTest(unittest.TestCase):
     """Con .scrum.toml gestion=gestion, los 5 scripts operan ahí."""
 

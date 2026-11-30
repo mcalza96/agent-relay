@@ -181,6 +181,7 @@ def bloque_main_compatible(path: Path) -> bool:
 
 
 @salta_en_rapido
+@lento('importa y ejecuta todos los modulos en hijos aislados')
 class EntradaUnicaTest(unittest.TestCase):
     def test_sin_invocacion_directa_fuera_de_relay(self):
         restos = []
