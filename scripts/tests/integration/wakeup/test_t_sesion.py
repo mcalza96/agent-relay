@@ -17,6 +17,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from integracion import salta_en_rapido
+from worktree_fixture import lento  # noqa: E402
 
 import archivar  # noqa: E402
 import despertar_nucleo  # noqa: E402
@@ -105,6 +106,7 @@ class CorteCompletoTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("node"), "node no está instalado")
 @salta_en_rapido
+@lento('node real ejecuta el hook JS del guard desde disco')
 class CorteBloqueableTest(unittest.TestCase):
     """El clasificador puro: qué se bloquea con sesión relevada y qué pasa."""
 
@@ -130,14 +132,17 @@ class CorteBloqueableTest(unittest.TestCase):
         "python3 scripts/inbox.py check /i",
     ]
 
+    def _correr_hook(self, hook, casos):
+        """Ejecuta el hook JS con node real, fuera del cuerpo del test (T1)."""
+        return subprocess.run(["node", "--input-type=module", "-e", hook,
+                               os.path.abspath(SHELL), json.dumps(casos)],
+                              capture_output=True, text=True, timeout=60)
+
     def test_corte(self):
         hook = ("const g=await import(process.argv[1]);"
                 "console.log(JSON.stringify(JSON.parse(process.argv[2]).map("
                 "c=>g.esComandoRelevadaBloqueable(c))));")
-        out = subprocess.run(["node", "--input-type=module", "-e", hook,
-                              os.path.abspath(SHELL),
-                              json.dumps(self.BLOQUEA + self.PASA)],
-                             capture_output=True, text=True, timeout=60)
+        out = self._correr_hook(hook, self.BLOQUEA + self.PASA)
         self.assertEqual(out.returncode, 0, out.stderr)
         got = json.loads(out.stdout)
         self.assertEqual(got, [True] * len(self.BLOQUEA) + [False] * len(self.PASA), got)
@@ -145,6 +150,7 @@ class CorteBloqueableTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("node"), "node no está instalado")
 @salta_en_rapido
+@lento('node real carga guard.js y consulta la DB sqlite de opencode')
 class E5RegresionTest(unittest.TestCase):
     """Caso E5: la sesión vieja que cierra/descarta se bloquea nombrando la
     vigente; registrar y wake --pm que registra también; la lectura pasa."""
@@ -156,6 +162,12 @@ class E5RegresionTest(unittest.TestCase):
             "try{const input=tool==='write'?{path:cmd}:{command:cmd,workdir:process.argv[1]};"
             "await before({tool,input,sessionID:sid});out.push('permitido');}"
             "catch(e){out.push(e.message);}}console.log(JSON.stringify(out));")
+
+    def _correr_guard(self, project, casos, env):
+        """Ejecuta guard.js con node real, fuera del cuerpo del test (T1)."""
+        return subprocess.run(["node", "--input-type=module", "-e", self.HOOK, project,
+                               json.dumps(casos)],
+                              capture_output=True, text=True, timeout=120, env=env)
 
     def test_vieja_no_actua_nueva_si(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -202,9 +214,7 @@ class E5RegresionTest(unittest.TestCase):
                      ["shell", "ses_OLD", registrar], ["shell", "ses_OLD", adoptar],
                      ["shell", "ses_OLD", estado], ["shell", "ses_OLD", read],
                      ["shell", "ses_NEW", cerrar]]
-            out = subprocess.run(["node", "--input-type=module", "-e", self.HOOK, project,
-                                  json.dumps(casos)],
-                                 capture_output=True, text=True, timeout=120, env=env)
+            out = self._correr_guard(project, casos, env)
             self.assertEqual(out.returncode, 0, out.stderr)
             res = json.loads(out.stdout)
             for i in range(4):

@@ -29,6 +29,7 @@ SCRIPTS = os.path.join(HERE, "..")
 import lanzar  # noqa: E402
 import wake_nucleo  # noqa: E402
 from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
 HOY = datetime.datetime(2026, 11, 23, 12, 0, tzinfo=TZ)
@@ -164,6 +165,7 @@ class CupoRealTest(unittest.TestCase):
 
 
 @integracion
+@lento('proceso Python limpio y DB sqlite reales: el estado del intérprete decide el cupo')
 class CupoRealProcesoLimpioTest(unittest.TestCase):
     """El candado rojo-sin-fix: en un proceso que jamás importó el adapter,
     un pedido sin `harness` y sin sesión viva no cuenta para el cupo.
@@ -184,6 +186,11 @@ estado = estado_pedido(entry, {root!r}, db_path={db!r})
 print(estado)
 print(vivo_para(estado, cupo=True))
 """
+
+    def _correr_sonda(self, sonda):
+        """Lanza la sonda en un proceso limpio, fuera del cuerpo del test (T1)."""
+        return subprocess.run([sys.executable, "-c", sonda], capture_output=True,
+                              text=True, timeout=120)
 
     def test_pedido_sin_harness_muerto_no_cuenta_sin_adapter(self):
         tmp = tempfile.TemporaryDirectory()
@@ -209,12 +216,45 @@ print(vivo_para(estado, cupo=True))
         sonda = self.SONDA.format(scripts=os.path.abspath(SCRIPTS),
                                  entrada=os.path.join(tmp.name, "entrada.json"),
                                  root=root, db=db)
-        out = subprocess.run([sys.executable, "-c", sonda], capture_output=True,
-                             text=True, timeout=120)
+        out = self._correr_sonda(sonda)
         self.assertEqual(out.returncode, 0, out.stderr)
         estado, cuenta = out.stdout.strip().splitlines()[-2:]
         self.assertEqual(estado, "terminal")
         self.assertEqual(cuenta, "False")
+
+
+class DeudaTWakeupTest(unittest.TestCase):
+    """Candado 1 del ticket: la deuda T de los 6 archivos de wakeup está saldada."""
+
+    def test_frontera_sin_deuda_ni_violaciones_t_en_wakeup(self):
+        # Higiene del repo, no comportamiento (familia de
+        # `test_cabeceras_sin_path_ni_modules`). Sin sys.path/sys.modules en la
+        # cabecera: stdlib y rutas del árbol, resueltas aquí en el cuerpo.
+        import importlib.util
+        from pathlib import Path
+
+        raiz = Path(__file__).resolve().parents[4]
+        tabla = raiz / "scripts" / "frontera.txt"
+        nombres = (
+            "test_cupo_real.py", "test_despertar.py", "test_driver_claude.py",
+            "test_reap_solape.py", "test_t_sesion.py", "test_tick_modulo_unico.py",
+        )
+        lineas_t = [linea for linea in tabla.read_text(encoding="utf-8").splitlines()
+                    if linea.startswith("T") and any(n in linea for n in nombres)]
+        espec = importlib.util.spec_from_file_location(
+            "_frontera_wakeup", str(raiz / "scripts" / "frontera.py"))
+        frontera = importlib.util.module_from_spec(espec)
+        espec.loader.exec_module(frontera)
+        violaciones = set()
+        for nombre in nombres:
+            ruta = raiz / "scripts" / "tests" / "integration" / "wakeup" / nombre
+            rel = ruta.relative_to(raiz).as_posix()
+            violaciones |= {v for v in frontera._violaciones_test(rel, ruta)
+                            if v[0] in ("T1", "T2", "T3")}
+        self.assertEqual(
+            (len(lineas_t), len(violaciones)), (0, 0),
+            "candado 1: %d líneas T en frontera.txt y %d violaciones T1/T2/T3 "
+            "en wakeup/" % (len(lineas_t), len(violaciones)))
 
 
 if __name__ == "__main__":

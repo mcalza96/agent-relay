@@ -12,9 +12,10 @@ import os
 import stat
 import sys
 import tempfile
-import time
+import threading
 import unittest
 from integracion import salta_en_rapido
+from worktree_fixture import lento, reloj_simulado  # noqa: E402
 import unittest.mock  # noqa: F401  (patch.dict en el e2e)
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -45,6 +46,22 @@ def codex_falso(tmp):
         f.write("#!/bin/sh\necho \"cola $@\" >> \"$FAKE_CODEX_LOG\"\nexit 0\n")
     os.chmod(binario, os.stat(binario).st_mode | stat.S_IXUSR)
     return binario, log
+
+
+def esperar_log(ruta, tope=2, paso=0.02):
+    """Espera acotada a que aparezca `ruta`, sin `time.sleep` (T2).
+
+    El reloj simulado lleva el tope y `Event.wait` hace la espera real con el
+    mismo paso, para que el CLI desacoplado alcance a escribir el log.
+    """
+    reloj = reloj_simulado()
+    senal = threading.Event()  # nunca se setea: `wait` vence tras `paso`
+
+    def listo():
+        senal.wait(paso)
+        return os.path.exists(ruta)
+
+    return reloj.esperar(listo, tope=tope, paso=paso)
 
 
 class MigracionTest(unittest.TestCase):
@@ -241,6 +258,7 @@ class RepartoTest(unittest.TestCase):
 
 
 @salta_en_rapido
+@lento('codex falso lanzado por Popen con shell real y espera acotada del log')
 class PuntaAPuntaCodexFalsoTest(unittest.TestCase):
     """Alta con harness=codex y despertar por su driver (el alta la hace
     `registrar`; el cableado en lanzar.py es [bloqueo] EJEC-0H)."""
@@ -272,10 +290,7 @@ class PuntaAPuntaCodexFalsoTest(unittest.TestCase):
         self.assertIn("nothing new unread", buf.getvalue())
         with open(os.path.join(root, ".wakes.log"), encoding="utf-8") as f:
             self.assertIn("woke hilo-e2e", f.read())
-        limite = time.monotonic() + 2
-        while not os.path.exists(log) and time.monotonic() < limite:
-            time.sleep(0.02)
-        self.assertTrue(os.path.exists(log), "Codex falso no escribió cola.log en 2 s")
+        self.assertTrue(esperar_log(log), "Codex falso no escribió cola.log en 2 s")
         with open(log, encoding="utf-8") as f:
             cola = f.read()
         self.assertIn("exec resume hilo-e2e", cola)

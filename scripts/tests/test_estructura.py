@@ -192,6 +192,33 @@ class Capas(unittest.TestCase):
         self.assertEqual(capas.crece(base, head), [], "capas.txt no puede ganar entradas")
 
 
+class CorteDream(unittest.TestCase):
+    """ESTRUCTURA-CORTE-DREAM: candado estructural del corte de `observe/dream.py`.
+
+    No mira la salida de ningún comando: solo la forma del árbol. Sobre la base
+    sin el corte (fachada de más de 1000 líneas y sin `dream_parts/`) falla por
+    aserción; con el corte aplicado pasa.
+    """
+
+    MODULOS = ("cycle", "dispatch", "effect", "pmpo", "recalc", "state", "thresholds")
+
+    def test_fachada_bajo_tope_y_siete_partes(self):
+        fachada = SCRIPTS / "observe" / "dream.py"
+        self.assertTrue(fachada.is_file(),
+                        f"{fachada.relative_to(REPO)}: falta la fachada")
+        lineas = len(fachada.read_text(encoding="utf-8").splitlines())
+        self.assertLessEqual(lineas, 1000,
+                             f"{fachada.relative_to(REPO)}: {lineas} líneas, tope 1000")
+
+        partes = SCRIPTS / "observe" / "dream_parts"
+        self.assertTrue(partes.is_dir(),
+                        f"{partes.relative_to(REPO)}: falta el paquete partido")
+        for modulo in self.MODULOS:
+            ruta = partes / f"{modulo}.py"
+            self.assertTrue(ruta.is_file(),
+                            f"{ruta.relative_to(REPO)}: falta el módulo del corte")
+
+
 class Puente(unittest.TestCase):
     def test_alias_es_el_mismo_modulo(self):
         with tempfile.TemporaryDirectory() as tmp:
