@@ -16,6 +16,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import inbox  # noqa: E402
 import lanzar  # noqa: E402
+import lanzables  # noqa: E402
 import pr_watch  # noqa: E402
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
@@ -139,7 +140,10 @@ class SolapeSinHistoriaTest(unittest.TestCase):
             llamadas.append(root)
             return original(root, lector=lector)
 
-        with mock.patch.object(pr_watch, "pedidos_vivos_por_linea", espia), \
+        # CORTE-CAPAS-BOARD: `lanzables` trae la primitiva de core.records, así
+        # que el doble se reapunta al nombre donde cada llamador la usa.
+        with mock.patch.object(lanzables, "pedidos_vivos_por_linea", espia), \
+                mock.patch.object(pr_watch, "pedidos_vivos_por_linea", espia), \
                 mock.patch.object(inbox, "_devs_corriendo", return_value={}):
             self.assertIsNone(self.motivos()["QQ-NUEVO"])
             pr_watch.lineas_quietas(self.root, HOY, None, [])

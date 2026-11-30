@@ -272,7 +272,7 @@ def _poda_recibos(repo: str, now: datetime.datetime, dry: bool) -> list[str]:
     recibo porque `estado_pedido` usa su existencia como atajo a terminal: sin
     ella, con el puerto caído el pedido daría `desconocido` y subiría el cupo.
     """
-    from dw.nucleo import FINAL, LANZAR_DIR
+    from core.records import FINAL, LANZAR_DIR  # CORTE-CAPAS-BOARD: lectura pura en capa 0
     import registros
 
     root = os.path.join(gestion.raiz_gestion(repo), "inbox")

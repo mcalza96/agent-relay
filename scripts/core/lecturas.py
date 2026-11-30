@@ -6,7 +6,11 @@ reexportan: una sola copia, sin cambio de comportamiento.
 """
 from __future__ import annotations
 
+import fnmatch
+import glob
+import json
 import os
+import re
 import subprocess
 
 import proyectos
@@ -79,3 +83,86 @@ def procesos_en_worktree(directorio: str, tabla=None) -> list[int]:
         except Exception:
             return []
     return _en_worktree(vistos, top)
+
+
+# CORTE-CAPAS-BOARD R8: la ventana de duraciones y los congelamientos bajan
+# aquí desde core.records para sacar ese archivo del tope R5. Una sola
+# definición, sin copias y sin cambio de comportamiento; records.py reexporta
+# los mismos nombres para que ningún llamador cambie.
+
+# Ventana de duraciones (antes `gate/boundary.py`).
+DURACIONES = "duraciones-tests.jsonl"
+VENTANA_TEST = 5
+
+def _ventana_por_id(datos: dict, ventana: int) -> dict:
+    """Últimas `ventana` entradas por clave: única definición de la ventana."""
+    return {k: v[-ventana:] for k, v in datos.items()}
+
+
+def indices_ventana_duraciones(lineas, ventana: int = VENTANA_TEST) -> set[int]:
+    """Índices de las últimas `ventana` líneas por id de un JSONL de duraciones."""
+    por_id: dict[str, list[int]] = {}
+    for i, linea in enumerate(lineas):
+        try:
+            id_test = json.loads(linea)["id"]
+        except (ValueError, KeyError, TypeError):
+            continue
+        if not isinstance(id_test, str):
+            continue
+        por_id.setdefault(id_test, []).append(i)
+    return {i for indices in _ventana_por_id(por_id, ventana).values()
+            for i in indices}
+
+
+# Congelamientos declarados en `decisiones/` (antes `worktree/freeze.py`).
+_CONGELA_RE = re.compile(r"(?im)^congela\s*:\s*(.+?)\s*$")
+_CONGELA_PARA_RE = re.compile(r"(?im)^congela-para\s*:\s*(.+?)\s*$")
+_CONGELA_DUENO_RE = re.compile(r"(?im)^congela-due[ñn]o\s*:\s*(.+?)\s*$")
+_CONGELA_ESTADO_RE = re.compile(r"(?im)^estado\s*:\s*(.+?)\s*$")
+
+
+def congelamientos(gestion_dir: str) -> list[tuple[str, list[str], set[str]]]:
+    """[(decisión, globs, exentos)] con congelamiento vigente."""
+    out = []
+    try:
+        rutas = sorted(glob.glob(os.path.join(gestion_dir, "decisiones", "*.md")))
+    except Exception:
+        return []
+    for ruta in rutas:
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                texto = f.read()
+        except OSError:
+            continue
+        m = _CONGELA_ESTADO_RE.search(texto)
+        estado = (m.group(1).strip().lower() if m else "")
+        if not (estado.startswith("vigente") or estado.startswith("temporal")):
+            continue
+        mc = _CONGELA_RE.search(texto)
+        if not mc:
+            continue
+        globs = [g for g in re.split(r"[,\s]+", mc.group(1).strip()) if g]
+        if not globs:
+            continue
+        exentos = set()
+        for rx in (_CONGELA_PARA_RE, _CONGELA_DUENO_RE):
+            me = rx.search(texto)
+            if me:
+                exentos.update(t for t in re.split(r"[,\s]+", me.group(1).strip()) if t)
+        out.append((os.path.basename(ruta), globs, exentos))
+    return out
+
+
+def congelado(gestion_dir: str, archivos, ticket: str) -> str | None:
+    """El congelamiento que `ticket` rompería al tocar `archivos`, o None."""
+    if not archivos or not ticket:
+        return None
+    for decision, globs, exentos in congelamientos(gestion_dir):
+        if ticket in exentos:
+            continue
+        for patron in globs:
+            for a in sorted(archivos):
+                if fnmatch.fnmatchcase(a, patron) or fnmatch.fnmatchcase(a.lstrip("./"), patron):
+                    return (f"la decisión {decision} congela `{patron}` "
+                            f"y {ticket} toca `{a}`")
+    return None
