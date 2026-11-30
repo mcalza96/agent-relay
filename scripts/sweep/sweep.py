@@ -21,6 +21,7 @@ import time
 
 from core import paths as _paths  # rutas del repo: sin __file__ propio tras el movimiento
 from core import reposo  # RELOJ-SIN-REPOSO: la única medida de tiempo despierto
+from messaging import reposo_macos  # RELOJ-SIN-REPOSO R3: adaptador del sistema, fuera del núcleo
 from core.lecturas import items_nuevos  # CORTE-CAPAS-MAILBOX: capa 0
 from core.records import VIVOS, launch_records, recibos  # LINEA-VIVA: capa 0
 
@@ -444,7 +445,7 @@ def _linea_con_pedido_vivo(root: str, name: str) -> bool:
         if datos.get("status") in VIVOS and (datos.get("linea") or por_id.get(pid)) == name:
             return True
     try:
-        corriendo = {t for ts in inbox._devs_corriendo(root).values() for t in ts}
+        corriendo = {t for ts in inbox.devs_corriendo(root).values() for t in ts}
     except Exception:
         return False
     return any(e.get("linea") == name and e.get("ticket") in corriendo
@@ -952,6 +953,7 @@ def barrer_fondo(casa: str | None = None) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     import barrido_maquina  # BARRIDO-MAQUINA: una pasada con cuota por proyecto
+    reposo_macos.instalar()  # RELOJ-SIN-REPOSO R3: fuente de reposo desde el arranque del barrido
     argv = sys.argv[1:] if argv is None else argv
     if "--fondo" in argv or (len(argv) == 2 and argv[0] == "--kick"):
         motivo = consumidor.negar_desde_dev("barrido", os.getcwd())

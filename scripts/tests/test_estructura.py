@@ -50,6 +50,7 @@ INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    ("core", "reposo"),  # RELOJ-SIN-REPOSO: reloj común de capa 0
                    ("core", "worktree_marker"), ("core", "adapters_dir"),  # CORTE-CAPAS-CORE
                    ("messaging", "unregistered"),  # CORTE-CAPAS-CORE
+                   ("messaging", "reposo_macos"),  # RELOJ-SIN-REPOSO R3: adaptador, fuera del núcleo
                    ("gate", "comando_rojo"),  # CORTE-CAPAS-CORE R3: fuera del núcleo
                    ("dist", "mover"), ("dist", "_mover_datos"), ("dist", "_retiro"),
                    ("launcher", "reservas")})  # LANZADOR-SIN-INCIERTO: nombre del ticket

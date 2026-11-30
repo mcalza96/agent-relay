@@ -22,7 +22,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 
 import gate_cola, proyectos, roles, destino_valido
-from messaging import unregistered  # CORTE-CAPAS-CORE: `sin_registro` vive con su único llamador
+from messaging import unregistered, reposo_macos  # CORTE-CAPAS-CORE / RELOJ-SIN-REPOSO R3: adaptador del sistema fuera del núcleo
 from core.records import sesiones  # CORTE-CAPAS-MAILBOX: registro de sesiones en capa 0
 from core.lecturas import alarma_servicio, items_nuevos, procesos_en_worktree  # CORTE-CAPAS-MAILBOX
 import ruteo
@@ -994,10 +994,8 @@ def _sin_barrido(root: str, gestion: str) -> list[str]:
 
 
 def _filas_status(gestion: str, lector=None) -> list[tuple[str, str, list[str]]]:
-    """[(epica, ticket, celdas)]; en el fondo vale la celda que él escribió.
-
-    `lector` es el memo del refresco: se lo pasa a la derivación para que el
-    predicado de vida no vuelva a abrir las mismas fuentes por cada fila.
+    """[(epica, ticket, celdas)]; `lector` es el memo del refresco que evita
+    reabrir las mismas fuentes por fila al derivar la vida.
     """
     import status  # noqa: E402  (perezoso: se importan entre sí)
     salida = []
@@ -1086,10 +1084,8 @@ def _vigilancia(root: str, gestion: str, today: datetime.datetime, estado: dict,
 
 
 def _devs_corriendo(root: str, db=None) -> dict:
-    """pm -> [tickets] con dev vivo: puerto ocupado o proceso en su worktree.
-
-    LINEA-QUIETA-DEV-VIVO: `inactiva` con el `run` vivo; la vida sale de `wake_nucleo`.
-    """
+    """pm -> [tickets] con dev vivo: puerto ocupado o proceso en su worktree;
+    LINEA-QUIETA-DEV-VIVO: la vida sale de `wake_nucleo`."""
     corriendo: dict = {}
     try:
         registros = launch_records(root)
@@ -1103,6 +1099,9 @@ def _devs_corriendo(root: str, db=None) -> dict:
                         and procesos_en_worktree(directorio))):
             corriendo.setdefault(e.get("pm") or "?", []).append(e.get("ticket") or "?")
     return corriendo
+
+
+devs_corriendo = _devs_corriendo  # pública: `sweep` la llama sin nombre privado
 
 
 def _enjambre(root: str, gestion: str, today: datetime.datetime, db=None, estado=None,
@@ -1595,6 +1594,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
             print("ok")
         elif args.cmd == "check":
+            reposo_macos.instalar()  # RELOJ-SIN-REPOSO R3: fuente de reposo desde el arranque del check
             flags = check(args.root, args.max_hours)
             lineas, mas = diagnostico(args.root)
             if not args.sin_barrido:
