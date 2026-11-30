@@ -99,8 +99,9 @@ class BloqueoAvisaPmTest(unittest.TestCase):
         self.assertEqual(len(bloqueados), 1)
         self.assertEqual(json.loads(bloqueados[0].read_text())["status"], "blocked")
         avisos = [m for m in inbox.messages(self.root, "PM-test")
-                  if m.unread and m.sender == "lanzador" and "[bloqueo]" in m.text]
+                  if m.unread and m.sender == "lanzador" and "[encargo]" in m.text]
         self.assertTrue(any("MSG-BLQ" in m.text for m in avisos), [m.text for m in avisos])
+        self.assertIn("{clase:tecnico}", avisos[0].text)
 
 
 if __name__ == "__main__":

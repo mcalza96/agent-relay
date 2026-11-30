@@ -568,7 +568,7 @@ def _launch_entry(root: str, entry: dict, binario: str | None, runner, db_path: 
                 entry.update(status="blocked", error=str(e))
                 inbox.write_request(entry["_path"], entry)
                 os.rename(entry["_path"], entry["_path"].removesuffix(".claim") + ".blocked")
-            _notify_launch_error(root, entry, f"preparación rechazada antes del CLI: {e}. Corrige y encola un pedido nuevo; revisa cualquier worktree conservado.")
+            _notify_launch_error(root, entry, f"preparación rechazada antes del CLI: {e}. Revisa cualquier worktree conservado.")
             return None
         if sid is None:
             # No hay prueba de que no haya empezado: conservar reserva y bloquear duplicados.
@@ -584,10 +584,10 @@ def _launch_entry(root: str, entry: dict, binario: str | None, runner, db_path: 
 
 
 def _notify_launch_error(root: str, entry: dict, msg: str) -> None:
-    try:
-        ruteo.enviar(root, "resultado", "lanzador", f"[bloqueo] {entry.get('ticket')}: {msg}", pm=entry.get("pm"), ticket=entry.get("ticket"))
-    except Exception:
-        pass
+    accion = entry.get("status") == "blocked"  # única fábrica para toda preparación rechazada
+    if accion: msg += f" Corrige y relanza con {relay.cita('inbox', 'lanzar', root, '--pm', str(entry.get('pm')), '--ticket', str(entry.get('ticket')), '--prompt', str(entry.get('prompt') or '<prompt>'), '--retry')}, o descarta con {relay.cita('dev_worktree', 'descartar', root, '--pedido', entry['id'], '--motivo', str(entry.get('error') or msg))}; revisa cualquier worktree conservado."
+    try: ruteo.enviar(root, "tecnico" if accion else "resultado", "lanzador", f"{'[encargo]' if accion else '[bloqueo]'} {entry.get('ticket')}: {msg}", pm=entry.get("pm"), ticket=entry.get("ticket"))
+    except Exception: pass
 
 
 def _reap_failed(root: str, db_path: str | None = None) -> None:
