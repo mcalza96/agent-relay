@@ -12,7 +12,9 @@ Say which files the dev must read first, and which ones it must **not** read (hi
 - `path/to/file.py`: only `<function>`, around lines ~120–180.
 - `path/to/test_file.py`: only the class `<TestX>`.
 - **New:** `path/to/test_new.py`.
-- **Out of scope:** everything else, in particular `<files the dev might be tempted to touch>`.
+- `## Files` is an estimate, not a closed list: touch whatever the task needs. Name every path
+  outside Files under `## Decisiones fuera del ticket`, with one line saying why; the PM compares
+  the diff with Files and with that section (step 5). Scope is judged by the criteria, not by Files.
 
 ## Tasks
 
@@ -52,7 +54,8 @@ In `reports/<ID>.md`:
 - the answer to T3;
 - the suites, with their command;
 - `## Decisiones fuera del ticket`: cada dependencia, compatibilidad o cambio de alcance que el
-  ticket no pidió, o «Ninguna». Sin esta sección `entregar` rechaza la entrega;
+  ticket no pidió, y cada ruta tocada fuera de Files con su línea de porqué, o «Ninguna». Sin esta
+  sección, o con rutas del diff no nombradas y fuera de Files, `entregar` rechaza la entrega;
 - `## Qué mirar con sesión`: rutas, viewport, tema y qué debe verse. No captures: el PO lo
   muestra al dueño en su localhost (`references/evidence.md`).
 
