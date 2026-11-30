@@ -46,6 +46,9 @@ from tick_plazo import _json_acotado  # noqa: E402,F401  (lo usa el adapter vía
 from dw.transicion import transicionar  # noqa: E402
 from dw import abrir_pr  # noqa: E402  # RETRY-MISMA-PR: rama de la PR en el lanzamiento
 from core.paths import TICK_LOCK, queue_dir as qdir_of  # noqa: E402 (COLA-RUTA-EN-CORE)
+# CORTE-CAPAS-CORE: recorte y topes bajaron a capa 0; mismo objeto, sin copia.
+from consumidor import (TICK_LOG_MAX_LINES, _TICK_LOG_TRIM_BYTES,
+                        recorta_log as _recorta_tick_log)  # noqa: E402
 
 # TICK-MODULO-UNICO: el núcleo se registra como `lanzar` para que cualquier
 # nombre de carga vea esta copia y no aparezca otra sin configurar.
@@ -66,9 +69,8 @@ def propio(project: str | None = None) -> str:
 # el plugin corre 1 tick cada 60 s (inbox.js), así que 2000 líneas ≈ 33 h de
 # historia, suficiente para depurar el incidente de ayer; aun con líneas de
 # 500 B el archivo no pasa de ~1 MB.
-TICK_LOG_MAX_LINES = 2000
-# Para no releer el archivo en cada tick: solo se cuenta cuando supera este tamaño.
-_TICK_LOG_TRIM_BYTES = 256 * 1024
+# TICK_LOG_MAX_LINES y `_TICK_LOG_TRIM_BYTES` viven en `core.consumer` junto
+# con el recorte; este módulo los reexporta para los tests y los dobles.
 
 # Plazo del ARRANQUE del CLI (_stream_run): si en 300 s no anuncia su sessionID,
 # se mata para no retener el turno. El drenador separado NO aplica este plazo:
@@ -829,27 +831,7 @@ def _tick_cupo_lleno(root: str, conteo: int, desconocidos: int) -> None:
         pass
 
 
-def _recorta_tick_log(path: str, tope: int = TICK_LOG_MAX_LINES) -> None:
-    """Recorta tick.log a las últimas `tope` líneas (best-effort:
-    dos ticks pueden recortar a la vez; perder una línea de este log de
-    depuración es aceptable, crecer sin cota no). `carga.py` reusa este
-    recorte con su propio tope: no copiarlo."""
-    try:
-        if os.path.getsize(path) <= _TICK_LOG_TRIM_BYTES:
-            return
-    except OSError:
-        return
-    try:
-        with open(path, encoding="utf-8") as f:
-            lineas = f.readlines()
-    except OSError:
-        return
-    if len(lineas) > tope:
-        try:
-            with open(path, "w", encoding="utf-8") as f:
-                f.writelines(lineas[-tope:])
-        except OSError:
-            pass
+
 
 
 def tick(root: str, project: str | None = None) -> str | None:

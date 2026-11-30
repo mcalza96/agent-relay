@@ -826,6 +826,11 @@ def retomar_pendientes(root: str) -> list[str]:
     return retomados
 
 
+# CORTE-CAPAS-CORE: invertimos la arista. El despertar se inscribe al cargar;
+# `core.consumer.asegurar` solo corre los ganchos best-effort inscritos.
+consumidor.al_asegurar(retomar_pendientes)
+
+
 def main(argv: list[str]) -> int:
     if argv[:1] == ["--reap"]:
         if len(argv) not in (2, 3) or (len(argv) == 3 and argv[2] != "--en-seco"):

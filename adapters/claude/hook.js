@@ -1,6 +1,7 @@
 // Hook PreToolUse de este harness: traduce el payload y delega en las reglas
 // compartidas; la política no se copia aquí (R2 en adapters/lib).
-import { aplicarReglasCompartidas, enforceStatusSoloStatuspy } from "../lib/shell_guard.js";
+import { aplicarReglasCompartidas, enforceStatusSoloStatuspy, logBloqueo } from "../lib/shell_guard.js";
+import { isLongCommand } from "../lib/reglas_shell.js";
 import { inboxRoot } from "../lib/gestion.js";
 
 function eventoDesdePayload(payload) {
@@ -23,6 +24,21 @@ function leerPayload(aplicar) {
 // El binario que lanza un PM se pasa como dato a la regla compartida.
 const BINARIO_PM = "opencode";
 
+// Segundo plano: el adapter solo traduce el evento; `isLongCommand` decide.
+// El tool_input se devuelve completo, sin el `workdir` que agregó la traducción.
+function _segundoPlano(payload) {
+  const e = eventoDesdePayload(payload);
+  if (!e || (e.tool !== "bash" && e.tool !== "shell")) return null;
+  const cmd = e.input.command || "";
+  if (e.input.run_in_background === true || /\bnohup\b/.test(cmd)) return null;
+  if (!isLongCommand(cmd, e.input.workdir || "", "claude", "claude")) return null;
+  logBloqueo(inboxRoot(e.input.workdir || ""), e.sessionID, cmd, "segundo-plano");
+  return { hookSpecificOutput: {
+    hookEventName: "PreToolUse", permissionDecision: "allow",
+    updatedInput: { ...(payload.tool_input || {}), run_in_background: true },
+  } };
+}
+
 export function crear() {
   const estado = () => leerPayload(payload => {
     const e = eventoDesdePayload(payload);
@@ -33,8 +49,10 @@ export function crear() {
     if (!e) return;
     const dir = payload.cwd || e.input.workdir || "";
     aplicarReglasCompartidas(inboxRoot(dir), e, dir, BINARIO_PM);
+    const salida = _segundoPlano(payload);
+    if (salida) console.log(JSON.stringify(salida));
   });
-  return { id: "scrum-kanban-agents.hook", traducir: eventoDesdePayload, estado, guard };
+  return { id: "scrum-kanban-agents.hook", traducir: eventoDesdePayload, estado, guard, segundoPlano: _segundoPlano };
 }
 
 export default crear();

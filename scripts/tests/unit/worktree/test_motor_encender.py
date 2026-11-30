@@ -38,12 +38,12 @@ class MotorEncenderTest(unittest.TestCase):
         self.assertIn(f"entrega sobre {SHA[:12]}: verde; el motor integra", texto)
         consulta.assert_called_once_with("/proj")
 
-    # 2. Sin motor el texto queda como hoy: fija el borde.
+    # 2. Sin motor el texto queda como hoy; la clase pasa a tecnico y el helper la quita.
     def test_sin_motor_el_aviso_sigue_igual(self):
         texto, consulta = self._avisar(encendido=False)
         self.assertEqual(
             texto,
-            f"[encargo] gate {ID} ok: entrega sobre {SHA[:12]}: integra y lanza el siguiente {{clase:resultado}}")
+            f"[encargo] gate {ID} ok: entrega sobre {SHA[:12]}: integra y lanza el siguiente")
         consulta.assert_called_once_with("/proj")
 
     # 3. El gate rojo no cambia ni consulta al motor.

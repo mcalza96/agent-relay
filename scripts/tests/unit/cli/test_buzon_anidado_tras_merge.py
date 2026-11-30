@@ -134,6 +134,7 @@ class BuzonAnidadoTest(Base):
         prompt = Path(self.temp.name) / "prompt.md"
         prompt.write_text("TO: dev T\n haz", encoding="utf-8")
         os.chdir(self.buzon)  # cwd del hijo del gate, donde se fabricaba el anidado
+        # CORTE-CAPAS-CORE: el dobla sigue al nombre a su casa nueva.
         with mock.patch.object(gestion, "en_suite", return_value=False), \
              mock.patch.object(despertar, "despertar", return_value=(0, "woke M-1")), \
              mock.patch.object(inbox.destino_valido, "validar", lambda root, to: None), \
@@ -141,7 +142,7 @@ class BuzonAnidadoTest(Base):
                                return_value=[(1, {"id": "R-1", "project": str(self.G),
                                                   "status": "open"}, "")]), \
              mock.patch.object(motor, "encendido", return_value=True), \
-             mock.patch.object(relay, "invoca_consumidor",
+             mock.patch.object(consumidor, "invoca_consumidor",
                                side_effect=lambda mod, *args: ["python3", "relay.py", mod, *args]), \
              mock.patch.object(consumidor.subprocess, "Popen", side_effect=popen):
             root = gate_cola._leer(str(self.G))[0]["root"]

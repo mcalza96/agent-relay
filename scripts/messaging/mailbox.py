@@ -22,6 +22,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 
 import gate_cola, proyectos, roles, destino_valido, messaging.resuelto as resuelto  # AVISO-OBSOLETO-SE-CIERRA
+from messaging import unregistered  # CORTE-CAPAS-CORE: `sin_registro` vive con su único llamador
 from core.records import sesiones  # CORTE-CAPAS-MAILBOX: registro de sesiones en capa 0
 from core.lecturas import alarma_servicio, items_nuevos, procesos_en_worktree  # CORTE-CAPAS-MAILBOX
 import ruteo
@@ -36,7 +37,6 @@ from core.paths import queue_dir  # COLA-RUTA-EN-CORE: la ruta de la cola es cap
 # lanzables de wake_nucleo.MAX_GLOBAL; CUPO_TOPE_DEV se borró de aquí y de allí.
 from lanzables import (_archivos_ticket, _deps_fila, _entregas_abiertas,
                        _lanzables_y_oportunidades_datos, _linea_ticket, exigir_sesion_pm, lanzables)
-
 try:
     import gestion  # type: ignore
 except ImportError:
@@ -1489,7 +1489,7 @@ def check(root: str, max_hours: float, today: datetime.datetime | None = None) -
             elif age > max_hours:
                 estado = "entregado sin ack hace" if entregados[m.id] else "unread for"
                 flags.append(f"{pm}: {m.id} from {m.sender} {estado} {age:.0f} h")
-    flags.extend(proyectos.sin_registro(root, today))
+    flags.extend(unregistered.sin_registro(root, today))
     flags.extend(alarma_servicio())
     return flags
 

@@ -47,6 +47,9 @@ CANDADO_GLOBAL = True
 INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    ("core", "layout"), ("core", "paths"), ("core", "main"),
                    ("core", "lecturas"),  # CORTE-CAPAS-MAILBOX
+                   ("core", "worktree_marker"), ("core", "adapters_dir"),  # CORTE-CAPAS-CORE
+                   ("messaging", "unregistered"),  # CORTE-CAPAS-CORE
+                   ("gate", "comando_rojo"),  # CORTE-CAPAS-CORE R3: fuera del núcleo
                    ("dist", "mover"), ("dist", "_mover_datos"), ("dist", "_retiro"),
                    ("launcher", "reservas"),  # LANZADOR-SIN-INCIERTO: nombre del ticket
                    ("messaging", "resuelto")})  # AVISO-OBSOLETO-SE-CIERRA: módulo nuevo
@@ -193,12 +196,33 @@ class Capas(unittest.TestCase):
     def test_deuda_exacta(self):
         actual = capas.deuda(SCRIPTS)
         guardada = capas.parse((SCRIPTS / "capas.txt").read_text(encoding="utf-8"))
-        self.assertEqual(len(actual), 51, "deuda tras CORTE-CAPAS-BOARD R5 debe ser 51 aristas")
+        self.assertEqual(len(actual), 43, "deuda tras CORTE-CAPAS-CORE debe ser 43 aristas")
         self.assertEqual(actual, guardada, "capas.txt debe ser exactamente la deuda medida")
         faltan, muertas = capas.violaciones(guardada, actual)
         self.assertEqual((faltan, muertas), ([], []))
         self.assertNotIn(("mailbox/mailbox", "launcher/launch", "ESTRUCTURA-BASE"), guardada,
                          "el buzón ya no importa al lanzador")
+
+    def test_familia_core_en_cero(self):
+        """CORTE-CAPAS-CORE: ninguna de las 8 aristas de esta familia vuelve al grafo.
+
+        Sobre main falla por aserción sobre el resultado medido (las 8 están),
+        no por excepción ni error de import: es el rojo determinista del corte.
+        """
+        deuda = capas.deuda(SCRIPTS)
+        cortadas = (
+            ("core/consumer", "launcher/launch"),      # 1 recorta_log
+            ("core/consumer", "wakeup/wake"),          # 2 al_asegurar
+            ("core/receipt_contract", "gate/runner"),  # 3 comando_rojo + ui
+            ("core/config", "worktree/state"),         # 4 metadata
+            ("core/projects", "cli/relay"),            # 5 invoca_consumidor
+            ("core/projects", "dist/install"),         # 6 skill_dir
+            ("core/projects", "messaging/mailbox"),    # 7 sin_registro
+            ("core/roles", "harness/__init__"),        # 8 adaptadores
+        )
+        for origen, destino in cortadas:
+            self.assertNotIn((origen, destino, "ESTRUCTURA-BASE"), deuda,
+                             f"{origen} → {destino} volvió al grafo")
 
     def test_familia_mailbox_en_cero(self):
         """R3: verificamos solo las aristas cortadas de verdad (core/records + core/lecturas).
@@ -606,7 +630,8 @@ class Entradas(unittest.TestCase):
             with (mock.patch.dict(os.environ, {"SCRUM_SKILL": str(skill)}),
                   mock.patch.object(_paths, "SCRIPTS", fuente.parent)):
                 import install
-                with mock.patch.object(install, "skill_dir", return_value=skill):
+                # CORTE-CAPAS-CORE: `proyectos` ya toma `core.paths.skill_dir`.
+                with mock.patch.object(_paths, "skill_dir", return_value=skill):
                     destino = proyectos.instala_fondo(
                         agentes=str(agentes), ejecuta=lambda argv: None, casa=str(casa))
             datos = plistlib.loads(Path(destino).read_bytes())
