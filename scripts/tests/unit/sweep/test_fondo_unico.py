@@ -14,7 +14,6 @@ import os
 import sys
 import tempfile
 import threading
-import time
 import unittest
 from unittest import mock
 
@@ -23,6 +22,7 @@ import barrido  # noqa: E402
 import gate_cola  # noqa: E402
 import proyectos  # noqa: E402
 import umbrales  # noqa: E402
+from worktree_fixture import reloj_simulado  # noqa: E402
 
 
 
@@ -307,13 +307,16 @@ class DrenajeGateFondoTest(unittest.TestCase):
         pico = [0]
         activos = [0]
         cerrojo = threading.Lock()
+        reloj = reloj_simulado()
+        barrera = threading.Barrier(2)  # pico real sin dormir: los dos workers coinciden
 
         def falso(pedido):
             with cerrojo:
                 activos[0] += 1
                 pico[0] = max(pico[0], activos[0])
             try:
-                time.sleep(0.02)
+                barrera.wait(timeout=5)
+                reloj.dormir(0.02)
                 return "ok", ""
             finally:
                 with cerrojo:
