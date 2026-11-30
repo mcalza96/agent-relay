@@ -563,18 +563,18 @@ def _asegurar_paths(ctx):
         ctx.plan.ediciones.append(Edicion(ctx.ruta, importe.lineno, "M5", "",
                                           agregar, inicio, inicio))
         return
-    primero = None
-    for nodo in ctx.arbol.body:
-        if nodo is ctx.arbol.body[0] and isinstance(nodo, ast.Expr) \
-                and isinstance(nodo.value, ast.Constant) and isinstance(nodo.value.value, str):
-            continue
-        if isinstance(nodo, ast.ImportFrom) and nodo.module == "__future__":
-            continue
-        primero = nodo
-        break
-    inicio = ctx.offs[primero.lineno - 1] if primero else len(ctx.texto)
-    ctx.plan.ediciones.append(Edicion(ctx.ruta, primero.lineno if primero else 1, "M5",
-                                      "", "from core import paths as _paths\n", inicio, inicio))
+    # Sin `from core import`: reutiliza una línea `import ...` que ya exista. Sumar
+    # una línea cambiaría el tope de gate_cola.py, que decide el dueño (no el PO).
+    llano = next((n for n in ctx.arbol.body if isinstance(n, ast.Import)), None)
+    if llano is not None:
+        seg = _segmento(ctx.texto, llano)
+        final = ctx.offset(llano) + seg.find("#") if "#" in seg \
+            else ctx.offset(llano) + len(seg)
+        ctx.plan.ediciones.append(Edicion(ctx.ruta, llano.lineno, "M5", "",
+                                          ", core.paths as _paths", final, final))
+        return
+    ctx.plan.pendientes.append(Hallazgo(ctx.ruta, 1, "M5",
+                                        "sin línea de import que reutilizar"))
 
 def _bindings(arbol, tabla, es_dw):
     encontradas = {}

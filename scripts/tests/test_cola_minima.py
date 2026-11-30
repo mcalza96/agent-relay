@@ -23,9 +23,7 @@ ELIMINADOS = frozenset({
 })
 # `gate_cola.py` pasó de 790 a este tope (677); lo vivo (drenador, hijo, avisos, medición de
 # recursos, guard SUITE-UNA-VEZ, entrada del merge) no baja de ahí sin otro paso.
-# ESTRUCTURA-MOVER-SCRIPT-R2: el PO autoriza 678 por la línea que M5 agrega con
-# `from core import paths as _paths` al mover el módulo (no hay import de core previo).
-TOPE_LINEAS = 678
+TOPE_LINEAS = 677
 
 
 def _nombres(arbol: ast.AST):

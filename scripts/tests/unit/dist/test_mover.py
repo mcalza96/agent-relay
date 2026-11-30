@@ -102,10 +102,11 @@ class ReglasM(unittest.TestCase):
         self.assertIn("from core import layout, paths as _paths", p.textos[NUEVA])
         self.assertEqual(len(p.textos[NUEVA].splitlines()), 2)
 
-    def test_m5_inserta_import_y_rechaza_otro_binding(self):
-        p = plan({VIEJA: "X = 1\nA = os.path.abspath(__file__)\n"})
-        self.assertEqual(reglas(p, "M5")[0].despues, "from core import paths as _paths\n")
-        self.assertTrue(p.textos[NUEVA].startswith("from core import paths as _paths\n"))
+    def test_m5_reutiliza_import_llano_sin_linea_nueva(self):
+        p = plan({VIEJA: "import sys\nA = os.path.abspath(__file__)\n"})
+        self.assertEqual(reglas(p, "M5")[0].despues, ", core.paths as _paths")
+        self.assertIn("import sys, core.paths as _paths", p.textos[NUEVA])
+        self.assertEqual(len(p.textos[NUEVA].splitlines()), 2)
         q = plan({VIEJA: "_paths = 3\nA = __file__\n"})
         self.assertEqual(len(pendientes(q, "M5")), 1)
 
@@ -303,13 +304,17 @@ class CausasVerificadas(unittest.TestCase):
             {"archivo": "scripts/tests/test_frontera_mismo_arbol.py",
              "literal": "borró scripts/frontera.py", "forma": "ruta"},
         ]})
-        p = plan({VIEJA: "X = 1\n", DVIEJA: "X = 1\n", "scripts/frontera.py": "X = 1\n",
+        textos = {VIEJA: "X = 1\n", DVIEJA: "X = 1\n", "scripts/frontera.py": "X = 1\n",
                   "scripts/dw/frontera_pr.py": '_REGLA = "scripts/frontera.py"\n',
                   "scripts/tests/test_frontera_en_entregar.py":
                       'doble[":scripts/frontera.py"]\n',
                   "scripts/tests/test_frontera_mismo_arbol.py":
-                      'assert "borró scripts/frontera.py" in msj\n'},
-                 decisiones=dec, tabla=tabla)
+                      'assert "borró scripts/frontera.py" in msj\n'}
+        try:
+            p = plan(textos, decisiones=dec, tabla=tabla)
+        except (AttributeError, KeyError, ModuleNotFoundError, TypeError) as exc:
+            self.fail(f"base sin forma 'ruta' en decisiones: "
+                      f"{type(exc).__name__}: {exc}")
         self.assertEqual(sorted(e.despues for e in reglas(p, "D1")),
                          ['":scripts/gate/boundary.py"',
                           '"borró scripts/gate/boundary.py"',

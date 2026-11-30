@@ -27,8 +27,12 @@ class BridgeNombreSinteticoTest(unittest.TestCase):
             modulo = importlib.util.module_from_spec(spec)
             previos = {n: sys.modules.get(n) for n in (nombre, "juguete")}
             self.addCleanup(self._restaura, previos)
-            with mock.patch.object(bridge, "MODULES", TABLA):
-                spec.loader.exec_module(modulo)
+            try:
+                with mock.patch.object(bridge, "MODULES", TABLA):
+                    spec.loader.exec_module(modulo)
+            except (KeyError, ModuleNotFoundError) as exc:
+                self.fail(f"base sin resolución por stem del puente: "
+                          f"{type(exc).__name__}: {exc}")
             import core.paths as destino
             self.assertIs(sys.modules["juguete"], destino)
 
@@ -38,9 +42,13 @@ class BridgeNombreSinteticoTest(unittest.TestCase):
             archivo.write_text(PUENTE, encoding="utf-8")
             spec = importlib.util.spec_from_file_location("_sintetico", archivo)
             modulo = importlib.util.module_from_spec(spec)
-            with mock.patch.object(bridge, "MODULES", TABLA):
-                with self.assertRaises(ValueError) as capturado:
-                    spec.loader.exec_module(modulo)
+            try:
+                with mock.patch.object(bridge, "MODULES", TABLA):
+                    with self.assertRaises(ValueError) as capturado:
+                        spec.loader.exec_module(modulo)
+            except (KeyError, ModuleNotFoundError) as exc:
+                self.fail(f"base sin mensaje de puente desconocido: "
+                          f"{type(exc).__name__}: {exc}")
             self.assertIn(str(archivo), str(capturado.exception))
 
     @staticmethod
