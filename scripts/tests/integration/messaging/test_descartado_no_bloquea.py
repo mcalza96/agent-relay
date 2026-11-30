@@ -15,6 +15,7 @@ from integracion import integracion
 
 
 import inbox  # noqa: E402
+import messaging.identity as identity  # noqa: E402
 import worktree_fixture  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
@@ -41,7 +42,7 @@ class DescartadoNoBloqueaTest(unittest.TestCase):
             f.write("TO: dev CAL-99\nhola")
 
     def lanzar(self):
-        with mock.patch.object(inbox, "_estado_puerto", return_value="ocupada"):
+        with mock.patch.object(identity, "estado_puerto", return_value="ocupada"):
             return inbox.lanzar(self.root, "PM-calidad", "CAL-99", self.prompt,
                                 project=self.project)
 

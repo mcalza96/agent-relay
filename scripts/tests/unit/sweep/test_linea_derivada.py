@@ -18,6 +18,7 @@ import inbox  # noqa: E402
 import lanzables  # noqa: E402
 import motor  # noqa: E402
 import preview_process  # noqa: E402
+from messaging import opportunities  # noqa: E402 -- dueño de _linea_en_main tras R6
 from dw import lineas as dw_lineas, nucleo  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
@@ -54,7 +55,12 @@ class LineaDerivadaTest(unittest.TestCase):
 
     def estado(self, en_main):
         """Devuelve (líneas abiertas, filas) para un head dentro/fuera de main."""
-        with patch.object(inbox, "_linea_en_main", return_value="a" * 40 if en_main else None), \
+        cabeza = "a" * 40 if en_main else None
+        # Tras R6 el predicado tiene dos despachos: `_lineas_abiertas` lo resuelve
+        # en `opportunities`; el memo de `dw.estado` que usa `lanzables` lo resuelve
+        # en la fachada `inbox`. El mismo head debe morder en los dos.
+        with patch.object(opportunities, "_linea_en_main", return_value=cabeza), \
+             patch.object(inbox, "_linea_en_main", return_value=cabeza), \
              patch.object(lanzables, "_diff_linea", return_value={"scripts/a.py"}):
             return inbox._lineas_abiertas(str(self.root)), lanzables.lanzables(str(self.gestion))
 
