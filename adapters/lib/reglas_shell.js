@@ -62,12 +62,8 @@ function segmentoVacio(words) {
   return false;
 }
 
-// ESPERA-SIN-TURNOS (2026-11-23): las sesiones principales llenaban la espera del
-// comando en segundo plano con turnos vacíos (~19 por sesión: `true`, `echo ok`,
-// `date`). El aviso del runtime sí llega solo en un turno nuevo, así que el
-// chokepoint es el guard: un comando vacío se rechaza y el agente termina su
-// turno en vez de sondear. Todo lo que expande variables, redirige o consume
-// otra cosa sigue pasando.
+// ESPERA-SIN-TURNOS: el turno vacío se rechaza para que el agente no sondee;
+// lo que expande variables, redirige o consume otra cosa sigue pasando.
 export function isEsperaVaciaBlocked(cmd) {
   const segs = shellSegments(cmd.split("<<")[0]).filter(s => s.length);
   if (!segs.length) return { blocked: false };
@@ -368,7 +364,6 @@ export function isSubagentRolBlocked(tool, input, herramienta = "") {
   return ROL_SUBAGENTE.test((input && input.description) || "");
 }
 
-// Reglas de shell con salida al log: las mismas que antes vivían en el guard.
 export function enforceGit(root, event, projectDir) {
   const command = event?.input?.command || "";
   const sessionID = event?.sessionID || "unknown";
@@ -460,9 +455,14 @@ export function enforceServidor(root, event, projectDir) {
   if (todos.length >= TOPE_SERVIDORES) {
     const lista = todos.map(v => `puerto ${v.port} pid ${v.pid} en ${v.cwd}`).join("; ");
     const relayPy = fileURLToPath(new URL("../../scripts/relay.py", import.meta.url));
-    const DETENER = relayCmdPara(projectDir, relayPy, "dev_worktree", "detener-preview",
-      "<inbox>", "--pid", "<PID>", "--puerto", "<PUERTO>",
-      "--por", "<tu buzón>", "--motivo", "<por qué lo bajas>").join(" ");
+    let DETENER;
+    try {
+      DETENER = relayCmdPara(projectDir, relayPy, "dev_worktree", "detener-preview",
+        "<inbox>", "--pid", "<PID>", "--puerto", "<PUERTO>",
+        "--por", "<tu buzón>", "--motivo", "<por qué lo bajas>").join(" ");
+    } catch (e) {
+      DETENER = `(relay roto: ${e && e.message ? e.message : e}; revisa relay en .scrum.toml)`;
+    }
     logBloqueo(root, sessionID, command, "tope-servidores", lista);
     throw new Error(`bloqueado: tope-servidores. Ya hay ${todos.length} servidores next en la máquina ` +
       `(tope ${TOPE_SERVIDORES}): ${lista}. Reutiliza uno de tu worktree o baja uno que ya no se use con ` +
