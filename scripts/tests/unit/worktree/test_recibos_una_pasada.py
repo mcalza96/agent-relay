@@ -117,8 +117,10 @@ class RecibosUnaPasadaTest(unittest.TestCase):
     @contextlib.contextmanager
     def _solo_lector_de_recibos(self):
         """Aísla el lector bajo prueba: cupo y solape no leen el log."""
-        with (mock.patch("wake_nucleo.puede_lanzar", return_value=(True, None)),
-              mock.patch("pr_watch.pedidos_vivos_por_linea", return_value={})):
+        # CORTE-CAPAS-BOARD: `lanzables` trae ambas primitivas de core.records;
+        # los dobles se reapuntan a los nombres que usa el llamador bajo prueba.
+        with (mock.patch.object(lanzables, "puede_lanzar", return_value=(True, None)),
+              mock.patch.object(lanzables, "pedidos_vivos_por_linea", return_value={})):
             yield
 
     @contextlib.contextmanager

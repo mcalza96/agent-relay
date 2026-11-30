@@ -27,13 +27,15 @@ from pathlib import Path
 # en sys.path (igual que hace relay.py). La tabla única está en ese árbol.
 sys.path.insert(0, str(_paths.SCRIPTS))
 from core.layout import LAYERS, MODULES  # tabla única (ESTRUCTURA-BASE)
+from core.records import (DURACIONES, VENTANA_TEST, _NUMERICAS, _ventana_por_id,  # CORTE-CAPAS-BOARD: capa 0
+                          indices_ventana_duraciones, parse_deuda)
 from dw import contrato, fallos  # lector único de tiempos y contrato del gate
 
 TOPE_NUCLEO = 1000
 TOPE_ADAPTER = 600
 # TESTS-TRINQUETE: el método de tests se cumple solo. Mismo motor, reglas T.
 TOPE_TEST_MS = 10          # decidido por el dueño 2026-11-24 00:1x
-VENTANA_TEST = 5           # mediana de las últimas 5 corridas
+# VENTANA_TEST y la ventana de duraciones viven en core.records (CORTE-CAPAS-BOARD).
 # R3 (M-1466): el tope y el conjunto versionado se mueven tal cual desde
 # test_harness_tope.py, que se borra; test_tope_al_mergear solo cambia el import.
 TOPE = TOPE_NUCLEO
@@ -49,7 +51,6 @@ def _ruta_nueva(clave: str) -> str:
 
 CAPAS_NUCLEO = frozenset({"", "dw", "hooks"}) | frozenset(LAYERS)
 IDENT = frozenset({"id", "name", "attr", "arg", "module"})
-_DEUDA_RE = re.compile(r"^(R[0-6]|R7|T[1-4])\s+(\S+)\s+#\s*(\S+)\s*$")
 
 # Enseñar en el rechazo: el mensaje dice qué usar y dónde está (alcance 4).
 # Una sola fuente: `conciliar` agrega esto al detalle de la violación sin deuda,
@@ -87,7 +88,7 @@ _TOKEN = re.compile(r"[^\W_]+")  # palabra = letras/dígitos; '_' y puntuación 
 _LANZAR = re.compile(r"\.lanzar(?![\w(])")
 LECTORES_LANZAR = frozenset({"scripts/core/paths.py", "scripts/lanzar.py"}) | frozenset(
     _ruta_nueva(c) for c in ("lanzar",))
-_NUMERICAS = frozenset({"R5", "R7"})  # deuda con conteo que solo puede achicar
+# `_NUMERICAS` se reexporta desde core.records (CORTE-CAPAS-BOARD).
 
 
 def _rel(path: Path, raiz: Path) -> str:
@@ -497,36 +498,8 @@ def violaciones(raiz: Path | str) -> set[tuple[str, str, str]]:
     return halladas
 
 
-def parse_deuda(texto: str | None) -> dict[tuple[str, str, str], str]:
-    """ clave (regla, ruta, detalle) -> ticket; comments y vacías fuera.
-
-    Las reglas R usan `ruta:detalle`; las T usan `ruta::Clase.test` para que el
-    nombre del test (con puntos) no se confunda con el detalle de una regla R.
-    """
-    deuda = {}
-    for linea in (texto or "").splitlines():
-        linea = linea.strip()
-        if not linea or linea.startswith("#"):
-            continue
-        m = _DEUDA_RE.match(linea)
-        if not m:
-            raise ValueError(f"entrada no reconocida en frontera.txt: {linea!r}")
-        regla, ruta_detalle, ticket = m.groups()
-        sep = "::" if regla.startswith("T") else ":"
-        ruta, _, detalle = ruta_detalle.partition(sep)
-        deuda[(regla, ruta, detalle)] = ticket
-    # Dos topes distintos para la misma ruta no son conjuntos: `_cubre` usa
-    # `any` y dejaría pasar el más laxo. Falla cerrado en el lector único.
-    topes: dict[tuple[str, str], str] = {}
-    for regla, ruta, detalle in deuda:
-        if regla not in _NUMERICAS:
-            continue
-        clave = (regla, ruta)
-        if clave in topes and topes[clave] != detalle:
-            raise ValueError(f"dos topes para {regla} {ruta}: "
-                             f"{topes[clave]} y {detalle} en frontera.txt")
-        topes[clave] = detalle
-    return deuda
+# `parse_deuda` se reexporta desde core.records (CORTE-CAPAS-BOARD): el parseo
+# de `frontera.txt` es una lectura pura y no necesita la capa del gate.
 
 
 def formatear_deuda(deuda: dict[tuple[str, str, str], str]) -> str:
@@ -603,7 +576,7 @@ def conciliar(deuda: dict[tuple[str, str, str], str],
 # --- T4: tope de tiempo. El gate SOLO guarda la duración; la regla la lee aquí.
 # TESTS-TRINQUETE: hermana de `gates.jsonl`; el gate la escribe y T4 la lee.
 # El puente vive aquí (no en gate.py) para que el tope del gate no crezca.
-DURACIONES = "duraciones-tests.jsonl"
+# DURACIONES se reexporta desde core.records (CORTE-CAPAS-BOARD).
 
 
 def mediana(valores) -> float | None:
@@ -616,29 +589,8 @@ def mediana(valores) -> float | None:
             (orden[mitad - 1] + orden[mitad]) / 2)
 
 
-def _ventana_por_id(datos: dict, ventana: int) -> dict:
-    """Últimas `ventana` entradas por clave: única definición de la ventana."""
-    return {k: v[-ventana:] for k, v in datos.items()}
-
-
-def indices_ventana_duraciones(lineas, ventana: int = VENTANA_TEST) -> set[int]:
-    """Índices de las últimas `ventana` líneas por id de un JSONL de duraciones.
-
-    La misma ventana que `historial_duraciones`, sobre líneas crudas: el
-    recorte descarta lo que el tope por test nunca mira. Una línea sin `id`
-    legible no es corrida de ningún test y también se descarta.
-    """
-    por_id: dict[str, list[int]] = {}
-    for i, linea in enumerate(lineas):
-        try:
-            id_test = json.loads(linea)["id"]
-        except (ValueError, KeyError, TypeError):
-            continue
-        if not isinstance(id_test, str):
-            continue
-        por_id.setdefault(id_test, []).append(i)
-    return {i for indices in _ventana_por_id(por_id, ventana).values()
-            for i in indices}
+# `_ventana_por_id` e `indices_ventana_duraciones` se reexportan desde
+# core.records (CORTE-CAPAS-BOARD): misma definición, sin copia.
 
 
 def historial_duraciones(ruta: Path | str | None, ventana: int = VENTANA_TEST) -> dict:

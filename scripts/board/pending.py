@@ -20,7 +20,7 @@ import threading
 
 import al_dueno
 import focus
-import gate_cola
+from core.records import GATE_VIVOS, gate_leer, gate_orden  # CORTE-CAPAS-BOARD: capa 0
 import inbox
 import lanzables
 import roles
@@ -181,11 +181,11 @@ def _cola_gates(gestion: str | None, today: datetime.datetime) -> list[str]:
     if not gestion:
         return ["cola-gates: sin gestión"]
     try:
-        pedidos = gate_cola._leer(gestion)
+        pedidos = gate_leer(gestion)
     except Exception as exc:
         return [f"cola-gates: sin lectura ({exc})"]
-    vivos = sorted((p for p in pedidos if p.get("estado") in gate_cola.VIVOS),
-                   key=gate_cola._orden)
+    vivos = sorted((p for p in pedidos if p.get("estado") in GATE_VIVOS),
+                   key=gate_orden)
     if not vivos:
         return ["cola-gates: vacia"]
     espera_n = sum(1 for p in vivos if p.get("estado") == "encolado")

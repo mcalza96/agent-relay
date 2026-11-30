@@ -21,6 +21,7 @@ import umbrales
 from dw.nucleo import FINAL, Espera, fallo, recibos as leer_recibos
 from dw.transicion import escribir_estado
 import cierre_pr  # noqa: E402
+from core.records import pedidos_vivos_por_linea  # CORTE-CAPAS-BOARD: capa 0, identidad única
 
 REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*")
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -285,28 +286,7 @@ def _minutos_iso(texto: str, today: datetime.datetime) -> float | None:
     return (today - momento).total_seconds() / umbrales.SEG_POR_MIN
 
 
-def pedidos_vivos_por_linea(root: str) -> dict[str, list[dict]]:
-    """Única unión `launch_records` × línea; el motor decide si el pedido vive.
-
-    La comparten `lanzables` (solape de Files) y `lineas_quietas`: un nombre
-    reabierto no hereda pedidos muertos (SOLAPE-SIN-HISTORIA). La existencia
-    del worktree NO da vida (PEDIDO-VIVO-UNICO).
-    """
-    from dw import estado as motor  # perezoso: dw.estado no importa pr_watch
-    from wake_nucleo import estado_pedido, vivo_para  # perezoso: ya preguntan al motor
-    por_linea: dict[str, list[dict]] = {}
-    for entry in inbox.launch_records(root):
-        nombre = entry.get("linea")
-        if not nombre:
-            continue
-        maquina = motor.estado(root, entry)
-        if maquina in motor.TERMINALES:
-            continue
-        # El recibo lo decide el motor; sin recibo rige el mismo predicado del
-        # cupo de siempre: vivo_para(estado_pedido(entry, root), cupo=True).
-        if maquina in motor.CON_RECIBO or vivo_para(estado_pedido(entry, root), cupo=True):
-            por_linea.setdefault(nombre, []).append(entry)
-    return por_linea
+# `pedidos_vivos_por_linea` se reexporta desde core.records (CORTE-CAPAS-BOARD).
 
 
 def lineas_quietas(root: str, today: datetime.datetime, db,

@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 
 from . import nucleo
+from core.records import VIVOS, _LEGADO, vivo  # CORTE-CAPAS-BOARD: capa 0, identidad única
 
 
 ESTADOS = (
@@ -21,14 +22,13 @@ ESTADOS = (
 CON_RECIBO = frozenset({"entregado", "integrado", "registrado", "firmado",
                         "mergeado", "cerrado", "descartado", "superseded",
                         "excepcion"})
-VIVOS = frozenset({"lanzado", "en_gate"})
+# VIVOS se reexporta desde core.records (CORTE-CAPAS-BOARD).
 ABIERTOS = VIVOS | frozenset({"encolado", "bloqueado"})
 TERMINALES = frozenset({"cerrado", "sin_entrega", "descartado", "superseded"})
 # Con PR registrada el trabajo ya salió del vuelo: la integra `mergear`.
 CON_PR = frozenset({"registrado", "firmado", "mergeado"})
 
 # `wake_nucleo` todavía expone la vida de tres valores a sus dobles históricos.
-_LEGADO = frozenset({"vivo", "desconocido"})
 
 _SUFIJOS = (".json", ".json.claim", ".json.blocked", ".json.discarded")
 
@@ -212,11 +212,6 @@ def _procesado(root: str, sid: str | None) -> bool:
         return sid in inbox.devs_procesados(root)
     except Exception:
         return False
-
-
-def vivo(estado: str) -> bool:
-    """¿El dev sigue corriendo (o su gate esperando)? Vida estricta, sin cupo."""
-    return estado in VIVOS or estado in _LEGADO
 
 
 def abierto(estado: str, *, retry: bool = False) -> bool:

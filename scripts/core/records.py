@@ -12,11 +12,13 @@ Sin adaptadores, sin proyecto y sin escritura: solo stdlib y solo lectura.
 from __future__ import annotations
 
 import datetime
+import fnmatch
 import functools
 import glob
 import json
 import os
 import re
+import umbrales
 from pathlib import Path
 from typing import NamedTuple
 
@@ -697,3 +699,300 @@ def memoria(gestion: str, nombre: str) -> Memoria:
     if m is None:
         m = _MEMORIAS[r] = Memoria(gestion, nombre)
     return m
+
+
+# --- CORTE-CAPAS-BOARD: lecturas puras que subían de board/ a worktree/gate ---
+# Una sola definición; los módulos de arriba reexportan (identidad conservada).
+
+# Vida estricta del motor (antes `dw.estado.vivo`).
+VIVOS = frozenset({"lanzado", "en_gate"})
+_LEGADO = frozenset({"vivo", "desconocido"})
+
+
+def vivo(estado: str) -> bool:
+    """¿El dev sigue corriendo (o su gate esperando)? Vida estricta, sin cupo."""
+    return estado in VIVOS or estado in _LEGADO
+
+
+# Derivación de `returned` (antes `worktree/review.py`).
+def vigente(data: dict) -> bool:
+    """¿La revisión corresponde al commit entregado que hay en el recibo?"""
+    if not isinstance(data, dict):
+        return False
+    revision, commit = data.get("revision"), data.get("commit")
+    return bool(isinstance(revision, dict) and commit
+                and revision.get("commit") == commit)
+
+
+def deriva_returned(recibo: dict, en_main: bool) -> bool:
+    """¿La revisión `devuelve` del recibo deriva `returned`?"""
+    if en_main or not isinstance(recibo, dict):
+        return False
+    revision = recibo.get("revision")
+    return (isinstance(revision, dict) and revision.get("veredicto") == "devuelve"
+            and vigente(recibo))
+
+
+# Ventana de duraciones (antes `gate/boundary.py`).
+DURACIONES = "duraciones-tests.jsonl"
+VENTANA_TEST = 5
+
+
+def _ventana_por_id(datos: dict, ventana: int) -> dict:
+    """Últimas `ventana` entradas por clave: única definición de la ventana."""
+    return {k: v[-ventana:] for k, v in datos.items()}
+
+
+def indices_ventana_duraciones(lineas, ventana: int = VENTANA_TEST) -> set[int]:
+    """Índices de las últimas `ventana` líneas por id de un JSONL de duraciones."""
+    por_id: dict[str, list[int]] = {}
+    for i, linea in enumerate(lineas):
+        try:
+            id_test = json.loads(linea)["id"]
+        except (ValueError, KeyError, TypeError):
+            continue
+        if not isinstance(id_test, str):
+            continue
+        por_id.setdefault(id_test, []).append(i)
+    return {i for indices in _ventana_por_id(por_id, ventana).values()
+            for i in indices}
+
+
+# Cola del gate: solo lectura (antes `gate/queue.py`).
+COLA_GATES = "gate-cola.jsonl"
+GATE_VIVOS = ("encolado", "corriendo")
+
+
+def _sesiones_dir(gestion: str) -> str:
+    base = os.path.join(gestion, ".sesiones")
+    os.makedirs(base, exist_ok=True)
+    return base
+
+
+def gate_leer(gestion: str) -> list:
+    """Todos los pedidos de la cola (archivo ausente = cola vacía)."""
+    from core import config as _gestion  # capa 0: la ruta del buzón
+    try:
+        with open(os.path.join(_sesiones_dir(gestion), COLA_GATES), encoding="utf-8") as f:
+            filas = [json.loads(l) for l in f.read().splitlines() if l.strip()]
+    except OSError:
+        return []
+    return [({**p, "root": _gestion.buzon(os.path.join(gestion, p["root"]))}
+             if p.get("root") and not os.path.isabs(p["root"]) else p)
+            for p in filas if isinstance(p, dict)]
+
+
+def gate_orden(pedido: dict) -> tuple:
+    """Merge primero, bug primero, encolado, secuencia."""
+    return (0 if pedido["tipo"] == "merge" else 1, 0 if pedido.get("clase") == "bug" else 1,
+            pedido.get("encolado_ts", 0), pedido.get("seq", 0))
+
+
+# Vida y cupo del pedido (antes `wakeup/wake_loop.py`). `tiene_demanda` se
+# inyecta: es la única pieza que mira la lista de elegibilidad del tablero.
+MAX_GLOBAL = umbrales.cupo_maquina
+
+
+def estado_pedido(entry: dict, root: str, db_path: str | None = None, puerto=None,
+                  pedidos=None) -> str:
+    """Vida del pedido: `vivo`, `terminal` o `desconocido`."""
+    from dw import estado as motor  # perezoso: el motor comparte el lector único
+    pid = entry.get("id")
+    recibo = os.path.join(root, LANZAR_DIR, pid + ".delivery") if pid else ""
+    sin_observacion = []
+    maquina = motor.estado(root, entry, recibo=recibo, puerto=puerto,
+                           pedidos=pedidos, db_path=db_path,
+                           desconocidos=sin_observacion)
+    if sin_observacion:
+        return "desconocido"
+    return "vivo" if motor.vivo(maquina) else "terminal"
+
+
+def vivo_para(estado: str, cupo: bool) -> bool:
+    """Política fail-closed única: `desconocido` cuenta solo para el cupo."""
+    return estado == "vivo" or (cupo and estado == "desconocido")
+
+
+def _nombre_proyecto(gestion: str) -> str:
+    """Nombre corto de la gestión para el motivo."""
+    return os.path.basename(os.path.realpath(gestion)).removesuffix("-gestion")
+
+
+def vivos_en(root: str, *, estado_pedido=None, vivo_para=None,
+             db_path: str | None = None, puerto=None) -> tuple[int, list[dict]]:
+    """Vivos de un buzón con el predicado de hoy, más las reservas sin sesión."""
+    predicado_estado = estado_pedido or globals()["estado_pedido"]
+    predicado_vida = vivo_para or globals()["vivo_para"]
+    registros = launch_records(root)
+    ids = {e.get("id") for e in registros}
+    try:
+        pedidos = gate_leer(os.path.dirname(os.path.abspath(root)))
+    except Exception:
+        pedidos = []
+    kw = {}
+    if db_path is not None:
+        kw["db_path"] = db_path
+    if puerto is not None:
+        kw["puerto"] = puerto
+    activos = [e for e in registros
+               if predicado_vida(predicado_estado(e, root, pedidos=pedidos, **kw), cupo=True)]
+    for path in glob.glob(os.path.join(root, LANZAR_DIR, "*.json.claim")):
+        pid = os.path.basename(path)[:-len(".json.claim")]
+        if pid in ids:
+            continue
+        try:
+            with open(path, encoding="utf-8") as f:
+                activos.append(json.load(f))
+        except (OSError, ValueError):
+            continue
+    return len(activos), activos
+
+
+def puede_lanzar(gestion: str, *, tope=None, vivos_en=None, tiene_demanda=None,
+                 gestiones=None, vivos_local=None, db_path: str | None = None,
+                 puerto=None) -> tuple[bool, str | None]:
+    """`(puede, motivo)`: tope de máquina y parte justa por proyecto."""
+    contar = vivos_en or globals()["vivos_en"]
+    demanda = tiene_demanda if tiene_demanda is not None else (lambda g: True)
+    tope = umbrales.cupo_maquina if tope is None else tope
+    if gestiones is None:
+        try:
+            import proyectos  # perezoso: el registro lo instaló FONDO-UNICO fase 1
+            gestiones = proyectos.gestiones()
+        except Exception:
+            gestiones = []
+    gestiones = [os.path.realpath(g) for g in gestiones]
+    yo = os.path.realpath(gestion)
+    if yo not in gestiones:
+        gestiones = [yo]
+    parte = tope / len(gestiones)
+    conteo = {g: contar(os.path.join(g, "inbox"), db_path=db_path, puerto=puerto)[0]
+              for g in gestiones}
+    if vivos_local is not None:
+        conteo[yo] = vivos_local
+    total = sum(conteo.values())
+    if total >= tope:
+        return False, f"sin cupo de máquina ({total}/{tope})"
+    propios = conteo[yo]
+    if propios < parte:
+        return True, None
+    for otra in gestiones:
+        if otra == yo:
+            continue
+        if conteo[otra] < parte and demanda(otra):
+            return False, (f"parte justa llena ({propios:g}/{parte:g}) y "
+                           f"{_nombre_proyecto(otra)} espera")
+    return True, None
+
+
+# Pedidos vivos por línea (antes `worktree/pr_watch.py`): una sola unión
+# `launch_records` × línea, con el mismo predicado del cupo.
+def pedidos_vivos_por_linea(root: str) -> dict[str, list[dict]]:
+    """Única unión `launch_records` × línea; el motor decide si el pedido vive."""
+    from dw import estado as motor  # perezoso: el motor y el índice comparten lectura
+    por_linea: dict[str, list[dict]] = {}
+    for entry in launch_records(root):
+        nombre = entry.get("linea")
+        if not nombre:
+            continue
+        maquina = motor.estado(root, entry)
+        if maquina in motor.TERMINALES:
+            continue
+        if maquina in motor.CON_RECIBO or vivo_para(estado_pedido(entry, root), cupo=True):
+            por_linea.setdefault(nombre, []).append(entry)
+    return por_linea
+
+
+# Parseo de `frontera.txt` (antes `gate/boundary.py`): solo texto, capa 0.
+_FRONTERA_DEUDA_RE = re.compile(r"^(R[0-6]|R7|T[1-4])\s+(\S+)\s+#\s*(\S+)\s*$")
+_NUMERICAS = frozenset({"R5", "R7"})
+
+
+def parse_deuda(texto: str | None) -> dict[tuple[str, str, str], str]:
+    """clave (regla, ruta, detalle) -> ticket; comentarios y vacías fuera."""
+    deuda = {}
+    for linea in (texto or "").splitlines():
+        linea = linea.strip()
+        if not linea or linea.startswith("#"):
+            continue
+        m = _FRONTERA_DEUDA_RE.match(linea)
+        if not m:
+            raise ValueError(f"entrada no reconocida en frontera.txt: {linea!r}")
+        regla, ruta_detalle, ticket = m.groups()
+        sep = "::" if regla.startswith("T") else ":"
+        ruta, _, detalle = ruta_detalle.partition(sep)
+        deuda[(regla, ruta, detalle)] = ticket
+    topes: dict[tuple[str, str], str] = {}
+    for regla, ruta, detalle in deuda:
+        if regla not in _NUMERICAS:
+            continue
+        clave = (regla, ruta)
+        if clave in topes and topes[clave] != detalle:
+            raise ValueError(f"dos topes para {regla} {ruta}: "
+                             f"{topes[clave]} y {detalle} en frontera.txt")
+        topes[clave] = detalle
+    return deuda
+
+
+# Pedidos por línea (antes `worktree/lines.py`).
+TOPE_LINEA = 5
+
+
+def line_requests(root: str, name: str) -> list[dict]:
+    """Pedidos no finales de una línea: una sola lectura de recibos."""
+    return [data for _pid, data, _ in recibos(root)
+            if data.get("linea") == name and data.get("status") not in FINAL]
+
+
+# Congelamientos declarados en `decisiones/` (antes `worktree/freeze.py`).
+_CONGELA_RE = re.compile(r"(?im)^congela\s*:\s*(.+?)\s*$")
+_CONGELA_PARA_RE = re.compile(r"(?im)^congela-para\s*:\s*(.+?)\s*$")
+_CONGELA_DUENO_RE = re.compile(r"(?im)^congela-due[ñn]o\s*:\s*(.+?)\s*$")
+_CONGELA_ESTADO_RE = re.compile(r"(?im)^estado\s*:\s*(.+?)\s*$")
+
+
+def congelamientos(gestion_dir: str) -> list[tuple[str, list[str], set[str]]]:
+    """[(decisión, globs, exentos)] con congelamiento vigente."""
+    out = []
+    try:
+        rutas = sorted(glob.glob(os.path.join(gestion_dir, "decisiones", "*.md")))
+    except Exception:
+        return []
+    for ruta in rutas:
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                texto = f.read()
+        except OSError:
+            continue
+        m = _CONGELA_ESTADO_RE.search(texto)
+        estado = (m.group(1).strip().lower() if m else "")
+        if not (estado.startswith("vigente") or estado.startswith("temporal")):
+            continue
+        mc = _CONGELA_RE.search(texto)
+        if not mc:
+            continue
+        globs = [g for g in re.split(r"[,\s]+", mc.group(1).strip()) if g]
+        if not globs:
+            continue
+        exentos = set()
+        for rx in (_CONGELA_PARA_RE, _CONGELA_DUENO_RE):
+            me = rx.search(texto)
+            if me:
+                exentos.update(t for t in re.split(r"[,\s]+", me.group(1).strip()) if t)
+        out.append((os.path.basename(ruta), globs, exentos))
+    return out
+
+
+def congelado(gestion_dir: str, archivos, ticket: str) -> str | None:
+    """El congelamiento que `ticket` rompería al tocar `archivos`, o None."""
+    if not archivos or not ticket:
+        return None
+    for decision, globs, exentos in congelamientos(gestion_dir):
+        if ticket in exentos:
+            continue
+        for patron in globs:
+            for a in sorted(archivos):
+                if fnmatch.fnmatchcase(a, patron) or fnmatch.fnmatchcase(a.lstrip("./"), patron):
+                    return (f"la decisión {decision} congela `{patron}` "
+                            f"y {ticket} toca `{a}`")
+    return None

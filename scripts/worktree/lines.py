@@ -11,10 +11,11 @@ import subprocess
 from urllib.parse import quote
 from dw import contrato as _contrato
 from dw import integrable, nucleo
+from core.records import TOPE_LINEA, line_requests as _line_requests  # CORTE-CAPAS-BOARD: capa 0
 from dw.nucleo import CAMPOS_MARKER, FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _line_path, _main_fresco, _traer_main, git, line, metadata, receipt, recibos as leer_recibos, unlock_tolerante
 from dw.transicion import escribir_estado, transicionar
 
-TOPE_LINEA = 5  # dueño, 2026-11-10: el PR de la línea se abre al cerrarla o con 5 pedidos
+# TOPE_LINEA y `_line_requests` se reexportan desde core.records (CORTE-CAPAS-BOARD).
 
 
 def _borrar_rama_remota(project: str, rama: str) -> str | None:
@@ -36,11 +37,6 @@ def _borrar_rama_remota(project: str, rama: str) -> str | None:
             raise
     subprocess.run(["git", "-C", project, "fetch", "origin", "--prune", "--quiet"], capture_output=True)
     return None
-
-
-def _line_requests(root: str, name: str) -> list[dict]:
-    return [data for _pid, data, _ in leer_recibos(root)
-            if data.get("linea") == name and data.get("status") not in FINAL]
 
 
 def _pr_de_linea(root: str, name: str) -> int | None:

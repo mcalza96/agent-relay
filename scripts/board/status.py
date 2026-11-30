@@ -37,7 +37,8 @@ import cierre_auto as _parseo  # noqa: E402 (parser puro, sin IO ni glob)
 import cierre_pr, cierra_trailer  # noqa: E401,E402
 import gestion as gmod  # noqa: E402
 from dw.entrega import _EXCEPCION_RE, retirar_no_finales  # noqa: E402 (regex único y retiro inyectado)
-from dw.estado import vivo as _vivo  # noqa: E402 (única vida, también para la celda)
+from core.records import FINAL, SIN_ENTREGA, vivo as _vivo  # noqa: E402 CORTE-CAPAS-BOARD: capa 0
+from core.records import deriva_returned  # noqa: E402 CORTE-CAPAS-BOARD: derivación pura en capa 0
 
 cierre_auto = sys.modules[__name__]  # punto de parcheo histórico (`_filas`)
 
@@ -235,7 +236,7 @@ def en_main(datos: dict) -> bool:
     o fusión que deja el tree de main (entrega vacía). Con `con_ascendientes`
     reusa el conjunto ya leído.
     """
-    from dw.nucleo import FINAL, SIN_ENTREGA  # perezoso: dw.nucleo no importa status
+    from core.records import FINAL, SIN_ENTREGA  # CORTE-CAPAS-BOARD: capa 0
     if datos.get("status") in FINAL - SIN_ENTREGA:
         return True
     project = datos.get("project")
@@ -365,9 +366,8 @@ def estado_derivado(ticket: str, gr: str, root: str | None = None, indice=None,
     última parte en main; pending si nada. `deferred`/`dropped` finales a mano;
     `returned` caduca/deriva igual que cualquier fila; `dw.revision` la deriva del recibo.
     """
-    import wake_nucleo  # perezoso: el predicado de vida vive en el núcleo
+    from core.records import estado_pedido  # CORTE-CAPAS-BOARD: capa 0
     import inbox  # perezoso: inbox importa status vía _filas_status
-    from dw import revision as revision_mod  # perezoso: deriva `returned`
 
     if celda is None:  # llamada aislada: no hay lector que traiga la celda
         filas = _filas_derivadas(gmod.raiz_gestion(gr), ticket)
@@ -390,14 +390,14 @@ def estado_derivado(ticket: str, gr: str, root: str | None = None, indice=None,
     for entry in lanzamientos:
         if entry.get("ticket") != ticket or entry.get("id") in ids:
             continue
-        if _vivo(wake_nucleo.estado_pedido(entry, root)):
+        if _vivo(estado_pedido(entry, root)):
             vivos.append(entry)
     if vivos:
         return "in progress"
     if entregas:
         vigente = entregas[-1][1]
         puesto = en_main(vigente)
-        if revision_mod.deriva_returned(vigente, puesto):
+        if deriva_returned(vigente, puesto):
             return "returned"
         if not puesto and "pr" not in vigente:
             return "in progress"
@@ -776,13 +776,12 @@ def _tickets_sin_pedido_vivo(gr: str, root: str) -> list[str]:
     """Tickets de los STATUS sin pedido vivo en la foto: un pedido que cambia
     entre las dos derivaciones no debe dar un falso rojo."""
     import inbox
-    import wake_nucleo
+    from core.records import estado_pedido, vivo_para
 
     vivos = set()
     for entry in inbox.launch_records(root):
         try:
-            vivo = wake_nucleo.vivo_para(
-                wake_nucleo.estado_pedido(entry, root), cupo=False)
+            vivo = vivo_para(estado_pedido(entry, root), cupo=False)
         except Exception:
             vivo = True  # duda: se excluye del paralelo, nunca falso rojo
         if vivo:

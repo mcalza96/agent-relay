@@ -178,7 +178,7 @@ class Capas(unittest.TestCase):
     def test_deuda_exacta(self):
         actual = capas.deuda(SCRIPTS)
         guardada = capas.parse((SCRIPTS / "capas.txt").read_text(encoding="utf-8"))
-        self.assertEqual(len(actual), 61, "deuda tras CORTE-CAPAS-MAILBOX R3 debe ser 61 aristas")
+        self.assertEqual(len(actual), 50, "deuda tras CORTE-CAPAS-BOARD debe ser 50 aristas")
         self.assertEqual(actual, guardada, "capas.txt debe ser exactamente la deuda medida")
         faltan, muertas = capas.violaciones(guardada, actual)
         self.assertEqual((faltan, muertas), ([], []))
@@ -205,6 +205,26 @@ class Capas(unittest.TestCase):
         self.assertNotIn(("core/lecturas", "wakeup/wake_loop", "ESTRUCTURA-BASE"), deuda)
         self.assertNotIn(("core/lecturas", "wakeup/fresh_service", "ESTRUCTURA-BASE"), deuda)
         self.assertNotIn(("messaging/to_owner", "worktree/state", "ESTRUCTURA-BASE"), deuda)
+
+    def test_familia_board_en_cero(self):
+        """CORTE-CAPAS-BOARD: ninguna de las 11 aristas cortadas vuelve al grafo.
+
+        Las 7 aristas que siguen en capas.txt están reportadas por Alcance 3
+        (no caben en los destinos 1–3 sin un cambio de arquitectura); este
+        candado bloquea exactamente lo que sí se bajó de capa.
+        """
+        deuda = capas.deuda(SCRIPTS)
+        cortadas = (
+            ("board/archive", "gate/boundary"), ("board/archive", "worktree/state"),
+            ("board/launchable", "wakeup/sessions"), ("board/launchable", "gate/boundary"),
+            ("board/launchable", "wakeup/wake_loop"), ("board/launchable", "worktree/freeze"),
+            ("board/launchable", "worktree/lines"), ("board/launchable", "worktree/pr_watch"),
+            ("board/pending", "gate/queue"),
+            ("board/status", "wakeup/wake_loop"), ("board/status", "worktree/review"),
+        )
+        for origen, destino in cortadas:
+            self.assertNotIn((origen, destino, "ESTRUCTURA-BASE"), deuda,
+                             f"{origen} → {destino} volvió al grafo")
 
     @lento('git show origin/main: la línea base del candado es el ref real')
     @integracion
@@ -270,6 +290,59 @@ class CorteMailboxComportamiento(unittest.TestCase):
         self.assertEqual(lecturas.items_nuevos(vistos, "b", ["y", "z"]), ["z"])
         self.assertEqual(lecturas.procesos_en_worktree(
             tmp, tabla={1: tmp, 2: "/otro"}), [1])
+
+
+class CorteBoardComportamiento(unittest.TestCase):
+    """CORTE-CAPAS-BOARD: cada primitiva mudada conserva identidad y conducta."""
+
+    def test_identidad_de_las_primitivas_en_core(self):
+        import archivar
+        import dw.estado as motor
+        import frontera
+        import gate_cola
+        import pendientes
+        import pm_sessions
+        import wake_nucleo
+        import worktree.freeze as congelamiento
+        import worktree.lines as lineas
+        import worktree.pr_watch as pr_watch
+        import worktree.review as revision
+        from core import records
+
+        pares = (
+            (motor.vivo, records.vivo), (revision.deriva_returned, records.deriva_returned),
+            (frontera.indices_ventana_duraciones, records.indices_ventana_duraciones),
+            (archivar.indices_ventana_duraciones, records.indices_ventana_duraciones),
+            (gate_cola._leer, records.gate_leer), (pendientes.gate_leer, records.gate_leer),
+            (congelamiento._congelado, records.congelado),
+            (lineas._line_requests, records.line_requests),
+            (pr_watch.pedidos_vivos_por_linea, records.pedidos_vivos_por_linea),
+            (wake_nucleo.estado_pedido, records.estado_pedido),
+            (wake_nucleo.vivo_para, records.vivo_para),
+            (pm_sessions.registry, records.sesiones),
+        )
+        for nuevo, original in pares:
+            self.assertIs(nuevo, original, getattr(original, "__name__", str(original)))
+
+    def test_lecturas_mudadas_en_arbol_temporal(self):
+        from core import records
+        with tempfile.TemporaryDirectory() as tmp:
+            sesiones = Path(tmp, ".sesiones")
+            sesiones.mkdir()
+            lineas = [json.dumps({"id": "mismo.test"}) for _ in range(7)]
+            (sesiones / records.DURACIONES).write_text("\n".join(lineas), encoding="utf-8")
+            self.assertEqual(sorted(records.indices_ventana_duraciones(lineas)), [2, 3, 4, 5, 6])
+            (sesiones / records.COLA_GATES).write_text(
+                json.dumps({"id": "G-1", "estado": "encolado"}) + "\n", encoding="utf-8")
+            self.assertEqual([p["id"] for p in records.gate_leer(tmp)], ["G-1"])
+            decisiones = Path(tmp, "decisiones")
+            decisiones.mkdir()
+            (decisiones / "d.md").write_text("estado: vigente\ncongela: scripts/a.py\n",
+                                             encoding="utf-8")
+            self.assertIn("scripts/a.py", records.congelado(tmp, {"scripts/a.py"}, "T-1") or "")
+            recibo = {"commit": "abc", "revision": {"commit": "abc", "veredicto": "devuelve"}}
+            self.assertTrue(records.deriva_returned(recibo, False))
+            self.assertFalse(records.deriva_returned(recibo, True))
 
 
 class CorteDream(unittest.TestCase):
