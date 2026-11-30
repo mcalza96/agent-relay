@@ -15,7 +15,7 @@ import firmas
 import pulso_roles
 import registros
 import umbrales
-from dw import contrato
+from dw import contrato, estado as estado_mod
 from core.paths import queue_dir  # COLA-RUTA-EN-CORE: la ruta de la cola es capa 0
 # --- Clasificación del gate (punto único; antes repartida en observa/dream) ---
 # Rojos reales: el gate falló de verdad. No cuentan `cache` (no corrió),
@@ -189,9 +189,8 @@ def _git_salida(repo: str, *args: str) -> str:
         raise ValueError(done.stderr.strip())
     return done.stdout.strip()
 
-# PULSO-TOKENS: mismas claves de `gen_ai.usage.*` que escribe
-# `archivo_sesiones`. Una fila sin alguna de ellas no trae tokens: CIEGO,
-# nunca cero. El resto viaja con la sesión para el bloque ROLES.
+# PULSO-TOKENS: claves de `gen_ai.usage.*`; sin alguna, CIEGO nunca cero.
+# El resto viaja con la sesión para el bloque ROLES.
 _USO_TOKEN = ("gen_ai.usage.input_tokens", "gen_ai.usage.cache_read.input_tokens",
               "gen_ai.usage.output_tokens")
 
@@ -276,10 +275,11 @@ class Pulso:
     """Contrato stateful: drena cursores y arma la foto con reloj inyectable."""
 
     FUENTES = ("gates", "metricas", "costo-fondo", "carga", "wakes", "ticks")
-    def __init__(self, gestion: str, ahora=None, abrir=None, repo=None, git=None):
+    def __init__(self, gestion: str, ahora=None, abrir=None, repo=None, git=None, sesiones: bool = True):
         self.gestion = gestion
         self.repo = repo
         self._git = git
+        self._sesiones = sesiones
         self.precios = contrato.precios(gestion)
         self.abrir = abrir
         self.ahora = (datetime.datetime.now().astimezone() if ahora is None
@@ -385,7 +385,7 @@ class Pulso:
             v = _num(ev.get(campo))
             if v is not None:
                 s.valor(t, clave, v)
-    def _derivar(self) -> None:
+    def _derivar(self, lector=None) -> None:
         """Devolución por entrega, rojo-infra aparte; recalcula sobre el historial."""
         s = self.series["gates"]
         for clave in [c for c in s.crudos
@@ -432,8 +432,7 @@ class Pulso:
                     os.path.join(queue_dir(raiz), "*.json.claim"),
                     os.path.join(self.gestion, ".lineas", "*.json"),
                     registros.ruta(self.gestion, "gate-cola"))
-        # PULSO-EN-CURSO reutiliza estas rutas ya resueltas: no agrega
-        # patrones nuevos.
+        # EN-CURSO reutiliza estas rutas: no agrega patrones nuevos.
         self._rutas_estado = [sorted(glob.glob(p)) for p in patrones]
         for patron in patrones:
             for path in sorted(glob.glob(patron)):
@@ -443,7 +442,7 @@ class Pulso:
                 except OSError:
                     continue
         return tuple(firma)
-    def _actualizar_estado(self) -> None:
+    def _actualizar_estado(self, lector=None) -> None:
         import inbox as inbox_mod
         import lanzables as lanzables_mod
         import wake_nucleo as wake_nucleo_mod
@@ -496,7 +495,7 @@ class Pulso:
             self._firma_estado = firma
             # Devs vivos: siempre la fuente del cupo (`wake_nucleo.vivos_en`),
             # nunca el evento de carga. Sin recibos ni procesos da 0.
-            self._devs_vivos = wake_nucleo_mod.vivos_en(raiz)[0]
+            self._devs_vivos = wake_nucleo_mod.vivos_en(raiz, lector=lector)[0]
             abrir = self.abrir or open
             # EN CURSO guarda lo que hoy se cuenta y se bota: sellos de
             # lanzamiento y reservas sin reclamar. Las rutas vienen de la firma;
@@ -522,7 +521,7 @@ class Pulso:
                 if isinstance(datos, dict) and datos.get("ticket"):
                     self._por_lanzar.append(datos)
             try:
-                abiertas = lanzables_mod._entregas_abiertas(raiz)
+                abiertas = lanzables_mod._entregas_abiertas(raiz, lector=lector)
             except OSError:
                 abiertas = []
             self._abiertas = abiertas
@@ -612,7 +611,8 @@ class Pulso:
                 "cpu_ms": round(cpu_hoy, 3), "fraccion": fraccion, "excedido": excedido})
         return salida
     def foto(self) -> dict:
-        self._actualizar_estado()
+        memo = estado_mod.MemoLectura(self.gestion)  # memo de ESTE refresco, a mano
+        self._actualizar_estado(memo)
         for fuente, cursor in self.cursores.items():
             lec = cursor.leer()
             c = self.cobertura[fuente]
@@ -621,8 +621,7 @@ class Pulso:
                 c["ausente"] = False
                 sellos = [e["t"] for e in lec.eventos if e["t"] is not None]
                 if sellos:
-                    c["desde"] = (min(sellos) if c["desde"] is None
-                                  else min(c["desde"], min(sellos)))
+                    c["desde"] = min(sellos) if c["desde"] is None else min(c["desde"], min(sellos))
             for ev in lec.eventos:
                 self._agregar(fuente, ev)
         lec_tokens = self.cursor_tokens.leer()
@@ -631,18 +630,16 @@ class Pulso:
             sellos = [e["t"] for e in lec_tokens.eventos if e["t"] is not None]
             if sellos:
                 actual = self._tokens_cobertura["desde"]
-                self._tokens_cobertura["desde"] = (
-                    min(sellos) if actual is None else min(actual, min(sellos)))
-        self._tokens_eventos.extend(
-            (ev["t"], ev) for ev in lec_tokens.eventos if ev["t"] is not None)
+                self._tokens_cobertura["desde"] = min(sellos) if actual is None else min(actual, min(sellos))
+        self._tokens_eventos.extend((ev["t"], ev) for ev in lec_tokens.eventos if ev["t"] is not None)
         lec_ap = self.cursor_aprobaciones.leer()
-        self._aprobaciones.extend(
-            (ev["t"], ev) for ev in lec_ap.eventos if ev["t"] is not None)
-        self._derivar()
-        carga = self._carga()   # única evaluación de lanzables por pasada
-        self._sesiones_roles = pulso_roles.sesiones(
-            self.gestion, self.ahora_ts, listos=carga["gates"]["tickets"].get("listos") or 0,
-            mensajes={nombre: msgs for nombre, (_, msgs) in self._buzones.items()})
+        self._aprobaciones.extend((ev["t"], ev) for ev in lec_ap.eventos if ev["t"] is not None)
+        self._derivar(memo)
+        carga = self._carga(memo)   # única evaluación de lanzables por pasada
+        if self._sesiones:
+            self._sesiones_roles = pulso_roles.sesiones(
+                self.gestion, self.ahora_ts, listos=carga["gates"]["tickets"].get("listos") or 0,
+                mensajes={nombre: msgs for nombre, (_, msgs) in self._buzones.items()}, lector=memo)
         cob = self._cobertura_final()
         return {
             "esquema": 1,
@@ -973,12 +970,15 @@ class Pulso:
                              "p90": _p90(m.vals("sesion_dur", desde, hasta))},
                 "modelos": modelos}}
 
-    def _carga(self) -> dict:
+    def _carga(self, lector=None) -> dict:
         # `devs` del cupo vivo; `suites`/`carga_1m` del evento con su hora; `suites_cola` y `gates` de la cola leída.
         devs = self._devs_vivos
         encol = [p for p in self._pedidos if p.get("estado") == "encolado"]
         edades = [max(0.0, (self.ahora_ts - p["encolado_ts"]) / 60) for p in encol if isinstance(p.get("encolado_ts"), (int, float))]
-        gates = {"corriendo": self._corriendo, "encolados": len(encol), "ciego": self._gates_ciego, "antiguo_min": round(max(edades), 1) if edades else None, "vivos": [{"id": p.get("id"), "estado": p.get("estado"), "tipo": p.get("tipo"), "ticket": p.get("ticket"), "pr": p.get("pr"), "min": round(max(0.0, (self.ahora_ts - ts) / 60), 1) if isinstance((ts := p.get("inicio_ts") if p.get("estado") == "corriendo" else p.get("encolado_ts")), (int, float)) else None} for p in self._pedidos if p.get("estado") in ("encolado", "corriendo")], "tickets": cola_tickets.vista(self.gestion, self.ahora)}
+        gates = {"corriendo": self._corriendo, "encolados": len(encol), "ciego": self._gates_ciego, "antiguo_min": round(max(edades), 1) if edades else None, "vivos": [{"id": p.get("id"), "estado": p.get("estado"), "tipo": p.get("tipo"), "ticket": p.get("ticket"), "pr": p.get("pr"), "min": round(max(0.0, (self.ahora_ts - ts) / 60), 1) if isinstance((ts := p.get("inicio_ts") if p.get("estado") == "corriendo" else p.get("encolado_ts")), (int, float)) else None} for p in self._pedidos if p.get("estado") in ("encolado", "corriendo")], "tickets": cola_tickets.vista(
+            self.gestion, self.ahora,
+            filas_status=lector.filas_status(self.gestion) if lector is not None else None,
+            lector=lector)}
         if self._ultima_carga is None:
             return {"devs": devs, "suites": None, "suites_cola": self._corriendo, "carga_1m": None, "cubierto": False, "registro": "carga", "gates": gates}
         t, ev = self._ultima_carga

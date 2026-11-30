@@ -42,7 +42,7 @@ class SoloSkillTest(unittest.TestCase):
         return mock.patch.dict(os.environ, {"HOME": self.casa})
 
     def test_copia_fuera_de_la_skill_rechaza_el_plist_real(self):
-        barrido = os.path.realpath(os.path.join(str(_paths.SCRIPTS), "barrido.py"))
+        relay_py = os.path.realpath(os.path.join(str(_paths.SCRIPTS), "relay.py"))
         con_skill = {"SCRUM_SKILL": self.skill}
         with (self._real_simulado(), mock.patch.dict(os.environ, con_skill)):
             skill = os.path.realpath(str(install.skill_dir()))
@@ -51,7 +51,7 @@ class SoloSkillTest(unittest.TestCase):
                                         casa=self.casa)
         mensaje = str(ctx.exception)
         self.assertIn(self.plist, mensaje)
-        self.assertIn(barrido, mensaje)
+        self.assertIn(relay_py, mensaje)
         self.assertIn(skill, mensaje)
         self.assertFalse(os.path.exists(self.plist))
         self.assertEqual(self.llamadas, [])
@@ -73,9 +73,9 @@ class SoloSkillTest(unittest.TestCase):
     def test_desde_la_skill_si_instala(self):
         skill = os.path.join(self.casa, "skill")
         os.makedirs(os.path.join(skill, "scripts"))
-        barrido = os.path.join(skill, "scripts", "barrido.py")
-        with open(barrido, "w", encoding="utf-8") as f:
-            f.write("# barrido de la skill\n")
+        relay_py = os.path.join(skill, "scripts", "relay.py")
+        with open(relay_py, "w", encoding="utf-8") as f:
+            f.write("# relay de la skill\n")
         fuente = os.path.join(skill, "scripts", "proyectos.py")
         with (self._real_simulado(),
               mock.patch.dict(os.environ, {"SCRUM_SKILL": skill}),
@@ -85,7 +85,8 @@ class SoloSkillTest(unittest.TestCase):
         self.assertEqual(destino, self.plist)
         with open(self.plist, "rb") as f:
             datos = plistlib.load(f)
-        self.assertEqual(datos["ProgramArguments"][-2], barrido)
+        self.assertEqual(datos["ProgramArguments"][-3], relay_py)
+        self.assertEqual(datos["ProgramArguments"][-2], "barrido")
         self.assertEqual(self.llamadas[-1], ["launchctl", "load", "-w", destino])
 
     def test_reinstalar_conserva_environment_variables(self):

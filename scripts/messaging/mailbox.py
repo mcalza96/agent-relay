@@ -68,10 +68,10 @@ DESPIERTAN = frozenset("encargo|decisión-dueño|al-dueño|bloqueo|listo|técnic
 INFORMATIVAS = frozenset("aviso|respuesta|reporte".split("|"))
 
 
-def despierta(texto: str) -> bool:
-    """¿Despierta? Una etiqueta nueva sí: nunca detiene el flujo."""
-    m = ETIQUETA_RE.match(texto or "")
-    et = m.group(1).lower() if m else ""
+def despierta(texto: str, sender: str = "", clase: str | None = None) -> bool:
+    """SISTEMA: modo de la clase; humanos y PO: la etiqueta de siempre."""
+    if sender in SISTEMA: return ruteo.despierta_por_modo(clase or ruteo.clase_de(texto))
+    et = (m.group(1).lower() if (m := ETIQUETA_RE.match(texto or "")) else "")
     return et in DESPIERTAN or et not in INFORMATIVAS or bool(_aviso_imperativo(texto))
 
 
@@ -267,7 +267,7 @@ def send(root: str, to: str, sender: str, text: str, when: str | None = None,
 
     mid = _locked_update(path_of(root, to), change)
     # Solo lo que pide acción despierta; aviso_wake lleva los informativos después.
-    if despierta(text):
+    if despierta(text, sender, clase):
         proyectos.suelto("despertar", root, to)  # DESPERTAR-POR-EVENTO: sin esperar a nadie
     # ASISTENTE-DUENO: [decisión-dueño] y [al-dueño] llegan SIEMPRE al asistente.
     asis = al_dueno.asistente(root)
@@ -995,8 +995,12 @@ def _sin_barrido(root: str, gestion: str) -> list[str]:
             for r in rs if puerto.barrido_instalado(root, r) is False]
 
 
-def _filas_status(gestion: str) -> list[tuple[str, str, list[str]]]:
-    """[(epica, ticket, celdas)]; en el fondo vale la celda que él escribió."""
+def _filas_status(gestion: str, lector=None) -> list[tuple[str, str, list[str]]]:
+    """[(epica, ticket, celdas)]; en el fondo vale la celda que él escribió.
+
+    `lector` es el memo del refresco: se lo pasa a la derivación para que el
+    predicado de vida no vuelva a abrir las mismas fuentes por cada fila.
+    """
     import status  # noqa: E402  (perezoso: se importan entre sí)
     salida = []
     with status.con_ascendientes():  # un solo `gh pr list` por llamada, no por fila
@@ -1007,7 +1011,7 @@ def _filas_status(gestion: str) -> list[tuple[str, str, list[str]]]:
             if not m: continue
             e = status.estado_de(celdas[3])
             if not status.en_fondo() and e in status.DERIVADOS:
-                celdas = list(celdas); celdas[3] = status.estado_derivado(m.group(1), gestion, celda=celdas[3]) + celdas[3][len(e):]
+                celdas = list(celdas); celdas[3] = status.estado_derivado(m.group(1), gestion, celda=celdas[3], lector=lector) + celdas[3][len(e):]
             salida.append((os.path.basename(os.path.dirname(ruta)), m.group(1), celdas))
     return salida
 
@@ -1269,7 +1273,7 @@ def _linea_en_main(project: str, branch: str, base: str | None) -> str | None:
 
 
 def _orden_drop(gestion: str, t: str) -> str:
-    return f"python3 scripts/status.py marcar {gestion} {t} dropped --nota <porque>"
+    return f"python3 scripts/relay.py status marcar {gestion} {t} dropped --nota <porque>"
 
 
 def _visto_tecnico(reg: dict) -> bool:
@@ -1295,7 +1299,7 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
         sha = re.search(r"entrega ([0-9a-f]{12}) sin integrar", texto)
         clave += f":{sha.group(1) if sha else 'vacía'}"  # M-775: otra entrega, otro atasco
         if not any(clave in m.text for m in messages(root, pm)):
-            ruteo.enviar(root, "resultado", "check", f"[encargo] {texto} [{clave}]", pm=pm)
+            ruteo.enviar(root, "tecnico", "check", f"[encargo] {texto} [{clave}]", pm=pm)
     lineas = oportunidades_lineas(items, quietas)
     flags: list[str] = list(flags_q)
     opo = estado.setdefault("oportunidades", {})

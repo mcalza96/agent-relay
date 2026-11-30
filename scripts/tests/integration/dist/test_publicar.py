@@ -45,6 +45,10 @@ def en_proceso(*argv, repo=None, env=None):
     (el puente llama a este mismo main con el mismo argv y código): misma
     validación, mismo gh simulado y mismos artefactos, sin intérprete nuevo.
     El cwd se fija en el repo como en el hijo (`cwd=repo`).
+    La identidad de sesión NO se hereda del ambiente (IDENTIDAD-NO-SE-HEREDA,
+    como `harness.entorno_sin_sesiones`): el buzón del corredor (PM/PO que
+    corre la suite) no firma por el código bajo prueba; sin marca vale dueño
+    interactivo. Solo vale la fijada explícito en `env`.
     """
     viejo_cwd = os.getcwd()
     sal, err = io.StringIO(), io.StringIO()
@@ -54,6 +58,8 @@ def en_proceso(*argv, repo=None, env=None):
         with contextlib.redirect_stdout(sal), contextlib.redirect_stderr(err):
             if env:
                 with mock.patch.dict(os.environ, env):
+                    if "AGENT_RELAY_BUZON" not in env:
+                        os.environ.pop("AGENT_RELAY_BUZON", None)
                     rc = publish.main(list(argv))
             else:
                 rc = publish.main(list(argv))
@@ -121,6 +127,12 @@ class PublicarTest(unittest.TestCase):
         log.write_text("", encoding="utf-8")
         env = dict(os.environ, FAKE_GH_LOG=str(log),
                    FAKE_GH_VIEW_RC=str(view_rc))
+        # La identidad ambiente (PM/PO que corre la suite) no entra al entorno
+        # del código bajo prueba: exige_dueno la leería y el feliz saldría rojo
+        # sin que nada cambie en dist/ (PUBLICAR-ROJO-INTERMITENTE). Solo vale
+        # la fijada explícito después (test_rol_de_buzon_...); `en_proceso`
+        # además borra el resto ambiente que `patch.dict` fusionaría.
+        env.pop("AGENT_RELAY_BUZON", None)
         return str(gh), env, log
 
     def en_main(self, repo):
@@ -154,19 +166,23 @@ class PublicarTest(unittest.TestCase):
             self.assertIn("ya existe", err)
             self.assertNotIn("create", log.read_text(encoding="utf-8"))
 
+    def corre_feliz(self, base):
+        """Flujo feliz contra el repo copiado: (version, salida, rc, out, err, llamadas)."""
+        repo = self.arma_repo(base)
+        self.en_main(repo)
+        version = corre_git(repo, "rev-parse", "--short", "HEAD")
+        gh, env, log = self.arma_gh(base, 1)
+        salida = base / "dist"
+        salida.mkdir()
+        rc, stdout, err = en_proceso("--repo", str(repo), "--salida", str(salida),
+                                     "--gh", gh, "--releases", "prueba/releases",
+                                     env=env, repo=repo)
+        return version, salida, rc, stdout, err, log.read_text(encoding="utf-8")
+
     @lento("build del .pyz y gh simulado con subprocesos")
     def test_feliz_con_gh_simulado(self):
         with tempfile.TemporaryDirectory(prefix="pub-ok-") as tmp:
-            base = Path(tmp)
-            repo = self.arma_repo(base)
-            self.en_main(repo)
-            version = corre_git(repo, "rev-parse", "--short", "HEAD")
-            gh, env, log = self.arma_gh(base, 1)
-            salida = base / "dist"
-            salida.mkdir()
-            rc, stdout, err = en_proceso("--repo", str(repo), "--salida", str(salida),
-                                        "--gh", gh, "--releases", "prueba/releases",
-                                        env=env, repo=repo)
+            version, salida, rc, stdout, err, llamadas = self.corre_feliz(Path(tmp))
             self.assertEqual(rc, 0, err)
             self.assertIn(version, stdout)
             pyz = salida / "relay.pyz"
@@ -177,11 +193,28 @@ class PublicarTest(unittest.TestCase):
             esperado = hashlib.sha256(pyz.read_bytes()).hexdigest()
             self.assertEqual(sha.read_text(encoding="utf-8").strip(),
                              "%s  relay.pyz" % esperado)
-            llamadas = log.read_text(encoding="utf-8")
             self.assertIn("create %s" % version, llamadas)
             self.assertIn(str(pyz), llamadas)
             self.assertIn(str(sha), llamadas)
             self.assertIn("prueba/releases", llamadas)
+
+    @lento("build del .pyz y gh simulado con subprocesos")
+    def test_feliz_ignora_buzon_ambiente_heredado(self):
+        """El buzón ambiente no firma por el código (PUBLICAR-ROJO-INTERMITENTE).
+
+        La suite corre con el AGENT_RELAY_BUZON de quien la lanza (PM/PO); ese
+        valor no entra al entorno del código bajo prueba (arma_gh lo quita y
+        en_proceso borra el resto que `patch.dict` fusionaría). En la base este
+        test sale rojo (bloqueado: publicar-solo-dueno); con el fix pasa.
+        """
+        for buzon in ("PM-urgencias", "PO"):
+            with self.subTest(buzon=buzon):
+                with tempfile.TemporaryDirectory(prefix="pub-ok-ambiente-") as tmp:
+                    with mock.patch.dict(os.environ, {"AGENT_RELAY_BUZON": buzon}):
+                        version, salida, rc, out, err, llamadas = self.corre_feliz(Path(tmp))
+                    self.assertEqual(rc, 0, err)
+                    self.assertIn("create %s" % version, llamadas)
+                    self.assertTrue((salida / "relay.pyz").is_file())
 
     @lento("repo de plantilla y gh simulado en subproceso")
     def test_sucio_rechaza(self):

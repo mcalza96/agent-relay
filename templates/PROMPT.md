@@ -11,6 +11,8 @@ estimate: touch what the task needs, name each path outside Files under `## Deci
 ticket` with one line saying why, and run the tests of what you touched. Only a design or scope
 decision is a STOP — a file is not.
 
+Un test nuevo debe fallar en main con una aserción sobre el resultado esperado, no con una excepción ni con un error de import. Si el bug es justo una excepción, el test la captura y verifica el resultado que debería haber.
+
 **Read first, in this order:**
 1. `<path>/EPIC.md`: lanes, suite commands, and the rules that never break.
 2. `<path>/PROMPT-AGENT.md`: the evidence, speed, and gate rules. They are mandatory.

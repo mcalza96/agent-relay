@@ -64,7 +64,7 @@ reports. The dev does not change it.
 
 Rewriting an assertion so that one's own change passes is changing a gate, and a commit message
 that says «gates intact» is a claim, not evidence. Before closing, the PM runs
-`scripts/candados.py <repo> <ticket's shas>`: it prints every assertion line the commits removed
+`scripts/relay.py candados <repo> <ticket's shas>`: it prints every assertion line the commits removed
 from a test file (a modified assertion counts, since its old line is gone), and exits 1 if there
 is any. Each one is either justified in the report (a rewrite that keeps what the test blocks)
 or goes to the human for the OK above.
@@ -86,10 +86,10 @@ The fix is a ratchet, enforced by the gate and not by discussion:
 
 1. A file versioned with the code (e.g. `scripts/fallos-conocidos.txt`) names the tests that fail
    today, one per line. The gate reads it **from the commit under test**.
-2. `scripts/trinquete.py suite <log> <list>` rejects the commit if a test fails that is not in the
+2. `scripts/relay.py trinquete suite <log> <list>` rejects the commit if a test fails that is not in the
    list, if a listed test no longer fails (whoever fixes it removes it in the same commit, so it
    cannot come back), or if the suite never reached its summary.
-3. `scripts/trinquete.py list <list> <parent's list>` rejects a commit that adds a name. Run it
+3. `scripts/relay.py trinquete list <list> <parent's list>` rejects a commit that adds a name. Run it
    **before** any cache answers: the parent is not part of the code, so a cache keyed on the tree
    cannot see it. Bind only parents that already had the ratchet, so the list can be born.
 4. The PO splits the list among the owners. An empty list is the end state, and then the ratchet

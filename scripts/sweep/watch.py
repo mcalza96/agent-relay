@@ -397,7 +397,7 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
         if colgado:
             texto += colgado
         try:
-            ruteo.enviar(root, "resultado", "lanzador", texto, pm=buzon)
+            ruteo.enviar(root, "tecnico", "lanzador", texto, pm=buzon)
         except Exception:
             _marcar_pendiente(root, sid)
             continue  # un envio fallido sigue pendiente: se reintenta la proxima pasada

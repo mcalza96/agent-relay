@@ -485,7 +485,7 @@ def aviso_wake(root: str, pm: str, sid: str | None) -> AvisoWake:
     ASISTENTE-DUENO va antes; pasado el tope M-598 va solo el resumen.
     """
     todos = [m for m in inbox.messages(root, pm) if m.unread]
-    script = str(_paths.script("inbox"))
+    script = " ".join(_paths.script("inbox"))
     if _paso_tope(root, pm, todos):
         return AvisoWake(inbox.resumen_wake(root, pm) or f"{pm}: tienes pendientes, haz ack",
                          [m.id for m in todos])
@@ -537,7 +537,7 @@ def debe_despertar(root: str, buzon: str) -> bool:
     if harness is None or not sid:
         return False
     ids = [m.id for m in inbox.messages(root, buzon)
-           if m.unread and inbox.despierta(m.text)]
+           if m.unread and inbox.despierta(m.text, m.sender)]
     if not ids:
         return False
     anunciados = _ids_anunciados_barato(root, buzon, sid)
@@ -591,7 +591,7 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
     # bucle diría lo mismo ("nothing new unread") tras el scan de sesiones.
     # Va tras crear el puerto para no cambiar el error "sin puerto" (lo
     # cubren test_despertar y test_despertar_puerto).
-    if not any(m.unread and inbox.despierta(m.text)
+    if not any(m.unread and inbox.despierta(m.text, m.sender)
                for m in inbox.messages(root, buzon)):
         costo_fondo.anotar("despertar", root, t0, "omitido: sin-no-leidos",
                            buzon=buzon)
@@ -696,7 +696,7 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
             linea = nucleo.bucle_despertar(
                 root, buzon,
                 no_leidos=lambda: [m for m in inbox.messages(root, buzon)
-                                   if m.unread and inbox.despierta(m.text)],
+                                   if m.unread and inbox.despierta(m.text, m.sender)],
                 anunciados=lambda sid: nucleo.ids_anunciados(root, buzon, sid),
                 encontrar_sesion=_encontrar_con_sid,
                 ocupada=lambda sid: _estado(sid).get("estado") == "ocupada",

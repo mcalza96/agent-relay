@@ -136,9 +136,9 @@ class SolapeSinHistoriaTest(unittest.TestCase):
         original = pr_watch.pedidos_vivos_por_linea
         llamadas = []
 
-        def espia(root):
+        def espia(root, lector=None):  # el memo del refresco ahora va explícito
             llamadas.append(root)
-            return original(root)
+            return original(root, lector=lector)
 
         # CORTE-CAPAS-BOARD: `lanzables` trae la primitiva de core.records, así
         # que el doble se reapunta al nombre donde cada llamador la usa.

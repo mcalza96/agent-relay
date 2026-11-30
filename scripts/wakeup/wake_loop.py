@@ -501,9 +501,9 @@ from core.records import (MAX_GLOBAL, _nombre_proyecto,  # CORTE-CAPAS-BOARD: ca
                           vivo_para as _vivo_para_base)
 
 
-def estado_pedido(entry: dict, root: str, db_path=None, puerto=None, pedidos=None) -> str:
+def estado_pedido(entry: dict, root: str, db_path=None, puerto=None, pedidos=None, lector=None) -> str:
     """Vida del pedido: delega en la primitiva de capa 0."""
-    return _estado_pedido_base(entry, root, db_path=db_path, puerto=puerto, pedidos=pedidos)
+    return _estado_pedido_base(entry, root, db_path=db_path, puerto=puerto, pedidos=pedidos, lector=lector)
 
 
 def vivo_para(estado: str, cupo: bool) -> bool:
@@ -539,12 +539,15 @@ def _rechazo_entrega_en_cola(root: str, candidate: dict, gestion: str | None = N
 from core.records import vivos_en as _vivos_en_base
 
 def vivos_en(root, *, estado_pedido=None, vivo_para=None,
-             db_path=None, puerto=None):
+             db_path=None, puerto=None, lector=None):
     """Conteo del cupo con los predicados vigentes del núcleo."""
+    kw = {}
+    if lector is not None:  # el memo del refresco; los dobles no lo declararon
+        kw["lector"] = lector
     return _vivos_en_base(root,
                           estado_pedido=estado_pedido or globals()["estado_pedido"],
                           vivo_para=vivo_para or globals()["vivo_para"],
-                          db_path=db_path, puerto=puerto)
+                          db_path=db_path, puerto=puerto, **kw)
 
 
 def _tiene_demanda(gestion: str) -> bool:
@@ -559,15 +562,19 @@ def _tiene_demanda(gestion: str) -> bool:
 
 def puede_lanzar(gestion: str, *, tope=None, estado_pedido=None, vivo_para=None,
                  tiene_demanda=None, gestiones=None, vivos_local=None,
-                 db_path=None, puerto=None) -> tuple[bool, str | None]:
+                 db_path=None, puerto=None, lector=None) -> tuple[bool, str | None]:
     """`(puede, motivo)`: delega en la primitiva de capa 0, inyectando el cupo."""
     from core.records import puede_lanzar as _puede_lanzar
+    extra = {}
+    if lector is not None:  # el memo del refresco; los dobles no lo declararon
+        extra["lector"] = lector
     return _puede_lanzar(
         gestion, tope=tope,
         vivos_en=lambda root, **kw: vivos_en(root, estado_pedido=estado_pedido,
                                              vivo_para=vivo_para, **kw),
         tiene_demanda=tiene_demanda if tiene_demanda is not None else _tiene_demanda,
-        gestiones=gestiones, vivos_local=vivos_local, db_path=db_path, puerto=puerto)
+        gestiones=gestiones, vivos_local=vivos_local, db_path=db_path, puerto=puerto,
+        **extra)
 
 
 def devs_sin_entregar(root: str, harness: str) -> list[dict]:

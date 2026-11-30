@@ -360,7 +360,7 @@ def en_fondo() -> bool:
 
 
 def estado_derivado(ticket: str, gr: str, root: str | None = None, indice=None,
-                    celda: str | None = None) -> str:
+                    celda: str | None = None, lector=None) -> str:
     """Único cálculo del estado, desde recibos y `origin/main`: in progress si
     pedido vivo o entrega sin integrar sin PR; reported si PR abierta; closed si
     última parte en main; pending si nada. `deferred`/`dropped` finales a mano;
@@ -390,7 +390,7 @@ def estado_derivado(ticket: str, gr: str, root: str | None = None, indice=None,
     for entry in lanzamientos:
         if entry.get("ticket") != ticket or entry.get("id") in ids:
             continue
-        if _vivo(estado_pedido(entry, root)):
+        if _vivo(estado_pedido(entry, root, lector=lector)):
             vivos.append(entry)
     if vivos:
         return "in progress"

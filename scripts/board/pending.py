@@ -112,7 +112,7 @@ def oportunidades_items(root: str, gestion: str, today: datetime.datetime,
         if motivo is None:
             destino = f" --linea {item['linea']}" if item.get("linea") else ""
             items.append((f"lanzable: {t} ({epic}, {', '.join(item['files'])}). "
-                          f"Comando: python3 scripts/inbox.py lanzar {root} --pm {pm} --ticket {t}"
+                          f"Comando: python3 scripts/relay.py inbox lanzar {root} --pm {pm} --ticket {t}"
                           f"{destino} --prompt <ruta-al-prompt> --repo <repo>", t))
         else:
             items.append((f"sin archivos declarados: {t} ({epic}) no trae `## Files`, no es lanzable. "
@@ -147,7 +147,7 @@ def oportunidades_items(root: str, gestion: str, today: datetime.datetime,
             if not all(_empieza(e, *OPO_TERMINAL) for e in estados):
                 continue
             items.append((f"traba: {t} ({epic}) espera a {d} ({', '.join(estados)}), que no se va a entregar. "
-                          f"Accion: python3 scripts/status.py depende {gestion} {t} {','.join(x for x in _deps_fila(celdas, t) if x != d) or '—'}, o mueve {t} a dropped: {_orden_drop(gestion, t)}", f"{t}<-{d}"))
+                          f"Accion: python3 scripts/relay.py status depende {gestion} {t} {','.join(x for x in _deps_fila(celdas, t) if x != d) or '—'}, o mueve {t} a dropped: {_orden_drop(gestion, t)}", f"{t}<-{d}"))
 
     return items, quietas, flags_q
 

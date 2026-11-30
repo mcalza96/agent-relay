@@ -788,7 +788,7 @@ MAX_GLOBAL = umbrales.cupo_maquina
 
 
 def estado_pedido(entry: dict, root: str, db_path: str | None = None, puerto=None,
-                  pedidos=None) -> str:
+                  pedidos=None, lector=None) -> str:
     """Vida del pedido: `vivo`, `terminal` o `desconocido`."""
     from dw import estado as motor  # perezoso: el motor comparte el lector único
     pid = entry.get("id")
@@ -796,7 +796,7 @@ def estado_pedido(entry: dict, root: str, db_path: str | None = None, puerto=Non
     sin_observacion = []
     maquina = motor.estado(root, entry, recibo=recibo, puerto=puerto,
                            pedidos=pedidos, db_path=db_path,
-                           desconocidos=sin_observacion)
+                           desconocidos=sin_observacion, lector=lector)
     if sin_observacion:
         return "desconocido"
     return "vivo" if motor.vivo(maquina) else "terminal"
@@ -813,7 +813,7 @@ def _nombre_proyecto(gestion: str) -> str:
 
 
 def vivos_en(root: str, *, estado_pedido=None, vivo_para=None,
-             db_path: str | None = None, puerto=None) -> tuple[int, list[dict]]:
+             db_path: str | None = None, puerto=None, lector=None) -> tuple[int, list[dict]]:
     """Vivos de un buzón con el predicado de hoy, más las reservas sin sesión."""
     predicado_estado = estado_pedido or globals()["estado_pedido"]
     predicado_vida = vivo_para or globals()["vivo_para"]
@@ -828,6 +828,8 @@ def vivos_en(root: str, *, estado_pedido=None, vivo_para=None,
         kw["db_path"] = db_path
     if puerto is not None:
         kw["puerto"] = puerto
+    if lector is not None:  # el memo del refresco; los dobles no lo declararon
+        kw["lector"] = lector
     activos = [e for e in registros
                if predicado_vida(predicado_estado(e, root, pedidos=pedidos, **kw), cupo=True)]
     for path in glob.glob(os.path.join(root, LANZAR_DIR, "*.json.claim")):
@@ -844,7 +846,7 @@ def vivos_en(root: str, *, estado_pedido=None, vivo_para=None,
 
 def puede_lanzar(gestion: str, *, tope=None, vivos_en=None, tiene_demanda=None,
                  gestiones=None, vivos_local=None, db_path: str | None = None,
-                 puerto=None) -> tuple[bool, str | None]:
+                 puerto=None, lector=None) -> tuple[bool, str | None]:
     """`(puede, motivo)`: tope de máquina y parte justa por proyecto."""
     contar = vivos_en or globals()["vivos_en"]
     demanda = tiene_demanda if tiene_demanda is not None else (lambda g: True)
@@ -860,7 +862,11 @@ def puede_lanzar(gestion: str, *, tope=None, vivos_en=None, tiene_demanda=None,
     if yo not in gestiones:
         gestiones = [yo]
     parte = tope / len(gestiones)
-    conteo = {g: contar(os.path.join(g, "inbox"), db_path=db_path, puerto=puerto)[0]
+    extra = {}
+    if lector is not None:  # el memo del refresco; los dobles no lo declararon
+        extra["lector"] = lector
+    conteo = {g: contar(os.path.join(g, "inbox"), db_path=db_path, puerto=puerto,
+                        **extra)[0]
               for g in gestiones}
     if vivos_local is not None:
         conteo[yo] = vivos_local
@@ -881,20 +887,20 @@ def puede_lanzar(gestion: str, *, tope=None, vivos_en=None, tiene_demanda=None,
 
 # Pedidos vivos por línea (antes `worktree/pr_watch.py`): una sola unión
 # `launch_records` × línea, con el mismo predicado del cupo.
-def pedidos_vivos_por_linea(root: str, *, predicado=None) -> dict[str, list[dict]]:
+def pedidos_vivos_por_linea(root: str, *, predicado=None, lector=None) -> dict[str, list[dict]]:
     """Única unión `launch_records` × línea; el motor decide si el pedido vive.
 
     `predicado` es el criterio de vida que inyecta el llamador; por defecto rige
     el mismo `vivo_para(estado_pedido(...), cupo=True)` de siempre.
     """
     from dw import estado as motor  # perezoso: el motor y el índice comparten lectura
-    decide = predicado or (lambda entry: vivo_para(estado_pedido(entry, root), cupo=True))
+    decide = predicado or (lambda entry: vivo_para(estado_pedido(entry, root, lector=lector), cupo=True))
     por_linea: dict[str, list[dict]] = {}
     for entry in launch_records(root):
         nombre = entry.get("linea")
         if not nombre:
             continue
-        maquina = motor.estado(root, entry)
+        maquina = motor.estado(root, entry, lector=lector)
         if maquina in motor.TERMINALES:
             continue
         if maquina in motor.CON_RECIBO or decide(entry):
