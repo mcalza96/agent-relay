@@ -61,10 +61,10 @@ class MotorEncenderTest(unittest.TestCase):
 
     # 5. `gate_cola` no conoce el archivo ni al lector del contrato.
     def test_gate_cola_no_lee_el_toml(self):
-        fuente = (RAIZ / "gate_cola.py").read_text(encoding="utf-8")
+        fuente = (RAIZ / "gate/queue.py").read_text(encoding="utf-8")
         self.assertNotIn("proyecto.toml", fuente)
         self.assertNotIn("contrato.leer", fuente)
-        estado = (RAIZ / "dw" / "gate_estado.py").read_text(encoding="utf-8")
+        estado = (RAIZ / "gate/gate_status.py").read_text(encoding="utf-8")
         self.assertIn("motor.encendido", estado)  # el sufijo de la línea lo decide `gate_estado`
 
 

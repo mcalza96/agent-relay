@@ -149,7 +149,7 @@ class HijoSkillTest(ColaBase):
         asegura.assert_called_once()
 
     def test_correr_hijo_no_fija_el_head_del_import(self):
-        arbol = ast.parse((Path(__file__).resolve().parents[1] / "gate_cola.py").read_text(
+        arbol = ast.parse((Path(__file__).resolve().parents[1] / "gate/queue.py").read_text(
             encoding="utf-8"))
         for nodo in ast.walk(arbol):
             if not isinstance(nodo, ast.Call):

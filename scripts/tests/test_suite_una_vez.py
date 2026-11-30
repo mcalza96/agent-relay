@@ -16,6 +16,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import core.paths  # noqa: E402
 import gate_cola  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
@@ -88,7 +89,7 @@ class SuiteUnaVezTest(unittest.TestCase):
 
 class SuiteManualRechazadaTest(unittest.TestCase):
     def _correr_paquete(self, paquete: Path, *, marca=False, modo_file=None):
-        raiz = Path(gate_cola.__file__).resolve().parents[1]
+        raiz = Path(core.paths.ruta_vieja("gate_cola")).resolve().parents[1]
         entorno = {k: v for k, v in os.environ.items()
                    if k != gate_cola.TURNO_HIJO_ENV}
         previo = entorno.get("PYTHONPATH", "")
@@ -126,7 +127,7 @@ class SuiteManualRechazadaTest(unittest.TestCase):
 
     @integracion
     def test_discover_sin_marca_sale_distinto_de_cero_con_mensaje(self):
-        raiz = Path(gate_cola.__file__).resolve().parents[1]
+        raiz = Path(core.paths.ruta_vieja("gate_cola")).resolve().parents[1]
         entorno = {k: v for k, v in os.environ.items()
                    if k != gate_cola.TURNO_HIJO_ENV}
         proc = subprocess.run(

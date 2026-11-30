@@ -228,7 +228,7 @@ class SinPostMergeTest(unittest.TestCase):
             self.assertFalse(hasattr(modulo, nombre), nombre)
         raiz = Path(gate_cola.__file__).resolve().parent
         candidatos = []
-        for ruta in [raiz / "gate_cola.py", *sorted((raiz / "dw").glob("*.py"))]:
+        for ruta in [Path(gate_cola.__file__).resolve(), *sorted((raiz / "dw").glob("*.py"))]:
             for i, linea in enumerate(ruta.read_text(encoding="utf-8").splitlines(), 1):
                 pelada = linea.split("#", 1)[0]
                 if '"post-merge"' in pelada or "'post-merge'" in pelada:

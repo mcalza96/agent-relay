@@ -129,9 +129,9 @@ class CatalogoTest(unittest.TestCase):
         # La muestra es la forma real de la fila: `gate-cola` trae
         # `encolado_ts` y `aprobaciones` trae `fecha`, no `ts`. Rojo sin el fix.
         muestras = {
-            "gates": ("dw/gate.py", "inicio",
+            "gates": ("gate/runner.py", "inicio",
                       {"inicio": "2026-11-25T10:00:00-03:00"}),
-            "gate-cola": ("gate_cola.py", "encolado_ts",
+            "gate-cola": ("gate/queue.py", "encolado_ts",
                           {"encolado_ts": 1_700_000_000.0}),
             "metricas": (script("archivo_sesiones"), "fin",
                          {"inicio": "2026-11-25T10:00:00-03:00",

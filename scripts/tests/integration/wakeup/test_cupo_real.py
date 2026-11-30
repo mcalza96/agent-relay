@@ -242,7 +242,7 @@ class DeudaTWakeupTest(unittest.TestCase):
         lineas_t = [linea for linea in tabla.read_text(encoding="utf-8").splitlines()
                     if linea.startswith("T") and any(n in linea for n in nombres)]
         espec = importlib.util.spec_from_file_location(
-            "_frontera_wakeup", str(raiz / "scripts" / "frontera.py"))
+            "_frontera_wakeup", str(raiz / "scripts/gate/boundary.py"))
         frontera = importlib.util.module_from_spec(espec)
         espec.loader.exec_module(frontera)
         violaciones = set()

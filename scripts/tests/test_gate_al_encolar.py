@@ -137,7 +137,7 @@ class RelecturaTest(unittest.TestCase):
 
 class SinLaunchdTest(unittest.TestCase):
     def test_nadie_despierta_la_cola_por_kickstart(self):
-        for nombre in ("gate_cola.py", "proyectos.py"):
+        for nombre in ("gate/queue.py", "proyectos.py"):
             self.assertNotIn("kickstart", (SCRIPTS / nombre).read_text(encoding="utf-8"), nombre)
 
 

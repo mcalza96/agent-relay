@@ -40,7 +40,7 @@ def _fuentes_nucleo(raiz):
 
 
 def _arbol_minimo(raiz):
-    for rel in ("scripts/harness.py", "scripts/frontera.py"):
+    for rel in ("scripts/harness.py", "scripts/gate/boundary.py"):
         destino = raiz / rel
         destino.parent.mkdir(parents=True, exist_ok=True)
         destino.write_text("", encoding="utf-8")

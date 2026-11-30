@@ -25,12 +25,12 @@ class NucleoSinLenguajeTest(unittest.TestCase):
         return (SCRIPTS / relativa).read_text(encoding="utf-8")
 
     def test_gate_no_inyecta_el_cronometro(self):
-        fuente = self._fuente("dw/gate.py")
+        fuente = self._fuente("gate/runner.py")
         self.assertNotIn("entorno_duraciones", fuente)
         self.assertNotIn("SCRUM_TEST_DURACIONES", fuente)
 
     def test_gate_no_importa_unittest(self):
-        arbol = ast.parse(self._fuente("dw/gate.py"))
+        arbol = ast.parse(self._fuente("gate/runner.py"))
         importados = set()
         for nodo in ast.walk(arbol):
             if isinstance(nodo, ast.Import):
