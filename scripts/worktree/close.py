@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import time
+import umbrales
 from dw.gate import TopeExcedido, _candados_borrados, _carga_1m, _clasificar_total, _registrar_gate, _registrar_total, _traer_revision, MAIN, SOLO_TESTS, gate
 from dw.aprobaciones import exigir as _exigir_aprobacion, _registrar_candados_ok, MSJ_SIN_ROJO_CON_PEDIDO
 from dw.lineas import _borrar_rama_remota, _line_requests, _line_path, _revertir_integra, close_line, discard_line
@@ -423,10 +424,15 @@ def _veredicto_cadena(puerta, fusion, base, number):
 
 
 def mergear_cadena(project, pasos, *, ticket=None, etapas=None,
-                   _puerta=None, _vista=None, _base=None):
+                   _puerta=None, _vista=None, _base=None,
+                   _registrar=None, _listo=None):
     """Cola anticipada (§1–5): arma F_1..F_n sobre la base con `fila_merge.fusion`,
     corre las suites en paralelo (tope `gate_cola._concurrencia()`, sin otro tope)
     y empuja en orden bajo el candado (solo el empuje va dentro).
+
+    `_registrar` publica cada F apenas se arma, antes de la suite: la fila de
+    atrás puede armar sobre ella. `_listo` solo se consulta para empujar: si la
+    fila de adelante salió roja, devuelve su base y se rearman las pendientes.
 
     Si F_j sale roja se descarta y se rearman y reprueban solo las k > j, sin la
     PR j; el rojo se le atribuye solo a ella. Si main avanza por fuera, la cadena
@@ -442,6 +448,8 @@ def mergear_cadena(project, pasos, *, ticket=None, etapas=None,
     empujados, rojos = [], {}
     while pendientes:
         cadena = fila_merge.armar_cadena(project, base, pendientes)
+        if _registrar is not None:
+            _registrar(cadena)  # F anticipada antes de la suite: la de atrás ya arma sobre ella
         with concurrent.futures.ThreadPoolExecutor(max_workers=gate_cola._concurrencia()) as pool:
             veredictos = list(pool.map(lambda args: _veredicto_cadena(puerta, *args),
                                        zip(cadena, [base, *cadena[:-1]],
@@ -455,6 +463,9 @@ def mergear_cadena(project, pasos, *, ticket=None, etapas=None,
             if (ver_vista(project, number).get("headRefOid") or head) != head:
                 raise ValueError(f"el head del PR #{number} cambió durante el gate; "
                                  "repite registrar-pr; no se mergeó")
+            if _listo is not None and (nueva := _listo(base)) is not None and nueva != base:
+                base = nueva  # la de adelante salió roja: rearmar sin ella y probar de nuevo
+                break
             try:
                 with _etapa(etapas, "merge"), fila_merge.candado(project):
                     fila_merge.empujar(project, fusion, base)
@@ -471,26 +482,35 @@ def mergear_cadena(project, pasos, *, ticket=None, etapas=None,
     return empujados, rojos
 
 
-def _turno_de_la_fila(pedido: dict) -> str | None:
-    """F del merge que va delante (por `gate_cola._orden`), o None = main.
+def _turno_fila(pedido: dict, base: str | None = None) -> str | None:
+    """F de adelante apenas se arma; con `base`, None si ya empujó y entró.
 
-    Espera a que quien va delante cierre su turno: la F solo se registra al
-    terminar, así el empuje va en orden y nadie arma sobre un main que aún no
-    la trae. Si el de adelante salió rojo, manda su base (la base anterior).
+    Si la fila de adelante salió roja o no cambia en `gate_tope_s` (umbral de
+    configuración), devuelve la base sobre la que se rearma; None = main.
     """
     gestion = gate_cola._g.raiz_gestion(pedido["project"])
+    tope = umbrales.leer(gestion).get("gate_tope_s", umbrales.POR_DEFECTO["gate_tope_s"])
+    inicio = time.monotonic()
     while True:
         merges = sorted((p for p in gate_cola._leer(gestion) if p.get("tipo") == "merge"),
                         key=gate_cola._orden)
         idx = next((i for i, p in enumerate(merges) if p["id"] == pedido["id"]), 0)
-        if not any(p.get("estado") == "corriendo" for p in merges[:idx]):
-            for anterior in reversed(merges[:idx]):
-                if anterior.get("fusion"):
-                    return anterior["fusion"]
-                if anterior.get("base") is not None:
-                    return anterior["base"]  # rojo: rearma sobre la base anterior
+        anterior = merges[idx - 1] if idx else None
+        if anterior is None:
             return None
-        time.sleep(0.05)
+        if base is None:
+            if anterior.get("estado") != "corriendo":
+                return anterior["fusion"] if anterior.get("empujado") else anterior.get("base")
+            if anterior.get("fusion"):
+                return anterior["fusion"]  # anticipada, antes de la suite de adelante
+        else:
+            if anterior.get("empujado") == base:
+                return None
+            if anterior.get("estado") != "corriendo":
+                return anterior.get("base") or fila_merge.traer_main(pedido["project"])
+        if time.monotonic() - inicio >= tope:
+            return anterior.get("base") if base is None else (anterior.get("base") or fila_merge.traer_main(pedido["project"]))
+        time.sleep(0.01)
 
 
 def _registrar_fila(pedido: dict, **campos) -> None:
@@ -522,14 +542,17 @@ def _ejecutar_merge(project: str, number: int, revisado: str, candados_ok: str |
     if _pedido is not None:
         _registrar_fila(_pedido, base=_pedido.get("base"))  # la usa el de atrás si este sale rojo
     base = (_pedido or {}).get("base") or main
+    registrar = (lambda cadena: _registrar_fila(_pedido, fusion=cadena[0])) if _pedido else None
+    listo = (lambda actual: _turno_fila(_pedido, actual)) if _pedido else None
     empujados, rojos = mergear_cadena(project, [(number, revisado, vista)],
-                                      ticket=ticket, etapas=etapas, _base=base)
+                                      ticket=ticket, etapas=etapas, _base=base,
+                                      _registrar=registrar, _listo=listo)
     if rojos:
         raise ValueError(rojos[number])
     ((_, fusion),) = empujados
     if _pedido is not None:
         _pedido["fusion"] = fusion  # la fila de atrás arma sobre esta F
-        _registrar_fila(_pedido, fusion=fusion)
+        _registrar_fila(_pedido, fusion=fusion, empujado=fusion)
     with _etapa(etapas, "merge"):
         fila_merge.confirmar(project, number, pr_mergeada._vista_pr)
     if post_merge is not None:

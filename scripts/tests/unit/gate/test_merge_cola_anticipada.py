@@ -5,14 +5,18 @@ Un test por cada criterio §1–4 del ticket, cada uno en rojo sobre main
 (protocolo-tests M-49): ni git ni gh ni suites reales. Reales son
 `fila_merge.armar_cadena` y `cierre.mergear_cadena`.
 """
+import concurrent.futures
 import contextlib
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from dw import cierre as dw_cierre, fila_merge  # noqa: E402
 import gate_cola  # noqa: E402
+import umbrales  # noqa: E402
 
 HEADS = {1: "h1", 2: "h2", 3: "h3"}
 VISTAS = {n: {"state": "OPEN", "headRefOid": h} for n, h in HEADS.items()}
@@ -182,12 +186,15 @@ class CadenaEstructuraTest(unittest.TestCase):
 
 
 class ColaTresMergesTest(unittest.TestCase):
-    """Integración: tres pedidos de merge reales por `gate_cola`, tres suites.
+    """Integración: tres merges por la cola real, con las suites solapadas.
 
     Reales son la cola, `continuar_merge`, `close._ejecutar_merge` y
-    `mergear_cadena`; dobles, el gate (contador de suites) y el git (fusión,
-    main y empuje). La F se lee de la fila que va delante, como en producción.
+    `mergear_cadena`; dobles, el gate (mide cuántas suites corren a la vez) y
+    el git (fusión, main y empuje). La F se publica en la fila antes de la
+    suite, como en producción.
     """
+
+    T = 0.05  # duración del gate doble; fracción de segundo (protocolo-tests)
 
     def setUp(self):
         temporal = tempfile.TemporaryDirectory(prefix="cola-tres-")
@@ -202,12 +209,28 @@ class ColaTresMergesTest(unittest.TestCase):
         (self.project / ".scrum.toml").write_text(
             f'gestion = "{self.gestion}"\ngate = "doble"\n', encoding="utf-8")
         self.main, self.fusiones, self.suites, self.empujes = "M0", [], [], []
+        self.activas, self.pico, self.anticipacion = 0, 0, []
+        self.cerrojo, self.juntas = threading.Lock(), threading.Event()
 
         def fusion(project, base, head, number, vista):
             self.fusiones.append((base, head, number))
             return f"F{number}({base}+{head})"
 
         def puerta(project, fusion_sha, *, ticket=None, pr=None, gate_base=None, **kw):
+            with self.cerrojo:
+                self.activas += 1
+                self.pico = max(self.pico, self.activas)
+                if self.activas >= 2:
+                    self.juntas.set()  # prueba determinista de que dos suites se solapan
+            anterior = {1: None, 2: "G-1", 3: "G-2"}[pr]
+            self.anticipacion.append(anterior is None or any(
+                p["id"] == anterior and p.get("fusion")
+                for p in gate_cola._leer(str(self.gestion))))
+            if not self.juntas.wait(1.0):
+                raise AssertionError("las suites no corrieron en paralelo")
+            time.sleep(0.05)  # T literal: el detector de sleeps exige duración constante
+            with self.cerrojo:
+                self.activas -= 1
             self.suites.append(fusion_sha)
 
         def empujar(project, fusion_sha, base):
@@ -233,7 +256,8 @@ class ColaTresMergesTest(unittest.TestCase):
         parches = [
             mock.patch.object(gate_cola, "_despertar", lambda g: None),
             mock.patch.object(gate_cola, "_avisar", lambda *a, **k: None),
-            mock.patch.object(gate_cola, "_concurrencia", return_value=2),
+            mock.patch.object(gate_cola, "_concurrencia", return_value=3),
+            mock.patch.object(umbrales, "leer", return_value={"gate_tope_s": 0.2}),
             mock.patch.object(dw_cierre, "mergear", side_effect=mergear),
             mock.patch.object(dw_cierre, "_candados_borrados", return_value=None),
             mock.patch.object(dw_cierre, "_exigir_frontera", return_value=None),
@@ -249,25 +273,66 @@ class ColaTresMergesTest(unittest.TestCase):
             parche.start()
             self.addCleanup(parche.stop)
 
-    def test_tres_pedidos_pasan_por_la_cola_con_tres_suites_y_cada_f_sobre_la_anterior(self):
-        pedidos = [gate_cola.encolar(
-            str(self.project), sha=HEADS[n], tipo="merge", pr=n, ticket=f"T-{n}",
-            root=str(self.root), db_path="", head=HEADS[n], merge_auto=False,
-            origen={"request_id": f"r{n}", "pr": n}) for n in (1, 2, 3)]
-        for pedido in pedidos:
-            estado, detalle = gate_cola._ejecutar(pedido)
-            self.assertEqual(estado, "ok", detalle)
-            gate_cola._terminar(str(self.gestion), pedido["id"], estado)  # turno del drenador
+    def test_tres_pedidos_en_paralelo_con_tres_suites_y_cada_f_sobre_la_anterior(self):
+        for n in (1, 2, 3):
+            gate_cola.encolar(
+                str(self.project), sha=HEADS[n], tipo="merge", pr=n, ticket=f"T-{n}",
+                root=str(self.root), db_path="", head=HEADS[n], merge_auto=False,
+                origen={"request_id": f"r{n}", "pr": n})
+        pedidos = [gate_cola._reclamar(str(self.gestion)) for _ in range(3)]  # turno del drenador
 
+        def correr(pedido):
+            estado, detalle = gate_cola._ejecutar(pedido)
+            gate_cola._terminar(str(self.gestion), pedido["id"], estado)  # turno del drenador
+            return estado, detalle
+
+        inicio = time.perf_counter()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+            resultados = list(pool.map(correr, pedidos))
+        total = time.perf_counter() - inicio
+        print(f"[paralelismo] T={self.T:.3f}s total={total:.3f}s pico={self.pico}")
+
+        self.assertEqual([e for e, _ in resultados], ["ok"] * 3, [d for _, d in resultados])
+        self.assertGreaterEqual(self.pico, 2)  # dos suites a la vez, no una detrás de otra
+        self.assertTrue(all(self.anticipacion), self.anticipacion)  # F publicada antes de la suite
         self.assertEqual(len(self.suites), 3)  # exactamente 3 suites, ninguna repetida
         self.assertEqual(len(set(self.suites)), 3)
         esperadas = ["F1(M0+h1)", "F2(F1(M0+h1)+h2)", "F3(F2(F1(M0+h1)+h2)+h3)"]
+        self.assertEqual(sorted(self.suites), sorted(esperadas))
         self.assertEqual([b for b, _, _ in self.fusiones], ["M0", esperadas[0], esperadas[1]])
-        self.assertEqual(self.suites, esperadas)
         filas = {p["id"]: p for p in gate_cola._leer(str(self.gestion))}
         self.assertEqual([filas[p["id"]]["fusion"] for p in pedidos], esperadas)
         self.assertEqual([f for f, _ in self.empujes], esperadas)  # empuje en orden
         self.assertEqual(self.main, esperadas[-1])
+
+
+class TurnoAcotadoTest(unittest.TestCase):
+    """La espera a la fila de adelante tiene tope de umbrales, no gira sin fin."""
+
+    def test_fila_sin_cambio_en_el_plazo_se_trata_como_roja(self):
+        with tempfile.TemporaryDirectory(prefix="turno-tope-") as gestion:
+            gate_cola._escribir(gestion, [
+                {"id": "G-1", "tipo": "merge", "estado": "corriendo", "base": "M0",
+                 "encolado_ts": 1, "seq": 1},
+                {"id": "G-2", "tipo": "merge", "estado": "corriendo", "encolado_ts": 2, "seq": 2},
+            ])
+            pedido = {"id": "G-2", "project": "proyecto"}
+            with mock.patch.object(gate_cola._g, "raiz_gestion", return_value=gestion), \
+                 mock.patch.object(umbrales, "leer", return_value={"gate_tope_s": 0.1}):
+                self.assertEqual(dw_cierre._turno_fila(pedido), "M0")
+                self.assertEqual(dw_cierre._turno_fila(pedido, "F1(M0+h1)"), "M0")
+
+    def test_adelante_rojo_devuelve_su_base_no_su_f_anticipada(self):
+        with tempfile.TemporaryDirectory(prefix="turno-rojo-") as gestion:
+            gate_cola._escribir(gestion, [
+                {"id": "G-1", "tipo": "merge", "estado": "rojo", "base": "M0",
+                 "fusion": "F1(M0+h1)", "encolado_ts": 1, "seq": 1},
+                {"id": "G-2", "tipo": "merge", "estado": "corriendo", "encolado_ts": 2, "seq": 2},
+            ])
+            pedido = {"id": "G-2", "project": "proyecto"}
+            with mock.patch.object(gate_cola._g, "raiz_gestion", return_value=gestion):
+                self.assertEqual(dw_cierre._turno_fila(pedido), "M0")
+                self.assertEqual(dw_cierre._turno_fila(pedido, "F1(M0+h1)"), "M0")
 
 
 if __name__ == "__main__":
