@@ -160,7 +160,7 @@ class HookConNodeTest(unittest.TestCase):
             ("dolar", {"tool_name": "Bash", "tool_input": {"command":
              'python3 inbox.py send /gestion --to PM-x --from dev-x "US$0,40"'}},
              "mensaje-dolar"),
-            ("lectura", {"tool_name": "Bash", "tool_input": {"command": "echo hola"}}, None),
+            ("lectura", {"tool_name": "Bash", "tool_input": {"command": "cat /tmp/lectura.txt"}}, None),
         ]
 
     @classmethod
@@ -186,7 +186,7 @@ class HookConNodeTest(unittest.TestCase):
         lineas = Path(self.repo, "inbox", ".bloqueos.log").read_text(encoding="utf-8")
         for regla in ("status-solo-statuspy", "pm-sesion-directa", "mensaje-dolar"):
             self.assertIn(f" {regla}\n", lineas)
-        self.assertNotIn("echo hola", lineas)
+        self.assertNotIn("cat /tmp/lectura.txt", lineas)
 
 
 if __name__ == "__main__":

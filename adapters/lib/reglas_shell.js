@@ -6,12 +6,74 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { raizGestion } from "./gestion.js";
 import { relayCmdPara } from "./relay.js";
-import { shellSegments } from "./shell_guard.js";
+import { esMergeDirectoPo, esSesionPo, logBloqueo, shellSegments } from "./shell_guard.js";
 
 export function isLaunchctlBlocked(cmd) {
   const run = cmd.split("<<")[0]
     .replace(/"[^"\\]*(?:\\.[^"\\]*)*"/g, '""').replace(/'[^'\\]*(?:\\.[^'\\]*)*'/g, "''");
   return /(^|[;&|(]\s*|\bsudo\s+)launchctl\s+(bootout|unload|disable|remove|stop)\b/m.test(run);
+}
+
+export const SLEEP_UMBRAL = 5; // segundos, configurable por dueño
+
+export function isSleepBlocked(cmd) {
+  // ignora heredoc: lo que está después de << no se ejecuta, es contenido del archivo
+  const effective = cmd.split("<<")[0];
+  // quita strings entre comillas para no confundir `for`/`sleep` dentro de python/js con shell
+  const stripped = effective.replace(/"[^"\\]*(?:\\.[^"\\]*)*"/g, '""').replace(/'[^'\\]*(?:\\.[^'\\]*)*'/g, "''");
+  const lower = stripped;
+  // si el comando ya es en segundo plano (contiene &), el sleep no bloquea el turno: se permite el umbral
+  // pero el loop con sleep sigue bloqueado (aunque en segundo plano, sigue siendo 1,7h desperdiciada)
+  // Solo un & suelto: 2>&1, &>, >& y && no mandan nada a segundo plano (2026-11-12: `sleep 30;
+  // cat <salida> 2>&1` pasaba como si lo fuera y el agente sondeaba bloqueado).
+  const isBackground = /(^|[^&>])&(?![&>])/.test(lower);
+  // loop: detecta sleep dentro de un bloque do ... done
+  const bodyRe = /\bdo\b([\s\S]*?)\bdone\b/g;
+  let mBody;
+  while ((mBody = bodyRe.exec(lower)) !== null) {
+    if (/\bsleep\b/.test(mBody[1])) return { blocked: true, regla: "sleep-loop", detalle: "sleep dentro de do/done" };
+  }
+  if (/\b(while|until|for)\b/.test(lower) && /\bsleep\b/.test(lower) && !/\bdone\b/.test(lower)) {
+    if (/\bdo\b/.test(lower)) return { blocked: true, regla: "sleep-loop", detalle: "loop con sleep sin done" };
+  }
+  // umbral: sleep N > SLEEP_UMBRAL (sobre stripped, sin heredoc ni strings)
+  // si es background (&), no bloquea por umbral (alternativa del ticket)
+  if (isBackground) return { blocked: false };
+  const re = /sleep\s+(\d+(?:\.\d+)?)/g;
+  let m;
+  while ((m = re.exec(lower)) !== null) {
+    const n = parseFloat(m[1]);
+    if (n > SLEEP_UMBRAL) return { blocked: true, regla: "sleep-umbral", detalle: `sleep ${n} > ${SLEEP_UMBRAL}` };
+  }
+  return { blocked: false };
+}
+
+function segmentoVacio(words) {
+  if (!words.length) return true; // separador de sobra (`true;`): neutral
+  const head = basename(words[0]);
+  const args = words.slice(1);
+  // expansiones, redirecciones y globs: ya no es un literal inerte
+  if (args.some(a => /[$`]/.test(a))) return false;
+  if (args.some(a => /[<>]/.test(a))) return false;
+  if (args.some(a => /[*?[]/.test(a))) return false;
+  if (head === "true" || head === ":") return !args.some(a => a.startsWith("-"));
+  if (head === "echo") return true;
+  if (head === "date") return args.every(a => a === "" || a.startsWith("+"));
+  return false;
+}
+
+// ESPERA-SIN-TURNOS (2026-11-23): las sesiones principales llenaban la espera del
+// comando en segundo plano con turnos vacíos (~19 por sesión: `true`, `echo ok`,
+// `date`). El aviso del runtime sí llega solo en un turno nuevo, así que el
+// chokepoint es el guard: un comando vacío se rechaza y el agente termina su
+// turno en vez de sondear. Todo lo que expande variables, redirige o consume
+// otra cosa sigue pasando.
+export function isEsperaVaciaBlocked(cmd) {
+  const segs = shellSegments(cmd.split("<<")[0]).filter(s => s.length);
+  if (!segs.length) return { blocked: false };
+  if (!segs.every(segmentoVacio)) return { blocked: false };
+  const cabezas = [...new Set(segs.map(s => basename(s[0])))].join("+");
+  return { blocked: true, regla: "espera-vacia", detalle: cabezas };
 }
 
 const GIT_RULES = [
@@ -122,9 +184,21 @@ const esSkillForzar = (words) => {
   return false;
 };
 
-export function isGitBlocked(cmd, cwd, isShared, isApp = () => false) {
+// MERGE-DIRECTO-PO: el adapter decide si la sesión es el PO y trae el permiso
+// como dato. La regla solo sabe que un `gh pr merge` con --match-head-commit
+// puede pasar cuando ese dato dice que sí; el registro de roles vive en lib.
+const mergeConMatch = palabras => {
+  const args = palabras.slice();
+  while (/^\w+=/.test(args[0] || "")) args.shift();
+  const i = args.indexOf("--match-head-commit");
+  if (i >= 0 && args[i + 1] && !args[i + 1].startsWith("-")) return true;
+  return args.some(a => a.startsWith("--match-head-commit=") && a.length > "--match-head-commit=".length);
+};
+
+export function isGitBlocked(cmd, cwd, isShared, isApp = () => false, permitirMergePo = false) {
   let dir = cwd;
-  for (const words of shellSegments(cmd.split("<<")[0])) {
+  for (const palabras of shellSegments(cmd.split("<<")[0])) {
+    const words = palabras.slice();
     if (words[0] === "cd" && words[1]) {
       const target = words[1].replace(/^~(?=\/|$)/, process.env.HOME || "~");
       dir = target.startsWith("/") ? target : join(dir, target);
@@ -133,8 +207,11 @@ export function isGitBlocked(cmd, cwd, isShared, isApp = () => false) {
     while (/^\w+=/.test(words[0] || "")) words.shift();
     if (esSkillForzar(words) && words.includes("--forzar"))
       return { blocked: true, regla: "integrar-a-main", detalle: "relay skill_al_dia --forzar" };
-    if (words[0] === "gh" && words[1] === "pr" && words[2] === "merge")
-      return { blocked: true, regla: "integrar-a-main", detalle: "gh pr merge" };
+    if (words[0] === "gh" && words[1] === "pr" && words[2] === "merge") {
+      if (!permitirMergePo || !mergeConMatch(words.slice(3)))
+        return { blocked: true, regla: "integrar-a-main", detalle: "gh pr merge" };
+      continue;
+    }
     if (words.shift() !== "git") continue;
     let target = dir;
     while (words[0]?.startsWith("-")) {
@@ -284,8 +361,240 @@ export function serversIn(dir, all = nextServers()) {
   return all.filter(s => s.cwd === root || s.cwd.startsWith(root + "/"));
 }
 
-export function isSubagentRolBlocked(tool, input) {
-  if (tool !== "subagent" && tool !== "task") return false;
+export function isSubagentRolBlocked(tool, input, herramienta = "") {
+  // `subagent` es el alias genérico; el nombre propio de la herramienta llega
+  // como dato del adapter (task en un harness, Agent en otro).
+  if (tool !== "subagent" && !(herramienta && tool === herramienta)) return false;
   return ROL_SUBAGENTE.test((input && input.description) || "");
+}
+
+// Reglas de shell con salida al log: las mismas que antes vivían en el guard.
+export function enforceGit(root, event, projectDir) {
+  const command = event?.input?.command || "";
+  const sessionID = event?.sessionID || "unknown";
+  const esSharedGit = sharedCheckout(projectDir, true);
+  const repoDe = dir => { try { return gitPaths(dir)[1]; } catch { return null; } };
+  const repoProyecto = repoDe(projectDir);
+  const esApp = dir => { const repo = repoDe(dir); return repo !== null && repo === repoProyecto; };
+  const puede = esSesionPo(root) && esMergeDirectoPo(command);
+  const gitRes = isGitBlocked(command, projectDir, esSharedGit, esApp, puede);
+  if (puede && !gitRes.blocked) logBloqueo(root, sessionID, command, "merge-directo-po");
+  if (!gitRes.blocked) return;
+  logBloqueo(root, sessionID, command, gitRes.regla, gitRes.detalle);
+  if (gitRes.regla === "integrar-a-main") {
+    const relayPy = fileURLToPath(new URL("../../scripts/relay.py", import.meta.url));
+    const [rcmd, ...rargs] = relayCmdPara(projectDir, relayPy, "dev_worktree", "mergear", root, "--pr", "<N>");
+    throw new Error(`bloqueado: ${gitRes.regla} (${gitRes.detalle}). A main de la aplicación se entra solo con ` +
+      `\`${[rcmd, ...rargs].join(" ")}\`: ` +
+      `un pedido o una línea con su PR registrado. Todo cambio pasa por un PM: pídele el pedido, ` +
+      `él lo lanza, verifica y registra el PR antes del merge.`);
+  }
+  if (gitRes.regla === "git-cierre-administrado") {
+    throw new Error(`bloqueado: ${gitRes.regla} (${gitRes.detalle}). El PO debe cerrar con preview apagado e integración verificada. Ejecuta: ${gitRes.command}.${gitRes.alternativa ? ` Si la entrega no se va a integrar, descártala con: ${gitRes.alternativa}.` : ""} Si falla, conserva el worktree y reporta el error; no uses force ni borres la rama a mano.`);
+  }
+  throw new Error(
+    `bloqueado: ${gitRes.regla} (${gitRes.detalle}) en el checkout compartido. Otros agentes tienen ` +
+    `cambios sin commitear en este mismo árbol e índice; stash, checkout, restore, reset --hard, clean, ` +
+    `add -A y commit -a/--amend los pisan. Qué hacer: commitea solo lo tuyo con ` +
+    `\`git add <archivo nuevo>\` y \`git commit --only <tus archivos> -m ...\`; deja los cambios ajenos ` +
+    `como están; para leer otra versión usa \`git show <sha>:<ruta>\`. Si necesitas un árbol limpio, ` +
+    `trabaja en tu worktree. Los stashes son globales al repositorio y siguen bloqueados allí.`
+  );
+}
+
+export function enforceLaunchctl(root, event) {
+  const command = event?.input?.command || "";
+  if (!isLaunchctlBlocked(command)) return;
+  logBloqueo(root, event.sessionID || "unknown", command, "launchctl-barrido");
+  throw new Error(
+    `bloqueado: launchctl-barrido. El barrido vigila que el trabajo avance, y más que nunca durante ` +
+    `una pausa. Qué hacer: para pausar, escribe \`<PM dueño> <ticket>\` en la primera línea de ` +
+    `inbox/.pausa; el barrido deja de empujar a los demás y de lanzar devs, y sigue vigilando al ` +
+    `dueño. Si de verdad hay que bajar un servicio, lo hace el dueño a mano.`
+  );
+}
+
+export function enforceSleep(root, event) {
+  const command = event?.input?.command || "";
+  const sleepRes = isSleepBlocked(command);
+  if (!sleepRes.blocked) return;
+  if (sleepRes.regla === "sleep-loop")
+    logBloqueo(root, event.sessionID || "unknown", command, "sleep-loop", sleepRes.detalle);
+  else
+    logBloqueo(root, event.sessionID || "unknown", command, "sleep-umbral", sleepRes.detalle);
+  throw new Error(
+    `bloqueado: ${sleepRes.regla} (${sleepRes.detalle}). No se permite sleep en loop (while/until/for con ` +
+    `sleep) ni sleep N con N>${SLEEP_UMBRAL} (umbral ${SLEEP_UMBRAL}s configurable). Alternativa: corre ` +
+    `el comando en segundo plano y sigue con otra cosa o termina el turno: el runtime te despierta ` +
+    `con la salida al terminar, no la sondees; o usa \`bash scripts/suite.sh --resultado\` si ya ` +
+    `existe. Motivo: sleep en loop bloquea el turno y desperdicia 1,7 h-agente.`
+  );
+}
+
+export function enforceEsperaVacia(root, event) {
+  const command = event?.input?.command || "";
+  const res = isEsperaVaciaBlocked(command);
+  if (!res.blocked) return;
+  // literal, no res.regla: el candado SYNC-REGLAS solo permite reglas dinámicas en sleep/git.
+  logBloqueo(root, event.sessionID || "unknown", command, "espera-vacia", res.detalle);
+  throw new Error(
+    `bloqueado: ${res.regla} (${res.detalle}). No llenes la espera con turnos vacíos: termina tu ` +
+    `turno: el runtime te entrega la salida del comando en segundo plano cuando termine. El aviso ` +
+    `llega solo en un turno nuevo, no lo sondees.`
+  );
+}
+
+export function enforceServidor(root, event, projectDir) {
+  const command = event?.input?.command || "";
+  const sessionID = event?.sessionID || "unknown";
+  const dir = serverDir(command, event?.input?.workdir || projectDir);
+  const todos = dir ? nextServers() : [];
+  const vivos = dir ? serversIn(dir, todos) : [];
+  if (vivos.length) {
+    const lista = vivos.map(v => `puerto ${v.port} (pid ${v.pid})`).join(", ");
+    logBloqueo(root, sessionID, command, "servidor-duplicado", lista);
+    throw new Error(`bloqueado: servidor-duplicado. Ya hay un servidor en ${dir}: ${lista}. ` +
+      "Úsalo: next dev recarga solo con tus cambios. Un worktree tiene un solo localhost; el PM muestra " +
+      "lo integrado en el de su línea.");
+  }
+  if (todos.length >= TOPE_SERVIDORES) {
+    const lista = todos.map(v => `puerto ${v.port} pid ${v.pid} en ${v.cwd}`).join("; ");
+    const relayPy = fileURLToPath(new URL("../../scripts/relay.py", import.meta.url));
+    const DETENER = relayCmdPara(projectDir, relayPy, "dev_worktree", "detener-preview",
+      "<inbox>", "--pid", "<PID>", "--puerto", "<PUERTO>",
+      "--por", "<tu buzón>", "--motivo", "<por qué lo bajas>").join(" ");
+    logBloqueo(root, sessionID, command, "tope-servidores", lista);
+    throw new Error(`bloqueado: tope-servidores. Ya hay ${todos.length} servidores next en la máquina ` +
+      `(tope ${TOPE_SERVIDORES}): ${lista}. Reutiliza uno de tu worktree o baja uno que ya no se use con ` +
+      `${DETENER}. Queda registrado quién lo bajó y por qué.`);
+  }
+}
+
+function parseKillPids(cmd) {
+  const pids = [];
+  if (/\bkill\s+.*-0\b/.test(cmd)) return { pids: [], isCheck: true };
+  const kills = cmd.split(/\bkill\b/);
+  for (let i = 1; i < kills.length; i++) {
+    let seg = kills[i].split(/[;\n&|]/)[0];
+    if (/-\s*0\b/.test(seg)) continue;
+    seg = seg.replace(/^\s*-\d+\s+/, " ");
+    const nums = seg.match(/\b\d+\b/g);
+    if (nums) nums.forEach(n => pids.push(n));
+  }
+  return { pids, isCheck: false };
+}
+
+function getPsTree() {
+  try {
+    const out = execSync("ps -A -o pid,ppid,command 2>/dev/null || ps -o pid,ppid,command -x 2>/dev/null || ps -o pid,ppid,command 2>/dev/null", { encoding: "utf8", timeout: GIT_PLAZO_MS });
+    const map = new Map();
+    for (const line of out.split("\n")) {
+      const m = line.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/);
+      if (m) map.set(m[1], { ppid: m[2], cmd: m[3] });
+    }
+    return map;
+  } catch (e) { throw new Error(`bloqueado: sin-arbol-procesos no se verifica el kill (${vencido(e) ? "ps vencido" : e.message}). Reintenta.`); }
+}
+
+const isProtectedCommand = cmd => /verificar-commit|tsx --test|next dev/.test(cmd);
+
+function isDescendantDouble(pid, launchedSet, tree1, tree2) {
+  if (!tree1.has(pid) || !tree2.has(pid)) return false;
+  if (launchedSet && launchedSet.has(pid)) return true;
+  let cur = pid;
+  const seen = new Set();
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    const node = tree1.get(cur);
+    if (!node) break;
+    if (launchedSet && launchedSet.has(cur)) return true;
+    cur = node.ppid;
+    if (cur === "1" || cur === "0") break;
+  }
+  return false;
+}
+
+export function enforceKill(root, event, projectDir, pidsLanzados) {
+  const command = event?.input?.command || "";
+  const sessionID = event?.sessionID || "unknown";
+  const effectiveCmd = command.split("<<")[0];
+  const strippedKill = effectiveCmd.replace(/"[^"\\]*(?:\\.[^"\\]*)*"/g, '""').replace(/'[^'\\]*(?:\\.[^'\\]*)*'/g, "''");
+  if (!/\b(kill|pkill|killall)\b/.test(strippedKill)) return;
+
+  if (/\b(pkill|killall)\b/.test(strippedKill)) {
+    logBloqueo(root, sessionID, command, "pkill-bloqueado");
+    throw new Error(
+      `bloqueado: pkill-bloqueado. No se puede saber de quién es el proceso. ` +
+      `Motivo: proteger verificar-commit.sh, sus tsx --test y los servidores next dev ajenos. El candado huérfano se recupera solo. ` +
+      `Qué hacer: espera el turno de la cola (verificar-commit se encola) o avisa al PM. ` +
+      `Alternativa para tu propio proceso: usa kill con PID descendiente de tu sesión.`
+    );
+  }
+  if (/\bkill\b[^;]*-0\b/.test(strippedKill)) return; // kill -0 es solo chequeo
+
+  const { pids, isCheck } = parseKillPids(strippedKill);
+  if (isCheck) return;
+  if (pids.length === 0) {
+    if (/\bkill\s+[%$]/.test(strippedKill) || /\bkill\s+-[0-9]+\s+[%$]/.test(strippedKill)) return;
+    if (/lsof/i.test(strippedKill) && /xargs\s+kill/.test(strippedKill)) {
+      logBloqueo(root, sessionID, command, "kill-lsof-bloqueado");
+      throw new Error(
+        `bloqueado: kill-lsof-bloqueado. Sin PID explícito no se puede verificar descendencia. ` +
+        `Qué hacer: espera el turno de la cola o avisa al PM. Si es tu propio next dev, usa kill con PID que hayas lanzado (echo $!).`
+      );
+    }
+    return;
+  }
+
+  const launchedSet = pidsLanzados?.get(sessionID) || new Set();
+  const tree1 = getPsTree();
+  let tree2 = tree1;
+  try {
+    execSync("ps -o pid -p 1 >/dev/null 2>&1", { timeout: 50 });
+    tree2 = getPsTree();
+  } catch {}
+
+  for (const pid of pids) {
+    const node = tree1.get(pid) || tree2.get(pid);
+    const targetCmd = node ? node.cmd : "";
+    if (isProtectedCommand(targetCmd) || isProtectedCommand(strippedKill)) {
+      logBloqueo(root, sessionID, command, "kill-protegido", `pid ${pid} ${targetCmd.slice(0, 40)}`);
+      throw new Error(
+        `bloqueado: kill-protegido (pid ${pid}). verificar-commit.sh, tsx --test o next dev ajeno nunca ` +
+        `se tocan; el candado huérfano se recupera solo. Qué hacer: espera el turno de la cola o avisa ` +
+        `al PM. Si es un servidor next que sobra, pide al PO que lo baje con dev_worktree detener-preview.`
+      );
+    }
+    if (!isDescendantDouble(pid, launchedSet, tree1, tree2)) {
+      if (!tree1.has(pid) && !tree2.has(pid)) continue; // ya terminó: no hay proceso que matar
+      logBloqueo(root, sessionID, command, "kill-ajeno", `pid ${pid}`);
+      throw new Error(
+        `bloqueado: kill-ajeno. kill sobre PID no descendiente de la sesión (pid ${pid}). Solo se ` +
+        `permite kill sobre PIDs que descienden de procesos lanzados por tu misma sesión. ` +
+        `Motivo: una sesión mató la verificación de otra. ` +
+        `Qué hacer: espera el turno de la cola o avisa al PM.`
+      );
+    }
+  }
+}
+
+export function enforceEscrituraPrincipal(root, event, projectDir) {
+  const path = event?.input?.path || event?.input?.filePath;
+  if (!path) return;
+  let parent = dirname(resolve(projectDir, path));
+  while (parent && !existsSync(parent) && parent !== dirname(parent)) parent = dirname(parent);
+  const esCompartido = sharedCheckout(projectDir);
+  if (esCompartido(projectDir) || !esCompartido(parent)) return;
+  logBloqueo(root, event.sessionID || "unknown", path, "escritura-principal");
+  throw new Error("bloqueado: escritura-principal. Este dev trabaja en su worktree; usa la ruta de su encargo.");
+}
+
+export function enforceSubagenteRol(root, event, herramienta = "") {
+  if (!isSubagentRolBlocked(event?.tool, event?.input, herramienta)) return;
+  logBloqueo(root, event.sessionID || "unknown", event.input.description, "subagente-rol");
+  throw new Error("bloqueado: subagente-rol. Un PM es una sesión principal con buzón: " +
+    "`inbox.py send <inbox> --to PM-x --from <tú> \"<encargo>\"`. Un dev se lanza con " +
+    "`inbox.py lanzar <inbox> --pm PM-x --ticket <id> --prompt <ruta> --repo <app>`. " +
+    "Los subagentes son solo para análisis auxiliar.");
 }
 
