@@ -228,7 +228,11 @@ def seccion_check(root: str, gestion: str, today: datetime) -> tuple[list[str], 
     import umbrales
     lineas, flags = [], []
     with contextlib.suppress(Exception):  # corriendo con dueño y drenador muertos: se reencola y se despierta
-        if any(x[1] == "encolado" for x in reclamar_huerfanos(gestion)): _despertar(gestion)
+        reclamar_huerfanos(gestion)
+        # CHECK-DESPIERTA-ENCOLADOS: un `encolar` desde código de dev se niega a lanzar
+        # (negar_desde_dev) y su evento se pierde; el reconciliador asegura el drenador
+        # mientras quede algo encolado. `asegurar` no duplica: con dueño vivo anota «ocupado».
+        if any(p.get("estado") == "encolado" for p in _leer(gestion)): _despertar(gestion)
     try:
         pedidos = _leer(gestion)
     except Exception as exc:
