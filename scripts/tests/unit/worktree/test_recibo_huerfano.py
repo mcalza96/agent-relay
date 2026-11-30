@@ -1,13 +1,17 @@
 """RECIBO-HUERFANO-SE-RETIRA: sin commit, sin sesión y con pedido nuevo, se retira.
 
 Candado: si falta UNA condición el recibo no se toca; el retiro es una
-transición a `superseded` (no un borrado) y `lanzables` deja de contarlo vivo.
+transición a `superseded` (no un borrado). Lo hace el barrido, UNA vez por
+pasada: `lanzables` es solo lectura y nunca mueve un recibo.
 """
+import contextlib
 import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
+import barrido  # noqa: E402
 import inbox  # noqa: E402
 import lanzables  # noqa: E402
 from dw import estado  # noqa: E402
@@ -70,6 +74,26 @@ class ReciboHuerfanoTest(unittest.TestCase):
         with open(self._ruta(pid), encoding="utf-8") as f:
             return json.load(f)
 
+    def _pasada_barrido(self, espiar=None):
+        """Una pasada real de `_barrer`, sin etapas ajenas al retiro."""
+        lanzar = estado.nucleo.lanzar_modulo()
+        parches = [
+            mock.patch.object(barrido, "_sincronizar_skill", return_value=[]),
+            mock.patch.object(barrido, "verificar_harnesses", return_value=[]),
+            mock.patch.object(barrido.motor, "despertar"),
+            mock.patch.object(barrido, "_avisar_restos", return_value=[]),
+            mock.patch.object(barrido, "_commitear_pendiente", return_value=[]),
+            mock.patch.object(barrido, "check_y_archivar", return_value=[]),
+            mock.patch.object(barrido.estado_avisos, "revisar_alarma", return_value=[]),
+            mock.patch.object(lanzar, "puerto_de_sesion", return_value=Puerto([])),
+        ]
+        if espiar is not None:
+            parches.append(mock.patch.object(estado, "retirar_huerfanos", espiar))
+        with contextlib.ExitStack() as pila:
+            for parche in parches:
+                pila.enter_context(parche)
+            return barrido._barrer(os.path.join(self.gestion, "app"), self.root)
+
     def test_en_gate_sin_commit_sin_sesion_y_con_pedido_nuevo_pasa_a_superseded(self):
         self.assertEqual(estado.retirar_huerfanos(self.root, puerto=Puerto([])), [VIEJO])
         viejo = self._leer(VIEJO)
@@ -102,9 +126,25 @@ class ReciboHuerfanoTest(unittest.TestCase):
         self.assertEqual(self._leer(VIEJO)["status"], "en_gate")
         self.assertNotIn("motivo", self._leer(VIEJO))
 
+    def test_lanzables_es_solo_lectura_y_no_retira(self):
+        antes = (self._leer(VIEJO), self._leer(NUEVO))
+        with mock.patch.object(estado, "retirar_huerfanos",
+                               side_effect=AssertionError("el lector no debe retirar")):
+            lanzables.lanzables(self.gestion)
+        self.assertEqual((self._leer(VIEJO), self._leer(NUEVO)), antes)
+        self.assertEqual(self._leer(VIEJO)["status"], "en_gate")
+        self.assertNotIn("motivo", self._leer(VIEJO))
+
+    def test_el_barrido_retira_una_sola_vez_por_pasada(self):
+        espiar = mock.Mock(wraps=estado.retirar_huerfanos)
+        self._pasada_barrido(espiar=espiar)
+        self.assertEqual(espiar.call_count, 1)
+        self.assertEqual(espiar.call_args.args, (self.root,))
+        self.assertEqual(self._leer(VIEJO)["status"], "superseded")
+
     def test_lanzables_ya_no_cuenta_el_recibo_retirado_como_vivo(self):
         self.assertEqual(inbox.pedido_abierto(self.root, TICKET), VIEJO)
-        estado.retirar_huerfanos(self.root, puerto=Puerto([]))
+        self._pasada_barrido()  # el retiro ocurre en la pasada del barrido
         os.unlink(self._ruta(NUEVO))  # el pedido nuevo sigue en la cola, sin recibo
         with open(os.path.join(self.root, ".lanzar", ".aviso-dev"), "w", encoding="utf-8") as f:
             f.write("ses-nueva\n")  # el nuevo ya terminó: solo cuenta el huérfano retirado

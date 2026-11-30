@@ -233,16 +233,16 @@ def _record_session_locked(root: str, entry: dict, sid: str) -> None:
         pass
 
 
-def _puerto_lecturas(root: str, entry: dict | None = None, db_path: str | None = None):
-    """Las lecturas propias del lanzador se piden al puerto, nunca se inyectan.
+def puerto_de_sesion(root: str, entry: dict | None = None, db_path: str | None = None):
+    """Puerto de la sesión del pedido; vía pública del motor y del barrido.
 
-    FRONTERA-CERO-OPENCODE: antes este núcleo recibía tres atributos parcheados
-    por `adapters/opencode/lanzar.py`. Ahora construye el puerto desde los datos
-    y le pide la primitiva; un harness sin esas lecturas devuelve el valor seguro.
+    FRONTERA-CERO-OPENCODE: construye el puerto desde datos y pide la primitiva.
     """
     pedido = dict(entry or {})
     pedido.setdefault("harness", propio(entry.get("project") if entry else None))
     return _puerto(pedido, root, db_path=db_path)
+
+_puerto_lecturas = puerto_de_sesion  # alias histórico: tests y reservas
 
 def try_launch_one(root: str, binario: str | None = None, runner=None, db_path: str | None = None, project: str | None = None, cuota_vista=None, **legado) -> str | None:
     """Reserva bajo candado; ejecutar y esperar al CLI nunca retiene ese candado."""
