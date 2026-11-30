@@ -39,6 +39,7 @@ import gestion as gmod  # noqa: E402
 from dw.entrega import _EXCEPCION_RE, retirar_no_finales  # noqa: E402 (regex único y retiro inyectado)
 from core.records import FINAL, SIN_ENTREGA, vivo as _vivo  # noqa: E402 CORTE-CAPAS-BOARD: capa 0
 from core.records import deriva_returned  # noqa: E402 CORTE-CAPAS-BOARD: derivación pura en capa 0
+from messaging.store import now as _ahora  # noqa: E402 Updated: la misma hora (FMT) que los mensajes
 
 cierre_auto = sys.modules[__name__]  # punto de parcheo histórico (`_filas`)
 
@@ -533,13 +534,13 @@ def _escribir_decision(raiz: str, ticket: str, estado: str, nota: str | None, ho
     if actual is None: raise ValueError(f"{ticket}: la fila dice «{celdas[3]}», fuera del flujo; corrígela a mano a uno de: {', '.join(CONOCIDOS)}")
     if actual == "dropped": raise ValueError(f"{ticket}: dropped es final (los derivados se recalculan, no se escriben)")
     if verbo == "reactivar" and actual != "deferred": raise ValueError(f"{ticket}: reactivar solo sale de deferred (la fila está en «{actual}»)")
-    hoy, base = hoy or datetime.date.today().isoformat(), " ".join((nota or "").split())
+    actualizado, hoy, base = hoy or _ahora(), hoy or datetime.date.today().isoformat(), " ".join((nota or "").split())
     vistas = {m.group(0) for m in _EXCEPCION_RE.finditer(f"{estado} {hoy} {base}")}
     for cita in (m.group(0) for m in _EXCEPCION_RE.finditer(celdas[3])):
         if cita not in vistas: vistas.add(cita); base = f"{base} {cita}".strip()
     texto = f"{estado} {hoy}" + (f" ({base})" if base else "")
     if len(texto) > MAX_CELDA: raise ValueError(f"{ticket}: la celda State quedaría en {len(texto)} caracteres (máximo {MAX_CELDA}); la historia va al reporte del ticket, no a la celda")
-    if _escribir_celda(ruta, ticket, texto.replace("|", "\\|"), hoy) != "ok": raise ValueError(f"{ticket}: no se escribió; otro proceso movió {ruta}, reintenta")
+    if _escribir_celda(ruta, ticket, texto.replace("|", "\\|"), actualizado) != "ok": raise ValueError(f"{ticket}: no se escribió; otro proceso movió {ruta}, reintenta")
     gmod.commitear(gr, [os.path.relpath(os.path.abspath(ruta), gr)], f"gestion: status.py {verbo} {ticket} {estado}")
     return f"{ticket}: {actual} → {estado} en {ruta}"
 
@@ -631,9 +632,9 @@ def alta(raiz: str, ticket: str, titulo: str, pm: str, depende: str = "—",
         raise ValueError(f"{ticket}: cabecera de clase inválida ({'; '.join(errores)}). "
                          f"Escribe en líneas propias tras el título:\n\n# {titulo}\n\n"
                          f"clase: bug\nclase-validada: {roles.buzones_del_rol()[0]}\n")
-    hoy = hoy or datetime.date.today().isoformat()
+    actualizado, hoy = hoy or _ahora(), hoy or datetime.date.today().isoformat()
     fila = (f"| {ticket} {titulo} | {pm.strip()} | {depende or '—'} | pending {hoy} "
-            f"| — | {os.path.relpath(rutas[0], gr)} | {hoy} |")
+            f"| — | {os.path.relpath(rutas[0], gr)} | {actualizado} |")
     for _ in range(REINTENTOS_ALTA):
         try:
             with open(ruta, encoding="utf-8") as f:
@@ -723,7 +724,7 @@ def sincronizar(gr: str, hoy: str | None = None) -> list[str]:
     cero. Devuelve las líneas en formato `migrar`.
     """
     gr = gmod.raiz_gestion(gr)
-    hoy = hoy or datetime.date.today().isoformat()
+    actualizado, hoy = hoy or _ahora(), hoy or datetime.date.today().isoformat()
     root = _root(gr)
     escritos: list[str] = []
     informes: list[str] = []
@@ -732,7 +733,7 @@ def sincronizar(gr: str, hoy: str | None = None) -> list[str]:
         lineas: list[str] = []
         for ruta, ticket, celdas, derivado, motivo in _diferencias(gr, root):
             texto = _texto_auto(derivado, motivo, hoy, celdas[3])
-            planes.setdefault(ruta, {})[ticket] = (texto, hoy)
+            planes.setdefault(ruta, {})[ticket] = (texto, actualizado)
             lineas.append(f"{os.path.basename(os.path.dirname(ruta))}/{ticket}:"
                           f" {estado_de(celdas[3]) or '?'} → {derivado}: {motivo}")
         if not planes:
