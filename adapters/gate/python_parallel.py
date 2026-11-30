@@ -18,9 +18,6 @@ import subprocess
 import sys
 import tempfile
 import tomllib
-_esp = importlib.util.spec_from_file_location("tmpdir", os.path.join(os.path.dirname(os.path.abspath(__file__)), "tmpdir.py"))
-tmpdir = importlib.util.module_from_spec(_esp)
-_esp.loader.exec_module(tmpdir)
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -443,6 +440,10 @@ def correr(resto: list, junit: str, n: int) -> int:
             candado.mkdir()
             entrada.write_text(json.dumps({"trabajos": grupo}), encoding="utf-8")
             entorno = dict(os.environ)
+            # TMPDIR-AISLADO: el núcleo ya fijó el temp de la corrida; aquí solo
+            # se reparte un subdirectorio por worker (dos líneas, sin módulo nuevo).
+            entorno["TMPDIR"] = os.path.join(os.environ.get("TMPDIR", tempfile.gettempdir()), f"w{indice}")
+            os.makedirs(entorno["TMPDIR"], exist_ok=True)
             entorno["VERIFICAR_COMMIT_LOCK_DIR"] = str(candado)
             entorno["SCRUM_LOCK_DIR"] = str(candado)
             entorno["SCRUM_PUERTO_DESDE"] = str(3100 + indice * 25)
@@ -491,7 +492,4 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    # TMPDIR-AISLADO: el mismo bootstrap que el adapter serial, antes del
-    # primer `TemporaryDirectory` del reparto.
-    tmpdir.fijar_tmpdir_propio()
     raise SystemExit(main())

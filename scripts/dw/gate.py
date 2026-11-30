@@ -7,6 +7,7 @@ from datetime import datetime
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -24,12 +25,14 @@ from . import contrato as _contrato  # GATE-NUCLEO: nombres del ecosistema
 from .repite import HeadMovido, verificar_head  # GATE-NO-REPITE
 
 
-ENTORNO_SUITE = ("PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_CTYPE")
+ENTORNO_SUITE = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE")
 # Only stable execution context crosses into the suite.
 # Management, harness and test controls stay outside this allowlist.
 # The incremental selector injects its import path as an explicit argument.
 # The gate-cola mark (SUITE-UNA-VEZ) is an explicit runtime value too.
 # Keep the allowlist closed when adding test-specific controls.
+# TMPDIR/TMP/TEMP are not inherited: `_correr_en_temporal` sets them to a
+# per-run temp, so no runner can see config planted in the machine's temp.
 
 
 # DREAM-UMBRALES §0 (dueño, M-189): el gate deja una fila por corrida en
@@ -586,6 +589,8 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
         tope = _tope_gate(project)
     base = tempfile.mkdtemp(prefix="gate-")
     temporal = os.path.join(base, "wt")
+    tmp_suite = os.path.join(base, "tmp")  # TMPDIR-AISLADO: uno por corrida, agnóstico al lenguaje
+    os.makedirs(tmp_suite, exist_ok=True)
     try:
         git(project, "worktree", "add", "--detach", temporal, tip)
         _estado(project, temporal)
@@ -599,6 +604,10 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
         if preparar:
             preparar(temporal)
         entorno = {k: os.environ[k] for k in ENTORNO_SUITE if k in os.environ}
+        # TMPDIR-AISLADO: el núcleo aísla al hijo; los adapters solo traducen.
+        # Las tres variables se fijan en el shell del hijo, no se heredan del
+        # allowlist (así ningún control de gestión entra en el entorno).
+        prefijo = " ".join(f"{k}={shlex.quote(tmp_suite)}" for k in ("TMPDIR", "TMP", "TEMP"))
         entorno.update(extra_env or {})
         # MERGE-EN-COLA: la marca de heredero solo la reenvía el hijo de la fila.
         # Viaja en el ambiente del proceso, que es único (el hijo corre como
@@ -606,7 +615,10 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
         marca = "GATE_COLA_TURNO_HIJO"
         if os.environ.get(marca):
             entorno[marca] = "1"
-        codigo, salida = correr_fases(comando, lambda p: _correr_con_tope(["sh", "-c", p], temporal, entorno, tope), fases)
+        codigo, salida = correr_fases(
+            comando,
+            lambda p: _correr_con_tope(["sh", "-c", f"{prefijo} {p}"], temporal, entorno, tope),
+            fases)
         junit = contrato.junit(project)
         if codigo == 0 or (junit and os.path.isfile(os.path.join(temporal, junit))): _estado(project, temporal, publicar=True)
         if despues is None:

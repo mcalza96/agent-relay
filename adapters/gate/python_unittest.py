@@ -33,16 +33,12 @@ from __future__ import annotations
 
 import argparse
 import ast
-import importlib.util
 import os
 import re
 import subprocess
 import sys
 import time
 import tomllib
-_esp = importlib.util.spec_from_file_location("tmpdir", os.path.join(os.path.dirname(os.path.abspath(__file__)), "tmpdir.py"))
-tmpdir = importlib.util.module_from_spec(_esp)
-_esp.loader.exec_module(tmpdir)
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -588,5 +584,4 @@ def __getattr__(nombre):
 
 
 if __name__ == "__main__":
-    tmpdir.fijar_tmpdir_propio()  # antes del primer temporal; ver adapters/gate/tmpdir.py
     raise SystemExit(_main())

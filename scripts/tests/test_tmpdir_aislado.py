@@ -1,70 +1,89 @@
-"""TMPDIR-AISLADO (M-1899): la suite no lee config del proyecto fuera de él.
+"""TMPDIR-AISLADO (M-1967, enmienda 1): el núcleo aísla, el adapter solo traduce.
 
-Cuatro criterios: el bootstrap común fija el temp, `_raiz` no sale de la raíz
-git (ni del proyecto temporal), un intruso en el temp no gana a la config propia
-y el candado nombra el directorio intruso. `CANDADO_GLOBAL = True`: el gate
-incremental corre siempre este módulo, así que el candado se ejecuta en cada
-gate, no solo en la suite completa. Todo en proceso, con dobles: sin git real.
+Cinco criterios: el allowlist del gate no hereda TMPDIR/TMP/TEMP y `_correr_en_temporal`
+fija las tres a un temp propio por corrida; el adapter reparte un subdirectorio por
+worker; no queda carga de `tmpdir.py` ni módulo que aislar; `_raiz()` no sale de la
+raíz git; y el candado nombra el directorio intruso. `CANDADO_GLOBAL = True` hace que
+el gate incremental corra siempre este módulo. Sin git real nuevo: dobles y AST.
 """
+from __future__ import annotations
+
 import ast
 import os
 from pathlib import Path
 import re
-import sys
 import tempfile
 import unittest
 from unittest import mock
+
+import roles  # noqa: E402 -- el bootstrap del gate ya pone scripts/ en sys.path
 
 CANDADO_GLOBAL = True
 
 RAIZ = Path(__file__).resolve().parents[2]
 SCRIPTS = RAIZ / "scripts"
-for _ruta in (str(SCRIPTS), str(RAIZ / "adapters" / "gate")):
-    if _ruta not in sys.path:
-        sys.path.insert(0, _ruta)
+ADAPTERS = RAIZ / "adapters" / "gate"
+GATE = SCRIPTS / "dw" / "gate.py"
+PARALELO = ADAPTERS / "python_parallel.py"
+SERIAL = ADAPTERS / "python_unittest.py"
+TMPDIR_ADAPTER = ADAPTERS / "tmpdir.py"
 
-import python_parallel as nucleo  # noqa: E402
-import python_unittest as adaptador  # noqa: E402
-import roles  # noqa: E402
-import tmpdir as tmpdir_adapter  # noqa: E402
+
+def _arbol(ruta: Path) -> ast.AST:
+    return ast.parse(ruta.read_text(encoding="utf-8"), filename=str(ruta))
+
+
+def _asignacion(arbol: ast.AST, nombre: str) -> ast.AST:
+    return next(n for n in arbol.body if isinstance(n, (ast.Assign, ast.AnnAssign))
+                and any(isinstance(t, ast.Name) and t.id == nombre
+                        for t in ([n.target] if isinstance(n, ast.AnnAssign) else n.targets)))
 
 
 def _config(buzon):
     return f'[roles.po]\nbuzon = "{buzon}"\n'
 
 
-class BootstrapTest(unittest.TestCase):
-    def test_fija_un_directorio_propio_y_vacio(self):
-        anterior = tempfile.tempdir
-        with mock.patch.dict(os.environ):
-            os.environ.pop(tmpdir_adapter._MARCA, None)
-            try:
-                propio = tmpdir_adapter.fijar_tmpdir_propio()
-                self.assertTrue(os.path.isdir(propio))
-                self.assertEqual(os.listdir(propio), [])
-                self.assertEqual(tempfile.gettempdir(), propio)
-                self.assertEqual(os.environ["TMPDIR"], propio)
-                self.assertEqual(os.environ[tmpdir_adapter._MARCA], propio)
-                # Los hijos lo heredan: no se anida uno nuevo por worker.
-                self.assertEqual(tmpdir_adapter.fijar_tmpdir_propio(), propio)
-            finally:
-                tempfile.tempdir = anterior
+class NucleoTest(unittest.TestCase):
+    def test_el_allowlist_no_hereda_el_temp_de_la_maquina(self):
+        permitido = _asignacion(_arbol(GATE), "ENTORNO_SUITE")
+        nombres = {e.value for e in permitido.value.elts}
+        self.assertFalse(nombres & {"TMPDIR", "TMP", "TEMP"})
+        # M-1967 punto 4: HOME se hereda (los tests hacen git commit).
+        self.assertIn("HOME", nombres)
+        self.assertIn("PATH", nombres)
 
-    def test_los_dos_adapters_llaman_a_la_misma_funcion(self):
-        for fuente in (adaptador, nucleo):
-            arbol = ast.parse(Path(fuente.__file__).read_text(encoding="utf-8"))
-            llamadas = [n for n in ast.walk(arbol) if isinstance(n, ast.Call)
-                        and ((isinstance(n.func, ast.Attribute)
-                              and n.func.attr == "fijar_tmpdir_propio")
-                             or (isinstance(n.func, ast.Name)
-                                 and n.func.id == "fijar_tmpdir_propio"))]
-            self.assertTrue(llamadas,
-                            f"{fuente.__name__} no llama a fijar_tmpdir_propio()")
-        definiciones = [n for n in ast.walk(ast.parse(
-            Path(tmpdir_adapter.__file__).read_text(encoding="utf-8")))
-            if isinstance(n, ast.FunctionDef)
-            and n.name.endswith("fijar_tmpdir_propio")]
-        self.assertEqual(len(definiciones), 1, "una sola función común")
+    def test_correr_en_temporal_crea_temp_y_fija_las_tres_del_hijo(self):
+        funcion = next(n for n in ast.walk(_arbol(GATE))
+                       if isinstance(n, ast.FunctionDef) and n.name == "_correr_en_temporal")
+        texto = ast.get_source_segment(GATE.read_text(encoding="utf-8"), funcion)
+        self.assertIn('os.path.join(base, "tmp")', texto)
+        self.assertIn("os.makedirs(tmp_suite, exist_ok=True)", texto)
+        self.assertIn('" ".join(f"{k}={shlex.quote(tmp_suite)}" for k in ("TMPDIR", "TMP", "TEMP"))', texto)
+        self.assertIn('["sh", "-c", f"{prefijo} {p}"]', texto)
+        self.assertLess(texto.index("tmp_suite ="), texto.index("correr_fases("))
+
+
+class AdapterTest(unittest.TestCase):
+    def test_cada_worker_recibe_un_subdirectorio_del_temp_heredado(self):
+        arbol = _arbol(PARALELO)
+        asignadas = [n for n in ast.walk(arbol) if isinstance(n, ast.Assign)
+                     and any(isinstance(t, ast.Subscript) and isinstance(t.slice, ast.Constant)
+                             and t.slice.value == "TMPDIR" for t in n.targets)]
+        self.assertEqual(len(asignadas), 1, "una sola traducción de TMPDIR en el adapter")
+        destino = ast.get_source_segment(PARALELO.read_text(encoding="utf-8"), asignadas[0])
+        self.assertIn('os.environ.get("TMPDIR", tempfile.gettempdir())', destino)
+        self.assertIn('f"w{indice}"', destino)
+        texto = PARALELO.read_text(encoding="utf-8")
+        self.assertIn("os.makedirs(entorno[\"TMPDIR\"], exist_ok=True)", texto)
+
+    def test_no_queda_carga_de_tmpdir_ni_llamada_al_bootstrap_viejo(self):
+        for ruta in (PARALELO, SERIAL):
+            texto = ruta.read_text(encoding="utf-8")
+            self.assertNotIn("spec_from_file_location", texto, str(ruta))
+            self.assertNotIn("fijar_tmpdir_propio", texto, str(ruta))
+            self.assertNotIn("SCRUM_SUITE_TMPDIR_PROPIO", texto, str(ruta))
+        self.assertNotIn("fijar_tmpdir_propio", GATE.read_text(encoding="utf-8"))
+        self.assertFalse(TMPDIR_ADAPTER.exists(), "adapters/gate/tmpdir.py debe estar borrado")
 
 
 class ResolucionTest(unittest.TestCase):
