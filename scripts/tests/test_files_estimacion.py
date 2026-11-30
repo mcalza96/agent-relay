@@ -62,6 +62,7 @@ class RutasNormalizadasTest(ConRegistro, base.SolapeALaLineaTest):
 
 
 @integracion
+@worktree_fixture.lento('crea repo y worktree con git real para medir el diff vivo')
 class DiffVivoTest(ConRegistro, base.SolapeALaLineaTest):
     def setUp(self):
         super().setUp()
@@ -144,6 +145,7 @@ class EntregarVsFilesTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.TestC
 
 
 @integracion
+@worktree_fixture.lento('commitea en repo git temporal para medir candados')
 class SkipsCandadosTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
