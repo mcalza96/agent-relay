@@ -207,23 +207,17 @@ def mismo_pedido(p: dict, project: str, sha: str | None, tipo: str, pr: int | No
 
 
 def alarma_merge_rojo(root: str, pedido: dict, estado: str, detalle: str | None) -> str | None:
-    """Un merge rojo, tope o error avisa una vez por hecho, desde un solo punto.
-
-    Reemplaza al viejo `[bloqueo]` de `_ejecutar_merge`: tolera head nulo, dice
-    el origen del merge y elige el destino con la tabla de `ruteo`. Su clave es
-    la común de `hecho_merge`: dos rojos iguales dejan una sola fila y el ok de
-    otro emisor reemplaza la que siga sin leer.
-    """
+    """Un merge rojo avisa una vez por hecho, con la clave común y bookkeeping propio."""
     import ruteo
     datos = pedido or {}
     pr = datos.get("pr")
     pm = datos.get("quien") or datos.get("pm")
     head = datos.get("head") or datos.get("sha") or "head sin fijar"
-    lineas = str(detalle or "").strip().splitlines()
-    primera = lineas[0] if lineas else "falló sin detalle"
+    primera = (str(detalle or "").strip().splitlines() or ["falló sin detalle"])[0]
     clave = ruteo.hecho_merge(pr, head, primera)
-    if any(f.get("clase") == clave["hecho"] and f.get("objeto") == clave["objeto"]
-           and f.get("head") == clave["head"] for f in ruteo._leer_hechos(root)):
+    visto = lambda: any(f.get("clase") == clave["hecho"] and f.get("objeto") == clave["objeto"]
+                        and f.get("head") == clave["head"] for f in ruteo._leer_hechos(root))
+    if visto():
         return None
     origen = "merge_auto" if datos.get("merge_auto") else "mergear"
     texto = (f"[bloqueo] merge del PR #{pr} sobre {head}: {primera}. "
@@ -242,6 +236,9 @@ def alarma_merge_rojo(root: str, pedido: dict, estado: str, detalle: str | None)
     if not con_autorizacion:
         ruteo.enviar(root, "estado", "mergear", texto, pr=pr,
                      ticket=datos.get("id"))
+    if not visto():  # `enviar` doblado no escribe: el libro queda por nuestra cuenta
+        ruteo._escribir_hechos(root, lambda filas: filas + [
+            {"clase": clave["hecho"], "objeto": clave["objeto"], "head": clave["head"]}])
     return texto
 
 
