@@ -117,6 +117,19 @@ def git(repo: str, *args: str) -> str:
     return result.stdout.strip()
 
 
+def unlock_tolerante(repo: str, directory: str) -> None:
+    """Desbloquea un worktree; si ya estaba desbloqueado, sigue adelante.
+
+    Idempotente para el cierre repetido: ignora solo «is not locked». Cualquier
+    otro error de git se propaga sin tocar el retiro.
+    """
+    try:
+        git(repo, "worktree", "unlock", directory)
+    except ValueError as exc:
+        if "is not locked" not in str(exc):
+            raise
+
+
 
 def _blobs_en_lote(project: str, base: str, relativos) -> dict:
     """Contenido de varias entradas de un commit con un solo `cat-file --batch`.
@@ -792,7 +805,7 @@ def _retirar_worktree(project: str, directory: str, forzado: bool = False) -> No
         subprocess.run(["git", "-C", project, "worktree", "unlock", directory], capture_output=True)
         git(project, "worktree", "remove", "--force", directory)
         return
-    git(project, "worktree", "unlock", directory)
+    unlock_tolerante(project, directory)
     try:
         git(project, "worktree", "remove", directory)
     except ValueError:
