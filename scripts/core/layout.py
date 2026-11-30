@@ -135,6 +135,7 @@ MODULES: dict[str, tuple[str, str]] = {
     "check_report": ("observe", "check_report"),
     "medir": ("observe", "measure"),
     "estilo": ("observe", "style"),
+    "patrones": ("observe", "patrones"),
     "estado": ("observe", "role_status"),
     "pulso_roles": ("observe", "pulse_roles"),
     # cli (4)
