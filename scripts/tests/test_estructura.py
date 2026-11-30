@@ -87,9 +87,20 @@ class _ProcesosFalsos:
 
 
 def _linea_base_main() -> str | None:
-    """Lee la línea base del candado en el ayudante (T1: el test no llama a git)."""
+    """Línea base del candado: capas.txt en el merge-base de HEAD con origin/main.
+
+    El merge prueba el árbol fusionado: una rama atrasada que no agrega aristas
+    no hereda los cortes que entraron en main después de bifurcar. Sin
+    merge-base (sin origin/main o repo superficial) se conserva el
+    comportamiento anterior: leer la punta de origin/main.
+    """
+    mb = subprocess.run(
+        ["git", "-C", str(REPO), "merge-base", "HEAD", "origin/main"],
+        capture_output=True, text=True, timeout=120)
+    sha = mb.stdout.strip() if mb.returncode == 0 else ""
+    ref = f"{sha}:scripts/capas.txt" if sha else "origin/main:scripts/capas.txt"
     r = subprocess.run(
-        ["git", "-C", str(REPO), "show", "origin/main:scripts/capas.txt"],
+        ["git", "-C", str(REPO), "show", ref],
         capture_output=True, text=True, timeout=120)
     return r.stdout if r.returncode == 0 else None
 
