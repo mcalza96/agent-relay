@@ -93,6 +93,19 @@ class _Entrada:
     def __str__(self):
         return str(self._fuente)
 
+    def __eq__(self, otro):
+        # Iguala por el valor de la fuente envuelta, no por identidad: un
+        # `script(nombre)` y la ruta del archivo donde vive ese módulo son la
+        # misma entrada. Path y str equivalentes también comparan igual.
+        if isinstance(otro, _Entrada):
+            otro = otro._fuente
+        if isinstance(otro, (str, os.PathLike)):
+            return os.fspath(self._fuente) == os.fspath(otro)
+        return NotImplemented
+
+    def __hash__(self):
+        return hash(os.fspath(self._fuente))
+
     def __iter__(self):
         return iter((str(ruta_vieja("relay")), self._comando))
 

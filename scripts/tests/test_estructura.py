@@ -387,6 +387,15 @@ class Entradas(unittest.TestCase):
                     continue
                 yield relativo
 
+    @staticmethod
+    def _texto_versionado(relativo):
+        # Los versionados binarios no son texto; el parsing del candado vive
+        # fuera del test para que ningún `except` trague un fallo en él.
+        try:
+            return (REPO / relativo).read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            return None
+
     def test_nadie_ejecuta_un_puente(self):
         # Control positivo: el candado no está vacío.
         for patron in self.PATRONES:
@@ -395,9 +404,8 @@ class Entradas(unittest.TestCase):
                 else "`scripts/inbox.py send x`"))
         vistos = []
         for relativo in self._versionados():
-            try:
-                texto = (REPO / relativo).read_text(encoding="utf-8")
-            except (UnicodeDecodeError, OSError):
+            texto = self._texto_versionado(relativo)
+            if texto is None:
                 continue
             for indice, patron in enumerate(self.PATRONES):
                 for m in patron.finditer(texto):
