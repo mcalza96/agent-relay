@@ -70,6 +70,15 @@ class ReglasM(unittest.TestCase):
         self.assertEqual(reglas(p, "M2"), [])
         self.assertIn("os.path.abspath(scripts)", p.textos[NUEVA])
 
+    def test_m2_juguete_root_parametro_no_reescribe(self):
+        # Criterio 1 (G-2006): `root` es parámetro, no __file__; M2 no toca nada.
+        texto = ("def f(root):\n"
+                 "    base = os.path.dirname(os.path.abspath(root))\n"
+                 "    return base\n")
+        p = plan({VIEJA: texto})
+        self.assertEqual(reglas(p, "M2"), [])
+        self.assertIn("os.path.dirname(os.path.abspath(root))", p.textos[NUEVA])
+
     def test_m2_dw_ancla_la_carpeta_vieja(self):
         p = plan({DVIEJA: "A = os.path.dirname(__file__)\n"})
         self.assertEqual([e.despues for e in reglas(p, "M2")],
