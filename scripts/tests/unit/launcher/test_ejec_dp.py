@@ -9,7 +9,6 @@ import io
 import json
 import os
 import sqlite3
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -22,6 +21,7 @@ import inbox  # noqa: E402
 import lanzar  # noqa: E402
 import test_inbox  # noqa: E402  (doble del puerto, mismo que en test_inbox)
 import umbrales  # noqa: E402 (UMBRALES-UNICO: unico lugar de los dp_*)
+import worktree_fixture  # noqa: E402
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
 HOY = datetime.datetime(2026, 11, 19, 12, 0, tzinfo=TZ)
@@ -427,21 +427,13 @@ class OportunidadesTest(unittest.TestCase):
 
     def repo(self):
         d = os.path.join(self.tmp.name, "app")
-        os.makedirs(d)
-        env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1")
-        base = ("git", "-c", "user.email=t@t", "-c", "user.name=t", "-C", d)
+        worktree_fixture.repo_base.clonar(d)
+        self.addCleanup(worktree_fixture.cleanup, d)
 
-        def git(*args):
-            r = subprocess.run([*base, *args], capture_output=True, text=True, env=env)
-            assert r.returncode == 0, (args, r.stderr)
-            return r.stdout.strip()
-        git("init")
-        git("branch", "-M", "main")
-        with open(os.path.join(d, "f.txt"), "w", encoding="utf-8") as f:
-            f.write("a\n")
-        git("add", ".")
-        git("commit", "-m", "base")
-        return d, git
+        def ejecutar(*args):
+            """Git del fixture, nunca `subprocess` ni un helper llamado `git`."""
+            return worktree_fixture.repo_base.ejecutar(d, *args)
+        return d, ejecutar
 
     def linea(self, nombre, repo, rama, base, pm="PM-a"):
         os.makedirs(os.path.join(self.root, ".lineas"), exist_ok=True)
@@ -478,15 +470,15 @@ class OportunidadesTest(unittest.TestCase):
         inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
         self.fila("QQ-1", estado="open 2026-11-19", dep="QQ-0")
         self.ticket("QQ-1", ["scripts/a.py"])
-        d, git = self.repo()
-        base = git("rev-parse", "HEAD")
-        git("checkout", "-b", "pm/x")
+        d, ejecutar = self.repo()
+        base = ejecutar("rev-parse", "HEAD")
+        ejecutar("checkout", "-b", "pm/x")
         with open(os.path.join(d, "g.txt"), "w") as f:
             f.write("b\n")
-        git("add", ".")
-        git("commit", "-m", "trabajo")
-        git("checkout", "main")
-        git("merge", "--no-ff", "pm/x", "-m", "integra")
+        ejecutar("add", ".")
+        ejecutar("commit", "-m", "trabajo")
+        ejecutar("checkout", "main")
+        ejecutar("merge", "--no-ff", "pm/x", "-m", "integra")
         self.linea("x", d, "pm/x", base)
         self.fila("QQ-7", estado="reported 2026-11-19 11:30 -0300",
                   updated="2026-11-19 11:30 -0300")
@@ -636,16 +628,16 @@ class OportunidadesTest(unittest.TestCase):
 
     def test_cierre_solo_si_mergeado(self):
         inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
-        d, git = self.repo()
-        base = git("rev-parse", "HEAD")
-        git("checkout", "-b", "pm/y")
+        d, ejecutar = self.repo()
+        base = ejecutar("rev-parse", "HEAD")
+        ejecutar("checkout", "-b", "pm/y")
         with open(os.path.join(d, "g.txt"), "w") as f:
             f.write("b\n")
-        git("add", ".")
-        git("commit", "-m", "trabajo")
-        git("checkout", "main")
+        ejecutar("add", ".")
+        ejecutar("commit", "-m", "trabajo")
+        ejecutar("checkout", "main")
         self.linea("y", d, "pm/y", base)
-        git("checkout", "-b", "pm/z", "main")
+        ejecutar("checkout", "-b", "pm/z", "main")
         self.linea("z", d, "pm/z", base)
         lineas, flags = self.diagnostico()
         self.assertFalse(any("cierre pendiente" in line for line in lineas))
