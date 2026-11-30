@@ -15,7 +15,7 @@ import firmas
 import pulso_roles
 import registros
 import umbrales
-from dw import contrato
+from dw import contrato, estado as estado_mod
 from core.paths import queue_dir  # COLA-RUTA-EN-CORE: la ruta de la cola es capa 0
 # --- Clasificación del gate (punto único; antes repartida en observa/dream) ---
 # Rojos reales: el gate falló de verdad. No cuentan `cache` (no corrió),
@@ -189,9 +189,8 @@ def _git_salida(repo: str, *args: str) -> str:
         raise ValueError(done.stderr.strip())
     return done.stdout.strip()
 
-# PULSO-TOKENS: mismas claves de `gen_ai.usage.*` que escribe
-# `archivo_sesiones`. Una fila sin alguna de ellas no trae tokens: CIEGO,
-# nunca cero. El resto viaja con la sesión para el bloque ROLES.
+# PULSO-TOKENS: claves de `gen_ai.usage.*`; sin alguna, CIEGO nunca cero.
+# El resto viaja con la sesión para el bloque ROLES.
 _USO_TOKEN = ("gen_ai.usage.input_tokens", "gen_ai.usage.cache_read.input_tokens",
               "gen_ai.usage.output_tokens")
 
@@ -432,8 +431,7 @@ class Pulso:
                     os.path.join(queue_dir(raiz), "*.json.claim"),
                     os.path.join(self.gestion, ".lineas", "*.json"),
                     registros.ruta(self.gestion, "gate-cola"))
-        # PULSO-EN-CURSO reutiliza estas rutas ya resueltas: no agrega
-        # patrones nuevos.
+        # EN-CURSO reutiliza estas rutas: no agrega patrones nuevos.
         self._rutas_estado = [sorted(glob.glob(p)) for p in patrones]
         for patron in patrones:
             for path in sorted(glob.glob(patron)):
@@ -612,48 +610,50 @@ class Pulso:
                 "cpu_ms": round(cpu_hoy, 3), "fraccion": fraccion, "excedido": excedido})
         return salida
     def foto(self) -> dict:
-        self._actualizar_estado()
-        for fuente, cursor in self.cursores.items():
-            lec = cursor.leer()
-            c = self.cobertura[fuente]
-            c["rotas"] += lec.rotas
-            if not lec.ausente:
-                c["ausente"] = False
-                sellos = [e["t"] for e in lec.eventos if e["t"] is not None]
+        with estado_mod.refresco(self.gestion):  # memo de ESTE refresco
+            self._actualizar_estado()
+            for fuente, cursor in self.cursores.items():
+                lec = cursor.leer()
+                c = self.cobertura[fuente]
+                c["rotas"] += lec.rotas
+                if not lec.ausente:
+                    c["ausente"] = False
+                    sellos = [e["t"] for e in lec.eventos if e["t"] is not None]
+                    if sellos:
+                        c["desde"] = (min(sellos) if c["desde"] is None
+                                      else min(c["desde"], min(sellos)))
+                for ev in lec.eventos:
+                    self._agregar(fuente, ev)
+            lec_tokens = self.cursor_tokens.leer()
+            if not lec_tokens.ausente:
+                self._tokens_cobertura["ausente"] = False
+                sellos = [e["t"] for e in lec_tokens.eventos if e["t"] is not None]
                 if sellos:
-                    c["desde"] = (min(sellos) if c["desde"] is None
-                                  else min(c["desde"], min(sellos)))
-            for ev in lec.eventos:
-                self._agregar(fuente, ev)
-        lec_tokens = self.cursor_tokens.leer()
-        if not lec_tokens.ausente:
-            self._tokens_cobertura["ausente"] = False
-            sellos = [e["t"] for e in lec_tokens.eventos if e["t"] is not None]
-            if sellos:
-                actual = self._tokens_cobertura["desde"]
-                self._tokens_cobertura["desde"] = (
-                    min(sellos) if actual is None else min(actual, min(sellos)))
-        self._tokens_eventos.extend(
-            (ev["t"], ev) for ev in lec_tokens.eventos if ev["t"] is not None)
-        lec_ap = self.cursor_aprobaciones.leer()
-        self._aprobaciones.extend(
-            (ev["t"], ev) for ev in lec_ap.eventos if ev["t"] is not None)
-        self._derivar()
-        carga = self._carga()   # única evaluación de lanzables por pasada
-        self._sesiones_roles = pulso_roles.sesiones(
-            self.gestion, self.ahora_ts, listos=carga["gates"]["tickets"].get("listos") or 0,
-            mensajes={nombre: msgs for nombre, (_, msgs) in self._buzones.items()})
-        cob = self._cobertura_final()
-        return {
-            "esquema": 1,
-            "t": self.ahora_ts,
-            "ventanas": {
-                "1h": self._ventana(self.un_hora_ts, self.ahora_ts, cob),
-                "hoy": self._ventana(self.hoy_ts, self.ahora_ts, cob),
-            },
-            "ahora": {"carga": carga, "atascos": self._atascos},
-            "cobertura": cob,
-        }
+                    actual = self._tokens_cobertura["desde"]
+                    self._tokens_cobertura["desde"] = (
+                        min(sellos) if actual is None else min(actual, min(sellos)))
+            self._tokens_eventos.extend(
+                (ev["t"], ev) for ev in lec_tokens.eventos if ev["t"] is not None)
+            lec_ap = self.cursor_aprobaciones.leer()
+            self._aprobaciones.extend(
+                (ev["t"], ev) for ev in lec_ap.eventos if ev["t"] is not None)
+            self._derivar()
+            carga = self._carga()   # única evaluación de lanzables por pasada
+            if getattr(self, "_sesiones", True):
+                self._sesiones_roles = pulso_roles.sesiones(
+                    self.gestion, self.ahora_ts, listos=carga["gates"]["tickets"].get("listos") or 0,
+                    mensajes={nombre: msgs for nombre, (_, msgs) in self._buzones.items()})
+            cob = self._cobertura_final()
+            return {
+                "esquema": 1,
+                "t": self.ahora_ts,
+                "ventanas": {
+                    "1h": self._ventana(self.un_hora_ts, self.ahora_ts, cob),
+                    "hoy": self._ventana(self.hoy_ts, self.ahora_ts, cob),
+                },
+                "ahora": {"carga": carga, "atascos": self._atascos},
+                "cobertura": cob,
+            }
     def sesiones_roles(self) -> dict:
         """Estado PO/PM del muestreo: el panel pinta, nunca consulta el puerto."""
         return self._sesiones_roles if self._sesiones_roles is not None else pulso_roles.VACIO
