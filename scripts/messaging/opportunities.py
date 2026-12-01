@@ -89,6 +89,16 @@ def edad_fila(celdas: list[str], today: datetime.datetime) -> float | None:
     return minutos
 
 
+def fecha_del_hecho(texto: str, today: datetime.datetime) -> str:
+    """AVISO-ESCALADO-UNA-VEZ: la fecha del hecho, nunca «hace N min».
+
+    El tiempo transcurrido cambia en cada pasada, así que el texto de la
+    oportunidad no puede llevarlo: se sustituye por la fecha de la pasada y
+    el texto queda estable mientras no cambie el hecho.
+    """
+    return re.sub(r"\bhace\s+\d+\s+min\b", f"el {today.date().isoformat()}", texto)
+
+
 def _linea_en_main(project: str, branch: str, base: str | None) -> str | None:
     """SHA de main si el head ya está ahí; None si activo, '' si la rama no existe."""
     if not project or not branch:
@@ -162,6 +172,7 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
     flags: list[str] = list(flags_q)
     po_items: list[tuple[str, str]] = []
     for (texto, clave), ruta in zip(items, rutas):
+        texto = fecha_del_hecho(texto, today)
         pm = ruta.get("pm") or ""
         objeto, head = ruta.get("objeto") or clave, ruta.get("head") or ""
         if ruta.get("categoria") == "po" or not roles.es_buzon_gestionado(pm, root):
@@ -175,10 +186,16 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
                 continue
             edad = _minutos(m.sent, today)
             if edad is None or edad >= umbral:
+                # AVISO-ESCALADO-UNA-VEZ: hecho único por (clase, objeto, head,
+                # buzón) en el índice existente; leída o no, sin cambio de head
+                # no se reenvía. El buzón es el del rol de la clase `decision`.
+                if ya_enviado("oportunidad-escalada", objeto, head):
+                    break
                 ruteo.enviar(root, "decision", "check",
                              f"[encargo] oportunidad escalada: {texto} {marca}",
                              hecho="oportunidad-escalada", objeto=objeto, head=head)
                 flags.append(f"PO: oportunidad escalada {clave}")
+                break
 
     if cupo[1]:
         por_pm = {item.get("ticket"): item.get("pm") for item in (lanz or [])}
