@@ -1,8 +1,7 @@
-# Config única del PROYECTO (versionada, enmienda 19:4x). La abre SOLO
-# `scripts/dw/contrato.py`; `roles.py` lee `[roles]` del dict que devuelve
-# `contrato.leer`. Ni IDs de sesión ni buzones ni rutas absolutas: los buzones
-# siguen siendo dato de instalación (M-1511) y la ruta de la gestión vive en
-# `.scrum.toml`. `.agent-relay/config.toml` ya no se crea ni se lee.
+# Config única del PROYECTO (versionada). La abre SOLO `core.config.leer`;
+# `roles.py` lee `[roles]` del dict que devuelve `receipt_contract.leer`.
+# Ni IDs de sesión ni buzones ni rutas absolutas: la ruta de la gestión y el
+# resto de datos de instalación viven en `local.toml` (ignorado por git).
 
 gate = "python3 adapters/gate/python_unittest.py correr --junit reports/junit.xml --workers auto -- discover -s scripts/tests"
 gate_entrega = "python3 adapters/gate/python_unittest.py afectados --junit reports/junit.xml"
@@ -36,6 +35,12 @@ skill_min = "0.10.0"
 junit = "reports/junit.xml"
 merge_autoriza = ["po", "tecnica"]
 motor = true
+# ESTRUCTURA-CONFIG-UNICA: claves de proyecto que antes vivían en la raíz.
+ui = false
+rojo = "python3 adapters/gate/python_unittest.py rojo {tests}"
+tests_glob = "scripts/tests/test_*.py,scripts/tests/**/test_*.py"
+# Solo rutas que existen en este repo.
+compartidos = ["scripts/tests/__init__.py", "scripts/tests/integracion.py"]
 
 # Umbrales del proyecto. El default de cada clave vive en umbrales.POR_DEFECTO;
 # un valor inválido avisa por stderr y cae al default. PULSO-RELOJES lista los
