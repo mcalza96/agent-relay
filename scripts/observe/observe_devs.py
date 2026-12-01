@@ -375,34 +375,36 @@ def ruta_muestras(gestion: str) -> str:
 
 
 def _rotador_adapter(nombre: str, root: str, lector):
-    """Dependencias de `configure` desde el módulo wake del puerto, por datos.
+    """Dependencias de `configure` desde el puerto, por datos y sin privados.
 
-    Solo primitivas que el adapter ya expone al CLI `--pm`; sin alguna, se
-    devuelve None y la sesión queda marcada pero no se rota (fail-closed).
+    El puerto entrega `sesiones_de(nombre)`: las tripas del adapter quedan tras
+    su frontera, el núcleo solo conoce esa función pública. Sin ella, o sin
+    primitivas, no hay dato (None) y la sesión queda marcada pero no se rota.
+    La política (repo, estado y creación vía CLI) sigue en el núcleo.
     """
     try:
         import harness as puerto
         import proyectos
         import pm_sessions as sesiones
-        mod = puerto.cargar(puerto._dir_adapters(), nombre)._wake()
         estado = getattr(lector, "estado", None)
         repo = next((e.get("repo") for e in proyectos.lista()
                      if sesiones.home(e.get("repo"), root)), None)
         if not callable(estado) or not repo:
             return None
-
-        # El binario se resuelve por el nombre del harness leído del registro.
-        binario = getattr(mod, "_" + nombre.replace("-", "_"), None)
-        if not callable(binario):
+        sesiones_de = getattr(puerto, "sesiones_de", None)
+        if not callable(sesiones_de):
             return None
+        primitivas = sesiones_de(nombre)
+        if primitivas is None:
+            return None
+        db, candidatas, ocupada, despertar, binario = primitivas
 
         def crear(sid, pm):
             datos = {"id": sid, "title": pm, "location": {"directory": repo}}
             if sesiones.api(binario(), "session.create", data=datos)["id"] != sid:
                 raise RuntimeError("ID inesperado al crear la sesión del PM")
 
-        return (mod._db, crear, mod._find_all_sessions, mod._sesion_ocupada,
-                estado, getattr(mod, "_run", None))
+        return (db, crear, candidatas, ocupada, estado, despertar)
     except Exception:
         return None
 
