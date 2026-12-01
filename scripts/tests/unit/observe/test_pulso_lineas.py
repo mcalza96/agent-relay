@@ -174,36 +174,6 @@ class VistaTest(Base):
         self.datos = self.lineas()
         return {"maquina": None, "proyectos": [], "roles": [], "lineas": self.datos}
 
-    def fila_render(self, pm):
-        texto = "\n".join(panel._bloque_lineas(self.fixtures_vista(), 120, PLANO))
-        return next(x for x in texto.splitlines() if x.strip().startswith(pm))
-
-    def test_sin_sesiones_muestra_guion_en_tok_devs(self):
-        self.fixtures_vista()
-        fila = self.fila_render("PM-gamma")
-        self.assertIn("—", fila)
-        self.assertNotIn("ciego", fila)
-
-    def test_sin_muestra_muestra_ciego_en_tok_pm(self):
-        self.fixtures_vista()
-        self.assertIn("ciego", self.fila_render("PM-beta"))
-        self.assertNotIn("ciego", self.fila_render("PM-alfa"))
-
-    def test_nombres_de_buzon_vienen_de_los_datos(self):
-        self.fixtures_vista()
-        texto = "\n".join(panel._bloque_lineas(self.fixtures_vista(), 120, PLANO))
-        for pm in ("PM-alfa", "PM-beta", "PM-gamma"):
-            self.assertIn(pm, texto)
-
-    def test_ninguna_linea_pasa_del_ancho(self):
-        self.fixtures_vista()
-        for ancho in (60, 80, 120):
-            for x in panel._bloque_lineas(self.fixtures_vista(), ancho, PLANO):
-                self.assertLessEqual(estilo.ancho_visible(x), ancho)
-
-    def test_sin_datos_no_anade_nada(self):
-        self.assertEqual(panel._bloque_lineas({}, 120, PLANO), [])
-
     def test_panel_no_tiene_nombres_de_buzon(self):
         fuente = os.path.join(HERE, "..", "observe/panel.py")
         with open(fuente, encoding="utf-8") as f:
@@ -211,7 +181,6 @@ class VistaTest(Base):
         self.assertIsNone(re.search(r"PM-[A-Za-z]", codigo), "nombre de buzón en panel.py")
         for nombre in ("ejecutable", "calidad", "urgencias", "PM-alfa", "PM-beta"):
             self.assertNotIn(nombre, codigo)
-        self.assertIn('f["pm"]', codigo)  # el PM se lee del dato
 
 
 if __name__ == "__main__":

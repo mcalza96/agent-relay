@@ -677,18 +677,6 @@ def _bloque_roles(foto: dict, ancho: int, modo=None, seleccion=0,
         lineas += [_cortar(x, ancho, modo=modo) for x in estilo.tabla(cols, tabla_filas, ancho, separador=" ", modo=modo)]
     return lineas
 
-def _bloque_lineas(foto, ancho, modo=None) -> list[str]:
-    filas = (foto.get("lineas") or {}).get("hoy") or []
-    if not filas: return []
-    cols = (("PM", 13, "<"), ("desp.", 7, ">"), ("lanz", 5, ">"), ("relanz", 6, ">"),
-            ("merges", 6, ">"), ("tok devs", 9, ">"), ("tok/merge", 10, ">"), ("tok PM", 7, ">"))
-    tabla = [{"PM": _nombre(f["pm"], ancho), "desp.": _dur(f["desp"]), "lanz": _dato(f["lanz"]),
-              "relanz": _dato(f["relanz"]), "merges": _dato(f["merges"]), "tok devs": _dato(f["tok_devs"], ciego="—"),
-              "tok/merge": _dato(f["tok_por_merge"], ciego="—"), "tok PM": "ciego" if f["tok_pm"] is None else _dato(f["tok_pm"])} for f in filas]
-    return [_cortar(x, ancho, modo=modo) for x in ["", estilo.pintar(
-        "LÍNEAS hoy · devs de cada PM", color=estilo.ACENTO, negrita=True, modo=modo)]
-        + estilo.tabla(cols, tabla, ancho, separador=" ", modo=modo)]
-
 def render_global(foto: dict, ancho: int = 120, modo=None, *, seleccion=0,
                   abierta=None) -> str:
     """Pestaña Global: MAQUINA en tabla, PROYECTOS y ROLES compactos."""
@@ -697,7 +685,7 @@ def render_global(foto: dict, ancho: int = 120, modo=None, *, seleccion=0,
          for x in _bloque_maquina_tabla(foto.get("maquina"), ancho, modo,
                                         gates=foto.get("gates"))
          + _bloque_proyectos(foto.get("proyectos", []), ancho, modo, seleccion, abierta)] +
-        _bloque_roles(foto, ancho, modo, seleccion, abierta) + _bloque_lineas(foto, ancho, modo)).rstrip()
+        _bloque_roles(foto, ancho, modo, seleccion, abierta)).rstrip()
 
 def _barra_pestanas(nombres: list[str], activa: int, ancho: int, modo=None) -> str:
     partes = []
