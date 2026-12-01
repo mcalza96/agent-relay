@@ -74,7 +74,7 @@ class DependenciaDroppedTest(unittest.TestCase):
         ]
         # `cerrados` es compartido con los avisos: dropped sigue generando
         # «traba: ... espera a D-B» para limpiar la dependencia (STATUS-DEPENDE).
-        _, cerrados = lanzables._lanzables_y_oportunidades_datos(filas)
+        _, cerrados = lanzables.lanzables_y_oportunidades_datos(filas)
         self.assertNotIn("D-B", cerrados)
         self.assertNotIn("D-C", cerrados)
         self.assertNotIn("D-D", cerrados)

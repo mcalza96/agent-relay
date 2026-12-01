@@ -415,7 +415,7 @@ def _linea_llena(root: str, nombre: str) -> bool:
     return sum(1 for d in _line_requests(root, nombre) if d.get("linea_integrada")) >= TOPE_LINEA
 
 
-def _lanzables_y_oportunidades_datos(filas: list[tuple[str, str, list[str]]],
+def lanzables_y_oportunidades_datos(filas: list[tuple[str, str, list[str]]],
                                      root: str | None = None, lineas=(),
                                      *, entry: dict | None = None,
                                      gestion: str | None = None, indice=None,
@@ -443,6 +443,9 @@ def _lanzables_y_oportunidades_datos(filas: list[tuple[str, str, list[str]]],
         from archivar import _tickets_de_status  # PODA-LANZAR archiva las closed: siguen cerradas; la fila viva gana
         cerrados |= _tickets_de_status(os.path.dirname(root))[0] - set(por_ticket)
     return por_ticket, cerrados
+
+
+_lanzables_y_oportunidades_datos = lanzables_y_oportunidades_datos  # alias interno
 
 
 def _deps_fila(celdas: list[str], ticket: str) -> list[str]:
