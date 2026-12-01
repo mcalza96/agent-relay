@@ -22,6 +22,7 @@ import focus  # noqa: E402
 import inbox  # noqa: E402
 import pr_watch  # noqa: E402
 import status  # noqa: E402
+from dw import aprobaciones  # noqa: E402
 from dw import cierre as dw_cierre  # noqa: E402
 from dw import entrega as dw_entrega  # noqa: E402
 from dw import gate as dw_gate  # noqa: E402
@@ -323,6 +324,17 @@ class RegistrarPrMixin:
             return "b" * 40
         return ""
 
+    def doblar_hook(self):
+        """PREFIRMA-MECANICA (M-92198): doblar el hook, no el aviso entero.
+
+        El `_avisar_pr_al_po` real corre con el encargo de candados de #923;
+        se dobla solo `prefirma_de_pr`, con un detalle para que
+        `texto_con_prefirma` añada «prefirma: ok» al aviso escrito.
+        """
+        return patch.object(aprobaciones, "prefirma_de_pr", return_value={
+            "ok": True, "detalles": ["merge-tree: ok"],
+            "devoluciones": [], "avisos": []})
+
     def registrar(self):
         with (patch.object(dw_registro, "_entry", return_value=self.entry),
               patch.object(dw_registro, "_pr_registration", return_value=self.observado),
@@ -337,7 +349,7 @@ class RegistrarPrMixin:
               patch.object(pr_watch, "pull_identity", return_value=self.observado),
               patch.object(despliegue, "cupo", return_value={"estado": "ok"}),
               patch.object(despliegue, "aviso", return_value=None),
-              patch.object(dw_registro, "_avisar_pr_al_po", return_value=None)):
+              self.doblar_hook()):
             # REGISTRO-SIN-SUITE: el registro completa en el mismo proceso.
             pedido = dw_registro.register_pr(self.root, PEDIDO, 7, self.sha)
             self.assertEqual(pedido["pr"], 7)
@@ -367,7 +379,6 @@ class RegistrarPrReportedTest(RegistrarPrMixin, unittest.TestCase):
     def test_fila_fallida_avisa_igual_y_queda_error(self):
         # REGISTRO-SIN-SUITE: registrar-pr completa en el mismo proceso y avisa al PO una vez.
         self.tablero("pending 2026-11-20")
-        avisos_po = []
         with (patch.object(dw_registro, "_entry", return_value=self.entry),
               patch.object(dw_registro, "_pr_registration", return_value=self.observado),
               patch.object(dw_registro, "git", side_effect=self.git_stub),
@@ -381,12 +392,20 @@ class RegistrarPrReportedTest(RegistrarPrMixin, unittest.TestCase):
               patch.object(pr_watch, "pull_identity", return_value=self.observado),
               patch.object(despliegue, "cupo", return_value={"estado": "ok"}),
               patch.object(despliegue, "aviso", return_value=None),
-              patch.object(dw_registro, "_avisar_pr_al_po",
-                           side_effect=lambda *a: avisos_po.append(a) or None)):
+              self.doblar_hook()):
             pedido = dw_registro.register_pr(self.root, PEDIDO, 7, self.sha)
             self.assertEqual(pedido["pr"], 7)
         self.assertEqual(gate_cola._leer(self.gestion), [])
-        self.assertEqual(len(avisos_po), 1)
+        # Reemplazo nombrado (M-92198) de `self.assertEqual(len(avisos_po), 1)`:
+        # el hook corre de verdad y se comprueba el aviso escrito, no la llamada doblada.
+        texto = " ".join(p.read_text(encoding="utf-8")
+                         for p in Path(self.root).glob("*.md"))
+        self.assertIn("prefirma: ok", texto)
+        # Reemplazo nombrado (M-92207) de `self.assertIn("merge-tree: ok", texto)`:
+        # el detalle va al recibo del pedido; el buzón lleva solo la marca compacta.
+        recibo = json.loads(dw_nucleo.receipt(self.root, PEDIDO).read_text(encoding="utf-8"))
+        self.assertIn("merge-tree: ok", " | ".join(recibo["prefirma"]["detalles"]))
+        self.assertNotIn("merge-tree: ok", texto)
         self.assertTrue(self.estado().startswith("pending "), self.estado())
 
 

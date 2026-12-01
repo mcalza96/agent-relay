@@ -67,7 +67,8 @@ INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                     ("gate", "lanes"),  # GATE-CARRIL-ENTREGA: módulo nuevo (M-2167, inglés)
                     ("worktree", "branch_guard"),  # WORKTREE-RAMA-AJENA: guarda nueva (M-2124)
                     ("worktree", "prune_orphans"),  # WORKTREE-RAMA-AJENA: mantención (M-2124)
-                     ("core", "turn"), ("core", "installation")})  # CORTE-CAPAS-ENTRADAS
+                   ("worktree", "prefirma"),  # PREFIRMA-MECANICA: módulo nuevo
+                   ("core", "turn"), ("core", "installation")})  # CORTE-CAPAS-ENTRADAS
 
 
 class _ProcesosFalsos:

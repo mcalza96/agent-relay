@@ -128,6 +128,12 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     token = f"[pr:{data['pr_repo']}#{data['pr']}@{data['pr_head']}]"
     if pr_watch._already_delivered(Path(root), token):
         return None
+    # PREFIRMA-MECANICA (M-92236): el hook completo vive en el módulo prefirma de worktree;
+    # M-92237: una sola llamada, antes de escribir a cualquier buzón.
+    from worktree import prefirma as _prefirma
+    prefirma, envolver = _prefirma.aplicar(root, entry, data)
+    if prefirma is None:  # la PR ya volvió al PM desde el hook
+        return None
     reporte = _reporte(entry)
     decisiones, _identificada = _decisiones_entrega(
         reporte, (data.get("commit"), data.get("pr_head")))
@@ -153,14 +159,15 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     for firma in firmas:
         por_buzon.setdefault(buzones[firma], []).append(firma)
     mid = None
+    # M-92207: la marca, el margen y el texto con prefirma los arma el hook;
+    # el registro solo entrega el cuerpo sin envolver.
     for buzon, pedidas in por_buzon.items():
-        etiqueta, marca = "[encargo] ", " {clase:firma}"  # la marca la agrega ruteo.enviar
-        enviado = ruteo.enviar(root, "firma", "registrar-pr", etiqueta + linea_aviso_pr(
-            entry, data, firmas=pedidas, reporte=reporte, decisiones=decisiones,
-            atrasada=None, token=token, alcance=alcance, margen=len(etiqueta) + len(marca),
-            candados=parte_candados),
-            ticket=entry["id"], pr=data["pr"], pm=buzon,
-            objeto=f"{data['pr_repo']}#{data['pr']}", head=data["pr_head"])
+        cuerpo = envolver(linea_aviso_pr, entry, data, firmas=pedidas, reporte=reporte,
+                          decisiones=decisiones, atrasada=None, token=token,
+                          alcance=alcance, candados=parte_candados)
+        enviado = ruteo.enviar(root, "firma", "registrar-pr", cuerpo,
+                               ticket=entry["id"], pr=data["pr"], pm=buzon,
+                               objeto=f"{data['pr_repo']}#{data['pr']}", head=data["pr_head"])
         if mid is None:
             mid = enviado
     if borrados:
@@ -175,13 +182,7 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
         # [aviso] (informativa, no un encargo): [estado] no existe en
         # inbox.ETIQUETAS y send la rechazaría. Si PO y técnica comparten buzón,
         # ese buzón ya recibió el encargo y no recibe una segunda línea.
-        buzon_po = roles.po(root)
-        if buzon_po not in por_buzon:
-            ruteo.enviar(root, "estado", "registrar-pr",
-                         f"[aviso] PR #{data['pr']} registrado sin UI {alcance} "
-                         f"head {data['pr_head'][:12]}): sin preview, el encargo fue a la "
-                         f"firma tecnica; sin acción requerida. {token}",
-                         pr=data["pr"])
+        _prefirma.aviso_sin_ui(root, data, envolver, alcance, token, por_buzon)
     return mid
 
 
