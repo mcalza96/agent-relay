@@ -15,6 +15,7 @@ from dw.transicion import transicionar
 import install
 import json
 import drenaje_fondo, ruteo
+from gate import lanes
 import os
 import signal
 import skill_al_dia
@@ -150,11 +151,9 @@ def _reclamar(gestion: str) -> dict | None:
     """El primer encolado por prioridad pasa a corriendo (atomico)."""
     with _bloqueo(gestion):
         pedidos = _leer(gestion)
-        # MERGE-COLA-ANTICIPADA: merges en paralelo hasta el tope; el empuje impone el orden.
-        libres = _concurrencia() - sum(1 for p in pedidos if p.get("estado") == "corriendo" and p.get("tipo") == "merge")
-        vivos = sorted((p for p in pedidos if p.get("estado") == "encolado" and (p.get("tipo") != "merge" or libres > 0)), key=_orden)
-        if not vivos: return None
-        elegido = vivos[0]
+        # GATE-CARRIL-ENTREGA: la regla de cupos vive en el módulo gate/lanes.
+        elegido = lanes.reclamable(pedidos, _concurrencia(), lanes.cupo(), _orden)
+        if elegido is None: return None
         elegido.update(estado="corriendo", drenador=os.getpid())  # RELEVO-DRENADOR
         _escribir(gestion, pedidos)
         return dict(elegido)
@@ -607,7 +606,7 @@ def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
         def trabajar():
             if any(candados.enter_context(_drenador(g)) is None for g in gestiones):
                 return consumidor.NO_CORRI
-            n, fallidas, vieja = _concurrencia(), set(), False
+            n, fallidas, vieja = _concurrencia() + lanes.cupo(), set(), False
             for g in gestiones: reclamar_huerfanos(g)
             with concurrent.futures.ThreadPoolExecutor(max_workers=n) as pool:
                 futuros, espera, relee = {}, {}, True  # DRENADOR-SIN-BUCLE-ACTIVO
