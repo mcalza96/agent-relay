@@ -47,10 +47,19 @@ def _pr_de_linea(root: str, name: str) -> int | None:
     return prs[0] if prs else None
 
 
+def _registro_activo(root: str, nombre: str) -> bool:
+    """¿El registro `.lineas/<nombre>.json` existe y su línea sigue activa? Fail-closed: False."""
+    import inbox
+    registro = _line_path(root, nombre)
+    try:
+        return registro.is_file() and inbox._linea_activa(json.loads(registro.read_text()))
+    except (OSError, ValueError):
+        return False
+
+
 def quieto_en_linea(root: str, ticket: str) -> str:
     """Ticket quieto en línea con PR: línea, PR y cómo sacarlo; '' si no hay."""
     import shlex
-    import inbox
     for _pid, data, _ in leer_recibos(root):
         if data.get("ticket") != ticket or data.get("status") != "delivered":
             continue
@@ -58,12 +67,7 @@ def quieto_en_linea(root: str, ticket: str) -> str:
         pedido = data.get("id")
         if not linea or not pedido or not data.get("linea_integrada"):
             continue
-        registro = _line_path(root, linea)
-        try:
-            activa = registro.is_file() and inbox._linea_activa(json.loads(registro.read_text()))
-        except (OSError, ValueError):
-            activa = False
-        if not activa:
+        if not _registro_activo(root, linea):
             continue
         pr = _pr_de_linea(root, linea)  # la PR que congela la línea
         if pr is None:
@@ -633,4 +637,19 @@ def discard_line(root: str, name: str, reason: str) -> dict:
             nota = _lote.nota_salida(root, pid, reason) if _lote.es_linea_lote(name) else ""
             transicionar(root, pid, _quitar=("linea_integrada", "pr", "pr_head", "preview"),
                          **({"lote_salida": nota} if nota else {}))
+    return resultado
+
+
+def retirar_si_huerfana(root: str, entry: dict, resultado: dict) -> dict:
+    """LINEA-HUERFANA: retira la línea al quedar sin pedidos vivos ni PR abierta."""
+    nombre = entry.get("linea")
+    if not nombre:
+        return resultado
+    import pr_watch
+    abierta = _registro_activo(root, nombre)
+    vivos = pr_watch.pedidos_vivos_por_linea(root).get(nombre)
+    pr = _pr_abierta_de_linea(root, nombre)
+    if (abierta and not vivos
+            and (pr is None or _pr_sigue_abierta(entry["project"], pr) is False)):
+        discard_line(root, nombre, "sin pedidos vivos")
     return resultado
