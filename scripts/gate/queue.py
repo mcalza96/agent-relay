@@ -110,6 +110,7 @@ def encolar(project: str, *, sha: str, tipo: str, ticket: str | None = None,
         from dw import aprobaciones
         for p in pedidos:
             if p.get("estado") in VIVOS and aprobaciones.mismo_pedido(p, project, sha, tipo, pr, etapa, carga): return p
+            if tipo == "merge" and pr is not None and p.get("pr") == pr and p.get("cierre-pendiente") and (ticket is None or p.get("ticket") == ticket): return p
         seq = max([p.get("seq", 0) for p in pedidos] + [0]) + 1
         nuevo_id = f"G-{seq}"
         if tipo == "entrega" and ticket:
@@ -127,7 +128,7 @@ def encolar(project: str, *, sha: str, tipo: str, ticket: str | None = None,
         pedido.update(carga)
         pedidos.append(pedido)
         _escribir(gest, pedidos)
-    _despertar(gest)
+    despertar(gest)
     if (tipo == "entrega" and carga.get("root") and carga.get("request_id")
             and nucleo.receipt(carga["root"], carga["request_id"]).exists()):
         transicionar(carga["root"], carga["request_id"], "en_gate")
@@ -143,7 +144,7 @@ def _matar(pid):
             fn(pid, signal.SIGKILL)
 
 
-def _despertar(gestion: str) -> None:
+def despertar(gestion: str) -> None:
     """DRENADOR-POR-EVENTO: encolar asegura ya el drenador (misma primitiva)."""
     drenaje_fondo.despertar(gestion)
 
@@ -205,7 +206,7 @@ def actualizar(gestion, fn):
     with _bloqueo(gestion):
         cambiadas = fn(pedidos := _leer(gestion))
         if cambiadas: _escribir(gestion, pedidos)
-    if cambiadas: _despertar(gestion)
+    if cambiadas: despertar(gestion)
     return cambiadas
 
 
@@ -231,7 +232,7 @@ def seccion_check(root: str, gestion: str, today: datetime) -> tuple[list[str], 
         from dw import aprobaciones as _aprobaciones
         _aprobaciones.reencolar_espera(gestion)
     with contextlib.suppress(Exception):  # huérfanos se reencolan; CHECK-DESPIERTA-ENCOLADOS: lo encolado por un dev (negado) también despierta
-        if any(x[1] == "encolado" for x in reclamar_huerfanos(gestion)) or any(p.get("estado") == "encolado" for p in _leer(gestion)): _despertar(gestion)
+        if any(x[1] == "encolado" for x in reclamar_huerfanos(gestion)) or any(p.get("estado") == "encolado" for p in _leer(gestion)): despertar(gestion)
     try:
         pedidos = _leer(gestion)
     except Exception as exc:
@@ -276,7 +277,7 @@ def reclamar_huerfanos(gestion: str) -> list:
     hechos = [(pid, "interrumpido") for pid in muertos]
     for p, estado, detalle in cosechados:  # fuera del bloqueo: _terminar lo toma
         _terminar(gestion, p["id"], estado, {"detalle": detalle} if detalle else None)
-        if p.get("root"): _avisar(p["root"], p, estado, p.get("sha") or "")
+        if p.get("root") and not p.get("cierre-pendiente"): _avisar(p["root"], p, estado, p.get("sha") or "")
         hechos.append((p["id"], estado))
     for pid in muertos:
         if not (original := next((p for p in _leer(gestion) if p.get("id") == pid), None)): continue
@@ -422,7 +423,7 @@ def continuar_merge(pedido: dict) -> dict:
     raise ValueError("el pedido de merge no trae origen; no se puede completar")
 
 
-def _ejecutar_merge(pedido: dict) -> tuple:
+def ejecutar_merge(pedido: dict) -> tuple:
     """Merge encolado: cierra y avisa desde el worker; PR y firmas quedan."""
     from dw import gate as dw_gate
     try:
@@ -432,8 +433,12 @@ def _ejecutar_merge(pedido: dict) -> tuple:
         detalle = str(exc).strip().splitlines()[0] or estado; pedido.update(estado=estado, detalle=detalle, _avisado=True)
         _avisar(pedido["root"], pedido, estado, pedido.get("head") or pedido.get("sha") or "", detalle)
     else:
-        return "ok", res.get("constancia", "") if isinstance(res, dict) else ""
+        if isinstance(res, dict) and res.get("cierre-pendiente") and pedido.get("root"): nucleo.cerrar_pendiente_fila(os.path.dirname(pedido["root"]), pedido["id"], res["cierre-pendiente"])
+        return "ok", (f"{nucleo.CIERRE_PENDIENTE} {res['cierre-pendiente']['motivo']}" if isinstance(res, dict) and res.get("cierre-pendiente") else res.get("constancia", "") if isinstance(res, dict) else "")
     return estado, detalle
+
+
+_ejecutar_merge, _despertar = ejecutar_merge, despertar  # candado: tests vecinos usan los nombres viejos
 
 
 def _ejecutar(pedido: dict) -> tuple:
@@ -445,7 +450,7 @@ def _ejecutar(pedido: dict) -> tuple:
         if tipo == "entrega":
             return _ejecutar_entrega(pedido)
         if tipo == "merge":
-            return _ejecutar_merge(pedido)
+            return ejecutar_merge(pedido)
         return "error", f"tipo de gate desconocido: {tipo!r}"
     except dw_gate.HeadMovido as exc:
         return "reemplazado", str(exc)
@@ -631,13 +636,13 @@ def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
                         estado = evidencia.clasificar(estado, pedido)  # MAIN-ROJO-UNA-REGLA
                         final = _terminar(g, pedido["id"], estado,
                                           {"detalle": detalle} if detalle else None)
-                        if pedido.get("root") and not _reintentar(g, final or {}) and not pedido.get("_avisado"):
+                        if pedido.get("root") and not (final or {}).get("cierre-pendiente") and not _reintentar(g, final or {}) and not pedido.get("_avisado"):
                             _avisar(pedido["root"], pedido, (final or {}).get("estado", estado), pedido.get("sha") or "", causa=(final or {}).get("detalle", detalle))
                         hechos.append((pedido["id"], (final or {}).get("estado", estado)))
             return hechos
         corrido = consumidor.correr(
             "gate-drenador", _sesiones(gestiones[0]), trabajar,
-            relanzar=lambda: _despertar(gestiones[0]),
+            relanzar=lambda: despertar(gestiones[0]),
             ruta_candado=_ruta_drenador(gestiones[0]),
             log=os.path.join(_sesiones(gestiones[0]), "gate-drenador.log"),
             soltar=candados.close)

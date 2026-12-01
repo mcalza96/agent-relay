@@ -48,7 +48,7 @@ class ColaBase(unittest.TestCase):
             side_effect=lambda g, p: gate_cola._ejecutar(p))
         self._hijo.start()
         self.addCleanup(self._hijo.stop)
-        self._despierta = mock.patch.object(gate_cola, "_despertar", lambda g: None)
+        self._despierta = mock.patch.object(gate_cola, "despertar", lambda g: None)
         self._despierta.start()
         self.addCleanup(self._despierta.stop)
 

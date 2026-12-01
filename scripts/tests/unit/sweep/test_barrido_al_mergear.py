@@ -64,7 +64,7 @@ class Base(unittest.TestCase):
         pid = "T-1--PM-x--001"
         data = {"id": pid, "status": status, "pr_head": "abc"}
         entry = {"id": pid, "pm": "PM-x"}
-        return dw_cierre._cerrar_merge_pedido(
+        return dw_cierre.cerrar_merge_pedido(
             self.root, pid, entry, data, 7, "m" * 40, "db-falsa")
 
     def log_consumidor(self):

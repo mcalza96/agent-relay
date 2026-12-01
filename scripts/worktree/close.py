@@ -24,6 +24,7 @@ from dw.gate import TopeExcedido, _candados_borrados, _carga_1m, _clasificar_tot
 from dw.aprobaciones import exigir as _exigir_aprobacion, _registrar_candados_ok, MSJ_SIN_ROJO_CON_PEDIDO
 from dw.lineas import _borrar_rama_remota, line_requests, _line_path, revertir_integra, close_line, discard_line
 from dw.nucleo import LANZAR_DIR, SOLO_LECTURA, CheckoutConCambios, _ancestor, _binding, cabeza_o_huerfano, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _integrated, _location, _manual, _retirar_worktree, _traer_main, close_command, git, lane, marker_coincide, metadata, receipt
+from dw import nucleo as _nucleo
 from dw import contrato as _contrato
 from dw import fila_merge, pr_mergeada
 from dw.fila_merge import _fusion_temporal  # FILA-MERGE-ARBOL-EXACTO: vive en la fila; gate lo pide aquí
@@ -696,19 +697,18 @@ def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str,
     return _cerrar_merge_linea(root, name, entradas, result, pedidos, pr, sha, candados_ok)
 
 
-def _cerrar_merge_pedido(root: str, request_id: str, entry: dict, data: dict,
-                         number: int, sha: str, db_path: str,
-                         candados_ok: str | None = None) -> dict:
+def cerrar_merge_pedido(root: str, request_id: str, entry: dict, data: dict,
+                        number: int, sha: str, db_path: str,
+                        candados_ok: str | None = None) -> dict:
     """Cierre del pedido tras el merge + aviso al PM (lo llama el PM o el worker)."""
     import ruteo
     try:
         result = close(root, request_id, sha, db_path, synchronize=True)
     except ValueError as exc:
-        raise ValueError(f"merge hecho ({sha[:12]}) pero el cierre quedó pendiente: {exc}. "
-                         f"Cuando se resuelva: {close_command(root, request_id, sha)}") from exc
+        return _nucleo.cierre_pendiente(root, request_id, entry, data, number, sha, exc, close_command(root, request_id, sha), _en_main(entry["project"], sha) if entry.get("project") else False)
     _barrido_tras_merge(root)
-    if data.get("status") == "closed":  # reintento de algo ya cerrado: el PM ya fue avisado
-        return result
+    if data.get("status") == "closed" or (result.get("status") == "closed" and (ruta := receipt(root, request_id)).exists() and "cierre-pendiente" in json.loads(ruta.read_text())):
+        return result  # reintento: el PM ya fue avisado
     despliegue = (result.get("despliegue") or {}).get("estado", "desconocido")
     aviso = f"Aviso: {result['sin-sincronizar']}. " if result.get("sin-sincronizar") else ""
     pm = entry.get("pm") or (roles.po() if aviso else None)
@@ -784,8 +784,8 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
         except (ValueError, OSError, KeyError) as exc:
             _rechazo_merge(exc, locals().get("entry"), locals().get("data"), pr, head, root)
             raise
-        return _cerrar_merge_pedido(root, request_id, entry, data, number, sha,
-                                    db_path, candados_ok)
+        return cerrar_merge_pedido(root, request_id, entry, data, number, sha,
+                                   db_path, candados_ok)
 
 
 # PO-TECNICO (dueño 2026-11-24): sin retoque propio; `mergear` rechaza el PR sin pedido
