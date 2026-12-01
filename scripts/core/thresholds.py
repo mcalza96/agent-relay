@@ -287,6 +287,34 @@ def gate_concurrencia_efectiva() -> int:
     return valor
 
 
+# GATE-CARRIL-ENTREGA (dueño 2026-11-30, «haz ambas palancas»): cupo extra
+# para entregas que no esperan detrás de un merge. Fuera de POR_DEFECTO por el
+# mismo candado que gate_concurrencia. 0 apaga el carril; inválido o ausente,
+# default 1 con aviso (fail-closed). Lo consume gate/lanes.
+gate_carril_entrega = 1
+
+
+def gate_carril_entrega_efectiva() -> int:
+    """Carril extra: `[topes].gate_carril_entrega` de config.toml, o el default.
+
+    Misma lectura sin caché que `gate_concurrencia_efectiva`; a diferencia de
+    ella, 0 es válido (apaga el carril) y solo negativos/no enteros son
+    inválidos. Nunca lanza.
+    """
+    ruta = ruta_config()
+    topes = _topes_config(ruta, "gate_carril_entrega", gate_carril_entrega)
+    if topes is None:
+        return gate_carril_entrega
+    valor = topes.get("gate_carril_entrega")
+    if valor is None:
+        return gate_carril_entrega
+    if isinstance(valor, bool) or not isinstance(valor, int) or valor < 0:
+        _aviso_config(ruta, f"gate_carril_entrega inválido ({valor!r})",
+                      "gate_carril_entrega", gate_carril_entrega)
+        return gate_carril_entrega
+    return valor
+
+
 # CUPO-MAQUINA (dueño 2026-11-24): tope de devs vivos en la máquina, repartido
 # en partes justas entre los proyectos registrados (12/3 = 4). Fuera de
 # POR_DEFECTO por el mismo candado que gate_concurrencia/reap_alarma_s: ese
