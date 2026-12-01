@@ -28,6 +28,10 @@ from xml.sax.saxutils import escape
 
 from core import paths as _paths
 
+# URGENTE-FONDO: `proyectos reconciliar` lo lanza skill_al_dia en un proceso suelto tras cada
+# avance, sin sesión; con registro exigido se rechazaba («hash viejo») y el fondo no se recargaba.
+SIN_REGISTRO = True
+
 sys.path.insert(0, str(_paths.SCRIPTS))
 import core.thresholds as umbrales  # noqa: E402
 
