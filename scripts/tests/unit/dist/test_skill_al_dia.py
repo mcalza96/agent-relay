@@ -259,8 +259,11 @@ class AvisoSoloMDTest(unittest.TestCase):
                  "dev-QTEST-6", "dev-PID-ZOMBIE"]
         registro = {"PO": {"id": "ses_po"}, "PM-x": {"id": "ses_x"},
                     "claude": {"id": "ses_claude"}}
+        # WAKE-AGRUPADO: este candado mira SOLO el filtro de roles; el filtro
+        # de actividad se neutraliza aquí y se cubre en test_wake_agrupado.
         with patch.object(inbox, "mailboxes", return_value=todos), \
-                patch.object(pm_sessions, "registry", return_value=registro):
+                patch.object(pm_sessions, "registry", return_value=registro), \
+                patch.object(skill_al_dia, "_con_actividad", return_value=True):
             self.assertEqual(skill_al_dia._buzones(self.raiz), ["PO", "PM-x"])
 
     def test_sin_sesiones_registradas_no_hay_destinos(self):
@@ -276,7 +279,8 @@ class AvisoSoloMDTest(unittest.TestCase):
         registro = {"PO": {"id": "ses_po"}, "PM-x": {"id": "ses_x"},
                     "claude": {"id": "ses_claude"}}
         with patch.object(inbox, "mailboxes", return_value=todos), \
-                patch.object(pm_sessions, "registry", return_value=registro):
+                patch.object(pm_sessions, "registry", return_value=registro), \
+                patch.object(skill_al_dia, "_con_actividad", return_value=True):
             self.assertIsNone(skill_al_dia.verificar(
                 git=git, skill="/skill-instalada", enviar=self._enviar,
                 raiz_buzon=self.raiz, en_binario=False))

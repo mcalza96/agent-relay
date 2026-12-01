@@ -577,28 +577,31 @@ def _ejecutar_hijo(gestion: str, pedido_id: str) -> None:
         _escribir(gestion, pedidos)
 
 
+def _vigia(gestion, intervalo, parar, muestrear=None):  # delega en core.recibos_indice
+    import barrido
+    from core.recibos_indice import vigia
+    return vigia(gestion, intervalo, parar, muestrear or barrido.muestrear)
+
+
 def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
     """Drena en continuo: un hijo por pedido, sin barrera entre pedidos."""
     from drenaje_fondo import esperar, firmas, rechazar, relevar
     if not rechazar(fondo):
         return []
-    import barrido
     import consumidor
     import umbrales
-    try: intervalo = max(0.05, float(umbrales.leer().get("vigia_intervalo_s", 5)))
-    except (TypeError, ValueError): intervalo = 5.0
     hechos, vigias = [], []
     for g in gestiones:
+        try:
+            intervalo = max(0.05, float(umbrales.leer(g).get("vigia_intervalo_s", umbrales.POR_DEFECTO["vigia_intervalo_s"])))
+        except (TypeError, ValueError):
+            intervalo = umbrales.POR_DEFECTO["vigia_intervalo_s"]
         parar = threading.Event()
-        def _vigia(gestion=g):
-            while not parar.wait(intervalo):
-                try: barrido.muestrear(gestion)
-                except Exception as exc: print(f"[vigía] muestreo falló: {exc}", file=sys.stderr)
-        hilo = threading.Thread(target=_vigia, daemon=True)
+        hilo = threading.Thread(target=_vigia, args=(g, intervalo, parar), daemon=True)
         hilo.start()
-        vigias.append((parar, hilo))
+        vigias.append((parar, hilo, intervalo))
     with contextlib.ExitStack() as pila:
-        for parar, hilo in vigias:
+        for parar, hilo, intervalo in vigias:
             pila.callback(hilo.join, intervalo); pila.callback(parar.set)
         candados = pila.enter_context(contextlib.ExitStack())  # RELEVO-DRENADOR: se suelta antes
         def trabajar():

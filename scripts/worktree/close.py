@@ -501,7 +501,7 @@ def turno_fila(pedido: dict, base: str | None = None) -> str | None:
             return None
         if base is None:
             if anterior.get("estado") != "corriendo":
-                return anterior["fusion"] if anterior.get("empujado") else anterior.get("base")
+                return anterior["fusion"] if anterior.get("empujado") else None
             if anterior.get("fusion"):
                 return anterior["fusion"]  # anticipada, antes de la suite de adelante
         else:

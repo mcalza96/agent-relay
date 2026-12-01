@@ -166,3 +166,61 @@ def congelado(gestion_dir: str, archivos, ticket: str) -> str | None:
                     return (f"la decisión {decision} congela `{patron}` "
                             f"y {ticket} toca `{a}`")
     return None
+
+
+# RECIBOS-SIN-BARRIDO-CUADRATICO: la firma barata baja aquí (capa 0). Los
+# recibos archivados no se tocan para firmar: manda el mtime de su carpeta,
+# porque todo escritor usa `os.replace`. Los vivos son pocos y sí se miran,
+# así que una reescritura en su lugar también se ve.
+_recibos_por_firma: dict = {}
+
+
+def firma_recibos(root: str) -> tuple:
+    """Firma del conjunto de recibos, sin `stat` a los archivados."""
+    from core.records import LANZAR_DIR  # perezoso: records ya importa este módulo
+    base = os.path.join(root, LANZAR_DIR)
+    vivos, archivo = [], []
+    try:
+        with os.scandir(base) as entradas:
+            for e in entradas:
+                if e.name.endswith(".delivery") and e.is_file():
+                    s = e.stat(follow_symlinks=False)
+                    vivos.append((e.name, s.st_mtime_ns, s.st_size))
+    except OSError:
+        pass
+    try:
+        with os.scandir(os.path.join(base, "archivo")) as entradas:
+            for e in entradas:
+                if e.is_dir(follow_symlinks=False):
+                    archivo.append((e.name, e.stat(follow_symlinks=False).st_mtime_ns))
+    except OSError:
+        pass
+    try:
+        carpeta = os.stat(base).st_mtime_ns
+    except OSError:
+        carpeta = 0
+    return carpeta, tuple(vivos), tuple(archivo)
+
+
+def indice_recibos_de(root: str) -> dict:
+    """El índice (id → (datos, ruta)) se arma una vez por firma, no por pedido."""
+    from core.records import recibos as leer_recibos  # perezoso: ver arriba
+    ck, sello = os.path.realpath(root), firma_recibos(root)
+    anterior = _recibos_por_firma.get(ck)
+    if anterior is None or anterior[0] != sello:
+        indice = {pid: (datos, str(path)) for pid, datos, path in leer_recibos(root)}
+        anterior = _recibos_por_firma[ck] = (sello, indice)
+    return anterior[1]
+
+
+def lector_recibos_de(root: str):
+    """La foto del refresco que comparten las lecturas de una sola llamada."""
+    from dw import estado as motor  # perezoso: dw.estado importa core.records
+    return motor.MemoLectura(os.path.dirname(os.path.abspath(root)))
+
+
+def finales_recibos(indice: dict) -> set:
+    """Ids con recibo archivado o en estado final: no se evalúan."""
+    from core.records import FINAL  # perezoso: ver arriba
+    return {pid for pid, (datos, path) in indice.items()
+            if datos.get("status") in FINAL or os.sep + "archivo" + os.sep in path}

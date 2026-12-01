@@ -65,8 +65,9 @@ class TurnoFilaTerminadaTest(unittest.TestCase):
                     _listo=lambda base: dw_cierre.turno_fila(pedido, base))
             self.assertEqual(rojos, {})
             self.assertEqual(empujados, [(9, "F(M1+h9)")])
-            # Un intento sobre la base vieja y el segundo sobre main: sin bucle.
-            self.assertEqual(empujes, ["F(M0+h9)", "F(M1+h9)"])
+            # TURNO-ROJO-A-MAIN: la fila roja de adelante no deja base; el primer
+            # intento ya va sobre main actual, sin rearmado ni bucle.
+            self.assertEqual(empujes, ["F(M1+h9)"])
 
 
 if __name__ == "__main__":

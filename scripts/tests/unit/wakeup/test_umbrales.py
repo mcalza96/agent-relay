@@ -75,6 +75,8 @@ ESPERADOS = {
     "pt_fallos_max": 0, "pt_test_max_s": 10,
     "gate_tope_s": 900,
     "aviso_ventana_s": 120,
+    # WAKE-AGRUPADO: el ticket manda el umbral a umbrales (300 s por defecto).
+    "ventana_wake_s": 300,
     "ticket_p90_s": 0, "gate_p90_s": 0, "cita_minima": 20,
     "dp_stop_min": 30, "dp_po_tecnica_min": 60, "dp_enjambre_min": 10,
     "dp_atasco_min": 15, "dp_atasco_wakes": 3, "dp_tope_reenvios": 5,
@@ -87,7 +89,8 @@ ESPERADOS = {
     "busy_largo_min": 20,
     # Enmienda M-1474: refleja las 2 claves que VIGIA-MEMORIA agrega a
     # POR_DEFECTO (point 6 del ticket); ningun historico cambia.
-    "vigia_intervalo_s": 5,
+    # RECIBOS-SIN-BARRIDO-CUADRATICO punto 0: el dueno autorizo 60 s.
+    "vigia_intervalo_s": 60,
     "vigia_huella_mb": 2048,
     # PULSO-RELOJES (enmienda 19:4x): los relojes viven en POR_DEFECTO.
     "barrido_intervalo_s": 120,

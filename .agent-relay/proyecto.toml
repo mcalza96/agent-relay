@@ -6,6 +6,18 @@
 
 gate = "python3 adapters/gate/python_unittest.py correr --junit reports/junit.xml --workers auto -- discover -s scripts/tests"
 gate_entrega = "python3 adapters/gate/python_unittest.py afectados --junit reports/junit.xml"
+# GATE-SIEMPRE: candados que recorren el árbol real y no entran por importación.
+# `afectados` los agrega siempre; una ruta inexistente deja el gate rojo.
+gate_siempre = [
+    "scripts/tests/test_cola_minima.py",
+    "scripts/tests/test_main_una_fuente.py",
+    "scripts/tests/test_estructura.py",
+    "scripts/tests/test_frontera_cero_recibos.py",
+    "scripts/tests/test_frontera_movidos.py",
+    "scripts/tests/unit/wakeup/test_frontera_cero_puerto.py",
+    "scripts/tests/test_gate_siempre_completo.py",
+    "scripts/tests/unit/gate/test_candados_en_entrega.py",
+]
 # REGISTROS-POR-LINEA: rutas relativas al repo cuyas entradas se editan por
 # línea; no bloquean lanzamientos por choque de Files ni por congelamiento.
 registros_por_linea = ["scripts/frontera.txt", "scripts/capas.txt"]

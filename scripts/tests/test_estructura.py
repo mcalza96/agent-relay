@@ -47,6 +47,7 @@ CANDADO_GLOBAL = True
 INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    ("core", "layout"), ("core", "paths"), ("core", "main"),
                    ("core", "lecturas"),  # CORTE-CAPAS-MAILBOX
+                   ("core", "recibos_indice"),  # RECIBOS-SIN-BARRIDO-CUADRATICO R2
                    ("core", "worktree_marker"), ("core", "adapters_dir"),  # CORTE-CAPAS-CORE
                    ("messaging", "unregistered"),  # CORTE-CAPAS-CORE
                    ("gate", "comando_rojo"),  # CORTE-CAPAS-CORE R3: fuera del núcleo
@@ -56,6 +57,7 @@ INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    ("messaging", "opportunities"),
                    ("dist", "mover"), ("dist", "_mover_datos"), ("dist", "_retiro"),
                    ("launcher", "reservas"),  # LANZADOR-SIN-INCIERTO: nombre del ticket
+                    ("observe", "metricas"),  # METRICAS-SINCERAS: módulo propio del ticket
                    ("messaging", "resuelto")})  # AVISO-OBSOLETO-SE-CIERRA: módulo nuevo
 
 

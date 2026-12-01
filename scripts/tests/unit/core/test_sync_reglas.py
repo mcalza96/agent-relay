@@ -125,7 +125,12 @@ def reglas_emitidas_por_js(guard=None, shell=None):
         reglas = f.read()
     literales_g, dinamicas_g = _regla_de_logbloqueo(_llamadas(guard, "logBloqueo"))
     literales_s, dinamicas_s = _regla_de_logbloqueo(_llamadas(shell, "logBloqueo"))
-    dinamicas = dinamicas_g | dinamicas_s
+    # GUARD-COMUN-HARNESS: las reglas de shell se movieron a reglas_shell.js;
+    # `merge-directo-po` es solo auditoría de una excepción permitida, no un bloqueo.
+    literales_r, dinamicas_r = _regla_de_logbloqueo(_llamadas(reglas, "logBloqueo"))
+    literales_r.discard("merge-directo-po")
+    literales_s |= literales_r
+    dinamicas = dinamicas_g | dinamicas_s | dinamicas_r
     assert dinamicas <= _DINAMICAS_PERMITIDAS, \
         "emisión dinámica nueva sin declarar: %s" % sorted(dinamicas)
     emitidas = (literales_g | literales_s
@@ -171,6 +176,10 @@ class ExtraccionTest(unittest.TestCase):
         funciones = funciones_enforce(shell)
         self.assertTrue(funciones, "sin funciones enforce* en shell_guard.js")
         for nombre, cuerpo in funciones:
+            literales, _ = _regla_de_logbloqueo(_llamadas(cuerpo, "logBloqueo"))
+            self.assertTrue(literales, "%s emite sin regla literal" % nombre)
+        # GUARD-COMUN-HARNESS: las reglas de shell ahora emiten desde reglas_shell.js.
+        for nombre, cuerpo in funciones_enforce(reglas):
             literales, _ = _regla_de_logbloqueo(_llamadas(cuerpo, "logBloqueo"))
             self.assertTrue(literales, "%s emite sin regla literal" % nombre)
 
