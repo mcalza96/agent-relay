@@ -15,6 +15,7 @@ from datetime import datetime
 def vigia(gestion: str, intervalo: float, parar, muestra=None) -> None:
     """Espera desde el FINAL de cada muestra, sin solape; avisa una sola vez."""
     import barrido
+    import roles
     import ruteo
     muestra = muestra or barrido.muestrear
     avisado = False
@@ -27,6 +28,6 @@ def vigia(gestion: str, intervalo: float, parar, muestra=None) -> None:
                 f.write(json.dumps({"ts": datetime.now().astimezone().isoformat(timespec="seconds"), "duracion_s": d}) + "\n")
             if d > 2 and not avisado:
                 avisado = True
-                ruteo.enviar(os.path.join(gestion, "inbox"), "resultado", "check", f"[aviso] vigía lento: {d} s en {gestion}", pm="PO")
+                ruteo.enviar(os.path.join(gestion, "inbox"), "resultado", "check", f"[aviso] vigía lento: {d} s en {gestion}", pm=roles.po())
         except Exception as exc:
             print(f"[vigía] muestreo falló: {exc}", file=sys.stderr)
