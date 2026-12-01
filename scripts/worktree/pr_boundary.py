@@ -20,7 +20,25 @@ from dw.nucleo import _commit, git
 
 
 _FRONTERA = "scripts/frontera.txt"
+# M-92140: la regla canónica vive en `gate/boundary.py`; `frontera.py` queda
+# como legado de instalaciones anteriores. Se busca primero la nueva.
+_REGLA_NUEVA = "scripts/gate/boundary.py"
 _REGLA = "scripts/frontera.py"
+_RUTAS_REGLA = (_REGLA_NUEVA, _REGLA)
+
+
+def _ruta_regla(raiz: Path, base_con_regla: bool = False) -> Path | None:
+    """Primera regla presente en el head: la nueva, y si no, la de siempre.
+
+    Fail-closed: si la base tenía regla y el head no trae ninguna, se rechaza.
+    """
+    for relativa in _RUTAS_REGLA:
+        candidata = raiz / relativa
+        if candidata.is_file():
+            return candidata
+    if base_con_regla:
+        raise ValueError(f"frontera: el head borró {_REGLA}; la regla no se puede borrar")
+    return None
 
 
 def _regla_del_arbol(ruta: Path):
@@ -41,6 +59,21 @@ def _regla_del_arbol(ruta: Path):
     return modulo
 
 
+def _base_con_regla(project: str, base_comun: str) -> bool:
+    """¿La base común traía regla? Se consulta solo si el head se quedó sin una.
+
+    M-92140: el fail-closed depende de la base únicamente en ese caso; buscar la
+    regla en la base antes de materializar el head es una lectura muerta.
+    """
+    for relativa in _RUTAS_REGLA:
+        try:
+            git(project, "show", f"{base_comun}:{relativa}")
+            return True
+        except ValueError:
+            continue
+    return False
+
+
 def _frontera_en(project: str, head: str, base: str) -> tuple[str, set, dict, list]:
     """(texto head, violaciones, deuda, crecimientos) del árbol de `head`.
 
@@ -52,14 +85,12 @@ def _frontera_en(project: str, head: str, base: str) -> tuple[str, set, dict, li
     que main pagó después de que la PR partiera (FRONTERA-BASE-COMUN).
     Fail-closed si no se puede materializar el árbol, si la base común tenía
     frontera y el head no, o si la base común tenía regla y el head la borró.
+    M-92140: la regla se busca primero en `gate/boundary.py` y solo después en
+    `frontera.py`, en el head; la base se consulta solo si el head no trae
+    ninguna, para fallar cerrado sin lecturas muertas en el camino normal.
     """
     import frontera
     base_comun = git(project, "merge-base", _commit(project, base), _commit(project, head))
-    try:
-        git(project, "show", f"{base_comun}:{_REGLA}")
-        base_con_regla = True
-    except ValueError:
-        base_con_regla = False
     try:
         base_txt = git(project, "show", f"{base_comun}:{_FRONTERA}")
     except ValueError:
@@ -76,10 +107,10 @@ def _frontera_en(project: str, head: str, base: str) -> tuple[str, set, dict, li
             raiz = Path(arbol)
             ruta = raiz / _FRONTERA
             head_txt = ruta.read_text(encoding="utf-8") if ruta.is_file() else ""
-            ruta_regla = raiz / _REGLA
-            if ruta_regla.is_file():
+            ruta_regla = _ruta_regla(raiz)
+            if ruta_regla is not None:
                 regla = _regla_del_arbol(ruta_regla)
-            elif base_con_regla:
+            elif _base_con_regla(project, base_comun):
                 raise ValueError(f"frontera: el head borró {_REGLA}; la regla no se puede borrar")
             deuda = regla.parse_deuda(head_txt)
             violaciones = regla.violaciones(raiz)
