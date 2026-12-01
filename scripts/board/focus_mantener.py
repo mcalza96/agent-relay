@@ -12,15 +12,19 @@ import glob
 import json
 import os
 import re
+import shutil
+import unicodedata
 
 from focus import (
     DID,
     DATE,
     END_OF_ANCHOR,
     MAX_MAPA,
+    anchor_lines,
     decisiones_dir_for,
     decision_header,
     directives,
+    estados_tablero,
     focus_dir,
     header,
     read,
@@ -131,6 +135,113 @@ def decisiones_sin_fila(root: str, today: datetime.date | None = None) -> list[s
 # ARCHIVAR-MECANICO: mover y renumerar, nunca resumir ni editar las palabras del dueño.
 NOTA_ARCHIVAR = "<!-- FOCO-ARCHIVAR:"
 
+# FOCO-CADUCA: vencimiento declarado por fila. La columna es opcional: una tabla
+# sin ella se lee como DURABLE, igual que pasaba sin Supersedes.
+CADUCA = "Caduca"
+DURABLE = "—"
+TICKET_SCOPE = re.compile(r"^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+$")
+NOCHE = re.compile(r"noche\s+(\d{1,2})\s*(?:->|→|a)\s*(\d{1,2})", re.IGNORECASE)
+FRASIS_HOY = ("esta noche", "hoy")
+FRASIS_MAÑANA = ("mañana", "manana")
+
+
+def hoy_chile() -> datetime.date:
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.datetime.now(ZoneInfo("America/Santiago")).date()
+    except Exception:
+        return datetime.date.today()
+
+
+def _sin_tildes(texto: str) -> str:
+    """Normaliza Scope para comparar: minúsculas y sin tildes."""
+    return "".join(c for c in unicodedata.normalize("NFKD", texto or "")
+                   if not unicodedata.combining(c)).lower()
+
+
+def caduca_para(scope: str, palabras: str, hoy: datetime.date | None = None) -> str:
+    """Deduce Caduca con la regla 3; nunca edita la cita y si no puede, escribe —."""
+    hoy = hoy or hoy_chile()
+    cita = _sin_tildes(palabras)
+    if any(frase in cita for frase in FRASIS_HOY):
+        return f"fecha:{hoy.isoformat()}"
+    if any(frase in cita for frase in FRASIS_MAÑANA):
+        return f"fecha:{(hoy + datetime.timedelta(days=1)).isoformat()}"
+    noche = NOCHE.search(cita)
+    if noche:
+        dia, siguiente = int(noche[1]), int(noche[2])
+        mes, anio = hoy.month, hoy.year
+        if siguiente < dia:
+            mes += 1
+            if mes > 12:
+                mes, anio = 1, anio + 1
+        try:
+            return f"fecha:{datetime.date(anio, mes, siguiente).isoformat()}"
+        except ValueError:
+            return DURABLE
+    if TICKET_SCOPE.fullmatch((scope or "").strip()):
+        return f"ticket:{scope.strip()}"
+    return DURABLE
+
+
+def _estados_pr(root: str) -> dict[str, str]:
+    """Estado de las PR del registro local; sin registro no hay veredicto."""
+    gd = os.path.dirname(os.path.abspath(focus_dir(root)))
+    salida: dict[str, str] = {}
+    for path in sorted(glob.glob(os.path.join(gd, "inbox", ".lineas", "*.json"))):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                dato = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if isinstance(dato, dict):
+            num = dato.get("pr") or dato.get("pr_numero")
+            if num is not None and dato.get("status"):
+                salida[str(num)] = str(dato["status"])
+    return salida
+
+
+def _cumplida(caduca: str, hoy: datetime.date, estados: dict[str, str],
+              prs: dict[str, str]) -> bool | None:
+    """True si ya venció, False si sigue, None si no se pudo leer (fail-closed)."""
+    valor = (caduca or DURABLE).strip()
+    if valor in ("", "-", DURABLE):
+        return False
+    if valor.startswith("ticket:"):
+        estado = estados.get(valor.split(":", 1)[1].strip())
+        if estado is None:
+            return None
+        return estado.strip().lower().startswith(("closed", "dropped"))
+    if valor.startswith("pr:"):
+        estado = prs.get(valor.split(":", 1)[1].strip())
+        if estado is None:
+            return None
+        return estado.strip().lower().startswith(("merged", "closed"))
+    if valor.startswith("fecha:"):
+        try:
+            return datetime.date.fromisoformat(valor.split(":", 1)[1].strip()) < hoy
+        except ValueError:
+            return None
+    return None
+
+
+def _poner_celda(linea: str, columnas: list[str] | None, nombre: str, valor: str) -> str:
+    """Cambia solo una celda por cabecera, como `_renombrar_id` hace con Id."""
+    partes = linea.split("|")
+    if not columnas or nombre not in columnas or len(partes) - 2 != len(columnas):
+        return linea
+    partes[columnas.index(nombre) + 1] = f" {valor} "
+    return "|".join(partes)
+
+
+def _agregar_celda(linea: str, valor: str) -> str:
+    texto = linea.rstrip()
+    if not texto.endswith("|"):
+        return linea
+    if set(texto.replace("|", "").strip()) <= set("-:"):  # fila separadora
+        return texto + f"{valor}|"
+    return texto[:-1].rstrip() + f" | {valor} |"
+
 
 def _celdas(linea: str) -> list[str]:
     return [c.strip() for c in linea.strip().strip("|").split("|")]
@@ -192,11 +303,13 @@ def _renombrar_id(linea: str, columnas: list[str] | None, nuevo: str) -> str:
     return "|".join(partes)
 
 
-def _mover_filas(texto: str, estados: dict[str, str], notas: list[str]) -> tuple[str, list[str]]:
-    """Mueve las filas no vigentes al final de ## Archived, sin editarlas."""
+def _mover_filas(texto: str, estados: dict[str, str], notas: list[str], *,
+                 hoy: datetime.date, estados_ticket: dict[str, str],
+                 prs: dict[str, str]) -> tuple[str, list[str]]:
+    """Mueve al final de ## Archived lo vencido y lo no vigente, sin tocar la cita."""
     lines = texto.splitlines()
     inicio = next((i for i, l in enumerate(lines) if END_OF_ANCHOR.match(l)), len(lines))
-    columnas, mover = None, []
+    columnas, mover, vencidas = None, [], {}
     for i in range(inicio):
         if not lines[i].startswith("|"):
             continue
@@ -206,6 +319,12 @@ def _mover_filas(texto: str, estados: dict[str, str], notas: list[str]) -> tuple
         c = _celdas(lines[i])
         if not c or not re.fullmatch(DID, c[0]):
             continue
+        caduca = (c[columnas.index(CADUCA)]
+                  if columnas and CADUCA in columnas and len(c) == len(columnas) else DURABLE)
+        if _cumplida(caduca, hoy, estados_ticket, prs) is True:
+            mover.append(i)
+            vencidas[i] = caduca
+            continue
         estado = _estado_fila(lines[i], columnas)
         relevo = re.match(rf"superseded by ({DID})", estado)
         if estado == "in force" or (relevo and estados.get(relevo.group(1)) != "in force"):
@@ -214,9 +333,12 @@ def _mover_filas(texto: str, estados: dict[str, str], notas: list[str]) -> tuple
     if not (mover or notas):
         return texto, []
     quedan = [l for i, l in enumerate(lines[:inicio]) if i not in mover]
-    movidas = [lines[i] for i in mover]
-    tabla = "| Id | Kind | Scope | Human's words | Date | Supersedes | Status |"
-    sep = "|---|---|---|---|---|---|---|"
+    movidas = [_poner_celda(lines[i], columnas, "Status",
+                            f"expired ({vencidas[i]}, {hoy.isoformat()})")
+               if i in vencidas else lines[i] for i in mover]
+    tabla = ("| " + " | ".join(columnas) + " |") if columnas else \
+        "| Id | Kind | Scope | Human's words | Date | Supersedes | Status |"
+    sep = "|" + "|".join("-" * 3 for _ in _celdas(tabla)) + "|"
     if inicio == len(lines):
         resto = ["", "## Archived", "", tabla, sep]
     elif END_OF_ANCHOR.match(lines[inicio]).group(1).lower() == "archived":
@@ -228,6 +350,13 @@ def _mover_filas(texto: str, estados: dict[str, str], notas: list[str]) -> tuple
     if not any(_columnas(l) for l in resto[inicio_arch:fin]):
         resto[fin:fin] = ["", tabla, sep]
         fin += 3
+    elif columnas and CADUCA in columnas:
+        for i in range(inicio_arch, fin):
+            if _columnas(resto[i]) and CADUCA not in _columnas(resto[i]):
+                resto[i] = _agregar_celda(resto[i], CADUCA)
+                if i + 1 < fin:
+                    resto[i + 1] = _agregar_celda(resto[i + 1], "---")
+                break
     vistos = {_celdas(l)[0] for l in resto[inicio_arch:fin]
               if _celdas(l) and re.fullmatch(DID, _celdas(l)[0])}
     nuevas = [l for l in movidas if _celdas(l)[0] not in vistos]
@@ -235,14 +364,27 @@ def _mover_filas(texto: str, estados: dict[str, str], notas: list[str]) -> tuple
     return "\n".join(quedan + resto) + "\n", nuevas
 
 
-def archivar(root: str, *, dry: bool = False) -> list[str]:
-    """Mueve a ## Archived lo que no está in force y renumera ids repetidos.
+def archivar(root: str, *, dry: bool = False, hoy: datetime.date | None = None,
+             estados_ticket: dict[str, str] | None = None,
+             prs: dict[str, str] | None = None) -> list[str]:
+    """Mueve a ## Archived lo vencido o no vigente y renumera ids repetidos.
 
-    Solo mueve filas (byte a byte) y cambia la celda Id del duplicado más nuevo;
-    nunca toca "Human's words". Las líneas closed/discarded se trasladan a
-    lines/archivadas/. Idempotente: una segunda pasada no escribe.
+    Solo mueve filas y cambia la celda Id del duplicado más nuevo y el Status de
+    las vencidas; nunca toca "Human's words". Sin STATUS o sin PR legible, la
+    fila se queda donde está. Idempotente: una segunda pasada no escribe.
     """
     por_id, estados = _indexar(root)
+    hoy = hoy or hoy_chile()
+    if estados_ticket is None:
+        try:
+            estados_ticket = estados_tablero(root)
+        except Exception:
+            estados_ticket = {}  # STATUS ilegible: fail-closed, nada se mueve
+    if prs is None:
+        try:
+            prs = _estados_pr(root)
+        except Exception:
+            prs = {}
     renombrados: dict[tuple[str, int], tuple[str, str]] = {}
     usados = set(por_id)
     siguiente = max((int(m.group(1)) for i in por_id if (m := re.match(r"D-(\d+)", i))), default=0)
@@ -272,7 +414,8 @@ def archivar(root: str, *, dry: bool = False) -> list[str]:
                 cuantos += 1
         notas = [f"{NOTA_ARCHIVAR} {v} → {n} -->"
                  for (archivo, _i), (v, n) in renombrados.items() if archivo == f]
-        texto, movidas = _mover_filas("\n".join(lines) + "\n", estados, notas)
+        texto, movidas = _mover_filas("\n".join(lines) + "\n", estados, notas,
+                                      hoy=hoy, estados_ticket=estados_ticket, prs=prs)
         if texto != original:
             if not dry:
                 with open(f, "w", encoding="utf-8") as fh:
@@ -300,3 +443,211 @@ def archivar(root: str, *, dry: bool = False) -> list[str]:
             os.replace(f, d)
         cambios.append(f"lines/{os.path.basename(f)} → lines/archivadas/")
     return cambios
+
+
+def mismos_alcances(texto: str) -> list[str]:
+    """FOCO-CADUCA 4: un aviso por par con el mismo Scope normalizado; no reemplaza."""
+    filas: list[tuple[str, str, str]] = []
+    columnas = None
+    for linea in anchor_lines(texto):
+        if not linea.startswith("|"):
+            continue
+        if _columnas(linea):
+            columnas = _columnas(linea)
+            continue
+        c = _celdas(linea)
+        if not c or not re.fullmatch(DID, c[0]):
+            continue
+        def celda(nombre, indice):
+            if columnas and nombre in columnas and len(c) == len(columnas):
+                return c[columnas.index(nombre)]
+            return c[indice] if len(c) > indice else ""
+        if celda("Kind", 1) not in ("decision", "constraint"):
+            continue
+        filas.append((c[0], _sin_tildes(celda("Scope", 2)), celda("Date", 4)))
+    avisos = []
+    for i, uno in enumerate(filas):
+        for otro in filas[i + 1:]:
+            if uno[0] == otro[0] or uno[1] != otro[1]:
+                continue
+            viejo, nuevo = sorted((uno, otro), key=lambda x: (x[2], x[0]))
+            avisos.append(f"{viejo[0]} y {nuevo[0]} rigen el mismo alcance: "
+                          f"¿{nuevo[0]} reemplaza a {viejo[0]}?")
+    return avisos
+
+
+def durables_inactivas(root: str, today: datetime.date | None = None,
+                       dias: int = 14, estados: dict[str, str] | None = None) -> list[str]:
+    """FOCO-CADUCA 5: un aviso semanal, sin archivar nada por su cuenta."""
+    today = today or hoy_chile()
+    if estados is None:
+        try:
+            estados = estados_tablero(root)
+        except Exception:
+            estados = {}
+    activos = {_sin_tildes(t) for t, e in estados.items()
+               if e.strip().lower().startswith(("in progress", "reported"))}
+    recientes: set[str] = set()
+    dd = decisiones_dir_for(root)
+    if dd is not None:
+        for path in sorted(glob.glob(os.path.join(dd, "*.md"))):
+            texto = read(path) or ""
+            fecha = (decision_header(texto, "fecha") or "")[:10]
+            if DATE.match(fecha) and (today - datetime.date.fromisoformat(fecha)).days <= dias:
+                recientes.update(_sin_tildes(t) for t in
+                                 re.findall(r"[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+", texto))
+    durables: list[str] = []
+    for f in _archivos_foco(root):
+        columnas = None
+        for linea in anchor_lines(read(f) or ""):
+            if not linea.startswith("|"):
+                continue
+            if _columnas(linea):
+                columnas = _columnas(linea)
+                continue
+            c = _celdas(linea)
+            if not c or not re.fullmatch(DID, c[0]):
+                continue
+            def celda(nombre, indice):
+                if columnas and nombre in columnas and len(c) == len(columnas):
+                    return c[columnas.index(nombre)]
+                return c[indice] if len(c) > indice else ""
+            if celda(CADUCA, 7).strip() not in ("", "-", DURABLE):
+                continue
+            fecha = celda("Date", 4)
+            if not DATE.match(fecha) or (today - datetime.date.fromisoformat(fecha)).days <= dias:
+                continue
+            scope = celda("Scope", 2)
+            if _sin_tildes(scope) in activos or _sin_tildes(scope) in recientes:
+                continue
+            durables.append(f"{c[0]} ({scope})")
+    if not durables:
+        return []
+    return [f"aviso semanal: {len(durables)} durables sin cambios en {dias} días, "
+            "¿sigue vigente? " + ", ".join(durables)]
+
+
+def migrar_caduca(root: str, *, hoy: datetime.date | None = None,
+                  respaldo: str | None = None, dry: bool = False) -> list[str]:
+    """FOCO-CADUCA 6: única, con respaldo; llena Caduca con la regla 3 o —."""
+    hoy = hoy or hoy_chile()
+    foco = focus_dir(root)
+    destino = respaldo or os.path.join(os.path.dirname(os.path.abspath(foco)),
+                                       ".caduca-respaldo-" + hoy.isoformat())
+    cambios = []
+    for f in _archivos_foco(root):
+        original = read(f)
+        if original is None:
+            continue
+        lines, salida = original.splitlines(), []
+        columnas, agregar, i = None, False, 0
+        while i < len(lines):
+            linea = lines[i]
+            if _columnas(linea):
+                columnas = _columnas(linea)
+                agregar = CADUCA not in columnas
+                salida.append(_agregar_celda(linea, CADUCA) if agregar else linea)
+                i += 1
+                continue
+            if linea.startswith("|"):
+                c = _celdas(linea)
+                if agregar and c and set("".join(c).strip()) <= set("-:"):
+                    salida.append(_agregar_celda(linea, "---"))  # separador, esté donde esté
+                    i += 1
+                    continue
+                if columnas and len(c) == len(columnas) and re.fullmatch(DID, c[0]):
+                    def celda(nombre, indice):
+                        return c[columnas.index(nombre)] if nombre in columnas else \
+                            (c[indice] if len(c) > indice else "")
+                    valor = (celda(CADUCA, 7).strip() if not agregar else None)
+                    if agregar or valor in ("", "-"):
+                        vigente = celda("Status", 6).strip().lower().startswith("in force")
+                        deduce = (caduca_para(celda("Scope", 2),
+                                              celda("Human's words", 3), hoy)
+                                  if vigente else DURABLE)
+                        if agregar:
+                            salida.append(_agregar_celda(linea, deduce))
+                        else:
+                            partes = linea.split("|")
+                            partes[columnas.index(CADUCA) + 1] = f" {deduce} "
+                            salida.append("|".join(partes))
+                        i += 1
+                        continue
+            salida.append(linea)
+            i += 1
+        nuevo = "\n".join(salida) + "\n"
+        if nuevo == original:
+            continue
+        if not dry:
+            destino_f = os.path.join(destino, os.path.relpath(f, foco))
+            os.makedirs(os.path.dirname(destino_f), exist_ok=True)
+            shutil.copy2(f, destino_f)
+            with open(f, "w", encoding="utf-8") as fh:
+                fh.write(nuevo)
+        cambios.append(f"{os.path.relpath(f, foco)}: Caduca migrada (respaldo en {destino})")
+    return cambios
+
+
+def add(path: str, ident: str, kind: str, scope: str, palabras: str,
+        fecha: str = "", sup: str = DURABLE, status: str = "in force",
+        *, hoy: datetime.date | None = None) -> str:
+    """Agrega una fila con Caduca deducida; la cita `palabras` nunca se edita."""
+    hoy = hoy or hoy_chile()
+    caduca = caduca_para(scope, palabras, hoy)
+    fila = (f"| {ident} | {kind} | {scope} | {palabras} | "
+            f"{fecha or hoy.isoformat()} | {sup} | {status} | {caduca} |")
+    texto = read(path)
+    if texto is None:
+        texto = ("# Focus\n\n**Level:** line\n**State:** active\n\n## Directives in force\n\n"
+                 "| Id | Kind | Scope | Human's words | Date | Supersedes | Status | Caduca |\n"
+                 "|---|---|---|---|---|---|---|---|\n")
+    lines = texto.splitlines()
+    cab = next((i for i, l in enumerate(lines) if _columnas(l)), None)
+    if cab is None:
+        lines += ["", "| Id | Kind | Scope | Human's words | Date | Supersedes | Status | Caduca |",
+                  "|---|---|---|---|---|---|---|---|", fila]
+    else:
+        columnas = _columnas(lines[cab])
+        fin = cab + 2
+        if CADUCA not in columnas:
+            lines[cab] = _agregar_celda(lines[cab], CADUCA)
+            if cab + 1 < len(lines):
+                lines[cab + 1] = _agregar_celda(lines[cab + 1], "---")
+            while fin < len(lines) and lines[fin].startswith("|"):
+                lines[fin] = _agregar_celda(lines[fin], DURABLE)
+                fin += 1
+        else:
+            while fin < len(lines) and lines[fin].startswith("|"):
+                fin += 1
+        lines.insert(fin, fila)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+    return fila
+
+
+COMANDOS = {"add", "migrar-caduca"}
+
+
+def subcomandos(sub) -> None:
+    a = sub.add_parser("add", help="agrega una fila y deduce Caduca sin editar la cita")
+    a.add_argument("file", help="archivo focus donde agregar la fila")
+    a.add_argument("--id", required=True)
+    a.add_argument("--kind", default="nuance")
+    a.add_argument("--scope", required=True)
+    a.add_argument("--palabras", required=True)
+    a.add_argument("--date", default="")
+    a.add_argument("--sup", default=DURABLE)
+    m = sub.add_parser("migrar-caduca", help="migración única con respaldo")
+    m.add_argument("path", help="carpeta focus")
+    m.add_argument("--respaldo")
+    m.add_argument("--dry-run", action="store_true")
+
+
+def ejecutar(args) -> int:
+    if args.cmd == "add":
+        print(add(args.file, args.id, args.kind, args.scope, args.palabras,
+                  args.date, args.sup))
+        return 0
+    for cambio in migrar_caduca(args.path, respaldo=args.respaldo, dry=args.dry_run):
+        print(cambio)
+    return 0

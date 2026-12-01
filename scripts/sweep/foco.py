@@ -34,6 +34,7 @@ def foco_coherente(repo: str, root: str, *, enviar=None, archivar=None, checar=N
         import focus
         movidos = (archivar or focus.archivar)(foco)
         flags = (checar or (lambda carpeta: focus.check_dir(carpeta, 60, 12000)))(foco)
+        flags = list(flags) + focus.durables_inactivas(foco)  # FOCO-CADUCA: aviso semanal
     except Exception as exc:
         return [f"foco: juez no disponible ({exc})"]
     huella = hashlib.sha256("\n".join(sorted(flags)).encode("utf-8")).hexdigest()

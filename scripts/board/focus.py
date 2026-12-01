@@ -79,7 +79,6 @@ STATE_OK = re.compile(r"^(active|paused|closed \(\d{4}-\d{2}-\d{2}\))$")
 LEVELS = {"project", "line"}
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
-
 @dataclass
 class Directive:
     id: str
@@ -88,7 +87,7 @@ class Directive:
     status: str
     line: int
     supersedes: str | None = None  # None: the table has no Supersedes column
-
+    caduca: str = "—"  # FOCO-CADUCA: "—" when the table has no Caduca column
 
 def anchor_lines(text: str) -> list[str]:
     """The anchor: every line above "## Archived" (or a legacy "## Log")."""
@@ -96,16 +95,13 @@ def anchor_lines(text: str) -> list[str]:
     end = next((i for i, l in enumerate(lines) if END_OF_ANCHOR.match(l)), len(lines))
     return lines[:end]
 
-
 def header(text: str, name: str) -> str | None:
     """Value of a "**Name:** value" line, or None."""
     m = re.search(rf"^\*\*{name}:\*\*\s*(.*?)\s*$", text, re.M)
     return m.group(1) if m else None
 
-
 def state(text: str) -> str | None:
     return header(text, "State")
-
 
 def read(path: str) -> str | None:
     try:
@@ -114,10 +110,8 @@ def read(path: str) -> str | None:
     except OSError:
         return None
 
-
 def anchor_text(path: str, text: str) -> str:
     return f"<!-- {path} -->\n" + "\n".join(anchor_lines(text)).rstrip()
-
 
 def focus_dir(path: str) -> str:
     """La carpeta focus que corresponde a path. Si path no tiene PROJECT.md, sube hasta el
@@ -134,7 +128,6 @@ def focus_dir(path: str) -> str:
     found = os.path.join(gestion.raiz_gestion(repo), "focus")
     return found if os.path.isdir(found) else path
 
-
 def pm_lines(root: str, pm: str) -> list[str]:
     """Las líneas de un buzón según el registro de `focus/lines`: las que declaran
     `**PM:** pm`; si ninguna, la que se llama como pm tras el guion del rol
@@ -148,7 +141,6 @@ def pm_lines(root: str, pm: str) -> list[str]:
         elif not m and (pm == name or pm.endswith("-" + name)):
             by_name.append(name)
     return declared or by_name
-
 
 MAX_MAPA = 40  # MAPA-PARA-PO: tope de líneas de la tabla, calculada al imprimir
 
@@ -253,7 +245,7 @@ def directives(lines: list[str]) -> list[Directive]:
             if cols and len(cells) == len(cols) and "Date" in cols and "Status" in cols:
                 row = dict(zip(cols, cells))
                 found.append(Directive(cells[0], cells[1], row["Date"], row["Status"], n,
-                                       row.get("Supersedes")))
+                                       row.get("Supersedes"), row.get("Caduca", "—")))
             else:
                 found.append(Directive(cells[0], cells[1], cells[-2], cells[-1], n))
     return found
@@ -318,6 +310,8 @@ def check(text: str, max_anchor_lines: int, max_anchor_bytes: int = 12000) -> li
         flags.append("the directives table has no Supersedes column: add it before Status and "
                      "fill each row with the ids it makes obsolete, or — after checking")
     flags += supersedes_flags(ds, every)
+    from board import focus_mantener as _fm  # FOCO-CADUCA: aviso por par, una vez
+    flags += _fm.mismos_alcances(text)
     ids: dict[str, int] = {}
     for d in ds:
         if d.id in ids:
@@ -718,17 +712,13 @@ def claim(repo: str, prefix: str, by: str, pattern: str | None = None) -> str:
     return f"{n:03d}" if pattern else f"{prefix}-{n}"
 
 
-# ARCHIVAR-MECANICO: el choque vive en focus_mantener; aquí solo se expone el subcomando.
-def archivar(root: str, *, dry: bool = False) -> list[str]:
-    """Mueve a ## Archived lo que no está in force y renumera ids repetidos."""
-    from board import focus_mantener
-    return focus_mantener.archivar(root, dry=dry)
-
-
+# ARCHIVAR-MECANICO: el choque vive en focus_mantener; `focus.archivar` se delega por __getattr__.
 def main(argv: list[str] | None = None) -> int:
     from core import turn  # local: la identidad del turno vive en capa 0
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
+    from board import focus_mantener as _fm  # FOCO-CADUCA: subcomandos de vencimiento
+    _fm.subcomandos(sub)
     a = sub.add_parser("anchor", help="print the anchors a PM must hold")
     a.add_argument("path", help="the focus folder (PROJECT.md, lines/), or one file")
     a.add_argument("--line", default=turn.linea_turno(),
@@ -754,8 +744,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "claim":
         print(claim(args.repo, args.prefix, args.by, args.files))
         return 0
+    if args.cmd in _fm.COMANDOS:
+        return _fm.ejecutar(args)
     if args.cmd == "archivar":
-        for cambio in archivar(args.path, dry=args.dry_run):
+        for cambio in _fm.archivar(args.path, dry=args.dry_run):
             print(cambio)
         return 0
     if args.cmd == "anchor":
@@ -798,6 +790,10 @@ def main(argv: list[str] | None = None) -> int:
         print("ok")
     return 1 if flags else 0
 
+
+def __getattr__(nombre):  # FOCO-CADUCA: expone el mantenedor sin importarlo al cargar
+    from board import focus_mantener
+    return getattr(focus_mantener, nombre)
 
 if __name__ == "__main__":
     sys.exit(main())
