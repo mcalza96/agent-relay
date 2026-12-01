@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dw import cierre as dw_cierre, lineas as dw_lineas
+from dw import cierre as dw_cierre, lineas as dw_lineas, nucleo as dw_nucleo
 import inbox
 
 
@@ -97,6 +97,8 @@ class CerrarSinWorktreeUnitTest(unittest.TestCase):
                 return origen
             if args == ("rev-parse", "HEAD"):
                 return cabeza
+            if args == ("worktree", "list", "--porcelain"):
+                return ""
             if args == ("rev-parse", f"refs/remotes/origin/{self.branch}"):
                 return sha_remota
             if args[:2] == ("update-ref", "-d"):
@@ -137,12 +139,14 @@ class CerrarSinWorktreeUnitTest(unittest.TestCase):
         pila.enter_context(patch.object(dw_cierre, "_idle", return_value=None))
         pila.enter_context(patch.object(dw_cierre, "_commit", side_effect=lambda proyecto, valor: valor))
         pila.enter_context(patch.object(dw_cierre, "git", side_effect=git_falso))
+        pila.enter_context(patch.object(dw_nucleo, "git", side_effect=git_falso))
         pila.enter_context(patch.object(dw_lineas, "git", side_effect=git_falso))
         pila.enter_context(patch("subprocess.run", side_effect=run_falso))
         pila.enter_context(patch.object(dw_cierre, "metadata",
                                         return_value={k: self.entry[k] for k in
                                                       ("id", "project", "branch", "base", "gestion", "directory")}))
         pila.enter_context(patch.object(dw_cierre, "_clean", side_effect=clean_falso))
+        pila.enter_context(patch.object(dw_nucleo, "_clean", side_effect=clean_falso))
         pila.enter_context(patch.object(dw_cierre, "_integrated", side_effect=integrated_falso))
         pila.enter_context(patch.object(dw_lineas, "_ancestor",
                                         side_effect=lambda proyecto, viejo, nuevo: (viejo, nuevo) in en_main_set))

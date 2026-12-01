@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, statSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { devWorktree, raizGestion, sesionTokens } from "./gestion.js";
 import { relayCmdPara } from "./relay.js";
@@ -279,6 +279,48 @@ export function rolPregunta(sessionID, projectDir, inboxRoot) {
   if (/^PM-/.test((process.env.AGENT_RELAY_BUZON || "").trim()))
     return { rol: "pm", detalle: "AGENT_RELAY_BUZON" };
   return { rol: null, detalle: null };
+}
+
+// REVISOR-UNA-VUELTA: la ficha del worktree (`rol: revisor`) dice quién es. Lee
+// el head exacto y solo puede escribir su veredicto en <gestion>/inbox/.revisiones/.
+// No commitea, no pushea y no escribe código ni reportes fuera de ahí. El que
+// decide (PM/PO) firma o devuelve: el revisor nunca aprueba ni mergea.
+export function enforceRevisor(root, event, projectDir) {
+  const ficha = devWorktree(projectDir);
+  if (!ficha || ficha.rol !== "revisor") return;
+  const permitido = resolve(ficha.gestion || root, "inbox", ".revisiones");
+  const dentro = p => {
+    try {
+      const abs = resolve(projectDir, p);
+      return abs === permitido || abs.startsWith(permitido + sep);
+    } catch { return false; }
+  };
+  const soloVeredicto = () => {
+    logBloqueo(root, event.sessionID || "unknown",
+      event?.input?.command || event?.input?.path || "", "revisor-solo-veredicto");
+    throw new Error("bloqueado: revisor-solo-veredicto. Un revisor no commitea, no pushea y solo escribe su veredicto en " + permitido + ".");
+  };
+  const sinGit = () => {
+    logBloqueo(root, event.sessionID || "unknown", event?.input?.command || "", "revisor-sin-git");
+    throw new Error("bloqueado: revisor-sin-git. Un revisor no commitea, no pushea y solo escribe su veredicto en " + permitido + ".");
+  };
+  if (event?.tool === "write" || event?.tool === "edit") {
+    const path = event.input.path || event.input.filePath;
+    if (path && !dentro(path)) soloVeredicto();
+    return;
+  }
+  if (event?.tool !== "shell" && event?.tool !== "bash") return;
+  const cmd = String(event?.input?.command || "");
+  if (/\bgit\b[^;&|]*\b(commit|push|add|checkout|restore|reset|clean|stash|merge|rebase)\b/.test(cmd))
+    sinGit();
+  for (const m of cmd.matchAll(/>>?\s*("[^"]*"|'[^']*'|[^\s;&|>]+)/g)) {
+    const dest = m[1].replace(/^["']|["']$/g, "");
+    if (!dentro(dest)) soloVeredicto();
+  }
+  for (const m of cmd.matchAll(/\btee\s+(?:-a\s+)?("[^"]*"|'[^']*'|[^\s;&|]+)/g)) {
+    const dest = m[1].replace(/^["']|["']$/g, "");
+    if (!dentro(dest)) soloVeredicto();
+  }
 }
 
 export function sesionToken(cmd, workdir, tokens) {
@@ -569,6 +611,7 @@ export function aplicarReglasCompartidas(root, event, projectDir = "", binario =
   const dir = projectDir || event?.input?.workdir || process.cwd();
   const herramienta = adaptacion.herramientaSubagente || "";
   const pidsLanzados = adaptacion.pidsLanzados;
+  enforceRevisor(root, event, dir);
   enforceSubagenteRol(root, event, herramienta);
   enforceQuestion(root, event, dir);
   if (event?.tool === "write" || event?.tool === "edit") {

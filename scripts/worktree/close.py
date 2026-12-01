@@ -5,6 +5,7 @@ from core import main as refmain
 from core import receipt_contract
 from pathlib import Path
 from datetime import datetime
+from worktree import branch_guard
 import concurrent.futures
 import contextlib
 import fcntl
@@ -21,8 +22,8 @@ import time
 import umbrales
 from dw.gate import TopeExcedido, _candados_borrados, _carga_1m, _clasificar_total, _registrar_gate, _registrar_total, _traer_revision, MAIN, SOLO_TESTS, gate
 from dw.aprobaciones import exigir as _exigir_aprobacion, _registrar_candados_ok, MSJ_SIN_ROJO_CON_PEDIDO
-from dw.lineas import _borrar_rama_remota, _line_requests, _line_path, _revertir_integra, close_line, discard_line
-from dw.nucleo import LANZAR_DIR, SOLO_LECTURA, CheckoutConCambios, _ancestor, _binding, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _integrated, _location, _manual, _retirar_worktree, _traer_main, close_command, git, lane, marker_coincide, metadata, receipt
+from dw.lineas import _borrar_rama_remota, line_requests, _line_path, revertir_integra, close_line, discard_line
+from dw.nucleo import LANZAR_DIR, SOLO_LECTURA, CheckoutConCambios, _ancestor, _binding, cabeza_o_huerfano, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _integrated, _location, _manual, _retirar_worktree, _traer_main, close_command, git, lane, marker_coincide, metadata, receipt
 from dw import contrato as _contrato
 from dw import fila_merge, pr_mergeada
 from dw.fila_merge import _fusion_temporal  # FILA-MERGE-ARBOL-EXACTO: vive en la fila; gate lo pide aquí
@@ -114,7 +115,7 @@ def close_sin_merge(root: str, request_id: str, reporte: str, db_path: str) -> d
     _idle(root, entry)
     # LINEA-REVERT: si el pedido está integrado en su línea, se saca revirtiendo
     # antes de retirar nada; el revert también cubre la pausa (mismo chokepoint).
-    revertido = _revertir_integra(root, entry, "cerrado sin merge")
+    revertido = revertir_integra(root, entry, "cerrado sin merge")
     if Path(directory).exists():
         if not marker_coincide(metadata(directory), entry):
             raise ValueError("metadata no coincide")
@@ -126,7 +127,7 @@ def close_sin_merge(root: str, request_id: str, reporte: str, db_path: str) -> d
         raise ValueError("la rama trae cambios; un ticket de solo lectura no deja commits (usa el cierre con merge)")
     _retirar_worktree(project, directory, forzado=True)
     if tip:
-        git(project, "update-ref", "-d", branch_ref, tip)
+        branch_guard.delete_branch_if_free(project, branch_ref, tip, excluir=directory, git=git)
     campos = {k: v for k, v in data.items() if k not in ("id", "status")}
     return _transicionar(root, request_id, "closed", _esperado=data if tenia_recibo else None,
                         sin_merge=True, reporte=str(report), **campos)
@@ -272,7 +273,7 @@ def close_manual(root: str, request_id: str, integrated_sha: str, synchronize: b
                 raise ValueError("el worktree avanzó durante el cierre")
             _clean(directory)
         _retirar_worktree(project, directory)
-        git(project, "update-ref", "-d", branch_ref, tip)
+        branch_guard.delete_branch_if_free(project, branch_ref, tip, excluir=directory, git=git)
         return {"id": request_id, "project": project, "branch": entry["branch"],
                 "directory": directory, "base": entry["base"], "commit": tip,
                 "status": "closed", "manual": True, "verified": sha, **({"sin-sincronizar": aviso} if aviso else {})}
@@ -316,7 +317,7 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
         raise ValueError("falta registrar preview o --sin-preview; no se retira la entrega")
     exists = Path(directory).exists()
     md = metadata(directory) if exists else None
-    cabeza = None
+    cabeza, huerfano = None, False
     if reanudado and exists and md is None and not (Path(directory) / ".git").exists():
         if directory != _location(project, entry["id"])[0]:
             raise ValueError("metadata no coincide")
@@ -327,10 +328,9 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
         if not marker_coincide(md, entry):
             raise ValueError("metadata no coincide")
         if not reanudado:
-            cabeza = git(directory, "rev-parse", "HEAD")
-            if cabeza not in esperados and not (tip_en_main and _en_main(project, cabeza)):
+            cabeza, huerfano = cabeza_o_huerfano(directory, tip_en_main)
+            if not huerfano and cabeza not in esperados and not (tip_en_main and _en_main(project, cabeza)):
                 raise ValueError("el worktree avanzó después de entregar")
-            _clean(directory)
     elif not tip_en_main and data.get("verified") != sha:
         raise ValueError("el worktree desapareció antes del cierre; requiere revisión")
     _integrated(entry, sha, tip)
@@ -359,9 +359,9 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
     data = _transicionar(root, request_id, "verified", _esperado=data, **cambios)
     if extra is not None and Path(extra).exists():
         git(project, "worktree", "remove", extra)
-    _retirar_worktree(project, directory)
+    _retirar_worktree(project, directory, forzado=huerfano)
     if actual is not None:
-        git(project, "update-ref", "-d", f"refs/heads/{entry['branch']}", actual)
+        branch_guard.delete_branch_if_free(project, f"refs/heads/{entry['branch']}", actual, excluir=directory, git=git)
     cierre = {"despliegue": despliegue.estado(project, sha)}
     if motivo := _borrar_rama_remota(project, entry["branch"]):
         cierre["rama-remota"] = motivo
@@ -383,12 +383,12 @@ def _actualizar_skill_instalada(root: str, pm: str | None, ticket: str | None = 
     usa el barrido. Best-effort: si no se puede sincronizar devuelve None y el
     merge queda intacto; el aviso ya lo mandó `verificar()`, sin duplicarlo.
     """
-    import install
-    import skill_al_dia
+    from core import installation
+    import skill_al_dia  # R3 (M-2281): acción directa; arista en capas.txt
     if skill_al_dia.sincronizar(raiz_buzon=root) is not None:
         return None
     try:
-        return git(str(install.skill_dir()), "rev-parse", "HEAD")
+        return git(str(installation.skill_dir()), "rev-parse", "HEAD")
     except Exception:
         return None
 
@@ -500,10 +500,10 @@ def turno_fila(pedido: dict, base: str | None = None) -> str | None:
         if anterior is None:
             return None
         if base is None:
-            if anterior.get("estado") != "corriendo":
-                return anterior["fusion"] if anterior.get("empujado") else anterior.get("base")
-            if anterior.get("fusion"):
-                return anterior["fusion"]  # anticipada, antes de la suite de adelante
+            # TURNO-ROJO-A-MAIN / CLOSE-NO-CRECE: terminada sin empujar no hereda F muerta ni main viejo.
+            if anterior.get("estado") != "corriendo" or anterior.get("fusion"):
+                return (anterior["fusion"] if anterior.get("empujado")
+                        or anterior.get("estado") == "corriendo" else None)
         else:
             if anterior.get("empujado") == base:
                 return None
@@ -842,7 +842,7 @@ def retirar_restos(project: str, entry: dict, tip: str | None, extra: str | None
     present = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref],
                              capture_output=True, text=True)
     if tip is not None and present.returncode == 0:
-        git(project, "update-ref", "-d", branch_ref, tip)
+        branch_guard.delete_branch_if_free(project, branch_ref, tip, excluir=entry["directory"], git=git)
 
 
 def retirar_no_finales(root: str, ticket: str, motivo: str, db_path: str) -> dict:
@@ -893,7 +893,7 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str, detener: bo
             path.unlink()
         if not path.exists():
             # Sin recibo: LINEA-REVERT y abort fuera del candado (abort toma launch_lock propio).
-            _revertir_integra(root, entry, "cerrado sin merge")
+            revertir_integra(root, entry, "cerrado sin merge")
             delegar = True
         else:
             delegar = False
@@ -940,7 +940,7 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str, detener: bo
     if data["status"] == "delivered" and _en_main(project, tip):
         raise ValueError("el commit entregado ya está integrado en main: usa cerrar")
     _idle(root, entry)
-    _revertir_integra(root, entry, "cerrado sin merge")
+    revertir_integra(root, entry, "cerrado sin merge")
     directory = entry["directory"]
     if Path(directory).exists():
         if not marker_coincide(metadata(directory), entry):
@@ -959,7 +959,7 @@ def descartar_linea(root: str, name: str, motivo: str, db_path: str) -> dict:
     path = _line_path(root, name)
     if not path.is_file():
         raise ValueError(f"la línea {name} no existe")
-    deliveries = _line_requests(root, name)
+    deliveries = line_requests(root, name)
     for entry in deliveries:
         if entry.get("linea_integrada"):
             _idle(root, _entry(root, entry["id"]))

@@ -241,6 +241,45 @@ def _linea_ticket(gestion: str, ticket: str) -> str | None:
     return _datos_ticket(gestion, ticket)[2]
 
 
+_PROMPT_DEV_RE = re.compile(r"^##\s+Prompt\s+dev\s*$", re.IGNORECASE)
+_TO_RE = re.compile(r"^TO:[ \t]+\S", re.IGNORECASE)
+
+
+def prompt_dev(gestion: str, ticket: str) -> str | None:
+    """Cuerpo de `## Prompt dev` del ticket, con su `TO:`; None si no sirve.
+
+    El barrido lanza sin turno del PM solo cuando el TICKET trae el prompt: se
+    lee del mismo archivo que `_datos_ticket`, sin segunda fuente. Sin `TO:` no
+    hay destinatario y el prompt no es autocontenido (prompts.md, regla 5).
+    """
+    rutas = sorted(glob.glob(os.path.join(gestion, "epic-*", "tickets", ticket + ".md")))
+    if not rutas:
+        return None
+    try:
+        with open(rutas[0], encoding="utf-8") as f:
+            lineas = f.read().splitlines()
+    except OSError:
+        return None
+    dentro, cuerpo = False, []
+    for linea in lineas:
+        if _PROMPT_DEV_RE.match(linea.strip()):
+            dentro = True
+            continue
+        if dentro and re.match(r"^##\s+", linea.strip()):
+            break
+        if dentro:
+            cuerpo.append(linea)
+    while cuerpo and not cuerpo[0].strip():
+        cuerpo.pop(0)
+    while cuerpo and not cuerpo[-1].strip():
+        cuerpo.pop()
+    if not cuerpo or not _TO_RE.match(cuerpo[0].strip()):
+        return None
+    if not any(linea.strip() for linea in cuerpo[1:]):  # TO: solo no es autocontenido
+        return None
+    return "\n".join(cuerpo) + "\n"
+
+
 def exigir_sesion_pm(root: str, pm: str, project: str) -> None:
     """Un PM sin sesión registrada se crea la suya; antes lo frenaba `open_line`.
 
@@ -250,8 +289,8 @@ def exigir_sesion_pm(root: str, pm: str, project: str) -> None:
     registrados = sesiones(root)
     if not registrados or pm in registrados:
         return  # sin registro de sesiones no hay identidad que exigir
-    import relay  # perezoso: relay importa inbox
-    alta = relay.cita_para(project, "wake", "--pm", root, pm, "--repo", project)
+    from core import turn  # perezoso: sin importar inbox
+    alta = turn.cita_para(project, "wake", "--pm", root, pm, "--repo", project)
     raise ValueError(f"{pm} no tiene sesión registrada en {os.path.join(root, REGISTRO_SESIONES)}. "
                      f"Créala tú, no se le pide al dueño: {alta}")
 

@@ -171,17 +171,17 @@ def _lote_de(project: str, base: str) -> dict:
     sha = git(project, "rev-parse", f"{base}^{{commit}}")
     clave = (project, sha)
     if clave not in _LOTES:
-        import install
-        _LOTES[clave] = _blobs_en_lote(project, sha, install.entries(install.modo(project)))
+        from core import installation
+        _LOTES[clave] = _blobs_en_lote(project, sha, installation.entries(installation.modo(project)))
     return _LOTES[clave]
 
 
 def _validar_blobs(project: str, base: str, entradas: dict) -> None:
     """Cada entrada se lee por la costura `_blob`, que agrupa el lote en su interior."""
     from dw import entrega
-    import install
+    from core import installation
     for relative, expected in entradas.items():
-        if not install.entrada_vigente(relative, entrega._blob(project, base, relative), expected):
+        if not installation.entrada_vigente(relative, entrega._blob(project, base, relative), expected):
             raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}")
 
 
@@ -421,6 +421,22 @@ def _manual(root: str, request_id: str) -> dict | None:
 def _clean(directory: str) -> None:
     if git(directory, "status", "--porcelain", "--untracked-files=all"):
         raise ValueError("el worktree tiene cambios sin commit o archivos sin seguimiento")
+
+
+def cabeza_o_huerfano(directory: str, permitir: bool) -> tuple[str | None, bool]:
+    """Cabeza del worktree y si apuntaba a una ref inexistente.
+
+    El huérfano muestra el índice completo como «A»: con `permitir` se omite
+    `_clean` para que un cierre ya integrado pueda retirarlo con `--force`.
+    """
+    try:
+        cabeza = git(directory, "rev-parse", "HEAD")
+    except ValueError:
+        if not permitir:
+            raise ValueError("el worktree tiene cambios sin commit o archivos sin seguimiento") from None
+        return None, True
+    _clean(directory)
+    return cabeza, False
 
 
 

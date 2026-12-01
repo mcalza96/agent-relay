@@ -11,10 +11,11 @@ from dw.congela import _congelado
 from dw.frontera_pr import _exigir_frontera, _frontera_en  # re-export: el módulo de cierre lo importa de aquí
 from dw.gate import _previa_fusion, _rojo_sin_fix, _traer_revision
 from dw.rojo import sin_rojo_vigente
-from dw.lineas import _line_requests
+from dw.lineas import line_requests
 from dw.nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _seccion, es_de_adapter, git, line, receipt, recibos as leer_recibos
 from dw.transicion import transicionar
 from core.records import pedidos_de_pr  # CORTE-CAPAS-MAILBOX: capa 0
+from candados import encargo_candados, parte_candados  # R5: nombres públicos del módulo dueño
 
 MOTIVO_SHA_REVISADO = "el SHA revisado no corresponde al head real del PR"
 REGLA_REINTENTABLE = "registrar"
@@ -74,6 +75,21 @@ def _decisiones_entrega(reporte: Path | None, shas: tuple = ()) -> tuple[str | N
     return contenido(decs[0]), True
 
 
+def _borrados_de_pr(project: str, main: str, head: str) -> list:
+    """Asserts que el diff neto merge-base..head borra, con la regla del gate.
+
+    Llama a `candados.removed_net` sobre la misma base que `runner._candados_borrados`;
+    no hay segundo cálculo. Si git o candados no pueden responder, no se afirma
+    ningún borrado (fail-closed): ni aviso nuevo ni encargo inventados.
+    """
+    import candados
+    try:
+        base = git(project, "merge-base", main, head)
+        return candados.removed_net(project, base, head)
+    except Exception:
+        return []
+
+
 def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     """El aviso «PR listo» lo emite registrar-pr, no el PM a mano (dueño 2026-11-13).
     TECNICA-DIRECTA (dueño 2026-11-23): `[encargo]` a los buzones de `politica`
@@ -81,15 +97,25 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     AVISOS-CORTOS: un mensaje por buzón que nombra todas las firmas; sin UI el PO
     recibe constancia solo si su buzón no tuvo el encargo. Ningún buzón literal.
     Mismo token que pr_watch (idempotente) para que el barrido no lo duplique.
+    FIRMA-CON-CANDADOS-OK: con borrados y sin --candados-ok, el aviso nombra el
+    resumen y el comando de firma, y el PM recibe un encargo por (PR, head).
     """
     import ruteo
-    from barrido import linea_aviso_pr
+    from core.sweep_primitives import linea_aviso_pr  # CORTE-CAPAS-FONDO R3: primitiva baja, antes en barrido
     import pr_watch
     from dw.aprobaciones import _ui_de_pr, politica
     import roles
     token = f"[pr:{data['pr_repo']}#{data['pr']}@{data['pr_head']}]"
     if pr_watch._already_delivered(Path(root), token):
         return None
+    # PREFIRMA-MECANICA (M-92236): el hook completo vive en el módulo prefirma de worktree;
+    # M-92237: una sola llamada, antes de escribir a cualquier buzón.
+    from worktree import prefirma as _prefirma
+    prefirma, envolver = _prefirma.aplicar(root, entry, data)
+    if prefirma is None:  # la PR ya volvió al PM desde el hook
+        return None
+    from worktree import reviewer as _rev
+    _rev.disparar_po(root, entry, data, prefirma)  # solo si pasó la prefirma
     reporte = _reporte(entry)
     decisiones, _identificada = _decisiones_entrega(
         reporte, (data.get("commit"), data.get("pr_head")))
@@ -98,38 +124,47 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     if entry.get("linea"):
         # T-CONGELA (E4: anuncio parcial con 4 tickets en la línea): el aviso
         # lista TODOS los pedidos de la línea, no solo el que registra.
-        pedidos = sorted(d["id"] for d in _line_requests(root, entry["linea"]) if d.get("id"))
+        pedidos = sorted(d["id"] for d in line_requests(root, entry["linea"]) if d.get("id"))
         alcance = f"(pedidos {', '.join(pedidos)})" if pedidos else f"(pedido {entry['id']},)"
     else:
         alcance = f"(pedido {entry['id']},)"
     ui = _ui_de_pr(root, data["pr"])
     firmas = politica(entry["project"], ui=(ui is not False))
+    # Con motivo ya registrado no se pide nada: la autorización es citable.
+    borrados = ([] if (data.get("candados_ok") or "").strip()
+                else _borrados_de_pr(entry["project"], entry.get("base") or "",
+                                     data["pr_head"]))
+    texto_candados = (parte_candados(data["pr"], data["pr_head"], borrados)
+                      if borrados else None)
     buzones = {"po": roles.po(root), "tecnica": roles.tecnica(root)}
     por_buzon: dict[str, list[str]] = {}
     for firma in firmas:
         por_buzon.setdefault(buzones[firma], []).append(firma)
     mid = None
+    # M-92207: la marca, el margen y el texto con prefirma los arma el hook;
+    # el registro solo entrega el cuerpo sin envolver.
     for buzon, pedidas in por_buzon.items():
-        etiqueta, marca = "[encargo] ", " {clase:firma}"  # la marca la agrega ruteo.enviar
-        enviado = ruteo.enviar(root, "firma", "registrar-pr", etiqueta + linea_aviso_pr(
-            entry, data, firmas=pedidas, reporte=reporte, decisiones=decisiones,
-            atrasada=None, token=token, alcance=alcance, margen=len(etiqueta) + len(marca)),
-            ticket=entry["id"], pr=data["pr"], pm=buzon,
-            objeto=f"{data['pr_repo']}#{data['pr']}", head=data["pr_head"])
+        cuerpo = envolver(linea_aviso_pr, entry, data, firmas=pedidas, reporte=reporte,
+                          decisiones=decisiones, atrasada=None, token=token,
+                          alcance=alcance, candados=texto_candados)
+        enviado = ruteo.enviar(root, "firma", "registrar-pr", cuerpo,
+                               ticket=entry["id"], pr=data["pr"], pm=buzon,
+                               objeto=f"{data['pr_repo']}#{data['pr']}", head=data["pr_head"])
         if mid is None:
             mid = enviado
+    if borrados:
+        # CLASE-tecnico enruta al PM del pedido; (objeto, head) deja un solo
+        # encargo por PR/head, aunque se re-registre el mismo head.
+        ruteo.enviar(root, "tecnico", "registrar-pr",
+                     encargo_candados(entry, data, borrados),
+                     ticket=entry["id"], pr=data["pr"], pm=entry.get("pm"),
+                     objeto=f"{data['pr_repo']}#{data['pr']}", head=data["pr_head"])
     if ui is False:
         # Sin UI el PO no firma ni revisa preview: solo constancia. Etiqueta
         # [aviso] (informativa, no un encargo): [estado] no existe en
         # inbox.ETIQUETAS y send la rechazaría. Si PO y técnica comparten buzón,
         # ese buzón ya recibió el encargo y no recibe una segunda línea.
-        buzon_po = roles.po(root)
-        if buzon_po not in por_buzon:
-            ruteo.enviar(root, "estado", "registrar-pr",
-                         f"[aviso] PR #{data['pr']} registrado sin UI {alcance} "
-                         f"head {data['pr_head'][:12]}): sin preview, el encargo fue a la "
-                         f"firma tecnica; sin acción requerida. {token}",
-                         pr=data["pr"])
+        _prefirma.aviso_sin_ui(root, data, envolver, alcance, token, por_buzon)
     return mid
 
 
@@ -300,12 +335,19 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
         _exigir_linea_solo_codigo(root, entry["linea"])
     path = receipt(root, request_id)
     data = json.loads(path.read_text())
+    # LOTE-CHICOS: una PR de lote no se registra antes de que el barrido vea
+    # 5 pedidos, 300 líneas, 45 min o el pedido del PM; la reintenta el barrido.
+    from worktree import batch as _lote  # tardío: batch importa registro bajo demanda
+    _lote.exigir_listo(root, entry, data.get("linea") or entry.get("linea") or "")
     ajenos = [i for i in _pedidos_de_pr(root, pr) if i != request_id
               and (entry.get("linea") is None or _entry(root, i).get("linea") != entry.get("linea"))]
     if ajenos:
         # 2026-11-17 (M-49): MULTI-01 y MULTI-02 registraron el PR 121 y mergear quedó trabado.
         raise ValueError(f"PR #{pr} ya lo registra el pedido {ajenos[0]}; descarta uno de los dos "
                          "o junta los pedidos en una línea")
+    from dw import abrir_pr as _abrir_pr
+    if not entry.get("linea"):
+        _abrir_pr.exigir_unica(root, request_id, sha, pr_watch.pulls(entry["project"], pr_watch.origin_name(git(entry["project"], "config", "--get", "remote.origin.url").strip()))[1], propia=pr)
     observado = _pr_registration(entry, data, pr, sha)
     # REGISTRO-EXIGE-PARTES (opción A): el título dispara la exigencia, nunca
     # decide el cierre. `pull_identity` ya garantiza un título de texto.

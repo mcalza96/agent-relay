@@ -12,6 +12,8 @@ import sys
 import time
 from datetime import datetime
 
+from core import reposo
+
 
 def _raiz_estado(gestion: str) -> str:
     """Acepta la raíz de la gestión, su buzón `inbox` o su carpeta `.sesiones`."""
@@ -76,7 +78,7 @@ def linea_estado(gestion: str, pedido: dict, *, integra: bool | None = None) -> 
         vivos = sorted((p for p in _leer(gest) if p.get("estado") in VIVOS), key=_orden)
         lugar = next((n for n, p in enumerate(vivos, 1)
                       if p.get("id") == id_gate), 1)
-        espera = max(0.0, ahora - pedido.get("encolado_ts", ahora))
+        espera = reposo.minutos_despierto(pedido.get("encolado_ts", ahora), ahora) * 60
         if estado == "encolado":
             return (f"{cabecera}: encolado, lugar {lugar} de {len(vivos)}, "
                     f"espera {espera:.0f} s")
@@ -86,9 +88,9 @@ def linea_estado(gestion: str, pedido: dict, *, integra: bool | None = None) -> 
                 inicio = datetime.fromisoformat(pedido["inicio"]).timestamp()
             except (KeyError, TypeError, ValueError):
                 inicio = ahora
-        hace = max(0.0, ahora - inicio)
-        espera = pedido.get("espera_s",
-                            max(0.0, inicio - pedido.get("encolado_ts", inicio)))
+        hace = reposo.minutos_despierto(inicio, ahora) * 60
+        espera = pedido.get("espera_s", reposo.minutos_despierto(
+            pedido.get("encolado_ts", inicio), inicio) * 60)
         return f"{cabecera}: corriendo hace {hace:.0f} s (espera {espera:.0f} s)"
 
     # Pedido que no viene de la cola (sin `encolado`): conserva el formato

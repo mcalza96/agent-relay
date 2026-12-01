@@ -11,7 +11,7 @@ from unittest.mock import patch
 import dw_fixture as fixtures
 from test_dw_cierre import SoloLecturaMixin  # noqa: E402 -- ayudantes del split de cierre
 from dw import nucleo as dw_nucleo
-import dev_worktree as dw  # noqa: E402 -- puente lanzar.py: patch.object(dw, "prepare")
+# CORTE-CAPAS-ENTRADAS: el lanzador llama a `entrega.prepare` (capa 2), no al puente cli.
 import gestion
 import inbox
 import lanzar
@@ -117,7 +117,7 @@ class PipelineTest(unittest.TestCase):
 
     def test_preflight_fallido_no_reserva_cupo_ni_invoca_runtime(self):
         request=self.queue()
-        with patch.object(dw,'prepare',side_effect=ValueError('plugin no commiteado')), patch.object(lanzar,'_stream_run') as run:
+        with patch.object(lanzar.entrega,'prepare',side_effect=ValueError('plugin no commiteado')), patch.object(lanzar,'_stream_run') as run:
             self.assertIsNone(lanzar.try_launch_one(str(self.root),db_path=str(self.database)))
         self.assertFalse(run.called)
         self.assertEqual(wake_nucleo.vivos_en(str(self.root), db_path=str(self.database))[0],0)

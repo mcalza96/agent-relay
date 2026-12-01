@@ -27,7 +27,7 @@ con un mensaje que lo dice. Sin red: la ascendencia se mira en el ref local
 from __future__ import annotations
 
 from core import main as refmain, paths as _paths  # rutas del paquete movido
-import argparse, datetime, fcntl, glob, json, os, re
+import argparse, fcntl, glob, json, os, re
 import subprocess, sys, tarfile, tempfile
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -534,7 +534,7 @@ def _escribir_decision(raiz: str, ticket: str, estado: str, nota: str | None, ho
     if actual is None: raise ValueError(f"{ticket}: la fila dice «{celdas[3]}», fuera del flujo; corrígela a mano a uno de: {', '.join(CONOCIDOS)}")
     if actual == "dropped": raise ValueError(f"{ticket}: dropped es final (los derivados se recalculan, no se escriben)")
     if verbo == "reactivar" and actual != "deferred": raise ValueError(f"{ticket}: reactivar solo sale de deferred (la fila está en «{actual}»)")
-    actualizado, hoy, base = hoy or _ahora(), hoy or datetime.date.today().isoformat(), " ".join((nota or "").split())
+    actualizado, hoy, base = hoy or _ahora(), hoy or _ahora()[:10], " ".join((nota or "").split())
     vistas = {m.group(0) for m in _EXCEPCION_RE.finditer(f"{estado} {hoy} {base}")}
     for cita in (m.group(0) for m in _EXCEPCION_RE.finditer(celdas[3])):
         if cita not in vistas: vistas.add(cita); base = f"{base} {cita}".strip()
@@ -632,7 +632,7 @@ def alta(raiz: str, ticket: str, titulo: str, pm: str, depende: str = "—",
         raise ValueError(f"{ticket}: cabecera de clase inválida ({'; '.join(errores)}). "
                          f"Escribe en líneas propias tras el título:\n\n# {titulo}\n\n"
                          f"clase: bug\nclase-validada: {roles.buzones_del_rol()[0]}\n")
-    actualizado, hoy = hoy or _ahora(), hoy or datetime.date.today().isoformat()
+    actualizado, hoy = hoy or _ahora(), hoy or _ahora()[:10]
     fila = (f"| {ticket} {titulo} | {pm.strip()} | {depende or '—'} | pending {hoy} "
             f"| — | {os.path.relpath(rutas[0], gr)} | {actualizado} |")
     for _ in range(REINTENTOS_ALTA):
@@ -724,7 +724,7 @@ def sincronizar(gr: str, hoy: str | None = None) -> list[str]:
     cero. Devuelve las líneas en formato `migrar`.
     """
     gr = gmod.raiz_gestion(gr)
-    actualizado, hoy = hoy or _ahora(), hoy or datetime.date.today().isoformat()
+    actualizado, hoy = hoy or _ahora(), hoy or _ahora()[:10]
     root = _root(gr)
     escritos: list[str] = []
     informes: list[str] = []

@@ -10,6 +10,7 @@ import subprocess
 from pathlib import Path
 
 from . import nucleo
+from core import lecturas as _indice
 from core.records import VIVOS, _LEGADO, vivo  # CORTE-CAPAS-BOARD: capa 0, identidad única
 
 
@@ -34,10 +35,6 @@ CON_PR = frozenset({"registrado", "firmado", "mergeado"})
 # `wake_nucleo` todavía expone la vida de tres valores a sus dobles históricos.
 
 _SUFIJOS = (".json", ".json.claim", ".json.blocked", ".json.discarded")
-
-# Un sello por recibo (mtime y tamaño); `dw.nucleo.recibos` es el único lector.
-_recibos_por_sello: dict = {}
-
 
 # Memo del refresco: cada fuente se lee una vez por pasada. `foto` lo crea y lo
 # pasa explícito por `lector=`; no hay contexto implícito que lo filtre.
@@ -316,21 +313,8 @@ def _para_gestion(lector, gestion: str):
 
 
 def _recibos_de(root: str) -> dict:
-    base = os.path.join(root, nucleo.LANZAR_DIR)
-    sellos = []
-    rutas = glob.glob(os.path.join(base, "*.delivery")) + \
-        glob.glob(os.path.join(base, "archivo", "**", "*.delivery"), recursive=True)
-    for ruta in sorted(rutas):
-        try:
-            sello = os.stat(ruta)
-            sellos.append((ruta, sello.st_mtime_ns, sello.st_size))
-        except OSError:
-            sellos.append((ruta, 0, 0))
-    clave = (os.path.realpath(root), tuple(sellos))
-    if clave not in _recibos_por_sello:
-        _recibos_por_sello[clave] = {pid: (datos, str(path))
-                                     for pid, datos, path in nucleo.recibos(root)}
-    return _recibos_por_sello[clave]
+    """Una foto por firma barata; el índice vive en `core.lecturas`."""
+    return _indice.indice_recibos_de(root)
 
 
 def _entrada(root: str, pedido, lector=None) -> dict:

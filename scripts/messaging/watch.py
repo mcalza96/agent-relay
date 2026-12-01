@@ -11,7 +11,7 @@ import proyectos
 import roles
 import ruteo
 import umbrales
-from core import lecturas
+from core import lecturas, reposo
 from core import records as core_records
 from core.lecturas import items_nuevos, procesos_en_worktree  # CORTE-CAPAS-MAILBOX
 from core.records import FINAL, sesiones  # CORTE-CAPAS-MAILBOX
@@ -158,7 +158,7 @@ def _min_desde(enviado: str, today: datetime.datetime) -> float:
         t = datetime.datetime.strptime(enviado.strip(), "%Y-%m-%d %H:%M %z")
     except ValueError:
         return 0.0
-    return (today - t).total_seconds() / 60
+    return reposo.minutos_despierto(t, today)
 
 
 def _diagnostico_buzon(root: str, pm: str, noleidos: list[Message], lineas: list, sid: str | None,
@@ -176,7 +176,7 @@ def _diagnostico_buzon(root: str, pm: str, noleidos: list[Message], lineas: list
         if tc is None:
             sesion_txt, inactiva, mins = f"sesion {sid}: sin actividad", True, None
         else:
-            mins = (today.timestamp() * 1000 - tc) / umbrales.MS_POR_MIN
+            mins = reposo.minutos_despierto(tc / 1000, today)
             estado = "inactiva" if mins > u["dp_atasco_min"] else "activa"
             sesion_txt = f"sesion {sid}: {estado} hace {mins:.0f} min"
             inactiva = mins > u["dp_atasco_min"]
@@ -287,7 +287,7 @@ def _vigilancia(root: str, gestion: str, today: datetime.datetime, estado: dict,
         if not isinstance(reg, dict) or reg.get("hash") != huella:
             reg = {"epic": epic, "hash": huella, "visto": ahora, "po": False, "tecnica": False}
             vistos[ticket] = reg
-        quieto = (ahora - reg["visto"]) / 60
+        quieto = reposo.minutos_despierto(reg["visto"], ahora)
         detalle = lineas_mod.quieto_en_linea(root, ticket)
         lineas.append(f"vigilancia: {ticket} ({epic}) quieto hace {quieto:.0f} min: {motivo}{detalle}")
         datos[ticket] = (epic, motivo, detalle, quieto)
@@ -295,9 +295,9 @@ def _vigilancia(root: str, gestion: str, today: datetime.datetime, estado: dict,
             candidatas_po.append(f"quieto:{ticket}")
         if quieto >= u["dp_po_tecnica_min"]:
             candidatas_asis.append(f"quieto:{ticket}")
-    nuevas_po = set(items_nuevos(avisados, f"vigilancia:{buzon_po}", candidatas_po))
+    nuevas_po = set(items_nuevos(avisados, f"vigilancia:{buzon_po}", candidatas_po or avisados.get(f"vigilancia:{buzon_po}", [])))
     nuevas_asis = (nuevas_po if asis == buzon_po else
-                   set(items_nuevos(avisados, f"vigilancia:{asis}", candidatas_asis)))
+                   set(items_nuevos(avisados, f"vigilancia:{asis}", candidatas_asis or avisados.get(f"vigilancia:{asis}", []))))
     for ticket, (epic, motivo, detalle, quieto) in datos.items():
         clave = f"quieto:{ticket}"
         base = f"[bloqueo] {ticket} ({epic}) quieto hace {quieto:.0f} min"
@@ -338,6 +338,9 @@ def _devs_corriendo(root: str, db=None) -> dict:
     return corriendo
 
 
+devs_corriendo = _devs_corriendo  # pública: `sweep` la llama sin nombre privado
+
+
 def _enjambre(root: str, gestion: str, today: datetime.datetime, db=None, estado=None,
               filas: list[tuple[str, str, list[str]]] | None = None) -> tuple[list[str], list[str]]:
     """Sin dev corriendo + sin actividad PM en 10 min + tickets open/pending en
@@ -365,7 +368,7 @@ def _enjambre(root: str, gestion: str, today: datetime.datetime, db=None, estado
     corriendo = _devs_corriendo(root)
     if ultima is None:
         return ["enjambre: sin actividad PM registrada, no se evalúa"], []
-    quieto = (today.timestamp() * 1000 - ultima) / umbrales.MS_POR_MIN
+    quieto = reposo.minutos_despierto(ultima / 1000, today)
     base = (f"enjambre: devs corriendo: {sum(len(v) for v in corriendo.values())}; "
             f"PM quieto hace {quieto:.0f} min; abiertos/pending: "
             f"{', '.join(abiertos) if abiertos else 'ninguno'}")

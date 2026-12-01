@@ -871,8 +871,11 @@ def vivos_en(root: str, *, estado_pedido=None, vivo_para=None,
         kw["puerto"] = puerto
     if lector is not None:  # el memo del refresco; los dobles no lo declararon
         kw["lector"] = lector
-    activos = [e for e in registros
-               if predicado_vida(predicado_estado(e, root, pedidos=pedidos, **kw), cupo=True)]
+    from core import lecturas as _indice  # perezoso: el índice importa esta capa
+    finales = _indice.finales_recibos(
+        lector.recibos(root) if lector is not None else _indice.indice_recibos_de(root))
+    activos = [e for e in registros if e.get("id") not in finales
+               and predicado_vida(predicado_estado(e, root, pedidos=pedidos, **kw), cupo=True)]
     for path in glob.glob(os.path.join(root, LANZAR_DIR, "*.json.claim")):
         pid = os.path.basename(path)[:-len(".json.claim")]
         if pid in ids:

@@ -17,6 +17,7 @@ CANDADO_GLOBAL = True  # recorre scripts/: el gate incremental lo corre siempre
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 import arbol_real  # noqa: E402
+import frontera  # noqa: E402
 
 ELIMINADOS = frozenset({
     "_tomar_turno", "intentar_turno", "adquirir_turno", "liberar_turno", "soltar_turno",
@@ -25,9 +26,6 @@ ELIMINADOS = frozenset({
     "gate_reintentos_max", "registro_foto_vieja_max", "_ejecutar_medido",
     "_motor_encendido", "_fraccion_suite",
 })
-# `gate_cola.py` pasó de 790 a este tope (677); lo vivo (drenador, hijo, avisos, medición de
-# recursos, guard SUITE-UNA-VEZ, entrada del merge) no baja de ahí sin otro paso.
-TOPE_LINEAS = 677
 
 
 def _nombres(arbol: ast.AST):
@@ -66,8 +64,10 @@ class ColaMinimaTest(unittest.TestCase):
             gate_cola.encolar("/tmp/app", sha="a" * 40, tipo="registro")
 
     def test_gate_cola_no_crece(self):
-        lineas = len((SCRIPTS / "gate/queue.py").read_text(encoding="utf-8").splitlines())
-        self.assertLessEqual(lineas, TOPE_LINEAS, f"gate_cola.py tiene {lineas} líneas")
+        # TOPES-POR-COHESION: el tope lo da la entrada R5, no un literal aquí.
+        rel = "scripts/gate/queue.py"
+        self.assertLessEqual(frontera.lineas_de(SCRIPTS.parent, rel),
+                             frontera.tope_de(SCRIPTS.parent, rel))
 
 
 if __name__ == "__main__":

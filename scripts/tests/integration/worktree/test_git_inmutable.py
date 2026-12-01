@@ -24,7 +24,7 @@ SHA2 = "b" * 40
 
 # Medido tras el cambio sobre el fixture de test_dev_worktree: el re-registro
 # (segunda llamada, misma entrega) lanza 8 git; la base sin el fix lanza 11.
-N_GIT_REGISTRAR_PR = 8
+N_GIT_REGISTRAR_PR = 9  # +1: PR-UNICA-POR-CABEZA consulta el origin antes de `_pulls`
 
 
 class FijaSoloInmutableTest(unittest.TestCase):

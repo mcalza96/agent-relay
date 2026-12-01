@@ -20,6 +20,7 @@ import threading
 
 import al_dueno
 import focus
+from core import reposo
 from core.records import GATE_VIVOS, gate_leer, gate_orden  # CORTE-CAPAS-BOARD: capa 0
 import inbox
 import lanzables
@@ -66,7 +67,7 @@ def firmas_pendientes(root: str, today: datetime.datetime, umbral: float | None 
         if "pr" not in datos:
             continue
         try:
-            quieto = (ahora - os.path.getmtime(path)) / umbrales.SEG_POR_MIN
+            quieto = reposo.minutos_despierto(os.path.getmtime(path), ahora)
         except OSError:
             continue
         if quieto <= umbral:
@@ -132,7 +133,7 @@ def oportunidades_items(root: str, gestion: str, today: datetime.datetime,
             actual = actuales.get(ticket)
             if actual is None or actual[1] != reg.get("hash"):
                 continue
-            quieto = (ahora - reg["visto"]) / umbrales.SEG_POR_MIN
+            quieto = reposo.minutos_despierto(reg["visto"], ahora)
             asis = al_dueno.asistente(root)  # identidad del rol, nunca un nombre a mano
             items.append((f"plazo vencido: {ticket} ({actual[0]}) quieto hace {quieto:.0f} min pese a los "
                           f"avisos a PO y {asis}. Accion: interven a mano (reasigna o cierra el ticket)",
@@ -374,6 +375,22 @@ def bloque(root: str, buzon: str | None = None, hoy=None,
     if texto is None:
         return NO_CALCULADO
     return _recorta("\n".join([ETIQUETA, texto.strip()]))
+
+
+# CORTE-CAPAS-ENTRADAS: estas dos primitivas bajaron de `cli/relay.py` a board
+# (capa 1), que es la capa de quien las pedía. `relay` las reexporta: una sola
+# definición, sin copia y sin que board importe a cli.
+def pendientes_bloque(proyecto=None, buzon=None, root=None) -> str:
+    """Bloque acotado del ancla, con la raíz resuelta en capa 0."""
+    from core import turn
+    return bloque(root or turn.raiz_pendientes(proyecto), buzon=buzon)
+
+
+def ancla_con_pendientes(proyecto=None) -> str:
+    """El ancla estática más el bloque de pendientes del turno."""
+    from core import turn
+    buzon = os.environ.get("AGENT_RELAY_BUZON", "").strip() or None
+    return turn.ancla_texto(proyecto) + "\n\n" + pendientes_bloque(proyecto, buzon)
 
 
 def main(argv: list[str] | None = None) -> int:

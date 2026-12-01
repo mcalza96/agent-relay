@@ -132,11 +132,26 @@ def armar_cadena(project, base, pasos):
 
     Un solo punto de armado: reutiliza `fusion`, sin segunda implementación.
     `pasos` es [(number, head, vista)]; devuelve [F_1, .., F_n]. Conflicto en
-    un paso alza `Conflicto` igual que la fusión simple.
+    un paso alza `Conflicto` igual que la fusión simple, salvo el solape con
+    la F de adelante (COLA-SIN-RECHAZO-POR-SOLAPE): si la primera fusión
+    choca contra esa F que aún no mergeó, se prueba contra main. Si contra
+    main también choca, sí rechaza; la cola decidirá luego si la de adelante
+    entró o cayó y rearmará sobre el main que corresponda.
     """
     fusiones, anterior = [], base
-    for number, head, vista in pasos:
-        anterior = fusion(project, anterior, head, number, vista)
+    for indice, (number, head, vista) in enumerate(pasos):
+        try:
+            anterior = fusion(project, anterior, head, number, vista)
+        except Conflicto as conflicto:
+            if indice:  # F propia de la cadena: conflicto entre PRs, se mantiene
+                raise
+            try:
+                main = traer_main(project)
+            except ValueError:
+                raise conflicto from None  # sin main leído, fail-closed
+            if not main or main == anterior:
+                raise  # la base ya era main: conflicto real, no solape
+            anterior = fusion(project, main, head, number, vista)
         fusiones.append(anterior)
     return fusiones
 

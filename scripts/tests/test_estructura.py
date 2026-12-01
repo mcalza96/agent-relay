@@ -34,9 +34,11 @@ sys.path.insert(0, str(SCRIPTS))
 
 import build  # noqa: E402
 import capas  # noqa: E402
+import frontera  # noqa: E402
 import motor  # noqa: E402
 import relay  # noqa: E402
 from core import bridge  # noqa: E402
+from core import turn  # noqa: E402 -- CORTE-CAPAS-ENTRADAS: descubrimiento mudado
 from core.bridge import es_puente  # noqa: E402
 from core.layout import LAYERS, LAUNCHERS, MODULES, nombre, nombres_nuevos  # noqa: E402
 
@@ -47,8 +49,11 @@ CANDADO_GLOBAL = True
 INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    ("core", "layout"), ("core", "paths"), ("core", "main"),
                    ("core", "lecturas"),  # CORTE-CAPAS-MAILBOX
+                   ("core", "reposo"),  # RELOJ-SIN-REPOSO: reloj común de capa 0
+                   ("core", "recibos_indice"),  # RECIBOS-SIN-BARRIDO-CUADRATICO R2
                    ("core", "worktree_marker"), ("core", "adapters_dir"),  # CORTE-CAPAS-CORE
                    ("messaging", "unregistered"),  # CORTE-CAPAS-CORE
+                   ("messaging", "reposo_macos"),  # RELOJ-SIN-REPOSO R3: adaptador, fuera del núcleo
                    ("gate", "comando_rojo"),  # CORTE-CAPAS-CORE R3: fuera del núcleo
                    # ESTRUCTURA-CORTE-INBOX: particiones de messaging/mailbox.py
                    ("messaging", "store"), ("messaging", "identity"),
@@ -56,8 +61,16 @@ INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    ("messaging", "opportunities"),
                    ("dist", "mover"), ("dist", "_mover_datos"), ("dist", "_retiro"),
                    ("launcher", "reservas"),  # LANZADOR-SIN-INCIERTO: nombre del ticket
-                    ("observe", "metricas"),  # METRICAS-SINCERAS: módulo propio del ticket
-                   ("messaging", "resuelto")})  # AVISO-OBSOLETO-SE-CIERRA: módulo nuevo
+                   ("messaging", "resuelto"),  # AVISO-OBSOLETO-SE-CIERRA: módulo nuevo
+                   ("observe", "metricas"),  # METRICAS-SINCERAS: módulo propio del ticket
+                   ("sweep", "lineas_vivas"),  # RELOJ-SIN-REPOSO R7: línea viva y clave estable
+                    ("gate", "lanes"),  # GATE-CARRIL-ENTREGA: módulo nuevo (M-2167, inglés)
+                    ("worktree", "branch_guard"),  # WORKTREE-RAMA-AJENA: guarda nueva (M-2124)
+                    ("worktree", "prune_orphans"),  # WORKTREE-RAMA-AJENA: mantención (M-2124)
+                   ("worktree", "prefirma"),  # PREFIRMA-MECANICA: módulo nuevo
+                   ("core", "turn"), ("core", "installation"),
+                   ("core", "sweep_primitives"),  # CORTE-CAPAS-FONDO R3: primitivas sin estado
+                   ("core", "session_archive")})  # R3: archivero de capa 0
 
 
 class _ProcesosFalsos:
@@ -201,12 +214,101 @@ class Capas(unittest.TestCase):
     def test_deuda_exacta(self):
         actual = capas.deuda(SCRIPTS)
         guardada = capas.parse((SCRIPTS / "capas.txt").read_text(encoding="utf-8"))
-        self.assertEqual(len(actual), 43, "deuda tras CORTE-CAPAS-CORE debe ser 43 aristas")
+        self.assertEqual(len(actual), 22, "deuda tras CORTE-CAPAS-FONDO R3 debe ser 22 aristas")
         self.assertEqual(actual, guardada, "capas.txt debe ser exactamente la deuda medida")
         faltan, muertas = capas.violaciones(guardada, actual)
         self.assertEqual((faltan, muertas), ([], []))
         self.assertNotIn(("mailbox/mailbox", "launcher/launch", "ESTRUCTURA-BASE"), guardada,
                          "el buzón ya no importa al lanzador")
+
+    def test_familia_fondo_en_cero(self):
+        """CORTE-CAPAS-FONDO R3 (M-2281): 3 aristas cortadas de verdad; 8 en capas.txt.
+
+        R2 las había invertido con un registro por import en `core.consumer`:
+        si el módulo alto no se importaba, invocar devolvía `None` en silencio.
+        R3 quita ese hueco: las acciones se llaman directamente y su arista se
+        declara en `capas.txt`. Solo bajan a capa 0 el dato sin estado.
+        """
+        deuda = capas.deuda(SCRIPTS)
+        quedan = {
+            ("wakeup/wake", "observe/role_status", "ESTRUCTURA-BASE"),
+            ("worktree/close", "sweep/skill_sync", "ESTRUCTURA-BASE"),
+            ("gate/queue", "sweep/sweep", "ESTRUCTURA-BASE"),
+            ("gate/queue", "sweep/skill_sync", "ESTRUCTURA-BASE"),
+            ("harness/__init__", "wakeup/sessions", "ESTRUCTURA-BASE"),
+            ("harness/__init__", "wakeup/wake_loop", "ESTRUCTURA-BASE"),
+            ("wakeup/wake_loop", "sweep/sweep", "ESTRUCTURA-BASE"),
+            ("wakeup/wake_loop", "sweep/watch", "ESTRUCTURA-BASE"),
+        }
+        self.assertEqual(quedan <= deuda, True, "las 8 aristas declaradas deben estar en capas.txt")
+        cortadas = (
+            ("launcher/dev_drainer", "sweep/watch"),
+            ("worktree/register", "sweep/sweep"),
+            ("wakeup/wake_loop", "sweep/session_archive"),
+        )
+        for origen, destino in cortadas:
+            self.assertNotIn((origen, destino, "ESTRUCTURA-BASE"), deuda,
+                             f"{origen} → {destino} volvió al grafo")
+        self.assertEqual(len(cortadas), 3)
+
+    def test_fondo_sin_imports_por_cadena(self):
+        """M-2272: ningún archivo del corte resuelve módulos por string.
+
+        R3 quitó además el registro por import: no hay `modulo`/`obtener`/
+        `invocar`, ni `import_module("literal")`, ni eventos globales.
+        """
+        import ast
+        archivos = ("core/consumer.py", "core/sweep_primitives.py", "core/session_archive.py",
+                    "gate/queue.py", "harness.py", "launcher/dev_drainer.py",
+                    "wakeup/wake.py", "wakeup/wake_loop.py",
+                    "worktree/close.py", "worktree/register.py")
+        for relativo in archivos:
+            arbol = ast.parse((SCRIPTS / relativo).read_text(encoding="utf-8"))
+            for nodo in ast.walk(arbol):
+                if not isinstance(nodo, ast.Call):
+                    continue
+                func = nodo.func
+                llamado = func.attr if isinstance(func, ast.Attribute) else (
+                    func.id if isinstance(func, ast.Name) else "")
+                self.assertNotIn(llamado, ("modulo", "obtener", "invocar"), relativo)
+                if llamado in ("import_module", "__import__") and nodo.args:
+                    self.assertNotIsInstance(nodo.args[0], ast.Constant, relativo)
+
+    def test_familia_entradas_en_cero(self):
+        """CORTE-CAPAS-ENTRADAS: ninguna arista viva de esta familia vuelve al grafo.
+
+        Las 20 de la evidencia del ticket llegan 18 a esta base: las dos de
+        `core/projects` ya las cortó CORTE-CAPAS-CORE (14d0d8fb). `costo_fondo`
+        → `cli/wake` era el wake.py del adapter, ahora cargado por nombre
+        variable (no es la entrada fija de la capa 4).
+        """
+        deuda = capas.deuda(SCRIPTS)
+        cortadas = (
+            ("launcher/background_cost", "cli/wake"),
+            ("wakeup/wake", "cli/relay"),
+            ("gate/drain", "dist/install"),
+            ("worktree/close", "dist/install"),
+            ("worktree/delivery", "dist/install"),
+            ("worktree/lines", "cli/relay"),
+            ("worktree/engine_register", "cli/relay"),
+            ("worktree/state", "dist/install"),
+            ("board/focus", "cli/relay"),
+            ("gate/queue", "dist/install"),
+            ("board/launchable", "cli/relay"),
+            ("launcher/launch", "cli/dev_worktree"),
+            ("launcher/launch", "cli/relay"),
+            ("worktree/engine", "cli/relay"),
+            ("worktree/pr_watch", "cli/relay"),
+            ("sweep/skill_sync", "dist/install"),
+            ("sweep/skill_sync", "cli/relay"),
+            ("sweep/stale_worktrees", "cli/dev_worktree"),
+        )
+        for origen, destino in cortadas:
+            self.assertNotIn((origen, destino, "ESTRUCTURA-BASE"), deuda,
+                             f"{origen} → {destino} volvió al grafo")
+        for _origen, destino, _ticket in deuda:
+            self.assertNotIn(destino, ("cli/relay", "cli/dev_worktree", "cli/wake",
+                                       "dist/install"), destino)
 
     def test_familia_mailbox_en_cero(self):
         """R3: verificamos solo las aristas cortadas de verdad (core/records + core/lecturas).
@@ -262,6 +364,59 @@ class Capas(unittest.TestCase):
         if base:
             base = base.replace("mailbox/", "messaging/")
         self.assertEqual(capas.crece(base, head), [], "capas.txt no puede ganar entradas")
+
+
+class CorteFondoComportamiento(unittest.TestCase):
+    """CORTE-CAPAS-FONDO R3: las primitivas mudadas son UNA sola definición.
+
+    No hay copia: las casas viejas reexportan el objeto de
+    `core.sweep_primitives` y el archivero bajó a `core.session_archive`.
+    No hay eventos globales ni registro por import (M-2281).
+    """
+
+    def test_primitivas_bajas_son_el_mismo_objeto(self):
+        import archivo_sesiones
+        import barrido
+        import vigilar
+        from core import session_archive
+        from core import sweep_primitives as fondo
+
+        self.assertIs(vigilar._iso_a_ms, fondo.iso_a_ms)
+        self.assertIs(vigilar.CANDIDATAS_REAP, fondo.CANDIDATAS_REAP)
+        self.assertIs(barrido.CANDIDATAS_REAP, fondo.CANDIDATAS_REAP)
+        self.assertIs(barrido.linea_aviso_pr, fondo.linea_aviso_pr)
+        self.assertIs(archivo_sesiones, session_archive)
+
+    def test_conducta_de_las_primitivas_mudadas(self):
+        import skill_al_dia
+        from core import sweep_primitives as fondo
+
+        self.assertEqual(fondo.iso_a_ms("2026-01-01T00:00:00Z"), 1767225600000)
+        self.assertIsNone(fondo.iso_a_ms(None))
+        self.assertIsNone(fondo.iso_a_ms("no-es-fecha"))
+        self.assertEqual(fondo.ruta_vigia("/g"), "/g/.sesiones/vigia.jsonl")
+        self.assertEqual(skill_al_dia.huerfano, fondo.huerfano)
+        self.assertEqual(set(fondo.huerfano({"inicio_ts": 0})),
+                         {"detectado_por", "wt_en_disco"})
+
+    def test_consumidor_sin_registro_por_import(self):
+        """M-2281: sin huecos que devuelvan None cuando el alto no se importó."""
+        from core import consumer as consumidor
+
+        for nombre in ("modulo", "obtener", "invocar", "_evento",
+                       "registrar_linea_salud", "linea_salud",
+                       "registrar_sincronizar_skill", "sincronizar_skill",
+                       "registrar_instantanea_skill", "instantanea_skill",
+                       "registrar_muestrear", "muestrear",
+                       "registrar_avisar_reap_lento", "avisar_reap_lento",
+                       "registrar_avisar_terminados", "avisar_terminados",
+                       "registrar_registro_sesiones", "registro_sesiones",
+                       "registrar_guardar_sesiones", "guardar_sesiones",
+                       "registrar_sesion_de", "sesion_de",
+                       "registrar_candado_sesiones", "candado_sesiones"):
+            self.assertFalse(hasattr(consumidor, nombre), nombre)
+        # La conducta de `estado.linea_salud` se prueba en su propio módulo:
+        # aquí solo se verifica que el registro por import desapareció.
 
 
 class CorteMailboxComportamiento(unittest.TestCase):
@@ -339,7 +494,7 @@ class CorteBoardComportamiento(unittest.TestCase):
             (archivar.frontera.indices_ventana_duraciones, boundary.indices_ventana_duraciones),
             (gate_cola._leer, records.gate_leer), (pendientes.gate_leer, records.gate_leer),
             (congelamiento._congelado, records.congelado),
-            (lineas._line_requests, records.line_requests),
+            (lineas.line_requests, records.line_requests),
             (wake_nucleo._estado_pedido_base, records.estado_pedido),
             (wake_nucleo._vivo_para_base, records.vivo_para),
             (pm_sessions.registry, records.sesiones),
@@ -382,9 +537,10 @@ class CorteDream(unittest.TestCase):
         fachada = SCRIPTS / "observe" / "dream.py"
         self.assertTrue(fachada.is_file(),
                         f"{fachada.relative_to(REPO)}: falta la fachada")
-        lineas = len(fachada.read_text(encoding="utf-8").splitlines())
-        self.assertLessEqual(lineas, 1000,
-                             f"{fachada.relative_to(REPO)}: {lineas} líneas, tope 1000")
+        rel = fachada.relative_to(REPO).as_posix()
+        lineas = frontera.lineas_de(REPO, rel)
+        self.assertLessEqual(lineas, frontera.tope_de(REPO, rel),
+                             f"{rel}: {lineas} líneas de código, tope R5")
 
         partes = SCRIPTS / "observe" / "dream_parts"
         self.assertTrue(partes.is_dir(),
@@ -429,7 +585,7 @@ class Puente(unittest.TestCase):
 class Relay(unittest.TestCase):
     def test_despacha_a_un_puente(self):
         texto_puente = "from core.bridge import alias\nalias(__name__)\n"
-        with mock.patch.object(relay, "_fuentes",
+        with mock.patch.object(turn, "_fuentes",
                                return_value=[("puente_prueba", texto_puente)]):
             self.assertIn("puente_prueba", relay.modulos(),
                           "relay debe listar un comando cuyo archivo es un puente")
@@ -613,8 +769,8 @@ class Entradas(unittest.TestCase):
             destino = None
             with (mock.patch.dict(os.environ, {"SCRUM_SKILL": str(skill)}),
                   mock.patch.object(_paths, "SCRIPTS", fuente.parent)):
-                import install
-                with mock.patch.object(install, "skill_dir", return_value=skill):
+                # CORTE-CAPAS-ENTRADAS: la ruta la da core.paths, no install.
+                with mock.patch.object(_paths, "skill_dir", return_value=skill):
                     destino = proyectos.instala_fondo(
                         agentes=str(agentes), ejecuta=lambda argv: None, casa=str(casa))
             datos = plistlib.loads(Path(destino).read_bytes())

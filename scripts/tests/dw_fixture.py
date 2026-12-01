@@ -258,6 +258,8 @@ class DevWorktreeFixture:
             return json.dumps(getattr(self, 'statuses', []))
         if args == ('api', 'repos/owner/app/deployments?per_page=100'):
             return json.dumps(getattr(self, 'deployments', []))
+        if args[:2] == ('api', '--paginate') and len(args) == 4 and 'pulls?' in args[3]:
+            return json.dumps([[]])  # PR-UNICA-POR-CABEZA: lista abierta vacía, sin red
         self.assertEqual(args, ('api', f'repos/owner/app/pulls/{self.pr_number}'))
         return json.dumps({'number': self.pr_number, 'state': getattr(self, 'pr_state', 'open'), 'title': 'T-1',
             'html_url': f'https://github.com/owner/app/pull/{self.pr_number}',
@@ -499,6 +501,8 @@ class DevWorktreeHelpers:
                             'base': {'ref': 'main', 'repo': {'full_name': 'owner/app'}},
                             'head': {'ref': info['branch'], 'sha': info['head'],
                                      'repo': {'full_name': 'owner/app'}}})
+            if args[:2] == ('api', '--paginate') and len(args) == 4 and 'pulls?' in args[3]:
+                return json.dumps([[]])  # PR-UNICA-POR-CABEZA: sin PRs abiertas
             raise AssertionError(f'gh inesperado: {args!r}')
         return patch.object(pr_watch, '_gh', side_effect=gh)
 

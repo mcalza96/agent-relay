@@ -202,7 +202,8 @@ class FlujoCompletoTest(Base):
         dobles = [
             patch.object(dw_registro, "_entry", return_value=self.entry),
             patch.object(dw_registro, "_pr_registration", return_value=observado),
-            patch.object(dw_registro, "git", return_value=""),
+            patch.object(dw_registro, "git", side_effect=lambda repo, *a:
+                         "git@github.com:owner/app.git\n" if a[:1] == ("config",) else ""),
             patch.object(dw_registro, "_traer_revision", return_value=None),
             patch.object(dw_registro, "_cambia_matriz_harness", return_value=False),
             patch.object(dw_registro, "_rechazo_congela", return_value=None),
@@ -211,6 +212,8 @@ class FlujoCompletoTest(Base):
             patch.object(dw_registro, "_rojo_sin_fix", return_value=None),
             patch("status.frenar", return_value=("ok", "")),
             patch("pr_watch.pull_identity", return_value=observado),
+            patch("pr_watch._gh", side_effect=lambda repo, *a: "owner/app\n"
+                  if a[:2] == ("repo", "view") else json.dumps([[]])),
             patch("despliegue.cupo", return_value=0),
             patch("despliegue.aviso", return_value=None),
             patch.object(dw_registro, "_avisar_pr_al_po", return_value=None),

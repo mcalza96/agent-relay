@@ -29,7 +29,7 @@ import harness as puerto  # noqa: E402
 import costo_fondo  # noqa: E402
 import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
-import relay  # noqa: E402
+from core import turn  # noqa: E402
 import roles as _roles  # noqa: E402 -- ROLES-CONFIG: harness/modelo por rol
 import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402
@@ -285,7 +285,7 @@ def _identidad_turno(buzon: str, linea: str | None):
     restaura al salir para no filtrar identidad entre buzones del watcher.
     """
     # Un solo punto que fija la identidad del turno: relay (FOCO-UNA-ENTRADA).
-    with relay.identidad_turno(buzon, linea):
+    with turn.identidad_turno(buzon, linea):
         yield
 
 
@@ -302,9 +302,9 @@ def _texto_ancla(proyecto: str) -> str:
     `relay ancla` ya imprime el ancla más el bloque, pero la huella de
     ANCLA-UNA-VEZ no puede incluir ese bloque: cambiar una fila de STATUS
     reenviaría los 16 KB del ancla en cada despertar. La función única del
-    formato sigue siendo `relay.ancla_texto`; aquí solo se invoca en proceso.
+    formato sigue siendo `turn.ancla_texto`; aquí solo se invoca en proceso.
     """
-    return relay.ancla_texto(proyecto).rstrip()
+    return turn.ancla_texto(proyecto).rstrip()
 
 
 ANCLA_ESTADO = ".ancla-entregada.json"
@@ -684,7 +684,8 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
                     # D4: solo se calcula cuando el ancla va a entregarse
                     # (inicio de sesión, compactación o cambio de huella), no
                     # en cada despertar. Mismo bloque acotado que `relay ancla`.
-                    bloque = relay.pendientes_bloque(proyecto, buzon, root=root)
+                    import pendientes
+                    bloque = pendientes.pendientes_bloque(proyecto, buzon, root=root)
                     aviso = f"{entregada}\n\n{bloque}\n\n{base}"
                 else:
                     aviso = str(base)
@@ -693,10 +694,14 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
                 # un mensaje nuevo). Va en el constructor único, no en un adapter.
                 if _roles.roles_de_buzon(buzon, root) & {"po", "tecnica"}:
                     try:
+                        # ESTRUCTURA-CORTE-CAPAS-FONDO R3 (M-2281): sin registro
+                        # por import; la arista queda declarada en capas.txt.
                         import estado
                         gestion = inbox._gestion_de(root) or os.path.dirname(
                             os.path.abspath(root))
-                        aviso = f"{estado.linea_salud(root, gestion)}\n{aviso}"
+                        salud = estado.linea_salud(root, gestion)
+                        if salud:
+                            aviso = f"{salud}\n{aviso}"
                     except Exception:
                         pass  # un aviso de salud roto nunca impide despertar
                 return AvisoWake(aviso, base.ids)

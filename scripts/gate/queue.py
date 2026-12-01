@@ -12,12 +12,16 @@ import fnmatch
 import gestion as _g
 from dw import evidencia, gate_estado, nucleo
 from dw.transicion import transicionar
-import install
+from core import installation
+# Nombre público de la capa (M-2245): `install` sigue apuntando al MISMO módulo
+# `core.installation`, con su nombre real. No es `instalacion as install`: el
+# nombre viejo no se revive; solo se conserva el atributo que los tests parchean.
 import json
-import drenaje_fondo, ruteo
+import drenaje_fondo, ruteo, skill_al_dia  # R3 (M-2281): acción directa; arista en capas.txt
+from gate import lanes
+from core import sweep_primitives as _fondo  # CORTE-CAPAS-FONDO R3: huerfano() es primitiva baja
 import os
 import signal
-import skill_al_dia
 import subprocess
 import sys
 import threading
@@ -150,11 +154,9 @@ def _reclamar(gestion: str) -> dict | None:
     """El primer encolado por prioridad pasa a corriendo (atomico)."""
     with _bloqueo(gestion):
         pedidos = _leer(gestion)
-        # MERGE-COLA-ANTICIPADA: merges en paralelo hasta el tope; el empuje impone el orden.
-        libres = _concurrencia() - sum(1 for p in pedidos if p.get("estado") == "corriendo" and p.get("tipo") == "merge")
-        vivos = sorted((p for p in pedidos if p.get("estado") == "encolado" and (p.get("tipo") != "merge" or libres > 0)), key=_orden)
-        if not vivos: return None
-        elegido = vivos[0]
+        # GATE-CARRIL-ENTREGA: la regla de cupos vive en el módulo gate/lanes.
+        elegido = lanes.reclamable(pedidos, _concurrencia(), lanes.cupo(), _orden)
+        if elegido is None: return None
         elegido.update(estado="corriendo", drenador=os.getpid())  # RELEVO-DRENADOR
         _escribir(gestion, pedidos)
         return dict(elegido)
@@ -274,7 +276,7 @@ def reclamar_huerfanos(gestion: str) -> list:
                 continue
             if (v := _veredicto_hijo(gestion, p)): cosechados.append((dict(p), *v)); continue
             p.update(estado="interrumpido", fin=_ahora_iso(), motivo="worker muerto a mitad de corrida",
-                     **skill_al_dia.huerfano(p))  # P0: quién detectó y si el wt seguía
+                     **_fondo.huerfano(p))  # P0: quién detectó y si el wt seguía
             muertos.append(p.get("id"))
         if muertos: _escribir(gestion, pedidos)
     hechos = [(pid, "interrumpido") for pid in muertos]
@@ -512,7 +514,7 @@ def _instalar_registrador() -> None:
 def _head_skill_instalada() -> str | None:
     """HEAD de la skill instalada desde `.git/HEAD`, sin lanzar git."""
     try:
-        raiz = Path(str(install.skill_dir()))
+        raiz = Path(str(installation.skill_dir()))
         gitdir = raiz / ".git"
         if gitdir.is_file():  # worktree: "gitdir: <ruta>"
             primero = gitdir.read_text(encoding="utf-8").strip()
@@ -577,34 +579,37 @@ def _ejecutar_hijo(gestion: str, pedido_id: str) -> None:
         _escribir(gestion, pedidos)
 
 
+def _vigia(gestion, intervalo, parar, muestrear=None):  # delega en core.recibos_indice
+    import barrido  # R3 (M-2281): acción directa; arista en capas.txt
+    from core.recibos_indice import vigia
+    return vigia(gestion, intervalo, parar, muestrear or barrido.muestrear)
+
+
 def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
     """Drena en continuo: un hijo por pedido, sin barrera entre pedidos."""
     from drenaje_fondo import esperar, firmas, rechazar, relevar
     if not rechazar(fondo):
         return []
-    import barrido
     import consumidor
     import umbrales
-    try: intervalo = max(0.05, float(umbrales.leer().get("vigia_intervalo_s", 5)))
-    except (TypeError, ValueError): intervalo = 5.0
     hechos, vigias = [], []
     for g in gestiones:
+        try:
+            intervalo = max(0.05, float(umbrales.leer(g).get("vigia_intervalo_s", umbrales.POR_DEFECTO["vigia_intervalo_s"])))
+        except (TypeError, ValueError):
+            intervalo = umbrales.POR_DEFECTO["vigia_intervalo_s"]
         parar = threading.Event()
-        def _vigia(gestion=g):
-            while not parar.wait(intervalo):
-                try: barrido.muestrear(gestion)
-                except Exception as exc: print(f"[vigía] muestreo falló: {exc}", file=sys.stderr)
-        hilo = threading.Thread(target=_vigia, daemon=True)
+        hilo = threading.Thread(target=_vigia, args=(g, intervalo, parar), daemon=True)
         hilo.start()
-        vigias.append((parar, hilo))
+        vigias.append((parar, hilo, intervalo))
     with contextlib.ExitStack() as pila:
-        for parar, hilo in vigias:
+        for parar, hilo, intervalo in vigias:
             pila.callback(hilo.join, intervalo); pila.callback(parar.set)
         candados = pila.enter_context(contextlib.ExitStack())  # RELEVO-DRENADOR: se suelta antes
         def trabajar():
             if any(candados.enter_context(_drenador(g)) is None for g in gestiones):
                 return consumidor.NO_CORRI
-            n, fallidas, vieja = _concurrencia(), set(), False
+            n, fallidas, vieja = _concurrencia() + lanes.cupo(), set(), False
             for g in gestiones: reclamar_huerfanos(g)
             with concurrent.futures.ThreadPoolExecutor(max_workers=n) as pool:
                 futuros, espera, relee = {}, {}, True  # DRENADOR-SIN-BUCLE-ACTIVO

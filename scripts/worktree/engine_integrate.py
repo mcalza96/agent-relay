@@ -21,7 +21,7 @@ def _espera(root: str, entry: dict, data: dict) -> bool:
     if _ancestor(entry["project"], _commit(entry["project"], data["commit"]),
                  git(ln["directory"], "rev-parse", "HEAD")):
         return False
-    return len([d for d in lineas._line_requests(root, entry["linea"]) if d.get("linea_integrada")]) >= lineas.TOPE_LINEA
+    return len([d for d in lineas.line_requests(root, entry["linea"]) if d.get("linea_integrada")]) >= lineas.TOPE_LINEA
 
 
 def aplica(root: str, entry: dict, data: dict) -> bool:

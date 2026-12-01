@@ -20,7 +20,11 @@ import sys
 import time
 
 from core import paths as _paths  # rutas del repo: sin __file__ propio tras el movimiento
-from core.lecturas import items_nuevos  # CORTE-CAPAS-MAILBOX: capa 0
+from core import sweep_primitives as _fondo  # CORTE-CAPAS-FONDO R3: primitivas bajas (capa 0)
+from core import reposo  # RELOJ-SIN-REPOSO: la única medida de tiempo despierto
+from messaging import reposo_macos  # RELOJ-SIN-REPOSO R3: adaptador del sistema, fuera del núcleo
+from core.lecturas import items_nuevos  # CORTE-CAPAS-MAILBOX: capa 0 (alias exigido por candado)
+from sweep import lineas_vivas  # RELOJ-SIN-REPOSO R7/R9: línea viva, clave y dedup
 
 sys.path.insert(0, str(_paths.SCRIPTS))
 from sweep import foco  # FOCO-COHERENTE R2: el juez vive en su propio módulo
@@ -41,6 +45,7 @@ import skill_al_dia
 import umbrales
 import vigilar
 import wake_nucleo
+from worktree import batch as _lote  # LOTE-CHICOS: una línea en la pasada, sin reloj nuevo
 
 # FOCO-COHERENTE R2: compatibilidad con los candados que invocaban el juez aquí.
 foco_coherente = foco.foco_coherente
@@ -62,7 +67,7 @@ _CHECKOUT_AVISO = ".barrido-checkout"  # CHECKOUT-TRABADO-AVISA: marca propia de
 
 MB = 1024 * 1024
 VENTANA_DUP_S = 60
-VIGIA_NOMBRE = "vigia.jsonl"
+VIGIA_NOMBRE = _fondo.VIGIA_NOMBRE
 
 _LIB = None
 _DARWIN = sys.platform == "darwin"
@@ -246,7 +251,7 @@ def _dentro(path: str, top: str) -> bool:
 
 
 def ruta_vigia(gestion: str) -> str:
-    return os.path.join(gestion, ".sesiones", VIGIA_NOMBRE)
+    return _fondo.ruta_vigia(gestion)
 
 
 def _ya_registrado(path: str, ahora: datetime.datetime) -> bool:
@@ -423,7 +428,7 @@ def _commits_propios(project: str, branch: str, main: str) -> list[str]:
 
 
 def _dias_quieta(root: str, name: str, project: str, branch: str) -> float | None:
-    """Días desde la última actividad de la línea (tip de la rama o registro)."""
+    """Días despiertos desde la última actividad de la línea (tip o registro)."""
     import time
     momentos = []
     tip = _git(project, "log", "-1", "--format=%ct", branch)
@@ -436,7 +441,7 @@ def _dias_quieta(root: str, name: str, project: str, branch: str) -> float | Non
         momentos.append(os.path.getmtime(os.path.join(root, ".lineas", f"{name}.json")))
     except OSError:
         pass
-    return (time.time() - max(momentos)) / 86400 if momentos else None
+    return reposo.minutos_despierto(max(momentos), time.time()) / 1440 if momentos else None
 
 
 def restos_de_lineas(root: str, repo: str) -> list[str]:
@@ -471,6 +476,8 @@ def restos_de_lineas(root: str, repo: str) -> list[str]:
                 continue  # inactiva: la recoge el fondo; sin main: sin conclusión
             if _commits_propios(project, branch, sha_main):
                 continue
+            if lineas_vivas.linea_con_pedido_vivo(root, name):
+                continue  # pedido vivo, no se descarta
             quieta = _dias_quieta(root, name, project, branch)
             if quieta is not None and quieta > LINEA_ABANDONADA_DIAS:
                 restos.append(
@@ -491,107 +498,25 @@ def restos_de_lineas(root: str, repo: str) -> list[str]:
     return restos
 
 
-def _avisar_nuevos(root: str, marca: str, claves: list[str], mensaje) -> list[str]:
-    """Dedup por buzón con `items_nuevos` y marca en `root`; avisa solo lo nuevo.
-
-    `mensaje(nuevos)` arma el texto; retorna los ítems nuevos. Con `claves` vacía
-    la marca se borra: el estado siguiente vuelve a contar como nuevo.
-    """
-    ruta = os.path.join(root, marca)
-    vistos: dict = {}
-    try:
-        with open(ruta, encoding="utf-8") as f:
-            datos = json.loads(f.read())
-        if isinstance(datos, dict):
-            vistos = datos
-    except (OSError, ValueError):
-        pass
-    nuevos = items_nuevos(vistos, roles.po(root), claves)
-    try:
-        if claves:
-            with open(ruta, "w", encoding="utf-8") as f:
-                json.dump(vistos, f)
-        elif os.path.isfile(ruta):
-            os.remove(ruta)
-    except OSError:
-        pass
-    if nuevos:
-        ruteo.enviar(root, "decision", "barrido", mensaje(nuevos))
-    return nuevos
 
 
 
 
 
-
-_TOPE_AVISO_PR = 300  # AVISOS-CORTOS: una línea, con la URL incluida
-
-
-def _gate_resumen(project: str, pr: int, head: str) -> str:
-    """`gate <resultado> <corridos>/<fallidos>/<errores>` de la fila del head.
-
-    Sin fila legible, `gate sin fila`: el aviso nunca inventa un resultado.
-    """
-    import gestion
-    ruta = Path(gestion.raiz_gestion(project), ".sesiones", "gates.jsonl")
-    try:
-        filas = [json.loads(l) for l in ruta.read_text(encoding="utf-8").splitlines() if l.strip()]
-    except (OSError, ValueError):
-        return "gate sin fila"
-    nombre = os.path.basename(os.path.abspath(project))
-    fila = next((f for f in reversed(filas)
-                 if f.get("proyecto") == nombre and f.get("pr") == pr
-                 and f.get("sha", f.get("head")) == head and isinstance(f.get("junit") or f.get("tests"), dict)), None)
-    if fila is None:
-        return "gate sin fila"
-    t = fila.get("junit") or fila["tests"]  # el JUnit es el resultado único; `tests` es su conteo
-    return (f"gate {fila.get('resultado') or '?'} "
-            f"{t.get('tests', t.get('corridos', 0))}/{t.get('fallidos', 0)}/{t.get('errores', 0)}")
-
-
-def linea_aviso_pr(entry: dict, data: dict, *, firmas: list[str], reporte: Path | None,
-                    decisiones: str | None, atrasada: str | None, token: str, alcance: str,
-                    mirar: str | None = None, root: str | None = None, margen: int = 0) -> str:
-    """El cuerpo de la línea; el `[encargo]` lo pone quien llama (AST del gate).
-    `margen`: caracteres que quien llama agrega fuera del cuerpo (etiqueta y marca
-    de clase), para que el aviso entero, no solo el cuerpo, quepa en el tope."""
-    tope = _TOPE_AVISO_PR - margen
-    url = f"https://github.com/{data['pr_repo']}/pull/{data['pr']}"
-    head = data["pr_head"][:12]
-    ticket = entry.get("ticket") or entry["id"].split("--")[0]
-    partes = [f"PR #{data['pr']}", head, ticket, f"PM {entry.get('pm') or '?'}",
-              _gate_resumen(entry.get("project") or "", data["pr"], data["pr_head"]),
-              f"firma {'+'.join(firmas)}", alcance, f"ver reporte {reporte or '?'}", url]
-    if decisiones:
-        partes.append(f"{'Decisiones fuera del ticket' if mirar else 'decisiones'}: {decisiones}")
-    if atrasada:
-        partes.append(atrasada)
-    if mirar:  # heredado: conserva las tres citas, sin tope de 300
-        partes[:0] = ["PR listo para revisión:"]
-        partes.append(f"Qué mirar con sesión: {mirar}")
-        if root is not None:
-            partes.append(f"Preview: python3 {_paths.ruta_vieja('barrido')} preview {root} --pr {data['pr']}")
-    partes.append(token)
-    texto = " ".join(partes)
-    if not mirar:
-        for viejo, nuevo in ((f" {alcance}", ""),
-                             (str(reporte), reporte.name) if reporte else ("\0", "\0"),
-                             (f" decisiones: {decisiones}", ""), (head, head[:7])):
-            if len(texto) > tope:
-                texto = texto.replace(viejo, nuevo, 1)
-        if len(texto) > tope:
-            cola = f"{url} {token}"
-            texto = texto[:max(0, tope - len(cola) - 1)].rstrip() + " " + cola
-    return texto[:tope] if not mirar else texto
+# CORTE-CAPAS-FONDO R3: el formato y la lectura del gate bajaron a core.sweep_primitives.
+# Se reexportan con el mismo nombre: ninguna casa copia la función.
+_TOPE_AVISO_PR = _fondo._TOPE_AVISO_PR
+_gate_resumen = _fondo._gate_resumen
+linea_aviso_pr = _fondo.linea_aviso_pr
 
 
 def _avisar_restos(root: str, repo: str) -> list[str]:
     """Avisa al PO solo de los restos nuevos (dedup por buzón, `items_nuevos`)."""
     restos = restos_de_lineas(root, repo)
-    _avisar_nuevos(
+    lineas_vivas.avisar_nuevos(
         root, _RESTOS_AVISO, restos,
         lambda nuevos: "[encargo] restos del ciclo de lineas (requieren decisión):\n"
-        + "\n".join(f"- {r}" for r in nuevos))
+        + "\n".join(f"- {r}" for r in nuevos), lineas_vivas.clave_resto)
     return restos
 
 
@@ -616,7 +541,7 @@ def _avanzar_checkout_registrado(repo: str, casa: str | None = None) -> list[str
 
     def avisar(claves: list[str]) -> None:
         if root and os.path.isdir(root):
-            _avisar_nuevos(root, _CHECKOUT_AVISO, claves, lambda nuevos: "\n".join(nuevos))
+            lineas_vivas.avisar_nuevos(root, _CHECKOUT_AVISO, claves, lambda nuevos: "\n".join(nuevos))
 
     dw_nucleo = None
     try:
@@ -829,6 +754,7 @@ def _barrer(repo: str, root: str, *, ahora=None, tabla=None, leer=None, send=Non
             propios = getattr(modulo, "_propios_barrido", lambda _repo: ())(repo)
             vigilar.ciclo(h, root, propios=propios)
         motor.despertar(root)
+        salidas.extend(f"lote: {r}" for r in _lote.revisar(root, repo))  # LOTE-CHICOS: reintenta sin reloj propio
         salidas.extend(f"restos: {r}" for r in _avisar_restos(root, repo))
         # GESTION-COMMITEADA: al final de la pasada, después de todos los escritos.
         salidas.extend(_commitear_pendiente(repo))
@@ -945,6 +871,7 @@ def barrer_fondo(casa: str | None = None) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     import barrido_maquina  # BARRIDO-MAQUINA: una pasada con cuota por proyecto
+    reposo_macos.instalar()  # RELOJ-SIN-REPOSO R3: fuente de reposo desde el arranque del barrido
     argv = sys.argv[1:] if argv is None else argv
     if "--fondo" in argv or (len(argv) == 2 and argv[0] == "--kick"):
         motivo = consumidor.negar_desde_dev("barrido", os.getcwd())
@@ -967,8 +894,8 @@ def main(argv: list[str] | None = None) -> int:
 if __name__ == "__main__":
     raise SystemExit(main())
 
-# Hogar real en watch (vigilar); barrido reexporta el mismo objeto para lectores `barrido.*`.
-CANDIDATAS_REAP = vigilar.CANDIDATAS_REAP
+# Hogar real en core.sweep_primitives; watch reexporta el mismo objeto para lectores `vigilar.*`.
+CANDIDATAS_REAP = _fondo.CANDIDATAS_REAP
 
 
 def avisar_reap_lento(root, duracion_s, umbral_s, buzon=None, send=None):
@@ -988,3 +915,5 @@ def avisar_reap_lento(root, duracion_s, umbral_s, buzon=None, send=None):
     else:
         ruteo.enviar(root, "decision", "barrido", texto)
     return texto
+
+

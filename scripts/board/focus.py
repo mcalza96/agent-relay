@@ -74,6 +74,7 @@ DID = r"D-[A-Z]*\d+"
 SUPERSEDED = re.compile(rf"superseded by ({DID})")
 STATUS_OK = re.compile(rf"^(in force\b|(superseded|suspended) by {DID}|executed \(.+\))")
 MAX_ROW_CHARS = 1500
+VIVAS_TABLERO = ("pending", "in progress", "reported", "returned", "deferred")
 STATE_OK = re.compile(r"^(active|paused|closed \(\d{4}-\d{2}-\d{2}\))$")
 LEVELS = {"project", "line"}
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -223,12 +224,13 @@ def con_foco(root: str, buzon: str, texto: str, *, pendiente: bool,
     if not pendiente:
         return texto
     try:
-        import relay
+        from core import turn
         proyecto = os.path.dirname(os.path.abspath(root))
         foco = os.path.join(proyecto, "focus")
         proyecto = foco if os.path.isfile(os.path.join(foco, "PROJECT.md")) else proyecto
-        with relay.identidad_turno(buzon, linea):
-            ancla = relay.ancla_con_pendientes(proyecto).rstrip()
+        with turn.identidad_turno(buzon, linea):
+            import pendientes
+            ancla = pendientes.ancla_con_pendientes(proyecto).rstrip()
     except Exception:
         return texto  # el foco nunca impide despertar
     if not ancla:
@@ -372,9 +374,12 @@ def check_dir(root: str, max_anchor_lines: int, stale_days: int = 14,
         dflags, _ = check_decisiones(dd, root)
         flags += dflags
     gestion_dir = os.path.dirname(os.path.abspath(focus_dir(root)))
+    estados = estados_tablero(root)  # único lector: epic-*/STATUS.md vía inbox._filas_status
     for ticket in sorted(glob.glob(os.path.join(gestion_dir, "*/tickets/*.md"))):
-        _, errores = _cabecera_ticket(read(ticket) or "")
-        flags.extend(f"{ticket}: {error}" for error in errores)
+        celda = estados.get(os.path.basename(ticket)[:-3], "")  # <TICKET>.md → TICKET
+        if any(celda.strip().lower().startswith(v) for v in VIVAS_TABLERO):
+            _, errores = _cabecera_ticket(read(ticket) or "")
+            flags.extend(f"{ticket}: {error}" for error in errores)
     gd = status_dir_for(root)
     if gd is not None and status is not None:
         flags += [f"tablero: {x}" for x in status.revisar(gd)]
@@ -721,12 +726,12 @@ def archivar(root: str, *, dry: bool = False) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    import relay  # local: la identidad del turno la lee relay, no este módulo
+    from core import turn  # local: la identidad del turno vive en capa 0
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("anchor", help="print the anchors a PM must hold")
     a.add_argument("path", help="the focus folder (PROJECT.md, lines/), or one file")
-    a.add_argument("--line", default=relay.linea_turno(),
+    a.add_argument("--line", default=turn.linea_turno(),
                    help="the line of work this PM runs (default: the turn's line)")
     h = sub.add_parser("hook", help="for the harness SessionStart hook: reads the event's JSON "
                                     "on stdin")
@@ -764,8 +769,7 @@ def main(argv: list[str] | None = None) -> int:
             event = {}
         try:
             # Alias de compatibilidad: el ancla la imprime solo `relay ancla`.
-            out = (relay.ancla_texto(args.path)
-                   if (event.get("hook_event_name") or "SessionStart") == "SessionStart" else "")
+            out = turn.ancla_texto(args.path) if (event.get("hook_event_name") or "SessionStart") == "SessionStart" else ""
         except Exception as e:  # a hook must never block the session
             out = f"[focus] hook error: {e}"
         if out:

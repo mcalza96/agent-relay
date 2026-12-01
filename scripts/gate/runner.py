@@ -132,6 +132,20 @@ def tests_del_detalle(detalle: str | None) -> list[str]:
             if n.strip()][:3]
 
 
+def _selectores(project: str, tests: list[str]) -> list[str]:
+    """Nombres del JUnit → nombres importables desde la raíz del repo.
+
+    El JUnit nombra los tests relativos a la raíz de `tests_glob`
+    (`integration.gate.test_x.Clase > test_y`); la plantilla `rojo` corre desde
+    la raíz del repo, donde ese nombre no importa y el cargador devuelve un
+    test de importación fallida.
+    El prefijo sale del glob declarado, no de un literal de lenguaje.
+    """
+    raiz = _contrato.tests_glob(project).split(",")[0].strip()
+    paquete = Path(raiz).parent.as_posix().replace("/", ".")
+    return [t if t.startswith(paquete + ".") else f"{paquete}.{t}" for t in tests]
+
+
 def atribuir_rojo(project: str, base: str, tests: list[str]) -> tuple[str, str]:
     """Corre solo `tests` (≤3) sobre `base` en el worktree temporal del gate.
 
@@ -148,7 +162,7 @@ def atribuir_rojo(project: str, base: str, tests: list[str]) -> tuple[str, str]:
         if not plantilla or "{tests}" not in plantilla:
             return "no-concluyente", "sin comando rojo declarado"
         comando = plantilla.replace(
-            "{tests}", " ".join(shlex.quote(t) for t in seleccion))
+            "{tests}", " ".join(shlex.quote(t) for t in _selectores(project, seleccion)))
         codigo, _salida, politica = _tres(_correr_en_temporal(
             project, _commit(project, base), comando,
             despues=lambda temporal: _resumen_junit(project, temporal)))

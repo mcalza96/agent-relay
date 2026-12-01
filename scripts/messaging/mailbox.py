@@ -6,7 +6,7 @@ ok, 1 flagged, 2 usage error.
 """
 from __future__ import annotations
 
-from core import main as refmain, paths as _paths
+from core import main as refmain, paths as _paths, reposo
 import argparse
 import contextlib
 import datetime
@@ -17,7 +17,7 @@ import sys
 import subprocess
 
 import gate_cola, proyectos, roles, destino_valido, messaging.resuelto as resuelto  # AVISO-OBSOLETO-SE-CIERRA
-from messaging import unregistered  # CORTE-CAPAS-CORE: `sin_registro` vive con su único llamador
+from messaging import unregistered, reposo_macos  # CORTE-CAPAS-CORE / RELOJ-SIN-REPOSO R3: adaptador del sistema fuera del núcleo
 from core.records import sesiones, FINAL, LANZAR_DIR, launch_records, line as leer_linea, recibos as leer_recibos  # CORTE-CAPAS-MAILBOX
 from core.lecturas import alarma_servicio, items_nuevos, procesos_en_worktree  # CORTE-CAPAS-MAILBOX
 import ruteo
@@ -61,7 +61,7 @@ from messaging.watch import (  # noqa: E402
     resumen_wake, aviso_wake, _despertar_falla, _min_desde,
     _diagnostico_buzon, _sin_barrido, _filas_status,
     _empieza, _cargar_estado, _guardar_estado, _vigilancia, _devs_corriendo,
-    _enjambre, _cupo_ocioso)
+    _enjambre, _cupo_ocioso, devs_corriendo)
 from lanzables import (_archivos_ticket, _deps_fila, _entregas_abiertas,
                        _lanzables_y_oportunidades_datos, _linea_ticket,
                        exigir_sesion_pm, lanzables)  # noqa: E402
@@ -103,6 +103,8 @@ def diagnostico(root: str, today: datetime.datetime | None = None,
             lineas.append("vigilancia: sin STATUS junto al buzón, solo buzón")
             _guardar_estado(root, estado)  # R5 fix 1: persiste el corte aunque no haya STATUS
             return lineas, flags
+        if reposo.pasada_muda(estado, today):  # primera pasada tras despertar: muda
+            _guardar_estado(root, estado); return lineas, flags
         filas = _filas_status(gestion)
         previo = _previo_vigilancia(estado)
         lanz = lanzables(gestion)  # una sola lista: check, cupo ocioso y F2
@@ -254,6 +256,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
             print("ok")
         elif args.cmd == "check":
+            reposo_macos.instalar()  # RELOJ-SIN-REPOSO R3: fuente de reposo desde el arranque del check
             flags = check(args.root, args.max_hours)
             lineas, mas = diagnostico(args.root)
             if not args.sin_barrido:

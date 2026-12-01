@@ -39,6 +39,10 @@ MS_POR_SEG = 1000
 MS_POR_MIN = 60_000
 MIN_POR_HORA = 60
 
+# LOTE-CHICOS: ventana de medición de 24 h. El lapso vive aquí para que ningún
+# lector lo construya con literales de tiempo.
+VENTANA_METRICAS_S = 24 * MIN_POR_HORA * SEG_POR_MIN
+
 # PULSO-RELOJES (dueño 2026-11-26 14:2x): fracción máxima del CPU del resto
 # del fondo que PULSO puede gastar en una hora. Fuera de POR_DEFECTO: ese dict
 # es el candado con la lista exacta de defaults históricos.
@@ -61,6 +65,11 @@ despertar_poll_s = 20
 # un proyecto pueda sobrescribir.
 barrido_presupuesto_s = 300
 barrido_cuota_minima_s = 60
+
+# RELOJ-SIN-REPOSO R5: cuánto del registro de `pmset` se guarda en caché.
+# Constante de máquina, fuera de POR_DEFECTO por el mismo candado que las
+# anteriores: ese dict se compara literal en `test_umbrales`.
+reposo_cache_s = 48 * 3600
 
 # CONFIRMACION-ARRANQUE (WAKE-ARRANQUE, decision wake-agnostico 2026-11-21):
 # tras `enviar`, el nucleo consulta `estado(sid)` hasta `arranque_espera_s`;
@@ -191,7 +200,9 @@ POR_DEFECTO: dict[str, float] = _Umbrales({
     "pt_test_max_s": 10,
     # VIGIA-MEMORIA (decision del dueno 18:4x): cadencia del hilo del vigia
     # mientras corre una suite y tope de huella del grupo (MB) para killpg.
-    "vigia_intervalo_s": 5,
+    # RECIBOS-SIN-BARRIDO-CUADRATICO punto 0 (dueno 2026-11-30 ~20:50): 60 s
+    # mientras una muestra tarda mas de 1 s; vuelve a 5 cuando baje de 1 s.
+    "vigia_intervalo_s": 60,
     "vigia_huella_mb": 2048,
     # PULSO-RELOJES (enmienda 19:4x): los dos relojes se registran AQUI, no como
     # literales sueltos. El plist instalado ya corre a 120 s y el barrido usa
@@ -288,6 +299,34 @@ def gate_concurrencia_efectiva() -> int:
     if isinstance(valor, bool) or not isinstance(valor, int) or valor < 1:
         _aviso_config(ruta, f"gate_concurrencia inválido ({valor!r})")
         return gate_concurrencia
+    return valor
+
+
+# GATE-CARRIL-ENTREGA (dueño 2026-11-30, «haz ambas palancas»): cupo extra
+# para entregas que no esperan detrás de un merge. Fuera de POR_DEFECTO por el
+# mismo candado que gate_concurrencia. 0 apaga el carril; inválido o ausente,
+# default 1 con aviso (fail-closed). Lo consume gate/lanes.
+gate_carril_entrega = 1
+
+
+def gate_carril_entrega_efectiva() -> int:
+    """Carril extra: `[topes].gate_carril_entrega` de config.toml, o el default.
+
+    Misma lectura sin caché que `gate_concurrencia_efectiva`; a diferencia de
+    ella, 0 es válido (apaga el carril) y solo negativos/no enteros son
+    inválidos. Nunca lanza.
+    """
+    ruta = ruta_config()
+    topes = _topes_config(ruta, "gate_carril_entrega", gate_carril_entrega)
+    if topes is None:
+        return gate_carril_entrega
+    valor = topes.get("gate_carril_entrega")
+    if valor is None:
+        return gate_carril_entrega
+    if isinstance(valor, bool) or not isinstance(valor, int) or valor < 0:
+        _aviso_config(ruta, f"gate_carril_entrega inválido ({valor!r})",
+                      "gate_carril_entrega", gate_carril_entrega)
+        return gate_carril_entrega
     return valor
 
 

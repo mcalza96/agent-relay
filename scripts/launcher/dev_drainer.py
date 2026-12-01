@@ -24,6 +24,7 @@ from __future__ import annotations
 import os
 import sys
 
+from core import sweep_primitives as _fondo  # CORTE-CAPAS-FONDO R3: _iso_a_ms bajó a capa 0
 from core import paths as _paths  # rutas del repo: sin __file__ propio tras el movimiento
 
 sys.path.insert(0, str(_paths.SCRIPTS))
@@ -88,9 +89,8 @@ class Vigia:
                                          "corte", "interrumpido por el drenador")
 
     def _herramienta_larga(self, sid: str, herramientas: list) -> None:
-        import vigilar  # perezoso: vigilar importa barrido
         for herr in herramientas:
-            inicio, tool = vigilar._iso_a_ms(herr.get("inicio")), herr.get("tool") or "desconocida"
+            inicio, tool = _fondo.iso_a_ms(herr.get("inicio")), herr.get("tool") or "desconocida"
             if inicio is None or (tool, inicio) in self._avisadas:
                 continue
             mins = (self._ahora() - inicio) / umbrales.MS_POR_MIN

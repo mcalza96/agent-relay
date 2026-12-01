@@ -54,6 +54,8 @@ class SolapeVigenteTest(unittest.TestCase):
         inbox.write_request(str(dw_nucleo.receipt(self.root, pid)), datos)
 
     def _git(self, project, *args):
+        if args[:1] == ("config",):
+            return "git@github.com:owner/app.git\n"  # PR-UNICA-POR-CABEZA: origin válido
         if args[:2] == ("fetch", "origin"):
             return ""
         if args == ("rev-parse", "refs/remotes/origin/main"):
@@ -81,6 +83,8 @@ class SolapeVigenteTest(unittest.TestCase):
             mock.patch.object(dw_registro, "_rojo_sin_fix", return_value=None),
             mock.patch.object(status, "frenar", return_value=("ok", "")),
             mock.patch.object(pr_watch, "pull_identity", return_value=dict(observado)),
+            mock.patch.object(pr_watch, "_gh", side_effect=lambda repo, *a: "owner/app\n"
+                              if a[:2] == ("repo", "view") else json.dumps([[]])),
             mock.patch.object(despliegue, "cupo", return_value=1),
             mock.patch.object(despliegue, "aviso", return_value=""),
             mock.patch.object(inbox, "launch_lock", return_value=contextlib.nullcontext()),

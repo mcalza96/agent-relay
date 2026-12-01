@@ -16,7 +16,7 @@ import gestion
 import roles
 import inbox
 import ruteo
-import relay
+from core import turn
 import umbrales
 from dw.nucleo import FINAL, Espera, fallo, recibos as leer_recibos
 from dw.transicion import escribir_estado
@@ -65,6 +65,11 @@ def _gh(repo: str, *args: str) -> str:
     return result.stdout
 
 
+def gh(repo: str, *args: str) -> str:
+    """Envoltorio público de `_gh` para los comandos de GitHub del núcleo."""
+    return _gh(repo, *args)
+
+
 def merged_prs(repo: str, limite: int = 200) -> list[dict]:
     """Puerto de forja: PRs mergeadas a main, para el cierre por título.
 
@@ -93,6 +98,11 @@ def _origin_name(url: str) -> str:
     if not REPOSITORY.fullmatch(name):
         raise ValueError('origin no identifica un repositorio owner/name')
     return name
+
+
+def origin_name(url: str) -> str:
+    """Envoltorio público de `_origin_name`: owner/name del remoto."""
+    return _origin_name(url)
 
 
 def pull_identity(repo: str, number: int, *, require_open: bool = False) -> dict:
@@ -166,7 +176,16 @@ def _pulls(repo: str, expected: str) -> tuple[str, list[dict]]:
     return name, found
 
 
-def _already_delivered(root: Path, token: str) -> bool:
+_pulls_real = _pulls  # los dobles parchean `_pulls`; aquí queda la original
+
+
+def pulls(repo: str, expected: str) -> tuple[str, list[dict]]:
+    """Envoltorio público de `_pulls`: las PR abiertas contra main."""
+    return _pulls_real(repo, expected)
+
+
+def already_delivered(root: Path, token: str) -> bool:
+    """Puerto público: ¿este token ya llegó al buzón del PO (vivo o archivado)?"""
     if any(token in message.text for message in inbox.messages(str(root), roles.po(str(root)))):
         return True
     for path in (root/'archivo').glob('*.md'):
@@ -175,6 +194,9 @@ def _already_delivered(root: Path, token: str) -> bool:
             if any(token in message.text for message in inbox.parse(path.read_text())):
                 return True
     return False
+
+
+_already_delivered = already_delivered  # alias de compatibilidad: tests y llamadores viejos
 
 
 def _aviso_pr_ya_emitido(root: Path, token: str) -> bool:
@@ -516,7 +538,7 @@ def oportunidades_lineas_quietas(root: str, today, db, pendientes):
 def comando_cierre(repo: str, root: Path, request: str, sha: str, linea: str | None = None) -> str:
     """Cómo cierra el PO esta entrega (punto único: resuelve el ejecutable del proyecto)."""
     objetivo = ('--linea', str(linea)) if linea else ('--pedido', request)
-    return relay.cita_para(repo, 'dev_worktree', 'cerrar', str(root), *objetivo,
+    return turn.cita_para(repo, 'dev_worktree', 'cerrar', str(root), *objetivo,
                            '--integrado', sha, '--sincronizar')
 
 
