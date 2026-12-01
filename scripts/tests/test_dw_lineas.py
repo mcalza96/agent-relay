@@ -127,9 +127,9 @@ class DevWorktreeLineasTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         data2 = json.loads(path2.read_text())
         data2.update(status='descartado', linea_integrada=sha2, motivo='test D-319', linea='repost')
         path2.write_text(json.dumps(data2))
-        pendientes = dw_lineas._line_requests(str(self.root), 'repost')
+        pendientes = dw_lineas.line_requests(str(self.root), 'repost')
         self.assertEqual([d['id'] for d in pendientes], [e1['id']])
-        busy = [d['id'] for d in dw_lineas._line_requests(str(self.root), 'repost') if d.get('linea_integrada')]
+        busy = [d['id'] for d in dw_lineas.line_requests(str(self.root), 'repost') if d.get('linea_integrada')]
         self.assertEqual(busy, [e1['id']])
         import shutil
         shutil.rmtree(e2['directory'])
@@ -245,7 +245,7 @@ class LineaRevertTest(unittest.TestCase):
         dw_lineas.integrate(str(self.root), e['id'], str(self.database))
         self.assertNotEqual(self.git('diff', 'main', 'pm/repost'), '')
         entry = dw_nucleo._entry(str(self.root), e['id'])
-        dw_lineas._revertir_integra(str(self.root), entry, 'en pausa')
+        dw_lineas.revertir_integra(str(self.root), entry, 'en pausa')
         self.assertEqual(self.git('diff', 'main', 'pm/repost'), '')
         data = dw_lineas.integrate(str(self.root), e['id'], str(self.database))
         self.assertIn('Reintegra', self.git('log', '--format=%s', '-n', '1', 'pm/repost'))

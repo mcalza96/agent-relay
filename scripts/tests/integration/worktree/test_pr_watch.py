@@ -436,7 +436,7 @@ class ClosureWatchTest(unittest.TestCase):
                           side_effect=lambda proyecto,viejo,nuevo:(viejo,nuevo) in en_main_set))
         pila.enter_context(patch.object(inbox,'launch_lock'))
         pila.enter_context(patch.object(dw_cierre,'_preview_extra',return_value=None))
-        pila.enter_context(patch.object(dw_cierre,'_revertir_integra',return_value=None))
+        pila.enter_context(patch.object(dw_cierre,'revertir_integra',return_value=None))
         pila.enter_context(patch.object(dw_cierre,'_retirar_worktree',side_effect=retirar))
         pila.enter_context(patch.object(dw_cierre,'_traer_main',return_value=None))
         pila.enter_context(patch.object(despliegue,'estado',return_value={'estado':'sin_estado'}))

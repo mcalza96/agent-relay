@@ -22,7 +22,7 @@ import time
 import umbrales
 from dw.gate import TopeExcedido, _candados_borrados, _carga_1m, _clasificar_total, _registrar_gate, _registrar_total, _traer_revision, MAIN, SOLO_TESTS, gate
 from dw.aprobaciones import exigir as _exigir_aprobacion, _registrar_candados_ok, MSJ_SIN_ROJO_CON_PEDIDO
-from dw.lineas import _borrar_rama_remota, _line_requests, _line_path, _revertir_integra, close_line, discard_line
+from dw.lineas import _borrar_rama_remota, line_requests, _line_path, revertir_integra, close_line, discard_line
 from dw.nucleo import LANZAR_DIR, SOLO_LECTURA, CheckoutConCambios, _ancestor, _binding, _cabeza_o_huerfano, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _integrated, _location, _manual, _retirar_worktree, _traer_main, close_command, git, lane, marker_coincide, metadata, receipt
 from dw import contrato as _contrato
 from dw import fila_merge, pr_mergeada
@@ -115,7 +115,7 @@ def close_sin_merge(root: str, request_id: str, reporte: str, db_path: str) -> d
     _idle(root, entry)
     # LINEA-REVERT: si el pedido está integrado en su línea, se saca revirtiendo
     # antes de retirar nada; el revert también cubre la pausa (mismo chokepoint).
-    revertido = _revertir_integra(root, entry, "cerrado sin merge")
+    revertido = revertir_integra(root, entry, "cerrado sin merge")
     if Path(directory).exists():
         if not marker_coincide(metadata(directory), entry):
             raise ValueError("metadata no coincide")
@@ -893,7 +893,7 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str, detener: bo
             path.unlink()
         if not path.exists():
             # Sin recibo: LINEA-REVERT y abort fuera del candado (abort toma launch_lock propio).
-            _revertir_integra(root, entry, "cerrado sin merge")
+            revertir_integra(root, entry, "cerrado sin merge")
             delegar = True
         else:
             delegar = False
@@ -940,7 +940,7 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str, detener: bo
     if data["status"] == "delivered" and _en_main(project, tip):
         raise ValueError("el commit entregado ya está integrado en main: usa cerrar")
     _idle(root, entry)
-    _revertir_integra(root, entry, "cerrado sin merge")
+    revertir_integra(root, entry, "cerrado sin merge")
     directory = entry["directory"]
     if Path(directory).exists():
         if not marker_coincide(metadata(directory), entry):
@@ -959,7 +959,7 @@ def descartar_linea(root: str, name: str, motivo: str, db_path: str) -> dict:
     path = _line_path(root, name)
     if not path.is_file():
         raise ValueError(f"la línea {name} no existe")
-    deliveries = _line_requests(root, name)
+    deliveries = line_requests(root, name)
     for entry in deliveries:
         if entry.get("linea_integrada"):
             _idle(root, _entry(root, entry["id"]))
