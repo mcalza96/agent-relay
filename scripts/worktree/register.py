@@ -134,6 +134,8 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     prefirma, envolver = _prefirma.aplicar(root, entry, data)
     if prefirma is None:  # la PR ya volvió al PM desde el hook
         return None
+    from worktree import revisor as _rev
+    _rev.disparar_po(root, entry, data, prefirma)  # solo si pasó la prefirma
     reporte = _reporte(entry)
     decisiones, _identificada = _decisiones_entrega(
         reporte, (data.get("commit"), data.get("pr_head")))
