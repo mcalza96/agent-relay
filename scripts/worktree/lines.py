@@ -47,10 +47,19 @@ def _pr_de_linea(root: str, name: str) -> int | None:
     return prs[0] if prs else None
 
 
+def _registro_activo(root: str, nombre: str) -> bool:
+    """¿El registro `.lineas/<nombre>.json` existe y su línea sigue activa? Fail-closed: False."""
+    import inbox
+    registro = _line_path(root, nombre)
+    try:
+        return registro.is_file() and inbox._linea_activa(json.loads(registro.read_text()))
+    except (OSError, ValueError):
+        return False
+
+
 def quieto_en_linea(root: str, ticket: str) -> str:
     """Ticket quieto en línea con PR: línea, PR y cómo sacarlo; '' si no hay."""
     import shlex
-    import inbox
     for _pid, data, _ in leer_recibos(root):
         if data.get("ticket") != ticket or data.get("status") != "delivered":
             continue
@@ -58,12 +67,7 @@ def quieto_en_linea(root: str, ticket: str) -> str:
         pedido = data.get("id")
         if not linea or not pedido or not data.get("linea_integrada"):
             continue
-        registro = _line_path(root, linea)
-        try:
-            activa = registro.is_file() and inbox._linea_activa(json.loads(registro.read_text()))
-        except (OSError, ValueError):
-            activa = False
-        if not activa:
+        if not _registro_activo(root, linea):
             continue
         pr = _pr_de_linea(root, linea)  # la PR que congela la línea
         if pr is None:
@@ -641,11 +645,8 @@ def retirar_si_huerfana(root: str, entry: dict, resultado: dict) -> dict:
     nombre = entry.get("linea")
     if not nombre:
         return resultado
-    import inbox, pr_watch
-    try:
-        abierta = inbox._linea_activa(json.loads(_line_path(root, nombre).read_text()))
-    except (OSError, ValueError):
-        abierta = False
+    import pr_watch
+    abierta = _registro_activo(root, nombre)
     vivos = pr_watch.pedidos_vivos_por_linea(root).get(nombre)
     pr = _pr_abierta_de_linea(root, nombre)
     if (abierta and not vivos
