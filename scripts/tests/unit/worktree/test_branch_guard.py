@@ -20,6 +20,7 @@ from unittest.mock import patch
 from worktree import branch_guard, prune_orphans
 from dw import cierre as dw_cierre, lineas as dw_lineas, nucleo as dw_nucleo
 import despliegue
+import gate_cola
 import inbox
 import preview_process
 
@@ -83,6 +84,69 @@ class GuardaConDobles(unittest.TestCase):
         self.assertIn(("update-ref", "-d", REF, TIP), llamadas)
 
 
+class GuardaPorPedido(unittest.TestCase):
+    """DESCARTAR-RAMA-CON-PR: la guarda de recibos con dobles, sin git."""
+
+    REF = "refs/heads/dev/R"
+    GESTION = "/gestion"
+
+    def setUp(self):
+        self.raices = []
+
+    def _nucleo(self, recibos):
+        raices = self.raices
+
+        class NucleoFalso:
+            SIN_ENTREGA = frozenset({"descartado", "superseded", "dropped"})
+
+            @staticmethod
+            def recibos(root):
+                raices.append(root)
+                return [(pid, datos, Path("recibo")) for pid, datos in recibos]
+
+        return NucleoFalso
+
+    def test_pedido_vivo_con_rama_pr_y_PR_abierta_conserva(self):
+        nucleo = self._nucleo([("B", {"status": "delivered", "rama_pr": "dev/R",
+                                      "pr": 7, "pr_branch": "dev/R"})])
+        motivo = branch_guard._motivo_pedido_vivo(self.GESTION, self.REF, "A", nucleo=nucleo)
+        self.assertIn("B", motivo)
+        self.assertIn("PR #7", motivo)
+        self.assertEqual(self.raices[-1], str(Path(self.GESTION) / "inbox"))
+
+    def test_pedido_terminal_no_conserva(self):
+        nucleo = self._nucleo([("B", {"status": "descartado", "branch": "dev/R",
+                                      "pr": 7, "pr_branch": "dev/R"})])
+        self.assertIsNone(branch_guard._motivo_pedido_vivo(self.GESTION, self.REF, "A", nucleo=nucleo))
+
+    def test_el_pedido_que_se_retira_no_se_cuenta(self):
+        nucleo = self._nucleo([("A", {"status": "delivered", "branch": "dev/R",
+                                      "pr": 7, "pr_branch": "dev/R"})])
+        self.assertIsNone(branch_guard._motivo_pedido_vivo(self.GESTION, self.REF, "A", nucleo=nucleo))
+
+    def test_pr_abierta_registrada_con_otro_formato_conserva(self):
+        nucleo = self._nucleo([("B", {"status": "delivered", "branch": "otra",
+                                      "pr_abierta": 9, "pr_abierta_rama": "dev/R"})])
+        motivo = branch_guard._motivo_pedido_vivo(self.GESTION, self.REF, "A", nucleo=nucleo)
+        self.assertIn("PR #9", motivo)
+
+    def test_delete_branch_if_free_no_toca_la_ref_con_pedido_vivo(self):
+        nucleo = self._nucleo([("B", {"status": "delivered", "rama_pr": "dev/R"})])
+        llamadas = []
+
+        def falso(repo, *args):
+            llamadas.append(args)
+            return "worktree /repo\nHEAD " + MAIN + "\nbranch refs/heads/main\n"
+
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            motivo = branch_guard.delete_branch_if_free(
+                "/repo", self.REF, TIP, git=falso, gestion=self.GESTION,
+                pedido="A", nucleo=nucleo)
+        self.assertIn("B", motivo)
+        self.assertFalse(any(a[:2] == ("update-ref", "-d") for a in llamadas))
+
+
 @lento('git real: crea un repo y worktrees temporales para verificar la guarda')
 @integracion
 class GuardaConGitReal(unittest.TestCase):
@@ -140,6 +204,89 @@ class GuardaConGitReal(unittest.TestCase):
         self.ejecutar_git("update-ref", "-d", REF)
         # HEAD 0000..., pero la línea `branch` sigue en la porcelana.
         self.assertIn(f"branch {REF}", self._porcelana())
+
+
+@lento('git real: repo temporal con la rama compartida por dos pedidos')
+@integracion
+class DescartarRamaCompartida(unittest.TestCase):
+    """DESCARTAR-RAMA-CON-PR: descartar A conserva la rama de B con PR abierta.
+
+    Repo git temporal y recibos reales de la gestión; el retiro de worktrees y
+    los efectos de sesión/cola se doblan para aislar la decisión de la guarda.
+    """
+
+    RAMA = "dev/compartida"
+    PR = 7
+
+    def _git(self, *args):
+        hecho = subprocess.run(["git", "-C", self.project, *args], capture_output=True, text=True)
+        if hecho.returncode:
+            raise AssertionError(f"git {' '.join(args)}: {hecho.stderr.strip()}")
+        return hecho.stdout.strip()
+
+    def _existe(self):
+        return subprocess.run(["git", "-C", self.project, "show-ref", "--verify", "--quiet",
+                               f"refs/heads/{self.RAMA}"]).returncode == 0
+
+    def setUp(self):
+        temporal = tempfile.TemporaryDirectory(prefix="descartar-rama-")
+        self.addCleanup(temporal.cleanup)
+        base = Path(temporal.name)
+        self.root = str(base / "gestion" / "inbox")
+        (Path(self.root) / ".lanzar").mkdir(parents=True)
+        self.project = str(base / "repo")
+        Path(self.project).mkdir()
+        (Path(self.project) / ".scrum.toml").write_text(
+            f'gestion = "{base / "gestion"}"\n')
+        self._git("init", "-q", "-b", "main")
+        self._git("config", "user.email", "prueba@example.com")
+        self._git("config", "user.name", "Prueba")
+        (Path(self.project) / "f.txt").write_text("contenido\n")
+        self._git("add", "f.txt")
+        self._git("commit", "-qm", "inicial")
+        self.tip = self._git("rev-parse", "HEAD")
+        self._git("branch", self.RAMA)
+        self.ids = {}
+        for letra in ("A", "B"):
+            pid = f"T-1--PM-x--{letra}"
+            directorio = str(base / ".scrum-worktrees" / Path(self.project).name / pid)
+            entry = {"id": pid, "project": self.project, "ticket": "T-1", "pm": "PM-x",
+                     "session": f"ses-{letra}", "branch": self.RAMA, "rama_pr": self.RAMA,
+                     "base": self.tip, "gestion": str(base / "gestion"),
+                     "directory": directorio}
+            with (Path(self.root) / ".lanzar" / "log").open("a") as f:
+                f.write(json.dumps(entry) + "\n")
+            datos = dict(entry, status="delivered", commit=self.tip, pr=self.PR,
+                         pr_branch=self.RAMA, pr_head=self.tip)
+            dw_nucleo.receipt(self.root, pid).write_text(json.dumps(datos))
+            self.ids[letra] = pid
+
+    def _descartar(self, letra):
+        pila = ExitStack()
+        self.addCleanup(pila.close)
+        pila.enter_context(patch.object(gate_cola, "retirar_pedido"))
+        pila.enter_context(patch.object(dw_cierre, "_idle"))
+        pila.enter_context(patch.object(dw_cierre, "_en_main", return_value=False))
+        pila.enter_context(patch.object(dw_cierre, "revertir_integra"))
+        pila.enter_context(patch.object(dw_cierre, "_commit",
+                                       side_effect=lambda _repo, valor: valor))
+        pila.enter_context(patch.object(dw_cierre, "_retirar_worktree"))
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            resultado = dw_cierre.descartar(self.root, self.ids[letra], "ya no va", "db-falsa")
+        return resultado, stderr.getvalue()
+
+    def test_descartar_A_conserva_la_rama_y_descartar_B_la_borra(self):
+        primero, aviso = self._descartar("A")
+        self.assertEqual(primero["status"], "descartado")
+        self.assertTrue(self._existe(),
+                        "descartar A borró la rama que sigue viva en B con PR abierta")
+        self.assertIn("no se borra", aviso)
+        self.assertIn(self.RAMA, aviso)
+
+        segundo, _aviso = self._descartar("B")
+        self.assertEqual(segundo["status"], "descartado")
+        self.assertFalse(self._existe())
 
 
 class CierreHuerfano(unittest.TestCase):
