@@ -842,7 +842,7 @@ def retirar_restos(project: str, entry: dict, tip: str | None, extra: str | None
     present = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref],
                              capture_output=True, text=True)
     if tip is not None and present.returncode == 0:
-        branch_guard.delete_branch_if_free(project, branch_ref, tip, excluir=entry["directory"], git=git)
+        branch_guard.delete_branch_if_free(project, branch_ref, tip, excluir=entry["directory"], git=git, gestion=entry.get("gestion"), pedido=entry.get("id"))
 
 
 def retirar_no_finales(root: str, ticket: str, motivo: str, db_path: str) -> dict:
