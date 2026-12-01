@@ -21,7 +21,6 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPTS = os.path.join(HERE, "..")
-sys.path.insert(0, SCRIPTS)  # noqa: E402
 
 import despertar  # noqa: E402
 import inbox  # noqa: E402
