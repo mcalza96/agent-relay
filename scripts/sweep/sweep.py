@@ -22,8 +22,8 @@ import time
 from core import paths as _paths  # rutas del repo: sin __file__ propio tras el movimiento
 from core import reposo  # RELOJ-SIN-REPOSO: la única medida de tiempo despierto
 from messaging import reposo_macos  # RELOJ-SIN-REPOSO R3: adaptador del sistema, fuera del núcleo
-from core.lecturas import items_nuevos  # CORTE-CAPAS-MAILBOX: capa 0
-from sweep import lineas_vivas  # RELOJ-SIN-REPOSO R7: línea viva y clave estable
+from core.lecturas import items_nuevos  # CORTE-CAPAS-MAILBOX: capa 0 (alias exigido por candado)
+from sweep import lineas_vivas  # RELOJ-SIN-REPOSO R7/R9: línea viva, clave y dedup
 
 sys.path.insert(0, str(_paths.SCRIPTS))
 from sweep import foco  # FOCO-COHERENTE R2: el juez vive en su propio módulo
@@ -496,38 +496,6 @@ def restos_de_lineas(root: str, repo: str) -> list[str]:
     return restos
 
 
-def _avisar_nuevos(root: str, marca: str, claves: list[str], mensaje,
-                   clave_de=None) -> list[str]:
-    """Dedup por buzón con `items_nuevos` y marca en `root`; avisa solo lo nuevo.
-
-    `mensaje(nuevos)` arma el texto; retorna los ítems nuevos. `clave_de` da la
-    identidad estable del hecho (el texto varía: «hace 2 dias»); con `claves`
-    vacía la marca se borra y el estado siguiente vuelve a contar.
-    """
-    ruta = os.path.join(root, marca)
-    vistos: dict = {}
-    try:
-        with open(ruta, encoding="utf-8") as f:
-            datos = json.loads(f.read())
-        if isinstance(datos, dict):
-            vistos = datos
-    except (OSError, ValueError):
-        pass
-    ids = [clave_de(c) if clave_de else c for c in claves]
-    nuevos_ids = set(items_nuevos(vistos, roles.po(root), ids))
-    nuevos = [c for c, i in zip(claves, ids) if i in nuevos_ids]
-    try:
-        if claves:
-            with open(ruta, "w", encoding="utf-8") as f:
-                json.dump(vistos, f)
-        elif os.path.isfile(ruta):
-            os.remove(ruta)
-    except OSError:
-        pass
-    if nuevos:
-        ruteo.enviar(root, "decision", "barrido", mensaje(nuevos))
-    return nuevos
-
 
 
 
@@ -597,7 +565,7 @@ def linea_aviso_pr(entry: dict, data: dict, *, firmas: list[str], reporte: Path 
 def _avisar_restos(root: str, repo: str) -> list[str]:
     """Avisa al PO solo de los restos nuevos (dedup por buzón, `items_nuevos`)."""
     restos = restos_de_lineas(root, repo)
-    _avisar_nuevos(
+    lineas_vivas.avisar_nuevos(
         root, _RESTOS_AVISO, restos,
         lambda nuevos: "[encargo] restos del ciclo de lineas (requieren decisión):\n"
         + "\n".join(f"- {r}" for r in nuevos), lineas_vivas.clave_resto)
@@ -625,7 +593,7 @@ def _avanzar_checkout_registrado(repo: str, casa: str | None = None) -> list[str
 
     def avisar(claves: list[str]) -> None:
         if root and os.path.isdir(root):
-            _avisar_nuevos(root, _CHECKOUT_AVISO, claves, lambda nuevos: "\n".join(nuevos))
+            lineas_vivas.avisar_nuevos(root, _CHECKOUT_AVISO, claves, lambda nuevos: "\n".join(nuevos))
 
     dw_nucleo = None
     try:

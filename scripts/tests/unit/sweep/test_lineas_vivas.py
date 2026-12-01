@@ -84,6 +84,29 @@ class LineasVivasTest(unittest.TestCase):
                 patch.object(lineas_vivas, "launch_records", return_value=[]):
             self.assertTrue(lineas_vivas.linea_con_pedido_vivo(str(self.root), "l-demo"))
 
+    def test_dedup_por_clave_estable_vive_en_el_modulo_propio(self):
+        """R9: el dedup con clave estable avisa una vez y calla al repetir el hecho."""
+        lineas_vivas = _lineas_vivas(self)
+        avisar = getattr(lineas_vivas, "avisar_nuevos", None)
+        self.assertIsNotNone(avisar, "RELOJ-SIN-REPOSO: falta lineas_vivas.avisar_nuevos")
+        enviados = []
+
+        def enviar(_root, _destino, _origen, texto):
+            enviados.append(texto)
+
+        with patch.object(lineas_vivas.roles, "po", return_value="PO"), \
+                patch.object(lineas_vivas.ruteo, "enviar", side_effect=enviar):
+            primeros = avisar(
+                str(self.root), ".aviso", ["linea l-demo sin commits propios desde hace 2 dias"],
+                lambda nuevos: "\n".join(nuevos), lineas_vivas.clave_resto)
+            segundos = avisar(
+                str(self.root), ".aviso", ["linea l-demo sin commits propios desde hace 3 dias"],
+                lambda nuevos: "\n".join(nuevos), lineas_vivas.clave_resto)
+        self.assertEqual(primeros, ["linea l-demo sin commits propios desde hace 2 dias"])
+        self.assertEqual(segundos, [])
+        self.assertEqual(len(enviados), 1)
+        self.assertTrue((self.root / ".aviso").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

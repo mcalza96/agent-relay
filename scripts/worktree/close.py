@@ -500,13 +500,10 @@ def turno_fila(pedido: dict, base: str | None = None) -> str | None:
         if anterior is None:
             return None
         if base is None:
-            if anterior.get("estado") != "corriendo":
-                # TURNO-ROJO-A-MAIN: una fila de adelante terminada sin empujar no deja
-                # base: la suya puede ser una F muerta o un main viejo, y heredarla
-                # encadena rechazos por «conflictos» con PRs que nunca entraron.
-                return anterior["fusion"] if anterior.get("empujado") else None
-            if anterior.get("fusion"):
-                return anterior["fusion"]  # anticipada, antes de la suite de adelante
+            # TURNO-ROJO-A-MAIN: terminada sin empujar no hereda F muerta ni main viejo.
+            if anterior.get("estado") != "corriendo" or anterior.get("fusion"):
+                return (anterior["fusion"] if anterior.get("empujado")
+                        or anterior.get("estado") == "corriendo" else None)
         else:
             if anterior.get("empujado") == base:
                 return None
