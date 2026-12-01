@@ -132,18 +132,31 @@ def tests_del_detalle(detalle: str | None) -> list[str]:
             if n.strip()][:3]
 
 
-def _selectores(project: str, tests: list[str]) -> list[str]:
-    """Nombres del JUnit → nombres importables desde la raíz del repo.
+def selectores(project: str, tests: list[str]) -> list[str]:
+    """Nombres del JUnit → rutas `.py` que la plantilla `rojo` puede correr.
+
+    Pública: `dw.gate` la expone por el alias y los tests la llaman por este
+    mismo nombre, sin acceder a un privado del módulo.
 
     El JUnit nombra los tests relativos a la raíz de `tests_glob`
-    (`integration.gate.test_x.Clase > test_y`); la plantilla `rojo` corre desde
-    la raíz del repo, donde ese nombre no importa y el cargador devuelve un
-    test de importación fallida.
-    El prefijo sale del glob declarado, no de un literal de lenguaje.
+    (`integration.gate.test_x.Clase > test_y`). El cargador de la plantilla
+    (`python_unittest._suite`) solo importa rutas `.py`: un nombre punteado
+    aunque lleve el prefijo del glob (`scripts.tests.integration...`) acaba en
+    un test de importación fallida, no en el fallo del test, y la atribución
+    sale `no-concluyente` con código 1 (G-2446).
+    La ruta sale del glob declarado y del módulo del nombre, sin literal de
+    lenguaje ni importedores nuevos.
     """
     raiz = _contrato.tests_glob(project).split(",")[0].strip()
-    paquete = Path(raiz).parent.as_posix().replace("/", ".")
-    return [t if t.startswith(paquete + ".") else f"{paquete}.{t}" for t in tests]
+    dirdesc = Path(raiz).parent.as_posix()
+    selectores = []
+    for test in tests:
+        partes = str(test).strip().split(".")
+        # La clase es el primer componente con mayúscula: lo anterior es el módulo.
+        fin = next((i for i, p in enumerate(partes) if p[:1].isupper()), len(partes))
+        modulo = "/".join(partes[:fin])
+        selectores.append(f"{dirdesc}/{modulo}.py" if modulo else str(test).strip())
+    return selectores
 
 
 def atribuir_rojo(project: str, base: str, tests: list[str]) -> tuple[str, str]:
@@ -162,7 +175,7 @@ def atribuir_rojo(project: str, base: str, tests: list[str]) -> tuple[str, str]:
         if not plantilla or "{tests}" not in plantilla:
             return "no-concluyente", "sin comando rojo declarado"
         comando = plantilla.replace(
-            "{tests}", " ".join(shlex.quote(t) for t in _selectores(project, seleccion)))
+            "{tests}", " ".join(shlex.quote(t) for t in selectores(project, seleccion)))
         codigo, _salida, politica = _tres(_correr_en_temporal(
             project, _commit(project, base), comando,
             despues=lambda temporal: _resumen_junit(project, temporal)))
