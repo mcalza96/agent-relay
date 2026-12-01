@@ -20,7 +20,10 @@ import sys
 import time
 
 from core import paths as _paths  # rutas del repo: sin __file__ propio tras el movimiento
-from core.lecturas import items_nuevos  # CORTE-CAPAS-MAILBOX: capa 0
+from core import reposo  # RELOJ-SIN-REPOSO: la única medida de tiempo despierto
+from messaging import reposo_macos  # RELOJ-SIN-REPOSO R3: adaptador del sistema, fuera del núcleo
+from core.lecturas import items_nuevos  # CORTE-CAPAS-MAILBOX: capa 0 (alias exigido por candado)
+from sweep import lineas_vivas  # RELOJ-SIN-REPOSO R7/R9: línea viva, clave y dedup
 
 sys.path.insert(0, str(_paths.SCRIPTS))
 from sweep import foco  # FOCO-COHERENTE R2: el juez vive en su propio módulo
@@ -423,7 +426,7 @@ def _commits_propios(project: str, branch: str, main: str) -> list[str]:
 
 
 def _dias_quieta(root: str, name: str, project: str, branch: str) -> float | None:
-    """Días desde la última actividad de la línea (tip de la rama o registro)."""
+    """Días despiertos desde la última actividad de la línea (tip o registro)."""
     import time
     momentos = []
     tip = _git(project, "log", "-1", "--format=%ct", branch)
@@ -436,7 +439,7 @@ def _dias_quieta(root: str, name: str, project: str, branch: str) -> float | Non
         momentos.append(os.path.getmtime(os.path.join(root, ".lineas", f"{name}.json")))
     except OSError:
         pass
-    return (time.time() - max(momentos)) / 86400 if momentos else None
+    return reposo.minutos_despierto(max(momentos), time.time()) / 1440 if momentos else None
 
 
 def restos_de_lineas(root: str, repo: str) -> list[str]:
@@ -471,6 +474,8 @@ def restos_de_lineas(root: str, repo: str) -> list[str]:
                 continue  # inactiva: la recoge el fondo; sin main: sin conclusión
             if _commits_propios(project, branch, sha_main):
                 continue
+            if lineas_vivas.linea_con_pedido_vivo(root, name):
+                continue  # pedido vivo, no se descarta
             quieta = _dias_quieta(root, name, project, branch)
             if quieta is not None and quieta > LINEA_ABANDONADA_DIAS:
                 restos.append(
@@ -490,34 +495,6 @@ def restos_de_lineas(root: str, repo: str) -> list[str]:
                 f"{root} --linea {name} --motivo \"registro sin rama ni worktree\"`")
     return restos
 
-
-def _avisar_nuevos(root: str, marca: str, claves: list[str], mensaje) -> list[str]:
-    """Dedup por buzón con `items_nuevos` y marca en `root`; avisa solo lo nuevo.
-
-    `mensaje(nuevos)` arma el texto; retorna los ítems nuevos. Con `claves` vacía
-    la marca se borra: el estado siguiente vuelve a contar como nuevo.
-    """
-    ruta = os.path.join(root, marca)
-    vistos: dict = {}
-    try:
-        with open(ruta, encoding="utf-8") as f:
-            datos = json.loads(f.read())
-        if isinstance(datos, dict):
-            vistos = datos
-    except (OSError, ValueError):
-        pass
-    nuevos = items_nuevos(vistos, roles.po(root), claves)
-    try:
-        if claves:
-            with open(ruta, "w", encoding="utf-8") as f:
-                json.dump(vistos, f)
-        elif os.path.isfile(ruta):
-            os.remove(ruta)
-    except OSError:
-        pass
-    if nuevos:
-        ruteo.enviar(root, "decision", "barrido", mensaje(nuevos))
-    return nuevos
 
 
 
@@ -588,10 +565,10 @@ def linea_aviso_pr(entry: dict, data: dict, *, firmas: list[str], reporte: Path 
 def _avisar_restos(root: str, repo: str) -> list[str]:
     """Avisa al PO solo de los restos nuevos (dedup por buzón, `items_nuevos`)."""
     restos = restos_de_lineas(root, repo)
-    _avisar_nuevos(
+    lineas_vivas.avisar_nuevos(
         root, _RESTOS_AVISO, restos,
         lambda nuevos: "[encargo] restos del ciclo de lineas (requieren decisión):\n"
-        + "\n".join(f"- {r}" for r in nuevos))
+        + "\n".join(f"- {r}" for r in nuevos), lineas_vivas.clave_resto)
     return restos
 
 
@@ -616,7 +593,7 @@ def _avanzar_checkout_registrado(repo: str, casa: str | None = None) -> list[str
 
     def avisar(claves: list[str]) -> None:
         if root and os.path.isdir(root):
-            _avisar_nuevos(root, _CHECKOUT_AVISO, claves, lambda nuevos: "\n".join(nuevos))
+            lineas_vivas.avisar_nuevos(root, _CHECKOUT_AVISO, claves, lambda nuevos: "\n".join(nuevos))
 
     dw_nucleo = None
     try:
@@ -938,6 +915,7 @@ def barrer_fondo(casa: str | None = None) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     import barrido_maquina  # BARRIDO-MAQUINA: una pasada con cuota por proyecto
+    reposo_macos.instalar()  # RELOJ-SIN-REPOSO R3: fuente de reposo desde el arranque del barrido
     argv = sys.argv[1:] if argv is None else argv
     if "--fondo" in argv or (len(argv) == 2 and argv[0] == "--kick"):
         motivo = consumidor.negar_desde_dev("barrido", os.getcwd())

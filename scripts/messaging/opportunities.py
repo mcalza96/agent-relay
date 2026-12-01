@@ -12,7 +12,7 @@ import al_dueno
 import roles
 import ruteo
 import umbrales
-from core import main as refmain
+from core import main as refmain, reposo
 from core.lecturas import items_nuevos
 from messaging import store
 from messaging.store import FMT, SISTEMA, Message, mailboxes, messages, estado
@@ -71,7 +71,7 @@ def _minutos(texto: str, today: datetime.datetime) -> float | None:
             return None
         momento = datetime.datetime.combine(dia, datetime.time(23, 59),
                                              tzinfo=today.tzinfo)
-    return (today - momento).total_seconds() / umbrales.SEG_POR_MIN
+    return reposo.minutos_despierto(momento, today)
 
 
 def edad_fila(celdas: list[str], today: datetime.datetime) -> float | None:

@@ -47,9 +47,11 @@ CANDADO_GLOBAL = True
 INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    ("core", "layout"), ("core", "paths"), ("core", "main"),
                    ("core", "lecturas"),  # CORTE-CAPAS-MAILBOX
+                   ("core", "reposo"),  # RELOJ-SIN-REPOSO: reloj común de capa 0
                    ("core", "recibos_indice"),  # RECIBOS-SIN-BARRIDO-CUADRATICO R2
                    ("core", "worktree_marker"), ("core", "adapters_dir"),  # CORTE-CAPAS-CORE
                    ("messaging", "unregistered"),  # CORTE-CAPAS-CORE
+                   ("messaging", "reposo_macos"),  # RELOJ-SIN-REPOSO R3: adaptador, fuera del núcleo
                    ("gate", "comando_rojo"),  # CORTE-CAPAS-CORE R3: fuera del núcleo
                    # ESTRUCTURA-CORTE-INBOX: particiones de messaging/mailbox.py
                    ("messaging", "store"), ("messaging", "identity"),
@@ -59,6 +61,7 @@ INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    ("launcher", "reservas"),  # LANZADOR-SIN-INCIERTO: nombre del ticket
                    ("messaging", "resuelto"),  # AVISO-OBSOLETO-SE-CIERRA: módulo nuevo
                    ("observe", "metricas"),  # METRICAS-SINCERAS: módulo propio del ticket
+                   ("sweep", "lineas_vivas"),  # RELOJ-SIN-REPOSO R7: línea viva y clave estable
                    ("gate", "lanes")})  # GATE-CARRIL-ENTREGA: módulo nuevo (M-2167, inglés)
 
 
