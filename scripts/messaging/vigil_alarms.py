@@ -9,7 +9,6 @@ hecho, sin archivos propios. Sin novedad no se escribe nada.
 from __future__ import annotations
 
 import datetime
-import hashlib
 import json
 import os
 import time
@@ -19,6 +18,7 @@ import pid_vivo
 import roles
 import ruteo
 import umbrales
+from core import hash_tree
 from core import records as _records
 from core import session_archive as _archivo
 
@@ -26,7 +26,7 @@ RELOJ = "vigia:reloj"
 COLA = "vigia:cola"
 MAIN_ROJO = "vigia:main-rojo"
 HASH_VIEJO = "vigia:hash-viejo"
-GENERADOS = ("README.md", "ORG.md", "FLUJO.md")
+GENERADOS = hash_tree.ARCHIVOS_GENERADOS
 ARCHIVO_ROJO = "base-roja.json"
 # Un pedido que ya cita el test es arreglo en curso, también si está en espera.
 EN_GATE = frozenset(_records.GATE_VIVOS) | {"espera"}
@@ -164,19 +164,8 @@ def main_red_alarm(root: str, *, proyecto=None, ahora=None) -> list[str]:
 
 
 def hash_vigente(proyecto: str | None) -> str | None:
-    """Hash del árbol generado vigente, con la misma regla que `relay`."""
-    if not proyecto:
-        return None
-    base = os.path.join(proyecto, ".agent-relay")
-    rutas = [os.path.join(base, nombre) for nombre in GENERADOS]
-    if not all(os.path.isfile(ruta) for ruta in rutas):
-        return None
-    suma = hashlib.sha256()
-    for ruta in rutas:
-        with open(ruta, encoding="utf-8") as archivo:
-            suma.update(archivo.read().encode("utf-8"))
-        suma.update(b"\x00")
-    return suma.hexdigest()
+    """Hash del árbol generado vigente, con la regla única de `core.hash_tree`."""
+    return hash_tree.hash_archivos(proyecto) if proyecto else None
 
 
 def hash_alarm(root: str, *, proyecto=None, ahora=None) -> list[str]:

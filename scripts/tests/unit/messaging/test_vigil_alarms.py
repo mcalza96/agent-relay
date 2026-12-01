@@ -16,6 +16,7 @@ import gate_cola  # noqa: E402
 import inbox  # noqa: E402
 import pid_vivo  # noqa: E402
 import proyectos  # noqa: E402
+import relay  # noqa: E402
 from messaging import vigil_alarms  # noqa: E402
 
 PO = "PO"
@@ -174,6 +175,14 @@ class RegistroHashViejo(Base):
 
     def test_hash_vigente_no_avisa(self):
         self.registrar("po", self.vigente)
+        self.assertEqual(vigil_alarms.hash_alarm(
+            self.root, proyecto=self.repo, ahora=BASE), [])
+        self.assertEqual(self.po(), [])
+
+    def test_hash_vigente_es_el_de_relay_y_callada_con_ese_hash(self):
+        vigente = relay.hash_archivos(self.repo)
+        self.assertEqual(vigil_alarms.hash_vigente(self.repo), vigente)
+        self.registrar("po", vigente)
         self.assertEqual(vigil_alarms.hash_alarm(
             self.root, proyecto=self.repo, ahora=BASE), [])
         self.assertEqual(self.po(), [])
