@@ -70,7 +70,14 @@ _RAIZ_CANDADO = os.path.abspath(os.sep)
 
 
 def contexto(root=None) -> dict:
-    """Registro, numeros, archivo y cuota que el puerto entrega en crear(root)."""
+    """Registro, numeros, archivo y cuota que el puerto entrega en crear(root).
+
+    CORTE-CAPAS-FONDO R3 (M-2281, Alcance 3): `harness → wake_loop` sigue en
+    `capas.txt`. El adapter carga SOLO `harness` (candado FRONTERA-CERO-PUERTO)
+    y necesita el paquete completo que arma `wake_loop`, incluido el propio
+    módulo `nucleo`. Invertirlo exige cambiar ese contrato. Las acciones del
+    puerto vuelven a llamarse directamente (deuda 22).
+    """
     import wake_nucleo
     return wake_nucleo.contexto(root)
 
@@ -826,7 +833,7 @@ def _tomar_concesion(root: str, buzon: str, actual):
     toma la concesión libre o muerta, rechaza ante dueño vivo ajeno sin
     escribir, y firma ante dueño propio. Devuelve el par verificado.
     """
-    import pm_sessions
+    import pm_sessions  # R3 (M-2281): acción directa; arista en capas.txt
     registros = pm_sessions.registry(root)
     entrada = registros.get(buzon)
     concedido = entrada.get("proceso") if isinstance(entrada, dict) else None

@@ -613,6 +613,8 @@ def build_parser(mods=None):
 
 def main(argv=None) -> int:
     import importlib
+    # R3 (M-2281): sin composition root de eventos. Cada capa llama a su acción
+    # directamente; ya no hace falta importar barrido/estado para inscribirla.
     rest = sys.argv[1:] if argv is None else list(argv)
     # Despacho directo por primer token: argparse con REMAINDER no traga
     # `--help` (lo rechaza antes de delegar). Sin tabla a mano: solo se

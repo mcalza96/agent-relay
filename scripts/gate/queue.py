@@ -17,11 +17,11 @@ from core import installation
 # `core.installation`, con su nombre real. No es `instalacion as install`: el
 # nombre viejo no se revive; solo se conserva el atributo que los tests parchean.
 import json
-import drenaje_fondo, ruteo
+import drenaje_fondo, ruteo, skill_al_dia  # R3 (M-2281): acción directa; arista en capas.txt
 from gate import lanes
+from core import sweep_primitives as _fondo  # CORTE-CAPAS-FONDO R3: huerfano() es primitiva baja
 import os
 import signal
-import skill_al_dia
 import subprocess
 import sys
 import threading
@@ -276,7 +276,7 @@ def reclamar_huerfanos(gestion: str) -> list:
                 continue
             if (v := _veredicto_hijo(gestion, p)): cosechados.append((dict(p), *v)); continue
             p.update(estado="interrumpido", fin=_ahora_iso(), motivo="worker muerto a mitad de corrida",
-                     **skill_al_dia.huerfano(p))  # P0: quién detectó y si el wt seguía
+                     **_fondo.huerfano(p))  # P0: quién detectó y si el wt seguía
             muertos.append(p.get("id"))
         if muertos: _escribir(gestion, pedidos)
     hechos = [(pid, "interrumpido") for pid in muertos]
@@ -580,7 +580,7 @@ def _ejecutar_hijo(gestion: str, pedido_id: str) -> None:
 
 
 def _vigia(gestion, intervalo, parar, muestrear=None):  # delega en core.recibos_indice
-    import barrido
+    import barrido  # R3 (M-2281): acción directa; arista en capas.txt
     from core.recibos_indice import vigia
     return vigia(gestion, intervalo, parar, muestrear or barrido.muestrear)
 

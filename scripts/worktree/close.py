@@ -384,7 +384,7 @@ def _actualizar_skill_instalada(root: str, pm: str | None, ticket: str | None = 
     merge queda intacto; el aviso ya lo mandó `verificar()`, sin duplicarlo.
     """
     from core import installation
-    import skill_al_dia
+    import skill_al_dia  # R3 (M-2281): acción directa; arista en capas.txt
     if skill_al_dia.sincronizar(raiz_buzon=root) is not None:
         return None
     try:

@@ -10,7 +10,6 @@ C1 gate/queue -> sweep/skill_sync  # ESTRUCTURA-BASE
 C1 gate/queue -> sweep/sweep  # ESTRUCTURA-BASE
 C1 harness/__init__ -> wakeup/sessions  # ESTRUCTURA-BASE
 C1 harness/__init__ -> wakeup/wake_loop  # ESTRUCTURA-BASE
-C1 launcher/dev_drainer -> sweep/watch  # ESTRUCTURA-BASE
 C1 messaging/mailbox -> gate/queue  # ESTRUCTURA-BASE
 C1 messaging/mailbox -> wakeup/wake  # ESTRUCTURA-BASE
 C1 messaging/mailbox -> worktree/freeze  # ESTRUCTURA-BASE
@@ -18,8 +17,6 @@ C1 messaging/mailbox -> worktree/lines  # ESTRUCTURA-BASE
 C1 messaging/mailbox -> worktree/transition  # ESTRUCTURA-BASE
 C1 messaging/routing -> worktree/approvals  # ESTRUCTURA-BASE
 C1 wakeup/wake -> observe/role_status  # ESTRUCTURA-BASE
-C1 wakeup/wake_loop -> sweep/session_archive  # ESTRUCTURA-BASE
 C1 wakeup/wake_loop -> sweep/sweep  # ESTRUCTURA-BASE
 C1 wakeup/wake_loop -> sweep/watch  # ESTRUCTURA-BASE
 C1 worktree/close -> sweep/skill_sync  # ESTRUCTURA-BASE
-C1 worktree/register -> sweep/sweep  # ESTRUCTURA-BASE
