@@ -7,19 +7,26 @@ detector lee el AST: ni ejecuta tests ni confunde las cadenas del propio
 candado con llamadas reales.
 
 Los tests ya detectados al escribir el ticket que no entraron en la lista
-están en `FUERA_DE_LISTA` (pasaron de 10 s o excedieron el tope de 30 s del
-conjunto; ver el reporte con los tiempos). Cualquier test NUEVO que recorra el
-árbol tiene que entrar en `gate_siempre` o en esa lista con motivo.
+están en `FUERA_DE_LISTA` (pasaron de 10 s o excedieron el presupuesto del
+conjunto, que vive en `umbrales.gate_siempre_presupuesto_s`; ver el reporte con
+los tiempos). Cualquier test NUEVO que recorra el árbol tiene que entrar en
+`gate_siempre` o en esa lista con motivo. Por la regla T5 entra también todo
+test que haya rechazado una entrega sin ser del ticket, aunque no recorra el
+árbol.
 """
 from __future__ import annotations
 
 import ast
+import sys
 import tomllib
 import unittest
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
 RAIZ = AQUI.parent.parent
+sys.path.insert(0, str(RAIZ / "scripts"))  # como test_cola_minima: el núcleo
+import umbrales  # noqa: E402
+
 RAICES = frozenset({"SCRIPTS", "RAIZ", "REPO"})
 PISTAS = (".rglob(", ".glob(", ".walk(", "ls-files", "arbol_real.",
           "produccion(", "deuda(")
@@ -27,7 +34,6 @@ PISTAS = (".rglob(", ".glob(", ".walk(", "ls-files", "arbol_real.",
 FUERA_DE_LISTA = frozenset({
     # > 10 s medidos: se optimizan aparte, no se sube el tope.
     "scripts/tests/integration/gate/test_frontera.py",
-    "scripts/tests/test_reglas_tests.py",
     "scripts/tests/unit/dist/test_frontera_cero_enganche.py",
     # El conjunto de los que sí caben ya supera el presupuesto restante.
     "scripts/tests/test_cola_ruta_en_core.py",
@@ -36,8 +42,6 @@ FUERA_DE_LISTA = frozenset({
     "scripts/tests/test_lanzar_por_ruta.py",
     "scripts/tests/unit/worktree/test_transicion_unica.py",
     "scripts/tests/unit/worktree/test_tecnica_directa.py",
-    "scripts/tests/integration/cli/test_relay_entrada_unica.py",
-    "scripts/tests/integration/gate/test_gate_contrato.py",
     "scripts/tests/integration/gate/test_suite_paralela.py",
     "scripts/tests/integration/gate/test_tope_al_mergear.py",
     "scripts/tests/integration/launcher/test_carga_maquina.py",
@@ -45,7 +49,6 @@ FUERA_DE_LISTA = frozenset({
     "scripts/tests/test_merge_precheck_fuera_de_fila.py",
     "scripts/tests/test_merge_un_camino.py",
     "scripts/tests/test_motor_lector_unico.py",
-    "scripts/tests/test_motor_recibo_unico.py",
     "scripts/tests/unit/cli/test_fondo_a_eventos.py",
     "scripts/tests/unit/core/test_fondo_path.py",
     "scripts/tests/unit/gate/test_frontera_cero_capa.py",
@@ -127,6 +130,11 @@ class GateSiempreCompletoTest(unittest.TestCase):
         self.assertFalse(recorre_el_arbol(
             "import unittest\nclass T(unittest.TestCase):\n"
             "    def test_ok(self):\n        self.assertEqual(1, 1)\n"))
+
+    def test_presupuesto_del_conjunto_cabe_bajo_el_tope_del_paso(self):
+        # El número vive en umbrales (REGLAS-ENTREGA-COMPLETAS), no aquí.
+        self.assertLess(umbrales.gate_siempre_presupuesto_s,
+                        umbrales.POR_DEFECTO["reglas_entrega_s"])
 
     def test_las_rutas_configuradas_existen(self):
         inexistentes = [r for r in configuradas() if not (RAIZ / r).is_file()]

@@ -7,7 +7,8 @@
 gate = "python3 adapters/gate/python_unittest.py correr --junit reports/junit.xml --workers auto -- discover -s scripts/tests"
 gate_entrega = "python3 adapters/gate/python_unittest.py afectados --junit reports/junit.xml"
 gate_reglas = "python3 adapters/gate/python_unittest.py reglas --junit reports/junit.xml --workers auto"
-# GATE-SIEMPRE: candados que recorren el árbol real y no entran por importación.
+# GATE-SIEMPRE: candados que recorren el árbol real y no entran por importación,
+# más todo test que haya rechazado una entrega sin ser del ticket (regla T5).
 # `afectados` los agrega siempre; una ruta inexistente deja el gate rojo.
 gate_siempre = [
     "scripts/tests/test_cola_minima.py",
@@ -18,6 +19,14 @@ gate_siempre = [
     "scripts/tests/unit/wakeup/test_frontera_cero_puerto.py",
     "scripts/tests/test_gate_siempre_completo.py",
     "scripts/tests/unit/gate/test_candados_en_entrega.py",
+    # REGLAS-ENTREGA-COMPLETAS: las cinco que más rechazan entregas (dueño 2026-12-01).
+    "scripts/tests/test_reglas_tests.py",
+    "scripts/tests/integration/cli/test_relay_entrada_unica.py",
+    "scripts/tests/test_motor_recibo_unico.py",
+    "scripts/tests/integration/gate/test_gate_contrato.py",
+    "scripts/tests/unit/gate/test_refactor_no_crece.py",
+    # Candado de regresión de este ticket: corre en el mismo paso que protege.
+    "scripts/tests/unit/worktree/test_reglas_entrega_completas.py",
 ]
 # REGISTROS-POR-LINEA: rutas relativas al repo cuyas entradas se editan por
 # línea; no bloquean lanzamientos por choque de Files ni por congelamiento.
@@ -195,3 +204,11 @@ arreglo = "declara el test con @lento('<motivo>') de scripts/tests/worktree_fixt
 dueno = "dueño"
 ticket = "TESTS-TRINQUETE"
 ruta = "scripts/tests/worktree_fixture.py"
+
+[[regla]]
+id = "T5"
+porque = "un test que haya rechazado una entrega sin ser del ticket también entra a gate_siempre: recorrer el árbol no es el único criterio"
+arreglo = "declara el test en gate_siempre de .agent-relay/proyecto.toml con su motivo; no lo dejes en FUERA_DE_LISTA ni crees una lista nueva"
+dueno = "dueño"
+ticket = "REGLAS-ENTREGA-COMPLETAS"
+ruta = "scripts/tests/test_gate_siempre_completo.py"
