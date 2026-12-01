@@ -185,7 +185,7 @@ def _modulo_anclas():
     """El módulo que sabe imprimir anclas, descubierto por su fuente."""
     for nombre, texto in _fuentes():
         if "def anchor(" in texto:
-            return importlib.import_module(nombre)
+            return importlib.import_module(_nombre_despacho(nombre))  # puente retirado: el destino
     raise LookupError("no hay módulo que imprima anclas")
 
 

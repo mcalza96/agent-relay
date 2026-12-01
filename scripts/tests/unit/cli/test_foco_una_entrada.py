@@ -55,6 +55,14 @@ PROYECTO = """# Objetivo del proyecto
 
 
 class FocoUnaEntradaTest(unittest.TestCase):
+    def test_modulo_de_anclas_se_importa_por_su_destino(self):
+        """Con el puente `focus.py` retirado, el ancla importa `board.focus`
+        (antes: ModuleNotFoundError y el hook de SessionStart no inyectaba nada)."""
+        from core import turn
+        modulo = turn._modulo_anclas()
+        self.assertEqual(modulo.__name__, "board.focus")
+        self.assertTrue(hasattr(modulo, "anchor"))
+
     def test_deteccion_del_modulo_no_exige_hook(self):
         texto = (Path(SCRIPTS) / "core" / "turn.py").read_text(encoding="utf-8")
         arbol = ast.parse(texto)
