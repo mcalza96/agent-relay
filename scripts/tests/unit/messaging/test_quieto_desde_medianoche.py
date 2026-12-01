@@ -29,6 +29,8 @@ class QuietoDesdeMedianocheTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        # El reloj de pared, no el reposo real de la máquina: tras un despertar
+        # (o a medianoche) la fuente instalada cambiaba el resultado del test.
         self.addCleanup(setattr, reposo, "FUENTE", reposo.FUENTE)
         reposo.FUENTE = None
         self.gestion = Path(tmp.name) / "gestion"
