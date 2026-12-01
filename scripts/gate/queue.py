@@ -528,7 +528,7 @@ _HEAD_SKILL_IMPORT = _head_skill_instalada()
 def _correr_hijo(gestion: str, pedido: dict) -> tuple:
     """Lanza `ejecutar <gestion> <id>` y cosecha (estado, detalle); nunca corre la suite."""
     ruta, motivo, usar = skill_al_dia.instantanea(drenaje_fondo.head_hijo())
-    # Por la entrada única: `gate/queue.py` ejecutado como archivo deja `scripts/gate` en
+    # Por la entrada única: este módulo ejecutado como archivo deja `scripts/gate` en
     # sys.path y no encuentra `core` (incidente 2026-12-01 tras la #977).
     script = str(Path(ruta) / _paths.ruta_vieja("relay").relative_to(_paths.REPO)) if ruta else str(_paths.ruta_vieja("relay"))
     base = os.path.join(_sesiones(gestion), "gate-logs"); os.makedirs(base, exist_ok=True)
