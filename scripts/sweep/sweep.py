@@ -529,17 +529,23 @@ def _gate_resumen(project: str, pr: int, head: str) -> str:
 
 def linea_aviso_pr(entry: dict, data: dict, *, firmas: list[str], reporte: Path | None,
                     decisiones: str | None, atrasada: str | None, token: str, alcance: str,
-                    mirar: str | None = None, root: str | None = None, margen: int = 0) -> str:
+                    mirar: str | None = None, root: str | None = None, margen: int = 0,
+                    candados: str | None = None) -> str:
     """El cuerpo de la línea; el `[encargo]` lo pone quien llama (AST del gate).
     `margen`: caracteres que quien llama agrega fuera del cuerpo (etiqueta y marca
-    de clase), para que el aviso entero, no solo el cuerpo, quepa en el tope."""
+    de clase), para que el aviso entero, no solo el cuerpo, quepa en el tope.
+    `candados`: parte ya armada por quien llama (register.py), con el resumen y
+    el comando de firma; va antes del reporte para sobrevivir al recorte."""
     tope = _TOPE_AVISO_PR - margen
     url = f"https://github.com/{data['pr_repo']}/pull/{data['pr']}"
     head = data["pr_head"][:12]
     ticket = entry.get("ticket") or entry["id"].split("--")[0]
     partes = [f"PR #{data['pr']}", head, ticket, f"PM {entry.get('pm') or '?'}",
               _gate_resumen(entry.get("project") or "", data["pr"], data["pr_head"]),
-              f"firma {'+'.join(firmas)}", alcance, f"ver reporte {reporte or '?'}", url]
+              f"firma {'+'.join(firmas)}"]
+    if candados:
+        partes.append(candados)
+    partes += [alcance, f"ver reporte {reporte or '?'}", url]
     if decisiones:
         partes.append(f"{'Decisiones fuera del ticket' if mirar else 'decisiones'}: {decisiones}")
     if atrasada:
@@ -557,7 +563,15 @@ def linea_aviso_pr(entry: dict, data: dict, *, firmas: list[str], reporte: Path 
                              (f" decisiones: {decisiones}", ""), (head, head[:7])):
             if len(texto) > tope:
                 texto = texto.replace(viejo, nuevo, 1)
-        if len(texto) > tope:
+        if candados and len(texto) > tope:
+            # FIRMA-CON-CANDADOS-OK: el resumen y el comando van enteros; se
+            # recorta el resto (y la URL si no caben) antes que el comando.
+            cola = f"{candados} {url} {token}"
+            if len(cola) > tope:
+                cola = f"{candados} {token}"
+            cabecera = texto.split(f" {candados} ", 1)[0]
+            texto = cabecera[:max(0, tope - len(cola) - 1)].rstrip() + " " + cola
+        elif len(texto) > tope:
             cola = f"{url} {token}"
             texto = texto[:max(0, tope - len(cola) - 1)].rstrip() + " " + cola
     return texto[:tope] if not mirar else texto

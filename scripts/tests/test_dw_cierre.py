@@ -292,11 +292,17 @@ class DevWorktreeCierreTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         self.assertEqual((result['status'], self.main_remoto() != antes), ('closed', True))
         recibo = json.loads(dw_nucleo.receipt(str(self.root), e['id']).read_text())
         self.assertEqual(recibo.get('candados_ok'), 'limpieza: el test no probaba nada')
-        avisos = inbox.messages(str(self.root), 'PM-test')
-        # REGISTRO-SIN-SUITE: sin worker de registro ni merge encolado, solo queda
-        # el aviso de integrado.
+        mensajes = inbox.messages(str(self.root), 'PM-test')
+        # REGISTRO-SIN-SUITE: sin worker de registro ni merge encolado, el aviso
+        # de integrado (remitente `mergear`, clase `resultado`) es el que cuenta
+        # este test; el encargo de candados (remitente `registrar-pr`, clase
+        # `tecnico`) es otro mensaje del mismo buzón (M-2612).
+        avisos = [a for a in mensajes if a.sender == 'mergear' and '{clase:resultado}' in a.text]
         self.assertEqual(len(avisos), 1)
         self.assertTrue(any('Candados-ok: limpieza: el test no probaba nada.' in a.text for a in avisos))
+        encargos = [a for a in mensajes if a.sender == 'registrar-pr' and '{clase:tecnico}' in a.text]
+        self.assertEqual(len(encargos), 1)
+        self.assertIn('relay inbox send --pide candados-ok', encargos[0].text)
 
     def test_mergear_acepta_rework_del_propio_test_sin_candados_ok(self):
         # CANDADOS-NETO candado 1: agrega un test y luego cambia una aserción de
