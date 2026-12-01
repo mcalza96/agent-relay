@@ -91,6 +91,7 @@ MODULES: dict[str, tuple[str, str]] = {
     "dw.integrable": ("worktree", "integrable"),
     "dw.revision": ("worktree", "review"),
     "motor": ("worktree", "engine"),
+    "batch": ("worktree", "batch"),  # LOTE-CHICOS: módulo nuevo, nombre en inglés (M-2167)
     "pr_watch": ("worktree", "pr_watch"),
     "despliegue": ("worktree", "deploy"),
     "preview_process": ("worktree", "preview_process"),

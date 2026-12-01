@@ -40,6 +40,7 @@ import skill_al_dia
 import umbrales
 import vigilar
 import wake_nucleo
+from worktree import batch as _lote  # LOTE-CHICOS: una línea en la pasada, sin reloj nuevo
 
 
 # LINEA-CIERRE-LIMPIO punto 3: una línea open sin commits propios sobre main
@@ -822,6 +823,7 @@ def _barrer(repo: str, root: str, *, ahora=None, tabla=None, leer=None, send=Non
             propios = getattr(modulo, "_propios_barrido", lambda _repo: ())(repo)
             vigilar.ciclo(h, root, propios=propios)
         motor.despertar(root)
+        salidas.extend(f"lote: {r}" for r in _lote.revisar(root, repo))  # LOTE-CHICOS: reintenta sin reloj propio
         salidas.extend(f"restos: {r}" for r in _avisar_restos(root, repo))
         # GESTION-COMMITEADA: al final de la pasada, después de todos los escritos.
         salidas.extend(_commitear_pendiente(repo))

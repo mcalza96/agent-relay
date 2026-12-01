@@ -625,8 +625,11 @@ def discard_line(root: str, name: str, reason: str) -> dict:
                        "fecha": datetime.now().astimezone().isoformat(timespec="seconds"),
                        "devueltos": devueltos},
             forzado=True, head=head)
+    from worktree import batch as _lote  # LOTE-CHICOS: sacar uno no devuelve el lote entero
     for pid in devueltos:
         data = json.loads(receipt(root, pid).read_text())
         if data.get("status") == "delivered":
-            transicionar(root, pid, _quitar=("linea_integrada", "pr", "pr_head", "preview"))
+            nota = _lote.nota_salida(root, pid, reason) if _lote.es_linea_lote(name) else ""
+            transicionar(root, pid, _quitar=("linea_integrada", "pr", "pr_head", "preview"),
+                         **({"lote_salida": nota} if nota else {}))
     return resultado

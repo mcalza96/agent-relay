@@ -44,3 +44,10 @@ modelo = "gpt-6-luna"
 
 [roles.dueno]
 acciones = ["sin-rojo", "candados-ok"]
+
+# LOTE-CHICOS: umbrales de la línea-lote del PM. Con la tabla ausente el lote
+# está apagado y cada pedido sigue con su PR; un valor que falte cae al default.
+[lote]
+max_lineas = 60
+max_lineas_lote = 300
+espera_max_min = 45
