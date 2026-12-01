@@ -20,6 +20,7 @@ import traceback
 
 import despertar_nucleo as nucleo  # noqa: E402
 import gestion  # noqa: E402
+import consumidor  # noqa: E402 -- CORTE-CAPAS-FONDO: resolución canónica
 import al_dueno  # noqa: E402
 import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
@@ -436,8 +437,8 @@ def detectar_terminados(h, root: str, candidatas=(), sesiones=None,
     El llamador tomó el candado y calculó `candidatas`; aquí solo corre el paso
     del núcleo contra el puerto. Sin telemetría del reap.
     """
-    import barrido  # perezoso: barrido importa wake_nucleo
-    import vigilar  # perezoso: vigilar importa wake_nucleo
+    barrido = consumidor.modulo("barrido")  # CORTE-CAPAS-FONDO: capa 2 → 3 resuelta
+    vigilar = consumidor.modulo("vigilar")  # CORTE-CAPAS-FONDO: capa 2 → 3 resuelta
     barrido.CANDIDATAS_REAP[root] = set(candidatas)
     try:
         return vigilar.avisar_terminados(h, root, en_seco=en_seco, sesiones=sesiones,
@@ -663,7 +664,7 @@ def contexto(root=None) -> dict:
     neutrales que un harness necesita viajan dentro de `numeros["_extra"]`:
     así el contrato no crece y un adapter solo conoce `harness`.
     """
-    import archivo_sesiones
+    archivo_sesiones = consumidor.modulo("archivo_sesiones")  # CORTE-CAPAS-FONDO: capa 2 → 3
     u = umbrales.leer(root)
     extra = {"gestion": gestion, "inbox": inbox, "pm_sessions": pm_sessions,
              "roles": roles, "umbrales": umbrales, "nucleo": None,
@@ -772,7 +773,7 @@ def ciclo_incremental(repo: str, root: str, correr, candidatas_fn,
                       en_seco: bool = False, ahora: float | None = None,
                       registrar=None, avisar=None) -> dict:
     """Una pasada: cursor, selección que entrega el adapter, registro y aviso."""
-    import barrido  # perezoso: barrido importa wake_nucleo
+    barrido = consumidor.modulo("barrido")  # CORTE-CAPAS-FONDO: capa 2 → 3 resuelta
     t0 = time.monotonic()
     ahora_s = time.time() if ahora is None else ahora
     u = umbrales.leer(root)

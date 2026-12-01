@@ -17,11 +17,11 @@ from core import installation
 # `core.installation`, con su nombre real. No es `instalacion as install`: el
 # nombre viejo no se revive; solo se conserva el atributo que los tests parchean.
 import json
-import drenaje_fondo, ruteo
+import consumidor, drenaje_fondo, ruteo  # CORTE-CAPAS-FONDO: resolución canónica
 from gate import lanes
 import os
 import signal
-import skill_al_dia
+skill_al_dia = consumidor.modulo("skill_al_dia")  # CORTE-CAPAS-FONDO: capa 2 → 3 resuelta
 import subprocess
 import sys
 import threading
@@ -580,7 +580,7 @@ def _ejecutar_hijo(gestion: str, pedido_id: str) -> None:
 
 
 def _vigia(gestion, intervalo, parar, muestrear=None):  # delega en core.recibos_indice
-    import barrido
+    barrido = consumidor.modulo("barrido")  # CORTE-CAPAS-FONDO: capa 2 → 3 resuelta
     from core.recibos_indice import vigia
     return vigia(gestion, intervalo, parar, muestrear or barrido.muestrear)
 

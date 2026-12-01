@@ -460,3 +460,33 @@ def invoca_consumidor(modulo: str, *args: str) -> list | None:
     if not destino.is_file() or worktree_de_dev(destino) is not None:
         return None
     return ["python3", str(destino), modulo, *args]
+
+
+# --- Inversión del fondo (ESTRUCTURA-CORTE-CAPAS-FONDO) -------------------
+# La capa baja ya no importa a la alta: resuelve el módulo por su nombre
+# canónico de `core.layout`, el mismo mecanismo que `wake_loop.contexto`
+# usa para entregar módulos al puerto. Es la MISMA función (no hay copia) y
+# la llamada sigue siendo en proceso, así que el comportamiento no cambia.
+def modulo(nombre: str):
+    """Módulo canónico `nombre`, sin import estático que suba de capa.
+
+    Conserva el efecto de `import <nombre>` en `sys.modules`: el puente viejo
+    sigue aliasando al módulo nuevo (lo que `watch.avisar_terminados` lee de
+    `sys.modules["barrido"]`), sin importar la ruta vieja desde la capa baja.
+    """
+    import importlib
+    import sys
+    from core.bridge import destino_de
+    resuelto = importlib.import_module(destino_de(nombre))
+    sys.modules.setdefault(nombre, resuelto)
+    return resuelto
+
+
+def obtener(nombre: str, atributo: str):
+    """Atributo del módulo canónico; lectura fresca para respetar los parches."""
+    return getattr(modulo(nombre), atributo)
+
+
+def invocar(nombre: str, atributo: str, *args, **kwargs):
+    """Llama a la primitiva del módulo canónico, conservando su identidad."""
+    return obtener(nombre, atributo)(*args, **kwargs)

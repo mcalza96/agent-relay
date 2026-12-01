@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from core import main as refmain
-from core import receipt_contract
+from core import consumer as consumidor, receipt_contract  # CORTE-CAPAS-FONDO
 from pathlib import Path
 from datetime import datetime
 from worktree import branch_guard
@@ -384,7 +384,7 @@ def _actualizar_skill_instalada(root: str, pm: str | None, ticket: str | None = 
     merge queda intacto; el aviso ya lo mandó `verificar()`, sin duplicarlo.
     """
     from core import installation
-    import skill_al_dia
+    skill_al_dia = consumidor.modulo("skill_al_dia")  # CORTE-CAPAS-FONDO: capa 2 → 3 resuelta
     if skill_al_dia.sincronizar(raiz_buzon=root) is not None:
         return None
     try:

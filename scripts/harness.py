@@ -38,6 +38,7 @@ from procesos import _tabla_procesos, _base_ejecutable, proceso_por_ejecutable  
 from core.adapters_dir import (_ADAPTERS, _CARPETA_ADAPTERS, _ZIPAPP,
                                NOMBRE_RE, adaptadores,
                                dir_adapters as _dir_adapters)
+from core import consumer as consumidor  # CORTE-CAPAS-FONDO: capa 1 no importa wakeup/
 
 # Capacidades declarables. BASICA cubre sesiones/encontrar/estado/enviar
 # (con `muerta` informada por el adapter) y `activas` (cupo del lanzador);
@@ -71,7 +72,7 @@ _RAIZ_CANDADO = os.path.abspath(os.sep)
 
 def contexto(root=None) -> dict:
     """Registro, numeros, archivo y cuota que el puerto entrega en crear(root)."""
-    import wake_nucleo
+    wake_nucleo = consumidor.modulo("wake_nucleo")  # CORTE-CAPAS-FONDO: capa 1 → 2 resuelta
     return wake_nucleo.contexto(root)
 
 
@@ -826,7 +827,7 @@ def _tomar_concesion(root: str, buzon: str, actual):
     toma la concesión libre o muerta, rechaza ante dueño vivo ajeno sin
     escribir, y firma ante dueño propio. Devuelve el par verificado.
     """
-    import pm_sessions
+    pm_sessions = consumidor.modulo("pm_sessions")  # CORTE-CAPAS-FONDO: capa 1 → 2 resuelta
     registros = pm_sessions.registry(root)
     entrada = registros.get(buzon)
     concedido = entrada.get("proceso") if isinstance(entrada, dict) else None
@@ -861,7 +862,7 @@ def _tomar_concesion(root: str, buzon: str, actual):
 
 def _buzon_registrado(root: str, buzon: str) -> bool:
     """¿El registro único conoce alguna sesión para este buzón?"""
-    import pm_sessions
+    pm_sessions = consumidor.modulo("pm_sessions")  # CORTE-CAPAS-FONDO: capa 1 → 2 resuelta
     entry = pm_sessions.registry(root).get(buzon)
     if isinstance(entry, str):
         return bool(entry)
@@ -876,7 +877,7 @@ def _registrada(root: str, buzon: str):
     Harness None cuando el registro legado no lo anota (texto plano o
     dict sin harness). Llamar solo donde ya se verificó que hay registro.
     """
-    import pm_sessions
+    pm_sessions = consumidor.modulo("pm_sessions")  # CORTE-CAPAS-FONDO: capa 1 → 2 resuelta
     entry = pm_sessions.registry(root).get(buzon)
     if isinstance(entry, dict):
         return (entry.get("harness"), entry.get("id"))
@@ -889,7 +890,7 @@ def sesion_registrada(root: str, buzon: str):
     Falla cerrado ante identidad distinta; sin registro, None. Con identidad
     verificada rige la concesión `{pid, inicio}` (dueño vivo ajeno rechaza).
     """
-    import pm_sessions
+    pm_sessions = consumidor.modulo("pm_sessions")  # CORTE-CAPAS-FONDO: capa 1 → 2 resuelta
     actual = sesion_actual()
     if actual is None:
         if _buzon_registrado(root, buzon):

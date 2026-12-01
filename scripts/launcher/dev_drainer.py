@@ -28,6 +28,7 @@ from core import paths as _paths  # rutas del repo: sin __file__ propio tras el 
 
 sys.path.insert(0, str(_paths.SCRIPTS))
 import al_dueno  # noqa: E402
+import consumidor  # noqa: E402 -- CORTE-CAPAS-FONDO: resolución canónica
 import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
 import proyectos  # noqa: E402
@@ -88,7 +89,7 @@ class Vigia:
                                          "corte", "interrumpido por el drenador")
 
     def _herramienta_larga(self, sid: str, herramientas: list) -> None:
-        import vigilar  # perezoso: vigilar importa barrido
+        vigilar = consumidor.modulo("vigilar")  # CORTE-CAPAS-FONDO: capa 2 → 3 resuelta
         for herr in herramientas:
             inicio, tool = vigilar._iso_a_ms(herr.get("inicio")), herr.get("tool") or "desconocida"
             if inicio is None or (tool, inicio) in self._avisadas:
