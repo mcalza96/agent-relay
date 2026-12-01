@@ -79,10 +79,22 @@ def _casos():
 
 
 def _extraer(ref, destino):
-    """Extrae el guard y su ayudante de un ref de git; devuelve la ruta del guard."""
+    """Extrae los módulos de `adapters/lib` de un ref de git; devuelve la ruta del guard.
+
+    Se copian todos los `.js` de la carpeta, no una lista fija: el guard importa
+    módulos hermanos (`reglas_shell.js` importa `relay.js` desde GUARD-COMUN-HARNESS)
+    y una lista fija dejaba la referencia sin uno (ERR_MODULE_NOT_FOUND).
+    """
     Path(destino).mkdir(parents=True, exist_ok=True)
     Path(destino, "package.json").write_text('{"type":"module"}\n', encoding="utf-8")
-    for nombre in ("shell_guard.js", "gestion.js"):
+    listado = subprocess.run(["git", "ls-tree", "--name-only", f"{ref}:adapters/lib"],
+                             cwd=RAIZ, capture_output=True, text=True, timeout=30)
+    if listado.returncode != 0:
+        raise RuntimeError(f"no se pudo listar adapters/lib de {ref}: {listado.stderr.strip()}")
+    nombres = [n for n in listado.stdout.split() if n.endswith(".js")]
+    if "shell_guard.js" not in nombres:
+        raise RuntimeError(f"{ref} no tiene adapters/lib/shell_guard.js")
+    for nombre in nombres:
         salida = subprocess.run(["git", "show", f"{ref}:adapters/lib/{nombre}"],
                                 cwd=RAIZ, capture_output=True, text=True, timeout=30)
         if salida.returncode != 0:

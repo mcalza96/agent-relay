@@ -324,7 +324,7 @@ class TurnoAcotadoTest(unittest.TestCase):
                 self.assertEqual(dw_cierre.turno_fila(pedido), "M0")
                 self.assertEqual(dw_cierre.turno_fila(pedido, "F1(M0+h1)"), "M0")
 
-    def test_adelante_rojo_devuelve_su_base_no_su_f_anticipada(self):
+    def test_adelante_rojo_devuelve_main_no_su_base_ni_su_f(self):
         with tempfile.TemporaryDirectory(prefix="turno-rojo-") as gestion:
             gate_cola._escribir(gestion, [
                 {"id": "G-1", "tipo": "merge", "estado": "rojo", "base": "M0",
@@ -333,8 +333,22 @@ class TurnoAcotadoTest(unittest.TestCase):
             ])
             pedido = {"id": "G-2", "project": "proyecto"}
             with mock.patch.object(modulo_gestion, "raiz_gestion", return_value=gestion):
-                self.assertEqual(dw_cierre.turno_fila(pedido), "M0")
+                # Sin base propia: main actual (None), nunca la base de la fila roja.
+                self.assertIsNone(dw_cierre.turno_fila(pedido))
                 self.assertEqual(dw_cierre.turno_fila(pedido, "F1(M0+h1)"), "M0")
+
+    def test_adelante_rojo_con_base_muerta_no_se_hereda(self):
+        """Caso real 2026-11-30 (G-2296/G-2300): la fila roja de adelante tenía de
+        base la F de otra PR roja; heredarla rechazó #909 por conflictos con #898."""
+        with tempfile.TemporaryDirectory(prefix="turno-muerta-") as gestion:
+            gate_cola._escribir(gestion, [
+                {"id": "G-1", "tipo": "merge", "estado": "rojo", "base": "F0(M0+h0)",
+                 "fusion": "F1(F0+h1)", "encolado_ts": 1, "seq": 1},
+                {"id": "G-2", "tipo": "merge", "estado": "corriendo", "encolado_ts": 2, "seq": 2},
+            ])
+            pedido = {"id": "G-2", "project": "proyecto"}
+            with mock.patch.object(modulo_gestion, "raiz_gestion", return_value=gestion):
+                self.assertIsNone(dw_cierre.turno_fila(pedido))
 
 
 if __name__ == "__main__":
