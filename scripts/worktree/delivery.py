@@ -11,11 +11,12 @@ from dw import evidencia as _evidencia
 from dw import contrato as _contrato
 from worktree import batch as _lote  # LOTE-CHICOS: la decisión al entregar vive en el módulo de lotes
 from dw.frontera_pr import _conciliar_frontera
-from dw.nucleo import CAMPOS_MARKER, DECISIONES, FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _location, _lote_de, _main_fresco, _reporte, _retirar_worktree, _seccion, _validar_blobs, clase_del_pedido, git, line, metadata, receipt, refmain
+from dw.nucleo import CAMPOS_MARKER, DECISIONES, FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _location, _main_fresco, _reporte, _retirar_worktree, _seccion, _validar_blobs, clase_del_pedido, git, line, metadata, receipt, refmain
 from dw.transicion import transicionar
 
 def _blob(project: str, base: str, relative: str) -> str:
     """Contenido de una entrada en el commit base; el lote se lee aquí, dentro de la costura."""
+    from dw.nucleo import _lote_de
     contenido = _lote_de(project, base).get(relative)
     if contenido is None:
         raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}")
@@ -226,7 +227,8 @@ def _reporte_cita(entry: dict, sha: str) -> None:
         return
     if not reporte.is_file(): raise ValueError(f"falta el reporte {reporte}: escríbelo con el SHA {sha[:8]} antes de entregar")
     texto = reporte.read_text(encoding="utf-8", errors="replace")
-    if sha[:8] not in texto: raise ValueError(f"el reporte {reporte} no cita el SHA entregado {sha[:8]}")
+    if sha[:8] not in texto:
+        raise ValueError(f"el reporte {reporte} no cita el SHA entregado {sha[:8]}")
     if _seccion(reporte, DECISIONES) is None:
         raise ValueError(f"el reporte {reporte} no trae `## {DECISIONES}`: lista lo que decidiste sin que "
                          "el ticket lo pidiera (dependencias, compatibilidad, alcance) o escribe «Ninguna».")
@@ -338,8 +340,6 @@ def completar(root: str, request_id: str, sha: str) -> dict:
     foto = json.loads(r.read_text()) if (r := receipt(root, request_id)).exists() else None  # se completa el de lanzar
     vigente = transicionar(root, request_id, "delivered", _esperado=foto, **campos)
     _superseder_entregas_anteriores(root, entry, request_id)
-    from worktree import revisor as _rev
-    _rev.disparar_pm(root, entry, vigente)
     return vigente
 
 

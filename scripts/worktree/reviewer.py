@@ -352,7 +352,7 @@ def main(argv=None) -> int:
     """
     argv = list(sys.argv[1:] if argv is None else argv)
     if len(argv) < 4 or argv[0] != "veredicto":
-        print("uso: revisor.py veredicto <gestion> <pm|po> <pedido> <sha> [criterios.json]",
+        print("uso: reviewer.py veredicto <gestion> <pm|po> <pedido> <sha> [criterios.json]",
               file=sys.stderr)
         return 2
     gestion, tipo, pedido, sha = argv[1:5]

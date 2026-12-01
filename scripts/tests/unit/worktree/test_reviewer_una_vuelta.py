@@ -12,7 +12,7 @@ from dw import contrato
 from integracion import integracion
 from worktree_fixture import lento  # noqa: E402 -- el gate lo declara como integración
 import roles
-from worktree import revisor
+from worktree import reviewer
 
 
 CONFIG = """\
@@ -64,12 +64,12 @@ class ConfigTest(unittest.TestCase):
                          ("claude", "claude-sonnet-5-5"))
         self.assertEqual(roles.harness_modelo("revisor_pm", str(self.base)),
                          ("opencode", "opencode-go/muse-spark-1.3-contributor"))
-        self.assertEqual(revisor.lanzamiento("po", str(self.base)),
+        self.assertEqual(reviewer.lanzamiento("po", str(self.base)),
                          ("claude", "claude-sonnet-5-5"))
-        self.assertEqual(revisor.lanzamiento("pm", str(self.base)),
+        self.assertEqual(reviewer.lanzamiento("pm", str(self.base)),
                          ("opencode", "opencode-go/muse-spark-1.3-contributor"))
         self.escribir(CONFIG.replace("claude-sonnet-5-5", "otro-modelo-del-dueno"))
-        self.assertEqual(revisor.lanzamiento("po", str(self.base))[1],
+        self.assertEqual(reviewer.lanzamiento("po", str(self.base))[1],
                          "otro-modelo-del-dueno")
 
     def test_harness_invalido_falla_al_cargar_config(self):
@@ -82,30 +82,30 @@ class ConfigTest(unittest.TestCase):
         self.escribir(CONFIG.split("[revisor]")[0])
         self.assertEqual(roles.revisor(str(self.base)),
                          {"activo": False, "fraccion": 0.0})
-        self.assertFalse(revisor.debe_revisar("PEDIDO-1", str(self.base)))
+        self.assertFalse(reviewer.debe_revisar("PEDIDO-1", str(self.base)))
 
 
 class GrupoTest(unittest.TestCase):
     def test_cero_nunca_y_uno_siempre(self):
         for fraccion, esperado in ((0.0, False), (1.0, True)):
-            with mock.patch.object(revisor, "config",
+            with mock.patch.object(reviewer, "config",
                                    return_value={"activo": True, "fraccion": fraccion}):
                 for pedido in ("A", "B", "C", "PEDIDO-LARGO"):
-                    self.assertEqual(revisor.debe_revisar(pedido), esperado)
+                    self.assertEqual(reviewer.debe_revisar(pedido), esperado)
 
     def test_media_estable_entre_corridas_y_ambos_grupos(self):
         pedidos = [f"PEDIDO-{i}" for i in range(60)]
-        with mock.patch.object(revisor, "config",
+        with mock.patch.object(reviewer, "config",
                                return_value={"activo": True, "fraccion": 0.5}):
-            grupos = [revisor.grupo(p) for p in pedidos]
-            self.assertEqual(grupos, [revisor.grupo(p) for p in pedidos])
+            grupos = [reviewer.grupo(p) for p in pedidos]
+            self.assertEqual(grupos, [reviewer.grupo(p) for p in pedidos])
         self.assertIn("revisor", grupos)
         self.assertIn("hoy", grupos)
 
     def test_apagado_nunca_aunque_fraccion_uno(self):
-        with mock.patch.object(revisor, "config",
+        with mock.patch.object(reviewer, "config",
                                return_value={"activo": False, "fraccion": 1.0}):
-            self.assertFalse(revisor.debe_revisar("A"))
+            self.assertFalse(reviewer.debe_revisar("A"))
 
 
 class VeredictoTest(unittest.TestCase):
@@ -119,7 +119,7 @@ class VeredictoTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def escribir(self, datos):
-        ruta = revisor.ruta_veredicto(str(self.gestion), "PEDIDO-1", self.sha)
+        ruta = reviewer.ruta_veredicto(str(self.gestion), "PEDIDO-1", self.sha)
         ruta.parent.mkdir(parents=True, exist_ok=True)
         ruta.write_text(json.dumps(datos), encoding="utf-8")
 
@@ -132,16 +132,16 @@ class VeredictoTest(unittest.TestCase):
         return datos
 
     def test_ausente_invalido_y_sha_distinto_devuelven(self):
-        v = revisor.leer_veredicto(str(self.gestion), "PEDIDO-1", self.sha, self.criterios)
+        v = reviewer.leer_veredicto(str(self.gestion), "PEDIDO-1", self.sha, self.criterios)
         self.assertEqual((v["veredicto"], v["motivo"], v["detalle"]),
                          ("devuelvo", "revisión incompleta", "veredicto ausente"))
-        ruta = revisor.ruta_veredicto(str(self.gestion), "PEDIDO-1", self.sha)
+        ruta = reviewer.ruta_veredicto(str(self.gestion), "PEDIDO-1", self.sha)
         ruta.parent.mkdir(parents=True, exist_ok=True)
         ruta.write_text("{no es json", encoding="utf-8")
-        v = revisor.leer_veredicto(str(self.gestion), "PEDIDO-1", self.sha, self.criterios)
+        v = reviewer.leer_veredicto(str(self.gestion), "PEDIDO-1", self.sha, self.criterios)
         self.assertEqual(v["detalle"], "JSON inválido")
         self.escribir(self.completo(sha="b" * 40))
-        v = revisor.leer_veredicto(str(self.gestion), "PEDIDO-1", self.sha, self.criterios)
+        v = reviewer.leer_veredicto(str(self.gestion), "PEDIDO-1", self.sha, self.criterios)
         self.assertEqual((v["veredicto"], v["detalle"]),
                          ("devuelvo", "sha distinto del head"))
 
@@ -149,21 +149,21 @@ class VeredictoTest(unittest.TestCase):
         datos = self.completo(veredicto="firmo")
         datos["criterios"] = datos["criterios"][:1]
         self.escribir(datos)
-        v = revisor.leer_veredicto(str(self.gestion), "PEDIDO-1", self.sha, self.criterios)
+        v = reviewer.leer_veredicto(str(self.gestion), "PEDIDO-1", self.sha, self.criterios)
         self.assertEqual(v["veredicto"], "devuelvo")
         self.assertEqual(v["motivo"], "revisión incompleta")
         self.assertEqual(v["detalle"], "criterio faltante: C2")
 
     def test_completo_y_firmo_con_aviso_al_que_decide(self):
         self.escribir(self.completo())
-        with mock.patch.object(revisor, "avisar", return_value="M-1") as aviso:
-            v = revisor.veredicto_de(str(self.gestion), "po", "PEDIDO-1", self.sha,
+        with mock.patch.object(reviewer, "avisar", return_value="M-1") as aviso:
+            v = reviewer.veredicto_de(str(self.gestion), "po", "PEDIDO-1", self.sha,
                                      self.criterios)
         self.assertEqual(v["veredicto"], "firmo")
         self.assertIsNone(v["motivo"])
         aviso.assert_called_once()
         with mock.patch("inbox.send", return_value="M-1") as enviar:
-            revisor.avisar(str(self.gestion), "po", "PEDIDO-1", self.sha, v)
+            reviewer.avisar(str(self.gestion), "po", "PEDIDO-1", self.sha, v)
             enviar.assert_called_once()
             self.assertIn("{clase:veredicto}", enviar.call_args.args[3])
 
@@ -181,7 +181,7 @@ class PromptTest(unittest.TestCase):
             (gestion / "inbox").mkdir()
             (gestion / "inbox" / "PM-x.md").write_text(
                 "SECRETO-DE-LA-CONVERSACION-DER-PM-NO-DEBE-APARECER", encoding="utf-8")
-            texto = revisor.armar_prompt(
+            texto = reviewer.armar_prompt(
                 str(gestion), "T-1", "c" * 40, reporte="REPORTE-PASADO-A-MANO",
                 diff="+CAMBIO-DEL-DIFF", ancla="ANCLA-DER-PROYECTO",
                 criterios=[{"id": "C1", "texto": "algo verificable"}],
@@ -241,6 +241,27 @@ console.log(JSON.stringify(casos.map(c => {
             resultado = _node(script, casos)
             self.assertEqual([r["bloquea"] for r in resultado],
                              [True, True, True, True, True, False, False, False])
+
+
+class DisparoTest(unittest.TestCase):
+    """M-2286: el disparo vive en el hook de entrega, no en `delivery.py`."""
+
+    def test_el_hook_de_entrega_dispara_al_revisor(self):
+        from worktree import batch
+        entry = {"id": "P-1", "project": "/tmp/proyecto", "base": "b" * 40}
+        with mock.patch.object(batch, "habilitado", return_value=True), \
+             mock.patch.object(batch, "decidir_entrega", return_value={"destino": "propio"}), \
+             mock.patch.object(reviewer, "disparar_pm", return_value=None) as disparar:
+            batch.al_entregar("/tmp/gestion", entry, "c" * 40)
+        disparar.assert_called_once()
+        self.assertEqual(disparar.call_args.args[2], {"commit": "c" * 40})
+
+    def test_delivery_sin_disparo_y_con_las_formas_de_main(self):
+        texto = (Path(__file__).resolve().parents[3] / "worktree" / "delivery.py").read_text()
+        self.assertNotIn("disparar_pm", texto)
+        self.assertIn("    if sha[:8] not in texto:\n"
+                      "        raise ValueError(f\"el reporte", texto)
+        self.assertIn("    from dw.nucleo import _lote_de\n", texto)
 
 
 if __name__ == "__main__":

@@ -45,7 +45,7 @@ from tick_plazo import _json_acotado  # noqa: E402,F401  (lo usa el adapter vía
 from dw.transicion import transicionar  # noqa: E402
 from dw import abrir_pr  # noqa: E402  # RETRY-MISMA-PR: rama de la PR en el lanzamiento
 from dw import nucleo, entrega  # CORTE-CAPAS-ENTRADAS: primitivas antes en dev_worktree; ídem: prepare
-from worktree import revisor  # REVISOR-UNA-VUELTA: worktree de solo lectura en el head exacto
+from worktree import reviewer  # REVISOR-UNA-VUELTA: worktree de solo lectura en el head exacto
 from core.paths import TICK_LOCK, queue_dir as qdir_of  # noqa: E402 (COLA-RUTA-EN-CORE)
 # CORTE-CAPAS-CORE: recorte y topes bajaron a capa 0; mismo objeto, sin copia.
 from consumidor import (TICK_LOG_MAX_LINES, _TICK_LOG_TRIM_BYTES,
@@ -498,7 +498,7 @@ def _launch_entry(root: str, entry: dict, binario: str | None, runner, db_path: 
         prompt_text = _ensure_close_block(raw_prompt, entry.get("pm", ""), root, entry["ticket"],
                                           entry.get("project"))
         abrir_pr.reusar_rama(root, entry)  # retry con PR abierta: rama de esa PR, sin dev/<id nuevo>
-        entry.update((revisor.preparar(root, entry) if entry.get("rol") == "revisor" else entrega.prepare(root, entry)), isolation=1, fase="preparado")
+        entry.update((reviewer.preparar(root, entry) if entry.get("rol") == "revisor" else entrega.prepare(root, entry)), isolation=1, fase="preparado")
         with inbox.launch_lock(root):
             inbox.write_request(entry["_path"], entry)
         # Los prompts anteriores contienen rutas absolutas del checkout compartido.

@@ -96,7 +96,7 @@ MODULES: dict[str, tuple[str, str]] = {
     "pr_watch": ("worktree", "pr_watch"),
     "despliegue": ("worktree", "deploy"),
     "preview_process": ("worktree", "preview_process"),
-    "revisor": ("worktree", "revisor"),  # REVISOR-UNA-VUELTA: módulo nuevo declarado
+    "reviewer": ("worktree", "reviewer"),  # REVISOR-UNA-VUELTA: módulo nuevo declarado (M-2286)
     # gate (2)
     "dw.gate": ("gate", "runner"),
     "dw.rojo": ("gate", "red"),

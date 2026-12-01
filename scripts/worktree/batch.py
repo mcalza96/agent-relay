@@ -299,6 +299,9 @@ def al_entregar(root: str, entry: dict, sha: str) -> dict:
             # Una línea que no se puede abrir no frena la entrega: sale sola.
             decision = _decision("propio", f"no se pudo abrir la línea del lote: {exc}",
                                  decision["lineas"])
+    if entry.get("id"):  # M-2286: el hook de entrega dispara al revisor, no `delivery.py`
+        from worktree import reviewer as _rev
+        _rev.disparar_pm(root, entry, {"commit": sha})
     return decision
 
 
