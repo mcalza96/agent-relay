@@ -171,7 +171,7 @@ def _lote_de(project: str, base: str) -> dict:
     sha = git(project, "rev-parse", f"{base}^{{commit}}")
     clave = (project, sha)
     if clave not in _LOTES:
-        import install
+        from core import instalacion as install
         _LOTES[clave] = _blobs_en_lote(project, sha, install.entries(install.modo(project)))
     return _LOTES[clave]
 
@@ -179,7 +179,7 @@ def _lote_de(project: str, base: str) -> dict:
 def _validar_blobs(project: str, base: str, entradas: dict) -> None:
     """Cada entrada se lee por la costura `_blob`, que agrupa el lote en su interior."""
     from dw import entrega
-    import install
+    from core import instalacion as install
     for relative, expected in entradas.items():
         if not install.entrada_vigente(relative, entrega._blob(project, base, relative), expected):
             raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}")

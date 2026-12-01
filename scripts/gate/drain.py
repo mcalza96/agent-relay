@@ -69,7 +69,7 @@ def _vigente() -> tuple[str | None, str | None, bool]:
     cuando no hay nada que comparar. Sin memo: el drenador carga módulos después.
     """
     import gate_cola
-    import install
+    from core import instalacion as install
     viejo, actual = gate_cola._HEAD_SKILL_IMPORT, gate_cola._head_skill_instalada()
     ajeno = bool(viejo and actual and viejo != actual and install.cambio_ajeno(viejo, actual))
     return viejo, actual, ajeno

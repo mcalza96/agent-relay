@@ -16,6 +16,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 import despertar  # noqa: E402
 import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
+import pendientes  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
 import pm_sessions  # noqa: E402
 import umbrales  # noqa: E402
 
@@ -85,7 +86,7 @@ class Base(unittest.TestCase):
         os.makedirs(self.root)
         for parche in (
             mock.patch.object(despertar, "_texto_ancla", return_value=ANCLA),
-            mock.patch.object(despertar.relay, "pendientes_bloque", return_value=""),
+            mock.patch.object(pendientes, "pendientes_bloque", return_value=""),
             mock.patch.object(despertar, "esperar_arranque", return_value=True),
             mock.patch.object(inbox.proyectos, "suelto"),
         ):

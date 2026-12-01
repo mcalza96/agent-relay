@@ -28,6 +28,7 @@ import estado_avisos  # noqa: E402
 import proyectos  # noqa: E402
 import costo_fondo  # noqa: E402
 import install  # noqa: E402
+from core import instalacion  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
 import skill_al_dia  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
@@ -90,9 +91,9 @@ class SkillAlDiaTrasMergeTest(unittest.TestCase):
             patch.object(proyectos, "lista", return_value=[
                 {"repo": self.project, "gestion": self.gestion}]),
             patch.object(proyectos, "gestiones", return_value=[self.gestion]),
-            patch.object(install, "modo_auto_hospedado",
+            patch.object(instalacion, "modo_auto_hospedado",
                          side_effect=lambda repo: repo == self.project),
-            patch.object(install, "skill_dir", return_value=Path(self.skill)),
+            patch.object(instalacion, "skill_dir", return_value=Path(self.skill)),
             patch.object(skill_al_dia, "_enviar", side_effect=self._enviar),
             patch.object(skill_al_dia, "_buzones", return_value=[]),
             patch.object(skill_al_dia, "_reconciliar", side_effect=lambda argv: None),

@@ -112,7 +112,7 @@ def avanzar(root: str, entry: dict, data: dict) -> None:
             raise
         # Un atraso limpio NO se reubica: mergear integra la PR atrasada. Solo
         # el conflicto es excepción, y su [encargo] nombra la salida.
-        import relay  # perezoso: relay importa el motor
+        from core import turno as relay  # perezoso: sin importar el motor
         raise ValueError(
             f"{exc} Si main avanzó con conflicto, reubica el pedido {data['id']} "
             f"en su worktree con `{relay.cita('dev_worktree', 'reubicar', root, '--pedido', data['id'])}`; "

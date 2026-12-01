@@ -74,7 +74,7 @@ def reglas(directorio: str | None = None) -> list:
 
 def _aviso_excepcion(root: str, entry: dict, data: dict, regla: str, motivo: str, **kw) -> str | None:
     """Un solo texto para el aviso inicial y para su recordatorio."""
-    import relay
+    from core import turno as relay
     pid, ticket = data["id"], entry.get("ticket") or data["id"]
     return ruteo.enviar(root, "tecnico", "motor",
                         f"[encargo] {ticket}: el motor no pudo aplicar {regla} "
@@ -215,7 +215,7 @@ def _espera(root: str, entry: dict, data: dict, regla: str, motivo: str,
     transicionar(root, data["id"], None, espera=nueva)
     data["espera"] = nueva  # la pasada lo cuenta como avance, no como un `continue` callado
     if salida:
-        import relay  # perezoso: relay importa el motor
+        from core import turno as relay  # perezoso: sin importar el motor
         pid = data["id"]
         ruteo.enviar(root, "tecnico", "motor",
                      f"[encargo] {entry.get('ticket') or pid}: entregado sin PR y sin salida "

@@ -7,15 +7,11 @@ lo define (descubrimiento por AST, sin tabla a mano: agregar un script con
 entrada y recursos en un repo nuevo (reusa `install.install` sin modificarlo).
 Sin Nuitka, sin CI, sin Windows (meta B).
 """
-from core import main as refmain
-import ast
 import hashlib
 import json
 import os
 import re
-import shlex
 import sys
-import zipfile
 from pathlib import Path
 
 MIN_PYTHON = (3, 10)
@@ -65,20 +61,28 @@ if _ERROR_PYTHON is not None:
 
 from core import paths as _paths  # noqa: E402 -- rutas del paquete movido
 sys.path.insert(0, str(_paths.SCRIPTS))
-from core.bridge import destino_de, es_puente  # puentes despachan si su destino tiene main (R2)
-from core.layout import MODULES
 from install import install as instalar
 from dw import contrato
 import archivo_sesiones
 import gestion
 import roles
 import skill_al_dia
-# FONDO-A-EVENTOS: ruta y argv del relay viven en capa 0 (`core.consumer`);
-# este módulo reexporta los MISMOS objetos, sin segunda definición.
-from consumidor import (  # noqa: E402
-    _pyz_relay as _pyz, _ruta_relay as ruta, invoca_relay as invoca,
-    invoca_consumidor, registrar_ruta_relay,
-)
+# CORTE-CAPAS-ENTRADAS: argv, descubrimiento y ancla viven en capa 0; este
+# módulo reexporta los MISMOS objetos, sin segunda definición.
+from core import turno as _turno  # noqa: E402
+from consumidor import invoca_consumidor, registrar_ruta_relay  # noqa: E402
+(ruta, _pyz, invoca, resuelve, cita, cita_para, _declara_main, _despachable,
+ _fuente_real, _nombre_despacho, _texto_despacho, _fuentes, modulos,
+ _lee_modulo, _lee_fuente, linea_turno, identidad_turno, _modulo_anclas,
+ ancla_texto, raiz_pendientes) = (
+    getattr(_turno, nombre) for nombre in (
+        "ruta", "_pyz", "invoca", "resuelve", "cita", "cita_para",
+        "_declara_main", "_despachable", "_fuente_real", "_nombre_despacho",
+        "_texto_despacho", "_fuentes", "modulos", "_lee_modulo", "_lee_fuente",
+        "linea_turno", "identidad_turno", "_modulo_anclas", "ancla_texto",
+        "raiz_pendientes"))
+# El bloque de pendientes y su composición con el ancla viven en board (capa 1).
+from pendientes import ancla_con_pendientes, pendientes_bloque  # noqa: E402
 
 
 @registrar_ruta_relay
@@ -88,37 +92,6 @@ def _ruta_inscrita():
 
 
 __version__ = "0.1.0"
-
-
-def cita(modulo: str, *args: str) -> str:
-    """`invoca()` citado para shell (textos que lee un agente)."""
-    return shlex.join(invoca(modulo, *args))
-
-
-def resuelve(proyecto=None) -> list:
-    """argv para invocar relay en PROYECTO (punto único, DIST-MODO).
-
-    Lee la clave relay de .scrum.toml del proyecto: en modo binario
-    devuelve el relay.pyz del proyecto (falla claro si falta, igual
-    que el JS); si no, este mismo relay salvo RELAY_PY (igual que el
-    JS: solo cambia el valor por defecto en modo código). Sin proyecto,
-    este mismo relay.
-    """
-    if proyecto is None:
-        return ["python3", str(ruta())]
-    from gestion import modo_relay, ruta_binario
-    if modo_relay(str(proyecto)) != "binario":
-        import os
-        return ["python3", os.environ.get("RELAY_PY") or str(ruta())]
-    pyz = ruta_binario(str(proyecto))
-    if not Path(pyz).is_file():
-        raise ValueError("modo binario sin %s: instala con el pyz" % pyz)
-    return ["python3", str(pyz)]
-
-
-def cita_para(proyecto, modulo: str, *args: str) -> str:
-    """`resuelve()` citado para shell (textos que lee un agente)."""
-    return shlex.join([*resuelve(proyecto), modulo, *args])
 
 
 # --- `.agent-relay/`: fuente real, generación y hash ------------------------
@@ -438,227 +411,6 @@ def cmd_registro(args) -> int:
     raiz = gestion.raiz_gestion(os.path.abspath(args.proyecto or os.getcwd()))
     print(json.dumps(archivo_sesiones.visible(raiz), ensure_ascii=False, indent=2))
     return 0
-
-
-def _declara_main(texto):
-    try:
-        arbol = ast.parse(texto)
-    except (SyntaxError, ValueError):
-        return False
-    return any(isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef))
-               and nodo.name == refmain.NOMBRE for nodo in arbol.body)
-
-
-def _despachable(texto, nombre=None):
-    """Declara main, o es puente cuyo destino declara main (R2, M-4926).
-
-    El puente no tiene semántica propia: la hereda del destino. Se juzga el
-    fuente del destino, no el texto del archivo viejo. Sin entrada en la tabla
-    (puente sintético de candado) se conserva el criterio anterior.
-    """
-    if _declara_main(texto):
-        return True
-    if not es_puente(texto):
-        return False
-    try:
-        fuente = _lee_modulo(destino_de(nombre))
-    except (KeyError, TypeError):
-        return True
-    return fuente is not None and _declara_main(fuente)
-
-
-def _fuente_real(nombre, texto):
-    """Si el `.py` es un puente, entrega el fuente de su destino (R2/M-64843).
-
-    El nombre importable sigue siendo el viejo: `importlib` lo resuelve
-    por el alias del puente. Solo cambia el texto que se inspecciona.
-    """
-    if texto is None:
-        return None
-    if es_puente(texto):
-        try:
-            return _lee_modulo(destino_de(nombre)) or texto
-        except (KeyError, TypeError):
-            pass
-    return texto
-
-
-def _nombre_despacho(nombre):
-    """Nombre importable para `import_module`: destino si el viejo ya no está.
-
-    Con el puente vivo importar cualquiera de los dos nombres funciona (el
-    alias redirige); con el puente retirado solo funciona el destino.
-    """
-    if nombre in MODULES and _lee_modulo(nombre) is None:
-        return destino_de(nombre)
-    return nombre
-
-
-def _texto_despacho(nombre):
-    """Texto que se inspecciona: el fuente real, nunca el alias del puente.
-
-    Con el puente vivo `_fuente_real` resuelve al destino; sin puente (o con
-    una entrada de `MODULES` aún no movida, como `inbox`) se lee el destino
-    directamente. Es el único punto que decide QUÉ texto se lee.
-    """
-    texto = _fuente_real(nombre, _lee_modulo(nombre))
-    if texto is None and nombre in MODULES:
-        return _lee_modulo(destino_de(nombre))
-    return texto
-
-
-def _fuentes():
-    """Pares (nombre, texto) de cada módulo declarado o `.py` suelto.
-
-    Cada texto pasa por `_texto_despacho`: con el puente vivo o retirado se
-    lee el mismo fuente y la misma lista de comandos. El AST decide qué
-    tiene main(), igual en checkout que en zipapp.
-    """
-    base = ruta().parent
-    if base.is_dir():
-        sueltos = {p.stem for p in base.glob("*.py")}
-    else:
-        sueltos = set()
-        pyz = _pyz()
-        if pyz is not None:
-            with zipfile.ZipFile(str(pyz)) as z:
-                sueltos = {n[:-3] for n in z.namelist()
-                           if "/" not in n and n.endswith(".py")}
-    candidatos = sueltos | {c for c in MODULES if "." not in c}
-    for nombre in sorted(candidatos):
-        texto = _texto_despacho(nombre)
-        if texto is not None:
-            yield nombre, texto
-
-
-def modulos() -> dict:
-    """Nombre -> módulo de `scripts/` con `main()`, sin `relay`."""
-    return {nombre: nombre for nombre, texto in _fuentes()
-            if nombre != "relay" and _despachable(texto, nombre)}
-
-
-def _lee_modulo(nombre):
-    """Texto de un módulo por su nombre importable, en checkout o zipapp."""
-    relativo = nombre.replace(".", "/") + ".py"
-    base = ruta().parent
-    if base.is_dir():
-        try:
-            return (base / relativo).read_text(encoding="utf-8")
-        except OSError:
-            return None
-    pyz = _pyz()
-    if pyz is not None:
-        try:
-            with zipfile.ZipFile(str(pyz)) as z:
-                return z.read(relativo).decode("utf-8")
-        except (KeyError, UnicodeDecodeError, zipfile.BadZipFile):
-            return None
-    return None
-
-
-def _lee_fuente(nombre):
-    """Texto de un solo `.py` junto a este relay, o None si no se lee.
-
-    Atajo del despacho: con un subcomando dado solo se lee y parsea el
-    módulo pedido, no todos los vecinos. La lista completa (`_fuentes`)
-    queda para `--help` y el error de módulo inexistente.
-    """
-    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", nombre or ""):
-        return None
-    if nombre == _paths.ruta_vieja("relay").stem:
-        return None
-    return _texto_despacho(nombre)
-
-
-def linea_turno() -> str | None:
-    """La línea del turno, leída en un solo lugar (antes la leía también focus.py)."""
-    return os.environ.get("PM_LINE", "").strip() or None
-
-
-def identidad_turno(buzon: str, linea: str | None = None):
-    """Fija la identidad mientras se compone el ancla y la restaura al salir."""
-    import contextlib
-    previos = {k: os.environ.get(k) for k in ("AGENT_RELAY_BUZON", "PM_LINE")}
-
-    @contextlib.contextmanager
-    def _contexto():
-        try:
-            os.environ["AGENT_RELAY_BUZON"] = buzon
-            if linea:
-                os.environ["PM_LINE"] = str(linea)
-            else:
-                os.environ.pop("PM_LINE", None)
-            yield
-        finally:
-            for clave, valor in previos.items():
-                if valor is None:
-                    os.environ.pop(clave, None)
-                else:
-                    os.environ[clave] = valor
-    return _contexto()
-
-
-def _modulo_anclas():
-    """El módulo que sabe imprimir anclas, descubierto por su fuente.
-
-    Mismo criterio que `modulos()`: ni tabla a mano ni literal del nombre de un
-    módulo en este archivo (candado de entrada única). Se reconoce por `anchor`,
-    que es la función que define el formato; `hook` ya no existe (FOCO-UNA-ENTRADA).
-    """
-    import importlib
-    for nombre, texto in _fuentes():
-        if "def anchor(" in texto:
-            return importlib.import_module(nombre)
-    raise LookupError("no hay módulo que imprima anclas")
-
-
-def ancla_texto(proyecto=None) -> str:
-    """El ancla del turno: proyecto y, si el entorno la da, su línea.
-
-    Punto único que sabe QUÉ es un ancla. La identidad llega en el entorno del
-    turno (`AGENT_RELAY_BUZON`, `PM_LINE`); aquí solo se lee, nunca se fija.
-    """
-    modulo = _modulo_anclas()
-    root = str(Path(proyecto).resolve()) if proyecto else os.getcwd()
-    buzon = os.environ.get("AGENT_RELAY_BUZON", "").strip()
-    linea = linea_turno()
-    if linea:
-        return modulo.anchor(root, linea)
-    if roles.es_pm(buzon, root):
-        return modulo.anchor_pm(root, buzon)
-    return modulo.anchor(root)
-
-
-def raiz_pendientes(proyecto=None) -> str:
-    """La carpeta `inbox` de la gestión, derivada de la raíz del proyecto.
-
-    El ancla se pide con la raíz del proyecto (o su `focus`); los pendientes se
-    leen de la gestión que ese proyecto declara. Sin tabla de rutas ni nombres
-    de módulo a mano: `gestion` resuelve la raíz y su carpeta de buzones.
-    """
-    import gestion
-    base = Path(proyecto).resolve() if proyecto else Path.cwd()
-    nombres = gestion._nombres_config()  # API vigente: antes gestion.CONFIG_NAMES
-    for candidata in (base, *base.parents):
-        if any((candidata / nombre).is_file() for nombre in nombres):
-            return gestion.inbox_root(str(candidata))
-    return gestion.inbox_root(str(base))
-
-
-def pendientes_bloque(proyecto=None, buzon=None, root=None) -> str:
-    """El bloque acotado que se agrega al ancla (mismo formato en todos lados)."""
-    import pendientes as proy
-    return proy.bloque(root or raiz_pendientes(proyecto), buzon=buzon)
-
-
-def ancla_con_pendientes(proyecto=None) -> str:
-    """El ancla estática más el bloque de pendientes del turno.
-
-    La huella del despertar se calcula sobre `ancla_texto`, NO sobre esta
-    salida: cambiar una fila de STATUS no debe reenviar los 16 KB del ancla.
-    """
-    buzon = os.environ.get("AGENT_RELAY_BUZON", "").strip() or None
-    return ancla_texto(proyecto) + "\n\n" + pendientes_bloque(proyecto, buzon)
 
 
 def ancla_flags(proyecto=None) -> list[str]:

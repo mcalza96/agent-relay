@@ -25,7 +25,7 @@ def _blob(project: str, base: str, relative: str) -> str:
 
 def _validar_base_consumidor(project: str, main: str) -> None:
     """Consumidores (D-12): los stubs siguen pasando la validación sin cambios."""
-    import install
+    from core import instalacion as install
     _validar_blobs(project, main, install.entries(install.modo(project)))
 
 
@@ -34,7 +34,7 @@ def _validar_base_auto_hospedada(project: str, base: str, main: str) -> None:
 
     No contra la skill instalada: se rechaza una skill desfasada de main, no un buzón cambiado en el ticket.
     """
-    import install
+    from core import instalacion as install
     for relative, expected in install.entradas_plugins().items():
         if not install.entrada_vigente(relative, _blob(project, base, relative), expected):
             raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}")
@@ -143,11 +143,11 @@ def _exigir_linea_al_dia(root: str, entry: dict, project: str, main: str) -> Non
 
 def prepare(root: str, entry: dict) -> dict:
     """Crea o recupera únicamente el worktree de este pedido, sin tocar el principal."""
-    import install
+    from core import instalacion as install
     project = _binding(root, entry.get("project", "")) if entry.get("project") else None
     if project is None:
         raise ValueError("pedido sin project; encola con --repo del proyecto de aplicación")
-    errors = install.install(Path(project), check=True)
+    errors = install.instalar(Path(project), check=True)
     if errors:
         raise ValueError("instala las entradas canónicas antes de lanzar: " + ", ".join(errors))
     main = _main_fresco(project)

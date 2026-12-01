@@ -12,7 +12,7 @@ import fnmatch
 import gestion as _g
 from dw import evidencia, gate_estado, nucleo
 from dw.transicion import transicionar
-import install
+from core import instalacion as install
 import json
 import drenaje_fondo, ruteo
 from gate import lanes

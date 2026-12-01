@@ -37,6 +37,7 @@ import capas  # noqa: E402
 import motor  # noqa: E402
 import relay  # noqa: E402
 from core import bridge  # noqa: E402
+from core import turno  # noqa: E402 -- CORTE-CAPAS-ENTRADAS: descubrimiento mudado
 from core.bridge import es_puente  # noqa: E402
 from core.layout import LAYERS, LAUNCHERS, MODULES, nombre, nombres_nuevos  # noqa: E402
 
@@ -64,7 +65,8 @@ INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    ("sweep", "lineas_vivas"),  # RELOJ-SIN-REPOSO R7: línea viva y clave estable
                     ("gate", "lanes"),  # GATE-CARRIL-ENTREGA: módulo nuevo (M-2167, inglés)
                     ("worktree", "branch_guard"),  # WORKTREE-RAMA-AJENA: guarda nueva (M-2124)
-                    ("worktree", "prune_orphans")})  # WORKTREE-RAMA-AJENA: mantención (M-2124)
+                    ("worktree", "prune_orphans"),  # WORKTREE-RAMA-AJENA: mantención (M-2124)
+                     ("core", "turno"), ("core", "instalacion")})  # CORTE-CAPAS-ENTRADAS
 
 
 class _ProcesosFalsos:
@@ -208,12 +210,48 @@ class Capas(unittest.TestCase):
     def test_deuda_exacta(self):
         actual = capas.deuda(SCRIPTS)
         guardada = capas.parse((SCRIPTS / "capas.txt").read_text(encoding="utf-8"))
-        self.assertEqual(len(actual), 43, "deuda tras CORTE-CAPAS-CORE debe ser 43 aristas")
+        self.assertEqual(len(actual), 25, "deuda tras CORTE-CAPAS-ENTRADAS debe ser 25 aristas")
         self.assertEqual(actual, guardada, "capas.txt debe ser exactamente la deuda medida")
         faltan, muertas = capas.violaciones(guardada, actual)
         self.assertEqual((faltan, muertas), ([], []))
         self.assertNotIn(("mailbox/mailbox", "launcher/launch", "ESTRUCTURA-BASE"), guardada,
                          "el buzón ya no importa al lanzador")
+
+    def test_familia_entradas_en_cero(self):
+        """CORTE-CAPAS-ENTRADAS: ninguna arista viva de esta familia vuelve al grafo.
+
+        Las 20 de la evidencia del ticket llegan 18 a esta base: las dos de
+        `core/projects` ya las cortó CORTE-CAPAS-CORE (14d0d8fb). `costo_fondo`
+        → `cli/wake` era el wake.py del adapter, ahora cargado por nombre
+        variable (no es la entrada fija de la capa 4).
+        """
+        deuda = capas.deuda(SCRIPTS)
+        cortadas = (
+            ("launcher/background_cost", "cli/wake"),
+            ("wakeup/wake", "cli/relay"),
+            ("gate/drain", "dist/install"),
+            ("worktree/close", "dist/install"),
+            ("worktree/delivery", "dist/install"),
+            ("worktree/lines", "cli/relay"),
+            ("worktree/engine_register", "cli/relay"),
+            ("worktree/state", "dist/install"),
+            ("board/focus", "cli/relay"),
+            ("gate/queue", "dist/install"),
+            ("board/launchable", "cli/relay"),
+            ("launcher/launch", "cli/dev_worktree"),
+            ("launcher/launch", "cli/relay"),
+            ("worktree/engine", "cli/relay"),
+            ("worktree/pr_watch", "cli/relay"),
+            ("sweep/skill_sync", "dist/install"),
+            ("sweep/skill_sync", "cli/relay"),
+            ("sweep/stale_worktrees", "cli/dev_worktree"),
+        )
+        for origen, destino in cortadas:
+            self.assertNotIn((origen, destino, "ESTRUCTURA-BASE"), deuda,
+                             f"{origen} → {destino} volvió al grafo")
+        for _origen, destino, _ticket in deuda:
+            self.assertNotIn(destino, ("cli/relay", "cli/dev_worktree", "cli/wake",
+                                       "dist/install"), destino)
 
     def test_familia_mailbox_en_cero(self):
         """R3: verificamos solo las aristas cortadas de verdad (core/records + core/lecturas).
@@ -436,7 +474,7 @@ class Puente(unittest.TestCase):
 class Relay(unittest.TestCase):
     def test_despacha_a_un_puente(self):
         texto_puente = "from core.bridge import alias\nalias(__name__)\n"
-        with mock.patch.object(relay, "_fuentes",
+        with mock.patch.object(turno, "_fuentes",
                                return_value=[("puente_prueba", texto_puente)]):
             self.assertIn("puente_prueba", relay.modulos(),
                           "relay debe listar un comando cuyo archivo es un puente")
@@ -620,8 +658,8 @@ class Entradas(unittest.TestCase):
             destino = None
             with (mock.patch.dict(os.environ, {"SCRUM_SKILL": str(skill)}),
                   mock.patch.object(_paths, "SCRIPTS", fuente.parent)):
-                import install
-                with mock.patch.object(install, "skill_dir", return_value=skill):
+                # CORTE-CAPAS-ENTRADAS: la ruta la da core.paths, no install.
+                with mock.patch.object(_paths, "skill_dir", return_value=skill):
                     destino = proyectos.instala_fondo(
                         agentes=str(agentes), ejecuta=lambda argv: None, casa=str(casa))
             datos = plistlib.loads(Path(destino).read_bytes())

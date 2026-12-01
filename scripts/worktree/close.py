@@ -383,7 +383,7 @@ def _actualizar_skill_instalada(root: str, pm: str | None, ticket: str | None = 
     usa el barrido. Best-effort: si no se puede sincronizar devuelve None y el
     merge queda intacto; el aviso ya lo mandó `verificar()`, sin duplicarlo.
     """
-    import install
+    from core import instalacion as install
     import skill_al_dia
     if skill_al_dia.sincronizar(raiz_buzon=root) is not None:
         return None

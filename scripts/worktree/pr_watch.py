@@ -16,7 +16,7 @@ import gestion
 import roles
 import inbox
 import ruteo
-import relay
+from core import turno as relay
 import umbrales
 from dw.nucleo import FINAL, Espera, fallo, recibos as leer_recibos
 from dw.transicion import escribir_estado

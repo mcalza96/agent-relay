@@ -33,11 +33,10 @@ import carga  # noqa: E402
 import gestion  # noqa: E402
 import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
-import dev_worktree  # noqa: E402
 import drenador_dev  # noqa: E402
 import pm_sessions  # noqa: E402
 import proyectos  # noqa: E402
-import relay  # noqa: E402
+from core import turno as relay  # noqa: E402
 import roles, ruteo  # noqa: E402
 import wake_nucleo  # noqa: E402
 import tick_plazo  # noqa: E402
@@ -45,6 +44,8 @@ from launcher import reservas  # noqa: E402  (LANZADOR-SIN-INCIERTO: política d
 from tick_plazo import _json_acotado  # noqa: E402,F401  (lo usa el adapter vía núcleo)
 from dw.transicion import transicionar  # noqa: E402
 from dw import abrir_pr  # noqa: E402  # RETRY-MISMA-PR: rama de la PR en el lanzamiento
+from dw import nucleo  # noqa: E402  # CORTE-CAPAS-ENTRADAS: primitivas antes en dev_worktree
+from dw import entrega  # noqa: E402  # ídem: prepare
 from core.paths import TICK_LOCK, queue_dir as qdir_of  # noqa: E402 (COLA-RUTA-EN-CORE)
 # CORTE-CAPAS-CORE: recorte y topes bajaron a capa 0; mismo objeto, sin copia.
 from consumidor import (TICK_LOG_MAX_LINES, _TICK_LOG_TRIM_BYTES,
@@ -173,7 +174,7 @@ def exigir_linea_para_lanzar(root: str, name: str) -> dict:
     Devuelve el registro de la línea.
     """
     import status  # noqa: E402
-    ln = dev_worktree.line(root, name)
+    ln = nucleo.line(root, name)
     project, branch = ln["project"], ln["branch"]
     presente = subprocess.run(["git", "-C", project, "rev-parse", "--verify", f"refs/heads/{branch}"],
                               capture_output=True, text=True)
@@ -251,7 +252,7 @@ def try_launch_one(root: str, binario: str | None = None, runner=None, db_path: 
     binario = binario or next(iter(legado.values()), None)  # alias del nombre anterior
     if not os.path.isdir(root):
         raise FileNotFoundError(f"no existe el buzón {root}")
-    managed = dev_worktree.metadata(project) if project else None
+    managed = nucleo.metadata(project) if project else None
     if managed:
         project = managed["project"]
     os.makedirs(qdir_of(root), exist_ok=True)
@@ -496,7 +497,7 @@ def _launch_entry(root: str, entry: dict, binario: str | None, runner, db_path: 
         prompt_text = _ensure_close_block(raw_prompt, entry.get("pm", ""), root, entry["ticket"],
                                           entry.get("project"))
         abrir_pr.reusar_rama(root, entry)  # retry con PR abierta: rama de esa PR, sin dev/<id nuevo>
-        entry.update(dev_worktree.prepare(root, entry), isolation=1, fase="preparado")
+        entry.update(entrega.prepare(root, entry), isolation=1, fase="preparado")
         with inbox.launch_lock(root):
             inbox.write_request(entry["_path"], entry)
         # Los prompts anteriores contienen rutas absolutas del checkout compartido.
@@ -505,11 +506,11 @@ def _launch_entry(root: str, entry: dict, binario: str | None, runner, db_path: 
                              lambda match: match.group(0) if match.group(1) else entry["directory"], prompt_text)
         prompt_text = _rutas_de_gestion(prompt_text, entry["gestion"], entry["directory"])
         helper = " ".join(_paths.script("dev_worktree"))
-        if dev_worktree.lane(entry["gestion"], entry["ticket"]) == dev_worktree.SOLO_LECTURA:
+        if nucleo.lane(entry["gestion"], entry["ticket"]) == nucleo.SOLO_LECTURA:
             prompt_text += (f"\n\nTicket de solo lectura ({entry['id']}): lee en {entry['directory']}, base {entry['base']}. "
                             "No hagas commit, push, PR, merge ni preview, y no edites el código. Escribe el reporte en gestión "
                             "y avísale a tu PM con su ruta; el PM lo verifica y cierra con:\n"
-                            f"{dev_worktree.close_sin_merge_command(root, entry['id'])}\n"
+                            f"{nucleo.close_sin_merge_command(root, entry['id'])}\n"
                             "Los stashes se comparten entre worktrees: no los uses.\n")
         else:
             prompt_text += (f"\n\nEntrega aislada obligatoria ({entry['id']}): trabaja en {entry['directory']} "

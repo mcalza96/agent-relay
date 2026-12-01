@@ -29,7 +29,7 @@ import harness as puerto  # noqa: E402
 import costo_fondo  # noqa: E402
 import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
-import relay  # noqa: E402
+from core import turno as relay  # noqa: E402
 import roles as _roles  # noqa: E402 -- ROLES-CONFIG: harness/modelo por rol
 import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402
@@ -684,7 +684,8 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
                     # D4: solo se calcula cuando el ancla va a entregarse
                     # (inicio de sesión, compactación o cambio de huella), no
                     # en cada despertar. Mismo bloque acotado que `relay ancla`.
-                    bloque = relay.pendientes_bloque(proyecto, buzon, root=root)
+                    import pendientes
+                    bloque = pendientes.pendientes_bloque(proyecto, buzon, root=root)
                     aviso = f"{entregada}\n\n{bloque}\n\n{base}"
                 else:
                     aviso = str(base)

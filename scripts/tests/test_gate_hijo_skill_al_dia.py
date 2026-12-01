@@ -22,6 +22,7 @@ import drenaje_fondo  # noqa: E402
 import gate_cola  # noqa: E402
 import harness  # noqa: E402
 import install  # noqa: E402
+from core import instalacion  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
 import skill_al_dia  # noqa: E402
 import umbrales  # noqa: E402
 from unit.gate.test_gate_cola import ColaBase  # noqa: E402
@@ -65,7 +66,7 @@ class HijoSkillTest(ColaBase):
         vistos = []
         with mock.patch.object(gate_cola, "_HEAD_SKILL_IMPORT", A), \
              self._instalada([B]), \
-             mock.patch.object(install, "cambio_ajeno", return_value=True), \
+             mock.patch.object(instalacion, "cambio_ajeno", return_value=True), \
              self._espia(vistos), self._popen(), self._real(), \
              mock.patch.object(gate_cola, "_veredicto_hijo", return_value=("ok", "")):
             gate_cola._correr_hijo(self.gest, {"id": "G-1"})
@@ -78,7 +79,7 @@ class HijoSkillTest(ColaBase):
         cabeza, vistos = [A], []
         with mock.patch.object(gate_cola, "_HEAD_SKILL_IMPORT", A), \
              self._instalada(cabeza), \
-             mock.patch.object(install, "cambio_ajeno", return_value=True), \
+             mock.patch.object(instalacion, "cambio_ajeno", return_value=True), \
              mock.patch.object(umbrales, "leer", return_value={"vigia_intervalo_s": 0.05}), \
              mock.patch.object(umbrales, "gate_concurrencia_efectiva", return_value=1), \
              mock.patch.object(gate_cola, "_concurrencia", return_value=1), \
@@ -96,11 +97,11 @@ class HijoSkillTest(ColaBase):
         vistos = []
         with mock.patch.object(gate_cola, "_HEAD_SKILL_IMPORT", A), \
              self._instalada([B]), \
-             mock.patch.object(install, "cambio_ajeno", return_value=False):
+             mock.patch.object(instalacion, "cambio_ajeno", return_value=False):
             self.assertEqual(drenaje_fondo.head_hijo(), A)
         with mock.patch.object(gate_cola, "_HEAD_SKILL_IMPORT", A), \
              self._instalada([B]), \
-             mock.patch.object(install, "cambio_ajeno", return_value=False), \
+             mock.patch.object(instalacion, "cambio_ajeno", return_value=False), \
              self._espia(vistos), self._popen(), self._real(), \
              mock.patch.object(gate_cola, "_veredicto_hijo", return_value=("ok", "")):
             gate_cola._correr_hijo(self.gest, {"id": "G-2"})
@@ -131,7 +132,7 @@ class HijoSkillTest(ColaBase):
         candados = mock.Mock()
         with mock.patch.object(gate_cola, "_HEAD_SKILL_IMPORT", A), \
              self._instalada([B]), \
-             mock.patch.object(install, "cambio_ajeno", return_value=True), \
+             mock.patch.object(instalacion, "cambio_ajeno", return_value=True), \
              mock.patch.object(consumidor, "asegurar") as asegura, \
              mock.patch.object(harness, "sesion_actual", return_value=None):
             self.assertFalse(drenaje_fondo.relevar(candados, [self.gest]))
@@ -140,7 +141,7 @@ class HijoSkillTest(ColaBase):
         candados = mock.Mock()
         with mock.patch.object(gate_cola, "_HEAD_SKILL_IMPORT", A), \
              self._instalada([B]), \
-             mock.patch.object(install, "cambio_ajeno", return_value=False), \
+             mock.patch.object(instalacion, "cambio_ajeno", return_value=False), \
              mock.patch.object(consumidor, "asegurar") as asegura, \
              mock.patch.object(harness, "sesion_actual", return_value=None):
             self.assertTrue(drenaje_fondo.relevar(candados, [self.gest]))
