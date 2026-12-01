@@ -60,6 +60,12 @@ def exigente(m, root: str, pm: str, mergeadas: set[int],
         return False
     et = etiqueta(m)
     if et == "bloqueo":
+        # AVISOS-SOLO-CON-ACCION: el [bloqueo] informativo que un PM dejó en el
+        # buzón del PO sin '?' no pide nada (cubre los ya enviados). El de un
+        # dev a su PM y los de sistema no cambian.
+        if (pm == roles.po(root) and roles.es_pm(m.sender, root)
+                and not PREGUNTA_RE.search(m.text or "")):
+            return False
         return not any(t in (m.text or "") for t in cerrados)
     if et == "decision":  # enmienda 1 (#802): `exige` es la única fuente
         return (roles.es_pm(m.sender, root) and exige(root, m) is not None

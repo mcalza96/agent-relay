@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import time
 from pathlib import Path
 
@@ -116,6 +117,47 @@ def _leer_hechos(root: str) -> list[dict]:
         if isinstance(fila, dict):
             filas.append(fila)
     return filas
+
+
+def hecho_enviado(root: str, clase: str, objeto, head) -> bool:
+    """¿Ya salió esa clase para (objeto, head)? Fail-open: ante duda, False.
+
+    Público (AVISOS-SOLO-CON-ACCION): lo usa `messaging/opportunities.py`, que
+    ya importa este módulo, para no crear la arista `board/pending -> ruteo`.
+    `_leer_hechos` sigue privado.
+    """
+    try:
+        filas = _leer_hechos(root)
+    except Exception:
+        return False
+    return any(f.get("clase") == clase and f.get("objeto") == str(objeto)
+               and f.get("head") == str(head) for f in filas)
+
+
+def reclasificar_entrada(root: str, to: str, sender: str, texto: str) -> str:
+    """Un `[bloqueo]` de PM al PO sin pregunta se entrega como `[aviso]`.
+
+    El mensaje NO se pierde y NO levanta ValueError: cambia de etiqueta y el
+    remitente ve por stderr cómo pedir respuesta. `[bloqueo]` de dev a PM y los
+    de sistema siguen como antes.
+    """
+    import al_dueno
+    import inbox
+    import roles
+    if os.path.abspath(inbox.path_of(root, to)) != os.path.abspath(
+            inbox.path_of(root, roles.po(root))):
+        return texto
+    if (sender in (to, roles.po(root), roles.PO_POR_DEFECTO)
+            or sender in inbox.SISTEMA or not roles.es_pm(sender, root)):
+        return texto
+    if not re.match(r"^\[bloqueo\]", texto or "", re.I):
+        return texto
+    if al_dueno.PREGUNTA_RE.search(texto or ""):
+        return texto
+    print("bloqueo sin pregunta: enviado como [aviso]; "
+          "termina con ¿…? si necesitas respuesta", file=sys.stderr)
+    return re.sub(r"^\[bloqueo\]", "[aviso] reclasificado: sin pregunta",
+                  texto or "", count=1, flags=re.I)
 
 
 def _escribir_hechos(root: str, change) -> None:
@@ -310,7 +352,7 @@ def enviar(root: str, clase: str, remitente: str, texto: str, *,
     Sin destinatario resoluble no descarta: va al asistente del dueño y el texto
     lo dice. Con `hecho`, el grupo del índice es (ticket, head, buzón): emisores
     distintos comparten un mensaje y un despertar dentro de la ventana de
-    `umbrales`; un head nuevo reemplaza la fila sin leer anterior. Un texto ya
+    `umbrales`; un head nuevo reemplaza la fila sin leer anterior solo dentro de la misma clase de hecho. Un texto ya
     enviado al grupo no se reenvía nunca: la ventana decide solo si los textos
     distintos se juntan. Si la fila ya fue leída, el hecho nuevo envía un mensaje
     nuevo que abre su propio grupo. Sin `hecho`, la clave sigue siendo
@@ -393,7 +435,7 @@ def enviar(root: str, clase: str, remitente: str, texto: str, *,
             viejas = [f for f in filas if f.get("objeto") == objeto
                       and f.get("buzon") in destinos and f.get("head") != head
                       and ((hecho is None and f.get("clase") == clave)
-                           or (hecho is not None and f.get("hecho")))]
+                           or (hecho is not None and f.get("clase") == clave))]
             for anterior in viejas:
                 reemplazar(root, anterior, mids[anterior["buzon"]])
             nuevas = [{"clase": clave, "objeto": objeto, "head": head,

@@ -359,10 +359,13 @@ class DPTest(unittest.TestCase):
         self.assertNotIn("lanzable: QQ-5", texto)
         self.assertNotIn("QQ-2", texto)  # depende de QQ-9 abierta
         self.assertNotIn("QQ-4", texto)  # choca con QQ-3 en curso
+        # AVISOS-SOLO-CON-ACCION: el lanzable va a su PM; al PO solo lo que
+        # pide decisión (aquí, los tickets sin archivos declarados).
+        self.assertTrue(any("lanzable: QQ-1" in m.text for m in self.no_leidos("PM-a")))
         po = self.no_leidos("PO")
         self.assertEqual(len(po), 1)
         self.assertIn("[oportunidades]", po[0].text)
-        self.assertIn("QQ-1", po[0].text)
+        self.assertIn("sin archivos declarados", po[0].text)
 
     def test_cli_check_muestra_diagnostico(self):
         inbox.send(self.root, "PM-a", "PO", '[aviso] uno', "2026-11-19 10:00 -0300")
@@ -428,6 +431,10 @@ class OportunidadesTest(unittest.TestCase):
 
     def no_leidos(self, pm):
         return [m for m in inbox.messages(self.root, pm) if m.unread]
+
+    def encargos_lanzables(self, pm="PM-a"):
+        # AVISOS-SOLO-CON-ACCION: «lanzable» y «ocioso» son dos hechos distintos.
+        return [m for m in self.no_leidos(pm) if "lanzable:" in m.text]
 
     def estado(self):
         with open(os.path.join(self.root, inbox.ESTADO_CHECK), encoding="utf-8") as f:
@@ -499,14 +506,16 @@ class OportunidadesTest(unittest.TestCase):
         self.assertNotIn("--integrado", texto)  # sin comando de cierre manual que citar
         self.assertNotIn("espera: QQ-7", texto)  # LINEA-QUIETA: bucle «reported hace» borrado
         self.assertIn("traba: QQ-8", texto)
+        self.assertTrue(any("lanzable: QQ-1" in m.text for m in self.no_leidos("PM-a")))
         po = self.no_leidos("PO")
         self.assertEqual(len(po), 1)
-        self.assertTrue(po[0].text.startswith("[oportunidades] (3):"))
-        for marca in ("lanzable: QQ-1", "traba: QQ-8"):
-            self.assertIn(marca, po[0].text)
+        self.assertTrue(po[0].text.startswith("[oportunidades] (2):"))
+        self.assertIn("traba: QQ-8", po[0].text)
         # DEPENDENCIA-DROPPED: QQ-D `dropped` ya no bloquea a QQ-8, que pasa a
         # competir por archivos; el aviso de traba de R2 se conserva igual.
+        # AVISOS-SOLO-CON-ACCION: el lanzable QQ-1 ya no va al PO (criterio 1).
         self.assertIn("sin archivos declarados: QQ-8", po[0].text)
+        self.assertNotIn("lanzable: QQ-1", po[0].text)
         self.assertEqual(len([f for f in flags if "[oportunidades]" in f]), 1)
 
     # candado 2: una lista igual no reenvia
@@ -515,9 +524,10 @@ class OportunidadesTest(unittest.TestCase):
         self.fila("QQ-1", estado="open 2026-11-19", dep="QQ-0")
         self.ticket("QQ-1", ["scripts/a.py"])
         self.diagnostico()
-        self.assertEqual(len(self.no_leidos("PO")), 1)
+        self.assertEqual(len(self.no_leidos("PO")), 0)
+        self.assertEqual(len(self.encargos_lanzables()), 1)
         _, flags = self.diagnostico()
-        self.assertEqual(len(self.no_leidos("PO")), 1)
+        self.assertEqual(len(self.encargos_lanzables()), 1)
         self.assertEqual([f for f in flags if "[oportunidades]" in f], [])
 
     # AVISO-ACCIONABLE: la lista que gana un ítem manda solo ese ítem.
@@ -529,12 +539,13 @@ class OportunidadesTest(unittest.TestCase):
         self.fila("QQ-2", estado="open 2026-11-19", dep="QQ-0")
         self.ticket("QQ-2", ["scripts/b.py"])
         self.diagnostico()
-        po = self.no_leidos("PO")
-        self.assertEqual(len(po), 2)
-        self.assertIn("lanzable: QQ-1", po[0].text)
-        self.assertNotIn("QQ-2", po[0].text)
-        self.assertIn("lanzable: QQ-2", po[1].text)
-        self.assertNotIn("lanzable: QQ-1", po[1].text)
+        self.assertEqual(self.no_leidos("PO"), [])
+        en_pm = self.encargos_lanzables()
+        self.assertEqual(len(en_pm), 2)
+        self.assertTrue(any("lanzable: QQ-1" in m.text and "QQ-2" not in m.text
+                            for m in en_pm))
+        self.assertTrue(any("lanzable: QQ-2" in m.text and "QQ-1" not in m.text
+                            for m in en_pm))
 
     # candado F1: dos barridos seguidos con la misma lista y minutos
     # distintos dejan UN solo mensaje (firma estable por clave, no por texto)
@@ -546,11 +557,11 @@ class OportunidadesTest(unittest.TestCase):
                   updated="2026-11-19 11:30 -0300")
         inbox.diagnostico(self.root, today=HOY, db_path=self.db)
         firma1 = self.estado()["oportunidades"]["firma"]
-        self.assertEqual(len(self.no_leidos("PO")), 1)
+        self.assertEqual(len(self.encargos_lanzables()), 1)
         mas_tarde = HOY + datetime.timedelta(minutes=5)
         _, flags = inbox.diagnostico(self.root, today=mas_tarde, db_path=self.db)
         self.assertEqual(self.estado()["oportunidades"]["firma"], firma1)
-        self.assertEqual(len(self.no_leidos("PO")), 1)
+        self.assertEqual(len(self.encargos_lanzables()), 1)
         self.assertEqual([f for f in flags if "[oportunidades]" in f], [])
 
     # F2: el item de PR registrado pide avisar a claude (el PO no mergea)

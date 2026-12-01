@@ -192,7 +192,7 @@ class EstadoPorRolTest(unittest.TestCase):
         firmas = pendientes.firmas_pendientes(str(self.root), HOY)
         self.assertEqual(len(firmas), 1)
         with patch.object(pr_watch, "oportunidades_lineas_quietas", return_value=([], [])):
-            items, _quietas, _flags = pendientes.oportunidades_items(
+            items, _quietas, _flags, _rutas = pendientes.oportunidades_items(
                 str(self.root), str(self.gestion), HOY, filas=[], lanz=[], estado={})
         self.assertEqual(items, [(firmas[0]["texto"], firmas[0]["etiqueta"])])
 
