@@ -407,9 +407,9 @@ def estado_derivado(ticket: str, gr: str, root: str | None = None, indice=None,
         declaradas = partes(gr, ticket)
         if puesto and len(entregas) >= (len(declaradas) or 1):
             return "closed"
-    if cierra_trailer.cerrado(ticket, gr, _ASCENDIENTES.get()):
+    if cierra_trailer.cerrado(ticket, gr, lector if lector is not None else _ASCENDIENTES.get()):
         return "closed"
-    if cierre_pr.cerrado(ticket, gr, _ASCENDIENTES.get()):
+    if cierre_pr.cerrado(ticket, gr, _ASCENDIENTES.get(), lector=lector):
         return "closed"
     # Gracia de migración: sin ningún recibo ni pedido vivo, un `closed` o
     # `reported` escrito no se deshace (sus recibos pudieron archivarse).

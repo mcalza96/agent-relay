@@ -559,8 +559,8 @@ def _tiene_demanda(gestion: str) -> bool:
     Misma evaluación que `lanzables`, sin el cupo: no lee filas crudas ni llama
     a `puede_lanzar` (CUPO-DEMANDA-REAL).
     """
-    from lanzables import _evaluar_sin_cupo  # perezoso: lanzables importa el núcleo
-    return any(f["motivo"] is None for f in _evaluar_sin_cupo(gestion))
+    from lanzables import _iter_sin_cupo  # perezoso: lanzables importa el núcleo
+    return any(f["motivo"] is None for f in _iter_sin_cupo(gestion))
 
 
 def puede_lanzar(gestion: str, *, tope=None, estado_pedido=None, vivo_para=None,
