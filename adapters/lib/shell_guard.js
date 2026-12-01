@@ -503,8 +503,8 @@ function poBuzon(root) {
   if (_poBuzon !== undefined) return _poBuzon;
   _poBuzon = null;
   try {
-    const roles = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "scripts", "roles.py");
-    const salida = execFileSync("python3", [roles, root || ""], { encoding: "utf8", timeout: 20000 }).trim();
+    const relay = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "scripts", "relay.py");
+    const salida = execFileSync("python3", [relay, "roles", root || ""], { encoding: "utf8", timeout: 20000 }).trim();
     if (salida) _poBuzon = salida;
   } catch {}
   return _poBuzon;
