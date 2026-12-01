@@ -74,6 +74,42 @@ def _decisiones_entrega(reporte: Path | None, shas: tuple = ()) -> tuple[str | N
     return contenido(decs[0]), True
 
 
+def _borrados_de_pr(project: str, main: str, head: str) -> list:
+    """Asserts que el diff neto merge-base..head borra, con la regla del gate.
+
+    Llama a `candados.removed_net` sobre la misma base que `runner._candados_borrados`;
+    no hay segundo cálculo. Si git o candados no pueden responder, no se afirma
+    ningún borrado (fail-closed): ni aviso nuevo ni encargo inventados.
+    """
+    import candados
+    try:
+        base = git(project, "merge-base", main, head)
+        return candados.removed_net(project, base, head)
+    except Exception:
+        return []
+
+
+def _parte_candados(pr: int, head: str, borrados: list) -> str:
+    """Parte ya armada del aviso de firma: resumen del gate y comando de un paso."""
+    import candados
+    return (f"candados: {candados.summary(borrados)}; "
+            f'aprobar --pr {pr} --sha {head} --candados-ok "<M-NNN>: <motivo>"')
+
+
+def _encargo_candados(entry: dict, data: dict, borrados: list) -> str:
+    """Encargo al PM para que pida la autorización antes de la firma."""
+    import candados
+    ticket = entry.get("ticket") or entry["id"]
+    head = data["pr_head"]
+    reemplazos = " ".join(f"--reemplazo {ruta}::{linea[:60]}"
+                          for _, ruta, linea in borrados)
+    comando = (f"python3 scripts/relay.py inbox send --pide candados-ok "
+               f"--ticket {ticket} --head {head} {reemplazos} "
+               f'"reemplazo declarado en el reporte de {ticket}"')
+    return (f"[encargo] PR #{data['pr']} borra {candados.summary(borrados)}; antes de firmar "
+            f"pide la autorización con: {comando}")
+
+
 def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     """El aviso «PR listo» lo emite registrar-pr, no el PM a mano (dueño 2026-11-13).
     TECNICA-DIRECTA (dueño 2026-11-23): `[encargo]` a los buzones de `politica`
@@ -81,6 +117,8 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     AVISOS-CORTOS: un mensaje por buzón que nombra todas las firmas; sin UI el PO
     recibe constancia solo si su buzón no tuvo el encargo. Ningún buzón literal.
     Mismo token que pr_watch (idempotente) para que el barrido no lo duplique.
+    FIRMA-CON-CANDADOS-OK: con borrados y sin --candados-ok, el aviso nombra el
+    resumen y el comando de firma, y el PM recibe un encargo por (PR, head).
     """
     import ruteo
     from barrido import linea_aviso_pr
@@ -104,6 +142,12 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
         alcance = f"(pedido {entry['id']},)"
     ui = _ui_de_pr(root, data["pr"])
     firmas = politica(entry["project"], ui=(ui is not False))
+    # Con motivo ya registrado no se pide nada: la autorización es citable.
+    borrados = ([] if (data.get("candados_ok") or "").strip()
+                else _borrados_de_pr(entry["project"], entry.get("base") or "",
+                                     data["pr_head"]))
+    parte_candados = (_parte_candados(data["pr"], data["pr_head"], borrados)
+                      if borrados else None)
     buzones = {"po": roles.po(root), "tecnica": roles.tecnica(root)}
     por_buzon: dict[str, list[str]] = {}
     for firma in firmas:
@@ -113,11 +157,19 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
         etiqueta, marca = "[encargo] ", " {clase:firma}"  # la marca la agrega ruteo.enviar
         enviado = ruteo.enviar(root, "firma", "registrar-pr", etiqueta + linea_aviso_pr(
             entry, data, firmas=pedidas, reporte=reporte, decisiones=decisiones,
-            atrasada=None, token=token, alcance=alcance, margen=len(etiqueta) + len(marca)),
+            atrasada=None, token=token, alcance=alcance, margen=len(etiqueta) + len(marca),
+            candados=parte_candados),
             ticket=entry["id"], pr=data["pr"], pm=buzon,
             objeto=f"{data['pr_repo']}#{data['pr']}", head=data["pr_head"])
         if mid is None:
             mid = enviado
+    if borrados:
+        # CLASE-tecnico enruta al PM del pedido; (objeto, head) deja un solo
+        # encargo por PR/head, aunque se re-registre el mismo head.
+        ruteo.enviar(root, "tecnico", "registrar-pr",
+                     _encargo_candados(entry, data, borrados),
+                     ticket=entry["id"], pr=data["pr"], pm=entry.get("pm"),
+                     objeto=f"{data['pr_repo']}#{data['pr']}", head=data["pr_head"])
     if ui is False:
         # Sin UI el PO no firma ni revisa preview: solo constancia. Etiqueta
         # [aviso] (informativa, no un encargo): [estado] no existe en
