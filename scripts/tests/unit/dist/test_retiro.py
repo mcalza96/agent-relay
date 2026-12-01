@@ -145,6 +145,33 @@ class CasosReales(unittest.TestCase):
         self.assertEqual(p.ediciones, [])
         self.assertEqual(p.codigo, 0)
 
+    def test_x1_no_reescribe_importador_de_clave_en_a(self):
+        # B1: `harness`, `harness_evidencia` y `procesos` siguen en la raíz con
+        # su nombre (estado `a`). Aunque estén en la tabla, no son destino del
+        # retiro: X1 no debe reescribir sus importadores hacia `harness.*`.
+        tabla = {**TABLA,
+                 "harness": ("harness", "__init__"),
+                 "harness_evidencia": ("harness", "evidence"),
+                 "procesos": ("harness", "processes")}
+        textos = {**arbol(),
+                  "scripts/harness.py": "X = 1\n",
+                  "scripts/harness_evidencia.py": "X = 1\n",
+                  "scripts/procesos.py": "X = 1\n",
+                  "scripts/cliente.py": ("import procesos\n"
+                                         "import harness_evidencia\n"
+                                         "import harness\n"
+                                         "import gate_cola\n")}
+        p = plan(textos, tabla=tabla)
+        cliente = p.textos["scripts/cliente.py"]
+        self.assertIn("import procesos\n", cliente)
+        self.assertIn("import harness_evidencia\n", cliente)
+        self.assertIn("import harness\n", cliente)
+        self.assertIn("import gate.queue as gate_cola", cliente)
+        self.assertEqual(
+            [e.despues for e in reglas(p, "X1") if "harness" in e.despues], [],
+            "X1 no toca claves en estado a")
+        self.assertNotIn("scripts/harness.py", p.borrados)
+
     def test_retirar_en_manifiesto_mover_deja_el_paquete_sin_puente(self):
         m = mover()
         decisiones = m.Decisiones({"paquete": "gate", "ticket": "T", "retirar": True})
@@ -205,6 +232,97 @@ class MatrizAB(unittest.TestCase):
         self.assertIn('N = "gate/queue.py"', resultado)
         self.assertIn('F = "scripts/gate/queue.py"', resultado)
         self.assertIn('O = "mi_gate_cola"', resultado)
+
+
+class DwImports(unittest.TestCase):
+    """B3 y `from dw.X`: reescritura en la misma línea, sin PENDIENTE ajeno."""
+
+    def test_from_dw_varios_nombres_con_uno_en_el_plan(self):
+        textos = {**arbol(), "scripts/cliente.py": "from dw import nucleo, estado\n"}
+        p = plan(textos)
+        self.assertEqual(len(p.textos["scripts/cliente.py"].splitlines()), 1)
+        self.assertIn("from worktree import state as nucleo",
+                      p.textos["scripts/cliente.py"])
+        self.assertIn("from dw import estado", p.textos["scripts/cliente.py"])
+        self.assertEqual(pendientes(p, "X1"), [])
+
+    def test_from_dw_nucleo_con_worktree_en_el_plan(self):
+        textos = {**arbol(), "scripts/cliente.py": "from dw.nucleo import x\n"}
+        p = mover().plan_retiro(textos, "worktree", tabla=TABLA,
+                                launchers=(), entradas=ENTRADAS)
+        self.assertEqual([e.despues for e in reglas(p, "X1")], ["worktree.state"])
+        self.assertIn("from worktree.state import x", p.textos["scripts/cliente.py"])
+        self.assertEqual(len(p.textos["scripts/cliente.py"].splitlines()), 1)
+        self.assertEqual(pendientes(p, "X1"), [])
+
+    def test_from_dw_nucleo_ajeno_al_paquete_no_se_toca(self):
+        textos = {**arbol(), "scripts/cliente.py": "from dw.nucleo import x\n"}
+        p = mover().plan_retiro(textos, "board", tabla=TABLA,
+                                launchers=(), entradas=ENTRADAS)
+        self.assertEqual(reglas(p, "X1"), [])
+        self.assertEqual(p.textos["scripts/cliente.py"], "from dw.nucleo import x\n")
+        self.assertEqual(pendientes(p, "X1"), [])
+
+
+class EntradasFijas(unittest.TestCase):
+    """X4: la ruta de `LAUNCHERS ∪ ENTRADAS` queda, la de un puente se reescribe."""
+
+    def test_x4_no_reescribe_la_ruta_de_una_entrada_fija(self):
+        m = mover()
+        tabla = {**TABLA, "relay": ("cli", "relay"), "wake": ("cli", "wake")}
+        textos = {**arbol(),
+                  "scripts/relay.py": PUENTE,
+                  "scripts/cli/relay.py": "X = 1\n",
+                  "scripts/wake.py": PUENTE,
+                  "scripts/cli/wake.py": "X = 1\n",
+                  "scripts/core/consumer.py":
+                      'R = _paths.ruta_vieja("relay")\n'
+                      'W = _paths.ruta_vieja("wake")\n'}
+        p = m.plan_retiro(textos, None, tabla=tabla,
+                          launchers=("relay",), entradas=("focus",))
+        self.assertEqual([e.despues for e in reglas(p, "X4")],
+                         ['_paths.ruta_nueva("wake")'])
+        self.assertIn('_paths.ruta_vieja("relay")', p.textos["scripts/core/consumer.py"])
+        self.assertIn('_paths.ruta_nueva("wake")', p.textos["scripts/core/consumer.py"])
+
+
+class M92265(unittest.TestCase):
+    """M-92265: un atributo no es un módulo; un archivo vivo no es un puente."""
+
+    def test_x2_no_reescribe_el_caso_real_de_gestion_gate(self):
+        # `patch("gestion.gate")` parchea el ATRIBUTO `gate` de la entrada fija
+        # `gestion`, que sobrevive. No es un import ni un módulo retirado.
+        tabla = {**TABLA, "gestion": ("core", "config")}
+        textos = {**arbol(),
+                  "scripts/gestion.py": PUENTE,
+                  "scripts/core/config.py": "def gate(): return 'real'\n",
+                  "scripts/tests/test_atributo.py":
+                      'with patch("gestion.gate", return_value="x"): pass\n'}
+        p = plan(textos, tabla=tabla, entradas=("focus", "gestion"))
+        self.assertEqual(reglas(p, "X2"), [])
+        self.assertIn('patch("gestion.gate"', p.textos["scripts/tests/test_atributo.py"])
+
+    def test_x2_no_reescribe_el_atributo_de_patch_object(self):
+        textos = {**arbol(), "scripts/tests/test_atributo.py":
+                  'with patch.object(modulo, "gate_cola", return_value=1): pass\n'
+                  'with mock.patch("gate_cola.X") as m: pass\n'}
+        p = plan(textos)
+        resultado = p.textos["scripts/tests/test_atributo.py"]
+        self.assertIn('patch.object(modulo, "gate_cola"', resultado)
+        self.assertEqual([e.despues for e in reglas(p, "X2")], ['"gate.queue.X"'])
+
+    def test_x8_no_toca_una_ruta_relativa_de_adapter_que_sigue_existiendo(self):
+        # `lanzar.py` es un puente borrado en `scripts/`, pero el mismo nombre
+        # en `adapters/opencode/` sigue vivo: X8 no debe reescribir la cadena.
+        # Las rutas se arman para que el codemod no reescriba la propia fixture.
+        tabla = {**TABLA, "lanzar": ("launcher", "launch")}
+        textos = {**arbol(),
+                  "scripts/" + "lanzar" + ".py": PUENTE,
+                  "scripts/launcher/" + "launch" + ".py": "X = 1\n",
+                  "adapters/opencode/" + "lanzar" + ".py": "ADAPTER = 1\n",
+                  "scripts/cliente.py": 'R = RAIZ / "lanzar.py"\n'}
+        p = plan(textos, tabla=tabla)
+        self.assertIn('"lanzar.py"', p.textos["scripts/cliente.py"])
 
 
 class Invariantes(unittest.TestCase):
