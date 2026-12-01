@@ -68,9 +68,9 @@ class CargaEnFondoTest(unittest.TestCase):
     def test_fila_de_hace_cinco_horas_sale_como_historia_y_la_carga_es_la_real(self):
         self.escribe_fila_vieja(5 * 3600)
         texto = self.texto_ahora()
-        self.assertIn("en vivo 6,7", texto)
-        self.assertIn("carga 22,2 (hist 14:56)", texto)  # hora de la fila
-        self.assertNotIn("carga 22,2 ·", texto)          # nunca como actual
+        self.assertIn("carga 6,7", texto)                # la medida gana al registro
+        self.assertNotIn("hist", texto)                  # sin marca de historia
+        self.assertNotIn("22,2", texto)                  # la fila vieja no se muestra
         estado = pulso.Pulso(self.gestion, ahora=AHORA)
         estado.foto()
         fila = estado.ultima_carga()
@@ -79,12 +79,12 @@ class CargaEnFondoTest(unittest.TestCase):
 
     def test_sin_registro_la_carga_es_la_real(self):
         texto = self.texto_ahora()
-        self.assertIn("carga CIEGO:carga", texto)
-        self.assertIn("en vivo 6,7", texto)
+        self.assertIn("carga 6,7", texto)                # medido al pintar
+        self.assertNotIn("hist", texto)
         foto = panel.Panel(self.gestion, ahora=AHORA).refresco()
-        vivo = foto["ahora"]["carga"]["en_vivo"]
-        self.assertEqual(vivo["carga_1m"], CARGA_REAL)
-        self.assertEqual(vivo["mem_total_mb"], 16000.0)
+        actual = foto["ahora"]["carga"]
+        self.assertEqual(actual["carga_1m"], CARGA_REAL)
+        self.assertNotIn("en_vivo", actual)              # un solo valor, sin dos caminos
 
     def test_ni_el_fondo_ni_el_tick_escriben_carga(self):
         def llama_registrar(archivo):

@@ -20,7 +20,7 @@ class AnchoTest(Base):
         """Rojo sin el fix: los valores de ahora estaban en «hoy» y «1h» decía «—»."""
         self.fixtures()
         ahora = panel._ahora(self.foto())[0]
-        self.assertIn("AHORA  vivos 2 · suites 1 · carga 5,5", ahora)
+        self.assertIn("AHORA  vivos 2", ahora)
         filas = panel._bloque_devs(self.foto())
         self.assertFalse(any("—" in fila for fila in filas), filas)
 
@@ -36,14 +36,15 @@ class AnchoTest(Base):
         self.assertEqual(len(fila), 1, filas)
         self.assertRegex(fila[0], r"^modelo-tres\s+3\s")
 
-    def test_sin_productor_dice_ciego_en_ahora_y_no_guion(self):
-        """Alcance 3: sin fila de carga, CIEGO; nunca «—» ni un cero inventado."""
+    def test_sin_registro_la_medicion_en_vivo_llena_ahora(self):
+        """Sin registro de carga manda la medición al pintar, nunca «—» ni CIEGO."""
         self.fixtures()
         os.remove(registros.ruta(self.gestion, "carga"))
         ahora = panel._ahora(self.foto())[0]
         self.assertIn("vivos 2", ahora)
-        self.assertIn("suites CIEGO:carga", ahora)
-        self.assertIn("carga CIEGO:carga", ahora)
+        self.assertIn("suites 0", ahora)   # medido al pintar: 0, no un CIEGO heredado
+        self.assertNotIn("CIEGO", ahora)
+        self.assertNotIn("hist", ahora)
         self.assertNotIn("—", ahora)
         self.assertFalse(any("—" in f for f in panel._bloque_devs(self.foto())))
 

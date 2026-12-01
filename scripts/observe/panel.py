@@ -88,6 +88,28 @@ def _fijar_reloj(estado, ahora) -> None:
     estado.hoy_ts = momento.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     estado.un_hora_ts = (momento - datetime.timedelta(hours=1)).timestamp()
 
+def _ahora_en_vivo(foto: dict, gestion: str) -> None:
+    """Mide vivos, suites y carga al pintar; el registro es solo respaldo."""
+    actual = foto["ahora"]["carga"]
+    root = os.path.join(gestion, "inbox")
+    medido = carga.maquina()
+    if medido.get("carga_1m") is not None:
+        actual["carga_1m"] = medido["carga_1m"]
+        actual.pop("hora", None)   # sin medición válida no hay marca de historia
+    vivos, turnos = carga.devs(root), carga.suites(root)
+    if vivos is not None:
+        actual["devs"] = vivos
+    if turnos is not None:
+        actual["suites"] = turnos
+
+def _muestrear_tokens(gestion: str, ahora=None) -> None:
+    """El panel es el reloj de los tokens de PO/PM; sin fondo ni bucle nuevo."""
+    import observa_devs
+    try:
+        observa_devs.muestrear_tokens(gestion, ahora=ahora)
+    except (Exception, SystemExit):
+        pass  # best-effort: la vista nunca se cae por muestrear
+
 class Panel:
     """Estado del refresco: un `Pulso`, un contador de bytes y su CPU."""
 
@@ -114,7 +136,8 @@ class Panel:
         razones = self.estado.razones(foto)
         if razones: foto["razones"] = razones
         # La carga de ahora se mide al mostrar, nunca se lee del registro.
-        foto["ahora"]["carga"]["en_vivo"] = carga.maquina()
+        _ahora_en_vivo(foto, self.gestion)
+        _muestrear_tokens(self.gestion, self.estado.ahora)
         cpu = round(_cpu_ms() - cpu_antes, 3)
         self.factor = pulso.factor_de_tope(foto)   # tope relativo: intervalo x2
         if self.medir: pulso.anotar_pintada(self.gestion, t0)
@@ -157,6 +180,7 @@ class PanelMaquina:
         detalles = []
         for nombre, gestion, estado in self.pulsos:
             foto = estado.foto()
+            _muestrear_tokens(gestion)
             foto["relojes"] = estado.relojes()
             razones = estado.razones(foto)
             if razones: foto["razones"] = razones
