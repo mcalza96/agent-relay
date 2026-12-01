@@ -386,7 +386,7 @@ def _rotar_si_corresponde(root: str, buzon: str, sid: str, cache: int, lector) -
     import subprocess
     import sys
 
-    import harness as puerto
+    from core import adapters_dir
     import pm_sessions
     import proyectos
 
@@ -398,7 +398,7 @@ def _rotar_si_corresponde(root: str, buzon: str, sid: str, cache: int, lector) -
     nombre = pm_sessions.registry(root).get(buzon, {}).get("harness")
     if not repo or not nombre:
         return False
-    wake = os.path.join(puerto._dir_adapters(), nombre, "wake.py")
+    wake = os.path.join(adapters_dir.dir_adapters(), nombre, "wake.py")
     if not os.path.isfile(wake):
         return False
 
