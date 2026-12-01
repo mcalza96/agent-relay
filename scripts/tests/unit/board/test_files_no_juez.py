@@ -20,7 +20,7 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-import lanzables  # noqa: E402
+import board.launchable as lanzables  # noqa: E402
 from unit.board import test_solape_a_la_linea as base  # noqa: E402
 
 REGISTRO = os.path.join(HERE, "../../..", "worktree/register.py")

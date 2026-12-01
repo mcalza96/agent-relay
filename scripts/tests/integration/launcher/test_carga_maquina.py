@@ -27,9 +27,9 @@ from worktree_fixture import lento  # noqa: E402
 # try_launch_one ni propio) y lo hereda todo el proceso. El adapter ya no
 # inyecta PROPIO desde R1: `propio()` lee la config al usarla. El path del
 # adapter se antepone despues, para carga/inbox/arbol_real como antes.
-import lanzar  # noqa: E402
-import carga  # noqa: E402
-import inbox  # noqa: E402
+import launcher.launch as lanzar  # noqa: E402
+import launcher.load as carga  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
 import arbol_real  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
@@ -128,7 +128,7 @@ class FuenteLimpiaTest(unittest.TestCase):
     def test_nucleo_nuevo_sin_nombres_de_harness(self):
         ruta = script("carga")
         self.assertEqual([v for v in arbol_real.violaciones_reales()
-                          if v[0] == "R2" and v[1] == "scripts/carga.py"], [])
+                          if v[0] == "R2" and v[1] == "scripts/launcher/load.py"], [])
         with open(ruta, encoding="utf-8") as f:
             self.assertNotIn("codex", f.read().lower())
 

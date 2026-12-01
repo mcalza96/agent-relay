@@ -27,12 +27,12 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import barrido  # noqa: E402
-import frontera  # noqa: E402
-import gate_cola  # noqa: E402
-import inbox  # noqa: E402
-import lanzar  # noqa: E402  (precarga: el tripwire no debe confundir import)
-import wake_nucleo  # noqa: E402
+import sweep.sweep as barrido  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import launcher.launch as lanzar  # noqa: E402  (precarga: el tripwire no debe confundir import)
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
 
 AHORA = datetime.datetime(2026, 11, 25, 10, 0, tzinfo=datetime.timezone.utc)
 

@@ -39,8 +39,8 @@ SCRIPTS = os.path.abspath(os.path.join(HERE, ".."))
 # `import lanzar` daría el adapter (sin MAX_GLOBAL, _puerto_lecturas ni
 # try_launch_one) y lo heredaría todo el proceso. El adapter ya no inyecta
 # nada en el núcleo desde R1; el path del adapter se antepone después.
-import lanzar  # noqa: E402
-import wake_nucleo  # noqa: E402
+import launcher.launch as lanzar  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
 
 ADAPTER = os.path.normpath(os.path.join(HERE, "../../adapters/opencode/lanzar.py"))
 

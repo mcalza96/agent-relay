@@ -21,8 +21,8 @@ from unittest import mock
 HERE = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 SCRIPTS = Path(HERE).parents[0]
 
-import gate_cola  # noqa: E402
-import umbrales  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 HEAD_A = "a" * 40

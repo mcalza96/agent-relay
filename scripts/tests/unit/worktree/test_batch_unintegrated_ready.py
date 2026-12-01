@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dw import nucleo
+from worktree import state as nucleo
 from worktree import batch
 
 AHORA = 1_000_000.0
@@ -33,8 +33,8 @@ class BatchUnintegratedReadyTest(unittest.TestCase):
                  "lote": {"lineas": 10}} for i in (1, 2)]
 
     def _exigir(self, pedidos):
-        with patch("dw.lineas.line_requests", return_value=pedidos), \
-             patch("dw.lineas.line", return_value={}):
+        with patch("worktree.lines.line_requests", return_value=pedidos), \
+             patch("worktree.lines.line", return_value={}):
             batch.exigir_listo(self.root, {"project": "/app"}, LOTE, ahora=AHORA)
 
     def test_unintegrated_orders_after_50_minutes_are_ready(self):

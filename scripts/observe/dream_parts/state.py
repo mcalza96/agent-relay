@@ -8,9 +8,9 @@ from __future__ import annotations
 import datetime
 import json
 import os
-import observa as observa_mod
-import registros
-from firmas import _filas_jsonl
+import observe.observe as observa_mod
+import core.records as registros
+from core.signatures import _filas_jsonl
 
 
 DIR = ".sesiones"

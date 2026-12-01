@@ -13,13 +13,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parents[3]
-import barrido  # noqa: E402
-import inbox  # noqa: E402
-import lanzables  # noqa: E402
-import motor  # noqa: E402
-import preview_process  # noqa: E402
+import sweep.sweep as barrido  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import board.launchable as lanzables  # noqa: E402
+import worktree.engine as motor  # noqa: E402
+import worktree.preview_process as preview_process  # noqa: E402
 from messaging import opportunities  # noqa: E402 -- dueño de _linea_en_main tras R6
-from dw import lineas as dw_lineas, nucleo  # noqa: E402
+from worktree import lines as dw_lineas; from worktree import state as nucleo  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 
@@ -97,7 +97,7 @@ class LineaDerivadaTest(unittest.TestCase):
                      "id": "ped", "project": "/fake", "linea": "x", "pm": "PM-a"}), \
                  patch.object(nucleo, "_commit", side_effect=lambda p, v: v), \
                  patch.object(nucleo, "_ancestor", return_value=True), \
-                 patch("dw.motor_integrar.aplica", return_value=False), \
+                 patch("worktree.engine_integrate.aplica", return_value=False), \
                  patch.object(dw_lineas, "close_line") as cerrar:
                 motor.avanzar(str(self.root))
             return cerrar

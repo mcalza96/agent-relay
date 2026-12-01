@@ -8,7 +8,7 @@ formato sin lanzar procesos ni encolar nada.
 import unittest
 
 from core import paths
-from dw import contrato
+from core import receipt_contract as contrato
 
 REPO = str(paths.REPO)
 

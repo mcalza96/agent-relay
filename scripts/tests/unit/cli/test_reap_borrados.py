@@ -15,10 +15,10 @@ from unittest import mock
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPTS = os.path.join(HERE, "..")
 ADAPTERS = os.path.join(HERE, "../../adapters")
-import inbox  # noqa: E402
-import umbrales  # noqa: E402
-import vigilar  # noqa: E402
-import wake  # noqa: E402  (find_all_sessions: no es vigilancia)
+import messaging.mailbox as inbox  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
+import sweep.watch as vigilar  # noqa: E402
+import cli.wake as wake  # noqa: E402  (find_all_sessions: no es vigilancia)
 
 
 def _cargar_ficticio():

@@ -44,7 +44,7 @@ import sys
 import tempfile
 import time
 
-from dw import nucleo as dev_worktree
+from worktree import state as dev_worktree
 
 CLIENT = re.compile(r"\(\d+\)|\[local\]")
 OLDER_POR_DEFECTO = 24.0  # el `--older-than` de siempre; lo reusa el barrido del núcleo
@@ -144,14 +144,14 @@ def dev_huerfano(meta: dict) -> tuple[bool, str, bool]:
     pid = meta.get("id")
     if not root or not pid or not os.path.isdir(root):
         return False, "entrega aislada pendiente de cierre verificado", False
-    import dw.nucleo
-    import inbox
-    import wake_nucleo
+    from worktree import state as _nucleo
+    import messaging.mailbox as inbox
+    import wakeup.wake_loop as wake_nucleo
     ilegibles = []
-    estados = {rid: d.get("status") for rid, d, _ in dw.nucleo.recibos(root, ilegibles)}
+    estados = {rid: d.get("status") for rid, d, _ in _nucleo.recibos(root, ilegibles)}
     if pid in estados or pid in {os.path.basename(p)[:-len(".delivery")] for p in ilegibles}:
         estado = estados.get(pid, "ilegible")
-        retirable = estado in dw.nucleo.FINAL or estado == "sin_entrega"
+        retirable = estado in _nucleo.FINAL or estado == "sin_entrega"
         return retirable, f"entrega {estado} sin integrar", True
     entry = next((e for e in inbox.launch_records(root) if e.get("id") == pid), None)
     if entry is None:
@@ -204,7 +204,7 @@ def reap(repo: str, base: str, busy: set[str], older: float, now: float | None =
         # con recibo se lleva por delante su rama `dev/*` con `cierre.retirar_restos`.
         r = None
         if retirable and not dry and con_recibo:
-            from dw import cierre
+            from worktree import close as cierre
             rama = meta.get("branch")
             tip = None
             if rama:

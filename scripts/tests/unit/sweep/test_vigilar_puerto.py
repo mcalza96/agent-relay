@@ -17,9 +17,9 @@ HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 SCRIPTS = os.path.join(HERE, "..")
 ADAPTERS = os.path.join(HERE, "../../adapters")
 import harness as puerto  # noqa: E402
-import inbox  # noqa: E402
-import umbrales  # noqa: E402
-import vigilar  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
+import sweep.watch as vigilar  # noqa: E402
 from doble_ficticio import con_controles
 
 

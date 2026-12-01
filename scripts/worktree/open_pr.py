@@ -9,9 +9,9 @@ from __future__ import annotations
 from core import main as refmain
 import re
 
-import pr_watch
+import worktree.pr_watch as pr_watch
 
-from dw import lineas, nucleo, transicion
+from worktree import lines as lineas; from worktree import state as nucleo; from worktree import transition as transicion
 
 _NUMERO = re.compile(r"/pull/(\d+)\s*$")
 
@@ -86,7 +86,7 @@ def otras_del_ticket(root: str, request_id: str, sha: str, pulls: list[dict]):
     no se puede leer se marca `_ILEGIBLE`. La lista de `pulls` ya viene de
     `_de_la_rama`: aquí no se vuelve a consultar GitHub.
     """
-    import inbox  # como en entrega._superseder_entregas_anteriores
+    import messaging.mailbox as inbox  # como en entrega._superseder_entregas_anteriores
     lanzamientos = {e["id"]: e for e in inbox.launch_records(root) if e.get("id")}
     por_id = {pid: e["ticket"] for pid, e in lanzamientos.items() if e.get("ticket")}
     ilegibles = []
@@ -123,7 +123,7 @@ def otras_del_ticket(root: str, request_id: str, sha: str, pulls: list[dict]):
 def exigir_unica(root: str, request_id: str, sha: str, pulls: list[dict],
                  *, propia: int | None = None) -> None:
     """Retira la PR del intento vencido; con pedido vivo o duda, rechaza sin crear."""
-    import inbox  # mismo lector que `otras_del_ticket`, sin `_entry` ni red
+    import messaging.mailbox as inbox  # mismo lector que `otras_del_ticket`, sin `_entry` ni red
     lanz = {e.get("id"): e for e in inbox.launch_records(root) if e.get("id")}
     propios = next((d for pid, d, _ in nucleo.recibos(root) if pid == request_id), {})
     entrada = lanz.get(request_id, {})

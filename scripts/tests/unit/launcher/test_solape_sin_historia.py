@@ -14,10 +14,10 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import inbox  # noqa: E402
-import lanzar  # noqa: E402
-import lanzables  # noqa: E402
-import pr_watch  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import launcher.launch as lanzar  # noqa: E402
+import board.launchable as lanzables  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
 HOY = datetime.datetime(2026, 11, 24, 12, 0, tzinfo=TZ)

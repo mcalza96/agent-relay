@@ -32,8 +32,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import tests  # noqa: E402,F401 — activa el guard de protocolo y el aislamiento
-from dw import aprobaciones  # noqa: E402
-from dw import cierre as dw_cierre  # noqa: E402
+from worktree import approvals as aprobaciones  # noqa: E402
+from worktree import close as dw_cierre  # noqa: E402
 import harness as puerto  # noqa: E402
 
 CANDADO_GLOBAL = True
@@ -289,7 +289,7 @@ class CandadosOkFirmaTest(unittest.TestCase):
 
 class RegistroClaudeTest(unittest.TestCase):
     def test_el_mismo_registrar_sirve_para_el_buzon_claude(self):
-        import despertar
+        import wakeup.wake as despertar
         with tempfile.TemporaryDirectory() as tmp:
             entrada = despertar.registrar_sesion(tmp, "claude", "claude", "ses-x")
         self.assertEqual(entrada, {"harness": "claude", "id": "ses-x"})

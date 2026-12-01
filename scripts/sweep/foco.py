@@ -10,8 +10,8 @@ import hashlib
 import json
 import os
 
-import gestion
-import ruteo
+import core.config as gestion
+import messaging.routing as ruteo
 
 
 FOCO_HUELLA = ".foco-coherente.json"
@@ -31,7 +31,7 @@ def foco_coherente(repo: str, root: str, *, enviar=None, archivar=None, checar=N
     if gestion.en_suite() and (archivar is None or checar is None):
         return []  # la suite nunca escribe la gestión real
     try:
-        import focus
+        import board.focus as focus
         movidos = (archivar or focus.archivar)(foco)
         flags = (checar or (lambda carpeta: focus.check_dir(carpeta, 60, 12000)))(foco)
     except Exception as exc:

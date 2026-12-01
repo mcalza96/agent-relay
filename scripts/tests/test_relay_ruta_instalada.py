@@ -12,8 +12,8 @@ from pathlib import Path
 from unittest import mock
 
 import install
-import proyectos
-import relay
+import core.projects as proyectos
+import cli.relay as relay
 from core import paths
 
 
@@ -22,8 +22,8 @@ class RelayRutaInstaladaTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         raiz = Path(self.tmp.name)
         self.base = raiz / "casa"
-        self.instantanea = self.base / "skill" / "2a7c6a220475" / "scripts" / "relay.py"
-        self.instalada = raiz / "skills" / "scrum-kanban-agents" / "scripts" / "relay.py"
+        self.instantanea = self.base / "skill" / "2a7c6a220475" / "scripts/cli/relay.py"
+        self.instalada = raiz / "skills" / "scrum-kanban-agents" / "scripts/cli/relay.py"
         for archivo in (self.instantanea, self.instalada):
             archivo.parent.mkdir(parents=True)
             archivo.write_text("")
@@ -47,7 +47,7 @@ class RelayRutaInstaladaTest(unittest.TestCase):
             self.assertEqual(relay.invoca_consumidor("lanzar")[1], str(self.instalada))
 
     def test_fuera_de_instantanea_queda_igual(self):
-        checkout = Path(self.tmp.name) / "repo" / "scripts" / "relay.py"
+        checkout = Path(self.tmp.name) / "repo" / "scripts/cli/relay.py"
         a, b, c = self._con(checkout, self.instalada.parent.parent)
         with a, b, c:
             self.assertEqual(relay.ruta(), checkout)

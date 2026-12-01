@@ -13,16 +13,16 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from dw import cierre as dw_cierre, entrega as dw_entrega, gate as dw_gate, lineas as dw_lineas, nucleo as dw_nucleo, preview as dw_preview, registro as dw_registro
+from worktree import close as dw_cierre; from worktree import delivery as dw_entrega; from gate import runner as dw_gate; from worktree import lines as dw_lineas; from worktree import state as dw_nucleo; from worktree import preview as dw_preview; from worktree import register as dw_registro
 import _junit_falso  # JUnit mínimo de los gates falsos (JUNIT-OBLIGATORIO)
-import gate_cola  # noqa: E402
-import dev_worktree as dw
-import gate_cola
+import gate.queue as gate_cola  # noqa: E402
+import cli.dev_worktree as dw
+import gate.queue as gate_cola
 import install
-import inbox
+import messaging.mailbox as inbox
 import harness
-import pr_watch
-import wake_nucleo
+import worktree.pr_watch as pr_watch
+import wakeup.wake_loop as wake_nucleo
 import worktree_fixture
 import repo_base
 
@@ -205,7 +205,7 @@ class DevWorktreeFixture:
         self.gh_mock = _parchear(self, patch.object(pr_watch, '_gh', side_effect=self.gh))
         # MERGE-PRECHECK-FUERA-DE-FILA: el precheck consulta la PR con `gh`; estos
         # dobles llevan guion de llamadas. Sus candados están en su propio archivo.
-        _parchear(self, patch('dw.merge_previo.prechequear', return_value=None))
+        _parchear(self, patch("worktree.merge_precheck.prechequear", return_value=None))
         # GATE-PROCESO-POR-PEDIDO: el gate corre en un hijo, pero estos dobles
         # viven en este proceso; se dobla el lanzador y se desactiva el disparo
         # al encolar para que ningún hilo de fondo drene antes del test.
@@ -648,7 +648,7 @@ class DevWorktreeHelpers:
     def listener(self, cwd, marca="next dev fixture"):
         import socket
         import time
-        import preview_process
+        import worktree.preview_process as preview_process
         with socket.socket() as sock:
             sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
         proc=subprocess.Popen(['node','-e',f"/* {marca} */ require('http').createServer((q,r)=>r.end('ok')).listen({port},'127.0.0.1')"],

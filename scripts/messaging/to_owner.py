@@ -13,9 +13,9 @@ from __future__ import annotations
 import os
 import re
 
-import gestion
-import roles
-import umbrales
+import core.config as gestion
+import core.roles as roles
+import core.thresholds as umbrales
 from core.records import FINAL as RECIBO_FINAL, recibos as leer_recibos  # CORTE-CAPAS-MAILBOX
 from messaging import resuelto  # AVISO-OBSOLETO-SE-CIERRA: módulo nuevo del paquete
 
@@ -55,7 +55,7 @@ def exigente(m, root: str, pm: str, mergeadas: set[int],
     [decisión-dueño] solo de un PM (la del asistente es respuesta ya dada,
     regresión #797); [encargo]/[decisión] con pregunta del asistente a un PM.
     """
-    import inbox  # diferido: inbox importa este módulo
+    import messaging.mailbox as inbox  # diferido: inbox importa este módulo
     if m.sender in inbox.SISTEMA or cita_pr_mergeada(m.text, mergeadas):
         return False
     et = etiqueta(m)
@@ -204,7 +204,7 @@ def preguntas_pendientes(root: str, corte) -> list:
     [decisión-dueño], de cualquier remitente fuera del sistema. Solo
     desde el corte.
     """
-    import inbox  # diferido: inbox importa este módulo
+    import messaging.mailbox as inbox  # diferido: inbox importa este módulo
     todas = [(pm, m) for pm in inbox.mailboxes(root)
              for m in inbox.messages(root, pm)]
     orden = {(pm, m.id): i for i, (pm, m) in enumerate(todas)}
@@ -229,7 +229,7 @@ def preguntas_pendientes(root: str, corte) -> list:
 
 def _ya_enviado(root: str, asis: str, pm: str, m, marca: str) -> bool:
     """El aviso del asistente con `marca` para este par buzón+ID ya se envió."""
-    import inbox  # diferido: inbox importa este módulo
+    import messaging.mailbox as inbox  # diferido: inbox importa este módulo
     pat = re.compile(r"\b" + re.escape(pm) + r"\s+" + re.escape(m.id) + r"\b")
     return any(x.sender == "check" and marca in x.text and pat.search(x.text)
                for x in inbox.messages(root, asis))
@@ -255,8 +255,8 @@ def escala(root: str, pendientes: list, today, asis: str,
     """ESCALA-DUENO: pendientes pasados dp_po_tecnica_min sin respuesta van al
     asistente en UN solo resumen por corrida, con la lista (sin duplicar:
     cada par buzón+ID ya avisado no se reenvía)."""
-    import inbox  # diferido: inbox importa este módulo
-    import ruteo
+    import messaging.mailbox as inbox  # diferido: inbox importa este módulo
+    import messaging.routing as ruteo
     lineas, flags, nuevos = [], [], []
     umbral = inbox.umbrales.leer(root).get("dp_po_tecnica_min", 60)
     # AVISO-OBSOLETO-SE-CIERRA: un hecho ya resuelto no se escala; su original
@@ -298,8 +298,8 @@ def alarma(root: str, corte, today, asis: str,
     """ALARMA: [al-dueño] sin [decisión-dueño] que cite su M-NNN pasado
     al_dueno_min (10): UN aviso por corrida al asistente, con la lista
     (uno solo por mensaje)."""
-    import inbox  # diferido: inbox importa este módulo
-    import ruteo
+    import messaging.mailbox as inbox  # diferido: inbox importa este módulo
+    import messaging.routing as ruteo
     lineas, flags, sin_respuesta = [], [], []
     umbral = inbox.umbrales.leer(root)["al_dueno_min"]
     # AVISO-OBSOLETO-SE-CIERRA: la pregunta cuyo hecho ya se resolvió no se

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 import repo_base  # noqa: E402
-from dw import cierre, lineas
+from worktree import close as cierre; from worktree import lines as lineas
 from integracion import integracion
 from worktree_fixture import lento
 
@@ -109,7 +109,7 @@ class RamaLineaRemota(unittest.TestCase):
         self.assertTrue(self.exists_remote("ajena"))
 
     def test_cli_pasa_la_linea(self):
-        import dev_worktree
+        import cli.dev_worktree as dev_worktree
         from unittest import mock
         with mock.patch.object(lineas, "prune_closed_remote_branches", return_value={}) as podar:
             dev_worktree.main(["linea", "podar-remotas", str(self.root), "--linea", "propia"])

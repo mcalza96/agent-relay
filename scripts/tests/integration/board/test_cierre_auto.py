@@ -15,9 +15,9 @@ from worktree_fixture import lento
 
 HERE = os.path.dirname(__file__)
 import repo_base  # noqa: E402
-import cierre_auto  # noqa: E402
-import inbox  # noqa: E402
-import status  # noqa: E402
+import board.auto_close as cierre_auto  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import board.status as status  # noqa: E402
 
 HOY = "2026-11-11"
 

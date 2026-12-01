@@ -16,8 +16,8 @@ import os
 import re
 import statistics
 
-import firmas
-from dw.nucleo import recibos as leer_recibos
+import core.signatures as firmas
+from worktree.state import recibos as leer_recibos
 from wakeup.token_samples import (
     MUESTRA_INTERVALO_S, TOKEN_CLAVES, _dev_lector_puerto,
     muestrear_tokens, ruta_muestras, totales_sesion,
@@ -82,7 +82,7 @@ def _dev_pedidos(root: str, desde=None) -> list[dict]:
     """Pedidos con sesión del log de la cola (uno por id, el último manda),
     filtrados por `ts >= desde` cuando hay fecha (sin ts parseable no se
     excluye nada: no se inventa antigüedad)."""
-    import inbox as inbox_mod
+    import messaging.mailbox as inbox_mod
     por_id: dict[str, dict] = {}
     for e in inbox_mod.launch_records(root):
         if isinstance(e, dict) and e.get("id") and e.get("session"):
@@ -287,7 +287,7 @@ def observa_devs(gestion: str, desde: str | None = None,
     import harness as puerto
     lectores: dict = {}
     filas = []
-    from dw.nucleo import lanzar_modulo
+    from worktree.state import lanzar_modulo
     lanzar = lanzar_modulo()
     for pedido in _dev_pedidos(root, fecha_desde):
         nombre = pedido.get("harness") or lanzar._dev_config(pedido.get("project") or root)[0]  # registros viejos: null
@@ -339,7 +339,7 @@ def tokens_en_ventana(ev, desde, hasta, tz) -> tuple | None:
     redondeo es acumulado para que la suma de todos los días vuelva a dar el delta.
     Sin tramo fiable se devuelve None (CIEGO), no se inventa un reparto.
     """
-    import registros
+    import core.records as registros
     tok = ev.get("tokens")
     if not isinstance(tok, dict):
         return None

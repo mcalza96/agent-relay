@@ -12,8 +12,8 @@ from unittest import mock
 
 HERE = os.path.dirname(__file__)
 import harness  # noqa: E402
-import inbox  # noqa: E402
-import proyectos  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import core.projects as proyectos  # noqa: E402
 
 HOY = datetime.datetime(2026, 11, 24, 13, 0, tzinfo=datetime.timezone.utc)
 STATUS = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"

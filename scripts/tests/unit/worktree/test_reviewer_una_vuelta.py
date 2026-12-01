@@ -8,10 +8,10 @@ import tempfile
 import unittest
 from unittest import mock
 
-from dw import contrato
+from core import receipt_contract as contrato
 from integracion import integracion
 from worktree_fixture import lento  # noqa: E402 -- el gate lo declara como integración
-import roles
+import core.roles as roles
 from worktree import reviewer
 
 

@@ -14,7 +14,7 @@ from unittest import mock
 from integracion import integracion
 
 
-import inbox  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
 import messaging.identity as identity  # noqa: E402
 import worktree_fixture  # noqa: E402
 from worktree_fixture import lento  # noqa: E402

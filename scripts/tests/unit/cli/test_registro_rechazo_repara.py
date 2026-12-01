@@ -14,9 +14,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import archivo_sesiones  # noqa: E402
-import inbox  # noqa: E402
-import relay  # noqa: E402
+import core.session_archive as archivo_sesiones  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import cli.relay as relay  # noqa: E402
 
 _ROLES = ('[roles.po]\nbuzon = "PO"\n'
           '[roles.tecnica]\nbuzon = "claude"\n')

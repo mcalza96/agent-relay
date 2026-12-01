@@ -23,8 +23,8 @@ from unittest import mock
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPTS = os.path.join(HERE, "..")
 
-import umbrales  # noqa: E402
-import wake_nucleo  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 NOMBRES = ("agent", "portafolio", "costos")
@@ -147,7 +147,7 @@ class CupoMaquinaTest(unittest.TestCase):
             self.assertTrue(llamadas, f"{nombre} no consume puede_lanzar")
 
     def test_lanzables_muestra_la_parte_llena_y_traduce_el_tope(self):
-        import lanzables
+        import board.launchable as lanzables
         gestion = self.gestiones["agent"]
         with open(os.path.join(gestion, "epic-Q-STATUS.md"), "w",
                   encoding="utf-8") as f:

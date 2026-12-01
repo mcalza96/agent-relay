@@ -291,7 +291,7 @@ class PublicarTest(unittest.TestCase):
 
     @lento("lanza relay.py --help en un subproceso")
     def test_relay_publicar_delega(self):
-        r = corre(str(SCRIPTS / "relay.py"), "publicar", "--help")
+        r = corre(str(SCRIPTS / "cli/relay.py"), "publicar", "--help")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("--releases", r.stdout)
 

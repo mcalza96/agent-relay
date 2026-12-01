@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import os
 
-import consumidor
+import core.consumer as consumidor
 from core.paths import queue_dir  # COLA-RUTA-EN-CORE: la ruta de la cola es capa 0
 
 # El arriendo va junto al candado de lanzamientos en la cola; el mismo path que
@@ -22,12 +22,12 @@ def _ruta_arriendo(root: str) -> str:
 
 
 def _tick_plazo_s() -> float:
-    import umbrales
+    import core.thresholds as umbrales
     return umbrales.tick_plazo_s
 
 
 def _tick_json_max_bytes() -> int:
-    import umbrales
+    import core.thresholds as umbrales
     return umbrales.tick_json_max_bytes
 
 

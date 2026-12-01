@@ -10,8 +10,8 @@ SKILL_SCRIPTS = os.path.expanduser("~/.claude/skills/scrum-kanban-agents/scripts
 def _r(p, encoding="utf-8"):
     with open(p, encoding=encoding) as f:
         return f.read()
-import archivar  # noqa: E402
-import inbox  # noqa: E402
+import board.archive as archivar  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
 
 NOW = datetime.datetime(2026, 11, 10, 12, 0).astimezone()
 

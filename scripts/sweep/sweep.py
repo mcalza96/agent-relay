@@ -28,23 +28,23 @@ from sweep import lineas_vivas  # RELOJ-SIN-REPOSO R7/R9: línea viva, clave y d
 
 sys.path.insert(0, str(_paths.SCRIPTS))
 from sweep import foco  # FOCO-COHERENTE R2: el juez vive en su propio módulo
-import archivar
-import consumidor
-import costo_fondo
-import estado_avisos
-import gestion
+import board.archive as archivar
+import core.consumer as consumidor
+import launcher.background_cost as costo_fondo
+import messaging.state_notices as estado_avisos
+import core.config as gestion
 import harness
-import inbox
-import motor
-import ruteo
-import pm_sessions
-import proyectos
-import roles
-import servicio_fresco
-import skill_al_dia
-import umbrales
-import vigilar
-import wake_nucleo
+import messaging.mailbox as inbox
+import worktree.engine as motor
+import messaging.routing as ruteo
+import wakeup.sessions as pm_sessions
+import core.projects as proyectos
+import core.roles as roles
+import wakeup.fresh_service as servicio_fresco
+import sweep.skill_sync as skill_al_dia
+import core.thresholds as umbrales
+import sweep.watch as vigilar
+import wakeup.wake_loop as wake_nucleo
 from worktree import batch as _lote  # LOTE-CHICOS: una línea en la pasada, sin reloj nuevo
 
 # FOCO-COHERENTE R2: compatibilidad con los candados que invocaban el juez aquí.
@@ -273,10 +273,10 @@ def muestrear(gestion: str, *, filas=None, activos=None, matar=None, ahora=None,
     `umbrales.vigia_huella_mb` y su cwd está en un worktree vivo. Intactos: el
     propio proceso, `serve`, el pty, PM/PO y lideres fuera de worktree. Anota en
     `vigia.jsonl` (dedup 60 s) y avisa al PM."""
-    import inbox
-    import roles
-    import umbrales
-    import wake_nucleo
+    import messaging.mailbox as inbox
+    import core.roles as roles
+    import core.thresholds as umbrales
+    import wakeup.wake_loop as wake_nucleo
 
     root = os.path.join(gestion, "inbox")
     try:
@@ -449,8 +449,8 @@ def restos_de_lineas(root: str, repo: str) -> list[str]:
     registros a medias. Una línea integrada la cierra `motor_reconciliar`;
     aquí solo se detecta lo que necesita decisión humana.
     """
-    import inbox
-    dev_worktree = str(_paths.ruta_vieja("dev_worktree"))
+    import messaging.mailbox as inbox
+    dev_worktree = str(_paths.ruta_nueva("dev_worktree"))
     registros = _registros_lineas(root)
     por_rama = {}
     for name, datos in registros.items():
@@ -545,7 +545,7 @@ def _avanzar_checkout_registrado(repo: str, casa: str | None = None) -> list[str
 
     dw_nucleo = None
     try:
-        from dw import nucleo as dw_nucleo
+        from worktree import state as dw_nucleo
         dw_nucleo._traer_main(repo)
     except Exception as exc:
         detalle = str(exc).strip().splitlines()[0] if str(exc).strip() else "sin causa"
@@ -782,7 +782,7 @@ def marcar_barrido(repo: str, casa: str | None = None) -> None:
 
 
 def _tick_gestion(root: str, project: str) -> list[str]:
-    from dw.nucleo import lanzar_modulo
+    from worktree.state import lanzar_modulo
     lanzar = lanzar_modulo()  # perezoso: el núcleo no se importa para barrer sin tick
     try:
         sid = lanzar.tick(root, project=project)
@@ -799,7 +799,7 @@ def _pasada_barrido_fondo(casa: str | None) -> list[str]:
     if not registrados:
         return [f"vuelta {turno}: sin proyectos registrados"]
     # STATUS-SINCRONIZADO: el fondo escribe el estado; un fallo no tumba la pasada.
-    import status
+    import board.status as status
     for gr in proyectos.gestiones(casa=casa):
         try:
             status.sincronizar(gr)
@@ -834,7 +834,7 @@ def _pasada_barrido_fondo(casa: str | None) -> list[str]:
             # DEMANDA-DEL-BARRIDO: una foto por pasada, con evaluación perezosa.
             # Best-effort: sin foto el lector cierra fail-closed (hay demanda).
             try:
-                import lanzables
+                import board.launchable as lanzables
                 lanzables.escribir_demanda(gestion, turno=turno)
             except (Exception, SystemExit):
                 pass
@@ -847,13 +847,13 @@ def barrer_fondo(casa: str | None = None) -> list[str]:
     lo demás lo dispara su evento y el `inbox check` de cada PM."""
     # LOG-FONDO-ROTA: al inicio de la pasada; la suite no toca el log real.
     if not gestion.en_suite():
-        import log_fondo_rota
+        import sweep.log_rotate as log_fondo_rota
         log_fondo_rota.rotar_log_fondo(casa)
     try:
         salidas = _pasada_barrido_fondo(casa)
     except (Exception, SystemExit) as exc:
         salidas = [f"fase 1: error ({exc})"]
-    import gate_cola
+    import gate.queue as gate_cola
     try:
         salidas.append(f"gate: {len(gate_cola.drenar(proyectos.gestiones(casa=casa)))} drenados")
     except (Exception, SystemExit) as exc:
@@ -862,7 +862,7 @@ def barrer_fondo(casa: str | None = None) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    import barrido_maquina  # BARRIDO-MAQUINA: una pasada con cuota por proyecto
+    import sweep.machine_sweep as barrido_maquina  # BARRIDO-MAQUINA: una pasada con cuota por proyecto
     reposo_macos.instalar()  # RELOJ-SIN-REPOSO R3: fuente de reposo desde el arranque del barrido
     argv = sys.argv[1:] if argv is None else argv
     if "--fondo" in argv or (len(argv) == 2 and argv[0] == "--kick"):

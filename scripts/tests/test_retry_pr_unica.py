@@ -17,10 +17,10 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import inbox  # noqa: E402
-import motor  # noqa: E402
-import pr_watch  # noqa: E402
-from dw import abrir_pr, motor_registrar, nucleo, registro  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import worktree.engine as motor  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
+from worktree import open_pr as abrir_pr; from worktree import engine_register as motor_registrar; from worktree import state as nucleo; from worktree import register as registro  # noqa: E402
 from worktree_fixture import reloj_simulado  # noqa: E402
 
 TICKET = "AVISO-SE-REPITE"

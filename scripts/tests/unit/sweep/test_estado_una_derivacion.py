@@ -24,14 +24,14 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import barrido  # noqa: E402
-import barrido_maquina  # noqa: E402
-import inbox  # noqa: E402
-import lanzables  # noqa: E402
-import lanzar  # noqa: E402
-import observa_devs  # noqa: E402
-import proyectos  # noqa: E402
-import status  # noqa: E402
+import sweep.sweep as barrido  # noqa: E402
+import sweep.machine_sweep as barrido_maquina  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import board.launchable as lanzables  # noqa: E402
+import launcher.launch as lanzar  # noqa: E402
+import observe.observe_devs as observa_devs  # noqa: E402
+import core.projects as proyectos  # noqa: E402
+import board.status as status  # noqa: E402
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
             "|---|---|---|---|---|---|---|\n")
@@ -80,10 +80,10 @@ class EstadoUnaDerivacionTest(unittest.TestCase):
             parche = mock.patch.object(objetivo, nombre, return_value=[])
             parche.start()
             self.addCleanup(parche.stop)
-        parche = mock.patch("wake_nucleo.puede_lanzar", return_value=(True, None))
+        parche = mock.patch("wakeup.wake_loop.puede_lanzar", return_value=(True, None))
         parche.start()
         self.addCleanup(parche.stop)
-        parche = mock.patch("pr_watch.pedidos_vivos_por_linea", return_value={})
+        parche = mock.patch("worktree.pr_watch.pedidos_vivos_por_linea", return_value={})
         parche.start()
         self.addCleanup(parche.stop)
 

@@ -13,7 +13,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from dw import cierre as dw_cierre  # noqa: E402
+from worktree import close as dw_cierre  # noqa: E402
 
 
 class MergearAtajoInstalaSkillTest(unittest.TestCase):

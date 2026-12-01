@@ -18,23 +18,23 @@ import sys
 import time
 import traceback
 
-import despertar_nucleo as nucleo  # noqa: E402
-import gestion  # noqa: E402
-import al_dueno  # noqa: E402
+import wakeup.wake_core as nucleo  # noqa: E402
+import core.config as gestion  # noqa: E402
+import messaging.to_owner as al_dueno  # noqa: E402
 import harness as puerto  # noqa: E402
-import inbox  # noqa: E402
-import pid_vivo  # noqa: E402
-import pm_sessions  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import core.pid as pid_vivo  # noqa: E402
+import wakeup.sessions as pm_sessions  # noqa: E402
 import procesos  # noqa: E402
-import roles  # noqa: E402
-import ruteo  # noqa: E402
-import umbrales  # noqa: E402
+import core.roles as roles  # noqa: E402
+import messaging.routing as ruteo  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
 from core import main as refmain  # noqa: E402
 from core import sweep_primitives as _fondo  # noqa: E402 -- CORTE-CAPAS-FONDO R3: primitivas bajas
 from core.lecturas import (_en_worktree, _tabla_cwd,  # noqa: E402  CORTE-CAPAS-MAILBOX: capa 0
                            procesos_en_worktree)
 from core import bridge as _bridge  # noqa: E402
-from dw import nucleo as dw_nucleo  # noqa: E402
+from worktree import state as dw_nucleo  # noqa: E402
 
 BLOQUEO_LOG = ".wake-bloqueos.log"
 
@@ -145,12 +145,12 @@ def _ticket_from_title(title: str | None) -> str | None:
 
 def _is_reported(ticket: str | None, repo: str) -> bool:
     """La celda de estado del ticket dice `reported`, no una subcadena de la fila."""
-    import status  # perezoso: status importa módulos que aquí se importan arriba
+    import board.status as status  # perezoso: status importa módulos que aquí se importan arriba
     return status.reportado(gestion.raiz_gestion(repo), ticket)
 
 def pm_de_ticket(gr: str, ticket: str | None) -> str | None:
     """PM de la fila del ticket, por el generador único de STATUS."""
-    import status
+    import board.status as status
     for archivo in ("STATUS.md", "STATUS-*.md"):
         for _, _, celdas in status.filas(gr, ticket, archivo=archivo):
             m = re.search(r"PM-[\w-]+", " | ".join(celdas))
@@ -439,7 +439,7 @@ def detectar_terminados(h, root: str, candidatas=(), sesiones=None,
     """
     # R3 (M-2281): el dict sigue en core (dato sin estado); el aviso es una
     # acción directa de sweep. La arista queda declarada en capas.txt.
-    import vigilar
+    import sweep.watch as vigilar
     _fondo.CANDIDATAS_REAP[root] = set(candidatas)
     try:
         return vigilar.avisar_terminados(h, root, en_seco=en_seco, sesiones=sesiones,
@@ -524,7 +524,7 @@ def _rechazo_entrega_en_cola(root: str, candidate: dict, gestion: str | None = N
     ticket = candidate.get("ticket")
     if not ticket:
         return None
-    import gate_cola  # perezoso: la cola no se abre fuera del tick
+    import gate.queue as gate_cola  # perezoso: la cola no se abre fuera del tick
     gestion = gestion or inbox._gestion_de(root) or os.path.dirname(os.path.abspath(root))
     viva = next((p for p in gate_cola._leer(gestion)
                  if p.get("tipo") == "entrega" and p.get("ticket") == ticket
@@ -559,7 +559,7 @@ def _tiene_demanda(gestion: str) -> bool:
     Misma evaluación que `lanzables`, sin el cupo: no lee filas crudas ni llama
     a `puede_lanzar` (CUPO-DEMANDA-REAL).
     """
-    from lanzables import _iter_sin_cupo  # perezoso: lanzables importa el núcleo
+    from board.launchable import _iter_sin_cupo  # perezoso: lanzables importa el núcleo
     return any(f["motivo"] is None for f in _iter_sin_cupo(gestion))
 
 
@@ -776,7 +776,7 @@ def ciclo_incremental(repo: str, root: str, correr, candidatas_fn,
                       en_seco: bool = False, ahora: float | None = None,
                       registrar=None, avisar=None) -> dict:
     """Una pasada: cursor, selección que entrega el adapter, registro y aviso."""
-    import barrido  # R3 (M-2281): acción directa; arista en capas.txt
+    import sweep.sweep as barrido  # R3 (M-2281): acción directa; arista en capas.txt
     t0 = time.monotonic()
     ahora_s = time.time() if ahora is None else ahora
     u = umbrales.leer(root)

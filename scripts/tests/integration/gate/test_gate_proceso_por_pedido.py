@@ -22,9 +22,9 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parents[2]
 
-import gate_cola  # noqa: E402
-import inbox  # noqa: E402
-import umbrales  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
@@ -186,7 +186,7 @@ class HuerfanoFinalTest(Base):
                             reencolado=True, reintentos=1,
                             motivo="worker muerto a mitad de corrida")
             gate_cola._escribir(self.gest, filas)
-        with mock.patch("pid_vivo.pid_vivo", return_value=False), \
+        with mock.patch("core.pid.pid_vivo", return_value=False), \
                 mock.patch.object(inbox, "send", return_value="M-1") as enviar:
             hechos = gate_cola.reclamar_huerfanos(self.gest)
         self.assertEqual(hechos, [(pedido["id"], "interrumpido")])

@@ -12,12 +12,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import lanzables
-import motor
-import pid_vivo
-import ruteo
-import umbrales
-from dw import nucleo
+import board.launchable as lanzables
+import worktree.engine as motor
+import core.pid as pid_vivo
+import messaging.routing as ruteo
+import core.thresholds as umbrales
+from worktree import state as nucleo
 
 PID = "T-1--PM-test--001"
 TICKET = "T-1"
@@ -53,9 +53,9 @@ class StoppedDevResumesTest(unittest.TestCase):
         patch.object(nucleo, "_entry", lambda root, rid: dict(self.entry)).start()
         patch.object(motor, "despertar").start()
         patch.object(motor, "encendido", return_value=True).start()
-        patch("dw.motor_reconciliar.aplica", return_value=False).start()
-        patch("dw.motor_integrar.aplica", return_value=False).start()
-        patch("dw.motor_registrar.aplica", return_value=False).start()
+        patch("worktree.engine_reconcile.aplica", return_value=False).start()
+        patch("worktree.engine_integrate.aplica", return_value=False).start()
+        patch("worktree.engine_register.aplica", return_value=False).start()
         patch("inbox._filas_status",
               side_effect=lambda *a, **k: [list(f) for f in self.filas]).start()
         patch("archivar._tickets_de_status", side_effect=lambda g: (set(), set())).start()

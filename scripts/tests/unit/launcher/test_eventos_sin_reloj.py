@@ -14,11 +14,11 @@ from pathlib import Path
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import consumidor  # noqa: E402
-import gate_cola  # noqa: E402
-import gestion  # noqa: E402
-import lanzar  # noqa: E402
-import proyectos  # noqa: E402
+import core.consumer as consumidor  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import core.config as gestion  # noqa: E402
+import launcher.launch as lanzar  # noqa: E402
+import core.projects as proyectos  # noqa: E402
 
 
 def _libre(candado):

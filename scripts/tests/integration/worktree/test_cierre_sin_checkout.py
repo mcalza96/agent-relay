@@ -20,9 +20,9 @@ from contextlib import ExitStack
 from pathlib import Path
 from unittest import mock
 
-from dw import cierre as dw_cierre, lineas as dw_lineas, nucleo  # noqa: E402
-import inbox  # noqa: E402
-import roles  # noqa: E402
+from worktree import close as dw_cierre; from worktree import lines as dw_lineas; from worktree import state as nucleo  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import core.roles as roles  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import init_desde_plantilla, lento, _origin_de  # noqa: E402
 
@@ -121,8 +121,8 @@ class CierreSinCheckoutTest(unittest.TestCase):
         pila.enter_context(mock.patch.object(dw_cierre, "_preview_extra", return_value=None))
         pila.enter_context(mock.patch.object(dw_cierre, "_borrar_rama_remota", return_value=None))
         pila.enter_context(mock.patch.object(dw_lineas, "_borrar_rama_remota", return_value=None))
-        pila.enter_context(mock.patch("despliegue.estado", return_value={"estado": "sin_estado"}))
-        pila.enter_context(mock.patch("despliegue.aviso", return_value=""))
+        pila.enter_context(mock.patch("worktree.deploy.estado", return_value={"estado": "sin_estado"}))
+        pila.enter_context(mock.patch("worktree.deploy.aviso", return_value=""))
         self.enviados = []
 
         def enviar(root, to, sender, text, when=None):

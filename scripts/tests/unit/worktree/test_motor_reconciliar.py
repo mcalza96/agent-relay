@@ -13,9 +13,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parents[3]
-import inbox  # noqa: E402
-import motor  # noqa: E402
-from dw import cierre, lineas, nucleo  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import worktree.engine as motor  # noqa: E402
+from worktree import close as cierre; from worktree import lines as lineas; from worktree import state as nucleo  # noqa: E402
 
 SHA = "a" * 40
 PID = "T-1--PM-test--001"
@@ -44,7 +44,7 @@ class MotorReconciliarTest(unittest.TestCase):
         patch.object(nucleo, "_commit", side_effect=lambda project, value: value).start()
         patch.object(nucleo, "_ancestor",
                      side_effect=lambda project, older, newer: older in self.en_main).start()
-        patch("dw.motor_integrar.aplica", return_value=False).start()
+        patch("worktree.engine_integrate.aplica", return_value=False).start()
 
     def _recibo(self, pid, **campos):
         datos = {"id": pid, "project": str(self.project), "status": "delivered",

@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-import patrones  # noqa: E402
+import observe.patrones as patrones  # noqa: E402
 
 
 GRAFIAS_MAIN = {

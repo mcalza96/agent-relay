@@ -23,16 +23,16 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 import repo_base  # noqa: E402
-import focus  # noqa: E402
-import pr_watch  # noqa: E402
-import status  # noqa: E402
-import wake_nucleo  # noqa: E402
-import despliegue  # noqa: E402
+import board.focus as focus  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
+import board.status as status  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
+import worktree.deploy as despliegue  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
-from dw import aprobaciones as dw_aprobaciones  # noqa: E402
-from dw import nucleo as dw_nucleo  # noqa: E402
-from dw import registro as dw_registro  # noqa: E402
+from worktree import approvals as dw_aprobaciones  # noqa: E402
+from worktree import state as dw_nucleo  # noqa: E402
+from worktree import register as dw_registro  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 from core.records import estado_pedido  # CORTE-CAPAS-BOARD: el predicado vive en capa 0
 
@@ -296,7 +296,7 @@ class EstadoSinRetrocesoTest(unittest.TestCase):
     def test_estado_ok_queda_en_el_recibo_con_firma(self):
         path = dw_nucleo.receipt(self.root, self.pedido["request_id"])
         datos = {"id": self.pedido["request_id"], "status": "delivered"}
-        from dw.transicion import escribir_estado
+        from worktree.transition import escribir_estado
         escribir_estado(str(path), datos)
         with mock.patch.object(dw_aprobaciones, "_sesion_firma",
                                return_value=("PM-x", "claude", "ses-1")):

@@ -11,10 +11,10 @@ import tempfile
 import unittest
 from unittest import mock
 
-import gate_cola  # noqa: E402
-import motor  # noqa: E402
-import roles  # noqa: E402
-import ruteo  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import worktree.engine as motor  # noqa: E402
+import core.roles as roles  # noqa: E402
+import messaging.routing as ruteo  # noqa: E402
 
 
 class EntregaOkDespiertaTest(unittest.TestCase):

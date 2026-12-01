@@ -14,7 +14,7 @@ TABLA = {"gate_cola": ("gate", "queue"), "dw.gate": ("gate", "runner"),
          "dw.nucleo": ("worktree", "state"), "focus": ("board", "focus")}
 ENTRADAS = ("focus",)
 
-import relay  # noqa: E402 -- el runner ya trae `scripts/` en el path
+import cli.relay as relay  # noqa: E402 -- el runner ya trae `scripts/` en el path
 
 
 def mover():
@@ -27,13 +27,13 @@ def mover():
 
 def arbol():
     return {
-        "scripts/gate_cola.py": PUENTE,
+        "scripts/gate/queue.py": PUENTE,
         "scripts/gate/queue.py": "X = 1\n",
-        "scripts/dw/gate.py": PUENTE,
+        "scripts/gate/runner.py": PUENTE,
         "scripts/gate/runner.py": "Y = 1\n",
-        "scripts/dw/nucleo.py": PUENTE,
+        "scripts/worktree/state.py": PUENTE,
         "scripts/worktree/state.py": "Z = 1\n",
-        "scripts/focus.py": PUENTE,
+        "scripts/board/focus.py": PUENTE,
         "scripts/board/focus.py": "W = 1\n",
     }
 
@@ -130,17 +130,17 @@ class CasosReales(unittest.TestCase):
     def test_borra_puente_y_reescribe_importador(self):
         p = plan({**arbol(), "scripts/cliente.py": "import gate_cola\n"})
         self.assertEqual(p.codigo, 0)
-        self.assertIn("scripts/gate_cola.py", p.borrados)
-        self.assertIn("scripts/dw/gate.py", p.borrados)
+        self.assertIn("scripts/gate/queue.py", p.borrados)
+        self.assertIn("scripts/gate/runner.py", p.borrados)
         self.assertIn("import gate.queue as gate_cola", p.textos["scripts/cliente.py"])
 
     def test_entrada_no_se_borra_pero_sus_importadores_se_reescriben(self):
         p = plan({**arbol(), "scripts/cliente.py": "from focus import X\n"})
-        self.assertNotIn("scripts/focus.py", p.borrados)
+        self.assertNotIn("scripts/board/focus.py", p.borrados)
         self.assertIn("from board.focus import X", p.textos["scripts/cliente.py"])
 
     def test_par_en_a_se_salta(self):
-        p = plan({"scripts/gate_cola.py": "X = 1\n"})
+        p = plan({"scripts/gate/queue.py": "X = 1\n"})
         self.assertEqual(p.borrados, [])
         self.assertEqual(p.ediciones, [])
         self.assertEqual(p.codigo, 0)
@@ -175,16 +175,16 @@ class CasosReales(unittest.TestCase):
     def test_retirar_en_manifiesto_mover_deja_el_paquete_sin_puente(self):
         m = mover()
         decisiones = m.Decisiones({"paquete": "gate", "ticket": "T", "retirar": True})
-        textos = {"scripts/gate_cola.py": "X = 1\n",
+        textos = {"scripts/gate/queue.py": "X = 1\n",
                   "scripts/cliente.py": "import gate_cola\n"}
         base = m.planificar(textos, "gate", decisiones=decisiones,
                             tabla=TABLA, launchers=())
         p = m._retiro.combinar(base, decisiones, TABLA, (), ENTRADAS, None)
-        self.assertEqual(p.mv, [("scripts/gate_cola.py", "scripts/gate/queue.py")])
+        self.assertEqual(p.mv, [("scripts/gate/queue.py", "scripts/gate/queue.py")])
         self.assertEqual(p.borrados, [])  # `git mv` ya retiró la vieja
         self.assertEqual(p.puentes, [])
         self.assertIn("import gate.queue as gate_cola", p.textos["scripts/cliente.py"])
-        self.assertNotIn("scripts/gate_cola.py", p.textos)
+        self.assertNotIn("scripts/gate/queue.py", p.textos)
 
 
 class MatrizAB(unittest.TestCase):
@@ -271,9 +271,9 @@ class EntradasFijas(unittest.TestCase):
         m = mover()
         tabla = {**TABLA, "relay": ("cli", "relay"), "wake": ("cli", "wake")}
         textos = {**arbol(),
-                  "scripts/relay.py": PUENTE,
+                  "scripts/cli/relay.py": PUENTE,
                   "scripts/cli/relay.py": "X = 1\n",
-                  "scripts/wake.py": PUENTE,
+                  "scripts/cli/wake.py": PUENTE,
                   "scripts/cli/wake.py": "X = 1\n",
                   "scripts/core/consumer.py":
                       'R = _paths.ruta_vieja("relay")\n'
@@ -294,7 +294,7 @@ class M92265(unittest.TestCase):
         # `gestion`, que sobrevive. No es un import ni un módulo retirado.
         tabla = {**TABLA, "gestion": ("core", "config")}
         textos = {**arbol(),
-                  "scripts/gestion.py": PUENTE,
+                  "scripts/core/config.py": PUENTE,
                   "scripts/core/config.py": "def gate(): return 'real'\n",
                   "scripts/tests/test_atributo.py":
                       'with patch("gestion.gate", return_value="x"): pass\n'}
@@ -349,7 +349,7 @@ class Invariantes(unittest.TestCase):
                                  git_rm=borrados.append)
             self.assertFalse(aplicado)
             self.assertEqual(borrados, [])
-            self.assertEqual((raiz / "scripts" / "gate_cola.py").read_text(encoding="utf-8"),
+            self.assertEqual((raiz / "scripts/gate/queue.py").read_text(encoding="utf-8"),
                              PUENTE)
 
 
@@ -371,7 +371,7 @@ class AjusteRelay(unittest.TestCase):
                 encoding="utf-8")
             # No hay `scripts/gate_cola.py`: el puente ya se retiró.
             recibido = {}
-            with mock.patch.object(relay, "ruta", return_value=base / "relay.py"), \
+            with mock.patch.object(relay, "ruta", return_value=base / "cli/relay.py"), \
                     mock.patch.object(relay.skill_al_dia, "verificar", return_value=None), \
                     mock.patch.object(relay, "exigir_registro", return_value=None), \
                     mock.patch.dict(sys.modules), contextlib.redirect_stderr(io.StringIO()):

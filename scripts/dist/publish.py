@@ -23,9 +23,9 @@ from pathlib import Path
 from core import paths as _paths  # rutas del paquete movido
 
 sys.path.insert(0, str(_paths.SCRIPTS))
-import build  # noqa: E402 -- exige python3 >= mínimo antes de publicar
-import dev_worktree  # noqa: E402 -- identidad central del worktree
-import roles  # noqa: E402 -- buzón del rol PO-TECNICO
+import dist.build as build  # noqa: E402 -- exige python3 >= mínimo antes de publicar
+import cli.dev_worktree as dev_worktree  # noqa: E402 -- identidad central del worktree
+import core.roles as roles  # noqa: E402 -- buzón del rol PO-TECNICO
 
 RELEASES = "mcalza96/agent-relay-releases"
 

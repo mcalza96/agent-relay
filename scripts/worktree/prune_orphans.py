@@ -17,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from core.worktree_marker import MARKER, gitdir  # noqa: E402
-from dw.nucleo import git, unlock_tolerante  # noqa: E402
+from worktree.state import git, unlock_tolerante  # noqa: E402
 
 
 def _porcelana(project: str) -> list[tuple[str, str | None]]:

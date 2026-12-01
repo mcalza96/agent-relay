@@ -12,15 +12,15 @@ import re
 import subprocess
 from urllib.parse import quote, urlsplit
 
-import gestion
-import roles
-import inbox
-import ruteo
+import core.config as gestion
+import core.roles as roles
+import messaging.mailbox as inbox
+import messaging.routing as ruteo
 from core import turn
-import umbrales
-from dw.nucleo import FINAL, Espera, fallo, recibos as leer_recibos
-from dw.transicion import escribir_estado
-import cierre_pr  # noqa: E402
+import core.thresholds as umbrales
+from worktree.state import FINAL, Espera, fallo, recibos as leer_recibos
+from worktree.transition import escribir_estado
+import board.pr_close as cierre_pr  # noqa: E402
 from core.records import estado_pedido, vivo_para  # CORTE-CAPAS-BOARD: capa 0
 
 REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*")
@@ -264,7 +264,7 @@ def _merge_sha(repo: str, pr: dict) -> str:
 
 def _cerrar_por_chokepoint(root: Path, data: dict, pr: dict, sha: str) -> tuple[bool, str]:
     """Delega en dw.cierre.close: retira worktree/rama y persiste el estado."""
-    from dw import cierre
+    from worktree import close as cierre
     request = data['id']
     try:
         cierre.close(str(root), request, sha, "", synchronize=True)
@@ -303,10 +303,10 @@ def _descartar_por_chokepoint(root: Path, data: dict, pr: dict) -> tuple[bool, s
     cerrada sin merge, no se descarta: el pedido sigue `delivered`, su recibo
     apunta al relevo y el worktree no se retira.
     """
-    from dw import cierre
+    from worktree import close as cierre
     relevo = _relevo_abierto(data.get("project", ""), data.get("pr_repo", ""), pr)
     if relevo is not None:
-        from dw.transicion import transicionar
+        from worktree.transition import transicionar
         transicionar(str(root), data['id'], pr=relevo['number'],
                      pr_reemplazado=pr['number'])
         return True, (f"CLOSED #{pr['number']} sin merge → relevo #{relevo['number']} "
@@ -399,7 +399,7 @@ def lineas_quietas(root: str, today: datetime.datetime, db,
     # su cola). Mismo dato local, sin gh: se leen UNA vez y se emparejan por
     # rama, pedido/ticket, SHA o número de PR de la línea.
     sesiones = os.path.join(os.path.dirname(os.path.abspath(root)), '.sesiones')
-    import gate_cola, lanzar  # el estado vigente lo da la cola; los pedidos, su único lector
+    import gate.queue as gate_cola, launcher.launch as lanzar  # el estado vigente lo da la cola; los pedidos, su único lector
     cola = gate_cola._leer(os.path.dirname(os.path.abspath(root)))
     vigentes = {p.get('id'): p.get('estado') for p in cola}
     pedidos = lanzar._load_queue(str(root))

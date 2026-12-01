@@ -26,8 +26,8 @@ from integracion import salta_en_rapido
 
 from dw_fixture import DevWorktreeFixture  # noqa: E402
 from worktree_fixture import lento, revisar_ok  # noqa: E402
-from dw import cierre as dw_cierre, entrega as dw_entrega, lineas as dw_lineas  # noqa: E402
-from dw import nucleo as dw_nucleo, preview as dw_preview  # noqa: E402
+from worktree import close as dw_cierre; from worktree import delivery as dw_entrega; from worktree import lines as dw_lineas  # noqa: E402
+from worktree import state as dw_nucleo; from worktree import preview as dw_preview  # noqa: E402
 
 
 @lento('merge de línea con git y worktrees reales: el cierre depende del head firmado de la PR')

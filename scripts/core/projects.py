@@ -29,7 +29,7 @@ from xml.sax.saxutils import escape
 from core import paths as _paths
 
 sys.path.insert(0, str(_paths.SCRIPTS))
-import umbrales  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
 
 # Directorio del registro: override solo para tests.
 DIR_ENV = "AGENT_RELAY_DIR"
@@ -85,7 +85,7 @@ def base(casa: str | None = None) -> str:
     usa el temporal del proceso; con override que resuelva a él, fail-closed.
     Fuera de suite la resolución es la de siempre.
     """
-    import gestion  # perezoso: gestion no importa proyectos al cargar
+    import core.config as gestion  # perezoso: gestion no importa proyectos al cargar
     if casa is None:
         casa = os.environ.get(DIR_ENV)
         if not casa:
@@ -210,7 +210,7 @@ def pausados(casa: str | None = None) -> set:
 
 def _gestion_de(repo: str) -> str:
     try:
-        import gestion
+        import core.config as gestion
         return os.path.abspath(gestion.raiz_gestion(repo))
     except Exception:
         return ""
@@ -291,7 +291,7 @@ def gestiones(casa: str | None = None) -> list:
 
 def repo_de(gestion: str, raiz: str) -> str:
     """Repo que declara `gestion` en su `.scrum.toml`, o la propia gestion."""
-    import gestion as g
+    import core.config as g
     for config in sorted(glob.glob(os.path.join(raiz, "*", ".scrum.toml"))):
         repo = os.path.dirname(config)
         declarada = g._from_file(repo)
@@ -525,7 +525,7 @@ def _padre_fondo(pid: int) -> bool:
 
 
 def _vivo(pid: int) -> bool:
-    import pid_vivo  # noqa: E402
+    import core.pid as pid_vivo  # noqa: E402
     return pid_vivo.pid_vivo(pid)
 
 
@@ -647,7 +647,7 @@ def sin_barrido(registrados=None, turno: int | None = None,
 def suelto(modulo: str, *args: str, lanzar=None) -> None:
     """FONDO-A-EVENTOS: todo evento entra por la primitiva (`asegurar`), que
     incrementa la generación y lanza solo si el consumidor está libre."""
-    import consumidor
+    import core.consumer as consumidor
     raiz = consumidor.raiz_absoluta(args[0])
     args = (raiz, *args[1:]) if raiz is not None else args
     # El lanzador conserva su candado en su directorio; el evento mira ese mismo.

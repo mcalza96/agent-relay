@@ -11,7 +11,7 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from integracion import integracion  # noqa: E402
-import lanzar  # noqa: E402
+import launcher.launch as lanzar  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
 FALSO = "import time; print('SID-1', flush=True); time.sleep(60)"

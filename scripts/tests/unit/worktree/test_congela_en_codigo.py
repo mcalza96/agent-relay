@@ -23,9 +23,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from dw import congela as dw_congela, nucleo as dw_nucleo, registro as dw_registro  # noqa: E402
-import inbox  # noqa: E402
-import pr_watch  # noqa: E402
+from worktree import freeze as dw_congela; from worktree import state as dw_nucleo; from worktree import register as dw_registro  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
 
 BASE = "a" * 40
 HEAD = "b" * 40
@@ -200,7 +200,7 @@ class patch_registro:
             mock.patch.object(pr_watch, "_gh", side_effect=lambda repo, *a: "owner/app\n"
                               if a[:2] == ("repo", "view") else json.dumps([[]])),
             mock.patch.object(dw_registro, "_ancestor", return_value=True),
-            mock.patch("gate_cola.encolar",
+            mock.patch("gate.queue.encolar",
                          side_effect=AssertionError("el congelado no corre el gate")),
         ]
         if self.mas_alla:

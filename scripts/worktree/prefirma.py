@@ -13,11 +13,11 @@ import os
 import re
 import subprocess
 
-import candados
-import frontera
+import gate.locks as candados
+import gate.boundary as frontera
 from core.layout import MODULES
-from dw.contrato import es_test
-from dw.nucleo import git
+from core.receipt_contract import es_test
+from worktree.state import git
 
 # El quinto y el sexto chequeo solo muerden archivos con deuda/tope R5 (o que
 # quedan a menos de este margen del tope del núcleo).
@@ -326,10 +326,10 @@ def aplicar(root: str, entry: dict, data: dict) -> tuple[dict | None, object]:
     de armarlo. Sin devolución, el resultado es el dict de `chequear`; con
     devolución, `None` y el aviso al PO no se emite.
     """
-    from dw import aprobaciones
-    from dw.nucleo import receipt
-    from dw.transicion import transicionar
-    import ruteo
+    from worktree import approvals as aprobaciones
+    from worktree.state import receipt
+    from worktree.transition import transicionar
+    import messaging.routing as ruteo
 
     resultado = aprobaciones.prefirma_de_pr(root, entry, data)
     registro = {"detalles": list(resultado.get("detalles", [])),
@@ -357,8 +357,8 @@ def aplicar(root: str, entry: dict, data: dict) -> tuple[dict | None, object]:
 def aviso_sin_ui(root: str, data: dict, envolver, alcance: str, token: str,
                  por_buzon: dict) -> str | None:
     """Constancia al PO sin UI: la escribe el hook, con la misma marca que el encargo."""
-    import roles
-    import ruteo
+    import core.roles as roles
+    import messaging.routing as ruteo
     if roles.po(root) in por_buzon:
         return None  # ese buzón ya recibió el encargo y no recibe una segunda línea
     texto = (f"[aviso] PR #{data['pr']} registrado sin UI {alcance} "

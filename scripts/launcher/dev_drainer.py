@@ -28,14 +28,14 @@ from core import sweep_primitives as _fondo  # CORTE-CAPAS-FONDO R3: _iso_a_ms b
 from core import paths as _paths  # rutas del repo: sin __file__ propio tras el movimiento
 
 sys.path.insert(0, str(_paths.SCRIPTS))
-import al_dueno  # noqa: E402
+import messaging.to_owner as al_dueno  # noqa: E402
 import harness as puerto  # noqa: E402
-import inbox  # noqa: E402
-import proyectos  # noqa: E402
-import roles  # noqa: E402
-import ruteo  # noqa: E402
-import umbrales  # noqa: E402
-import wake_nucleo  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import core.projects as proyectos  # noqa: E402
+import core.roles as roles  # noqa: E402
+import messaging.routing as ruteo  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
 
 
 class Vigia:

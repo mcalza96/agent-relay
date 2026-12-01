@@ -20,8 +20,8 @@ HERE = Path(__file__).resolve().parent
 RAIZ = HERE.parents[2]
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
-import status  # noqa: E402
-from dw import nucleo  # noqa: E402
+import board.status as status  # noqa: E402
+from worktree import state as nucleo  # noqa: E402
 
 LECTOR = "state.py"
 TERMINALES = ("descartado", "superseded")

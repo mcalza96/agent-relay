@@ -25,7 +25,7 @@ from pathlib import Path
 AQUI = Path(__file__).resolve().parent
 RAIZ = AQUI.parent.parent
 sys.path.insert(0, str(RAIZ / "scripts"))  # como test_cola_minima: el núcleo
-import umbrales  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
 
 RAICES = frozenset({"SCRIPTS", "RAIZ", "REPO"})
 PISTAS = (".rglob(", ".glob(", ".walk(", "ls-files", "arbol_real.",

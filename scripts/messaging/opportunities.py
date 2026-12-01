@@ -8,10 +8,10 @@ import os
 import re
 import subprocess
 
-import al_dueno
-import roles
-import ruteo
-import umbrales
+import messaging.to_owner as al_dueno
+import core.roles as roles
+import messaging.routing as ruteo
+import core.thresholds as umbrales
 from core import main as refmain, reposo
 from core.lecturas import items_nuevos
 from messaging import store
@@ -150,7 +150,7 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
     `oportunidad-escalada`, con la misma clave. Sin PM resoluble, y los ítems
     que piden decisión del PO, siguen con `[oportunidades]` de siempre.
     """
-    from pendientes import oportunidades_items, oportunidades_lineas
+    from board.pending import oportunidades_items, oportunidades_lineas
 
     def ya_enviado(clase, objeto, head):
         try:

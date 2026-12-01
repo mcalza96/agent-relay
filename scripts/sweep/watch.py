@@ -46,15 +46,15 @@ from core import sweep_primitives as _fondo  # CORTE-CAPAS-FONDO R3: primitivas 
 from core import paths as _paths  # rutas del repo: sin __file__ propio tras el movimiento
 
 sys.path.insert(0, str(_paths.SCRIPTS))
-import al_dueno  # noqa: E402
-import candados  # noqa: E402
+import messaging.to_owner as al_dueno  # noqa: E402
+import gate.locks as candados  # noqa: E402
 import harness as puerto  # noqa: E402
-import inbox  # noqa: E402
-import pm_sessions  # noqa: E402
-import roles  # noqa: E402
-import ruteo  # noqa: E402
-import umbrales  # noqa: E402
-import wake_nucleo  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import wakeup.sessions as pm_sessions  # noqa: E402
+import core.roles as roles  # noqa: E402
+import messaging.routing as ruteo  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
 from core.paths import queue_dir  # noqa: E402 (COLA-RUTA-EN-CORE)
 
 FORM_TOPE_MIN = 5
@@ -84,7 +84,7 @@ def _registradas(root: str) -> dict:
 
 def _reportado(ticket: str | None, gr: str) -> bool:
     """Fila `reported` del ticket (celda de estado, nunca subcadena de la fila)."""
-    import status  # perezoso: status importa módulos que aquí se importan arriba
+    import board.status as status  # perezoso: status importa módulos que aquí se importan arriba
     return status.reportado(gr, ticket)
 
 
@@ -261,9 +261,6 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
     «terminó sin entregar» cuando no, con los commits, reported, candados
     tocados y motivo colgado con el id del job. Un solo aviso por sesion
     (`.aviso-dev` con flock). No edita STATUS."""
-    # El puente se sustituye en sys.modules al terminar; en el ciclo
-    # barrido→vigilar el `import` de arriba alcanzó el puente a medio cargar.
-    barrido = sys.modules["barrido"]
     _registros = inbox.launch_records(root)
     lanzar = {e.get("session"): e.get("pm") for e in _registros if e.get("session")}
     if not lanzar:

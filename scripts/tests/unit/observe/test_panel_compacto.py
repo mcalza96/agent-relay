@@ -11,9 +11,9 @@ import sys
 import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import estilo       # noqa: E402
-import panel        # noqa: E402
-import teclado      # noqa: E402
+import observe.style as estilo       # noqa: E402
+import observe.panel as panel        # noqa: E402
+import observe.keys as teclado      # noqa: E402
 
 PLANO = estilo.Modo(color=False, unicode=True)
 
@@ -144,8 +144,8 @@ class CompactoTest(unittest.TestCase):
         import datetime
         import json
         import tempfile
-        import pulso
-        import registros
+        import observe.pulse as pulso
+        import core.records as registros
 
         ahora = datetime.datetime(2026, 11, 26, 15, 30,
                                   tzinfo=datetime.timezone.utc)

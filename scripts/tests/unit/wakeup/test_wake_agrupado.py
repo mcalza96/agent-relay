@@ -16,10 +16,10 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from sweep import skill_sync  # noqa: E402 -- módulo dueño, no el alias skill_al_dia
-import despertar_nucleo as nucleo  # noqa: E402 -- núcleo real del despertar
-import inbox  # noqa: E402
-import pm_sessions  # noqa: E402
-import umbrales  # noqa: E402
+import wakeup.wake_core as nucleo  # noqa: E402 -- núcleo real del despertar
+import messaging.mailbox as inbox  # noqa: E402
+import wakeup.sessions as pm_sessions  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
 
 
 class Msg:

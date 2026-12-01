@@ -6,7 +6,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-import despliegue as d
+import worktree.deploy as d
 
 
 class ClasificarTest(unittest.TestCase):

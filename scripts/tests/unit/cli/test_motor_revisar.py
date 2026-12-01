@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dw import aprobaciones  # noqa: E402
+from worktree import approvals as aprobaciones  # noqa: E402
 
 SHA = "a" * 40
 SHA_NUEVO = "b" * 40
@@ -59,7 +59,7 @@ class MotorRevisarTest(unittest.TestCase):
 
     def revision(self):
         try:
-            return importlib.import_module("dw.revision")
+            return importlib.import_module("worktree.review")
         except ModuleNotFoundError:
             self.fail("sin el fix no existe dw/revision.py")
 
@@ -133,7 +133,7 @@ class MotorRevisarTest(unittest.TestCase):
             self._revisar("ok", "", DEV)
 
     def test_revisar_ok_dispara_el_merge_si_ya_hay_firmas(self):
-        aprobaciones_mod = importlib.import_module("dw.aprobaciones")
+        aprobaciones_mod = importlib.import_module("worktree.approvals")
         with patch.object(aprobaciones_mod, "merge_si_cumple",
                           return_value={"estado": "merge-encolado"}) as merge:
             resultado = self._revisar("ok", "", PM)
@@ -142,7 +142,7 @@ class MotorRevisarTest(unittest.TestCase):
         self.assertEqual(resultado["veredicto"], "ok")
 
     def test_cli_revisar(self):
-        dev_worktree = importlib.import_module("dev_worktree")
+        dev_worktree = importlib.import_module("cli.dev_worktree")
         revision_mod = self.revision()
         with patch.object(revision_mod, "revisar",
                           return_value={"id": PEDIDO, "veredicto": "ok"}) as revisar:

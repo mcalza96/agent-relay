@@ -13,8 +13,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dw import gate as dw_gate  # noqa: E402
-from dw import fallos  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
+from gate import failures as fallos  # noqa: E402
 
 VERDE = ('<?xml version="1.0"?><testsuite tests="3" failures="0" errors="0" skipped="0">'
          '<testcase classname="a" name="uno" time="0.1"/>'
@@ -160,7 +160,7 @@ class ResultadoUnicoTest(unittest.TestCase):
 
     def test_barrido_muestra_el_conteo_del_junit(self):
         # Alcance 5: la fila de costos trae `junit` aunque `tests` venga vacío.
-        import barrido
+        import sweep.sweep as barrido
         fila = {"proyecto": self.proyecto.name, "pr": 7, "sha": "H", "resultado": "ok",
                 "tests": None, "junit": {"tests": 3, "fallidos": 0, "errores": 0}}
         ruta = self.gestion / ".sesiones" / "gates.jsonl"

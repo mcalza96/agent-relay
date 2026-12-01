@@ -13,12 +13,12 @@ import tempfile
 import unittest
 from unittest import mock
 
-import estilo       # noqa: E402
-import lanzables    # noqa: E402
-import panel        # noqa: E402
-import pr_watch     # noqa: E402
-import pulso        # noqa: E402
-import registros    # noqa: E402
+import observe.style as estilo       # noqa: E402
+import board.launchable as lanzables    # noqa: E402
+import observe.panel as panel        # noqa: E402
+import worktree.pr_watch as pr_watch     # noqa: E402
+import observe.pulse as pulso        # noqa: E402
+import core.records as registros    # noqa: E402
 
 AHORA = datetime.datetime(2026, 11, 30, 16, 0, 0,
                           tzinfo=datetime.timezone(datetime.timedelta(hours=-3)))
@@ -91,9 +91,9 @@ class CostoTest(Base):
     def test_un_refresco_no_llama_a_gh(self):
         con_gh = mock.Mock(return_value="[]")
         with mock.patch.object(pr_watch, "_gh", con_gh), \
-             mock.patch("wake_nucleo.puede_lanzar", return_value=(True, "")), \
-             mock.patch("cierra_trailer.repo_de", return_value="/repo/falso"), \
-             mock.patch("cierra_trailer.leer", return_value=set()):
+             mock.patch("wakeup.wake_loop.puede_lanzar", return_value=(True, "")), \
+             mock.patch("board.closes_trailer.repo_de", return_value="/repo/falso"), \
+             mock.patch("board.closes_trailer.leer", return_value=set()):
             self.refresco()
         self.assertEqual(con_gh.call_count, 0, con_gh.call_args_list)
 

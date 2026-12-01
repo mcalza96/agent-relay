@@ -12,9 +12,9 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(__file__)
-import inbox  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
 from messaging import opportunities  # noqa: E402 -- dueño de _linea_en_main tras R6
-from dw import entrega as dw_entrega  # noqa: E402
+from worktree import delivery as dw_entrega  # noqa: E402
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
             "|---|---|---|---|---|---|---|\n")
@@ -129,7 +129,7 @@ class PredecesorEnLineaTest(unittest.TestCase):
     # --- el aviso usa el mismo conjunto `cerrados`, solo en la línea abierta ---
 
     def test_8_lanzables_muestra_sucesor_con_la_linea_abierta(self):
-        import lanzables
+        import board.launchable as lanzables
         self.cadena()
         self.linea("x")
         self.recibo("PRED", "x", integrada=True)
@@ -142,7 +142,7 @@ class PredecesorEnLineaTest(unittest.TestCase):
         self.assertIsNone(motivos["SUC"])
 
     def test_9_lanzables_sin_linea_abierta_sigue_bloqueando(self):
-        import lanzables
+        import board.launchable as lanzables
         self.cadena()
         self.recibo("PRED", "x", integrada=True)
         os.makedirs(os.path.join(self.gestion, "epic-x", "tickets"), exist_ok=True)

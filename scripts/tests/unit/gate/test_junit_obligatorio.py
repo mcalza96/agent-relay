@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dw import gate as dw_gate  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
 
 SHA = "a" * 40
 TREE = "t" * 40

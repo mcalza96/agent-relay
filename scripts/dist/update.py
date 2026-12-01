@@ -34,7 +34,7 @@ from core import paths as _paths  # rutas del paquete movido
 from core import receipt_contract
 
 sys.path.insert(0, str(_paths.SCRIPTS))
-import relay  # noqa: E402 -- exige python3 >= mínimo antes de actualizar
+import cli.relay as relay  # noqa: E402 -- exige python3 >= mínimo antes de actualizar
 
 RELEASES = "mcalza96/agent-relay-releases"
 TOKEN_ENV = "AGENT_RELAY_RELEASES_TOKEN"
@@ -287,7 +287,7 @@ def regenerar_plist(reconciliar=None, en_suite=None) -> str | None:
     dobles permiten probar la llamada sin efectos.
     """
     if reconciliar is None:
-        import proyectos
+        import core.projects as proyectos
         reconciliar = proyectos.reconciliar_fondo
     if en_suite is None:
         from core import config

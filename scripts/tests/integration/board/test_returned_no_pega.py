@@ -15,8 +15,8 @@ import unittest
 from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-import inbox  # noqa: E402
-import status  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import board.status as status  # noqa: E402
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
             "|---|---|---|---|---|---|---|\n")

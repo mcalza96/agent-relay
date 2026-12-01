@@ -8,9 +8,9 @@ import hashlib
 import os
 
 import harness
-import proyectos
-import roles
-from inbox import launch_records, send
+import core.projects as proyectos
+import core.roles as roles
+from messaging.mailbox import launch_records, send
 from core.lecturas import ESTADO_SERVICIO, alarma_servicio  # CORTE-CAPAS-MAILBOX: capa 0
 
 
@@ -52,7 +52,7 @@ def _alarma_servicio(casa, nombre, fila=None):
 def revision_servicio(root, nombre, modulo, h, *, ahora=None, tabla=None, leer=None,
                       entradas=None, enviar=None, registrar=None, casa=None):
     """Una pasada: reinicia el servicio solo con 0 devs vivos."""
-    import gestion
+    import core.config as gestion
     if gestion.en_suite() and not (tabla or leer): return []
     declarar = getattr(modulo, "servicio", None) or getattr(h, "servicio", None)
     if not callable(declarar): return []
@@ -65,7 +65,7 @@ def revision_servicio(root, nombre, modulo, h, *, ahora=None, tabla=None, leer=N
     try: vivos = h.activas(root, entradas)
     except Exception: vivos = entradas or [{"sin-cupo": True}]
     if registrar is None:
-        import wake_nucleo
+        import wakeup.wake_loop as wake_nucleo
         registrar = lambda r, pm, que: wake_nucleo.log(r, pm, que)
     if vivos:
         fila = {"pid": pid, "vivos": len(vivos),

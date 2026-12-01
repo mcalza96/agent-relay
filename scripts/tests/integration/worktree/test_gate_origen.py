@@ -27,10 +27,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 
-from dw import gate as dw_gate, origen as dw_origen  # noqa: E402
+from gate import runner as dw_gate; from worktree import origin as dw_origen  # noqa: E402
 from integracion import salta_en_rapido  # noqa: E402
 import worktree_fixture  # noqa: E402
-import gestion  # noqa: E402
+import core.config as gestion  # noqa: E402
 
 
 def _fila() -> dict:

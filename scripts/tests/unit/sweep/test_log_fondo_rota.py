@@ -13,7 +13,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[2]
 
-import log_fondo_rota  # noqa: E402
+import sweep.log_rotate as log_fondo_rota  # noqa: E402
 
 
 class LogFondoRotaTest(unittest.TestCase):

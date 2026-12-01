@@ -9,7 +9,7 @@ from threading import Barrier
 import unittest
 from unittest import mock
 
-import wake
+import cli.wake as wake
 
 
 class PmSessionsFixture:

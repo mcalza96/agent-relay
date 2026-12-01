@@ -12,8 +12,8 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from dw import gate as dw_gate  # noqa: E402
-from dw import fallos  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
+from gate import failures as fallos  # noqa: E402
 
 FALLOS = ["test_a.A > test_uno", "test_a.A > test_dos", "test_a.A > test_tres"]
 SALIDA_ROJA = ("..F.FE.\nFAIL: test_uno (test_a.A.test_uno)\nFAIL: test_dos (test_a.A.test_dos)\nERROR: test_tres (test_a.A.test_tres)\nRan 2079 tests in 3.210s\n\nFAILED (failures=2, errors=1)\n")

@@ -16,13 +16,13 @@ from unittest import mock
 from integracion import salta_en_rapido
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import barrido  # noqa: E402
-import proyectos  # noqa: E402
+import sweep.sweep as barrido  # noqa: E402
+import core.projects as proyectos  # noqa: E402
 import types  # noqa: E402
-import umbrales  # noqa: E402
-import inbox  # noqa: E402
-import wake  # noqa: E402
-import wake_nucleo
+import core.thresholds as umbrales  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import cli.wake as wake  # noqa: E402
+import wakeup.wake_loop as wake_nucleo
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 from worktree_fixture import lento  # noqa: E402
 
@@ -762,7 +762,8 @@ class BarridoEnCheckTest(unittest.TestCase):
     def _assert_despecho(self, disparo):
         disparo.assert_called_once()
         argv = disparo.call_args.args[0]
-        self.assertEqual(os.path.basename(argv[1]), "barrido.py")
+        self.assertEqual(os.path.basename(argv[1]), "relay.py")
+        self.assertEqual(argv[2], "barrido")
         self.assertEqual(argv[-2:], ["--kick", self.root])
 
     def test_check_dispara_el_barrido_sin_programador_de_tareas(self):
@@ -790,7 +791,7 @@ class BarridoEnCheckTest(unittest.TestCase):
         prompt = os.path.join(self.tmp.name, "prompt.md")
         with open(prompt, "w", encoding="utf-8") as f:
             f.write("TO: dev-T-1\nHaz el fix.\n")
-        with (mock.patch("dev_worktree.pm_line", return_value=None),
+        with (mock.patch("cli.dev_worktree.pm_line", return_value=None),
               mock.patch.object(inbox.proyectos, "suelto") as suelto,
               redirect_stdout(io.StringIO())):
             rc = inbox.main(["lanzar", self.root, "--pm", "PM-ui", "--ticket", "T-1",

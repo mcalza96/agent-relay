@@ -50,22 +50,22 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import barrido  # noqa: E402
-import despertar  # noqa: E402
-import dev_worktree  # noqa: E402
-import drenador_dev  # noqa: E402
+import sweep.sweep as barrido  # noqa: E402
+import wakeup.wake as despertar  # noqa: E402
+import cli.dev_worktree as dev_worktree  # noqa: E402
+import launcher.dev_drainer as drenador_dev  # noqa: E402
 import harness as puerto  # noqa: E402
-import gate_cola  # noqa: E402
-import gestion  # noqa: E402
-import inbox  # noqa: E402
-import lanzar  # noqa: E402
-import proyectos  # noqa: E402
-import relay  # noqa: E402
-import status  # noqa: E402
-import umbrales  # noqa: E402
-import vigilar  # noqa: E402
-from dw import aprobaciones as dw_aprobaciones  # noqa: E402
-from dw import cierre as dw_cierre  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import core.config as gestion  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import launcher.launch as lanzar  # noqa: E402
+import core.projects as proyectos  # noqa: E402
+import cli.relay as relay  # noqa: E402
+import board.status as status  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
+import sweep.watch as vigilar  # noqa: E402
+from worktree import approvals as dw_aprobaciones  # noqa: E402
+from worktree import close as dw_cierre  # noqa: E402
 
 import importlib.util  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
@@ -145,7 +145,7 @@ class EsperaYSaleTest(Base):
     def test_pausa_solo_despierta_al_dueno_y_al_po(self):
         with open(os.path.join(self.root, ".pausa"), "w", encoding="utf-8") as f:
             f.write("PM-dueno T-1 motivo\n")
-        with mock.patch("roles.po", return_value="PO"):
+        with mock.patch("core.roles.po", return_value="PO"):
             self.assertEqual(self.correr([(0, "woke")], "PM-otro")[1], [])
             self.assertEqual(self.correr([(0, "woke")], "PM-dueno")[1], ["PM-dueno"])
             self.assertEqual(self.correr([(0, "woke")], "PO")[1], ["PO"])

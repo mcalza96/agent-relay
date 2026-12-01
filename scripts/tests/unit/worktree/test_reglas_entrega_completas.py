@@ -17,9 +17,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import gate_cola  # noqa: E402
-import umbrales  # noqa: E402
-from dw import contrato, entrega as dw_entrega  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
+from core import receipt_contract as contrato; from worktree import delivery as dw_entrega  # noqa: E402
 from worktree import prefirma as _prefirma  # noqa: E402
 
 RAIZ = Path(__file__).resolve().parents[4]

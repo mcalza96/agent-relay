@@ -63,8 +63,8 @@ from worktree_fixture import lento
 # Ejecuta el chokepoint también con discovery por -p de este módulo (sin
 # test_00_aisla_candado.py, `scripts/tests/__init__.py` no se importaría).
 import tests  # noqa: E402,F401
-import gestion  # noqa: E402
-import roles  # noqa: E402
+import core.config as gestion  # noqa: E402
+import core.roles as roles  # noqa: E402
 
 
 @salta_en_rapido

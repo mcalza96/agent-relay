@@ -10,7 +10,7 @@ from integracion import salta_en_rapido
 from worktree_fixture import lento
 
 HERE = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
-import trinquete  # noqa: E402
+import gate.ratchet as trinquete  # noqa: E402
 
 HOOKS = os.path.join(HERE, "..", "hooks")
 

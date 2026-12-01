@@ -13,7 +13,7 @@ import os
 import re
 import subprocess
 
-import proyectos
+import core.projects as proyectos
 
 
 def items_nuevos(vistos: dict, buzon: str, claves: list[str]) -> list[str]:

@@ -52,7 +52,7 @@ from core.paths import script  # fuente real del módulo movido
 
 # Sobre main (sin el módulo nuevo) cae a la copia vieja: el rojo es por el
 # zombie, no por un ImportError del módulo que agrega este ticket.
-from pid_vivo import pid_vivo
+from core.pid import pid_vivo
 
 
 def _kill0(pid: int) -> bool:

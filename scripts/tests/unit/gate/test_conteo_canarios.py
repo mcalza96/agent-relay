@@ -16,8 +16,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dw import gate as dw_gate  # noqa: E402
-from dw import fallos  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
+from gate import failures as fallos  # noqa: E402
 
 G414 = ("............\nRan 2225 tests in 281.128s\n\nOK (skipped=1)\n"
         "F\n======================================================================\n"

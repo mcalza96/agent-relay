@@ -41,7 +41,7 @@ class EntregaCorreGateTest(unittest.TestCase):
 
     def setUp(self):
         _rutas()
-        from dw import fallos, gate
+        from gate import failures as fallos; from gate import runner as gate
         self.gate, self.fallos = gate, fallos
         # El rojo-sin-fix cita este nombre nuevo en la base: la regla de carga
         # legítima exige que cada error cite un nombre que el PR agrega.
@@ -114,8 +114,8 @@ class EntregaCorreGateTest(unittest.TestCase):
     # Criterio 1: JUnit con failure -> rojo, sin recibo.
     def test_junit_con_failure_es_rojo_y_no_escribe_recibo(self):
         xml = _junit(1, fallidos=1, nombres=["unit.x.test_y"])
-        import gate_cola
-        from dw import entrega
+        import gate.queue as gate_cola
+        from worktree import delivery as entrega
         pedido = {"id": "G-1", "project": str(self.proyecto), "sha": HEAD, "request_id": "T-1--PM-x--001",
                   "ticket": "T-1", "pr": None, "clase": "mejora", "root": str(Path(self.temp.name) / "inbox"),
                   "gate_base": BASE, "espera_s": 0.0}
@@ -192,7 +192,7 @@ class SeleccionGlobalTest(unittest.TestCase):
         for ruta in (str(raiz), str(raiz / "scripts")):
             if ruta not in sys.path:
                 sys.path.insert(0, ruta)
-        from dw import contrato
+        from core import receipt_contract as contrato
         from adapters.gate import python_unittest as adapter
         arbol = {
             "scripts/worktree/delivery.py": "VALOR = 1\n",

@@ -15,12 +15,12 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import repo_base  # noqa: E402
-import barrido  # noqa: E402
-import cierre_auto  # noqa: E402
-import gate_cola  # noqa: E402
-import gestion  # noqa: E402
-import proyectos  # noqa: E402
-import status  # noqa: E402
+import sweep.sweep as barrido  # noqa: E402
+import board.auto_close as cierre_auto  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import core.config as gestion  # noqa: E402
+import core.projects as proyectos  # noqa: E402
+import board.status as status  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 

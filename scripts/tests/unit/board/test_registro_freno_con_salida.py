@@ -14,12 +14,12 @@ from pathlib import Path
 from subprocess import CalledProcessError, TimeoutExpired  # excepciones, sin proceso
 from unittest import mock
 
-import gate_cola  # noqa: E402
-import status  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import board.status as status  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 # Los tests pueden importar privados ajenos; no los acceden por atributo.
-from gate_cola import _escribir, _reintentar, _terminar  # noqa: E402
-from status import _tiene_comando  # noqa: E402
+from gate.queue import _escribir, _reintentar, _terminar  # noqa: E402
+from board.status import _tiene_comando  # noqa: E402
 
 LITERALES = 'def sin_retroceso(...):\n    pass\nadd_parser("sin-retroceso"\n'
 

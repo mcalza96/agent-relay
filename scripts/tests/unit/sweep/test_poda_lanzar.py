@@ -28,14 +28,14 @@ from unittest import mock
 HERE = Path(__file__).resolve().parents[2]
 SCRIPTS = HERE.parent
 
-import archivar  # noqa: E402
-import barrido  # noqa: E402
-import inbox  # noqa: E402
-import lanzar  # noqa: E402
-import lanzables  # noqa: E402
-import status  # noqa: E402
-import wake_nucleo  # noqa: E402
-from dw import nucleo as dw_nucleo  # noqa: E402
+import board.archive as archivar  # noqa: E402
+import sweep.sweep as barrido  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import launcher.launch as lanzar  # noqa: E402
+import board.launchable as lanzables  # noqa: E402
+import board.status as status  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
+from worktree import state as dw_nucleo  # noqa: E402
 
 NOW = datetime.datetime(2026, 11, 26, 12, 0).astimezone()
 MES = "2026-11"
@@ -273,7 +273,7 @@ class PodaLanzarTest(unittest.TestCase):
 
 
 def proyectos_mod():
-    import proyectos
+    import core.projects as proyectos
     return proyectos
 
 

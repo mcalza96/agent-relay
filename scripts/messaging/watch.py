@@ -6,17 +6,17 @@ import json
 import os
 import re
 
-import al_dueno
-import proyectos
-import roles
-import ruteo
-import umbrales
+import messaging.to_owner as al_dueno
+import core.projects as proyectos
+import core.roles as roles
+import messaging.routing as ruteo
+import core.thresholds as umbrales
 from core import lecturas, reposo
 from core import records as core_records
 from core.lecturas import items_nuevos, procesos_en_worktree  # CORTE-CAPAS-MAILBOX
 from core.records import FINAL, sesiones  # CORTE-CAPAS-MAILBOX
-from dw import lineas as lineas_mod
-from dw.lineas import quieto_en_linea
+from worktree import lines as lineas_mod
+from worktree.lines import quieto_en_linea
 from messaging import identity, launch_queue, opportunities, store
 from messaging.identity import estado_puerto, sesiones_puerto, turno_puerto, ms_de
 from messaging.launch_queue import devs_procesados, status_recibo, write_request
@@ -34,7 +34,7 @@ TICKET_RE = re.compile(r"([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)")
 
 def _dev_buzon_vivo(root: str, buzon: str) -> bool:
     """Pedido vigente con sesión activa para este buzón, según `sesiones`/`estado` del puerto."""
-    import archivar  # primitiva de archivado existente
+    import board.archive as archivar  # primitiva de archivado existente
     try:
         if os.path.getsize(os.path.join(root, ".wakes.log")) > 256 * 1024:  # como `tick.log`
             archivar.wakes(root, datetime.datetime.now().astimezone(), False)
@@ -142,7 +142,7 @@ def resumen_wake(root: str, pm: str) -> str | None:
 
 def aviso_wake(root: str, pm: str, sid: str | None):
     """Constructor único del aviso (implementado en `despertar.py`, su núcleo)."""
-    import despertar  # diferido: despertar importa inbox
+    import wakeup.wake as despertar  # diferido: despertar importa inbox
     return despertar.aviso_wake(root, pm, sid)
 
 
@@ -224,7 +224,7 @@ def _diagnostico_buzon(root: str, pm: str, noleidos: list[Message], lineas: list
 
 
 def _sin_barrido(root: str, gestion: str) -> list[str]:
-    import proyectos, harness as puerto
+    import core.projects as proyectos, harness as puerto
     rs = [e["repo"] for e in proyectos.lista() if os.path.realpath(e.get("gestion", "")) == os.path.realpath(gestion)]
     return [f"sin barrido instalado: {r}; corre wake.py --instala-barrido {r}"
             for r in rs if puerto.barrido_instalado(root, r) is False]
@@ -236,7 +236,7 @@ def _filas_status(gestion: str, lector=None) -> list[tuple[str, str, list[str]]]
     `lector` es el memo del refresco: se lo pasa a la derivación para que el
     predicado de vida no vuelva a abrir las mismas fuentes por cada fila.
     """
-    import status  # noqa: E402  (perezoso: se importan entre sí)
+    import board.status as status  # noqa: E402  (perezoso: se importan entre sí)
     salida = []
     with status.con_ascendientes():  # un solo `gh pr list` por llamada, no por fila
         for ruta, _, celdas in status.filas(gestion):

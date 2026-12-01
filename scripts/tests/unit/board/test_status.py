@@ -10,8 +10,8 @@ import unittest
 from unittest.mock import patch
 
 HERE = os.path.dirname(__file__)
-import cierre_auto  # noqa: E402
-import status  # noqa: E402
+import board.auto_close as cierre_auto  # noqa: E402
+import board.status as status  # noqa: E402
 
 CABECERA = "| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n|---|---|---|---|---|---|---|\n"
 

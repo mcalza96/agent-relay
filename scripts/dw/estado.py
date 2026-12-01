@@ -9,7 +9,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from . import nucleo
+from worktree import state as nucleo
 from core import lecturas as _indice
 from core.records import VIVOS, _LEGADO, vivo  # CORTE-CAPAS-BOARD: capa 0, identidad única
 
@@ -109,7 +109,7 @@ class MemoLectura:
         clave = _clave(root)
         if clave not in self._procesados:
             try:
-                import inbox  # perezoso: inbox importa dw.estado
+                import messaging.mailbox as inbox  # perezoso: inbox importa dw.estado
                 self._procesados[clave] = inbox.devs_procesados(clave)
             except Exception:
                 self._procesados[clave] = set()
@@ -130,7 +130,7 @@ class MemoLectura:
         clave = _clave(gestion)
         if clave not in self._pedidos:
             try:
-                import gate_cola  # perezoso: la cola no se abre fuera del refresco
+                import gate.queue as gate_cola  # perezoso: la cola no se abre fuera del refresco
                 self._pedidos[clave] = gate_cola._leer(clave)
             except Exception as exc:
                 self._pedidos[clave] = []
@@ -175,7 +175,7 @@ class MemoLectura:
         ck = _clave(gestion)
         if ck not in self._gate:
             try:
-                import gate_cola  # perezoso: la cola no se abre fuera del refresco
+                import gate.queue as gate_cola  # perezoso: la cola no se abre fuera del refresco
                 vivos = gate_cola.VIVOS
             except Exception:
                 vivos = ("encolado", "corriendo")
@@ -248,7 +248,7 @@ class MemoLectura:
         if clave not in self._veredictos:
             lote = self._lote(project)
             if lote is None:
-                import inbox  # perezoso: el doble de los tests vive aquí
+                import messaging.mailbox as inbox  # perezoso: el doble de los tests vive aquí
                 self._veredictos[clave] = inbox._linea_en_main(project, branch, base)
             else:
                 ramas, mergeadas, sha = lote
@@ -283,7 +283,7 @@ class MemoLectura:
         """Un índice de recibos por gestión y refresco, compartido por la derivación."""
         ck = _clave(gestion)
         if ck not in self._indices:
-            from dw.nucleo import IndiceRecibos  # perezoso: dw.nucleo no importa estado
+            from worktree.state import IndiceRecibos  # perezoso: dw.nucleo no importa estado
             self._indices[ck] = IndiceRecibos(os.path.join(ck, "inbox"))
         return self._indices[ck]
 
@@ -291,8 +291,8 @@ class MemoLectura:
         """Filas del STATUS con derivado, una vez por gestión y refresco."""
         ck = _clave(gestion)
         if ck not in self._filas:
-            import inbox  # perezoso: inbox importa dw.estado
-            from status import con_indice_recibos  # perezoso: status importa dw.entrega
+            import messaging.mailbox as inbox  # perezoso: inbox importa dw.estado
+            from board.status import con_indice_recibos  # perezoso: status importa dw.entrega
             with con_indice_recibos(self.indice(gestion)):
                 self._filas[ck] = inbox._filas_status(ck, lector=self)
         return self._filas[ck]
@@ -381,7 +381,7 @@ def _en_gate(root: str, pid, ticket, pedidos, lector=None) -> bool:
     if not pid and not ticket:
         return False
     try:
-        import gate_cola  # perezoso: la cola no se abre en el camino recibido
+        import gate.queue as gate_cola  # perezoso: la cola no se abre en el camino recibido
     except Exception:
         return False
     gestion = os.path.dirname(os.path.abspath(root))
@@ -502,7 +502,7 @@ def retirar_huerfanos(root: str, *, registros=None, lector=None, puerto=None,
     retirados para que el memo del refresco descarte su foto anterior.
     """
     from core.records import pedido_mas_nuevo, sesion_viva
-    from dw import transicion  # perezoso: el único escritor de recibos
+    from worktree import transition as transicion  # perezoso: el único escritor de recibos
 
     memo = _para(lector, root)
     registros = registros if registros is not None else (
@@ -544,7 +544,7 @@ def _procesado(root: str, sid: str | None, lector=None) -> bool:
     if memo is not None:
         return sid in memo.procesados(root)
     try:
-        import inbox  # perezoso: inbox importa status, que importa dw.entrega
+        import messaging.mailbox as inbox  # perezoso: inbox importa status, que importa dw.entrega
         return sid in inbox.devs_procesados(root)
     except Exception:
         return False

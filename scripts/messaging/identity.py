@@ -8,12 +8,12 @@ import re
 import subprocess
 import unicodedata
 
-import roles
+import core.roles as roles
 from core.records import sesiones  # CORTE-CAPAS-MAILBOX
 from messaging import store
 
 try:
-    import gestion  # type: ignore
+    import core.config as gestion  # type: ignore
 except ImportError:
     gestion = None  # type: ignore
 

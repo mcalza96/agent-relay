@@ -12,9 +12,9 @@ import unittest
 from unittest import mock
 
 import tests  # noqa: F401 — aísla el candado global y el turno de suite
-import lanzables  # noqa: E402
-import proyectos  # noqa: E402
-import umbrales  # noqa: E402
+import board.launchable as lanzables  # noqa: E402
+import core.projects as proyectos  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
 
 TURNO = 42
 AHORA = 1_700_000_000.0

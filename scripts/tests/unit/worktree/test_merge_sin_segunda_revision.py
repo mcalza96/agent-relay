@@ -15,7 +15,7 @@ import unittest
 from unittest.mock import patch
 
 import tests  # noqa: E402,F401 — guard de protocolo y aislamiento
-from dw import aprobaciones, revision  # noqa: E402
+from worktree import approvals as aprobaciones; from worktree import review as revision  # noqa: E402
 
 SHA = "a" * 40
 SHA_NUEVO = "b" * 40

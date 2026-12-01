@@ -23,11 +23,11 @@ from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RAIZ = Path(HERE).resolve().parents[1]
-import inbox  # noqa: E402
-import pulso  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import observe.pulse as pulso  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
-import registros  # noqa: E402
-import wake_nucleo  # noqa: E402
+import core.records as registros  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
 
 AHORA = datetime.datetime(2026, 11, 24, 16, 0, 0,
                           tzinfo=datetime.timezone(datetime.timedelta(hours=-3)))

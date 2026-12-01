@@ -20,11 +20,11 @@ CANDADO_GLOBAL = True  # recorre adapters/ buscando importaciones de autorizacio
 sys.path.insert(0, SCRIPTS)
 
 import tests  # noqa: E402,F401 — aísla reloj, turno y procesos
-import autorizacion  # noqa: E402
-import estado  # noqa: E402
-import inbox  # noqa: E402
-import roles  # noqa: E402
-import wake_nucleo  # noqa: E402
+import messaging.authorization as autorizacion  # noqa: E402
+import observe.role_status as estado  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import core.roles as roles  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
 
 HOY = datetime.datetime(2026, 11, 28, 12, 0, tzinfo=datetime.timezone.utc)
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"

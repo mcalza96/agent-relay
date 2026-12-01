@@ -18,10 +18,10 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import barrido  # noqa: E402
-import gate_cola  # noqa: E402
-import proyectos  # noqa: E402
-import umbrales  # noqa: E402
+import sweep.sweep as barrido  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import core.projects as proyectos  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
 from worktree_fixture import reloj_simulado  # noqa: E402
 
 
@@ -92,7 +92,7 @@ class JobUnicoTest(unittest.TestCase):
         self.assertIn(self.repo, proyectos.leer(casa=self.casa))
 
     def test_cadencias_y_tope_intactos(self):
-        import gate_cola
+        import gate.queue as gate_cola
         self.assertEqual(umbrales.barrido_intervalo_s, 120)
         self.assertEqual(umbrales.gate_concurrencia, 2)
         # El tope global arranca con el valor actual: nadie lo redefine.
@@ -188,7 +188,7 @@ class SweepMarcaFondoTest(unittest.TestCase):
 
     def test_pasada_del_nucleo_marca_el_proyecto(self):
         # Antes `wake.sweep_completo`; ahora el check+archivo viven en barrido.
-        import inbox
+        import messaging.mailbox as inbox
         root = os.path.join(self.repo, "gestion", "inbox")
         with (mock.patch.object(inbox, "main", return_value=0),
               mock.patch.object(barrido.archivar, "archive", return_value=[])):

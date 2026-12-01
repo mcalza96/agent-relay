@@ -10,8 +10,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import inbox  # noqa: E402
-from dw import entrega, lineas  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+from worktree import delivery as entrega; from worktree import lines as lineas  # noqa: E402
 
 
 ROOT = "/gestion/inbox"

@@ -13,10 +13,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import inbox  # noqa: E402
-import motor  # noqa: E402
-import pr_watch  # noqa: E402
-from dw import abrir_pr, nucleo, registro  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import worktree.engine as motor  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
+from worktree import open_pr as abrir_pr; from worktree import state as nucleo; from worktree import register as registro  # noqa: E402
 
 # Candado global: test_un_solo_creador_de_pr recorre scripts/; el gate incremental lo corre siempre.
 CANDADO_GLOBAL = True
@@ -59,7 +59,7 @@ class MotorRegistrarTest(unittest.TestCase):
         self.addCleanup(patch.stopall)
         patch.object(nucleo, "_entry", lambda root, rid: dict(self.entry)).start()
         patch.object(motor, "despertar").start()
-        patch("proyectos.suelto").start()
+        patch("core.projects.suelto").start()
 
     def _recibo(self, pid=PID, **campos):
         datos = {k: self.entry[k] for k in
@@ -133,7 +133,7 @@ class MotorRegistrarTest(unittest.TestCase):
         with patch.object(abrir_pr, "git", side_effect=self._git), \
                 patch.object(pr_watch, "_gh", side_effect=self._gh), \
                 patch.object(registro, "register_pr", side_effect=self._registrar), \
-                patch("dw.motor_integrar._espera", return_value=True):
+                patch("worktree.engine_integrate._espera", return_value=True):
             yield
 
     def test_integrado_sin_pr_se_registra_solo(self):
@@ -232,14 +232,14 @@ class MotorRegistrarTest(unittest.TestCase):
                patch.object(registro, "_rechazo_congela", return_value=None),
                patch.object(registro, "_ancestor", return_value=True),
                patch.object(registro, "_rojo_sin_fix", return_value=None),
-               patch("gate_cola.encolar", side_effect=AssertionError("no se encola otra suite")),
-               patch("despliegue.cupo", return_value=1),
+               patch("gate.queue.encolar", side_effect=AssertionError("no se encola otra suite")),
+               patch("worktree.deploy.cupo", return_value=1),
                patch.object(pr_watch, "pull_identity", return_value=observado),
                patch.object(inbox, "launch_lock", return_value=contextlib.nullcontext()),
-               patch("despliegue.aviso", return_value=""),
+               patch("worktree.deploy.aviso", return_value=""),
                patch.object(registro, "_avisar_pr_al_po", return_value=None),
-               patch("dw.aprobaciones.merge_si_cumple", return_value=None),
-               patch("dw.gate.git", side_effect=self._git))
+               patch("worktree.approvals.merge_si_cumple", return_value=None),
+               patch("gate.runner.git", side_effect=self._git))
         with contextlib.ExitStack() as pila:
             for parche in parches:
                 pila.enter_context(parche)

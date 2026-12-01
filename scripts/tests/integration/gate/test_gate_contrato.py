@@ -39,7 +39,7 @@ CASOS = {
 NUCLEO = (
     "scripts/gate/runner.py", "scripts/gate/red.py", "scripts/worktree/close.py",
     "scripts/worktree/register.py", "scripts/worktree/delivery.py", "scripts/gate/failures.py",
-    "scripts/dw/fases.py", "scripts/gate/queue.py",
+    "scripts/core/phases.py", "scripts/gate/queue.py",
 )
 TOKEN = re.compile(r"unittest|pytest|PYTHONPATH|python3|\.py\b|node_modules|_FailedTest|No module named")
 
@@ -77,7 +77,7 @@ class ContratoEcoFalsoTest(unittest.TestCase):
 
     @lento('gate real sobre ecosistema falso: corre el runner sh y escribe el JUnit')
     def test_completa(self):
-        import dw.contrato as contrato
+        from core import receipt_contract as contrato
         with tempfile.TemporaryDirectory() as tmp:
             _proyecto(tmp)
             estado = contrato.matriz(tmp)["completa"]
@@ -98,7 +98,7 @@ class ContratoEcoFalsoTest(unittest.TestCase):
 
     @lento('gate real sobre ecosistema falso: corre el runner sh y lee el JUnit')
     def test_resultados(self):
-        import dw.contrato as contrato
+        from core import receipt_contract as contrato
         with tempfile.TemporaryDirectory() as tmp:
             _proyecto(tmp)
             estados = contrato.matriz(tmp)
@@ -128,7 +128,7 @@ class ContratoEcoFalsoTest(unittest.TestCase):
 
     @lento('rojo real sobre ecosistema falso: el comando declarado deja el JUnit')
     def test_rojo(self):
-        import dw.contrato as contrato
+        from core import receipt_contract as contrato
         with tempfile.TemporaryDirectory() as tmp:
             runner = shlex.quote(str(FIXTURA / "correr.sh"))
             _proyecto(tmp, rojo=f"sh {runner} {shlex.quote(tmp)} {{tests}}")
@@ -146,7 +146,7 @@ class ContratoEcoFalsoTest(unittest.TestCase):
 
     @lento('afectados real: el fixture de contrato recibe GATE_BASE y GATE_HEAD')
     def test_afectados(self):
-        import dw.contrato as contrato
+        from core import receipt_contract as contrato
         with tempfile.TemporaryDirectory() as tmp:
             sel = Path(tmp) / "sel.sh"
             junit = shlex.quote(str(Path(tmp) / "resultados.xml"))
@@ -172,7 +172,7 @@ class ContratoEcoFalsoTest(unittest.TestCase):
 
     @lento('compartidos real: el contrato lee la lista declarada en .scrum.toml')
     def test_compartidos(self):
-        import dw.contrato as contrato
+        from core import receipt_contract as contrato
         with tempfile.TemporaryDirectory() as tmp:
             _proyecto(tmp, compartidos=["config.txt"])
             estado = contrato.matriz(tmp)["compartidos"]
@@ -180,7 +180,7 @@ class ContratoEcoFalsoTest(unittest.TestCase):
             self.assertEqual(contrato.compartidos(tmp), {"config.txt"})
 
     def preparar_repo_estado(self, destino):  # T1: git vive fuera del test
-        import dw.contrato as contrato
+        from core import receipt_contract as contrato
         p = Path(destino) / "app"; p.mkdir()
         (p / "vendor").mkdir(); (p / "vendor" / "v.txt").write_text("original\n")
         (p / ".gitignore").write_text("vendor/\ncache/\n"); (p / "lock.txt").write_text("v1\n")
@@ -195,7 +195,7 @@ class ContratoEcoFalsoTest(unittest.TestCase):
 
     @lento('gate real con [estado]: clona, publica cachés con clave y no publica en rojo')
     def test_estado(self):
-        import dw.gate as dw_gate
+        from gate import runner as dw_gate
         with tempfile.TemporaryDirectory() as tmp:
             p, cfg, sha1, sha2 = self.preparar_repo_estado(tmp)
             correr = lambda cmd, sha=sha1, **kw: dw_gate._correr_en_temporal(p, sha, cmd, **kw)[0]
@@ -221,13 +221,13 @@ class ContratoSinDeclararTest(unittest.TestCase):
     """
 
     def _estado(self, capacidad):
-        import dw.contrato as contrato
+        from core import receipt_contract as contrato
         with tempfile.TemporaryDirectory() as tmp:
             _proyecto(tmp, con_resultados=False)
             return contrato.matriz(tmp)[capacidad]
 
     def test_sin_junit_nombre_resultados_y_que_se_pierde(self):
-        import dw.contrato as contrato
+        from core import receipt_contract as contrato
         with tempfile.TemporaryDirectory() as tmp:
             _proyecto(tmp, con_resultados=False)
             salida = io.StringIO()
@@ -239,7 +239,7 @@ class ContratoSinDeclararTest(unittest.TestCase):
             self.assertIn(contrato.SIN["resultados"], texto)
 
     def test_no_soporta_lee_motivo_de_gate_sin(self):
-        import dw.contrato as contrato
+        from core import receipt_contract as contrato
         with tempfile.TemporaryDirectory() as tmp:
             _proyecto(tmp, con_resultados=False, sin={"resultados": "costos corre su runner"})
             self.assertEqual(contrato.matriz(tmp)["resultados"],
@@ -248,15 +248,15 @@ class ContratoSinDeclararTest(unittest.TestCase):
 
 class MetaContratoTest(unittest.TestCase):
     def test_casos_igual_a_capacidades(self):
-        import dw.contrato as contrato
+        from core import receipt_contract as contrato
         self.assertEqual(set(CASOS), set(contrato.CAPACIDADES))
         for capacidad, metodo in CASOS.items():
             self.assertTrue(hasattr(ContratoEcoFalsoTest, metodo) or
                             hasattr(ContratoSinDeclararTest, metodo), capacidad)
 
     def test_claves_leidas_pertenecen_a_capacidades(self):
-        import dw.contrato as contrato
-        arbol = ast.parse((SCRIPTS / "dw" / "contrato.py").read_text(encoding="utf-8"))
+        from core import receipt_contract as contrato
+        arbol = ast.parse((SCRIPTS / "core/receipt_contract.py").read_text(encoding="utf-8"))
         leidas = set()
         for nodo in ast.walk(arbol):
             if (isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Attribute)
@@ -271,7 +271,7 @@ class MetaContratoTest(unittest.TestCase):
         self.assertLessEqual(leidas, contrato.CLAVES | {contrato.TABLA_RENUNCIA})
 
     def test_lector_ignora_claves_ajenas(self):
-        import dw.contrato as contrato
+        from core import receipt_contract as contrato
         with tempfile.TemporaryDirectory() as tmp:
             lineas = [f'{c} = "valor"' for c in contrato.CLAVES]
             lineas.append('clave_fantasma = "no"')

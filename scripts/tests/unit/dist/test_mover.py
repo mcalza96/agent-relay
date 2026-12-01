@@ -23,9 +23,9 @@ def mover():
 
 
 TABLA = {"gate_cola": ("gate", "queue"), "dw.gate": ("gate", "runner")}
-VIEJA = "scripts/gate_cola.py"
+VIEJA = "scripts/gate/queue.py"
 NUEVA = "scripts/gate/queue.py"
-DVIEJA = "scripts/dw/gate.py"
+DVIEJA = "scripts/gate/runner.py"
 DNUEVA = "scripts/gate/runner.py"
 
 
@@ -208,7 +208,7 @@ class Detecciones(unittest.TestCase):
 
     def test_d3_literal_de_produccion(self):
         p = plan({VIEJA: "X = 1\n",
-                  "scripts/frontera.py": 'RUTAS = {"scripts/gate_cola.py"}\n'})
+                  "scripts/gate/boundary.py": 'RUTAS = {"scripts/gate_cola.py"}\n'})
         self.assertEqual(len(pendientes(p, "D3")), 1)
 
     def test_d4_guarda_sin_main_y_vecino_con_main(self):
@@ -306,14 +306,14 @@ class CausasVerificadas(unittest.TestCase):
         m = mover()
         tabla = dict(TABLA, frontera=("gate", "boundary"))
         dec = m.Decisiones({"paquete": "gate", "ticket": "T", "literal": [
-            {"archivo": "scripts/worktree/pr_boundary.py", "literal": "scripts/frontera.py",
+            {"archivo": "scripts/worktree/pr_boundary.py", "literal": "scripts/gate/boundary.py",
              "forma": "ruta"},
             {"archivo": "scripts/tests/test_frontera_en_entregar.py",
              "literal": ":scripts/frontera.py", "forma": "ruta"},
             {"archivo": "scripts/tests/test_frontera_mismo_arbol.py",
              "literal": "borró scripts/frontera.py", "forma": "ruta"},
         ]})
-        textos = {VIEJA: "X = 1\n", DVIEJA: "X = 1\n", "scripts/frontera.py": "X = 1\n",
+        textos = {VIEJA: "X = 1\n", DVIEJA: "X = 1\n", "scripts/gate/boundary.py": "X = 1\n",
                   "scripts/worktree/pr_boundary.py": '_REGLA = "scripts/frontera.py"\n',
                   "scripts/tests/test_frontera_en_entregar.py":
                       'doble[":scripts/frontera.py"]\n',
@@ -371,9 +371,9 @@ class Invariantes(unittest.TestCase):
         dec = m.Decisiones({
             "paquete": "gate", "ticket": "T",
             "literal": [{"archivo": "scripts/tests/test_estado.py",
-                         "literal": "gate_cola.py", "forma": "nombre",
+                         "literal": "gate/queue.py", "forma": "nombre",
                          "contexto": "consumidores"}],
-            "revisado": [{"archivo": "scripts/dw/gate.py", "regla": "D5",
+            "revisado": [{"archivo": "scripts/gate/runner.py", "regla": "D5",
                           "contexto": "sys.modules", "motivo": "alias intencional"}],
         })
         p = plan({VIEJA: "X = 1\n",
@@ -387,7 +387,7 @@ class Invariantes(unittest.TestCase):
 
     def test_caso_real_roles_sin_main(self):
         tabla = {"roles": ("core", "roles")}
-        p = plan({"scripts/roles.py": 'if __name__ == "__main__":\n    trabajo()\n'},
+        p = plan({"scripts/core/roles.py": 'if __name__ == "__main__":\n    trabajo()\n'},
                  tabla=tabla, paquete="core")
         self.assertEqual(len(pendientes(p, "D4")), 1)
 
@@ -396,9 +396,9 @@ class Invariantes(unittest.TestCase):
         m = mover()
         dec = m.Decisiones({"paquete": "wakeup", "ticket": "T",
                             "literal": [{"archivo": "scripts/tests/test_estado_pedido.py",
-                                         "literal": "wake_nucleo.py", "forma": "nombre",
+                                         "literal": "wakeup/wake_loop.py", "forma": "nombre",
                                          "contexto": "consumidores"}]})
-        p = plan({"scripts/wake_nucleo.py": "X = 1\n",
+        p = plan({"scripts/wakeup/wake_loop.py": "X = 1\n",
                   "scripts/tests/test_estado_pedido.py":
                       'archivos = [raiz / "wake_nucleo.py"]\n'
                       'consumidores = {("wake_nucleo.py", "vivos_en")}\n'},

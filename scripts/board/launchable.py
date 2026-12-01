@@ -27,7 +27,7 @@ import sys
 import tempfile
 import time
 
-import umbrales
+import core.thresholds as umbrales
 from core import receipt_contract
 from core.records import (MAX_GLOBAL, REGISTRO_SESIONES, congelado as _congelado,  # CORTE-CAPAS-BOARD: capa 0
                           pedidos_vivos_por_linea, puede_lanzar, sesiones)
@@ -39,9 +39,9 @@ def _linea_verde(gestion: str, linea: str) -> bool:
     MAIN-ROJO-UNA-REGLA: lee `evidencia_verde`; sin línea, repo o git no hay evidencia (False).
     """
     try:
-        import proyectos
+        import core.projects as proyectos
         from dw import evidencia
-        from dw.nucleo import git, line
+        from worktree.state import git, line
         repo = next((e["repo"] for e in proyectos.leer().values()
                      if os.path.realpath(e.get("gestion", "")) == os.path.realpath(gestion)), None)
         branch = line(os.path.join(gestion, "inbox"), linea).get("branch") if repo else None
@@ -110,7 +110,7 @@ def _estado_cond(gestion: str, cond: str, por_ticket: dict, cerrados: set,
             continue
         valor = m.group(1)
         if nombre == "merge":
-            from al_dueno import prs_mergeadas  # perezoso: el root es del buzón
+            from messaging.to_owner import prs_mergeadas  # perezoso: el root es del buzón
             return int(valor) in prs_mergeadas(root)
         if nombre == "decision":
             return _decision_tomada(gestion, valor)
@@ -123,7 +123,7 @@ def _estado_cond(gestion: str, cond: str, por_ticket: dict, cerrados: set,
             objetivo = ahora.replace(hour=int(valor[:2]), minute=int(valor[3:]),
                                      second=0, microsecond=0)
             return ahora >= objetivo
-        from archivar import _tickets_de_status
+        from board.archive import _tickets_de_status
         afectados = {t for t in set(por_ticket) | _tickets_de_status(gestion)[0]
                      if fnmatch.fnmatchcase(t, valor)}
         return bool(afectados) and afectados <= cerrados
@@ -153,9 +153,9 @@ def _avisar_cumplidas(root: str, fila: dict, enviar=None) -> bool:
     cumplidas, avisar = fila.get("cumplidas") or [], fila.get("avisar")
     if not cumplidas or not avisar:
         return False
-    import inbox  # perezoso: inbox importa lanzables
-    import ruteo
-    from dw.nucleo import LANZAR_DIR  # único literal del directorio de cola
+    import messaging.mailbox as inbox  # perezoso: inbox importa lanzables
+    import messaging.routing as ruteo
+    from worktree.state import LANZAR_DIR  # único literal del directorio de cola
     enviar = enviar or (lambda r, to, src, txt: ruteo.enviar(r, "resultado", src, txt, pm=to))
     ruta = os.path.join(root, LANZAR_DIR, "hitos-avisados.json")
     with inbox.launch_lock(root):
@@ -397,7 +397,7 @@ def escribir_demanda(gestion: str, *, turno: int | None = None, ahora=None) -> b
     """
     hay = any(f["motivo"] is None for f in _iter_sin_cupo(gestion))
     if turno is None:
-        import proyectos  # perezoso: el turno del fondo vive en el registro
+        import core.projects as proyectos  # perezoso: el turno del fondo vive en el registro
         turno = proyectos.turno_actual()
     dato = {"gestion": os.path.realpath(gestion), "turno": turno,
             "ts": time.time() if ahora is None else ahora, "demanda": bool(hay)}
@@ -430,7 +430,7 @@ def demanda_de_barrido(gestion: str, *, ahora=None) -> bool:
             return True
         if (time.time() if ahora is None else ahora) - dato["ts"] > umbrales.barrido_intervalo_s:
             return True
-        import proyectos  # perezoso: el turno del fondo vive en el registro
+        import core.projects as proyectos  # perezoso: el turno del fondo vive en el registro
         if proyectos.turno_actual() - dato["turno"] > 1:
             return True
         return bool(dato.get("demanda"))
@@ -440,7 +440,7 @@ def demanda_de_barrido(gestion: str, *, ahora=None) -> bool:
 
 def _repo_de(gestion: str) -> str:
     """Repo registrado para esta gestión, o '' si no aplica."""
-    import proyectos
+    import core.projects as proyectos
     g = os.path.realpath(gestion)
     return next((e["repo"] for e in proyectos.leer().values()
                  if os.path.realpath(e.get("gestion", "")) == g), "")
@@ -488,9 +488,9 @@ def _alertas_margen(repo: str, topes: dict[str, int], archivos: set[str]) -> lis
 
 def _integrados_en_linea(root: str, tickets, lineas, indice=None, lector=None) -> set[str]:
     """Tickets integrados en alguna línea activa de `lineas`."""
-    from dw.nucleo import _line_path  # perezoso: dw.entrega importa lanzables
-    from inbox import _linea_activa  # perezoso: inbox importa lanzables
-    from status import recibos  # perezoso: status importa dw.entrega
+    from worktree.state import _line_path  # perezoso: dw.entrega importa lanzables
+    from messaging.mailbox import _linea_activa  # perezoso: inbox importa lanzables
+    from board.status import recibos  # perezoso: status importa dw.entrega
     memo = lector
     integrados = set()
     for linea in lineas:
@@ -531,7 +531,7 @@ def lanzables_y_oportunidades_datos(filas: list[tuple[str, str, list[str]]],
     predecesores integrados en la línea abierta del pedido que se lanza; en otra
     línea o sin línea rige la regla de hoy.
     """
-    from inbox import _empieza, _estado  # perezoso: inbox importa lanzables
+    from messaging.mailbox import _empieza, _estado  # perezoso: inbox importa lanzables
     if gestion is not None:
         root = os.path.join(gestion, "inbox")
     if entry is not None:
@@ -545,7 +545,7 @@ def lanzables_y_oportunidades_datos(filas: list[tuple[str, str, list[str]]],
         # PREDECESOR-EN-LINEA: el mismo conjunto `cerrados`, ampliado solo para
         # las líneas abiertas que se pasan. Sin línea, queda la regla de hoy.
         cerrados |= _integrados_en_linea(root, por_ticket, lineas, indice, lector)
-        from archivar import _tickets_de_status  # PODA-LANZAR archiva las closed: siguen cerradas; la fila viva gana
+        from board.archive import _tickets_de_status  # PODA-LANZAR archiva las closed: siguen cerradas; la fila viva gana
         cerrados |= _tickets_de_status(os.path.dirname(root))[0] - set(por_ticket)
     return por_ticket, cerrados
 
@@ -580,8 +580,8 @@ def dependencias_abiertas(gestion: str, ticket: str) -> list[str]:
     worktree → board no existe). Mismo conjunto `cerrados` que `lanzables`:
     filas closed y tickets archivados; sin abrir recibos ni lanzar git.
     """
-    from inbox import filas_status  # M-2354: puerto público de la fachada
-    from archivar import tickets_de_status  # M-2354: puerto público del dueño
+    from messaging.mailbox import filas_status  # M-2354: puerto público de la fachada
+    from board.archive import tickets_de_status  # M-2354: puerto público del dueño
 
     def abierta(celdas: list[str], *prefs: str) -> bool:
         estado = celdas[3].strip().lower() if len(celdas) > 3 else ""
@@ -609,7 +609,7 @@ def _iter_sin_cupo(gestion: str, lector=None):
     se abre dos veces; sin él se abre un memo para esta pasada.
     """
     from dw import estado as motor  # perezoso: el memo vive en el motor
-    from status import con_indice_recibos  # perezoso: status importa cierre_auto
+    from board.status import con_indice_recibos  # perezoso: status importa cierre_auto
 
     memo = lector if lector is not None else motor.MemoLectura(gestion)
     indice = memo.indice(gestion)
@@ -624,9 +624,9 @@ def _evaluar_sin_cupo(gestion: str, lector=None) -> list[dict]:
 
 def _evaluar_con_indice(gestion: str, indice, lector=None):
     """Generador: el cuerpo de `_iter_sin_cupo` sobre el índice ya construido."""
-    from inbox import (_empieza, _estado, _filas_status, _lineas_abiertas,
+    from messaging.mailbox import (_empieza, _estado, _filas_status, _lineas_abiertas,
                        mailboxes, pedido_abierto)  # perezoso: inbox importa lanzables
-    from status import con_indice_recibos  # perezoso: el índice ya está construido
+    from board.status import con_indice_recibos  # perezoso: el índice ya está construido
     memo = lector  # lo pasa quien ya abrió el memo del refresco
     root = os.path.join(gestion, "inbox")
     registros = indice.lanzamientos  # una sola lectura del log para toda la pasada
@@ -725,7 +725,7 @@ def _evaluar_con_indice(gestion: str, indice, lector=None):
             elif pm is None:
                 motivo = "sin PM dueño para la lane"
             else:
-                import status  # perezoso: status importa cierre_auto
+                import board.status as status  # perezoso: status importa cierre_auto
                 siguiente, anterior, dep_parte = status.siguiente_parte(t, gestion, root, indice)
                 # Solo la línea del candidato: un predecesor integrado en otra
                 # línea abierta no lo vuelve lanzable aquí.
@@ -828,8 +828,8 @@ def _entregas_abiertas(root: str, lector=None) -> list[tuple[str, str, dict, str
     El pm y el ticket salen del lanzamiento en el log de la cola (unica fuente).
     Con `lector` las dueñas salen del memo del refresco, sin releer líneas.
     """
-    from dw.nucleo import FINAL, launch_records, recibos as leer_recibos
-    from inbox import _linea_activa
+    from worktree.state import FINAL, launch_records, recibos as leer_recibos
+    from messaging.mailbox import _linea_activa
     registros = {e.get("id"): e for e in launch_records(root)}
 
     memo = lector

@@ -17,8 +17,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dw import cierre as dw_cierre, lineas as dw_lineas, nucleo as dw_nucleo
-import inbox
+from worktree import close as dw_cierre; from worktree import lines as dw_lineas; from worktree import state as dw_nucleo
+import messaging.mailbox as inbox
 
 
 class CerrarSinWorktreeUnitTest(unittest.TestCase):
@@ -67,8 +67,8 @@ class CerrarSinWorktreeUnitTest(unittest.TestCase):
         remota, así que separarlos simula el bug de seguridad devuelto.
         """
         from contextlib import ExitStack
-        import despliegue
-        import preview_process
+        import worktree.deploy as despliegue
+        import worktree.preview_process as preview_process
         if existe_dir:
             os.makedirs(self.directory, exist_ok=True)
         self._recibo_inicial(preview=preview, pr=pr)

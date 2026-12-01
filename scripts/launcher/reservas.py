@@ -13,15 +13,15 @@ import json
 import os
 import time
 
-import inbox
-import ruteo
+import messaging.mailbox as inbox
+import messaging.routing as ruteo
 from core.paths import queue_dir as qdir_of
-from pid_vivo import pid_vivo
+from core.pid import pid_vivo
 
 
 def _nucleo():
     """El lanzador canónico, por ruta; nunca una segunda copia por nombre."""
-    from dw.nucleo import lanzar_modulo
+    from worktree.state import lanzar_modulo
     return lanzar_modulo()
 
 

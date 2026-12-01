@@ -18,11 +18,11 @@ from pathlib import Path
 from unittest import mock
 
 HERE = os.path.dirname(__file__)
-import inbox  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
 import core.lecturas as lecturas  # noqa: E402
 import messaging.identity as identity  # noqa: E402
-import pr_watch  # noqa: E402
-import wake_nucleo  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
 
 HOY = datetime.datetime(2026, 11, 26, 12, 0,
                         tzinfo=datetime.timezone(datetime.timedelta(hours=-3)))

@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-import inbox  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
 
 
 class SendDestinoValidoTest(unittest.TestCase):

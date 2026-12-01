@@ -16,8 +16,8 @@ from integracion import salta_en_rapido  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
 import harness  # noqa: E402
-import stale_worktrees as sw  # noqa: E402
-from dw.nucleo import ADAPTERS  # noqa: E402
+import sweep.stale_worktrees as sw  # noqa: E402
+from worktree.state import ADAPTERS  # noqa: E402
 
 def _cargar_wake():
     global wake

@@ -12,9 +12,9 @@ from pathlib import Path
 from unittest import mock
 
 
-import gate_cola  # noqa: E402
-import ruteo  # noqa: E402
-from dw import gate as dw_gate  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import messaging.routing as ruteo  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
 
 
 CAUSA = "gate sin resultados: JUnit declarado ausente, inválido o vacío"

@@ -15,8 +15,8 @@ from pathlib import Path
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import proyectos  # noqa: E402
-import skill_al_dia  # noqa: E402
+import core.projects as proyectos  # noqa: E402
+import sweep.skill_sync as skill_al_dia  # noqa: E402
 
 
 class ReconciliarFondoTest(unittest.TestCase):
@@ -164,7 +164,7 @@ class ReconciliarAlAvanzarTest(unittest.TestCase):
         self.assertEqual(len(argv), 1)
         self.assertEqual(argv[0], [sys.executable,
                                    os.path.join("/skill-instalada", "scripts",
-                                                "proyectos.py"),
+                                                "core/projects.py"),
                                    "reconciliar"])
 
     def test_sin_atras_no_reconcilia(self):

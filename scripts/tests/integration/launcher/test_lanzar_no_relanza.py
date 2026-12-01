@@ -15,10 +15,10 @@ from unittest import mock
 from integracion import integracion
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import inbox  # noqa: E402
-import lanzar  # noqa: E402
-import lanzables  # noqa: E402
-import status  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import launcher.launch as lanzar  # noqa: E402
+import board.launchable as lanzables  # noqa: E402
+import board.status as status  # noqa: E402
 import worktree_fixture  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 

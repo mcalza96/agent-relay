@@ -11,9 +11,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import inbox  # noqa: E402 -- puente de messaging.launch_queue
+import messaging.mailbox as inbox  # noqa: E402 -- puente de messaging.launch_queue
 from dw import estado as dw_estado  # noqa: E402
-from dw.nucleo import receipt  # noqa: E402
+from worktree.state import receipt  # noqa: E402
 
 TICKET = "RETRY-BLOQUEADO"
 PM = "PM-test"

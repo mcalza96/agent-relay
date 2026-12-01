@@ -17,7 +17,7 @@ import json
 import os
 import sys
 
-import pr_watch
+import worktree.pr_watch as pr_watch
 
 PALABRAS_CUPO = ("rate limit", "rate-limit", "quota", "cuota", "limit exceeded")
 UMBRAL_CERCA = 0.8

@@ -16,7 +16,7 @@ from unittest import mock
 
 
 import core.paths  # noqa: E402
-import gate_cola  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 

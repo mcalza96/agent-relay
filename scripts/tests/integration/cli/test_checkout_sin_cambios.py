@@ -24,8 +24,8 @@ _SCRIPTS = _TESTS.parent
 import tests  # noqa: F401,E402 -- aísla la gestión de la máquina en la suite
 from tests.integracion import integracion  # noqa: E402
 from tests.worktree_fixture import lento  # noqa: E402
-import barrido  # noqa: E402
-import relay  # noqa: E402
+import sweep.sweep as barrido  # noqa: E402
+import cli.relay as relay  # noqa: E402
 
 
 def _git(repo, *args):

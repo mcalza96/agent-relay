@@ -18,8 +18,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dw import cierre as dw_cierre, gate as dw_gate  # noqa: E402
-import pr_watch  # noqa: E402
+from worktree import close as dw_cierre; from gate import runner as dw_gate  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
 
 
 class MergeRapidoTest(unittest.TestCase):
@@ -83,7 +83,7 @@ class MergeRapidoTest(unittest.TestCase):
         return 0, "Ran 1 test in 0.001s\n\nOK\n"
 
     def _verde(self, tree, resultado="ok"):
-        import gestion
+        import core.config as gestion
         ruta = Path(gestion.raiz_gestion(self.project)) / ".sesiones" / "gates.jsonl"
         ruta.parent.mkdir(parents=True, exist_ok=True)
         with ruta.open("a") as f:
@@ -92,7 +92,7 @@ class MergeRapidoTest(unittest.TestCase):
                                 "resultado": resultado, "fallos": []}) + "\n")
 
     def _filas(self):
-        import gestion
+        import core.config as gestion
         ruta = Path(gestion.raiz_gestion(self.project)) / ".sesiones" / "gates.jsonl"
         return [json.loads(l) for l in ruta.read_text(encoding="utf-8").splitlines()]
 

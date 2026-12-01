@@ -19,7 +19,7 @@ from integracion import integracion
 from worktree_fixture import lento, reloj_simulado  # noqa: E402
 
 HERE = os.path.dirname(__file__)
-import inbox  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
 import importlib.util  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 # P10: la politica del reap vive en el nucleo; el adapter es solo un stub.

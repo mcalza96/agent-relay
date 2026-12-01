@@ -8,13 +8,13 @@ import threading
 import unittest
 from unittest.mock import patch
 
-import archivar
-import barrido
+import board.archive as archivar
+import sweep.sweep as barrido
 import types
-import wake
+import cli.wake as wake
 
 
-import wake_nucleo
+import wakeup.wake_loop as wake_nucleo
 class ArchivadoConcurrenteTest(unittest.TestCase):
     def test_append_espera_compactacion_y_sobrevive(self):
         with tempfile.TemporaryDirectory() as temp:

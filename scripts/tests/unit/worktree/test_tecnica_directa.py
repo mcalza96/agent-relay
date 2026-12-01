@@ -17,12 +17,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dw import cierre as dw_cierre  # noqa: E402
-from dw import nucleo as dw_nucleo  # noqa: E402
-from dw import registro as dw_registro  # noqa: E402
-import estado_avisos  # noqa: E402
-import inbox  # noqa: E402
-import pr_watch  # noqa: E402
+from worktree import close as dw_cierre  # noqa: E402
+from worktree import state as dw_nucleo  # noqa: E402
+from worktree import register as dw_registro  # noqa: E402
+import messaging.state_notices as estado_avisos  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
 import worktree_fixture  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[4]

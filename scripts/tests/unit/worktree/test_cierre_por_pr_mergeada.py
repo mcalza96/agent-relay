@@ -19,10 +19,10 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-import cierre_pr  # noqa: E402
-import pr_watch  # noqa: E402
-import proyectos  # noqa: E402
-import status  # noqa: E402
+import board.pr_close as cierre_pr  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
+import core.projects as proyectos  # noqa: E402
+import board.status as status  # noqa: E402
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
             "|---|---|---|---|---|---|---|\n")

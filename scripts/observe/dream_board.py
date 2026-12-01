@@ -29,11 +29,11 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(_paths.SCRIPTS))
-import dream  # noqa: E402
-import firmas  # noqa: E402
-import pr_watch  # noqa: E402
-import registros  # noqa: E402
-import status  # noqa: E402
+import observe.dream as dream  # noqa: E402
+import core.signatures as firmas  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
+import core.records as registros  # noqa: E402
+import board.status as status  # noqa: E402
 
 RECENTES = 20
 ESPERA_DUENO = ("reported", "returned")

@@ -9,7 +9,7 @@ import unittest
 from integracion import salta_en_rapido
 from pathlib import Path
 
-from dw import entrega as dw_entrega, nucleo as dw_nucleo
+from worktree import delivery as dw_entrega; from worktree import state as dw_nucleo
 from dw_fixture import DevWorktreeFixture
 from worktree_fixture import lento  # noqa: E402
 

@@ -14,9 +14,9 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import inbox  # noqa: E402
-import lanzar  # noqa: E402
-import wake_nucleo  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import launcher.launch as lanzar  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
 
 
 class EntregaEnColaVivaTest(unittest.TestCase):

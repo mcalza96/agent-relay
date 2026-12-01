@@ -15,12 +15,12 @@ class FasesGateTest(unittest.TestCase):
     """Punto 12: una lista de comandos son fases cronometradas con corte en rojo."""
 
     def test_gate_de_texto_es_una_sola_fase(self):
-        from dw import fases
+        from core import phases as fases
         self.assertEqual(fases.comandos("echo a && echo b"), ["echo a && echo b"])
         self.assertEqual(fases.comandos(["a", "b"]), ["a", "b"])
 
     def test_rojo_corta_la_lista_de_fases(self):
-        from dw import fases
+        from core import phases as fases
         vistos = []
         codigo, salida = fases.correr_fases(
             ["fase1", "fase2"],
@@ -31,7 +31,7 @@ class FasesGateTest(unittest.TestCase):
         self.assertNotIn("fase2", salida)
 
     def test_verde_corre_cada_fase_una_sola_vez(self):
-        from dw import fases
+        from core import phases as fases
         vistos = []
         medido = {}
         codigo, salida = fases.correr_fases(
@@ -43,7 +43,7 @@ class FasesGateTest(unittest.TestCase):
         self.assertEqual(len(medido), 2)
 
     def test_rojo_en_ultima_fase_conserva_sus_fallos(self):
-        from dw import fases
+        from core import phases as fases
         vistos = []
 
         def correr(paso):
@@ -66,20 +66,20 @@ class ContratoFailFastTest(unittest.TestCase):
         return temporal.name
 
     def test_gate_entrega_se_lee_del_contrato(self):
-        from dw import contrato
+        from core import receipt_contract as contrato
         proyecto = self._config('gate_entrega = "sh sel.sh"\n')
         self.assertEqual(contrato.gate_entrega(proyecto), "sh sel.sh")
 
     def test_sin_gate_entrega_no_hay_valor_oculto(self):
-        from dw import contrato
+        from core import receipt_contract as contrato
         self.assertIsNone(contrato.gate_entrega(self._config('gate = "sh correr.sh"\n')))
 
     def test_compartidos_sin_clave_es_vacio(self):
-        from dw import contrato
+        from core import receipt_contract as contrato
         self.assertEqual(contrato.compartidos(self._config('gate = "sh correr.sh"\n')), set())
 
     def test_compartidos_lee_la_lista_declarada(self):
-        from dw import contrato
+        from core import receipt_contract as contrato
         proyecto = self._config('compartidos = ["config.txt", "scripts/*.py"]\n')
         self.assertEqual(contrato.compartidos(proyecto), {"config.txt", "scripts/*.py"})
 

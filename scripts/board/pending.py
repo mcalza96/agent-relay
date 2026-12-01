@@ -18,22 +18,22 @@ import re
 import sys
 import threading
 
-import al_dueno
-import focus
+import messaging.to_owner as al_dueno
+import board.focus as focus
 from core import reposo
 from core.records import GATE_VIVOS, gate_leer, gate_orden  # CORTE-CAPAS-BOARD: capa 0
-import inbox
-import lanzables
-import roles
-import umbrales
-from dw.pr_mergeada import _aviso_pr  # CORTE-CAPAS-MAILBOX: fuente directa
+import messaging.mailbox as inbox
+import board.launchable as lanzables
+import core.roles as roles
+import core.thresholds as umbrales
+from worktree.merged_pr import _aviso_pr  # CORTE-CAPAS-MAILBOX: fuente directa
 from messaging import resuelto  # AVISO-OBSOLETO-SE-CIERRA: módulo nuevo del paquete
-from inbox import (_decisiones_pendientes, _deps_fila, _empieza,
+from messaging.mailbox import (_decisiones_pendientes, _deps_fila, _empieza,
                    _entregas_abiertas, _estado,
                    _lanzables_y_oportunidades_datos, _orden_drop, OPO_TERMINAL)
 
 try:
-    import status
+    import board.status as status
 except ImportError:  # pragma: no cover - los scripts siempre están juntos
     status = None
 
@@ -61,7 +61,7 @@ def firmas_pendientes(root: str, today: datetime.datetime, umbral: float | None 
     abiertas = _entregas_abiertas(root) if abiertas is None else abiertas
     ahora = today.timestamp()
     mergeadas: dict = {}  # una sola consulta gh por PR durante la pasada
-    from dw.pr_mergeada import _propuesta_mergeada  # import diferido: comparte caché
+    from worktree.merged_pr import _propuesta_mergeada  # import diferido: comparte caché
     filas: list[dict] = []
     for pid, path, datos, _pm, ticket in abiertas:
         if "pr" not in datos:
@@ -99,7 +99,7 @@ def oportunidades_items(root: str, gestion: str, today: datetime.datetime,
     ahora = today.timestamp()  # la vigilancia también mide quietud sobre `today`
     por_ticket, cerrados = _lanzables_y_oportunidades_datos(filas, root)
     abiertas = _entregas_abiertas(root)
-    from pr_watch import oportunidades_lineas_quietas  # import diferido: pr_watch importa inbox
+    from worktree.pr_watch import oportunidades_lineas_quietas  # import diferido: pr_watch importa inbox
     estado = estado if isinstance(estado, dict) else {}
     previo = previo if isinstance(previo, dict) else {}
     corte = corte or _corte(estado, today)

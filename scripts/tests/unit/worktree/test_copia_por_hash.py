@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from dw import entrega  # noqa: E402
+from worktree import delivery as entrega  # noqa: E402
 
 RUTA = ".agent-relay/config.toml"
 

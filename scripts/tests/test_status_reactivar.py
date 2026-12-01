@@ -16,9 +16,9 @@ from unittest.mock import patch
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, HERE)
-import cierre_auto  # noqa: E402
-import inbox  # noqa: E402
-import status  # noqa: E402
+import board.auto_close as cierre_auto  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import board.status as status  # noqa: E402
 import worktree_fixture  # noqa: E402
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
@@ -157,7 +157,7 @@ class ReactivarTest(unittest.TestCase):
         self.assertEqual(status.gmod.commitear.call_count, 0)
 
     def test_cli_reactivar_devuelve_cero_y_suelta_evento(self):
-        import proyectos  # el mismo módulo que importa `status.main`
+        import core.projects as proyectos  # el mismo módulo que importa `status.main`
         self.tablero(fila("T-7", "deferred 2026-11-28 (espera X)"))
         suelto = patch.object(proyectos, "suelto")
         suelto.start()

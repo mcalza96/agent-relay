@@ -17,9 +17,9 @@ from pathlib import Path
 from unittest import mock
 
 import tests  # noqa: E402,F401 — aísla el turno de suite y la gestión real
-import gate_cola  # noqa: E402
-import inbox  # noqa: E402
-from dw import origen  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+from worktree import origin as origen  # noqa: E402
 
 SHA = "19507bd376084f7a1e2d3c4b5a69788776655443"
 FALLO = "test_fondo_a_eventos.FondoUnaVezTest > test_sin_lider"
@@ -154,11 +154,11 @@ class Candado4Test(EstadoBase):
         self.assertIn(gate_cola.linea_estado(str(self.gest), pr_nuevo), lineas)
 
     def test_relay_delega_el_subcomando_estado(self):
-        import relay
+        import cli.relay as relay
         final = self.rojo()
         esperada = gate_cola.linea_estado(str(self.gest), final)
         salida = io.StringIO()
-        with mock.patch("skill_al_dia.verificar", return_value=None), \
+        with mock.patch("sweep.skill_sync.verificar", return_value=None), \
                 contextlib.redirect_stdout(salida):
             rc = relay.main(["gate_cola", "estado", str(self.gest), "G-1"])
         self.assertEqual(rc, 0)

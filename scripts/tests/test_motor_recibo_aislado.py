@@ -14,10 +14,10 @@ from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
-import consumidor  # noqa: E402
-import inbox  # noqa: E402
-import motor  # noqa: E402
-from dw import cierre, lineas, motor_integrar, nucleo  # noqa: E402
+import core.consumer as consumidor  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import worktree.engine as motor  # noqa: E402
+from worktree import close as cierre; from worktree import lines as lineas; from worktree import engine_integrate as motor_integrar; from worktree import state as nucleo  # noqa: E402
 from integracion import integracion  # noqa: E402
 import worktree_fixture  # noqa: E402
 from worktree_fixture import lento  # noqa: E402

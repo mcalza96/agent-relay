@@ -12,10 +12,10 @@ import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RAIZ = os.path.join(HERE, "..", "..")
-import archivo_sesiones  # noqa: E402
-import dream  # noqa: E402
-import firmas  # noqa: E402
-import observa  # noqa: E402
+import core.session_archive as archivo_sesiones  # noqa: E402
+import observe.dream as dream  # noqa: E402
+import core.signatures as firmas  # noqa: E402
+import observe.observe as observa  # noqa: E402
 
 I1 = "2026-11-18T09:33:06-03:00"
 

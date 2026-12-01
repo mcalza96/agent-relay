@@ -6,23 +6,23 @@ import argparse
 import json
 import os
 import sys  # guarda __main__: sys.exit
-import gestion as _gestion
-from dw import cierre as _cierre
-from dw import entrega as _entrega
-from dw import aprobaciones as _aprobaciones
-from dw import integrable as _integrable
-from dw import lineas as _lineas
-from dw import preview as _preview
-from dw import registro as _registro
+import core.config as _gestion
+from worktree import close as _cierre
+from worktree import delivery as _entrega
+from worktree import approvals as _aprobaciones
+from worktree import integrable as _integrable
+from worktree import lines as _lineas
+from worktree import preview as _preview
+from worktree import register as _registro
 # Puente para lectores en tiempo de ejecución que no se tocan en este corte:
 # adapters/opencode/lanzar.py (prepare, metadata, lane, SOLO_LECTURA,
 # close_sin_merge_command), scripts/inbox.py (pm_line, line),
 # scripts/gestion.py y scripts/stale_worktrees.py (metadata).
 # No son superficie para tests: test_corte_dw.py prohíbe parchear dev_worktree.
-from dw.entrega import prepare  # noqa: F401
-from dw.lineas import pm_line  # noqa: F401
-from dw.nucleo import SOLO_LECTURA, close_sin_merge_command, lane, line, metadata  # noqa: F401
-import roles as _roles
+from worktree.delivery import prepare  # noqa: F401
+from worktree.lines import pm_line  # noqa: F401
+from worktree.state import SOLO_LECTURA, close_sin_merge_command, lane, line, metadata  # noqa: F401
+import core.roles as _roles
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -182,8 +182,8 @@ def main(argv: list[str] | None = None) -> int:
             result = _aprobaciones.aprobar(args.root, args.pr, args.sha, args.nota,
                                                  args.candados_ok, sin_preview=args.sin_preview)
         elif args.action == "revisar":
-            import gestion
-            from dw import revision as _revision
+            import core.config as gestion
+            from worktree import review as _revision
             result = _revision.revisar(args.root or gestion.inbox_root(os.getcwd()),
                                        args.id, args.veredicto, args.motivo or "", buzon)
         elif args.action == "reubicar":
@@ -191,7 +191,7 @@ def main(argv: list[str] | None = None) -> int:
                 "continuar" if args.continuar else "abortar" if args.abortar else None)
         elif args.action == "integrar":
             if (args.candados_ok or "").strip():
-                from dw.transicion import transicionar
+                from worktree.transition import transicionar
                 transicionar(args.root, args.pedido, None, candados_ok=args.candados_ok)
             result = _lineas.integrate(args.root, args.pedido, "")
         elif args.action == "linea":
@@ -251,7 +251,7 @@ def main(argv: list[str] | None = None) -> int:
         ap.exit(2, f"error: {exc}\nNo retires manualmente la entrega. "
                    f"Usa el inbox registrado y conserva el error completo (sin ocultarlo con tail).\n")
     if args.action in ("mergear", "cerrar", "descartar"):  # FONDO-A-EVENTOS: el cierre libera cupo
-        import proyectos
+        import core.projects as proyectos
         proyectos.suelto("lanzar", args.root)
     def resumir(valor):
         """Resumen corto de la salida: lo que leen los consumidores + recibo. Tope: 2 KB."""
@@ -280,7 +280,7 @@ def main(argv: list[str] | None = None) -> int:
                                    if auto.get(k) is not None}
         pedido = corto.get("id")
         if isinstance(pedido, str) and pedido:
-            from dw.nucleo import receipt  # local: la superficie del puente no crece
+            from worktree.state import receipt  # local: la superficie del puente no crece
             corto["recibo"] = str(receipt(args.root, pedido))
         if "status" in corto and "estado" not in corto:
             corto["estado"] = corto["status"]

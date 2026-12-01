@@ -25,8 +25,8 @@ from unittest.mock import patch
 from integracion import integracion
 from worktree_fixture import lento
 
-from dw import gate as dw_gate  # noqa: E402
-import gestion  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
+import core.config as gestion  # noqa: E402
 import _junit_falso  # noqa: E402
 
 
@@ -268,7 +268,7 @@ class FasesEnDwFasesTest(unittest.TestCase):
     """R5 (PERF-29 M-634): las fases viven en `dw.fases`, no en `dw.cierre`."""
 
     def test_fases_se_importan_de_dw_fases_y_cierre_no_las_define(self):
-        from dw import fases as dw_fases  # import perezoso: rojo si no existe el módulo
+        from core import phases as dw_fases  # import perezoso: rojo si no existe el módulo
 
         self.assertEqual(dw_fases.comandos("echo a && echo b"), ["echo a && echo b"])
         self.assertEqual(dw_fases.comandos(["echo a", "echo b"]), ["echo a", "echo b"])

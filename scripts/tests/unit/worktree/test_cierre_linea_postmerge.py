@@ -10,10 +10,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import inbox
-import preview_process as pp
+import messaging.mailbox as inbox
+import worktree.preview_process as pp
 from cli import dev_worktree as cli_dev
-from dw import cierre as dw_cierre, lineas as dw_lineas
+from worktree import close as dw_cierre; from worktree import lines as dw_lineas
 
 
 class CierreLineaPostmergeTest(unittest.TestCase):

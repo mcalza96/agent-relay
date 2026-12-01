@@ -34,7 +34,7 @@ from pathlib import Path
 AQUI = Path(__file__).resolve().parents[2]
 SCRIPTS = AQUI.parent
 
-import update  # noqa: E402
+import dist.update as update  # noqa: E402
 
 GH_FALSO = """#!/bin/sh
 echo "$@" >> "$FAKE_GH_LOG"
@@ -113,7 +113,7 @@ class UpdateTest(unittest.TestCase):
             gh, env, log, destino = self.base_update(base)
             act = Path(env["FAKE_GH_ASSETS"])
             (act / "relay.pyz").write_bytes(b"otro-contenido")
-            r = corre(str(SCRIPTS / "update.py"), "--destino", str(destino),
+            r = corre(str(SCRIPTS / "dist/update.py"), "--destino", str(destino),
                       "--gh", gh, "--releases", "prueba/releases", env=env)
             self.assertNotEqual(r.returncode, 0)
             self.assertIn("sha256", r.stderr)
@@ -125,7 +125,7 @@ class UpdateTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="upd-ok-") as tmp:
             base = Path(tmp)
             gh, env, log, destino = self.base_update(base)
-            r = corre(str(SCRIPTS / "update.py"), "--destino", str(destino),
+            r = corre(str(SCRIPTS / "dist/update.py"), "--destino", str(destino),
                       "--gh", gh, "--releases", "prueba/releases", env=env)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("abc1234", r.stdout)
@@ -144,7 +144,7 @@ class UpdateTest(unittest.TestCase):
             env.update(extra)
             destino = base / "bin" / "relay.pyz"
             destino.parent.mkdir()
-            r = corre(str(SCRIPTS / "update.py"), "--destino", str(destino),
+            r = corre(str(SCRIPTS / "dist/update.py"), "--destino", str(destino),
                       "--gh", gh, "--releases", "prueba/releases", env=env)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(destino.read_bytes(), b"relay-nuevo")
@@ -155,11 +155,11 @@ class UpdateTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="upd-rb-") as tmp:
             base = Path(tmp)
             gh, env, log, destino = self.base_update(base)
-            r = corre(str(SCRIPTS / "update.py"), "--destino", str(destino),
+            r = corre(str(SCRIPTS / "dist/update.py"), "--destino", str(destino),
                       "--gh", gh, "--releases", "prueba/releases", env=env)
             self.assertEqual(r.returncode, 0, r.stderr)
             # --rollback no necesita gh: binario inexistente igual funciona.
-            r = corre(str(SCRIPTS / "update.py"), "--rollback",
+            r = corre(str(SCRIPTS / "dist/update.py"), "--rollback",
                       "--destino", str(destino),
                       "--gh", str(base / "no-existe-gh"), env=env)
             self.assertEqual(r.returncode, 0, r.stderr)
@@ -171,7 +171,7 @@ class UpdateTest(unittest.TestCase):
             base = Path(tmp)
             destino = base / "relay.pyz"
             destino.write_bytes(b"solo")
-            r = corre(str(SCRIPTS / "update.py"), "--rollback",
+            r = corre(str(SCRIPTS / "dist/update.py"), "--rollback",
                       "--destino", str(destino),
                       "--gh", str(base / "no-existe-gh"))
             self.assertNotEqual(r.returncode, 0)
@@ -189,7 +189,7 @@ class UpdateTest(unittest.TestCase):
             destino = base / "relay.pyz"
             destino.write_bytes(b"relay-viejo")
             env["FAKE_GH_ASSETS"] = str(base)
-            r = corre(str(SCRIPTS / "update.py"), "--destino", str(destino),
+            r = corre(str(SCRIPTS / "dist/update.py"), "--destino", str(destino),
                       "--gh", gh, "--releases", "prueba/releases", env=env)
             self.assertNotEqual(r.returncode, 0)
             self.assertIn("acceso", r.stderr)
@@ -205,7 +205,7 @@ class UpdateTest(unittest.TestCase):
             destino.write_bytes(b"relay-viejo")
             env = dict(os.environ)
             env.pop(update.TOKEN_ENV, None)
-            r = corre(str(SCRIPTS / "update.py"), "--destino", str(destino),
+            r = corre(str(SCRIPTS / "dist/update.py"), "--destino", str(destino),
                       "--gh", str(base / "no-existe-gh"),
                       "--releases", "prueba/releases", env=env)
             self.assertNotEqual(r.returncode, 0)
@@ -279,7 +279,7 @@ class UpdateTest(unittest.TestCase):
 
     @lento("lanza relay.py --help en un subproceso")
     def test_relay_update_delega(self):
-        r = corre(str(SCRIPTS / "relay.py"), "update", "--help")
+        r = corre(str(SCRIPTS / "cli/relay.py"), "update", "--help")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("--rollback", r.stdout)
 

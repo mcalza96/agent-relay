@@ -17,8 +17,8 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
-import wake  # noqa: E402
-import wake_nucleo  # noqa: E402
+import cli.wake as wake  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
 
 # Candado global: mira toda la suite o todo el árbol; el gate incremental lo corre siempre.
 CANDADO_GLOBAL = True

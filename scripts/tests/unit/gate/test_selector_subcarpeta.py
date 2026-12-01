@@ -11,7 +11,7 @@ el resto de la selección. Todo con `git` doble y árbol en memoria: sin red.
 import unittest
 from unittest.mock import patch
 
-from dw import gate as dw_gate  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
 
 
 class SelectorSubcarpetaTest(unittest.TestCase):
@@ -34,7 +34,7 @@ class SelectorSubcarpetaTest(unittest.TestCase):
         raise AssertionError(f"git inesperado: {args!r}")
 
     def test_test_cambiado_en_subcarpeta_queda_elegido(self):
-        from dw import contrato
+        from core import receipt_contract as contrato
         with patch.object(dw_gate, "git", side_effect=self._git), \
              patch.object(contrato, "compartidos", return_value=set()):
             modulos, motivo = dw_gate._modulos_afectados("p", "base", "head", "scripts/tests")

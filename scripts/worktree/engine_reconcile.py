@@ -12,7 +12,7 @@ del fondo son los dos eventos que la despiertan.
 from __future__ import annotations
 
 from core import main as refmain
-from dw import cierre, lineas, nucleo
+from worktree import close as cierre; from worktree import lines as lineas; from worktree import state as nucleo
 
 ORDEN = 20
 SIEMPRE = True
@@ -56,7 +56,7 @@ def _cerrado_sin_merge(data: dict) -> dict | None:
     nombre = data.get("pr_repo")
     if not isinstance(nombre, str) or not nombre:
         return None
-    import pr_watch
+    import worktree.pr_watch as pr_watch
 
     try:
         cerrados = pr_watch._pulls_de_entrega(data["project"], nombre, data)
@@ -71,8 +71,8 @@ def _en_gracia(data: dict) -> bool:
     mergeado = data.get("merged_at") or (data.get("observado") or {}).get("merged_at")
     if not mergeado:
         return False
-    import pr_watch
-    import umbrales
+    import worktree.pr_watch as pr_watch
+    import core.thresholds as umbrales
 
     gracia = umbrales.leer(data.get("project"))["gracia_cierre_min"]
     return pr_watch._reciente(mergeado, gracia)
@@ -101,7 +101,7 @@ def avanzar(root: str, entry: dict, data: dict) -> None:
     pr = _cerrado_sin_merge(data)
     if pr is not None:
         from pathlib import Path
-        import pr_watch
+        import worktree.pr_watch as pr_watch
 
         pr_watch._descartar_por_chokepoint(Path(root), data, pr)
         return

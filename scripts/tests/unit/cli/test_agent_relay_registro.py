@@ -15,8 +15,8 @@ from unittest import mock
 _TESTS = Path(__file__).resolve().parents[2]
 _SCRIPTS = _TESTS.parent
 
-import archivo_sesiones  # noqa: E402
-import relay  # noqa: E402
+import core.session_archive as archivo_sesiones  # noqa: E402
+import cli.relay as relay  # noqa: E402
 
 _ROLES = ('[roles.po]\nbuzon = "PO"\n'
           '[roles.tecnica]\nbuzon = "claude"\n')
@@ -124,7 +124,7 @@ class RegistroTest(unittest.TestCase):
              mock.patch.object(relay.skill_al_dia, "verificar", return_value=None), \
              mock.patch.object(importlib, "import_module", return_value=modulo):
             rc = relay.main(["panel", str(self.gestion)])
-        import panel
+        import observe.panel as panel
         self.assertIs(panel.SIN_REGISTRO, True)
         self.assertEqual(rc, 0)
         self.assertEqual(llamado, [[str(self.gestion)]])

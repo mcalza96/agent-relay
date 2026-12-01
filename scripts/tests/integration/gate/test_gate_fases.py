@@ -19,8 +19,8 @@ from unittest.mock import patch
 
 from dw_fixture import DevWorktreeFixture  # noqa: E402
 import _junit_falso  # noqa: E402
-from dw import gate as dw_gate  # noqa: E402
-import gestion  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
+import core.config as gestion  # noqa: E402
 from integracion import salta_en_rapido  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 

@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dw_fixture import (DevWorktreeFixture, DevWorktreeHelpers, HarnessEstadoFixture, Path, _BASE, _FIXTURE_TEMPS, _HUERFANOS_SIMULADOS, _PLANTILLA, _PLANTILLAS, _congelar_prefijo, _construir_base, _fixture_base, _junit_falso, _parchear, _restaurar_copia, dw, dw_cierre, dw_entrega, dw_gate, dw_lineas, dw_nucleo, dw_preview, dw_registro, gate_cola, harness, inbox, install, integracion, json, os, patch, pr_watch, repo_base, salta_en_rapido, shutil, subprocess, sys, tempfile, unittest, wake_nucleo, worktree_fixture)  # noqa: F401 -- dobles y fixtures en una sola copia
-from dw import lineas as dw_lineas  # noqa: F401 -- ancla de la selección incremental
+from worktree import lines as dw_lineas  # noqa: F401 -- ancla de la selección incremental
 
 @salta_en_rapido
 class DevWorktreeLineasTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.TestCase):
@@ -106,7 +106,7 @@ class DevWorktreeLineasTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
 
     def test_pm_sin_sesion_registrada_recibe_el_comando_que_la_crea(self):
         # 2026-11-18: el PO creyó que solo podía adoptar sesiones y le pidió al dueño abrir un PM.
-        import inbox
+        import messaging.mailbox as inbox
         crear = r'Créala tú, no se le pide al dueño: python3 .* wake --pm .* PM-nuevo --repo '
         with self.assertRaisesRegex(ValueError, crear):
             dw_lineas.open_line(str(self.root), 'nueva', 'PM-nuevo', str(self.project))

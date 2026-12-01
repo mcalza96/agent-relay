@@ -12,10 +12,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import lanzar  # núcleo del lanzador: tests/__init__.py lo fija antes del adapter
+import launcher.launch as lanzar  # núcleo del lanzador: tests/__init__.py lo fija antes del adapter
 from launcher.launch import _launch_entry
 
-_ADAPTER = Path(lanzar.__file__).resolve().parents[2] / "adapters" / "opencode" / "lanzar.py"
+_ADAPTER = Path(lanzar.__file__).resolve().parents[2] / "adapters" / "opencode" / "launcher/launch.py"
 
 
 class PedidoAlAdapterTest(unittest.TestCase):

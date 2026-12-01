@@ -16,11 +16,11 @@ SCRIPTS = os.path.abspath(os.path.join(HERE, "../../.."))
 ROOT = os.path.dirname(SCRIPTS)
 CANDADO_GLOBAL = True  # recorre scripts/ con AST; lo exige test_gate_globales
 
-import gate_cola  # noqa: E402
-import inbox  # noqa: E402
-import ruteo  # noqa: E402
-from dw import aprobaciones  # noqa: E402
-from dw import nucleo as dw_nucleo  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import messaging.routing as ruteo  # noqa: E402
+from worktree import approvals as aprobaciones  # noqa: E402
+from worktree import state as dw_nucleo  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 

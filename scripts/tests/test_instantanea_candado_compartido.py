@@ -16,8 +16,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import proyectos  # noqa: E402
-import skill_al_dia  # noqa: E402
+import core.projects as proyectos  # noqa: E402
+import sweep.skill_sync as skill_al_dia  # noqa: E402
 
 SHA = "a" * 40
 

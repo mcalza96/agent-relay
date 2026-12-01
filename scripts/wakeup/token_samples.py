@@ -13,7 +13,7 @@ import datetime
 import json
 import os
 
-import umbrales
+import core.thresholds as umbrales
 from core.adapters_dir import dir_adapters
 
 # PULSO-TOKENS (enmienda del dueño): PO/PM no cierran, así que el fondo toma
@@ -72,7 +72,7 @@ def _rotar_si_corresponde(root: str, buzon: str, sid: str, cache: int, lector,
     con `lector.renovar`: el núcleo no arma rutas de adapters, no nombra
     harnesses ni lanza procesos (R1). Sin ese método no hay relevo.
     """
-    import pm_sessions
+    import wakeup.sessions as pm_sessions
 
     try:
         renovar = lector.renovar
@@ -83,7 +83,7 @@ def _rotar_si_corresponde(root: str, buzon: str, sid: str, cache: int, lector,
         return renovar(_root, pm, actual, repo=repo)
 
     def despertar(_root, pm):
-        import despertar
+        import wakeup.wake as despertar
         despertar.despertar(_root, pm, crear=lambda *_: lector)
 
     return pm_sessions.rotar_sobre_tope(root, buzon, sid, cache, puerto=lector,
@@ -97,11 +97,11 @@ def muestrear_tokens(gestion: str, *, ahora=None, crear_lector=None) -> list[dic
     La invoca el despertar del rol por gestión (PANEL-TOKENS, M-2666); el
     panel ya no la llama. `crear_lector` y `ahora` son los dobles de los candados.
     """
-    import pm_sessions
-    import proyectos
-    import registros
-    import roles
-    import umbrales
+    import wakeup.sessions as pm_sessions
+    import core.projects as proyectos
+    import core.records as registros
+    import core.roles as roles
+    import core.thresholds as umbrales
     ahora = ahora or datetime.datetime.now().astimezone()
     ts, root = ahora.timestamp(), os.path.join(gestion, "inbox")
     estado = ruta_muestras(gestion)

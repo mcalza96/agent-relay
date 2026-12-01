@@ -14,9 +14,9 @@ import sys
 import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import estilo          # noqa: E402
-import panel           # noqa: E402
-import teclado as teclado_mod  # noqa: E402
+import observe.style as estilo          # noqa: E402
+import observe.panel as panel           # noqa: E402
+import observe.keys as teclado_mod  # noqa: E402
 from unit.observe.test_panel import AHORA  # noqa: E402
 from unit.observe.test_panel_maquina import BaseMaquina, UNA_GESTION  # noqa: E402
 

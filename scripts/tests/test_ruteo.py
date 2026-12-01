@@ -16,8 +16,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.dirname(HERE)
 sys.path.insert(0, SCRIPTS)
 
-import inbox  # noqa: E402
-import ruteo  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import messaging.routing as ruteo  # noqa: E402
 
 
 class DeduplicacionPorHecho(unittest.TestCase):

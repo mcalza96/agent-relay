@@ -29,7 +29,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(_paths.SCRIPTS))
-from cierre_auto import _celdas as celdas  # noqa: E402
+from board.auto_close import _celdas as celdas  # noqa: E402
 
 NIVELES = ("Crítica", "Alta", "Media", "Baja")
 SPAN = re.compile(r"(`+)(.+?)\1")

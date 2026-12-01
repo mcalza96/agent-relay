@@ -19,7 +19,7 @@ sys.path.insert(0, str(SCRIPTS))
 
 import core.paths  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
-import lanzar  # noqa: E402
+import launcher.launch as lanzar  # noqa: E402
 
 
 def _arbol(path: Path) -> ast.AST:
@@ -70,7 +70,7 @@ class ColaRutaEnCore(unittest.TestCase):
 
     def test_lectores_de_ruta_no_importan_lanzar(self):
         for nombre in (script("tick_plazo"), "archivar.py", "observe/observe.py",
-                       "observe/pulse.py", "vigilar.py"):
+                       "observe/pulse.py", "sweep/watch.py"):
             with self.subTest(nombre=nombre):
                 self.assertFalse(_importa_qdir_de_lanzar(_arbol(SCRIPTS / nombre)))
 

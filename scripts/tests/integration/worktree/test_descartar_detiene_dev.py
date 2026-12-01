@@ -20,8 +20,8 @@ from unittest import mock
 
 AQUI = Path(__file__).resolve().parent
 
-from dw import cierre as dw_cierre  # noqa: E402
-from dw import nucleo as dw_nucleo  # noqa: E402
+from worktree import close as dw_cierre  # noqa: E402
+from worktree import state as dw_nucleo  # noqa: E402
 import repo_base  # noqa: E402
 import harness  # noqa: E402
 from integracion import integracion  # noqa: E402

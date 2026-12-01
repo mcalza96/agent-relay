@@ -13,9 +13,9 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(__file__)
-import focus  # noqa: E402
-import inbox  # noqa: E402
-import pendientes  # noqa: E402
+import board.focus as focus  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import board.pending as pendientes  # noqa: E402
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
 HOY = datetime.datetime(2026, 11, 27, 12, 0, tzinfo=TZ)

@@ -17,14 +17,14 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import consumidor  # noqa: E402
-import drenaje_fondo  # noqa: E402
-import gate_cola  # noqa: E402
+import core.consumer as consumidor  # noqa: E402
+import gate.drain as drenaje_fondo  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
 import harness  # noqa: E402
 import install  # noqa: E402
 from core import installation  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
-import skill_al_dia  # noqa: E402
-import umbrales  # noqa: E402
+import sweep.skill_sync as skill_al_dia  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
 from unit.gate.test_gate_cola import ColaBase  # noqa: E402
 
 A, B = "a" * 40, "b" * 40

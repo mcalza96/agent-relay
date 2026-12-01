@@ -12,8 +12,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dw import cierre as dw_cierre, gate as dw_gate, nucleo as dw_nucleo, preview as dw_preview  # noqa: E402
-from dw import entrega as dw_entrega  # noqa: E402
+from worktree import close as dw_cierre; from gate import runner as dw_gate; from worktree import state as dw_nucleo; from worktree import preview as dw_preview  # noqa: E402
+from worktree import delivery as dw_entrega  # noqa: E402
 from integracion import salta_en_rapido  # noqa: E402
 from dw_fixture import DevWorktreeFixture  # noqa: E402
 import worktree_fixture  # noqa: E402

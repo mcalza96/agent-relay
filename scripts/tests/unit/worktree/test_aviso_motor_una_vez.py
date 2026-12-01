@@ -16,10 +16,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import motor
-import ruteo
-import umbrales
-from dw import nucleo
+import worktree.engine as motor
+import messaging.routing as ruteo
+import core.thresholds as umbrales
+from worktree import state as nucleo
 
 PID = "ESTRUCTURA-TESTS-OBSERVE--PM-tests--20261130020747-18568"
 SHA = "ae1afa53efaa13307203752cfaf3157028c41463"
@@ -50,9 +50,9 @@ class AvisoMotorUnaVez(unittest.TestCase):
         patch.object(nucleo, "_entry", lambda root, rid: dict(self.entry)).start()
         patch.object(motor, "despertar").start()
         patch.object(motor, "encendido", return_value=True).start()
-        patch("dw.motor_reconciliar.aplica", return_value=False).start()
-        patch("dw.motor_integrar.aplica", return_value=False).start()
-        patch("dw.motor_registrar.aplica", return_value=True).start()
+        patch("worktree.engine_reconcile.aplica", return_value=False).start()
+        patch("worktree.engine_integrate.aplica", return_value=False).start()
+        patch("worktree.engine_register.aplica", return_value=True).start()
         patch.object(umbrales, "leer", return_value={"gate_tope_s": TOPE}).start()
         self.enviados = []
         self.secuencia = [0]
@@ -86,7 +86,7 @@ class AvisoMotorUnaVez(unittest.TestCase):
         def fallar(*args, **kwargs):
             raise ValueError(motivo)
 
-        with patch("dw.motor_registrar.avanzar", side_effect=fallar):
+        with patch("worktree.engine_register.avanzar", side_effect=fallar):
             return motor.avanzar(self.root)
 
     def test_secuencia_real_una_sola_vez_y_recordatorio_al_tope(self):

@@ -15,15 +15,15 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import consumidor  # noqa: E402
-import despertar  # noqa: E402
-import gate_cola  # noqa: E402
-import gestion  # noqa: E402
-import inbox  # noqa: E402
-import motor  # noqa: E402
-import pm_sessions  # noqa: E402
-import relay  # noqa: E402
-from dw import aprobaciones  # noqa: E402
+import core.consumer as consumidor  # noqa: E402
+import wakeup.wake as despertar  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import core.config as gestion  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import worktree.engine as motor  # noqa: E402
+import wakeup.sessions as pm_sessions  # noqa: E402
+import cli.relay as relay  # noqa: E402
+from worktree import approvals as aprobaciones  # noqa: E402
 
 
 class Base(unittest.TestCase):
@@ -80,7 +80,7 @@ class BuzonAnidadoTest(Base):
 
     def test_3_encolar_merge_guarda_raiz_absoluta(self):
         with mock.patch.object(gate_cola, "_despertar", lambda g: None), \
-             mock.patch("dw.merge_previo.prechequear", return_value=None):
+             mock.patch("worktree.merge_precheck.prechequear", return_value=None):
             salida = aprobaciones.encolar_merge(
                 {"id": "X", "gestion": str(self.G), "project": str(self.G),
                  "ticket": "T", "pm": "PM-x"},
@@ -98,8 +98,8 @@ class BuzonAnidadoTest(Base):
                 anterior = os.getcwd()
                 os.chdir(cwd)
                 try:
-                    with mock.patch("barrido.muestrear", return_value=None), \
-                         mock.patch("drenaje_fondo.relevar", return_value=False), \
+                    with mock.patch("sweep.sweep.muestrear", return_value=None), \
+                         mock.patch("gate.drain.relevar", return_value=False), \
                          mock.patch.object(gate_cola, "_reintentar", return_value=None), \
                          mock.patch.object(gate_cola, "_correr_hijo",
                                            return_value=("verde", "ok")), \

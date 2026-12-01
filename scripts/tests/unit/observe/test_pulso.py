@@ -25,8 +25,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import pulso  # noqa: E402
-import registros  # noqa: E402
+import observe.pulse as pulso  # noqa: E402
+import core.records as registros  # noqa: E402
 
 NOMBRES_GATE = ("_es_rojo_real", "_ROJOS_REALES", "_NO_ROJO",
                 "_corridas_gate", "_rojo_sin_fix_estado")
@@ -330,7 +330,7 @@ class DevolucionesTest(Base):
         self.assertEqual(d["total"], 1)
 
     def test_ventana_de_infra_viene_de_umbrales(self):
-        import umbrales
+        import core.thresholds as umbrales
         self.escribir("gates", [
             self.gate(60, etapa="entrega", ticket="T-1", sha="a",
                       resultado="rojo", fallos=["test_x.T.test_a"]),
@@ -396,7 +396,7 @@ class CostoTest(Base):
         with open(os.path.join(self.gestion, "inbox", ".pm-sessions.json"), "w",
                   encoding="utf-8") as f:
             f.write('{"PM-x": "ses-1"}\n')
-        import inbox
+        import messaging.mailbox as inbox
         abrir = AbridorContado()
         estado = pulso.Pulso(self.gestion, ahora=self.ahora, abrir=abrir)
         with patch.object(inbox, "messages", wraps=inbox.messages) as mensajes:

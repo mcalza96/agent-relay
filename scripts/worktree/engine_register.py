@@ -11,11 +11,11 @@ from __future__ import annotations
 
 import time
 
-import pr_watch
-import umbrales
+import worktree.pr_watch as pr_watch
+import core.thresholds as umbrales
 
 from core.records import epoch
-from dw import abrir_pr, gate as _gate, lineas, nucleo, registro, transicion
+from worktree import open_pr as abrir_pr; from gate import runner as _gate; from worktree import lines as lineas; from worktree import state as nucleo; from worktree import register as registro; from worktree import transition as transicion
 from worktree import batch as _lote
 
 ORDEN = 20
@@ -140,7 +140,7 @@ def aplica(root: str, entry: dict, data: dict) -> bool:
         return True
     motivo = motivo_espera(root, entry, data)
     if motivo:
-        import motor  # perezoso: motor importa la regla
+        import worktree.engine as motor  # perezoso: motor importa la regla
         motor._espera(root, entry, data, "registrar", motivo[0], salida=motivo[1])
     return False
 

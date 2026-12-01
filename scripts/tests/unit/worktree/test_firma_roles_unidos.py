@@ -23,8 +23,8 @@ import unittest
 from unittest.mock import patch
 
 import tests  # noqa: E402,F401 — protocolo de tests y aislamiento
-from dw import aprobaciones  # noqa: E402
-import roles  # noqa: E402
+from worktree import approvals as aprobaciones  # noqa: E402
+import core.roles as roles  # noqa: E402
 
 CANDADO_GLOBAL = True
 SHA = "a" * 40
@@ -74,7 +74,7 @@ class FirmaRolesUnidosTest(unittest.TestCase):
                    return_value=[{"project": str(self.project)}]), \
                 patch("gestion.raiz_gestion", return_value=str(self.gestion)), \
                 patch.object(aprobaciones, "_ui_de_pr", return_value=ui), \
-                patch("dw.registro._pedidos_de_pr", return_value=[]), \
+                patch("worktree.register._pedidos_de_pr", return_value=[]), \
                 patch.dict(os.environ, {"AGENT_RELAY_BUZON": "claude"}):
             return aprobaciones.aprobar(str(self.root), 7, SHA)
 

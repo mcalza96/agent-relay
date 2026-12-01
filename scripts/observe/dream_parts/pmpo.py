@@ -10,11 +10,11 @@ import glob
 import os
 import re
 import statistics
-import inbox as inbox_mod
-import registros
-import roles
-from pulso import _corridas_gate, _rojo_sin_fix_estado
-from firmas import _parse_iso, _consciente, _p90
+import messaging.mailbox as inbox_mod
+import core.records as registros
+import core.roles as roles
+from observe.pulse import _corridas_gate, _rojo_sin_fix_estado
+from core.signatures import _parse_iso, _consciente, _p90
 
 
 # DREAM-PMPO §1 (dueño vía claude M-767, PO M-272, fase 1, solo medir): PM
@@ -73,7 +73,7 @@ def tickets_pmpo(gestion: str) -> set[str]:
 
 def _cerrados_status_pmpo(gestion: str, tickets: set[str]) -> set[str]:
     """Tickets del conjunto con fila `closed` en `epic-*/STATUS.md`."""
-    import status  # perezoso: el lector único del tablero vive en status.py
+    import board.status as status  # perezoso: el lector único del tablero vive en status.py
     out = set()
     for _, _, celdas in status.filas(gestion):
         if celdas[0].lower() == "ticket":

@@ -10,8 +10,8 @@ import sys
 import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import panel       # noqa: E402
-import registros   # noqa: E402
+import observe.panel as panel       # noqa: E402
+import core.records as registros   # noqa: E402
 from unit.observe.test_panel import Base   # noqa: E402
 
 

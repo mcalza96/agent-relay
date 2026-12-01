@@ -7,8 +7,8 @@ from __future__ import annotations
 
 import difflib
 
-import al_dueno
-import roles
+import messaging.to_owner as al_dueno
+import core.roles as roles
 from core.records import sesiones  # CORTE-CAPAS-MAILBOX: capa 0
 
 
@@ -72,7 +72,7 @@ def validar(root: str, to: str) -> None:
 
 def validar_cli(root: str, to: str) -> None:
     """Chokepoint de la CLI: roles/sesiones/devs vivos; el resto no se escribe."""
-    import inbox
+    import messaging.mailbox as inbox
     # Los remitentes de sistema no tienen buzón al que contestar: falla al
     # tiro, antes de abrir el registro o consultar devs (M-4380/M-4384, #520).
     if to in inbox.SISTEMA:

@@ -15,7 +15,7 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CANDADO_GLOBAL = True  # recorre el árbol; el gate incremental lo corre siempre
-import proyectos
+import core.projects as proyectos
 from core.paths import script  # fuente real del módulo movido
 
 RAIZ = os.path.realpath(os.path.join(HERE, "..", "..", "..", ".."))

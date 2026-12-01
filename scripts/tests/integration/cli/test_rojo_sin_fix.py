@@ -15,8 +15,8 @@ from integracion import salta_en_rapido
 from pathlib import Path
 from unittest.mock import patch
 
-from dw import cierre as dw_cierre, gate as dw_gate  # noqa: E402
-import dev_worktree as dw  # noqa: E402
+from worktree import close as dw_cierre; from gate import runner as dw_gate  # noqa: E402
+import cli.dev_worktree as dw  # noqa: E402
 import repo_base  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 from worktree_fixture import lento  # noqa: E402
@@ -126,7 +126,7 @@ class RojoSinFixTest(unittest.TestCase):
 
     def test_clasifica_tests_de_varios_lenguajes(self):
         # ROJO-POR-CONTRATO: el juez único es `tests_glob` del contrato.
-        from dw import contrato
+        from core import receipt_contract as contrato
         with tempfile.TemporaryDirectory() as td:
             tests = ["scripts/tests/x.py", "test_a.py", "a_test.go", "lib/a.test.ts", "b.spec.js",
                      "src/__tests__/c.js", "FooTest.java", "a_spec.rb", "spec/x.rb"]
@@ -186,9 +186,9 @@ class SinRojoSubcomandoTest(unittest.TestCase):
 
     def por_argv(self, head, argv):
         """Subcomando real por argv, con GH y merge simulados y gate real."""
-        import pr_watch
-        import despliegue
-        from dw.aprobaciones import aprobar
+        import worktree.pr_watch as pr_watch
+        import worktree.deploy as despliegue
+        from worktree.approvals import aprobar
         root = str(self.inbox)
         (self.inbox / ".lanzar" / "log").write_text(json.dumps({"project": str(self.repo)}) + "\n")
         with patch.dict(os.environ, {"AGENT_RELAY_BUZON": "PO"}):
@@ -333,7 +333,7 @@ class MovimientoCli(unittest.TestCase):
 
         raiz = Path(__file__).resolve().parents[3]
         self.assertTrue((raiz / "cli").is_dir(), "scripts/cli/ no existe como directorio")
-        self.assertIs(importlib.import_module("dev_worktree"),
+        self.assertIs(importlib.import_module("cli.dev_worktree"),
                       importlib.import_module("cli.dev_worktree"))
 
 

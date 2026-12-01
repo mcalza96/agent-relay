@@ -14,7 +14,7 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import archivo_sesiones  # noqa: E402
+import core.session_archive as archivo_sesiones  # noqa: E402
 
 T0 = 1795019000000  # ms fijos: determinista en cualquier zona horaria
 

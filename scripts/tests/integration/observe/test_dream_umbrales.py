@@ -28,11 +28,11 @@ from worktree_fixture import lento  # noqa: E402
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from dw_fixture import DevWorktreeFixture  # noqa: E402
 import _junit_falso  # noqa: E402
-from dw import gate as dw_gate  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
 from core.paths import ruta_vieja  # noqa: E402
-import dream  # noqa: E402
-import gestion  # noqa: E402
-import umbrales  # noqa: E402
+import observe.dream as dream  # noqa: E402
+import core.config as gestion  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
 
 
 def _iso_hace(dias=0, segundos=0):

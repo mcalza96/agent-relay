@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dw import nucleo as _nucleo  # noqa: E402
+from worktree import state as _nucleo  # noqa: E402
 
 
 class LoteChicosTest(unittest.TestCase):
@@ -59,7 +59,7 @@ class LoteChicosTest(unittest.TestCase):
         self.assertEqual(decision["destino"], "lote")
         with patch.object(lote, "decidir_entrega", return_value=decision), \
              patch.object(lote, "preparar", return_value="lote-pm-ejecutable") as preparar, \
-             patch("dw.registro.register_pr", side_effect=AssertionError("PR propia")):
+             patch("worktree.register.register_pr", side_effect=AssertionError("PR propia")):
             resultado = lote.al_entregar(
                 self.root, {"pm": "PM-ejecutable", "project": str(self.project)}, "c" * 40)
         self.assertEqual(resultado["linea"], "lote-pm-ejecutable")
@@ -130,8 +130,8 @@ class LoteChicosTest(unittest.TestCase):
                                           forzar=True, topes=topes))
         # Antes de eso, `registrar-pr` no corre: el motor reintenta en su pasada.
         entry = {"project": str(self.project)}
-        with patch("dw.lineas.line_requests", return_value=[{"linea_integrada": "sha"}]), \
-             patch("dw.lineas.line", return_value={}):
+        with patch("worktree.lines.line_requests", return_value=[{"linea_integrada": "sha"}]), \
+             patch("worktree.lines.line", return_value={}):
             with self.assertRaises(_nucleo.Espera):
                 lote.exigir_listo(self.root, entry, "lote-pm-ejecutable", ahora=ahora)
 
@@ -143,7 +143,7 @@ class LoteChicosTest(unittest.TestCase):
         ruta_otro = _nucleo.receipt(self.root, otro["id"])
         ruta_otro.write_text(json.dumps(otro), encoding="utf-8")
         antes = ruta_otro.read_text(encoding="utf-8")
-        with patch("dw.lineas.revertir_integra", return_value="a" * 40) as revertir:
+        with patch("worktree.lines.revertir_integra", return_value="a" * 40) as revertir:
             sha = lote.sacar(self.root, entry, "firma devuelta")
         self.assertEqual(sha, "a" * 40)
         revertir.assert_called_once_with(self.root, entry, "firma devuelta")

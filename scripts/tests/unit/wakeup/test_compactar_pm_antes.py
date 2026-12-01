@@ -13,12 +13,12 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import despertar  # noqa: E402
+import wakeup.wake as despertar  # noqa: E402
 import harness as puerto  # noqa: E402
-import inbox  # noqa: E402
-import pendientes  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
-import pm_sessions  # noqa: E402
-import umbrales  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import board.pending as pendientes  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
+import wakeup.sessions as pm_sessions  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
 
 ANCLA = "ANCLA-ESTATICA-COMPACTAR"
 TOKENS = {"input": 266, "cache": {"read": 199793, "write": 0}}

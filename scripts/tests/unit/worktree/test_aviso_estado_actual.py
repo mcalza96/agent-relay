@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import tests  # noqa: E402,F401 — aísla el candado global y el turno de suite
-from dw import pr_mergeada  # noqa: E402
+from worktree import merged_pr as pr_mergeada  # noqa: E402
 
 TICKET = "X-1"
 PID = "X-1--PM-a--001"

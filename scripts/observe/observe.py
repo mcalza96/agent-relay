@@ -22,15 +22,15 @@ import statistics
 import subprocess
 from typing import NamedTuple
 
-import firmas
-import pulso
-import registros
-from dw.nucleo import recibos as leer_recibos
+import core.signatures as firmas
+import observe.pulse as pulso
+import core.records as registros
+from worktree.state import recibos as leer_recibos
 from core.paths import queue_dir  # COLA-RUTA-EN-CORE: la ruta de la cola es capa 0
 
 # PULSO-CONTRATO: la clasificación del gate vive solo en `pulso`; acá se
 # importa para no romper los llamadores de `gates_resumen`/`observa_gates`.
-from pulso import _es_rojo_real, _NO_ROJO, _ROJOS_REALES  # noqa: F401
+from observe.pulse import _es_rojo_real, _NO_ROJO, _ROJOS_REALES  # noqa: F401
 
 # DREAM-PODA: punto único en `firmas` (antes copiados acá y en `dream.py`).
 _repo_dream = firmas._repo_dream
@@ -259,7 +259,7 @@ def lee_buzon(gestion: str, buzon: str) -> list:
     Reutiliza `inbox.parse` y `ARCHIVED`, así que no hay segundo lector ni
     segundo formato. Solo lee: ni crea ni toca archivos.
     """
-    import inbox as inbox_mod
+    import messaging.mailbox as inbox_mod
     raiz = os.path.join(gestion, "inbox")
     mensajes = list(inbox_mod.messages(raiz, buzon))
     try:
@@ -285,7 +285,7 @@ def observa_ack(gestion: str) -> dict:
     Reutiliza `lee_buzon` (punto único del recorrido) y `inbox.FMT`. Sin
     buzones = {} (el mecanismo sale ciego en `observa`).
     """
-    import inbox as inbox_mod
+    import messaging.mailbox as inbox_mod
     raiz = os.path.join(gestion, "inbox")
     if not os.path.isdir(raiz):
         return {}
@@ -663,7 +663,7 @@ def _pendientes_espera(gestion, today=None):
     aún no se fijó, se toma el origen de los tiempos para no perder pendientes
     anteriores a la primera corrida de `check`.
     """
-    import inbox  # diferido: `inbox` importa módulos que importan `observa`
+    import messaging.mailbox as inbox  # diferido: `inbox` importa módulos que importan `observa`
     today = today or datetime.datetime.now().astimezone()
     root = os.path.join(gestion, "inbox")
     estado = inbox._cargar_estado(root)
@@ -800,4 +800,4 @@ def indicadores(gestion):
 
 # DEV-TOKENS (R5): `observa_devs` vive en `scripts/observa_devs.py` (módulo
 # propio, sin excepción en la lista); acá solo se despacha por reexportación.
-from observa_devs import observa_devs  # noqa: E402,F401
+from observe.observe_devs import observa_devs  # noqa: E402,F401

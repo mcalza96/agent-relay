@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import datetime
 import os
 
-from dw.origen import _registrar_gate  # re-export: gate.py lo expone a cierre/registro
+from worktree.origin import _registrar_gate  # re-export: gate.py lo expone a cierre/registro
 
 
 class HeadMovido(Exception):
@@ -17,7 +17,7 @@ class HeadMovido(Exception):
 
 
 def _puerta():
-    from dw import gate
+    from gate import runner as gate
     return gate
 
 

@@ -15,13 +15,13 @@ _previo = os.environ.get("PYTHONPATH", "").split(os.pathsep)
 os.environ["PYTHONPATH"] = os.pathsep.join(
     dict.fromkeys([_TESTS, _SCRIPTS, *(p for p in _previo if p)]))
 
-import barrido  # noqa: E402
-import despertar  # noqa: E402
-import inbox  # noqa: E402
-import pm_sessions  # noqa: E402
-import vigilar  # noqa: E402
-import wake_nucleo  # noqa: E402
-import umbrales  # noqa: E402
+import sweep.sweep as barrido  # noqa: E402
+import wakeup.wake as despertar  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import wakeup.sessions as pm_sessions  # noqa: E402
+import sweep.watch as vigilar  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
 
 
 def _opencode():
@@ -103,7 +103,7 @@ class BarridoNucleoTest(unittest.TestCase):
         self.assertEqual(sweep_llamadas, [])
 
     def test_el_plist_corre_el_nucleo(self):
-        import proyectos
+        import core.projects as proyectos
         texto = proyectos.texto_plist_fondo(python="/usr/bin/python3")
         self.assertNotIn("adapters/", texto)
 

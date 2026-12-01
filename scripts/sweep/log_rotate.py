@@ -14,7 +14,7 @@ from __future__ import annotations
 import os
 import shutil
 
-import proyectos
+import core.projects as proyectos
 
 LOG_FONDO = "relay-fondo.log"
 TOPE_LOG_FONDO = 10 * 1024 * 1024

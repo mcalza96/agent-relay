@@ -18,14 +18,14 @@ sys.path.insert(0, os.path.expanduser("~/.claude/skills/scrum-kanban-agents/scri
 sys.path.insert(0, os.path.join(HERE, ".."))  # scripts/ gana: es el módulo bajo prueba
 ADAPTERS = os.path.join(HERE, "..", "..", "adapters")
 
-import destino_valido  # noqa: E402
+import messaging.recipient as destino_valido  # noqa: E402
 import harness as puerto  # noqa: E402
-import inbox  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
 import core.records as core_records  # noqa: E402
 import messaging.identity as identity  # noqa: E402
 import messaging.launch_queue as launch_queue  # noqa: E402
-import pm_sessions  # noqa: E402
-import roles  # noqa: E402
+import wakeup.sessions as pm_sessions  # noqa: E402
+import core.roles as roles  # noqa: E402
 
 NOW = datetime.datetime(2026, 11, 29, 12, 0).astimezone()
 MOD = puerto.cargar(ADAPTERS, "opencode")

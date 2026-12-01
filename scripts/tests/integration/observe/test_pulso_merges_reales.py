@@ -20,10 +20,10 @@ import unittest
 from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import estilo       # noqa: E402
-import panel        # noqa: E402
-import pulso        # noqa: E402
-import registros    # noqa: E402
+import observe.style as estilo       # noqa: E402
+import observe.panel as panel        # noqa: E402
+import observe.pulse as pulso        # noqa: E402
+import core.records as registros    # noqa: E402
 from integracion import integracion  # noqa: E402  (repo git real)
 from worktree_fixture import lento  # noqa: E402  (frontera: declara el proceso)
 

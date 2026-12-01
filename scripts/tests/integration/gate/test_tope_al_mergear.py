@@ -28,7 +28,7 @@ CANDADO_GLOBAL = True
 RAIZ = Path(__file__).resolve().parents[3]  # scripts/
 LITERAL = "tope-nucleo"  # el literal vive en tests/, fuera del núcleo escaneado
 
-import frontera as tope  # noqa: E402
+import gate.boundary as tope  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 

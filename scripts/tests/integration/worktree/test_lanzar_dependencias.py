@@ -12,11 +12,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dw import entrega as dw_entrega, nucleo as dw_nucleo  # noqa: E402
+from worktree import delivery as dw_entrega; from worktree import state as dw_nucleo  # noqa: E402
 from integracion import salta_en_rapido  # noqa: E402
 from dw_fixture import DevWorktreeFixture  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
-import inbox  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
 
 
 @salta_en_rapido

@@ -11,9 +11,9 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import consumidor  # noqa: E402
-import despertar  # noqa: E402
-import inbox  # noqa: E402
+import core.consumer as consumidor  # noqa: E402
+import wakeup.wake as despertar  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
 
 
 class Base(unittest.TestCase):
@@ -47,14 +47,14 @@ class CandadosTest(Base):
 
     def test_2_check_retoma_la_marca_y_no_repite_con_uno_en_curso(self):
         despertar._marcar(self.raiz, "PM-x")
-        with mock.patch("proyectos.suelto", self.suelto):
+        with mock.patch("core.projects.suelto", self.suelto):
             inbox.check(self.raiz, 24)
         self.assertEqual(self.lanzados, [("despertar", self.raiz, "PM-x")])
         self.assertFalse(os.path.exists(self.marca))
         # con un despertar en curso (flock tomado) no se repite y la marca queda
         despertar._marcar(self.raiz, "PM-x")
         self.lanzados.clear()
-        with despertar._en_curso(self.raiz, "PM-x") as dueno, mock.patch("proyectos.suelto", self.suelto):
+        with despertar._en_curso(self.raiz, "PM-x") as dueno, mock.patch("core.projects.suelto", self.suelto):
             self.assertIsNotNone(dueno)
             inbox.check(self.raiz, 24)
         self.assertEqual(self.lanzados, [])
@@ -71,7 +71,7 @@ class ExtraTest(Base):
     def test_asegurar_de_otro_consumidor_retoma_pero_el_despertar_no_recurre(self):
         despertar._marcar(self.raiz, "PM-x")
         with mock.patch("gestion.en_suite", return_value=False), \
-                mock.patch("proyectos.suelto", self.suelto):
+                mock.patch("core.projects.suelto", self.suelto):
             consumidor.asegurar("lanzar", self.raiz, ["true"], popen=lambda *a, **k: None)
         self.assertEqual(self.lanzados, [("despertar", self.raiz, "PM-x")])
 

@@ -14,7 +14,7 @@ from integracion import salta_en_rapido
 from pathlib import Path
 from worktree_fixture import lento  # noqa: E402
 
-import auditoria  # noqa: E402
+import observe.audit as auditoria  # noqa: E402
 
 COMANDO = "git grep -nE 'setTimeout\\(|sleep\\(' origin/main -- . ':(exclude)vendor'"
 

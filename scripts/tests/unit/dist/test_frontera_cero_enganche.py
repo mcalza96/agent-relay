@@ -15,7 +15,7 @@ HERE = Path(__file__).resolve().parents[2]
 RAIZ = HERE.parents[1]
 
 import arbol_real  # noqa: E402
-import frontera  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
 import harness as puerto  # noqa: E402
 import install  # noqa: E402
 

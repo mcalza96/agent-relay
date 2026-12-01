@@ -11,8 +11,8 @@ from integracion import salta_en_rapido
 from unittest.mock import patch
 from worktree_fixture import lento  # noqa: E402
 
-import stale_worktrees as sw  # noqa: E402
-import wake_nucleo  # noqa: E402
+import sweep.stale_worktrees as sw  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
 
 
 def sh(cwd, *args):

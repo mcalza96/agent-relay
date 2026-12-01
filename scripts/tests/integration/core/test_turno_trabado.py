@@ -57,7 +57,7 @@ _preparar_imports()
 
 from integracion import integracion
 from worktree_fixture import lento
-import firmas
+import core.signatures as firmas
 
 GUARD = os.path.abspath(os.path.join(HERE, "../../../../adapters/opencode/guard.js"))
 
@@ -215,10 +215,10 @@ from unittest import mock
 HERE = os.path.dirname(__file__)
 SCRIPTS = os.path.join(HERE, "..")
 ADAPTERS = os.path.join(HERE, "../../../../adapters")
-import inbox  # noqa: E402
-import pm_sessions  # noqa: E402
-import umbrales  # noqa: E402
-import vigilar  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import wakeup.sessions as pm_sessions  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
+import sweep.watch as vigilar  # noqa: E402
 from doble_ficticio import con_controles
 
 

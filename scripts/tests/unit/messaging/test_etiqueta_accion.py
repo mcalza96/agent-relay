@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
-import inbox
+import messaging.mailbox as inbox
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 
@@ -38,7 +38,7 @@ class EtiquetaAccionTest(unittest.TestCase):
                     for t in (n.targets if isinstance(n, ast.Assign) else [n.target]))]
         self.assertEqual(len(defs), 1)
         archivos = (
-            str(script("vigilar")), "scripts/wake_nucleo.py", "scripts/cierre_auto.py",
+            str(script("vigilar")), "scripts/wakeup/wake_loop.py", "scripts/board/auto_close.py",
             "scripts/worktree/pr_watch.py", str(script("skill_al_dia")), "scripts/worktree/close.py",
             "scripts/gate/runner.py", "scripts/worktree/lines.py", "scripts/worktree/register.py",
             "adapters/opencode/wake.py", "adapters/opencode/harness.py", "adapters/opencode/lanzar.py",

@@ -19,10 +19,10 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import despertar  # noqa: E402
-import despertar_nucleo as nucleo  # noqa: E402
-import inbox  # noqa: E402
-import pm_sessions  # noqa: E402
+import wakeup.wake as despertar  # noqa: E402
+import wakeup.wake_core as nucleo  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import wakeup.sessions as pm_sessions  # noqa: E402
 
 
 class Msg:

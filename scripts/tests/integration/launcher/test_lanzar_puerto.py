@@ -15,10 +15,10 @@ from unittest import mock
 from integracion import salta_en_rapido
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import gestion  # noqa: E402
-import inbox  # noqa: E402
-import lanzar  # noqa: E402
-import wake_nucleo  # noqa: E402
+import core.config as gestion  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import launcher.launch as lanzar  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
 from integration.launcher import test_lanzar  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 

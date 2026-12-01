@@ -16,8 +16,8 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from dw import gate as dw_gate  # noqa: E402
-from dw import fallos  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
+from gate import failures as fallos  # noqa: E402
 
 AMBIGUO = ('<?xml version="1.0"?><testsuites>'
            '<testsuite tests="5" failures="0" errors="0"><testcase name="a"/></testsuite>'

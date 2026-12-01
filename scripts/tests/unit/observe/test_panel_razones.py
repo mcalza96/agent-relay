@@ -10,9 +10,9 @@ import sys
 import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import estilo       # noqa: E402
-import panel        # noqa: E402
-import pulso        # noqa: E402
+import observe.style as estilo       # noqa: E402
+import observe.panel as panel        # noqa: E402
+import observe.pulse as pulso        # noqa: E402
 from unit.observe.test_panel import AHORA, Base, AbridorContado  # noqa: E402
 
 PLANO = estilo.Modo(color=False, unicode=True)

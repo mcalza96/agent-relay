@@ -15,9 +15,9 @@ from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from dw import fallos  # noqa: E402
-from dw import gate as dw_gate, origen  # noqa: E402
-import gestion  # noqa: E402
+from gate import failures as fallos  # noqa: E402
+from gate import runner as dw_gate; from worktree import origin as origen  # noqa: E402
+import core.config as gestion  # noqa: E402
 
 
 def tiempo(i):

@@ -22,11 +22,11 @@ REPO = os.path.abspath(os.path.join(SCRIPTS, ".."))
 import tests  # noqa: F401, E402 -- aísla la gestión de la máquina en los tests
 from integracion import integracion  # noqa: E402 -- el candado de tamaño lee git
 from worktree_fixture import lento  # noqa: E402 -- el gate lo declara como integración
-import despertar  # noqa: E402
-import focus  # noqa: E402
-import inbox  # noqa: E402
-import pm_sessions  # noqa: E402
-import roles  # noqa: E402
+import wakeup.wake as despertar  # noqa: E402
+import board.focus as focus  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import wakeup.sessions as pm_sessions  # noqa: E402
+import core.roles as roles  # noqa: E402
 from sweep import sweep as barrido  # noqa: E402 -- el paquete sweep no reexporta
 
 TABLA = "| Id | Kind | Scope | Human's words | Date | Supersedes | Status |"

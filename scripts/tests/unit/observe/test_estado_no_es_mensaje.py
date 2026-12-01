@@ -29,15 +29,15 @@ from pathlib import Path
 from unittest import mock
 
 import tests  # noqa: E402,F401 — aísla el candado global, el turno y los procesos
-import al_dueno  # noqa: E402
-import estado  # noqa: E402
-import estado_avisos  # noqa: E402
-import inbox  # noqa: E402
-import pm_sessions  # noqa: E402
-import roles  # noqa: E402
-import ruteo  # noqa: E402
-import umbrales  # noqa: E402
-import wake_nucleo  # noqa: E402
+import messaging.to_owner as al_dueno  # noqa: E402
+import observe.role_status as estado  # noqa: E402
+import messaging.state_notices as estado_avisos  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import wakeup.sessions as pm_sessions  # noqa: E402
+import core.roles as roles  # noqa: E402
+import messaging.routing as ruteo  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
 
 CANDADO_GLOBAL = True  # el candado 9 recorre `adapters/`
 
@@ -234,7 +234,7 @@ class EstadoNoEsMensajeTest(unittest.TestCase):
 
     # 12
     def test_12_despertar_del_po_empieza_con_la_linea_de_salud(self):
-        import despertar  # perezoso: fija `lanzar` tarde, como en el resto de la suite
+        import wakeup.wake as despertar  # perezoso: fija `lanzar` tarde, como en el resto de la suite
         pm_sessions.save(str(self.root), {
             roles.po(str(self.root)): {"harness": "doble", "id": "sid-estado"}})
         inbox.send(str(self.root), roles.po(str(self.root)), "PM-x", "[encargo] M-1 haz X")

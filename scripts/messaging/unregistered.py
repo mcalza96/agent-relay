@@ -11,8 +11,8 @@ import glob
 import os
 
 from messaging import mailbox as inbox  # el mismo módulo que el puente `inbox`
-import proyectos
-import umbrales
+import core.projects as proyectos
+import core.thresholds as umbrales
 
 
 def sin_registro(root: str, hoy=None, raiz: str | None = None,

@@ -13,11 +13,11 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-import inbox  # noqa: E402
-import motor  # noqa: E402
-import pr_watch  # noqa: E402
-import umbrales  # noqa: E402
-from dw import nucleo  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import worktree.engine as motor  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
+from worktree import state as nucleo  # noqa: E402
 from unit.cli.test_motor_pr_por_pedido import _MotorFixture  # noqa: E402
 from unit.worktree.test_motor_registrar import HEAD, PID, SHA, TREE  # noqa: E402
 

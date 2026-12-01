@@ -17,9 +17,9 @@ from unittest.mock import patch
 HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parents[2]
 import python_unittest as adaptador  # noqa: E402
-from dw import gate as dw_gate  # noqa: E402
-from dw.fallos import _leer_junit_xml  # noqa: E402
-from gate_cola import MENSAJE_SUITE_MANUAL  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
+from gate.failures import _leer_junit_xml  # noqa: E402
+from gate.queue import MENSAJE_SUITE_MANUAL  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 

@@ -4,8 +4,8 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import frontera  # noqa: E402
-from dw import frontera_pr  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
+from worktree import pr_boundary as frontera_pr  # noqa: E402
 
 TABLA = {"dream": ("observe", "dream"), "harness": ("harness", "__init__")}
 DIFF = "M\tscripts/dream.py\nA\tscripts/observe/dream.py\nA\tscripts/otro.py"

@@ -20,8 +20,8 @@ from worktree_fixture import lento  # noqa: E402
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RAIZ = os.path.join(HERE, "..", "..")
-import dream  # noqa: E402
-import observa  # noqa: E402
+import observe.dream as dream  # noqa: E402
+import observe.observe as observa  # noqa: E402
 
 
 BLOQ = "\n".join([

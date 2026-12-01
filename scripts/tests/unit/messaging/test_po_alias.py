@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 
-import inbox  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
 
 
 class PoAliasTest(unittest.TestCase):

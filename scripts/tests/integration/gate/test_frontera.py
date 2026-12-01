@@ -22,8 +22,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 RAIZ = HERE.parents[3]
-import frontera  # noqa: E402
-from dw import registro as dw_registro  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
+from worktree import register as dw_registro  # noqa: E402
 from integracion import integracion  # noqa: E402
 import repo_base  # noqa: E402
 import arbol_real  # noqa: E402
@@ -211,7 +211,7 @@ class FronteraTest(unittest.TestCase):
                 "sid = h.lanzar(pedido)\nsid = p.lanzar_proceso(pedido)\n", encoding="utf-8")
             v = frontera.violaciones(raiz)
             self.assertIn(("R7", "scripts/lector_nuevo.py", "2"), v)
-            exentos = ("scripts/core/paths.py", "scripts/lanzar.py",
+            exentos = ("scripts/core/paths.py", "scripts/launcher/launch.py",
                        "scripts/tests/test_fixture.py", "scripts/metodo.py")
             self.assertFalse(any(r == "R7" and p in exentos for r, p, _ in v))
 
@@ -453,7 +453,7 @@ class FixtureTrinqueteTest(unittest.TestCase):
 
             # Una sola fuente de tiempos y conteo: el JUnit, leído por el lector
             # único. Este assert se conserva del caso original.
-            from dw import fallos
+            from gate import failures as fallos
             scratch = Path(tmp) / "scratch"
             (scratch / "reports").mkdir(parents=True, exist_ok=True)
             (scratch / "reports" / "junit.xml").write_text(

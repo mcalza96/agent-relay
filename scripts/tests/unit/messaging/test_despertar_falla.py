@@ -16,7 +16,7 @@ import sys
 import tempfile
 import unittest
 
-import inbox  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
 HOY = datetime.datetime(2026, 11, 26, 20, 20, tzinfo=TZ)

@@ -15,8 +15,8 @@ from unittest import mock
 
 RAIZ = Path(__file__).resolve().parents[4]
 import install  # noqa: E402
-from dw import contrato  # noqa: E402
-import gestion  # noqa: E402
+from core import receipt_contract as contrato  # noqa: E402
+import core.config as gestion  # noqa: E402
 
 PLANTILLAS = RAIZ / "templates" / "gate"
 PRESETS = ("go", "pytest", "unittest", "vitest")

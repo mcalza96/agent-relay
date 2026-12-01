@@ -18,7 +18,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from dw import registro as dw_registro  # noqa: E402
+from worktree import register as dw_registro  # noqa: E402
 
 BASE = "a" * 40
 MAIN = "c" * 40

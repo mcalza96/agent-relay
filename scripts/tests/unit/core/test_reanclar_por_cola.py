@@ -14,7 +14,7 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-import registros
+import core.records as registros
 
 
 class AbridorContado:

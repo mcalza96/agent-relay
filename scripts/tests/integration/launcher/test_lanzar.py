@@ -14,11 +14,11 @@ from pathlib import Path
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import inbox  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
 import harness  # noqa: E402 -- cargador público de adapters: fija la DB del fixture
-from dw.nucleo import lanzar_modulo  # noqa: E402
+from worktree.state import lanzar_modulo  # noqa: E402
 lanzar = lanzar_modulo()  # noqa: E402
-import wake_nucleo  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
 import worktree_fixture
 from dw_fixture import borrar_con_reintento  # noqa: E402 -- borrado único del fixture
 
@@ -614,7 +614,7 @@ class LanzarTest(unittest.TestCase):
         # LANZAR-BLOQUEO-UNO: `lanzables()` ya aplica el cupo. `lanzar_auto` no
         # debe volver a preguntarlo: en el tick completo la única evaluación
         # es la del despacho (`try_launch_one`).
-        import lanzables
+        import board.launchable as lanzables
         epic = os.path.join(self.tmp.name, "epic-Q")
         os.makedirs(os.path.join(epic, "tickets"), exist_ok=True)
         with open(os.path.join(epic, "STATUS.md"), "w", encoding="utf-8") as f:

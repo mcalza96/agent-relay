@@ -15,7 +15,7 @@ from xml.etree import ElementTree
 
 SCRIPTS = Path(__file__).resolve().parents[3]
 import python_unittest  # noqa: E402
-from dw import fallos as dw_fallos  # noqa: E402
+from gate import failures as dw_fallos  # noqa: E402
 
 ADAPTER = SCRIPTS.parent / "adapters" / "gate" / "python_unittest.py"
 

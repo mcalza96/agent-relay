@@ -10,13 +10,13 @@ import tempfile
 import unittest
 from unittest import mock
 
-import archivar  # noqa: E402
-import estado_avisos  # noqa: E402
-import gate_cola  # noqa: E402
-import inbox  # noqa: E402
-import pid_vivo  # noqa: E402
-import proyectos  # noqa: E402
-import relay  # noqa: E402
+import board.archive as archivar  # noqa: E402
+import messaging.state_notices as estado_avisos  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import core.pid as pid_vivo  # noqa: E402
+import core.projects as proyectos  # noqa: E402
+import cli.relay as relay  # noqa: E402
 from messaging import vigil_alarms  # noqa: E402
 
 PO = "PO"

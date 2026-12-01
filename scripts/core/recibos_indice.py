@@ -15,7 +15,7 @@ from datetime import datetime
 def vigia(gestion: str, intervalo: float, parar, muestra=None) -> None:
     """Espera desde el FINAL de cada muestra, sin solape; mide y anota cada una."""
     from core import sweep_primitives as _fondo
-    import umbrales
+    import core.thresholds as umbrales
     # R3 (M-2281): `muestra` llega como parámetro de quien orquesta (gate_cola),
     # no se resuelve en un registro global. Sin muestra, no hay pasada.
     while not parar.wait(intervalo):

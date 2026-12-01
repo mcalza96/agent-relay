@@ -18,9 +18,9 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import panel       # noqa: E402
-import pulso       # noqa: E402
-import registros   # noqa: E402
+import observe.panel as panel       # noqa: E402
+import observe.pulse as pulso       # noqa: E402
+import core.records as registros   # noqa: E402
 from unit.observe.test_panel import AHORA, Base, AbridorContado   # noqa: E402
 
 # Texto literal de `panel.render(foto, 120, nombre="gestion", cada=2.0)` sobre
@@ -313,7 +313,7 @@ class PulsoTest(BaseMaquina):
         self.assertIn("carga.maquina", texto)
 
     def test_medidor_repite_el_ps_del_top_solo_cada_30_s(self):
-        import carga
+        import launcher.load as carga
         llamadas, t = [], [1000.0]
         top = carga._top
         carga._top = lambda: llamadas.append(1) or []

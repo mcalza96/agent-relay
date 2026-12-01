@@ -158,7 +158,7 @@ def hecho_resuelto(referencia: str | None, *, root: str | None = None,
 def _marcar(root: str, buzon: str, mensaje, evidencia: str) -> None:
     """Marca el original leído con la nota, sin enviar nada nuevo."""
     if getattr(mensaje, "unread", False):
-        import inbox  # diferido: inbox consulta este módulo desde `diagnostico`
+        import messaging.mailbox as inbox  # diferido: inbox consulta este módulo desde `diagnostico`
         inbox.ack(root, buzon, [mensaje.id], when=f"resuelto: {evidencia}")
 
 

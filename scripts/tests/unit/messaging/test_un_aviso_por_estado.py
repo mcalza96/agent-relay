@@ -11,12 +11,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import inbox  # noqa: E402
-import motor  # noqa: E402
-import proyectos  # noqa: E402
-import ruteo  # noqa: E402
-import umbrales  # noqa: E402
-from dw import nucleo  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import worktree.engine as motor  # noqa: E402
+import core.projects as proyectos  # noqa: E402
+import messaging.routing as ruteo  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
+from worktree import state as nucleo  # noqa: E402
 
 PID = "T-1--PM-x--001"
 SHA, SHA_NUEVO = "a" * 40, "b" * 40

@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 from core.records import TOPE_LINEA  # CORTE-CAPAS-BOARD: capa 0
-from dw import contrato as _contrato
+from core import receipt_contract as _contrato
 
 SECCION = "lote"
 PREFIJO = "lote-"
@@ -76,7 +76,7 @@ def lineas_produccion(project: str, base: str, sha: str, *, git=None) -> int:
     `--find-renames` junta el viejo y el nuevo nombre en una sola entrada con
     `=>`: se descarta entera. Un `0 0` sin `=>` es un cambio de modo, no aporta.
     """
-    from dw.nucleo import git as _git
+    from worktree.state import git as _git
     consultar = git or _git
     total = 0
     salida = consultar(project, "diff", "--find-renames", "--numstat", base, sha)
@@ -100,7 +100,7 @@ def lineas_produccion(project: str, base: str, sha: str, *, git=None) -> int:
 
 def archivos_tocados(project: str, base: str, sha: str, *, git=None) -> list[str]:
     """Rutas del diff, sin seguir renombrados: para juzgar las exclusiones."""
-    from dw.nucleo import git as _git
+    from worktree.state import git as _git
     consultar = git or _git
     return [r for r in consultar(project, "diff", "--name-only", "--no-renames",
                                  base, sha).splitlines() if r.strip()]
@@ -108,7 +108,7 @@ def archivos_tocados(project: str, base: str, sha: str, *, git=None) -> list[str
 
 def borra_asserts(project: str, base: str, sha: str) -> bool:
     """El diff neto quita una aserción de un test (candados los juzga el PO)."""
-    import candados
+    import gate.locks as candados
     return bool(candados.removed_net(project, base, sha))
 
 
@@ -166,13 +166,13 @@ def depende_fuera_de_main(dep: str | None, root: str) -> bool:
     """La dependencia no tiene ningún recibo en main (fail-closed)."""
     if not dep:
         return False
-    import status
+    import board.status as status
     return not any(status.en_main(datos) for _pid, datos, _ruta in status.recibos(dep, root))
 
 
 def choca_con_lote(root: str, entry: dict, sha: str) -> bool:
     """¿El diff de la entrega choca con lo que el lote ya tiene? (merge-tree)."""
-    from dw import lineas as _lineas, nucleo
+    from worktree import lines as _lineas; from worktree import state as nucleo
     nombre = nombre_linea(entry.get("pm"))
     if _lineas.destino(root, nombre) is None:
         return False
@@ -285,7 +285,7 @@ def preparar(root: str, entry: dict, decision: dict) -> str | None:
     """Abre la línea-lote si falta y devuelve su nombre (la abre quien decide)."""
     if decision["destino"] != "lote":
         return None
-    from dw import lineas as _lineas
+    from worktree import lines as _lineas
     nombre = nombre_linea(entry.get("pm"))
     if _lineas.destino(root, nombre) is None:
         _lineas.open_line(root, nombre, entry.get("pm") or "", entry["project"])
@@ -353,7 +353,7 @@ def exigir_listo(root: str, entry: dict, linea: str, *, ahora: float | None = No
     """
     if not es_linea_lote(linea):
         return
-    from dw import lineas as _lineas, nucleo
+    from worktree import lines as _lineas; from worktree import state as nucleo
     pedidos = _lineas.line_requests(root, linea)
     totales = sum((d.get("lote") or {}).get("lineas", 0) for d in pedidos)
     forzar = any(d.get("lote_forzar") for d in pedidos)
@@ -376,7 +376,7 @@ def revisar(root: str, repo: str, *, ahora: float | None = None) -> list[str]:
 
     Nunca tira la pasada: un registro ilegible no es motivo para frenar el barrido.
     """
-    from dw import lineas as _lineas
+    from worktree import lines as _lineas
     salidas = []
     try:
         rutas = sorted((Path(root) / ".lineas").glob(f"{PREFIJO}*.json"))
@@ -397,7 +397,7 @@ def revisar(root: str, repo: str, *, ahora: float | None = None) -> list[str]:
 
 def sacar(root: str, entry: dict, motivo: str) -> str | None:
     """Devolver un ticket del lote lo saca; el resto sigue en la línea."""
-    from dw import lineas as _lineas
+    from worktree import lines as _lineas
     return _lineas.revertir_integra(root, entry, motivo)
 
 
@@ -418,7 +418,7 @@ def metricas(root: str, project: str, *, desde: float | None = None,
     Sin 24 h de ventana los porcentiles se entregan como lista y su p90 como
     None: no se inventa un número con menos datos.
     """
-    from dw import nucleo
+    from worktree import state as nucleo
     from core import thresholds as umbrales
     instante = time.time() if ahora is None else ahora
     inicio = desde if desde is not None else instante - umbrales.VENTANA_METRICAS_S

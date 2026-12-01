@@ -15,8 +15,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
-import frontera  # noqa: E402
-from dw import entrega as dw_entrega, frontera_pr as dw_frontera_pr  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
+from worktree import delivery as dw_entrega; from worktree import pr_boundary as dw_frontera_pr  # noqa: E402
 
 BASE = "a" * 40
 HEAD = "b" * 40
@@ -41,7 +41,7 @@ class FronteraEnEntregarTest(unittest.TestCase):
         (self.project / "scripts" / "frontera.txt").write_text(_SIN_DEUDA, encoding="utf-8")
         self.deuda_base = _SIN_DEUDA
         self.contenido = {
-            "scripts/frontera.py": _REGLA,
+            "scripts/gate/boundary.py": _REGLA,
             "scripts/frontera.txt": _SIN_DEUDA,
         }
         self.entry = {

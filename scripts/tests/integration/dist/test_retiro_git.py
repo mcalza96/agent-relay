@@ -58,10 +58,10 @@ class RetiroGitTest(unittest.TestCase):
         herramienta = mover()
         self.assertEqual(herramienta.main(["--raiz", str(raiz), "--manifiesto",
                                            MANIFIESTO]), 0)
-        self.assertFalse((raiz / "scripts" / "gate_cola.py").exists())
+        self.assertFalse((raiz / "scripts/gate/queue.py").exists())
         self.assertEqual((raiz / "scripts" / "cliente.py").read_text(encoding="utf-8"),
                          "import gate.queue as gate_cola\n")
-        self.assertNotIn("scripts/gate_cola.py",
+        self.assertNotIn("scripts/gate/queue.py",
                          (raiz / "scripts" / "frontera.txt").read_text(encoding="utf-8"))
 
         primera = ejecutar_git("status", "--porcelain")
@@ -82,7 +82,7 @@ class RetiroGitTest(unittest.TestCase):
                                                encoding="utf-8")
         ejecutar_git("add", ".")
         ejecutar_git("commit", "-qm", "nota")
-        puente = raiz / "scripts" / "gate_cola.py"
+        puente = raiz / "scripts/gate/queue.py"
         importador = raiz / "scripts" / "cliente.py"
         contenido = importador.read_text(encoding="utf-8")
 

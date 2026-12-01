@@ -13,8 +13,8 @@ import unittest
 from pathlib import Path
 
 HERE = os.path.dirname(__file__)
-import inbox  # noqa: E402
-import pr_watch  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
 HOY = datetime.datetime(2026, 12, 1, 12, 0, tzinfo=TZ)

@@ -18,10 +18,10 @@ from unittest import mock
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ))
 
-import inbox  # noqa: E402
-import motor  # noqa: E402
-import wake_nucleo  # noqa: E402
-from dw import estado, nucleo, transicion  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import worktree.engine as motor  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
+from dw import estado as estado; from worktree import state as nucleo; from worktree import transition as transicion  # noqa: E402
 
 CANDADO_GLOBAL = True
 SHA = "a" * 40
@@ -126,8 +126,8 @@ class MotorReciboUnicoTest(unittest.TestCase):
         transicion.transicionar(str(self.root), pid, "en_gate")
         pedido = {"id": "G-1", "tipo": "entrega", "request_id": pid, "root": str(self.root),
                   "ticket": "T-1", "quien": "PM-test", "sha": SHA}
-        with mock.patch("ruteo.enviar", return_value=None):
-            import gate_cola
+        with mock.patch("messaging.routing.enviar", return_value=None):
+            import gate.queue as gate_cola
             gate_cola._avisar(str(self.root), pedido, "rojo", SHA)
         self.assertEqual(self.status(pid), "lanzado")
 

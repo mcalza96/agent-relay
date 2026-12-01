@@ -12,8 +12,8 @@ from pathlib import Path
 import re
 import sys
 import time
-import roles
-import ruteo
+import core.roles as roles
+import messaging.routing as ruteo
 import tomllib
 
 from dw import fila_merge
@@ -68,7 +68,7 @@ def _ticket_pide_preview(root: str, datos: dict) -> bool:
     Misma convención que `focus._cabecera_ticket`: se salta el título y se
     corta en la primera línea vacía o de sección. Sin ticket legible, no pide.
     """
-    from dw.nucleo import _ruta_ticket
+    from worktree.state import _ruta_ticket
     gestion = datos.get("gestion") or str(Path(root).parent)
     ruta = _ruta_ticket({**datos, "gestion": gestion})
     if ruta is None or not ruta.is_file():
@@ -90,7 +90,7 @@ def _ui_en_diff(globs, datos) -> bool:
     PREVIEW-SOLO-UI: `ui = ["app/**"]` define «frontend» por el diff de la PR,
     con rutas relativas al repo. Sin head o sin git se decide fail closed.
     """
-    from dw.nucleo import git
+    from worktree.state import git
     head = datos.get("pr_head")
     if not head:
         return True
@@ -128,9 +128,9 @@ def ui_de_pr(root: str, pr: int, *, datos: dict | None = None) -> bool | None:
     recibo como siempre (fail closed). `--sin-preview` sigue siendo la clave
     vacía del recibo, redundante ya en los proyectos sin UI.
     """
-    from dw import contrato
-    from dw.nucleo import receipt
-    from dw.registro import _pedidos_de_pr
+    from core import receipt_contract as contrato
+    from worktree.state import receipt
+    from worktree.register import _pedidos_de_pr
     if datos is not None:
         return _ui_de_recibo(root, datos, contrato) is True
     encontrado = False
@@ -245,8 +245,8 @@ def reencolar_espera(gestion: str, *, main_sha: str | None = None) -> list:
     una sola vez por sha (la fila deja de estar en `espera`).
     """
     import time
-    from dw import evidencia, gate as dw_gate, nucleo
-    import gate_cola
+    from dw import evidencia as evidencia; from gate import runner as dw_gate; from worktree import state as nucleo
+    import gate.queue as gate_cola
     def cambio(pedidos):
         ids = []
         for p in pedidos:
@@ -282,7 +282,7 @@ def reencolar_rojo_de_base(gestion, pedido_id, main_sha, tests):
     La decisión vive junto a la atribución; la cola solo expone `actualizar`.
     """
     import time
-    import gate_cola
+    import gate.queue as gate_cola
     def cambio(pedidos):
         cambiadas = []
         for p in pedidos:
@@ -305,8 +305,8 @@ def _atribuir_merge(pedido: dict, detalle: str | None) -> tuple:
     Correr sobre el main de hoy daría `pr-rojo` cuando main se arregló entre
     la fusión y el aviso; la atribución vale solo sobre la base con que corrió.
     """
-    from dw import gate as dw_gate
-    from dw.nucleo import git
+    from gate import runner as dw_gate
+    from worktree.state import git
     tests = dw_gate.tests_del_detalle(detalle)
     project = pedido.get("project")
     if not project:
@@ -344,7 +344,7 @@ def _clave_reintento(pedido: dict) -> tuple:
 
 def reintentar(gestion: str, pedido: dict) -> dict | None:
     """Un `interrumpido` vuelve a la fila una vez por (pr, head, main); agotado, None."""
-    import gate_cola
+    import gate.queue as gate_cola
     if not pedido or pedido.get("estado") != "interrumpido": return None
     if pedido.get("reencolado"): return None  # ya es el reintento: sin bucle
     clave = _clave_reintento(pedido)
@@ -382,7 +382,7 @@ def alarma_infra_interrumpida(root: str, pedido: dict, causa: str) -> str | None
 
 def alarma_merge_rojo(root: str, pedido: dict, estado: str, detalle: str | None) -> str | None:
     """Un merge rojo avisa una vez por hecho, con la clave común y bookkeeping propio."""
-    import ruteo
+    import messaging.routing as ruteo
     datos = pedido or {}
     pr = datos.get("pr")
     pm = datos.get("quien") or datos.get("pm")
@@ -397,11 +397,11 @@ def alarma_merge_rojo(root: str, pedido: dict, estado: str, detalle: str | None)
     if estado == "rojo":
         veredicto, razon, tests, main = _atribuir_merge(datos, detalle)
         if veredicto == "main-rojo":
-            import gestion as _gestion
+            import core.config as _gestion
             gest = (_gestion.raiz_gestion(datos["project"]) if datos.get("project")
                     else str(Path(root).parent))
-            import gate_cola
-            from dw import nucleo
+            import gate.queue as gate_cola
+            from worktree import state as nucleo
             actual = main
             if datos.get("project"):
                 try:
@@ -429,7 +429,7 @@ def alarma_merge_rojo(root: str, pedido: dict, estado: str, detalle: str | None)
     texto = (f"[bloqueo] merge del PR #{pr} sobre {head}: {primera}. "
              f"Origen {origen}, terminó {estado}; la firma quedó registrada y "
              "el merge no se completó.")
-    import gate_cola
+    import gate.queue as gate_cola
     texto += " · " + gate_cola.linea_estado(root, dict(datos, estado=estado)) + nota
     con_autorizacion = bool(re.search(r"candados?|frontera", primera, re.IGNORECASE))
     if con_autorizacion:
@@ -455,7 +455,7 @@ def _aviso_falta_preview(root: str, pr: int, pedidos: list) -> str | None:
     el aviso trae el comando exacto para registrar `--sin-preview`. Si algún
     recibo ya trae preview real, el `--sin-preview` sería falso y no se avisa.
     """
-    from dw.nucleo import receipt
+    from worktree.state import receipt
     linea = None
     for pedido in pedidos:
         try:
@@ -493,8 +493,8 @@ def candados_ok_vigente(root: str, pr: int, explicito: str | None = None,
     """
     if (explicito or "").strip():
         return explicito
-    from dw.nucleo import receipt
-    from dw.registro import _pedidos_de_pr
+    from worktree.state import receipt
+    from worktree.register import _pedidos_de_pr
     for pedido in _pedidos_de_pr(root, pr):
         try:
             datos = json.loads(receipt(root, pedido).read_text(encoding="utf-8"))
@@ -520,10 +520,10 @@ def encolar_merge(entry: dict, *, root: str, candados_ok: str | None,
     `head=sha`, `candados_ok` y `merge_auto=True`. El worker lo completa con
     `continuar_merge`, con turno; quien encola no corre ninguna suite.
     """
-    import gate_cola
-    from dw.nucleo import clase_del_pedido
+    import gate.queue as gate_cola
+    from worktree.state import clase_del_pedido
     candados_ok = candados_ok_vigente(root, pr, candados_ok, head)
-    from dw.merge_previo import rechazo  # PRECHECK: antes de la fila, no en el worker
+    from worktree.merge_precheck import rechazo  # PRECHECK: antes de la fila, no en el worker
     if r := rechazo(entry, root, pr, head, candados_ok, merge_auto):
         return r
     pedido = gate_cola.encolar(
@@ -552,7 +552,7 @@ def _encolar_cli(root, request_id, pr, candados_ok, *, sin_rojo=None,
     Vive aquí, no en el shim `dev_worktree.py`, para no exponer superficie nueva
     (candado CORTE-DW: ese módulo solo define `main`).
     """
-    from dw import cierre as _cierre
+    from worktree import close as _cierre
     if request_id is None:
         if pr is None:
             raise ValueError("indica --pedido o --pr")
@@ -595,9 +595,9 @@ def merge_si_cumple(root: str, pr: int, sha: str | None = None, *,
     conserva por compatibilidad con `registrar-pr`: ya no hay aviso en línea,
     así que tampoco hay segundo mensaje al PO.
     """
-    import inbox
-    from dw.nucleo import receipt
-    from dw.registro import _pedidos_de_pr, head_de_pr
+    import messaging.mailbox as inbox
+    from worktree.state import receipt
+    from worktree.register import _pedidos_de_pr, head_de_pr
     try:
         head = head_de_pr(root, pr)
     except ValueError:
@@ -645,9 +645,9 @@ def _registrar_sin_preview(root: str, pr: int) -> None:
     el preview registrado y no dispara el aviso de olvido. Un recibo con
     preview real se rechaza; nunca se pisa.
     """
-    from dw.nucleo import receipt
-    from dw.preview import register_preview
-    from dw.registro import _pedidos_de_pr
+    from worktree.state import receipt
+    from worktree.preview import register_preview
+    from worktree.register import _pedidos_de_pr
     pedidos = _pedidos_de_pr(root, pr)
     if not pedidos:
         raise ValueError(f"PR #{pr}: no hay pedidos para registrar --sin-preview")
@@ -670,8 +670,8 @@ def aprobar(root: str, pr: int, sha: str, nota: str | None = None,
     import harness as puerto
     buzon = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
     firma = puerto.sesion_registrada(root, buzon)
-    import inbox
-    from gestion import raiz_gestion
+    import messaging.mailbox as inbox
+    from core.config import raiz_gestion
     proyectos = {e["project"] for e in inbox.launch_records(root) if e.get("project")}
     if len(proyectos) != 1:
         raise ValueError(f"aprobar: el buzón no apunta a un único proyecto ({len(proyectos)})")
@@ -691,7 +691,7 @@ def aprobar(root: str, pr: int, sha: str, nota: str | None = None,
     if firma is not None:
         _rechazar_doble_firma(root, project, pr, sha, por, firma)
     if (candados_ok or "").strip():
-        from dw.registro import _pedidos_de_pr
+        from worktree.register import _pedidos_de_pr
         for pedido in _pedidos_de_pr(root, pr):
             _registrar_candados_ok(root, pedido, candados_ok, sha=sha)
     path = Path(raiz_gestion(project)) / ".sesiones/aprobaciones.jsonl"
@@ -717,7 +717,7 @@ def aprobar(root: str, pr: int, sha: str, nota: str | None = None,
         # Firma completa sin UI pero con UI asumida (fail closed) no alcanza:
         # no se mergea y antes se salía en silencio. Avisa a los buzones
         # del rol con el comando exacto; la política no cambia.
-        from dw.registro import _pedidos_de_pr
+        from worktree.register import _pedidos_de_pr
         pedidos = _pedidos_de_pr(root, pr)
         if pedidos:
             aviso = _aviso_falta_preview(root, pr, pedidos)
@@ -752,7 +752,7 @@ def _registrar_candados_ok(root: str, request_id: str, motivo: str | None, *,
     motivo = (motivo or "").strip()
     if not motivo:
         return None
-    from dw.nucleo import receipt
+    from worktree.state import receipt
     try:
         datos = json.loads(receipt(root, request_id).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -765,7 +765,7 @@ def _registrar_candados_ok(root: str, request_id: str, motivo: str | None, *,
     if firma is not None:
         cambios["candados_ok_firma"] = {"buzon": firma[0], "harness": firma[1],
                                         "sesion": firma[2]}
-    from dw.transicion import transicionar
+    from worktree.transition import transicionar
     transicionar(root, request_id, **cambios)
     return firma
 
@@ -777,7 +777,7 @@ def _sesion_de_buzon(root: str, buzon: str) -> tuple | None:
     qué sesión ocupa el buzón. Sin registro para el buzón no hay nada que
     fusionar.
     """
-    import pm_sessions
+    import wakeup.sessions as pm_sessions
     try:
         entrada = pm_sessions.registry(root).get(buzon) or {}
     except Exception:
@@ -798,7 +798,7 @@ def _rechazar_doble_firma(root: str, project: str, pr: int, sha: str,
     del ocupante ya cubre ambos roles (ver `exigir`). Sin filas previas no
     hace nada.
     """
-    from gestion import raiz_gestion
+    from core.config import raiz_gestion
     ruta = Path(raiz_gestion(project)) / ".sesiones/aprobaciones.jsonl"
     validas = _firmas()
     if not ruta.is_file():
@@ -820,21 +820,21 @@ def exigir(project: str, root: str, pr: int, sha: str, ui: bool | None = None) -
     # MERGE-HEAD-DE-LA-PR: el juez solo admite el head que se va a mergear.
     # La herencia por árbol fusionado se aplica sobre ese head (sincronización),
     # nunca sobre un sha distinto que un llamador quiera evaluar.
-    from dw.registro import head_de_pr
+    from worktree.register import head_de_pr
     head = head_de_pr(root, pr)
     if head is not None and sha != head:
         raise ValueError(f"el sha {sha[:12]} no es el head registrado de la PR #{pr} "
                          f"({head[:12]}); las firmas y el merge van sobre el head exacto")
     # MERGE-SIN-SEGUNDA-REVISION: la firma técnica basta para encolar. El PM
     # conserva el freno de `devuelve` vigente sobre el commit entregado.
-    from dw.revision import devueltas
+    from worktree.review import devueltas
     frenos = devueltas(root, pr)
     if frenos:
         raise ValueError("; ".join(frenos))
     if ui is None:
         ui = _ui_de_pr(root, pr) is not False
     requeridas = set(politica(project, ui=ui))
-    from gestion import raiz_gestion
+    from core.config import raiz_gestion
     ruta = Path(raiz_gestion(project)) / ".sesiones/aprobaciones.jsonl"
     filas = []
     if ruta.is_file():

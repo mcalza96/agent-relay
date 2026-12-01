@@ -24,11 +24,11 @@ sys.path.insert(0, str(RAIZ))
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 from dw import estado as motor  # noqa: E402
-import inbox  # noqa: E402
-import lanzables  # noqa: E402
-import pr_watch  # noqa: E402
-import status  # noqa: E402
-import wake_nucleo  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import board.launchable as lanzables  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
+import board.status as status  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 NOMBRES = ("ENCOLADO", "BLOQUEADO", "LANZADO", "ENGATE", "ENTREGADO", "INTEGRADO",
@@ -257,7 +257,7 @@ class MotorLectorUnicoTest(unittest.TestCase):
 
         # Sin harness observable, igual que en la captura de `main`: la vida
         # del pedido lanzado no depende de qué adapter esté en el sys.path.
-        with mock.patch("lanzar._puerto", return_value=_SinActivas(), create=True):
+        with mock.patch("launcher.launch._puerto", return_value=_SinActivas(), create=True):
             actual = {
                 "pedido_abierto": {t: inbox.pedido_abierto(root, t) for t in TICKETS},
                 "estado_pedido": {

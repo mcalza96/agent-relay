@@ -13,8 +13,8 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-import frontera  # noqa: E402
-from dw import frontera_pr as dw_frontera_pr  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
+from worktree import pr_boundary as dw_frontera_pr  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
@@ -93,7 +93,7 @@ class MismoArbolTest(unittest.TestCase):
         self.assertIn("sin deuda", str(salida.exception))
 
     def test_head_sin_regla_con_base_con_regla_sigue_rechazado(self):
-        (self.project / "scripts" / "frontera.py").unlink()
+        (self.project / "scripts/gate/boundary.py").unlink()
         head = self._commit("borra la regla del head")
         with self.assertRaisesRegex(ValueError, r"borró scripts/frontera.py"):
             dw_frontera_pr._exigir_frontera(str(self.project), self.base, head)

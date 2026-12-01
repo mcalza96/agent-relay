@@ -13,11 +13,11 @@ import json
 import os
 import time
 
-import estado_avisos
-import pid_vivo
-import roles
-import ruteo
-import umbrales
+import messaging.state_notices as estado_avisos
+import core.pid as pid_vivo
+import core.roles as roles
+import messaging.routing as ruteo
+import core.thresholds as umbrales
 from core import hash_tree
 from core import records as _records
 from core import session_archive as _archivo
@@ -50,7 +50,7 @@ def gestion_de(root: str) -> str:
 
 def _ya_avisado(root: str, texto: str) -> bool:
     """¿El mismo texto ya está en el buzón del PO? (lectura pública, sin índice)."""
-    import inbox  # diferido: `inbox` importa `gate_cola`, que importa este módulo
+    import messaging.mailbox as inbox  # diferido: `inbox` importa `gate_cola`, que importa este módulo
     plano = " ".join(texto.split())
     try:
         return any(plano in " ".join((m.text or "").split())

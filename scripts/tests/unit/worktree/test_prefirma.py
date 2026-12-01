@@ -13,9 +13,9 @@ import time
 import unittest
 from unittest import mock
 
-import inbox
-import ruteo
-from dw import nucleo as dw_nucleo
+import messaging.mailbox as inbox
+import messaging.routing as ruteo
+from worktree import state as dw_nucleo
 from tests.integracion import integracion
 from tests.worktree_fixture import lento
 from worktree import register

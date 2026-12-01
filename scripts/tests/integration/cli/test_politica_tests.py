@@ -29,10 +29,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 import repo_base  # noqa: E402
-from dw import gate as dw_gate  # noqa: E402
-from dw import contrato  # noqa: E402
-import dev_worktree as dw  # noqa: E402 -- hasattr sobre el CLI delgado
-import umbrales  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
+from core import receipt_contract as contrato  # noqa: E402
+import cli.dev_worktree as dw  # noqa: E402 -- hasattr sobre el CLI delgado
+import core.thresholds as umbrales  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
 GEN = """\

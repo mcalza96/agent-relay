@@ -24,10 +24,10 @@ from unittest.mock import patch
 
 from integracion import salta_en_rapido
 
-import inbox  # noqa: E402
-import umbrales  # noqa: E402
-from dw import cierre as dw_cierre  # noqa: E402
-from dw import pr_mergeada as dw_pr_mergeada  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
+from worktree import close as dw_cierre  # noqa: E402
+from worktree import merged_pr as dw_pr_mergeada  # noqa: E402
 from dw_fixture import DevWorktreeFixture  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
@@ -150,13 +150,13 @@ class MergearPrMergeadaTest(DevWorktreeFixture, unittest.TestCase):
     prefijo_registrado = DevWorktreeFixture.prefijo_registrado
 
     def entregado_con_pr(self):
-        import dev_worktree as dw
-        from dw import entrega as dw_entrega, nucleo as dw_nucleo, preview as dw_preview
+        import cli.dev_worktree as dw
+        from worktree import delivery as dw_entrega; from worktree import state as dw_nucleo; from worktree import preview as dw_preview
         e, sha1 = self.prefijo_registrado()
         return e, sha1, dw, dw_nucleo
 
     def test_mergeada_sin_rojo_y_worktree_en_pr_head_cierra_y_retira(self):
-        from dw import entrega as dw_entrega  # noqa: F401 (el fixture ya entrega)
+        from worktree import delivery as dw_entrega  # noqa: F401 (el fixture ya entrega)
         e, sha1, dw, dw_nucleo = self.entregado_con_pr()
         sha2 = self.commit(e, "avance tras entregar")
         # El ticket: la PR se registró sin rojo y el head se reubicó tras entregar.

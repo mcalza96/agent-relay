@@ -16,9 +16,9 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import carga  # noqa: E402
-import panel  # noqa: E402
-import registros  # noqa: E402
+import launcher.load as carga  # noqa: E402
+import observe.panel as panel  # noqa: E402
+import core.records as registros  # noqa: E402
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
 AHORA = datetime.datetime(2026, 12, 1, 9, 26, tzinfo=TZ)

@@ -12,8 +12,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import gate_cola  # noqa: E402
-from dw import entrega as dw_entrega  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+from worktree import delivery as dw_entrega  # noqa: E402
 from worktree import prefirma as _prefirma  # noqa: E402
 
 SUFIJO = "corrige en este worktree, haz commit y vuelve a entregar; no es una ronda nueva"

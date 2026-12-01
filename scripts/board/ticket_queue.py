@@ -53,8 +53,8 @@ def vista(gestion: str, ahora, filas_status=None, lector=None) -> dict:
     el memo del refresco y se lo reparte al lanzador. Sin ellos rige el camino
     de hoy, para los llamadores que no vienen de `pulso`.
     """
-    import lanzables
-    from inbox import _filas_status
+    import board.launchable as lanzables
+    from messaging.mailbox import _filas_status
     ciego = any(not os.access(p, os.R_OK) for p in
                 glob.glob(os.path.join(gestion, "epic-*", "STATUS.md")))
     try:

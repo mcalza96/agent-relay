@@ -16,7 +16,7 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import panel           # noqa: E402
+import observe.panel as panel           # noqa: E402
 from unit.observe.test_panel import AHORA  # noqa: E402
 from unit.observe.test_panel_maquina import BaseMaquina  # noqa: E402
 from unit.observe.test_panel_pestanas import TecladoFalso  # noqa: E402

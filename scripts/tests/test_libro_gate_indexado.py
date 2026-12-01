@@ -21,8 +21,8 @@ HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parent
 sys.path.insert(0, str(SCRIPTS))
 
-import umbrales  # noqa: E402
-from dw import gate as dw_gate, origen as dw_origen  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
+from gate import runner as dw_gate; from worktree import origin as dw_origen  # noqa: E402
 
 
 class LibroGateTest(unittest.TestCase):

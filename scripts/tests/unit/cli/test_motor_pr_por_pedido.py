@@ -14,12 +14,12 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import dev_worktree  # noqa: E402
-import inbox  # noqa: E402
-import lanzables  # noqa: E402
-import motor  # noqa: E402
+import cli.dev_worktree as dev_worktree  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import board.launchable as lanzables  # noqa: E402
+import worktree.engine as motor  # noqa: E402
 from unit.worktree import test_motor_registrar  # noqa: E402
-from dw import abrir_pr, nucleo, registro  # noqa: E402
+from worktree import open_pr as abrir_pr; from worktree import state as nucleo; from worktree import register as registro  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 
 PID = test_motor_registrar.PID
@@ -114,7 +114,7 @@ class SolapeSinLineaTest(unittest.TestCase):
         self.addCleanup(patch.stopall)
 
     def test_solape_entre_pedidos_sin_linea_espera(self):
-        with patch("wake_nucleo.puede_lanzar", return_value=(True, "")):
+        with patch("wakeup.wake_loop.puede_lanzar", return_value=(True, "")):
             filas = {f["ticket"]: f for f in lanzables.lanzables(self.gestion)}
         self.assertIsNone(lanzables._linea_ticket(self.gestion, "T1"))
         self.assertIsNone(filas["T2"]["linea"])

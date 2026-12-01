@@ -59,7 +59,7 @@ class MoverGitTest(unittest.TestCase):
         self.assertEqual(herramienta.main(["--raiz", str(raiz), "--manifiesto",
                                            "scripts/estructura/MOVER-JUGUETE.toml"]), 0)
 
-        vieja = raiz / "scripts" / "gate_cola.py"
+        vieja = raiz / "scripts/gate/queue.py"
         nueva = raiz / "scripts" / "gate" / "queue.py"
         self.assertTrue(nueva.is_file())
         self.assertEqual(nueva.read_text(encoding="utf-8"), "#!/usr/bin/env python3\nX = 1\n")
@@ -85,10 +85,10 @@ class MoverGitTest(unittest.TestCase):
     def test_revisar_no_escribe(self):
         raiz, ejecutar_git = self.worktree_fixture()
         herramienta = mover()
-        contenido = (raiz / "scripts" / "gate_cola.py").read_text(encoding="utf-8")
+        contenido = (raiz / "scripts/gate/queue.py").read_text(encoding="utf-8")
         self.assertEqual(herramienta.main(
             ["--paquete", "gate", "--revisar", "--raiz", str(raiz)]), 0)
-        self.assertEqual((raiz / "scripts" / "gate_cola.py").read_text(encoding="utf-8"),
+        self.assertEqual((raiz / "scripts/gate/queue.py").read_text(encoding="utf-8"),
                          contenido)
         self.assertFalse((raiz / "scripts" / "gate" / "queue.py").exists())
         self.assertEqual(ejecutar_git("status", "--porcelain"), "")
