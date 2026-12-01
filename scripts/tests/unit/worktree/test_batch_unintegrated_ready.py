@@ -40,7 +40,14 @@ class BatchUnintegratedReadyTest(unittest.TestCase):
     def test_unintegrated_orders_after_50_minutes_are_ready(self):
         pedidos = self._pedidos(50)
         self.assertTrue(batch.listo_para_pr(pedidos, ahora=AHORA, topes=batch.POR_DEFECTO))
-        self._exigir(pedidos)
+        # Sin el fix, `exigir_listo` levanta `Espera`: unittest lo cuenta como
+        # ERROR de carga y el rojo-sin-fix lo rechaza (M-2347). Convertirlo en
+        # aserción conserva lo que prueba —el lote de 50 min debe estar listo—
+        # y hace que la base falle por `assert`, no por excepción sin capturar.
+        try:
+            self._exigir(pedidos)
+        except nucleo.Espera as espera:
+            self.fail(f"el lote con 50 min ya debía estar listo: {espera}")
 
     def test_unintegrated_orders_after_10_minutes_still_wait(self):
         with self.assertRaises(nucleo.Espera):
