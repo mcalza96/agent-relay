@@ -170,7 +170,7 @@ class CierreMergeConCierrePendiente(unittest.TestCase):
             return {"estado": "ok", "cierre-pendiente": pendiente}
 
         with patch.object(gate_cola, "continuar_merge", side_effect=continuar), \
-             patch.object(gate_cola, "despertar", lambda gestion: None):
+             patch.object(gate_cola, "despertar", lambda gestion: None, create=True):
             estado, detalle = gate_cola.ejecutar_merge(pedido)
         self.assertEqual(estado, "ok")
         self.assertIn(".agent-relay/proyecto.toml", detalle)
@@ -188,7 +188,7 @@ class CierreMergeConCierrePendiente(unittest.TestCase):
         ruta = gestion / ".sesiones" / "gate-cola.jsonl"
         ruta.write_text(json.dumps(fila, ensure_ascii=False) + "\n", encoding="utf-8")
         with patch.object(modulo_gestion, "raiz_gestion", return_value=self.gestion), \
-             patch.object(gate_cola, "despertar", lambda gestion: None):
+             patch.object(gate_cola, "despertar", lambda gestion: None, create=True):
             nueva = gate_cola.encolar(self.project, sha=HEAD, tipo="merge",
                                       pr=948, ticket=TICKET, etapa="merge")
         self.assertEqual(nueva["id"], "G-2457")
