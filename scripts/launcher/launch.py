@@ -714,12 +714,13 @@ def lanzar_auto(root: str, project: str | None = None, db_path: str | None = Non
     """Un barrido del lanzamiento automático (LANZAR-AUTO F2).
 
     Pide la ÚNICA lista `lanzables(gestion)` y por cada resultado con `motivo`
-    None, mientras haya cupo, encola el pedido de dev para el PM dueño, con
-    el harness vigente de su rol y prompt canónico (o el propio del ticket en
-    `prompts/`). Máximo `lanzar_auto_por_tick` por tick. Sin regla de
-    elegibilidad propia: todo filtro vive en `lanzables()`. Avisa (no pide
-    permiso) al PM dueño y al PO, y marca cada pedido con `auto: true` para
-    que quede en la fila de `.lanzar/log`. Retorna los ids encolados.
+    None, mientras haya cupo, encola el pedido de dev para el PM dueño con su
+    `## Prompt dev` (o el propio en `prompts/`) y el harness de su rol. Sin
+    ese prompt no encola: sigue el aviso de hoy y el PM redacta la próxima
+    ronda. Máximo `lanzar_auto_por_tick` por tick, sin regla propia: todo
+    filtro vive en `lanzables()`. Avisa al PM con `lanzado solo: <pedido>`
+    (informativo, no lo despierta) y marca el pedido con `auto: true` para
+    la fila de `.lanzar/log`. Retorna los ids encolados.
     """
     import lanzables  # noqa: E402  # perezoso: inbox importa lanzables, mismo patrón
     import umbrales  # noqa: E402
@@ -746,8 +747,22 @@ def lanzar_auto(root: str, project: str | None = None, db_path: str | None = Non
         ticket, pm = cand.get("ticket"), cand.get("pm")
         if not ticket or not pm:
             continue
-        prompt = _prompt_propio(gestion_dir, ticket) or _prompt_canonico(
-            root, gestion_dir, ticket, cand.get("files") or [])
+        dev = lanzables.prompt_dev(gestion_dir, ticket)
+        if dev is None:
+            motivo = f"lanzable: PM inactivo, cupo {total}/{MAX_GLOBAL}, sin solape"
+            aviso = f"[aviso] {ticket} lanzamiento automático para {pm}: {motivo}"
+            try:
+                ruteo.enviar(root, "resultado", "lanzador", aviso, pm=pm, ticket=ticket)
+            except Exception:
+                pass
+            continue
+        prompt = _prompt_propio(gestion_dir, ticket)
+        if prompt is None:
+            qdir = os.path.join(qdir_of(root), "prompts-auto")
+            os.makedirs(qdir, exist_ok=True)
+            prompt = os.path.join(qdir, ticket + "-dev.md")
+            with open(prompt, "w", encoding="utf-8") as f:
+                f.write(dev)
         try:
             qid = inbox.lanzar(root, pm, ticket, prompt, sender="lanzador",
                                project=project, harness=_harness_de_pm(root, pm))
@@ -765,10 +780,9 @@ def lanzar_auto(root: str, project: str | None = None, db_path: str | None = Non
             inbox.write_request(ruta, pedido)
         except OSError:
             pass
-        motivo = f"lanzable: PM inactivo, cupo {total}/{MAX_GLOBAL}, sin solape"
-        aviso = f"[aviso] {ticket} lanzamiento automático para {pm}: {motivo}"
         try:
-            ruteo.enviar(root, "resultado", "lanzador", aviso, pm=pm, ticket=ticket)
+            ruteo.enviar(root, "resultado", "lanzador",
+                         f"[aviso] lanzado solo: {qid}", pm=pm, ticket=ticket)
         except Exception:
             pass
         encolados.append(qid)
