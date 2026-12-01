@@ -104,6 +104,16 @@ libro_gate_avisos_k = 20
 # máquina, no un umbral que un proyecto pueda sobrescribir.
 tokens_muestreo_cada_s = 600
 
+# REGLAS-ENTREGA-COMPLETAS (dueño 2026-12-01): presupuesto del conjunto
+# `gate_siempre` que `entregar` corre en el paso de reglas. Antes 30 s (el
+# conjunto se curaba a mano en `test_gate_siempre_completo.py`); sube a 60 s
+# para cobrar las cinco reglas que más rechazan entregas y sigue por debajo de
+# `reglas_entrega_s` (120 s, tope del paso). Fuera de POR_DEFECTO por el mismo
+# candado que `barrido_presupuesto_s`: es un presupuesto de ejecución, no un
+# umbral que un proyecto pueda sobrescribir. El lector no lleva el número
+# escrito: lo toma de aquí.
+gate_siempre_presupuesto_s = 60
+
 # Los lectores externos al puerto aún piden la clave con prefijo de harness;
 # una regla comun resuelve por sufijo, sin que el nucleo nombre a ninguno.
 class _Umbrales(dict):
