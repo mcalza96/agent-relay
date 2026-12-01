@@ -6,7 +6,6 @@ doubled where needed; time is a simulated epoch in `ahora`.
 import datetime
 import json
 import os
-import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -16,7 +15,8 @@ _SCRIPTS = os.path.dirname(_TESTS)
 _previo = os.environ.get("PYTHONPATH", "").split(os.pathsep)
 os.environ["PYTHONPATH"] = os.pathsep.join(
     dict.fromkeys([_TESTS, _SCRIPTS, *(p for p in _previo if p)]))
-sys.path[:0] = [_TESTS, _SCRIPTS]
+# Sin `sys.path[:0]`: `unit/__init__.py` ya pone `scripts` en el path y el
+# candado PATH de `test_reglas_tests` prohíbe mutarlo en la cabecera (G-2447).
 
 import estado_avisos  # noqa: E402
 import harness as puerto  # noqa: E402
