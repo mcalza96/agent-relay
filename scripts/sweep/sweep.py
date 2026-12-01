@@ -47,6 +47,10 @@ import sweep.watch as vigilar
 import wakeup.wake_loop as wake_nucleo
 from worktree import batch as _lote  # LOTE-CHICOS: una línea en la pasada, sin reloj nuevo
 
+# URGENTE-FONDO: `barrido --fondo` (launchd) y `barrido --kick` (Popen desde check/lanzar) son del
+# sistema, no de una sesión; los devs ya los niega `consumidor.negar_desde_dev`.
+SIN_REGISTRO = True
+
 # FOCO-COHERENTE R2: compatibilidad con los candados que invocaban el juez aquí.
 foco_coherente = foco.foco_coherente
 FOCO_HUELLA = foco.FOCO_HUELLA

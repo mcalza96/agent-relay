@@ -118,6 +118,14 @@ class RegistroTest(unittest.TestCase):
         import gate.ratchet as trinquete
         self.assertIs(trinquete.SIN_REGISTRO, True)
 
+    def test_fondo_y_reconciliar_no_exigen_registro(self):
+        """launchd y skill_al_dia lanzan `barrido` y `proyectos reconciliar` sin sesión:
+        tras un avance de la skill el registro los rechazaba y el fondo quedaba sin pasada."""
+        import core.projects as proyectos
+        import sweep.sweep as barrido
+        self.assertIs(proyectos.SIN_REGISTRO, True)
+        self.assertIs(barrido.SIN_REGISTRO, True)
+
     def test_panel_no_exige_registro(self):
         """PANEL-SIN-REGISTRO: el dueño ve el panel desde su terminal sin alta."""
         self.registrar()
