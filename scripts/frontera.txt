@@ -5,14 +5,14 @@
 # T1/T2/T3: reglas de método de tests (AST). T4 se mide con el archivo hermano
 # duraciones-tests.jsonl; sin 5 corridas el test no se juzga.
 # Reparto real (árbol portado): R0=1, R1=5, R2=27, R3=41, R4=79, R5=6 (159 entradas R); T1=210, T2=10, T3=713 (933 entradas T).
-R5 adapters/opencode/guard.js:150  # GUARD-COMUN-HARNESS
-R5 adapters/opencode/harness.py:963  # WAKE-ADAPTER-FINO
-R5 adapters/opencode/wake.py:927  # WAKE-ADAPTER-FINO
-R5 scripts/worktree/close.py:966  # REFACTOR-NO-CRECE
-R5 scripts/worktree/delivery.py:419  # REFACTOR-NO-CRECE
-R5 scripts/worktree/register.py:955  # REFACTOR-NO-CRECE
-R5 scripts/gate/queue.py:917  # REFACTOR-NO-CRECE
-R5 scripts/launcher/launch.py:922  # REFACTOR-NO-CRECE
+R5 adapters/opencode/guard.js:111  # GUARD-COMUN-HARNESS
+R5 adapters/opencode/harness.py:846  # WAKE-ADAPTER-FINO
+R5 adapters/opencode/wake.py:760  # WAKE-ADAPTER-FINO
+R5 scripts/worktree/close.py:861  # REFACTOR-NO-CRECE
+R5 scripts/worktree/delivery.py:346  # REFACTOR-NO-CRECE
+R5 scripts/worktree/register.py:449  # REFACTOR-NO-CRECE
+R5 scripts/gate/queue.py:564  # REFACTOR-NO-CRECE
+R5 scripts/launcher/launch.py:742  # REFACTOR-NO-CRECE
 T1 scripts/tests/test_dw_cierre.py::DevWorktreeCierreTest.test_cerrar_acepta_sha_ancestro_que_contiene_el_merge  # TESTS-TRINQUETE
 T1 scripts/tests/test_dw_cierre.py::DevWorktreeCierreTest.test_cerrar_rechaza_sha_que_no_contiene_la_entrega  # TESTS-TRINQUETE
 T1 scripts/tests/test_dw_cierre.py::DevWorktreeCierreTest.test_legada_codex_dev_se_descarta  # TESTS-TRINQUETE

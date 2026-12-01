@@ -160,9 +160,9 @@ class FronteraTest(unittest.TestCase):
                  if regla == "R5"}
         for rel in ("scripts/worktree/approvals.py", "scripts/gate/runner.py",
                     "scripts/gate/queue.py"):
-            lineas = len((ROOT / rel).read_text(encoding="utf-8").splitlines())
+            lineas = frontera.lineas_de(ROOT, rel)
             self.assertLessEqual(lineas, topes.get(rel, frontera.TOPE_NUCLEO),
-                                 f"{rel}: {lineas} líneas")
+                                 f"{rel}: {lineas} líneas de código")
 
 
 if __name__ == "__main__":
