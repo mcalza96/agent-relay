@@ -184,8 +184,7 @@ def pulls(repo: str, expected: str) -> tuple[str, list[dict]]:
     return _pulls_real(repo, expected)
 
 
-def already_delivered(root: Path, token: str) -> bool:
-    """Puerto público: ¿este token ya llegó al buzón del PO (vivo o archivado)?"""
+def _already_delivered(root: Path, token: str) -> bool:
     if any(token in message.text for message in inbox.messages(str(root), roles.po(str(root)))):
         return True
     for path in (root/'archivo').glob('*.md'):
@@ -196,7 +195,9 @@ def already_delivered(root: Path, token: str) -> bool:
     return False
 
 
-_already_delivered = already_delivered  # alias de compatibilidad: tests y llamadores viejos
+def already_delivered(root: Path, token: str) -> bool:
+    """Puerto público: ¿este token ya llegó al buzón del PO (vivo o archivado)?"""
+    return _already_delivered(root, token)
 
 
 def _aviso_pr_ya_emitido(root: Path, token: str) -> bool:

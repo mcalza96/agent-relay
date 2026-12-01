@@ -42,7 +42,8 @@ class LineaQuietaConPrTest(unittest.TestCase):
             "session": "ses-token", "status": "pending",
             "linea": "frontera-token"}) + "\n", encoding="utf-8")
         # Recibo entregado SIN `pr`: el rechazo de registrar-pr no lo escribió.
-        (self.root / ".lanzar" / (PEDIDO + ".delivery")).write_text(json.dumps({
+        recibo = self.root / ".lanzar" / (PEDIDO + ".delivery")
+        recibo.write_text(json.dumps({
             "id": PEDIDO, "linea": "frontera-token", "status": "delivered",
             "linea_integrada": "e" * 40, "commit": "b" * 40}), encoding="utf-8")
         # El movimiento se mide con el mtime del recibo: se fija al mismo reloj que HOY,

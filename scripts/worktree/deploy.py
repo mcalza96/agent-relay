@@ -24,7 +24,7 @@ UMBRAL_CERCA = 0.8
 
 
 def _repo(project: str) -> str:
-    return pr_watch._gh(project, "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner").strip()
+    return pr_watch.gh(project, "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner").strip()
 
 
 def clasificar(statuses: list[dict]) -> dict:
@@ -74,7 +74,7 @@ def _tope() -> int | None:
 
 def estado(project: str, sha: str) -> dict:
     try:
-        datos = json.loads(pr_watch._gh(project, "api", f"repos/{_repo(project)}/commits/{sha}/statuses"))
+        datos = json.loads(pr_watch.gh(project, "api", f"repos/{_repo(project)}/commits/{sha}/statuses"))
     except (ValueError, OSError) as exc:
         return {"estado": "desconocido", "detalle": str(exc)}
     return {"sha": sha, **clasificar(datos)}
@@ -82,7 +82,7 @@ def estado(project: str, sha: str) -> dict:
 
 def cupo(project: str, ahora: datetime | None = None) -> dict:
     try:
-        datos = json.loads(pr_watch._gh(project, "api", f"repos/{_repo(project)}/deployments?per_page=100"))
+        datos = json.loads(pr_watch.gh(project, "api", f"repos/{_repo(project)}/deployments?per_page=100"))
     except (ValueError, OSError) as exc:
         return {"ultimas_24h": None, "tope": _tope(), "cerca": False, "detalle": str(exc)}
     return evaluar_cupo(contar(datos, ahora or datetime.now(timezone.utc)), _tope())

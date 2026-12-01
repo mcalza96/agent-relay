@@ -91,7 +91,7 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     from dw.aprobaciones import _ui_de_pr, politica
     import roles
     token = f"[pr:{data['pr_repo']}#{data['pr']}@{data['pr_head']}]"
-    if pr_watch._already_delivered(Path(root), token):
+    if pr_watch.already_delivered(Path(root), token):
         return None
     # PREFIRMA-MECANICA (M-92236): el hook completo vive en el módulo prefirma de worktree;
     # M-92237: una sola llamada, antes de escribir a cualquier buzón.
@@ -154,13 +154,13 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
 
 
 def _pr_viejo_cerrado_sin_mergear(entry: dict, viejo: int, repo: str) -> bool:
-    """El PR viejo está CLOSED y sin mergear en GitHub (vía `pr_watch._gh`).
+    """El PR viejo está CLOSED y sin mergear en GitHub (vía `pr_watch.gh`).
 
     `pull_identity` descarta el estado, así que se lee `pulls/{n}` directo;
     la pertenencia al repo de origin ya la validó `pull_identity`.
     """
     import pr_watch
-    raw = json.loads(pr_watch._gh(entry["project"], "api", f"repos/{repo}/pulls/{viejo}"))
+    raw = json.loads(pr_watch.gh(entry["project"], "api", f"repos/{repo}/pulls/{viejo}"))
     if not isinstance(raw, dict):
         raise ValueError("respuesta de PR inválida")
     return (raw.get("state") == "closed" and raw.get("merged") is not True

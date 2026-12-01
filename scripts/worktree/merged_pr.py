@@ -29,7 +29,7 @@ def _vista_pr(project: str, number: int) -> dict:
     segunda consulta por PR y pasada.
     """
     import pr_watch  # import diferido: pr_watch importa inbox
-    return json.loads(pr_watch._gh(project, "pr", "view", str(number),
+    return json.loads(pr_watch.gh(project, "pr", "view", str(number),
                                    "--json", "state,mergeCommit,headRefOid,headRefName,headRepositoryOwner,title"))
 
 

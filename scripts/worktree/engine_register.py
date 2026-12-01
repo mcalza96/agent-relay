@@ -99,7 +99,7 @@ def _cerrar_superseded(root: str, entry: dict, data: dict, pr_nueva: int) -> Non
         if lineas._pr_sigue_abierta(project, anterior) is not True:
             continue
         try:
-            pr_watch._gh(project, "pr", "close", str(anterior), "--comment",
+            pr_watch.gh(project, "pr", "close", str(anterior), "--comment",
                          f"Reemplazada por #{pr_nueva} ({data['id']})")
         except Exception as exc:  # un `gh` que falla no deshace el registro
             fallos.append(f"#{anterior}: {exc}")
