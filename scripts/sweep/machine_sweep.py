@@ -227,12 +227,32 @@ def barrer_maquina(repos, *, presupuesto=None, minimo=None, tiene=None,
     return salidas
 
 
+def _sincronizar_status(root: str | None) -> None:
+    """STATUS-TRAS-MERGE: la pasada tras el merge también escribe el STATUS.
+
+    Marca el barrido como reciente, y con eso el fondo omite su pasada
+    siguiente: si no sincroniza aquí, la fila del ticket mergeado queda
+    vieja hasta el próximo evento (de noche, horas) y `lanzables` no ve
+    liberados a los tickets que dependen de él. Best-effort: un fallo no
+    tumba la pasada.
+    """
+    if not root:
+        return
+    import status  # perezoso, como en la pasada del fondo
+    try:
+        status.sincronizar(os.path.dirname(os.path.abspath(root)))
+    except (Exception, SystemExit):
+        pass
+
+
 def _tras_merge(repo: str, root: str, *, reloj=None) -> bool:
     """Una pasada de este proyecto: barrido, marcas y fila de costo; no encadena."""
     reloj = reloj or time.time
     t0 = reloj() * 1000.0
     salidas = barrido.barrer(repo)
     omitido = any("otro barrido en curso" in str(s) for s in salidas or [])
+    if not omitido:
+        _sincronizar_status(root)
     barrido.marcar_barrido(repo)
     marcar_atencion([repo], raiz=lambda _repo: root, reloj=reloj)
     costo_fondo.anotar(
