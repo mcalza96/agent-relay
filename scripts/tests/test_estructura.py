@@ -7,6 +7,7 @@ en paralelo. Los árboles temporales prueban los casos rojos sin tocar main.
 """
 from __future__ import annotations
 
+import ast
 import contextlib
 import io
 import json
@@ -40,7 +41,7 @@ import relay  # noqa: E402
 from core import bridge  # noqa: E402
 from core import turn  # noqa: E402 -- CORTE-CAPAS-ENTRADAS: descubrimiento mudado
 from core.bridge import es_puente  # noqa: E402
-from core.layout import LAYERS, LAUNCHERS, MODULES, nombre, nombres_nuevos  # noqa: E402
+from core.layout import ENTRADAS, LAYERS, LAUNCHERS, MODULES, nombre, nombres_nuevos  # noqa: E402
 
 # Candado global: recorre el árbol real de scripts/ (el gate incremental lo corre siempre).
 CANDADO_GLOBAL = True
@@ -167,6 +168,104 @@ def _vieja(scripts: Path, clave: str) -> Path:
     return scripts.joinpath(*clave.split(".")).with_suffix(".py")
 
 
+def _estado_clave(scripts: Path, clave: str) -> str:
+    """Estado del par en un árbol: `b` (puente), `r` (retirado), `a` o `?`."""
+    vieja, nueva = _vieja(scripts, clave), _nueva(scripts, clave)
+    vieja_es_puente = vieja.is_file() and es_puente(
+        vieja.read_text(encoding="utf-8"))
+    nueva_es_codigo = nueva.is_file() and not es_puente(
+        nueva.read_text(encoding="utf-8"))
+    if vieja_es_puente and nueva_es_codigo:
+        return "b"
+    if not vieja.exists() and nueva_es_codigo:
+        return "r"
+    if vieja.is_file() and not vieja_es_puente and not nueva.exists():
+        return "a"
+    return "?"
+
+
+def _retirados(scripts: Path) -> set[str]:
+    return {clave for clave in MODULES if _estado_clave(scripts, clave) == "r"}
+
+
+def _chequear_retiro(scripts: Path) -> None:
+    """Un paquete está entero en `b` o entero en `r`; nunca a medio retirar."""
+    fijas = set(LAUNCHERS) | set(ENTRADAS)
+    for paquete in sorted(LAYERS):
+        if paquete == "harness":
+            continue
+        claves = [c for c, (p, _n) in MODULES.items()
+                  if p == paquete and c not in fijas]
+        estados = {_estado_clave(scripts, c) for c in claves
+                   if _vieja(scripts, c).exists() or _nueva(scripts, c).exists()}
+        if not estados:
+            continue
+        assert estados <= {"b"} or estados <= {"r"}, (
+            f"{paquete}: paquete a medio retirar; estados {sorted(estados)}")
+
+
+def _importadores_de_retirados(raiz: Path, retirados: set[str]) -> list[str]:
+    """Nombres retirados que aún se importan, se parchan por cadena o se cargan."""
+    vivos = set(LAUNCHERS) | set(ENTRADAS)
+    entradas = {f"{n}.py" for n in LAUNCHERS + ENTRADAS}
+    parches = {"mock.patch", "patch.object", "patch",
+               "unittest.mock.patch", "unittest.mock.patch.object"}
+    dinamicos = {"importlib.import_module", "__import__"}
+    vistos = []
+    for base in (raiz / "scripts", raiz / "adapters"):
+        if not base.is_dir():
+            continue
+        for ruta in sorted(base.rglob("*.py")):
+            if "__pycache__" in ruta.parts or ruta.name in entradas:
+                continue
+            try:
+                arbol = ast.parse(ruta.read_text(encoding="utf-8"))
+            except (OSError, SyntaxError, ValueError):
+                continue
+            for nodo in ast.walk(arbol):
+                if isinstance(nodo, ast.Import):
+                    for alias in nodo.names:
+                        if alias.name in retirados:
+                            vistos.append(
+                                f"{ruta.relative_to(raiz)}:{nodo.lineno} {alias.name}")
+                elif isinstance(nodo, ast.ImportFrom) and nodo.level == 0 \
+                        and nodo.module:
+                    if nodo.module in retirados:
+                        vistos.append(
+                            f"{ruta.relative_to(raiz)}:{nodo.lineno} {nodo.module}")
+                    elif nodo.module == "dw":
+                        for alias in nodo.names:
+                            if "dw." + alias.name in retirados:
+                                vistos.append(
+                                    f"{ruta.relative_to(raiz)}:{nodo.lineno} dw.{alias.name}")
+                elif isinstance(nodo, ast.Call) and nodo.args:
+                    partes = []
+                    funcion = nodo.func
+                    while isinstance(funcion, ast.Attribute):
+                        partes.append(funcion.attr)
+                        funcion = funcion.value
+                    if isinstance(funcion, ast.Name):
+                        partes.append(funcion.id)
+                    nombre = ".".join(reversed(partes))
+                    arg = nodo.args[0]
+                    if not (isinstance(arg, ast.Constant) and isinstance(arg.value, str)):
+                        continue
+                    valor = arg.value
+                    if nombre in parches or nombre.endswith(".patch.object"):
+                        if valor.split(".")[0] in vivos:
+                            continue
+                        for clave in retirados:
+                            if valor == clave or (valor.startswith(clave + ".")
+                                                  and not valor.startswith(clave + ".py")):
+                                vistos.append(
+                                    f"{ruta.relative_to(raiz)}:{nodo.lineno} {valor[:50]}")
+                                break
+                    elif nombre in dinamicos and valor in retirados:
+                        vistos.append(
+                            f"{ruta.relative_to(raiz)}:{nodo.lineno} {valor}")
+    return vistos
+
+
 def _chequear_movimientos(scripts: Path) -> None:
     """Candado 8 sobre un árbol cualquiera (el real o un temporal)."""
     for paquete in sorted(LAYERS):
@@ -183,15 +282,26 @@ def _chequear_movimientos(scripts: Path) -> None:
             f"{paquete}: paquete a medio mover; movidas {movidas}, esperadas {claves}")
         for clave in claves:
             puente = _vieja(scripts, clave)
-            assert puente.is_file() and es_puente(puente.read_text(encoding="utf-8")), (
-                f"{puente}: ruta vieja sin puente")
+            if clave in LAUNCHERS or clave in ENTRADAS:
+                assert puente.is_file() and es_puente(puente.read_text(encoding="utf-8")), (
+                    f"{puente}: entrada fija sin puente")
+            else:
+                # Un paquete retirado no deja puente: basta con que la ruta
+                # vieja sea un puente O que ya no exista.
+                es_puente_viejo = puente.is_file() and es_puente(
+                    puente.read_text(encoding="utf-8"))
+                assert not puente.exists() or es_puente_viejo, (
+                    f"{puente}: ruta vieja sin puente ni retiro")
 
 
 class RaizCerrada(unittest.TestCase):
     def test_ningun_py_nuevo_en_la_raiz(self):
+        # Tras el retiro pueden faltar claves (paquetes retirados), pero nunca
+        # aparecer un nombre nuevo; las entradas fijas siguen siendo raíz.
         permitidos = {c for c in MODULES if "." not in c} | {"capas"}
         actuales = {p.stem for p in SCRIPTS.glob("*.py")}
-        self.assertEqual(actuales, permitidos)
+        self.assertLessEqual(actuales, permitidos)
+        self.assertLessEqual(set(LAUNCHERS) | set(ENTRADAS), actuales)
 
 
 class NombresEnIngles(unittest.TestCase):
@@ -225,6 +335,31 @@ class Capas(unittest.TestCase):
         self.assertEqual((faltan, muertas), ([], []))
         self.assertNotIn(("mailbox/mailbox", "launcher/launch", "ESTRUCTURA-BASE"), guardada,
                          "el buzón ya no importa al lanzador")
+
+    def test_deuda_normaliza_nombre_viejo_y_nuevo(self):
+        # B2: el codemod escribe `<paquete>.<nuevo>`; la arista sigue siendo la
+        # misma, así que se compara siempre en clave canónica de `MODULES`.
+        formas = (
+            "import observe.pulse as pulso",
+            "from observe.pulse import X",
+            "from observe import pulse as p",
+            "import pulso",
+        )
+        for forma in formas:
+            with self.subTest(forma=forma), tempfile.TemporaryDirectory() as tmp:
+                scripts = Path(tmp) / "scripts"
+                (scripts / "core").mkdir(parents=True)
+                (scripts / "core" / "config.py").write_text(
+                    forma + "\n", encoding="utf-8")
+                self.assertIn(("gestion", "pulso"), capas.aristas(scripts), forma)
+        # `from paquete import modulo` sin alias nombra un símbolo del paquete,
+        # no un módulo importado: sigue sin contar como arista.
+        with tempfile.TemporaryDirectory() as tmp:
+            scripts = Path(tmp) / "scripts"
+            (scripts / "core").mkdir(parents=True)
+            (scripts / "core" / "config.py").write_text(
+                "from observe import pulse\n", encoding="utf-8")
+            self.assertNotIn(("gestion", "pulso"), capas.aristas(scripts))
 
     def test_familia_fondo_en_cero(self):
         """CORTE-CAPAS-FONDO R3 (M-2281): 3 aristas cortadas de verdad; 8 en capas.txt.
@@ -657,6 +792,48 @@ class Movido(unittest.TestCase):
                 import core.config as nuevo
                 self.assertIs(gestion, nuevo, "import viejo es import nuevo")
                 self.assertEqual(nuevo.VALOR, 9)
+
+
+class Retirado(unittest.TestCase):
+    """Candados para cualquier mezcla de paquetes retirados y sin retirar."""
+
+    def _arbol_board(self, raiz: Path, *, con_puentes=()) -> Path:
+        scripts = raiz / "scripts"
+        for clave, (paquete, nuevo) in MODULES.items():
+            if paquete != "board":
+                continue
+            nombre = "__init__" if nuevo == "__init__" else nuevo
+            destino = scripts / paquete / (nombre + ".py")
+            destino.parent.mkdir(parents=True, exist_ok=True)
+            destino.write_text("VALOR = 1\n", encoding="utf-8")
+            if clave in con_puentes:
+                _vieja(scripts, clave).write_text(
+                    "from core.bridge import alias\nalias(__name__)\n",
+                    encoding="utf-8")
+        return scripts
+
+    def test_paquete_entero_o_nada(self):
+        _chequear_retiro(SCRIPTS)  # verde sobre el árbol real
+        with tempfile.TemporaryDirectory() as tmp:
+            raiz = Path(tmp)
+            # `status` sigue siendo puente y `archivar` ya se retiró: mezcla.
+            self._arbol_board(raiz, con_puentes=("status",))
+            with self.assertRaises(AssertionError):
+                _chequear_retiro(raiz / "scripts")
+
+    def test_nadie_importa_un_nombre_retirado(self):
+        self.assertEqual(_importadores_de_retirados(REPO, _retirados(SCRIPTS)), [])
+        with tempfile.TemporaryDirectory() as tmp:
+            raiz = Path(tmp)
+            self._arbol_board(raiz)  # board retirado completo
+            _chequear_retiro(raiz / "scripts")
+            cliente = raiz / "scripts" / "cliente.py"
+            cliente.write_text("import status\n", encoding="utf-8")
+            self.assertNotEqual(
+                _importadores_de_retirados(raiz, _retirados(raiz / "scripts")), [])
+            cliente.write_text("import os\n", encoding="utf-8")
+            self.assertEqual(
+                _importadores_de_retirados(raiz, _retirados(raiz / "scripts")), [])
 
 
 class Motor(unittest.TestCase):
