@@ -113,6 +113,11 @@ class RegistroTest(unittest.TestCase):
         for paso in ("1)", "2)", "3)"):
             self.assertIn(paso, error.getvalue())
 
+    def test_trinquete_no_exige_registro(self):
+        """El gate corre `relay trinquete` en un worktree temporal sin sesión."""
+        import gate.ratchet as trinquete
+        self.assertIs(trinquete.SIN_REGISTRO, True)
+
     def test_panel_no_exige_registro(self):
         """PANEL-SIN-REGISTRO: el dueño ve el panel desde su terminal sin alta."""
         self.registrar()
