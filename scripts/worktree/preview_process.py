@@ -102,6 +102,9 @@ def alive(preview):
 
 def stop(preview):
     observed = identity(preview['pid'])
+    if observed is None:
+        # El pid registrado murió: el puerto puede estar reutilizado por otro proyecto.
+        return
     if observed is not None and not same_identity(observed, preview):
         raise ValueError('PID reutilizado o identidad distinta; no se envió señal')
     owners = listeners(preview['port'])
