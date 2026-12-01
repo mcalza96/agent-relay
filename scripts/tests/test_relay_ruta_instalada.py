@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import install
+from dist import install  # noqa: E402
 import core.projects as proyectos
 import cli.relay as relay
 from core import paths

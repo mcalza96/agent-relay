@@ -22,6 +22,7 @@ from pathlib import Path
 from worktree import delivery as dw_entrega; from worktree import state as dw_nucleo
 from core.paths import fuente  # noqa: E402 -- la fuente ya vive en su paquete, no en la raíz
 import dist.install as install
+from core.installation import ruta_fuente  # noqa: E402
 
 REPO_SCRIPTS = Path(__file__).resolve().parents[3]
 
@@ -40,7 +41,9 @@ class ModoAutoHospedadoTest(unittest.TestCase):
         (self.fake_skill / "scripts").mkdir(parents=True)
         for name in install.MODULOS_FUENTE:
             texto = Path(fuente(name)).read_text(encoding="utf-8")
-            (self.fake_skill / "scripts" / f"{name}.py").write_text(texto, encoding="utf-8")
+            destino = self.fake_skill / ruta_fuente(name)  # puente retirado: ruta real
+            destino.parent.mkdir(parents=True, exist_ok=True)
+            destino.write_text(texto, encoding="utf-8")
         self._old_skill = os.environ.get("SCRUM_SKILL")
         self._old_self = os.environ.get("SCRUM_SELF_HOSTED")
         os.environ["SCRUM_SKILL"] = str(self.fake_skill)
@@ -77,9 +80,9 @@ class ModoAutoHospedadoTest(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(content, encoding="utf-8")
             for name in install.MODULOS_FUENTE:
-                path = self.project / "scripts" / f"{name}.py"
+                path = self.project / ruta_fuente(name)
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text((self.fake_skill / "scripts" / f"{name}.py").read_text(encoding="utf-8"),
+                path.write_text((self.fake_skill / ruta_fuente(name)).read_text(encoding="utf-8"),
                                 encoding="utf-8")
         else:
             install.install(self.project)
@@ -136,7 +139,7 @@ class ModoAutoHospedadoTest(unittest.TestCase):
         self.init_repo(auto=False, fuentes=True)
         self.autorizar(self.project)
         self.corre_git("checkout", "-qb", "pm/base")
-        with open(self.project / "scripts" / "inbox.py", "a", encoding="utf-8") as f:
+        with open(self.project / ruta_fuente("inbox"), "a", encoding="utf-8") as f:
             f.write("\n# rework del ticket de la línea\n")
         self.corre_git("add", "scripts/messaging/mailbox.py")
         self.corre_git("commit", "-qm", "Rework de inbox en la línea")
@@ -180,9 +183,9 @@ class ModoAutoHospedadoTest(unittest.TestCase):
         # Skill desfasada: su inbox.py ya no es el de origin/main. El principal
         # trae ese mismo contenido en el árbol de trabajo (pasa el gate de
         # install) para que el rechazo lo decida la validación de la base.
-        with open(self.fake_skill / "scripts" / "inbox.py", "a", encoding="utf-8") as f:
+        with open(self.fake_skill / ruta_fuente("inbox"), "a", encoding="utf-8") as f:
             f.write("\n# skill vieja\n")
-        with open(self.project / "scripts" / "inbox.py", "a", encoding="utf-8") as f:
+        with open(self.project / ruta_fuente("inbox"), "a", encoding="utf-8") as f:
             f.write("\n# skill vieja\n")
         with self.assertRaisesRegex(ValueError, "desfasada de origin/main"):
             dw_entrega.prepare(str(self.root), self.entry())

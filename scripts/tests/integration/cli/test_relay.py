@@ -6,7 +6,7 @@ import unittest
 from integracion import salta_en_rapido
 from pathlib import Path
 
-import install
+from dist import install  # noqa: E402
 import cli.relay as relay
 from worktree_fixture import lento  # noqa: E402
 

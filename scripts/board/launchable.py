@@ -40,7 +40,7 @@ def _linea_verde(gestion: str, linea: str) -> bool:
     """
     try:
         import core.projects as proyectos
-        from worktree import evidence
+        from worktree import evidence as evidencia
         from worktree.state import git, line
         repo = next((e["repo"] for e in proyectos.leer().values()
                      if os.path.realpath(e.get("gestion", "")) == os.path.realpath(gestion)), None)

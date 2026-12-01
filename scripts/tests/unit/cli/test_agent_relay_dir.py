@@ -4,6 +4,7 @@ Tests unitarios: ni un proceso real. La gestión y el repo son temporales y se
 pasan por parámetro (la suite aísla `gestion.raiz_gestion` del checkout).
 Lo vivo de la gestión (líneas, foco, decisiones) NO entra en la fuente.
 """
+from core.paths import fuente  # noqa: E402
 import contextlib
 import importlib
 import importlib.util
@@ -227,7 +228,7 @@ class AgentRelayDirTest(unittest.TestCase):
         ruta = p / plugin
         ruta.write_text(ruta.read_text() + inst.PUNTERO + "// código ajeno\n", encoding="utf-8")
         self.assertIn(plugin, inst.install(p, check=True))
-        stub = "scripts/messaging/mailbox.py"
+        stub = "scripts/inbox.py"  # stub generado en el proyecto consumidor
         ruta = p / stub
         ruta.write_text(ruta.read_text() + "# ajeno\n", encoding="utf-8")
         self.assertIn(stub, inst.install(p, check=True))
@@ -288,9 +289,12 @@ class AgentRelayDirTest(unittest.TestCase):
         ajeno = self._ajeno(final=inst.PUNTERO)
         (p / "AGENTS.md").write_text(ajeno, encoding="utf-8")
         self.assertTrue(inst.entrada_vigente("AGENTS.md", ajeno, inst.PUNTERO))
-        fuentes = {f"{name}.py": (_SCRIPTS / f"{name}.py").read_text(encoding="utf-8")
+        # Puentes retirados: la fuente real vive en su paquete (`ruta_fuente`).
+        from core import installation
+        fuentes = {installation.ruta_fuente(name)[len("scripts/"):]: fuente(name).read_text(encoding="utf-8")
                    for name in inst.MODULOS_FUENTE}
         for nombre, texto in fuentes.items():
+            (p / "scripts" / nombre).parent.mkdir(parents=True, exist_ok=True)
             (p / "scripts" / nombre).write_text(texto, encoding="utf-8")
         previos = {c: os.environ.get(c) for c in ("SCRUM_SELF_HOSTED", "SCRUM_SKILL")}
         os.environ["SCRUM_SELF_HOSTED"] = str(p.resolve())

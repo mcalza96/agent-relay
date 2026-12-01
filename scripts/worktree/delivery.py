@@ -43,8 +43,18 @@ def _validar_base_auto_hospedada(project: str, base: str, main: str) -> None:
     for name in installation.MODULOS_FUENTE:
         fuente = installation.contenido_fuente(name)
         if fuente is None: raise ValueError("sin skill instalada no se valida el modo auto-hospedado")
-        if _blob(project, main, f"scripts/{name}{_contrato.EXT}") != fuente.strip():
-            raise ValueError(f"la skill está desfasada de origin/main: scripts/{name}{_contrato.EXT}")
+        relativa = installation.ruta_fuente(name)
+        # La fuente real no es una entrada generada: no está en el lote de
+        # `_blob` (rutas de `entries`), se lee directo del commit de main.
+        try:
+            en_main = _blob(project, main, relativa)
+        except ValueError:
+            try:
+                en_main = git(project, "show", f"{main}:{relativa}")
+            except Exception:
+                en_main = None
+        if (en_main or "").strip() != fuente.strip():
+            raise ValueError(f"la skill está desfasada de origin/main: {relativa}")
 
 
 # EJEC-LF (dueño M-396, PO M-154): ningún dev sin fila en STATUS. Todo lanzamiento

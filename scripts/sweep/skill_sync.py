@@ -409,7 +409,7 @@ def _destino(git, skill: str, foto: dict, forzar: bool) -> tuple[str, str | None
         return foto["remoto"], None
     if not cadena:
         return foto["remoto"], None
-    from worktree import evidence
+    from worktree import evidence as evidencia
     for sha in cadena:  # rev-list lista del más nuevo al más viejo
         try:
             arbol = git(skill, "rev-parse", sha + "^{tree}")

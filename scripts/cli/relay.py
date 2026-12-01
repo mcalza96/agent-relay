@@ -524,7 +524,7 @@ def cmd_init(args) -> int:
         # Modo binario: este init corre desde el pyz. El binario vive en el
         # proyecto, la clave lo declara y las entradas lo ejecutan.
         import shutil
-        from install import fija_modo_binario
+        from dist.install import fija_modo_binario
         destino = project / "relay.pyz"
         if not destino.is_file():
             project.mkdir(parents=True, exist_ok=True)
@@ -547,7 +547,7 @@ def cmd_init(args) -> int:
 
 def cmd_gate(args) -> int:
     """MAIN-EVIDENCIA: `relay gate verificar-main [--desde FECHA]`, solo lectura."""
-    from worktree import evidence
+    from worktree import evidence as evidencia
     return evidencia.main(["--desde", args.desde] if args.desde else [], args.proyecto or os.getcwd())
 
 

@@ -20,7 +20,7 @@ HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, HERE)
 import messaging.mailbox as inbox  # noqa: E402
-import install  # noqa: E402
+from dist import install  # noqa: E402
 import core.projects as proyectos  # noqa: E402
 from core import paths as core_paths  # noqa: E402
 from worktree import state as nucleo  # noqa: E402

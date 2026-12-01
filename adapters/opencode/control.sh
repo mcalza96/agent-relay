@@ -14,7 +14,7 @@ cd "$R" || exit 1
 GESTION_ROOT="$(python3 - "$SCRIPT_DIR/../../scripts" "$PWD" <<'PYTHON'
 import sys
 sys.path.insert(0, sys.argv[1])
-from gestion import raiz_gestion
+from core.config import raiz_gestion
 print(raiz_gestion(sys.argv[2]))
 PYTHON
 )" || exit 1

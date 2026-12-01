@@ -253,7 +253,7 @@ def _verdes(project: str, tree: str, marcar: bool = False, *, git=None) -> bool:
     ruta = Path(git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "scrum-gate-verde"
     en_arbol = ruta.is_file() and tree in ruta.read_text().split()
     if en_arbol:  # la marca vale si el árbol no tiene filas o su último veredicto real es verde
-        from worktree import evidence
+        from worktree import evidence as evidencia
         propias = [f for f in _filas_gate(project) if f.get("tree") == tree]
         en_arbol = not propias or evidencia.verde_vigente(propias, tree) is not None
     if marcar and not en_arbol:
