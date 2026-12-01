@@ -11,14 +11,14 @@ from dw import evidencia as _evidencia
 from dw import contrato as _contrato
 from worktree import batch as _lote  # LOTE-CHICOS: la decisión al entregar vive en el módulo de lotes
 from dw.frontera_pr import _conciliar_frontera
-from dw.nucleo import CAMPOS_MARKER, DECISIONES, FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _location, _main_fresco, _reporte, _retirar_worktree, _seccion, _validar_blobs, clase_del_pedido, git, line, metadata, receipt, refmain
+from dw.nucleo import CAMPOS_MARKER, DECISIONES, FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _location, _lote_de, _main_fresco, _reporte, _retirar_worktree, _seccion, _validar_blobs, clase_del_pedido, git, line, metadata, receipt, refmain
 from dw.transicion import transicionar
 
 def _blob(project: str, base: str, relative: str) -> str:
     """Contenido de una entrada en el commit base; el lote se lee aquí, dentro de la costura."""
-    from dw.nucleo import _lote_de
     contenido = _lote_de(project, base).get(relative)
-    if contenido is None: raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}")
+    if contenido is None:
+        raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}")
     return contenido
 
 

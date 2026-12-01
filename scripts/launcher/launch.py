@@ -225,15 +225,15 @@ def _record_session(root: str, entry: dict, sid: str) -> str:
 
 
 def _record_session_locked(root: str, entry: dict, sid: str) -> None:
-    prior = next((e for e in inbox.launch_records(root) if e.get("id") == entry["id"]), None)
-    if prior and prior["session"] != sid:
+    if (prior := next((e for e in inbox.launch_records(root) if e.get("id") == entry["id"]), None)) and prior["session"] != sid:
         raise ValueError(f"pedido {entry['id']} asociado a dos sesiones; requiere revisión")
     if not prior:
-        record = {k: entry[k] for k in CAMPOS_REGISTRO if k in entry}
-        record.update(ts=datetime.datetime.now().astimezone().isoformat(), session=sid, harness=entry.get("harness") or _dev_config(entry.get("project") or root)[0])
+        record = {k: entry[k] for k in CAMPOS_REGISTRO if k in entry} | dict(ts=datetime.datetime.now().astimezone().isoformat(), session=sid, harness=entry.get("harness") or _dev_config(entry.get("project") or root)[0])
         _append_log(root, record)
-    try: os.remove(entry["_path"])
-    except FileNotFoundError: pass
+    try:
+        os.remove(entry["_path"])
+    except FileNotFoundError:
+        pass
 
 
 def puerto_de_sesion(root: str, entry: dict | None = None, db_path: str | None = None):

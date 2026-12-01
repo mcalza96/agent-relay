@@ -211,7 +211,7 @@ def avisar(root: str, tipo: str, pedido: str, sha: str, veredicto: dict) -> str 
     token = f"[revision:{tipo}:{pedido}@{sha}]"
     try:
         import pr_watch
-        if pr_watch._already_delivered(Path(root), token):
+        if pr_watch.already_delivered(Path(root), token):
             return None
     except Exception:
         pass
