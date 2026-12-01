@@ -20,7 +20,7 @@ from integracion import integracion  # noqa: E402
 import ruteo  # noqa: E402
 import pr_watch  # noqa: E402
 from dw import aprobaciones  # noqa: E402
-from dw import registro as dw_registro  # noqa: E402
+from dw.registro import _avisar_pr_al_po  # noqa: E402
 import worktree_fixture  # noqa: E402
 
 TEST_A = "def test_a():\n    assert x == 1\n    assert y > 0\n"
@@ -82,7 +82,7 @@ class CandadosRegistroMainTest(unittest.TestCase):
         with patch.object(pr_watch, "_already_delivered", return_value=False), \
                 patch.object(aprobaciones, "prefirma_de_pr", return_value=sin_prefirma), \
                 patch.object(ruteo, "enviar", side_effect=enviar):
-            dw_registro._avisar_pr_al_po(str(self.root), entry, data)
+            _avisar_pr_al_po(str(self.root), entry, data)
         return vistos
 
     def _sincronizada(self):
