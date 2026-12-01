@@ -40,7 +40,7 @@ import arbol_real  # noqa: E402
 import cli.relay as relay  # noqa: E402
 from core import turn  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
 from core.bridge import destino_de, es_puente  # noqa: E402
-from core.paths import ruta_vieja, script  # noqa: E402 -- fuente real del módulo movido
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 # Candado global: mira toda la suite o todo el árbol; el gate incremental lo corre siempre.
 CANDADO_GLOBAL = True
@@ -261,7 +261,7 @@ class EntradaUnicaTest(unittest.TestCase):
         # su bloque __main__: main(sys.argv[1:]) o main().
         mods = sorted(p.stem for p in arbol_real.archivos("scripts/*.py")
                       if p.name != "relay.py" and con_main_resuelto(p))
-        self.assertIn("dream", mods)
+        self.assertIn("inbox", mods)
         for mod in mods:
             with self.subTest(modulo=mod):
                 self.assertTrue(
@@ -277,7 +277,10 @@ class EntradaUnicaTest(unittest.TestCase):
         # proceso.
         with tempfile.TemporaryDirectory() as tmp:
             ausente = str(Path(tmp) / "no-existe")
-            directo = sale(str(ruta_vieja("dream")), "umbrales", ausente)
+            # Ruta canónica: SCRIPTS / "observe" / "dream.py" (RETIRO.toml:1297).
+            # Se invoca como módulo: ejecutar el archivo hace que observe.py
+            # sombre al paquete observe y los imports relativos de dream fallen.
+            directo = sale("-m", "observe.dream", "umbrales", ausente)
             por_relay = sale(str(SCRIPTS / "cli/relay.py"), "dream", "umbrales",
                              ausente)
         self.assertEqual(por_relay, directo, "salida relay dream umbrales")
