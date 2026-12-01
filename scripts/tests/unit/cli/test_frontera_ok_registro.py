@@ -97,6 +97,8 @@ class FronteraOkRegistroTest(unittest.TestCase):
         raise AssertionError(f"git inesperado en frontera: {args}")
 
     def git_registro(self, project, *args):
+        if args[:1] == ("config",):
+            return "git@github.com:owner/app.git\n"  # PR-UNICA-POR-CABEZA: origin válido
         if args[:2] == ("fetch", "origin"):
             return ""
         if args == ("rev-parse", "refs/remotes/origin/main"):
@@ -125,6 +127,8 @@ class FronteraOkRegistroTest(unittest.TestCase):
             mock.patch("despliegue.cupo", return_value=1),
             mock.patch("despliegue.aviso", return_value=""),
             mock.patch.object(pr_watch, "pull_identity", return_value={"pr_head": HEAD}),
+            mock.patch.object(pr_watch, "_gh", side_effect=lambda repo, *a: "owner/app\n"
+                              if a[:2] == ("repo", "view") else json.dumps([[]])),
             mock.patch.object(inbox, "launch_lock", return_value=contextlib.nullcontext()),
             mock.patch.object(dw_aprobaciones, "_sesion_firma", return_value=None),
             mock.patch.object(dw_registro, "_avisar_pr_al_po", return_value=None),
