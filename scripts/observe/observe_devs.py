@@ -409,23 +409,15 @@ def _rotador_adapter(nombre: str, root: str, lector):
 def _rotar_pm(root: str, buzon: str, sid: str, cache: int, lector, tope: int) -> bool:
     """Marca y rota un PM; True solo si el relevo se ejecutó.
 
-    El puerto puede traer las dependencias (candados con dobles) o resolverse
-    desde el adapter. Sin muestra, sin idle o sin dependencias no hay relevo.
+    El lector entrega sus dependencias por el contrato `sesiones()`; el harness
+    real expone `sesiones(root)` de otra capacidad y las resuelve el puerto.
+    Sin muestra, sin idle o sin dependencias no hay relevo.
     """
     import pm_sessions as sesiones
-    dependencias = None
-    if not isinstance(lector, Exception):
-        abrir = getattr(lector, "db", None)
-        crear = getattr(lector, "crear_sesion", None)
-        candidatas = getattr(lector, "candidatas", None)
-        ocupada = getattr(lector, "ocupada", None)
-        estado = getattr(lector, "estado", None)
-        if all(callable(f) for f in (abrir, crear, candidatas, ocupada, estado)):
-            dependencias = (abrir, crear, candidatas, ocupada, estado,
-                            getattr(lector, "despertar", None))
-    if dependencias is None:
-        dependencias = _rotador_adapter(
-            (getattr(lector, "harness", None) or _harness_de_entry(root, sid)), root, lector)
+    try:
+        dependencias = lector.sesiones()
+    except (AttributeError, TypeError):
+        dependencias = _rotador_adapter(_harness_de_entry(root, sid), root, lector)
     if dependencias is None:
         return False
     abrir, crear, candidatas, ocupada, estado, despertar = dependencias

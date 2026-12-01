@@ -70,6 +70,10 @@ def _cargar(nombre):
         _MODS[nombre] = mod
     return _MODS[nombre]
 def _wake(): return _cargar("wake")
+def sesiones():
+    """Contrato del puerto: primitivas del wake, publicadas sin privados para el núcleo."""
+    w = _wake()
+    return (w._db, w._find_all_sessions, w._sesion_ocupada, w._run, w._opencode)
 def _lanzar(): return _cargar("lanzar")
 
 def crear(root, capacidades=None, contexto=None, db_path=None, ejecutar=None, borrar_fn=None):

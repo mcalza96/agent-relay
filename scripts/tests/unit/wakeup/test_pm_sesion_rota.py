@@ -89,6 +89,11 @@ class Puerto:
     def despertar(self, root, pm):
         return despertar.despertar(root, pm, crear=lambda *_: self)
 
+    def sesiones(self):
+        """Contrato del puerto para el relevo: dependencias del doble."""
+        return (self.db, self.crear_sesion, self.candidatas, self.ocupada,
+                self.estado, self.despertar)
+
 
 class Base(unittest.TestCase):
     def setUp(self):
