@@ -83,6 +83,7 @@ ESPERADOS = {
     "dp_aviso_max_mensajes": 10, "dp_aviso_max_chars": 8000,
     "pm_compactar_tokens": 120_000,
     "al_dueno_min": 10,
+    "main_rojo_min": 10,
     "dp_turno_sin_tokens_s": 300,
     "po_espera_min": 10,
     "cupo_ocioso_min": 10,

@@ -20,6 +20,7 @@ import json
 import drenaje_fondo, ruteo, skill_al_dia  # R3 (M-2281): acción directa; arista en capas.txt
 from gate import lanes
 from core import sweep_primitives as _fondo  # CORTE-CAPAS-FONDO R3: huerfano() es primitiva baja
+from messaging import vigil_alarms  # VIGIA-MECANICO: la lógica de avisos vive en messaging
 import os
 import signal
 import subprocess
@@ -238,6 +239,7 @@ def seccion_check(root: str, gestion: str, today: datetime) -> tuple[list[str], 
         pedidos = _leer(gestion)
     except Exception as exc:
         return [f"cola-gates: sin lectura ({exc})"], []
+    lineas.extend(vigil_alarms.alarmas(root, gestion, today))
     vivos = sorted((p for p in pedidos if p.get("estado") in VIVOS),
                    key=_orden)
     if not vivos:
@@ -252,15 +254,10 @@ def seccion_check(root: str, gestion: str, today: datetime) -> tuple[list[str], 
                                    p.get("ticket") or "", p.get("clase") or "") if x)
         espera = max(0.0, ahora - p.get("encolado_ts", ahora))
         lineas.append("  " + linea_estado(gestion, p))
-        if p.get("estado") == "encolado" and espera > tope and not p.get("avisado_tope"):
-            texto = (f"[aviso] gate {p.get('id')} ({que}, {p.get('quien') or 'sin-dueno'}) lleva "
-                     f"{espera:.0f} s en espera sin correr (tope {tope:g} s)")
-            try:
-                ruteo.enviar(root, "estado", "check", texto)
-                _marcar_avisado(gestion, p.get("id"))
-                flags.append(f"PO: gate {p.get('id')} en espera {espera:.0f} s")
-            except Exception as exc:
-                lineas.append(f"  {p.get('id')}: sin aviso al PO ({exc})")
+        mas_lineas, mas_flags = vigil_alarms.cola_aviso(
+            root, gestion, p, que, espera, tope, ahora, _marcar_avisado)
+        lineas.extend(mas_lineas)
+        flags.extend(mas_flags)
     return lineas, flags
 
 

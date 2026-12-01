@@ -194,6 +194,10 @@ POR_DEFECTO: dict[str, float] = _Umbrales({
     # ASISTENTE-DUENO (dueño 2026-11-23): `check` avisa al asistente cuando un
     # [al-dueño] lleva más de esto sin un [decisión-dueño] que cite su M-NNN.
     "al_dueno_min": 10,
+    # VIGIA-MECANICO: minutos que un rojo de main puede seguir sin pedido que
+    # lo arregle antes de avisar al PO. Unico umbral nuevo del ticket; el
+    # valor vive aqui y [topes] de proyecto.toml lo ajusta como los demas.
+    "main_rojo_min": 10,
     # POLITICA-TESTS §3: criterios del JUnit como datos (v1 solo avisa, sin
     # lectores propios: se leen con leer(), igual que el resto).
     "pt_fallos_max": 0,

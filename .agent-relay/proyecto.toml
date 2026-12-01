@@ -34,6 +34,7 @@ motor = true
 barrido_intervalo_s = 120
 kick_intervalo_s = 300
 vigia_intervalo_s = 5  # dueño 2026-11-30: con #909 cada muestra cuesta ~0,5 s
+main_rojo_min = 10  # VIGIA-MECANICO: rojo de main sin arreglo antes de avisar al PO
 frontera_lineas = 926  # tope del registro; antes literal en test_merge_candados_reintento
 
 # TOPES-POR-COHESION fase 2: R5 cuenta código, no saltos. El núcleo no nombra
