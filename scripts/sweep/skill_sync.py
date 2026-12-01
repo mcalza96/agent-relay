@@ -81,13 +81,13 @@ def _corre(skill: str, *args: str) -> str:
 
 def _es_binario() -> bool:
     """True si este relay corre desde relay.pyz (DIST: sin checkout que comparar)."""
-    import relay
-    return relay._pyz() is not None
+    from core import consumer
+    return consumer._pyz_relay() is not None
 
 
 def _skill_dir() -> str:
-    import install
-    return str(install.skill_dir())
+    from core import installation
+    return str(installation.skill_dir())
 
 
 def _raiz_buzon() -> str | None:
@@ -368,13 +368,13 @@ def _merge_en_curso() -> bool:
 
 
 def _proyecto_fuente(git, skill: str) -> str | None:
-    """Registrado que autoriza `install.modo_auto_hospedado` o el del mismo remote."""
+    """Registrado que autoriza `installation.modo_auto_hospedado` o el del mismo remote."""
     import proyectos
-    import install
+    from core import installation
     registrados = [e.get("repo") for e in proyectos.lista() if e.get("repo")]
     for repo in registrados:
         try:
-            if install.modo_auto_hospedado(repo):
+            if installation.modo_auto_hospedado(repo):
                 return repo
         except Exception:
             pass

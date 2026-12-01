@@ -172,6 +172,19 @@ class LoteChicosTest(unittest.TestCase):
         self._config("motor = true\n")
         self.assertFalse(lote.habilitado(str(self.project)))
 
+    # 8 · LOTE-RETRY-PROPIO: el retry de una PR abierta nunca entra al lote.
+    def test_08_retry_de_pr_abierta_sigue_en_su_pr(self):
+        lote = self._lote()
+        topes = lote.umbrales(str(self.project))
+        retry = {"ticket": "T-8", "id": "T-8--PM--2", "branch": "dev/T-8--PM--1"}
+        decision = lote.decidir(retry, lineas=5, topes=topes)
+        self.assertEqual(decision["destino"], "propio")
+        self.assertIn("dev/T-8--PM--1", decision["motivo"])
+        con_campos = {"ticket": "T-8", "id": "T-8--PM--3", "pr_retry": 928}
+        self.assertEqual(lote.decidir(con_campos, lineas=5, topes=topes)["destino"], "propio")
+        nuevo = {"ticket": "T-9", "id": "T-9--PM--1", "branch": "dev/T-9--PM--1"}
+        self.assertEqual(lote.decidir(nuevo, lineas=5, topes=topes)["destino"], "lote")
+
 
 if __name__ == "__main__":
     unittest.main()

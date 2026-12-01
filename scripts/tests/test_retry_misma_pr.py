@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gate_cola  # noqa: E402
 import inbox  # noqa: E402
 import install  # noqa: E402
+from core import installation  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
 import pr_watch  # noqa: E402
 import launcher.launch as launch  # noqa: E402
 from dw import abrir_pr, entrega, motor_registrar, nucleo, registro  # noqa: E402
@@ -138,8 +139,8 @@ class Base(unittest.TestCase):
                 patch.object(entrega, "_exigir_predecesores_cerrados", return_value=None),
                 patch.object(entrega, "_exigir_fila_lanzable", return_value=None),
                 patch.object(entrega, "_estado", return_value=None),
-                patch.object(install, "install", return_value=[]),
-                patch.object(install, "modo_auto_hospedado", return_value=False))
+                patch.object(installation, "instalar", return_value=[]),
+                patch.object(installation, "modo_auto_hospedado", return_value=False))
 
 
 class RetryRamaTest(Base):
@@ -147,7 +148,7 @@ class RetryRamaTest(Base):
         fuente = inspect.getsource(launch._launch_entry)
         self.assertIn("abrir_pr.reusar_rama(root, entry)", fuente)
         self.assertLess(fuente.index("abrir_pr.reusar_rama(root, entry)"),
-                        fuente.index("dev_worktree.prepare(root, entry)"))
+                        fuente.index("entrega.prepare(root, entry)"))
 
     def test_retry_reusa_la_rama_de_la_pr_abierta(self):
         self._recibo(self.viejo, pr=PR)

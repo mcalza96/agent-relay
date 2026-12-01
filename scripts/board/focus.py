@@ -224,12 +224,13 @@ def con_foco(root: str, buzon: str, texto: str, *, pendiente: bool,
     if not pendiente:
         return texto
     try:
-        import relay
+        from core import turn
         proyecto = os.path.dirname(os.path.abspath(root))
         foco = os.path.join(proyecto, "focus")
         proyecto = foco if os.path.isfile(os.path.join(foco, "PROJECT.md")) else proyecto
-        with relay.identidad_turno(buzon, linea):
-            ancla = relay.ancla_con_pendientes(proyecto).rstrip()
+        with turn.identidad_turno(buzon, linea):
+            import pendientes
+            ancla = pendientes.ancla_con_pendientes(proyecto).rstrip()
     except Exception:
         return texto  # el foco nunca impide despertar
     if not ancla:
@@ -725,12 +726,12 @@ def archivar(root: str, *, dry: bool = False) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    import relay  # local: la identidad del turno la lee relay, no este módulo
+    from core import turn  # local: la identidad del turno vive en capa 0
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("anchor", help="print the anchors a PM must hold")
     a.add_argument("path", help="the focus folder (PROJECT.md, lines/), or one file")
-    a.add_argument("--line", default=relay.linea_turno(),
+    a.add_argument("--line", default=turn.linea_turno(),
                    help="the line of work this PM runs (default: the turn's line)")
     h = sub.add_parser("hook", help="for the harness SessionStart hook: reads the event's JSON "
                                     "on stdin")
@@ -768,8 +769,7 @@ def main(argv: list[str] | None = None) -> int:
             event = {}
         try:
             # Alias de compatibilidad: el ancla la imprime solo `relay ancla`.
-            out = (relay.ancla_texto(args.path)
-                   if (event.get("hook_event_name") or "SessionStart") == "SessionStart" else "")
+            out = turn.ancla_texto(args.path) if (event.get("hook_event_name") or "SessionStart") == "SessionStart" else ""
         except Exception as e:  # a hook must never block the session
             out = f"[focus] hook error: {e}"
         if out:

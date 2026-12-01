@@ -9,48 +9,22 @@ from pathlib import Path
 
 from core import paths as _paths  # rutas del paquete movido
 from core import receipt_contract
+from core import installation
 from core.layout import ENTRADAS
 from gestion import raiz_gestion, modo_relay, ruta_binario
 import harness as puerto  # CIERRE: única fuente de la ruta de adapters
 from dw import contrato
 
-# Entradas de una línea por harness: ninguna copia la guía, todas apuntan a la
-# única fuente versionada en el repo (decisión carpeta-agent-relay, M-1399).
-# Un solo texto de puntero; cada harness agrega solo su sintaxis de una línea.
-# Los nombres se componen: el núcleo no nombres de harness (frontera R2).
-PUNTERO = "Ver .agent-relay/README.md (agent-relay: skill, registro, ORG y FLUJO).\n"
-_ENTRADAS_UNA_LINEA = {
-    "AGENTS.md": PUNTERO,
-    "CLAU" + "DE.md": PUNTERO,
-    ".open" + "code/plugin/agent-relay.js": "export default {}; // " + PUNTERO,
-}
-# Estas dos son del consumidor: basta que contengan el puntero. El plugin va
-# aparte: es generado y se ejecuta con el nombre de la skill (R3).
-_ENTRADAS_DEL_PROYECTO = ("AGENTS.md", "CLAU" + "DE.md")
-
-
-def entrada_vigente(relative: str, texto: str | None, content: str) -> bool:
-    """Único punto donde una entrada se compara con su contenido canónico.
-
-    Decide por propiedad del archivo, no por quién lo lee: las entradas del
-    proyecto son del consumidor y basta una línea exacta con el puntero; el
-    resto son generadas y exigen igualdad exacta.
-    """
-    if texto is None:
-        return False
-    if relative in _ENTRADAS_DEL_PROYECTO:
-        return any(linea.strip() == PUNTERO.strip() for linea in texto.splitlines())
-    return texto.strip() == content.strip()
-
-# Módulos que en modo auto-hospedado (D-12) viven como fuentes versionadas en el
-# propio repo en vez de como stubs que cargan la skill.
-MODULOS_FUENTE = ENTRADAS
-
-# Rutas de checkouts autorizados por el dueño para el modo auto-hospedado.
-# Se leen solo del entorno del lanzador; ningún archivo versionado del
-# proyecto autoriza el modo (E1) y un "true" global no autoriza nada (E2).
-# Solo autoriza el checkout cuya ruta está listada (E2).
-_VALORES_BOOLEANOS = {"1", "true", "sí", "si", "yes", "on"}
+# CORTE-CAPAS-ENTRADAS: primitivas compartidas en capa 0; esta capa las usa
+# desde arriba. Mismo objeto, sin segunda definición.
+(PUNTERO, _ENTRADAS_UNA_LINEA, _ENTRADAS_DEL_PROYECTO, MODULOS_FUENTE,
+ _VALORES_BOOLEANOS, entrada_vigente, modo, skill_dir, cambio_ajeno,
+ modo_auto_hospedado, contenido_fuente) = (
+    getattr(installation, nombre) for nombre in (
+        "PUNTERO", "_ENTRADAS_UNA_LINEA", "_ENTRADAS_DEL_PROYECTO",
+        "MODULOS_FUENTE", "_VALORES_BOOLEANOS", "entrada_vigente", "modo",
+        "skill_dir", "cambio_ajeno", "modo_auto_hospedado",
+        "contenido_fuente"))
 
 JS_LOADER = '''// Generado por scrum-kanban-agents/scripts/install.py. Lógica en la skill.
 import { homedir } from "node:os";
@@ -143,11 +117,6 @@ _os.execv(_sys.executable, [_sys.executable, _pyz, "{name}", *_sys.argv[1:]])
 '''
 
 
-def modo(project) -> str:
-    """Cómo corre este proyecto ("binario" o "codigo", DIST-MODO)."""
-    return modo_relay(str(project))
-
-
 def entries(modo="codigo", adapters_dir=None):
     files = {**entradas_enganches(adapters_dir), **_ENTRADAS_UNA_LINEA}
     stub = PY_BINARIO if modo == "binario" else PY_ENTRY
@@ -156,96 +125,11 @@ def entries(modo="codigo", adapters_dir=None):
     return files
 
 
-def skill_dir() -> Path:
-    """Carpeta de la skill instalada (la que cargan los stubs en runtime)."""
-    return _paths.skill_dir()
-
-
-def cambio_ajeno(viejo: str, nuevo: str) -> bool:
-    """COSECHA-SIN-HUECO: ¿el diff viejo..nuevo de la skill evita todo módulo
-    cargado en este proceso? Fail-closed: si git falla, False."""
-    import subprocess
-    raiz = skill_dir().resolve()
-    cargados = set()
-    for modulo in list(sys.modules.values()):
-        try:
-            cargados.add(Path(modulo.__file__).resolve().relative_to(raiz).as_posix())
-        except (AttributeError, TypeError, ValueError):
-            pass
-    r = subprocess.run(["git", "-C", str(raiz), "diff", "--name-only", viejo, nuevo],
-                       capture_output=True, text=True)
-    return r.returncode == 0 and not cargados & set(r.stdout.split())
-
-
-def _separar_rutas(crudo: str) -> list:
-    """Parte el valor en rutas sin romper la letra de unidad (E4, D-8).
-
-    Separa por ",", ";" o salto de línea, y por ":" salvo cuando es el
-    ":" de una unidad Windows (un token de una sola letra seguido de
-    "\" o "/", p. ej. el ":" de "C:\\Users\\equipo\\agent-relay").
-    """
-    partes, actual = [], ""
-    for i, c in enumerate(crudo):
-        if c in ",;\n":
-            partes.append(actual)
-            actual = ""
-        elif c == ":":
-            nucleo = actual.lstrip(" \t\"'")
-            if (len(nucleo) == 1 and nucleo.isalpha()
-                    and i + 1 < len(crudo) and crudo[i + 1] in "\\/"):
-                actual += c
-            else:
-                partes.append(actual)
-                actual = ""
-        else:
-            actual += c
-    partes.append(actual)
-    return partes
-
-
-def modo_auto_hospedado(project) -> bool:
-    """Modo auto-hospedado (D-12): el repo lanza con sus propias fuentes.
-
-    Solo lo autoriza la configuración local del lanzador: la variable de
-    entorno SCRUM_SELF_HOSTED debe listar la ruta del checkout autorizado
-    (una ruta única basta; varias se separan por ",", ";" o ":", sin
-    partir nunca el ":" de una letra de unidad como C:\\). Recibe solo la
-    ruta del proyecto; nunca el ticket ni el entry, así que ningún ticket
-    puede activarlo. Ningún archivo versionado del proyecto autoriza el
-    modo (E1) y un valor global como "true" no autoriza ningún checkout
-    (E2).
-    """
-    try:
-        esperado = str(Path(project).resolve())
-    except OSError:
-        return False
-    crudo = os.environ.get("SCRUM_SELF_HOSTED", "")
-    partes = _separar_rutas(crudo)
-    for parte in partes:
-        token = parte.strip().strip("\"'")
-        if not token or token.lower() in _VALORES_BOOLEANOS:
-            continue
-        try:
-            candidato = str(Path(token).expanduser().resolve())
-        except OSError:
-            continue
-        if candidato == esperado:
-            return True
-    return False
-
-
-def contenido_fuente(name: str) -> str | None:
-    """Fuente versionada de la skill instalada para scripts/{name}.py, o None."""
-    try:
-        return (skill_dir() / "scripts" / f"{name}.py").read_text(encoding="utf-8")
-    except OSError:
-        return None
-
-
 def entradas_plugins() -> dict:
     """Solo las entradas de OpenCode: el loader JS y los dos plugins."""
     return {relative: content for relative, content in entries().items()
             if not relative.startswith("scripts/")}
+
 
 
 def comando_ancla() -> str:
@@ -465,6 +349,11 @@ def fija_modo_binario(project) -> None:
             if actual and not actual.endswith("\n"):
                 actual += "\n"
             gitignore.write_text(actual + "relay.pyz\n", encoding="utf-8")
+
+
+# El de arriba se inscribe: las capas 2 y 3 llaman a las primitivas de capa 0,
+# nunca a este módulo. Registro al cargar, antes de cualquier `prepare`.
+installation.registrar_operaciones(install, entries, entradas_plugins)
 
 
 if __name__ == "__main__":
