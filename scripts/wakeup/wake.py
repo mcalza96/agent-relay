@@ -589,6 +589,23 @@ def debe_despertar(root: str, buzon: str) -> bool:
     return any(mid not in anunciados for mid in ids)
 
 
+def _muestrear_tokens(root: str) -> None:
+    """PANEL-TOKENS (M-2666): muestrea PO/PM al despertar del rol.
+
+    El despertar es el evento del fondo que ya corre por rol con sesion
+    registrada; el panel queda descartado porque #940 senala su subprocess de
+    hasta 30 s como causa de la sesion rota. Best-effort: un fallo del
+    muestreador nunca impide despertar al buzon. `import` perezoso, igual que
+    lo hacia el panel, para no cerrar ciclos de import.
+    """
+    import observa_devs
+    try:
+        gestion = inbox._gestion_de(root) or os.path.dirname(os.path.abspath(root))
+        observa_devs.muestrear_tokens(gestion)
+    except (Exception, SystemExit):
+        pass
+
+
 def despertar(root: str, buzon: str, crear=None) -> tuple[int, str | None]:
     """(rc, linea): despierta por el puerto del buzon o explica por que no.
 
@@ -598,6 +615,9 @@ def despertar(root: str, buzon: str, crear=None) -> tuple[int, str | None]:
     buzon, registro en `.wakes.log`). `crear(harness, root)` solo existe
     para los dobles de los tests (igual que el `run` de cada driver).
     """
+    # Antes de `t0`: el muestreo es otra tarea de fondo (y su subprocess puede
+    # tardar hasta 30 s), no parte del costo del despertar que mide `costo_fondo`.
+    _muestrear_tokens(root)
     t0 = costo_fondo.ahora_ms()
     # CHECK-PARADO: el reloj del check corre en el despertar por evento, no en
     # `_barrer` (que dependía de que alguien corriera `inbox check`). Un fallo

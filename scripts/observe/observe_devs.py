@@ -405,8 +405,8 @@ def _rotar_si_corresponde(root: str, buzon: str, sid: str, cache: int, lector,
 def muestrear_tokens(gestion: str, *, ahora=None, crear_lector=None) -> list[dict]:
     """Una pasada del muestreador de PO/PM; devuelve las filas escritas.
 
-    La invoca el evento de pintar del panel por gestión (PANEL-TOKENS); el
-    fondo ya no la llama. `crear_lector` y `ahora` son los dobles de los candados.
+    La invoca el despertar del rol por gestión (PANEL-TOKENS, M-2666); el
+    panel ya no la llama. `crear_lector` y `ahora` son los dobles de los candados.
     """
     import pm_sessions
     import proyectos
