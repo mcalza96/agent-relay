@@ -29,6 +29,16 @@ class PreviewProcessTest(unittest.TestCase):
             pp.stop(self.preview)
             kill.assert_not_called()
 
+    def test_pid_muerto_con_listener_ajeno_no_envia_senal(self):
+        with patch.object(pp,'identity',return_value=None), patch.object(pp,'listeners',return_value={999}) as listeners, patch.object(pp.os,'kill') as kill, patch.object(pp.os,'killpg') as killpg:
+            try:
+                pp.stop(self.preview)
+            except ValueError as exc:
+                self.fail(f'pid muerto lanzó error: {exc}')
+            listeners.assert_not_called()
+            kill.assert_not_called()
+            killpg.assert_not_called()
+
     def test_lstart_se_observa_en_locale_c_sin_mutar_entorno(self):
         import os
         from types import SimpleNamespace
