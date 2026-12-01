@@ -333,10 +333,15 @@ class CadenaSolapeAdelanteTest(unittest.TestCase):
         doble.parches(self)
         # La de adelante cae en rojo: `turno_fila` devuelve su base (main).
         listo = lambda actual: "M0" if actual == adelante else None
-        empujados, rojos = dw_cierre.mergear_cadena(
-            "proyecto", _pasos(2), ticket="T-2", _puerta=doble.puerta,
-            _vista=lambda project, number: {"headRefOid": HEADS[number]},
-            _base=adelante, _listo=listo)
+        # Sobre la base sin fix el Conflicto se convierte en aserción (FAIL),
+        # no en error de ejecución: un test que no corre no prueba nada.
+        try:
+            empujados, rojos = dw_cierre.mergear_cadena(
+                "proyecto", _pasos(2), ticket="T-2", _puerta=doble.puerta,
+                _vista=lambda project, number: {"headRefOid": HEADS[number]},
+                _base=adelante, _listo=listo)
+        except fila_merge.Conflicto as conflicto:
+            self.fail(f"sin fix: el solape con la de adelante rechazó la PR: {conflicto}")
         self.assertEqual(rojos, {})
         self.assertEqual([n for n, _ in empujados], [2])
         self.assertEqual(empujados[0][1], "F2(M0+h2)")
