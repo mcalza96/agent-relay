@@ -14,6 +14,7 @@ from unittest import mock
 
 import status  # noqa: E402
 import umbrales  # noqa: E402
+from core import reposo  # noqa: E402
 from messaging import opportunities, watch  # noqa: E402
 from messaging.store import FMT  # noqa: E402
 
@@ -28,6 +29,8 @@ class QuietoDesdeMedianocheTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        self.addCleanup(setattr, reposo, "FUENTE", reposo.FUENTE)
+        reposo.FUENTE = None
         self.gestion = Path(tmp.name) / "gestion"
         (self.gestion / "inbox" / ".lanzar").mkdir(parents=True)
         self.epica = self.gestion / "epic-Q"
