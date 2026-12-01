@@ -716,8 +716,8 @@ def lanzar_auto(root: str, project: str | None = None, db_path: str | None = Non
     Pide la ÚNICA lista `lanzables(gestion)` y por cada resultado con `motivo`
     None, mientras haya cupo, encola el pedido de dev para el PM dueño con su
     `## Prompt dev` (o el propio en `prompts/`) y el harness de su rol. Sin
-    ese prompt no encola: sigue el aviso de hoy y el PM redacta la próxima
-    ronda. Máximo `lanzar_auto_por_tick` por tick, sin regla propia: todo
+    esa sección se lanza igual que hoy: con el prompt propio de `prompts/` o
+    el canónico. Máximo `lanzar_auto_por_tick` por tick, sin regla propia: todo
     filtro vive en `lanzables()`. Avisa al PM con `lanzado solo: <pedido>`
     (informativo, no lo despierta) y marca el pedido con `auto: true` para
     la fila de `.lanzar/log`. Retorna los ids encolados.
@@ -748,21 +748,18 @@ def lanzar_auto(root: str, project: str | None = None, db_path: str | None = Non
         if not ticket or not pm:
             continue
         dev = lanzables.prompt_dev(gestion_dir, ticket)
-        if dev is None:
-            motivo = f"lanzable: PM inactivo, cupo {total}/{MAX_GLOBAL}, sin solape"
-            aviso = f"[aviso] {ticket} lanzamiento automático para {pm}: {motivo}"
-            try:
-                ruteo.enviar(root, "resultado", "lanzador", aviso, pm=pm, ticket=ticket)
-            except Exception:
-                pass
-            continue
         prompt = _prompt_propio(gestion_dir, ticket)
         if prompt is None:
-            qdir = os.path.join(qdir_of(root), "prompts-auto")
-            os.makedirs(qdir, exist_ok=True)
-            prompt = os.path.join(qdir, ticket + "-dev.md")
-            with open(prompt, "w", encoding="utf-8") as f:
-                f.write(dev)
+            if dev is None:
+                # Sin `## Prompt dev`: se lanza igual que hoy, con el canónico.
+                prompt = _prompt_canonico(
+                    root, gestion_dir, ticket, cand.get("files") or [])
+            else:
+                qdir = os.path.join(qdir_of(root), "prompts-auto")
+                os.makedirs(qdir, exist_ok=True)
+                prompt = os.path.join(qdir, ticket + "-dev.md")
+                with open(prompt, "w", encoding="utf-8") as f:
+                    f.write(dev)
         try:
             qid = inbox.lanzar(root, pm, ticket, prompt, sender="lanzador",
                                project=project, harness=_harness_de_pm(root, pm))

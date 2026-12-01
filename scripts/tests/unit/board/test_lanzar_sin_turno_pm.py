@@ -1,9 +1,10 @@
-"""LANZAR-SIN-TURNO-PM: el barrido lanza solo con el `## Prompt dev` del ticket.
+"""LANZAR-SIN-TURNO-PM: el barrido lanza sin turno del PM.
 
-Tres condiciones: `motivo` None en `lanzables()`, cupo y prompt del ticket con
-su `TO:`. Sin la tercera, no se encola y el PM recibe el aviso de hoy; con las
-tres, se encola por `inbox.lanzar` (única vía) y el PM recibe solo
-`[aviso] lanzado solo: <pedido>`. Doble barrido = un solo pedido.
+Con `motivo` None y cupo se encola siempre por `inbox.lanzar` (única vía): con
+el `## Prompt dev` del ticket cuando trae su `TO:`, y si no lo trae con el
+prompt propio de `prompts/` o el canónico de hoy. En ambos casos el PM recibe
+solo `[aviso] lanzado solo: <pedido>` (informativo, no despierta). Doble
+barrido = un solo pedido.
 """
 import os
 import tempfile
@@ -91,20 +92,36 @@ class LanzarSinTurnoPMTest(unittest.TestCase):
         self.assertEqual([a[2] for a in self.avisos], ["[aviso] lanzado solo: pedido-1"])
         self.assertEqual([(a[0], a[1]) for a in self.avisos], [("resultado", PM)])
 
-    def test_sin_prompt_dev_no_lanza_y_el_aviso_es_el_de_hoy(self):
+    def test_sin_prompt_dev_lanza_con_el_canonico_y_solo_aviso_informativo(self):
         self._ticket(prompt=False)
-        self.assertEqual(self._barrer(), [])
-        self.assertEqual(self.encolados, [])
-        self.assertEqual([a[1] for a in self.avisos], [PM])
-        self.assertIn(TICKET, self.avisos[0][2])
-        self.assertIn("lanzamiento automático", self.avisos[0][2])
-        self.assertIn("lanzable", self.avisos[0][2])
+        self.assertEqual(self._barrer(), ["pedido-1"])
+        self.assertEqual(len(self.encolados), 1)
+        self.assertEqual(self.encolados[0][:2], (PM, TICKET))
+        texto = self.encolados[0][2]
+        self.assertIn(f"TO: dev-{TICKET}", texto.splitlines()[0])
+        self.assertIn(f"{TICKET}.md", texto)
+        self.assertIn("D-26b", texto)
+        self.assertEqual([a[1] for a in self.avisos], [PM])  # el aviso sigue al PM
+        self.assertEqual([a[2] for a in self.avisos], ["[aviso] lanzado solo: pedido-1"])
+        self.assertEqual([(a[0], a[1]) for a in self.avisos], [("resultado", PM)])
 
-    def test_prompt_dev_sin_to_no_cuenta_y_no_lanza(self):
+    def test_sin_prompt_dev_el_propio_de_prompts_gana_al_canonico(self):
+        self._ticket(prompt=False)
+        propio = os.path.join(self.gestion, "epic-Q", "prompts", TICKET + "-dev.md")
+        os.makedirs(os.path.dirname(propio), exist_ok=True)
+        with open(propio, "w", encoding="utf-8") as f:
+            f.write(f"TO: dev-{TICKET}\nprompt propio del PM\n")
+        self.assertEqual(self._barrer(), ["pedido-1"])
+        self.assertEqual(self.encolados[0][2], f"TO: dev-{TICKET}\nprompt propio del PM\n")
+        self.assertEqual([a[2] for a in self.avisos], ["[aviso] lanzado solo: pedido-1"])
+
+    def test_prompt_dev_sin_to_no_cuenta_y_lanza_con_el_canonico(self):
         self._ticket(prompt=True, con_to=False)
-        self.assertEqual(self._barrer(), [])
-        self.assertEqual(self.encolados, [])
-        self.assertIn("lanzamiento automático", self.avisos[0][2])
+        self.assertEqual(self._barrer(), ["pedido-1"])
+        self.assertEqual(len(self.encolados), 1)
+        self.assertNotEqual(self.encolados[0][2], PROMPT)  # el que no trae TO: no se usa
+        self.assertIn("D-26b", self.encolados[0][2])        # canónico, como hoy
+        self.assertEqual([a[2] for a in self.avisos], ["[aviso] lanzado solo: pedido-1"])
 
     def test_con_motivo_o_sin_cupo_no_lanza(self):
         self._ticket()
