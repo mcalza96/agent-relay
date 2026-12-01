@@ -450,7 +450,7 @@ def _deps_fila(celdas: list[str], ticket: str) -> list[str]:
 
     El campo explicito gana; sin el, queda el parseo historico de la prosa
     (`DEP_RE`) para no romper las filas que aun no se migran. Una dependencia
-    esta abierta mientras su fila no este `closed` (lo decide quien llama).
+    esta abierta mientras su fila no este `closed` ni `dropped` (lo decide quien llama).
     """
     texto = _sin_campos(celdas[2] if len(celdas) > 2 else "")
     m = DEP_CAMPO_RE.search(texto)
@@ -501,6 +501,12 @@ def _evaluar_con_indice(gestion: str, indice, lector=None) -> list[dict]:
     # el candidato suma solo los integrados de SU línea al filtrar dependencias.
     por_ticket, cerrados = _lanzables_y_oportunidades_datos(
         filas, root, indice=indice, lector=memo)
+    # DEPENDENCIA-DROPPED: `dropped` es terminal para lanzar, pero `cerrados`
+    # es compartido con los avisos de `pendientes`, que siguen ofreciendo
+    # limpiar la dependencia de una fila dropped. Se suma solo aquí.
+    cerrados_lanzar = cerrados | {
+        t for t, cs in por_ticket.items()
+        if all(_empieza(_estado(c), "dropped") for _, c in cs)}
     pms = sorted(p for p in set(mailboxes(root)) | set(sesiones(root))
                  if es_buzon_gestionado(p))
     # Una sola fuente de solape: los Files de los tickets con línea abierta y
@@ -583,7 +589,7 @@ def _evaluar_con_indice(gestion: str, indice, lector=None) -> list[dict]:
                 siguiente, anterior, dep_parte = status.siguiente_parte(t, gestion, root, indice)
                 # Solo la línea del candidato: un predecesor integrado en otra
                 # línea abierta no lo vuelve lanzable aquí.
-                cerradas_aqui = cerrados | integrados.get(linea, set())
+                cerradas_aqui = cerrados_lanzar | integrados.get(linea, set())
                 deps = [d for d in _deps_fila(celdas, t) + dep_parte if d not in cerradas_aqui]
                 pendientes, cumplidas, aviso = _hitos(
                     gestion, celdas, por_ticket, cerradas_aqui, root)
