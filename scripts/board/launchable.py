@@ -577,17 +577,21 @@ def dependencias_abiertas(gestion: str, ticket: str) -> list[str]:
     worktree → board no existe). Mismo conjunto `cerrados` que `lanzables`:
     filas closed y tickets archivados; sin abrir recibos ni lanzar git.
     """
-    from inbox import _empieza, _estado, _filas_status
-    from archivar import _tickets_de_status
+    from inbox import filas_status  # M-2354: puerto público de la fachada
+    from archivar import tickets_de_status  # M-2354: puerto público del dueño
+
+    def abierta(celdas: list[str], *prefs: str) -> bool:
+        estado = celdas[3].strip().lower() if len(celdas) > 3 else ""
+        return any(estado.startswith(p) for p in prefs)
 
     por_ticket: dict[str, list[list[str]]] = {}
-    for _epic, id_ticket, celdas in _filas_status(gestion):
+    for _epic, id_ticket, celdas in filas_status(gestion):
         por_ticket.setdefault(id_ticket, []).append(celdas)
     cerrados = {t for t, celdas in por_ticket.items()
-                if all(_empieza(_estado(c), "closed") for c in celdas)}
-    cerrados |= _tickets_de_status(gestion)[0] - set(por_ticket)
+                if all(abierta(c, "closed") for c in celdas)}
+    cerrados |= tickets_de_status(gestion)[0] - set(por_ticket)
     vivas = [cs for cs in por_ticket.get(ticket, ())
-             if _empieza(_estado(cs), "open", "pending")]
+             if abierta(cs, "open", "pending")]
     if not vivas:
         return []
     return [d for d in _deps_fila(vivas[0], ticket) if d not in cerrados]

@@ -94,6 +94,18 @@ class StoppedDevResumesTest(unittest.TestCase):
     def test_board_resolves_the_open_dependency(self):
         self.assertEqual(lanzables.dependencias_abiertas(self.gestion, TICKET), [DEP])
 
+    def test_dependencias_abiertas_uses_only_public_ports(self):
+        """M-2354: the new function opens no private names from foreign modules."""
+        import ast
+
+        arbol = ast.parse(Path(lanzables.__file__).read_text(encoding="utf-8"))
+        fn = next(n for n in arbol.body
+                  if isinstance(n, ast.FunctionDef) and n.name == "dependencias_abiertas")
+        privados = [(n.module, a.name) for n in ast.walk(fn)
+                    if isinstance(n, ast.ImportFrom) and n.module in ("inbox", "archivar")
+                    for a in n.names if a.name.startswith("_")]
+        self.assertEqual(privados, [], "M-2354: no foreign privates here")
+
     def test_open_dependency_waits_without_notice(self):
         self.entry["de"] = lanzables.dependencias_abiertas(self.gestion, TICKET)
         self._pasada()
