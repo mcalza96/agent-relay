@@ -235,7 +235,7 @@ class EntradaUnicaTest(unittest.TestCase):
         # todo scripts/*.py por librería; se calcula una vez y se comparte.
         libs = sorted(p.stem for p in arbol_real.archivos("scripts/*.py")
                       if p.name not in ("relay.py",) and not con_main_resuelto(p))
-        self.assertIn("firmas", libs)
+        self.assertIn("procesos", libs)
         fuentes = relay._fuentes
         llamadas = []
         with mock.patch.object(turn, "_fuentes",

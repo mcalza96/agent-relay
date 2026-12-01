@@ -14,7 +14,7 @@ DIFF = "M\tscripts/dream.py\nA\tscripts/observe/dream.py\nA\tscripts/otro.py"
 class FronteraMovidos(unittest.TestCase):
     def test_puente_mas_ruta_nueva_es_renombre(self):
         self.assertEqual(frontera_pr.renames_de_movidos(DIFF, TABLA),
-                         {"scripts/observe/dream.py": "scripts/observe/dream.py"})
+                         {"scripts/dream.py": "scripts/observe/dream.py"})
 
     def test_sin_ruta_vieja_en_el_diff_no_es_renombre(self):
         self.assertEqual(frontera_pr.renames_de_movidos("A\tscripts/observe/dream.py", TABLA), {})
