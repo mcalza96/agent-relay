@@ -613,11 +613,8 @@ def build_parser(mods=None):
 
 def main(argv=None) -> int:
     import importlib
-    # CORTE-CAPAS-FONDO R2: composition root. Inscribe las acciones del fondo
-    # al DESPACHAR (no al importar: algunos módulos consultan el proceso al
-    # cargar y ensuciarían los dobles de subprocess de los tests).
-    import barrido  # noqa: F401 -- muestrear, avisar_reap_lento, vigilar
-    import estado  # noqa: F401 -- linea_salud
+    # R3 (M-2281): sin composition root de eventos. Cada capa llama a su acción
+    # directamente; ya no hace falta importar barrido/estado para inscribirla.
     rest = sys.argv[1:] if argv is None else list(argv)
     # Despacho directo por primer token: argparse con REMAINDER no traga
     # `--help` (lo rechaza antes de delegar). Sin tabla a mano: solo se

@@ -30,8 +30,7 @@ import roles  # noqa: E402
 import ruteo  # noqa: E402
 import umbrales  # noqa: E402
 from core import main as refmain  # noqa: E402
-from core import fondo as _fondo  # noqa: E402 -- CORTE-CAPAS-FONDO R2: primitivas bajas
-from core import consumer as consumidor  # noqa: E402 -- CORTE-CAPAS-FONDO R2: eventos del fondo
+from core import sweep_primitives as _fondo  # noqa: E402 -- CORTE-CAPAS-FONDO R3: primitivas bajas
 from core.lecturas import (_en_worktree, _tabla_cwd,  # noqa: E402  CORTE-CAPAS-MAILBOX: capa 0
                            procesos_en_worktree)
 from core import bridge as _bridge  # noqa: E402
@@ -438,12 +437,13 @@ def detectar_terminados(h, root: str, candidatas=(), sesiones=None,
     El llamador tomó el candado y calculó `candidatas`; aquí solo corre el paso
     del núcleo contra el puerto. Sin telemetría del reap.
     """
-    # CORTE-CAPAS-FONDO R2: el dict bajó a core y el aviso es un evento que
-    # sweep inscribe; wake_loop (capa 2) ya no importa sweep (capa 3).
+    # R3 (M-2281): el dict sigue en core (dato sin estado); el aviso es una
+    # acción directa de sweep. La arista queda declarada en capas.txt.
+    import vigilar
     _fondo.CANDIDATAS_REAP[root] = set(candidatas)
     try:
-        return consumidor.avisar_terminados(h, root, en_seco=en_seco, sesiones=sesiones,
-                                            esperar_job=esperar_job)
+        return vigilar.avisar_terminados(h, root, en_seco=en_seco, sesiones=sesiones,
+                                         esperar_job=esperar_job)
     finally:
         _fondo.CANDIDATAS_REAP.pop(root, None)
 
@@ -665,9 +665,9 @@ def contexto(root=None) -> dict:
     neutrales que un harness necesita viajan dentro de `numeros["_extra"]`:
     así el contrato no crece y un adapter solo conoce `harness`.
     """
-    # CORTE-CAPAS-FONDO R2: archivo_sesiones bajó a core (solo lee/escribe
+    # CORTE-CAPAS-FONDO R3: archivo_sesiones bajó a core (solo lee/escribe
     # archivos de sesión); el puerto sigue entregando el MISMO módulo.
-    from core import archivo as archivo_sesiones
+    from core import session_archive as archivo_sesiones
     u = umbrales.leer(root)
     extra = {"gestion": gestion, "inbox": inbox, "pm_sessions": pm_sessions,
              "roles": roles, "umbrales": umbrales, "nucleo": None,
@@ -776,6 +776,7 @@ def ciclo_incremental(repo: str, root: str, correr, candidatas_fn,
                       en_seco: bool = False, ahora: float | None = None,
                       registrar=None, avisar=None) -> dict:
     """Una pasada: cursor, selección que entrega el adapter, registro y aviso."""
+    import barrido  # R3 (M-2281): acción directa; arista en capas.txt
     t0 = time.monotonic()
     ahora_s = time.time() if ahora is None else ahora
     u = umbrales.leer(root)
@@ -806,7 +807,7 @@ def ciclo_incremental(repo: str, root: str, correr, candidatas_fn,
         todos[buzon] = max_upd
         _cursor_guardar(root, todos)
         (registrar or _reap_registrar)(root, repo, duracion, len(candidatas), ahora_s)
-        aviso = (avisar or consumidor.avisar_reap_lento)(
+        aviso = (avisar or barrido.avisar_reap_lento)(
             root, duracion, umbrales.reap_alarma_s, buzon=os.path.basename(root))
         if aviso:
             log(root, "reap", aviso)

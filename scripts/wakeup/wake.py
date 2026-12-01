@@ -694,11 +694,12 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
                 # un mensaje nuevo). Va en el constructor único, no en un adapter.
                 if _roles.roles_de_buzon(buzon, root) & {"po", "tecnica"}:
                     try:
-                        # CORTE-CAPAS-FONDO R2: observe inscribe su línea de salud
-                        # como evento del consumidor; la capa 2 no importa observe.
+                        # ESTRUCTURA-CORTE-CAPAS-FONDO R3 (M-2281): sin registro
+                        # por import; la arista queda declarada en capas.txt.
+                        import estado
                         gestion = inbox._gestion_de(root) or os.path.dirname(
                             os.path.abspath(root))
-                        salud = consumidor.linea_salud(root, gestion)
+                        salud = estado.linea_salud(root, gestion)
                         if salud:
                             aviso = f"{salud}\n{aviso}"
                     except Exception:

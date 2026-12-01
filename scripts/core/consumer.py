@@ -462,32 +462,9 @@ def invoca_consumidor(modulo: str, *args: str) -> list | None:
     return ["python3", str(destino), modulo, *args]
 
 
-# --- Eventos del fondo (ESTRUCTURA-CORTE-CAPAS-FONDO R2) ------------------
-# Misma idea que `al_asegurar` / `registrar_ruta_relay`: la capa alta inscribe
-# su acción al cargar y la capa baja la invoca, sin importarla ni resolver
-# módulos por cadena. Cada evento tiene nombre propio (no hay tabla por string).
-# La invocación es fresca: los parches por nombre siguen alcanzando al código.
-def _evento():
-    hueco = [None]
-
-    def registrar(fn):
-        hueco[0] = fn
-        return fn
-
-    def invocar(*args, **kwargs):
-        fn = hueco[0]
-        return fn(*args, **kwargs) if fn is not None else None
-
-    return registrar, invocar
-
-
-registrar_linea_salud, linea_salud = _evento()              # observe/role_status
-registrar_sincronizar_skill, sincronizar_skill = _evento()  # sweep/skill_sync
-registrar_instantanea_skill, instantanea_skill = _evento()  # sweep/skill_sync
-registrar_muestrear, muestrear = _evento()                  # sweep/sweep
-registrar_avisar_reap_lento, avisar_reap_lento = _evento()  # sweep/sweep
-registrar_avisar_terminados, avisar_terminados = _evento()  # sweep/watch
-registrar_registro_sesiones, registro_sesiones = _evento()  # wakeup/sessions
-registrar_guardar_sesiones, guardar_sesiones = _evento()    # wakeup/sessions
-registrar_sesion_de, sesion_de = _evento()                  # wakeup/sessions
-registrar_candado_sesiones, candado_sesiones = _evento()    # wakeup/sessions
+# ESTRUCTURA-CORTE-CAPAS-FONDO R3 (M-2281): aquí NO hay registro por import.
+# En R2 las acciones del fondo se inscribían en huecos globales al cargar el
+# módulo alto; si no se importaba, `invocar` devolvía `None` en silencio y la
+# dependencia quedaba oculta. Se quitaron los diez huecos: cada acción la llama
+# su capa directamente (y la arista, si subsiste, está en `capas.txt`). En core
+# solo quedan primitivas sin estado (`iso_a_ms`, `CANDIDATAS_REAP`, formatos).

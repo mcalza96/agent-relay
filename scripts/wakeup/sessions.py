@@ -16,7 +16,6 @@ import uuid
 
 import gestion
 import roles
-from core import consumer as consumidor  # CORTE-CAPAS-FONDO R2: eventos del puerto
 from core.records import REGISTRO_SESIONES, sesiones  # CORTE-CAPAS-MAILBOX: capa 0
 
 
@@ -198,24 +197,3 @@ def configure(db, root, pm, *, create, candidates, busy, adopt=None, replace=Non
         return sid
 
 
-# CORTE-CAPAS-FONDO R2: el puerto (capa 1) pide estas lecturas/escrituras como
-# eventos. Los lambdas resuelven el nombre al llamar: los parches por nombre
-# (`pm_sessions.registry`, `pm_sessions.save`, …) siguen alcanzándolos.
-@consumidor.registrar_registro_sesiones
-def _registro_evento(*args, **kwargs):
-    return registry(*args, **kwargs)
-
-
-@consumidor.registrar_guardar_sesiones
-def _guardar_evento(*args, **kwargs):
-    return save(*args, **kwargs)
-
-
-@consumidor.registrar_sesion_de
-def _sesion_evento(*args, **kwargs):
-    return sesion(*args, **kwargs)
-
-
-@consumidor.registrar_candado_sesiones
-def _locked_evento(*args, **kwargs):
-    return locked(*args, **kwargs)

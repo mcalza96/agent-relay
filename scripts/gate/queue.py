@@ -17,10 +17,9 @@ from core import installation
 # `core.installation`, con su nombre real. No es `instalacion as install`: el
 # nombre viejo no se revive; solo se conserva el atributo que los tests parchean.
 import json
-import drenaje_fondo, ruteo
+import drenaje_fondo, ruteo, skill_al_dia  # R3 (M-2281): acción directa; arista en capas.txt
 from gate import lanes
-from core import consumer as consumidor  # CORTE-CAPAS-FONDO R2: eventos del fondo
-from core import fondo as _fondo  # CORTE-CAPAS-FONDO R2: huerfano() es primitiva baja
+from core import sweep_primitives as _fondo  # CORTE-CAPAS-FONDO R3: huerfano() es primitiva baja
 import os
 import signal
 import subprocess
@@ -532,7 +531,7 @@ _HEAD_SKILL_IMPORT = _head_skill_instalada()
 
 def _correr_hijo(gestion: str, pedido: dict) -> tuple:
     """Lanza `ejecutar <gestion> <id>` y cosecha (estado, detalle); nunca corre la suite."""
-    ruta, motivo, usar = consumidor.instantanea_skill(drenaje_fondo.head_hijo())
+    ruta, motivo, usar = skill_al_dia.instantanea(drenaje_fondo.head_hijo())
     script = os.path.join(ruta, "scripts", _paths.ruta_vieja("gate_cola").name) if ruta else str(_paths.ruta_vieja("gate_cola"))
     base = os.path.join(_sesiones(gestion), "gate-logs"); os.makedirs(base, exist_ok=True)
     log = os.path.join(base, f"{(pedido.get('sha') or 'sin-sha')[:12]}-{datetime.fromtimestamp(pedido.get('inicio_ts') or time.time()).strftime('%Y%m%d%H%M%S')}.log")
@@ -581,8 +580,9 @@ def _ejecutar_hijo(gestion: str, pedido_id: str) -> None:
 
 
 def _vigia(gestion, intervalo, parar, muestrear=None):  # delega en core.recibos_indice
+    import barrido  # R3 (M-2281): acción directa; arista en capas.txt
     from core.recibos_indice import vigia
-    return vigia(gestion, intervalo, parar, muestrear or consumidor.muestrear)
+    return vigia(gestion, intervalo, parar, muestrear or barrido.muestrear)
 
 
 def drenar(gestiones: list[str], *, fondo: bool = True) -> list:

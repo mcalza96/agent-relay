@@ -121,7 +121,7 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     resumen y el comando de firma, y el PM recibe un encargo por (PR, head).
     """
     import ruteo
-    from core.fondo import linea_aviso_pr  # CORTE-CAPAS-FONDO R2: primitiva baja, antes en barrido
+    from core.sweep_primitives import linea_aviso_pr  # CORTE-CAPAS-FONDO R3: primitiva baja, antes en barrido
     import pr_watch
     from dw.aprobaciones import _ui_de_pr, politica
     import roles

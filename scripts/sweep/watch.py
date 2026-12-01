@@ -42,8 +42,7 @@ import os
 import re
 import sys
 
-from core import fondo as _fondo  # CORTE-CAPAS-FONDO R2: primitivas bajas (capa 0)
-from core import consumer as consumidor  # CORTE-CAPAS-FONDO R2: evento del consumidor
+from core import sweep_primitives as _fondo  # CORTE-CAPAS-FONDO R3: primitivas bajas (capa 0)
 from core import paths as _paths  # rutas del repo: sin __file__ propio tras el movimiento
 
 sys.path.insert(0, str(_paths.SCRIPTS))
@@ -59,7 +58,7 @@ import wake_nucleo  # noqa: E402
 from core.paths import queue_dir  # noqa: E402 (COLA-RUTA-EN-CORE)
 
 FORM_TOPE_MIN = 5
-# Hogar real en core.fondo; barrido y wake_loop comparten ESTE mismo objeto.
+# Hogar real en core.sweep_primitives; barrido y wake_loop comparten ESTE mismo objeto.
 CANDIDATAS_REAP = _fondo.CANDIDATAS_REAP
 _iso_a_ms = _fondo.iso_a_ms  # el ayudante bajó a capa 0; mismo nombre para lectores
 
@@ -683,8 +682,3 @@ def ciclo(h, root: str, en_seco: bool = False, entregar=None,
             print(line)
 
 
-# CORTE-CAPAS-FONDO R2: el aviso es una acción de sweep que wake_loop pide
-# como evento; el lambda resuelve el nombre al llamar, así los parches siguen.
-@consumidor.registrar_avisar_terminados
-def _avisar_terminados_evento(*args, **kwargs):
-    return avisar_terminados(*args, **kwargs)

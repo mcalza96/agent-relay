@@ -24,7 +24,7 @@ from __future__ import annotations
 import os
 import sys
 
-from core import fondo as _fondo  # CORTE-CAPAS-FONDO R2: _iso_a_ms bajó a capa 0
+from core import sweep_primitives as _fondo  # CORTE-CAPAS-FONDO R3: _iso_a_ms bajó a capa 0
 from core import paths as _paths  # rutas del repo: sin __file__ propio tras el movimiento
 
 sys.path.insert(0, str(_paths.SCRIPTS))

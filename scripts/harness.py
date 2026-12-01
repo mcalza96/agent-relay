@@ -38,7 +38,6 @@ from procesos import _tabla_procesos, _base_ejecutable, proceso_por_ejecutable  
 from core.adapters_dir import (_ADAPTERS, _CARPETA_ADAPTERS, _ZIPAPP,
                                NOMBRE_RE, adaptadores,
                                dir_adapters as _dir_adapters)
-from core import consumer as consumidor  # CORTE-CAPAS-FONDO R2: eventos del puerto
 
 # Capacidades declarables. BASICA cubre sesiones/encontrar/estado/enviar
 # (con `muerta` informada por el adapter) y `activas` (cupo del lanzador);
@@ -73,11 +72,11 @@ _RAIZ_CANDADO = os.path.abspath(os.sep)
 def contexto(root=None) -> dict:
     """Registro, numeros, archivo y cuota que el puerto entrega en crear(root).
 
-    CORTE-CAPAS-FONDO R2 (Alcance 3): esta es la ÚNICA arista de la familia que
-    no se corta. El adapter carga SOLO `harness` (candado FRONTERA-CERO-PUERTO)
+    CORTE-CAPAS-FONDO R3 (M-2281, Alcance 3): `harness → wake_loop` sigue en
+    `capas.txt`. El adapter carga SOLO `harness` (candado FRONTERA-CERO-PUERTO)
     y necesita el paquete completo que arma `wake_loop`, incluido el propio
-    módulo `nucleo`. Invertirlo exige cambiar ese contrato;
-    se deja en `capas.txt` y se baja de la cuenta (deuda 15).
+    módulo `nucleo`. Invertirlo exige cambiar ese contrato. Las acciones del
+    puerto vuelven a llamarse directamente (deuda 22).
     """
     import wake_nucleo
     return wake_nucleo.contexto(root)
@@ -834,8 +833,8 @@ def _tomar_concesion(root: str, buzon: str, actual):
     toma la concesión libre o muerta, rechaza ante dueño vivo ajeno sin
     escribir, y firma ante dueño propio. Devuelve el par verificado.
     """
-    # CORTE-CAPAS-FONDO R2: el registro se pide como evento del puerto.
-    registros = consumidor.registro_sesiones(root)
+    import pm_sessions  # R3 (M-2281): acción directa; arista en capas.txt
+    registros = pm_sessions.registry(root)
     entrada = registros.get(buzon)
     concedido = entrada.get("proceso") if isinstance(entrada, dict) else None
     mio = proceso_sesion(harness=actual[0])
@@ -863,13 +862,14 @@ def _tomar_concesion(root: str, buzon: str, actual):
         entrada = {"harness": actual[0], "id": actual[1]}
         registros[buzon] = entrada
     entrada["proceso"] = {"pid": mio, "inicio": mi_inicio}
-    consumidor.guardar_sesiones(root, registros)
+    pm_sessions.save(root, registros)
     return actual
 
 
 def _buzon_registrado(root: str, buzon: str) -> bool:
     """¿El registro único conoce alguna sesión para este buzón?"""
-    entry = consumidor.registro_sesiones(root).get(buzon)
+    import pm_sessions
+    entry = pm_sessions.registry(root).get(buzon)
     if isinstance(entry, str):
         return bool(entry)
     if isinstance(entry, dict):
@@ -883,7 +883,8 @@ def _registrada(root: str, buzon: str):
     Harness None cuando el registro legado no lo anota (texto plano o
     dict sin harness). Llamar solo donde ya se verificó que hay registro.
     """
-    entry = consumidor.registro_sesiones(root).get(buzon)
+    import pm_sessions
+    entry = pm_sessions.registry(root).get(buzon)
     if isinstance(entry, dict):
         return (entry.get("harness"), entry.get("id"))
     return (None, entry if isinstance(entry, str) and entry else None)
@@ -895,6 +896,7 @@ def sesion_registrada(root: str, buzon: str):
     Falla cerrado ante identidad distinta; sin registro, None. Con identidad
     verificada rige la concesión `{pid, inicio}` (dueño vivo ajeno rechaza).
     """
+    import pm_sessions
     actual = sesion_actual()
     if actual is None:
         if _buzon_registrado(root, buzon):
@@ -905,14 +907,14 @@ def sesion_registrada(root: str, buzon: str):
                 f"no expone id de sesión; la registrada es {registrada}; "
                 f"solo el dueño cambia el registro; no se firmó")
         return None
-    if consumidor.sesion_de(root, buzon, actual[0]) != actual[1]:
+    if pm_sessions.sesion(root, buzon, actual[0]) != actual[1]:
         if not _buzon_registrado(root, buzon):
             return None
         raise _error_sesion_distinta(root, buzon, actual)
     if not _buzon_registrado(root, buzon):
         return None
-    with consumidor.candado_sesiones(root):
-        if consumidor.sesion_de(root, buzon, actual[0]) != actual[1]:
+    with pm_sessions.locked(root):
+        if pm_sessions.sesion(root, buzon, actual[0]) != actual[1]:
             if not _buzon_registrado(root, buzon):
                 return None
             raise _error_sesion_distinta(root, buzon, actual)

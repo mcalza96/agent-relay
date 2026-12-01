@@ -69,7 +69,8 @@ INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                     ("worktree", "prune_orphans"),  # WORKTREE-RAMA-AJENA: mantención (M-2124)
                    ("worktree", "prefirma"),  # PREFIRMA-MECANICA: módulo nuevo
                    ("core", "turn"), ("core", "installation"),
-                   ("core", "fondo")})  # CORTE-CAPAS-FONDO R2: primitivas bajas del fondo
+                   ("core", "sweep_primitives"),  # CORTE-CAPAS-FONDO R3: primitivas sin estado
+                   ("core", "session_archive")})  # R3: archivero de capa 0
 
 
 class _ProcesosFalsos:
@@ -213,7 +214,7 @@ class Capas(unittest.TestCase):
     def test_deuda_exacta(self):
         actual = capas.deuda(SCRIPTS)
         guardada = capas.parse((SCRIPTS / "capas.txt").read_text(encoding="utf-8"))
-        self.assertEqual(len(actual), 15, "deuda tras CORTE-CAPAS-FONDO R2 debe ser 15 aristas")
+        self.assertEqual(len(actual), 22, "deuda tras CORTE-CAPAS-FONDO R3 debe ser 22 aristas")
         self.assertEqual(actual, guardada, "capas.txt debe ser exactamente la deuda medida")
         faltan, muertas = capas.violaciones(guardada, actual)
         self.assertEqual((faltan, muertas), ([], []))
@@ -221,44 +222,43 @@ class Capas(unittest.TestCase):
                          "el buzón ya no importa al lanzador")
 
     def test_familia_fondo_en_cero(self):
-        """CORTE-CAPAS-FONDO R2: 10 aristas cortadas de verdad; 1 en Alcance 3.
+        """CORTE-CAPAS-FONDO R3 (M-2281): 3 aristas cortadas de verdad; 8 en capas.txt.
 
-        Sobre main (sin el corte) falla por aserción: las 11 están en `deuda`.
-        La que queda (`harness → wake_loop`) está nominada en el reporte: el
-        adapter carga solo `harness` y necesita el paquete que arma wake_loop.
+        R2 las había invertido con un registro por import en `core.consumer`:
+        si el módulo alto no se importaba, invocar devolvía `None` en silencio.
+        R3 quita ese hueco: las acciones se llaman directamente y su arista se
+        declara en `capas.txt`. Solo bajan a capa 0 el dato sin estado.
         """
         deuda = capas.deuda(SCRIPTS)
-        quedan = {("harness/__init__", "wakeup/wake_loop", "ESTRUCTURA-BASE")}
-        self.assertTrue(quedan <= deuda, "la arista de Alcance 3 debe seguir en capas.txt")
+        quedan = {
+            ("wakeup/wake", "observe/role_status", "ESTRUCTURA-BASE"),
+            ("worktree/close", "sweep/skill_sync", "ESTRUCTURA-BASE"),
+            ("gate/queue", "sweep/sweep", "ESTRUCTURA-BASE"),
+            ("gate/queue", "sweep/skill_sync", "ESTRUCTURA-BASE"),
+            ("harness/__init__", "wakeup/sessions", "ESTRUCTURA-BASE"),
+            ("harness/__init__", "wakeup/wake_loop", "ESTRUCTURA-BASE"),
+            ("wakeup/wake_loop", "sweep/sweep", "ESTRUCTURA-BASE"),
+            ("wakeup/wake_loop", "sweep/watch", "ESTRUCTURA-BASE"),
+        }
+        self.assertEqual(quedan <= deuda, True, "las 8 aristas declaradas deben estar en capas.txt")
         cortadas = (
-            ("wakeup/wake", "observe/role_status"),
             ("launcher/dev_drainer", "sweep/watch"),
-            ("worktree/close", "sweep/skill_sync"),
             ("worktree/register", "sweep/sweep"),
-            ("gate/queue", "sweep/sweep"),
-            ("gate/queue", "sweep/skill_sync"),
-            ("harness/__init__", "wakeup/sessions"),
             ("wakeup/wake_loop", "sweep/session_archive"),
-            ("wakeup/wake_loop", "sweep/sweep"),
-            ("wakeup/wake_loop", "sweep/watch"),
         )
         for origen, destino in cortadas:
             self.assertNotIn((origen, destino, "ESTRUCTURA-BASE"), deuda,
                              f"{origen} → {destino} volvió al grafo")
-        self.assertEqual(len(cortadas), 10)
-        for _origen, destino, _ticket in deuda:
-            self.assertNotIn(destino, ("sweep/sweep", "sweep/watch",
-                                       "sweep/session_archive", "sweep/skill_sync",
-                                       "observe/role_status", "wakeup/sessions"), destino)
+        self.assertEqual(len(cortadas), 3)
 
     def test_fondo_sin_imports_por_cadena(self):
         """M-2272: ningún archivo del corte resuelve módulos por string.
 
-        Los eventos de `core.consumer` son funciones con nombre; no hay
-        `modulo`/`obtener`/`invocar` ni `import_module("literal")`.
+        R3 quitó además el registro por import: no hay `modulo`/`obtener`/
+        `invocar`, ni `import_module("literal")`, ni eventos globales.
         """
         import ast
-        archivos = ("core/consumer.py", "core/fondo.py", "core/archivo.py",
+        archivos = ("core/consumer.py", "core/sweep_primitives.py", "core/session_archive.py",
                     "gate/queue.py", "harness.py", "launcher/dev_drainer.py",
                     "wakeup/wake.py", "wakeup/wake_loop.py",
                     "worktree/close.py", "worktree/register.py")
@@ -367,29 +367,29 @@ class Capas(unittest.TestCase):
 
 
 class CorteFondoComportamiento(unittest.TestCase):
-    """CORTE-CAPAS-FONDO R2: las primitivas mudadas son UNA sola definición.
+    """CORTE-CAPAS-FONDO R3: las primitivas mudadas son UNA sola definición.
 
-    No hay copia: las casas viejas reexportan el objeto de `core.fondo` y el
-    archivero bajó a `core/archivo`. Los eventos son huecos nominales, sin
-    resolución de módulos por cadena.
+    No hay copia: las casas viejas reexportan el objeto de
+    `core.sweep_primitives` y el archivero bajó a `core.session_archive`.
+    No hay eventos globales ni registro por import (M-2281).
     """
 
     def test_primitivas_bajas_son_el_mismo_objeto(self):
         import archivo_sesiones
         import barrido
         import vigilar
-        from core import archivo
-        from core import fondo
+        from core import session_archive
+        from core import sweep_primitives as fondo
 
         self.assertIs(vigilar._iso_a_ms, fondo.iso_a_ms)
         self.assertIs(vigilar.CANDIDATAS_REAP, fondo.CANDIDATAS_REAP)
         self.assertIs(barrido.CANDIDATAS_REAP, fondo.CANDIDATAS_REAP)
         self.assertIs(barrido.linea_aviso_pr, fondo.linea_aviso_pr)
-        self.assertIs(archivo_sesiones, archivo)
+        self.assertIs(archivo_sesiones, session_archive)
 
     def test_conducta_de_las_primitivas_mudadas(self):
         import skill_al_dia
-        from core import fondo
+        from core import sweep_primitives as fondo
 
         self.assertEqual(fondo.iso_a_ms("2026-01-01T00:00:00Z"), 1767225600000)
         self.assertIsNone(fondo.iso_a_ms(None))
@@ -399,16 +399,24 @@ class CorteFondoComportamiento(unittest.TestCase):
         self.assertEqual(set(fondo.huerfano({"inicio_ts": 0})),
                          {"detectado_por", "wt_en_disco"})
 
-    def test_eventos_nombrados_respetan_parches(self):
-        import estado
+    def test_consumidor_sin_registro_por_import(self):
+        """M-2281: sin huecos que devuelvan None cuando el alto no se importó."""
         from core import consumer as consumidor
 
-        self.assertFalse(hasattr(consumidor, "modulo"))
-        self.assertFalse(hasattr(consumidor, "obtener"))
-        self.assertFalse(hasattr(consumidor, "invocar"))
-        with mock.patch.object(estado, "linea_salud", return_value="salud:centinela"):
-            self.assertEqual(consumidor.linea_salud("/inbox", "/gestion"),
-                             "salud:centinela")
+        for nombre in ("modulo", "obtener", "invocar", "_evento",
+                       "registrar_linea_salud", "linea_salud",
+                       "registrar_sincronizar_skill", "sincronizar_skill",
+                       "registrar_instantanea_skill", "instantanea_skill",
+                       "registrar_muestrear", "muestrear",
+                       "registrar_avisar_reap_lento", "avisar_reap_lento",
+                       "registrar_avisar_terminados", "avisar_terminados",
+                       "registrar_registro_sesiones", "registro_sesiones",
+                       "registrar_guardar_sesiones", "guardar_sesiones",
+                       "registrar_sesion_de", "sesion_de",
+                       "registrar_candado_sesiones", "candado_sesiones"):
+            self.assertFalse(hasattr(consumidor, nombre), nombre)
+        # La conducta de `estado.linea_salud` se prueba en su propio módulo:
+        # aquí solo se verifica que el registro por import desapareció.
 
 
 class CorteMailboxComportamiento(unittest.TestCase):

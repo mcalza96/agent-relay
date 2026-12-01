@@ -1,9 +1,11 @@
-"""Primitivas bajas del fondo (ESTRUCTURA-CORTE-CAPAS-FONDO R2).
+"""Primitivas bajas del fondo (ESTRUCTURA-CORTE-CAPAS-FONDO R3).
 
 Antes vivían en `sweep/` y las subían a buscar capas 2 y 1. Son lecturas y
 formatos sin estado de capa alta: su casa es la capa 0. Las acciones de capa
-alta (`avisar`, `sincronizar`, `muestrear`, …) NO viven aquí: se inscriben como
-eventos en `core.consumer` (registro explícito, sin resolver módulos por cadena).
+alta (`avisar`, `sincronizar`, `muestrear`, …) NO viven aquí ni en un registro
+global: las llama su capa directamente y la arista, si queda, se declara en
+`capas.txt`. Aquí solo hay dato sin estado: `iso_a_ms`, `CANDIDATAS_REAP`,
+`huerfano`, `ruta_vigia`, `_gate_resumen` y `linea_aviso_pr`.
 """
 from __future__ import annotations
 

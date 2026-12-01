@@ -20,8 +20,7 @@ import sys
 import time
 
 from core import paths as _paths  # rutas del repo: sin __file__ propio tras el movimiento
-from core import fondo as _fondo  # CORTE-CAPAS-FONDO R2: primitivas bajas (capa 0)
-from core import consumer as consumidor  # CORTE-CAPAS-FONDO R2: eventos del fondo
+from core import sweep_primitives as _fondo  # CORTE-CAPAS-FONDO R3: primitivas bajas (capa 0)
 from core import reposo  # RELOJ-SIN-REPOSO: la única medida de tiempo despierto
 from messaging import reposo_macos  # RELOJ-SIN-REPOSO R3: adaptador del sistema, fuera del núcleo
 from core.lecturas import items_nuevos  # CORTE-CAPAS-MAILBOX: capa 0 (alias exigido por candado)
@@ -504,7 +503,7 @@ def restos_de_lineas(root: str, repo: str) -> list[str]:
 
 
 
-# CORTE-CAPAS-FONDO R2: el formato y la lectura del gate bajaron a core.fondo.
+# CORTE-CAPAS-FONDO R3: el formato y la lectura del gate bajaron a core.sweep_primitives.
 # Se reexportan con el mismo nombre: ninguna casa copia la función.
 _TOPE_AVISO_PR = _fondo._TOPE_AVISO_PR
 _gate_resumen = _fondo._gate_resumen
@@ -888,7 +887,7 @@ def main(argv: list[str] | None = None) -> int:
 if __name__ == "__main__":
     raise SystemExit(main())
 
-# Hogar real en core.fondo; watch reexporta el mismo objeto para lectores `vigilar.*`.
+# Hogar real en core.sweep_primitives; watch reexporta el mismo objeto para lectores `vigilar.*`.
 CANDIDATAS_REAP = _fondo.CANDIDATAS_REAP
 
 
@@ -911,12 +910,3 @@ def avisar_reap_lento(root, duracion_s, umbral_s, buzon=None, send=None):
     return texto
 
 
-# CORTE-CAPAS-FONDO R2: gate y wake piden estas acciones de sweep como eventos.
-@consumidor.registrar_muestrear
-def _muestrear_evento(*args, **kwargs):
-    return muestrear(*args, **kwargs)
-
-
-@consumidor.registrar_avisar_reap_lento
-def _avisar_reap_lento_evento(*args, **kwargs):
-    return avisar_reap_lento(*args, **kwargs)
