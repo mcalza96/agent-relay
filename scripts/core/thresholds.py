@@ -97,6 +97,13 @@ drenador_espera_max_s = 1.0
 # es la forma del registro, no un umbral que un proyecto pueda sobrescribir.
 libro_gate_avisos_k = 20
 
+# PANEL-TOKENS (dueño 2026-12-01): cadencia del muestreo de tokens de PO/PM.
+# Lo dispara el despertar del rol (M-2666); sin tope golpearía el puerto en
+# cada mensaje, con el subprocess de hasta 30 s de #940.
+# Fuera de POR_DEFECTO por el mismo candado que `reposo_cache_s`: es un tope de
+# máquina, no un umbral que un proyecto pueda sobrescribir.
+tokens_muestreo_cada_s = 600
+
 # Los lectores externos al puerto aún piden la clave con prefijo de harness;
 # una regla comun resuelve por sufijo, sin que el nucleo nombre a ninguno.
 class _Umbrales(dict):
@@ -223,6 +230,13 @@ POR_DEFECTO: dict[str, float] = _Umbrales({
     # mientras una muestra tarda mas de 1 s; vuelve a 5 cuando baje de 1 s.
     "vigia_intervalo_s": 60,
     "vigia_huella_mb": 2048,
+    # AVISOS-SOLO-CON-ACCION: cada aviso va a quien debe actuar, una vez por
+    # hecho. Un [encargo] de oportunidad sin leer pasado este plazo escala al
+    # PO; una devolución solo calla si el PM despertó dentro de `pm_vivo_min`;
+    # la lentitud del vigía se anota en la métrica cuando pasa `vigia_lento_s`.
+    "aviso_pm_sin_leer_min": 30,
+    "pm_vivo_min": 10,
+    "vigia_lento_s": 2,
     # PULSO-RELOJES (enmienda 19:4x): los dos relojes se registran AQUI, no como
     # literales sueltos. El plist instalado ya corre a 120 s y el barrido usa
     # 300 s para no reactivar marcas recientes; ningun valor cambia respecto

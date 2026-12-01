@@ -89,7 +89,8 @@ class AsistenteDuenoTest(unittest.TestCase):
         self.assertEqual(inbox.messages(self.root, "claude"), [])
 
     def test_sin_clave_decision_y_avisos_siguen_en_claude(self):
-        inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base",
+        # AVISOS-SOLO-CON-ACCION: sin '?' el [bloqueo] no escala; con él, sí.
+        inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base, ¿cuál?",
                    "2026-11-19 10:00 -0300")
         inbox.diagnostico(self.root, today=HOY, db_path=None)
         escalados = [m for m in inbox.messages(self.root, "claude")

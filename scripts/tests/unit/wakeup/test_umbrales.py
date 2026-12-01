@@ -103,6 +103,10 @@ ESPERADOS = {
     # RECIBOS-SIN-BARRIDO-CUADRATICO punto 0: el dueno autorizo 60 s.
     "vigia_intervalo_s": 60,
     "vigia_huella_mb": 2048,
+    # AVISOS-SOLO-CON-ACCION: umbrales nuevos, sin cambiar ningún histórico.
+    "aviso_pm_sin_leer_min": 30,
+    "pm_vivo_min": 10,
+    "vigia_lento_s": 2,
     # PULSO-RELOJES (enmienda 19:4x): los relojes viven en POR_DEFECTO.
     "barrido_intervalo_s": 120,
     "kick_intervalo_s": 300,

@@ -78,10 +78,11 @@ class PendientesProyeccionTest(unittest.TestCase):
         # El barrido calcula los ítems y avisa solo lo nuevo.
         lineas, _flags = inbox.diagnostico(self.root, today=HOY)
         avisos = self.aviso_oportunidades()
-        self.assertEqual(len(avisos), 1, avisos)
-        # La marca de clase es metadato de ruteo: no forma parte del ítem.
-        items = [i.removesuffix(" {clase:decision}")
-                 for i in avisos[0].text.split("):", 1)[1].strip().split(" · ")]
+        self.assertEqual(avisos, [])
+        # AVISOS-SOLO-CON-ACCION: QQ-9 es lanzable y va al PM, no al PO.
+        encargo = next(m for m in inbox.messages(self.root, "PM-a")
+                       if m.text.startswith("[encargo] lanzable:"))
+        items = [encargo.text.removeprefix("[encargo] ").split(" [QQ-9:lanzable]")[0]]
         self.assertTrue(any("QQ-9" in item for item in items), items)
         oportunidades = [ln for ln in lineas if ln.startswith("oportunidad:")]
         self.assertTrue(any("QQ-9" in ln for ln in oportunidades), oportunidades)
@@ -100,11 +101,12 @@ class PendientesProyeccionTest(unittest.TestCase):
         self.ticket("QQ-10", ["scripts/q10.py"])
         lineas, _ = inbox.diagnostico(self.root, today=HOY)
         avisos = self.aviso_oportunidades()
-        self.assertEqual(len(avisos), 1, avisos)
-        # La marca de clase es metadato de ruteo: no forma parte del ítem.
-        items = [i.removesuffix(" {clase:decision}")
-                 for i in avisos[0].text.split("):", 1)[1].strip().split(" · ")]
-        self.assertTrue(any("QQ-10" in item for item in items), items)
+        self.assertEqual(avisos, [])
+        # AVISOS-SOLO-CON-ACCION: QQ-10 es lanzable y va al PM, no al PO.
+        encargo = next(m for m in inbox.messages(self.root, "PM-a")
+                       if m.text.startswith("[encargo]"))
+        self.assertIn("QQ-10", encargo.text)
+        items = [encargo.text.removeprefix("[encargo] ").split(" [QQ-10:lanzable]")[0]]
         antes = self.instantanea()
         salida = pendientes.pendientes(self.root, "PO", today=HOY)
         self.assertEqual(self.instantanea(), antes)

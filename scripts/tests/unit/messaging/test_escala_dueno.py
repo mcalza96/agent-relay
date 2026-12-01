@@ -195,7 +195,7 @@ class EscalaDuenoTest(unittest.TestCase):
         make_db(self.db, [("ses-A", tc_ago(20), 0, 1)])
         self.wakes(*(f"2026-11-19 11:{10 + i:02d} -0300 PM-a woke ses-A for M-1"
                       for i in range(3)))
-        inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base", T0)
+        inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base ¿?", T0)
         lineas, flags = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
         linea = next(l for l in lineas if l.startswith("PM-a:"))
         self.assertIn("bloqueado por PO M-1", linea)
@@ -205,7 +205,7 @@ class EscalaDuenoTest(unittest.TestCase):
     def test_bloqueo_leido_sigue_y_escala_a_claude_pasado_umbral(self):
         # (1) [bloqueo] confirmado (leído) sin respuesta sigue en check y,
         # pasado el umbral que avisa a claude, llega al buzón de claude.
-        inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base", T0)
+        inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base ¿?", T0)
         inbox.ack(self.root, "PO", ["M-1"])  # confirmado: leído, sin responder
         lineas, _ = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
         self.assertTrue(any("bloqueo pendiente: PO M-1 " in l for l in lineas))
@@ -229,7 +229,7 @@ class EscalaDuenoTest(unittest.TestCase):
         make_db(self.db, [("ses-A", tc_ago(20), 0, 1)])
         self.wakes(*(f"2026-11-19 11:{10 + i:02d} -0300 PM-a woke ses-A for M-1"
                       for i in range(3)))
-        inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base", T0)
+        inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base ¿?", T0)
         inbox.send(self.root, "PO", "PO", '[aviso] respondo PO M-1: dale', T0)
         lineas, flags = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
         self.assertEqual([l for l in lineas if "bloqueo pendiente: PO M-1 " in l], [])
@@ -240,9 +240,9 @@ class EscalaDuenoTest(unittest.TestCase):
     def test_escalacion_umbral_60_desde_umbrales(self):
         # El umbral que avisa al técnico sale de umbrales (dp_po_tecnica_min).
         self.assertEqual(inbox.umbrales.POR_DEFECTO["dp_po_tecnica_min"], 60)
-        inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base",
+        inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base ¿?",
                    "2026-11-19 11:00 -0300")  # justo 60 min antes de HOY
-        inbox.send(self.root, "PO", "PM-b", "[bloqueo] otro",
+        inbox.send(self.root, "PO", "PM-b", "[bloqueo] otro ¿?",
                    "2026-11-19 11:01 -0300")  # 59 min: aún no escala
         inbox.diagnostico(self.root, today=HOY, db_path=self.db)
         escalados = [m.text for m in inbox.messages(self.root, "claude")
@@ -253,7 +253,7 @@ class EscalaDuenoTest(unittest.TestCase):
     def test_bloqueo_respondido_en_buzon_del_remitente_con_numero_pelado(self):
         # R4 fix 1: el PO responde M-1 en el buzón del PM (remitente del
         # bloqueo) con el número pelado: ya no está pendiente ni bloquea.
-        inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base", T0)
+        inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base ¿?", T0)
         inbox.send(self.root, "PM-a", "PO", '[aviso] respondo M-1: dale',
                    "2026-11-19 10:05 -0300")
         lineas, flags = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
@@ -266,7 +266,7 @@ class EscalaDuenoTest(unittest.TestCase):
         # CHECK-MISMO-MINUTO: entre buzones t2 >= t1 cuenta como respuesta;
         # un bloqueo respondido en el mismo minuto desde otro buzón no queda
         # pendiente ni escala (a HOY el bloqueo lleva 2 h, sobre el umbral).
-        inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base", T0)
+        inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base ¿?", T0)
         inbox.send(self.root, "PM-a", "PO", '[aviso] respondo M-1: dale', T0)
         lineas, flags = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
         self.assertEqual([l for l in lineas if "bloqueo pendiente:" in l], [])
@@ -294,7 +294,7 @@ class EscalaDuenoTest(unittest.TestCase):
     def test_primera_corrida_sobre_historia_previa_al_corte(self):
         # R4 fix 2: historia previa al corte de arranque (2026-11-19): nada
         # cuenta como pendiente y la primera corrida no escala nada a claude.
-        inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base",
+        inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base ¿?",
                    "2026-11-18 10:00 -0300")
         inbox.send(self.root, "PM-a", "dev-X", "[decisión-dueño] subir el cupo",
                    "2026-11-18 11:00 -0300")
@@ -312,7 +312,7 @@ class EscalaDuenoTest(unittest.TestCase):
         # resumen en total después.
         os.remove(os.path.join(self.root, inbox.ESTADO_CHECK))  # nunca corrido
         for _ in range(3):
-            inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base", T0)
+            inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base ¿?", T0)
         lineas, _ = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
         self.assertEqual([l for l in lineas if "pendiente:" in l], [])
         escalados = [m for m in inbox.messages(self.root, "claude")
@@ -331,7 +331,7 @@ class EscalaDuenoTest(unittest.TestCase):
         # R5 fix 2: lo generado por wake/check (y el resto del sistema) nunca
         # escala: no exige aunque traiga [bloqueo], y no responde aunque cite
         # el par buzón+ID del pendiente real.
-        inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base", T0)
+        inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base ¿?", T0)
         inbox.send(self.root, "PO", "wake",
                    "[bloqueo] PO M-1 sin leer >10min (2026-11-19 10:00 -0300). "
                    "Revisa su sesión o reasigna el mensaje.", T0, clase="tecnico")
@@ -354,7 +354,7 @@ class EscalaDuenoTest(unittest.TestCase):
     def test_resumen_unico_con_lista_y_sin_duplicar(self):
         # R5 fix 3 + OBLIGACION-ABIERTA: los pendientes ajenos al asistente
         # escalan en UN resumen; el que vive en su buzón va por [al-dueño].
-        inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base", T0)
+        inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base ¿?", T0)
         inbox.send(self.root, "PM-b", "PM-a", "[bloqueo] espero la base", T0)
         inbox.send(self.root, "PO", "PM-a", "[decisión-dueño] subir el cupo", T0)
         inbox.diagnostico(self.root, today=HOY, db_path=self.db)

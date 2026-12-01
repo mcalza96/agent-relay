@@ -175,6 +175,16 @@ def _seccion(fn, *args):
         return None
 
 
+def devs(root: str) -> int | None:
+    """Devs vivos ahora: la vista los mide al pintar, no lee el registro."""
+    return _seccion(_devs, root)
+
+
+def suites(root: str) -> int | None:
+    """Suites con turno ahora: la vista las mide al pintar, no lee el registro."""
+    return _seccion(_suites, root)
+
+
 def muestrear(root: str) -> dict:
     """Fila del minuto; un error en una seccion deja sus campos en `null`."""
     fila: dict = {"ts": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -217,16 +227,15 @@ def maquina(reloj=None) -> dict:
 
 
 def texto_ahora(fila: dict, fmt) -> str:
-    """El fragmento `carga …` de AHORA: historia con hora y medida en vivo.
+    """El fragmento `carga …` de AHORA: valor medido o historia con hora.
 
     `fmt` es el formateador del panel: la coma decimal sigue viviendo allí.
+    La fila ya trae el valor elegido al pintar; `hora` solo se conserva cuando
+    ese valor viene del registro de carga.
     """
-    valor = fila["carga_1m"] if fila.get("cubierto") else None
+    valor = fila.get("carga_1m")
     hist = f" (hist {fila['hora']})" if valor is not None and fila.get("hora") else ""
-    vivo = fila.get("en_vivo") or {}
-    en_vivo = (f" · en vivo {fmt(vivo.get('carga_1m'))}"
-               if vivo.get("cubierto") else "")
-    return f"carga {fmt(valor)}{hist}{en_vivo}"
+    return f"carga {fmt(valor)}{hist}"
 
 
 def _marca(root: str) -> str:

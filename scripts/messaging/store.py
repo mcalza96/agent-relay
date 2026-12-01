@@ -239,6 +239,8 @@ def send(root: str, to: str, sender: str, text: str, when: str | None = None,
     ruteo.validar_entrada(root, to, sender, text)  # PM → po: solo lo que pide
     destino_valido.validar(root, to)  # antes de crear el archivo
     text = " ".join(text.split()).replace("|", "\\|")
+    # BLQ-SIN-PREGUNTA: se reclasifica antes de escribir, no se descarta.
+    text = ruteo.reclasificar_entrada(root, to, sender, text)
     if not text:
         raise ValueError("empty message")
     if not (etiqueta := ETIQUETA_RE.match(text)) or etiqueta.group(1) not in ETIQUETAS: raise ValueError("message must start with an allowed label")

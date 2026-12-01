@@ -31,6 +31,12 @@ nothing shows whether the other PM read it.
   | `[listo]`, `[técnica]`, `[aceptación]`, `[oportunidades]` | sí | entregan un resultado que el destinatario debe continuar. |
   | `[aviso]`, `[respuesta]`, `[reporte]` | no | constancia (cerrado, lanzado, corregido). |
 
+  - AVISOS-SOLO-CON-ACCION: cada oportunidad llega a su dueño como `[encargo]` con clave
+    `(hecho, objeto, head)`, no en un `[oportunidades]` al PO. Si el PM no lo lee a tiempo,
+    el ítem escala al PO una sola vez. `[oportunidades]` queda para lo que pide decisión del PO.
+  - Un `[bloqueo]` de PM al PO sin `?` («¿…?» o «dime cuál») se entrega igual, pero como
+    `[aviso] reclasificado: sin pregunta`: no pide respuesta y no cuenta como obligación.
+
   - Un `[aviso]` con imperativo en las primeras palabras (`haz`, `avanza`, `pide`, `corrige`,
     `lanza`, `revisa`, `cierra`) **sí despierta**: la skill ya dice que se trata como encargo.
     Si pides acción, etiqueta `[encargo]` directamente.

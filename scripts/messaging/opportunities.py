@@ -132,32 +132,78 @@ def _previo_vigilancia(estado: dict) -> dict:
 def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado: dict,
                    filas: list, previo: dict, lanz: list[dict] | None = None,
                    cupo: tuple[str, str] = ("", "")) -> tuple[list[str], list[str]]:
-    """Aviso de oportunidades: cálculo compartido y solo lo nuevo por buzón."""
+    """Cada ítem va a quien debe actuar; al PO solo lo que no tiene dueño.
+
+    La clave de EVENTOS-ESPERA-B es `(hecho, objeto, head, buzón)`: un solo
+    mensaje por hecho. Si el `[encargo]` sigue sin leer pasado
+    `aviso_pm_sin_leer_min`, el PO recibe el ítem una vez como
+    `oportunidad-escalada`, con la misma clave. Sin PM resoluble, y los ítems
+    que piden decisión del PO, siguen con `[oportunidades]` de siempre.
+    """
     from pendientes import oportunidades_items, oportunidades_lineas
-    items, quietas, flags_q = oportunidades_items(
-        root, gestion, today, filas, previo, lanz, corte_arranque(estado, today), db, estado)
+
+    def ya_enviado(clase, objeto, head):
+        try:
+            return ruteo.hecho_enviado(root, clase, objeto, head)
+        except Exception:
+            return False  # fail-open: si el índice no se lee, se emite
+
+    items, quietas, flags_q, rutas = oportunidades_items(
+        root, gestion, today, filas, previo, lanz, corte_arranque(estado, today),
+        db, estado, ya_enviado=ya_enviado)
     for texto, clave, pm in quietas:  # el aviso va al PM de la línea, no al PO
         sha = re.search(r"entrega ([0-9a-f]{12}) sin integrar", texto)
         clave += f":{sha.group(1) if sha else 'vacía'}"  # M-775: otra entrega, otro atasco
         if not any(clave in m.text for m in store.messages(root, pm)):
             ruteo.enviar(root, "tecnico", "check", f"[encargo] {texto} [{clave}]", pm=pm)
-    lineas = oportunidades_lineas(items, quietas)
+
+    buzon_po = roles.po(root)
+    umbral = float(umbrales.leer(root).get("aviso_pm_sin_leer_min", 30))
     flags: list[str] = list(flags_q)
+    po_items: list[tuple[str, str]] = []
+    for (texto, clave), ruta in zip(items, rutas):
+        pm = ruta.get("pm") or ""
+        objeto, head = ruta.get("objeto") or clave, ruta.get("head") or ""
+        if ruta.get("categoria") == "po" or not roles.es_buzon_gestionado(pm, root):
+            po_items.append((texto, clave))  # sin dueño: sigue al PO como hoy
+            continue
+        marca = f"[{clave}:{head}]"
+        ruteo.enviar(root, "tecnico", "check", f"[encargo] {texto} {marca}",
+                     pm=pm, hecho="oportunidad", objeto=objeto, head=head)
+        for m in store.messages(root, pm):
+            if not m.unread or not m.text.startswith("[encargo]") or marca not in m.text:
+                continue
+            edad = _minutos(m.sent, today)
+            if edad is None or edad >= umbral:
+                ruteo.enviar(root, "decision", "check",
+                             f"[encargo] oportunidad escalada: {texto} {marca}",
+                             hecho="oportunidad-escalada", objeto=objeto, head=head)
+                flags.append(f"PO: oportunidad escalada {clave}")
+
+    if cupo[1]:
+        por_pm = {item.get("ticket"): item.get("pm") for item in (lanz or [])}
+        for ticket in str(cupo[1]).split("|"):
+            pm = por_pm.get(ticket) or ""
+            if not roles.es_buzon_gestionado(pm, root):
+                po_items.append((f"cupo ocioso: {ticket}", f"cupo:{ticket}"))
+                continue
+            # «ocioso» y «lanzable» son dos hechos: cada uno conserva su fila.
+            ruteo.enviar(root, "tecnico", "check",
+                         f"[encargo] cupo ocioso: {ticket} [{ticket}:ocioso]",
+                         pm=pm, hecho="oportunidad-ociosa", objeto=ticket, head="ocioso")
+
+    lineas = oportunidades_lineas(items, quietas)
     opo = estado.setdefault("oportunidades", {})
     if not isinstance(opo, dict):
         opo = estado["oportunidades"] = {}
     avisados = estado.setdefault("avisados", {})
     if not isinstance(avisados, dict):
         avisados = estado["avisados"] = {}
-    buzon_po = roles.po(root)
-    claves = [f"opo:{c}" for _, c in items] + ([f"cupo:{cupo[1]}"] if cupo[1] else [])
+    claves = [f"opo:{c}" for _, c in po_items]
     nuevas = set(items_nuevos(avisados, f"oportunidades:{buzon_po}", claves))
-    nuevos = [(t, e) for t, e in items if f"opo:{e}" in nuevas]
-    cupo_nuevo = bool(cupo[1] and f"cupo:{cupo[1]}" in nuevas)
-    if nuevos or cupo_nuevo:
+    nuevos = [(t, e) for t, e in po_items if f"opo:{e}" in nuevas]
+    if nuevos:
         detalle = " · ".join(t for t, _ in nuevos)
-        if cupo_nuevo:
-            detalle += (" · " if detalle else "") + f"cupo ocioso: {cupo[0]}"
         ruteo.enviar(root, "decision", "check", f"[oportunidades] ({len(nuevos)}): {detalle}")
         flags.append(f"PO: [oportunidades] {len(nuevos)} items "
                      f"({', '.join(e for _, e in nuevos)})")

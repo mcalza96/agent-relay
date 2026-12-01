@@ -392,8 +392,9 @@ def _enjambre(root: str, gestion: str, today: datetime.datetime, db=None, estado
 def _cupo_ocioso(root: str, gestion: str, today: datetime.datetime, estado: dict,
                  lanz: list[dict], filas: list[tuple[str, str, list[str]]]
                  ) -> tuple[list[str], str, str]:
-    """Sección de cupo del aviso único (`motivo` None, quietud > umbral): no envía
-    mensaje propio, viaja en `[oportunidades]` con firma de tickets estable."""
+    """Sección de cupo del aviso único (`motivo` None, quietud > umbral): calcula
+    la firma estable de tickets; el aviso (`_oportunidades`) lo envía a cada PM
+    con `hecho="oportunidad"` y `head="ocioso"`, no en un `[oportunidades]`."""
     u = umbrales.leer(root)
     celdas_por_ticket = {t: c for _, t, c in filas}
     quietos = []
