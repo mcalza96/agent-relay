@@ -206,8 +206,8 @@ def _resolver_workers(valor: str) -> int:
     if valor == "auto":
         try:
             raiz = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-            hecho = subprocess.run([sys.executable, os.path.join(raiz, "scripts", "carga.py"), "workers"],
-                                   cwd=os.getcwd(), capture_output=True, text=True, timeout=15)
+            hecho = subprocess.run([sys.executable, "-m", "launcher.load", "workers"],
+                                   cwd=os.path.join(raiz, "scripts"), capture_output=True, text=True, timeout=15)
             numero = int(hecho.stdout.strip())
         except (OSError, ValueError, subprocess.SubprocessError):
             numero = min(4, os.cpu_count() or 1)

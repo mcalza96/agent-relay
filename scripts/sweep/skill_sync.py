@@ -521,7 +521,7 @@ def verificar(git=None, skill: str | None = None, enviar=None, buzones=None,
             salida["resultado"] = "avanzó %s" % nuevo[:12]
         _avisar_actualizada(enviar, buzones, raiz_buzon, _git, skill,
                             foto["head"], nuevo)
-        argv = [sys.executable, os.path.join(skill, "scripts", "proyectos.py"),
+        argv = [sys.executable, os.path.join(skill, "scripts", "relay.py"), "proyectos",
                 "reconciliar"]
         try:
             reconciliar(argv)
