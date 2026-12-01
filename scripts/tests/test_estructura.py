@@ -70,6 +70,7 @@ INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    ("observe", "metricas"),  # METRICAS-SINCERAS: módulo propio del ticket
                    ("sweep", "lineas_vivas"),  # RELOJ-SIN-REPOSO R7: línea viva y clave estable
                     ("gate", "lanes"),  # GATE-CARRIL-ENTREGA: módulo nuevo (M-2167, inglés)
+                    ("board", "brake_state"),  # REGISTRO-FRENO-CON-SALIDA: veredicto único del freno
                     ("worktree", "branch_guard"),  # WORKTREE-RAMA-AJENA: guarda nueva (M-2124)
                     ("worktree", "prune_orphans"),  # WORKTREE-RAMA-AJENA: mantención (M-2124)
                    ("worktree", "prefirma"),  # PREFIRMA-MECANICA: módulo nuevo
