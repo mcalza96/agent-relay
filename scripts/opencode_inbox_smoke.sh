@@ -7,7 +7,7 @@ SKILL=$(cd "$(dirname "$0")/.." && pwd)
 DIR=$(mktemp -d)
 trap 'rm -rf "$DIR"' EXIT
 mkdir -p "$DIR/.opencode/plugin"
-python3 "$SKILL/scripts/install.py" "$DIR"
+python3 "$SKILL/scripts/relay.py" install "$DIR"
 export SCRUM_SKILL="$SKILL"
 (cd "$DIR" && git init -q)
 # the injected line names the mailbox, not the text: the mailbox name is the keyword.

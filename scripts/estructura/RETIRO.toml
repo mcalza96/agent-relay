@@ -226,12 +226,12 @@ regla = "D6"
 motivo = "D6 revisado en este ticket: se conserva hasta que RETIRO-UNICO aplique el retiro"
 
 [[revisado]]
-archivo = "scripts/inbox.py"
+archivo = "scripts/relay.py"
 regla = "D2"
 motivo = "D2 revisado en este ticket: se conserva hasta que RETIRO-UNICO aplique el retiro"
 
 [[revisado]]
-archivo = "scripts/inbox.py"
+archivo = "scripts/relay.py"
 regla = "D5"
 motivo = "D5 revisado en este ticket: se conserva hasta que RETIRO-UNICO aplique el retiro"
 
@@ -1061,7 +1061,7 @@ forma = "conservar"
 motivo = "literal de producción revisado: se conserva; RETIRO-UNICO decide su reescritura al aplicar el retiro"
 
 [[literal]]
-archivo = "scripts/inbox.py"
+archivo = "scripts/relay.py"
 literal = "barrido.py"
 forma = "conservar"
 motivo = "literal de producción revisado: se conserva; RETIRO-UNICO decide su reescritura al aplicar el retiro"
@@ -1223,7 +1223,7 @@ motivo = "comando relay status marcar: relay es entrada fija"
 [[revisado]]
 archivo = "scripts/tests/integration/cli/test_dist_modo.py"
 regla = "D2"
-motivo = "fixture escribe scripts/inbox.py, entrada fija del checkout ajeno"
+motivo = "fixture escribe scripts/relay.py inbox, entrada fija del checkout ajeno"
 
 [[revisado]]
 archivo = "scripts/tests/integration/observe/test_dream_observa.py"
@@ -1233,7 +1233,7 @@ motivo = "registro histórico de comandos: inbox.py es entrada fija"
 [[revisado]]
 archivo = "scripts/tests/test_autorizacion_tipada.py"
 regla = "D2"
-motivo = "mensaje de prueba que cita scripts/inbox.py, entrada fija"
+motivo = "mensaje de prueba que cita scripts/relay.py inbox, entrada fija"
 
 [[revisado]]
 archivo = "scripts/tests/test_dev_sin_tablero.py"

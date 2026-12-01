@@ -51,7 +51,7 @@ class RojoCargaLegitimaTest(unittest.TestCase):
         # El falso positivo medido en el ticket: modificar gestion.py no agrega
         # `no_existe`, así que el import roto no puede ser rojo legítimo.
         mensaje = "ImportError: cannot import name 'no_existe' from 'gestion'"
-        res, _ = self._clasificar(mensaje, "M\tscripts/gestion.py\n",
+        res, _ = self._clasificar(mensaje, "M\tscripts/relay.py gestion\n",
                                   "def gestion(): pass\n", "def gestion(): pass\ndef otra(): pass\n")
         self.assertEqual(res, [])
 

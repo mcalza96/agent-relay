@@ -1,4 +1,4 @@
-// Generado por scrum-kanban-agents/scripts/install.py. Lógica en la skill.
+// Generado por relay install. Lógica en la skill.
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";

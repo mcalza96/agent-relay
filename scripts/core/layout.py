@@ -27,12 +27,14 @@ LAYERS: dict[str, int] = {
     "dist": 4,
 }
 
-# Las dos entradas fijas de la raíz (DUDAS 4 y 4b): mueven su código pero su
-# archivo de raíz queda; por eso no cuentan como reexporte.
-LAUNCHERS: tuple[str, ...] = ("relay", "install")
+# ESTRUCTURA-ENTRADA-UNICA: `relay.py` es el único `.py` en la raíz de `scripts/`.
+# `install` dejó de ser entrada fija: es el subcomando `relay install`.
+LAUNCHERS: tuple[str, ...] = ("relay",)
 
-# Los stubs `PY_ENTRY` de proyectos de usuario y el modo auto-hospedado de
-# `dist/install.py`. Quedan fijos (duda 2): migrar `PY_ENTRY` es otro ticket.
+# Los cuatro nombres siguen siendo los stubs que `install` escribe en los
+# proyectos de usuario (la skill instalada se actualiza aparte, tras el merge).
+# En el repo de la skill ya NO hay archivos de raíz con esos nombres: son
+# subcomandos de `relay`, declarados en MODULES como cualquier otro módulo.
 ENTRADAS: tuple[str, ...] = ("inbox", "focus", "archivar", "gestion")
 
 MODULES: dict[str, tuple[str, str]] = {

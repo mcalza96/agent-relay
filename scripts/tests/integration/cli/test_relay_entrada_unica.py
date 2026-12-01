@@ -40,7 +40,7 @@ import arbol_real  # noqa: E402
 import cli.relay as relay  # noqa: E402
 from core import turn  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
 from core.bridge import destino_de, es_puente  # noqa: E402
-from core.paths import ruta_vieja, script  # noqa: E402 -- fuente real del módulo movido
+from core.paths import fuente, ruta_vieja, script  # noqa: E402 -- fuente real del módulo movido
 
 # Candado global: mira toda la suite o todo el árbol; el gate incremental lo corre siempre.
 CANDADO_GLOBAL = True
@@ -99,9 +99,9 @@ def con_main_resuelto(path: Path) -> bool:
     return _declara_main(texto)
 
 
-def sale(*argv: str, timeout: int = 120) -> tuple:
+def sale(*argv: str, timeout: int = 120, entorno=None) -> tuple:
     r = subprocess.run([sys.executable, *argv], capture_output=True,
-                       text=True, timeout=timeout)
+                       text=True, timeout=timeout, env=entorno)
     return r.returncode, r.stdout, r.stderr
 
 
@@ -131,8 +131,13 @@ def llama_en_proceso(func, args, programa: str = "relay") -> tuple:
 
 
 def directo_en_proceso(mod: str) -> int:
-    """rc de mod.py --help en proceso (equivale al bloque __main__: M-229)."""
-    return llama_en_proceso(importlib.import_module(mod).main, ["--help"],
+    """rc de la fuente real de `mod` con --help (equivale a su __main__: M-229).
+
+    ESTRUCTURA-ENTRADA-UNICA: la raíz ya no tiene un `.py` por comando, así que
+    se importa el destino declarado en `core.layout`, nunca un archivo borrado.
+    """
+    nombre = turn._nombre_despacho(mod)
+    return llama_en_proceso(importlib.import_module(nombre).main, ["--help"],
                             programa=f"{mod}.py")[0]
 
 
@@ -213,11 +218,12 @@ class EntradaUnicaTest(unittest.TestCase):
         # test_argumentos_llegan_al_modulo; la paridad que se candadea es la
         # delegación al main() del módulo, idéntica en ambos caminos.
         import sweep.skill_sync as skill_al_dia
-        mods = sorted(p.stem for p in arbol_real.archivos("scripts/*.py")
-                      if p.name != "relay.py" and con_main_resuelto(p))
+        mods = sorted(turn.modulos())
         self.assertIn("inbox", mods)
         original = skill_al_dia.verificar
         skill_al_dia.verificar = lambda *a, **k: None
+        registro = relay.exigir_registro
+        relay.exigir_registro = lambda *a, **k: None
         try:
             for mod in mods:
                 with self.subTest(modulo=mod):
@@ -227,6 +233,7 @@ class EntradaUnicaTest(unittest.TestCase):
                                      f"relay {mod} --help sale {por_relay}, directo {directo}")
         finally:
             skill_al_dia.verificar = original
+            relay.exigir_registro = registro
 
     def test_librerias_sin_main_no_expuestas(self):
         # En proceso vía la entrada real (relay.main): argparse rechaza el
@@ -259,14 +266,13 @@ class EntradaUnicaTest(unittest.TestCase):
         # M-229: dream pasaba sys.argv entero y 'relay dream <cmd>' imprimía
         # el uso. Todo módulo despachable por relay declara la convención en
         # su bloque __main__: main(sys.argv[1:]) o main().
-        mods = sorted(p.stem for p in arbol_real.archivos("scripts/*.py")
-                      if p.name != "relay.py" and con_main_resuelto(p))
+        mods = sorted(turn.modulos())
         self.assertIn("dream", mods)
         for mod in mods:
             with self.subTest(modulo=mod):
                 self.assertTrue(
-                    bloque_main_compatible(SCRIPTS / f"{mod}.py"),
-                    f"{mod}.py: su __main__ no llama main(sys.argv[1:]) ni main()")
+                    bloque_main_compatible(fuente(mod)),
+                    f"{mod}: su __main__ no llama main(sys.argv[1:]) ni main()")
 
     def test_argumentos_llegan_al_modulo(self):
         # M-229: 'invocable' solo probaba --help. Con un subcomando real los
@@ -277,9 +283,14 @@ class EntradaUnicaTest(unittest.TestCase):
         # proceso.
         with tempfile.TemporaryDirectory() as tmp:
             ausente = str(Path(tmp) / "no-existe")
-            directo = sale(str(ruta_vieja("dream")), "umbrales", ausente)
+            # La fuente real ya no está en la raíz: se ejecuta como módulo con
+            # `scripts` en el path, igual que hace relay al importarla.
+            entorno = {**os.environ, "PYTHONPATH": str(SCRIPTS)}
+            modulo = fuente("dream").relative_to(SCRIPTS).with_suffix("")
+            directo = sale("-m", ".".join(modulo.parts), "umbrales", ausente,
+                           entorno=entorno)
             por_relay = sale(str(SCRIPTS / "cli/relay.py"), "dream", "umbrales",
-                             ausente)
+                             ausente, entorno=entorno)
         self.assertEqual(por_relay, directo, "salida relay dream umbrales")
 
     @lento('hereda salta_en_rapido de la clase; sin git ni subprocess reales')

@@ -28,7 +28,7 @@ BLOQ = "\n".join([
     '2026-11-18T14:54:00.565Z ses_a "grep -rn x scripts 2>&1" segundo-plano',
     '2026-11-18T15:14:15.953Z ses_a "ls inbox" segundo-plano',
     '2026-11-18T15:34:23.891Z ses_b "sleep 20; echo" sleep-umbral sleep 20 > 5',
-    '2026-11-19T02:53:00.169Z ses_a "python3 scripts/inbox.py read inbox/ PM-x" segundo-plano',
+    '2026-11-19T02:53:00.169Z ses_a "python3 scripts/relay.py inbox read inbox/ PM-x" segundo-plano',
     '2026-11-19T10:00:00.000Z ses_c "kill 123 2>/dev/null" kill-ajeno pid 123',
     "linea rota sin comillas",
 ]) + "\n"

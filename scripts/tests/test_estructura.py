@@ -283,7 +283,7 @@ def _chequear_movimientos(scripts: Path) -> None:
             f"{paquete}: paquete a medio mover; movidas {movidas}, esperadas {claves}")
         for clave in claves:
             puente = _vieja(scripts, clave)
-            if clave in LAUNCHERS or clave in ENTRADAS:
+            if clave in LAUNCHERS:
                 assert puente.is_file() and es_puente(puente.read_text(encoding="utf-8")), (
                     f"{puente}: entrada fija sin puente")
             else:
@@ -302,7 +302,9 @@ class RaizCerrada(unittest.TestCase):
         permitidos = {c for c in MODULES if "." not in c} | {"capas"}
         actuales = {p.stem for p in SCRIPTS.glob("*.py")}
         self.assertLessEqual(actuales, permitidos)
-        self.assertLessEqual(set(LAUNCHERS) | set(ENTRADAS), actuales)
+        # ESTRUCTURA-ENTRADA-UNICA: solo `relay.py` vive en la raíz. Los otros
+        # nombres de ENTRADAS son stubs que install escribe en proyectos ajenos.
+        self.assertLessEqual(set(LAUNCHERS), actuales)
 
 
 class NombresEnIngles(unittest.TestCase):
@@ -878,7 +880,7 @@ class Entradas(unittest.TestCase):
         re.compile(r"python3?\s+[^\n]*?scripts/([A-Za-z_][A-Za-z0-9_]*)\.py\s+([A-Za-z_][A-Za-z0-9_-]*|<[^>]+>|\[[^\]]+\])"),
         re.compile(r"`scripts/([A-Za-z_][A-Za-z0-9_]*)\.py\s+([A-Za-z_][A-Za-z0-9_-]*|<[^>]+>)"),
     )
-    FIJAS = frozenset({"relay", "install"})
+    FIJAS = frozenset({"relay"})
 
     def _versionados(self):
         # Sin subproceso: el árbol de trabajo del gate está limpio, así que
@@ -906,8 +908,8 @@ class Entradas(unittest.TestCase):
         # Control positivo: el candado no está vacío.
         for patron in self.PATRONES:
             self.assertIsNotNone(patron.search(
-                "python3 scripts/inbox.py send x" if patron is self.PATRONES[0]
-                else "`scripts/inbox.py send x`"))
+                "python3 scripts/procesos.py list x" if patron is self.PATRONES[0]
+                else "`scripts/procesos.py list x`"))
         vistos = []
         for relativo in self._versionados():
             texto = self._texto_versionado(relativo)

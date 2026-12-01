@@ -20,6 +20,7 @@ from worktree_fixture import lento
 from pathlib import Path
 
 from worktree import delivery as dw_entrega; from worktree import state as dw_nucleo
+from core.paths import fuente  # noqa: E402 -- la fuente ya vive en su paquete, no en la raíz
 import install
 
 REPO_SCRIPTS = Path(__file__).resolve().parents[3]
@@ -38,8 +39,8 @@ class ModoAutoHospedadoTest(unittest.TestCase):
         self.fake_skill = self.base / "skill"
         (self.fake_skill / "scripts").mkdir(parents=True)
         for name in install.MODULOS_FUENTE:
-            fuente = (REPO_SCRIPTS / f"{name}.py").read_text(encoding="utf-8")
-            (self.fake_skill / "scripts" / f"{name}.py").write_text(fuente, encoding="utf-8")
+            texto = Path(fuente(name)).read_text(encoding="utf-8")
+            (self.fake_skill / "scripts" / f"{name}.py").write_text(texto, encoding="utf-8")
         self._old_skill = os.environ.get("SCRUM_SKILL")
         self._old_self = os.environ.get("SCRUM_SELF_HOSTED")
         os.environ["SCRUM_SKILL"] = str(self.fake_skill)
@@ -159,7 +160,7 @@ class ModoAutoHospedadoTest(unittest.TestCase):
         """CHECKOUT-NO-EXIGIDO: main avanzó por un merge externo (GitHub) y la
         skill ya está en origin/main, pero el checkout principal no se
         sincronizó. Rojo sin el fix: «instala las entradas canónicas antes de
-        lanzar: scripts/archivar.py» (ROLES-CONFIG y PANEL-TABLA, 2026-11-26)."""
+        lanzar: scripts/relay.py archivar» (ROLES-CONFIG y PANEL-TABLA, 2026-11-26)."""
         self.init_repo(auto=False, fuentes=True)
         self.autorizar(self.project)
         # El checkout trae el archivar.py de antes del merge; skill = origin/main.
@@ -194,25 +195,25 @@ class ModoAutoHospedadoTest(unittest.TestCase):
         contrabando = {"auto_hospedado": True, "self-hosted": "true"}
         self.assertFalse(install.modo_auto_hospedado(str(self.project)))
         # Stub ausente en la base: el árbol de trabajo lo trae, origin/main no.
-        self.corre_git("rm", "-q", "scripts/core/config.py")
+        self.corre_git("rm", "-q", ".opencode/plugin/inbox.js")
         self.corre_git("commit", "-qm", "Fixture sin stub")
         self.corre_git("push", "-q", "origin", "main")
-        (self.project / "scripts" / "gestion.py").write_text(
-            install.entries()["scripts/gestion.py"], encoding="utf-8")
+        (self.project / ".opencode/plugin/inbox.js").write_text(
+            install.entries()[".opencode/plugin/inbox.js"], encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "commiteada en main"):
             dw_entrega.prepare(str(self.root), self.entry(**contrabando))
         self.assert_sin_worktree("T-1--PM-test--001")
         # Stub restaurado en la base y luego alterado: también se rechaza.
-        self.corre_git("add", "scripts/core/config.py")
+        self.corre_git("add", ".opencode/plugin/inbox.js")
         self.corre_git("commit", "-qm", "Restaura stub")
         self.corre_git("push", "-q", "origin", "main")
-        with open(self.project / "scripts" / "gestion.py", "a", encoding="utf-8") as f:
+        with open(self.project / ".opencode/plugin/inbox.js", "a", encoding="utf-8") as f:
             f.write("\n# toqueteo local\n")
-        self.corre_git("add", "scripts/core/config.py")
+        self.corre_git("add", ".opencode/plugin/inbox.js")
         self.corre_git("commit", "-qm", "Fixture con stub alterado")
         self.corre_git("push", "-q", "origin", "main")
-        (self.project / "scripts" / "gestion.py").write_text(
-            install.entries()["scripts/gestion.py"], encoding="utf-8")
+        (self.project / ".opencode/plugin/inbox.js").write_text(
+            install.entries()[".opencode/plugin/inbox.js"], encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "commiteada en main"):
             dw_entrega.prepare(str(self.root), self.entry("T-2--PM-test--002", **contrabando))
         self.assert_sin_worktree("T-2--PM-test--002")
@@ -264,11 +265,11 @@ class ModoAutoHospedadoTest(unittest.TestCase):
         # se rechaza por la validación de stubs, no entra al modo auto-hospedado.
         os.environ["SCRUM_SELF_HOSTED"] = "true"
         self.init_repo(auto=False, fuentes=False)
-        self.corre_git("rm", "-q", "scripts/core/config.py")
+        self.corre_git("rm", "-q", ".opencode/plugin/inbox.js")
         self.corre_git("commit", "-qm", "Fixture sin stub")
         self.corre_git("push", "-q", "origin", "main")
-        (self.project / "scripts" / "gestion.py").write_text(
-            install.entries()["scripts/gestion.py"], encoding="utf-8")
+        (self.project / ".opencode/plugin/inbox.js").write_text(
+            install.entries()[".opencode/plugin/inbox.js"], encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "commiteada en main"):
             dw_entrega.prepare(str(self.root), self.entry())
         self.assert_sin_worktree("T-1--PM-test--001")

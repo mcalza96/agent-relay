@@ -16,8 +16,8 @@ from worktree import preview as _preview
 from worktree import register as _registro
 # Puente para lectores en tiempo de ejecución que no se tocan en este corte:
 # adapters/opencode/lanzar.py (prepare, metadata, lane, SOLO_LECTURA,
-# close_sin_merge_command), scripts/inbox.py (pm_line, line),
-# scripts/gestion.py y scripts/stale_worktrees.py (metadata).
+# close_sin_merge_command), scripts/relay.py inbox (pm_line, line),
+# scripts/relay.py gestion y scripts/stale_worktrees.py (metadata).
 # No son superficie para tests: test_corte_dw.py prohíbe parchear dev_worktree.
 from worktree.delivery import prepare  # noqa: F401
 from worktree.lines import pm_line  # noqa: F401

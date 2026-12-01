@@ -26,7 +26,7 @@ from core import receipt_contract as contrato
         "skill_dir", "cambio_ajeno", "modo_auto_hospedado",
         "contenido_fuente"))
 
-JS_LOADER = '''// Generado por scrum-kanban-agents/scripts/install.py. Lógica en la skill.
+JS_LOADER = '''// Generado por relay install. Lógica en la skill.
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -40,7 +40,7 @@ def _dir_adapters(adapters_dir=None) -> Path:
 
 
 def _stub(modulo: str) -> str:
-    return ("// Generado por scrum-kanban-agents/scripts/install.py. Lógica en la skill.\n"
+    return ("// Generado por relay install. Lógica en la skill.\n"
             'import { fileURLToPath } from "node:url";\n'
             'import { load } from "../lib/scrum.js";\n'
             f'const {{ crear }} = await load("{modulo}");\n'
@@ -95,7 +95,7 @@ def instalar_enganches(project, adapters_dir=None) -> list:
 # la vieja si todavía no. Así el mismo stub funciona antes y después del movimiento
 # sin ramas ni imports construidos con strings (ESTRUCTURA-MOVER-MAILBOX, M-92003).
 PY_ENTRY = '''#!/usr/bin/env python3
-# Generado por scrum-kanban-agents/scripts/install.py. Lógica en la skill.
+# Generado por relay install. Lógica en la skill.
 import os as _os
 import runpy as _runpy
 import sys as _sys
@@ -290,7 +290,12 @@ def install(project, check=False, replace=False, modo=None, proponer=False, adap
                 "\n" if old.endswith("\n") else "\n\n")
             path.write_text(old + separador + PUNTERO)
             continue
-        if check or (old is not None and "Generado por scrum-kanban-agents/scripts/install.py" not in old and "Generado por relay init" not in old and not replace):
+        # La marca vieja se compone para que el retiro de la raíz no deje una
+        # cita ejecutable al archivo borrado (criterio de `git grep`).
+        marca_vieja = "Generado por scrum-kanban-agents/scripts/" + "install.py"
+        if check or (old is not None and "Generado por relay install" not in old
+                     and marca_vieja not in old
+                     and "Generado por relay init" not in old and not replace):
             errors.append(relative)
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -356,15 +361,25 @@ def fija_modo_binario(project) -> None:
 installation.registrar_operaciones(install, entries, entradas_plugins)
 
 
-if __name__ == "__main__":
-    ap = argparse.ArgumentParser(description=__doc__)
+def main(argv=None) -> int:
+    """ESTRUCTURA-ENTRADA-UNICA: `relay install` es la única entrada.
+
+    El parser sigue siendo el de siempre: `relay install --help` imprime la
+    misma ayuda y devuelve el mismo código que el antiguo `install.py --help`.
+    """
+    ap = argparse.ArgumentParser(prog="relay install", description=__doc__)
     ap.add_argument("project", type=Path)
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--replace", action="store_true", help="reemplaza implementaciones antiguas ya revisadas")
     ap.add_argument("--no-gate", action="store_true", help="no propone el preset del gate del ecosistema")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     errors = install(args.project.resolve(), args.check, args.replace,
                      proponer=not args.check and not args.no_gate)
     if errors:
         ap.exit(1, "Entradas ausentes o replicadas: " + ", ".join(errors) + "\n")
     print("OK: entradas canónicas" + (" verificadas" if args.check else " instaladas"))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

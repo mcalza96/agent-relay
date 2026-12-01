@@ -106,8 +106,16 @@ export function enforcePmSession(root, event, binario = "") {
 export function isMensajeConDolarExpandido(cmd) {
   const linea = cmd.split("<<")[0];
   if (!shellSegments(linea).some(words => {
-    const i = words.findIndex(word => basename(word) === "inbox.py");
-    return i >= 0 && ["send", "reply"].includes(words[i + 1]);
+    const i = words.findIndex(word => {
+      const base = basename(word);
+      return base === "inbox.py" || base === "relay.py" || base === "relay";
+    });
+    if (i < 0) return false;
+    const base = basename(words[i]);
+    if (base === "inbox.py") return ["send", "reply"].includes(words[i + 1]);
+    // ESTRUCTURA-ENTRADA-UNICA: `relay[.py] inbox send|reply` manda lo mismo
+    // que el antiguo `inbox.py send|reply`; el guard aplica la misma regla.
+    return words[i + 1] === "inbox" && ["send", "reply"].includes(words[i + 2]);
   })) return false;
   let quote = null;
   for (let i = 0; i < linea.length; i++) {
@@ -126,7 +134,7 @@ export function enforceMensajeBuzon(root, event) {
   const command = event.input?.command || "";
   if (!isMensajeConDolarExpandido(command)) return;
   logBloqueo(root, event.sessionID || "unknown", command, "mensaje-dolar");
-  throw new Error("bloqueado: mensaje-dolar. El shell reemplaza $0..$9 antes de que inbox.py vea el " +
+  throw new Error("bloqueado: mensaje-dolar. El shell reemplaza $0..$9 antes de que `relay inbox` vea el " +
     "mensaje («US$0,40» llegaba como «US/bin/zsh,40»). Pon el mensaje entre comillas simples " +
     "('US$0,40') o escapa el signo (\\$).");
 }
@@ -490,7 +498,7 @@ export function enforceSesionRelevada(root, event, projectDir) {
   logBloqueo(root, sessionID, etiqueta, "sesion-relevada", m[1]);
   throw new Error(`bloqueado: sesion-relevada (${m[1]}). Esta sesión fue reemplazada: ` +
     `la vigente para ${m[1]} es ${m[2]}. Cierra esta sesión y sigue en la vigente. ` +
-    `La lectura sigue permitida (\`inbox.py read <inbox> ${m[1]}\`) para explicar qué pasó; ` +
+    `La lectura sigue permitida (\`relay inbox read <inbox> ${m[1]}\`) para explicar qué pasó; ` +
     `lo que muta estado (send/ack/lanzar/registrar, wake --pm que registra, ` +
     `dev_worktree que muta, git push, escrituras en gestión) está bloqueado.`);
 }

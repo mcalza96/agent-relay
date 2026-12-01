@@ -56,10 +56,8 @@ class CliBaseline(unittest.TestCase):
     def test_codigos_de_help_no_cambian(self):
         for comando, esperado in sorted(self.linea.items()):
             with self.subTest(comando=comando):
-                if comando == "install":
-                    argv = [sys.executable, "scripts/install.py", "--help"]
-                else:
-                    argv = [sys.executable, "scripts/relay.py", comando, "--help"]
+                # ESTRUCTURA-ENTRADA-UNICA: también `install` entra por relay.
+                argv = [sys.executable, "scripts/relay.py", comando, "--help"]
                 self.assertEqual(_codigo(argv, self.entorno), esperado, " ".join(argv))
 
 

@@ -140,7 +140,14 @@ class MotorReciboUnicoTest(unittest.TestCase):
     def test_recibo_temprano_no_es_terminal(self):
         pid = self.encolar()
         transicion.transicionar(str(self.root), pid, "lanzado")
-        self.assertEqual(wake_nucleo.estado_pedido(self.entrada(pid), str(self.root)), "vivo")
+        # La vida de `lanzado` con sesión la decide el puerto: sin doble, el
+        # fixture no tiene harness y el pedido se vería `sin_entrega`. El test
+        # fija la regla con el doble, igual que el resto de la suite.
+        entrada = self.entrada(pid)
+        puerto = mock.Mock()
+        puerto.activas.return_value = [entrada]
+        self.assertEqual(
+            wake_nucleo.estado_pedido(entrada, str(self.root), puerto=puerto), "vivo")
 
     def test_estado_lee_solo_el_recibo(self):
         pid = self.encolar()
