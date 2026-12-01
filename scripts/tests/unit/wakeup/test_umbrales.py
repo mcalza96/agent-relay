@@ -70,6 +70,9 @@ ESPERADOS = {
     "idle_s": 1200, "stale_s": 43200,
     "recent_ms": 1800000, "job_tope_ms": 1800000,
     "inactividad_min": 60, "bloqueo_stale_min": 10,
+    # DEV-DETENIDO-DESPIERTA: clave nueva, mismo valor que el default histórico
+    # que fija el ticket; sin reemplazos, solo se agrega al candado literal.
+    "detenido_min": 30,
     "pausa_idle_s": 300, "pausa_alerta_s": 900,
     "gracia_cierre_min": 30, "activos_min": 10,
     "pt_fallos_max": 0, "pt_test_max_s": 10,
@@ -82,7 +85,11 @@ ESPERADOS = {
     "dp_atasco_min": 15, "dp_atasco_wakes": 3, "dp_tope_reenvios": 5,
     "dp_aviso_max_mensajes": 10, "dp_aviso_max_chars": 8000,
     "pm_compactar_tokens": 120_000,
+    # PM-SESION-ROTA (M-2330): R11 agrego la clave a POR_DEFECTO; ningun
+    # historico cambia, solo se refleja aqui.
+    "pm_rotar_tokens": 150_000_000,
     "al_dueno_min": 10,
+    "main_rojo_min": 10,
     "dp_turno_sin_tokens_s": 300,
     "po_espera_min": 10,
     "cupo_ocioso_min": 10,

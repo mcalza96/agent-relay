@@ -62,7 +62,9 @@ INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    ("dist", "mover"), ("dist", "_mover_datos"), ("dist", "_retiro"),
                    ("launcher", "reservas"),  # LANZADOR-SIN-INCIERTO: nombre del ticket
                    ("messaging", "resuelto"),  # AVISO-OBSOLETO-SE-CIERRA: módulo nuevo
-                    ("messaging", "in_progress"),  # AVISOS-SOLO-CON-ACCION: módulo nuevo
+                   ("messaging", "in_progress"),  # AVISOS-SOLO-CON-ACCION: módulo nuevo
+                   ("messaging", "vigil_alarms"),  # VIGIA-MECANICO: módulo nuevo (inglés)
+                   ("core", "hash_tree"),  # VIGIA-MECANICO R3 (M-2366): hash único (inglés)
                    ("observe", "metricas"),  # METRICAS-SINCERAS: módulo propio del ticket
                    ("sweep", "lineas_vivas"),  # RELOJ-SIN-REPOSO R7: línea viva y clave estable
                     ("gate", "lanes"),  # GATE-CARRIL-ENTREGA: módulo nuevo (M-2167, inglés)
@@ -659,7 +661,7 @@ class Motor(unittest.TestCase):
     # Canónico: nombre nuevo de la tabla, estable aunque MOVER-WORKTREE cambie
     # el descubrimiento de `dw.motor_*` a `worktree.engine_*`.
     ESPERADOS = ["worktree/engine_integrate", "worktree/engine_reconcile",
-                 "worktree/engine_register"]
+                 "worktree/engine_register", "worktree/engine_resume"]
 
     def test_descubre_los_mismos_pasos(self):
         por_viejo = {c: nombre(c) for c in MODULES}

@@ -124,6 +124,10 @@ POR_DEFECTO: dict[str, float] = _Umbrales({
     # Borrado: nada con actividad en la ventana; bloqueo: sin leer.
     "inactividad_min": 60,
     "bloqueo_stale_min": 10,
+    # DEV-DETENIDO-DESPIERTA: minutos lanzado sin commit y sin dev vivo a partir
+    # de los cuales el motor declara la espera `resume`. Vive aquí, como los
+    # otros relojes, para que el proyecto lo ajuste en `[topes]` sin tocar código.
+    "detenido_min": 30,
     # Pausa con dueno: empujon y aviso al PO.
     "pausa_idle_s": 5 * 60,
     "pausa_alerta_s": 15 * 60,
@@ -191,9 +195,17 @@ POR_DEFECTO: dict[str, float] = _Umbrales({
     # COMPACTAR-PM-ANTES (dueño 2026-11-27): contexto a partir del cual el
     # despertar pide compactar el buzón de gestión antes de entregar el aviso.
     "pm_compactar_tokens": 120_000,
+    # PM-SESION-ROTA (M-2330): contexto acumulado a partir del cual se renueva
+    # la sesión de un PM. Vive aquí para que el validador de [topes] acepte
+    # la clave del proyecto; el valor efectivo lo fija .agent-relay/proyecto.toml.
+    "pm_rotar_tokens": 150_000_000,
     # ASISTENTE-DUENO (dueño 2026-11-23): `check` avisa al asistente cuando un
     # [al-dueño] lleva más de esto sin un [decisión-dueño] que cite su M-NNN.
     "al_dueno_min": 10,
+    # VIGIA-MECANICO: minutos que un rojo de main puede seguir sin pedido que
+    # lo arregle antes de avisar al PO. Unico umbral nuevo del ticket; el
+    # valor vive aqui y [topes] de proyecto.toml lo ajusta como los demas.
+    "main_rojo_min": 10,
     # POLITICA-TESTS §3: criterios del JUnit como datos (v1 solo avisa, sin
     # lectores propios: se leen con leer(), igual que el resto).
     "pt_fallos_max": 0,

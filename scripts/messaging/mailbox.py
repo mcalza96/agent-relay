@@ -78,6 +78,11 @@ def oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado:
     """Puerto público de `_oportunidades` para tests y lectores ajenos."""
     return _oportunidades(root, gestion, today, db, estado, filas, previo, lanz, cupo)
 
+# M-2354: `inbox` es la fachada; los lectores ajenos usan este puerto público.
+def filas_status(gestion: str, lector=None) -> list[tuple[str, str, list[str]]]:
+    """Filas del tablero ya derivadas, sin exponer el nombre privado."""
+    return _filas_status(gestion, lector)
+
 
 def diagnostico(root: str, today: datetime.datetime | None = None,
                 db_path: str | None = None) -> tuple[list[str], list[str]]:

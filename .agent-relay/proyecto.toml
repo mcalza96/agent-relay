@@ -31,10 +31,13 @@ motor = true
 # un valor inválido avisa por stderr y cae al default. PULSO-RELOJES lista los
 # relojes desde POR_DEFECTO, no desde aquí.
 [topes]
+detenido_min = 30  # DEV-DETENIDO-DESPIERTA: tope para declarar un pedido detenido
 barrido_intervalo_s = 120
 kick_intervalo_s = 300
 vigia_intervalo_s = 5  # dueño 2026-11-30: con #909 cada muestra cuesta ~0,5 s
+main_rojo_min = 10  # VIGIA-MECANICO: rojo de main sin arreglo antes de avisar al PO
 frontera_lineas = 926  # tope del registro; antes literal en test_merge_candados_reintento
+pm_rotar_tokens = 150000000  # PM-SESION-ROTA (M-2330): antes literal en sessions.py
 
 # TOPES-POR-COHESION fase 2: R5 cuenta código, no saltos. El núcleo no nombra
 # lenguaje: solo lee el marcador que cada extensión declara aquí.

@@ -13,6 +13,7 @@ from __future__ import annotations
 import importlib
 import importlib.util
 import json
+import os
 import pkgutil
 import sys
 import time
@@ -240,6 +241,11 @@ def _fallo(root: str, entry: dict, data: dict, regla: str, fase: str, exc: Excep
 def avanzar(root: str, directorio: str | None = None) -> bool:
     """Una pasada: True si cambió algún recibo. Idempotente."""
     activas = reglas(directorio)
+    # M-2371: quien arma el entry resuelve las dependencias abiertas del ticket.
+    # worktree → board baja de capa (sin fila nueva en capas.txt); la regla
+    # resume solo consume el resultado, ya puesto en el entry.
+    from lanzables import dependencias_abiertas
+    gestion = os.path.dirname(os.path.abspath(root))
     avance, vistos, ahora = False, {}, time.time()
     for _pid, data, _path in nucleo.recibos(root):
         proyecto = data.get("project")
@@ -250,6 +256,8 @@ def avanzar(root: str, directorio: str | None = None) -> bool:
             enc = vistos.setdefault(proyecto, encendido(proyecto))
             try: entry = nucleo._entry(root, data["id"])
             except ValueError: continue
+            ticket = entry.get("ticket") or data.get("ticket") or data["id"]
+            entry["de"] = dependencias_abiertas(gestion, ticket)
             previa = data.get("excepcion")
             if previa and (data.get("linea_integrada") or previa.get("commit") != data.get("commit")):
                 data = transicionar(root, data["id"], None,

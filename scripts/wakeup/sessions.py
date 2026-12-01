@@ -197,3 +197,55 @@ def configure(db, root, pm, *, create, candidates, busy, adopt=None, replace=Non
         return sid
 
 
+def rotar_sobre_tope(root, buzon, sid, cache, *, puerto, renovar,
+                     despertar=None, tope=None) -> bool:
+    """Decide si la sesión de un PM sobre el tope se renueva (M-2311).
+
+    Fail-closed: sin muestra de tokens, sin sesión observable en el puerto, sin
+    estado `inactiva`, con un despertar en curso o con un relevo que no cambia
+    el id no se rota. Solo buzones gestionados que sean PM: nunca el PO ni una
+    sesión interactiva. La sesión vieja queda en la base para trazabilidad.
+
+    `puerto` es el `Harness` público (`estado`, `sesiones`); `renovar` es su
+    método público de relevo y devuelve el id nuevo. `tope` llega de `[topes]`
+    del proyecto (M-2330): sin umbral no se rota. `despertar` entrega el
+    anclaje y los no leídos a la sesión nueva.
+    """
+    import despertar_nucleo
+    import inbox
+    import roles
+
+    if not (managed(buzon) and roles.es_pm(buzon) and buzon != roles.po(root)):
+        return False
+    if not isinstance(cache, int) or isinstance(cache, bool):
+        return False
+    if not isinstance(tope, int) or isinstance(tope, bool) or cache <= tope:
+        return False
+    try:
+        estado = puerto.estado(sid)
+        presentes = {f.get("id") for f in (puerto.sesiones(root) or [])
+                     if isinstance(f, dict)}
+    except Exception:
+        return False
+    if not isinstance(estado, dict) or estado.get("estado") != "inactiva":
+        return False
+    if sid not in presentes:  # sin dato observable del puerto, no se rota
+        return False
+    try:
+        with despertar_nucleo.candado_buzon(root, buzon) as libre:
+            if not libre:  # el último despertar aún no terminó
+                return False
+            nueva = renovar(root, buzon, sid)
+    except Exception:
+        return False
+    if not nueva or nueva == sid:
+        return False
+    despertar_nucleo.registrar(root, buzon, f"pm-rotado {sid} -> {nueva} cache={cache}")
+    if despertar is not None and any(m.unread for m in inbox.messages(root, buzon)):
+        try:
+            despertar(root, buzon)
+        except Exception:
+            pass  # el relevo ya quedó registrado; el watcher reintentará el wake
+    return True
+
+

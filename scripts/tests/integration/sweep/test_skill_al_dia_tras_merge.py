@@ -22,7 +22,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import estado_avisos  # noqa: E402
 import proyectos  # noqa: E402
@@ -139,7 +139,15 @@ class SkillAlDiaTrasMergeTest(unittest.TestCase):
             suelto.assert_not_called()
             os.utime(marca, (ahora - 1000, ahora - 1000))
             estado_avisos.reloj(self.root, self.work, checar=checar, ahora=ahora)
-            suelto.assert_called_once_with("skill_al_dia", self.root)
+            # VIGIA-MECANICO: con la marca vencida el check también escribe un
+            # `[bloqueo] reloj del check parado` en el buzón del PO (criterio 1
+            # del ticket). La clase `bloqueo` es `buzon-despierta`, así que
+            # `ruteo.enviar` despierta al PO antes del lanzamiento de la skill.
+            # Consecuencia directa del comportamiento pedido, no regresión.
+            self.assertEqual(suelto.call_args_list, [
+                call("despertar", self.root, "PO"),
+                call("skill_al_dia", self.root),
+            ])
 
     # -- 2: P2, retención única y --forzar ------------------------------------
 

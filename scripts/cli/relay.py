@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """CLI `relay`: entrada única a los comandos Python del proyecto (meta A).
 
-Solo stdlib. Delega en el `main()` existente de cada módulo de `scripts/` que
-lo define (descubrimiento por AST, sin tabla a mano: agregar un script con
-`main` no exige tocar este archivo). `relay init` instala los puntos de
-entrada y recursos en un repo nuevo (reusa `install.install` sin modificarlo).
-Sin Nuitka, sin CI, sin Windows (meta B).
+Solo stdlib y la primitiva baja `core.hash_tree`. Delega en el `main()`
+existente de cada módulo de `scripts/` que lo define (descubrimiento por AST,
+sin tabla a mano: agregar un script con `main` no exige tocar este archivo).
+`relay init` instala los puntos de entrada y recursos en un repo nuevo (reusa
+`install.install` sin modificarlo). Sin Nuitka, sin CI, sin Windows (meta B).
 """
 import hashlib
 import json
@@ -13,6 +13,8 @@ import os
 import re
 import sys
 from pathlib import Path
+
+from core import hash_tree
 
 MIN_PYTHON = (3, 10)
 # Comandos con parser propio en este relay. El resto se delega por descubrimiento
@@ -25,7 +27,7 @@ PROPIOS = ("init", "ancla", "generar", "registrar", "quien",
 # `.agent-relay/` se GENERA desde lo versionado: config vigente (contrato.leer)
 # y roles. Tres archivos versionados, sin datos privados y con hash reproducible.
 # Lo vivo (PMs, líneas, foco y decisiones) se consulta en la gestión, con `relay panel`.
-ARCHIVOS_GENERADOS = ("README.md", "ORG.md", "FLUJO.md")
+ARCHIVOS_GENERADOS = hash_tree.ARCHIVOS_GENERADOS
 SKILL_MIN = "0.10.0"          # versión mínima declarada en SKILL.md
 PASOS_LECTURA = (
     "1) carga la skill (versión mínima {min}), "
@@ -253,16 +255,8 @@ def generar(project) -> list:
 
 
 def hash_archivos(project) -> str | None:
-    """Hash del árbol generado vigente, o None si falta algún archivo."""
-    base = Path(project) / ".agent-relay"
-    rutas = [base / nombre for nombre in sorted(ARCHIVOS_GENERADOS)]
-    if not all(ruta.is_file() for ruta in rutas):
-        return None
-    suma = hashlib.sha256()
-    for ruta in rutas:
-        suma.update(ruta.read_text(encoding="utf-8").encode("utf-8"))
-        suma.update(b"\x00")
-    return suma.hexdigest()
+    """Hash del árbol generado vigente, con la regla única de `core.hash_tree`."""
+    return hash_tree.hash_archivos(project)
 
 
 def hash_fuente(project) -> str:

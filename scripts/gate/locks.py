@@ -101,6 +101,36 @@ def removed_net(repo: str, base: str, head: str) -> list[tuple[str, str, str]]:
     return _borrados_en_diff(diff, head, repo) + _skips_en_diff(diff, head, repo)
 
 
+# CANDADOS-REGISTRO-MAIN: la base de los borrados la elige este módulo, igual
+# que `approvals.prefirma_de_pr`: origin/main si el repo la tiene, si no la base
+# del recibo. register.py solo entrega su `git` (inyectable en los dobles).
+def borrados_de_pr(project: str, base_recibo: str, head: str, git=None) -> list:
+    """Asserts que el diff neto contra origin/main borra, con la regla del gate.
+
+    La base del recibo de un retry es el fork viejo: medir contra ella cuenta
+    lo que la sincronización trajo de main como si la PR lo hubiera borrado.
+    Fail-closed: sin git o sin refs que responder, no se afirma ningún borrado.
+    """
+    from core import main as refmain
+    from dw.nucleo import git as git_de_repo
+
+    if git is None:
+        git = git_de_repo
+    # El mismo `git` de register.py: ni un segundo subprocess ni una segunda
+    # fuente de main. Sin la ref (o con un doble que no la tiene), cae a la base.
+    try:
+        base = refmain.sha(project, git=git)
+    except Exception:
+        base = ""
+    base = base or base_recibo
+    if not base:
+        return []
+    try:
+        return removed_net(project, git(project, "merge-base", base, head), head)
+    except Exception:
+        return []
+
+
 def summary(found: list[tuple[str, str, str]], files: int = 3) -> str:
     """One line for a message: how many, and in which files."""
     paths = sorted({p for _, p, _ in found})

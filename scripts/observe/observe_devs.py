@@ -374,6 +374,33 @@ def ruta_muestras(gestion: str) -> str:
     return os.path.join(gestion, ".sesiones", "tokens-muestras.json")
 
 
+def _rotar_si_corresponde(root: str, buzon: str, sid: str, cache: int, lector,
+                          *, repo: str, tope: int) -> bool:
+    """Renueva un PM sobre el tope por el puerto público (M-2330).
+
+    El puerto (`lector`) observa el estado y las sesiones y ejecuta el relevo
+    con `lector.renovar`: el núcleo no arma rutas de adapters, no nombra
+    harnesses ni lanza procesos (R1). Sin ese método no hay relevo.
+    """
+    import pm_sessions
+
+    try:
+        renovar = lector.renovar
+    except AttributeError:
+        return False
+
+    def aplicar(_root, pm, actual):
+        return renovar(_root, pm, actual, repo=repo)
+
+    def despertar(_root, pm):
+        import despertar
+        despertar.despertar(_root, pm, crear=lambda *_: lector)
+
+    return pm_sessions.rotar_sobre_tope(root, buzon, sid, cache, puerto=lector,
+                                        renovar=aplicar, despertar=despertar,
+                                        tope=tope)
+
+
 def muestrear_tokens(gestion: str, *, ahora=None, crear_lector=None) -> list[dict]:
     """Una pasada del muestreador de PO/PM; devuelve las filas escritas.
 
@@ -381,11 +408,21 @@ def muestrear_tokens(gestion: str, *, ahora=None, crear_lector=None) -> list[dic
     `ahora` son los dobles de los candados.
     """
     import pm_sessions
+    import proyectos
     import registros
     import roles
+    import umbrales
     ahora = ahora or datetime.datetime.now().astimezone()
     ts, root = ahora.timestamp(), os.path.join(gestion, "inbox")
     estado = ruta_muestras(gestion)
+    # PM-SESION-ROTA (M-2330): el tope vive en [topes] del proyecto, no en
+    # sessions.py. El repo principal es un dato; el puerto resuelve el relevo.
+    try:
+        repo = next((e.get("repo") for e in proyectos.lista()
+                     if pm_sessions.home(e.get("repo"), root)), None)
+    except Exception:
+        repo = None
+    tope = umbrales.leer(repo)["pm_rotar_tokens"]
     try:
         with open(estado, encoding="utf-8") as f:
             muestras = json.load(f)
@@ -432,6 +469,17 @@ def muestrear_tokens(gestion: str, *, ahora=None, crear_lector=None) -> list[dic
             "modelo": entry.get("modelo") or modelo_detalle,
             "sesion": sid, "tokens": dif, "totales": totales,
         }
+        # PM-SESION-ROTA (M-2311): sobre el tope se marca la muestra y se intenta
+        # el relevo solo si el puerto observa un momento seguro (fail-closed).
+        cache = totales.get("cache") if isinstance(totales, dict) else None
+        if (pm_sessions.managed(buzon) and roles.es_pm(buzon)
+                and buzon != roles.po(root) and isinstance(cache, int)
+                and not isinstance(cache, bool) and cache > tope):
+            fila["rotar"] = True
+            muestras[sid]["rotar"] = cache
+            if not isinstance(lector, Exception) and repo:
+                _rotar_si_corresponde(root, buzon, sid, cache, lector,
+                                      repo=repo, tope=tope)
         # TOKENS-SIN-HUECO: si el fondo no corrió en 2 intervalos o más, el delta
         # acumulado no es de un día: se acota para que el panel no lo adscriba a hoy.
         prev_ts = anterior.get("ts") if isinstance(anterior, dict) else None
