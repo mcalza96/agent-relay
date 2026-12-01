@@ -57,6 +57,7 @@ INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    ("dist", "mover"), ("dist", "_mover_datos"), ("dist", "_retiro"),
                    ("launcher", "reservas"),  # LANZADOR-SIN-INCIERTO: nombre del ticket
                    ("messaging", "resuelto"),  # AVISO-OBSOLETO-SE-CIERRA: módulo nuevo
+                   ("observe", "metricas"),  # METRICAS-SINCERAS: módulo propio del ticket
                    ("gate", "lanes")})  # GATE-CARRIL-ENTREGA: módulo nuevo (M-2167, inglés)
 
 
