@@ -235,7 +235,8 @@ def reencolar_espera(gestion: str, *, main_sha: str | None = None) -> list:
                 continue
             ahora = datetime.now().astimezone().isoformat(timespec="seconds")
             p.update(estado="encolado", encolado_ts=time.time(), encolado=ahora,
-                     reencolado_de=p.get("id"), reencolado=True, fin=None)
+                     reencolado_de=p.get("id"), reencolado=True,
+                     reencolado_main_sha=sha, fin=None)
             p.pop("espera_main_sha", None)
             p.pop("espera_tests", None)
             ids.append(p.get("id"))
@@ -244,7 +245,11 @@ def reencolar_espera(gestion: str, *, main_sha: str | None = None) -> list:
 
 
 def _atribuir_merge(pedido: dict, detalle: str | None) -> tuple:
-    """(veredicto, razón, tests, sha de main): atribuye el rojo con el runner del gate."""
+    """(veredicto, razón, tests, base): atribuye el rojo sobre la base del gate.
+
+    Correr sobre el main de hoy daría `pr-rojo` cuando main se arregló entre
+    la fusión y el aviso; la atribución vale solo sobre la base con que corrió.
+    """
     from dw import gate as dw_gate
     from dw.nucleo import git
     tests = dw_gate.tests_del_detalle(detalle)
@@ -252,9 +257,9 @@ def _atribuir_merge(pedido: dict, detalle: str | None) -> tuple:
     if not project:
         return "no-concluyente", "sin proyecto para atribuir", tests, ""
     try:
-        main = git(project, "rev-parse", refmain.REF)
-        veredicto, razon = dw_gate.atribuir_rojo(project, main, tests)
-        return veredicto, razon, tests, main
+        base = pedido.get("base") or pedido.get("gate_base") or git(project, "rev-parse", refmain.REF)
+        veredicto, razon = dw_gate.atribuir_rojo(project, base, tests)
+        return veredicto, razon, tests, base
     except Exception as exc:
         razon = (str(exc).strip().splitlines() or [type(exc).__name__])[0]
         return "no-concluyente", razon, tests, ""
@@ -277,21 +282,34 @@ def alarma_merge_rojo(root: str, pedido: dict, estado: str, detalle: str | None)
     if estado == "rojo":
         veredicto, razon, tests, main = _atribuir_merge(datos, detalle)
         if veredicto == "main-rojo":
-            texto = (f"[bloqueo] main rojo: {', '.join(tests[:3]) or razon}, "
-                     f"main {main[:12]} ya falla esos tests; la PR #{pr} espera el arreglo "
-                     "y no se devuelve.")
             import gestion as _gestion
             gest = (_gestion.raiz_gestion(datos["project"]) if datos.get("project")
                     else str(Path(root).parent))
             import gate_cola
-            gate_cola.poner_en_espera(gest, datos.get("id"), main, tests)
+            from dw import nucleo
+            actual = main
+            if datos.get("project"):
+                try:
+                    actual = nucleo.git(datos["project"], "rev-parse", refmain.REF) or main
+                except Exception:
+                    pass
+            avanzado = actual != main
+            if avanzado:
+                gate_cola.reencolar_rojo_de_base(gest, datos.get("id"), actual, tests)
+            else:
+                gate_cola.poner_en_espera(gest, datos.get("id"), main, tests)
+            cola = ("main avanzó y la PR vuelve a la cola" if avanzado
+                    else "la PR espera el arreglo y no se devuelve")
+            texto = (f"[bloqueo] main rojo: rojo de base, reencolado — "
+                     f"{', '.join(tests[:3]) or razon}, main {main[:12]} ya falla esos "
+                     f"tests; {cola}, sin pedir nada al PM ni al PO.")
             # Una fila por sha de main: la clave de `estado` la mantiene el libro de estado.
             ruteo.enviar(root, "estado", "mergear", texto, pr=pr,
                          ticket=datos.get("id"), objeto=f"main-rojo:{main}")
             ruteo._escribir_hechos(root, lambda filas: filas + [dict(clave)])
             return texto
         nota = (" · falla solo con tu PR" if veredicto == "pr-rojo"
-                else " · atribución: no concluyente")
+                else f" · atribución: no concluyente ({razon})")
     origen = "merge_auto" if datos.get("merge_auto") else "mergear"
     texto = (f"[bloqueo] merge del PR #{pr} sobre {head}: {primera}. "
              f"Origen {origen}, terminó {estado}; la firma quedó registrada y "
