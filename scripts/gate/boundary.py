@@ -50,23 +50,151 @@ def _ruta_nueva(clave: str) -> str:
 CAPAS_NUCLEO = frozenset({"", "dw", "hooks"}) | frozenset(LAYERS)
 IDENT = frozenset({"id", "name", "attr", "arg", "module"})
 
-# Enseñar en el rechazo: el mensaje dice qué usar y dónde está (alcance 4).
-# Una sola fuente: `conciliar` agrega esto al detalle de la violación sin deuda,
-# así el rechazo de `registrar-pr` lo muestra sin tocar su capa de git.
-ENSENANZA = {
-    "T1": "usa worktree_fixture() de scripts/tests/worktree_fixture.py "
-          "(repo plantilla creado una vez y clonado), no subprocess/os.system/git directo",
-    "T2": "usa reloj_simulado() de scripts/tests/worktree_fixture.py o espera un "
-          "evento con tope, no time.sleep real",
-    "T3": "declara el test con @lento('<motivo>') de "
-          "scripts/tests/worktree_fixture.py: el gate lo lee como integración",
-    "T4": "declara el test con @lento('<motivo>') de "
-          "scripts/tests/worktree_fixture.py o baja su mediana a 10 ms",
-}
-
-
+# Enseñar en el rechazo: una sola fuente, el registro de REGLAS-COMO-TESTS en
+# `.agent-relay/proyecto.toml`. `conciliar` agrega la receta al detalle de la
+# violación sin deuda, así el rechazo de `registrar-pr` la muestra sin tocar su
+# capa de git. El núcleo no guarda copia de las recetas.
 def ensenanza(regla: str) -> str:
-    return ENSENANZA.get(regla, "")
+    try:
+        return contrato.ensenanza(str(_paths.REPO), regla)
+    except (OSError, ValueError):
+        return ""
+
+
+def marcadores(raiz: Path | str) -> dict[str, tuple[str, ...]]:
+    """Marcador de comentario por extensión, leído de `[lineas]` de la config.
+
+    TOPES-POR-COHESION fase 2: el núcleo no nombra lenguaje; la tabla
+    `comentario` la declara el proyecto. Sin tabla no hay marcadores y se
+    cuentan todas las líneas no vacías, como antes.
+    """
+    try:
+        datos = contrato.leer(str(raiz))
+    except (OSError, ValueError):
+        return {}
+    tabla = datos.get("lineas", {}) or {}
+    brutos = tabla.get("comentario", {}) if isinstance(tabla, dict) else None
+    if not isinstance(brutos, dict):
+        return {}
+    return {str(ext): (tuple(m) if isinstance(m, list) else (str(m),))
+            for ext, m in brutos.items() if isinstance(ext, str) and m}
+
+
+def lineas_codigo(texto: str, marcas: tuple[str, ...] = ()) -> int:
+    """Líneas de código: no vacías y no solo-comentario (marcas de la config)."""
+    return sum(1 for linea in texto.splitlines()
+               if linea.strip() and not any(linea.strip().startswith(m) for m in marcas))
+
+
+def lineas_de(raiz: Path | str, rel: str) -> int:
+    """Conteo R5 de `rel` con la config de `raiz`: reemplazo nombrado de los topes literales."""
+    raiz = Path(raiz)
+    ruta = raiz / rel
+    return lineas_codigo(_leer(ruta), marcadores(raiz).get(ruta.suffix, ()))
+
+
+def tope_de(raiz: Path | str, rel: str, deuda: str | None = None) -> int:
+    """Tope R5 vigente de `rel`: el congelado si tiene entrada, o el absoluto."""
+    raiz = Path(raiz)
+    if deuda is None:
+        ruta = raiz / "scripts" / "frontera.txt"
+        deuda = _leer(ruta) if ruta.is_file() else None
+    for (regla, ruta_deuda, detalle) in parse_deuda(deuda):
+        if regla == "R5" and ruta_deuda == rel and detalle.isdigit():
+            return int(detalle)
+    return TOPE_NUCLEO if rel.startswith("scripts/") else TOPE_ADAPTER
+
+
+def tope_registro(raiz: Path | str) -> int:
+    """Tope de líneas de `frontera.txt`, declarado en la config (no en el test)."""
+    try:
+        valor = contrato.leer(str(raiz)).get("topes", {}).get("frontera_lineas")
+    except (OSError, ValueError):
+        valor = None
+    return int(valor) if isinstance(valor, int) else 0
+
+
+def componentes(texto: str) -> int:
+    """LCOM4 aproximado por AST: componentes conexos entre funciones.
+
+    Arista cuando dos funciones comparten un nombre de módulo (global) que
+    leen/escriben, o cuando una llama a la otra por nombre. Sin ejecutar código
+    y sin reloj: es una medida estructural, no un veredicto.
+    """
+    try:
+        arbol = ast.parse(texto)
+    except SyntaxError:
+        return 0
+    funcs = [n for n in ast.walk(arbol) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    nombres = {f.name for f in funcs}
+    glob = {n.id for n in ast.walk(arbol) if isinstance(n, ast.Name)}
+    usos, grafo = [], {i: set() for i in range(len(funcs))}
+    for i, fn in enumerate(funcs):
+        locales = set()
+        for nodo in ast.walk(fn):
+            if isinstance(nodo, ast.Name):
+                locales.add(nodo.id)
+            if (isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Name)
+                    and nodo.func.id in nombres):
+                for j, otra in enumerate(funcs):
+                    if otra.name == nodo.func.id and j != i:
+                        grafo[i].add(j)
+        usos.append(locales)
+    for i, uno in enumerate(usos):
+        for j, dos in enumerate(usos[i + 1:], i + 1):
+            if uno & dos & glob:
+                grafo[i].add(j)
+                grafo[j].add(i)
+    vistos, total = set(), 0
+    for i in grafo:
+        if i in vistos:
+            continue
+        total += 1
+        pila = [i]
+        while pila:
+            actual = pila.pop()
+            if actual in vistos:
+                continue
+            vistos.add(actual)
+            pila.extend(grafo[actual] - vistos)
+    return total
+
+
+def hotspots(raiz: Path | str, dias: int = 14) -> list[tuple[str, int, int, int, str]]:
+    """(ruta, líneas de código, churn, componentes, ticket) ordenado por impacto.
+
+    A demanda, sin reloj propio: la ventana la pasa el llamador a git. Solo
+    informa (prioriza tickets de refactor); nunca bloquea ni cambia un tope.
+    """
+    raiz = Path(raiz)
+    por_extension = marcadores(raiz)
+    tickets = {r: t for (reg, r, _det), t in parse_deuda(
+        (raiz / "scripts" / "frontera.txt").read_text(encoding="utf-8")
+        if (raiz / "scripts" / "frontera.txt").is_file() else None).items()
+        if reg == "R5"}
+    churn: dict[str, int] = {}
+    try:
+        salida = subprocess.run(
+            ["git", "-C", str(raiz), "log", f"--since={dias}.days",
+             "--name-only", "--format=%H"], capture_output=True, text=True)
+        if salida.returncode == 0:
+            for linea in salida.stdout.splitlines():
+                if linea and not re.fullmatch(r"[0-9a-f]{40}", linea.strip()):
+                    ruta = linea.strip()
+                    churn[ruta] = churn.get(ruta, 0) + 1
+    except (OSError, ValueError):
+        pass
+    filas = []
+    for rel, path in _codigo(raiz):
+        if rel.startswith("scripts/tests/"):
+            continue
+        texto = _leer(path)
+        lineas = lineas_codigo(texto, por_extension.get(path.suffix, ()))
+        if lineas <= 3:
+            continue  # puentes `alias`: churn alto, cero superficie de refactor
+        filas.append((rel, lineas, churn.get(rel, 0), componentes(texto),
+                      tickets.get(rel, "")))
+    return sorted(filas, key=lambda f: (f[2] * max(f[3], 1), f[1]), reverse=True)
 _OK_DUENO = re.compile(r"(?i)\bOK\s+del\s+dueño\b")
 _CITA = re.compile(r"\bM-\d+\b", re.I)
 _JS_EXPORT = re.compile(
@@ -466,18 +594,20 @@ def violaciones(raiz: Path | str) -> set[tuple[str, str, str]]:
                 if destino and destino.split("/", 1)[0] not in (familia, "lib"):
                     halladas.add(("R6", rel, destino))
 
-    # R5: tope por archivo, 1.000 en el núcleo y 600 en adapters. Un archivo con
-    # entrada R5 en frontera.txt emite siempre su violación con el conteo actual,
-    # aunque esté bajo el tope (REFACTOR-NO-CRECE): así el refactor que lo reparte
-    # ve el crecimiento y borra la entrada cuando termina.
+    # R5: tope por archivo, 1.000 en el núcleo y 600 en adapters. Cuenta código,
+    # no saltos: comprimir comentarios no cambia el conteo (fase 2). Un archivo
+    # con entrada R5 en frontera.txt emite siempre su violación con el conteo
+    # actual, aunque esté bajo el tope (REFACTOR-NO-CRECE): así el refactor que
+    # lo reparte ve el crecimiento y borra la entrada cuando termina.
     ruta_deuda = raiz / "scripts" / "frontera.txt"
     con_entrada = {r for (reg, r, _det) in parse_deuda(
         _leer(ruta_deuda) if ruta_deuda.is_file() else None) if reg == "R5"}
+    por_extension = marcadores(raiz)
     for rel, path in fuentes:
         if rel.startswith("scripts/tests/"):
             continue  # los candados prueban, no hacen política (como en test_harness_tope)
         texto = _leer(path)
-        n = len(texto.splitlines())
+        n = lineas_codigo(texto, por_extension.get(path.suffix, ()))
         tope = TOPE_NUCLEO if rel.startswith("scripts/") else TOPE_ADAPTER
         if n > tope or rel in con_entrada:
             halladas.add(("R5", rel, str(n)))
@@ -555,15 +685,22 @@ def renombrar_deuda(texto: str | None, renames: dict[str, str]) -> str:
     return formatear_deuda(normalizada)
 
 
-def crece(deuda_base: str | None, deuda_head: str | None) -> list[str]:
+def crece(deuda_base: str | None, deuda_head: str | None,
+          clases: dict[str, str] | None = None) -> list[str]:
     """Entradas nuevas o topes más altos: deuda que crece sin OK del dueño.
 
     Sin deuda en la base (el congelamiento inicial) no hay crecimiento: esa
     primera frontera.txt es la línea base de la hoja de ruta.
+
+    Fase 3: un pedido `clase: bug` puede reescribir el tope R5 de su archivo
+    hasta el tope absoluto citando su ticket (que ya está en la entrada). Una
+    mejora no; pasar el absoluto nunca. `clases` es ticket -> clase, la aporta
+    el llamador; la regla pura no lee la gestión ni la red.
     """
     base, head = parse_deuda(deuda_base), parse_deuda(deuda_head)
     if not base:
         return []
+    clases = clases or {}
     topes_base = {clave[:2]: clave[2] for clave in base if clave[0] in _NUMERICAS}
     cambios = []
     for clave, ticket in sorted(head.items()):
@@ -572,7 +709,10 @@ def crece(deuda_base: str | None, deuda_head: str | None) -> list[str]:
         if clave[0] in _NUMERICAS and clave[:2] in topes_base:
             viejo = topes_base[clave[:2]]
             if clave[2].isdigit() and viejo.isdigit() and int(clave[2]) > int(viejo):
-                cambios.append(f"tope mayor {clave[1]} {viejo}->{clave[2]}  # {ticket}")
+                tope = TOPE_NUCLEO if clave[1].startswith("scripts/") else TOPE_ADAPTER
+                if not (clave[0] == "R5" and clases.get(ticket) == "bug"
+                        and int(clave[2]) <= tope):
+                    cambios.append(f"tope mayor {clave[1]} {viejo}->{clave[2]}  # {ticket}")
             continue  # achicar el tope no es crecer
         cambios.append(f"entrada nueva {clave[0]} {clave[1]}"
                        + (f":{clave[2]}" if clave[2] else "") + f"  # {ticket}")
@@ -588,20 +728,27 @@ def _cubre(deuda: dict[tuple[str, str, str], str], v: tuple[str, str, str]) -> b
 
 
 def conciliar(deuda: dict[tuple[str, str, str], str],
-              halladas: set[tuple[str, str, str]]) -> tuple[list, list]:
+              halladas: set[tuple[str, str, str]],
+              cerrados: tuple[str, ...] = ()) -> tuple[list, list]:
     """(violaciones sin deuda, entradas muertas): ambas listas deben estar vacías.
 
     T (alcance 4): el detalle de la violación sin deuda lleva la receta, así el
     mensaje de `registrar-pr` enseña qué fixture o reloj usar y dónde está sin
     que la capa de git tenga que cambiar. La deuda sigue con la clave canónica.
+
+    Fase 3: una entrada R5 cuyo ticket está cerrado caduca: es «entrada muerta»
+    y la conciliación exige borrarla, aunque el archivo siga emitiendo. Los
+    tickets cerrados los aporta el llamador; la regla no lee gestión ni red.
     """
     faltan = sorted(v for v in halladas if not _cubre(deuda, v))
     faltan = [(r, p, f"{d}  — {ensenanza(r)}" if ensenanza(r) else d)
               for r, p, d in faltan]
     vivas = {v[:2] for v in halladas}
+    cerrados = set(cerrados)
     muertas = sorted(k for k in deuda
                      if (k[0] in _NUMERICAS and (k[0], k[1]) not in vivas
-                         or k[0] not in _NUMERICAS and k not in halladas))
+                         or k[0] not in _NUMERICAS and k not in halladas)
+                     or (k[0] == "R5" and deuda[k] in cerrados))
     return faltan, muertas
 
 

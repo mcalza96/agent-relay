@@ -37,7 +37,10 @@ class RefactorNoCreceTest(unittest.TestCase):
         with temp:
             self.assertIn(("R5", "scripts/a.py", "11"), frontera.violaciones(raiz))
             faltan, muertas = self._conciliar(raiz)
-            self.assertEqual(faltan, [("R5", "scripts/a.py", "11")])
+            # REGLAS-COMO-TESTS: el detalle lleva la receta del registro (R5).
+            receta = frontera.ensenanza("R5")
+            esperado = f"11  — {receta}" if receta else "11"
+            self.assertEqual(faltan, [("R5", "scripts/a.py", esperado)])
             self.assertEqual(muertas, [])
 
     def test_conteo_igual_al_congelado_no_emite_ni_muerta(self):
