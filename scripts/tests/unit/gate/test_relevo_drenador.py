@@ -60,7 +60,7 @@ class RelevoTest(ColaBase):
 
         with mock.patch.object(gate_cola, "_HEAD_SKILL_IMPORT", "a" * 40), \
              mock.patch.object(gate_cola, "_head_skill_instalada", lambda: cabeza[0]), \
-             mock.patch.object(gate_cola.install, "cambio_ajeno", return_value=False), \
+             mock.patch.object(gate_cola.installation, "cambio_ajeno", return_value=False), \
              mock.patch.object(umbrales, "gate_concurrencia_efectiva", return_value=2), \
              mock.patch.object(gate_cola, "_concurrencia", return_value=2), \
              mock.patch.object(consumidor, "asegurar", side_effect=asegurar) as asegura, \

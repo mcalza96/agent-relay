@@ -180,7 +180,7 @@ class DrenarTest(ColaBase):
         self.antes = antes
         with mock.patch.object(gate_cola, "_HEAD_SKILL_IMPORT", "a" * 40), \
              mock.patch.object(gate_cola, "_head_skill_instalada", lambda: cabeza[0]), \
-             mock.patch.object(gate_cola.install, "cambio_ajeno", return_value=False), \
+             mock.patch.object(gate_cola.installation, "cambio_ajeno", return_value=False), \
              mock.patch.object(drenaje_fondo, "despertar") as despierta, \
              mock.patch.object(gate_cola, "_correr_hijo", self.hijo):
             gate_cola.drenar([self.gest])
