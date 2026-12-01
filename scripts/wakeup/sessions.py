@@ -195,3 +195,5 @@ def configure(db, root, pm, *, create, candidates, busy, adopt=None, replace=Non
         if replace is not None:
             _anotar_relevo(root, pm, replace, sid)
         return sid
+
+

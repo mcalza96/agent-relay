@@ -460,3 +460,11 @@ def invoca_consumidor(modulo: str, *args: str) -> list | None:
     if not destino.is_file() or worktree_de_dev(destino) is not None:
         return None
     return ["python3", str(destino), modulo, *args]
+
+
+# ESTRUCTURA-CORTE-CAPAS-FONDO R3 (M-2281): aquí NO hay registro por import.
+# En R2 las acciones del fondo se inscribían en huecos globales al cargar el
+# módulo alto; si no se importaba, `invocar` devolvía `None` en silencio y la
+# dependencia quedaba oculta. Se quitaron los diez huecos: cada acción la llama
+# su capa directamente (y la arista, si subsiste, está en `capas.txt`). En core
+# solo quedan primitivas sin estado (`iso_a_ms`, `CANDIDATAS_REAP`, formatos).

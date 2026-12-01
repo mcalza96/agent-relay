@@ -20,6 +20,7 @@ import sys
 import time
 
 from core import paths as _paths  # rutas del repo: sin __file__ propio tras el movimiento
+from core import sweep_primitives as _fondo  # CORTE-CAPAS-FONDO R3: primitivas bajas (capa 0)
 from core import reposo  # RELOJ-SIN-REPOSO: la única medida de tiempo despierto
 from messaging import reposo_macos  # RELOJ-SIN-REPOSO R3: adaptador del sistema, fuera del núcleo
 from core.lecturas import items_nuevos  # CORTE-CAPAS-MAILBOX: capa 0 (alias exigido por candado)
@@ -66,7 +67,7 @@ _CHECKOUT_AVISO = ".barrido-checkout"  # CHECKOUT-TRABADO-AVISA: marca propia de
 
 MB = 1024 * 1024
 VENTANA_DUP_S = 60
-VIGIA_NOMBRE = "vigia.jsonl"
+VIGIA_NOMBRE = _fondo.VIGIA_NOMBRE
 
 _LIB = None
 _DARWIN = sys.platform == "darwin"
@@ -250,7 +251,7 @@ def _dentro(path: str, top: str) -> bool:
 
 
 def ruta_vigia(gestion: str) -> str:
-    return os.path.join(gestion, ".sesiones", VIGIA_NOMBRE)
+    return _fondo.ruta_vigia(gestion)
 
 
 def _ya_registrado(path: str, ahora: datetime.datetime) -> bool:
@@ -502,79 +503,11 @@ def restos_de_lineas(root: str, repo: str) -> list[str]:
 
 
 
-_TOPE_AVISO_PR = 300  # AVISOS-CORTOS: una línea, con la URL incluida
-
-
-def _gate_resumen(project: str, pr: int, head: str) -> str:
-    """`gate <resultado> <corridos>/<fallidos>/<errores>` de la fila del head.
-
-    Sin fila legible, `gate sin fila`: el aviso nunca inventa un resultado.
-    """
-    import gestion
-    ruta = Path(gestion.raiz_gestion(project), ".sesiones", "gates.jsonl")
-    try:
-        filas = [json.loads(l) for l in ruta.read_text(encoding="utf-8").splitlines() if l.strip()]
-    except (OSError, ValueError):
-        return "gate sin fila"
-    nombre = os.path.basename(os.path.abspath(project))
-    fila = next((f for f in reversed(filas)
-                 if f.get("proyecto") == nombre and f.get("pr") == pr
-                 and f.get("sha", f.get("head")) == head and isinstance(f.get("junit") or f.get("tests"), dict)), None)
-    if fila is None:
-        return "gate sin fila"
-    t = fila.get("junit") or fila["tests"]  # el JUnit es el resultado único; `tests` es su conteo
-    return (f"gate {fila.get('resultado') or '?'} "
-            f"{t.get('tests', t.get('corridos', 0))}/{t.get('fallidos', 0)}/{t.get('errores', 0)}")
-
-
-def linea_aviso_pr(entry: dict, data: dict, *, firmas: list[str], reporte: Path | None,
-                    decisiones: str | None, atrasada: str | None, token: str, alcance: str,
-                    mirar: str | None = None, root: str | None = None, margen: int = 0,
-                    candados: str | None = None) -> str:
-    """El cuerpo de la línea; el `[encargo]` lo pone quien llama (AST del gate).
-    `margen`: caracteres que quien llama agrega fuera del cuerpo (etiqueta y marca
-    de clase), para que el aviso entero, no solo el cuerpo, quepa en el tope.
-    `candados`: parte ya armada por quien llama (register.py), con el resumen y
-    el comando de firma; va antes del reporte para sobrevivir al recorte."""
-    tope = _TOPE_AVISO_PR - margen
-    url = f"https://github.com/{data['pr_repo']}/pull/{data['pr']}"
-    head = data["pr_head"][:12]
-    ticket = entry.get("ticket") or entry["id"].split("--")[0]
-    partes = [f"PR #{data['pr']}", head, ticket, f"PM {entry.get('pm') or '?'}",
-              _gate_resumen(entry.get("project") or "", data["pr"], data["pr_head"]),
-              f"firma {'+'.join(firmas)}"]
-    if candados:
-        partes.append(candados)
-    partes += [alcance, f"ver reporte {reporte or '?'}", url]
-    if decisiones:
-        partes.append(f"{'Decisiones fuera del ticket' if mirar else 'decisiones'}: {decisiones}")
-    if atrasada:
-        partes.append(atrasada)
-    if mirar:  # heredado: conserva las tres citas, sin tope de 300
-        partes[:0] = ["PR listo para revisión:"]
-        partes.append(f"Qué mirar con sesión: {mirar}")
-        if root is not None:
-            partes.append(f"Preview: python3 {_paths.ruta_vieja('barrido')} preview {root} --pr {data['pr']}")
-    partes.append(token)
-    texto = " ".join(partes)
-    if not mirar:
-        for viejo, nuevo in ((f" {alcance}", ""),
-                             (str(reporte), reporte.name) if reporte else ("\0", "\0"),
-                             (f" decisiones: {decisiones}", ""), (head, head[:7])):
-            if len(texto) > tope:
-                texto = texto.replace(viejo, nuevo, 1)
-        if candados and len(texto) > tope:
-            # FIRMA-CON-CANDADOS-OK: el resumen y el comando van enteros; se
-            # recorta el resto (y la URL si no caben) antes que el comando.
-            cola = f"{candados} {url} {token}"
-            if len(cola) > tope:
-                cola = f"{candados} {token}"
-            cabecera = texto.split(f" {candados} ", 1)[0]
-            texto = cabecera[:max(0, tope - len(cola) - 1)].rstrip() + " " + cola
-        elif len(texto) > tope:
-            cola = f"{url} {token}"
-            texto = texto[:max(0, tope - len(cola) - 1)].rstrip() + " " + cola
-    return texto[:tope] if not mirar else texto
+# CORTE-CAPAS-FONDO R3: el formato y la lectura del gate bajaron a core.sweep_primitives.
+# Se reexportan con el mismo nombre: ninguna casa copia la función.
+_TOPE_AVISO_PR = _fondo._TOPE_AVISO_PR
+_gate_resumen = _fondo._gate_resumen
+linea_aviso_pr = _fondo.linea_aviso_pr
 
 
 def _avisar_restos(root: str, repo: str) -> list[str]:
@@ -954,8 +887,8 @@ def main(argv: list[str] | None = None) -> int:
 if __name__ == "__main__":
     raise SystemExit(main())
 
-# Hogar real en watch (vigilar); barrido reexporta el mismo objeto para lectores `barrido.*`.
-CANDIDATAS_REAP = vigilar.CANDIDATAS_REAP
+# Hogar real en core.sweep_primitives; watch reexporta el mismo objeto para lectores `vigilar.*`.
+CANDIDATAS_REAP = _fondo.CANDIDATAS_REAP
 
 
 def avisar_reap_lento(root, duracion_s, umbral_s, buzon=None, send=None):
@@ -975,3 +908,5 @@ def avisar_reap_lento(root, duracion_s, umbral_s, buzon=None, send=None):
     else:
         ruteo.enviar(root, "decision", "barrido", texto)
     return texto
+
+

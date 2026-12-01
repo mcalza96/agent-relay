@@ -124,7 +124,7 @@ MODULES: dict[str, tuple[str, str]] = {
     "barrido_maquina": ("sweep", "machine_sweep"),
     "vigilar": ("sweep", "watch"),
     "stale_worktrees": ("sweep", "stale_worktrees"),
-    "archivo_sesiones": ("sweep", "session_archive"),
+    "archivo_sesiones": ("core", "session_archive"),  # CORTE-CAPAS-FONDO R3: primitiva baja (solo archivos de sesión)
     "skill_al_dia": ("sweep", "skill_sync"),
     "log_fondo_rota": ("sweep", "log_rotate"),
     "foco_juez": ("sweep", "foco"),  # FOCO-COHERENTE R2: el juez del ancla en el barrido
