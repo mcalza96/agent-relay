@@ -9,7 +9,7 @@ R5 adapters/opencode/guard.js:150  # GUARD-COMUN-HARNESS
 R5 adapters/opencode/harness.py:963  # WAKE-ADAPTER-FINO
 R5 adapters/opencode/wake.py:927  # WAKE-ADAPTER-FINO
 R5 scripts/worktree/close.py:966  # REFACTOR-NO-CRECE
-R5 scripts/worktree/delivery.py:419  # REFACTOR-NO-CRECE
+R5 scripts/worktree/delivery.py:420  # REFACTOR-NO-CRECE
 R5 scripts/worktree/register.py:955  # REFACTOR-NO-CRECE
 R5 scripts/gate/queue.py:917  # REFACTOR-NO-CRECE
 R5 scripts/launcher/launch.py:922  # REFACTOR-NO-CRECE
