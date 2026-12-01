@@ -89,7 +89,8 @@ ESPERADOS = {
     "busy_largo_min": 20,
     # Enmienda M-1474: refleja las 2 claves que VIGIA-MEMORIA agrega a
     # POR_DEFECTO (point 6 del ticket); ningun historico cambia.
-    "vigia_intervalo_s": 5,
+    # RECIBOS-SIN-BARRIDO-CUADRATICO punto 0: el dueno autorizo 60 s.
+    "vigia_intervalo_s": 60,
     "vigia_huella_mb": 2048,
     # PULSO-RELOJES (enmienda 19:4x): los relojes viven en POR_DEFECTO.
     "barrido_intervalo_s": 120,
