@@ -37,8 +37,9 @@ class StoppedDevResumesTest(unittest.TestCase):
         (self.project / ".agent-relay").mkdir(parents=True)
         (self.project / ".agent-relay" / "proyecto.toml").write_text(
             "motor = true\n", encoding="utf-8")
+        # Sin `de` a mano: solo el llamador real del motor lo resuelve (M-2371).
         self.entry = {"id": PID, "pm": PM, "ticket": TICKET,
-                      "project": str(self.project), "de": [DEP]}
+                      "project": str(self.project)}
 
         # Tablero simulado: T-1 depende de T-0, que arranca abierto.
         self.filas = [
@@ -93,6 +94,33 @@ class StoppedDevResumesTest(unittest.TestCase):
 
     def test_board_resolves_the_open_dependency(self):
         self.assertEqual(lanzables.dependencias_abiertas(self.gestion, TICKET), [DEP])
+
+    def test_real_caller_wires_dependency_and_resumes_once(self):
+        """M-2371: entra por motor.avanzar, sin escribir entry['de'] a mano."""
+        self.assertNotIn("de", self.entry)
+        self._pasada()
+        espera = self._leer()["espera"]
+        self.assertEqual(espera["regla"], "resume")
+        self.assertEqual(espera["tipo"], "ticket")
+        self.assertEqual(espera["de"], DEP)
+        self.assertEqual(espera["commit"], None)
+        self.assertEqual(self.enviados, [])
+
+        # Cerrar la dependencia en el tablero, sin tocar el entry a mano.
+        self.filas[1][2][3] = "closed"
+        self._pasada()
+        self.assertEqual(len(self.enviados), 1)
+        clase, texto, kw = self.enviados[0]
+        self.assertEqual(clase, "tecnico")
+        self.assertTrue(texto.startswith("[encargo]"))
+        self.assertIn(PID, texto)
+        self.assertIn(DEP, texto)
+        self.assertEqual(kw["hecho"], "resume:retomar")
+        self.assertEqual(kw["objeto"], PID)
+        self.assertEqual(kw["head"], DEP)
+        self.assertNotIn("espera", self._leer())
+        self._pasada()
+        self.assertEqual(len(self.enviados), 1)
 
     def test_dependencias_abiertas_uses_only_public_ports(self):
         """M-2354: the new function opens no private names from foreign modules."""
