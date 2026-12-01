@@ -898,7 +898,7 @@ class EsperaVaciaTest(unittest.TestCase):
     solo en un turno nuevo: diagnóstico en serve con `sleep 45` en segundo plano
     → synthetic completed + turno nuevo a los ~48 s)."""
 
-    FRASE = ("termina tu turno: opencode te entrega la salida del comando "
+    FRASE = ("termina tu turno: el runtime te entrega la salida del comando "
              "en segundo plano cuando termine")
 
     BLOQUEA = ["true", ":", "echo esperando", "echo ok", 'echo ""', "date",
