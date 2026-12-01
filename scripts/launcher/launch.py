@@ -44,7 +44,8 @@ from launcher import reservas  # noqa: E402  (LANZADOR-SIN-INCIERTO: política d
 from tick_plazo import _json_acotado  # noqa: E402,F401  (lo usa el adapter vía núcleo)
 from dw.transicion import transicionar  # noqa: E402
 from dw import abrir_pr  # noqa: E402  # RETRY-MISMA-PR: rama de la PR en el lanzamiento
-from dw import nucleo, entrega  # noqa: E402  # CORTE-CAPAS-ENTRADAS: primitivas antes en dev_worktree; ídem: prepare
+from dw import nucleo, entrega  # CORTE-CAPAS-ENTRADAS: primitivas antes en dev_worktree; ídem: prepare
+from worktree import reviewer  # REVISOR-UNA-VUELTA: worktree de solo lectura en el head exacto
 from core.paths import TICK_LOCK, queue_dir as qdir_of  # noqa: E402 (COLA-RUTA-EN-CORE)
 # CORTE-CAPAS-CORE: recorte y topes bajaron a capa 0; mismo objeto, sin copia.
 from consumidor import (TICK_LOG_MAX_LINES, _TICK_LOG_TRIM_BYTES,
@@ -109,10 +110,12 @@ def _puerto(pedido: dict, root: str, **opciones):
     return mod.crear(root, **kw)
 
 
-def _rechazo_sin_guard(nombre: str, project: str | None = None) -> str | None:
+def _rechazo_sin_guard(nombre: str, project: str | None = None, rol: str | None = None) -> str | None:
+    # REVISOR-UNA-VUELTA: el revisor trae su propia guarda (solo veredicto) y no
+    # ejecuta código del pedido: no necesita la capacidad GUARD del harness.
     """Harness sin GUARD: rechaza; el declarado en la config no cambia."""
     defecto = propio(project)
-    if (nombre or defecto) == defecto:
+    if (nombre or defecto) == defecto or rol == "revisor":
         return None
     estado = puerto.cargar(ADAPTERS, nombre).MATRIZ.get(puerto.GUARD, {})
     if estado.get("estado") == "verificado":
@@ -222,12 +225,10 @@ def _record_session(root: str, entry: dict, sid: str) -> str:
 
 
 def _record_session_locked(root: str, entry: dict, sid: str) -> None:
-    prior = next((e for e in inbox.launch_records(root) if e.get("id") == entry["id"]), None)
-    if prior and prior["session"] != sid:
+    if (prior := next((e for e in inbox.launch_records(root) if e.get("id") == entry["id"]), None)) and prior["session"] != sid:
         raise ValueError(f"pedido {entry['id']} asociado a dos sesiones; requiere revisión")
     if not prior:
-        record = {k: entry[k] for k in CAMPOS_REGISTRO if k in entry}
-        record.update(ts=datetime.datetime.now().astimezone().isoformat(), session=sid, harness=entry.get("harness") or _dev_config(entry.get("project") or root)[0])
+        record = {k: entry[k] for k in CAMPOS_REGISTRO if k in entry} | dict(ts=datetime.datetime.now().astimezone().isoformat(), session=sid, harness=entry.get("harness") or _dev_config(entry.get("project") or root)[0])
         _append_log(root, record)
     try:
         os.remove(entry["_path"])
@@ -301,7 +302,8 @@ def try_launch_one(root: str, binario: str | None = None, runner=None, db_path: 
                 # LANZAR-SIN-GUARD: sin GUARD queda blocked y avisa, igual que
                 # un harness desconocido; el de la config no cambia.
                 error = (_rechazo_sin_guard(candidate.get("harness") or nombre,
-                                            candidate.get("project") or project)
+                                            candidate.get("project") or project,
+                                            candidate.get("rol"))
                          or wake_nucleo._rechazo_entrega_en_cola(root, candidate, gestion))
             if error is None:
                 candidate["project"] = candidate.get("project") or project
@@ -496,7 +498,7 @@ def _launch_entry(root: str, entry: dict, binario: str | None, runner, db_path: 
         prompt_text = _ensure_close_block(raw_prompt, entry.get("pm", ""), root, entry["ticket"],
                                           entry.get("project"))
         abrir_pr.reusar_rama(root, entry)  # retry con PR abierta: rama de esa PR, sin dev/<id nuevo>
-        entry.update(entrega.prepare(root, entry), isolation=1, fase="preparado")
+        entry.update((reviewer.preparar(root, entry) if entry.get("rol") == "revisor" else entrega.prepare(root, entry)), isolation=1, fase="preparado")
         with inbox.launch_lock(root):
             inbox.write_request(entry["_path"], entry)
         # Los prompts anteriores contienen rutas absolutas del checkout compartido.
@@ -505,7 +507,7 @@ def _launch_entry(root: str, entry: dict, binario: str | None, runner, db_path: 
                              lambda match: match.group(0) if match.group(1) else entry["directory"], prompt_text)
         prompt_text = _rutas_de_gestion(prompt_text, entry["gestion"], entry["directory"])
         helper = " ".join(_paths.script("dev_worktree"))
-        if nucleo.lane(entry["gestion"], entry["ticket"]) == nucleo.SOLO_LECTURA:
+        if entry.get("rol") == "revisor" or nucleo.lane(entry["gestion"], entry["ticket"]) == nucleo.SOLO_LECTURA:
             prompt_text += (f"\n\nTicket de solo lectura ({entry['id']}): lee en {entry['directory']}, base {entry['base']}. "
                             "No hagas commit, push, PR, merge ni preview, y no edites el código. Escribe el reporte en gestión "
                             "y avísale a tu PM con su ruta; el PM lo verifica y cierra con:\n"
@@ -526,10 +528,10 @@ def _launch_entry(root: str, entry: dict, binario: str | None, runner, db_path: 
                             "Los stashes se comparten entre worktrees: no los uses.\n")
         harness = _puerto(entry, root)
         _harness = entry.get("harness") or _dev_config(entry["project"])[0]; _env = puerto.entorno_sin_sesiones(_harness)
-        _modelo = gestion.modelo(entry["project"], _harness)
+        _modelo = entry.get("modelo") or gestion.modelo(entry["project"], _harness)
         if not entry.get("harness"):
             _modelo = _modelo or _dev_config(entry["project"])[1]
-        pedido = {"buzon": f"dev-{entry['ticket']}", "rol": "dev", "ticket": entry["ticket"], "padre": None,
+        pedido = {"buzon": entry.get("buzon") or f"dev-{entry['ticket']}", "rol": entry.get("rol") or "dev", "ticket": entry["ticket"], "padre": None,
                    "directorio": entry["directory"], "prompt": prompt_text, "titulo": entry["title"],
                    "modelo": _modelo,
                    "binario": binario, "al_observar": observed,

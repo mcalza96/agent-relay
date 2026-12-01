@@ -15,6 +15,7 @@ from dw.lineas import line_requests
 from dw.nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _seccion, es_de_adapter, git, line, receipt, recibos as leer_recibos
 from dw.transicion import transicionar
 from core.records import pedidos_de_pr  # CORTE-CAPAS-MAILBOX: capa 0
+from candados import encargo_candados, parte_candados  # R5: nombres públicos del módulo dueño
 
 MOTIVO_SHA_REVISADO = "el SHA revisado no corresponde al head real del PR"
 REGLA_REINTENTABLE = "registrar"
@@ -89,27 +90,6 @@ def _borrados_de_pr(project: str, main: str, head: str) -> list:
         return []
 
 
-def _parte_candados(pr: int, head: str, borrados: list) -> str:
-    """Parte ya armada del aviso de firma: resumen del gate y comando de un paso."""
-    import candados
-    return (f"candados: {candados.summary(borrados)}; "
-            f'aprobar --pr {pr} --sha {head} --candados-ok "<M-NNN>: <motivo>"')
-
-
-def _encargo_candados(entry: dict, data: dict, borrados: list) -> str:
-    """Encargo al PM para que pida la autorización antes de la firma."""
-    import candados
-    ticket = entry.get("ticket") or entry["id"]
-    head = data["pr_head"]
-    reemplazos = " ".join(f"--reemplazo {ruta}::{linea[:60]}"
-                          for _, ruta, linea in borrados)
-    comando = (f"relay inbox send --pide candados-ok "
-               f"--ticket {ticket} --head {head} {reemplazos} "
-               f'"reemplazo declarado en el reporte de {ticket}"')
-    return (f"[encargo] PR #{data['pr']} borra {candados.summary(borrados)}; antes de firmar "
-            f"pide la autorización con: {comando}")
-
-
 def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     """El aviso «PR listo» lo emite registrar-pr, no el PM a mano (dueño 2026-11-13).
     TECNICA-DIRECTA (dueño 2026-11-23): `[encargo]` a los buzones de `politica`
@@ -134,6 +114,8 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     prefirma, envolver = _prefirma.aplicar(root, entry, data)
     if prefirma is None:  # la PR ya volvió al PM desde el hook
         return None
+    from worktree import reviewer as _rev
+    _rev.disparar_po(root, entry, data, prefirma)  # solo si pasó la prefirma
     reporte = _reporte(entry)
     decisiones, _identificada = _decisiones_entrega(
         reporte, (data.get("commit"), data.get("pr_head")))
@@ -152,7 +134,7 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     borrados = ([] if (data.get("candados_ok") or "").strip()
                 else _borrados_de_pr(entry["project"], entry.get("base") or "",
                                      data["pr_head"]))
-    parte_candados = (_parte_candados(data["pr"], data["pr_head"], borrados)
+    texto_candados = (parte_candados(data["pr"], data["pr_head"], borrados)
                       if borrados else None)
     buzones = {"po": roles.po(root), "tecnica": roles.tecnica(root)}
     por_buzon: dict[str, list[str]] = {}
@@ -164,7 +146,7 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     for buzon, pedidas in por_buzon.items():
         cuerpo = envolver(linea_aviso_pr, entry, data, firmas=pedidas, reporte=reporte,
                           decisiones=decisiones, atrasada=None, token=token,
-                          alcance=alcance, candados=parte_candados)
+                          alcance=alcance, candados=texto_candados)
         enviado = ruteo.enviar(root, "firma", "registrar-pr", cuerpo,
                                ticket=entry["id"], pr=data["pr"], pm=buzon,
                                objeto=f"{data['pr_repo']}#{data['pr']}", head=data["pr_head"])
@@ -174,7 +156,7 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
         # CLASE-tecnico enruta al PM del pedido; (objeto, head) deja un solo
         # encargo por PR/head, aunque se re-registre el mismo head.
         ruteo.enviar(root, "tecnico", "registrar-pr",
-                     _encargo_candados(entry, data, borrados),
+                     encargo_candados(entry, data, borrados),
                      ticket=entry["id"], pr=data["pr"], pm=entry.get("pm"),
                      objeto=f"{data['pr_repo']}#{data['pr']}", head=data["pr_head"])
     if ui is False:

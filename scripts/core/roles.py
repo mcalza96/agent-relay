@@ -395,6 +395,27 @@ def harness_modelo(rol: str, base: str | os.PathLike | None = None) -> tuple[str
     return harness(rol, base), modelo(rol, base)
 
 
+def revisor(base: str | os.PathLike | None = None) -> dict:
+    """Config del revisor one-shot: `[revisor].activo` y `.fraccion`.
+
+    Mismo chokepoint que el resto de los roles: `config()` ya validó los roles
+    `revisor_po`/`revisor_pm` (harness y modelo cerrados). Falta la sección =>
+    apagado y fracción 0, para que todo siga igual que hoy.
+    """
+    cfg = (config(base)["datos"].get("revisor") or {})
+    if not isinstance(cfg, dict):
+        raise ValueError("revisor: [revisor] debe ser una tabla")
+    activo = cfg.get("activo", False)
+    fraccion = cfg.get("fraccion", 0.0)
+    if not isinstance(activo, bool):
+        raise ValueError("revisor: [revisor].activo debe ser booleano")
+    if isinstance(fraccion, bool) or not isinstance(fraccion, (int, float)):
+        raise ValueError("revisor: [revisor].fraccion debe ser un número")
+    if not 0 <= fraccion <= 1:
+        raise ValueError("revisor: [revisor].fraccion debe estar entre 0 y 1")
+    return {"activo": activo, "fraccion": float(fraccion)}
+
+
 _ID_DECISION = re.compile(r"\b(?:M|D)-\d+\b")
 _MID = re.compile(r"\bM-\d+\b")
 _ROW_BUZON = re.compile(r"^\|\s*(M-\d+)\s*\|([^|]*)\|([^|]*)\|([^|]*)\|")
