@@ -255,6 +255,42 @@ def hecho_merge(pr: int, head: str, desenlace: str) -> dict:
     return {"hecho": "merge", "objeto": f"PR {pr}", "head": f"{head} · {desenlace}"}
 
 
+def texto_con_prefirma(texto: str, resultado: dict) -> str:
+    """Anexa «prefirma: ok», una línea por chequeo y los avisos que no devuelven.
+
+    Un solo renglón: el buzón es una tabla de una fila por mensaje y los saltos
+    de línea romperían su lectura. El separador ` · ` mantiene legible el aviso.
+    """
+    detalles = list(resultado.get("detalles", []))
+    avisos = list(resultado.get("avisos", []))
+    if not detalles and not avisos and not resultado.get("devoluciones"):
+        return texto  # sin repo real no hay chequeo: no se añade un «ok» vacío
+    partes = [texto.strip()] if texto and texto.strip() else []
+    partes.append("prefirma: ok")
+    partes.extend(detalles)
+    partes.extend(avisos)
+    return " · ".join(partes)
+
+
+def devolucion_prefirma(root: str, entry: dict, data: dict, resultado: dict, *,
+                        enviar_fn=None) -> str | None:
+    """La PR vuelve al PM con el hallazgo literal; nunca avisa al PO.
+
+    Mismo trato que un rojo del gate: `[bloqueo]`, clase `tecnico` y el buzón
+    del PM del pedido. Sin hallazgos no envía nada.
+    """
+    if not resultado.get("devoluciones"):
+        return None
+    pr = data.get("pr")
+    texto = (f"[bloqueo] prefirma: la PR #{pr} vuelve al PM; "
+             + " · ".join(resultado["devoluciones"]))
+    fn = enviar_fn or enviar
+    pm = data.get("pm") or entry.get("pm")
+    return fn(root, "tecnico", "registrar-pr", texto, ticket=entry.get("id"),
+              pr=pr, pm=pm, objeto=data.get("objeto") or f"#{pr}",
+              head=data.get("pr_head") or data.get("commit"))
+
+
 def enviar(root: str, clase: str, remitente: str, texto: str, *,
            ticket: str | None = None, pr: int | None = None,
            pm: str | None = None, objeto: str | None = None,

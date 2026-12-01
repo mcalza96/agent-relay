@@ -128,6 +128,11 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     token = f"[pr:{data['pr_repo']}#{data['pr']}@{data['pr_head']}]"
     if pr_watch._already_delivered(Path(root), token):
         return None
+    # PREFIRMA-MECANICA: la decides el código, antes de escribir a cualquier buzón.
+    from dw import aprobaciones
+    prefirma = aprobaciones.prefirma_de_pr(root, entry, data)
+    if prefirma["devoluciones"]:
+        return ruteo.devolucion_prefirma(root, entry, data, prefirma)
     reporte = _reporte(entry)
     decisiones, _identificada = _decisiones_entrega(
         reporte, (data.get("commit"), data.get("pr_head")))
@@ -155,12 +160,14 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     mid = None
     for buzon, pedidas in por_buzon.items():
         etiqueta, marca = "[encargo] ", " {clase:firma}"  # la marca la agrega ruteo.enviar
-        enviado = ruteo.enviar(root, "firma", "registrar-pr", etiqueta + linea_aviso_pr(
+        cuerpo = linea_aviso_pr(
             entry, data, firmas=pedidas, reporte=reporte, decisiones=decisiones,
             atrasada=None, token=token, alcance=alcance, margen=len(etiqueta) + len(marca),
-            candados=parte_candados),
-            ticket=entry["id"], pr=data["pr"], pm=buzon,
-            objeto=f"{data['pr_repo']}#{data['pr']}", head=data["pr_head"])
+            candados=parte_candados)
+        enviado = ruteo.enviar(root, "firma", "registrar-pr",
+                               etiqueta + ruteo.texto_con_prefirma(cuerpo, prefirma),
+                               ticket=entry["id"], pr=data["pr"], pm=buzon,
+                               objeto=f"{data['pr_repo']}#{data['pr']}", head=data["pr_head"])
         if mid is None:
             mid = enviado
     if borrados:
@@ -178,9 +185,10 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
         buzon_po = roles.po(root)
         if buzon_po not in por_buzon:
             ruteo.enviar(root, "estado", "registrar-pr",
-                         f"[aviso] PR #{data['pr']} registrado sin UI {alcance} "
-                         f"head {data['pr_head'][:12]}): sin preview, el encargo fue a la "
-                         f"firma tecnica; sin acción requerida. {token}",
+                         ruteo.texto_con_prefirma(
+                             f"[aviso] PR #{data['pr']} registrado sin UI {alcance} "
+                             f"head {data['pr_head'][:12]}): sin preview, el encargo fue a la "
+                             f"firma tecnica; sin acción requerida. {token}", prefirma),
                          pr=data["pr"])
     return mid
 
