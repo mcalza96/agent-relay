@@ -423,7 +423,7 @@ def _clean(directory: str) -> None:
         raise ValueError("el worktree tiene cambios sin commit o archivos sin seguimiento")
 
 
-def _cabeza_o_huerfano(directory: str, permitir: bool) -> tuple[str | None, bool]:
+def cabeza_o_huerfano(directory: str, permitir: bool) -> tuple[str | None, bool]:
     """Cabeza del worktree y si apuntaba a una ref inexistente.
 
     El huérfano muestra el índice completo como «A»: con `permitir` se omite

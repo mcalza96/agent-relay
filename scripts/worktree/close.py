@@ -23,7 +23,7 @@ import umbrales
 from dw.gate import TopeExcedido, _candados_borrados, _carga_1m, _clasificar_total, _registrar_gate, _registrar_total, _traer_revision, MAIN, SOLO_TESTS, gate
 from dw.aprobaciones import exigir as _exigir_aprobacion, _registrar_candados_ok, MSJ_SIN_ROJO_CON_PEDIDO
 from dw.lineas import _borrar_rama_remota, line_requests, _line_path, revertir_integra, close_line, discard_line
-from dw.nucleo import LANZAR_DIR, SOLO_LECTURA, CheckoutConCambios, _ancestor, _binding, _cabeza_o_huerfano, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _integrated, _location, _manual, _retirar_worktree, _traer_main, close_command, git, lane, marker_coincide, metadata, receipt
+from dw.nucleo import LANZAR_DIR, SOLO_LECTURA, CheckoutConCambios, _ancestor, _binding, cabeza_o_huerfano, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _integrated, _location, _manual, _retirar_worktree, _traer_main, close_command, git, lane, marker_coincide, metadata, receipt
 from dw import contrato as _contrato
 from dw import fila_merge, pr_mergeada
 from dw.fila_merge import _fusion_temporal  # FILA-MERGE-ARBOL-EXACTO: vive en la fila; gate lo pide aquí
@@ -328,7 +328,7 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
         if not marker_coincide(md, entry):
             raise ValueError("metadata no coincide")
         if not reanudado:
-            cabeza, huerfano = _cabeza_o_huerfano(directory, tip_en_main)
+            cabeza, huerfano = cabeza_o_huerfano(directory, tip_en_main)
             if not huerfano and cabeza not in esperados and not (tip_en_main and _en_main(project, cabeza)):
                 raise ValueError("el worktree avanzó después de entregar")
     elif not tip_en_main and data.get("verified") != sha:
