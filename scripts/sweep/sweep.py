@@ -23,6 +23,7 @@ from core import paths as _paths  # rutas del repo: sin __file__ propio tras el 
 from core.lecturas import items_nuevos  # CORTE-CAPAS-MAILBOX: capa 0
 
 sys.path.insert(0, str(_paths.SCRIPTS))
+from sweep import foco  # FOCO-COHERENTE R2: el juez vive en su propio módulo
 import archivar
 import consumidor
 import costo_fondo
@@ -40,6 +41,10 @@ import skill_al_dia
 import umbrales
 import vigilar
 import wake_nucleo
+
+# FOCO-COHERENTE R2: compatibilidad con los candados que invocaban el juez aquí.
+foco_coherente = foco.foco_coherente
+FOCO_HUELLA = foco.FOCO_HUELLA
 
 
 # LINEA-CIERRE-LIMPIO punto 3: una línea open sin commits propios sobre main
@@ -815,6 +820,8 @@ def _barrer(repo: str, root: str, *, ahora=None, tabla=None, leer=None, send=Non
 
     salidas: list[str] = []
     try:
+        # FOCO-COHERENTE: una sola vez por pasada, antes de que el juez lea.
+        salidas.extend(foco.foco_coherente(repo, root))
         salidas.extend(_sincronizar_skill(root, repo, casa=casa) + verificar_harnesses(repo))  # una vez por pasada
         for nombre, buzones in sorted(por_harness.items()):
             h = (modulo := harness.cargar(adapters, nombre)).crear(root)

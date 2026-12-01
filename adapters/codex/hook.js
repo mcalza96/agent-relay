@@ -9,6 +9,9 @@ import { isLongCommand } from "../lib/reglas_shell.js";
 import { inboxRoot } from "../lib/gestion.js";
 
 const BINARIO_PM = "codex";
+// Codex no tiene herramienta de subagente ni campo de background: el fondo se
+// codifica en el propio comando, así que los datos que llegan a la regla son vacíos.
+const ADAPTACION = { herramientaSubagente: "", campoBackground: "" };
 
 function eventoDesdePayload(payload) {
   const nombre = String(payload?.tool_name || "").toLowerCase();
@@ -54,7 +57,7 @@ export function crear() {
     const e = eventoDesdePayload(payload);
     if (!e) return;
     const dir = e.input.workdir || "";
-    aplicarReglasCompartidas(inboxRoot(dir), e, dir, BINARIO_PM);
+    aplicarReglasCompartidas(inboxRoot(dir), e, dir, BINARIO_PM, ADAPTACION);
     const salida = _segundoPlano(payload);
     if (salida) console.log(JSON.stringify(salida));
   });

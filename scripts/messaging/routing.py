@@ -136,8 +136,12 @@ def _escribir_hechos(root: str, change) -> None:
     inbox._locked_update(os.path.join(root, _INDICE), cambio)
 
 
-def _reemplazar(root: str, anterior: dict, mid: str) -> None:
-    """La fila sin leer del hecho anterior queda leída por el sistema y anotada."""
+def reemplazar(root: str, anterior: dict, mid: str) -> None:
+    """La fila sin leer del hecho anterior queda leída por el sistema y anotada.
+
+    Público (WAKE-AGRUPADO R2): lo llaman otros módulos (skill_sync), no solo
+    este. El nombre privado queda como alias de compatibilidad.
+    """
     import inbox
     sello = inbox.now()
 
@@ -163,6 +167,9 @@ def _reemplazar(root: str, anterior: dict, mid: str) -> None:
         return
     if os.path.isfile(ruta):
         inbox._locked_update(ruta, cambio)
+
+
+_reemplazar = reemplazar  # compatibilidad: nombre privado anterior
 
 
 def _pedido(root: str, ticket: str | None, pr: int | None) -> dict:
@@ -342,7 +349,7 @@ def enviar(root: str, clase: str, remitente: str, texto: str, *,
                       and ((hecho is None and f.get("clase") == clave)
                            or (hecho is not None and f.get("hecho")))]
             for anterior in viejas:
-                _reemplazar(root, anterior, mids[anterior["buzon"]])
+                reemplazar(root, anterior, mids[anterior["buzon"]])
             nuevas = [{"clase": clave, "objeto": objeto, "head": head,
                        "mid": mids[buzon], "buzon": buzon} for buzon in destinos]
             if hecho is not None:
