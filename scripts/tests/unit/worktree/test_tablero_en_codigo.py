@@ -322,7 +322,19 @@ class RegistrarPrMixin:
     def git_stub(self, *args):
         if args[1:3] == ("rev-parse", "refs/remotes/origin/main"):
             return "b" * 40
+        if args[1:2] == ("config",):
+            return "git@github.com:owner/app.git\n"  # PR-UNICA-POR-CABEZA: origin válido
         return ""
+
+    def gh_stub(self, repo, *args):
+        if args[:2] == ("repo", "view"):
+            return "owner/app\n"
+        if args[:1] == ("api",) and any("pulls?" in a for a in args):
+            return json.dumps([[]])  # PR-UNICA-POR-CABEZA: sin PRs abiertas
+        raise AssertionError(f"gh inesperado en el doble: {args}")
+
+    def doblar_pulls(self):
+        return patch.object(pr_watch, "_gh", side_effect=self.gh_stub)
 
     def doblar_hook(self):
         """PREFIRMA-MECANICA (M-92198): doblar el hook, no el aviso entero.
@@ -347,6 +359,7 @@ class RegistrarPrMixin:
               patch.object(dw_gate, "git", side_effect=self.git_stub),
               patch.object(dw_nucleo, "_entry", return_value=self.entry),
               patch.object(pr_watch, "pull_identity", return_value=self.observado),
+              self.doblar_pulls(),
               patch.object(despliegue, "cupo", return_value={"estado": "ok"}),
               patch.object(despliegue, "aviso", return_value=None),
               self.doblar_hook()):
@@ -390,6 +403,7 @@ class RegistrarPrReportedTest(RegistrarPrMixin, unittest.TestCase):
               patch.object(dw_gate, "git", side_effect=self.git_stub),
               patch.object(dw_nucleo, "_entry", return_value=self.entry),
               patch.object(pr_watch, "pull_identity", return_value=self.observado),
+              self.doblar_pulls(),
               patch.object(despliegue, "cupo", return_value={"estado": "ok"}),
               patch.object(despliegue, "aviso", return_value=None),
               self.doblar_hook()):

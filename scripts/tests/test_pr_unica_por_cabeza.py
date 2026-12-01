@@ -264,7 +264,7 @@ class AperturaTest(Base):
     def test_una_sola_consulta_de_pulls_por_asegurar(self):
         self._recibo(B, commit=HEAD_B)
         vistos = []
-        real = pr_watch.pulls
+        real = getattr(pr_watch, "pulls", pr_watch._pulls)
 
         def cuenta(*args):
             nombre, lista = real(*args)
@@ -291,14 +291,12 @@ class RegistroTest(Base):
         with contextlib.ExitStack() as pila:
             for parche in self._parches_registro():
                 pila.enter_context(parche)
-            try:
+            with self.assertRaises((ValueError, Alcanzado)) as contexto:
                 registro.register_pr(self.root, B, P631, HEAD_B)
-            except ValueError as e:
-                mensaje = str(e)
-            except Alcanzado:
-                self.fail("register_pr no rechazó la PR manual con otra viva: llegó a _pr_registration sin exigir_unica")
-            else:
-                self.fail("register_pr no rechazó la PR manual con otra viva: no levantó ValueError")
+        self.assertIsInstance(contexto.exception, ValueError,
+                              "register_pr no rechazó la PR manual con otra viva: "
+                              "llegó a _pr_registration sin exigir_unica")
+        mensaje = str(contexto.exception)
         self.assertIn(str(P625), mensaje)
         self.assertIn(A, mensaje)
         self.assertEqual(self.cerradas, [])
