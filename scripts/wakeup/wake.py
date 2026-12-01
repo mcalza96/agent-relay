@@ -22,6 +22,7 @@ import time
 from core import paths as _paths  # rutas del paquete movido
 
 sys.path.insert(0, str(_paths.SCRIPTS))
+import archivo_sesiones  # noqa: E402 -- REPARO-REGISTRO: alta con el hash vigente
 import consumidor  # noqa: E402
 import despertar_nucleo as nucleo  # noqa: E402
 import estado_avisos  # noqa: E402 -- CHECK-PARADO: reloj del check en el despertar
@@ -29,6 +30,8 @@ import harness as puerto  # noqa: E402
 import costo_fondo  # noqa: E402
 import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
+import proyectos  # noqa: E402 -- REPARO-REGISTRO: repo dueño de la gestión del buzón
+from core import hash_tree  # noqa: E402 -- REPARO-REGISTRO: única regla del hash
 from core import turn  # noqa: E402
 from messaging.store import gestion_de  # noqa: E402
 import roles as _roles  # noqa: E402 -- ROLES-CONFIG: harness/modelo por rol
@@ -207,6 +210,52 @@ def resolver(root: str, buzon: str) -> tuple[str | None, str | None]:
     if not sid:
         return None, None
     return entry.get("harness") or _propio(), sid
+
+
+def _proyecto_del_buzon(root: str) -> str | None:
+    """Repo que declara la gestión de este buzón, sin lista ni estado nuevo."""
+    gestion = os.path.dirname(os.path.abspath(root))
+    candidatos = (estado_avisos.repo_de(root),
+                  proyectos.repo_de(gestion, os.path.dirname(gestion)))
+    return next((r for r in candidatos
+                 if r and os.path.isdir(os.path.join(r, ".agent-relay"))), None)
+
+
+def reparar_registro(root: str, buzon: str, sesion: str | None,
+                     *, hash=None, proyecto=None) -> bool:
+    """Re-registra con el hash vigente una sesión que el buzón ya acredita.
+
+    El registro de PMs es la única fuente de acreditación: una sesión que no
+    está en `.pm-sessions.json` para este buzón nunca se registra sola. Solo
+    reescribe las filas de esa sesión que quedaron con hash viejo; si no tiene
+    fila, la da de alta con el rol del buzón. Devuelve True si escribió algo.
+    """
+    if not sesion:
+        return False
+    buzon = inbox.plain(buzon)
+    if pm_sessions.sesion(root, buzon, resolver(root, buzon)[0]) != sesion:
+        return False
+    proyecto = proyecto or _proyecto_del_buzon(root)
+    if not proyecto:
+        return False
+    actual = hash if hash is not None else hash_tree.hash_archivos(proyecto)
+    if not actual:
+        return False
+    raiz = os.path.dirname(os.path.abspath(root))
+    mias = [f for f in archivo_sesiones.registrados(raiz)
+            if f.get("sesion") == sesion]
+    roles_viejos = {archivo_sesiones.rol_normalizado(f.get("rol"))
+                    for f in mias if str(f.get("hash") or "") != actual}
+    if not roles_viejos and mias:
+        return False
+    if not roles_viejos:
+        declarados = sorted(_roles.roles_de_buzon(buzon, root))
+        roles_viejos = {archivo_sesiones.rol_normalizado(r)
+                        for r in (declarados or ["pm"])}
+    for rol in roles_viejos:
+        archivo_sesiones.registrar(raiz, rol=rol, hash=actual,
+                                   buzon=buzon, sesion=sesion)
+    return True
 
 
 def driver_de(harness: str) -> str | None:
@@ -640,7 +689,14 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
     """Cuerpo de `despertar` (la envoltura anota la pasada en costo-fondo)."""
     migrar(root)
     buzon = inbox.plain(buzon)
-    harness, _ = resolver(root, buzon)
+    harness, sid = resolver(root, buzon)
+    # REGISTRO-RECHAZO-REPARA: antes de entregar el wake, la sesión acreditada
+    # con hash viejo vuelve a estar vigente; si falla, el rechazo posterior en
+    # relay avisa al PO por la salida de emergencia. Un fallo nunca rompe el wake.
+    try:
+        reparar_registro(root, buzon, sid)
+    except Exception as e:
+        nucleo.registrar(root, buzon, f"reregio-fallo {sid}: {e}")
     if harness is None:
         costo_fondo.anotar("despertar", root, t0,
                            "omitido: no hay sesion registrada (hook+check)",
