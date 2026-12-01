@@ -145,7 +145,7 @@ class SeleccionTest(unittest.TestCase):
             veredicto, _razon = runner.atribuir_rojo(
                 str(ROOT), BASE, dw_gate.tests_del_detalle(DETALLE_G2304))
         comando = corrida.call_args.args[2]
-        self.assertIn(SELECTOR_G2304, comando)
+        self.assertIn("scripts/tests/integration/gate/test_frontera.py", comando)
         self.assertEqual(veredicto, "main-rojo")
 
 

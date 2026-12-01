@@ -350,12 +350,19 @@ def asegurar(nombre, raiz, argv, *, log=None, env=None, popen=None, ruta_candado
         _linea(log, f"lanza g={g}")
 
 
-def correr(nombre, raiz, trabajar, *, relanzar, tope=TOPE, ruta_candado=None, log=None, soltar=None, ocupado=None, plazo_s=None):
+def correr(nombre, raiz, trabajar, *, relanzar, tope=TOPE, ruta_candado=None, log=None, soltar=None, ocupado=None, plazo_s=None, pendiente=None, soltar_plazo=None):
     """Trabaja bajo el flock, SUELTA y recién después relee la generación; falla con rastro.
 
     Con `plazo_s` toma además el arriendo común: un dueño colgado se releva en
     el siguiente `asegurar`, que lo mata y libera su flock. Sin plazo siguen
-    igual el lanzador, el gate y el despertador.
+    igual el lanzador, el gate y el despertador. Quien traiga su arriendo (el
+    tick) entrega `soltar_plazo`: la primitiva lo suelta con el flock, antes de
+    relanzar, para que el evento propio no rebote en `ocupado`.
+
+    `pendiente()` declara trabajo que quedó sin intentar. Sin avance, eso basta
+    para volver a asegurarse (con tope de vueltas vacías); con evento nuevo,
+    además vence el `tope` para no descartarlo. Lo ya intentado y fallido no
+    cuenta: lo decide quien llama, no la primitiva.
     """
     raiz = _raiz_validada(raiz)
     if raiz is None: return None
@@ -385,11 +392,17 @@ def correr(nombre, raiz, trabajar, *, relanzar, tope=TOPE, ruta_candado=None, lo
         soltar()
         if fin is not None:
             borrar_plazo(nombre, raiz, os.getpid(), fin, ruta_candado=ruta_candado)
+        if soltar_plazo is not None:
+            soltar_plazo()
     if avance is NO_CORRI: return None
     g1 = _numero(ruta(raiz, nombre, "gen"))
+    queda = False if pendiente is None else bool(pendiente())
     sin = _numero(ruta(raiz, nombre, "sin"), 0, 0) if avance else _numero(ruta(raiz, nombre, "sin"), 1)
-    if avance or g1 > g0:
-        if avance or sin <= tope: _linea(log, f"relanza {g0}→{g1}"); relanzar()
+    if avance or g1 > g0 or queda:
+        # El pendiente con evento nuevo no se pierde en el `tope`; el pendiente
+        # sin evento sigue la cuenta de vueltas vacías para no girar en vacío.
+        if avance or (queda and g1 > g0) or sin <= tope:
+            _linea(log, f"relanza {g0}→{g1}"); relanzar()
         else: _linea(log, "tope")
     if fallo: raise fallo
     return avance

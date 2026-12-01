@@ -312,7 +312,13 @@ def _atribuir_merge(pedido: dict, detalle: str | None) -> tuple:
     if not project:
         return "no-concluyente", "sin proyecto para atribuir", tests, ""
     try:
-        base = pedido.get("base") or pedido.get("gate_base") or git(project, "rev-parse", refmain.REF)
+        base = pedido.get("gate_base") or pedido.get("base") or git(project, "rev-parse", refmain.REF)
+        # `pedido["base"]` es la base del pedido original, no la del gate: la
+        # fila de gates.jsonl la registró como merge-base(base, F). Atribuir
+        # sobre la base cruda da `pr-rojo` falso cuando main ya se arregló.
+        fusion = pedido.get("fusion")
+        if not pedido.get("gate_base") and fusion:
+            base = git(project, "merge-base", base, fusion) or base
         veredicto, razon = dw_gate.atribuir_rojo(project, base, tests)
         return veredicto, razon, tests, base
     except Exception as exc:
@@ -418,7 +424,7 @@ def alarma_merge_rojo(root: str, pedido: dict, estado: str, detalle: str | None)
             ruteo._escribir_hechos(root, lambda filas: filas + [dict(clave)])
             return texto
         nota = (" · falla solo con tu PR" if veredicto == "pr-rojo"
-                else f" · atribución: no concluyente ({razon})")
+                else f" · atribución: no concluyente ({razon or 'sin razón declarada'})")
     origen = "merge_auto" if datos.get("merge_auto") else "mergear"
     texto = (f"[bloqueo] merge del PR #{pr} sobre {head}: {primera}. "
              f"Origen {origen}, terminó {estado}; la firma quedó registrada y "

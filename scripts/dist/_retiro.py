@@ -130,40 +130,67 @@ def _x1_imports(ctx, por_nombre, por_dw, ast):
                     local = alias.asname or alias.name
                     reemplazo = f"{por_nombre[alias.name]} as {local}"
                     _editar(ctx, alias, "X1", _segmento(ctx.texto, alias), reemplazo)
-        elif isinstance(nodo, ast.ImportFrom) and nodo.level == 0 and nodo.module:
-            if nodo.module in por_nombre:
-                inicio = ctx.texto.find(nodo.module, ctx.offset(nodo))
+        elif isinstance(nodo, ast.ImportFrom) and (
+                nodo.level == 0 or (nodo.level == 1
+                                    and ctx.ruta.startswith("scripts/dw/"))):
+            base = nodo.module
+            if nodo.level == 1:
+                base = "dw" if base is None else "dw." + base
+            if base == "dw":
+                # B3: cada nombre de `from dw import a, b` (y de los relativos
+                # de los tres módulos de `dw/` que sobreviven) se convierte en
+                # un `from paquete import nuevo as local` que X1 ya resuelve.
+                # Los nombres que siguen en `dw/` se conservan en su sitio.
+                if not any(a.name in por_dw for a in nodo.names):
+                    continue
+                cambios = []
+                for alias in nodo.names:
+                    local = alias.asname or alias.name
+                    destino = por_dw.get(alias.name)
+                    if destino is None:
+                        cambios.append(f"from dw import {alias.name} as {local}")
+                        continue
+                    paquete, nombre = destino.rsplit(".", 1)
+                    cambios.append(f"from {paquete} import {nombre} as {local}")
+                _editar(ctx, nodo, "X1", _segmento(ctx.texto, nodo),
+                        "; ".join(cambios))
+            elif base in por_nombre:
+                inicio = ctx.texto.find(base, ctx.offset(nodo))
                 if inicio < 0:
                     inicio = ctx.offset(nodo)
-                _editar(ctx, nodo, "X1", nodo.module, por_nombre[nodo.module],
-                        inicio=inicio, fin=inicio + len(nodo.module))
-            elif nodo.module == "dw" and len(nodo.names) == 1 \
-                    and nodo.names[0].name in por_dw:
-                alias = nodo.names[0]
-                paquete, nombre = por_dw[alias.name].rsplit(".", 1)
-                local = alias.asname or alias.name
-                _editar(ctx, nodo, "X1", _segmento(ctx.texto, nodo),
-                        f"from {paquete} import {nombre} as {local}")
-            elif nodo.module.startswith("dw."):
-                _pendiente(ctx, nodo, "X1", _segmento(ctx.texto, nodo))
+                _editar(ctx, nodo, "X1", base, por_nombre[base],
+                        inicio=inicio, fin=inicio + len(base))
+            # `from dw.X import ...` con `dw.X` fuera del plan nombra un módulo
+            # que sobrevive: no se toca ni se marca PENDIENTE.
 
 
-def _x2_patch(ctx, por_nombre, ast):
-    """X2: cadenas `viejo.X` en mock.patch / patch.object."""
+def _x2_patch(ctx, por_nombre, ast, vivos=()):
+    """X2: solo el objetivo de `patch` con prefijo de puente retirado.
+
+    M-92265: el segundo argumento de `patch.object` es un NOMBRE DE ATRIBUTO
+    del objeto parcheado, no un módulo; y un objetivo cuyo prefijo es una
+    entrada fija (`gestion`, `inbox`, ...) sigue vivo como puente. Ninguno de
+    los dos se reescribe. `patch("gate_cola.X")` sí: `gate_cola` se borra.
+    """
+    vivos = set(vivos)
     for nodo in ast.walk(ctx.arbol):
         if not isinstance(nodo, ast.Call):
             continue
         nombre = _dotted(nodo.func) or ""
-        if nombre not in _PARCHE and not nombre.endswith(".patch.object"):
+        if nombre == "patch.object" or nombre.endswith(".patch.object"):
+            continue  # objeto y atributo: nunca un módulo
+        if nombre not in _PARCHE or not nodo.args:
             continue
-        for arg in nodo.args:
-            if not (isinstance(arg, ast.Constant) and isinstance(arg.value, str)):
+        arg = nodo.args[0]  # solo el objetivo; el resto son valores
+        if not (isinstance(arg, ast.Constant) and isinstance(arg.value, str)):
+            continue
+        for viejo in sorted(por_nombre, key=len, reverse=True):
+            if viejo in vivos:
                 continue
-            for viejo in sorted(por_nombre, key=len, reverse=True):
-                if arg.value == viejo or arg.value.startswith(viejo + "."):
-                    nuevo = por_nombre[viejo] + arg.value[len(viejo):]
-                    _editar(ctx, arg, "X2", f'"{arg.value}"', f'"{nuevo}"')
-                    break
+            if arg.value == viejo or arg.value.startswith(viejo + "."):
+                nuevo = por_nombre[viejo] + arg.value[len(viejo):]
+                _editar(ctx, arg, "X2", f'"{arg.value}"', f'"{nuevo}"')
+                break
 
 
 def _x3_dinamico(ctx, por_nombre, ast):
@@ -184,29 +211,36 @@ def _x3_dinamico(ctx, por_nombre, ast):
                 _pendiente(ctx, arg, "X3", _segmento(ctx.texto, arg))
 
 
-def _x4_ruta(ctx, por_ruta, ast):
-    """X4: `ruta_vieja` de un par retirado → `ruta_nueva`, o constante en `.name`/basename."""
+def _x4_ruta(ctx, por_ruta, ast, vivos=()):
+    """X4: `ruta_vieja` de un par retirado → `ruta_nueva`, o constante en `.name`/basename.
+
+    Las entradas fijas (`LAUNCHERS ∪ ENTRADAS`) no se reescriben: su archivo
+    de la raíz queda, así que `ruta_vieja(clave)` sigue siendo correcto.
+    """
+    vivos = set(vivos)
+
     def caminar(nodo, anc=()):
         if isinstance(nodo, ast.Call) and _dotted(nodo.func) == "_paths.ruta_vieja" \
                 and nodo.args and isinstance(nodo.args[0], ast.Constant) \
                 and nodo.args[0].value in por_ruta:
             viejo = nodo.args[0].value
-            cola = viejo.split(".")[-1] + ".py"
-            objetivo = next((a for a in reversed(anc)
-                             if (isinstance(a, ast.Attribute) and a.attr == "name")
-                             or (isinstance(a, ast.Call)
-                                 and _dotted(a.func) in _BASENAME)), None)
-            if objetivo is None:
-                destino = f'_paths.ruta_nueva("{viejo}")'
-                inicio = ctx.offset(nodo)
-                fin = inicio + len(_segmento(ctx.texto, nodo))
-            else:
-                destino = f'"{cola}"'
-                inicio = ctx.offset(objetivo)
-                fin = inicio + len(_segmento(ctx.texto, objetivo))
-            _editar(ctx, nodo, "X4", _segmento(ctx.texto, nodo), destino,
-                    inicio=inicio, fin=fin)
-            return
+            if viejo not in vivos:
+                cola = viejo.split(".")[-1] + ".py"
+                objetivo = next((a for a in reversed(anc)
+                                 if (isinstance(a, ast.Attribute) and a.attr == "name")
+                                 or (isinstance(a, ast.Call)
+                                     and _dotted(a.func) in _BASENAME)), None)
+                if objetivo is None:
+                    destino = f'_paths.ruta_nueva("{viejo}")'
+                    inicio = ctx.offset(nodo)
+                    fin = inicio + len(_segmento(ctx.texto, nodo))
+                else:
+                    destino = f'"{cola}"'
+                    inicio = ctx.offset(objetivo)
+                    fin = inicio + len(_segmento(ctx.texto, objetivo))
+                _editar(ctx, nodo, "X4", _segmento(ctx.texto, nodo), destino,
+                        inicio=inicio, fin=fin)
+                return
         for hijo in ast.iter_child_nodes(nodo):
             caminar(hijo, anc + (nodo,))
     caminar(ctx.arbol)
@@ -281,7 +315,26 @@ def _x8_conservado(decisiones, ctx, nodo, valor):
     return False
 
 
-def _x8_cadenas(ctx, completos, rutas, canonicos, decisiones):
+def _x8_vivo(valor, textos, borrados):
+    """M-92265: ¿la cadena nombra un archivo que SIGUE existiendo? No se toca.
+
+    Cubre las rutas relativas de `adapters/` (`"lanzar.py"`, `"wake.py"`) y
+    las fixtures que leen un archivo real: si el archivo sobrevive al retiro,
+    la cadena es un dato, no una cita a un puente. Un puente borrado sí se
+    reescribe, aunque siga presente en el árbol de entrada.
+    """
+    if not ("/" in valor or valor.endswith(".py")):
+        return False
+    cola = valor.rsplit("/", 1)[-1]
+    for ruta in textos:
+        if ruta in borrados:
+            continue
+        if ruta == valor or ruta.endswith("/" + valor) or ruta.rsplit("/", 1)[-1] == cola:
+            return True
+    return False
+
+
+def _x8_cadenas(ctx, completos, rutas, canonicos, decisiones, textos=(), borrados=()):
     """X8: nombres de módulo retirado y rutas de puente borrado en cadenas.
 
     Solo el argumento directo (o `target=`/`name=`) de patch e import por cadena,
@@ -311,6 +364,8 @@ def _x8_cadenas(ctx, completos, rutas, canonicos, decisiones):
                 or id(nodo) in getattr(ctx, "escrituras", ()):
             continue
         if _x8_conservado(decisiones, ctx, nodo, valor):
+            continue
+        if _x8_vivo(valor, textos, borrados):
             continue
         inicio = ctx.offset(nodo)
         segmento = _segmento(ctx.texto, nodo)
@@ -466,10 +521,12 @@ def planificar_retiro(textos, paquete=None, decisiones=None, tabla=None,
                          claves=claves)
         M._procesar(ctx, resultado)  # X5 (M8/M9/D1/D2/D3) y D5, sin cambio
         _x1_imports(ctx, por_nombre, por_dw, ast)
-        _x2_patch(ctx, por_nombre, ast)
+        fijas = tuple(launchers) + tuple(entradas)
+        _x2_patch(ctx, por_nombre, ast, fijas)
         _x3_dinamico(ctx, por_nombre, ast)
-        _x4_ruta(ctx, por_ruta, ast)
-        _x8_cadenas(ctx, completos_x8, rutas_x8, canonicos_x8, decisiones)
+        _x4_ruta(ctx, por_ruta, ast, fijas)
+        _x8_cadenas(ctx, completos_x8, rutas_x8, canonicos_x8, decisiones,
+                    textos, set(plan.borrados))
         resultado[ruta] = M._aplicar(ctx.texto, ctx.plan.ediciones, ruta)
 
     implicados, lineas_ciclo = M._ciclos(tabla, textos)  # D6, sin cambio

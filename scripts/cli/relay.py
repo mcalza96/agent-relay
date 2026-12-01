@@ -62,12 +62,14 @@ if _ERROR_PYTHON is not None:
     sys.exit(2)
 
 from core import paths as _paths  # noqa: E402 -- rutas del paquete movido
+from core import records as lanzamientos  # noqa: E402 -- nombre canónico del buzón
 sys.path.insert(0, str(_paths.SCRIPTS))
 from install import install as instalar
 from dw import contrato
 import archivo_sesiones
 import gestion
 import roles
+import ruteo
 import skill_al_dia
 # CORTE-CAPAS-ENTRADAS: argv, descubrimiento y ancla viven en capa 0; este
 # módulo reexporta los MISMOS objetos, sin segunda definición.
@@ -301,6 +303,23 @@ def sesion_turno():
     return harness.sesion_actual()
 
 
+class RechazoRegistro(ValueError):
+    """Rechazo del guard con el contexto que necesita la salida de emergencia.
+
+    Sigue siendo ValueError: `cmd_verificar` y los tests siguen viéndolo igual.
+    Solo añade los datos que el guard ya calculó para no volver a resolverlos
+    en el camino de rechazo.
+    """
+
+    def __init__(self, mensaje, *, proyecto=None, sesion=None, buzon=None,
+                 hash=None):
+        super().__init__(mensaje)
+        self.proyecto = proyecto
+        self.sesion = sesion
+        self.buzon = buzon
+        self.hash = hash
+
+
 def exigir_registro(project=None, sesion=None, buzon=None) -> str | None:
     """Una acción exige registro con el hash vigente de `.agent-relay/`.
 
@@ -320,12 +339,13 @@ def exigir_registro(project=None, sesion=None, buzon=None) -> str | None:
         proyecto, actual = superior, hash_archivos(superior)
     minimo = str(contrato.leer(proyecto).get("skill_min") or SKILL_MIN)
     pasos = PASOS_LECTURA.format(min=minimo)
-    if actual != hash_fuente(proyecto):
-        raise ValueError("sin `.agent-relay/` vigente: " + pasos)
     if sesion is None:
         sesion = (sesion_turno() or (None, None))[1]
     if buzon is None:
         buzon = (os.environ.get("AGENT_RELAY_BUZON") or "").strip() or None
+    contexto = dict(proyecto=proyecto, sesion=sesion, buzon=buzon, hash=actual)
+    if actual != hash_fuente(proyecto):
+        raise RechazoRegistro("sin `.agent-relay/` vigente: " + pasos, **contexto)
     raiz = gestion.raiz_gestion(proyecto)
     archivadas = archivo_sesiones.sesiones_archivadas(raiz)
     # Una fila de sesión muerta no autoriza ni exige: su `.jsonl.gz` dice que
@@ -342,12 +362,46 @@ def exigir_registro(project=None, sesion=None, buzon=None) -> str | None:
         return bool(buzon) and fila.get("buzon") == buzon
 
     if any(str(f.get("hash") or "") != actual and corresponde(f) for f in filas):
-        raise ValueError("hash viejo de `.agent-relay/` (regenerado): " + pasos
-                         + "; re-regístrate para seguir actuando")
+        raise RechazoRegistro("hash viejo de `.agent-relay/` (regenerado): " + pasos
+                              + "; re-regístrate para seguir actuando", **contexto)
     for fila in filas:
         if str(fila.get("hash") or "") == actual and corresponde(fila):
             return actual
-    raise ValueError("sesión no registrada con esta versión de `.agent-relay/`: " + pasos)
+    raise RechazoRegistro("sesión no registrada con esta versión de `.agent-relay/`: "
+                          + pasos, **contexto)
+
+
+def aviso_rechazo_registro(rechazo) -> bool:
+    """Salida de emergencia: `[bloqueo]` al PO sin pasar por el guard.
+
+    El rechazo de `inbox send`/`ack` también callaba al PM: aquí el aviso se
+    escribe con `ruteo.enviar` (que va directo a `inbox.send`), nunca por
+    `relay main`. La dedup la da el índice de hechos por (sesión, hash, buzón):
+    un mismo rechazo no se repite y un hash nuevo abre un aviso nuevo. Nunca
+    registra a la sesión: solo dice al PO el comando exacto para hacerlo.
+    """
+    sesion, buzon, actual, proyecto = (
+        rechazo.sesion, rechazo.buzon, rechazo.hash, rechazo.proyecto)
+    if not (sesion and actual and proyecto):
+        return False
+    raiz = os.path.join(gestion.raiz_gestion(os.path.abspath(proyecto)),
+                        lanzamientos.INBOX)
+    filas = [f for f in archivo_sesiones.registrados(os.path.dirname(raiz))
+             if f.get("sesion") == sesion]
+    buzon = buzon or next((f.get("buzon") for f in filas if f.get("buzon")), None)
+    if not buzon:
+        return False
+    rol = (filas[0].get("rol") if filas else None) or "pm"
+    comando = (f"relay registrar {os.path.abspath(proyecto)} --rol {rol} "
+               f"--sesion {sesion}")
+    texto = (f"[bloqueo] registro rechazado: sesión {sesion} del buzón {buzon} "
+             f"con hash {actual}; re-regístrala con `{comando}`")
+    try:
+        ruteo.enviar(raiz, "bloqueo", "relay", texto, pm=roles.po(proyecto),
+                     objeto=sesion, head=actual)
+        return True
+    except Exception:
+        return False  # un aviso roto nunca cambia el veredicto del guard
 
 
 def cmd_generar(args) -> int:
@@ -642,6 +696,10 @@ def main(argv=None) -> int:
         try:
             if getattr(modulo, "SIN_REGISTRO", False) is not True:
                 exigir_registro(os.getcwd())
+        except RechazoRegistro as exc:
+            aviso_rechazo_registro(exc)
+            print("relay: " + str(exc), file=sys.stderr)
+            return 1
         except ValueError as exc:
             print("relay: " + str(exc), file=sys.stderr)
             return 1
