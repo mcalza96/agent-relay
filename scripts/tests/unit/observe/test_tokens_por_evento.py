@@ -16,8 +16,8 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import despertar  # noqa: E402
-import observa_devs  # noqa: E402
 import registros  # noqa: E402
+from wakeup import token_samples  # noqa: E402
 import umbrales  # noqa: E402
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
@@ -26,7 +26,7 @@ BASE = {"entrada": 100, "cache": 0, "salida": 0}
 
 
 class RelojFalso:
-    """Doble de `observa_devs.datetime`: fija el instante del muestreo."""
+    """Doble de `token_samples.datetime`: fija el instante del muestreo."""
 
     def __init__(self, ahora):
         self.ahora = ahora
@@ -62,15 +62,15 @@ class Base(unittest.TestCase):
         with open(os.path.join(self.root, ".pm-sessions.json"), "w",
                   encoding="utf-8") as f:
             json.dump({"PM-x": {"harness": "h", "id": "ses-x"}}, f)
-        with open(observa_devs.ruta_muestras(self.gestion), "w",
+        with open(token_samples.ruta_muestras(self.gestion), "w",
                   encoding="utf-8") as f:
             json.dump({"ses-x": {"ts": AHORA.timestamp() - 1200,
                                  "totales": BASE}}, f)
         self.lector = LectorFalso({"entrada": 110, "cache": 0, "salida": 0})
         self.reloj = RelojFalso(AHORA)
         for parche in (
-            mock.patch.object(observa_devs, "datetime", self.reloj),
-            mock.patch.object(observa_devs, "_dev_lector_puerto",
+            mock.patch.object(token_samples, "datetime", self.reloj),
+            mock.patch.object(token_samples, "_dev_lector_puerto",
                               side_effect=self.lector.crear),
         ):
             parche.start()
@@ -125,9 +125,9 @@ class EventoDespertarTest(Base):
         self.assertEqual(llamadas("sweep/sweep.py"), [])
 
     def test_el_tope_vive_en_thresholds(self):
-        self.assertEqual(observa_devs.MUESTRA_INTERVALO_S,
+        self.assertEqual(token_samples.MUESTRA_INTERVALO_S,
                          umbrales.tokens_muestreo_cada_s)
-        ruta = os.path.join(HERE, "..", "observe", "observe_devs.py")
+        ruta = os.path.join(HERE, "..", "wakeup", "token_samples.py")
         with open(ruta, encoding="utf-8") as f:
             codigo = f.read()
         self.assertIn("umbrales.tokens_muestreo_cada_s", codigo)

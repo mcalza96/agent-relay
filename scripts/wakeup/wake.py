@@ -596,12 +596,13 @@ def _muestrear_tokens(root: str) -> None:
     registrada; el panel queda descartado porque #940 senala su subprocess de
     hasta 30 s como causa de la sesion rota. Best-effort: un fallo del
     muestreador nunca impide despertar al buzon. `import` perezoso, igual que
-    lo hacia el panel, para no cerrar ciclos de import.
+    lo hacia el panel, para no cerrar ciclos de import. El productor vive en
+    `token_samples` (M-2671) para no sumar la arista fondo -> observe.
     """
-    import observa_devs
+    from wakeup import token_samples
     try:
         gestion = inbox._gestion_de(root) or os.path.dirname(os.path.abspath(root))
-        observa_devs.muestrear_tokens(gestion)
+        token_samples.muestrear_tokens(gestion)
     except (Exception, SystemExit):
         pass
 
