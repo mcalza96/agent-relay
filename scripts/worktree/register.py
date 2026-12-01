@@ -15,7 +15,7 @@ from dw.lineas import line_requests
 from dw.nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _seccion, es_de_adapter, git, line, receipt, recibos as leer_recibos
 from dw.transicion import transicionar
 from core.records import pedidos_de_pr  # CORTE-CAPAS-MAILBOX: capa 0
-from candados import encargo_candados, parte_candados  # R5: nombres públicos del módulo dueño
+from candados import borrados_de_pr, encargo_candados, parte_candados  # R5: nombres públicos del módulo dueño
 
 MOTIVO_SHA_REVISADO = "el SHA revisado no corresponde al head real del PR"
 REGLA_REINTENTABLE = "registrar"
@@ -75,21 +75,6 @@ def _decisiones_entrega(reporte: Path | None, shas: tuple = ()) -> tuple[str | N
     return contenido(decs[0]), True
 
 
-def _borrados_de_pr(project: str, main: str, head: str) -> list:
-    """Asserts que el diff neto merge-base..head borra, con la regla del gate.
-
-    Llama a `candados.removed_net` sobre la misma base que `runner._candados_borrados`;
-    no hay segundo cálculo. Si git o candados no pueden responder, no se afirma
-    ningún borrado (fail-closed): ni aviso nuevo ni encargo inventados.
-    """
-    import candados
-    try:
-        base = git(project, "merge-base", main, head)
-        return candados.removed_net(project, base, head)
-    except Exception:
-        return []
-
-
 def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     """El aviso «PR listo» lo emite registrar-pr, no el PM a mano (dueño 2026-11-13).
     TECNICA-DIRECTA (dueño 2026-11-23): `[encargo]` a los buzones de `politica`
@@ -132,8 +117,8 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     firmas = politica(entry["project"], ui=(ui is not False))
     # Con motivo ya registrado no se pide nada: la autorización es citable.
     borrados = ([] if (data.get("candados_ok") or "").strip()
-                else _borrados_de_pr(entry["project"], entry.get("base") or "",
-                                     data["pr_head"]))
+                else borrados_de_pr(entry["project"], entry.get("base") or "",
+                                    data["pr_head"], git))
     texto_candados = (parte_candados(data["pr"], data["pr_head"], borrados)
                       if borrados else None)
     buzones = {"po": roles.po(root), "tecnica": roles.tecnica(root)}
