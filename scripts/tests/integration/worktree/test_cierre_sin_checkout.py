@@ -158,7 +158,7 @@ class CierreSinCheckoutTest(unittest.TestCase):
         entry, data, path, _directory, merge = self._entrega("T-2--PM-x--002")
         self._parches(entry, path)
 
-        result = dw_cierre._cerrar_merge_pedido(
+        result = dw_cierre.cerrar_merge_pedido(
             str(self.root), entry["id"], entry, data, 7, merge, "db-falsa")
 
         self.assertEqual(result["status"], "closed")
@@ -174,7 +174,7 @@ class CierreSinCheckoutTest(unittest.TestCase):
         entry, data, path, _directory, merge = self._entrega("T-3--sinpm--003", pm="")
         self._parches(entry, path)
 
-        result = dw_cierre._cerrar_merge_pedido(
+        result = dw_cierre.cerrar_merge_pedido(
             str(self.root), entry["id"], entry, data, 7, merge, "db-falsa")
 
         self.assertEqual(result["status"], "closed")

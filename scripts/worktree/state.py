@@ -419,8 +419,55 @@ def _manual(root: str, request_id: str) -> dict | None:
 
 
 def _clean(directory: str) -> None:
-    if git(directory, "status", "--porcelain", "--untracked-files=all"):
-        raise ValueError("el worktree tiene cambios sin commit o archivos sin seguimiento")
+    sucios = git(directory, "status", "--porcelain", "--untracked-files=all")
+    if sucios:
+        lista = ", ".join(linea[3:].strip() for linea in sucios.splitlines())
+        raise ValueError("el worktree tiene cambios sin commit o archivos sin seguimiento: " + lista)
+
+
+CIERRE_PENDIENTE = "cierre pendiente:"
+
+
+def cierre_pendiente(root: str, request_id: str, entry: dict, data: dict,
+                     pr: int, sha: str, exc: Exception, cita: str,
+                     en_main: bool) -> dict:
+    """Merge en main con cierre fallido: pendiente en el recibo y un aviso por hecho.
+
+    El recibo sigue `delivered` para que el reconciliador reintente SOLO el cierre;
+    el gate del merge ya terminó y no se reencola. Dedup por (pr, head, main):
+    G-2457 y G-2459 comparten un solo aviso. Sin merge en main, sigue el error de hoy.
+    """
+    import ruteo
+    from dw.transicion import transicionar
+
+    if not en_main:
+        raise ValueError(f"merge hecho ({sha[:12]}) pero el cierre quedó pendiente: {exc}. Cuando se resuelva: {cita}") from exc
+    head = data.get("pr_head") or data.get("commit") or ""
+    clave = f"{pr}:{head}:{sha}"
+    vistos = [(d.get("cierre-pendiente") or {}) for _id, d, _ruta in recibos(root)]
+    if any(p.get("hecho") == clave for p in vistos):
+        return {"estado": "ok", "cierre-pendiente": next(p for p in vistos if p.get("hecho") == clave)}
+    pendiente = {"hecho": clave, "pr": pr, "head": head, "main": sha,
+                 "motivo": str(exc).strip()}
+    transicionar(root, request_id, None, **{
+        "cierre-pendiente": pendiente, "avisado_ts": time.time(),
+        "excepcion": {"regla": "reconciliar", "motivo": pendiente["motivo"],
+                      "commit": data.get("commit")}})
+    ticket = entry.get("ticket") or request_id.split("--")[0]
+    texto = (f"[encargo] {ticket}: merge de PR #{pr} en main {sha[:12]} con "
+             f"{CIERRE_PENDIENTE} {pendiente['motivo']}. El cierre se reintenta "
+             "solo; no se repite el gate del merge.")
+    ruteo.enviar(root, "tecnico", "mergear", texto, pm=entry.get("pm"),
+                 ticket=ticket, pr=pr, **ruteo.hecho_merge(pr, head, f"cierre pendiente en {sha[:12]}"))
+    return {"estado": "ok", "cierre-pendiente": pendiente}
+
+
+def cerrar_pendiente_fila(gestion: str, pedido_id: str, pendiente: dict) -> None:
+    """Marca la fila ya terminada con el cierre pendiente, aparte del veredicto ok."""
+    import gate_cola
+    gate_cola.actualizar(gestion, lambda filas: [
+        p.update(**{"cierre-pendiente": pendiente})
+        for p in filas if p.get("id") == pedido_id])
 
 
 def cabeza_o_huerfano(directory: str, permitir: bool) -> tuple[str | None, bool]:

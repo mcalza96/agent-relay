@@ -35,7 +35,7 @@ class MergearAtajoInstalaSkillTest(unittest.TestCase):
                 read_text=lambda: json.dumps({"pr": 42}))),
             patch.object(dw_cierre, "_registrar_candados_ok", return_value=None),
             patch.object(dw_cierre, "_actualizar_skill_instalada", self.skill),
-            patch.object(dw_cierre, "_cerrar_merge_pedido", self.cerrar),
+            patch.object(dw_cierre, "cerrar_merge_pedido", self.cerrar),
             patch.object(dw_cierre, "_merge_pr", self.merge_pr),
             patch.object(dw_cierre, "_rechazo_merge", MagicMock()),
         ]

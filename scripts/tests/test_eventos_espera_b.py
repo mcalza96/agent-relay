@@ -72,7 +72,7 @@ class Base(unittest.TestCase):
     def cerrar(self, head=X, sha=MERGE, pid="T-703"):
         data = {"id": pid, "status": "delivered", "pr_head": head}
         entry = {"id": pid, "pm": PM}
-        return dw_cierre._cerrar_merge_pedido(
+        return dw_cierre.cerrar_merge_pedido(
             str(self.root), pid, entry, data, PR, sha, "db-falsa")
 
     def avisar(self, head=X, sha=MERGE, mid="G-a"):
