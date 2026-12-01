@@ -164,7 +164,7 @@ class AbortarPreEntregaTest(unittest.TestCase):
              mock.patch.object(dw_entrega, "git", return_value=TIP_LINEA):
             dw_entrega.abort(self.root, self.entry["id"], "base vieja, relanzar", "db")
         # Sin recibo, la línea no retiene nada pendiente del pedido.
-        self.assertEqual(dw_lineas._line_requests(self.root, "linea-x"), [])
+        self.assertEqual(dw_lineas.line_requests(self.root, "linea-x"), [])
         # Sin worktree ni metadata, un relanzamiento toma el camino de creación.
         self.assertIsNone(dw_nucleo.metadata(self.workdir))
 

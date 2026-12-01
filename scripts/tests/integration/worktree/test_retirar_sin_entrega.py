@@ -236,7 +236,7 @@ class DescartarSinReciboTest(_BaseTemporal):
     def test_revert_de_linea_en_conflicto_no_llega_a_abort(self):
         entry = dict(self.entry, linea="repost")
         self._fijar_entry(entry)
-        with mock.patch.object(dw_cierre, "_revertir_integra",
+        with mock.patch.object(dw_cierre, "revertir_integra",
                                side_effect=ValueError("conflicto al revertir Integra X")) as revertir, \
              mock.patch.object(dw_entrega, "abort",
                                side_effect=AssertionError("sin revert no hay abort")):
@@ -249,7 +249,7 @@ class DescartarSinReciboTest(_BaseTemporal):
     def test_revert_de_linea_ok_delega_en_abort(self):
         entry = dict(self.entry, linea="repost")
         self._fijar_entry(entry)
-        with mock.patch.object(dw_cierre, "_revertir_integra", return_value="r" * 40) as revertir, \
+        with mock.patch.object(dw_cierre, "revertir_integra", return_value="r" * 40) as revertir, \
              mock.patch.object(dw_entrega, "abort", wraps=dw_entrega.abort) as abort:
             resultado = dw_cierre.descartar(self.root, self.ID, "no va", "db")
         revertir.assert_called_once_with(self.root, entry, "cerrado sin merge")

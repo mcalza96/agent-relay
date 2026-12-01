@@ -85,7 +85,7 @@ class CierreLineaPostmergeTest(unittest.TestCase):
         pila = ExitStack()
         self.addCleanup(pila.close)
         pila.enter_context(patch.object(dw_lineas, "_line_path", return_value=self.estado))
-        pila.enter_context(patch.object(dw_lineas, "_line_requests", return_value=[entrega]))
+        pila.enter_context(patch.object(dw_lineas, "line_requests", return_value=[entrega]))
         pila.enter_context(patch.object(dw_lineas, "_commit", side_effect=lambda _p, v: v))
         pila.enter_context(patch.object(dw_lineas, "git", side_effect=git_falso))
         pila.enter_context(patch.object(dw_lineas, "_ancestor",

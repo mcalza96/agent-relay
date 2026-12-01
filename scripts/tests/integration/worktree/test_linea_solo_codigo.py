@@ -51,7 +51,7 @@ class LineaSoloCodigoTest(DevWorktreeFixture, unittest.TestCase):
         _, e1, _ = self.prefijo_linea("repost", "uno", "T-1--PM-test--001", integrar=False)
         dw_lineas.integrate(str(self.root), e1["id"], str(self.database))
         # Pausa y retoma: Revierte integra + Reintegra también pasan.
-        dw_lineas._revertir_integra(str(self.root), dw_nucleo._entry(str(self.root), e1["id"]), "en pausa")
+        dw_lineas.revertir_integra(str(self.root), dw_nucleo._entry(str(self.root), e1["id"]), "en pausa")
         dw_lineas.integrate(str(self.root), e1["id"], str(self.database))
         # Main avanza y la línea sincroniza: Sincroniza también pasa.
         (self.project / "ajeno.txt").write_text("ajeno\n")

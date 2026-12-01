@@ -11,11 +11,11 @@ import subprocess
 from urllib.parse import quote
 from dw import contrato as _contrato
 from dw import integrable, nucleo
-from core.records import TOPE_LINEA, line_requests as _line_requests  # CORTE-CAPAS-BOARD: capa 0
+from core.records import TOPE_LINEA, line_requests  # CORTE-CAPAS-BOARD: capa 0
 from dw.nucleo import CAMPOS_MARKER, FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _line_path, _main_fresco, _traer_main, git, line, metadata, receipt, recibos as leer_recibos, unlock_tolerante
 from dw.transicion import escribir_estado, transicionar
 
-# TOPE_LINEA y `_line_requests` se reexportan desde core.records (CORTE-CAPAS-BOARD).
+# TOPE_LINEA y `line_requests` se reexportan desde core.records (CORTE-CAPAS-BOARD).
 
 
 def _borrar_rama_remota(project: str, rama: str) -> str | None:
@@ -41,7 +41,7 @@ def _borrar_rama_remota(project: str, rama: str) -> str | None:
 
 def _pr_de_linea(root: str, name: str) -> int | None:
     """PR que congela la línea: la de algún pedido pendiente de ella (T-CONGELA)."""
-    prs = sorted(d["pr"] for d in _line_requests(root, name)
+    prs = sorted(d["pr"] for d in line_requests(root, name)
                  if isinstance(d.get("pr"), int) and not isinstance(d.get("pr"), bool))
     return prs[0] if prs else None
 
@@ -252,7 +252,7 @@ def integrate(root: str, request_id: str, db_path: str) -> dict:
     head = git(directory, "rev-parse", "HEAD")
     if not _ancestor(entry["project"], tip, head):
         head = _on_line(ln)
-        busy = [d["id"] for d in _line_requests(root, ln["linea"]) if d.get("linea_integrada")]
+        busy = [d["id"] for d in line_requests(root, ln["linea"]) if d.get("linea_integrada")]
         if len(busy) >= TOPE_LINEA:
             raise ValueError(f"la línea {ln['linea']} llegó al tope de {TOPE_LINEA} pedidos: abre su PR, "
                              "mergéalo y ciérrala con cerrar --linea antes de integrar más")
@@ -353,7 +353,7 @@ def _bloqueo_revert(root: str, entry: dict, ln: dict, archivos: list[str], opera
                  f"{ln['directory']} y repite.", pm=entry["pm"])
 
 
-def _revertir_integra(root: str, entry: dict, motivo: str) -> str | None:
+def revertir_integra(root: str, entry: dict, motivo: str) -> str | None:
     """Chokepoint LINEA-REVERT: revierte la `Integra` del pedido en su línea.
 
     Idempotente; sin línea activa o sin integra propia ⇒ None.
@@ -464,7 +464,7 @@ def _vivos_tras_head(root: str, name: str, project: str, pr_head: str | None) ->
     vivos = pr_watch.pedidos_vivos_por_linea(root).get(name, [])
     if not vivos:
         return []
-    por_id = {d.get("id"): d for d in _line_requests(root, name)}
+    por_id = {d.get("id"): d for d in line_requests(root, name)}
     tras = []
     for entry in vivos:
         pid = entry.get("id")
@@ -508,7 +508,7 @@ def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchron
     ln = json.loads(path.read_text())
     project = ln["project"]
     sha = _commit(project, integrated_sha)
-    pending = _line_requests(root, name)
+    pending = line_requests(root, name)
     pr_head = pr_head or next((d["pr_head"] for d in pending if d.get("pr_head")), None)
     branch_ref = f"refs/heads/{ln['branch']}"
     local = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref], capture_output=True, text=True)
@@ -595,7 +595,7 @@ def discard_line(root: str, name: str, reason: str) -> dict:
     if not path.is_file():
         raise ValueError(f"la línea {name} no existe")
     ln = json.loads(path.read_text())
-    pending = _line_requests(root, name)
+    pending = line_requests(root, name)
     integrated = [d for d in pending if d.get("linea_integrada")]
     if Path(ln["directory"]).exists():
         _on_line(ln)  # identidad (rama + directorio) y limpieza; la base no se compara

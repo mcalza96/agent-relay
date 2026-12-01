@@ -325,7 +325,7 @@ def exigir_listo(root: str, entry: dict, linea: str, *, ahora: float | None = No
     if not es_linea_lote(linea):
         return
     from dw import lineas as _lineas, nucleo
-    pedidos = [d for d in _lineas._line_requests(root, linea) if d.get("linea_integrada")]
+    pedidos = [d for d in _lineas.line_requests(root, linea) if d.get("linea_integrada")]
     totales = sum((d.get("lote") or {}).get("lineas", 0) for d in pedidos)
     forzar = any(d.get("lote_forzar") for d in pedidos)
     try:
@@ -357,7 +357,7 @@ def revisar(root: str, repo: str, *, ahora: float | None = None) -> list[str]:
         nombre = ruta.stem
         if _lineas.destino(root, nombre) is None:
             continue
-        pedidos = [d for d in _lineas._line_requests(root, nombre) if d.get("linea_integrada")]
+        pedidos = [d for d in _lineas.line_requests(root, nombre) if d.get("linea_integrada")]
         totales = sum((d.get("lote") or {}).get("lineas", 0) for d in pedidos)
         if listo_para_pr(pedidos, lineas_totales=totales, ahora=ahora,
                          topes=umbrales(repo)):
@@ -369,7 +369,7 @@ def revisar(root: str, repo: str, *, ahora: float | None = None) -> list[str]:
 def sacar(root: str, entry: dict, motivo: str) -> str | None:
     """Devolver un ticket del lote lo saca; el resto sigue en la línea."""
     from dw import lineas as _lineas
-    return _lineas._revertir_integra(root, entry, motivo)
+    return _lineas.revertir_integra(root, entry, motivo)
 
 
 def nota_salida(root: str, pid: str, motivo: str) -> str:
