@@ -247,11 +247,11 @@ def puerto_de_sesion(root: str, entry: dict | None = None, db_path: str | None =
 
 _puerto_lecturas = puerto_de_sesion  # alias histórico: tests y reservas
 
-def try_launch_one(root: str, binario: str | None = None, runner=None, db_path: str | None = None, project: str | None = None, cuota_vista=None, **legado) -> str | None:
-    """Reserva bajo candado; ejecutar y esperar al CLI nunca retiene ese candado."""
+def try_launch_one(root: str, binario: str | None = None, runner=None, db_path: str | None = None, project: str | None = None, cuota_vista=None, estado=None, **legado) -> str | None:
+    """Reserva bajo candado; `estado` opcional distingue lanzado/fallo/vacio sin cambiar el retorno."""
+    if estado is not None: estado["resultado"] = "vacio"
     binario = binario or next(iter(legado.values()), None)  # alias del nombre anterior
-    if not os.path.isdir(root):
-        raise FileNotFoundError(f"no existe el buzón {root}")
+    if not os.path.isdir(root): raise FileNotFoundError(f"no existe el buzón {root}")
     managed = nucleo.metadata(project) if project else None
     if managed:
         project = managed["project"]
@@ -269,17 +269,13 @@ def try_launch_one(root: str, binario: str | None = None, runner=None, db_path: 
         # CUPO-MAQUINA: la decisión la toma el núcleo (tope global + parte
         # justa). `gcount` sigue siendo solo el conteo local para el log.
         gestion = inbox._gestion_de(root) or os.path.dirname(os.path.abspath(root))
-        puede, _razon = wake_nucleo.puede_lanzar(gestion, tope=MAX_GLOBAL,
-                                                  vivos_local=gcount, db_path=db_path)
+        puede, _razon = wake_nucleo.puede_lanzar(gestion, tope=MAX_GLOBAL, vivos_local=gcount, db_path=db_path)
         if not puede:
             # Tope lleno sin rastro (2026-11-23): anota el conteo y los desconocidos.
-            desconocidos = sum(
-                1 for e in active
-                if wake_nucleo.estado_pedido(e, root, db_path) == "desconocido")
+            desconocidos = sum(1 for e in active if wake_nucleo.estado_pedido(e, root, db_path) == "desconocido")
             _tick_cupo_lleno(root, gcount, desconocidos)
             return None
-        entry = None
-        cambios = []  # fuera del candado: transicionar lo retoma
+        entry, cambios = None, []  # los cambios se transitionan fuera del candado
         for candidate in _load_queue(root):
             if paused and candidate.get("pm") != paused["owner"]:
                 continue
@@ -296,8 +292,7 @@ def try_launch_one(root: str, binario: str | None = None, runner=None, db_path: 
             try:
                 _puerto(candidate, root)
             except (LookupError, ValueError) as exc:
-                error = (f"harness desconocido {candidate.get('harness')!r}: {exc}; "
-                         "reencola el pedido sin harness o con uno que tenga puerto")
+                error = f"harness desconocido {candidate.get('harness')!r}: {exc}; reencola el pedido sin harness o con uno que tenga puerto"
             if error is None:
                 # LANZAR-SIN-GUARD: sin GUARD queda blocked y avisa, igual que
                 # un harness desconocido; el de la config no cambia.
@@ -326,15 +321,16 @@ def try_launch_one(root: str, binario: str | None = None, runner=None, db_path: 
             break
         if entry is not None:
             claimed = entry["_path"] + ".claim"
-            entry.update(status="launching", launcher_pid=os.getpid(),
-                         title=reservas._titulo(entry), fase="reservado")
+            entry.update(status="launching", launcher_pid=os.getpid(), title=reservas._titulo(entry), fase="reservado")
             inbox.write_request(entry["_path"], entry)
             os.rename(entry["_path"], claimed)
             entry["_path"] = claimed
-    for pedido, estado in cambios: transicionar(root, pedido["id"], estado)
+    for pedido, cambio in cambios: transicionar(root, pedido["id"], cambio)
     if entry is None: return None
     _reap_failed(root, db_path)
-    return _launch_entry(root, entry, binario, runner, db_path)
+    sid = _launch_entry(root, entry, binario, runner, db_path)
+    if estado is not None: estado["resultado"] = "lanzado" if sid else "fallo"
+    return sid
 
 
 def _has_close_block(text: str, pm: str) -> bool:
@@ -854,9 +850,13 @@ def tick(root: str, project: str | None = None) -> str | None:
     resultado = tick_plazo.adquirir_tick(
         root, avisar=lambda motivo: _tick_skip(root, motivo),
         tomar_flock=lambda: _try_flock(os.path.join(qdir_of(root), TICK_LOCK)))
-    if resultado is None:
-        return None
+    if resultado is None: return None
     arriendo, guard = [resultado[0]], resultado[1]  # plazo renovable por paso; flock una vez
+    soltado = []
+
+    def soltar_arriendo():
+        if not soltado: soltado.append(tick_plazo.borrar_arriendo(root, os.getpid(), arriendo[0]))
+
     try:
         sonda = _try_flock(_candado_path(root))  # M-1004: nunca re-adquiere
         if sonda is None:
@@ -872,8 +872,11 @@ def tick(root: str, project: str | None = None) -> str | None:
                 pass
             sid = None  # drena mientras haya cupo; sin esperar al dev
             while True:
-                tick_plazo.renovar_arriendo(root, arriendo)  # cada lanzamiento con plazo propio
-                nuevo = try_launch_one(root, project=project, cuota_vista=set())
+                tick_plazo.renovar_arriendo(root, arriendo)  # cada intento con plazo propio
+                intento = {}
+                nuevo = try_launch_one(root, project=project, cuota_vista=set(), estado=intento)
+                if intento.get("resultado") == "fallo":
+                    continue  # ya marcado: siguiente candidato
                 if not nuevo:
                     return sid
                 sid = nuevo
@@ -881,12 +884,11 @@ def tick(root: str, project: str | None = None) -> str | None:
         return consumidor.correr(
             "lanzar", root, trabajar,
             relanzar=lambda: proyectos.suelto("lanzar", root),
-            ruta_candado=os.path.join(qdir_of(root), TICK_LOCK),
-            log=os.path.join(qdir_of(root), TICK_LOG),
-            ocupado="otro tick en curso",
-            soltar=guard.close if guard is not None else None)
+            ruta_candado=os.path.join(qdir_of(root), TICK_LOCK), log=os.path.join(qdir_of(root), TICK_LOG),
+            ocupado="otro tick en curso", soltar=guard.close if guard is not None else None,
+            soltar_plazo=soltar_arriendo)
     finally:
-        tick_plazo.borrar_arriendo(root, os.getpid(), arriendo[0])
+        soltar_arriendo()  # red de seguridad: `correr` ya lo hizo antes de relanzar
         if guard is not None: guard.close()
 
 
