@@ -374,6 +374,52 @@ def ruta_muestras(gestion: str) -> str:
     return os.path.join(gestion, ".sesiones", "tokens-muestras.json")
 
 
+def _rotar_si_corresponde(root: str, buzon: str, sid: str, cache: int, lector) -> bool:
+    """Renueva un PM sobre el tope por la CLI pública del adapter (M-2311).
+
+    El puerto (`lector`) observa el estado y las sesiones; el relevo lo ejecuta
+    `wake.py --pm ... --reemplazar`, la misma vía pública del PO que ya llama a
+    `sessions.configure(replace=...)` con las dependencias del adapter. Así el
+    núcleo no toca privados ni necesita una entrada nueva en el tope R5 del
+    adapter. Sin checkout principal o sin CLI del harness no hay relevo.
+    """
+    import subprocess
+    import sys
+
+    import harness as puerto
+    import pm_sessions
+    import proyectos
+
+    try:
+        repo = next((e.get("repo") for e in proyectos.lista()
+                     if pm_sessions.home(e.get("repo"), root)), None)
+    except Exception:
+        repo = None
+    nombre = pm_sessions.registry(root).get(buzon, {}).get("harness")
+    if not repo or not nombre:
+        return False
+    wake = os.path.join(puerto._dir_adapters(), nombre, "wake.py")
+    if not os.path.isfile(wake):
+        return False
+
+    def renovar(_root, pm, actual):
+        resultado = subprocess.run(
+            [sys.executable, wake, "--pm", _root, pm, "--repo", repo,
+             "--reemplazar", actual],
+            capture_output=True, text=True, timeout=30)
+        if resultado.returncode:
+            return None
+        lineas = [linea for linea in resultado.stdout.splitlines() if linea.strip()]
+        return lineas[-1].split()[-1] if lineas else None
+
+    def despertar(_root, pm):
+        import despertar
+        despertar.despertar(_root, pm)
+
+    return pm_sessions.rotar_sobre_tope(root, buzon, sid, cache, puerto=lector,
+                                        renovar=renovar, despertar=despertar)
+
+
 def muestrear_tokens(gestion: str, *, ahora=None, crear_lector=None) -> list[dict]:
     """Una pasada del muestreador de PO/PM; devuelve las filas escritas.
 
@@ -432,6 +478,17 @@ def muestrear_tokens(gestion: str, *, ahora=None, crear_lector=None) -> list[dic
             "modelo": entry.get("modelo") or modelo_detalle,
             "sesion": sid, "tokens": dif, "totales": totales,
         }
+        # PM-SESION-ROTA (M-2311): sobre el tope se marca la muestra y se intenta
+        # el relevo solo si el puerto observa un momento seguro (fail-closed).
+        cache = totales.get("cache") if isinstance(totales, dict) else None
+        if (pm_sessions.managed(buzon) and roles.es_pm(buzon)
+                and buzon != roles.po(root) and isinstance(cache, int)
+                and not isinstance(cache, bool)
+                and cache > pm_sessions.TOPE_ROTAR_TOKENS):
+            fila["rotar"] = True
+            muestras[sid]["rotar"] = cache
+            if not isinstance(lector, Exception):
+                _rotar_si_corresponde(root, buzon, sid, cache, lector)
         # TOKENS-SIN-HUECO: si el fondo no corrió en 2 intervalos o más, el delta
         # acumulado no es de un día: se acota para que el panel no lo adscriba a hoy.
         prev_ts = anterior.get("ts") if isinstance(anterior, dict) else None
