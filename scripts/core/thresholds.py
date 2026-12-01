@@ -98,7 +98,8 @@ drenador_espera_max_s = 1.0
 libro_gate_avisos_k = 20
 
 # PANEL-TOKENS (dueño 2026-12-01): cadencia del muestreo de tokens de PO/PM.
-# El panel pinta cada 2 s; sin tope golpearía el puerto en cada refresco.
+# Lo dispara el despertar del rol (M-2666); sin tope golpearía el puerto en
+# cada mensaje, con el subprocess de hasta 30 s de #940.
 # Fuera de POR_DEFECTO por el mismo candado que `reposo_cache_s`: es un tope de
 # máquina, no un umbral que un proyecto pueda sobrescribir.
 tokens_muestreo_cada_s = 600
