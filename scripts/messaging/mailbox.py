@@ -69,6 +69,13 @@ from dw.congela import exigir_descongelado  # noqa: E402
 from dw.transicion import launch_lock_unico as launch_lock  # noqa: E402,E501
 from dw.lineas import quieto_en_linea  # noqa: E402
 
+
+# M-2354: `inbox` es la fachada; los lectores ajenos usan este puerto público.
+def filas_status(gestion: str, lector=None) -> list[tuple[str, str, list[str]]]:
+    """Filas del tablero ya derivadas, sin exponer el nombre privado."""
+    return _filas_status(gestion, lector)
+
+
 def diagnostico(root: str, today: datetime.datetime | None = None,
                 db_path: str | None = None) -> tuple[list[str], list[str]]:
     """Diagnóstico EJEC-DP para `check`: buzon, vigilancia, enjambre y opportunities.

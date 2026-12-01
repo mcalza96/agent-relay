@@ -658,7 +658,7 @@ class Motor(unittest.TestCase):
     # Canónico: nombre nuevo de la tabla, estable aunque MOVER-WORKTREE cambie
     # el descubrimiento de `dw.motor_*` a `worktree.engine_*`.
     ESPERADOS = ["worktree/engine_integrate", "worktree/engine_reconcile",
-                 "worktree/engine_register"]
+                 "worktree/engine_register", "worktree/engine_resume"]
 
     def test_descubre_los_mismos_pasos(self):
         por_viejo = {c: nombre(c) for c in MODULES}
