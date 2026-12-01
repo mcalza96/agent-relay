@@ -115,6 +115,20 @@ class AltaTest(unittest.TestCase):
         self.assertIn("| NUE-1 primer ticket | PM-x | — | pending 2026-12-01 ", texto)
         self.assertEqual(self.por_ticket()["NUE-1"][3].split()[0], "pending")
 
+    def test_reasignar_cambia_solo_la_lane(self):
+        """`status reasignar`: el PO pasa un ticket a otro PM sin editar el tablero a mano."""
+        self.ticket("REA-1")
+        status.alta(self.gestion, "REA-1", "a reasignar", "PM-x", depende="—", hoy="2026-12-01")
+        antes = self.contenido()
+        status.reasignar(self.gestion, "REA-1", "PM-rust")
+        despues = self.contenido()
+        self.assertIn("| REA-1 a reasignar | PM-rust | — | pending 2026-12-01 ", despues)
+        self.assertEqual(antes.replace("| PM-x |", "| PM-rust |", 1), despues)
+        with self.assertRaisesRegex(ValueError, "PM inválido"):
+            status.reasignar(self.gestion, "REA-1", "rust")
+        with self.assertRaisesRegex(ValueError, "sin fila"):
+            status.reasignar(self.gestion, "NO-EXISTE", "PM-rust")
+
     def test_dos_altas_concurrentes_no_pierden_filas(self):
         self.ticket("ALTA-C1")
         self.ticket("ALTA-C2")
