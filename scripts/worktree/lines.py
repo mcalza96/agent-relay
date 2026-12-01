@@ -634,3 +634,21 @@ def discard_line(root: str, name: str, reason: str) -> dict:
             transicionar(root, pid, _quitar=("linea_integrada", "pr", "pr_head", "preview"),
                          **({"lote_salida": nota} if nota else {}))
     return resultado
+
+
+def retirar_si_huerfana(root: str, entry: dict, resultado: dict) -> dict:
+    """LINEA-HUERFANA: retira la línea al quedar sin pedidos vivos ni PR abierta."""
+    nombre = entry.get("linea")
+    if not nombre:
+        return resultado
+    import inbox, pr_watch
+    try:
+        abierta = inbox._linea_activa(json.loads(_line_path(root, nombre).read_text()))
+    except (OSError, ValueError):
+        abierta = False
+    vivos = pr_watch.pedidos_vivos_por_linea(root).get(nombre)
+    pr = _pr_abierta_de_linea(root, nombre)
+    if (abierta and not vivos
+            and (pr is None or _pr_sigue_abierta(entry["project"], pr) is False)):
+        discard_line(root, nombre, "sin pedidos vivos")
+    return resultado
