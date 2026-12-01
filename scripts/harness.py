@@ -57,6 +57,11 @@ CUOTA = "cuota"
 ANCLA_COMPACTACION = "ancla-compactacion"
 COMPACTAR = "compactar"
 
+# CAZA-BUGS-MUSE: perfil de LANZAMIENTO, no capacidad nueva. Un adapter solo lo
+# ofrece si declara `PERFILES`; si no, `lanzar` falla cerrado con `NoSoportado`.
+# No entra en CONOCIDAS: no redefine ninguna primitiva ni toca la matriz.
+SOLO_LECTURA = "solo_lectura"
+
 CONOCIDAS = frozenset({BASICA, HISTORIAL, INTERRUMPIR, PREGUNTAS, BORRAR, LANZAR, LIBERAR, GUARD,
                        ENTORNO, PERMISOS_RESUME, MODELO_POR_ROL, CUOTA, ANCLA_COMPACTACION, COMPACTAR})
 TODAS = frozenset(CONOCIDAS)
@@ -248,6 +253,16 @@ class Harness:
             raise ValueError(f"root {root!r} no es el de este harness ({self._root!r})")
         exigir(self._capacidades, _PRIMITIVA_CAPACIDAD[primitiva], primitiva)
 
+    def perfiles(self) -> frozenset:
+        """Perfiles de lanzamiento que este harness declara de verdad (CAZA-BUGS-MUSE)."""
+        return frozenset(getattr(type(self), "PERFILES", ()))
+
+    def verificar_perfil(self, pedido: dict) -> None:
+        """Perfil pedido sin declaración => NoSoportado, antes de abrir nada."""
+        perfil = pedido.get("perfil")
+        if perfil is not None and perfil not in self.perfiles():
+            raise NoSoportado(f"perfil {perfil!r} no soportado por este harness")
+
     # -- basica -----------------------------------------------------------
     def sesiones(self, root: str) -> list:
         """Sesiones relay: dicts con id, rol, buzon, ticket, padre, directorio."""
@@ -355,6 +370,7 @@ class Harness:
         """Arranca un dev en el worktree con el prompt. `pedido` trae buzon,
         rol, ticket, padre, directorio y prompt. Devuelve el sid."""
         exigir(self._capacidades, LANZAR, "lanzar")
+        self.verificar_perfil(pedido)
         raise NoSoportado("lanzar")
 
     # -- liberacion -------------------------------------------------------

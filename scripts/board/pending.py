@@ -76,7 +76,7 @@ def firmas_pendientes(root: str, today: datetime.datetime, umbral: float | None 
         texto, etiqueta = _aviso_pr(root, pid, datos, ticket, quieto, mergeadas)
         filas.append({"pid": pid, "path": path, "datos": datos, "ticket": ticket,
                       "minutos": quieto, "texto": texto, "etiqueta": etiqueta,
-                      "mergeada": ya_mergeada})
+                      "mergeada": ya_mergeada, "pm": _pm})
     return filas
 
 
@@ -84,13 +84,16 @@ def oportunidades_items(root: str, gestion: str, today: datetime.datetime,
                         filas: list, previo: dict | None = None,
                         lanz: list[dict] | None = None,
                         corte: datetime.datetime | None = None,
-                        db=None, estado: dict | None = None
-                        ) -> tuple[list[tuple[str, str]], list[tuple], list[str]]:
+                        db=None, estado: dict | None = None, ya_enviado=None
+                        ) -> tuple[list[tuple[str, str]], list[tuple], list[str], list[dict]]:
     """Cálculo de los ítems de oportunidades: no envía ni guarda nada.
 
     Lo usan `_oportunidades` (aviso) y la proyección. El corte y el estado se
-    leen; solo el aviso decide qué es nuevo. Retorna (items, quietas, flags_q),
-    con items como (línea del mensaje, etiqueta corta).
+    leen; solo el aviso decide qué es nuevo. Retorna (items, quietas, flags_q,
+    rutas): `items` sigue siendo (línea, etiqueta) y `rutas` trae el dueño y la
+    clave (hecho, objeto, head) de cada uno. `ya_enviado` lo inyecta el aviso
+    (que ya importa `ruteo`) para filtrar la PR sin merge cuya firma salió; aquí
+    no se importa `ruteo` para no crear la arista board -> messaging.
     """
     umbral_espera = umbrales.leer(root)["po_espera_min"]
     ahora = today.timestamp()  # la vigilancia también mide quietud sobre `today`
@@ -105,6 +108,7 @@ def oportunidades_items(root: str, gestion: str, today: datetime.datetime,
     if lanz is None:
         lanz = lanzables.lanzables(gestion)
     items: list[tuple[str, str]] = []
+    rutas: list[dict] = []
 
     for item in lanz:
         t, pm, motivo = item["ticket"], item["pm"], item["motivo"]
@@ -116,13 +120,33 @@ def oportunidades_items(root: str, gestion: str, today: datetime.datetime,
             items.append((f"lanzable: {t} ({epic}, {', '.join(item['files'])}). "
                           f"Comando: python3 scripts/relay.py inbox lanzar {root} --pm {pm} --ticket {t}"
                           f"{destino} --prompt <ruta-al-prompt> --repo <repo>", t))
+            rutas.append({"clave": t, "pm": pm, "objeto": t,
+                          "head": "lanzable", "categoria": "lanzable"})
         else:
             items.append((f"sin archivos declarados: {t} ({epic}) no trae `## Files`, no es lanzable. "
                           f"Accion: declara sus archivos en epic-*/tickets/{t}.md o muevelo a dropped: "
                           f"{_orden_drop(gestion, t)}", t))
+            rutas.append({"clave": t, "pm": "", "objeto": t,
+                          "head": "", "categoria": "po"})
 
     for firma in firmas_pendientes(root, today, umbral=umbral_espera, abiertas=abiertas):
-        items.append((firma["texto"], firma["etiqueta"]))
+        texto, etiqueta = firma["texto"], firma["etiqueta"]
+        datos = firma["datos"]
+        pr = datos.get("pr")
+        objeto = (f"{datos.get('pr_repo') or 'repo'}#{pr}" if pr is not None
+                  else etiqueta)
+        head = datos.get("pr_head") or ""
+        if texto.startswith("espera:") and "sin merge" in texto:
+            if ya_enviado is not None and ya_enviado("firma", objeto, head):
+                continue  # la firma de este head ya salió: no se emite
+            categoria = "sin-merge"
+        elif texto.startswith("devuelta, esperando"):
+            categoria = "devuelta"
+        else:
+            categoria = "po"  # PR mergeada → proponer cierre
+        items.append((texto, etiqueta))
+        rutas.append({"clave": etiqueta, "pm": firma.get("pm") or "",
+                      "objeto": objeto, "head": head, "categoria": categoria})
 
     vistos = estado.get("vigilancia")
     if isinstance(vistos, dict):
@@ -138,6 +162,8 @@ def oportunidades_items(root: str, gestion: str, today: datetime.datetime,
             items.append((f"plazo vencido: {ticket} ({actual[0]}) quieto hace {quieto:.0f} min pese a los "
                           f"avisos a PO y {asis}. Accion: interven a mano (reasigna o cierra el ticket)",
                           ticket))
+            rutas.append({"clave": ticket, "pm": "", "objeto": ticket,
+                          "head": "", "categoria": "po"})
 
     for item in lanz:
         t = item["ticket"]
@@ -150,8 +176,10 @@ def oportunidades_items(root: str, gestion: str, today: datetime.datetime,
                 continue
             items.append((f"traba: {t} ({epic}) espera a {d} ({', '.join(estados)}), que no se va a entregar. "
                           f"Accion: python3 scripts/relay.py status depende {gestion} {t} {','.join(x for x in _deps_fila(celdas, t) if x != d) or '—'}, o mueve {t} a dropped: {_orden_drop(gestion, t)}", f"{t}<-{d}"))
+            rutas.append({"clave": f"{t}<-{d}", "pm": "", "objeto": t,
+                          "head": "", "categoria": "po"})
 
-    return items, quietas, flags_q
+    return items, quietas, flags_q, rutas
 
 
 def oportunidades_lineas(items: list[tuple[str, str]], quietas: list[tuple]) -> list[str]:
@@ -244,7 +272,7 @@ def _po(root: str, gestion: str | None, today: datetime.datetime, estado: dict) 
     corte = _corte(estado, today)
     cupo_lineas, cupo_detalle, _ = (inbox._cupo_ocioso(root, gestion, today, estado, lanz, filas)
                                     if gestion else ([], "", ""))
-    items, quietas, _flags = oportunidades_items(
+    items, quietas, _flags, _rutas = oportunidades_items(
         root, gestion, today, filas, previo=inbox._previo_vigilancia(estado), lanz=lanz,
         corte=corte, db=None, estado=estado)
     lineas = ["PO:"] + oportunidades_lineas(items, quietas) + cupo_lineas

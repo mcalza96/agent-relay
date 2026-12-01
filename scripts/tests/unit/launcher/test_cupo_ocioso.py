@@ -93,8 +93,10 @@ class CupoOciosoTest(unittest.TestCase):
             json.dump({"id": pid, "status": "delivered", "pr": pr, "linea": "l-a"}, f)
 
     def avisos_cupo(self):
+        # AVISOS-SOLO-CON-ACCION: el cupo ocioso va al PM del lanzable.
         return [m.text.split("cupo ocioso:", 1)[1]
-                for m in inbox.messages(self.root, "PO") if "cupo ocioso:" in m.text]
+                for pm in inbox.mailboxes(self.root) if pm != "PO"
+                for m in inbox.messages(self.root, pm) if "cupo ocioso:" in m.text]
 
     def test_dependencia_abierta_bloquea_y_cierra_desbloquea(self):
         self.status_filas([self.fila("QQ-A"), self.fila("QQ-B", dep="depende: QQ-A")])

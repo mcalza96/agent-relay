@@ -164,7 +164,7 @@ def _marcar(root: str, buzon: str, mensaje, evidencia: str) -> None:
 
 def revisar(root: str, pares, *, marcar: bool = True,
             consultar=None, memo: dict | None = None,
-            red: bool = True) -> tuple[list, list]:
+            red: bool = True, en_curso=None) -> tuple[list, list]:
     """(vigentes, resueltos) de `pares` = (buzon, mensaje).
 
     Cada mensaje se consulta antes de avisar: si su referencia ya se resolvió,
@@ -176,10 +176,17 @@ def revisar(root: str, pares, *, marcar: bool = True,
     memo = memo if isinstance(memo, dict) else {}
     consultar = consultar or (lambda ref, *, root: hecho_resuelto(
         ref, root=root, memo=memo, red=red))
+    if en_curso is None:
+        def en_curso(ref, *, root, desde):
+            from messaging import in_progress  # diferido: in_progress lee store
+            return in_progress.hecho_en_curso(ref, desde, root=root)
     vigentes: list = []
     resueltos: list = []
     for buzon, mensaje in pares:
-        evidencia = consultar(referencia_de(getattr(mensaje, "text", "")), root=root)
+        ref = referencia_de(getattr(mensaje, "text", ""))
+        evidencia = consultar(ref, root=root)
+        if not evidencia:
+            evidencia = en_curso(ref, desde=getattr(mensaje, "sent", None), root=root)
         if evidencia:
             if marcar:
                 _marcar(root, buzon, mensaje, evidencia)

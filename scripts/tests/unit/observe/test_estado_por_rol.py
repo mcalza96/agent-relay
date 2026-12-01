@@ -192,8 +192,13 @@ class EstadoPorRolTest(unittest.TestCase):
         firmas = pendientes.firmas_pendientes(str(self.root), HOY)
         self.assertEqual(len(firmas), 1)
         with patch.object(pr_watch, "oportunidades_lineas_quietas", return_value=([], [])):
-            items, _quietas, _flags = pendientes.oportunidades_items(
+            salida = pendientes.oportunidades_items(
                 str(self.root), str(self.gestion), HOY, filas=[], lanz=[], estado={})
+        # AVISOS-SOLO-CON-ACCION: la base devuelve 3 valores y el fix agrega
+        # `_rutas`. Afirmar el conteo aquí deja el rojo sobre la base por
+        # aserción, no por error de carga al desempaquetar.
+        self.assertEqual(len(salida), 4, salida)
+        items, _quietas, _flags, _rutas = salida
         self.assertEqual(items, [(firmas[0]["texto"], firmas[0]["etiqueta"])])
 
 

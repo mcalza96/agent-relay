@@ -49,7 +49,7 @@ from messaging.launch_queue import (  # noqa: E402
     pending, age_hours, _infer_expected, write_request, devs_procesados,
     status_recibo, pedido_abierto, _review_pending, read_dev_prompt, lanzar)
 from messaging.opportunities import (  # noqa: E402
-    OPO_TERMINAL, _linea_activa, _lineas_abiertas, _pms_libres, _minutos,
+    OPO_TERMINAL, _linea_activa, linea_activa, _lineas_abiertas, _pms_libres, _minutos,
     edad_fila, _linea_en_main, _orden_drop, _visto_tecnico,
     _previo_vigilancia, _oportunidades, corte_arranque,
     corte_arranque as _corte_arranque, _desde_corte,
@@ -69,6 +69,14 @@ from dw.congela import exigir_descongelado  # noqa: E402
 from dw.transicion import launch_lock_unico as launch_lock  # noqa: E402,E501
 from dw.lineas import quieto_en_linea  # noqa: E402
 
+# M-2381: `inbox` es la fachada; los llamadores ajenos usan este puerto público
+# en vez de tocar el privado `_oportunidades` (y `_decisiones_pendientes`, ya
+# público en el import de arriba). Reenvía: sin lógica ni conducta nueva.
+def oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado: dict,
+                  filas: list, previo: dict, lanz: list[dict] | None = None,
+                  cupo: tuple[str, str] = ("", "")) -> tuple[list[str], list[str]]:
+    """Puerto público de `_oportunidades` para tests y lectores ajenos."""
+    return _oportunidades(root, gestion, today, db, estado, filas, previo, lanz, cupo)
 
 # M-2354: `inbox` es la fachada; los lectores ajenos usan este puerto público.
 def filas_status(gestion: str, lector=None) -> list[tuple[str, str, list[str]]]:

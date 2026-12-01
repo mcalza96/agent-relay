@@ -56,8 +56,10 @@ class AvisosViejosTest(unittest.TestCase):
         self.assertEqual(self.pendientes(), [])
 
     def test_bloqueo_real_sigue_escalando(self):
+        # AVISOS-SOLO-CON-ACCION: un [bloqueo] al PO sin '?' ya no exige; el
+        # candado sigue probando que uno que sí pregunta escala.
         mid = inbox.send(str(self.root), "PO", "PO",
-                         "[bloqueo] PM-a sin respuesta, escalar", _cuando(2))
+                         "[bloqueo] PM-a sin respuesta, escalar ¿cuál?", _cuando(2))
         pendientes = self.pendientes()
         self.assertEqual([(pm, m.id) for pm, m in pendientes], [("PO", mid)])
 
@@ -82,7 +84,7 @@ class AvisosViejosTest(unittest.TestCase):
 
     def test_bloqueo_sobre_pr_no_registrada_sigue_escalando(self):
         mid = inbox.send(str(self.root), "PO", "PO",
-                         "[bloqueo] sigue caído el PR 999, revisar", _cuando(2))
+                         "[bloqueo] sigue caído el PR 999, ¿lo revisas?", _cuando(2))
         pendientes = self.pendientes()
         self.assertEqual([(pm, m.id) for pm, m in pendientes], [("PO", mid)])
 
@@ -161,7 +163,7 @@ class AvisosViejosTest(unittest.TestCase):
     # --- 4. escala muestra la clase, no la función ---
     def test_escala_muestra_clase_y_no_function(self):
         inbox.send(str(self.root), "PO", "PO",
-                   "[bloqueo] espero la base sin respuesta", _cuando(3))
+                   "[bloqueo] espero la base sin respuesta, ¿cuál?", _cuando(3))
         pendientes = self.pendientes()
         self.assertEqual(len(pendientes), 1)
         al_dueno.escala(str(self.root), pendientes, HOY, "claude")

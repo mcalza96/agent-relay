@@ -218,6 +218,11 @@ POR_DEFECTO: dict[str, float] = _Umbrales({
     # TOPES-POR-COHESION: tope de líneas de frontera.txt. Lo lee gate.boundary
     # desde [topes]; sin declararlo aquí, _validar rechazaba el bloque entero.
     "frontera_lineas": 0,
+    # CAZA-BUGS-MUSE: sesiones efimeras de caza por dia calendario y tope de
+    # filas del delta que entra al prompt. Viven aqui, no como literales en
+    # `sweep/bug_hunt.py`; [topes] de proyecto.toml los ajusta como los demas.
+    "caza_max_dia": 1,
+    "delta_max_filas": 200,
     # POLITICA-TESTS §3: criterios del JUnit como datos (v1 solo avisa, sin
     # lectores propios: se leen con leer(), igual que el resto).
     "pt_fallos_max": 0,
@@ -228,6 +233,13 @@ POR_DEFECTO: dict[str, float] = _Umbrales({
     # mientras una muestra tarda mas de 1 s; vuelve a 5 cuando baje de 1 s.
     "vigia_intervalo_s": 60,
     "vigia_huella_mb": 2048,
+    # AVISOS-SOLO-CON-ACCION: cada aviso va a quien debe actuar, una vez por
+    # hecho. Un [encargo] de oportunidad sin leer pasado este plazo escala al
+    # PO; una devolución solo calla si el PM despertó dentro de `pm_vivo_min`;
+    # la lentitud del vigía se anota en la métrica cuando pasa `vigia_lento_s`.
+    "aviso_pm_sin_leer_min": 30,
+    "pm_vivo_min": 10,
+    "vigia_lento_s": 2,
     # PULSO-RELOJES (enmienda 19:4x): los dos relojes se registran AQUI, no como
     # literales sueltos. El plist instalado ya corre a 120 s y el barrido usa
     # 300 s para no reactivar marcas recientes; ningun valor cambia respecto

@@ -92,6 +92,9 @@ ESPERADOS = {
     "pm_rotar_tokens": 150_000_000,
     "al_dueno_min": 10,
     "main_rojo_min": 10,
+    # CAZA-BUGS-MUSE: dos claves nuevas, sin cambiar ningún histórico.
+    "caza_max_dia": 1,
+    "delta_max_filas": 200,
     "dp_turno_sin_tokens_s": 300,
     "po_espera_min": 10,
     "cupo_ocioso_min": 10,
@@ -101,6 +104,10 @@ ESPERADOS = {
     # RECIBOS-SIN-BARRIDO-CUADRATICO punto 0: el dueno autorizo 60 s.
     "vigia_intervalo_s": 60,
     "vigia_huella_mb": 2048,
+    # AVISOS-SOLO-CON-ACCION: umbrales nuevos, sin cambiar ningún histórico.
+    "aviso_pm_sin_leer_min": 30,
+    "pm_vivo_min": 10,
+    "vigia_lento_s": 2,
     # PULSO-RELOJES (enmienda 19:4x): los relojes viven en POR_DEFECTO.
     "barrido_intervalo_s": 120,
     "kick_intervalo_s": 300,

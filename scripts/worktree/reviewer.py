@@ -28,6 +28,9 @@ from core import paths as _paths
 from core.paths import queue_dir as qdir_of  # R7: el literal de la cola vive en core
 
 TIPOS = {"pm": "revisor_pm", "po": "revisor_po"}
+PATRULLA = "patrulla"
+_PERFIL_LECTURA = "solo_lectura"  # nombre del perfil del puerto, no del harness
+_PLANTILLA_CAZA = "templates/PATROL.md"
 GRUPO_REVISOR = "revisor"
 GRUPO_HOY = "hoy"
 DEVUELVE = "devuelvo"
@@ -241,13 +244,23 @@ def _escribir_prompt(root: str, id_pedido: str, texto: str) -> str:
     return ruta
 
 
+def _encolar(root: str, id_pedido: str, data: dict) -> str | None:
+    """Escritura única de la cola: un pedido por id, sin sobrescribir el anterior."""
+    from dw.transicion import transicionar
+    from messaging.launch_queue import write_request
+
+    path = os.path.join(qdir_of(root), id_pedido + ".json")
+    if os.path.exists(path):
+        return None  # un veredicto por (pedido, sha, tipo)
+    write_request(path, data)
+    transicionar(root, id_pedido, "encolado", **{k: v for k, v in data.items() if k != "id"})
+    return id_pedido
+
+
 def lanzar(root: str, tipo: str, pedido: str, sha: str, *, proyecto: str = "",
            base: str = "", ticket: str = "", reporte: str = "",
            prefirma: dict | None = None, destino: str = "") -> str | None:
     """Encola un revisor en la cola de siempre, con su harness/modelo y cupo compartido."""
-    from dw.transicion import transicionar
-    from messaging.launch_queue import write_request
-
     harness, modelo = lanzamiento(tipo, proyecto or root)
     if not harness or not debe_revisar(pedido, proyecto or root):
         return None
@@ -265,12 +278,45 @@ def lanzar(root: str, tipo: str, pedido: str, sha: str, *, proyecto: str = "",
             "revision": tipo, "grupo": grupo(pedido, proyecto or root),
             "prompt": ruta_prompt,
             "expected": str(ruta_veredicto(root, pedido, sha))}
-    path = os.path.join(qdir_of(root), id_pedido + ".json")
-    if os.path.exists(path):
-        return None  # un veredicto por (pedido, sha, tipo)
-    write_request(path, data)
-    transicionar(root, id_pedido, "encolado", **{k: v for k, v in data.items() if k != "id"})
-    return id_pedido
+    return _encolar(root, id_pedido, data)
+
+
+def armar_prompt_patrulla(id_pedido: str, evidencias: str, *, recorte: str = "",
+                          expected: str = "", destino: str = "") -> str:
+    """Prompt de caza desde `templates/PATROL.md`; solo datos del delta."""
+    texto = (_paths.ruta(_PLANTILLA_CAZA)).read_text(encoding="utf-8")
+    reemplazos = {
+        "{{id}}": id_pedido, "{{evidencias}}": evidencias or "(sin evidencias)",
+        "{{recorte}}": recorte or "", "{{expected}}": str(expected),
+        "{{destino}}": destino or roles.po(),
+    }
+    for clave, valor in reemplazos.items():
+        texto = texto.replace(clave, valor)
+    return texto
+
+
+def lanzar_patrulla(root: str, id_pedido: str, evidencias: str, *, expected: str,
+                    sha: str = "", base: str = "", proyecto: str = "",
+                    recorte: str = "", destino: str = "") -> str | None:
+    """Sesión efímera de caza: harness/modelo de `[roles.patrulla]` y perfil de solo lectura.
+
+    Punto público de entrada para el barrido; el worktree lo prepara el launcher
+    como revisor (bloqueado) y el adaptador hace cumplir los permisos.
+    """
+    harness, modelo = roles.harness_modelo(PATRULLA, proyecto or root)
+    if not harness:
+        raise ValueError("patrulla: [roles.patrulla].harness no declarado")
+    destino = destino or roles.po(root)
+    prompt = armar_prompt_patrulla(id_pedido, evidencias, recorte=recorte,
+                                   expected=expected, destino=destino)
+    ruta_prompt = _escribir_prompt(root, id_pedido, prompt)
+    data = {"id": id_pedido, "ticket": id_pedido, "pm": destino, "from": "caza",
+            "created": datetime.datetime.now().astimezone().isoformat(),
+            "status": "pending", "retry": False, "project": proyecto,
+            "harness": harness, "modelo": modelo, "rol": "revisor",
+            "perfil": _PERFIL_LECTURA, "buzon": f"caza-{id_pedido}",
+            "sha": sha, "base": base, "expected": str(expected), "prompt": ruta_prompt}
+    return _encolar(root, id_pedido, data)
 
 
 def preparar(root: str, entry: dict) -> dict:

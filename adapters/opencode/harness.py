@@ -205,6 +205,8 @@ class Opencode(puerto.Harness):
     """Ejecuta el contrato contra la base y el CLI de opencode."""
 
     CAPACIDADES = CAPACIDADES
+    # CAZA-BUGS-MUSE: restricción real de permisos en el CLI (ver `lanzar.py`).
+    PERFILES = frozenset({puerto.SOLO_LECTURA})
 
     # -- cuota ----------------------------------------------------------
     def cuota_agotada(self, salida: str, ahora=None):
@@ -218,13 +220,8 @@ class Opencode(puerto.Harness):
         return ahora + datetime.timedelta(minutes=_umbrales().cuota_reanudar)
 
     def lanzar(self, pedido: dict) -> str:
-        puerto.exigir(self._capacidades, puerto.LANZAR, "lanzar")
-        binario = (pedido.get("binario") or shutil.which("opencode")
-                   or os.path.expanduser("~/.opencode/bin/opencode"))
-        cmd = [binario, "run", "--title", pedido["titulo"], "--format", "json"]
-        pedido.setdefault("harness", NOMBRE)
-        pedido["cuota_agotada"] = self.cuota_agotada
-        return puerto.lanzar_proceso(pedido, cmd, _session_id)
+        """Delega en `lanzar.py`: mismo puerto, perfil opcional de solo lectura."""
+        return _lanzar().lanzar(self, pedido, _session_id, self.cuota_agotada)
 
     def __init__(self, root, capacidades=None, contexto=None, db_path=None, ejecutar=None, borrar_fn=None):
         super().__init__(root, capacidades)
