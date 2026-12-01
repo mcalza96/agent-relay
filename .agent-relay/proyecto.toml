@@ -18,6 +18,53 @@ gate_siempre = [
     "scripts/tests/test_gate_siempre_completo.py",
     "scripts/tests/unit/gate/test_candados_en_entrega.py",
 ]
+# REGISTROS-POR-LINEA: rutas relativas al repo cuyas entradas se editan por
+# línea; no bloquean lanzamientos por choque de Files ni por congelamiento.
+registros_por_linea = ["scripts/frontera.txt", "scripts/capas.txt"]
+# Versión mínima de la skill que sabe leer esta carpeta (SKILL.md metadata).
+skill_min = "0.10.0"
+junit = "reports/junit.xml"
+merge_autoriza = ["po", "tecnica"]
+motor = true
+
+# Umbrales del proyecto. El default de cada clave vive en umbrales.POR_DEFECTO;
+# un valor inválido avisa por stderr y cae al default. PULSO-RELOJES lista los
+# relojes desde POR_DEFECTO, no desde aquí.
+[topes]
+barrido_intervalo_s = 120
+kick_intervalo_s = 300
+vigia_intervalo_s = 5  # dueño 2026-11-30: con #909 cada muestra cuesta ~0,5 s
+
+[roles.po]
+harness = "codex"
+modelo = "gpt-6.2-sol"
+acciones = ["aprobar:po", "asignar"]
+
+[roles.tecnica]
+harness = "claude"
+acciones = ["aprobar:tecnica", "mergear", "cerrar",
+            "autoriza:sin-rojo", "autoriza:candados-ok",
+            "autoriza:files", "autoriza:tope"]
+
+[roles.pm]
+harness = "codex"
+modelo = "gpt-6-luna"
+acciones = ["asignar"]
+
+[roles.dev]
+harness = "opencode"
+modelo = "gpt-6-luna"
+
+[roles.dueno]
+acciones = ["sin-rojo", "candados-ok"]
+
+# LOTE-CHICOS: umbrales de la línea-lote del PM. Con la tabla ausente el lote
+# está apagado y cada pedido sigue con su PR; un valor que falte cae al default.
+[lote]
+max_lineas = 60
+max_lineas_lote = 300
+espera_max_min = 45
+
 # REGISTRO DE REGLAS (REGLAS-COMO-TESTS F1): una entrada por regla. El núcleo
 # arma el rechazo con `por qué` y `arreglo`; el meta-test exige los seis campos,
 # que la ruta exista y que todo id que falle esté dado de alta aquí.
@@ -116,50 +163,3 @@ arreglo = "declara el test con @lento('<motivo>') de scripts/tests/worktree_fixt
 dueno = "tecnica"
 ticket = "TESTS-TRINQUETE"
 ruta = "scripts/tests/worktree_fixture.py"
-
-# REGISTROS-POR-LINEA: rutas relativas al repo cuyas entradas se editan por
-# línea; no bloquean lanzamientos por choque de Files ni por congelamiento.
-registros_por_linea = ["scripts/frontera.txt", "scripts/capas.txt"]
-# Versión mínima de la skill que sabe leer esta carpeta (SKILL.md metadata).
-skill_min = "0.10.0"
-junit = "reports/junit.xml"
-merge_autoriza = ["po", "tecnica"]
-motor = true
-
-# Umbrales del proyecto. El default de cada clave vive en umbrales.POR_DEFECTO;
-# un valor inválido avisa por stderr y cae al default. PULSO-RELOJES lista los
-# relojes desde POR_DEFECTO, no desde aquí.
-[topes]
-barrido_intervalo_s = 120
-kick_intervalo_s = 300
-vigia_intervalo_s = 5  # dueño 2026-11-30: con #909 cada muestra cuesta ~0,5 s
-
-[roles.po]
-harness = "codex"
-modelo = "gpt-6.2-sol"
-acciones = ["aprobar:po", "asignar"]
-
-[roles.tecnica]
-harness = "claude"
-acciones = ["aprobar:tecnica", "mergear", "cerrar",
-            "autoriza:sin-rojo", "autoriza:candados-ok",
-            "autoriza:files", "autoriza:tope"]
-
-[roles.pm]
-harness = "codex"
-modelo = "gpt-6-luna"
-acciones = ["asignar"]
-
-[roles.dev]
-harness = "opencode"
-modelo = "gpt-6-luna"
-
-[roles.dueno]
-acciones = ["sin-rojo", "candados-ok"]
-
-# LOTE-CHICOS: umbrales de la línea-lote del PM. Con la tabla ausente el lote
-# está apagado y cada pedido sigue con su PR; un valor que falte cae al default.
-[lote]
-max_lineas = 60
-max_lineas_lote = 300
-espera_max_min = 45
