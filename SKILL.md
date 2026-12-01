@@ -64,6 +64,19 @@ principal de la app, nunca en la carpeta de gestión: ahí el dueño la monitore
 Antes de un relevo, verifica encargos activos y conserva su focus. Si no puedes reanudar la
 sesión o hay una identidad ambigua, informa el bloqueo al dueño.
 
+**Reparto de carga entre PMs.** El PO puede mover un ticket de un PM a otro sin pedirle permiso
+al dueño cuando el PM tiene un `[bloqueo]` o mensajes sin leer de más de ~30 min y otro PM del
+mismo proyecto está libre. Avisa a los dos PMs con `[encargo]`: al nuevo, el estado del pedido
+(worktree, head y qué falta); al anterior, que no lo toque y que haga ack de lo atrasado sin
+actuar sobre el pedido.
+
+**Entrega caída por infraestructura.** Si `entregar` falla igual en varios devs por algo ajeno a
+su código (regla, adaptador o gate), el PO arregla la causa y, para cada pedido con commit sin
+entregar, corre `git -C <worktree> merge --no-edit origin/main` —nunca cherry-pick—, anota el SHA
+nuevo en el reporte (que `entregar` exige citar) y ejecuta
+`dev_worktree.py entregar <inbox> --pedido <id> --commit <sha>` desde el worktree. Los rechazos
+por el código del dev (prefirma, candados, tests) siguen volviendo al PM.
+
 ## Two ways to run the board
 
 - **Board mode**: a kanban tool spawns devs from cards. Read `references/board-mode.md`. The most
