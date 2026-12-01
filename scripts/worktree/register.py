@@ -103,7 +103,7 @@ def _encargo_candados(entry: dict, data: dict, borrados: list) -> str:
     head = data["pr_head"]
     reemplazos = " ".join(f"--reemplazo {ruta}::{linea[:60]}"
                           for _, ruta, linea in borrados)
-    comando = (f"python3 scripts/relay.py inbox send --pide candados-ok "
+    comando = (f"relay inbox send --pide candados-ok "
                f"--ticket {ticket} --head {head} {reemplazos} "
                f'"reemplazo declarado en el reporte de {ticket}"')
     return (f"[encargo] PR #{data['pr']} borra {candados.summary(borrados)}; antes de firmar "
