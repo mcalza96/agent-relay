@@ -70,6 +70,37 @@ PUNTOS += sorted(str(p.relative_to(RAIZ)) for p in RAIZ.glob("templates/*.md"))
 # .py bajo scripts/). La entrada misma y el instalador quedan fuera.
 DIRECTA = re.compile(r"python3\s+(?!\S*relay\.py)(\S*scripts/\S+\.py)")
 
+# Enmienda de ESTRUCTURA-ENTRADA-UNICA: el grep de rutas literales no ve las
+# rutas armadas por partes. Solo cuentan las que parten de una raíz del repo:
+# un prefijo dinámico (la skill instalada) apunta a otro árbol, y su argv lo
+# resuelve #980, fuera de este pedido.
+RAICES = frozenset({"RAIZ", "SCRIPTS", "REPO"})
+
+
+def _py_armado(nodo: ast.Call) -> str | None:
+    """El `.py` de scripts/ al que apunta un `os.path.join` desde el repo."""
+    if not (isinstance(nodo.func, ast.Attribute) and nodo.func.attr == "join"):
+        return None
+    if not nodo.args:
+        return None
+    base = nodo.args[0]
+    if isinstance(base, ast.Name) and base.id in RAICES:
+        pass
+    elif (isinstance(base, ast.Call) and isinstance(base.func, ast.Name)
+          and base.func.id in ("str", "Path") and base.args
+          and isinstance(base.args[0], ast.Name) and base.args[0].id in RAICES):
+        pass
+    elif isinstance(base, ast.Constant) and base.value == ".":
+        pass
+    else:
+        return None
+    partes = [a.value for a in nodo.args
+              if isinstance(a, ast.Constant) and isinstance(a.value, str)]
+    if "scripts" not in partes:
+        return None
+    return next((p for p in partes[partes.index("scripts") + 1:]
+                 if p.endswith(".py")), None)
+
 
 def _declara_main(texto: str) -> bool:
     try:
@@ -208,6 +239,37 @@ class EntradaUnicaTest(unittest.TestCase):
                 if m := DIRECTA.search(linea):
                     restos.append(f"{relativo}:{i}: {m.group(1)}")
         self.assertEqual(restos, [], "invocación directa fuera de relay")
+
+    def test_rutas_armadas_por_partes_apuntan_a_py_existente(self):
+        # Enmienda del dueño: la ruta se arma por partes, así que el grep de
+        # rutas literales no la ve. Un join desde una raíz del repo no puede
+        # nombrar un .py que ya no está en scripts/.
+        fallos = []
+        for path in arbol_real.archivos("*.py"):
+            relativo = path.relative_to(RAIZ).as_posix()
+            if relativo.startswith(("scripts/tests/", "scripts/estructura/")):
+                continue  # fixtures sintéticos y manifiestos de movimientos
+            try:
+                arbol = ast.parse(path.read_text(encoding="utf-8"))
+            except (OSError, SyntaxError, ValueError):
+                continue
+            for nodo in ast.walk(arbol):
+                if not isinstance(nodo, ast.Call):
+                    continue
+                nombre = _py_armado(nodo)
+                if nombre and not (SCRIPTS / nombre).is_file():
+                    fallos.append(f"{relativo}:{nodo.lineno}: scripts/{nombre}")
+        self.assertEqual(fallos, [], "ruta armada por partes a .py inexistente")
+
+    def test_el_detector_ve_el_join_y_no_la_ruta_de_la_skill(self):
+        codigo = ('import os\nfrom core.paths import SCRIPTS\n'
+                  'os.path.join(str(SCRIPTS), "scripts", "no_existe.py")\n')
+        nodo = next(n for n in ast.walk(ast.parse(codigo))
+                    if isinstance(n, ast.Call))
+        self.assertEqual(_py_armado(nodo), "no_existe.py")
+        ajena = ast.parse('os.path.join(skill, "scripts", "proyectos.py")\n')
+        nodo = next(n for n in ast.walk(ajena) if isinstance(n, ast.Call))
+        self.assertIsNone(_py_armado(nodo))  # la skill instalada no es este repo
 
     def test_todo_main_invocable_por_relay_con_igual_salida(self):
         # --help llega al módulo tal cual (los argparse imprimen ayuda con 0;

@@ -337,7 +337,7 @@ class IndiceRecibos:
         por_id = {e.get("id"): e for e in self.lanzamientos}
         self.por_ticket: dict[str, list[tuple[str, dict, dict]]] = {}
         from worktree import state_store  # perezoso: el índice y el motor comparten una sola lectura
-        for pid, (datos, _path) in estado._recibos_de(root).items():
+        for pid, (datos, _path) in state_store._recibos_de(root).items():
             if datos.get("status") in SIN_ENTREGA:
                 continue
             triple = (pid, datos, por_id.get(pid) or {})
