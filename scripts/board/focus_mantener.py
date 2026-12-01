@@ -101,15 +101,13 @@ def decisiones_sin_fila(root: str, today: datetime.date | None = None) -> list[s
             import inbox  # perezoso: inbox no importa focus, no hay ciclo
             for pm in inbox.mailboxes(buzon):
                 for msg in inbox.messages(buzon, pm):
-                    fecha, mid = (msg.sent or "")[:10], re.search(r"\bM-\d+\b", msg.text)
-                    if (not DECISION_DUENO_RE.search(msg.text or "")
+                    fecha, texto = (msg.sent or "")[:10], (msg.text or "").lstrip()
+                    if (not DECISION_DUENO_RE.match(texto)
                             or not DATE.match(fecha)
                             or fecha <= ultima
-                            or (mid and mid.group(0) in citado)
-                            or (not mid and msg.text in citado)):
+                            or msg.id in citado):
                         continue
-                    ident = mid.group(0) if mid else msg.id
-                    faltan.append(f"{pm}.md: [decisión-dueño] {ident} ({fecha}) sin fila que lo cite")
+                    faltan.append(f"{pm}.md: [decisión-dueño] {msg.id} ({fecha}) sin fila que lo cite")
         except Exception:
             pass  # un buzón ilegible nunca tumba el check
     dd = decisiones_dir_for(root)
