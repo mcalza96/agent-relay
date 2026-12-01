@@ -139,6 +139,8 @@ class RegistroHeredaTest(_MotorFixture, unittest.TestCase):
             patch.object(cierre_pr, "declara_parte", return_value=None),
             patch.object(status, "frenar", return_value=("ok", "")),
             patch.object(pr_watch, "pull_identity", return_value=dict(observado)),
+            patch.object(pr_watch, "_gh", side_effect=lambda repo, *a: "owner/app\n"
+                         if a[:2] == ("repo", "view") else json.dumps([[]])),
             patch.object(despliegue, "cupo", return_value=0),
             patch.object(registro, "completar", return_value=dict(observado)),
             patch.object(fila_merge, "misma_fusion", return_value=True),
