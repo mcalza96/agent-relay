@@ -42,7 +42,7 @@ def rechazar(fondo: bool) -> bool:
 # `encolar` lanza el drenador ya (G-786 esperó 1218 s con 0 gates corriendo).
 def _argv_drenar(vacias: int) -> list[str]:
     import core.paths
-    return [sys.executable, str(core.paths.ruta_vieja("gate_cola")), "drenar", str(vacias)]
+    return [sys.executable, str(core.paths.ruta_vieja("relay")), "gate_cola", "drenar", str(vacias)]  # entrada única (incidente 2026-12-01)
 
 
 def despertar(gestion: str, popen=None) -> None:
