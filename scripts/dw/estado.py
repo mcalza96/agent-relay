@@ -131,7 +131,7 @@ class MemoLectura:
         if clave not in self._pedidos:
             try:
                 import gate_cola  # perezoso: la cola no se abre fuera del refresco
-                self._pedidos[clave] = gate_cola._leer(gestion)
+                self._pedidos[clave] = gate_cola._leer(clave)
             except Exception as exc:
                 self._pedidos[clave] = []
                 self._pedidos_error[clave] = exc
@@ -294,7 +294,7 @@ class MemoLectura:
             import inbox  # perezoso: inbox importa dw.estado
             from status import con_indice_recibos  # perezoso: status importa dw.entrega
             with con_indice_recibos(self.indice(gestion)):
-                self._filas[ck] = inbox._filas_status(gestion, lector=self)
+                self._filas[ck] = inbox._filas_status(ck, lector=self)
         return self._filas[ck]
 
 
