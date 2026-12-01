@@ -187,7 +187,9 @@ POR_DEFECTO: dict[str, float] = _Umbrales({
     "pt_test_max_s": 10,
     # VIGIA-MEMORIA (decision del dueno 18:4x): cadencia del hilo del vigia
     # mientras corre una suite y tope de huella del grupo (MB) para killpg.
-    "vigia_intervalo_s": 5,
+    # RECIBOS-SIN-BARRIDO-CUADRATICO punto 0 (dueno 2026-11-30 ~20:50): 60 s
+    # mientras una muestra tarda mas de 1 s; vuelve a 5 cuando baje de 1 s.
+    "vigia_intervalo_s": 60,
     "vigia_huella_mb": 2048,
     # PULSO-RELOJES (enmienda 19:4x): los dos relojes se registran AQUI, no como
     # literales sueltos. El plist instalado ya corre a 120 s y el barrido usa

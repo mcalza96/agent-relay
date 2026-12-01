@@ -47,10 +47,13 @@ REEMPLAZADO = "reemplazado"  # GATE-COLA-REEMPLAZO: una entrega más nueva tomó
 
 
 def _sesiones(gestion: str) -> str:
-    base = os.path.join(gestion, ".sesiones"); os.makedirs(base, exist_ok=True); return base
+    base = os.path.join(gestion, ".sesiones")
+    os.makedirs(base, exist_ok=True)
+    return base
 
 
-def _ahora_iso() -> str: return datetime.now().astimezone().isoformat(timespec="seconds")
+def _ahora_iso() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
 def _escribir(gestion: str, pedidos: list) -> None:
@@ -76,7 +79,8 @@ def _bloqueo(gestion: str):
     return _dentro()
 
 
-def _ruta_drenador(gestion: str) -> str: return os.path.join(_sesiones(gestion), DRENADOR)
+def _ruta_drenador(gestion: str) -> str:
+    return os.path.join(_sesiones(gestion), DRENADOR)
 
 
 @contextlib.contextmanager
@@ -458,7 +462,8 @@ def _ejecutar(pedido: dict) -> tuple:
 _MEDICION: tuple = (None, 0.0)
 
 
-def _rss_mb(maxrss: float, plataforma: str) -> float:  # ru_maxrss: bytes en Darwin, KB en Linux
+def _rss_mb(maxrss: float, plataforma: str) -> float:
+    """`ru_maxrss` a MB: bytes en Darwin, KB en Linux."""
     return round(maxrss / (1024.0 ** 2 if plataforma == "darwin" else 1024.0), 3)
 
 
@@ -572,14 +577,10 @@ def _ejecutar_hijo(gestion: str, pedido_id: str) -> None:
         _escribir(gestion, pedidos)
 
 
-def _vigia(gestion, intervalo, parar, muestrear=None):  # duración por muestra, un aviso si >2 s
-    import barrido; muestrear, avisado = muestrear or barrido.muestrear, False
-    while not parar.wait(intervalo):  # espera desde el FINAL de la muestra: no se pisa
-        try:
-            t0 = time.monotonic(); muestrear(gestion); d = round(time.monotonic() - t0, 3)
-            with open(barrido.ruta_vigia(gestion), "a", encoding="utf-8") as f: f.write(json.dumps({"ts": _ahora_iso(), "duracion_s": d}) + "\n")
-            if d > 2 and not avisado: avisado = True; ruteo.enviar(os.path.join(gestion, "inbox"), "resultado", "check", f"[aviso] vigía lento: {d} s en {gestion}", pm="PO")
-        except Exception as exc: print(f"[vigía] muestreo falló: {exc}", file=sys.stderr)
+def _vigia(gestion, intervalo, parar, muestrear=None):  # delega en core.recibos_indice
+    import barrido
+    from core.recibos_indice import vigia
+    return vigia(gestion, intervalo, parar, muestrear or barrido.muestrear)
 
 
 def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
@@ -587,19 +588,20 @@ def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
     from drenaje_fondo import esperar, firmas, rechazar, relevar
     if not rechazar(fondo):
         return []
-    import barrido
     import consumidor
     import umbrales
-    try: intervalo = max(0.05, float(umbrales.leer().get("vigia_intervalo_s", 5)))
-    except (TypeError, ValueError): intervalo = 5.0
     hechos, vigias = [], []
     for g in gestiones:
+        try:
+            intervalo = max(0.05, float(umbrales.leer(g).get("vigia_intervalo_s", umbrales.POR_DEFECTO["vigia_intervalo_s"])))
+        except (TypeError, ValueError):
+            intervalo = umbrales.POR_DEFECTO["vigia_intervalo_s"]
         parar = threading.Event()
         hilo = threading.Thread(target=_vigia, args=(g, intervalo, parar), daemon=True)
         hilo.start()
-        vigias.append((parar, hilo))
+        vigias.append((parar, hilo, intervalo))
     with contextlib.ExitStack() as pila:
-        for parar, hilo in vigias:
+        for parar, hilo, intervalo in vigias:
             pila.callback(hilo.join, intervalo); pila.callback(parar.set)
         candados = pila.enter_context(contextlib.ExitStack())  # RELEVO-DRENADOR: se suelta antes
         def trabajar():
@@ -646,7 +648,8 @@ def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
         return hechos if corrido is None else corrido
 
 
-def avanzar(gestion: str, *, fondo: bool = True) -> list: return drenar([gestion], fondo=fondo)
+def avanzar(gestion: str, *, fondo: bool = True) -> list:
+    return drenar([gestion], fondo=fondo)
 
 
 def main(argv: list[str] | None = None) -> int:

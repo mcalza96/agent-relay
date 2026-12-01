@@ -128,10 +128,12 @@ class VigiaTest(Base):
         parar = threading.Event()
         muestrear, vistos = self._muestreo_lento(parar)
         enviados = []
+        vigia = getattr(gate_cola, "_vigia", None)
+        self.assertIsNotNone(vigia)  # en la base falla por aserción, no por AttributeError
         with mock.patch.object(gate_cola.time, "monotonic", side_effect=[0, 3, 0, 3]), \
              mock.patch.object(gate_cola.ruteo, "enviar",
                                side_effect=lambda *a, **kw: enviados.append((a, kw))):
-            gate_cola._vigia(str(self.gestion), 0.001, parar, muestrear)
+            vigia(str(self.gestion), 0.001, parar, muestrear)
         filas = [json.loads(linea) for linea in
                  (self.gestion / ".sesiones" / "vigia.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertEqual(len(vistos), 2)
@@ -148,9 +150,11 @@ class VigiaTest(Base):
                 return len([e for e in eventos if e[0] == "wait"]) == 3
 
         muestrear = lambda gestion: eventos.append(("muestra", gestion))
+        vigia = getattr(gate_cola, "_vigia", None)
+        self.assertIsNotNone(vigia)  # en la base falla por aserción, no por AttributeError
         with mock.patch.object(gate_cola.time, "monotonic", side_effect=[0, 0, 0, 0]), \
              mock.patch.object(gate_cola.ruteo, "enviar"):
-            gate_cola._vigia(str(self.gestion), 0.25, Parar(), muestrear)
+            vigia(str(self.gestion), 0.25, Parar(), muestrear)
         self.assertEqual([e[0] for e in eventos], ["wait", "muestra", "wait", "muestra", "wait"])
         self.assertEqual([e[1] for e in eventos if e[0] == "wait"], [0.25, 0.25, 0.25])
 
@@ -163,9 +167,11 @@ class VigiaTest(Base):
                 parar.set()
             raise RuntimeError("muestreo roto")
 
+        vigia = getattr(gate_cola, "_vigia", None)
+        self.assertIsNotNone(vigia)  # en la base falla por aserción, no por AttributeError
         with mock.patch.object(gate_cola.time, "monotonic", side_effect=[0, 0, 0, 0]), \
              mock.patch.object(gate_cola.ruteo, "enviar"):
-            gate_cola._vigia(str(self.gestion), 0.001, parar, roto)
+            vigia(str(self.gestion), 0.001, parar, roto)
         self.assertEqual(len(vistos), 2)
         self.assertFalse((self.gestion / ".sesiones" / "vigia.jsonl").exists())
 
