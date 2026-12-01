@@ -20,6 +20,7 @@ import tests  # noqa: E402,F401 — activa el guard de protocolo y el aislamient
 from integracion import integracion  # noqa: E402
 from dw import registro as dw_registro  # noqa: E402
 import inbox  # noqa: E402
+from dw import aprobaciones  # noqa: E402
 import pr_watch  # noqa: E402
 import worktree_fixture  # noqa: E402
 
@@ -68,7 +69,12 @@ class PrAtrasadaAvisoTest(unittest.TestCase):
     def _avisar(self, head: str):
         vistos = []
         data = {"pr_repo": "owner/app", "pr": 99, "pr_head": head}
+        # La prefirma no es lo que se prueba aquí (tiene test_prefirma): desde
+        # PREFIRMA-BASE-MAIN mide contra origin/main y el caso «en conflicto»
+        # la devolvería al PM antes del aviso cuya línea se revisa.
+        sin_prefirma = {"ok": True, "detalles": [], "devoluciones": [], "avisos": []}
         with patch.object(pr_watch, "_already_delivered", return_value=False), \
+                patch.object(aprobaciones, "prefirma_de_pr", return_value=sin_prefirma), \
                 patch.object(inbox, "send",
                              side_effect=lambda r, to, s, x: vistos.append((to, x)) or f"M-{len(vistos)}"):
             mid = dw_registro._avisar_pr_al_po(str(self.root), self._entry(), data)
