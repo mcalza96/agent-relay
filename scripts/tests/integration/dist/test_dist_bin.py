@@ -160,10 +160,14 @@ class DistBinPuro(unittest.TestCase):
             nombres = z.namelist()
             self.assertIn("__main__.py", nombres)
             self.assertIn("relay.py", nombres)
-            # CORTE-DW: el zip incluye el paquete dw/ (decisión DIST-BIN).
-            for mod in ("nucleo", "lineas", "entrega", "registro", "preview",
-                        "gate", "cierre"):
-                self.assertIn("dw/%s.py" % mod, nombres, mod)
+            # ENTRADA-UNICA: el zip lleva la entrada `relay.py`
+            # (puente-alias a `cli.relay`) y el paquete real; `dw/` se
+            # retiró y no vuelve al binario.
+            self.assertIn("cli/relay.py", nombres)
+            self.assertIn("gate/queue.py", nombres)
+            self.assertFalse(any(n == "dw" or n.startswith("dw/")
+                                 for n in nombres),
+                             "dw/ retirado del binario")
             for nombre in nombres:
                 if nombre.endswith("/"):
                     continue
@@ -172,9 +176,10 @@ class DistBinPuro(unittest.TestCase):
                 self.assertNotIn(b"/Users/", z.read(nombre), nombre)
 
     def test_invoca_forma_y_entrada_ejecutable(self):
-        # En el checkout apunta a relay.py; empaquetado las mismas fuentes
-        # viajan dentro del .pyz (lo que el test viejo verificaba corriendo
-        # el binario se cubre en el e2e de cableado).
+        # La entrada es `relay.py` (puente-alias a `cli.relay`, lo que
+        # `invoca` cita); empaquetado viaja el mismo puente en el .pyz (lo
+        # que el test viejo verificaba corriendo el binario se cubre en el
+        # e2e de cableado).
         self.assertEqual(relay.invoca("status"),
                          ["python3", str(relay.ruta()), "status"])
         self.assertTrue(os.access(str(self.pyz), os.X_OK),
@@ -183,7 +188,7 @@ class DistBinPuro(unittest.TestCase):
             self.assertEqual(z.read("__main__.py").decode("utf-8"),
                              build.MAIN_SHIM)
             self.assertEqual(z.read("relay.py"),
-                             (SCRIPTS / "cli/relay.py").read_bytes())
+                             (SCRIPTS / "relay.py").read_bytes())
 
     def test_version_corta_sale_del_commit(self):
         with mock.patch.object(build, "corre_git",
@@ -242,7 +247,9 @@ class DistBinE2e(unittest.TestCase):
         # `relay status` delega igual desde el repo y desde el .pyz (mismo
         # output salvo rutas): un solo argv representativo; la normalización
         # del prog tiene su propio puro y el segundo argv probaba lo mismo.
-        repo_relay = str(SCRIPTS / "cli/relay.py")
+        # La entrada del checkout es `relay.py <comando>` (puente-alias),
+        # la misma que el .pyz usa por dentro (`import relay`).
+        repo_relay = str(relay.ruta())
         env = dict(os.environ, COLUMNS="200")  # usage sin wrap: el largo del prog no debe pesar
         with tempfile.TemporaryDirectory(prefix="distbin-par-") as vacio:
             directo = corre(repo_relay, "status", "--help", cwd=vacio, env=env)
