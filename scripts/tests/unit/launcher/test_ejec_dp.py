@@ -501,9 +501,12 @@ class OportunidadesTest(unittest.TestCase):
         self.assertIn("traba: QQ-8", texto)
         po = self.no_leidos("PO")
         self.assertEqual(len(po), 1)
-        self.assertTrue(po[0].text.startswith("[oportunidades] (2):"))
+        self.assertTrue(po[0].text.startswith("[oportunidades] (3):"))
         for marca in ("lanzable: QQ-1", "traba: QQ-8"):
             self.assertIn(marca, po[0].text)
+        # DEPENDENCIA-DROPPED: QQ-D `dropped` ya no bloquea a QQ-8, que pasa a
+        # competir por archivos; el aviso de traba de R2 se conserva igual.
+        self.assertIn("sin archivos declarados: QQ-8", po[0].text)
         self.assertEqual(len([f for f in flags if "[oportunidades]" in f]), 1)
 
     # candado 2: una lista igual no reenvia

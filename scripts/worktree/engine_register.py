@@ -12,6 +12,7 @@ from __future__ import annotations
 import pr_watch
 
 from dw import abrir_pr, lineas, nucleo, registro, transicion
+from worktree import batch as _lote
 
 ORDEN = 20
 
@@ -59,6 +60,13 @@ def aplica(root: str, entry: dict, data: dict) -> bool:
         return True
     if data.get("pr"):
         return False
+    # RETRY-PR-ABIERTA-REGISTRA: un recibo con rastro de PR propia se registra
+    # solo aunque arrastre la línea y la espera del lote (#928). `pr_propia` es
+    # el único detector, compartido con `decidir`; sin esto el retry queda
+    # atrapado en una espera de lote que nadie resuelve. Solo acota al lote:
+    # las líneas normales conservan su regla de pedidos sin integrar.
+    if _lote.es_linea_lote(data.get("linea")) and _lote.pr_propia(data):
+        return True
     if not entry.get("linea"):
         return True  # PR por pedido: no hay integración ni tope de línea que esperar
     if bool(data.get("linea_integrada")) and not _pendientes(root, entry["linea"]):
