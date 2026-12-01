@@ -96,6 +96,7 @@ MODULES: dict[str, tuple[str, str]] = {
     "pr_watch": ("worktree", "pr_watch"),
     "despliegue": ("worktree", "deploy"),
     "preview_process": ("worktree", "preview_process"),
+    "reviewer": ("worktree", "reviewer"),  # REVISOR-UNA-VUELTA: módulo nuevo declarado (M-2286)
     # gate (2)
     "dw.gate": ("gate", "runner"),
     "dw.rojo": ("gate", "red"),
@@ -124,7 +125,7 @@ MODULES: dict[str, tuple[str, str]] = {
     "barrido_maquina": ("sweep", "machine_sweep"),
     "vigilar": ("sweep", "watch"),
     "stale_worktrees": ("sweep", "stale_worktrees"),
-    "archivo_sesiones": ("sweep", "session_archive"),
+    "archivo_sesiones": ("core", "session_archive"),  # CORTE-CAPAS-FONDO R3: primitiva baja (solo archivos de sesión)
     "skill_al_dia": ("sweep", "skill_sync"),
     "log_fondo_rota": ("sweep", "log_rotate"),
     "foco_juez": ("sweep", "foco"),  # FOCO-COHERENTE R2: el juez del ancla en el barrido

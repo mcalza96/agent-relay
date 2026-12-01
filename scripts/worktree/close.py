@@ -383,12 +383,12 @@ def _actualizar_skill_instalada(root: str, pm: str | None, ticket: str | None = 
     usa el barrido. Best-effort: si no se puede sincronizar devuelve None y el
     merge queda intacto; el aviso ya lo mandó `verificar()`, sin duplicarlo.
     """
-    import install
-    import skill_al_dia
+    from core import installation
+    import skill_al_dia  # R3 (M-2281): acción directa; arista en capas.txt
     if skill_al_dia.sincronizar(raiz_buzon=root) is not None:
         return None
     try:
-        return git(str(install.skill_dir()), "rev-parse", "HEAD")
+        return git(str(installation.skill_dir()), "rev-parse", "HEAD")
     except Exception:
         return None
 

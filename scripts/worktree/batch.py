@@ -204,6 +204,23 @@ def _decision(destino: str, motivo: str, lineas: int) -> dict:
     return {"destino": destino, "motivo": motivo, "lineas": lineas}
 
 
+def pr_propia(entry: dict) -> str | None:
+    """Rama de la PR abierta en que trabaja el pedido, o None (LOTE-RETRY-PROPIO).
+
+    Un retry con PR abierta nace en la rama de esa PR (`reusar_rama`): su diff
+    medido es solo el arreglo y casi siempre es chico, pero su commit no vive en
+    la línea del lote, así que el lote nunca lo vería integrado y la PR quedaría
+    esperando para siempre. La rama ajena a `dev/<id>` delata el retry aunque el
+    recibo no conserve `rama_pr`.
+    """
+    if entry.get("pr_retry") or entry.get("rama_pr"):
+        return entry.get("rama_pr") or f"PR #{entry['pr_retry']}"
+    rama = entry.get("branch") or ""
+    if rama.startswith("dev/") and entry.get("id") and rama != f"dev/{entry['id']}":
+        return rama
+    return None
+
+
 def decidir(entry: dict, *, lineas: int, urgente: bool = False, excluidas=(),
             topes: dict | None = None, project: str | None = None) -> dict:
     """La decisión única: al lote o a su propia PR (esta última es el hoy)."""
@@ -211,6 +228,9 @@ def decidir(entry: dict, *, lineas: int, urgente: bool = False, excluidas=(),
     tope = vigentes["max_lineas"]
     if tope == 0:
         return _decision("propio", "lote apagado (max_lineas = 0)", lineas)
+    rama_pr = pr_propia(entry)
+    if rama_pr:
+        return _decision("propio", f"retry de una PR abierta ({rama_pr}): sigue en su PR", lineas)
     if urgente:
         return _decision("propio", "urgente: pasa directo", lineas)
     if excluidas:
@@ -279,6 +299,9 @@ def al_entregar(root: str, entry: dict, sha: str) -> dict:
             # Una línea que no se puede abrir no frena la entrega: sale sola.
             decision = _decision("propio", f"no se pudo abrir la línea del lote: {exc}",
                                  decision["lineas"])
+    if entry.get("id"):  # M-2286: el hook de entrega dispara al revisor, no `delivery.py`
+        from worktree import reviewer as _rev
+        _rev.disparar_pm(root, entry, {"commit": sha})
     return decision
 
 

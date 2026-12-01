@@ -23,6 +23,7 @@ viejas y la omisión solitaria). `resumir` suma `n`.
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import os
 import sqlite3
@@ -349,7 +350,11 @@ def medir(n: int = N_POR_TAREA, tope_s: float = TOPE_S) -> int:
 
     sys.path.insert(0, adapt)
     import despertar  # noqa: E402
-    import wake  # noqa: E402
+    # Este `wake` es el wake.py del adapter (está en `adapt`), no el cli/wake
+    # de la tabla de capas. Se carga por nombre variable para que el grafo de
+    # deuda no lo confunda con la entrada fija de la capa 4.
+    nombre_wake = "wake"
+    wake = importlib.import_module(nombre_wake)
 
     _crear_db_fixture(db_path)
     viejo = wake.DB

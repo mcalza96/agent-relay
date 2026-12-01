@@ -42,6 +42,7 @@ import os
 import re
 import sys
 
+from core import sweep_primitives as _fondo  # CORTE-CAPAS-FONDO R3: primitivas bajas (capa 0)
 from core import paths as _paths  # rutas del repo: sin __file__ propio tras el movimiento
 
 sys.path.insert(0, str(_paths.SCRIPTS))
@@ -57,21 +58,12 @@ import wake_nucleo  # noqa: E402
 from core.paths import queue_dir  # noqa: E402 (COLA-RUTA-EN-CORE)
 
 FORM_TOPE_MIN = 5
-CANDIDATAS_REAP: dict = {}  # hogar del reap; barrido reexporta el mismo objeto
+# Hogar real en core.sweep_primitives; barrido y wake_loop comparten ESTE mismo objeto.
+CANDIDATAS_REAP = _fondo.CANDIDATAS_REAP
+_iso_a_ms = _fondo.iso_a_ms  # el ayudante bajó a capa 0; mismo nombre para lectores
 
 FORM_MARCA = ".form-colgado-avisado"
 BORRADOS_LOCK = ".borrados.lock"
-
-
-def _iso_a_ms(iso) -> int | None:
-    """ms de epoch desde un iso del puerto, o None sin reloj que medir."""
-    if not iso or not isinstance(iso, str):
-        return None
-    try:
-        return int(datetime.datetime.fromisoformat(
-            iso[:-1] + "+00:00" if iso.endswith("Z") else iso).timestamp() * 1000)
-    except ValueError:
-        return None
 
 
 def _ahora(ahora_ms: int | None) -> int:
@@ -688,3 +680,5 @@ def ciclo(h, root: str, en_seco: bool = False, entregar=None,
             if etiqueta and not en_seco:
                 wake_nucleo.log(root, etiqueta, line)
             print(line)
+
+

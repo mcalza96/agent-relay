@@ -43,14 +43,14 @@ def _registrada(root: str, linea: str, project: str):
 
 
 def _de_la_rama(project: str, branch: str):
-    """PR abierta contra main cuyo head es esta rama, aunque nadie la registró."""
+    """((pr, sha) o None, pulls): la PR de esta rama y la consulta ya hecha."""
     url = git(project, "config", "--get", "remote.origin.url")
     nombre, pulls = pr_watch._pulls(project, pr_watch._origin_name(url.strip()))
     for pr in pulls:
         head = pr.get("head") or {}
         if head.get("ref") == branch:
-            return pr["number"], head["sha"]
-    return None
+            return (pr["number"], head["sha"]), pulls
+    return None, pulls
 
 
 def _crear(project: str, branch: str, titulo: str, cuerpo: str) -> int:
@@ -74,6 +74,87 @@ def ticket_de(root: str, pid: str, datos: dict, por_id: dict | None = None) -> s
         return datos["ticket"]
     por_id = tickets_por_id(root) if por_id is None else por_id
     return por_id.get(pid)
+
+
+_ILEGIBLE = "<ilegible>"  # estado de un recibo que no se pudo leer: fail-closed
+
+
+def otras_del_ticket(root: str, request_id: str, sha: str, pulls: list[dict]):
+    """PRs abiertas ajenas del ticket o con esta cabeza: (pr, rama, pedido, estado).
+
+    Un pedido lanzado sin recibo cuenta como vivo (estado None); un recibo que
+    no se puede leer se marca `_ILEGIBLE`. La lista de `pulls` ya viene de
+    `_de_la_rama`: aquí no se vuelve a consultar GitHub.
+    """
+    import inbox  # como en entrega._superseder_entregas_anteriores
+    lanzamientos = {e["id"]: e for e in inbox.launch_records(root) if e.get("id")}
+    por_id = {pid: e["ticket"] for pid, e in lanzamientos.items() if e.get("ticket")}
+    ilegibles = []
+    por_recibo = {pid: datos for pid, datos, _ruta in nucleo.recibos(root, ilegibles)}
+    propios = por_recibo.get(request_id, {})
+    ticket = ticket_de(root, request_id, propios, por_id) or request_id
+    propia_rama = lanzamientos.get(request_id, {}).get("branch") or propios.get("branch")
+    malos = {path.stem for path in ilegibles}
+    por_rama = {}
+    for pid, datos in lanzamientos.items():
+        rama = datos.get("branch")
+        if pid == request_id or not rama:
+            continue
+        if datos.get("ticket") == ticket or ticket_de(root, pid, datos, por_id) == ticket:
+            estado = por_recibo.get(pid, {}).get("status")
+            por_rama[rama] = (pid, _ILEGIBLE if pid in malos else estado)
+    for pid, datos in por_recibo.items():
+        rama = datos.get("branch")
+        if pid != request_id and pid not in lanzamientos and rama and datos.get("ticket") == ticket:
+            por_rama[rama] = (pid, datos.get("status"))
+    encontradas = []
+    for pr in pulls:
+        head = pr.get("head") or {}
+        rama, cabeza = head.get("ref"), head.get("sha")
+        if propia_rama and rama == propia_rama:  # la propia PR nunca es ajena
+            continue
+        pedido, estado = por_rama.get(rama, (None, None))
+        if pedido is None and cabeza != sha:
+            continue
+        encontradas.append((pr["number"], rama, pedido, estado))
+    return encontradas
+
+
+def exigir_unica(root: str, request_id: str, sha: str, pulls: list[dict],
+                 *, propia: int | None = None) -> None:
+    """Retira la PR del intento vencido; con pedido vivo o duda, rechaza sin crear."""
+    import inbox  # mismo lector que `otras_del_ticket`, sin `_entry` ni red
+    lanz = {e.get("id"): e for e in inbox.launch_records(root) if e.get("id")}
+    propios = next((d for pid, d, _ in nucleo.recibos(root) if pid == request_id), {})
+    entrada = lanz.get(request_id, {})
+    if entrada.get("linea") or propios.get("linea"):
+        return  # con línea la rama es una y `_registrada` ya reutiliza la PR
+    por_id = {pid: e["ticket"] for pid, e in lanz.items() if e.get("ticket")}
+    ticket = ticket_de(root, request_id, propios, por_id) or request_id
+    project = entrada.get("project") or propios.get("project") or ""
+    for pr, rama, pedido, estado in otras_del_ticket(root, request_id, sha, pulls):
+        if propia is not None and pr == propia:
+            continue
+        if estado == _ILEGIBLE:
+            raise ValueError(
+                f"no se pudo leer el estado del pedido {pedido} del ticket {ticket}; "
+                "no se cierra ni se abre otra PR")
+        if pedido is not None and estado in nucleo.SIN_ENTREGA:
+            try:
+                pr_watch.gh(project, "pr", "close", str(pr), "--comment",
+                            f"reemplazada por el pedido {request_id} (PR-UNICA-POR-CABEZA)")
+            except Exception as exc:
+                raise ValueError(
+                    f"no se pudo cerrar la PR #{pr} del pedido {pedido}: {exc}; "
+                    "no se abre otra PR") from exc
+            continue
+        if pedido is not None:
+            raise ValueError(
+                f"el ticket {ticket} ya tiene la PR #{pr} abierta por el pedido {pedido}, "
+                "que sigue vivo; descarta uno de los dos pedidos; no se abre otra PR")
+        raise ValueError(
+            f"la PR #{pr} ya tiene la cabeza {sha}; ciérrala o registra esa; "
+            "no se abre otra PR")
 
 
 def rama_de_pr(root: str, ticket: str):
@@ -128,7 +209,16 @@ def asegurar(root: str, nombre: str) -> tuple[int, str]:
     sha = git(directory, "rev-parse", "HEAD")
     git(project, "push", "origin", branch)
     registrada = _registrada(root, nombre, project) if es_linea else None
-    existente = registrada or _de_la_rama(project, branch)
+    # Igual que antes: con registro de línea no se vuelve a consultar `pulls`.
+    if registrada is not None:
+        existente, pulls = registrada, []
+    else:
+        existente, pulls = _de_la_rama(project, branch)
+    if not es_linea:
+        # PR-UNICA-POR-CABEZA: retira la PR vencida antes de crear la nueva; la
+        # lista de pulls es la que ya trajo `_de_la_rama` (una sola consulta).
+        exigir_unica(root, nombre, sha, pulls,
+                     propia=existente[0] if existente is not None else None)
     if existente is not None:
         resultado = existente
     else:

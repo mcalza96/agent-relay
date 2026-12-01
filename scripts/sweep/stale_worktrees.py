@@ -44,7 +44,7 @@ import sys
 import tempfile
 import time
 
-import dev_worktree
+from dw import nucleo as dev_worktree
 
 CLIENT = re.compile(r"\(\d+\)|\[local\]")
 OLDER_POR_DEFECTO = 24.0  # el `--older-than` de siempre; lo reusa el barrido del núcleo

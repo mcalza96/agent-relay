@@ -50,6 +50,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from core import sweep_primitives as _fondo  # CORTE-CAPAS-FONDO R3: primitiva baja huerfano()
 from core import paths as _paths  # rutas del repo: sin __file__ propio tras el movimiento
 
 sys.path.insert(0, str(_paths.SCRIPTS))
@@ -81,13 +82,13 @@ def _corre(skill: str, *args: str) -> str:
 
 def _es_binario() -> bool:
     """True si este relay corre desde relay.pyz (DIST: sin checkout que comparar)."""
-    import relay
-    return relay._pyz() is not None
+    from core import consumer
+    return consumer._pyz_relay() is not None
 
 
 def _skill_dir() -> str:
-    import install
-    return str(install.skill_dir())
+    from core import installation
+    return str(installation.skill_dir())
 
 
 def _raiz_buzon() -> str | None:
@@ -368,13 +369,13 @@ def _merge_en_curso() -> bool:
 
 
 def _proyecto_fuente(git, skill: str) -> str | None:
-    """Registrado que autoriza `install.modo_auto_hospedado` o el del mismo remote."""
+    """Registrado que autoriza `installation.modo_auto_hospedado` o el del mismo remote."""
     import proyectos
-    import install
+    from core import installation
     registrados = [e.get("repo") for e in proyectos.lista() if e.get("repo")]
     for repo in registrados:
         try:
-            if install.modo_auto_hospedado(repo):
+            if installation.modo_auto_hospedado(repo):
                 return repo
         except Exception:
             pass
@@ -676,18 +677,10 @@ def instantanea(sha):
         return None, "instantánea no disponible (%s)" % detalle, contextlib.nullcontext()
 
 
-def huerfano(pedido):
-    """Datos del detectador y del `wt` temporal para un `interrumpido`."""
-    base = tempfile.gettempdir()
-    try:
-        wts = [n for n in os.listdir(base) if n.startswith("gate-")
-               and os.path.isdir(os.path.join(base, n, "wt"))
-               and os.path.getmtime(os.path.join(base, n, "wt"))
-               >= (pedido.get("inicio_ts") or 0)]
-    except OSError:
-        wts = []
-    return {"detectado_por": "pid %d %s" % (os.getpid(), " ".join(sys.argv)),
-            "wt_en_disco": wts}
+# CORTE-CAPAS-FONDO R3: solo lee /tmp y argv; bajó a capa 0 sin copia.
+huerfano = _fondo.huerfano
+
+
 
 
 if __name__ == "__main__":

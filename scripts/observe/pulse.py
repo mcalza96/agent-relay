@@ -973,6 +973,80 @@ class Pulso:
                              "p90": _p90(m.vals("sesion_dur", desde, hasta))},
                 "modelos": modelos}}
 
+    def revisor_ab(self) -> dict:
+        """A/B del revisor (REVISOR-UNA-VUELTA), solo lectura sobre lo ya drenado.
+
+        Por grupo (`revisor` / `hoy`): tokens de quien decide por PR mergeada más
+        los tokens del revisor, devoluciones, rojos del gate tras una firma y
+        tiempo desde la entrega hasta la firma. El grupo viene del recibo, no se
+        recalcula aquí, para que las dos ramas se midan con el mismo corte.
+        """
+        from core.records import launch_records
+
+        def fila():
+            return {"pedidos": 0, "merges": 0, "tokens_decide": 0, "tokens_revisor": 0,
+                    "devoluciones": 0, "rojos_tras_firma": 0, "tiempo_firma_p50": None}
+
+        entradas = {e.get("id"): e for e in launch_records(self.gestion)}
+        recibos = {pid: datos for pid, (datos, _) in
+                   estado_mod._recibos_de(self.gestion).items()}
+        anotados = {}
+        ruta_grupos = os.path.join(queue_dir(self.gestion), ".revisiones-grupos.txt")
+        try:
+            with open(ruta_grupos, encoding="utf-8") as archivo:
+                for linea in archivo:
+                    partes = linea.rstrip("\n").split("\t")
+                    if len(partes) == 5:
+                        anotados[partes[0]] = partes[1]
+        except OSError:
+            pass
+        tokens: dict[str, dict] = {}
+        for _t, ev in self._tokens_eventos:
+            buzon = ev.get("buzon")
+            if not buzon:
+                continue
+            vals = _tokens_de_fila(ev.get("tokens")) or (0, 0, 0)
+            d = tokens.setdefault(buzon, {"decide": 0, "revisor": 0})
+            clave = "revisor" if str(buzon).startswith("revisor-") else "decide"
+            d[clave] += sum(vals)
+        grupos: dict[str, dict] = {}
+        for id_rev, entrada in entradas.items():
+            if entrada.get("rol") != "revisor":
+                continue
+            g = entrada.get("grupo") or anotados.get(entrada.get("ticket") or "") or "revisor"
+            filas = grupos.setdefault(g, fila())
+            filas["pedidos"] += 1
+            filas["tokens_revisor"] += tokens.get(
+                entrada.get("buzon") or "", {}).get("revisor", 0)
+        firmados: dict[str, tuple[float, str]] = {}
+        for pid, datos in recibos.items():
+            g = anotados.get(datos.get("ticket") or pid)
+            if not g:
+                continue
+            filas = grupos.setdefault(g, fila())
+            if datos.get("pr") or datos.get("pr_head"):
+                filas["merges"] += 1
+            if datos.get("veredicto") == "devuelvo" or datos.get("status") == "returned":
+                filas["devoluciones"] += 1
+            if datos.get("firma_ts") and datos.get("entrega_ts"):
+                firmados[pid] = (datos["firma_ts"] - datos["entrega_ts"], g)
+            decide = datos.get("pm") or datos.get("firma_buzon")
+            if decide:
+                filas["tokens_decide"] += tokens.get(decide, {}).get("decide", 0)
+        for pid, (delta, g) in firmados.items():
+            if g in grupos:
+                grupos[g].setdefault("_tiempos", []).append(delta)
+        rojos = {str(ev.get("ticket") or ev.get("pr")) for t, ev in self._gate_eventos
+                 if ev.get("etapa") == "mergear-total" and _es_rojo_real(ev)}
+        for pid, datos in recibos.items():
+            g, pr = datos.get("grupo"), str(datos.get("pr") or "")
+            if g in grupos and (pid in rojos or pr in rojos):
+                grupos[g]["rojos_tras_firma"] += 1
+        for g, filas in grupos.items():
+            tiempos = filas.pop("_tiempos", [])
+            filas["tiempo_firma_p50"] = _p50(tiempos) if tiempos else None
+        return grupos
+
     def _carga(self, lector=None) -> dict:
         # `devs` del cupo vivo; `suites`/`carga_1m` del evento con su hora; `suites_cola` y `gates` de la cola leída.
         devs = self._devs_vivos
@@ -998,3 +1072,15 @@ def foto(gestion: str, ahora=None, abrir=None, estado: Pulso | None = None,
     """Foto única. Con `estado` reutiliza cursores (la vista llama a `Pulso`)."""
     pulso = estado or Pulso(gestion, ahora=ahora, abrir=abrir, repo=repo, git=git)
     return pulso.foto()
+
+
+def revisor_ab(gestion: str, estado: Pulso | None = None, **kwargs) -> dict:
+    """Medición A/B del revisor, sin cambiar el esquema de `foto()` ni escribir.
+
+    Con un `Pulso` ya drenado reutiliza sus cursores; si no, drena una foto
+    completa y devuelve solo las cuatro cifras por grupo del ticket.
+    """
+    pulso = estado or Pulso(gestion, **kwargs)
+    if estado is None:
+        pulso.foto()
+    return pulso.revisor_ab()

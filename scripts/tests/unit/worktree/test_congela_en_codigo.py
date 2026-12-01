@@ -25,6 +25,7 @@ from unittest import mock
 
 from dw import congela as dw_congela, nucleo as dw_nucleo, registro as dw_registro  # noqa: E402
 import inbox  # noqa: E402
+import pr_watch  # noqa: E402
 
 BASE = "a" * 40
 HEAD = "b" * 40
@@ -136,6 +137,8 @@ class CongelaEnCodigoTest(unittest.TestCase):
                 "session": "ses_q", "ticket": ticket, "pm": "PM-test"}
 
     def git_falso(self, project, *args):
+        if args[:1] == ("config",):
+            return "git@github.com:owner/app.git\n"  # PR-UNICA-POR-CABEZA: origin válido
         if args[:2] == ("fetch", "origin"):
             return ""
         if args == ("rev-parse", "refs/remotes/origin/main"):
@@ -194,6 +197,8 @@ class patch_registro:
                                             "pr_repo": "o/r"}),
             mock.patch.object(dw_registro, "_traer_revision", return_value=None),
             mock.patch.object(dw_registro, "git", side_effect=c.git_falso),
+            mock.patch.object(pr_watch, "_gh", side_effect=lambda repo, *a: "owner/app\n"
+                              if a[:2] == ("repo", "view") else json.dumps([[]])),
             mock.patch.object(dw_registro, "_ancestor", return_value=True),
             mock.patch("gate_cola.encolar",
                          side_effect=AssertionError("el congelado no corre el gate")),

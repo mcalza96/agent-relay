@@ -155,6 +155,35 @@ def ui_de_pr(root: str, pr: int, *, datos: dict | None = None) -> bool | None:
 _ui_de_pr = ui_de_pr
 
 
+def prefirma_de_pr(root: str, entry: dict, data: dict, *, base: str | None = None) -> dict:
+    """Resuelve proyecto/base/head/commits del recibo y corre la prefirma.
+
+    La firma es la dueña de decidir qué se revisa antes de avisar: la base es
+    la main que `registrar-pr` ya resolvió (o la del lanzamiento), el head es
+    el `pr_head` registrado y los commits son los de la entrega. Sin repo o
+    sin refs reales (dobles de test) no se inventa ni hallazgo ni «ok» vacío.
+    """
+    from worktree import prefirma
+
+    vacio = {"ok": True, "detalles": [], "devoluciones": [], "avisos": []}
+    project = entry.get("project") or data.get("project")
+    head = data.get("pr_head") or data.get("commit")
+    # PREFIRMA-BASE-MAIN: lo que se firma es lo que la PR le hace a main. La
+    # base del recibo de un retry es el head de la ronda anterior, y medir
+    # contra ella confunde lo que la ronda devuelve a main (filas de capas
+    # repuestas, código restaurado) con algo nuevo. `base...head` usa el
+    # merge-base, así que basta con nombrar a origin/main cuando existe.
+    if not base and project and os.path.exists(os.path.join(project, ".git")):
+        base = refmain.sha(project) or None
+    base = base or data.get("base") or entry.get("base")
+    # Sin repo real (doble de test) no hay diff que medir: no se inventa ni un
+    # hallazgo ni un «prefirma: ok» con cero detalles.
+    if not project or not head or not base or not os.path.exists(os.path.join(project, ".git")):
+        return vacio
+    commits = [data["commit"]] if data.get("commit") else [head]
+    return prefirma.chequear(project, base, head, commits=commits)
+
+
 def _identidad(base: str | os.PathLike | None = None) -> frozenset[str]:
     """Conjunto de roles que ocupa el buzón que firma.
 

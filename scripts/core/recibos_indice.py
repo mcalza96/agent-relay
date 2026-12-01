@@ -14,17 +14,20 @@ from datetime import datetime
 
 def vigia(gestion: str, intervalo: float, parar, muestra=None) -> None:
     """Espera desde el FINAL de cada muestra, sin solape; avisa una sola vez."""
-    import barrido
+    from core import sweep_primitives as _fondo
     import roles
     import ruteo
-    muestra = muestra or barrido.muestrear
+    # R3 (M-2281): `muestra` llega como parámetro de quien orquesta (gate_cola),
+    # no se resuelve en un registro global. Sin muestra, no hay pasada.
     avisado = False
     while not parar.wait(intervalo):
         try:
             t0 = time.monotonic()
+            if muestra is None:  # nadie inscribió el muestreo: no hay pasada
+                break
             muestra(gestion)
             d = round(time.monotonic() - t0, 3)
-            with open(barrido.ruta_vigia(gestion), "a", encoding="utf-8") as f:
+            with open(_fondo.ruta_vigia(gestion), "a", encoding="utf-8") as f:
                 f.write(json.dumps({"ts": datetime.now().astimezone().isoformat(timespec="seconds"), "duracion_s": d}) + "\n")
             if d > 2 and not avisado:
                 avisado = True

@@ -44,7 +44,7 @@ class DrenarSigueTest(ColaBase):
 
         with mock.patch.object(gate_cola, "_HEAD_SKILL_IMPORT", "a" * 40), \
              mock.patch.object(gate_cola, "_head_skill_instalada", lambda: cabeza[0]), \
-             mock.patch.object(gate_cola.install, "cambio_ajeno", return_value=True) as ajeno, \
+             mock.patch.object(gate_cola.installation, "cambio_ajeno", return_value=True) as ajeno, \
              mock.patch.object(umbrales, "gate_concurrencia_efectiva", return_value=2), \
              mock.patch.object(gate_cola, "_concurrencia", return_value=2), \
              mock.patch.object(gate_cola, "_correr_hijo", side_effect=hijo):

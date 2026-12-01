@@ -180,9 +180,9 @@ def open_line(root: str, name: str, pm: str, project: str) -> dict:
         # Toda línea nueva pasa por aquí (también la que abre lanzar sin --linea): un PM sin sesión
         # registrada se frena con el comando que la crea, en el momento en que hace falta.
         import pm_sessions
-        import relay
+        from core import turn
         if pm not in pm_sessions.registry(root):
-            alta = relay.cita_para(project, "wake", "--pm", root, pm, "--repo", project)  # P10
+            alta = turn.cita_para(project, "wake", "--pm", root, pm, "--repo", project)  # P10
             raise ValueError(
                 f"{pm} no tiene sesión registrada en {Path(root, pm_sessions.REGISTRY)}. Créala tú, "
                 f"no se le pide al dueño: {alta}")

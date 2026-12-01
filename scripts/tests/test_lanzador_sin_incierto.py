@@ -104,11 +104,11 @@ class SinInciiertoTest(unittest.TestCase):
             mock.patch.object(lanzar, "_puerto",
                               side_effect=lambda entry, root, **kw: self.puerto),
             mock.patch.object(lanzar, "propio", return_value="opencode"),
-            mock.patch.object(lanzar.dev_worktree, "prepare",
+            mock.patch.object(lanzar.entrega, "prepare",
                               side_effect=lambda root, entry: {
                                   "directory": self.tmp.name, "branch": "dev/T-1",
                                   "base": "HEAD", "gestion": self.tmp.name}),
-            mock.patch.object(lanzar.dev_worktree, "lane", return_value=""),
+            mock.patch.object(lanzar.nucleo, "lane", return_value=""),
             mock.patch.object(lanzar.abrir_pr, "reusar_rama", return_value=None),
             mock.patch.object(lanzar.gestion, "modelo", return_value=None),
             mock.patch.object(lanzar.puerto, "entorno_sin_sesiones", return_value={}),

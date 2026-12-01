@@ -255,6 +255,52 @@ def hecho_merge(pr: int, head: str, desenlace: str) -> dict:
     return {"hecho": "merge", "objeto": f"PR {pr}", "head": f"{head} · {desenlace}"}
 
 
+def marca_prefirma(resultado: dict) -> str | None:
+    """M-92207: la ÚNICA marca que cabe en el buzón; detalles y avisos van al recibo.
+
+    `marca_prefirma` es la única fuente de la longitud: `register.py` la suma al
+    `margen` de `linea_aviso_pr` y aquí se anexa, sin tocar el tope de 300.
+    """
+    if not (resultado.get("detalles") or resultado.get("avisos")
+            or resultado.get("devoluciones")):
+        return None  # sin repo real no hay chequeo: no se añade un «ok» vacío
+    n = len(resultado.get("avisos", []))
+    return f"prefirma: ok, {n} avisos" if n else "prefirma: ok"
+
+
+def texto_con_prefirma(texto: str, resultado: dict) -> str:
+    """Anexa solo la marca compacta: nunca detalles ni texto de avisos (M-92207).
+
+    Un solo renglón: el buzón es una tabla de una fila por mensaje y los saltos
+    de línea romperían su lectura. El separador ` · ` mantiene legible el aviso.
+    """
+    marca = marca_prefirma(resultado)
+    if not marca:
+        return texto
+    partes = [texto.strip()] if texto and texto.strip() else []
+    partes.append(marca)
+    return " · ".join(partes)
+
+
+def devolucion_prefirma(root: str, entry: dict, data: dict, resultado: dict, *,
+                        enviar_fn=None) -> str | None:
+    """La PR vuelve al PM con el hallazgo literal; nunca avisa al PO.
+
+    Mismo trato que un rojo del gate: `[bloqueo]`, clase `tecnico` y el buzón
+    del PM del pedido. Sin hallazgos no envía nada.
+    """
+    if not resultado.get("devoluciones"):
+        return None
+    pr = data.get("pr")
+    texto = (f"[bloqueo] prefirma: la PR #{pr} vuelve al PM; "
+             + " · ".join(resultado["devoluciones"]))
+    fn = enviar_fn or enviar
+    pm = data.get("pm") or entry.get("pm")
+    return fn(root, "tecnico", "registrar-pr", texto, ticket=entry.get("id"),
+              pr=pr, pm=pm, objeto=data.get("objeto") or f"#{pr}",
+              head=data.get("pr_head") or data.get("commit"))
+
+
 def enviar(root: str, clase: str, remitente: str, texto: str, *,
            ticket: str | None = None, pr: int | None = None,
            pm: str | None = None, objeto: str | None = None,

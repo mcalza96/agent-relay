@@ -194,6 +194,22 @@ class ConsumidorTest(Base):
         for campo in ("duracion_ms", "cpu_ms", "rss_max_mb"):
             self.assertIn(campo, fila)
 
+    def test_06b_la_pasada_tras_merge_sincroniza_el_status(self):
+        import status
+        sincronizados = []
+        self.parches_main(mock.Mock(return_value=[]))
+        with mock.patch.object(status, "sincronizar",
+                               side_effect=lambda gr: sincronizados.append(gr) or []):
+            self.assertEqual(barrido_maquina.main([self.root]), 0)
+        self.assertEqual([os.path.realpath(g) for g in sincronizados],
+                         [os.path.dirname(os.path.realpath(self.root))])
+        sincronizados.clear()
+        self.parches_main(mock.Mock(return_value=["x: otro barrido en curso, se omite este"]))
+        with mock.patch.object(status, "sincronizar",
+                               side_effect=lambda gr: sincronizados.append(gr) or []):
+            self.assertEqual(barrido_maquina.main([self.root]), 0)
+        self.assertEqual(sincronizados, [])
+
     def test_07_dos_eventos_durante_la_pasada_relanzan_una_sola_vez(self):
         lanzados = []
 

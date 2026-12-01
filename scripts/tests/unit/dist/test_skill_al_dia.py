@@ -23,6 +23,7 @@ from unittest.mock import patch
 from dw import cierre as dw_cierre  # noqa: E402
 import inbox  # noqa: E402
 import install  # noqa: E402
+from core import installation  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
 import pm_sessions  # noqa: E402
 import pr_watch  # noqa: E402
 import skill_al_dia  # noqa: E402
@@ -74,7 +75,7 @@ class SkillAlDiaTest(unittest.TestCase):
 
     def _parches_skill(self, enviar):
         return (patch.object(dw_cierre, "git", side_effect=self._git),
-                patch.object(install, "skill_dir", return_value=Path(self.skill)),
+                patch.object(installation, "skill_dir", return_value=Path(self.skill)),
                 patch.object(inbox, "send", side_effect=enviar),
                 patch.object(skill_al_dia, "sincronizar", side_effect=self._sincronizar))
 
