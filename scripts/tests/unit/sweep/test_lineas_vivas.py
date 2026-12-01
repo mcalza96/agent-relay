@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import tests  # noqa: F401,F403 — aísla el candado global y el turno de suite
-import barrido  # noqa: E402 — presente en la base
+import sweep.sweep as barrido  # noqa: E402 — presente en la base
 import sweep  # noqa: E402 — el paquete existe en la base; el símbolo es nuevo
 
 HOY = datetime.datetime(2026, 11, 30, 19, 0,

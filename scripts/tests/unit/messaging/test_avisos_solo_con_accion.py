@@ -18,13 +18,13 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import al_dueno
-import inbox
-import ruteo
-import umbrales
+import messaging.to_owner as al_dueno
+import messaging.mailbox as inbox
+import messaging.routing as ruteo
+import core.thresholds as umbrales
 from core import records
 from messaging import resuelto, store, to_owner
-import pendientes
+import board.pending as pendientes
 
 try:
     from messaging import in_progress  # módulo nuevo del ticket
@@ -55,7 +55,7 @@ class Base(unittest.TestCase):
             (self.root / f"{buz}.md").write_text(f"[Inbox {buz}]\n\n{HEAD}", encoding="utf-8")
         (self.root / inbox.ESTADO_CHECK).write_text(
             json.dumps({"corte_arranque": sello(60)}), encoding="utf-8")
-        suelto = mock.patch("proyectos.suelto", return_value=None)
+        suelto = mock.patch("core.projects.suelto", return_value=None)
         suelto.start()
         self.addCleanup(suelto.stop)
 
@@ -69,7 +69,7 @@ class Base(unittest.TestCase):
 
     def corrida(self, lanz, filas, estado, cupo=("", ""), today=HOY, when=None):
         sello_actual = when or HOY.strftime(inbox.FMT)
-        with mock.patch("pr_watch.oportunidades_lineas_quietas", return_value=([], [])), \
+        with mock.patch("worktree.pr_watch.oportunidades_lineas_quietas", return_value=([], [])), \
                 mock.patch("messaging.store.now", return_value=sello_actual):
             return inbox.oportunidades(str(self.root), str(self.gestion), today,
                                        None, estado, filas, {}, lanz, cupo)
@@ -167,7 +167,7 @@ class OportunidadesDestino(Base):
 
     def test_returned_goes_to_pm_of_receipt(self):
         self.entrega()
-        with mock.patch("dw.pr_mergeada._vista_pr", return_value={"state": "OPEN"}):
+        with mock.patch("worktree.merged_pr._vista_pr", return_value={"state": "OPEN"}):
             self.corrida([], [self.fila("ZZ-1")], {})
         encargos = self.encargos("PM-ejecutable")
         self.assertEqual(len(encargos), 1)
@@ -180,7 +180,7 @@ class OportunidadesDestino(Base):
         self.entrega(veredicto="", commit="abc1234", revision_commit="abc1234")
 
         def items():
-            with mock.patch("dw.pr_mergeada._vista_pr", return_value={"state": "OPEN"}):
+            with mock.patch("worktree.merged_pr._vista_pr", return_value={"state": "OPEN"}):
                 return pendientes.oportunidades_items(
                     str(self.root), str(self.gestion), HOY, [], None, [], HOY, None, {},
                     ya_enviado=lambda clase, objeto, head: ruteo.hecho_enviado(
@@ -264,7 +264,7 @@ class HechoEnCurso(Base):
 
 class VigiaMetrica(Base):
     def test_vigia_slow_goes_to_metric_not_mailbox(self):
-        import gate_cola
+        import gate.queue as gate_cola
         from core import recibos_indice
 
         parar = threading_event()

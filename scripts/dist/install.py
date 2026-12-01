@@ -11,9 +11,9 @@ from core import paths as _paths  # rutas del paquete movido
 from core import receipt_contract
 from core import installation
 from core.layout import ENTRADAS
-from gestion import raiz_gestion, modo_relay, ruta_binario
+from core.config import raiz_gestion, modo_relay, ruta_binario
 import harness as puerto  # CIERRE: única fuente de la ruta de adapters
-from dw import contrato
+from core import receipt_contract as contrato
 
 # CORTE-CAPAS-ENTRADAS: primitivas compartidas en capa 0; esta capa las usa
 # desde arriba. Mismo objeto, sin segunda definición.

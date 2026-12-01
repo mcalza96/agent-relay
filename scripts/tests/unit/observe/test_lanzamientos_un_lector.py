@@ -19,14 +19,14 @@ HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 RAIZ = Path(HERE).resolve().parents[1]
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
-import archivo_sesiones  # noqa: E402
-import comparar_harness  # noqa: E402
-import dream  # noqa: E402
-import inbox  # noqa: E402
-import lanzables  # noqa: E402
-import vigilar  # noqa: E402
-import wake_nucleo  # noqa: E402
-from dw import nucleo  # noqa: E402
+import core.session_archive as archivo_sesiones  # noqa: E402
+import observe.compare_harness as comparar_harness  # noqa: E402
+import observe.dream as dream  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import board.launchable as lanzables  # noqa: E402
+import sweep.watch as vigilar  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
+from worktree import state as nucleo  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 N = 3

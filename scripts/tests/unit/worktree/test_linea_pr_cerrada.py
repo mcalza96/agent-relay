@@ -22,9 +22,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dw import lineas as dw_lineas, nucleo as dw_nucleo, registro as dw_registro  # noqa: E402
-import inbox  # noqa: E402
-import pr_watch  # noqa: E402
+from worktree import lines as dw_lineas; from worktree import state as dw_nucleo; from worktree import register as dw_registro  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
 from integracion import integracion  # noqa: E402
 import worktree_fixture  # noqa: E402
 from worktree_fixture import lento  # noqa: E402

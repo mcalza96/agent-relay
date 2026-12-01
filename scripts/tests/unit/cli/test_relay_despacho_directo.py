@@ -21,7 +21,7 @@ from pathlib import Path
 TESTS = Path(__file__).resolve().parents[2]
 SCRIPTS = TESTS.parent
 
-import relay  # noqa: E402
+import cli.relay as relay  # noqa: E402
 
 
 def en_proceso(argv):
@@ -44,7 +44,7 @@ def en_proceso(argv):
 
 def sin_puerta_skill():
     """Neutraliza skill_al_dia.verificar (git/red); devuelve el original."""
-    import skill_al_dia
+    import sweep.skill_sync as skill_al_dia
     original = skill_al_dia.verificar
     skill_al_dia.verificar = lambda *a, **k: None
     return original
@@ -79,12 +79,12 @@ class DespachoDirectoTest(unittest.TestCase):
                 leidos.append(self.name)
             return original_read(self, *args, **kwargs)
 
-        import skill_al_dia
+        import sweep.skill_sync as skill_al_dia
         Path.read_text = espia
         original = sin_puerta_skill()
         try:
             rc, _, _ = en_proceso(["dream", "--help"])
-            import dream
+            import observe.dream as dream
             directo = en_proceso_dream(dream)
         finally:
             Path.read_text = original_read

@@ -13,9 +13,9 @@ import tempfile
 import unittest
 from unittest import mock
 
-import inbox  # noqa: E402
-import proyectos  # noqa: E402
-import umbrales  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import core.projects as proyectos  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
 
 HOY = datetime.datetime.strptime("2026-11-25 14:00 -0300", inbox.FMT)
 

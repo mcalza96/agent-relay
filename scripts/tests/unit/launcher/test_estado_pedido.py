@@ -13,9 +13,9 @@ HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 # Nucleo primero, con scripts/ al frente: con adapters/opencode antepuesto,
 # `import lanzar` daria el adapter (sin propio ni _puerto) y el proceso entero
 # lo heredaria. El adapter ya no inyecta nada en el nucleo desde R1.
-import lanzar  # noqa: E402
-import inbox  # noqa: E402
-import wake_nucleo  # noqa: E402
+import launcher.launch as lanzar  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 HARNESS = "falso"

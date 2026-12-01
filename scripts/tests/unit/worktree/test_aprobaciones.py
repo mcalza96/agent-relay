@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from dw import aprobaciones
+from worktree import approvals as aprobaciones
 
 CANDADO_GLOBAL = True
 HEAD = "a" * 40

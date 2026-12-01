@@ -16,7 +16,7 @@ import re
 import time
 from pathlib import Path
 
-import umbrales
+import core.thresholds as umbrales
 from core import records
 from messaging import store
 

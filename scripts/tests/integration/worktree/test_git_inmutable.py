@@ -12,9 +12,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 
-from dw import entrega as dw_entrega
-from dw import nucleo as dw_nucleo
-from dw import registro as dw_registro
+from worktree import delivery as dw_entrega
+from worktree import state as dw_nucleo
+from worktree import register as dw_registro
 import worktree_fixture
 from integracion import integracion
 from dw_fixture import DevWorktreeFixture

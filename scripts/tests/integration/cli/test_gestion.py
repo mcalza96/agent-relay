@@ -18,12 +18,12 @@ from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
-import gestion  # noqa: E402
-import archivar  # noqa: E402
-import inbox  # noqa: E402
-import focus  # noqa: E402
-import wake  # noqa: E402
-import wake_nucleo
+import core.config as gestion  # noqa: E402
+import board.archive as archivar  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import board.focus as focus  # noqa: E402
+import cli.wake as wake  # noqa: E402
+import wakeup.wake_loop as wake_nucleo
 import worktree_fixture  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 

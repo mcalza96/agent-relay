@@ -14,8 +14,8 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import costo_fondo  # noqa: E402
-import despertar  # noqa: E402
+import launcher.background_cost as costo_fondo  # noqa: E402
+import wakeup.wake as despertar  # noqa: E402
 
 class Base(unittest.TestCase):
     def setUp(self):

@@ -19,11 +19,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import gate_cola
-import gestion as modulo_gestion
-import ruteo
-from dw import cierre as dw_cierre
-from dw import nucleo
+import gate.queue as gate_cola
+import core.config as modulo_gestion
+import messaging.routing as ruteo
+from worktree import close as dw_cierre
+from worktree import state as nucleo
 import worktree.state as state
 
 PID = "AVISOS-SOLO-CON-ACCION--PM-ejecutable--20261201103828-72394"

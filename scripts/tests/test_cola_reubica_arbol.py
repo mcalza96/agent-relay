@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tests  # noqa: E402,F401 — activa el guard de protocolo y el aislamiento
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
-from dw import aprobaciones, fila_merge  # noqa: E402
+from worktree import approvals as aprobaciones; from dw import fila_merge as fila_merge  # noqa: E402
 
 CANDADO_GLOBAL = True
 PR = 7

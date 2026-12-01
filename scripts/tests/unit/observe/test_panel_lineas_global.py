@@ -5,8 +5,8 @@ no incluye el bloque de líneas. Sin discos ni estados reales de máquina.
 """
 import unittest
 
-import estilo       # noqa: E402
-import panel        # noqa: E402
+import observe.style as estilo       # noqa: E402
+import observe.panel as panel        # noqa: E402
 
 PLANO = estilo.Modo(color=False, unicode=True)
 

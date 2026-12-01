@@ -18,10 +18,10 @@ from unittest.mock import patch
 
 AQUI = Path(__file__).resolve().parents[2]
 
-from dw import gate as dw_gate  # noqa: E402
-from dw import integrable, lineas, nucleo  # noqa: E402
-import dev_worktree  # noqa: E402
-import inbox  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
+from worktree import integrable as integrable; from worktree import lines as lineas; from worktree import state as nucleo  # noqa: E402
+import cli.dev_worktree as dev_worktree  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
 from integracion import salta_en_rapido  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
@@ -63,8 +63,8 @@ class MotorCandadosAlIntegrarTest(unittest.TestCase):
         self.addCleanup(patch.stopall)
         patch.object(nucleo, "_entry", lambda root, rid: dict(self.entry)).start()
         patch.object(lineas, "_entry", lambda root, rid: dict(self.entry)).start()
-        patch("motor.despertar").start()
-        patch("proyectos.suelto").start()
+        patch("worktree.engine.despertar").start()
+        patch("core.projects.suelto").start()
 
     def con_borrado(self):
         git(str(self.proyecto), "checkout", "-qb", "pr")

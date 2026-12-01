@@ -12,7 +12,7 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import carga  # noqa: E402
+import launcher.load as carga  # noqa: E402
 
 INBOX_JS = os.path.join(HERE, "../../adapters/opencode/inbox.js")
 RELOJ = 1_800_000_000_000.0  # ms: un minuto fijo, inyectado

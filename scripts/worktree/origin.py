@@ -24,8 +24,8 @@ import json
 import os
 from pathlib import Path
 
-from dw.fallos import fila_para_libro
-from dw.nucleo import _proyectos_del_buzon, git
+from gate.failures import fila_para_libro
+from worktree.state import _proyectos_del_buzon, git
 
 
 def _origen_registrado(project: str, gestion_dir: str, *, git=None) -> tuple:
@@ -89,8 +89,8 @@ def _registrar_gate(project: str, fila: dict) -> None:
     pesado se recorta antes del append (`fila_para_libro`).
     """
     import sys
-    import gestion
-    from dw import gate as _puerta  # perezoso: este punto vive re-exportado ahí y los dobles también
+    import core.config as gestion
+    from gate import runner as _puerta  # perezoso: este punto vive re-exportado ahí y los dobles también
     try:
         gestion_dir = gestion.raiz_gestion(project)
         registrado, motivo = _origen_registrado(project, gestion_dir, git=_puerta.git)
@@ -100,7 +100,7 @@ def _registrar_gate(project: str, fila: dict) -> None:
             return
         base = os.path.join(gestion_dir, ".sesiones", _puerta.GATES)
         os.makedirs(os.path.dirname(base), exist_ok=True)
-        from dw.fallos import TOPE_FILA_BYTES
+        from gate.failures import TOPE_FILA_BYTES
         liviana = fila_para_libro(fila)
         linea = json.dumps(liviana, ensure_ascii=False)
         if len(linea.encode("utf-8")) > TOPE_FILA_BYTES:

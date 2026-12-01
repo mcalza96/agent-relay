@@ -16,8 +16,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dw import gate as dw_gate  # noqa: E402
-from dw import fallos  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
+from gate import failures as fallos  # noqa: E402
 
 # Corresponde al extracto literal del log de la PR 364 (2164/18/9, skipped=1).
 JUNIT_PR364 = ('<?xml version="1.0"?><testsuite tests="2164" failures="18" errors="9" '

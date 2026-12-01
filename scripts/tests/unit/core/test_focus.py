@@ -473,7 +473,7 @@ class DecisionesTest(unittest.TestCase):
         # `import` plano: `_modulo_repo` re-ejecuta y reemplaza sys.modules en
         # el proceso, y los tests que corren después (p. ej. GATE-ORIGEN, que
         # parchea `gestion.raiz_gestion`) verían el módulo sin parchar.
-        import gestion
+        import core.config as gestion
         dec = os.path.join(gestion.raiz_gestion(repo), "decisiones")
         if not os.path.isdir(dec):
             self.skipTest("sin gestion/decisiones en esta maquina")

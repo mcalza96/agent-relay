@@ -19,7 +19,7 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-import status  # noqa: E402
+import board.status as status  # noqa: E402
 
 
 class StatusNoPisaTest(unittest.TestCase):

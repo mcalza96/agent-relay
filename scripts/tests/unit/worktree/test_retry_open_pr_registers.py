@@ -12,8 +12,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import motor
-from dw import nucleo
+import worktree.engine as motor
+from worktree import state as nucleo
 from worktree import engine_register
 
 PID_928 = "ESTRUCTURA-CORTE-CAPAS-ENTRADAS--PM-ejecutable--20261201012422-94009"

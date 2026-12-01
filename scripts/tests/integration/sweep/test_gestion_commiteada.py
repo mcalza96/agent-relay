@@ -16,9 +16,9 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import barrido  # noqa: E402
-import gestion  # noqa: E402
-import status  # noqa: E402
+import sweep.sweep as barrido  # noqa: E402
+import core.config as gestion  # noqa: E402
+import board.status as status  # noqa: E402
 from integracion import salta_en_rapido  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 

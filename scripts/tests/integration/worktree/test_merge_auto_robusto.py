@@ -18,12 +18,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dw import aprobaciones  # noqa: E402
-from dw import cierre as dw_cierre  # noqa: E402
-from dw import nucleo as dw_nucleo  # noqa: E402
+from worktree import approvals as aprobaciones  # noqa: E402
+from worktree import close as dw_cierre  # noqa: E402
+from worktree import state as dw_nucleo  # noqa: E402
 from integracion import salta_en_rapido  # noqa: E402
-import gate_cola  # noqa: E402
-import inbox  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
 import worktree_fixture  # noqa: E402
 
 CANDADO_GLOBAL = True
@@ -338,8 +338,8 @@ class FetchConReintentoTest(unittest.TestCase):
                                      "'refs/remotes/origin/main'")
                 return real(r, *args)
 
-            import despliegue
-            import preview_process
+            import worktree.deploy as despliegue
+            import worktree.preview_process as preview_process
             with patch.object(dw_nucleo, "git", side_effect=doble), \
                     patch.object(dw_cierre, "_idle", return_value=None), \
                     patch.object(despliegue, "estado", return_value={}), \

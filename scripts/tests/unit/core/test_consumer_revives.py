@@ -12,8 +12,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import consumidor  # noqa: E402
-import gestion  # noqa: E402
+import core.consumer as consumidor  # noqa: E402
+import core.config as gestion  # noqa: E402
 
 
 class ReviveTest(unittest.TestCase):

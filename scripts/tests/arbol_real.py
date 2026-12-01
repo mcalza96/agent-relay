@@ -25,7 +25,7 @@ _ARCHIVOS = {}
 def _pasar():
     global _resultado, _lecturas, _parses, _pasadas
     if _resultado is None:
-        import frontera
+        import gate.boundary as frontera
         lecturas, parses = Counter(), Counter()
         leer, parse = frontera._leer, frontera.ast.parse
         with patch.object(frontera, "_leer",

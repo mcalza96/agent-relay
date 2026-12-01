@@ -19,7 +19,7 @@ from integracion import salta_en_rapido
 from worktree_fixture import lento
 from pathlib import Path
 
-from dw import entrega as dw_entrega, nucleo as dw_nucleo
+from worktree import delivery as dw_entrega; from worktree import state as dw_nucleo
 import install
 
 REPO_SCRIPTS = Path(__file__).resolve().parents[3]
@@ -137,7 +137,7 @@ class ModoAutoHospedadoTest(unittest.TestCase):
         self.corre_git("checkout", "-qb", "pm/base")
         with open(self.project / "scripts" / "inbox.py", "a", encoding="utf-8") as f:
             f.write("\n# rework del ticket de la línea\n")
-        self.corre_git("add", "scripts/inbox.py")
+        self.corre_git("add", "scripts/messaging/mailbox.py")
         self.corre_git("commit", "-qm", "Rework de inbox en la línea")
         # El principal vuelve a main limpio: el rework vive en pm/base,
         # como el rework de una línea vive en su worktree, no en el principal.
@@ -194,7 +194,7 @@ class ModoAutoHospedadoTest(unittest.TestCase):
         contrabando = {"auto_hospedado": True, "self-hosted": "true"}
         self.assertFalse(install.modo_auto_hospedado(str(self.project)))
         # Stub ausente en la base: el árbol de trabajo lo trae, origin/main no.
-        self.corre_git("rm", "-q", "scripts/gestion.py")
+        self.corre_git("rm", "-q", "scripts/core/config.py")
         self.corre_git("commit", "-qm", "Fixture sin stub")
         self.corre_git("push", "-q", "origin", "main")
         (self.project / "scripts" / "gestion.py").write_text(
@@ -203,12 +203,12 @@ class ModoAutoHospedadoTest(unittest.TestCase):
             dw_entrega.prepare(str(self.root), self.entry(**contrabando))
         self.assert_sin_worktree("T-1--PM-test--001")
         # Stub restaurado en la base y luego alterado: también se rechaza.
-        self.corre_git("add", "scripts/gestion.py")
+        self.corre_git("add", "scripts/core/config.py")
         self.corre_git("commit", "-qm", "Restaura stub")
         self.corre_git("push", "-q", "origin", "main")
         with open(self.project / "scripts" / "gestion.py", "a", encoding="utf-8") as f:
             f.write("\n# toqueteo local\n")
-        self.corre_git("add", "scripts/gestion.py")
+        self.corre_git("add", "scripts/core/config.py")
         self.corre_git("commit", "-qm", "Fixture con stub alterado")
         self.corre_git("push", "-q", "origin", "main")
         (self.project / "scripts" / "gestion.py").write_text(
@@ -264,7 +264,7 @@ class ModoAutoHospedadoTest(unittest.TestCase):
         # se rechaza por la validación de stubs, no entra al modo auto-hospedado.
         os.environ["SCRUM_SELF_HOSTED"] = "true"
         self.init_repo(auto=False, fuentes=False)
-        self.corre_git("rm", "-q", "scripts/gestion.py")
+        self.corre_git("rm", "-q", "scripts/core/config.py")
         self.corre_git("commit", "-qm", "Fixture sin stub")
         self.corre_git("push", "-q", "origin", "main")
         (self.project / "scripts" / "gestion.py").write_text(

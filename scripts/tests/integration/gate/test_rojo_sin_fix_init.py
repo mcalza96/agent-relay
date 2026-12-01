@@ -17,7 +17,7 @@ _AQUI = Path(__file__).resolve().parent
 from integracion import salta_en_rapido  # noqa: E402
 import repo_base  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
-from dw import gate as dw_gate  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
 
 F_INICIAL = "def f(): return 1\n"
 F_FIX = "def f(): return 2\n"

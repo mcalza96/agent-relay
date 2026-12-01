@@ -15,12 +15,12 @@ from unittest import mock
 from integracion import salta_en_rapido
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import inbox  # noqa: E402
-from dw.nucleo import lanzar_modulo  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+from worktree.state import lanzar_modulo  # noqa: E402
 lanzar = lanzar_modulo()  # noqa: E402
-import lanzables  # noqa: E402
+import board.launchable as lanzables  # noqa: E402
 from integration.launcher import test_lanzar  # noqa: E402
-import umbrales  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"

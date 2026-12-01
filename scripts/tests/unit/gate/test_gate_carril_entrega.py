@@ -18,8 +18,8 @@ from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parents[3]
 
-import gate_cola  # noqa: E402
-import umbrales  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
 
 
 def _lanes(test):

@@ -11,9 +11,9 @@ import sys
 import unittest
 from unittest import mock
 
-import gate_cola  # noqa: E402
-from dw import entrega as dw_entrega  # noqa: E402
-from dw import gate as dw_gate  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+from worktree import delivery as dw_entrega  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
 
 PEDIDO = {"tipo": "entrega", "project": "/no/existe", "sha": "a" * 40,
           "root": "/no/existe/inbox", "request_id": "T--PM-x--20261126000000-1"}

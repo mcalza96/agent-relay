@@ -24,7 +24,7 @@ import argparse
 import re
 import sys
 
-from dw.fallos import _leer_junit_xml  # único lector del JUnit, compartido con el gate
+from gate.failures import _leer_junit_xml  # único lector del JUnit, compartido con el gate
 
 NODE_FAIL = r"^\s*✖ (.*?)(?: \([0-9.]+m?s\))?$"
 NODE_SUMMARY = r"^ℹ tests [0-9]+"

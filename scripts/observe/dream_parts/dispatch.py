@@ -14,7 +14,7 @@ from .thresholds import umbrales
 from core import paths as _paths
 import subprocess
 import sys
-import observa as observa_mod
+import observe.observe as observa_mod
 
 
 # DREAM-DISPATCH (M-295, post-125): despacho por tabla. Agregar un comando
@@ -25,7 +25,7 @@ import observa as observa_mod
 
 def _uso() -> int:
     """Escribe el USO generado desde la tabla y sale 2."""
-    sys.stderr.write(USO.format(prog=_paths.ruta_vieja("dream").name))
+    sys.stderr.write(USO.format(prog="dream.py"))
     return 2
 
 

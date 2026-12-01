@@ -17,15 +17,15 @@ from integracion import integracion
 from worktree_fixture import lento
 
 import harness
-import status
+import board.status as status
 from sweep import stale_worktrees as sw
-import wake_nucleo
-from dw import cierre as dw_cierre
-from dw import entrega as dw_entrega
-from dw import nucleo as dw_nucleo
-from dw import transicion as dw_transicion
+import wakeup.wake_loop as wake_nucleo
+from worktree import close as dw_cierre
+from worktree import delivery as dw_entrega
+from worktree import state as dw_nucleo
+from worktree import transition as dw_transicion
 try:
-    from dw.cierre import retirar_no_finales  # símbolo que agrega el PR
+    from worktree.close import retirar_no_finales  # símbolo que agrega el PR
 except ImportError:
     retirar_no_finales = None
 

@@ -13,7 +13,7 @@ from pathlib import Path
 
 from core import paths as _paths
 from core.layout import ENTRADAS
-from gestion import modo_relay
+from core.config import modo_relay
 
 PUNTERO = "Ver .agent-relay/README.md (agent-relay: skill, registro, ORG y FLUJO).\n"
 _ENTRADAS_UNA_LINEA = {

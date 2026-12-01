@@ -24,7 +24,7 @@ from pathlib import Path
 from unittest import mock
 
 
-import gate_cola  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
 
 
 def _proyecto(base: Path):
@@ -167,7 +167,7 @@ class InterrumpidoUnaVezTest(BaseVivo):
 
     def test_muerto_se_reencola_una_sola_vez(self):
         viejo = self._corriendo(99999999)
-        with mock.patch("pid_vivo.pid_vivo", return_value=False):
+        with mock.patch("core.pid.pid_vivo", return_value=False):
             hechos = gate_cola.reclamar_huerfanos(self.gest)
         filas = gate_cola._leer(self.gest)
         estados = dict((p["id"], p["estado"]) for p in filas)
@@ -183,7 +183,7 @@ class InterrumpidoUnaVezTest(BaseVivo):
                 if p["id"] == nuevos[0]["id"]:
                     p.update(estado="corriendo", dueno=99999999)
             gate_cola._escribir(self.gest, pedidos)
-        with mock.patch("pid_vivo.pid_vivo", return_value=False):
+        with mock.patch("core.pid.pid_vivo", return_value=False):
             gate_cola.reclamar_huerfanos(self.gest)
         self.assertEqual(len(gate_cola._leer(self.gest)), 2)
 

@@ -15,13 +15,13 @@ from pathlib import Path
 from unittest import mock
 
 
-import despliegue  # noqa: E402
-import inbox  # noqa: E402
-import pr_watch  # noqa: E402
-import status  # noqa: E402
-from dw import aprobaciones as dw_aprobaciones  # noqa: E402
-from dw import nucleo as dw_nucleo  # noqa: E402
-from dw import registro as dw_registro  # noqa: E402
+import worktree.deploy as despliegue  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
+import board.status as status  # noqa: E402
+from worktree import approvals as dw_aprobaciones  # noqa: E402
+from worktree import state as dw_nucleo  # noqa: E402
+from worktree import register as dw_registro  # noqa: E402
 
 BASE, MAIN, HEAD = "a" * 40, "b" * 40, "c" * 40
 PID_UNO, PID_DOS = "T-SOL--PM-test--001", "T-SOL--PM-test--002"

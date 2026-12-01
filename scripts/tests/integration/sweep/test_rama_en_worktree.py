@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import barrido
+import sweep.sweep as barrido
 from integracion import integracion
 from worktree_fixture import lento  # noqa: E402
 

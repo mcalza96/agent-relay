@@ -17,10 +17,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-import estado_avisos
-import roles
-import ruteo
-import umbrales
+import messaging.state_notices as estado_avisos
+import core.roles as roles
+import messaging.routing as ruteo
+import core.thresholds as umbrales
 from core import records as _records
 
 CAZA = "caza"
@@ -245,7 +245,7 @@ def pasar(root: str, gestion: str | None = None, *, ahora=None,
 
 def _lanzar(root, id_pedido, evidencias, **opciones):
     """Entrada al worktree, declarada allí; el barrido no conoce el adapter."""
-    import reviewer  # diferido: sweep (3) -> worktree (2), sin arista nueva
+    import worktree.reviewer as reviewer  # diferido: sweep (3) -> worktree (2), sin arista nueva
     if not opciones.get("sha") and opciones.get("proyecto"):
         head = subprocess.run(["git", "-C", opciones["proyecto"], "rev-parse", "HEAD"],
                               capture_output=True, text=True)

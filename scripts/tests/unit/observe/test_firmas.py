@@ -13,9 +13,9 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import archivo_sesiones  # noqa: E402
-import firmas  # noqa: E402
-import dream  # noqa: E402
+import core.session_archive as archivo_sesiones  # noqa: E402
+import core.signatures as firmas  # noqa: E402
+import observe.dream as dream  # noqa: E402
 
 T0 = 1795019000000
 

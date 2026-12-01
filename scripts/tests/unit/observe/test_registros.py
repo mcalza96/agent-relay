@@ -18,7 +18,7 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import registros  # noqa: E402
+import core.records as registros  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 NOMBRES = frozenset({
@@ -29,7 +29,7 @@ NOMBRES = frozenset({
 # Lectores de registros congelados (Fuera de alcance del ticket). Esta lista
 # SOLO puede achicarse: retirar una fila exige migrar ese lector a `registros`.
 PENDIENTES = frozenset({
-    "scripts/messaging/mailbox.py", "scripts/despertar_nucleo.py", "scripts/pm_sessions.py",
+    "scripts/messaging/mailbox.py", "scripts/wakeup/wake_core.py", "scripts/wakeup/sessions.py",
     "scripts/observe/compare_harness.py", "adapters/opencode/harness.py",
 })
 
@@ -359,10 +359,10 @@ class CursorTest(Base):
 
 class PuntoUnicoTest(unittest.TestCase):
     def test_lectores_migrados_no_abren_registros_por_nombre(self):
-        import costo_fondo
-        import dream
-        import observa
-        import tablero_dream
+        import launcher.background_cost as costo_fondo
+        import observe.dream as dream
+        import observe.observe as observa
+        import observe.dream_board as tablero_dream
 
         objetivo = [
             observa._contexto, dream._leer_filas, dream.gates_pmpo,
@@ -377,14 +377,14 @@ class PuntoUnicoTest(unittest.TestCase):
                             fn.__qualname__)
 
     def test_alias_de_firmas_es_el_punto_unico(self):
-        import firmas
+        import core.signatures as firmas
         self.assertIs(firmas._filas_jsonl, registros.filas_jsonl)
 
     def test_lista_de_pendientes_solo_achica(self):
         # Subconjunto estricto de los cinco lectores congelados del ticket.
         self.assertTrue(PENDIENTES <= frozenset({
-            "scripts/messaging/mailbox.py", "scripts/despertar_nucleo.py",
-            "scripts/pm_sessions.py", "scripts/observe/compare_harness.py",
+            "scripts/messaging/mailbox.py", "scripts/wakeup/wake_core.py",
+            "scripts/wakeup/sessions.py", "scripts/observe/compare_harness.py",
             "adapters/opencode/harness.py",
         }))
         for modulo in ("firmas", "observa", "dream", "tablero_dream",

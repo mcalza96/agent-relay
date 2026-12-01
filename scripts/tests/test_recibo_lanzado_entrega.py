@@ -16,8 +16,8 @@ from unittest import mock
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ))
 
-import motor  # noqa: E402
-from dw import entrega, nucleo, transicion  # noqa: E402
+import worktree.engine as motor  # noqa: E402
+from worktree import delivery as entrega; from worktree import state as nucleo; from worktree import transition as transicion  # noqa: E402
 
 CANDADO_GLOBAL = True
 SHA = "a" * 40

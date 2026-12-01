@@ -24,12 +24,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import call, patch
 
-import estado_avisos  # noqa: E402
-import proyectos  # noqa: E402
-import costo_fondo  # noqa: E402
+import messaging.state_notices as estado_avisos  # noqa: E402
+import core.projects as proyectos  # noqa: E402
+import launcher.background_cost as costo_fondo  # noqa: E402
 import install  # noqa: E402
 from core import installation  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
-import skill_al_dia  # noqa: E402
+import sweep.skill_sync as skill_al_dia  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 

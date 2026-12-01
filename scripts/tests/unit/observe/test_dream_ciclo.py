@@ -12,7 +12,7 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import dream  # noqa: E402
+import observe.dream as dream  # noqa: E402
 
 
 def _epoch(iso):

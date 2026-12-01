@@ -10,8 +10,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from dw import gate as _gate
-from dw.transicion import transicionar
+from gate import runner as _gate
+from worktree.transition import transicionar
 
 
 def exigir(root: str, entry: dict, data: dict) -> None:
@@ -42,9 +42,9 @@ def soltar(root: str, id: str) -> dict:
     """Quita el motivo y despierta al consumidor del motor, si existe."""
     recibo = transicionar(root, id, None, _quitar=("retenido",))
     try:
-        import motor  # noqa: F401 — solo comprueba que el consumidor existe
+        import worktree.engine as motor  # noqa: F401 — solo comprueba que el consumidor existe
     except ImportError:
         return recibo
-    import proyectos
+    import core.projects as proyectos
     proyectos.suelto("motor", root)
     return recibo

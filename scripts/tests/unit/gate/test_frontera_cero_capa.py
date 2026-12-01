@@ -20,7 +20,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 RAIZ = HERE.parents[3]
 import arbol_real  # noqa: E402
-import frontera  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
 
 CANDADO_GLOBAL = True
 

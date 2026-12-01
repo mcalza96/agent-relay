@@ -11,8 +11,8 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-import al_dueno  # noqa: E402
-import inbox  # noqa: E402
+import messaging.to_owner as al_dueno  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
 HOY = datetime.datetime(2026, 11, 19, 12, 0, tzinfo=TZ)

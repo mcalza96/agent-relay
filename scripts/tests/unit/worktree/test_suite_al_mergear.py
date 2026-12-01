@@ -13,10 +13,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 
-import gate_cola  # noqa: E402
-from dw import cierre as dw_cierre  # noqa: E402
-from dw import gate as dw_gate  # noqa: E402
-from dw import registro as dw_registro  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+from worktree import close as dw_cierre  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
+from worktree import register as dw_registro  # noqa: E402
 
 HEAD = "a" * 40
 MAIN = "c" * 40

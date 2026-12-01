@@ -17,7 +17,7 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-import proyectos
+import core.projects as proyectos
 
 REGISTRO_INICIAL = (
     "# generado por relay init / fondo único\n"

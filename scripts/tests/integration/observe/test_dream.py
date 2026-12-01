@@ -19,7 +19,7 @@ from worktree_fixture import lento  # noqa: E402
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RAIZ = os.path.join(HERE, "..", "..")
-import dream  # noqa: E402
+import observe.dream as dream  # noqa: E402
 from core.paths import ruta_vieja  # noqa: E402
 
 I1 = "2026-11-18T09:33:06-03:00"
@@ -759,7 +759,7 @@ class RecalcularSinReglaTest(Base):
         self.assertEqual(bloqueos, [])
 
     def test_normalizar_un_caracter_es_sin_regla(self):
-        import firmas as firmas_mod
+        import core.signatures as firmas_mod
         self.assertEqual(firmas_mod.normalizar_clave_bloqueo("p"),
                          "sin-regla")
         self.assertEqual(firmas_mod.normalizar_clave_bloqueo("t"),

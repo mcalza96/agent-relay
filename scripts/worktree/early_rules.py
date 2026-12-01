@@ -8,9 +8,9 @@ from __future__ import annotations
 import shlex
 import subprocess
 
-from dw import contrato as _contrato
+from core import receipt_contract as _contrato
 from worktree import prefirma as _prefirma
-import umbrales as _topes
+import core.thresholds as _topes
 
 SUFIJO = "corrige en este worktree, haz commit y vuelve a entregar; no es una ronda nueva"
 ULTIMAS_LINEAS = 20

@@ -12,10 +12,10 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import estilo       # noqa: E402
-import panel        # noqa: E402
-import pulso        # noqa: E402
-import teclado      # noqa: E402
+import observe.style as estilo       # noqa: E402
+import observe.panel as panel        # noqa: E402
+import observe.pulse as pulso        # noqa: E402
+import observe.keys as teclado      # noqa: E402
 from unit.observe.test_panel import AHORA  # noqa: E402
 from unit.observe.test_panel_cola import pestanas  # noqa: E402
 
@@ -59,7 +59,7 @@ class ColaFueraTest(unittest.TestCase):
         self.assertNotIn("dependencia abierta", abierto, abierto)
 
     def test_pintar_no_dispara_una_evaluacion_de_lanzables(self):
-        import lanzables
+        import board.launchable as lanzables
         with mock.patch.object(lanzables, "lanzables", return_value=[]) as evaluar:
             foto = self.global_foto()
             panel.render_global(foto, 120, PLANO)

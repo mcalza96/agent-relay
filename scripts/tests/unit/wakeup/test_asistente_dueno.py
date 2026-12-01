@@ -30,11 +30,11 @@ SCRIPTS = os.path.join(HERE, "..")
 # Candado global: recorre scripts/; el gate incremental lo corre siempre.
 CANDADO_GLOBAL = True
 
-import gestion  # noqa: E402
-import al_dueno  # noqa: E402
-import inbox  # noqa: E402
-import umbrales  # noqa: E402
-import wake_nucleo  # noqa: E402
+import core.config as gestion  # noqa: E402
+import messaging.to_owner as al_dueno  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
 HOY = datetime.datetime(2026, 11, 19, 12, 0, tzinfo=TZ)

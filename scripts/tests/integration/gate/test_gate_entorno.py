@@ -9,7 +9,7 @@ from unittest.mock import patch
 from integracion import integracion
 from worktree_fixture import cleanup, init_desde_plantilla, lento, main_remoto
 
-from dw import gate
+from gate import runner as gate
 
 
 @integracion
@@ -40,7 +40,7 @@ class GateEntornoTest(unittest.TestCase):
     def test_el_temporal_trae_el_directorio_del_junit(self):
         """JUNIT-CREA-DIR: rojo sin el fix; el checkout del gate no traía `reports/`
         y todo gate incremental salía `sin-resultados` (G-653 a G-656, 2026-11-26)."""
-        from dw import contrato
+        from core import receipt_contract as contrato
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / "repo"
             head = init_desde_plantilla(repo)

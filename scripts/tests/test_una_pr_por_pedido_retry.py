@@ -25,9 +25,9 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import inbox  # noqa: E402
-import motor  # noqa: E402
-from dw import abrir_pr, nucleo, transicion  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import worktree.engine as motor  # noqa: E402
+from worktree import open_pr as abrir_pr; from worktree import state as nucleo; from worktree import transition as transicion  # noqa: E402
 
 TICKET = "UNA-PR-POR-PEDIDO-RETRY"
 PM = "PM-ejecutable"

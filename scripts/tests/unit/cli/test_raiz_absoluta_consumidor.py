@@ -26,14 +26,14 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import consumidor  # noqa: E402
+import core.consumer as consumidor  # noqa: E402
 from core.paths import script  # noqa: E402 -- nombre real del módulo movido
-import drenaje_fondo  # noqa: E402
-import gestion  # noqa: E402
+import gate.drain as drenaje_fondo  # noqa: E402
+import core.config as gestion  # noqa: E402
 import harness  # noqa: E402
-import motor  # noqa: E402
-import proyectos  # noqa: E402
-import relay  # noqa: E402
+import worktree.engine as motor  # noqa: E402
+import core.projects as proyectos  # noqa: E402
+import cli.relay as relay  # noqa: E402
 
 CANDADO_GLOBAL = True  # recorre `scripts/` para contar las puertas a `asegurar`
 

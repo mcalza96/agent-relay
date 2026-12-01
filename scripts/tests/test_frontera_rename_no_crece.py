@@ -19,11 +19,11 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-import frontera  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
 import worktree_fixture  # noqa: E402
-from dw import aprobaciones as dw_aprobaciones  # noqa: E402
-from dw import frontera_pr as dw_frontera_pr  # noqa: E402
-from dw import nucleo as dw_nucleo  # noqa: E402
+from worktree import approvals as dw_aprobaciones  # noqa: E402
+from worktree import pr_boundary as dw_frontera_pr  # noqa: E402
+from worktree import state as dw_nucleo  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 

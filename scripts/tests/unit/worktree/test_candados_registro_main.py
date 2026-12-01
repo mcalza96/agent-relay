@@ -17,10 +17,10 @@ from unittest.mock import patch
 
 import tests  # noqa: E402,F401 — activa el guard de protocolo y el aislamiento
 from integracion import integracion  # noqa: E402
-import ruteo  # noqa: E402
-import pr_watch  # noqa: E402
-from dw import aprobaciones  # noqa: E402
-from dw.registro import _avisar_pr_al_po  # noqa: E402
+import messaging.routing as ruteo  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
+from worktree import approvals as aprobaciones  # noqa: E402
+from worktree.register import _avisar_pr_al_po  # noqa: E402
 import worktree_fixture  # noqa: E402
 
 TEST_A = "def test_a():\n    assert x == 1\n    assert y > 0\n"

@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # noqa: E402
 from core import main as refmain  # noqa: E402
-from dw import aprobaciones, contrato, gate as dw_gate, nucleo as dw_nucleo, pr_mergeada  # noqa: E402
+from worktree import approvals as aprobaciones; from core import receipt_contract as contrato; from gate import runner as dw_gate; from worktree import state as dw_nucleo; from worktree import merged_pr as pr_mergeada  # noqa: E402
 
 PR = 7
 HEAD = "a" * 40

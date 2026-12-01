@@ -13,8 +13,8 @@ HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parent
 sys.path.insert(0, str(SCRIPTS))
 
-import lanzar  # noqa: E402
-import roles  # noqa: E402
+import launcher.launch as lanzar  # noqa: E402
+import core.roles as roles  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 

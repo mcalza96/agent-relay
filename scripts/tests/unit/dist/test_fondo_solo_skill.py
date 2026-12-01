@@ -18,7 +18,7 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
-import proyectos  # noqa: E402
+import core.projects as proyectos  # noqa: E402
 import install  # noqa: E402
 from core import paths as _paths  # noqa: E402 -- fuente real del módulo movido
 
@@ -42,7 +42,7 @@ class SoloSkillTest(unittest.TestCase):
         return mock.patch.dict(os.environ, {"HOME": self.casa})
 
     def test_copia_fuera_de_la_skill_rechaza_el_plist_real(self):
-        relay_py = os.path.realpath(os.path.join(str(_paths.SCRIPTS), "relay.py"))
+        relay_py = os.path.realpath(os.path.join(str(_paths.SCRIPTS), "cli/relay.py"))
         con_skill = {"SCRUM_SKILL": self.skill}
         with (self._real_simulado(), mock.patch.dict(os.environ, con_skill)):
             skill = os.path.realpath(str(install.skill_dir()))
@@ -73,10 +73,10 @@ class SoloSkillTest(unittest.TestCase):
     def test_desde_la_skill_si_instala(self):
         skill = os.path.join(self.casa, "skill")
         os.makedirs(os.path.join(skill, "scripts"))
-        relay_py = os.path.join(skill, "scripts", "relay.py")
+        relay_py = os.path.join(skill, "scripts", "cli/relay.py")
         with open(relay_py, "w", encoding="utf-8") as f:
             f.write("# relay de la skill\n")
-        fuente = os.path.join(skill, "scripts", "proyectos.py")
+        fuente = os.path.join(skill, "scripts", "core/projects.py")
         with (self._real_simulado(),
               mock.patch.dict(os.environ, {"SCRUM_SKILL": skill}),
               mock.patch.object(_paths, "SCRIPTS", os.path.dirname(fuente))):

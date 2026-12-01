@@ -8,7 +8,7 @@ from __future__ import annotations
 from .state import _leer_filas
 import datetime
 import subprocess
-from firmas import _repo_dream, _parse_iso, _consciente
+from core.signatures import _repo_dream, _parse_iso, _consciente
 
 
 class _EfectoSinComparar(ValueError):

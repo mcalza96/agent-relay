@@ -171,7 +171,7 @@ def integrar_en_remoto(project, sha, *, main_local):
 
 def crear_worktree(project, directorio, rama, base):
     """Crea un worktree del fixture por el helper git del núcleo (regla T1)."""
-    from dw import nucleo as dw_nucleo
+    from worktree import state as dw_nucleo
     dw_nucleo.git(str(project), 'worktree', 'add', '-b', rama, str(directorio), base)
 
 
@@ -189,7 +189,7 @@ def sin_precheck(caso):
     test_merge_precheck_fuera_de_fila. Devuelve el parche por si el caso lo quiere real.
     """
     from unittest.mock import patch
-    parche = patch('dw.merge_previo.prechequear', return_value=None)
+    parche = patch("worktree.merge_precheck.prechequear", return_value=None)
     parche.start()
     caso.addCleanup(parche.stop)
     return parche
@@ -202,7 +202,7 @@ def revisar_ok(root, pedido, commit=None):
     Escribe el mismo campo que `dw.revision.revisar`, sin identidad ni merge,
     sobre el commit entregado del recibo (o el que pase el llamador).
     """
-    from dw import nucleo as dw_nucleo
+    from worktree import state as dw_nucleo
     ruta = dw_nucleo.receipt(str(root), pedido)
     datos = json.loads(ruta.read_text(encoding='utf-8'))
     sha = datos.get('commit') or commit or datos.get('pr_head')

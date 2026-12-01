@@ -18,9 +18,9 @@ import tempfile
 import unittest
 from unittest import mock
 
-import despertar  # noqa: E402
-import observa_devs  # noqa: E402
-import pm_sessions  # noqa: E402
+import wakeup.wake as despertar  # noqa: E402
+import observe.observe_devs as observa_devs  # noqa: E402
+import wakeup.sessions as pm_sessions  # noqa: E402
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
 AHORA = datetime.datetime(2026, 12, 1, 12, 0, 0, tzinfo=TZ)
@@ -121,7 +121,7 @@ class Base(unittest.TestCase):
         self.registro({})
         # El repo principal sale del registro de proyectos; la vía de producción
         # no se parchea: el relevo lo ejecuta el método público del puerto.
-        import proyectos
+        import core.projects as proyectos
         lista = mock.patch.object(
             proyectos, "lista",
             return_value=[{"repo": self.app, "gestion": self.gestion}])
@@ -173,7 +173,7 @@ class Base(unittest.TestCase):
         return pm_sessions.registry(self.root)["PM-tests"]["id"]
 
     def correo(self):
-        import inbox
+        import messaging.mailbox as inbox
         inbox.send(self.root, "PM-tests", "PO", "[encargo] M-1 rotar sesión")
 
 

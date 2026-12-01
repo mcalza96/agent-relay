@@ -16,7 +16,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-import gestion
+import core.config as gestion
 from core import paths as _paths
 
 VIGIA_NOMBRE = "vigia.jsonl"
@@ -105,7 +105,7 @@ def linea_aviso_pr(entry: dict, data: dict, *, firmas: list[str], reporte: Path 
         partes[:0] = ["PR listo para revisión:"]
         partes.append(f"Qué mirar con sesión: {mirar}")
         if root is not None:
-            partes.append(f"Preview: python3 {_paths.ruta_vieja('barrido')} preview {root} --pr {data['pr']}")
+            partes.append(f"Preview: python3 {_paths.ruta_nueva("barrido")} preview {root} --pr {data['pr']}")
     partes.append(token)
     texto = " ".join(partes)
     if not mirar:

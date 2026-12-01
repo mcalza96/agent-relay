@@ -16,8 +16,8 @@ from unittest import mock
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPTS = os.path.join(HERE, "..")
 
-import inbox  # noqa: E402
-import observa  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import observe.observe as observa  # noqa: E402
 
 FMT = "%Y-%m-%d %H:%M %z"
 

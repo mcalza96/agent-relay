@@ -29,7 +29,7 @@ def _una_linea(texto: object, ancho: int = 90) -> str:
 
 def _fila_resultado(gestion: str, pedido: dict) -> dict | None:
     """La fila terminada: por `gate_id`; sin él, por sha + inicio ≥ encolado."""
-    from dw import gate as dw_gate
+    from gate import runner as dw_gate
     try:
         filas = dw_gate._filas_gate(pedido.get("project") or gestion)  # único lector
     except Exception:
@@ -50,7 +50,7 @@ def motor_integra(pedido: dict) -> bool:
 
     La comparten el sufijo del texto y la clase del aviso, para no preguntar dos veces.
     """
-    import motor
+    import worktree.engine as motor
     return bool(pedido.get("project") and motor.encendido(pedido["project"]))
 
 
@@ -63,7 +63,7 @@ def _sufijo_entrega(pedido: dict, integra: bool | None = None) -> str:
 
 def linea_estado(gestion: str, pedido: dict, *, integra: bool | None = None) -> str:
     """Una línea para un gate: vivos (lugar/espera) y terminados (tests/fallo)."""
-    from gate_cola import VIVOS, _leer, _orden  # lector único de la cola
+    from gate.queue import VIVOS, _leer, _orden  # lector único de la cola
     gest = _raiz_estado(gestion)
     id_gate = pedido.get("id") or "?"
     que = pedido.get("tipo") or "?"
@@ -154,7 +154,7 @@ def _pedido_por_clave(pedidos: list, clave: str) -> dict | None:
 
 def _cmd_estado(argv: list[str]) -> int:
     """Solo lectura: una línea por clave, o vivos + 5 últimas terminadas."""
-    from gate_cola import VIVOS, _leer, _orden  # lector único de la cola
+    from gate.queue import VIVOS, _leer, _orden  # lector único de la cola
     if not argv:
         print("uso: relay gate_cola estado <gestion> [G-NNN | PR-N | TICKET]…",
               file=sys.stderr)

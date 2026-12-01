@@ -18,13 +18,13 @@ _VEREDICTOS = ("ok", "devuelve")
 
 def _lanzamiento(root: str, pedido: str) -> dict:
     """Datos del lanzamiento del pedido; vacío si no está en el log."""
-    import inbox
+    import messaging.mailbox as inbox
     return next((e for e in inbox.launch_records(root) if e.get("id") == pedido), {})
 
 
 def _autorizado(root: str, pedido: str, por: str | None) -> dict:
     """Solo el PM dueño del pedido o el PO; nunca el dev que entregó."""
-    import roles
+    import core.roles as roles
     buzon = (por or "").strip()
     if not buzon:
         raise ValueError("revisar exige identidad (AGENT_RELAY_BUZON)")
@@ -41,8 +41,8 @@ def _autorizado(root: str, pedido: str, por: str | None) -> dict:
 
 def _recibos(root: str, pr: int):
     """(pedido, datos) de los recibos de la PR; `{}` si no se pueden leer."""
-    from dw.nucleo import receipt
-    from dw.registro import _pedidos_de_pr
+    from worktree.state import receipt
+    from worktree.register import _pedidos_de_pr
     for pedido in _pedidos_de_pr(root, pr):
         try:
             yield pedido, json.loads(receipt(root, pedido).read_text(encoding="utf-8"))
@@ -83,8 +83,8 @@ def revisar(root: str, id: str, veredicto: str, motivo: str = "",
     la política de firmas y la revisión se juzgan en el mismo lugar, y da lo
     mismo si el PO firmó antes o después de este comando.
     """
-    from dw.nucleo import receipt
-    from dw.transicion import transicionar
+    from worktree.state import receipt
+    from worktree.transition import transicionar
 
     if veredicto not in _VEREDICTOS:
         raise ValueError(f"veredicto «{veredicto}» desconocido; usa: {', '.join(_VEREDICTOS)}")
@@ -109,11 +109,11 @@ def revisar(root: str, id: str, veredicto: str, motivo: str = "",
     if veredicto == "devuelve":
         if not ticket:
             raise ValueError(f"{id}: sin ticket; no se puede imprimir el returned")
-        import registros
+        import core.records as registros
         print(f'status.py marcar {registros.gestion_de(root)} {ticket} returned '
               f'--nota "{motivo}"')
     elif actual.get("pr"):
-        from dw import aprobaciones
+        from worktree import approvals as aprobaciones
         aprobaciones.merge_si_cumple(root, int(actual["pr"]))
     return {"id": id, "veredicto": veredicto, "commit": commit, "por": buzon,
             "motivo": motivo, "fecha": fecha, "ticket": ticket,

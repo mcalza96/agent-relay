@@ -20,7 +20,7 @@ from unittest import mock
 _TESTS = Path(__file__).resolve().parents[2]
 _SCRIPTS = _TESTS.parent
 
-import relay  # noqa: E402
+import cli.relay as relay  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente del módulo movido
 
 _REPO_REAL = _SCRIPTS.parent
@@ -227,7 +227,7 @@ class AgentRelayDirTest(unittest.TestCase):
         ruta = p / plugin
         ruta.write_text(ruta.read_text() + inst.PUNTERO + "// código ajeno\n", encoding="utf-8")
         self.assertIn(plugin, inst.install(p, check=True))
-        stub = "scripts/inbox.py"
+        stub = "scripts/messaging/mailbox.py"
         ruta = p / stub
         ruta.write_text(ruta.read_text() + "# ajeno\n", encoding="utf-8")
         self.assertIn(stub, inst.install(p, check=True))
@@ -240,7 +240,7 @@ class AgentRelayDirTest(unittest.TestCase):
 
     def _validar_con_blob(self, inst, proyecto, cambios=None, fuentes=None, auto=False):
         """Blob de main simulado: canónico salvo lo que el caso cambia (sin git)."""
-        from dw import entrega as dw_entrega
+        from worktree import delivery as dw_entrega
         canonico = inst.entries()
         cambios, fuentes = cambios or {}, fuentes or {}
 

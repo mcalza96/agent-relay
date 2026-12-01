@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-import frontera  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
 
 CANDADO_GLOBAL = True
 

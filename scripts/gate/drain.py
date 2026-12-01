@@ -47,8 +47,8 @@ def _argv_drenar(vacias: int) -> list[str]:
 
 def despertar(gestion: str, popen=None) -> None:
     """El evento de `encolar` y del relevo: una sola primitiva para los dos."""
-    import consumidor
-    import gate_cola
+    import core.consumer as consumidor
+    import gate.queue as gate_cola
     import harness
     ses = gate_cola._sesiones(gestion)  # única fuente del path; crea la hoja
     # DRENADOR-SIN-IDENTIDAD: no firmar por quien encola (G-798).
@@ -68,7 +68,7 @@ def _vigente() -> tuple[str | None, str | None, bool]:
     `cambio_ajeno` solo se consulta si ambos HEAD existen y difieren: sin git
     cuando no hay nada que comparar. Sin memo: el drenador carga módulos después.
     """
-    import gate_cola
+    import gate.queue as gate_cola
     from core import installation
     viejo, actual = gate_cola._HEAD_SKILL_IMPORT, gate_cola._head_skill_instalada()
     ajeno = bool(viejo and actual and viejo != actual and installation.cambio_ajeno(viejo, actual))
@@ -125,7 +125,7 @@ def esperar(futuros, rutas, estado, *, wait=concurrent.futures.wait):
     `umbrales.drenador_espera_max_s` y vuelve al mínimo con `hijo` o `cola`.
     `estado` (dict del llamador) guarda plazo, tope y las firmas vistas.
     """
-    import umbrales
+    import core.thresholds as umbrales
     tope = estado["tope"] = float(umbrales.drenador_espera_max_s)
     plazo = estado.setdefault("plazo", PLAZO_MIN_S)
     listos, _ = wait(futuros, plazo, concurrent.futures.FIRST_COMPLETED)

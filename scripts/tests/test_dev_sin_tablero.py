@@ -16,7 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 RAIZ = Path(HERE).parents[1]
 sys.path.insert(0, str(RAIZ / "scripts"))
 
-import lanzar  # noqa: E402
+import launcher.launch as lanzar  # noqa: E402
 
 PROMPT = RAIZ / "templates" / "PROMPT.md"
 PROMPTS = RAIZ / "references" / "prompts.md"

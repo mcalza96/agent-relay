@@ -15,10 +15,10 @@ import unittest
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPTS = os.path.join(HERE, "..")
 ADAPTERS = os.path.join(HERE, "..", "..", "adapters")
-import despertar  # noqa: E402
+import wakeup.wake as despertar  # noqa: E402
 import harness as puerto  # noqa: E402
-import inbox  # noqa: E402
-import pm_sessions  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import wakeup.sessions as pm_sessions  # noqa: E402
 
 PROJECT = """# Focus of project
 

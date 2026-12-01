@@ -14,9 +14,9 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import estilo       # noqa: E402
-import panel        # noqa: E402
-import umbrales     # noqa: E402
+import observe.style as estilo       # noqa: E402
+import observe.panel as panel        # noqa: E402
+import core.thresholds as umbrales     # noqa: E402
 from unit.observe.test_panel import Base  # noqa: E402
 
 

@@ -22,9 +22,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dw import gate as dw_gate, lineas as dw_lineas, nucleo as dw_nucleo, registro as dw_registro  # noqa: E402
-import inbox  # noqa: E402
-import pr_watch  # noqa: E402
+from gate import runner as dw_gate; from worktree import lines as dw_lineas; from worktree import state as dw_nucleo; from worktree import register as dw_registro  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
 from integracion import integracion  # noqa: E402
 import worktree_fixture  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
@@ -208,12 +208,12 @@ class RegistroSinSuiteTest(Fixture):
              patch.object(dw_registro, "_rechazo_congela", return_value=None), \
              patch.object(dw_registro, "_ancestor", return_value=True), \
              patch.object(dw_registro, "_rojo_sin_fix", return_value=None), \
-             patch("status.frenar", return_value=("ok", "")), \
-             patch("gate_cola.encolar", return_value={"id": "G-9"}) as encola, \
-             patch("despliegue.cupo", return_value=1), \
+             patch("board.status.frenar", return_value=("ok", "")), \
+             patch("gate.queue.encolar", return_value={"id": "G-9"}) as encola, \
+             patch("worktree.deploy.cupo", return_value=1), \
              patch.object(pr_watch, "pull_identity", return_value={"pr_head": HEAD}), \
              patch.object(inbox, "launch_lock", return_value=contextlib.nullcontext()), \
-             patch("despliegue.aviso", return_value=""), \
+             patch("worktree.deploy.aviso", return_value=""), \
              patch.object(dw_registro, "_avisar_pr_al_po", return_value=None):
             data = dw_registro.register_pr(self.root, self.entry["id"], 7, HEAD,
                                            via_linea=True)

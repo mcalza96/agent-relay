@@ -9,7 +9,7 @@ import contextlib, fcntl, json, os, subprocess, sys, tempfile, time, zipfile
 from datetime import datetime
 from pathlib import Path
 
-from pid_vivo import pid_vivo
+from core.pid import pid_vivo
 from core import paths as _paths
 from core import receipt_contract as _contrato
 from core.paths import DEV_MARKER
@@ -81,7 +81,7 @@ def _raiz_validada(raiz):
     abs_raiz = raiz_absoluta(raiz)
     if abs_raiz is None:
         return None
-    import gestion
+    import core.config as gestion
     try:
         gestion.buzon(abs_raiz)  # valida; el argv conserva el nombre que entregó el llamador
         return abs_raiz
@@ -143,7 +143,7 @@ def negar_desde_dev(nombre, raiz, codigo=None) -> str | None:
     cambian. Fuera de ella, `codigo` (por omisión el código en curso) dentro de
     un worktree de dev se anota en el log del consumidor y se devuelve.
     """
-    import gestion
+    import core.config as gestion
     codigo = _CODIGO if codigo is None else codigo
     if gestion.en_suite():
         return None
@@ -322,7 +322,7 @@ def asegurar(nombre, raiz, argv, *, log=None, env=None, popen=None, ruta_candado
         print(f"consumidor {nombre}: raíz inválida {raiz}", file=sys.stderr)
         return
     raiz = abs_raiz
-    import gestion  # único guard para lanzar consumidores en el núcleo
+    import core.config as gestion  # único guard para lanzar consumidores en el núcleo
     g = _numero(ruta(raiz, nombre, "gen"), 1)
     log = log or ruta(raiz, nombre, "log")
     if len(argv) > 1 and negar_desde_dev(nombre, raiz, argv[1]):
@@ -433,7 +433,7 @@ def _ruta_relay() -> Path:
     """Ruta canónica de este relay: instantánea → skill instalada, si la hay."""
     propia = _paths.ruta_vieja("relay")
     try:
-        import proyectos
+        import core.projects as proyectos
         instantaneas = os.path.realpath(os.path.join(proyectos.base(), "skill"))
         if os.path.commonpath([os.path.realpath(propia), instantaneas]) == instantaneas:
             instalada = Path(str(_paths.skill_dir())) / "scripts" / "relay.py"

@@ -13,9 +13,9 @@ import unittest
 
 from integracion import integracion
 from dw_fixture import DevWorktreeFixture
-from dw import lineas as dw_lineas, nucleo as dw_nucleo
-import dev_worktree
-import pr_watch
+from worktree import lines as dw_lineas; from worktree import state as dw_nucleo
+import cli.dev_worktree as dev_worktree
+import worktree.pr_watch as pr_watch
 from worktree_fixture import lento  # noqa: E402
 
 
@@ -325,7 +325,7 @@ class LineaDescartarTest(unittest.TestCase):
         self.git_fixture("add", "directo.txt", repo=line["directory"])
         self.git_fixture("commit", "-qm", "commit manual", repo=line["directory"])
         with self.assertRaises(ValueError) as caught:
-            from dw import registro
+            from worktree import register as registro
             registro._exigir_linea_solo_codigo(str(self.root), "repost")
         self.assertIn("linea descartar", str(caught.exception))
         self.assertNotIn("revierte el commit directo", str(caught.exception))

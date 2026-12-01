@@ -20,8 +20,8 @@ from unittest.mock import patch
 
 RAIZ = Path(__file__).resolve().parents[3]
 import python_unittest as adaptador  # noqa: E402
-from dw import fallos  # noqa: E402
-from dw import gate as dw_gate  # noqa: E402
+from gate import failures as fallos  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
 
 ADAPTER = RAIZ.parent / "adapters" / "gate" / "python_unittest.py"
 

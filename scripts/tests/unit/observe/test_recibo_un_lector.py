@@ -22,13 +22,13 @@ from unittest import mock
 HERE = Path(__file__).resolve().parents[2]
 RAIZ = HERE.parent
 
-import dream  # noqa: E402
-import inbox  # noqa: E402
-import observa  # noqa: E402
-import observa_devs  # noqa: E402
-import panel  # noqa: E402
-import pr_watch  # noqa: E402
-from dw import nucleo  # noqa: E402
+import observe.dream as dream  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import observe.observe as observa  # noqa: E402
+import observe.observe_devs as observa_devs  # noqa: E402
+import observe.panel as panel  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
+from worktree import state as nucleo  # noqa: E402
 
 FICHEROS = ("worktree/pr_watch.py", "observe/observe.py", "observe/panel.py", "observe/observe_devs.py",
             "messaging/mailbox.py", "observe/dream.py")
@@ -122,8 +122,8 @@ class ReciboUnLectorTest(unittest.TestCase):
                     archivo=True)
         entrada = {"id": pid, "ticket": "T", "linea": "x", "session": "ses-T"}
         with mock.patch.object(inbox, "launch_records", return_value=[entrada]), \
-             mock.patch("wake_nucleo.estado_pedido", return_value="vivo"), \
-             mock.patch("wake_nucleo.vivo_para", return_value=True):
+             mock.patch("wakeup.wake_loop.estado_pedido", return_value="vivo"), \
+             mock.patch("wakeup.wake_loop.vivo_para", return_value=True):
             self.assertEqual(pr_watch.pedidos_vivos_por_linea(self.root), {})
 
 

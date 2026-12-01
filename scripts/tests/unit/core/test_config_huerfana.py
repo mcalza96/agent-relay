@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 
-from dw import contrato
+from core import receipt_contract as contrato
 
 
 class ConfigHuerfanaTest(unittest.TestCase):

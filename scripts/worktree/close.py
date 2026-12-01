@@ -9,27 +9,27 @@ from worktree import branch_guard
 import concurrent.futures
 import contextlib
 import fcntl
-import gate_cola
-import gestion
+import gate.queue as gate_cola
+import core.config as gestion
 import json
 import os
 import re
-import roles
+import core.roles as roles
 import shutil
 import subprocess
 import sys
 import time
-import umbrales
-from dw.gate import TopeExcedido, _candados_borrados, _carga_1m, _clasificar_total, _registrar_gate, _registrar_total, _traer_revision, MAIN, SOLO_TESTS, gate
-from dw.aprobaciones import exigir as _exigir_aprobacion, _registrar_candados_ok, MSJ_SIN_ROJO_CON_PEDIDO
-from dw.lineas import _borrar_rama_remota, line_requests, _line_path, revertir_integra, close_line, discard_line
-from dw.nucleo import LANZAR_DIR, SOLO_LECTURA, CheckoutConCambios, _ancestor, _binding, cabeza_o_huerfano, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _integrated, _location, _manual, _retirar_worktree, _traer_main, close_command, git, lane, marker_coincide, metadata, receipt
-from dw import nucleo as _nucleo
-from dw import contrato as _contrato
-from dw import fila_merge, pr_mergeada
+import core.thresholds as umbrales
+from gate.runner import TopeExcedido, _candados_borrados, _carga_1m, _clasificar_total, _registrar_gate, _registrar_total, _traer_revision, MAIN, SOLO_TESTS, gate
+from worktree.approvals import exigir as _exigir_aprobacion, _registrar_candados_ok, MSJ_SIN_ROJO_CON_PEDIDO
+from worktree.lines import _borrar_rama_remota, line_requests, _line_path, revertir_integra, close_line, discard_line
+from worktree.state import LANZAR_DIR, SOLO_LECTURA, CheckoutConCambios, _ancestor, _binding, cabeza_o_huerfano, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _integrated, _location, _manual, _retirar_worktree, _traer_main, close_command, git, lane, marker_coincide, metadata, receipt
+from worktree import state as _nucleo
+from core import receipt_contract as _contrato
+from dw import fila_merge as fila_merge; from worktree import merged_pr as pr_mergeada
 from dw.fila_merge import _fusion_temporal  # FILA-MERGE-ARBOL-EXACTO: vive en la fila; gate lo pide aquí
-from dw.registro import _exigir_frontera, _pedido_de_pr, _pedidos_de_pr, _preview_pr
-from dw.transicion import escribir_estado, transicionar
+from worktree.register import _exigir_frontera, _pedido_de_pr, _pedidos_de_pr, _preview_pr
+from worktree.transition import escribir_estado, transicionar
 
 
 def _transicionar(root, pedido, a=None, **datos):
@@ -240,7 +240,7 @@ def close_manual(root: str, request_id: str, integrated_sha: str, synchronize: b
     """Retiro post-merge sin recibo (DREAM-R1, D-12): mismo criterio y estado final que `close`,
     sin suites (M-154), sesión ni preview; no escribe recibo.
     """
-    import inbox
+    import messaging.mailbox as inbox
     request_id = _id(request_id)
     entry = _manual(root, request_id)
     if entry is None:
@@ -302,7 +302,7 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
     project, directory = entry["project"], entry["directory"]
     if data.get("status") == "closed":
         if data.get("preview"):
-            import preview_process
+            import worktree.preview_process as preview_process
             preview_process.stop(data["preview"])
         return _ya_cerrado(project, data, _commit(project, integrated_sha))
     _idle(root, entry)
@@ -335,7 +335,7 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
     elif not tip_en_main and data.get("verified") != sha:
         raise ValueError("el worktree desapareció antes del cierre; requiere revisión")
     _integrated(entry, sha, tip)
-    import despliegue
+    import worktree.deploy as despliegue
     present = subprocess.run(["git", "-C", project, "rev-parse", "--verify",
                               f"refs/heads/{entry['branch']}"], capture_output=True, text=True)
     actual = present.stdout.strip() if present.returncode == 0 else None
@@ -350,7 +350,7 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
         _integrated(entry, sha, data["preview"]["sha"])
         _clean(extra)
     if not reanudado and data.get("preview"):
-        import preview_process
+        import worktree.preview_process as preview_process
         preview_process.stop(data["preview"])
     cambios = {"verified": sha, **({"sin-sincronizar": aviso} if aviso else {})}
     if tip_en_main and (not exists or cabeza != tip or "preview" not in data or "pr" not in data):
@@ -385,7 +385,7 @@ def _actualizar_skill_instalada(root: str, pm: str | None, ticket: str | None = 
     merge queda intacto; el aviso ya lo mandó `verificar()`, sin duplicarlo.
     """
     from core import installation
-    import skill_al_dia  # R3 (M-2281): acción directa; arista en capas.txt
+    import sweep.skill_sync as skill_al_dia  # R3 (M-2281): acción directa; arista en capas.txt
     if skill_al_dia.sincronizar(raiz_buzon=root) is not None:
         return None
     try:
@@ -636,7 +636,7 @@ def _barrido_tras_merge(root: str) -> None:
     que llega a este mismo punto. Nunca cambia el resultado ni el error del merge.
     """
     try:
-        import proyectos  # núcleo, como ya hace `_rechazo_merge`
+        import core.projects as proyectos  # núcleo, como ya hace `_rechazo_merge`
         proyectos.suelto("barrido_maquina", root)
     except (Exception, SystemExit):
         pass
@@ -646,7 +646,7 @@ def _cerrar_merge_linea(root: str, name: str, entradas: list, result: dict,
                         pedidos: list, pr: int, sha: str,
                         candados_ok: str | None = None) -> dict:
     """Cierre de la linea tras el merge + aviso al PM (la llama el PM o el worker)."""
-    import ruteo
+    import messaging.routing as ruteo
     if not entradas:
         return result
     vivos = result.get("vivos") or []
@@ -701,7 +701,7 @@ def cerrar_merge_pedido(root: str, request_id: str, entry: dict, data: dict,
                         number: int, sha: str, db_path: str,
                         candados_ok: str | None = None) -> dict:
     """Cierre del pedido tras el merge + aviso al PM (lo llama el PM o el worker)."""
-    import ruteo
+    import messaging.routing as ruteo
     try:
         result = close(root, request_id, sha, db_path, synchronize=True)
     except ValueError as exc:
@@ -733,7 +733,7 @@ def _rechazo_merge(exc: BaseException, entry, data, pr, head, root) -> None:
     proyecto = (entry or {}).get("project") or (data or {}).get("project")
     if not proyecto:  # recibo del pedido de la PR: el mismo dato que usa `_mergear_linea`
         proyecto = next((p for i in _pedidos_de_pr(root, pr) if (p := json.loads(receipt(root, i).read_text()).get("project"))), None)
-    if not proyecto: import proyectos; proyecto = next((r for r, d in proyectos.leer().items() if d.get("gestion") and os.path.realpath(d["gestion"]) == os.path.realpath(os.path.dirname(os.path.abspath(root)))), None)
+    if not proyecto: import core.projects as proyectos; proyecto = next((r for r, d in proyectos.leer().items() if d.get("gestion") and os.path.realpath(d["gestion"]) == os.path.realpath(os.path.dirname(os.path.abspath(root)))), None)
     if not proyecto: print(f"rechazo de merge PR #{pr}: sin proyecto; no se registra la fila del gate", file=sys.stderr); return
     _registrar_gate(proyecto, dict(inicio=datetime.now().astimezone().isoformat(timespec="seconds"),
         proyecto=os.path.basename(os.path.abspath(proyecto)), ticket=(entry or data or {}).get("ticket"), pr=(data or {}).get("pr", pr),
@@ -849,8 +849,8 @@ def retirar_no_finales(root: str, ticket: str, motivo: str, db_path: str) -> dic
     """Un `dropped`/`deferred` retira los pedidos no finales del ticket; las entregas siguen."""
     if not motivo or not motivo.strip():
         raise ValueError("retirar los pedidos de un ticket exige un motivo")
-    import inbox
-    from dw.nucleo import FINAL, launch_records, recibos
+    import messaging.mailbox as inbox
+    from worktree.state import FINAL, launch_records, recibos
     estados = {pid: datos.get("status") for pid, datos, _ in recibos(root)}
     retirados, conservados = [], []
     for entry in launch_records(root):
@@ -873,7 +873,7 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str, detener: bo
     descartado (idempotente). Sin recibo (ni stub de lanzamiento) delega en
     `entrega.abort`; sin lanzamiento pasa a `.discarded` con su motivo.
     """
-    import inbox
+    import messaging.mailbox as inbox
     from datetime import datetime
     from worktree.lines import retirar_si_huerfana as _sin_vivos
     if not motivo or not motivo.strip():
@@ -900,7 +900,7 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str, detener: bo
     if detener:
         _detener(root, entry)
     if delegar:
-        from dw import entrega as _entrega
+        from worktree import delivery as _entrega
         _entrega.abort(root, request_id, motivo, db_path)
         entry = _entry(root, request_id)
         path = receipt(root, request_id)
@@ -947,7 +947,7 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str, detener: bo
             raise ValueError("metadata no coincide")
     extra = _preview_extra(entry, data)
     if data.get("preview"):
-        import preview_process
+        import worktree.preview_process as preview_process
         preview_process.stop(data["preview"])
     retirar_restos(project, entry, tip, extra=extra, retirar=_retirar_worktree)
     return _sin_vivos(root, entry, _transicionar(root, request_id, "descartado", _esperado=data,

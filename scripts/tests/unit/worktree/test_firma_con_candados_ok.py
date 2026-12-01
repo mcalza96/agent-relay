@@ -12,11 +12,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import candados  # noqa: E402
-from dw import aprobaciones  # noqa: E402
-from dw import registro as dw_registro  # noqa: E402
-import inbox  # noqa: E402
-import ruteo  # noqa: E402
+import gate.locks as candados  # noqa: E402
+from worktree import approvals as aprobaciones  # noqa: E402
+from worktree import register as dw_registro  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import messaging.routing as ruteo  # noqa: E402
 import worktree_fixture  # noqa: E402
 
 CANDADO_GLOBAL = True
@@ -73,14 +73,14 @@ class Base(unittest.TestCase):
             patch.object(dw_registro, "_exigir_frontera", return_value=None),
             patch.object(dw_registro, "_ancestor", return_value=True),
             patch.object(dw_registro, "_rojo_sin_fix", return_value=None),
-            patch("status.frenar", return_value=("ok", "")),
-            patch("pr_watch.pull_identity", return_value=observado),
-            patch("pr_watch._gh", side_effect=lambda repo, *a: "owner/app\n"
+            patch("board.status.frenar", return_value=("ok", "")),
+            patch("worktree.pr_watch.pull_identity", return_value=observado),
+            patch("worktree.pr_watch._gh", side_effect=lambda repo, *a: "owner/app\n"
                   if a[:2] == ("repo", "view") else json.dumps([[]])),
-            patch("despliegue.cupo", return_value=0),
-            patch("despliegue.aviso", return_value=None),
+            patch("worktree.deploy.cupo", return_value=0),
+            patch("worktree.deploy.aviso", return_value=None),
             patch.object(aprobaciones, "merge_si_cumple", return_value=None),
-            patch("pr_watch._already_delivered", return_value=False),
+            patch("worktree.pr_watch._already_delivered", return_value=False),
         ]
 
     def _registrar(self, borrados):
@@ -113,7 +113,7 @@ class AvisoConCandadosTest(Base):
         self.assertEqual(tecnicos[0][1]["head"], HEAD)
 
     def test_segundo_registro_del_mismo_head_no_repite_el_encargo(self):
-        with patch("proyectos.suelto", return_value=None):
+        with patch("core.projects.suelto", return_value=None):
             self._registrar([BORRADO])
             self._registrar([BORRADO])
         mensajes = inbox.messages(str(self.root), PM)
@@ -176,7 +176,7 @@ class FirmaConMotivoTest(Base):
             recibido.update(kw)
             return {"id": "G-1"}
 
-        with patch("gate_cola.encolar", side_effect=capturar):
+        with patch("gate.queue.encolar", side_effect=capturar):
             aprobaciones.encolar_merge(
                 {"project": str(self.project), "ticket": PID}, root=str(self.root),
                 candados_ok=None, head=HEAD, pr=PR)

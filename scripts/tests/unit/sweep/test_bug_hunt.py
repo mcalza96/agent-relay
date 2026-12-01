@@ -18,11 +18,11 @@ os.environ["PYTHONPATH"] = os.pathsep.join(
 # Sin `sys.path[:0]`: `unit/__init__.py` ya pone `scripts` en el path y el
 # candado PATH de `test_reglas_tests` prohíbe mutarlo en la cabecera (G-2447).
 
-import estado_avisos  # noqa: E402
+import messaging.state_notices as estado_avisos  # noqa: E402
 import harness as puerto  # noqa: E402
-import inbox  # noqa: E402
-import proyectos  # noqa: E402
-import ruteo  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import core.projects as proyectos  # noqa: E402
+import messaging.routing as ruteo  # noqa: E402
 from core import records  # noqa: E402
 from sweep import bug_hunt  # noqa: E402
 
@@ -118,7 +118,7 @@ class HallazgosABuzon(Base):
         self.gate("G-NUEVA", "rojo", BASE + 5)
         lanzar, llamadas = self.lanzador(hallazgos)
         with mock.patch.object(ruteo, "enviar", wraps=ruteo.enviar) as enviar, \
-             mock.patch("roles.po", return_value=PO):
+             mock.patch("core.roles.po", return_value=PO):
             resultado = bug_hunt.pasar(self.root, self.gestion, ahora=ahora,
                                        lanzar_fn=lanzar, enviar_fn=enviar)
         return resultado, llamadas, enviar

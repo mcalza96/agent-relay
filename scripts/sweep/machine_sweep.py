@@ -19,17 +19,17 @@ import time
 
 from core import paths as _paths  # rutas del repo: sin __file__ propio tras el movimiento
 
-import barrido
-import consumidor
-import costo_fondo
-import despertar
-import estado_avisos
-import gestion
-import inbox
-import pm_sessions
-import proyectos
-import umbrales
-import wake_nucleo
+import sweep.sweep as barrido
+import core.consumer as consumidor
+import launcher.background_cost as costo_fondo
+import wakeup.wake as despertar
+import messaging.state_notices as estado_avisos
+import core.config as gestion
+import messaging.mailbox as inbox
+import wakeup.sessions as pm_sessions
+import core.projects as proyectos
+import core.thresholds as umbrales
+import wakeup.wake_loop as wake_nucleo
 
 
 def en_celda(fn, *args, **kwargs):
@@ -39,7 +39,7 @@ def en_celda(fn, *args, **kwargs):
     de derivar de nuevo. El ámbito vive aquí y no en `barrido.py`: la deuda R5
     no sube y el núcleo se queda en 983 líneas (M-907/M-921).
     """
-    import status
+    import board.status as status
     with status.con_fondo():
         return fn(*args, **kwargs)
 
@@ -133,7 +133,7 @@ def barrer_en_hijo(repo: str, cuota_s: float, *, root: str | None = None,
         root = root if root is not None else wake_nucleo.mailbox_root(repo)
     except (Exception, SystemExit):
         root = None
-    argv = [sys.executable, str(_paths.ruta_vieja("barrido")), repo]
+    argv = [sys.executable, str(_paths.ruta_nueva("barrido")), repo]
     try:
         if correr is not None:
             correr(argv, timeout=cuota_s)
@@ -238,7 +238,7 @@ def _sincronizar_status(root: str | None) -> None:
     """
     if not root:
         return
-    import status  # perezoso, como en la pasada del fondo
+    import board.status as status  # perezoso, como en la pasada del fondo
     try:
         status.sincronizar(os.path.dirname(os.path.abspath(root)))
     except (Exception, SystemExit):

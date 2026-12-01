@@ -13,11 +13,11 @@ from pathlib import Path
 from integracion import salta_en_rapido
 import dw_fixture as fixtures  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
-import inbox  # noqa: E402
-from dw import entrega as dw_entrega  # noqa: E402
-from dw import lineas as dw_lineas  # noqa: E402
-from dw import nucleo as dw_nucleo  # noqa: E402
-from dw import registro as dw_registro  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+from worktree import delivery as dw_entrega  # noqa: E402
+from worktree import lines as dw_lineas  # noqa: E402
+from worktree import state as dw_nucleo  # noqa: E402
+from worktree import register as dw_registro  # noqa: E402
 
 
 @salta_en_rapido

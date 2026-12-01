@@ -15,13 +15,13 @@ from integracion import salta_en_rapido
 from worktree_fixture import lento  # noqa: E402
 from unittest.mock import patch
 
-import inbox
-import despliegue
-import lanzar
-import motor
-import pr_watch
-import umbrales
-from dw import cierre as dw_cierre, nucleo
+import messaging.mailbox as inbox
+import worktree.deploy as despliegue
+import launcher.launch as lanzar
+import worktree.engine as motor
+import worktree.pr_watch as pr_watch
+import core.thresholds as umbrales
+from worktree import close as dw_cierre; from worktree import state as nucleo
 
 
 def _proceso(*args, **kwargs):
@@ -231,7 +231,7 @@ class ClosureWatchTest(unittest.TestCase):
                 (patch.object(dw_cierre, '_integrated', return_value=None), None),
                 (patch.object(despliegue, 'estado', return_value={'estado':'sin_estado'}), None),
                 (patch.object(despliegue, 'aviso', return_value=''), None),
-                (patch('dw.motor_integrar.aplica', return_value=False), None)):
+                (patch("worktree.engine_integrate.aplica", return_value=False), None)):
             objetivo.start()
             self.addCleanup(objetivo.stop)
         # PEDIDO-SIN-RECIBO: los lanzamientos de este fixture son devs vivos
@@ -341,7 +341,7 @@ class ClosureWatchTest(unittest.TestCase):
         self.scan();self.assertEqual(len(self.messages()),1)  # mismo head, un solo aviso
 
     def test_cierre_recupera_envio_tras_fallo_estado(self):
-        from dw import cierre as dw_cierre
+        from worktree import close as dw_cierre
         fallo=[True]
         original=dw_cierre.close
         def cierre_una_vez(*args,**kwargs):
@@ -371,9 +371,9 @@ class ClosureWatchTest(unittest.TestCase):
     def preparar_chokepoint(self,en_main=True):
         """Entrega real + dw.cierre real, con las fronteras de sistema dobladas."""
         from contextlib import ExitStack
-        import despliegue
-        import preview_process
-        from dw import cierre as dw_cierre
+        import worktree.deploy as despliegue
+        import worktree.preview_process as preview_process
+        from worktree import close as dw_cierre
         request=self.delivery['id']
         directorio=str(self.base/'.scrum-worktrees'/self.repo.name/request)
         os.makedirs(directorio,exist_ok=True)
@@ -491,7 +491,7 @@ class ClosureWatchTest(unittest.TestCase):
     # --- R2: candados del chokepoint (rojo sobre main, verde con el fix) ---
 
     def test_cierre_mergeado_por_chokepoint_retira_worktree_y_rama(self):
-        from dw import cierre as dw_cierre
+        from worktree import close as dw_cierre
         self.preparar_chokepoint()
         self.closed['merge_commit_sha']='b'*40
         original=dw_cierre.close
@@ -508,7 +508,7 @@ class ClosureWatchTest(unittest.TestCase):
         self.assertEqual(self.abiertas(),[])
 
     def test_cierre_cerrado_sin_merge_pasa_por_descartar(self):
-        from dw import cierre as dw_cierre
+        from worktree import close as dw_cierre
         self.preparar_chokepoint(en_main=False)
         self.closed['state']='closed';self.closed['merged_at']=None
         original=dw_cierre.descartar
@@ -525,7 +525,7 @@ class ClosureWatchTest(unittest.TestCase):
         self.assertEqual(self.messages(),[])
 
     def test_pr_mergeada_con_linea_no_escribe_status_y_avisa_comando_de_linea(self):
-        from dw import lineas as dw_lineas
+        from worktree import lines as dw_lineas
         self.delivery['linea']='urgencias-x';self.save()
         self.closed['merge_commit_sha']='b'*40
         with patch.object(dw_lineas,'close_line') as cerrar:

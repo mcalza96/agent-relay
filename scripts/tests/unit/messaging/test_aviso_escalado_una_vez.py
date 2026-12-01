@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import inbox
+import messaging.mailbox as inbox
 from messaging import store
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
@@ -38,7 +38,7 @@ class EscaladoUnaVez(unittest.TestCase):
             (self.root / f"{buz}.md").write_text(
                 f"[Inbox {buz}]\n\n{CABECERA}", encoding="utf-8")
         (self.root / inbox.ESTADO_CHECK).write_text(json.dumps({}), encoding="utf-8")
-        suelto = mock.patch("proyectos.suelto", return_value=None)
+        suelto = mock.patch("core.projects.suelto", return_value=None)
         suelto.start()
         self.addCleanup(suelto.stop)
         self.estado = {}
@@ -50,7 +50,7 @@ class EscaladoUnaVez(unittest.TestCase):
         items = [(texto, "PR #168")]
         rutas = [{"clave": "PR #168", "pm": PM, "objeto": "repo#168",
                   "head": head, "categoria": "sin-merge"}]
-        with mock.patch("pendientes.oportunidades_items",
+        with mock.patch("board.pending.oportunidades_items",
                         return_value=(items, [], [], rutas)), \
              mock.patch("messaging.opportunities._minutos", return_value=45.0), \
              mock.patch("messaging.store.now", return_value=HOY.strftime(inbox.FMT)):

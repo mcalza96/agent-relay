@@ -37,7 +37,7 @@ SCRIPTS = TESTS.parent
 RAIZ = SCRIPTS.parent
 
 import arbol_real  # noqa: E402
-import relay  # noqa: E402
+import cli.relay as relay  # noqa: E402
 from core import turn  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
 from core.bridge import destino_de, es_puente  # noqa: E402
 from core.paths import ruta_vieja, script  # noqa: E402 -- fuente real del módulo movido
@@ -55,7 +55,7 @@ PUNTOS = [
     "adapters/opencode/control.sh",
     "adapters/opencode/wake.py",
     "scripts/worktree/pr_watch.py",
-    "scripts/relay.py",
+    "scripts/cli/relay.py",
     "SKILL.md",
     "README.md",
     "references/inbox.md",
@@ -212,7 +212,7 @@ class EntradaUnicaTest(unittest.TestCase):
         # auto-avance) se neutraliza aquí y se ejercita por subprocess en
         # test_argumentos_llegan_al_modulo; la paridad que se candadea es la
         # delegación al main() del módulo, idéntica en ambos caminos.
-        import skill_al_dia
+        import sweep.skill_sync as skill_al_dia
         mods = sorted(p.stem for p in arbol_real.archivos("scripts/*.py")
                       if p.name != "relay.py" and con_main_resuelto(p))
         self.assertIn("inbox", mods)
@@ -278,7 +278,7 @@ class EntradaUnicaTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ausente = str(Path(tmp) / "no-existe")
             directo = sale(str(ruta_vieja("dream")), "umbrales", ausente)
-            por_relay = sale(str(SCRIPTS / "relay.py"), "dream", "umbrales",
+            por_relay = sale(str(SCRIPTS / "cli/relay.py"), "dream", "umbrales",
                              ausente)
         self.assertEqual(por_relay, directo, "salida relay dream umbrales")
 

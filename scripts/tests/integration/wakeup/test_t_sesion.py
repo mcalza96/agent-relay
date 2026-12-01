@@ -19,9 +19,9 @@ from contextlib import closing
 from integracion import salta_en_rapido
 from worktree_fixture import lento  # noqa: E402
 
-import archivar  # noqa: E402
-import despertar_nucleo  # noqa: E402
-import pm_sessions  # noqa: E402
+import board.archive as archivar  # noqa: E402
+import wakeup.wake_core as despertar_nucleo  # noqa: E402
+import wakeup.sessions as pm_sessions  # noqa: E402
 
 SHELL = os.path.join(os.path.dirname(__file__), "../../../../adapters/lib/shell_guard.js")
 GUARD = os.path.join(os.path.dirname(__file__), "../../../../adapters/opencode/guard.js")

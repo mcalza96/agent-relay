@@ -17,8 +17,8 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import archivo_sesiones  # noqa: E402
-import lanzar  # noqa: E402
+import core.session_archive as archivo_sesiones  # noqa: E402
+import launcher.launch as lanzar  # noqa: E402
 
 SID = "ses_liberada0001"
 

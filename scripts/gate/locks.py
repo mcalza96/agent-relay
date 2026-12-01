@@ -18,7 +18,7 @@ import re
 import subprocess
 import sys
 
-from dw import contrato
+from core import receipt_contract as contrato
 
 ASSERTION = re.compile(r"\b(assert\w*|expect)\s*[.(]|\.should\b|\bassert\s")
 SKIP = re.compile(r"@unittest\.skip\w*\b|self\.skipTest\s*\(|pytest\.mark\.skip\w*\b")
@@ -112,7 +112,7 @@ def borrados_de_pr(project: str, base_recibo: str, head: str, git=None) -> list:
     Fail-closed: sin git o sin refs que responder, no se afirma ningún borrado.
     """
     from core import main as refmain
-    from dw.nucleo import git as git_de_repo
+    from worktree.state import git as git_de_repo
 
     if git is None:
         git = git_de_repo

@@ -14,15 +14,15 @@ import subprocess
 import sys
 import tempfile
 import time
-from dw.nucleo import _ancestor, _commit, _estado, git
-from dw.origen import _registrar_gate  # re-export: los módulos de cierre y registro lo importan de aquí
-from dw.fallos import conteo, _fallos, _leer_junit  # único lector del JUnit, en el módulo de fallos
-from dw.rojo import (_correr_rojo_sin_fix, _cruza_completa_pre_fix, _m_p_compartidos,  # re-export: los tests usan dw_gate.*
+from worktree.state import _ancestor, _commit, _estado, git
+from worktree.origin import _registrar_gate  # re-export: los módulos de cierre y registro lo importan de aquí
+from gate.failures import conteo, _fallos, _leer_junit  # único lector del JUnit, en el módulo de fallos
+from gate.red import (_correr_rojo_sin_fix, _cruza_completa_pre_fix, _m_p_compartidos,  # re-export: los tests usan dw_gate.*
                    _responde_cache_rojo, _soltar_candado_rojo, _tomar_candado_rojo,
                    _cachear_rojo, _ruta_cache_rojo)
-from dw.fases import correr_fases  # PERF-29 M-634: antes en el módulo de cierre
-from dw import contrato as _contrato  # GATE-NUCLEO: nombres del ecosistema
-from dw.repite import HeadMovido, verificar_head  # GATE-NO-REPITE
+from core.phases import correr_fases  # PERF-29 M-634: antes en el módulo de cierre
+from core import receipt_contract as _contrato  # GATE-NUCLEO: nombres del ecosistema
+from gate.rerun import HeadMovido, verificar_head  # GATE-NO-REPITE
 
 
 ENTORNO_SUITE = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE")
@@ -58,7 +58,7 @@ def verde(fila: dict) -> bool:
 
 def _declara_resultados(project: str) -> bool:
     """¿El proyecto declara `junit`? Lo dice el contrato, no un parser propio."""
-    from dw import contrato
+    from core import receipt_contract as contrato
     return contrato.matriz(project)["resultados"]["estado"] == "declarada"
 
 
@@ -84,8 +84,8 @@ def _filas_gate(project: str) -> list:
     copias: un llamador que modifica una fila no ensucia el memo.
     """
     import copy
-    import gestion
-    import registros
+    import core.config as gestion
+    import core.records as registros
     nombre = os.path.basename(os.path.abspath(project))
     raiz = gestion.raiz_gestion(project)
     ruta = os.path.join(raiz, ".sesiones", GATES)
@@ -105,7 +105,7 @@ def _guardar_log(project: str, fila: dict, salida: str) -> None:
     """Cada corrida deja su salida en gate-logs/<sha12>-<inicio>.log; la fila la cita solo en rojo/tope."""
     if not salida:
         return
-    import gestion
+    import core.config as gestion
     sha = (fila.get("sha_dev") or fila.get("sha") or "sin-sha")[:12]  # entrega: sha del dev, no el de la fusión
     base = os.path.join(gestion.raiz_gestion(project), ".sesiones", "gate-logs")
     try:
@@ -210,7 +210,7 @@ def _tope_gate(project: str) -> int:
 
     Única lectura: `_verificar_gate` y `_correr_en_temporal` pasan por aquí;
     el parcial del proyecto (`<gestion>/umbrales.json`) lo ajusta."""
-    import umbrales
+    import core.thresholds as umbrales
     return umbrales.leer(project)["gate_tope_s"]
 
 
@@ -307,7 +307,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
             **({"motivo": motivo} if motivo else {}),
             **({"regate": regate} if regate else {}),
             **({"sha_dev": sha_dev} if sha_dev else {})}
-    from dw import contrato
+    from core import receipt_contract as contrato
     if contrato.gate_entrega(project) is None:
         fila["sin"] = ["afectados"]  # enmienda 2 punto 10: sin el contrato corre completa
     if not regate and _verdes(project, tree):
@@ -394,8 +394,8 @@ def _verificar_gate(project: str, tip: str, fases=None, gate_base: str | None = 
     salida se toma del valor devuelto, nunca de un `redirect_stdout` de proceso
     (dos gates en hilos se pisaban el `sys.stdout`).
     """
-    import gestion  # import perezoso: el comando del gate lo lee de gestion
-    from dw import contrato
+    import core.config as gestion  # import perezoso: el comando del gate lo lee de gestion
+    from core import receipt_contract as contrato
     tope = _tope_gate(project)
     comando = gestion.gate(project)
     extra = {}  # tiempos: `_leer_junit` ya los registra desde el JUnit
@@ -453,7 +453,7 @@ def _adapter_chokepoint():
     if _seleccion is None:
         return
     _seleccion._git = git
-    from dw import contrato
+    from core import receipt_contract as contrato
     _seleccion._compartidos = contrato.compartidos
 
 
@@ -483,7 +483,7 @@ def _seleccion_gate(project: str, base: str | None, head: str, pr: int | None = 
 
     Solo para el camino histórico sin `gate_entrega` (deuda, ver reporte); nunca escala.
     """
-    import gestion
+    import core.config as gestion
     forma = _forma_descubrimiento(gestion.gate(project))
     if forma is None:
         return ("sin-seleccion", "el gate no es reescribible")
@@ -506,7 +506,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
     Fila `entrega` con el comando declarado, `incremental` en el camino viejo.
     No marca el verde del árbol: se reserva a la suite completa (ver `gate()`).
     """
-    import gestion
+    import core.config as gestion
     import shlex
     _exigir_junit(project)
     tip = _commit(project, tip)
@@ -548,7 +548,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
         "duracion_s": 0, "salida_por_hilo": True,
         "resultado": resultado, "fallos": fallos, "carga_1m": carga,
         "modo": "incremental"}
-    from dw import contrato
+    from core import receipt_contract as contrato
     relativo = contrato.junit(project)
     try:
         codigo, salida, politica = _tres(_correr_en_temporal(
@@ -595,7 +595,7 @@ def _gate_entrega(project: str, head: str, base: str | None, ticket: str | None 
 
     Sin comando, guard histórico para proyectos sin migrar (deuda en el reporte).
     """
-    from dw import contrato
+    from core import receipt_contract as contrato
     comando = contrato.gate_entrega(project)
     comun = dict(ticket=ticket, pr=pr, gate_base=gate_base, clase=clase,
                  espera=espera, sha_dev=sha_dev)
@@ -633,7 +633,7 @@ def _politica_tests(project: str, temporal: str):
     La ruta la da `dw.contrato`, único lector de la configuración; una ruta
     inválida (absoluta o con `..`) lanza ValueError y el gate queda rojo.
     """
-    from dw import contrato
+    from core import receipt_contract as contrato
     relativo = contrato.junit(project)
     if relativo is None:
         # Capacidad no declarada: `fila["sin"]` lo dice; sin aviso de ruido.
@@ -651,7 +651,7 @@ def _tres(resultado) -> tuple:
 
 def _resumen_junit(project: str, temporal: str) -> tuple:
     """(resumen, avisos) sin imprimir: para corridas acotadas y de fusión."""
-    from dw import contrato
+    from core import receipt_contract as contrato
     relativo = contrato.junit(project)
     return _leer_junit(temporal, relativo, project) if relativo else (None, [])
 
@@ -681,7 +681,7 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
     try:
         git(project, "worktree", "add", "--detach", temporal, tip)
         _estado(project, temporal)
-        from dw import contrato  # JUNIT-CREA-DIR: el temporal no trae el directorio del JUnit
+        from core import receipt_contract as contrato  # JUNIT-CREA-DIR: el temporal no trae el directorio del JUnit
         if contrato.junit(project): os.makedirs(os.path.join(temporal, os.path.dirname(contrato.junit(project))), exist_ok=True)
         raiz = _paths.REPO  # ADAPTER-DESDE-SKILL: un script del gate que el árbol probado no trae sale de la herramienta
         _rx = r"(?<![\w./-])[\w.-]+/[\w./-]+\.(?:py|sh|js|mjs)\b"
@@ -729,7 +729,7 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
 # ROJO-POR-CONTRATO: «qué es un test» lo decide el único `tests_glob` de
 # dw.contrato; ES_TEST es solo su proyección para lectores sin proyecto.
 # Queda el filtro de soporte: `__init__`/`conftest` son el paquete, no tests.
-from dw.contrato import ES_TEST  # noqa: E402  (re-export; una sola lista)
+from core.receipt_contract import ES_TEST  # noqa: E402  (re-export; una sola lista)
 ES_SOPORTE = re.compile(r"(^|/)(__init__|conftest)\.[^/]+$")
 ES_PROSA = re.compile(r"\.md$")  # ROJO-PROSA: la prosa no es producción (un solo punto, junto a ES_TEST).
 SOLO_TESTS = "solo tests: sin delta de producción"  # ROJO-SOLO-TESTS: excepción automática, sin OK del dueño.
@@ -787,7 +787,7 @@ def _clasificar_total(exc: BaseException) -> tuple:
 
 def _destino_entrega(root: str, entry: dict) -> str:
     """Ref que recibe la entrega: la línea del pedido o main."""
-    from dw.nucleo import line
+    from worktree.state import line
     return f"refs/heads/{line(root, entry['linea'])['branch']}" if entry.get("linea") else MAIN
 
 
@@ -826,7 +826,7 @@ def _tests_del_pr(project: str, base: str, head: str) -> list:
     `--diff-filter=AM`: un test borrado no se puede correr. `--no-renames`
     para un solo diff neto (igual que `_candados_borrados`).
     """
-    from dw import contrato
+    from core import receipt_contract as contrato
     diff = git(project, "diff", "--name-only", "--no-renames", "--diff-filter=AM",
                f"{base}...{head}").splitlines()
     candidatos = sorted(p for p in diff
@@ -903,7 +903,7 @@ def _candados_borrados(project: str, head: str, candados_ok: str | None = None) 
     La base la calcula esta función (tres puntos contra origin/main): lo que
     trae la sincronización no cuenta. Sin motivo y con borrados, rechaza.
     """
-    import candados
+    import gate.locks as candados
     motivo = (candados_ok or "").strip()
     main = git(project, "rev-parse", refmain.REF)
     base = git(project, "merge-base", main, _commit(project, head))

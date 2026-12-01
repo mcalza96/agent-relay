@@ -12,11 +12,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dw import aprobaciones  # noqa: E402
-from dw import cierre as dw_cierre  # noqa: E402
-from dw import registro as dw_registro  # noqa: E402
-import gate_cola  # noqa: E402
-import inbox  # noqa: E402
+from worktree import approvals as aprobaciones  # noqa: E402
+from worktree import close as dw_cierre  # noqa: E402
+from worktree import register as dw_registro  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
 import worktree_fixture  # noqa: E402
 
 CANDADO_GLOBAL = True
@@ -92,12 +92,12 @@ class Base(unittest.TestCase):
             patch.object(dw_registro, "_exigir_frontera", return_value=None),
             patch.object(dw_registro, "_ancestor", return_value=True),
             patch.object(dw_registro, "_rojo_sin_fix", return_value=None),
-            patch("status.frenar", return_value=("ok", "")),
-            patch("pr_watch.pull_identity", return_value=observado),
-            patch("pr_watch._gh", side_effect=lambda repo, *a: "owner/app\n"
+            patch("board.status.frenar", return_value=("ok", "")),
+            patch("worktree.pr_watch.pull_identity", return_value=observado),
+            patch("worktree.pr_watch._gh", side_effect=lambda repo, *a: "owner/app\n"
                   if a[:2] == ("repo", "view") else json.dumps([[]])),
-            patch("despliegue.cupo", return_value=0),
-            patch("despliegue.aviso", return_value=None),
+            patch("worktree.deploy.cupo", return_value=0),
+            patch("worktree.deploy.aviso", return_value=None),
             patch.object(dw_registro, "_avisar_pr_al_po", return_value=None),
         ]
 

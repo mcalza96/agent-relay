@@ -16,12 +16,12 @@ from __future__ import annotations
 
 import time
 
-import pid_vivo as _pid
-import ruteo
-import umbrales
+import core.pid as _pid
+import messaging.routing as ruteo
+import core.thresholds as umbrales
 from core import turn
 from core.records import epoch
-from dw.transicion import transicionar
+from worktree.transition import transicionar
 
 ORDEN = 30
 REGLA = "resume"

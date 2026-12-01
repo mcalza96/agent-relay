@@ -21,8 +21,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import inbox  # noqa: E402
-from dw import nucleo  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+from worktree import state as nucleo  # noqa: E402
 
 launch = nucleo.lanzar_modulo()  # objeto canónico de producción, no un alias aparte
 

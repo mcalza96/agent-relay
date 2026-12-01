@@ -13,14 +13,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dw import aprobaciones  # noqa: E402
-from dw import cierre as dw_cierre  # noqa: E402
-from dw import nucleo as dw_nucleo  # noqa: E402
-from dw import preview as dw_preview  # noqa: E402
-from dw import registro as dw_registro  # noqa: E402
-import dev_worktree  # noqa: E402
-import gate_cola  # noqa: E402
-import inbox  # noqa: E402
+from worktree import approvals as aprobaciones  # noqa: E402
+from worktree import close as dw_cierre  # noqa: E402
+from worktree import state as dw_nucleo  # noqa: E402
+from worktree import preview as dw_preview  # noqa: E402
+from worktree import register as dw_registro  # noqa: E402
+import cli.dev_worktree as dev_worktree  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
 import worktree_fixture  # noqa: E402
 
 CANDADO_GLOBAL = True

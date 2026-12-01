@@ -5,7 +5,7 @@ import json
 import os
 import xml.etree.ElementTree as ET
 
-import umbrales
+import core.thresholds as umbrales
 
 JUNIT_TOPE_BYTES = 20 * 1024 * 1024
 
@@ -127,7 +127,7 @@ def _leer_junit_xml(ruta: str, test_max_s: float = 0) -> tuple:
 
 def _conocidos(temporal: str, project: str) -> frozenset:
     """Nombres de `fallos_conocidos` (contrato), leídos del árbol probado: un nombre por línea, `#` comenta."""
-    from dw import contrato
+    from core import receipt_contract as contrato
     relativo = contrato.fallos_conocidos(project)
     try:
         with open(os.path.join(temporal, relativo), encoding="utf-8") as f:
@@ -165,8 +165,8 @@ def _leer_junit(temporal: str, relativo: str, project: str) -> tuple:
     # TIEMPOS-JUNIT (solo aviso): el mismo parseo alimenta el JSONL hermano de
     # `gates.jsonl`; `frontera` juzga la mediana de las últimas 5 corridas.
     try:
-        import frontera
-        import gestion
+        import gate.boundary as frontera
+        import core.config as gestion
         ruta = os.path.join(gestion.raiz_gestion(project), ".sesiones", frontera.DURACIONES)
         _registrar_tiempos(ruta, corrida)
         avisos.extend(frontera.avisos_tiempo(tiempos(ruta), project))

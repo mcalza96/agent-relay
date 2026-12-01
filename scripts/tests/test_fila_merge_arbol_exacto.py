@@ -23,9 +23,9 @@ sys.path.insert(0, str(HERE))
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 import repo_base  # noqa: E402
-from dw import cierre as dw_cierre, fila_merge  # noqa: E402
-import gate_cola  # noqa: E402
-import pr_watch  # noqa: E402
+from worktree import close as dw_cierre; from dw import fila_merge as fila_merge  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
 
 CANDADO_GLOBAL = True  # recorre scripts/: lo exige el protocolo de tests
 FIXTURA = HERE / "fixtures" / "eco_falso"

@@ -15,7 +15,7 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import comparar_harness as ch  # noqa: E402
+import observe.compare_harness as ch  # noqa: E402
 
 
 def _escribir(ruta, texto):

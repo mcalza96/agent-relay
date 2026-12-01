@@ -23,14 +23,14 @@ HERE = Path(__file__).resolve().parents[2]
 RAIZ = HERE.parent.parent
 
 import tests  # noqa: E402,F401 — aísla el candado global y el turno de suite
-import al_dueno  # noqa: E402
-import dream  # noqa: E402
-import focus  # noqa: E402
+import messaging.to_owner as al_dueno  # noqa: E402
+import observe.dream as dream  # noqa: E402
+import board.focus as focus  # noqa: E402
 import arbol_real  # noqa: E402
-import frontera  # noqa: E402
-import inbox  # noqa: E402
-import roles  # noqa: E402
-from dw import pr_mergeada  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import core.roles as roles  # noqa: E402
+from worktree import merged_pr as pr_mergeada  # noqa: E402
 
 CANDADO_GLOBAL = True
 HOY = datetime.datetime(2026, 11, 27, 12, 0, tzinfo=datetime.timezone.utc)

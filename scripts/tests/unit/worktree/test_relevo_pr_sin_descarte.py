@@ -15,10 +15,10 @@ import tempfile
 import unittest
 from unittest import mock
 
-import pr_watch
-from dw import cierre as dw_cierre
-from dw import registro as dw_registro
-from dw.transicion import transicionar
+import worktree.pr_watch as pr_watch
+from worktree import close as dw_cierre
+from worktree import register as dw_registro
+from worktree.transition import transicionar
 
 
 HEAD = 'a' * 40

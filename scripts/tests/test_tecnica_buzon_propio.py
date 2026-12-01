@@ -30,14 +30,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.join(HERE, "..")
 sys.path.insert(0, SCRIPTS)
 
-import al_dueno  # noqa: E402
-import gestion  # noqa: E402
-import inbox  # noqa: E402
-import medir  # noqa: E402
-import pm_sessions  # noqa: E402
-import roles  # noqa: E402
-import ruteo  # noqa: E402
-from dw import aprobaciones, registro  # noqa: E402
+import messaging.to_owner as al_dueno  # noqa: E402
+import core.config as gestion  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import observe.measure as medir  # noqa: E402
+import wakeup.sessions as pm_sessions  # noqa: E402
+import core.roles as roles  # noqa: E402
+import messaging.routing as ruteo  # noqa: E402
+from worktree import approvals as aprobaciones; from worktree import register as registro  # noqa: E402
 
 HEAD = "a" * 40
 DOS_BUZONES = '[roles.po]\nbuzon = "A"\n[roles.tecnica]\nbuzon = "B"\n'

@@ -12,8 +12,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import lanzar  # noqa: E402
-import wake_nucleo  # noqa: E402
+import launcher.launch as lanzar  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
 
 
 class TickDrenaTest(unittest.TestCase):

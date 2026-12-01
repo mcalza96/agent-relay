@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from dw import cierre as dw_cierre, entrega as dw_entrega, nucleo as dw_nucleo  # noqa: E402
+from worktree import close as dw_cierre; from worktree import delivery as dw_entrega; from worktree import state as dw_nucleo  # noqa: E402
 from dw_fixture import DevWorktreeFixture  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402

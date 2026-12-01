@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 from core import paths
-from dw import contrato
+from core import receipt_contract as contrato
 from gate import boundary as frontera
 
 REPO = str(paths.REPO)

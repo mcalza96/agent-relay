@@ -22,7 +22,7 @@ import re
 import subprocess
 import time
 
-import umbrales
+import core.thresholds as umbrales
 
 from core import reposo
 

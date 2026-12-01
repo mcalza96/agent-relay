@@ -11,8 +11,8 @@ import datetime
 import os
 import statistics
 import subprocess
-from dw.nucleo import recibos as leer_recibos
-from firmas import _parse_iso, _consciente, _p90
+from worktree.state import recibos as leer_recibos
+from core.signatures import _parse_iso, _consciente, _p90
 
 
 # DREAM-CICLO (dueño vía claude M-673, PO M-245): lanzar → main por ticket

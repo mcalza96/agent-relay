@@ -10,8 +10,8 @@ import sys
 import tempfile
 import unittest
 
-import inbox  # noqa: E402
-import lanzables  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import board.launchable as lanzables  # noqa: E402
 
 CABECERA = "| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n" \
            "|---|---|---|---|---|---|---|\n"

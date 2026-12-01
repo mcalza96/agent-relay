@@ -19,8 +19,8 @@ _AQUI = Path(__file__).resolve().parent
 from integracion import salta_en_rapido  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
-import candados  # noqa: E402
-from dw import contrato, gate as dw_gate  # noqa: E402
+import gate.locks as candados  # noqa: E402
+from core import receipt_contract as contrato; from gate import runner as dw_gate  # noqa: E402
 
 FIXTURA = _AQUI.parents[1] / "fixtures" / "eco_falso"
 PASA = "#!/bin/sh\nexit 0\n"

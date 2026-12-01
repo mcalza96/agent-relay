@@ -25,9 +25,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parents[2]
 SCRIPTS = HERE.parent
 
-import archivar  # noqa: E402
-import pulso  # noqa: E402
-import registros  # noqa: E402
+import board.archive as archivar  # noqa: E402
+import observe.pulse as pulso  # noqa: E402
+import core.records as registros  # noqa: E402
 
 AHORA = datetime.datetime(2026, 11, 26, 10, 0,
                           tzinfo=datetime.timezone(datetime.timedelta(hours=-3)))

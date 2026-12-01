@@ -15,13 +15,13 @@ import os
 import re
 import sys
 
-import estado_avisos
-import inbox
-import lanzables
-import pendientes
-import umbrales
-import wake_nucleo
-from dw import aprobaciones
+import messaging.state_notices as estado_avisos
+import messaging.mailbox as inbox
+import board.launchable as lanzables
+import board.pending as pendientes
+import core.thresholds as umbrales
+import wakeup.wake_loop as wake_nucleo
+from worktree import approvals as aprobaciones
 
 TOPE_LINEAS = 40
 ROLES = ("po", "tecnica", "pm")
@@ -96,7 +96,7 @@ def _exige_rol(root: str, datos: dict, rol: str) -> bool:
 def _ya_firmo(gestion: str, project: str, pr, head: str, rol: str) -> bool:
     """Firma de este rol sobre este head exacto (una sola lectura del registro)."""
     try:
-        from gestion import raiz_gestion
+        from core.config import raiz_gestion
         base = raiz_gestion(project) if project else gestion
     except Exception:
         base = gestion
@@ -121,7 +121,7 @@ def lineas_firmas(root: str, gestion: str, rol: str,
                   today: datetime.datetime | None = None) -> list[str]:
     """Firmas que la política exige al rol y que aún no firmó sobre el head."""
     today = today or datetime.datetime.now().astimezone()
-    from barrido import _gate_resumen  # import diferido: solo lectura de gates.jsonl
+    from sweep.sweep import _gate_resumen  # import diferido: solo lectura de gates.jsonl
     salida: list[str] = []
     for firma in pendientes.firmas_pendientes(root, today):
         if firma["mergeada"]:
@@ -155,7 +155,7 @@ def lineas_decisiones(root: str, today: datetime.datetime | None = None) -> list
 def lineas_autorizaciones(root: str, gestion: str, rol: str,
                           today: datetime.datetime | None = None) -> list[str]:
     """Autorizaciones abiertas con su M-NNN; se van al responder con la cita."""
-    import autorizacion  # diferido: solo lectura de buzones
+    import messaging.authorization as autorizacion  # diferido: solo lectura de buzones
     today = today or datetime.datetime.now().astimezone()
     salida = []
     for buzon, mensaje, meta in autorizacion.pendientes(root, base=gestion):

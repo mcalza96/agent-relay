@@ -14,13 +14,13 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parents[2]
 
-import dev_worktree  # noqa: E402
+import cli.dev_worktree as dev_worktree  # noqa: E402
 import harness as puerto  # noqa: E402
-import lanzar  # noqa: E402
-import pr_watch  # noqa: E402
-import proyectos  # noqa: E402
-from dw import cierre as cierre_mod  # noqa: E402
-from dw import nucleo as nucleo_dw  # noqa: E402
+import launcher.launch as lanzar  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
+import core.projects as proyectos  # noqa: E402
+from worktree import close as cierre_mod  # noqa: E402
+from worktree import state as nucleo_dw  # noqa: E402
 
 NOMBRE_INVENTADO = "harness-imaginario-del-candado"
 SHA = "b" * 40
@@ -80,7 +80,7 @@ class FronteraCeroNucleoTest(unittest.TestCase):
         def esperado(ruta):
             return ruta == "scripts/harness.py" or bool(vieja.fullmatch(ruta))
 
-        tabla = ("scripts/harness.py", "scripts/lanzar.py", "adapters/opencode/harness.py",
+        tabla = ("scripts/harness.py", "scripts/launcher/launch.py", "adapters/opencode/harness.py",
                  "adapters/falso/harness.py", "adapters/lib/harness.py",
                  "adapters/opencode/wake.py", "adapters//harness.py",
                  "otro/adapters/opencode/harness.py", "adapters/opencode/harness.py/",

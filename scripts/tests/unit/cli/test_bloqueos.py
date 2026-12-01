@@ -6,12 +6,12 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import estado_avisos
-import inbox
-import wake
+import messaging.state_notices as estado_avisos
+import messaging.mailbox as inbox
+import cli.wake as wake
 
 
-import wake_nucleo
+import wakeup.wake_loop as wake_nucleo
 
 
 def _claves(root, buzon):

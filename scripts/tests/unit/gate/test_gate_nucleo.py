@@ -39,7 +39,7 @@ class NucleoSinLenguajeTest(unittest.TestCase):
         self.assertNotIn("unittest", importados)
 
     def test_frontera_no_puentea_el_fixture_de_duraciones(self):
-        import frontera
+        import gate.boundary as frontera
         self.assertFalse(hasattr(frontera, "entorno_duraciones"))
 
     def test_kit_del_contrato_sin_casos_pendientes(self):

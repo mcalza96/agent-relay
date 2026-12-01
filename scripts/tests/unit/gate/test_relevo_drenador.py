@@ -25,10 +25,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import consumidor  # noqa: E402
-import drenaje_fondo  # noqa: E402
-import gate_cola  # noqa: E402
-import umbrales  # noqa: E402
+import core.consumer as consumidor  # noqa: E402
+import gate.drain as drenaje_fondo  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
 from unit.gate.test_gate_cola import ColaBase  # noqa: E402
 
 
@@ -107,7 +107,7 @@ class DrenadorSinIdentidadTest(unittest.TestCase):
     """DRENADOR-SIN-IDENTIDAD: el drenador lanzado por evento no firma por quien encola."""
 
     def test_lanzar_no_hereda_buzon_ni_sesion(self):
-        import gestion
+        import core.config as gestion
         import harness
         llamadas = []
         entorno = dict(os.environ)

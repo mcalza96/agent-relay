@@ -17,13 +17,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 import tests  # noqa: F401,F403 — aísla el candado global y el turno de suite
-import barrido  # noqa: E402
-import gate_cola  # noqa: E402
+import sweep.sweep as barrido  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
 from gate import gate_status  # noqa: E402
-import inbox  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
 from sweep import machine_sweep  # noqa: E402
-import pr_watch  # noqa: E402
-import umbrales  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
 from core import projects  # noqa: E402
 from core import reposo  # noqa: E402
 from messaging import reposo_macos  # noqa: E402

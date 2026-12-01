@@ -37,8 +37,8 @@ import re
 
 from core import paths as _paths  # rutas del repo: sin __file__ propio tras el movimiento
 
-import firmas
-import roles
+import core.signatures as firmas
+import core.roles as roles
 from core import records as _records  # CORTE-CAPAS-FONDO R3: lecturas de capa 0
 
 DIR = ".sesiones"

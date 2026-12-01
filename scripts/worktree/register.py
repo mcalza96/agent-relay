@@ -6,16 +6,16 @@ from pathlib import Path
 import json
 import re
 import sys
-from dw import contrato as _contrato
-from dw.congela import _congelado
-from dw.frontera_pr import _exigir_frontera, _frontera_en  # re-export: el módulo de cierre lo importa de aquí
-from dw.gate import _previa_fusion, _rojo_sin_fix, _traer_revision
-from dw.rojo import sin_rojo_vigente
-from dw.lineas import line_requests
-from dw.nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _seccion, es_de_adapter, git, line, receipt, recibos as leer_recibos
-from dw.transicion import transicionar
+from core import receipt_contract as _contrato
+from worktree.freeze import _congelado
+from worktree.pr_boundary import _exigir_frontera, _frontera_en  # re-export: el módulo de cierre lo importa de aquí
+from gate.runner import _previa_fusion, _rojo_sin_fix, _traer_revision
+from gate.red import sin_rojo_vigente
+from worktree.lines import line_requests
+from worktree.state import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _seccion, es_de_adapter, git, line, receipt, recibos as leer_recibos
+from worktree.transition import transicionar
 from core.records import pedidos_de_pr  # CORTE-CAPAS-MAILBOX: capa 0
-from candados import borrados_de_pr, encargo_candados, parte_candados  # R5: nombres públicos del módulo dueño
+from gate.locks import borrados_de_pr, encargo_candados, parte_candados  # R5: nombres públicos del módulo dueño
 
 MOTIVO_SHA_REVISADO = "el SHA revisado no corresponde al head real del PR"
 REGLA_REINTENTABLE = "registrar"
@@ -85,11 +85,11 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     FIRMA-CON-CANDADOS-OK: con borrados y sin --candados-ok, el aviso nombra el
     resumen y el comando de firma, y el PM recibe un encargo por (PR, head).
     """
-    import ruteo
+    import messaging.routing as ruteo
     from core.sweep_primitives import linea_aviso_pr  # CORTE-CAPAS-FONDO R3: primitiva baja, antes en barrido
-    import pr_watch
-    from dw.aprobaciones import _ui_de_pr, politica
-    import roles
+    import worktree.pr_watch as pr_watch
+    from worktree.approvals import _ui_de_pr, politica
+    import core.roles as roles
     token = f"[pr:{data['pr_repo']}#{data['pr']}@{data['pr_head']}]"
     if pr_watch.already_delivered(Path(root), token):
         return None
@@ -159,7 +159,7 @@ def _pr_viejo_cerrado_sin_mergear(entry: dict, viejo: int, repo: str) -> bool:
     `pull_identity` descarta el estado, así que se lee `pulls/{n}` directo;
     la pertenencia al repo de origin ya la validó `pull_identity`.
     """
-    import pr_watch
+    import worktree.pr_watch as pr_watch
     raw = json.loads(pr_watch.gh(entry["project"], "api", f"repos/{repo}/pulls/{viejo}"))
     if not isinstance(raw, dict):
         raise ValueError("respuesta de PR inválida")
@@ -169,7 +169,7 @@ def _pr_viejo_cerrado_sin_mergear(entry: dict, viejo: int, repo: str) -> bool:
 
 def _pr_registration(entry: dict, data: dict, pr: int, sha: str | None = None,
                      branch: str | None = None, *, require_open: bool = False) -> dict:
-    import pr_watch
+    import worktree.pr_watch as pr_watch
     if any(data.get(key) != entry.get(key) for key in
            ("id", "project", "branch", "base", "gestion", "directory", "session")):
         raise ValueError("la entrega no corresponde al lanzamiento")
@@ -304,9 +304,9 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
                  sin_rojo: str | None = None, candados_ok: str | None = None, estado_ok: str | None = None,
                  regate: str | None = None) -> dict:
     # `regate` se acepta por compatibilidad de la CLI; sin suite en el registro no tiene efecto.
-    import inbox
-    import despliegue
-    import pr_watch, status, cierre_pr
+    import messaging.mailbox as inbox
+    import worktree.deploy as despliegue
+    import worktree.pr_watch as pr_watch, board.status as status, board.pr_close as cierre_pr
     # GATE-FUERA-CANDADO: el gate (suite de minutos), la observación del PR y el
     # cupo (red: gh) corren FUERA del candado; retenerlo aquí frenaba todo el
     # sistema (194 lanzadores en espera). Dentro solo se revalida y se escribe.
@@ -330,7 +330,7 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
         # 2026-11-17 (M-49): MULTI-01 y MULTI-02 registraron el PR 121 y mergear quedó trabado.
         raise ValueError(f"PR #{pr} ya lo registra el pedido {ajenos[0]}; descarta uno de los dos "
                          "o junta los pedidos en una línea")
-    from dw import abrir_pr as _abrir_pr
+    from worktree import open_pr as _abrir_pr
     if not entry.get("linea"):
         _abrir_pr.exigir_unica(root, request_id, sha, pr_watch.pulls(entry["project"], pr_watch.origin_name(git(entry["project"], "config", "--get", "remote.origin.url").strip()))[1], propia=pr)
     observado = _pr_registration(entry, data, pr, sha)
@@ -372,13 +372,13 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
     # ADAPTERS-EQUILIBRIO: la compuerta D-41 del merge corre antes del gate,
     # sobre el diff de la PR.
     if cambia_matriz_harness:
-        from dw.cierre import _exigir_capacidades_harness
+        from worktree.close import _exigir_capacidades_harness
         _exigir_capacidades_harness(entry["project"], main, observado["pr_head"])
     # FRONTERA-OK-REGISTRO: el OK del dueño entra solo por --candados-ok. El
     # mismo chokepoint de mergear deja el motivo (y su firma) en el recibo; se
     # recarga `data` para que la fase 2 no lo tome por un cambio durante el gate.
     if (candados_ok or "").strip():
-        from dw.aprobaciones import _registrar_candados_ok
+        from worktree.approvals import _registrar_candados_ok
         _registrar_candados_ok(root, request_id, candados_ok, sha=observado["pr_head"])
         data = json.loads(path.read_text())
     if (estado_ok or "").strip():  # ESTADO-SIN-RETROCESO: ack firmado
@@ -438,7 +438,7 @@ def completar(root: str, request_id: str, *, pr: int, observado: dict, data: dic
     (tras gate verde). Revalida entrega/head/otro registro; cualquier cambio
     rechaza sin registrar. `transicionar` vuelve a releer bajo el candado.
     """
-    import despliegue
+    import worktree.deploy as despliegue
     actual = _entry(root, request_id)
     vigente = json.loads(receipt(root, request_id).read_text())
     if any(vigente.get(key) != actual.get(key) for key in
@@ -481,7 +481,7 @@ def completar(root: str, request_id: str, *, pr: int, observado: dict, data: dic
     # evaluar la política. Aquí, tras el gate verde, se cierra ese orden.
     # `avisar=False`: el aviso «PR listo» ya se mandó arriba, un fallo del merge
     # no debe duplicarlo. El resultado queda registrado por stderr.
-    from dw.aprobaciones import merge_si_cumple
+    from worktree.approvals import merge_si_cumple
     merge_auto = merge_si_cumple(root, pr, avisar=False)
     if merge_auto:
         print(f"merge automático al registrar: {merge_auto['estado']}", file=sys.stderr)

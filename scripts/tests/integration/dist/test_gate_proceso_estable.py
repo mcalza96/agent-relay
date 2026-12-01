@@ -31,9 +31,9 @@ from core import paths as _core_paths
 HERE = Path(__file__).resolve().parents[2]
 SCRIPTS = HERE.parent
 
-import gate_cola  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
 import install  # noqa: E402
-import skill_al_dia  # noqa: E402
+import sweep.skill_sync as skill_al_dia  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
@@ -152,8 +152,8 @@ with open(ruta, "w") as f:
 
         # El hijo corre sobre un repo git de verdad; esa es la skill que ve
         # `instantanea`, no la de tests/__init__.py (que no es checkout).
-        with mock.patch.object(gate_cola, "__file__", str(scripts / "gate_cola.py")), \
-             _hijo_inyectado(scripts / "gate_cola.py"), \
+        with mock.patch.object(gate_cola, "__file__", str(scripts / "gate/queue.py")), \
+             _hijo_inyectado(scripts / "gate/queue.py"), \
              mock.patch.object(gate_cola, "_HEAD_SKILL_IMPORT", sha_a), \
              mock.patch.object(gate_cola, "_head_skill_instalada", lambda: sha_a), \
              mock.patch.object(skill_al_dia, "_skill_dir", return_value=str(skill)):

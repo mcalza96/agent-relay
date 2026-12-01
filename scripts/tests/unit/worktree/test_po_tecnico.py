@@ -7,9 +7,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import roles
-from dw import aprobaciones
-from dw import cierre as dw_cierre
+import core.roles as roles
+from worktree import approvals as aprobaciones
+from worktree import close as dw_cierre
 
 HEAD = "a" * 40
 OTRO = "b" * 40
@@ -86,7 +86,7 @@ class PoTecnicoTest(unittest.TestCase):
             self._fila(gestion, "po")
             registro = {"PO": {"harness": "opencode", "id": "s1"},
                         "claude": {"harness": "opencode", "id": "s1"}}
-            with patch("pm_sessions.registry", return_value=registro):
+            with patch("wakeup.sessions.registry", return_value=registro):
                 usadas = aprobaciones.exigir(str(project), tmp, 7, HEAD, ui=True)
             self.assertEqual(len(usadas), 2)
             self.assertIn("cubre tecnica", usadas[1].get("cubre", ""))
@@ -96,7 +96,7 @@ class PoTecnicoTest(unittest.TestCase):
             base = Path(tmp)
             project, gestion = self._proyecto(base)
             self._fila(gestion, "po")
-            with patch("pm_sessions.registry", return_value={}):
+            with patch("wakeup.sessions.registry", return_value={}):
                 with self.assertRaisesRegex(ValueError, "faltan aprobaciones tecnica"):
                     aprobaciones.exigir(str(project), tmp, 7, HEAD, ui=True)
 

@@ -15,9 +15,9 @@ from unittest.mock import patch
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
-import proyectos  # noqa: E402
-from dw import congela  # noqa: E402
-import lanzables as modulo  # noqa: E402 -- alias de board/launchable
+import core.projects as proyectos  # noqa: E402
+from worktree import freeze as congela  # noqa: E402
+import board.launchable as modulo  # noqa: E402 -- alias de board/launchable
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
             "|---|---|---|---|---|---|---|\n")

@@ -113,7 +113,7 @@ def _archivos(raiz: Path) -> list[Path]:
             partes = archivo.relative_to(raiz).parts
             if "tests" in partes or "__pycache__" in partes:
                 continue
-            if archivo.resolve() == _paths.ruta_vieja("patrones"):
+            if archivo.resolve() == _paths.ruta_nueva("patrones"):
                 continue  # el propio detector no es evidencia de deuda
             encontrados.append(archivo)
     return encontrados

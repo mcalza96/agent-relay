@@ -20,13 +20,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dw import cierre as dw_cierre  # noqa: E402
-import inbox  # noqa: E402
+from worktree import close as dw_cierre  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
 import install  # noqa: E402
 from core import installation  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
-import pm_sessions  # noqa: E402
-import pr_watch  # noqa: E402
-import skill_al_dia  # noqa: E402
+import wakeup.sessions as pm_sessions  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
+import sweep.skill_sync as skill_al_dia  # noqa: E402
 
 
 class SkillAlDiaTest(unittest.TestCase):
@@ -81,7 +81,7 @@ class SkillAlDiaTest(unittest.TestCase):
 
     def _mergea_al_dia(self):
         """_merge_pr por el camino al-día, con la skill real y el resto falso."""
-        from dw.aprobaciones import aprobar
+        from worktree.approvals import aprobar
         root = str(Path(self.gestion) / "inbox")
         Path(root, ".lanzar").mkdir(parents=True, exist_ok=True)
         Path(root, ".lanzar", "log").write_text(json.dumps({"project": self.project}) + "\n")
@@ -111,7 +111,7 @@ class SkillAlDiaTest(unittest.TestCase):
         return sha, avisos
 
     def _filas_total(self):
-        import gestion
+        import core.config as gestion
         gem = Path(gestion.raiz_gestion(self.project)) / ".sesiones" / "gates.jsonl"
         return [json.loads(line) for line in gem.read_text(encoding="utf-8").splitlines()
                 if json.loads(line).get("etapa") == "mergear-total"]
@@ -310,7 +310,7 @@ class ReconciliarFondoSkillTest(unittest.TestCase):
         with patch.object(skill_al_dia.subprocess, "Popen",
                           side_effect=AssertionError("proceso suelto")):
             self.assertIsNone(skill_al_dia._reconciliar(
-                ["python", "proyectos.py", "reconciliar"]))
+                ["python", "core/projects.py", "reconciliar"]))
 
 
 if __name__ == "__main__":

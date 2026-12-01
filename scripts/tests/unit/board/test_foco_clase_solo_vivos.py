@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 import tests  # noqa: F401, E402 -- aísla la gestión de la máquina en los tests
-import focus  # noqa: E402
+import board.focus as focus  # noqa: E402
 
 MAL = "# Ticket\n\nclase: texto libre\n\nCuerpo.\n"
 

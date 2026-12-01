@@ -20,8 +20,8 @@ RAIZ = os.path.abspath(os.path.join(HERE, "..", ".."))
 SCRIPTS = os.path.join(RAIZ, "scripts")
 ADAPTER = os.path.join(RAIZ, "adapters", "opencode")
 
-import frontera  # noqa: E402
-import wake  # noqa: E402  (stub del adapter)
+import gate.boundary as frontera  # noqa: E402
+import cli.wake as wake  # noqa: E402  (stub del adapter)
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 _spec = importlib.util.spec_from_file_location("wake_cli_frontera_cero", str(script("wake")))

@@ -10,9 +10,9 @@ import tempfile
 import unittest
 from unittest import mock
 
-import proyectos  # noqa: E402
-import cierra_trailer  # noqa: E402
-import status  # noqa: E402
+import core.projects as proyectos  # noqa: E402
+import board.closes_trailer as cierra_trailer  # noqa: E402
+import board.status as status  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 

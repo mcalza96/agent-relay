@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dw_fixture import (DevWorktreeFixture, DevWorktreeHelpers, HarnessEstadoFixture, Path, _BASE, _FIXTURE_TEMPS, _HUERFANOS_SIMULADOS, _PLANTILLA, _PLANTILLAS, _congelar_prefijo, _construir_base, _fixture_base, _junit_falso, _parchear, _restaurar_copia, dw, dw_cierre, dw_entrega, dw_gate, dw_lineas, dw_nucleo, dw_preview, dw_registro, gate_cola, harness, inbox, install, integracion, json, os, patch, pr_watch, repo_base, salta_en_rapido, shutil, subprocess, sys, tempfile, unittest, wake_nucleo, worktree_fixture)  # noqa: F401 -- dobles y fixtures en una sola copia
-from dw import entrega as dw_entrega  # noqa: F401 -- ancla de la selección incremental
+from worktree import delivery as dw_entrega  # noqa: F401 -- ancla de la selección incremental
 
 @salta_en_rapido
 class DevWorktreeEntregaTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.TestCase):
@@ -146,7 +146,7 @@ class DevWorktreeEntregaTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Te
         e = self.launch(); base = self.commit(e)
         dw_entrega.deliver(str(self.root), e['id'], base, e['directory'])
         self.register_pr(e, base)
-        head = self._corregir_en_rama(e, 'scripts/dev_worktree.py', 'X = 2\n')
+        head = self._corregir_en_rama(e, "scripts/cli/dev_worktree.py", 'X = 2\n')
         with patch.object(dw_gate, '_gate_incremental',
                           side_effect=AssertionError('compartidos: suite completa')) as inc:
             self.register_pr(e, head)

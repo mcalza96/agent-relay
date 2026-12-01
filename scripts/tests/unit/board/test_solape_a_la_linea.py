@@ -12,8 +12,8 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(__file__)
-import inbox  # noqa: E402
-import lanzables  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import board.launchable as lanzables  # noqa: E402
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
 HOY = datetime.datetime(2026, 11, 26, 12, 0, tzinfo=TZ)

@@ -14,7 +14,7 @@ from integracion import integracion  # noqa: E402
 from dw_fixture import DevWorktreeFixture  # noqa: E402
 import worktree_fixture  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
-from dw import entrega as dw_entrega, preview as dw_preview  # noqa: E402
+from worktree import delivery as dw_entrega; from worktree import preview as dw_preview  # noqa: E402
 
 PERMITIDOS = ("gates.jsonl", ".delivery", "STATUS", "inbox", "avisos", "ultimo-rojo", "suite-roja",
               ".lock",  # candados de exclusión, no almacenes

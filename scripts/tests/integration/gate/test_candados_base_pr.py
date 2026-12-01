@@ -18,8 +18,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from dw import gate as dw_gate  # noqa: E402
-import candados  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
+import gate.locks as candados  # noqa: E402
 from integracion import salta_en_rapido  # noqa: E402
 import repo_base as repo_fixture  # noqa: E402
 from worktree_fixture import lento  # noqa: E402

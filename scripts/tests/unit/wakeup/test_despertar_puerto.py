@@ -11,11 +11,11 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import costo_fondo  # noqa: E402
-import despertar  # noqa: E402
+import launcher.background_cost as costo_fondo  # noqa: E402
+import wakeup.wake as despertar  # noqa: E402
 import harness as puerto  # noqa: E402
-import inbox  # noqa: E402
-import pm_sessions  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import wakeup.sessions as pm_sessions  # noqa: E402
 
 
 class Falso:
@@ -187,7 +187,7 @@ class DespertarPuertoTest(unittest.TestCase):
     def test_otro_despertador_gana(self):
         self.registra("PM-a", "opencode", "ses-1")
         inbox.send(self.root, "PM-a", "PO", "[encargo] M-1 haz X")
-        import despertar_nucleo as nucleo
+        import wakeup.wake_core as nucleo
         with nucleo.candado_buzon(self.root, "PM-a"):
             rc, linea = self.despierta("PM-a")
         self.assertEqual((rc, linea), (0, "another waker is on it"))

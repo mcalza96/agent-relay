@@ -9,8 +9,8 @@ import os
 import sys
 import tomllib
 
-import observa
-import umbrales
+import observe.observe as observa
+import core.thresholds as umbrales
 
 ARCHIVO = "indicadores.jsonl"
 

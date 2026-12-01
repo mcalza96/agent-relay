@@ -44,7 +44,7 @@ import sys
 import tempfile
 import time
 
-from dw import nucleo as dev_worktree
+from worktree import state as dev_worktree
 
 CLIENT = re.compile(r"\(\d+\)|\[local\]")
 OLDER_POR_DEFECTO = 24.0  # el `--older-than` de siempre; lo reusa el barrido del núcleo
@@ -204,7 +204,7 @@ def reap(repo: str, base: str, busy: set[str], older: float, now: float | None =
         # con recibo se lleva por delante su rama `dev/*` con `cierre.retirar_restos`.
         r = None
         if retirable and not dry and con_recibo:
-            from dw import cierre
+            from worktree import close as cierre
             rama = meta.get("branch")
             tip = None
             if rama:

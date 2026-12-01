@@ -16,11 +16,11 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import barrido  # noqa: E402
-import proyectos  # noqa: E402
+import sweep.sweep as barrido  # noqa: E402
+import core.projects as proyectos  # noqa: E402
 import repo_base  # noqa: E402
-import skill_al_dia  # noqa: E402
-import wake_nucleo  # noqa: E402
+import sweep.skill_sync as skill_al_dia  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 

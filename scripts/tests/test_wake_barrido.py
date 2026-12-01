@@ -18,13 +18,13 @@ from integracion import salta_en_rapido
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
-import barrido  # noqa: E402
-import proyectos  # noqa: E402
+import sweep.sweep as barrido  # noqa: E402
+import core.projects as proyectos  # noqa: E402
 import types  # noqa: E402
-import umbrales  # noqa: E402
-import inbox  # noqa: E402
-import wake  # noqa: E402
-import wake_nucleo
+import core.thresholds as umbrales  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import cli.wake as wake  # noqa: E402
+import wakeup.wake_loop as wake_nucleo
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 # El modulo puerto opencode (R2 M-432): plist vive ahi. Se obtiene por el
@@ -94,7 +94,7 @@ class BarridoInstaladoTest(unittest.TestCase):
             texto = f.read()
         self.assertIn("--fondo", texto)
         self.assertIn("cl.jitdata.relay.fondo", texto)
-        import proyectos as _p
+        import core.projects as _p
         self.assertIn(os.path.realpath(self.repo), _p.leer())
         self.assertEqual(llamadas, [["launchctl", "unload", "-w", destino],
                                    ["launchctl", "load", "-w", destino]])

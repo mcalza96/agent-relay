@@ -67,13 +67,13 @@ def en_suite() -> bool:
 
 def _nombres_config():
     """Nombres de config vigentes; `contrato.NOMBRES` manda (sin ciclo)."""
-    from dw import contrato
+    from core import receipt_contract as contrato
     return contrato.NOMBRES
 
 
 def _config(repo: str) -> dict:
     """Config del proyecto leída por `contrato.leer` (tomllib, lector único)."""
-    from dw import contrato
+    from core import receipt_contract as contrato
     return contrato.leer(repo)
 
 BINARIO = "relay.pyz"  # el binario vive en la raíz del proyecto (DIST-MODO)

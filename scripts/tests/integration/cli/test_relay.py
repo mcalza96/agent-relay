@@ -7,11 +7,11 @@ from integracion import salta_en_rapido
 from pathlib import Path
 
 import install
-import relay
+import cli.relay as relay
 from worktree_fixture import lento  # noqa: E402
 
 SKILL = str(Path(__file__).resolve().parents[4])
-RELAY_PY = str(Path(__file__).resolve().parents[3] / "relay.py")
+RELAY_PY = str(Path(__file__).resolve().parents[3] / "cli/relay.py")
 
 
 def _proceso(*args, **kwargs):

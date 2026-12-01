@@ -15,13 +15,13 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import estilo       # noqa: E402
-import gate_cola    # noqa: E402
-import panel        # noqa: E402
-import pulso        # noqa: E402
-import registros    # noqa: E402
-import teclado      # noqa: E402
-import wake_nucleo  # noqa: E402
+import observe.style as estilo       # noqa: E402
+import gate.queue as gate_cola    # noqa: E402
+import observe.panel as panel        # noqa: E402
+import observe.pulse as pulso        # noqa: E402
+import core.records as registros    # noqa: E402
+import observe.keys as teclado      # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
 from unit.observe.test_panel import AHORA  # noqa: E402
 
 PLANO = estilo.Modo(color=False, unicode=True)

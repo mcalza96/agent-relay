@@ -16,9 +16,9 @@ import unittest
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../.."))
 SCRIPTS = os.path.join(ROOT, "scripts")
 ADAPTERS = os.path.join(ROOT, "adapters")
-import frontera  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
 import harness  # noqa: E402
-from dw import cierre as dw_cierre  # noqa: E402
+from worktree import close as dw_cierre  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 

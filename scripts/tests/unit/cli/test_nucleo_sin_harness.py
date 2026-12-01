@@ -34,13 +34,13 @@ class NucleoSinHarnessTest(unittest.TestCase):
                 self.assertIn(mod, stdlib, f"el nucleo importa {mod}, fuera de stdlib")
 
     def test_driver_opencode_expone_las_tres_operaciones(self):
-        import despertar_nucleo as nucleo
-        import wake
+        import wakeup.wake_core as nucleo
+        import cli.wake as wake
         for op in ("_encontrar_sesion", "_sesion_ocupada", "_entregar_aviso"):
             self.assertTrue(callable(getattr(wake, op, None)), f"driver sin {op}")
         self.assertTrue(callable(nucleo.bucle_despertar))
         # DESPERTAR-CON-MENSAJES: un solo constructor, en inbox; ni TEXT ni AVISO.
-        import inbox
+        import messaging.mailbox as inbox
         self.assertTrue(callable(inbox.aviso_wake))
         self.assertFalse(hasattr(wake, "TEXT"))
         self.assertFalse(hasattr(nucleo, "AVISO"))
@@ -48,7 +48,7 @@ class NucleoSinHarnessTest(unittest.TestCase):
     def test_bucle_con_driver_falso(self):
         """El bucle decide sin base de harness: respeta al ocupado, despierta
         una vez por id nuevo y no re-despierta lo ya anunciado."""
-        import despertar_nucleo as nucleo
+        import wakeup.wake_core as nucleo
 
         class Msg:
             def __init__(self, id):

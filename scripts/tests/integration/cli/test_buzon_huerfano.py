@@ -15,10 +15,10 @@ import unittest
 from integracion import salta_en_rapido
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import inbox  # noqa: E402
-import lanzar  # noqa: E402
-import wake  # noqa: E402
-import wake_nucleo
+import messaging.mailbox as inbox  # noqa: E402
+import launcher.launch as lanzar  # noqa: E402
+import cli.wake as wake  # noqa: E402
+import wakeup.wake_loop as wake_nucleo
 from worktree_fixture import lento  # noqa: E402
 
 PLUGIN_DIR = os.path.join(HERE, "../../adapters/opencode")

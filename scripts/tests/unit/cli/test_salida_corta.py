@@ -7,12 +7,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dw import aprobaciones as dw_aprobaciones
-from dw import cierre as dw_cierre
-from dw import entrega as dw_entrega
-from dw import preview as dw_preview
-from dw import registro as dw_registro
-import dev_worktree as dw
+from worktree import approvals as dw_aprobaciones
+from worktree import close as dw_cierre
+from worktree import delivery as dw_entrega
+from worktree import preview as dw_preview
+from worktree import register as dw_registro
+import cli.dev_worktree as dw
 
 CANDADO_GLOBAL = True
 

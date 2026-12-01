@@ -20,8 +20,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dw import cierre as dw_cierre  # noqa: E402
-import proyectos  # noqa: E402
+from worktree import close as dw_cierre  # noqa: E402
+import core.projects as proyectos  # noqa: E402
 
 PEDIDO = "RECHAZOLINEA--PM-x--20261124225111-1"
 PR = 348

@@ -12,11 +12,11 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import inbox  # noqa: E402
-import lanzables  # noqa: E402
-import ruteo  # noqa: E402
-import wake_nucleo  # noqa: E402
-from dw.nucleo import lanzar_modulo  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import board.launchable as lanzables  # noqa: E402
+import messaging.routing as ruteo  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
+from worktree.state import lanzar_modulo  # noqa: E402
 
 lanzar = lanzar_modulo()
 

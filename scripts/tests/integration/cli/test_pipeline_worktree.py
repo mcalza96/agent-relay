@@ -10,15 +10,15 @@ from unittest.mock import patch
 
 import dw_fixture as fixtures
 from test_dw_cierre import SoloLecturaMixin  # noqa: E402 -- ayudantes del split de cierre
-from dw import nucleo as dw_nucleo
+from worktree import state as dw_nucleo
 # CORTE-CAPAS-ENTRADAS: el lanzador llama a `entrega.prepare` (capa 2), no al puente cli.
-import gestion
-import inbox
-import lanzar
-import stale_worktrees
-import wake
+import core.config as gestion
+import messaging.mailbox as inbox
+import launcher.launch as lanzar
+import sweep.stale_worktrees as stale_worktrees
+import cli.wake as wake
 
-import wake_nucleo
+import wakeup.wake_loop as wake_nucleo
 from worktree_fixture import lento  # noqa: E402
 def _salida(*args, **kwargs):
     """T1: la salida del subproceso la pide el helper, no el test."""

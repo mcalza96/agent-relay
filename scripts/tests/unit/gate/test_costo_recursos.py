@@ -31,7 +31,7 @@ if _FUENTE:  # rojo-sin-fix: la versión pristine de `git show HEAD:...`
     costo_fondo = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(costo_fondo)
 else:
-    import costo_fondo  # noqa: E402
+    import launcher.background_cost as costo_fondo  # noqa: E402
 
 import resource as _resource_mod  # noqa: E402
 
@@ -42,10 +42,10 @@ if _GATE_COLA:  # rojo-sin-fix: copia pristine de `git show <base>:...`
     gate_cola = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(gate_cola)
 else:
-    import gate_cola  # noqa: E402
-from dw import gate as dw_gate  # noqa: E402
-from dw import origen as dw_origen  # noqa: E402
-import gestion  # noqa: E402
+    import gate.queue as gate_cola  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
+from worktree import origin as dw_origen  # noqa: E402
+import core.config as gestion  # noqa: E402
 
 
 

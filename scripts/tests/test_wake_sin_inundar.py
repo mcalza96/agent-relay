@@ -17,12 +17,12 @@ SCRIPTS = HERE.parent
 sys.path.insert(0, str(SCRIPTS))
 
 import core.paths  # noqa: E402
-import estado_avisos  # noqa: E402
-import inbox  # noqa: E402
-import ruteo  # noqa: E402
-import roles  # noqa: E402
-import wake_nucleo  # noqa: E402
-from dw import nucleo as dw_nucleo  # noqa: E402
+import messaging.state_notices as estado_avisos  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import messaging.routing as ruteo  # noqa: E402
+import core.roles as roles  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
+from worktree import state as dw_nucleo  # noqa: E402
 
 T0 = 1_800_000_000.0
 

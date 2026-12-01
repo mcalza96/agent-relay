@@ -20,11 +20,11 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import archivo_sesiones  # noqa: E402
-import observa_devs  # noqa: E402
-import panel  # noqa: E402
-import pulso  # noqa: E402
-import registros  # noqa: E402
+import core.session_archive as archivo_sesiones  # noqa: E402
+import observe.observe_devs as observa_devs  # noqa: E402
+import observe.panel as panel  # noqa: E402
+import observe.pulse as pulso  # noqa: E402
+import core.records as registros  # noqa: E402
 
 AHORA = datetime.datetime(2026, 11, 26, 16, 0, 0,
                           tzinfo=datetime.timezone(datetime.timedelta(hours=-3)))

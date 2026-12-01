@@ -16,8 +16,8 @@ from unittest.mock import patch
 
 HERE = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 
-import frontera  # noqa: E402
-from dw import fallos  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
+from gate import failures as fallos  # noqa: E402
 
 
 def junit(segundos, nombre="caso lento", archivo="pantallas.test.tsx"):

@@ -29,26 +29,26 @@ import threading
 import time
 
 sys.path.insert(0, str(_paths.SCRIPTS))
-import carga  # noqa: E402
-import gestion  # noqa: E402
+import launcher.load as carga  # noqa: E402
+import core.config as gestion  # noqa: E402
 import harness as puerto  # noqa: E402
-import inbox  # noqa: E402
-import drenador_dev  # noqa: E402
-import pm_sessions  # noqa: E402
-import proyectos  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import launcher.dev_drainer as drenador_dev  # noqa: E402
+import wakeup.sessions as pm_sessions  # noqa: E402
+import core.projects as proyectos  # noqa: E402
 from core import turn  # noqa: E402
-import roles, ruteo  # noqa: E402
-import wake_nucleo  # noqa: E402
-import tick_plazo  # noqa: E402
+import core.roles as roles, messaging.routing as ruteo  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
+import launcher.deadline_tick as tick_plazo  # noqa: E402
 from launcher import reservas  # noqa: E402  (LANZADOR-SIN-INCIERTO: política de reservas)
-from tick_plazo import _json_acotado  # noqa: E402,F401  (lo usa el adapter vía núcleo)
-from dw.transicion import transicionar  # noqa: E402
-from dw import abrir_pr  # noqa: E402  # RETRY-MISMA-PR: rama de la PR en el lanzamiento
-from dw import nucleo, entrega  # CORTE-CAPAS-ENTRADAS: primitivas antes en dev_worktree; ídem: prepare
+from launcher.deadline_tick import _json_acotado  # noqa: E402,F401  (lo usa el adapter vía núcleo)
+from worktree.transition import transicionar  # noqa: E402
+from worktree import open_pr as abrir_pr  # noqa: E402  # RETRY-MISMA-PR: rama de la PR en el lanzamiento
+from worktree import state as nucleo; from worktree import delivery as entrega  # CORTE-CAPAS-ENTRADAS: primitivas antes en dev_worktree; ídem: prepare
 from worktree import reviewer  # REVISOR-UNA-VUELTA: worktree de solo lectura en el head exacto
 from core.paths import TICK_LOCK, queue_dir as qdir_of  # noqa: E402 (COLA-RUTA-EN-CORE)
 # CORTE-CAPAS-CORE: recorte y topes bajaron a capa 0; mismo objeto, sin copia.
-from consumidor import (TICK_LOG_MAX_LINES, _TICK_LOG_TRIM_BYTES,
+from core.consumer import (TICK_LOG_MAX_LINES, _TICK_LOG_TRIM_BYTES,
                         recorta_log as _recorta_tick_log)  # noqa: E402
 
 # TICK-MODULO-UNICO: el núcleo se registra como `lanzar` para que cualquier
@@ -175,7 +175,7 @@ def exigir_linea_para_lanzar(root: str, name: str) -> dict:
     punto 4). Si los trae, rechaza con el comando para descartar la línea.
     Devuelve el registro de la línea.
     """
-    import status  # noqa: E402
+    import board.status as status  # noqa: E402
     ln = nucleo.line(root, name)
     project, branch = ln["project"], ln["branch"]
     presente = subprocess.run(["git", "-C", project, "rev-parse", "--verify", f"refs/heads/{branch}"],
@@ -720,8 +720,8 @@ def lanzar_auto(root: str, project: str | None = None, db_path: str | None = Non
     (informativo, no lo despierta) y marca el pedido con `auto: true` para
     la fila de `.lanzar/log`. Retorna los ids encolados.
     """
-    import lanzables  # noqa: E402  # perezoso: inbox importa lanzables, mismo patrón
-    import umbrales  # noqa: E402
+    import board.launchable as lanzables  # noqa: E402  # perezoso: inbox importa lanzables, mismo patrón
+    import core.thresholds as umbrales  # noqa: E402
     if auto_apagado(root) is not None:
         return []
     gestion_dir = inbox._gestion_de(root)
@@ -791,7 +791,7 @@ def _candado_path(root: str) -> str:
 
 def _try_flock(path: str):
     """Alias fino al flock NB de la primitiva; lo dobla `test_tick_plazo`."""
-    import consumidor
+    import core.consumer as consumidor
     return consumidor.try_flock(path)
 
 
@@ -845,7 +845,7 @@ def _tick_cupo_lleno(root: str, conteo: int, desconocidos: int) -> None:
 
 def tick(root: str, project: str | None = None) -> str | None:
     """El consumidor 'lanzar' corre bajo la primitiva; lo llaman CLI y fondo."""
-    import consumidor
+    import core.consumer as consumidor
     os.makedirs(qdir_of(root), exist_ok=True)
     resultado = tick_plazo.adquirir_tick(
         root, avisar=lambda motivo: _tick_skip(root, motivo),
@@ -906,7 +906,7 @@ def main(argv: list[str]) -> int:
     project = args.project or next((e["project"] for e in inbox.launch_records(root)
                                     if os.path.isdir(e.get("project") or "")), None)
     try:  # decisión del dueño (c): sincroniza STATUS antes del tick
-        import status
+        import board.status as status
         status.sincronizar(os.path.dirname(root))
         carga.registrar(root)  # historia de carga: solo en el lanzamiento
     except (Exception, SystemExit) as exc:

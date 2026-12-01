@@ -14,7 +14,7 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import lanzar  # noqa: E402
+import launcher.launch as lanzar  # noqa: E402
 
 
 class _SalidaNieto(Exception):

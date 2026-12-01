@@ -14,13 +14,13 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from dw import lineas
-import barrido
-import inbox
-import lanzar
-import motor
+from worktree import lines as lineas
+import sweep.sweep as barrido
+import messaging.mailbox as inbox
+import launcher.launch as lanzar
+import worktree.engine as motor
 import repo_base
-from dw import cierre as dw_cierre, nucleo
+from worktree import close as dw_cierre; from worktree import state as nucleo
 from integracion import integracion
 from worktree_fixture import lento  # noqa: E402
 
@@ -207,7 +207,7 @@ class LineaCierreLimpioTest(unittest.TestCase):
                 mock.patch.object(nucleo, "_idle", return_value=None), \
                 mock.patch.object(dw_cierre, "_entry", return_value=entrada), \
                 mock.patch.object(dw_cierre, "_idle", return_value=None), \
-                mock.patch("dw.motor_integrar.aplica", return_value=False):
+                mock.patch("worktree.engine_integrate.aplica", return_value=False):
             motor.avanzar(str(self.root))
         resultado = json.loads((self.root / ".lanzar" / f"{pid}.delivery").read_text())
         self.assertEqual(resultado["status"], "closed", resultado)

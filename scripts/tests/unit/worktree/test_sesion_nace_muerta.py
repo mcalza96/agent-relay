@@ -11,9 +11,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import harness  # noqa: E402
-import inbox  # noqa: E402
-import wake_nucleo  # noqa: E402
-from dw import nucleo as dw_nucleo  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
+from worktree import state as dw_nucleo  # noqa: E402
 
 SID = "ses_dd3617129"
 PID = "OT-MECANICAS-SIMPLE-01--PM-operativo--20261130102020-34861"

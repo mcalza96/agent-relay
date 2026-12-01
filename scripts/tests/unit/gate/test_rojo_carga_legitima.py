@@ -11,8 +11,8 @@ import unittest
 from unittest.mock import patch
 
 
-from dw import gate as dw_gate  # noqa: E402
-from dw import rojo as dw_rojo  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
+from gate import red as dw_rojo  # noqa: E402
 
 
 class RojoCargaLegitimaTest(unittest.TestCase):

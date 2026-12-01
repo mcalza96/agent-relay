@@ -9,12 +9,12 @@ from core.records import GATE_VIVOS as VIVOS, gate_leer as _leer, gate_orden as 
 import contextlib
 import fcntl
 import fnmatch
-import gestion as _g
-from dw import evidencia, gate_estado, nucleo
-from dw.transicion import transicionar
+import core.config as _g
+from dw import evidencia as evidencia; from gate import gate_status as gate_estado; from worktree import state as nucleo
+from worktree.transition import transicionar
 from core import installation
 import json
-import drenaje_fondo, ruteo, skill_al_dia  # R3 (M-2281): acción directa; arista en capas.txt
+import gate.drain as drenaje_fondo, messaging.routing as ruteo, sweep.skill_sync as skill_al_dia  # R3 (M-2281): acción directa; arista en capas.txt
 from gate import lanes
 from core import sweep_primitives as _fondo  # CORTE-CAPAS-FONDO R3: huerfano() es primitiva baja
 from messaging import vigil_alarms  # VIGIA-MECANICO: la lógica de avisos vive en messaging
@@ -88,7 +88,7 @@ def _ruta_drenador(gestion: str) -> str:
 @contextlib.contextmanager
 def _drenador(gestion: str):
     """Envoltorio fino del candado de la primitiva: mismo nombre y mensaje."""
-    import consumidor
+    import core.consumer as consumidor
     with consumidor.candado(_sesiones(gestion), "gate-drenador",
                             ruta_candado=_ruta_drenador(gestion),
                             mensaje=MENSAJE_DRENADOR) as dueno:
@@ -107,7 +107,7 @@ def encolar(project: str, *, sha: str, tipo: str, ticket: str | None = None,
     nombre = os.path.basename(os.path.abspath(project))
     with _bloqueo(gest):
         pedidos = _leer(gest)
-        from dw import aprobaciones
+        from worktree import approvals as aprobaciones
         for p in pedidos:
             if p.get("estado") in VIVOS and aprobaciones.mismo_pedido(p, project, sha, tipo, pr, etapa, carga): return p
             if tipo == "merge" and pr is not None and p.get("pr") == pr and p.get("cierre-pendiente") and (ticket is None or p.get("ticket") == ticket): return p
@@ -224,12 +224,12 @@ linea_estado = gate_estado.linea_estado  # GATE-ESTADO-UNA-LINEA: el formateador
 
 def seccion_check(root: str, gestion: str, today: datetime) -> tuple[list[str], list[str]]:
     """Cola para `check`: quién espera y aviso único al PO tras `gate_tope_s`."""
-    import inbox
-    import roles
-    import umbrales
+    import messaging.mailbox as inbox
+    import core.roles as roles
+    import core.thresholds as umbrales
     lineas, flags = [], []
     with contextlib.suppress(Exception):  # ROJO-ATRIBUIDO: main avanza y las esperas vuelven
-        from dw import aprobaciones as _aprobaciones
+        from worktree import approvals as _aprobaciones
         _aprobaciones.reencolar_espera(gestion)
     with contextlib.suppress(Exception):  # huérfanos se reencolan; CHECK-DESPIERTA-ENCOLADOS: lo encolado por un dev (negado) también despierta
         if any(x[1] == "encolado" for x in reclamar_huerfanos(gestion)) or any(p.get("estado") == "encolado" for p in _leer(gestion)): despertar(gestion)
@@ -262,7 +262,7 @@ def seccion_check(root: str, gestion: str, today: datetime) -> tuple[list[str], 
 def reclamar_huerfanos(gestion: str) -> list:
     """Corriendo con dueno muerto: cosecha el veredicto que el hijo dejó (GATE-COSECHA:
     un gate terminado no se repite) o interrumpido + re-encola una vez. [(id, estado)]."""
-    from pid_vivo import pid_vivo
+    from core.pid import pid_vivo
     muertos, cosechados = [], []
     with _bloqueo(gestion):
         pedidos = _leer(gestion)
@@ -292,7 +292,7 @@ _reintentar = _aprobaciones.reintentar  # un reintento por (pr, head, main), ago
 
 def concurrencia() -> int:
     """Suites a la vez: lector único de umbrales, que relee el config cada vez."""
-    import umbrales
+    import core.thresholds as umbrales
     try: return max(1, int(umbrales.gate_concurrencia_efectiva()))
     except (AttributeError, TypeError, ValueError): return max(1, int(umbrales.gate_concurrencia))
 
@@ -344,12 +344,12 @@ def _avisar(root: str, pedido: dict, estado: str, sha: str,
         except ValueError: pass  # recibo ajeno o ya materializado: no es este gate
     if estado == "rojo-base": return None  # MAIN-ROJO-UNA-REGLA: espera el arreglo; el dueño ya recibió su aviso único
     if pedido.get("tipo") == "merge" and estado != "ok":
-        from dw import aprobaciones
+        from worktree import approvals as aprobaciones
         try: return aprobaciones.alarma_merge_rojo(
             root, pedido, estado, causa or pedido.get("detalle"))
         except Exception as exc: print(f"aviso: merge {pedido['id']}: {exc}", file=sys.stderr)
-    import inbox
-    import roles
+    import messaging.mailbox as inbox
+    import core.roles as roles
     etiqueta = "[aviso]" if estado == "ok" and pedido.get("tipo") == "merge" else "[encargo]"
     avisado = dict(pedido)
     if estado not in VIVOS: avisado["estado"] = estado  # drenar avisa con la foto de `corriendo`
@@ -371,8 +371,8 @@ def _avisar(root: str, pedido: dict, estado: str, sha: str,
 
 def _ejecutar_entrega(pedido: dict) -> tuple:
     """Previa de la entrega: la selección sobre el commit del dev; verde da recibo, rojo nombra los tests."""
-    from dw import gate as dw_gate
-    from dw import entrega as dw_entrega
+    from gate import runner as dw_gate
+    from worktree import delivery as dw_entrega
     project, sha = pedido["project"], pedido["sha"]
     destino = dw_gate._destino_entrega(pedido["root"], dw_entrega.pedido_vivo(pedido["root"], pedido["request_id"]))  # GATE-PEDIDO-VIVO
     try:
@@ -397,9 +397,9 @@ def continuar_merge(pedido: dict) -> dict:
     aviso ocurren aqui, en el mismo punto. El `.merge.lock` de mergear
     serializa con los merges en vivo (TECNICA-DIRECTA).
     """
-    from dw import cierre as dw_cierre, pr_mergeada
-    from dw.nucleo import _entry
-    from dw.registro import _pedidos_de_pr
+    from worktree import close as dw_cierre; from worktree import merged_pr as pr_mergeada
+    from worktree.state import _entry
+    from worktree.register import _pedidos_de_pr
     root = pedido["root"]
     origen = pedido.get("origen") or {}
     pedido["base"] = dw_cierre.turno_fila(pedido)  # fuera de .merge.lock: F de adelante
@@ -420,7 +420,7 @@ def continuar_merge(pedido: dict) -> dict:
 
 def ejecutar_merge(pedido: dict) -> tuple:
     """Merge encolado: cierra y avisa desde el worker; PR y firmas quedan."""
-    from dw import gate as dw_gate
+    from gate import runner as dw_gate
     try:
         res = continuar_merge(pedido)
     except (dw_gate.TopeExcedido, ValueError) as exc:
@@ -441,7 +441,7 @@ _ejecutar_merge, _despertar = ejecutar_merge, despertar  # candado: tests vecino
 
 def _ejecutar(pedido: dict) -> tuple:
     """Corre un pedido reclamado; devuelve (estado, detalle). Nunca lanza."""
-    from dw import gate as dw_gate
+    from gate import runner as dw_gate
     tipo = pedido.get("tipo")
     try:
         dw_gate.verificar_head(pedido)  # antes de cada fase; el cupo se libera al volver
@@ -492,7 +492,7 @@ def _instalar_registrador() -> None:
     argv = sys.argv
     id_gate = (argv[3] if len(argv) >= 4 and argv[1] == "ejecutar"
                and argv[3].startswith("G-") else None)
-    from dw import origen
+    from worktree import origin as origen
     original = origen._registrar_gate
     if getattr(original, "_medido", False): return
 
@@ -529,7 +529,7 @@ _HEAD_SKILL_IMPORT = _head_skill_instalada()
 def _correr_hijo(gestion: str, pedido: dict) -> tuple:
     """Lanza `ejecutar <gestion> <id>` y cosecha (estado, detalle); nunca corre la suite."""
     ruta, motivo, usar = skill_al_dia.instantanea(drenaje_fondo.head_hijo())
-    script = os.path.join(ruta, "scripts", _paths.ruta_vieja("gate_cola").name) if ruta else str(_paths.ruta_vieja("gate_cola"))
+    script = os.path.join(ruta, "scripts", "gate_cola.py") if ruta else str(_paths.ruta_nueva("gate_cola"))
     base = os.path.join(_sesiones(gestion), "gate-logs"); os.makedirs(base, exist_ok=True)
     log = os.path.join(base, f"{(pedido.get('sha') or 'sin-sha')[:12]}-{datetime.fromtimestamp(pedido.get('inicio_ts') or time.time()).strftime('%Y%m%d%H%M%S')}.log")
     with usar, open(log, "a", encoding="utf-8") as err:  # stderr directo al log; la instantánea no se poda mientras corre el hijo
@@ -577,18 +577,18 @@ def _ejecutar_hijo(gestion: str, pedido_id: str) -> None:
 
 
 def _vigia(gestion, intervalo, parar, muestrear=None):  # delega en core.recibos_indice
-    import barrido  # R3 (M-2281): acción directa; arista en capas.txt
+    import sweep.sweep as barrido  # R3 (M-2281): acción directa; arista en capas.txt
     from core.recibos_indice import vigia
     return vigia(gestion, intervalo, parar, muestrear or barrido.muestrear)
 
 
 def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
     """Drena en continuo: un hijo por pedido, sin barrera entre pedidos."""
-    from drenaje_fondo import esperar, firmas, rechazar, relevar
+    from gate.drain import esperar, firmas, rechazar, relevar
     if not rechazar(fondo):
         return []
-    import consumidor
-    import umbrales
+    import core.consumer as consumidor
+    import core.thresholds as umbrales
     hechos, vigias = [], []
     for g in gestiones:
         try:
@@ -656,14 +656,14 @@ def main(argv: list[str] | None = None) -> int:
     if len(argv) == 3 and argv[0] == "ejecutar": _ejecutar_hijo(argv[1], argv[2]); return 0
     if argv[:1] == ["estado"]:
         return gate_estado._cmd_estado(argv[1:])  # solo lectura: no pasa por el fondo
-    from drenaje_fondo import es_fondo, rechazar
+    from gate.drain import es_fondo, rechazar
     if argv[:1] == ["drenar"]:
-        import proyectos
+        import core.projects as proyectos
         for pid, estado in drenar(proyectos.gestiones()):
             print(f"{pid} {estado}")
         return 0
     if len(argv) != 2 or argv[0] != "avanzar":
-        print(f"uso: {_paths.ruta_vieja("gate_cola").name} estado <gestion> [clave…] | avanzar <gestion> | ejecutar <gestion> <id>", file=sys.stderr)
+        print(f"uso: {"gate_cola.py"} estado <gestion> [clave…] | avanzar <gestion> | ejecutar <gestion> <id>", file=sys.stderr)
         return 2
     if not rechazar(es_fondo()):
         return 2
