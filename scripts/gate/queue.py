@@ -217,27 +217,6 @@ def poner_en_espera(gestion, pedido_id, main_sha, tests):
     actualizar(gestion, cambio)
 
 
-def reencolar_rojo_de_base(gestion, pedido_id, main_sha, tests):
-    """MERGE-ROJO-DE-BASE: main ya avanzó desde la base; vuelve a la cola.
-
-    `reencolado_main_sha` es el candado de un reintento por main nuevo: el
-    mismo `(pr, head, main)` nunca se encola dos veces aunque vuelva a caer.
-    """
-    def cambio(pedidos):
-        cambiadas = []
-        for p in pedidos:
-            if p.get("id") != pedido_id or p.get("reencolado_main_sha") == main_sha:
-                continue
-            p.update(estado="encolado", encolado_ts=time.time(), encolado=_ahora_iso(),
-                     reencolado_de=p.get("id"), reencolado=True,
-                     reencolado_main_sha=main_sha, fin=None)
-            p.pop("espera_main_sha", None)
-            p.pop("espera_tests", None)
-            cambiadas.append(p.get("id"))
-        return cambiadas
-    return actualizar(gestion, cambio)
-
-
 linea_estado = gate_estado.linea_estado  # GATE-ESTADO-UNA-LINEA: el formateador vive en dw.gate_estado
 
 

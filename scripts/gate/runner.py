@@ -137,7 +137,8 @@ def _selectores(project: str, tests: list[str]) -> list[str]:
 
     El JUnit nombra los tests relativos a la raíz de `tests_glob`
     (`integration.gate.test_x.Clase > test_y`); la plantilla `rojo` corre desde
-    la raíz del repo, donde ese nombre no importa y carga un `_FailedTest`.
+    la raíz del repo, donde ese nombre no importa y el cargador devuelve un
+    test de importación fallida.
     El prefijo sale del glob declarado, no de un literal de lenguaje.
     """
     raiz = _contrato.tests_glob(project).split(",")[0].strip()

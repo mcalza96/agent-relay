@@ -244,6 +244,31 @@ def reencolar_espera(gestion: str, *, main_sha: str | None = None) -> list:
     return gate_cola.actualizar(gestion, cambio)
 
 
+def reencolar_rojo_de_base(gestion, pedido_id, main_sha, tests):
+    """MERGE-ROJO-DE-BASE: main avanzó desde la base; el pedido vuelve a la cola.
+
+    `reencolado_main_sha` es el candado de un reintento por main nuevo: el
+    mismo `(pr, head, main)` nunca se encola dos veces aunque vuelva a caer.
+    La decisión vive junto a la atribución; la cola solo expone `actualizar`.
+    """
+    import time
+    import gate_cola
+    def cambio(pedidos):
+        cambiadas = []
+        for p in pedidos:
+            if p.get("id") != pedido_id or p.get("reencolado_main_sha") == main_sha:
+                continue
+            p.update(estado="encolado", encolado_ts=time.time(),
+                     encolado=datetime.now().astimezone().isoformat(timespec="seconds"),
+                     reencolado_de=p.get("id"), reencolado=True,
+                     reencolado_main_sha=main_sha, fin=None)
+            p.pop("espera_main_sha", None)
+            p.pop("espera_tests", None)
+            cambiadas.append(p.get("id"))
+        return cambiadas
+    return gate_cola.actualizar(gestion, cambio)
+
+
 def _atribuir_merge(pedido: dict, detalle: str | None) -> tuple:
     """(veredicto, razón, tests, base): atribuye el rojo sobre la base del gate.
 
@@ -295,7 +320,7 @@ def alarma_merge_rojo(root: str, pedido: dict, estado: str, detalle: str | None)
                     pass
             avanzado = actual != main
             if avanzado:
-                gate_cola.reencolar_rojo_de_base(gest, datos.get("id"), actual, tests)
+                reencolar_rojo_de_base(gest, datos.get("id"), actual, tests)
             else:
                 gate_cola.poner_en_espera(gest, datos.get("id"), main, tests)
             cola = ("main avanzó y la PR vuelve a la cola" if avanzado
