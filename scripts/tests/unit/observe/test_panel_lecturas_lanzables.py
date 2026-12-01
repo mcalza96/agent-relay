@@ -1,8 +1,11 @@
 """PANEL-RAPIDO-LANZABLES: el memo del refresco llega hasta `lanzables`.
 
-Con N pedidos y 2 gestiones, un refresco abre `gh pr list` una vez, los recibos
-y el STATUS O(1) veces y evalúa `lanzables` una sola vez por gestión. Sin el
-memo explícito cada ámbito vuelve a consultar la forja y cada `estado` relee
+Con N pedidos y 2 gestiones, la evaluación abre `gh pr list` una vez, los
+recibos y el STATUS O(1) veces y corre `lanzables` una sola vez por gestión.
+Tras PANEL-LIVIANO el refresco del panel ya no llama a `lanzables`: el memo lo
+abre este test y se lo reparte a `cola_tickets.vista`, que es el adapter que
+sí invoca al lanzador con el memo y el STATUS ya leídos por él. Sin el memo
+explícito cada ámbito vuelve a consultar la forja y cada `estado` relee
 recibos: el test es rojo en main. Sin sesión ni capturas: todo con dobles.
 """
 import datetime
@@ -19,12 +22,12 @@ from unittest import mock
 
 import tests  # noqa: F401 — aísla el candado global y el turno de suite
 import cierra_trailer  # noqa: E402
+import cola_tickets  # noqa: E402
 import gate_cola  # noqa: E402
 import inbox  # noqa: E402
 import lanzables  # noqa: E402
 import pr_watch  # noqa: E402
 import proyectos  # noqa: E402
-import pulso  # noqa: E402
 from dw import estado as motor  # noqa: E402
 
 N = 12
@@ -89,6 +92,19 @@ class LecturasLanzablesTest(unittest.TestCase):
             json.dump({"linea": "linea-0", "rama": "pm/linea-0", "pm": "PM-a",
                        "project": self.proyecto, "base": BASE}, f)
 
+    def vista_con_memo(self):
+        """La ruta que sigue evaluando `lanzables` con el memo del refresco.
+
+        `pulse.foto` ya no abre STATUS ni consulta la forja (PANEL-LIVIANO):
+        el memo lo abre aquí y se lo reparte a `cola_tickets.vista`, que sí
+        invoca al lanzador. El `filas_status` va ya leído por ese mismo memo,
+        igual que lo hacía `pulse._carga` antes del corte de la columna L/E.
+        """
+        memo = motor.MemoLectura(self.gestion)
+        return cola_tickets.vista(
+            self.gestion, AHORA,
+            filas_status=memo.filas_status(self.gestion), lector=memo)
+
     def tomar_foto(self):
         conteos = Counter()
         eval_sin, eval_con, diffs = Counter(), Counter(), Counter()
@@ -149,9 +165,12 @@ class LecturasLanzablesTest(unittest.TestCase):
         with ExitStack() as pila:
             for parche in parches:
                 pila.enter_context(parche)
-            foto = pulso.foto(self.gestion, ahora=AHORA)
+            foto = self.vista_con_memo()
         self.foto = foto
-        self.assertEqual(foto["esquema"], 1)
+        # Antes: `foto["esquema"] == 1` de `pulse.foto`. El corte de
+        # PANEL-LIVIANO movió la evaluación a `cola_tickets.vista`, que devuelve
+        # la celda; la misma foto controlada da 0 listos / 3 esperando.
+        self.assertEqual(foto["celda"], "0/3", foto)
         return {
             "recibos": conteos["recibos"],
             "gate_cola": conteos["gate_cola"],
@@ -210,8 +229,8 @@ class LecturasLanzablesTest(unittest.TestCase):
         with ExitStack() as pila:
             for parche in parches:
                 pila.enter_context(parche)
-            pulso.foto(self.gestion, ahora=AHORA)
-            pulso.foto(self.gestion, ahora=AHORA)
+            self.vista_con_memo()
+            self.vista_con_memo()
         self.assertEqual(len(pares), N, dict(pares))
         self.assertTrue(all(n == 1 for n in pares.values()), dict(pares))
 
