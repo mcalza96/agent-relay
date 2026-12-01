@@ -33,6 +33,7 @@ motor = true
 [topes]
 barrido_intervalo_s = 120
 kick_intervalo_s = 300
+vigia_intervalo_s = 5  # dueño 2026-11-30: con #909 cada muestra cuesta ~0,5 s
 
 [roles.po]
 harness = "codex"
