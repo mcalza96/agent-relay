@@ -57,7 +57,7 @@ class LineaDerivadaTest(unittest.TestCase):
         """Devuelve (líneas abiertas, filas) para un head dentro/fuera de main."""
         cabeza = "a" * 40 if en_main else None
         # Tras R6 el predicado tiene dos despachos: `_lineas_abiertas` lo resuelve
-        # en `opportunities`; el memo de `worktree.state_store` que usa `lanzables` lo resuelve
+        # en `opportunities`; el memo de `dw.estado` que usa `lanzables` lo resuelve
         # en la fachada `inbox`. El mismo head debe morder en los dos.
         with patch.object(opportunities, "_linea_en_main", return_value=cabeza), \
              patch.object(inbox, "_linea_en_main", return_value=cabeza), \

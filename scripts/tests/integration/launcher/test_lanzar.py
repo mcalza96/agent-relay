@@ -51,7 +51,7 @@ class LanzarTest(unittest.TestCase):
         self.addCleanup(self.env.stop)
         # CUPO-DESDE-FIXTURE: el adapter opencode resuelve su DB al cargarse. Fijarla
         # en el cargador (un solo punto) hace que todo conteo de cupo —lanzar, tick,
-        # worktree.state_store— lea la base aislada del fixture, nunca la DB real de la máquina
+        # dw.estado— lea la base aislada del fixture, nunca la DB real de la máquina
         # aunque el ambiente traiga OPENCODE_DB de otro proyecto.
         real_cargar = harness.cargar
 

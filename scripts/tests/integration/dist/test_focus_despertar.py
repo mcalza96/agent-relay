@@ -21,7 +21,7 @@ import gate.locks as candados  # noqa: E402
 import wakeup.wake as despertar  # noqa: E402
 import harness as puerto  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
-import dist.install as install  # noqa: E402
+import install  # noqa: E402
 import wakeup.sessions as pm_sessions  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402

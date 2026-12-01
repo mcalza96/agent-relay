@@ -19,7 +19,7 @@ import sweep.machine_sweep as barrido_maquina  # noqa: E402
 import core.consumer as consumidor  # noqa: E402
 import messaging.state_notices as estado_avisos  # noqa: E402
 import core.config as gestion  # noqa: E402
-import dist.install as install  # noqa: E402
+import install  # noqa: E402
 import core.projects as proyectos  # noqa: E402
 import cli.relay as relay  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402

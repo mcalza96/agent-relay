@@ -29,7 +29,7 @@ RAIZ = SCRIPTS.parent
 
 import dist.build as build  # noqa: E402
 import core.config as gestion  # noqa: E402
-import dist.install as install  # noqa: E402
+import install  # noqa: E402
 import cli.relay as relay  # noqa: E402
 import cli.wake as wake  # noqa: E402
 from worktree_fixture import lento  # noqa: E402

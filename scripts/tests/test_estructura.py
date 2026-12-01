@@ -233,17 +233,20 @@ def _importadores_de_retirados(raiz: Path, retirados: set[str]) -> list[str]:
             for nodo in ast.walk(arbol):
                 if isinstance(nodo, ast.Import):
                     for alias in nodo.names:
-                        if alias.name in retirados:
+                        # `install` sigue siendo nombre vivo (relay install):
+                        # cambió de ruta, no de identidad.
+                        if alias.name in retirados and alias.name not in vivos:
                             vistos.append(
                                 f"{ruta.relative_to(raiz)}:{nodo.lineno} {alias.name}")
                 elif isinstance(nodo, ast.ImportFrom) and nodo.level == 0 \
                         and nodo.module:
-                    if nodo.module in retirados:
+                    if nodo.module in retirados and nodo.module not in vivos:
                         vistos.append(
                             f"{ruta.relative_to(raiz)}:{nodo.lineno} {nodo.module}")
                     elif nodo.module == "dw":
                         for alias in nodo.names:
-                            if "dw." + alias.name in retirados:
+                            if "dw." + alias.name in retirados \
+                                    and alias.name not in vivos:
                                 vistos.append(
                                     f"{ruta.relative_to(raiz)}:{nodo.lineno} dw.{alias.name}")
                 elif isinstance(nodo, ast.Call) and nodo.args:
@@ -290,7 +293,7 @@ def _chequear_movimientos(scripts: Path) -> None:
             f"{paquete}: paquete a medio mover; movidas {movidas}, esperadas {claves}")
         for clave in claves:
             puente = _vieja(scripts, clave)
-            if clave in LAUNCHERS:
+            if clave == "relay":
                 assert puente.is_file() and es_puente(puente.read_text(encoding="utf-8")), (
                     f"{puente}: entrada fija sin puente")
             else:
@@ -310,8 +313,8 @@ class RaizCerrada(unittest.TestCase):
         actuales = {p.stem for p in SCRIPTS.glob("*.py")}
         self.assertLessEqual(actuales, permitidos)
         # ESTRUCTURA-ENTRADA-UNICA: solo `relay.py` vive en la raíz. Los otros
-        # nombres de ENTRADAS son stubs que install escribe en proyectos ajenos.
-        self.assertLessEqual(set(LAUNCHERS), actuales)
+        # nombres vivos son subcomandos o stubs de proyectos ajenos.
+        self.assertLessEqual({"relay"}, actuales)
 
 
 class NombresEnIngles(unittest.TestCase):

@@ -21,7 +21,7 @@ import core.consumer as consumidor  # noqa: E402
 import gate.drain as drenaje_fondo  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
 import harness  # noqa: E402
-import dist.install as install  # noqa: E402
+import install  # noqa: E402
 from core import installation  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
 import sweep.skill_sync as skill_al_dia  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402

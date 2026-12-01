@@ -36,7 +36,7 @@ AQUI = Path(__file__).resolve().parents[2]
 SCRIPTS = AQUI.parent
 
 import dist.build as build  # noqa: E402
-import dist.install as install  # noqa: E402
+import install  # noqa: E402
 import cli.relay as relay  # noqa: E402
 
 # Candado global: mira toda la suite o todo el árbol; el gate incremental lo corre siempre.

@@ -2,7 +2,7 @@
 """Head movido durante el gate: `verificar_head` deja fila `reemplazado` y corta.
 
 MAIN-ROJO-UNA-REGLA: aquí ya no vive ninguna caché de rojos; el rojo por árbol sale
-del libro (`worktree/evidence.py`).
+del libro (`dw/evidencia.py`).
 """
 from __future__ import annotations
 

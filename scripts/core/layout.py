@@ -28,8 +28,9 @@ LAYERS: dict[str, int] = {
 }
 
 # ESTRUCTURA-ENTRADA-UNICA: `relay.py` es el único `.py` en la raíz de `scripts/`.
-# `install` dejó de ser entrada fija: es el subcomando `relay install`.
-LAUNCHERS: tuple[str, ...] = ("relay",)
+# `install` sigue siendo un nombre vivo (`relay install`) pero ya no tiene
+# archivo en la raíz: su fuente es `dist/install.py`.
+LAUNCHERS: tuple[str, ...] = ("relay", "install")
 
 # Los cuatro nombres siguen siendo los stubs que `install` escribe en los
 # proyectos de usuario (la skill instalada se actualiza aparte, tras el merge).

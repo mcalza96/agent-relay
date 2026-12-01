@@ -41,7 +41,7 @@ class _Puerto:
 
     def activas(self, root, entries):
         # El harness sigue contando el pedido como activo: la muerte al nacer la
-        # decide el punto único (`worktree.state_store`), no la ausencia en esta lista.
+        # decide el punto único (`dw.estado`), no la ausencia en esta lista.
         return list(entries)
 
 

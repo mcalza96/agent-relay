@@ -111,6 +111,12 @@ import sys as _sys
 _sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 _sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+# ESTRUCTURA-ENTRADA-UNICA: `install.py` ya no está en la raíz de scripts/. Los
+# tests que lo importaban por su nombre viejo siguen alcanzando la implementación
+# con un solo alias aquí (punto único), sin tocar cada archivo de test.
+import importlib as _importlib
+_sys.modules.setdefault("install", _importlib.import_module("dist.install"))
+
 
 def _limpiar() -> None:
     os.environ.pop(_gestion.TEST_REPO_ENV, None)

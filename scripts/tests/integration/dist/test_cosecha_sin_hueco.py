@@ -22,7 +22,7 @@ from pathlib import Path
 from unittest import mock
 
 import gate.queue as gate_cola  # noqa: E402
-import dist.install as install  # noqa: E402
+import install  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
 from integracion import integracion  # noqa: E402
 from unit.gate.test_gate_cola import ColaBase  # noqa: E402

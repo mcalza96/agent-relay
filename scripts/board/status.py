@@ -14,7 +14,7 @@ mismo `commitear`. `sincronizar` es el único escritor de los derivados: lo
 llama el fondo en cada vuelta, sobre el mismo recorrido de `migrar`.
 
 `pending`, `in progress`, `reported` y `closed` los decide `estado_derivado`
-con los recibos y la vida que `worktree.state_store` deriva para los cinco lectores; el
+con los recibos y la vida que `dw.estado` deriva para los cinco lectores; el
 fondo los escribe con `sincronizar`, y `check`/`lanzables` leen la celda.
 A mano quedan `deferred`, `dropped` (con nota) y `returned`: caduca con pedido
 posterior o entrega en main; `dw.revision` la deriva. También las notas de la celda.

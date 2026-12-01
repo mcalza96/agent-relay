@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import dist.install as install  # noqa: E402
+import install  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import init_desde_plantilla, lento  # noqa: E402
 

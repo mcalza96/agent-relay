@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 RAIZ = Path(__file__).resolve().parents[4]
-import dist.install as install  # noqa: E402
+import install  # noqa: E402
 from core import receipt_contract as contrato  # noqa: E402
 import core.config as gestion  # noqa: E402
 
