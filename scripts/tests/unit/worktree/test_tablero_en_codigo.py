@@ -401,7 +401,11 @@ class RegistrarPrReportedTest(RegistrarPrMixin, unittest.TestCase):
         texto = " ".join(p.read_text(encoding="utf-8")
                          for p in Path(self.root).glob("*.md"))
         self.assertIn("prefirma: ok", texto)
-        self.assertIn("merge-tree: ok", texto)
+        # Reemplazo nombrado (M-92207) de `self.assertIn("merge-tree: ok", texto)`:
+        # el detalle va al recibo del pedido; el buzón lleva solo la marca compacta.
+        recibo = json.loads(dw_nucleo.receipt(self.root, PEDIDO).read_text(encoding="utf-8"))
+        self.assertIn("merge-tree: ok", " | ".join(recibo["prefirma"]["detalles"]))
+        self.assertNotIn("merge-tree: ok", texto)
         self.assertTrue(self.estado().startswith("pending "), self.estado())
 
 

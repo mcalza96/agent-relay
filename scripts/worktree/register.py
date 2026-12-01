@@ -110,6 +110,23 @@ def _encargo_candados(entry: dict, data: dict, borrados: list) -> str:
             f"pide la autorización con: {comando}")
 
 
+def _prefirma_en_recibo(root: str, entry: dict, prefirma: dict) -> None:
+    """M-92207: detalles y texto de avisos van al recibo del pedido, nunca al buzón.
+
+    MOTOR-RECIBO-UNICO: `transicionar` es el único escritor del recibo; se pasa
+    por él sin cambiar el estado (`a=None`). Sin recibo abierto no se inventa
+    uno: no hay pedido al que adjuntar.
+    """
+    registro = {"detalles": list(prefirma.get("detalles", [])),
+                "avisos": list(prefirma.get("avisos", []))}
+    if not registro["detalles"] and not registro["avisos"]:
+        return
+    ruta = receipt(root, entry["id"])
+    if not ruta.is_file():
+        return
+    transicionar(root, entry["id"], None, prefirma=registro)
+
+
 def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     """El aviso «PR listo» lo emite registrar-pr, no el PM a mano (dueño 2026-11-13).
     TECNICA-DIRECTA (dueño 2026-11-23): `[encargo]` a los buzones de `politica`
@@ -131,6 +148,7 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     # PREFIRMA-MECANICA: la decides el código, antes de escribir a cualquier buzón.
     from dw import aprobaciones
     prefirma = aprobaciones.prefirma_de_pr(root, entry, data)
+    _prefirma_en_recibo(root, entry, prefirma)
     if prefirma["devoluciones"]:
         return ruteo.devolucion_prefirma(root, entry, data, prefirma)
     reporte = _reporte(entry)
@@ -158,12 +176,16 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     for firma in firmas:
         por_buzon.setdefault(buzones[firma], []).append(firma)
     mid = None
+    # M-92207: el largo de la marca compacta se suma al margen para que el aviso
+    # entero (cuerpo + etiqueta + marca + prefirma) siga cabiendo en 300.
+    marca_prefirma = ruteo.marca_prefirma(prefirma)
+    extra = len(" · ") + len(marca_prefirma) if marca_prefirma else 0
     for buzon, pedidas in por_buzon.items():
         etiqueta, marca = "[encargo] ", " {clase:firma}"  # la marca la agrega ruteo.enviar
         cuerpo = linea_aviso_pr(
             entry, data, firmas=pedidas, reporte=reporte, decisiones=decisiones,
-            atrasada=None, token=token, alcance=alcance, margen=len(etiqueta) + len(marca),
-            candados=parte_candados)
+            atrasada=None, token=token, alcance=alcance,
+            margen=len(etiqueta) + len(marca) + extra, candados=parte_candados)
         enviado = ruteo.enviar(root, "firma", "registrar-pr",
                                etiqueta + ruteo.texto_con_prefirma(cuerpo, prefirma),
                                ticket=entry["id"], pr=data["pr"], pm=buzon,

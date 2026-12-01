@@ -124,6 +124,12 @@ class PrefirmaBase(unittest.TestCase):
         self.assertFalse(any("{clase:firma}" in m.text for m in self.filas("PO")),
                          "la PR llegó al PO con clase firma")
 
+    def prefirma_del_recibo(self):
+        """M-92207: los detalles y avisos se leen del recibo, no del buzón."""
+        recibo = json.loads(dw_nucleo.receipt(self.root, self.entry["id"]).read_text(encoding="utf-8"))
+        self.assertIn("prefirma", recibo, "el recibo no trae la prefirma")
+        return recibo["prefirma"]
+
 
 @integracion
 @lento('git real: repos temporales con los diffs de #896, #904 y #900')
@@ -135,10 +141,13 @@ class Chequeos(PrefirmaBase):
         self.avisar(base, head)
         texto = self.texto_po()
         self.assertIn("prefirma: ok", texto)
+        self.assertLessEqual(len(texto), 300)
+        detalles = " | ".join(self.prefirma_del_recibo()["detalles"])
         for linea in ("merge-tree: limpio", "candados: 0 asserts borrados",
                       "privados: 0 accesos nuevos entre módulos",
                       "frontera: 0 filas nuevas"):
-            self.assertIn(linea, texto)
+            self.assertIn(linea, detalles)
+            self.assertNotIn(linea, texto)
         self.assertIn("{clase:firma}", texto)
         self.sin_bloqueo()
 
@@ -183,8 +192,14 @@ class Chequeos(PrefirmaBase):
             {"scripts/tests/test_x.py": "class T:\n    def test_a(self):\n        pass\n"})
         self.avisar(base, head)
         texto = self.texto_po()
-        self.assertIn("asserts borrados", texto)
-        self.assertIn("self.assertEqual(1, 1)", texto)
+        prefirma = self.prefirma_del_recibo()
+        self.assertIn(f"prefirma: ok, {len(prefirma['avisos'])} avisos", texto)
+        self.assertLessEqual(len(texto), 300)
+        avisos = " | ".join(prefirma["avisos"])
+        self.assertIn("asserts borrados", avisos)
+        self.assertIn("self.assertEqual(1, 1)", avisos)
+        self.assertNotIn("asserts borrados", texto)
+        self.assertNotIn("self.assertEqual(1, 1)", texto)
         self.sin_bloqueo()
 
     def test_07_compactacion_real_de_896_devuelve(self):
@@ -240,8 +255,13 @@ class Chequeos(PrefirmaBase):
             commits=[Q900])
         self.avisar(base, head)
         texto = self.texto_po()
-        self.assertIn("prefirma: candado modificado", texto)
-        self.assertIn("permitidos", texto)
+        prefirma = self.prefirma_del_recibo()
+        self.assertIn(f"prefirma: ok, {len(prefirma['avisos'])} avisos", texto)
+        self.assertLessEqual(len(texto), 300)
+        avisos = " | ".join(prefirma["avisos"])
+        self.assertIn("prefirma: candado modificado", avisos)
+        self.assertIn("permitidos", avisos)
+        self.assertNotIn("permitidos", texto)
         self.sin_bloqueo()
 
     def test_12_siete_chequeos_en_menos_de_tres_segundos(self):
@@ -257,14 +277,18 @@ class Chequeos(PrefirmaBase):
         print(f"PREFIRMA-MECANICA: 500 líneas, siete chequeos, {elapsed:.3f}s medidos")
         texto = self.texto_po()
         self.assertIn("prefirma: ok", texto)
+        self.assertLessEqual(len(texto), 300)
         # Proxy determinista del trabajo hecho (el reloj solo se informa): los
-        # siete chequeos recorren el diff de 500 líneas sin hallazgos.
+        # siete chequeos recorren el diff de 500 líneas sin hallazgos y dejan
+        # las siete líneas en el recibo, nunca en el buzón (M-92207).
+        detalles = " | ".join(self.prefirma_del_recibo()["detalles"])
         for linea in ("merge-tree: limpio", "candados: 0 asserts borrados",
                       "privados: 0 accesos nuevos entre módulos",
                       "frontera: 0 filas nuevas", "compactación: 0 funciones compactadas",
                       "documentación: 0 archivos con borrado para caber",
                       "candado modificado: 0 asserts cambiados"):
-            self.assertIn(linea, texto)
+            self.assertIn(linea, detalles)
+            self.assertNotIn(linea, texto)
         self.sin_bloqueo()
 
 

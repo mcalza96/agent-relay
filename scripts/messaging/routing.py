@@ -255,20 +255,30 @@ def hecho_merge(pr: int, head: str, desenlace: str) -> dict:
     return {"hecho": "merge", "objeto": f"PR {pr}", "head": f"{head} · {desenlace}"}
 
 
+def marca_prefirma(resultado: dict) -> str | None:
+    """M-92207: la ÚNICA marca que cabe en el buzón; detalles y avisos van al recibo.
+
+    `marca_prefirma` es la única fuente de la longitud: `register.py` la suma al
+    `margen` de `linea_aviso_pr` y aquí se anexa, sin tocar el tope de 300.
+    """
+    if not (resultado.get("detalles") or resultado.get("avisos")
+            or resultado.get("devoluciones")):
+        return None  # sin repo real no hay chequeo: no se añade un «ok» vacío
+    n = len(resultado.get("avisos", []))
+    return f"prefirma: ok, {n} avisos" if n else "prefirma: ok"
+
+
 def texto_con_prefirma(texto: str, resultado: dict) -> str:
-    """Anexa «prefirma: ok», una línea por chequeo y los avisos que no devuelven.
+    """Anexa solo la marca compacta: nunca detalles ni texto de avisos (M-92207).
 
     Un solo renglón: el buzón es una tabla de una fila por mensaje y los saltos
     de línea romperían su lectura. El separador ` · ` mantiene legible el aviso.
     """
-    detalles = list(resultado.get("detalles", []))
-    avisos = list(resultado.get("avisos", []))
-    if not detalles and not avisos and not resultado.get("devoluciones"):
-        return texto  # sin repo real no hay chequeo: no se añade un «ok» vacío
+    marca = marca_prefirma(resultado)
+    if not marca:
+        return texto
     partes = [texto.strip()] if texto and texto.strip() else []
-    partes.append("prefirma: ok")
-    partes.extend(detalles)
-    partes.extend(avisos)
+    partes.append(marca)
     return " · ".join(partes)
 
 
