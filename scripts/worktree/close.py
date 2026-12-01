@@ -1,6 +1,5 @@
 """Cierre, merge, rebase y descarte de pedidos."""
 from __future__ import annotations
-
 from core import main as refmain
 from core import receipt_contract
 from pathlib import Path
@@ -26,7 +25,8 @@ from worktree.lines import _borrar_rama_remota, line_requests, _line_path, rever
 from worktree.state import LANZAR_DIR, SOLO_LECTURA, CheckoutConCambios, _ancestor, _binding, cabeza_o_huerfano, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _integrated, _location, _manual, _retirar_worktree, _traer_main, close_command, git, lane, marker_coincide, metadata, receipt
 from worktree import state as _nucleo
 from core import receipt_contract as _contrato
-from dw import fila_merge as fila_merge; from worktree import merged_pr as pr_mergeada
+from dw import fila_merge as fila_merge
+from worktree import merged_pr as pr_mergeada
 from dw.fila_merge import _fusion_temporal  # FILA-MERGE-ARBOL-EXACTO: vive en la fila; gate lo pide aquí
 from worktree.register import _exigir_frontera, _pedido_de_pr, _pedidos_de_pr, _preview_pr
 from worktree.transition import escribir_estado, transicionar
@@ -729,8 +729,7 @@ _RECHAZOS_MERGE = (("sin-gate", "sin-gate"), ("candados", "candados"),
 
 def _rechazo_merge(exc: BaseException, entry, data, pr, head, root) -> None:
     """Fila `mergear`/`rechazo`; resuelve el proyecto sin `entry` (línea y sin pedido)."""
-    detalle = str(exc); motivo = next((c for c, p in _RECHAZOS_MERGE if re.search(p, detalle, re.I)), "error")
-    proyecto = (entry or {}).get("project") or (data or {}).get("project")
+    detalle = str(exc); motivo = next((c for c, p in _RECHAZOS_MERGE if re.search(p, detalle, re.I)), "error"); proyecto = (entry or {}).get("project") or (data or {}).get("project")
     if not proyecto:  # recibo del pedido de la PR: el mismo dato que usa `_mergear_linea`
         proyecto = next((p for i in _pedidos_de_pr(root, pr) if (p := json.loads(receipt(root, i).read_text()).get("project"))), None)
     if not proyecto: import core.projects as proyectos; proyecto = next((r for r, d in proyectos.leer().items() if d.get("gestion") and os.path.realpath(d["gestion"]) == os.path.realpath(os.path.dirname(os.path.abspath(root)))), None)

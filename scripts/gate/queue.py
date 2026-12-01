@@ -10,7 +10,9 @@ import contextlib
 import fcntl
 import fnmatch
 import core.config as _g
-from dw import evidencia as evidencia; from gate import gate_status as gate_estado; from worktree import state as nucleo
+from dw import evidencia as evidencia
+from gate import gate_status as gate_estado
+from worktree import state as nucleo
 from worktree.transition import transicionar
 from core import installation
 import json
@@ -46,13 +48,10 @@ SIN_VEREDICTO = "sin veredicto"  # el hijo murió sin dejar veredicto: fallo de 
 # Estados con trabajo pendiente o en curso; el resto es terminal.
 # VIVOS se reexporta desde core.records (CORTE-CAPAS-BOARD).
 REEMPLAZADO = "reemplazado"  # GATE-COLA-REEMPLAZO: una entrega más nueva tomó el lugar
-
-
 def _sesiones(gestion: str) -> str:
     base = os.path.join(gestion, ".sesiones")
     os.makedirs(base, exist_ok=True)
     return base
-
 
 def _ahora_iso() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
@@ -103,8 +102,7 @@ def encolar(project: str, *, sha: str, tipo: str, ticket: str | None = None,
     if carga.get("root"): abs_root = _g.buzon(carga["root"]); carga["root"] = carga["root"] if os.path.isabs(carga["root"]) else abs_root
     if tipo not in TIPOS:
         raise ValueError(f"tipo de gate desconocido: {tipo!r}")
-    gest = _g.raiz_gestion(project)
-    nombre = os.path.basename(os.path.abspath(project))
+    gest = _g.raiz_gestion(project); nombre = os.path.basename(os.path.abspath(project))
     with _bloqueo(gest):
         pedidos = _leer(gest)
         from worktree import approvals as aprobaciones
@@ -397,7 +395,8 @@ def continuar_merge(pedido: dict) -> dict:
     aviso ocurren aqui, en el mismo punto. El `.merge.lock` de mergear
     serializa con los merges en vivo (TECNICA-DIRECTA).
     """
-    from worktree import close as dw_cierre; from worktree import merged_pr as pr_mergeada
+    from worktree import close as dw_cierre
+    from worktree import merged_pr as pr_mergeada
     from worktree.state import _entry
     from worktree.register import _pedidos_de_pr
     root = pedido["root"]

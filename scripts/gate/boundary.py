@@ -27,7 +27,9 @@ from pathlib import Path
 # en sys.path (igual que hace relay.py). La tabla única está en ese árbol.
 sys.path.insert(0, str(_paths.SCRIPTS))
 from core.layout import LAYERS, MODULES  # tabla única (ESTRUCTURA-BASE)
-from core import receipt_contract as contrato; from gate import failures as fallos  # lector único de tiempos y contrato del gate
+# lector único de tiempos y contrato del gate
+from core import receipt_contract as contrato
+from gate import failures as fallos
 
 TOPE_NUCLEO = 1000
 TOPE_ADAPTER = 600
