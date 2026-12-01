@@ -24,6 +24,7 @@ from dw.nucleo import git
 MARGEN_TOPE = 50
 TOPE_NUCLEO = 1000
 _PRIVADO = re.compile(r"\b([a-z_]\w*)\._[a-z]\w*")
+_IMPORT_PRIVADO = re.compile(r"\bfrom\s+[\w.]+\s+import\s+([^#\n]+)")
 _ARCHIVOS_FRONTERA = ("scripts/capas.txt", "scripts/frontera.txt")
 
 
@@ -104,6 +105,22 @@ def _accesos_privados(project: str, base: str, head: str, archivos: dict) -> lis
                 if destino is None or destino == ruta:
                     continue
                 hallados.append(f"{ruta}: {m.group(0)} (módulo {alias[nombre]} ajeno)")
+            if es_test(project, ruta):
+                continue  # un test puede importar privados ajenos para probarlos
+            for m in _IMPORT_PRIVADO.finditer(linea):
+                for nombre in m.group(1).split(","):
+                    privado = nombre.strip().strip("() ")
+                    if not privado.startswith("_") or privado not in alias:
+                        continue
+                    resuelto = alias[privado]
+                    if "." not in resuelto:
+                        continue
+                    modulo = resuelto.rsplit(".", 1)[0]
+                    destino = _ruta_modulo(modulo)
+                    if destino is None or destino == ruta:
+                        continue
+                    hallados.append(
+                        f"{ruta}: from {modulo} import {privado} (módulo {modulo} ajeno)")
     return list(dict.fromkeys(hallados))
 
 
@@ -116,23 +133,36 @@ def _filas_frontera(archivos: dict) -> list[str]:
     return hallados
 
 
-def _sentencias_por_linea(arbol: ast.AST) -> tuple[dict, dict]:
-    """(funciones por nombre, máximo de sentencias en una línea física)."""
-    funciones = {}
+def _sentencias_por_linea(arbol: ast.AST) -> dict:
+    """(ámbito por nombre, máximo de sentencias en una línea física).
+
+    La compactación también ocurre a nivel de módulo o de clase, no solo
+    dentro de un `def`.
+    """
+    def max_por_linea(ambito, bajar):
+        conteo = Counter()
+        pendientes = list(ast.iter_child_nodes(ambito))
+        while pendientes:
+            hijo = pendientes.pop()
+            es_ambito = isinstance(hijo, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            if es_ambito and not bajar:
+                continue  # los cuerpos ajenos no cuentan para este ámbito
+            if isinstance(hijo, ast.stmt) and not es_ambito:
+                linea = getattr(hijo, "lineno", None)
+                if linea is not None:
+                    conteo[linea] += 1
+            pendientes.extend(ast.iter_child_nodes(hijo))
+        return max(conteo.values(), default=0)
+
+    ambitos = {}
     for nodo in ast.walk(arbol):
-        if not isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        por_linea = Counter()
-        for hijo in ast.walk(nodo):
-            if hijo is nodo or not isinstance(hijo, ast.stmt):
-                continue
-            if isinstance(hijo, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                continue
-            linea = getattr(hijo, "lineno", None)
-            if linea is not None:
-                por_linea[linea] += 1
-        funciones[nodo.name] = max(por_linea.values(), default=0)
-    return funciones
+        if isinstance(nodo, ast.Module):
+            ambitos["<modulo>"] = max_por_linea(nodo, bajar=False)
+        elif isinstance(nodo, ast.ClassDef):
+            ambitos[nodo.name] = max_por_linea(nodo, bajar=False)
+        elif isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            ambitos[nodo.name] = max_por_linea(nodo, bajar=True)
+    return ambitos
 
 
 def _deuda_r5(project: str, head: str) -> dict:

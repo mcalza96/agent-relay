@@ -304,6 +304,43 @@ class Chequeos(PrefirmaBase):
             self.assertNotIn(linea, texto)
         self.sin_bloqueo()
 
+    def test_13_from_import_privado_entre_modulos_devuelve(self):
+        """PREFIRMA-HUECOS (b): `from m import _x` también es acceso ajeno."""
+        base, head = self.preparar(
+            {"scripts/foo.py": "VALOR = 1\n"},
+            {"scripts/foo.py": "from ruteo import " + "_leer_hechos\n\n"
+             "VALOR = _leer_hechos\n"})
+        self.avisar(base, head)
+        bloqueo = self.con_bloqueo()
+        self.assertIn("accesos privados", bloqueo)
+        self.assertIn("_leer_hechos", bloqueo)
+        self.sin_aviso_firma_al_po()
+
+    def test_14_from_import_privado_mismo_modulo_o_test_no_cuenta(self):
+        """PREFIRMA-HUECOS (b): el propio módulo y los tests quedan fuera."""
+        base, head = self.preparar(
+            {"scripts/messaging/routing.py": "VALOR = 1\n",
+             "scripts/tests/test_x.py": "VALOR = 1\n"},
+            {"scripts/messaging/routing.py": "from ruteo import " + "_leer_hechos\n",
+             "scripts/tests/test_x.py":
+                 "from ruteo import " + "_leer_hechos\n"})
+        self.avisar(base, head)
+        self.assertIn("prefirma: ok", self.texto_po())
+        self.sin_bloqueo()
+
+    def test_15_compactacion_de_sentencias_a_nivel_de_modulo_devuelve(self):
+        """PREFIRMA-HUECOS (c): dos sentencias en una línea fuera de funciones."""
+        ruta = "scripts/modulo.py"
+        frontera = f"R5 {ruta}:20  # REFACTOR-NO-CRECE\n"
+        base, head = self.preparar(
+            {ruta: "x = 1\ny = 2\n", "scripts/frontera.txt": frontera},
+            {ruta: "x = 1; y = 2\n", "scripts/frontera.txt": frontera})
+        self.avisar(base, head)
+        bloqueo = self.con_bloqueo()
+        self.assertIn("compactación", bloqueo)
+        self.assertIn("<modulo>", bloqueo)
+        self.sin_aviso_firma_al_po()
+
 
 if __name__ == "__main__":
     unittest.main()
