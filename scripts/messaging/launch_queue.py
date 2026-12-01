@@ -80,11 +80,16 @@ def pedido_abierto(root: str, ticket: str, *, retry: bool = False,
 
     La cola sigue siendo del writer de `inbox`; el estado de cada candidato lo
     deriva `dw.estado`, igual que los otros lectores. `--retry` ignora un recibo
-    no final, como siempre. `registros` es la lectura ya hecha del log.
+    no final y un `.json.blocked` (el predecesor ya se quitó), pero un `.json` o
+    `.json.claim` vivo sigue frenando. `registros` es la lectura ya hecha del log.
     """
     from dw import estado as motor  # perezoso: dw.estado no importa inbox al cargar
     qdir = queue_dir(root)
-    for patron in ("*.json", "*.json.claim", "*.json.blocked"):
+    # RETRY-BLOQUEADO: el sufijo se filtra antes de derivar; el motor no necesita
+    # una rama nueva en `estado`/`abierto` para distinguir por qué se reintentó.
+    patrones = ("*.json", "*.json.claim") if retry else (
+        "*.json", "*.json.claim", "*.json.blocked")
+    for patron in patrones:
         for p in sorted(glob.glob(os.path.join(qdir, patron))):
             try:
                 with open(p, encoding="utf-8") as f:
@@ -102,6 +107,46 @@ def pedido_abierto(root: str, ticket: str, *, retry: bool = False,
         if motor.abierto(motor.estado(root, e), retry=retry):
             return pid
     return None
+
+
+def _bloqueados_de(root: str, ticket: str) -> list[str]:
+    """Ids de los `.json.blocked` del ticket, leídos bajo el candado del llamador."""
+    ids = []
+    for p in sorted(glob.glob(os.path.join(queue_dir(root), "*.json.blocked"))):
+        try:
+            with open(p, encoding="utf-8") as f:
+                datos = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if datos.get("ticket") == ticket:
+            pid = datos.get("id") or os.path.basename(p).split(".json")[0]
+            if pid:
+                ids.append(pid)
+    return ids
+
+
+def _superseder_bloqueado(root: str, pid: str, nuevo: str) -> None:
+    """Pasa un `.blocked` a terminal con el único escritor de recibos del motor.
+
+    `transicionar` toma el mismo `launch_lock` (no es anidable): los ids ya se
+    decidieron bajo el candado de `lanzar` y se marcan apenas se suelta, sin
+    introducir un segundo escritor de `status`.
+    """
+    from dw import transicion as motor
+    from dw.nucleo import receipt
+
+    ruta_recibo = receipt(root, pid)
+    actual = None
+    if ruta_recibo.exists():
+        try:
+            actual = json.loads(ruta_recibo.read_text(encoding="utf-8")).get("status")
+        except (OSError, ValueError):
+            actual = None
+    if actual == "en_gate":
+        motor.transicionar(root, pid, "sin_entrega")  # puente de TABLA hacia superseded
+    elif actual is None:
+        motor.transicionar(root, pid, "encolado")  # materializa el vuelo sin recibo
+    motor.transicionar(root, pid, "superseded", superseded_by=nuevo)
 
 
 def _review_pending(root: str, entry: dict, db_path: str | None = None) -> bool:
@@ -168,6 +213,9 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
     os.makedirs(qdir, exist_ok=True)
     # Un ticket no se encola dos veces: un solo predicado decide el pedido abierto.
     with launch_lock(root):
+        # RETRY-BLOQUEADO: los `.blocked` del ticket se identifican bajo el mismo
+        # candado que encola; el relanzamiento los deja terminales al salir.
+        bloqueados = _bloqueados_de(root, ticket) if retry else []
         abierto = pedido_abierto(root, ticket, retry=retry)
         if abierto:
             # Solo nombra al pedido que frena; las frases históricas se conservan
@@ -202,6 +250,8 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
         if linea:
             data["linea"] = linea
         write_request(path, data)
+    for pid in bloqueados:
+        _superseder_bloqueado(root, pid, uniq)
     # SUPERSEDE-AL-ENTREGAR: el relanzamiento no toca la entrega anterior ni
     # le abre recibo propio; lo materializa entregar.
     if not retry:
