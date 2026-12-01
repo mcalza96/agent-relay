@@ -397,6 +397,7 @@ class ClosureWatchTest(unittest.TestCase):
             if args==('rev-parse','refs/heads/main'):return 'b'*40
             if args==('rev-parse','refs/remotes/origin/main'):return 'b'*40
             if args==('rev-parse','HEAD'):return 'a'*40
+            if args==('worktree','list','--porcelain'):return ''
             if args[:2]==('update-ref','-d'):return ''
             raise AssertionError(f'git inesperado: {args!r}')
 
@@ -424,10 +425,12 @@ class ClosureWatchTest(unittest.TestCase):
         pila.enter_context(patch.object(dw_cierre,'_idle',return_value=None))
         pila.enter_context(patch.object(dw_cierre,'_commit',side_effect=lambda proyecto,valor:valor))
         pila.enter_context(patch.object(dw_cierre,'git',side_effect=git_falso))
+        pila.enter_context(patch.object(nucleo,'git',side_effect=git_falso))
         pila.enter_context(patch('subprocess.run',side_effect=run_falso))
         pila.enter_context(patch.object(dw_cierre,'metadata',return_value={k:entry[k] for k in
                           ('id','project','branch','base','gestion','directory')}))
         pila.enter_context(patch.object(dw_cierre,'_clean',return_value=None))
+        pila.enter_context(patch.object(nucleo,'_clean',return_value=None))
         pila.enter_context(patch.object(dw_cierre,'_integrated',return_value=None))
         pila.enter_context(patch.object(dw_cierre,'_ancestor',
                           side_effect=lambda proyecto,viejo,nuevo:(viejo,nuevo) in en_main_set))

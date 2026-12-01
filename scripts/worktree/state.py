@@ -423,6 +423,22 @@ def _clean(directory: str) -> None:
         raise ValueError("el worktree tiene cambios sin commit o archivos sin seguimiento")
 
 
+def _cabeza_o_huerfano(directory: str, permitir: bool) -> tuple[str | None, bool]:
+    """Cabeza del worktree y si apuntaba a una ref inexistente.
+
+    El huérfano muestra el índice completo como «A»: con `permitir` se omite
+    `_clean` para que un cierre ya integrado pueda retirarlo con `--force`.
+    """
+    try:
+        cabeza = git(directory, "rev-parse", "HEAD")
+    except ValueError:
+        if not permitir:
+            raise ValueError("el worktree tiene cambios sin commit o archivos sin seguimiento") from None
+        return None, True
+    _clean(directory)
+    return cabeza, False
+
+
 
 def _commit(project: str, value: str) -> str:
     if not re.fullmatch(r"[0-9a-fA-F]{7,40}", value):
