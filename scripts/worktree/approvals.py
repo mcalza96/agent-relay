@@ -168,6 +168,13 @@ def prefirma_de_pr(root: str, entry: dict, data: dict, *, base: str | None = Non
     vacio = {"ok": True, "detalles": [], "devoluciones": [], "avisos": []}
     project = entry.get("project") or data.get("project")
     head = data.get("pr_head") or data.get("commit")
+    # PREFIRMA-BASE-MAIN: lo que se firma es lo que la PR le hace a main. La
+    # base del recibo de un retry es el head de la ronda anterior, y medir
+    # contra ella confunde lo que la ronda devuelve a main (filas de capas
+    # repuestas, código restaurado) con algo nuevo. `base...head` usa el
+    # merge-base, así que basta con nombrar a origin/main cuando existe.
+    if not base and project and os.path.exists(os.path.join(project, ".git")):
+        base = refmain.sha(project) or None
     base = base or data.get("base") or entry.get("base")
     # Sin repo real (doble de test) no hay diff que medir: no se inventa ni un
     # hallazgo ni un «prefirma: ok» con cero detalles.

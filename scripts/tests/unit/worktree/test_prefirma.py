@@ -186,6 +186,19 @@ class Chequeos(PrefirmaBase):
         self.assertIn("C1 foo -> bar", self.con_bloqueo())
         self.sin_aviso_firma_al_po()
 
+    def test_05b_retry_que_repone_filas_de_main_no_devuelve(self):
+        """PREFIRMA-BASE-MAIN: se mide contra origin/main, no contra la base del retry.
+
+        La ronda 1 quita una fila de capas y la ronda 2 la repone: contra main
+        no hay fila nueva, aunque contra el head de la ronda 1 sí la habría.
+        """
+        main = self.hacer_commit({"scripts/capas.txt": "# deuda\nC1 foo -> bar  # B\n"}, "main")
+        self.ejecutar("update-ref", "refs/remotes/origin/main", main)
+        ronda1 = self.hacer_commit({"scripts/capas.txt": "# deuda\n"}, "ronda 1")
+        ronda2 = self.hacer_commit({"scripts/capas.txt": "# deuda\nC1 foo -> bar  # B\n"}, "ronda 2")
+        self.avisar(ronda1, ronda2)
+        self.sin_bloqueo()
+
     def test_06_asserts_borrados_se_citan_y_no_devuelven(self):
         base, head = self.preparar(
             {"scripts/tests/test_x.py": "class T:\n    def test_a(self):\n        self.assertEqual(1, 1)\n"},
