@@ -17,6 +17,7 @@ mecanismo del núcleo) y sustitución por `os.replace`. Nunca tumba al emisor.
 """
 from __future__ import annotations
 
+import contextlib
 import datetime
 import fcntl
 import json
@@ -210,6 +211,9 @@ def reloj(root: str, repo: str | None = None, *, checar=None, ahora=None) -> lis
     if ultimo and ts - ultimo > 3 * cadencia:
         anotar(root, "check", "[al-dueño] reloj del check parado",
                objeto="check-parado", ahora=ts)
+        with contextlib.suppress(Exception):  # VIGIA-MECANICO: el aviso al PO nunca tumba el reloj
+            from messaging import vigil_alarms  # diferido: vigil_alarms reusa `repo_de`
+            vigil_alarms.reloj_parado(root, ultimo)
     if ts - ultimo < cadencia:
         return []
     # SKILL-AL-DIA-TRAS-MERGE: el mismo tick del check lanza la skill como

@@ -21,6 +21,9 @@ TABLA = {
     "tecnico": ("pm", "buzon-despierta"),
     "resultado": ("pm", "buzon-silencioso"),
     "estado": ("po", "consultable"),
+    # VIGIA-MECANICO: clase con buzón para los [bloqueo] de sistema al PO
+    # (antes solo existia como etiqueta; `ruteo.enviar` la rechazaba).
+    "bloqueo": ("po", "buzon-despierta"),
 }
 CLASES = frozenset(TABLA)
 MODOS = frozenset({"buzon-despierta", "buzon-silencioso", "consultable"})
