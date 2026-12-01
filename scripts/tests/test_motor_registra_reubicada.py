@@ -55,9 +55,12 @@ class ReRegistroTest(_MotorFixture, unittest.TestCase):
         self._reubicada(commit=X, desde="b" * 40, head=X)
         self.assertFalse(motor_registrar.aplica(self.root, self.entry, self._leer()))
 
-    def test_sin_reubicada_no_aplica(self):
+    def test_sin_reubicada_con_espera_no_aplica(self):
+        # REGISTRA-PR-QUIETA: sin reubicada ya no basta para descartar; la espera
+        # vigente sí frena al motor (criterio 2 del ticket).
         self.entry.pop("linea", None)
-        self._recibo(pr=17, pr_head=X, commit=Y, linea=None)
+        self._recibo(pr=17, pr_head=X, commit=Y, linea=None,
+                     espera={"regla": "registrar", "motivo": "en curso", "commit": Y})
         self.assertFalse(motor_registrar.aplica(self.root, self.entry, self._leer()))
 
     def test_reubicando_no_aplica(self):

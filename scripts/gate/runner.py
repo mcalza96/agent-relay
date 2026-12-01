@@ -96,6 +96,11 @@ def _filas_gate(project: str) -> list:
         return []
 
 
+def filas_gate(project: str) -> list:
+    """Superficie pública de `_filas_gate` para lectores de otras capas."""
+    return _filas_gate(project)
+
+
 def _guardar_log(project: str, fila: dict, salida: str) -> None:
     """Cada corrida deja su salida en gate-logs/<sha12>-<inicio>.log; la fila la cita solo en rojo/tope."""
     if not salida:

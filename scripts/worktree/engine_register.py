@@ -9,12 +9,75 @@ convierte en una sola excepción con su `[encargo]`.
 """
 from __future__ import annotations
 
-import pr_watch
+import time
 
-from dw import abrir_pr, lineas, nucleo, registro, transicion
+import pr_watch
+import umbrales
+
+from core.records import epoch
+from dw import abrir_pr, gate as _gate, lineas, nucleo, registro, transicion
 from worktree import batch as _lote
 
 ORDEN = 20
+MARCA_REGISTRO = "registro_quieta_ts"  # último re-registro: da una ventana al gate
+
+
+def _arbol_de_main(project: str, head: str) -> str | None:
+    """Árbol que daría hoy la fusión de `head` con `origin/main`, si git lo dice."""
+    from core import main as refmain
+    try:
+        main = nucleo.git(project, "rev-parse", refmain.REF)
+        return registro.arbol_a_registrar(project, main, head)
+    except Exception:
+        return None
+
+
+def _gate_vigente(entry: dict, data: dict, ahora: float) -> bool:
+    """¿Veredicto de gate reciente sobre el `pr_head`, en el árbol de main actual?
+
+    Único lector del libro (`dw.gate._filas_gate`). Sin fila no hay gate; una
+    fila sin sello cuenta como vigente (fail-closed) y una vieja solo sigue
+    vigente si su árbol es el que daría la fusión con el main de hoy.
+    """
+    head = data.get("pr_head")
+    if not isinstance(head, str) or not head:
+        return False
+    tope = umbrales.leer(entry["project"]).get("gate_tope_s", 900)
+    # El re-registro acaba de ocurrir: dale al gate su ventana antes de repetir.
+    registro_ts = epoch(data.get(MARCA_REGISTRO))
+    if registro_ts is not None and ahora - registro_ts <= tope:
+        return True
+    try:
+        filas = _gate.filas_gate(entry["project"])
+    except Exception:
+        return True
+    arbol = None
+    for fila in reversed(filas):
+        if fila.get("sha", fila.get("head")) != head or not fila.get("resultado"):
+            continue
+        sello = epoch(fila.get("fin_ts") or fila.get("fin") or fila.get("inicio"))
+        if sello is None or ahora - sello <= tope:
+            return True
+        if arbol is None:
+            arbol = _arbol_de_main(entry["project"], head)
+        if arbol is not None and fila.get("tree") == arbol:
+            return True
+    return False
+
+
+def _quieta(entry: dict, data: dict, ahora: float) -> bool:
+    """PR por pedido entregada, sin dueño ni gate vigente: la retoma el motor."""
+    return bool(not entry.get("linea") and data.get("status") == "delivered"
+                and data.get("pr") and data.get("pr_head")
+                and data.get("commit") != data["pr_head"]
+                and not data.get("reubicada") and not data.get("reubicando")
+                and not data.get("excepcion") and not data.get("espera")
+                and not _gate_vigente(entry, data, ahora))
+
+
+def _head_real(project: str, pr: int) -> str:
+    """Head actual de la PR: el motor registra eso, nunca el commit del recibo."""
+    return pr_watch.pull_identity(project, pr, require_open=True)["pr_head"]
 
 
 def _pendientes(root: str, linea: str) -> list[str]:
@@ -57,6 +120,10 @@ def aplica(root: str, entry: dict, data: dict) -> bool:
     if (not entry.get("linea") and data.get("pr") and data.get("pr_head")
             and data.get("reubicada") and data.get("commit") != data["pr_head"]
             and not data.get("reubicando")):
+        return True
+    # REGISTRA-PR-QUIETA: entregada con PR, sin excepción ni espera y sin gate
+    # vigente sobre su head: el motor la retoma aunque nadie la haya reubicado.
+    if _quieta(entry, data, time.time()):
         return True
     if data.get("pr"):
         return False
@@ -109,10 +176,20 @@ def _cerrar_superseded(root: str, entry: dict, data: dict, pr_nueva: int) -> Non
 
 def avanzar(root: str, entry: dict, data: dict) -> None:
     linea = entry.get("linea")
+    quieta = _quieta(entry, data, time.time())
     try:
-        pr, sha = abrir_pr.asegurar(root, linea or data["id"])
+        if quieta:
+            # La PR ya existe: ni se empuja el commit viejo del recibo ni se
+            # abre otra. `register_pr` acepta el mismo número sobre su head real.
+            pr = data["pr"]
+            sha = _head_real(entry["project"], pr)
+        else:
+            pr, sha = abrir_pr.asegurar(root, linea or data["id"])
         registro.register_pr(root, data["id"], pr, sha, via_linea=bool(linea))
         _cerrar_superseded(root, entry, data, pr)
+        if quieta:  # rama quieta: no repetir sin gate
+            transicion.transicionar(root, data["id"], None,
+                                    **{MARCA_REGISTRO: time.time()})
     except nucleo.Espera:
         raise  # el motor la guarda como espera; el envoltorio no le borra el tipo
     except ValueError as exc:
