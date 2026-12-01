@@ -528,7 +528,7 @@ _HEAD_SKILL_IMPORT = _head_skill_instalada()
 def _correr_hijo(gestion: str, pedido: dict) -> tuple:
     """Lanza `ejecutar <gestion> <id>` y cosecha (estado, detalle); nunca corre la suite."""
     ruta, motivo, usar = skill_al_dia.instantanea(drenaje_fondo.head_hijo())
-    script = os.path.join(ruta, "scripts", "gate_cola.py") if ruta else str(_paths.ruta_nueva("gate_cola"))
+    script = str(Path(ruta) / _paths.ruta_nueva("gate_cola").relative_to(_paths.REPO)) if ruta else str(_paths.ruta_nueva("gate_cola"))
     base = os.path.join(_sesiones(gestion), "gate-logs"); os.makedirs(base, exist_ok=True)
     log = os.path.join(base, f"{(pedido.get('sha') or 'sin-sha')[:12]}-{datetime.fromtimestamp(pedido.get('inicio_ts') or time.time()).strftime('%Y%m%d%H%M%S')}.log")
     with usar, open(log, "a", encoding="utf-8") as err:  # stderr directo al log; la instantánea no se poda mientras corre el hijo
@@ -662,7 +662,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{pid} {estado}")
         return 0
     if len(argv) != 2 or argv[0] != "avanzar":
-        print(f"uso: {"gate_cola.py"} estado <gestion> [clave…] | avanzar <gestion> | ejecutar <gestion> <id>", file=sys.stderr)
+        print("uso: relay gate_cola estado <gestion> [clave…] | avanzar <gestion> | ejecutar <gestion> <id>", file=sys.stderr)
         return 2
     if not rechazar(es_fondo()):
         return 2

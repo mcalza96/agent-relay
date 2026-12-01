@@ -25,7 +25,7 @@ Detectores (PLAN F2 + DREAM-PODA):
 por eso las firmas son re-calculables desde el `.gz`.
 
 Helpers compartidos (DREAM-PODA, punto único): `_repo_dream`, `_parse_iso`,
-`_consciente`, `_filas_jsonl` y `_p90` vivían copiados en `dream.py` y
+`_consciente`, `_filas_jsonl` y `_p90` vivían copiados en `observe/dream` y
 `observa.py`; quedan acá porque `firmas` ya lo importan los dos (el import
 inverso sería un ciclo).
 """
@@ -50,13 +50,13 @@ class Firma(TypedDict):
     evidencia: list[str]
 
 
-# DREAM-PODA: punto único de los 5 ayudantes que `dream.py` y `observa.py`
+# DREAM-PODA: punto único de los 5 ayudantes que `observe/dream` y `observa.py`
 # traían copiados. Se usan como `firmas._parse_iso(...)` (o alias de
 # módulo) para no tocar cada sitio de llamada.
 
 
 def _repo_dream() -> str:
-    """Repo que contiene a `scripts/dream.py` (por ruta, no por cwd)."""
+    """Repo que contiene al comando dream (por ruta, no por cwd)."""
     return str(_paths.REPO)
 
 
