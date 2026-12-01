@@ -14,6 +14,7 @@ import json
 import os
 
 import umbrales
+from core.adapters_dir import dir_adapters
 
 # PULSO-TOKENS (enmienda del dueño): PO/PM no cierran, así que el fondo toma
 # totales cada 10 min como máximo y escribe la diferencia contra la muestra
@@ -30,7 +31,7 @@ def ruta_muestras(gestion: str) -> str:
 def _dev_lector_puerto(nombre: str, root: str):
     """El adapter del harness por el puerto (el nombre viene de los datos)."""
     import harness as puerto
-    return puerto.cargar(puerto._dir_adapters(), nombre).crear(root)
+    return puerto.cargar(dir_adapters(), nombre).crear(root)
 
 
 def _detalle_tokens(lector, sid: str) -> tuple[dict | None, str | None]:

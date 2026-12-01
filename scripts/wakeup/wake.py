@@ -30,6 +30,7 @@ import costo_fondo  # noqa: E402
 import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
 from core import turn  # noqa: E402
+from messaging.store import gestion_de  # noqa: E402
 import roles as _roles  # noqa: E402 -- ROLES-CONFIG: harness/modelo por rol
 import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402
@@ -601,7 +602,7 @@ def _muestrear_tokens(root: str) -> None:
     """
     from wakeup import token_samples
     try:
-        gestion = inbox._gestion_de(root) or os.path.dirname(os.path.abspath(root))
+        gestion = gestion_de(root) or os.path.dirname(os.path.abspath(root))
         token_samples.muestrear_tokens(gestion)
     except (Exception, SystemExit):
         pass
