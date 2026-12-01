@@ -328,14 +328,17 @@ def install(project, check=False, replace=False, modo=None, proponer=False, adap
 
 
 def fija_modo_binario(project) -> None:
-    """Declara `relay = "binario"` en el .scrum.toml del proyecto (DIST-MODO).
+    """Declara `relay = "binario"` en el local.toml del proyecto (DIST-MODO).
 
+    ESTRUCTURA-CONFIG-UNICA: `relay` es dato de instalación, no config
+    versionada: vive en `.agent-relay/local.toml`, nunca en `.scrum.toml`.
     Reemplaza la línea relay si existe, si no la agrega. No toca el resto.
     Además ignora el binario en git si el proyecto ya tiene .gitignore.
     """
     import re
-    toml = Path(project) / ".scrum.toml"
+    toml = Path(project) / contrato.RUTA_LOCAL
     linea = 'relay = "binario"\n'
+    toml.parent.mkdir(parents=True, exist_ok=True)
     if toml.exists():
         texto = toml.read_text(encoding="utf-8")
         if re.search(r"(?m)^\s*relay\s*=", texto):

@@ -56,10 +56,12 @@ SIN = {
 TABLA_RENUNCIA = "gate_sin"
 TABLA_PROYECTO = "project"  # JUNIT-TABLA: tabla, no clave; sus claves valen como si fueran raíz
 # ESTRUCTURA-CONFIG-UNICA: el lector único vive en `core.config`; aquí solo se
-# reexponen sus nombres para los llamadores del contrato.
+# reexponen sus nombres. RUTA_RESERVA sigue siendo la config vieja: los
+# instaladores y presets la usan como antes y el migrador la retira (tramos
+# 2 y 3 mueven esas escrituras a `.agent-relay/`).
 RUTA_CONFIG = _config.RUTA_CONFIG
 RUTA_LOCAL = _config.RUTA_LOCAL
-RUTA_RESERVA = RUTA_LOCAL  # alias para llamadores que aún usan el nombre viejo
+RUTA_RESERVA = _config.RUTA_LEGACY
 NOMBRES = _config.NOMBRES
 
 # PREVIEW-SOLO-UI R3: la config versionada se lee una sola vez por proceso y
@@ -141,11 +143,11 @@ def _config_de_ref(proyecto, git, ref):
     """Config versionada en `ref`, con la precedencia de `leer`; None si git falla.
 
     PREVIEW-SOLO-UI: el merge rige por lo que dice origin/main, no por el
-    árbol de trabajo de un checkout que nadie sincroniza. Lee solo las dos
-    rutas de NOMBRES por la primitiva de git que ya usa el núcleo; un archivo
+    árbol de trabajo de un checkout que nadie sincroniza. Lee las tres rutas
+    de NOMBRES por la primitiva de git que ya usa el núcleo; un archivo
     ausente en el ref se salta. TOML roto sí se propaga: no se disfraza de
     «sin configuración» para caer al árbol. R3: el resultado se memoriza por
-    (proyecto, ref) en el proceso para que el re-registro no repita los dos
+    (proyecto, ref) en el proceso para que el re-registro no repita los
     `git show` de cada `ui()`.
     """
     clave = (str(proyecto), str(ref))
@@ -161,13 +163,18 @@ def _config_de_ref(proyecto, git, ref):
         tabla = actual.get(TABLA_PROYECTO)
         leidos[nombre] = {**tabla, **actual} if isinstance(tabla, dict) else actual
     config = leidos.get(RUTA_CONFIG)
+    local = leidos.get(RUTA_LOCAL)
     reserva = leidos.get(_config.RUTA_LEGACY)
+    # Misma precedencia que `leer`: el legacy rellena, el local sigue y el
+    # versionado manda. Sin ningún archivo el resultado es None (no {}), para
+    # que `ui()` caiga al árbol como antes.
+    base = _config._fusionar(reserva or {}, local or {})
     if config is None:
-        resultado = reserva
-    elif reserva is None:
+        resultado = base or None
+    elif not base:
         resultado = config
     else:
-        resultado = _config._fusionar(reserva, config)
+        resultado = _config._fusionar(base, config)
     _CONFIG_DE_REF[clave] = resultado
     return resultado
 

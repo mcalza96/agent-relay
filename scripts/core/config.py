@@ -111,6 +111,10 @@ def leer(proyecto: str) -> dict:
     una clave bajo esa tabla no se pierde aunque otro archivo traiga la suya.
     Un `.toml` desconocido dentro de `.agent-relay/` es un error explícito:
     CONFIG-HUERFANA (2026-11-26) dejó un buzón en silencio.
+    El aviso sale solo cuando el legacy es la única config (proyecto sin
+    migrar): con `proyecto.toml` o `local.toml` presentes el legacy solo
+    rellena en silencio, para no romper la paridad de salidas entre la
+    entrada relay y los módulos directos.
     """
     base = os.path.abspath(os.fspath(proyecto))
     carpeta = os.path.join(base, os.path.dirname(RUTA_CONFIG))
@@ -125,7 +129,7 @@ def leer(proyecto: str) -> dict:
     legacy = None
     camino_legacy = os.path.join(base, RUTA_LEGACY)
     if os.path.isfile(camino_legacy):
-        if camino_legacy not in _RESERVA_AVISADA:
+        if propio is None and local is None and camino_legacy not in _RESERVA_AVISADA:
             _RESERVA_AVISADA.add(camino_legacy)
             print(f"[aviso] {RUTA_LEGACY} sin migrar ({camino_legacy}); "
                   f"migra con relay config migrar.", file=sys.stderr)

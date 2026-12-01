@@ -14,5 +14,5 @@ Ticket → worktree → gate → PR → aceptación del PO → técnica de claud
 
 - `relay registrar --rol …` exige el hash vigente de esta carpeta; sin `.agent-relay/` o con hash viejo rechaza con los 3 pasos del README.
 - Regeneración idempotente: misma fuente, mismo hash. Solo `relay generar` escribe, en una PR y cuando cambia la config; el barrido no toca el checkout.
-- Sin datos privados en esta carpeta; la ruta de la gestión sigue en `.scrum.toml`.
+- Sin datos privados en esta carpeta; la ruta de la gestión sigue en `.agent-relay/local.toml`.
 

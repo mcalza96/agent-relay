@@ -650,8 +650,9 @@ def _respaldo(camino):
 def migrar_config(proyecto="."):
     """Convierte la config vieja en `.agent-relay/` sin perder valores.
 
-    Devuelve 0 si migró (o si no había nada que migrar), 1 si la configuración
-    de destino ya existe con otro valor: en ese caso no pisa nada y avisa.
+    Devuelve 0 si migró (o si no había nada que migrar). Si el destino ya
+    existe con otro valor no se pisa: se avisa por stderr, se conserva lo
+    existente y el respaldo guarda lo que traía la config vieja.
     """
     base = Path(proyecto).resolve()
     vieja = base / RUTA_LEGACY
@@ -662,6 +663,10 @@ def migrar_config(proyecto="."):
         crudo = tomllib.load(f)
     tabla = crudo.get("project")
     datos = {**tabla, **crudo} if isinstance(tabla, dict) else dict(crudo)
+    # La tabla [project] se aplana como en el lector; la clave misma no es
+    # un valor y no se migra (si no, proyecto.toml ganaría una [project]
+    # redundante con las mismas claves).
+    datos.pop(config_nucleo.TABLA_PROYECTO, None)
     local = {k: datos[k] for k in CLAVES_LOCALES if k in datos}
     proyecto_datos = {k: v for k, v in datos.items() if k not in CLAVES_LOCALES}
     destino = base / config_nucleo.RUTA_LOCAL
