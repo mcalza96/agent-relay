@@ -47,7 +47,7 @@ import sys
 import tarfile
 import tempfile
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from core import paths as _paths  # rutas del repo: sin __file__ propio tras el movimiento
@@ -100,25 +100,77 @@ def _raiz_buzon() -> str | None:
     return buzon if os.path.isdir(buzon) else None
 
 
+def _con_actividad(raiz: str, buzon: str, ahora=None) -> bool:
+    """WAKE-AGRUPADO: ¿pedido vivo o mensaje propio en las últimas 24 h?
+
+    Un buzón sin trabajo no necesita releer la skill: el aviso solo va a quien
+    tiene pedido vivo (`records.vivo_para`) o escribió algo en el último día.
+    Best-effort: sin gestión o con datos ilegibles no cuenta como actividad.
+    """
+    import inbox
+    ahora = ahora if ahora is not None else datetime.now().astimezone()
+    corte = ahora - timedelta(days=1)
+    for m in inbox.messages(raiz, buzon):
+        try:
+            enviado = datetime.strptime(m.sent, inbox.FMT)
+        except (ValueError, TypeError):
+            continue
+        if enviado >= corte:
+            return True
+    try:
+        import roles
+        from core.records import estado_pedido, launch_records, vivo_para
+        for entrada in launch_records(raiz):
+            if roles.es_pm(buzon, raiz) and entrada.get("pm") != buzon:
+                continue
+            if vivo_para(estado_pedido(entrada, raiz), cupo=False):
+                return True
+    except Exception:
+        pass
+    return False
+
+
 def _buzones(raiz: str) -> list:
-    """Buzones con sesión registrada de rol: la fuente que usa `wake.py --pm`.
+    """Buzones con sesión registrada de rol y actividad: los del aviso de skill.
 
     Solo PO/PM-* (`pm_sessions.managed`) con entrada en `.pm-sessions.json`
-    (`pm_sessions.registry`): quedan fuera los buzones de dev, los de sistema
-    y cualquier otro harness sin sesión de rol. Las sesiones sin registrar no
-    se despiertan.
+    (`pm_sessions.registry`) y un pedido vivo o mensaje propio en 24 h
+    (WAKE-AGRUPADO): quedan fuera los buzones de dev, los de sistema, los
+    inactivos y cualquier otro harness sin sesión de rol.
     """
     import inbox
     import pm_sessions
     registro = pm_sessions.registry(raiz)
     return [b for b in inbox.mailboxes(raiz)
-            if pm_sessions.managed(b) and b in registro]
+            if pm_sessions.managed(b) and b in registro and _con_actividad(raiz, b)]
 
 
-def _enviar(raiz: str, to: str, texto: str) -> None:
+def _reemplazar_avisos_anteriores(raiz: str, buzon: str, mid: str | None) -> None:
+    """WAKE-AGRUPADO: los avisos de skill sin leer previos quedan reemplazados.
+
+    Usa `ruteo.reemplazar` (el único que marca la fila anterior como leída y
+    anota el reemplazo) para que un mismo buzón no acumule avisos sin leer.
+    """
+    if not mid:
+        return
+    import inbox
+    import ruteo
+    anteriores = [m for m in inbox.messages(raiz, buzon)
+                  if m.unread and m.id != mid
+                  and (m.text or "").startswith("[aviso] skill actualizada")]
+    for anterior in anteriores:
+        try:
+            ruteo.reemplazar(raiz, {"buzon": buzon, "mid": anterior.id}, mid)
+        except Exception:
+            pass
+
+
+def _enviar(raiz: str, to: str, texto: str) -> str | None:
     import ruteo, roles
     pm = to if roles.es_pm(to, raiz) else None
-    ruteo.enviar(raiz, "resultado" if pm else "decision", REMITENTE, texto, pm=pm)
+    # El mid lo necesita `_reemplazar_avisos_anteriores` (WAKE-AGRUPADO).
+    return ruteo.enviar(raiz, "resultado" if pm else "decision", REMITENTE,
+                        texto, pm=pm)
 
 
 def _reconciliar(argv: list[str]) -> None:
@@ -250,7 +302,8 @@ def _avisar_actualizada(enviar, buzones, raiz_buzon: str | None,
         return
     for to in destinos:
         try:
-            enviar(raiz_buzon, to, texto)
+            mid = enviar(raiz_buzon, to, texto)
+            _reemplazar_avisos_anteriores(raiz_buzon, to, mid)
         except Exception:
             pass
 

@@ -4,9 +4,14 @@ import { aplicarReglasCompartidas, enforceStatusSoloStatuspy, logBloqueo } from 
 import { isLongCommand } from "../lib/reglas_shell.js";
 import { inboxRoot } from "../lib/gestion.js";
 
+// Lo que depende del harness se pasa como dato: la regla compartida no nombra
+// ni la herramienta de subagente ni el campo de background.
+const ADAPTACION = { herramientaSubagente: "Agent", campoBackground: "run_in_background" };
+
 function eventoDesdePayload(payload) {
   const nombre = String(payload?.tool_name || "").toLowerCase();
-  const tool = ["shell", "bash", "edit", "write"].includes(nombre) ? nombre : "";
+  const tool = ["shell", "bash", "edit", "write"].includes(nombre) ? nombre
+    : nombre === "agent" ? ADAPTACION.herramientaSubagente : "";
   if (!tool) return null;
   const input = Object.assign({}, payload.tool_input || {});
   if ((tool === "shell" || tool === "bash") && payload.cwd && !input.workdir) input.workdir = payload.cwd;
@@ -30,12 +35,13 @@ function _segundoPlano(payload) {
   const e = eventoDesdePayload(payload);
   if (!e || (e.tool !== "bash" && e.tool !== "shell")) return null;
   const cmd = e.input.command || "";
-  if (e.input.run_in_background === true || /\bnohup\b/.test(cmd)) return null;
+  const campo = ADAPTACION.campoBackground;
+  if (e.input[campo] === true || /\bnohup\b/.test(cmd)) return null;
   if (!isLongCommand(cmd, e.input.workdir || "", "claude", "claude")) return null;
   logBloqueo(inboxRoot(e.input.workdir || ""), e.sessionID, cmd, "segundo-plano");
   return { hookSpecificOutput: {
     hookEventName: "PreToolUse", permissionDecision: "allow",
-    updatedInput: { ...(payload.tool_input || {}), run_in_background: true },
+    updatedInput: { ...(payload.tool_input || {}), [campo]: true },
   } };
 }
 
@@ -48,7 +54,7 @@ export function crear() {
     const e = eventoDesdePayload(payload);
     if (!e) return;
     const dir = payload.cwd || e.input.workdir || "";
-    aplicarReglasCompartidas(inboxRoot(dir), e, dir, BINARIO_PM);
+    aplicarReglasCompartidas(inboxRoot(dir), e, dir, BINARIO_PM, ADAPTACION);
     const salida = _segundoPlano(payload);
     if (salida) console.log(JSON.stringify(salida));
   });

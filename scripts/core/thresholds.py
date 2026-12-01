@@ -126,6 +126,10 @@ POR_DEFECTO: dict[str, float] = _Umbrales({
     # el mismo ticket en un solo mensaje y despertar. Vive aquí, con los
     # relojes, no como tope escrito en `messaging/routing.py`.
     "aviso_ventana_s": 120,
+    # WAKE-AGRUPADO: un [aviso]/[oportunidades] que llega dentro de esta
+    # ventana tras el último despertar del buzón espera al siguiente en vez
+    # de abrir un turno. Vive aquí, con los relojes, no como constante suelta.
+    "ventana_wake_s": 300,
     # Umbrales del dream (p90 de tickets/gates sanos, DREAM-UMBRALES): 0 =
     # sin umbral (sin umbral vigente no hay atípicos; 0 nunca cuenta como
     # «todo es atípico», ver `dream.umbrales`). Los aplica el dueño

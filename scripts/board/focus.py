@@ -149,6 +149,9 @@ def pm_lines(root: str, pm: str) -> list[str]:
     return declared or by_name
 
 
+MAX_MAPA = 40  # MAPA-PARA-PO: tope de líneas de la tabla, calculada al imprimir
+
+
 def anchor_pm(root: str, pm: str) -> str:
     """Las anclas de un buzón: el proyecto y sus líneas.
 
@@ -160,7 +163,14 @@ def anchor_pm(root: str, pm: str) -> str:
     lines = [] if es_po else pm_lines(root, pm)
     if not lines:
         out = anchor(root)
-        if not es_po:
+        if es_po:
+            from board import focus_mantener
+            mapa = focus_mantener.mapa_lineas(root)
+        else:
+            mapa = ""
+        if mapa:
+            out += "\n\n" + mapa
+        else:
             out = (f"[focus] {pm} no tiene línea: agrega `**PM:** {pm}` a su archivo en "
                    "focus/lines/ o pide al PO que la cree.\n\n" + out)
         return out
@@ -368,6 +378,8 @@ def check_dir(root: str, max_anchor_lines: int, stale_days: int = 14,
     gd = status_dir_for(root)
     if gd is not None and status is not None:
         flags += [f"tablero: {x}" for x in status.revisar(gd)]
+    from board import focus_mantener
+    flags += focus_mantener.decisiones_sin_fila(root, today)
     return flags
 
 
@@ -701,6 +713,13 @@ def claim(repo: str, prefix: str, by: str, pattern: str | None = None) -> str:
     return f"{n:03d}" if pattern else f"{prefix}-{n}"
 
 
+# ARCHIVAR-MECANICO: el choque vive en focus_mantener; aquí solo se expone el subcomando.
+def archivar(root: str, *, dry: bool = False) -> list[str]:
+    """Mueve a ## Archived lo que no está in force y renumera ids repetidos."""
+    from board import focus_mantener
+    return focus_mantener.archivar(root, dry=dry)
+
+
 def main(argv: list[str] | None = None) -> int:
     import relay  # local: la identidad del turno la lee relay, no este módulo
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -722,10 +741,17 @@ def main(argv: list[str] | None = None) -> int:
     k.add_argument("--by", required=True, help="who claims it (PM-x)")
     k.add_argument("--repo", default=".", help="the project root (holds focus/)")
     k.add_argument("--files", help="glob of numbered files, e.g. 'db/migrations/*.sql'")
+    v = sub.add_parser("archivar", help="mueve filas no vigentes y renumera ids, sin resumir")
+    v.add_argument("path", help="la carpeta focus (PROJECT.md y lines/)")
+    v.add_argument("--dry-run", action="store_true", help="informa sin escribir")
     args = ap.parse_args(argv)
 
     if args.cmd == "claim":
         print(claim(args.repo, args.prefix, args.by, args.files))
+        return 0
+    if args.cmd == "archivar":
+        for cambio in archivar(args.path, dry=args.dry_run):
+            print(cambio)
         return 0
     if args.cmd == "anchor":
         print(anchor(args.path, args.line or None))

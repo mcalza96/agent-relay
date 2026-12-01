@@ -409,6 +409,7 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parents[4]
 INBOX = RAIZ / "adapters" / "opencode" / "inbox.js"
 GUARD = RAIZ / "adapters" / "opencode" / "guard.js"
+REGLAS = RAIZ / "adapters" / "lib" / "reglas_shell.js"
 
 
 def envuelto_en_try(cuerpo, llamada):
@@ -427,15 +428,16 @@ class InboxIntervaloTest(unittest.TestCase):
 
 
 class GuardDetenerTest(unittest.TestCase):
+    """GUARD-COMUN-HARNESS: el comando de bajada vive con la regla compartida."""
+
     def _preambulo(self, src):
-        i_setup = src.find("setup: async")
-        self.assertGreaterEqual(i_setup, 0, "setup ausente en guard.js")
-        i_hook = src.find("await ctx.tool.hook", i_setup)
-        self.assertGreater(i_hook, i_setup, "hook ausente tras el setup")
-        return src[i_setup:i_hook]
+        i = src.find("export function enforceServidor")
+        self.assertGreaterEqual(i, 0, "enforceServidor ausente en reglas_shell.js")
+        fin = src.find("\nexport function ", i + 10)
+        return src[i:fin if fin > 0 else len(src)]
 
     def test_detener_envuelto_y_con_aviso_de_config(self):
-        src = GUARD.read_text(encoding="utf-8")
+        src = REGLAS.read_text(encoding="utf-8")
         pre = self._preambulo(src)
         self.assertIn("detener-preview", pre)
         self.assertTrue(envuelto_en_try(pre, "relayCmdPara"),
@@ -447,8 +449,8 @@ class GuardDetenerTest(unittest.TestCase):
         self.assertIn(".scrum.toml", aviso, "el aviso debe apuntar a la config")
 
     def test_punto_unico_intacto(self):
-        src = GUARD.read_text(encoding="utf-8")
-        self.assertIn('import { relayCmdPara } from "../lib/relay.js"', src)
+        src = REGLAS.read_text(encoding="utf-8")
+        self.assertIn('import { relayCmdPara } from "./relay.js";', src)
 
 
 if __name__ == "__main__":
