@@ -73,7 +73,7 @@ def _es_ancestro(repo: str | None, sha: str, root: str | None) -> bool:
     """¿El sha es ancestro de origin/main en el repo de la referencia?"""
     r = subprocess.run(
         ["git", "-C", _repo_path(repo, root), "merge-base", "--is-ancestor",
-         sha, refmain.REMOTE], capture_output=True, check=False, timeout=20)
+         sha, refmain.REMOTO], capture_output=True, check=False, timeout=20)
     return r.returncode == 0
 
 
