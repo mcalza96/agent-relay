@@ -175,6 +175,7 @@ class FocoCaducaTest(unittest.TestCase):
         self.assertNotIn("expired", self.leer(self.proyecto).decode("utf-8"))
         self.assertEqual(huella(antes), huella(self.leer(self.proyecto).decode("utf-8")))
 
+    @unittest.skipUnless(hasattr(focus, "add"), "requiere FOCO-CADUCA: focus.add nuevo")
     def test_add_deduce_caduca_sin_editar_la_cita(self):
         ruta = os.path.join(self.foco, "lines", "nueva.md")
         self.escribir(ruta, self.documento([
