@@ -141,9 +141,8 @@ class VistaTest(Base):
 
     def test_dos_pm_con_el_mismo_prefijo_se_ven_distintos(self):
         filas = self.lineas()
-        texto = panel.render_global({"maquina": None, "proyectos": [],
-                                     "roles": [], "lineas": {"hoy": filas}},
-                                    120, PLANO)
+        texto = "\n".join(panel._bloque_lineas({"lineas": {"hoy": filas}},
+                                               120, PLANO))
         self.assertIn(PM_A, texto, texto)
         self.assertIn(PM_B, texto, texto)
         self.assertEqual(len([x for x in texto.splitlines()

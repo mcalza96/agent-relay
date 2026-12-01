@@ -697,7 +697,7 @@ def render_global(foto: dict, ancho: int = 120, modo=None, *, seleccion=0,
          for x in _bloque_maquina_tabla(foto.get("maquina"), ancho, modo,
                                         gates=foto.get("gates"))
          + _bloque_proyectos(foto.get("proyectos", []), ancho, modo, seleccion, abierta)] +
-        _bloque_roles(foto, ancho, modo, seleccion, abierta) + _bloque_lineas(foto, ancho, modo)).rstrip()
+        _bloque_roles(foto, ancho, modo, seleccion, abierta)).rstrip()
 
 def _barra_pestanas(nombres: list[str], activa: int, ancho: int, modo=None) -> str:
     partes = []
