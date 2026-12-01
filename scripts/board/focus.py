@@ -74,6 +74,7 @@ DID = r"D-[A-Z]*\d+"
 SUPERSEDED = re.compile(rf"superseded by ({DID})")
 STATUS_OK = re.compile(rf"^(in force\b|(superseded|suspended) by {DID}|executed \(.+\))")
 MAX_ROW_CHARS = 1500
+VIVAS_TABLERO = ("pending", "in progress", "reported", "returned", "deferred")
 STATE_OK = re.compile(r"^(active|paused|closed \(\d{4}-\d{2}-\d{2}\))$")
 LEVELS = {"project", "line"}
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -372,9 +373,12 @@ def check_dir(root: str, max_anchor_lines: int, stale_days: int = 14,
         dflags, _ = check_decisiones(dd, root)
         flags += dflags
     gestion_dir = os.path.dirname(os.path.abspath(focus_dir(root)))
+    estados = estados_tablero(root)  # único lector: epic-*/STATUS.md vía inbox._filas_status
     for ticket in sorted(glob.glob(os.path.join(gestion_dir, "*/tickets/*.md"))):
-        _, errores = _cabecera_ticket(read(ticket) or "")
-        flags.extend(f"{ticket}: {error}" for error in errores)
+        celda = estados.get(os.path.basename(ticket)[:-3], "")  # <TICKET>.md → TICKET
+        if any(celda.strip().lower().startswith(v) for v in VIVAS_TABLERO):
+            _, errores = _cabecera_ticket(read(ticket) or "")
+            flags.extend(f"{ticket}: {error}" for error in errores)
     gd = status_dir_for(root)
     if gd is not None and status is not None:
         flags += [f"tablero: {x}" for x in status.revisar(gd)]
