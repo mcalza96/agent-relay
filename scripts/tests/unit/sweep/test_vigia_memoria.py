@@ -208,11 +208,12 @@ class HiloDrenadorTest(unittest.TestCase):
                 self.parado = True
 
         class _Hilo:
-            def __init__(self, target, name=None, daemon=None):
+            def __init__(self, target, args=(), name=None, daemon=None):
                 self.target = target
+                self.args = args
 
             def start(self):
-                self.target()
+                self.target(*self.args)
 
             def join(self, timeout=None):
                 eventos.append("join")
@@ -250,8 +251,9 @@ class HiloDrenadorTest(unittest.TestCase):
                 self.parado = True
 
         class _Hilo:
-            def __init__(self, target, name=None, daemon=None):
+            def __init__(self, target, args=(), name=None, daemon=None):
                 self.target = target
+                self.args = args
 
             def start(self):
                 pass
