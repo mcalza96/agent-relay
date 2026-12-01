@@ -13,6 +13,10 @@ import gestion as _g
 from dw import evidencia, gate_estado, nucleo
 from dw.transicion import transicionar
 from core import installation
+# Nombre público de la capa (M-2245): `install` sigue apuntando al MISMO módulo
+# `core.installation`, con su nombre real. No es `instalacion as install`: el
+# nombre viejo no se revive; solo se conserva el atributo que los tests parchean.
+install = installation
 import json
 import drenaje_fondo, ruteo
 from gate import lanes
