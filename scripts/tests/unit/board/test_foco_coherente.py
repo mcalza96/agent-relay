@@ -119,17 +119,36 @@ class FocoCoherenteTest(unittest.TestCase):
     def test_decision_dueño_sin_fila_y_con_cita(self):
         self.proyecto_con([
             fila("D-1", "«objetivo»", "in force", fecha="2026-11-25", kind="objective")])
-        inbox.send(self.buzon, "PO", "PM-x", "[decisión-dueño] M-77: «cambia el ancla»",
-                   when="2026-11-26 10:00 +0000")
+        mid = inbox.send(self.buzon, "PO", "PM-x", "[decisión-dueño] M-77: «cambia el ancla»",
+                         when="2026-11-26 10:00 +0000")
         hoy = datetime.date(2026, 11, 30)
-        flags = [f for f in focus.check_dir(self.foco, 60, today=hoy) if "M-77" in f]
+        flags = [f for f in focus.check_dir(self.foco, 60, today=hoy) if mid in f]
         self.assertTrue(flags, "la decisión del 26 sin fila debe marcarse")
         self.assertIn("[decisión-dueño]", flags[0])
         self.proyecto_con([
             fila("D-1", "«objetivo»", "in force", fecha="2026-11-25", kind="objective"),
-            fila("D-2", "«verbatim M-77 citado»", "in force", fecha="2026-11-25", sup="D-1")])
-        sin = [f for f in focus.check_dir(self.foco, 60, today=hoy) if "M-77" in f]
+            fila("D-2", f"«verbatim {mid} citado»", "in force", fecha="2026-11-25", sup="D-1")])
+        sin = [f for f in focus.check_dir(self.foco, 60, today=hoy) if mid in f]
         self.assertEqual(sin, [], sin)
+
+    def test_decision_sin_citar_exige_etiqueta_al_inicio_y_id_del_mensaje(self):
+        self.proyecto_con([
+            fila("D-1", "«objetivo»", "in force", fecha="2026-11-25", kind="objective")])
+        hoy = datetime.date(2026, 11, 30)
+        # Rechazo del lanzador (M-6066/M-6068): cita la etiqueta a mitad del texto.
+        inbox.send(self.buzon, "PM-x", "PO",
+                   "[aviso] M-600 rechazo del lanzador: cita [decisión-dueño] M-601 en el texto",
+                   when="2026-11-28 10:00 +0000")
+        # Decisión real al inicio: el id del mensaje no es el M-NNN que cita el texto.
+        mid = inbox.send(self.buzon, "PO", "PM-x", "[decisión-dueño] M-602: «cambia el ancla»",
+                         when="2026-11-29 10:00 +0000")
+        flags = [f for f in focus.check_dir(self.foco, 60, today=hoy)
+                 if "sin fila que lo cite" in f]
+        self.assertFalse(any("M-600" in f or "M-601" in f for f in flags), flags)
+        self.assertTrue(flags, flags)
+        self.assertTrue(all("[decisión-dueño]" in f for f in flags), flags)
+        self.assertTrue(any(mid in f for f in flags), flags)  # msg.id, no el M-NNN del texto
+        self.assertFalse(any("M-602" in f for f in flags), flags)
 
     def test_decision_vigente_sin_cita_se_marca(self):
         self.proyecto_con([fila("D-1", "«objetivo»", "in force", fecha="2026-11-25",
