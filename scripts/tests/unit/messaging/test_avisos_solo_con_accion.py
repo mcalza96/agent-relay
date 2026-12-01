@@ -71,8 +71,8 @@ class Base(unittest.TestCase):
         sello_actual = when or HOY.strftime(inbox.FMT)
         with mock.patch("pr_watch.oportunidades_lineas_quietas", return_value=([], [])), \
                 mock.patch("messaging.store.now", return_value=sello_actual):
-            return inbox._oportunidades(str(self.root), str(self.gestion), today,
-                                        None, estado, filas, {}, lanz, cupo)
+            return inbox.oportunidades(str(self.root), str(self.gestion), today,
+                                       None, estado, filas, {}, lanz, cupo)
 
     def mensajes(self, buzon):
         return store.messages(str(self.root), buzon)
@@ -321,7 +321,7 @@ class BloqueoConPregunta(Base):
         m = self.mensajes("PO")[0]
         self.assertFalse(to_owner.exigente(m, str(self.root), "PO", set(), frozenset()))
         corte = datetime.datetime.strptime(sello(120), inbox.FMT)
-        pend = inbox._decisiones_pendientes(str(self.root), corte)
+        pend = inbox.decisiones_pendientes(str(self.root), corte)
         self.assertEqual([x[1].id for x in pend], ["M-2"])
         with mock.patch("inbox.age_hours", return_value=2):
             lineas, flags = al_dueno.escala(

@@ -69,6 +69,16 @@ from dw.congela import exigir_descongelado  # noqa: E402
 from dw.transicion import launch_lock_unico as launch_lock  # noqa: E402,E501
 from dw.lineas import quieto_en_linea  # noqa: E402
 
+# M-2381: `inbox` es la fachada; los llamadores ajenos usan este puerto público
+# en vez de tocar el privado `_oportunidades` (y `_decisiones_pendientes`, ya
+# público en el import de arriba). Reenvía: sin lógica ni conducta nueva.
+def oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado: dict,
+                  filas: list, previo: dict, lanz: list[dict] | None = None,
+                  cupo: tuple[str, str] = ("", "")) -> tuple[list[str], list[str]]:
+    """Puerto público de `_oportunidades` para tests y lectores ajenos."""
+    return _oportunidades(root, gestion, today, db, estado, filas, previo, lanz, cupo)
+
+
 def diagnostico(root: str, today: datetime.datetime | None = None,
                 db_path: str | None = None) -> tuple[list[str], list[str]]:
     """Diagnóstico EJEC-DP para `check`: buzon, vigilancia, enjambre y opportunities.
