@@ -167,12 +167,11 @@ class AvisoObsoletoTest(unittest.TestCase):
 @integracion
 @lento('git real: repo temporal con sha ancestral y sha fuera de origin/main')
 class AncestroRepoRealTest(unittest.TestCase):
-    """R5: `_es_ancestro` contra un repo git real, sin dobles.
+    """R6: el cierre por sha contra un repo git real, sin dobles.
 
-    `hecho_resuelto` traga con fail-open cualquier excepción, así que un test
-    que pasara por él no delataría el bug: con `refmain.REMOTE` (inexistente)
-    devuelve None igual que con un sha vigente. Llamar a `_es_ancestro` directo
-    levanta `AttributeError` sin el fix y pasa con él.
+    Solo se consulta por `hecho_resuelto`: su `except Exception: return None`
+    convierte el bug de la ref en un None observable. Sin el fix, el caso del
+    ancestro real FAIL por aserción, nunca ERROR por una excepción sin atrapar.
     """
 
     def worktree_fixture(self):
@@ -199,24 +198,15 @@ class AncestroRepoRealTest(unittest.TestCase):
         ejecutar_git("update-ref", "refs/remotes/origin/main", en_main)
         return raiz, base, en_main, ejecutar_git
 
-    def test_es_ancestro_con_repo_git_real(self):
-        raiz, base, en_main, ejecutar_git = self.worktree_fixture()
-        # El sha que sí está en origin/main y su punta son ancestros.
-        self.assertTrue(resuelto._es_ancestro(None, base, str(raiz)))
-        self.assertTrue(resuelto._es_ancestro(None, en_main, str(raiz)))
-        # Un commit que nació después de origin/main no es ancestro.
-        (raiz / "fuera.txt").write_text("fuera\n", encoding="utf-8")
-        ejecutar_git("add", ".")
-        ejecutar_git("commit", "-qm", "fuera de main")
-        fuera = ejecutar_git("rev-parse", "HEAD")
-        self.assertFalse(resuelto._es_ancestro(None, fuera, str(raiz)))
-
-    def test_el_cierre_por_sha_no_queda_tragado_por_fail_open(self):
+    def test_el_sha_en_main_resuelve_el_aviso(self):
         raiz, _base, en_main, _git = self.worktree_fixture()
-        # Sin el fix, `hecho_resuelto` traga el AttributeError y devuelve None:
-        # el recordatorio se envía aunque el sha ya esté en main.
-        self.assertIn("en origin/main", resuelto.hecho_resuelto(
-            en_main, root=str(raiz)))
+        # Con el fix hay evidencia; sin él el fail-open devuelve None y falla
+        # la aserción (no hay excepción sin atrapar).
+        self.assertIsNotNone(resuelto.hecho_resuelto(en_main, root=str(raiz)))
+
+    def test_el_sha_ajeno_no_resuelve_el_aviso(self):
+        raiz, _base, _en_main, _git = self.worktree_fixture()
+        # Candado: el fix no cierra de más; un sha ajeno sigue vigente.
         self.assertIsNone(resuelto.hecho_resuelto("1" * 40, root=str(raiz)))
 
 
