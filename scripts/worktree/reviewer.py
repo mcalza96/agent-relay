@@ -23,7 +23,7 @@ from pathlib import Path
 import re
 import sys
 
-import roles
+import core.roles as roles
 from core import paths as _paths
 from core.paths import queue_dir as qdir_of  # R7: el literal de la cola vive en core
 
@@ -103,7 +103,7 @@ def criterios_del_ticket(texto: str) -> list[dict]:
 
 
 def _diff(proyecto: str, base: str, sha: str) -> str:
-    from dw.nucleo import git
+    from worktree.state import git
     if not (proyecto and base and sha):
         return ""
     try:
@@ -207,10 +207,10 @@ def destino_de(root: str, tipo: str, pedido: str) -> str:
 
 def avisar(root: str, tipo: str, pedido: str, sha: str, veredicto: dict) -> str | None:
     """`[encargo]` con `{clase:veredicto}` al que decide; una sola vez por (tipo, pedido, sha)."""
-    import inbox
+    import messaging.mailbox as inbox
     token = f"[revision:{tipo}:{pedido}@{sha}]"
     try:
-        import pr_watch
+        import worktree.pr_watch as pr_watch
         if pr_watch.already_delivered(Path(root), token):
             return None
     except Exception:
@@ -245,7 +245,7 @@ def lanzar(root: str, tipo: str, pedido: str, sha: str, *, proyecto: str = "",
            base: str = "", ticket: str = "", reporte: str = "",
            prefirma: dict | None = None, destino: str = "") -> str | None:
     """Encola un revisor en la cola de siempre, con su harness/modelo y cupo compartido."""
-    from dw.transicion import transicionar
+    from worktree.transition import transicionar
     from messaging.launch_queue import write_request
 
     harness, modelo = lanzamiento(tipo, proyecto or root)
@@ -275,7 +275,7 @@ def lanzar(root: str, tipo: str, pedido: str, sha: str, *, proyecto: str = "",
 
 def preparar(root: str, entry: dict) -> dict:
     """Worktree de solo lectura en el head exacto; la ficha dice `rol: revisor`."""
-    from dw.nucleo import MARKER, _binding, _gitdir, _location, git, metadata
+    from worktree.state import MARKER, _binding, _gitdir, _location, git, metadata
 
     sha = entry["sha"]
     project = _binding(root, entry["project"])
@@ -306,7 +306,7 @@ def ruta_grupos(root: str) -> str:
 
 
 def _anotar(root: str, id_pedido: str, pedido: str, tipo: str, sha: str) -> bool:
-    import inbox
+    import messaging.mailbox as inbox
     g = grupo(pedido, root)
     ruta = ruta_grupos(root)
     with inbox.launch_lock(root):

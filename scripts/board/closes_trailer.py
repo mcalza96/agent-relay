@@ -11,8 +11,8 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(_paths.SCRIPTS))
-import gestion as gmod  # noqa: E402
-import proyectos  # noqa: E402
+import core.config as gmod  # noqa: E402
+import core.projects as proyectos  # noqa: E402
 
 
 def leer(repo: str) -> set[str]:

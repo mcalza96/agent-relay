@@ -16,11 +16,11 @@ from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parents[2]
 SCRIPTS = HERE.parent
-from dw import fallos  # noqa: E402
-from dw import gate as dw_gate  # noqa: E402
-from dw import evidencia, repite as dw_repite  # noqa: E402
-import gate_cola  # noqa: E402
-import pulso  # noqa: E402
+from gate import failures as fallos  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
+from dw import evidencia as evidencia; from gate import rerun as dw_repite  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import observe.pulse as pulso  # noqa: E402
 
 TREE = "a" * 40
 OLD = "b" * 40
@@ -172,7 +172,7 @@ class NoRepiteTest(unittest.TestCase):
     def test_head_movido_no_cuenta_como_devolucion(self):
         pedido = {"project": str(self.proyecto), "pr": 7, "ticket": "T-1",
                   "tipo": "registro", "observado": {"pr_head": HEAD}}
-        with patch("pr_watch.pull_identity", return_value={"pr_head": ACTUAL}), \
+        with patch("worktree.pr_watch.pull_identity", return_value={"pr_head": ACTUAL}), \
              patch.object(dw_gate, "git", side_effect=self._git):
             with self.assertRaises(dw_repite.HeadMovido):
                 dw_gate.verificar_head(pedido, actual=ACTUAL)
@@ -185,7 +185,7 @@ class NoRepiteTest(unittest.TestCase):
         pedido = {"project": str(self.proyecto), "pr": 7, "ticket": "T-1",
                   "tipo": "registro", "sha": ORIGEN,
                   "observado": {"pr_head": HEAD}}
-        with patch("pr_watch.pull_identity", return_value={"pr_head": ACTUAL}), \
+        with patch("worktree.pr_watch.pull_identity", return_value={"pr_head": ACTUAL}), \
              patch.object(dw_gate, "git", side_effect=self._git), \
              patch.object(gate_cola, "_ejecutar_entrega",
                           side_effect=AssertionError("no debe correr la fase")):

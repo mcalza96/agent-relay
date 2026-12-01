@@ -16,7 +16,7 @@ from pathlib import Path
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RAIZ = Path(HERE).parent.parent
 import harness as puerto  # noqa: E402
-import wake_nucleo  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
 
 # Recorre scripts/ con rglob; el gate incremental lo corre siempre.
 CANDADO_GLOBAL = True

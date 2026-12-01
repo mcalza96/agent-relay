@@ -17,7 +17,7 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPTS = os.path.normpath(os.path.join(HERE, ".."))
-import gate_cola  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
 from core import records  # noqa: E402 -- CORTE-CAPAS-BOARD: casa nueva del lector de la cola
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 # D-49 (M-975, núcleo primero): un `import lanzar` pelado resolvería al adapter si
@@ -35,7 +35,7 @@ def _cargar_lanzar():
 
 
 lanzar = _cargar_lanzar()
-import wake_nucleo  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
 
 LANZAMIENTOS = 50
 

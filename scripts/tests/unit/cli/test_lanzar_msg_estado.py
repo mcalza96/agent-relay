@@ -12,10 +12,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dw import entrega as dw_entrega  # noqa: E402
-import dev_worktree as dw  # noqa: E402 -- puente lanzar.py: patch.object(dw, "prepare")
-import inbox  # noqa: E402
-import lanzar  # noqa: E402
+from worktree import delivery as dw_entrega  # noqa: E402
+import cli.dev_worktree as dw  # noqa: E402 -- puente lanzar.py: patch.object(dw, "prepare")
+import messaging.mailbox as inbox  # noqa: E402
+import launcher.launch as lanzar  # noqa: E402
 
 
 class FilaLanzableMensajesTest(unittest.TestCase):

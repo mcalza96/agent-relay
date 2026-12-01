@@ -21,8 +21,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import gate_cola  # noqa: E402
-import umbrales  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
 from unit.gate.test_gate_cola import ColaBase  # noqa: E402
 
 
@@ -37,7 +37,7 @@ class CosechaTest(ColaBase):
         return pedido["id"]
 
     def _reclamar(self):
-        with mock.patch("pid_vivo.pid_vivo", return_value=False), \
+        with mock.patch("core.pid.pid_vivo", return_value=False), \
              mock.patch.object(gate_cola, "_avisar"):
             return gate_cola.reclamar_huerfanos(self.gest)
 

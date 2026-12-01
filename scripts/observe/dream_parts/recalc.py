@@ -8,8 +8,8 @@ from __future__ import annotations
 from .state import DIR, METRICAS, _rutas
 import json
 import os
-import archivo_sesiones
-import firmas
+import core.session_archive as archivo_sesiones
+import core.signatures as firmas
 
 
 def _eventos_gz(path_gz: str) -> tuple[list[dict], int, list[str]]:

@@ -16,8 +16,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dw import transicion  # noqa: E402
-import inbox  # noqa: E402
+from worktree import transition as transicion  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
 
 SCRIPTS = Path(__file__).resolve().parents[3]
 CANDADO_GLOBAL = True  # recorre `scripts/`: el gate incremental lo corre siempre

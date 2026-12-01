@@ -7,7 +7,7 @@ import unittest
 from integracion import salta_en_rapido
 from worktree_fixture import lento  # noqa: E402
 
-import inbox
+import messaging.mailbox as inbox
 
 CONTROL_SH = Path(__file__).resolve().parents[4] / 'adapters/opencode/control.sh'
 

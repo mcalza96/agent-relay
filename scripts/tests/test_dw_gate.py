@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dw_fixture import (DevWorktreeFixture, DevWorktreeHelpers, HarnessEstadoFixture, Path, _BASE, _FIXTURE_TEMPS, _HUERFANOS_SIMULADOS, _PLANTILLA, _PLANTILLAS, _congelar_prefijo, _construir_base, _fixture_base, _junit_falso, _parchear, _restaurar_copia, dw, dw_cierre, dw_entrega, dw_gate, dw_lineas, dw_nucleo, dw_preview, dw_registro, gate_cola, harness, inbox, install, integracion, json, os, patch, pr_watch, repo_base, salta_en_rapido, shutil, subprocess, sys, tempfile, unittest, wake_nucleo, worktree_fixture)  # noqa: F401 -- dobles y fixtures en una sola copia
-from dw import gate as dw_gate  # noqa: F401 -- ancla de la selección incremental
+from gate import runner as dw_gate  # noqa: F401 -- ancla de la selección incremental
 
 @salta_en_rapido
 class DevWorktreeGateTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.TestCase):
@@ -70,7 +70,7 @@ class DevWorktreeGateTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.TestC
     def test_seleccion_gate_solo_importadores_directos(self):
         # ENTREGA-CORRE-GATE-ENTREGA (reemplazo T1/T3): manda el comando
         # declarado; el núcleo ya no elige módulos por importadores.
-        from dw import contrato as dw_contrato
+        from core import receipt_contract as dw_contrato
         self._proyecto_descubrimiento()
         (self.project / '.agent-relay').mkdir(exist_ok=True)
         (self.project / '.agent-relay' / 'proyecto.toml').write_text(
@@ -92,7 +92,7 @@ class DevWorktreeGateTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.TestC
     def test_seleccion_gate_incluye_el_bootstrap_de_la_suite(self):
         # Reemplazo T1/T3: el comando declarado es el de selección (`afectados`),
         # que es quien suma los módulos con CANDADO_GLOBAL; el núcleo solo lo despacha.
-        from dw import contrato as dw_contrato
+        from core import receipt_contract as dw_contrato
         self._proyecto_descubrimiento()
         (self.project / '.agent-relay').mkdir(exist_ok=True)
         (self.project / '.agent-relay' / 'proyecto.toml').write_text(
@@ -116,7 +116,7 @@ class DevWorktreeGateTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.TestC
         # Reemplazo T1/T3: con `gate_entrega` declarado, un diff no-.py también
         # despacha el comando declarado; ya no hay escape "sin selección" que
         # deje la entrega verde sin correr. El nombre queda por la deuda T1/T3.
-        from dw import contrato as dw_contrato
+        from core import receipt_contract as dw_contrato
         self._proyecto_descubrimiento()
         (self.project / '.agent-relay').mkdir(exist_ok=True)
         (self.project / '.agent-relay' / 'proyecto.toml').write_text(
@@ -261,7 +261,7 @@ class GateDescartarTest(DevWorktreeFixture, unittest.TestCase):
         path = dw_nucleo.receipt(str(self.root), e['id']); data = json.loads(path.read_text())
         data['preview'] = {'pid': 999999, 'started': 'x', 'cwd': e['directory'], 'port': 3106, 'sha': sha}
         path.write_text(json.dumps(data))
-        with patch('preview_process.stop') as stop:
+        with patch("worktree.preview_process.stop") as stop:
             result = dw_cierre.descartar(str(self.root), e['id'], 'no va', str(self.database))
             stop.assert_called_once_with(data['preview'])
         self.assertEqual(result['status'], 'descartado')

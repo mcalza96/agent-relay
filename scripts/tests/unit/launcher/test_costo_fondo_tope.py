@@ -16,8 +16,8 @@ import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import carga  # noqa: E402
-import costo_fondo  # noqa: E402
+import launcher.load as carga  # noqa: E402
+import launcher.background_cost as costo_fondo  # noqa: E402
 
 
 

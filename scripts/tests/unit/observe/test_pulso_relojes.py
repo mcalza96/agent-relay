@@ -27,12 +27,12 @@ RAIZ = os.path.dirname(HERE)
 # scripts/ y adapters/ con os.walk; el gate incremental lo corre siempre.
 CANDADO_GLOBAL = True
 
-import estilo       # noqa: E402
-import panel        # noqa: E402
-import pulso        # noqa: E402
-import registros    # noqa: E402
+import observe.style as estilo       # noqa: E402
+import observe.panel as panel        # noqa: E402
+import observe.pulse as pulso        # noqa: E402
+import core.records as registros    # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
-import umbrales     # noqa: E402
+import core.thresholds as umbrales     # noqa: E402
 from unit.observe.test_panel import AbridorContado  # noqa: E402
 
 AHORA = datetime.datetime(2026, 11, 27, 16, 0, 0,
@@ -110,7 +110,7 @@ class RegistroTest(unittest.TestCase):
                         continue
                     ruta = os.path.join(raiz, nombre)
                     if os.path.abspath(ruta) == os.path.abspath(
-                            os.path.join(RAIZ, "umbrales.py")):
+                            os.path.join(RAIZ, "core/thresholds.py")):
                         continue
                     texto = open(ruta, encoding="utf-8").read()
                     if "KICK_INTERVALO_S =" in texto:

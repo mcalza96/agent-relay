@@ -19,14 +19,14 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from dw import contrato
+from core import receipt_contract as contrato
 from gate import comando_rojo as _construccion
-import gestion
+import core.config as gestion
 
 
 def _puerta():
     """El módulo dw/gate, ya cargado a la hora de correr."""
-    from dw import gate
+    from gate import runner as gate
     return gate
 
 
@@ -49,7 +49,7 @@ def _m_p_compartidos(project: str, m_desde: str, m_hasta: str,
     rojo-sin-fix ignora ese tercer conjunto (el rojo acotado no lee la
     config del gate: corre el comando del contrato).
     """
-    from dw import contrato
+    from core import receipt_contract as contrato
     _g = _puerta()
     m = {l for l in _g.git(project, "diff", "--name-only", "--no-renames", m_desde, m_hasta).splitlines()
          if l.strip()}
@@ -62,7 +62,7 @@ def _m_p_compartidos(project: str, m_desde: str, m_hasta: str,
 
 def _candado_rojo_ruta(project: str, head: str) -> str:
     """Candado propio por head: `.sesiones/rojo-<sha12>.lock` (ROJO-REUSO)."""
-    import gestion
+    import core.config as gestion
     return os.path.join(gestion.raiz_gestion(project), ".sesiones", f"rojo-{head[:12]}.lock")
 
 
@@ -80,7 +80,7 @@ def _tomar_candado_rojo(project: str, head: str) -> None:
     espera corta (el segundo registro lee la caché del primero en vez de
     correr otra vez).
     """
-    from pid_vivo import pid_vivo
+    from core.pid import pid_vivo
     lock = _candado_rojo_ruta(project, head)
     os.makedirs(os.path.dirname(lock), exist_ok=True)
     pid_path = os.path.join(lock, "pid")
@@ -193,7 +193,7 @@ def sin_rojo_vigente(project: str, data: dict, main: str, head: str) -> str | No
     mismo árbol al fusionar con el main actual. Sin dato, o con git que falla,
     no hereda (fail-closed, igual que `candados_ok_vigente`).
     """
-    import frontera
+    import gate.boundary as frontera
 
     motivo = (data.get("sin_rojo") or "").strip()
     if not motivo or motivo == _puerta().SOLO_TESTS or not frontera.ok_dueno(motivo):
@@ -254,7 +254,7 @@ def _mensaje_carga(salida: str) -> str:
 def _carga_legitima(project: str, base: str, head: str, mensajes) -> list:
     """Cada error debe citar un nombre que el diff agrega (archivo nuevo o
     identificador nuevo en producción, no test); si uno no, fail-closed."""
-    from dw import contrato
+    from core import receipt_contract as contrato
     _g = _puerta()
     pal = lambda s: set("".join(c if c.isalnum() or c == "_" else " " for c in s).split())
     if isinstance(mensajes, str): mensajes = [mensajes]
@@ -441,7 +441,7 @@ def _completas(ruta: str):
     de `registros` (sin cambios no abre; un append lee solo lo agregado) y los
     intervalos se recalculan solo si esa versión cambia. None si no se puede leer.
     """
-    import registros
+    import core.records as registros
     gestion_dir = os.path.dirname(os.path.dirname(ruta))
     try:
         memo = registros.memoria(gestion_dir, "gates")  # la misma que `_filas_gate`

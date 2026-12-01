@@ -15,7 +15,7 @@ import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
 
-import cierra_trailer  # noqa: E402  (mismo repo que el trailer, sin red)
+import board.closes_trailer as cierra_trailer  # noqa: E402  (mismo repo que el trailer, sin red)
 
 LIMITE = 200
 PARTE_RE = re.compile(r"\(\s*parte\s+(\d+)\s*/\s*(\d+)\s*\)", re.IGNORECASE)
@@ -90,7 +90,7 @@ def _sha(pr):
 
 def _partes(gr, ticket, ambito, lector=None):
     """Partes declaradas del ticket: una lectura por ticket, memo del refresco."""
-    import status  # perezoso: reusa el lector único de `## Partes`
+    import board.status as status  # perezoso: reusa el lector único de `## Partes`
     memo = lector if lector is not None else ambito
     if memo is None:
         return status.partes(gr, ticket)
@@ -127,7 +127,7 @@ def ganador(ticket, gr, ambito=None, consultar=None, lector=None):
         if (not isinstance(titulo, str) or not id_re.match(titulo)
                 or not _cierra_titulo(titulo, declaradas) or not sha):
             continue
-        import status  # perezoso: reusa el conjunto de `origin/main` de la pasada
+        import board.status as status  # perezoso: reusa el conjunto de `origin/main` de la pasada
         if status._sha_en_main(sha, repo):
             return pr
     return None

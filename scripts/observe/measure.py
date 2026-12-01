@@ -21,9 +21,9 @@ import os
 import re
 import sys
 
-import inbox
-import observa
-import roles
+import messaging.mailbox as inbox
+import observe.observe as observa
+import core.roles as roles
 
 # La marca de clase que deja RUTEO-POR-CLASE. Sin marca, la columna dice
 # «sin clase»: el comando funciona antes y después de que ese ticket aterrice.

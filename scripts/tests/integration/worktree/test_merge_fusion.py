@@ -21,8 +21,8 @@ SCRIPTS = HERE.parents[2]
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 import repo_base  # noqa: E402
-from dw import cierre as dw_cierre  # noqa: E402
-import pr_watch  # noqa: E402
+from worktree import close as dw_cierre  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
 
 FIXTURA = HERE.parents[1] / "fixtures" / "eco_falso"
 

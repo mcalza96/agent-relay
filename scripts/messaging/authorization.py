@@ -12,9 +12,9 @@ import os
 import re
 import sys
 
-import inbox
-import roles
-import ruteo
+import messaging.mailbox as inbox
+import core.roles as roles
+import messaging.routing as ruteo
 
 # Una sola lista: los tipos salen de `roles.ACCIONES`, no de una literal propia.
 TIPOS = tuple(sorted(a.split(":", 1)[1] for a in roles.ACCIONES

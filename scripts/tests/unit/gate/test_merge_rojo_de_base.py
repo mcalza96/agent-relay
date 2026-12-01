@@ -12,10 +12,10 @@ HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parents[2]
 ROOT = SCRIPTS.parent
 
-import gate_cola  # noqa: E402
-import gestion  # noqa: E402
-import ruteo  # noqa: E402
-from dw import aprobaciones, gate as dw_gate, nucleo  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import core.config as gestion  # noqa: E402
+import messaging.routing as ruteo  # noqa: E402
+from worktree import approvals as aprobaciones; from gate import runner as dw_gate; from worktree import state as nucleo  # noqa: E402
 from gate import runner  # noqa: E402
 
 BASE = "a" * 40

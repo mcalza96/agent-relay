@@ -21,9 +21,9 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import barrido  # noqa: E402
-import lanzar  # noqa: E402
-import proyectos  # noqa: E402
+import sweep.sweep as barrido  # noqa: E402
+import launcher.launch as lanzar  # noqa: E402
+import core.projects as proyectos  # noqa: E402
 
 
 class LanzadorEnFondoTest(unittest.TestCase):

@@ -29,14 +29,14 @@ from worktree_fixture import lento  # noqa: E402
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPTS = os.path.join(HERE, "..")
 ADAPTERS = os.path.join(HERE, "../../adapters")
-import frontera  # noqa: E402
-import barrido  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
+import sweep.sweep as barrido  # noqa: E402
 import harness as puerto  # noqa: E402
-import inbox  # noqa: E402
-import pm_sessions  # noqa: E402
-import umbrales  # noqa: E402
-import wake  # noqa: E402
-import wake_nucleo  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import wakeup.sessions as pm_sessions  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
+import cli.wake as wake  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
 
 
 puerto_opencode = wake._puerto_mod()
@@ -337,7 +337,7 @@ class TrabajoPendientePuertoTest(unittest.TestCase):
 @lento('sqlite y sesiones reales: adaptador de wake en repos temporales')
 class ContratoRespaldoTest(unittest.TestCase):
     def test_respaldo_entra_por_detectar_terminados(self):
-        ruta = os.path.join(ADAPTERS, "opencode", "wake.py")
+        ruta = os.path.join(ADAPTERS, "opencode", "cli/wake.py")
         tree = ast.parse(open(ruta, encoding="utf-8").read())
         nombres = {n.name for n in ast.walk(tree)
                    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
@@ -375,7 +375,7 @@ class SuperficieAdapterTest(unittest.TestCase):
     """Rol por construcción: la superficie pública sale del puerto y de la deuda."""
 
     def test_adapters_no_exponen_politica_nueva(self):
-        import inbox  # noqa: F401  (asegura el mismo orden de imports del módulo)
+        import messaging.mailbox as inbox  # noqa: F401  (asegura el mismo orden de imports del módulo)
         puerto_src = os.path.join(SCRIPTS, "harness.py")
         permitidas = {"crear", "run", "main"}
         with open(puerto_src, encoding="utf-8") as f:
@@ -388,7 +388,7 @@ class SuperficieAdapterTest(unittest.TestCase):
             carpeta = os.path.join(ADAPTERS, nombre)
             if not os.path.isdir(carpeta):
                 continue
-            ruta = os.path.join(carpeta, "wake.py")
+            ruta = os.path.join(carpeta, "cli/wake.py")
             if not os.path.isfile(ruta):
                 continue
             with open(ruta, encoding="utf-8") as f:
@@ -408,7 +408,7 @@ class SuperficieAdapterTest(unittest.TestCase):
             carpeta = os.path.join(ADAPTERS, nombre)
             if not os.path.isdir(carpeta):
                 continue
-            ruta = os.path.join(carpeta, "wake.py")
+            ruta = os.path.join(carpeta, "cli/wake.py")
             if not os.path.isfile(ruta):
                 continue
             with open(ruta, encoding="utf-8") as f:
@@ -492,7 +492,7 @@ class BarridoAgnosticoTest(unittest.TestCase):
         self.assertTrue(glob.glob(os.path.join(self.root, "archivo", "PO-*.md")))
 
     def test_plist_unico_apunta_al_nucleo(self):
-        import proyectos
+        import core.projects as proyectos
         texto = proyectos.texto_plist_fondo(python="/usr/bin/python3", casa=self.tmp.name)
         self.assertIn("relay.py", texto)
         self.assertIn("barrido", texto)
@@ -502,9 +502,9 @@ class BarridoAgnosticoTest(unittest.TestCase):
     def test_relay_init_agrega_el_repo_y_reinstala(self):
         import contextlib
         import io
-        import gestion
-        import proyectos
-        import relay
+        import core.config as gestion
+        import core.projects as proyectos
+        import cli.relay as relay
         with (mock.patch.object(gestion, "en_suite", return_value=False),
               mock.patch.object(relay, "instalar", return_value=[]),
               mock.patch.object(proyectos, "instalar_para") as instala,

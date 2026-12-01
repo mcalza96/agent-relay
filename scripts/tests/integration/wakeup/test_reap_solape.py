@@ -34,7 +34,7 @@ def _cargar_wake():
 
 
 wake = _cargar_wake()
-import wake_nucleo
+import wakeup.wake_loop as wake_nucleo
 
 TIMEOUT = 10
 

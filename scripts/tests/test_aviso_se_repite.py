@@ -13,10 +13,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import motor
-import ruteo
-import umbrales
-from dw import lineas, nucleo, transicion
+import worktree.engine as motor
+import messaging.routing as ruteo
+import core.thresholds as umbrales
+from worktree import lines as lineas; from worktree import state as nucleo; from worktree import transition as transicion
 from launcher import launch as lanzar
 
 PID = "AVISO-SE-REPITE--PM-x--001"
@@ -40,8 +40,8 @@ class AvisoSeRepiteTest(unittest.TestCase):
         self.addCleanup(patch.stopall)
         patch.object(nucleo, "_entry", lambda root, rid: dict(self.entry)).start()
         patch.object(motor, "despertar").start()
-        patch("dw.motor_registrar.aplica", return_value=False).start()
-        patch("dw.motor_reconciliar.aplica", return_value=False).start()
+        patch("worktree.engine_register.aplica", return_value=False).start()
+        patch("worktree.engine_reconcile.aplica", return_value=False).start()
         patch.object(umbrales, "leer", return_value={"gate_tope_s": TOPE}).start()
         self.enviados = []
         patch.object(ruteo, "enviar", side_effect=self._capturar).start()
@@ -67,7 +67,7 @@ class AvisoSeRepiteTest(unittest.TestCase):
     def _falla(self, ahora, motivo="conflicto"):
         """Una pasada donde la regla integrar falla: nace la excepción."""
         with patch.object(lineas, "integrate", side_effect=ValueError(motivo)), \
-                patch("dw.motor_integrar._espera", return_value=False):
+                patch("worktree.engine_integrate._espera", return_value=False):
             return self._avanzar(ahora)
 
     def test_1_recuerda_una_vez_y_sin_repetir(self):
@@ -95,7 +95,7 @@ class AvisoSeRepiteTest(unittest.TestCase):
         self._falla(0)
         self.assertEqual(self._leer()["excepcion"]["commit"], SHA)
         transicion.transicionar(self.root, PID, None, commit="b" * 40)
-        with patch("dw.motor_integrar.aplica", return_value=False):
+        with patch("worktree.engine_integrate.aplica", return_value=False):
             self.assertTrue(self._avanzar(TOPE + 10),
                             "el cambio de commit quita la excepción vieja")
         recibo = self._leer()

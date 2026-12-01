@@ -9,13 +9,13 @@ import os
 import re
 import statistics
 import subprocess
-import costo_fondo
-import firmas
-import observa_devs
-import pulso_roles
-import registros
-import umbrales
-from dw import contrato, estado as estado_mod
+import launcher.background_cost as costo_fondo
+import core.signatures as firmas
+import observe.observe_devs as observa_devs
+import observe.pulse_roles as pulso_roles
+import core.records as registros
+import core.thresholds as umbrales
+from core import receipt_contract as contrato; from dw import estado as estado_mod
 from core.paths import queue_dir  # COLA-RUTA-EN-CORE: la ruta de la cola es capa 0
 # --- Clasificación del gate (punto único; antes repartida en observa/dream) ---
 # Rojos reales: el gate falló de verdad. No cuentan `cache` (no corrió),
@@ -445,11 +445,11 @@ class Pulso:
                     continue
         return tuple(firma)
     def _actualizar_estado(self, lector=None) -> None:
-        import inbox as inbox_mod
-        import lanzables as lanzables_mod
-        import wake_nucleo as wake_nucleo_mod
-        import gate_cola as gc_mod
-        import umbrales as umbrales_mod
+        import messaging.mailbox as inbox_mod
+        import board.launchable as lanzables_mod
+        import wakeup.wake_loop as wake_nucleo_mod
+        import gate.queue as gc_mod
+        import core.thresholds as umbrales_mod
 
         raiz = os.path.join(self.gestion, "inbox")
         umb = umbrales_mod.leer(self.gestion)

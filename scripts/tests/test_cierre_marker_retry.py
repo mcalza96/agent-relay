@@ -13,7 +13,7 @@ TESTS = Path(__file__).resolve().parent
 SCRIPTS = TESTS.parent
 sys.path.insert(0, str(SCRIPTS))
 
-from dw import nucleo  # noqa: E402
+from worktree import state as nucleo  # noqa: E402
 
 CAMPOS = ("id", "project", "branch", "base", "gestion", "directory")
 ENTRY = dict(zip(CAMPOS, ("T-1--PM-x--001", "proj", "dev/T-1--PM-x--001",

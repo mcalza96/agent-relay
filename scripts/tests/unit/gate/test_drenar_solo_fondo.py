@@ -20,12 +20,12 @@ from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parents[3]
 
-import drenaje_fondo  # noqa: E402
-import gate_cola  # noqa: E402
-import umbrales  # noqa: E402
+import gate.drain as drenaje_fondo  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
 
 DEV_ARGV = [str(SCRIPTS / "gate/queue.py"), "avanzar", "<gestion>"]
-FONDO_ARGV = [str(SCRIPTS / "barrido.py"), "--fondo"]
+FONDO_ARGV = [str(SCRIPTS / "sweep/sweep.py"), "--fondo"]
 
 
 class DrenarSoloFondoBase(unittest.TestCase):

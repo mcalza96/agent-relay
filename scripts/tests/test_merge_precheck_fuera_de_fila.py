@@ -12,9 +12,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import roles  # noqa: E402
-import ruteo  # noqa: E402
-from dw import aprobaciones, frontera_pr, gate, merge_previo, pr_mergeada, registro  # noqa: E402
+import core.roles as roles  # noqa: E402
+import messaging.routing as ruteo  # noqa: E402
+from worktree import approvals as aprobaciones; from worktree import pr_boundary as frontera_pr; from gate import runner as gate; from worktree import merge_precheck as merge_previo; from worktree import merged_pr as pr_mergeada; from worktree import register as registro  # noqa: E402
 from unit.cli.test_merge_en_cola import PID, PR, Base  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402

@@ -19,11 +19,11 @@ from pathlib import Path
 from unittest import mock
 
 
-import estado_avisos  # noqa: E402
-import gate_cola  # noqa: E402
-import inbox  # noqa: E402
-import umbrales  # noqa: E402
-from dw import gate as dw_gate  # noqa: E402
+import messaging.state_notices as estado_avisos  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
 from worktree_fixture import reloj_simulado  # noqa: E402
 
 
@@ -186,7 +186,7 @@ class HuerfanosTest(ColaBase):
 
     def test_muerto_se_reencola_una_sola_vez(self):
         viejo = self._corriendo(99999999)
-        with mock.patch("pid_vivo.pid_vivo", return_value=False):
+        with mock.patch("core.pid.pid_vivo", return_value=False):
             hechos = gate_cola.reclamar_huerfanos(self.gest)
         estados = dict((p["id"], p["estado"])
                        for p in gate_cola._leer(self.gest))
@@ -199,14 +199,14 @@ class HuerfanosTest(ColaBase):
 
     def test_reencolado_no_se_vuelve_a_reencolar(self):
         viejo = self._corriendo(99999999, reencolado=True, reintentos=1)
-        with mock.patch("pid_vivo.pid_vivo", return_value=False):
+        with mock.patch("core.pid.pid_vivo", return_value=False):
             gate_cola.reclamar_huerfanos(self.gest)
         self.assertEqual(len(gate_cola._leer(self.gest)), 1)
         self.assertEqual(gate_cola._leer(self.gest)[0]["estado"], "interrumpido")
 
     def test_dueno_vivo_no_se_toca(self):
         pedido = self._corriendo(os.getpid())
-        with mock.patch("pid_vivo.pid_vivo", return_value=True):
+        with mock.patch("core.pid.pid_vivo", return_value=True):
             self.assertEqual(gate_cola.reclamar_huerfanos(self.gest), [])
         self.assertEqual(gate_cola._leer(self.gest)[0]["estado"], "corriendo")
 

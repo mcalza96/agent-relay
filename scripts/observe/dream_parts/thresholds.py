@@ -9,9 +9,9 @@ from .state import DIR, DREAM, GATES, METRICAS, PROPUESTOS, _escribir_json
 import datetime
 import os
 import subprocess
-import umbrales as umbrales_mod
-from pulso import _corridas_gate, _rojo_sin_fix_estado
-from firmas import _parse_iso, _consciente, _filas_jsonl, _p90
+import core.thresholds as umbrales_mod
+from observe.pulse import _corridas_gate, _rojo_sin_fix_estado
+from core.signatures import _parse_iso, _consciente, _filas_jsonl, _p90
 
 
 # DREAM-UMBRALES §1 (dueño, M-189): p90 de duración de tickets sanos y gates

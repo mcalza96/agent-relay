@@ -14,15 +14,15 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # noqa: E402
-from dw import aprobaciones  # noqa: E402
-from dw import cierre as dw_cierre  # noqa: E402
-from dw import nucleo as dw_nucleo  # noqa: E402
-from dw import revision as dw_revision  # noqa: E402
-import estado_avisos  # noqa: E402
-import frontera  # noqa: E402
-import gate_cola  # noqa: E402
-import inbox  # noqa: E402
-import ruteo  # noqa: E402
+from worktree import approvals as aprobaciones  # noqa: E402
+from worktree import close as dw_cierre  # noqa: E402
+from worktree import state as dw_nucleo  # noqa: E402
+from worktree import review as dw_revision  # noqa: E402
+import messaging.state_notices as estado_avisos  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import messaging.routing as ruteo  # noqa: E402
 import worktree_fixture  # noqa: E402
 
 CANDADO_GLOBAL = True
@@ -191,7 +191,7 @@ class CandadosOkReintentoTest(Base):
             filas = gate_cola._leer(str(self.gestion))
             filas[0].update(estado="corriendo", dueno=99999999)
             gate_cola._escribir(str(self.gestion), filas)
-        with patch("pid_vivo.pid_vivo", return_value=False), \
+        with patch("core.pid.pid_vivo", return_value=False), \
              patch.object(aprobaciones, "alarma_merge_rojo") as alarma, \
              patch.object(gate_cola, "_reintentar", return_value={"id": "G-nuevo"}):
             gate_cola.reclamar_huerfanos(str(self.gestion))

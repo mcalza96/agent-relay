@@ -15,12 +15,12 @@ import unittest.mock  # noqa: F401 (doble de la confirmación de arranque)
 from pathlib import Path
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import despertar  # noqa: E402
+import wakeup.wake as despertar  # noqa: E402
 import harness as puerto  # noqa: E402
-import inbox  # noqa: E402
-import pm_sessions  # noqa: E402
-import umbrales  # noqa: E402
-import wake_nucleo  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import wakeup.sessions as pm_sessions  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 ADAPTERS = os.path.normpath(os.path.join(HERE, "..", "..", "adapters"))

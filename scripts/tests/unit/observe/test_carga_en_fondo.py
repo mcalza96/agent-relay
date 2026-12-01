@@ -21,11 +21,11 @@ from pathlib import Path
 from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parents[3]
-import carga  # noqa: E402
-import lanzar  # noqa: E402
-import panel  # noqa: E402
-import pulso  # noqa: E402
-import status  # noqa: E402
+import launcher.load as carga  # noqa: E402
+import launcher.launch as lanzar  # noqa: E402
+import observe.panel as panel  # noqa: E402
+import observe.pulse as pulso  # noqa: E402
+import board.status as status  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
@@ -95,7 +95,7 @@ class CargaEnFondoTest(unittest.TestCase):
                        for n in ast.walk(arbol))
 
         self.assertFalse(llama_registrar("barrido.py"))
-        self.assertFalse(llama_registrar("costo_fondo.py"))
+        self.assertFalse(llama_registrar("launcher/background_cost.py"))
         self.assertTrue(llama_registrar("lanzar.py"))
 
     def test_un_lanzamiento_escribe_una_fila(self):

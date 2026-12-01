@@ -15,8 +15,8 @@ from integracion import salta_en_rapido
 from worktree_fixture import lento  # noqa: E402
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import despertar_nucleo as nucleo  # noqa: E402
-import inbox  # noqa: E402
+import wakeup.wake_core as nucleo  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
 
 # Nombre unico: `wake` ya esta ocupado por el adapter de opencode en la suite.
 import importlib.util  # noqa: E402
@@ -100,7 +100,7 @@ class DriverClaudeTest(unittest.TestCase):
         return self.jsonl
 
     def registra(self):
-        import pm_sessions
+        import wakeup.sessions as pm_sessions
         records = pm_sessions.registry(self.root)
         records[inbox.plain(PM)] = {"harness": "claude", "id": SID}
         with pm_sessions.locked(self.root):

@@ -17,9 +17,9 @@ from pathlib import Path
 from unittest.mock import patch
 from worktree_fixture import lento
 
-from dw import cierre as dw_cierre, nucleo as dw_nucleo
+from worktree import close as dw_cierre; from worktree import state as dw_nucleo
 import repo_base  # noqa: E402
-import dev_worktree as dw
+import cli.dev_worktree as dw
 import install
 
 
@@ -197,8 +197,8 @@ test ! -e "{self.base}/gate-red"
         return (
             patch.object(dw_cierre, "_idle", return_value=None),
             patch.object(dw_cierre, "_borrar_rama_remota", return_value=None),
-            patch("despliegue.estado", return_value={"estado": "sin_estado"}),
-            patch("despliegue.aviso", return_value=""),
+            patch("worktree.deploy.estado", return_value={"estado": "sin_estado"}),
+            patch("worktree.deploy.aviso", return_value=""),
         )
 
     @lento("git real: dos cierres con worktree, rama y merge en origin/main")

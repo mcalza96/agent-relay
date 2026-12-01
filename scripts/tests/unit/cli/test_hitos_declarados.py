@@ -13,11 +13,11 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import consumidor  # noqa: E402
-import inbox  # noqa: E402
-import lanzables  # noqa: E402
-import proyectos  # noqa: E402
-import relay  # noqa: E402
+import core.consumer as consumidor  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import board.launchable as lanzables  # noqa: E402
+import core.projects as proyectos  # noqa: E402
+import cli.relay as relay  # noqa: E402
 
 CABECERA = "| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n" \
            "|---|---|---|---|---|---|---|\n"

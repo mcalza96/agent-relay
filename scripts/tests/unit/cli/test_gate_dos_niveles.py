@@ -23,10 +23,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 
-import gate_cola  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
 import _junit_falso  # noqa: E402
-from dw import entrega as dw_entrega  # noqa: E402
-from dw import gate as dw_gate  # noqa: E402
+from worktree import delivery as dw_entrega  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
 
 CANDADO_GLOBAL = True  # AST de scripts/dw
 
@@ -83,7 +83,7 @@ CONTENIDOS_UN_MODULO = {
 
 
 CONTENIDOS_COMPARTIDO = {
-    "scripts/dev_worktree.py": "VALOR = 1\n",
+    "scripts/cli/dev_worktree.py": "VALOR = 1\n",
     "tests/test_foo.py": "import unittest\nimport dev_worktree\n",
     "tests/test_otro.py": "import unittest\n",
     "scripts/tests/__init__.py": "",
@@ -99,9 +99,9 @@ class SeleccionTest(unittest.TestCase):
     def _seleccion(self, cambiados, contenidos=None):
         project, _ = _proyecto_descubrimiento(Path(self.temp.name))
         git = GitDoble(cambiados, contenidos or CONTENIDOS_UN_MODULO)
-        compartidos = {"scripts/dev_worktree.py", "scripts/tests/__init__.py",
+        compartidos = {"scripts/cli/dev_worktree.py", "scripts/tests/__init__.py",
                        "scripts/tests/integracion.py", "scripts/verificar-commit.sh", ".scrum.toml"}
-        from dw import contrato
+        from core import receipt_contract as contrato
         with patch.object(dw_gate, "git", side_effect=git), \
              patch.object(contrato, "compartidos", return_value=compartidos), \
              patch.object(dw_gate, "_commit", side_effect=lambda p, s: s):
@@ -117,7 +117,7 @@ class SeleccionTest(unittest.TestCase):
 
     def test_entrega_compartidos_corre_la_seleccion_no_la_completa(self):
         # ENTREGA-PREVIA-SIMPLE: tocar COMPARTIDOS ya no escala; elige por importadores.
-        with self._seleccion(["scripts/dev_worktree.py"], CONTENIDOS_COMPARTIDO) as project:
+        with self._seleccion(["scripts/cli/dev_worktree.py"], CONTENIDOS_COMPARTIDO) as project:
             seleccion = dw_gate._seleccion_gate(project, None, "a" * 40, None)
         self.assertEqual(seleccion[0], "incremental")
         self.assertEqual(seleccion[2], ["test_foo"])
@@ -129,7 +129,7 @@ class SeleccionTest(unittest.TestCase):
 
     def test_gate_entrega_despacha_incremental_y_nunca_la_completa(self):
         for cambiados, contenidos in ((["prod_foo.py"], None),
-                                      (["scripts/dev_worktree.py"], CONTENIDOS_COMPARTIDO)):
+                                      (["scripts/cli/dev_worktree.py"], CONTENIDOS_COMPARTIDO)):
             with self._seleccion(cambiados, contenidos) as project:
                 with patch.object(dw_gate, "gate",
                                   side_effect=AssertionError("entrega: sin suite completa")) as completa, \
@@ -219,8 +219,8 @@ class SinPostMergeTest(unittest.TestCase):
         # (la prosa histórica de docstrings y comentarios no cuenta; el
         # parámetro `post_merge` que sigue lleva root/pm para la skill y la
         # aprobación, no un gate).
-        import dev_worktree  # noqa: F401
-        from dw import cierre as dw_cierre
+        import cli.dev_worktree as dev_worktree  # noqa: F401
+        from worktree import close as dw_cierre
         for modulo, nombre in ((dw_cierre, "_lanzar_main_post_merge"),
                                (dw_gate, "gate_main_post_merge"),
                                (dw_gate, "_avisar_rojo_en_main"),

@@ -18,8 +18,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import tests  # noqa: E402,F401 — activa el guard de protocolo y el aislamiento
 import harness as puerto  # noqa: E402
-import lanzar  # noqa: E402
-import servicio_fresco  # noqa: E402
+import launcher.launch as lanzar  # noqa: E402
+import wakeup.fresh_service as servicio_fresco  # noqa: E402
 
 CANDADO_GLOBAL = True
 ADAPTERS = str(Path(__file__).resolve().parents[2] / "adapters")
@@ -174,7 +174,7 @@ class EntornoLimpioTest(unittest.TestCase):
                 "CLAUDE_CODE_SESSION_ID": "dc6db60c",
                 "CODEX_THREAD_ID": "hilo-1",
                 "PATH": "/bin", "HOME": "/Users/x"}), \
-                patch("lanzar.subprocess.Popen", side_effect=popen):
+                patch("launcher.launch.subprocess.Popen", side_effect=popen):
             env = puerto.entorno_sin_sesiones("opencode")
             salida = lanzar._stream_run(
                 ["/fake/opencode", "run"], "prompt", "/repo",

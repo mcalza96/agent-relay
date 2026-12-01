@@ -13,11 +13,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import inbox  # noqa: E402
-import al_dueno  # noqa: E402
-import pr_watch  # noqa: E402
-from dw import nucleo as dw_nucleo  # noqa: E402
-from dw import registro as dw_registro  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import messaging.to_owner as al_dueno  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
+from worktree import state as dw_nucleo  # noqa: E402
+from worktree import register as dw_registro  # noqa: E402
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
 HOY = datetime.datetime(2026, 11, 19, 12, 0, tzinfo=TZ)

@@ -16,19 +16,19 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-import cierre_auto  # noqa: E402
-import despliegue  # noqa: E402
-import focus  # noqa: E402
-import inbox  # noqa: E402
-import pr_watch  # noqa: E402
-import status  # noqa: E402
-from dw import aprobaciones  # noqa: E402
-from dw import cierre as dw_cierre  # noqa: E402
-from dw import entrega as dw_entrega  # noqa: E402
-from dw import gate as dw_gate  # noqa: E402
-from dw import nucleo as dw_nucleo  # noqa: E402
-from dw import registro as dw_registro  # noqa: E402
-import gate_cola  # noqa: E402
+import board.auto_close as cierre_auto  # noqa: E402
+import worktree.deploy as despliegue  # noqa: E402
+import board.focus as focus  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
+import board.status as status  # noqa: E402
+from worktree import approvals as aprobaciones  # noqa: E402
+from worktree import close as dw_cierre  # noqa: E402
+from worktree import delivery as dw_entrega  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
+from worktree import state as dw_nucleo  # noqa: E402
+from worktree import register as dw_registro  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
 
 CABECERA = "| Ticket | Lane | Dir | State | Agent | Report | Updated |\n|---|---|---|---|---|---|---|\n"
 

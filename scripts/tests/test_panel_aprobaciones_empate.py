@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import pulso  # noqa: E402
+import observe.pulse as pulso  # noqa: E402
 
 
 class EmpateTest(unittest.TestCase):

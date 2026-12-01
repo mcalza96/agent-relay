@@ -14,10 +14,10 @@ from pathlib import Path
 from unittest import mock
 
 
-import gate_cola  # noqa: E402
-import gestion  # noqa: E402
-from dw import entrega as dw_entrega  # noqa: E402
-from dw import gate as dw_gate  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import core.config as gestion  # noqa: E402
+from worktree import delivery as dw_entrega  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
 
 A = "tests.test_a > TestA::test_a"
 B = "tests.test_b > TestB::test_b"
@@ -26,7 +26,7 @@ N = "tests.test_n > TestN::test_n"
 
 class DestinoTest(unittest.TestCase):
     def test_el_destino_es_la_linea_o_main(self):
-        with mock.patch("dw.nucleo.line", return_value={"branch": "pm/x"}):
+        with mock.patch("worktree.state.line", return_value={"branch": "pm/x"}):
             self.assertEqual(dw_gate._destino_entrega("/inbox", {"linea": "x"}),
                              "refs/heads/pm/x")
         self.assertEqual(dw_gate._destino_entrega("/inbox", {}), dw_gate.MAIN)
@@ -38,7 +38,7 @@ class DestinoTest(unittest.TestCase):
              mock.patch.object(dw_entrega, "_recibo_previo", return_value=None), \
              mock.patch.object(dw_entrega._gate, "_verdes", return_value=False), \
              mock.patch.object(dw_entrega, "git", return_value=tree), \
-             mock.patch("dw.nucleo.line", return_value={"branch": "pm/x"}), \
+             mock.patch("worktree.state.line", return_value={"branch": "pm/x"}), \
              mock.patch.object(gate_cola, "encolar") as encolar:
             dw_entrega.deliver("/inbox", "R-1", sha, "/inbox/wt")
         self.assertEqual(encolar.call_args.kwargs["gate_base"], "refs/heads/pm/x")
@@ -78,7 +78,7 @@ class EntregaBase(unittest.TestCase):
     def parches(self, error=None, *, linea=True):
         with mock.patch.object(dw_entrega, "pedido_vivo",
                                return_value={"linea": "x" if linea else None}), \
-             mock.patch("dw.nucleo.line", return_value={"branch": "pm/x"}), \
+             mock.patch("worktree.state.line", return_value={"branch": "pm/x"}), \
              mock.patch.object(dw_gate, "_gate_entrega",
                                side_effect=error, return_value=self.sha) as gate, \
              mock.patch.object(dw_entrega, "completar") as completar:

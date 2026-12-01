@@ -18,9 +18,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 import tests  # noqa: E402,F401 — aísla el candado global y el turno de suite
-import inbox  # noqa: E402
-import pr_watch  # noqa: E402
-from dw import registro as dw_registro  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
+from worktree import register as dw_registro  # noqa: E402
 
 HOY = datetime.datetime(2026, 11, 24, 23, 0, tzinfo=datetime.timezone.utc)
 HEAD = "a" * 40
@@ -188,7 +188,7 @@ class AvisosCortosTest(unittest.TestCase):
         self.assertNotIn("T-2", al_po()[2])
 
     def test_restos_del_barrido_dedup_por_item_no_por_lista(self):
-        import barrido  # import perezoso: barrido importa inbox
+        import sweep.sweep as barrido  # import perezoso: barrido importa inbox
         self._roles("UNICO", "UNICO")
         restos = ["linea a (open) sin rama ni worktree", "linea b (open) sin rama ni worktree"]
         vistos = []

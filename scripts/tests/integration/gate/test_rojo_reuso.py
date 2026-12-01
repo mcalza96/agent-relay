@@ -19,8 +19,8 @@ from unittest.mock import patch
 from integracion import salta_en_rapido  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
-from dw import gate as dw_gate  # noqa: E402
-from dw import rojo as dw_rojo  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
+from gate import red as dw_rojo  # noqa: E402
 import repo_base  # noqa: E402
 
 TEST_QUE_DETECTA = "import unittest, src\nclass T(unittest.TestCase):\n    def test_f(self): self.assertEqual(src.f(), 2)\n"
@@ -72,15 +72,15 @@ class ConjuntosCompartidosTest(unittest.TestCase):
         git_en(self.repo, "checkout", "-qb", "pr")
         h = commitar(self.repo, {"mio.txt": "mio\n"})
         git_en(self.repo, "checkout", "-q", "main")
-        b1 = commitar(self.repo, {"ajeno.txt": "ajeno\n", "scripts/dev_worktree.py": "x\n"})
-        from dw import contrato
-        compartidos = {"scripts/dev_worktree.py", "scripts/tests/__init__.py",
+        b1 = commitar(self.repo, {"ajeno.txt": "ajeno\n", "scripts/cli/dev_worktree.py": "x\n"})
+        from core import receipt_contract as contrato
+        compartidos = {"scripts/cli/dev_worktree.py", "scripts/tests/__init__.py",
                        "scripts/tests/integracion.py", "scripts/verificar-commit.sh", ".scrum.toml"}
         with patch.object(contrato, "compartidos", return_value=compartidos):
             m, p, tocados = dw_gate._m_p_compartidos(self.repo, self.b0, b1, self.b0, h)
-        self.assertEqual(m, {"ajeno.txt", "scripts/dev_worktree.py"})
+        self.assertEqual(m, {"ajeno.txt", "scripts/cli/dev_worktree.py"})
         self.assertEqual(p, {"mio.txt"})
-        self.assertEqual(tocados, ["scripts/dev_worktree.py"])
+        self.assertEqual(tocados, ["scripts/cli/dev_worktree.py"])
 
 
 @lento('repo git temporal con suite acotada: veredicto rojo cacheado por head')

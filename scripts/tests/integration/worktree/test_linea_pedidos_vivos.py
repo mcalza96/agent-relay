@@ -21,8 +21,8 @@ from integracion import salta_en_rapido
 
 from dw_fixture import DevWorktreeFixture  # noqa: E402
 from worktree_fixture import lento, revisar_ok  # noqa: E402
-from dw import cierre as dw_cierre, entrega as dw_entrega, lineas as dw_lineas, nucleo as dw_nucleo  # noqa: E402
-import inbox  # noqa: E402
+from worktree import close as dw_cierre; from worktree import delivery as dw_entrega; from worktree import lines as dw_lineas; from worktree import state as dw_nucleo  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
 
 
 @lento('merge de línea con git y worktrees reales: el cierre depende del head de la PR')
@@ -42,7 +42,7 @@ class LineaPedidosVivosTest(DevWorktreeFixture, unittest.TestCase):
             head = caso.git("rev-parse", "pm/urgencias")
             revisar_ok(str(caso.root), e1['id'], head)
             caso.register_pr(e1, head, pr=1, branch="pm/urgencias", linea=True)
-            from dw import preview as dw_preview
+            from worktree import preview as dw_preview
             dw_preview.register_preview(str(caso.root), e1["id"], 1, None, None, None, None)
             extra = {"pr": (1, head, "pm/urgencias"), "e2": e2}
             if e2 is not None:

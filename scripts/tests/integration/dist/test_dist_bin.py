@@ -35,9 +35,9 @@ from pathlib import Path
 AQUI = Path(__file__).resolve().parents[2]
 SCRIPTS = AQUI.parent
 
-import build  # noqa: E402
+import dist.build as build  # noqa: E402
 import install  # noqa: E402
-import relay  # noqa: E402
+import cli.relay as relay  # noqa: E402
 
 # Candado global: mira toda la suite o todo el árbol; el gate incremental lo corre siempre.
 CANDADO_GLOBAL = True
@@ -183,7 +183,7 @@ class DistBinPuro(unittest.TestCase):
             self.assertEqual(z.read("__main__.py").decode("utf-8"),
                              build.MAIN_SHIM)
             self.assertEqual(z.read("relay.py"),
-                             (SCRIPTS / "relay.py").read_bytes())
+                             (SCRIPTS / "cli/relay.py").read_bytes())
 
     def test_version_corta_sale_del_commit(self):
         with mock.patch.object(build, "corre_git",
@@ -242,7 +242,7 @@ class DistBinE2e(unittest.TestCase):
         # `relay status` delega igual desde el repo y desde el .pyz (mismo
         # output salvo rutas): un solo argv representativo; la normalización
         # del prog tiene su propio puro y el segundo argv probaba lo mismo.
-        repo_relay = str(SCRIPTS / "relay.py")
+        repo_relay = str(SCRIPTS / "cli/relay.py")
         env = dict(os.environ, COLUMNS="200")  # usage sin wrap: el largo del prog no debe pesar
         with tempfile.TemporaryDirectory(prefix="distbin-par-") as vacio:
             directo = corre(repo_relay, "status", "--help", cwd=vacio, env=env)
@@ -290,7 +290,7 @@ class DistBinE2e(unittest.TestCase):
              "assert sys.version_info[:2] < %r, "
              "'el candado exige un interprete real bajo el minimo'; "
              "py_compile.compile(%r, doraise=True)"
-             % (tuple(relay.MIN_PYTHON), str(SCRIPTS / "relay.py"))])
+             % (tuple(relay.MIN_PYTHON), str(SCRIPTS / "cli/relay.py"))])
         self.assertEqual(version.returncode, 0, version.stderr)
         r = corre_intérprete_viejo([str(viejo), str(self.pyz), "--help"])
         self.assertEqual(r.returncode, 2, (["--help"], r.stderr))

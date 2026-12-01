@@ -16,7 +16,7 @@ import os
 import shutil
 import tempfile
 
-from dw.nucleo import _commit, git
+from worktree.state import _commit, git
 
 
 _FRONTERA = "scripts/frontera.txt"
@@ -74,7 +74,7 @@ def _frontera_en(project: str, head: str, base: str) -> tuple[str, set, dict, li
     `frontera.py`, tanto en la base común como en el head; el fail-closed no
     cambia: si la base tenía regla y el head no trae ninguna, se rechaza.
     """
-    import frontera
+    import gate.boundary as frontera
     base_comun = git(project, "merge-base", _commit(project, base), _commit(project, head))
     base_con_regla = False
     for relativa in _RUTAS_REGLA:
@@ -168,7 +168,7 @@ def detalle_frontera(faltan: list, muertas: list) -> list:
 
 def _frontera_de_main(project: str) -> list:
     """Violaciones de frontera de origin/main; [] sin dato (rige el rechazo de siempre)."""
-    import frontera
+    import gate.boundary as frontera
     try:
         main = git(project, "rev-parse", refmain.REF)
         _t, violaciones, deuda, _c = _frontera_en(project, main, main)
@@ -180,7 +180,7 @@ def _frontera_de_main(project: str) -> list:
 def _conciliar(deuda: dict, violaciones: set, project: str | None = None,
                quien: str | None = None) -> None:
     """Violación sin deuda o entrada muerta: único punto de este rechazo."""
-    import frontera
+    import gate.boundary as frontera
     faltan, muertas = frontera.conciliar(deuda, violaciones)
     if faltan or muertas:
         detalle = detalle_frontera(faltan, muertas)
@@ -202,7 +202,7 @@ def _conciliar_frontera(project: str, base: str, head: str, quien: str | None = 
 
 def _exigir_frontera(project: str, base: str, head: str, motivo: str | None = None) -> None:
     """Conciliación + crecimiento: `registrar-pr` (con OK) y merge de respaldo."""
-    import frontera
+    import gate.boundary as frontera
     estado = _estado_frontera(project, base, head)
     if estado is None:
         return

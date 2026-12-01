@@ -23,7 +23,7 @@ from core import paths as _paths  # rutas del paquete movido
 
 sys.path.insert(0, str(_paths.SCRIPTS))
 from core.layout import LAYERS  # noqa: E402 -- paquetes que viajan en el pyz
-import relay  # noqa: E402 -- exige python3 >= mínimo antes de construir
+import cli.relay as relay  # noqa: E402 -- exige python3 >= mínimo antes de construir
 import harness as puerto  # noqa: E402 -- única fuente de la ruta de adapters
 
 MAIN_SHIM = ('import sys as _sys\n'

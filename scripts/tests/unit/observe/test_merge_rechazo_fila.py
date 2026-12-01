@@ -18,8 +18,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dw import cierre as dw_cierre  # noqa: E402
-import observa  # noqa: E402
+from worktree import close as dw_cierre  # noqa: E402
+import observe.observe as observa  # noqa: E402
 
 PEDIDO = "RECHAZO--PM-x--20261124213400-1"
 PR = 7

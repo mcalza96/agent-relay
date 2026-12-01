@@ -25,15 +25,15 @@ def setUpModule():
     SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     if SCRIPTS not in sys.path:
         sys.path.insert(0, SCRIPTS)
-    import barrido
-    import estado_avisos
-    import inbox
-    import archivar
-    import costo_fondo
-    import despertar
-    import al_dueno
-    import ruteo
-    import proyectos
+    import sweep.sweep as barrido
+    import messaging.state_notices as estado_avisos
+    import messaging.mailbox as inbox
+    import board.archive as archivar
+    import launcher.background_cost as costo_fondo
+    import wakeup.wake as despertar
+    import messaging.to_owner as al_dueno
+    import messaging.routing as ruteo
+    import core.projects as proyectos
 
 
 CANDADO = "check:check-parado"

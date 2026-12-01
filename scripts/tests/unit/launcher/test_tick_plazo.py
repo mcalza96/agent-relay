@@ -18,9 +18,9 @@ AQUI = Path(__file__).resolve().parents[2]
 SCRIPTS = AQUI.parent
 ADAPTER = SCRIPTS.parent / "adapters" / "opencode"
 
-import lanzar  # noqa: E402
-import tick_plazo  # noqa: E402
-import umbrales  # noqa: E402
+import launcher.launch as lanzar  # noqa: E402
+import launcher.deadline_tick as tick_plazo  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
 
 # Referencia directa al módulo del adapter (igual que hace `_db`
 # en adapters/opencode/wake.py).
@@ -252,7 +252,7 @@ class RenuevaPlazoTest(unittest.TestCase):
                 mock.patch.object(lanzar, "_try_flock", return_value=mock.Mock()), \
                 mock.patch.object(lanzar, "lanzar_auto"), \
                 mock.patch.object(lanzar, "try_launch_one", side_effect=lambda *a, **k: next(lanzados)), \
-                mock.patch("consumidor.correr", side_effect=correr):
+                mock.patch("core.consumer.correr", side_effect=correr):
             self.assertEqual(lanzar.tick(self.root), "s2")
         self.assertIs(tick_plazo.renovar_arriendo, real)
         self.assertEqual(renovados, [50.0, 51.0, 52.0])

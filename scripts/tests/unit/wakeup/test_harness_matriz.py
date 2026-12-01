@@ -580,7 +580,7 @@ class InterrumpirOpenCodeTest(unittest.TestCase):
     """M-2445: `session.interrupt` con exito sin `data` no es un KeyError."""
 
     def test_api_devuelve_exito_sin_campo_data(self):
-        import pm_sessions
+        import wakeup.sessions as pm_sessions
         sin_data = types.SimpleNamespace(stdout='{"sessionID": "ses_x"}',
                                          stderr="", returncode=0)
         with mock.patch.object(pm_sessions.subprocess, "run", return_value=sin_data):

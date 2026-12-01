@@ -17,7 +17,7 @@ CANDADO_GLOBAL = True  # recorre scripts/: el gate incremental lo corre siempre
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 import arbol_real  # noqa: E402
-import frontera  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
 
 ELIMINADOS = frozenset({
     "_tomar_turno", "intentar_turno", "adquirir_turno", "liberar_turno", "soltar_turno",
@@ -58,7 +58,7 @@ class ColaMinimaTest(unittest.TestCase):
         self.assertFalse((SCRIPTS / "gate_transitorio.py").exists())
 
     def test_la_cola_solo_tiene_merge_y_entrega(self):
-        import gate_cola
+        import gate.queue as gate_cola
         self.assertEqual(gate_cola.TIPOS, ("merge", "entrega"))
         with self.assertRaisesRegex(ValueError, "tipo de gate desconocido"):
             gate_cola.encolar("/tmp/app", sha="a" * 40, tipo="registro")

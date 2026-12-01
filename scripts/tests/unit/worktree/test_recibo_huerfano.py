@@ -11,9 +11,9 @@ import tempfile
 import unittest
 from unittest import mock
 
-import barrido  # noqa: E402
-import inbox  # noqa: E402
-import lanzables  # noqa: E402
+import sweep.sweep as barrido  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import board.launchable as lanzables  # noqa: E402
 from dw import estado  # noqa: E402
 
 CAB = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"

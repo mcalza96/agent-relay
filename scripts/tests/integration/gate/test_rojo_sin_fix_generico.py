@@ -28,9 +28,9 @@ _espec = importlib.util.spec_from_file_location("gestion", script("gestion"))
 gestion = importlib.util.module_from_spec(_espec)
 _espec.loader.exec_module(gestion)
 
-from dw import contrato  # noqa: E402
-from dw import gate as dw_gate  # noqa: E402
-from dw import rojo as comandos_rojo  # noqa: E402  CORTE-CAPAS-CORE: casa nueva
+from core import receipt_contract as contrato  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
+from gate import red as comandos_rojo  # noqa: E402  CORTE-CAPAS-CORE: casa nueva
 
 RUN = ("#!/bin/sh\n"
        "junit=resultados.xml\n"

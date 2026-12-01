@@ -18,7 +18,7 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
-import proyectos  # noqa: E402
+import core.projects as proyectos  # noqa: E402
 import install  # noqa: E402
 from core import paths as _paths  # noqa: E402 -- fuente real del módulo movido
 

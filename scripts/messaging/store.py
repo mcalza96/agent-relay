@@ -9,15 +9,15 @@ import re
 import sys
 from dataclasses import dataclass
 
-import al_dueno
-import destino_valido
-import proyectos
-import roles
-import ruteo
+import messaging.to_owner as al_dueno
+import messaging.recipient as destino_valido
+import core.projects as proyectos
+import core.roles as roles
+import messaging.routing as ruteo
 from core.records import sesiones  # CORTE-CAPAS-MAILBOX
 
 try:
-    import gestion  # type: ignore
+    import core.config as gestion  # type: ignore
 except ImportError:
     gestion = None  # type: ignore
 
@@ -89,7 +89,7 @@ def now() -> str:
 
 def path_of(root: str, pm: str) -> str:
     if not NAME.match(pm): raise ValueError(f"bad mailbox name {pm!r}: use the PM's name, e.g. PM-ui")
-    import roles  # PO-ALIAS: «PO» es el rol, no un buzón; lo ocupa quien diga la configuración
+    import core.roles as roles  # PO-ALIAS: «PO» es el rol, no un buzón; lo ocupa quien diga la configuración
     return os.path.join(root, f"{roles.po(root) if pm == roles.PO_POR_DEFECTO else pm}.md")
 
 def parse(text: str) -> list[Message]:
@@ -204,7 +204,7 @@ def named_mailbox(path: str) -> str | None:
 def gestion_de(root: str) -> str | None:
     """Carpeta de gestion si la raiz es su inbox (tiene epic-*/STATUS.md al lado)."""
     g = os.path.dirname(os.path.abspath(root))
-    import status
+    import board.status as status
     if status.hay_status(g):
         return g
     return None

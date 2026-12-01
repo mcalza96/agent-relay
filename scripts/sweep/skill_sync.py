@@ -54,7 +54,7 @@ from core import sweep_primitives as _fondo  # CORTE-CAPAS-FONDO R3: primitiva b
 from core import paths as _paths  # rutas del repo: sin __file__ propio tras el movimiento
 
 sys.path.insert(0, str(_paths.SCRIPTS))
-import roles  # noqa: E402 -- punto único de edición del buzón del rol
+import core.roles as roles  # noqa: E402 -- punto único de edición del buzón del rol
 
 REMOTO = refmain.REF
 RAMA_ESPERADA = refmain.NOMBRE
@@ -94,7 +94,7 @@ def _skill_dir() -> str:
 def _raiz_buzon() -> str | None:
     """Carpeta inbox del proyecto en curso (cwd), o None si no se resuelve."""
     try:
-        import gestion
+        import core.config as gestion
         buzon = gestion.inbox_root(os.getcwd())
     except Exception:
         return None
@@ -108,7 +108,7 @@ def _con_actividad(raiz: str, buzon: str, ahora=None) -> bool:
     tiene pedido vivo (`records.vivo_para`) o escribió algo en el último día.
     Best-effort: sin gestión o con datos ilegibles no cuenta como actividad.
     """
-    import inbox
+    import messaging.mailbox as inbox
     ahora = ahora if ahora is not None else datetime.now().astimezone()
     corte = ahora - timedelta(days=1)
     for m in inbox.messages(raiz, buzon):
@@ -119,7 +119,7 @@ def _con_actividad(raiz: str, buzon: str, ahora=None) -> bool:
         if enviado >= corte:
             return True
     try:
-        import roles
+        import core.roles as roles
         from core.records import estado_pedido, launch_records, vivo_para
         for entrada in launch_records(raiz):
             if roles.es_pm(buzon, raiz) and entrada.get("pm") != buzon:
@@ -139,8 +139,8 @@ def _buzones(raiz: str) -> list:
     (WAKE-AGRUPADO): quedan fuera los buzones de dev, los de sistema, los
     inactivos y cualquier otro harness sin sesión de rol.
     """
-    import inbox
-    import pm_sessions
+    import messaging.mailbox as inbox
+    import wakeup.sessions as pm_sessions
     registro = pm_sessions.registry(raiz)
     return [b for b in inbox.mailboxes(raiz)
             if pm_sessions.managed(b) and b in registro and _con_actividad(raiz, b)]
@@ -154,8 +154,8 @@ def _reemplazar_avisos_anteriores(raiz: str, buzon: str, mid: str | None) -> Non
     """
     if not mid:
         return
-    import inbox
-    import ruteo
+    import messaging.mailbox as inbox
+    import messaging.routing as ruteo
     anteriores = [m for m in inbox.messages(raiz, buzon)
                   if m.unread and m.id != mid
                   and (m.text or "").startswith("[aviso] skill actualizada")]
@@ -167,7 +167,7 @@ def _reemplazar_avisos_anteriores(raiz: str, buzon: str, mid: str | None) -> Non
 
 
 def _enviar(raiz: str, to: str, texto: str) -> str | None:
-    import ruteo, roles
+    import messaging.routing as ruteo, core.roles as roles
     pm = to if roles.es_pm(to, raiz) else None
     # El mid lo necesita `_reemplazar_avisos_anteriores` (WAKE-AGRUPADO).
     return ruteo.enviar(raiz, "resultado" if pm else "decision", REMITENTE,
@@ -182,7 +182,7 @@ def _reconciliar(argv: list[str]) -> None:
     lanzó. Nada en binario (no hay skill que reconciliar) ni bajo unittest
     (ningún proceso suelto en la suite).
     """
-    import gestion
+    import core.config as gestion
     if gestion.en_suite():
         return
     log = os.path.expanduser("~/Library/Logs/relay-fondo.log")
@@ -353,7 +353,7 @@ def _candado_clon(git, skill: str, *, bloqueante: bool = False):
 
 def _merge_en_curso() -> bool:
     """True si alguna gestión registrada tiene tomado su `.merge.lock`."""
-    import proyectos
+    import core.projects as proyectos
     for gestion in proyectos.gestiones():
         ruta = os.path.join(gestion, _paths.QUEUE_DIRNAME, ".merge.lock")
         try:
@@ -370,7 +370,7 @@ def _merge_en_curso() -> bool:
 
 def _proyecto_fuente(git, skill: str) -> str | None:
     """Registrado que autoriza `installation.modo_auto_hospedado` o el del mismo remote."""
-    import proyectos
+    import core.projects as proyectos
     from core import installation
     registrados = [e.get("repo") for e in proyectos.lista() if e.get("repo")]
     for repo in registrados:
@@ -425,7 +425,7 @@ def _anotar_costo(raiz: str | None, t0: float, resultado: str) -> None:
     if raiz is None or t0 is None:
         return
     try:
-        import costo_fondo
+        import launcher.background_cost as costo_fondo
         costo_fondo.anotar("skill", raiz, t0, resultado)
     except Exception:
         pass
@@ -571,7 +571,7 @@ def sincronizar(git=None, skill: str | None = None, enviar=None, buzones=None,
     t0 = None
     if consumidor:
         try:
-            import costo_fondo
+            import launcher.background_cost as costo_fondo
             t0 = costo_fondo.ahora_ms()
         except Exception:
             pass
@@ -648,7 +648,7 @@ def instantanea(sha):
             raise ValueError("modo binario (relay.pyz)")
         skill = _skill_dir()
         _corre(skill, "rev-parse", "--git-dir")  # fail-open si no es checkout
-        import proyectos
+        import core.projects as proyectos
         base = Path(proyectos.base()) / "skill"
         base.mkdir(parents=True, exist_ok=True)
         ruta = base / sha[:12]

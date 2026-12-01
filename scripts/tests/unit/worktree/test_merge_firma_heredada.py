@@ -11,8 +11,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from dw import aprobaciones, fila_merge
-import gate_cola
+from worktree import approvals as aprobaciones; from dw import fila_merge as fila_merge
+import gate.queue as gate_cola
 import worktree_fixture
 
 CANDADO_GLOBAL = True
@@ -55,8 +55,8 @@ class MergeFirmaHeredadaTest(unittest.TestCase):
         with patch("inbox.launch_records", return_value=[lanzamiento]), \
                 patch("gestion.raiz_gestion", return_value=str(self.gestion)), \
                 patch.object(aprobaciones, "_ui_de_pr", return_value=True), \
-                patch("dw.registro._pedidos_de_pr", return_value=pedidos), \
-                patch("dw.cierre.mergear") as mergear, \
+                patch("worktree.register._pedidos_de_pr", return_value=pedidos), \
+                patch("worktree.close.mergear") as mergear, \
                 patch.object(gate_cola, "_despertar", lambda g: None), \
                 patch.object(gate_cola, "_correr_hijo",
                              side_effect=lambda g, p: gate_cola._ejecutar(p)), \

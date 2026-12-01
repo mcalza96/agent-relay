@@ -23,10 +23,10 @@ import re
 import sys
 import tempfile
 
-import gestion
+import core.config as gestion
 from core import adapters_dir as _adapters  # CORTE-CAPAS-CORE: capa 0, sin subir al puerto
 from core import paths as _paths
-from dw import contrato
+from core import receipt_contract as contrato
 
 PO_POR_DEFECTO = "PO"
 # FRONTERA-CERO-ROL: el código nombra el rol (`tecnica`), nunca el buzón de un
@@ -227,7 +227,7 @@ def config_autoriza(base: str | os.PathLike | None = None) -> tuple[dict, str | 
     if _declara_autoriza(cfg):
         return cfg, base
     try:
-        import proyectos
+        import core.projects as proyectos
         gestion = _raiz(base)
         if os.path.basename(gestion) == "inbox":
             gestion = os.path.dirname(gestion)

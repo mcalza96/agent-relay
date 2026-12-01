@@ -19,9 +19,9 @@ from core.paths import QUEUE_DIRNAME, script as _script
 from core.worktree_marker import MARKER, _gitdir, gitdir, metadata  # CORTE-CAPAS-CORE: capa 0
 from core.records import (FINAL, LANZAR_DIR, SIN_ENTREGA, _id, _line_path,
                           launch_records, line, recibos)  # CORTE-CAPAS-MAILBOX: capa 0
-from dw import contrato as _contrato  # CIERRE-COMANDO-HERRAMIENTA: única fuente del nombre de la herramienta
+from core import receipt_contract as _contrato  # CIERRE-COMANDO-HERRAMIENTA: única fuente del nombre de la herramienta
 import harness as puerto  # CIERRE: única fuente de la ruta de adapters
-import umbrales
+import core.thresholds as umbrales
 
 
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -178,7 +178,7 @@ def _lote_de(project: str, base: str) -> dict:
 
 def _validar_blobs(project: str, base: str, entradas: dict) -> None:
     """Cada entrada se lee por la costura `_blob`, que agrupa el lote en su interior."""
-    from dw import entrega
+    from worktree import delivery as entrega
     from core import installation
     for relative, expected in entradas.items():
         if not installation.entrada_vigente(relative, entrega._blob(project, base, relative), expected):
@@ -208,7 +208,7 @@ def _estado(project: str, directorio: str, publicar: bool = False) -> None:
     """Aplica `[estado]`: clonar al entrar, publicar cachés al salir del gate.
     Sin la tabla retorna antes de cualquier proceso: el núcleo no nombra rutas.
     """
-    from dw import contrato
+    from core import receipt_contract as contrato
     deps, caches, claves = contrato.estado(project)
     if not (deps or caches or claves):
         return
@@ -259,8 +259,8 @@ def _main_fresco(project: str) -> str:
 
 
 def _binding(root: str, project: str) -> str:
-    import gestion
-    import proyectos
+    import core.config as gestion
+    import core.projects as proyectos
     project = str(Path(project).resolve())
     if proyectos.es_copia_de_skill(project):
         raise ValueError(proyectos.texto_no_aplicacion(project))
@@ -331,7 +331,7 @@ class IndiceRecibos:
     """
 
     def __init__(self, root: str):
-        import status  # perezoso: status importa dw.entrega, que importa dw.nucleo
+        import board.status as status  # perezoso: status importa dw.entrega, que importa dw.nucleo
 
         self.root = root
         self.lanzamientos = launch_records(root)
@@ -461,7 +461,7 @@ def clase_del_pedido(entry: dict) -> str:
     La entrega y el merge la usan para encolar: un mismo pedido no puede tener
     dos clases según quién lo encole.
     """
-    import focus  # perezoso: focus no importa el núcleo al cargarse
+    import board.focus as focus  # perezoso: focus no importa el núcleo al cargarse
     return focus.clase_ticket(_ruta_ticket(entry))
 
 
@@ -475,7 +475,7 @@ ADAPTERS = Path(puerto._dir_adapters())
 
 
 def es_de_adapter(ruta: str) -> bool:
-    from dw import contrato
+    from core import receipt_contract as contrato
     return re.fullmatch(rf"(?:scripts|{ADAPTERS.name}/[^/]+)/{re.escape(contrato.HARNESS)}",
                         str(ruta).replace("\\", "/")) is not None
 
@@ -552,7 +552,7 @@ def _idle(root: str, entry: dict, db_path: str = "") -> None:
     """
     lanzar = lanzar_modulo()
     import harness
-    import inbox
+    import messaging.mailbox as inbox
     nombre, sid = entry.get("harness") or lanzar.propio(entry.get("project")), entry["session"]
     entregado = False
     pedido = entry.get("id")
@@ -647,7 +647,7 @@ SOLO_LECTURA = "solo lectura"
 
 def lane(gestion: str, ticket: str) -> str | None:
     """Lane normalizada de la única fila del ticket en los epic-*/STATUS.md; None si no hay una sola."""
-    import status
+    import board.status as status
     filas = list(status.filas(gestion, ticket))
     if len(filas) != 1 or len(filas[0][2]) < 2:
         return None
@@ -745,7 +745,7 @@ def _limpiar_worktree(directory: str) -> None:
     stderr y nunca impide el retiro.
     """
     try:
-        import wake_nucleo
+        import wakeup.wake_loop as wake_nucleo
     except Exception as e:
         print(f"aviso: sin regla de limpieza para {directory}: {e}", file=sys.stderr)
         return

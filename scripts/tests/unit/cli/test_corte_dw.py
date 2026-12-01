@@ -18,7 +18,7 @@ from pathlib import Path
 AQUI = Path(__file__).resolve().parents[2]
 SCRIPTS = AQUI.parent
 
-import dev_worktree as _dw  # noqa: E402 -- solo para inspeccionar su superficie
+import cli.dev_worktree as _dw  # noqa: E402 -- solo para inspeccionar su superficie
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 # Candado global: mira toda la suite o todo el árbol; el gate incremental lo corre siempre.

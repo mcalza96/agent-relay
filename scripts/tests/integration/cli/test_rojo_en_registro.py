@@ -26,12 +26,12 @@ from integracion import salta_en_rapido
 from pathlib import Path
 from unittest.mock import patch
 
-from dw import aprobaciones as dw_aprobaciones  # noqa: E402
-from dw import cierre as dw_cierre, entrega as dw_entrega, gate as dw_gate, nucleo as dw_nucleo, registro as dw_registro  # noqa: E402
-import dev_worktree as dw  # noqa: E402
-import gate_cola  # noqa: E402
-import inbox  # noqa: E402
-import pr_watch  # noqa: E402
+from worktree import approvals as dw_aprobaciones  # noqa: E402
+from worktree import close as dw_cierre; from worktree import delivery as dw_entrega; from gate import runner as dw_gate; from worktree import state as dw_nucleo; from worktree import register as dw_registro  # noqa: E402
+import cli.dev_worktree as dw  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
 from dw_fixture import DevWorktreeFixture  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
@@ -256,7 +256,7 @@ class RojoEnRegistroTest(unittest.TestCase):
         # Un fallo real ya NO tapa un error ilegítimo: cada error del JUnit pasa
         # por el clasificador y, si uno no cita lo que agrega el diff, rechaza.
         # Reemplazo 1:1 del candado 2 de test_rojo_junit_con_errores.py.
-        declarado = patch("dw.contrato.rojo", return_value="python3 -m unittest {tests}")
+        declarado = patch("core.receipt_contract.rojo", return_value="python3 -m unittest {tests}")
         declarado.start()
         self.addCleanup(declarado.stop)
         self.difflines = ["pkg/test_x.py", "pkg/test_y.py"]

@@ -45,18 +45,18 @@ import re  # noqa: F401
 import statistics  # noqa: F401
 import sys
 
-import archivo_sesiones  # noqa: F401
-import firmas  # noqa: F401
-import inbox as inbox_mod  # noqa: F401
-import observa as observa_mod  # noqa: F401
-import pulso  # noqa: F401
-import registros  # noqa: F401
-import roles  # noqa: F401
-import umbrales as umbrales_mod  # noqa: F401
+import core.session_archive as archivo_sesiones  # noqa: F401
+import core.signatures as firmas  # noqa: F401
+import messaging.mailbox as inbox_mod  # noqa: F401
+import observe.observe as observa_mod  # noqa: F401
+import observe.pulse as pulso  # noqa: F401
+import core.records as registros  # noqa: F401
+import core.roles as roles  # noqa: F401
+import core.thresholds as umbrales_mod  # noqa: F401
 from core import paths as _paths  # noqa: F401
-from dw.nucleo import recibos as leer_recibos  # noqa: F401
-from firmas import _consciente, _filas_jsonl, _p90, _parse_iso, _repo_dream  # noqa: F401
-from pulso import _corridas_gate, _rojo_sin_fix_estado  # noqa: F401
+from worktree.state import recibos as leer_recibos  # noqa: F401
+from core.signatures import _consciente, _filas_jsonl, _p90, _parse_iso, _repo_dream  # noqa: F401
+from observe.pulse import _corridas_gate, _rojo_sin_fix_estado  # noqa: F401
 
 
 # LANZAMIENTOS-UN-LECTOR: el candado lee esta ruta, así que el único lector

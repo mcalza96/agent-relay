@@ -18,7 +18,7 @@ from core.records import deriva_returned, epoch, launch_records, recibos
 import json
 import os
 
-import roles
+import core.roles as roles
 
 
 def _vista_pr(project: str, number: int) -> dict:
@@ -28,7 +28,7 @@ def _vista_pr(project: str, number: int) -> dict:
     el atajo de PR ya mergeada (`mergear`) y el chequeo (`inbox`), sin una
     segunda consulta por PR y pasada.
     """
-    import pr_watch  # import diferido: pr_watch importa inbox
+    import worktree.pr_watch as pr_watch  # import diferido: pr_watch importa inbox
     return json.loads(pr_watch._gh(project, "pr", "view", str(number),
                                    "--json", "state,mergeCommit,headRefOid,headRefName,headRepositoryOwner,title"))
 
@@ -43,7 +43,7 @@ def ya_mergeada(project: str, number: int, heads) -> str | None:
     Usa los bindings de `cierre` (import diferido: `cierre` importa este módulo),
     los mismos que usaba el atajo cuando vivía allí: la suite los parcha ahí.
     """
-    from dw.cierre import _ancestor, git
+    from worktree.close import _ancestor, git
     heads = {h for h in heads if isinstance(h, str) and h}
     if not heads:
         return None
@@ -81,7 +81,7 @@ def constancia_pedido(root: str, pedido: dict) -> str | None:
     pr = pedido.get("pr")
     heads = [pedido.get("head")]
     if not heads[0]:
-        from dw.nucleo import recibos
+        from worktree.state import recibos
         heads = [d.get("pr_head") for _, d, _ in recibos(root) if d.get("pr") == pr]
     oid = ya_mergeada(pedido["project"], pr, heads)
     return f"PR #{pr} ya mergeada ({oid[:12]})" if oid else None
@@ -97,7 +97,7 @@ def _esperados_cierre(project: str, data: dict, tip: str) -> set:
     Resuelve con el `_commit` de `cierre` (import diferido), el mismo que la
     suite parcha para `close`.
     """
-    from dw.cierre import _commit
+    from worktree.close import _commit
     esperados = {tip}
     pr_head = data.get("pr_head")
     if isinstance(pr_head, str) and pr_head:
@@ -117,13 +117,13 @@ def _puerta_mergear(project: str, data: dict, number: int, merge_auto: bool) -> 
     if ya is not None:
         return ya
     if not merge_auto and "preview" not in data:
-        import registros
-        from dw import aprobaciones
+        import core.records as registros
+        from worktree import approvals as aprobaciones
         gestion = data.get("gestion")
         root = os.path.join(gestion, registros.INBOX) if gestion else ""
         if aprobaciones.ui_de_pr(root, number, datos=data) is not False:
             raise ValueError("registra el preview (dev_worktree.py preview) o --sin-preview antes del merge")
-    from dw.cierre import _exigir_rojo_registrado  # import diferido: cierre importa este módulo
+    from worktree.close import _exigir_rojo_registrado  # import diferido: cierre importa este módulo
     _exigir_rojo_registrado(data, number)
     return None
 
@@ -168,7 +168,7 @@ def _estado_no_pendiente(root: str, pid: str, datos: dict, ticket: str | None) -
     entregado = None
     if ticket:
         try:
-            from dw.nucleo import receipt
+            from worktree.state import receipt
             entregado = os.path.getmtime(receipt(root, pid))
         except (OSError, ValueError):
             pass

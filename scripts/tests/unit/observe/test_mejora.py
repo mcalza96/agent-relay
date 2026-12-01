@@ -8,13 +8,13 @@ from contextlib import redirect_stdout
 from io import StringIO
 from unittest.mock import patch
 
-import mejora
-import observa
+import observe.improve as mejora
+import observe.observe as observa
 
 
 class MejoraTests(unittest.TestCase):
     def setUp(self):
-        patcher = patch("mejora.observa.observa_escapes", return_value=[])
+        patcher = patch("observe.improve.observa.observa_escapes", return_value=[])
         patcher.start()
         self.addCleanup(patcher.stop)
 

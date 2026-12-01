@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import gate_cola  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
 from core import lecturas as indice  # noqa: E402
 from core import records  # noqa: E402
 from dw import estado  # noqa: E402

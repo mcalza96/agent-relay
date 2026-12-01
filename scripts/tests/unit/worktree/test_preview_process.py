@@ -2,7 +2,7 @@ import sys
 from pathlib import Path
 import unittest
 from unittest.mock import patch
-import preview_process as pp
+import worktree.preview_process as pp
 
 class PreviewProcessTest(unittest.TestCase):
     def setUp(self):

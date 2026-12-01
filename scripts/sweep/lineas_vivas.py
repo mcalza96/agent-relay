@@ -13,9 +13,9 @@ from __future__ import annotations
 import json
 import os
 
-import inbox
-import roles
-import ruteo
+import messaging.mailbox as inbox
+import core.roles as roles
+import messaging.routing as ruteo
 from core.lecturas import items_nuevos
 from core.records import VIVOS, launch_records, recibos
 

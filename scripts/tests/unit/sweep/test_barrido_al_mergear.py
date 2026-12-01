@@ -14,18 +14,18 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import barrido  # noqa: E402
-import barrido_maquina  # noqa: E402
-import consumidor  # noqa: E402
-import estado_avisos  # noqa: E402
-import gestion  # noqa: E402
+import sweep.sweep as barrido  # noqa: E402
+import sweep.machine_sweep as barrido_maquina  # noqa: E402
+import core.consumer as consumidor  # noqa: E402
+import messaging.state_notices as estado_avisos  # noqa: E402
+import core.config as gestion  # noqa: E402
 import install  # noqa: E402
-import proyectos  # noqa: E402
-import relay  # noqa: E402
-import ruteo  # noqa: E402
-import umbrales  # noqa: E402
+import core.projects as proyectos  # noqa: E402
+import cli.relay as relay  # noqa: E402
+import messaging.routing as ruteo  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
 from core import paths  # noqa: E402
-from dw import cierre as dw_cierre  # noqa: E402
+from worktree import close as dw_cierre  # noqa: E402
 
 
 class Base(unittest.TestCase):
@@ -195,7 +195,7 @@ class ConsumidorTest(Base):
             self.assertIn(campo, fila)
 
     def test_06b_la_pasada_tras_merge_sincroniza_el_status(self):
-        import status
+        import board.status as status
         sincronizados = []
         self.parches_main(mock.Mock(return_value=[]))
         with mock.patch.object(status, "sincronizar",
@@ -262,8 +262,8 @@ class ConsumidorTest(Base):
         self.assertIn("negado: código de worktree de dev", self.log_consumidor())
 
         base = Path(self.tmp.name) / "casa"
-        instantanea = base / "skill" / "abc123456789" / "scripts" / "relay.py"
-        instalada = Path(self.tmp.name) / "skills" / "scrum-kanban-agents" / "scripts" / "relay.py"
+        instantanea = base / "skill" / "abc123456789" / "scripts/cli/relay.py"
+        instalada = Path(self.tmp.name) / "skills" / "scrum-kanban-agents" / "scripts/cli/relay.py"
         for archivo in (instantanea, instalada):
             archivo.parent.mkdir(parents=True, exist_ok=True)
             archivo.write_text("", encoding="utf-8")

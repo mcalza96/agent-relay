@@ -24,7 +24,7 @@ import sys
 import time
 import tomllib
 
-from dw import contrato  # único lector de `.agent-relay/proyecto.toml`
+from core import receipt_contract as contrato  # único lector de `.agent-relay/proyecto.toml`
 
 ARCHIVO = "umbrales.json"
 TABLA_TOPES = "topes"  # sección del config único; la abre contrato, no este módulo
@@ -246,7 +246,7 @@ CONFIG_NOMBRE = "config.toml"
 
 def ruta_config() -> str:
     """Ruta del config.toml de la máquina: el resolvedor es `proyectos.base`."""
-    from proyectos import base  # perezoso: proyectos ya importa umbrales
+    from core.projects import base  # perezoso: proyectos ya importa umbrales
     return os.path.join(base(), CONFIG_NOMBRE)
 
 
@@ -414,7 +414,7 @@ def _gestion_de(origen: str) -> str | None:
     if os.path.isdir(o) and os.path.isfile(os.path.join(o, ARCHIVO)):
         return o
     try:
-        import gestion  # type: ignore
+        import core.config as gestion  # type: ignore
     except ImportError:
         return None
     try:

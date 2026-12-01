@@ -22,7 +22,7 @@ RAIZ = Path(__file__).resolve().parents[4]
 
 from integracion import integracion
 from worktree_fixture import lento
-import carga
+import launcher.load as carga
 import python_parallel as nucleo
 
 ADAPTER = RAIZ / "adapters" / "gate" / "python_unittest.py"

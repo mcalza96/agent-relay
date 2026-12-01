@@ -18,7 +18,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPTS = os.path.join(HERE, "..")
 
-import wake_nucleo  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
             "|---|---|---|---|---|---|---|\n")

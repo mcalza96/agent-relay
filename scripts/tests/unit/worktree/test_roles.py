@@ -8,8 +8,8 @@ import tempfile
 import tomllib
 import unittest
 
-import roles
-from dw import contrato
+import core.roles as roles
+from core import receipt_contract as contrato
 
 
 class RolesTest(unittest.TestCase):
@@ -112,7 +112,7 @@ class RolesTest(unittest.TestCase):
                                         root=str(self.base), base=str(self.base))
 
     def test_politica_lee_merge_autoriza_de_proyecto_toml(self):
-        from dw import aprobaciones
+        from worktree import approvals as aprobaciones
         self.escribir('merge_autoriza = ["tecnica"]\n'
                       '[roles.po]\nbuzon = "PO"\n[roles.tecnica]\nbuzon = "claude"\n')
         (self.base / ".scrum.toml").write_text('merge_autoriza = ["po"]\n')
@@ -134,7 +134,7 @@ class RolesTest(unittest.TestCase):
         self.assertFalse((raiz / ".agent-relay" / "config.toml").exists())
 
     def test_repo_versiona_config_unica_con_roles(self):
-        from dw import contrato
+        from core import receipt_contract as contrato
         raiz = Path(__file__).resolve().parents[4]
         self.assertTrue((raiz / ".agent-relay" / "proyecto.toml").is_file())
         efectos = contrato.leer(str(raiz))

@@ -26,10 +26,10 @@ def cargar_driver():
 
 
 wake_codex = cargar_driver()
-import despertar_nucleo as nucleo  # noqa: E402
-import despertar  # noqa: E402
+import wakeup.wake_core as nucleo  # noqa: E402
+import wakeup.wake as despertar  # noqa: E402
 import harness as puerto  # noqa: E402
-import inbox  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
 
 codex_mod = puerto.cargar(ADAPTERS, "codex")
 
@@ -61,7 +61,7 @@ class TrioTest(unittest.TestCase):
         self.assertFalse(hasattr(wake_codex, "run"))
 
     def test_encontrar_sesion_por_registro_unico(self):
-        import pm_sessions
+        import wakeup.sessions as pm_sessions
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         h = codex_mod.crear(tmp.name, home=tmp.name)
@@ -75,7 +75,7 @@ class TrioTest(unittest.TestCase):
         self.assertIsNone(h.encontrar(tmp.name, "PM-otro"))
 
     def test_encontrar_sesion_de_otro_harness_no_vale(self):
-        import pm_sessions
+        import wakeup.sessions as pm_sessions
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         with pm_sessions.locked(tmp.name):
@@ -217,7 +217,7 @@ class TrioTest(unittest.TestCase):
     def test_entregar_con_runner_falso(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        import pm_sessions
+        import wakeup.sessions as pm_sessions
         with pm_sessions.locked(tmp.name):
             pm_sessions.save(tmp.name, {"PM-x": {"harness": "codex", "id": "hilo-1",
                                                    "modelo": "modelo-del-registro"}})
@@ -265,7 +265,7 @@ class TrioTest(unittest.TestCase):
             self.assertIn("wake failed for hilo-ausente", f.read())
 
     def test_enviar_sesion_ocupada_no_inicia_segundo_turno(self):
-        import pm_sessions
+        import wakeup.sessions as pm_sessions
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         with pm_sessions.locked(tmp.name):
@@ -300,7 +300,7 @@ class TrioTest(unittest.TestCase):
     # el puerto: misma dedup, misma cola rancia, mismo «sin woke en falso».
 
     def _prepara(self, tmp, buzon="PM-humo", sid="hilo-1"):
-        import pm_sessions
+        import wakeup.sessions as pm_sessions
         root = os.path.join(tmp, "inbox")
         os.makedirs(root)
         with pm_sessions.locked(root):

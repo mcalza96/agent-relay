@@ -15,11 +15,11 @@ from unittest.mock import patch
 from integracion import salta_en_rapido
 from worktree_fixture import lento  # noqa: E402
 import dw_fixture as fixtures  # noqa: E402
-from dw import aprobaciones as dw_aprobaciones  # noqa: E402
-from dw import entrega as dw_entrega, gate as dw_gate, nucleo as dw_nucleo, registro as dw_registro  # noqa: E402
-import gate_cola  # noqa: E402
-import inbox  # noqa: E402
-import lanzar  # noqa: E402
+from worktree import approvals as dw_aprobaciones  # noqa: E402
+from worktree import delivery as dw_entrega; from gate import runner as dw_gate; from worktree import state as dw_nucleo; from worktree import register as dw_registro  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import launcher.launch as lanzar  # noqa: E402
 
 
 @salta_en_rapido

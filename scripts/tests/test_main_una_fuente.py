@@ -28,9 +28,9 @@ sys.path.insert(0, str(SCRIPTS))
 from core import main as refmain  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
-import inbox  # noqa: E402
-import lanzar  # noqa: E402
-from dw import cierre  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import launcher.launch as lanzar  # noqa: E402
+from worktree import close as cierre  # noqa: E402
 
 GRAFIAS = frozenset({
     "refs/heads/main",

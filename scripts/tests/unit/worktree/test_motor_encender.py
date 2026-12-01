@@ -11,10 +11,10 @@ from unittest import mock
 
 RAIZ = Path(__file__).resolve().parents[3]
 
-import gate_cola  # noqa: E402
-import inbox  # noqa: E402
-import motor  # noqa: E402
-from dw import contrato  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import worktree.engine as motor  # noqa: E402
+from core import receipt_contract as contrato  # noqa: E402
 
 SHA = "a" * 40
 ID = "G-1"

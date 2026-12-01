@@ -7,7 +7,7 @@ acá: ni un cupo escrito dos veces ni estado propio.
 """
 from __future__ import annotations
 
-import umbrales  # lector único de la config de máquina
+import core.thresholds as umbrales  # lector único de la config de máquina
 
 
 def cupo() -> int:

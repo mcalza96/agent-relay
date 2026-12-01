@@ -14,7 +14,7 @@ TABLA = {"gate_cola": ("gate", "queue"), "dw.gate": ("gate", "runner"),
          "dw.nucleo": ("worktree", "state"), "focus": ("board", "focus")}
 ENTRADAS = ("focus",)
 
-import relay  # noqa: E402 -- el runner ya trae `scripts/` en el path
+import cli.relay as relay  # noqa: E402 -- el runner ya trae `scripts/` en el path
 
 
 def mover():
@@ -215,7 +215,7 @@ class M92265(unittest.TestCase):
         # el ATRIBUTO `gate` de la entrada fija `gestion`, que sobrevive.
         tabla = {**TABLA, "gestion": ("core", "config")}
         textos = {**arbol(),
-                  "scripts/gestion.py": PUENTE,
+                  "scripts/core/config.py": PUENTE,
                   "scripts/core/config.py": "def gate(): return 'real'\n",
                   "scripts/tests/integration/cli/test_rojo_en_registro.py":
                       'with patch("gestion.gate", return_value="x"): pass\n'}

@@ -16,14 +16,14 @@ from unittest.mock import patch
 from unit.cli.test_motor_pr_por_pedido import _MotorFixture  # noqa: E402  (pone scripts/ en el path)
 from unit.worktree.test_motor_registrar import PID, SHA  # noqa: E402
 
-import cierra_trailer  # noqa: E402
-import inbox  # noqa: E402
-import despliegue  # noqa: E402
-import lanzables  # noqa: E402
-import motor  # noqa: E402
-import pr_watch  # noqa: E402
-from pr_watch import _nombre_de_github  # noqa: E402  (símbolo que agrega el PR: sin él la carga falla en la base)
-from dw import abrir_pr, nucleo, registro  # noqa: E402
+import board.closes_trailer as cierra_trailer  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import worktree.deploy as despliegue  # noqa: E402
+import board.launchable as lanzables  # noqa: E402
+import worktree.engine as motor  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
+from worktree.pr_watch import _nombre_de_github  # noqa: E402  (símbolo que agrega el PR: sin él la carga falla en la base)
+from worktree import open_pr as abrir_pr; from worktree import state as nucleo; from worktree import register as registro  # noqa: E402
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
             "|---|---|---|---|---|---|---|\n")
@@ -83,7 +83,7 @@ class PrListUnaVezTest(unittest.TestCase):
         raise AssertionError(f"gh inesperado: {args}")
 
     def test_lanzables_hace_una_sola_llamada_a_pr_list(self):
-        with patch("wake_nucleo.puede_lanzar", return_value=(True, "")), \
+        with patch("wakeup.wake_loop.puede_lanzar", return_value=(True, "")), \
              patch.object(pr_watch, "_gh", side_effect=self._gh), \
              patch.object(cierra_trailer, "repo_de", return_value="/repo/falso"), \
              patch.object(cierra_trailer, "leer", return_value=set()):

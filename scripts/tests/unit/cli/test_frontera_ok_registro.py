@@ -18,13 +18,13 @@ from pathlib import Path
 from unittest import mock
 
 HERE = Path(__file__).resolve().parents[2]
-import frontera  # noqa: E402
-import inbox  # noqa: E402
-import pr_watch  # noqa: E402
-from dw import aprobaciones as dw_aprobaciones  # noqa: E402
-from dw import frontera_pr as dw_frontera_pr  # noqa: E402
-from dw import nucleo as dw_nucleo  # noqa: E402
-from dw import registro as dw_registro  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
+from worktree import approvals as dw_aprobaciones  # noqa: E402
+from worktree import pr_boundary as dw_frontera_pr  # noqa: E402
+from worktree import state as dw_nucleo  # noqa: E402
+from worktree import register as dw_registro  # noqa: E402
 
 BASE = "a" * 40
 HEAD = "b" * 40
@@ -36,7 +36,7 @@ _DEUDA_BASE = "R4 adapters/tecnico/base.py:publico  # BASE\n"
 _DEUDA_HEAD = _DEUDA_BASE + "R4 adapters/tecnico/nuevo.py:publico  # NUEVA\n"
 _HARNESS = "MARCAS = ()\ndef crear(root): pass\n"
 _CONTENIDO = {
-    "scripts/frontera.py": _REGLA,
+    "scripts/gate/boundary.py": _REGLA,
     "scripts/frontera.txt": _DEUDA_HEAD,
     "scripts/harness.py": "_PRIMITIVA_CAPACIDAD = {'estado': 'B'}\n",
     "adapters/tecnico/harness.py": _HARNESS,
@@ -122,10 +122,10 @@ class FronteraOkRegistroTest(unittest.TestCase):
             mock.patch.object(dw_registro, "_exigir_frontera", side_effect=self.exigir),
             mock.patch.object(dw_registro, "_ancestor", return_value=True),
             mock.patch.object(dw_registro, "_rojo_sin_fix", return_value=None),
-            mock.patch("status.frenar", return_value=("ok", "")),
-            mock.patch("gate_cola.encolar", return_value={"id": "G-9"}),
-            mock.patch("despliegue.cupo", return_value=1),
-            mock.patch("despliegue.aviso", return_value=""),
+            mock.patch("board.status.frenar", return_value=("ok", "")),
+            mock.patch("gate.queue.encolar", return_value={"id": "G-9"}),
+            mock.patch("worktree.deploy.cupo", return_value=1),
+            mock.patch("worktree.deploy.aviso", return_value=""),
             mock.patch.object(pr_watch, "pull_identity", return_value={"pr_head": HEAD}),
             mock.patch.object(pr_watch, "_gh", side_effect=lambda repo, *a: "owner/app\n"
                               if a[:2] == ("repo", "view") else json.dumps([[]])),
@@ -162,7 +162,7 @@ class FronteraOkRegistroTest(unittest.TestCase):
         self.assertEqual(self.exigidas[0][0], (str(self.project), MAIN, HEAD, None))
 
     def test_cli_registrar_pr_pasa_el_ok(self):
-        import dev_worktree
+        import cli.dev_worktree as dev_worktree
         llamadas = []
 
         def falso(*args, **kwargs):

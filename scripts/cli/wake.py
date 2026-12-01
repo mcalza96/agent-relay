@@ -10,12 +10,12 @@ import os
 import subprocess
 import sys
 
-import costo_fondo  # noqa: E402
-import despertar  # noqa: E402
+import launcher.background_cost as costo_fondo  # noqa: E402
+import wakeup.wake as despertar  # noqa: E402
 import harness as puerto  # noqa: E402
-import umbrales  # noqa: E402
-import vigilar  # noqa: E402
-import wake_nucleo  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
+import sweep.watch as vigilar  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
 
 _MOD = None
 

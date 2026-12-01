@@ -20,8 +20,8 @@ from worktree_fixture import lento  # noqa: E402
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RAIZ = os.path.join(HERE, "..", "..")
-import pr_watch  # noqa: E402
-import tablero_dream  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
+import observe.dream_board as tablero_dream  # noqa: E402
 from core.paths import ruta_vieja  # noqa: E402
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"

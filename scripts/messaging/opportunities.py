@@ -8,10 +8,10 @@ import os
 import re
 import subprocess
 
-import al_dueno
-import roles
-import ruteo
-import umbrales
+import messaging.to_owner as al_dueno
+import core.roles as roles
+import messaging.routing as ruteo
+import core.thresholds as umbrales
 from core import main as refmain, reposo
 from core.lecturas import items_nuevos
 from messaging import store
@@ -128,7 +128,7 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
                    filas: list, previo: dict, lanz: list[dict] | None = None,
                    cupo: tuple[str, str] = ("", "")) -> tuple[list[str], list[str]]:
     """Aviso de oportunidades: cálculo compartido y solo lo nuevo por buzón."""
-    from pendientes import oportunidades_items, oportunidades_lineas
+    from board.pending import oportunidades_items, oportunidades_lineas
     items, quietas, flags_q = oportunidades_items(
         root, gestion, today, filas, previo, lanz, corte_arranque(estado, today), db, estado)
     for texto, clave, pm in quietas:  # el aviso va al PM de la línea, no al PO

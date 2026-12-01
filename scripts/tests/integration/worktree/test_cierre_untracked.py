@@ -22,7 +22,7 @@ import unittest
 from pathlib import Path
 
 import repo_base  # noqa: E402
-from dw import nucleo  # noqa: E402
+from worktree import state as nucleo  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 

@@ -15,11 +15,11 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import estado_avisos  # noqa: E402
-import inbox  # noqa: E402
-import motor  # noqa: E402
-import pr_watch  # noqa: E402
-from dw import motor_registrar, motor_reconciliar, nucleo, registro  # noqa: E402
+import messaging.state_notices as estado_avisos  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import worktree.engine as motor  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
+from worktree import engine_register as motor_registrar; from worktree import engine_reconcile as motor_reconciliar; from worktree import state as nucleo; from worktree import register as registro  # noqa: E402
 from unit.cli.test_motor_pr_por_pedido import _MotorFixture  # noqa: E402
 from unit.worktree.test_motor_registrar import HEAD, PID, SHA  # noqa: E402
 from worktree_fixture import reloj_simulado  # noqa: E402

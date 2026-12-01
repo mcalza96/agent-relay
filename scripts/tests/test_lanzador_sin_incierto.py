@@ -21,10 +21,10 @@ SCRIPTS = RAIZ / "scripts"
 ADAPTER = RAIZ / "adapters" / "opencode"
 sys.path.insert(0, str(SCRIPTS))
 
-from dw.nucleo import lanzar_modulo  # noqa: E402
+from worktree.state import lanzar_modulo  # noqa: E402
 lanzar = lanzar_modulo()
-import inbox  # noqa: E402
-import wake_nucleo  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("adapter_sin_incierto", str(ADAPTER / "lanzar.py"))
 adapter = importlib.util.module_from_spec(_spec)

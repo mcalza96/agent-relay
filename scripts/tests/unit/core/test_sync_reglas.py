@@ -13,7 +13,7 @@ import sys
 import unittest
 
 HERE = os.path.dirname(__file__)
-import firmas
+import core.signatures as firmas
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(HERE))))
 GUARD_JS = os.path.join(REPO, "adapters", "opencode", "guard.js")

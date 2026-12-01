@@ -21,8 +21,8 @@ HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 SCRIPTS = os.path.join(HERE, "..")
 ADAPTERS = os.path.join(HERE, "..", "..", "adapters")
 import harness as puerto  # noqa: E402
-import observa as observa_mod  # noqa: E402 (despacho `dream observa`)
-import observa_devs as devs_mod  # noqa: E402 (módulo propio R5)
+import observe.observe as observa_mod  # noqa: E402 (despacho `dream observa`)
+import observe.observe_devs as devs_mod  # noqa: E402 (módulo propio R5)
 
 ARCHIVO = "/repo/src/app.py"
 
@@ -321,7 +321,7 @@ class EspejoViejoTest(unittest.TestCase):
 
 class CliDevsTest(unittest.TestCase):
     def test_observa_devs_forma_y_uso(self):
-        import dream  # noqa: E402
+        import observe.dream as dream  # noqa: E402
         with tempfile.TemporaryDirectory() as tmp:
             g = _gestion(tmp)
             with mock.patch.object(

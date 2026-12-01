@@ -33,11 +33,11 @@ SCRIPTS = TESTS.parent
 REPO = SCRIPTS.parent
 sys.path.insert(0, str(SCRIPTS))
 
-import build  # noqa: E402
+import dist.build as build  # noqa: E402
 import capas  # noqa: E402
-import frontera  # noqa: E402
-import motor  # noqa: E402
-import relay  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
+import worktree.engine as motor  # noqa: E402
+import cli.relay as relay  # noqa: E402
 from core import bridge  # noqa: E402
 from core import paths as _paths  # noqa: E402
 from core import turn  # noqa: E402 -- CORTE-CAPAS-ENTRADAS: descubrimiento mudado
@@ -383,9 +383,9 @@ class CorteFondoComportamiento(unittest.TestCase):
     """
 
     def test_primitivas_bajas_son_el_mismo_objeto(self):
-        import archivo_sesiones
-        import barrido
-        import vigilar
+        import core.session_archive as archivo_sesiones
+        import sweep.sweep as barrido
+        import sweep.watch as vigilar
         from core import session_archive
         from core import sweep_primitives as fondo
 
@@ -396,7 +396,7 @@ class CorteFondoComportamiento(unittest.TestCase):
         self.assertIs(archivo_sesiones, session_archive)
 
     def test_conducta_de_las_primitivas_mudadas(self):
-        import skill_al_dia
+        import sweep.skill_sync as skill_al_dia
         from core import sweep_primitives as fondo
 
         self.assertEqual(fondo.iso_a_ms("2026-01-01T00:00:00Z"), 1767225600000)
@@ -440,7 +440,7 @@ class CorteMailboxComportamiento(unittest.TestCase):
         for nombre in ("line", "launch_records", "recibos", "FINAL", "LANZAR_DIR"):
             self.assertIs(getattr(nucleo, nombre), getattr(records, nombre), nombre)
         from core.records import pedidos_de_pr
-        from dw import registro
+        from worktree import register as registro
         self.assertIs(registro._pedidos_de_pr, pedidos_de_pr)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "inbox"  # gestion/inbox: la raíz que espera launch_records
@@ -459,10 +459,10 @@ class CorteMailboxComportamiento(unittest.TestCase):
             self.assertIn("closed", records.FINAL)
 
     def test_sesiones_y_lecturas_en_core(self):
-        import barrido
-        import pm_sessions
-        import servicio_fresco
-        import wake_nucleo
+        import sweep.sweep as barrido
+        import wakeup.sessions as pm_sessions
+        import wakeup.fresh_service as servicio_fresco
+        import wakeup.wake_loop as wake_nucleo
         from core import lecturas, records
         self.assertIs(pm_sessions.registry, records.sesiones)
         self.assertIs(barrido.items_nuevos, lecturas.items_nuevos)
@@ -482,14 +482,14 @@ class CorteBoardComportamiento(unittest.TestCase):
     """CORTE-CAPAS-BOARD: cada primitiva mudada conserva identidad y conducta."""
 
     def test_identidad_de_las_primitivas_en_core(self):
-        import archivar
+        import board.archive as archivar
         import dw.estado as motor
-        import frontera
+        import gate.boundary as frontera
         import gate.boundary as boundary
-        import gate_cola
-        import pendientes
-        import pm_sessions
-        import wake_nucleo
+        import gate.queue as gate_cola
+        import board.pending as pendientes
+        import wakeup.sessions as pm_sessions
+        import wakeup.wake_loop as wake_nucleo
         import worktree.freeze as congelamiento
         import worktree.lines as lineas
         import worktree.pr_watch as pr_watch
@@ -656,7 +656,7 @@ class Movido(unittest.TestCase):
             (scripts / "gestion.py").write_text(
                 "from core.bridge import alias\nalias(__name__)\n")
             with _syspath(scripts), _modulos_aislados("core", "core.config", "gestion"):
-                import gestion
+                import core.config as gestion
                 import core.config as nuevo
                 self.assertIs(gestion, nuevo, "import viejo es import nuevo")
                 self.assertEqual(nuevo.VALOR, 9)
@@ -836,7 +836,7 @@ class Entradas(unittest.TestCase):
         self.assertEqual(vistos, [], "ninguna entrada puede ejecutar un puente por ruta")
 
     def test_plist_instalado_usa_relay(self):
-        import proyectos
+        import core.projects as proyectos
         from core import paths as _paths
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -903,7 +903,7 @@ class Entradas(unittest.TestCase):
                     self.assertTrue(os.path.exists(limpia),
                                     f"ruta inexistente en el prompt: {limpia}")
                 self.assertIn("scripts/relay.py dev_worktree entregar", prompt)
-                self.assertNotIn("scripts/dev_worktree.py", prompt)
+                self.assertNotIn("scripts/cli/dev_worktree.py", prompt)
 
 
 if __name__ == "__main__":

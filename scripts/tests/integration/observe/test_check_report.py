@@ -7,7 +7,7 @@ import unittest
 from integracion import salta_en_rapido
 from worktree_fixture import lento  # noqa: E402
 
-import check_report as cr  # noqa: E402
+import observe.check_report as cr  # noqa: E402
 
 REPORT = """# Report
 

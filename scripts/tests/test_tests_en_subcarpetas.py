@@ -29,8 +29,8 @@ for _ruta in (str(RAIZ), str(SCRIPTS), str(TESTS), str(RAIZ / "adapters" / "gate
 
 import python_unittest  # noqa: E402
 import python_parallel as nucleo  # noqa: E402
-from dw import contrato  # noqa: E402
-import frontera  # noqa: E402
+from core import receipt_contract as contrato  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
 
 
 def _aplanar(suite):

@@ -21,9 +21,9 @@ from unittest import mock
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RAIZ = Path(HERE).resolve().parents[1]
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
-import lanzar  # noqa: E402
-import pulso  # noqa: E402
-import wake_nucleo  # noqa: E402
+import launcher.launch as lanzar  # noqa: E402
+import observe.pulse as pulso  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 AHORA = datetime.datetime(2026, 11, 26, 12, 0, 0,
@@ -97,7 +97,7 @@ class EstructuraTest(unittest.TestCase):
     def test_fuera_del_nucleo_naide_combina_log_y_claims_para_contar(self):
         # `inbox.lanzar` mira claims y log para deduplicar un TICKET, no para
         # contar devs: no es el conteo del cupo y queda fuera de este candado.
-        for nombre in ("lanzables.py", "lanzar.py", "observe/pulse.py", "carga.py",
+        for nombre in ("board/launchable.py", "lanzar.py", "observe/pulse.py", "launcher/load.py",
                        str(script("barrido"))):
             texto = (RAIZ / "scripts" / nombre).read_text(encoding="utf-8")
             lineas = texto.splitlines()

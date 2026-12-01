@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dw_fixture import (DevWorktreeFixture, DevWorktreeHelpers, HarnessEstadoFixture, Path, _BASE, _FIXTURE_TEMPS, _HUERFANOS_SIMULADOS, _PLANTILLA, _PLANTILLAS, _congelar_prefijo, _construir_base, _fixture_base, _junit_falso, _parchear, _restaurar_copia, dw, dw_cierre, dw_entrega, dw_gate, dw_lineas, dw_nucleo, dw_preview, dw_registro, gate_cola, harness, inbox, install, integracion, json, os, patch, pr_watch, repo_base, salta_en_rapido, shutil, subprocess, sys, tempfile, unittest, wake_nucleo, worktree_fixture)  # noqa: F401 -- dobles y fixtures en una sola copia
-from dw import nucleo as dw_nucleo  # noqa: F401 -- ancla de la selección incremental
+from worktree import state as dw_nucleo  # noqa: F401 -- ancla de la selección incremental
 
 @salta_en_rapido
 class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.TestCase):
@@ -129,7 +129,7 @@ class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         path=dw_nucleo.receipt(str(self.root),e['id']);data=json.loads(path.read_text())
         data['preview']={'pid':123,'port':3106,'cwd':e['directory'],'started':'original','sha':sha}
         path.write_text(json.dumps(data))
-        with patch('preview_process.stop',side_effect=ValueError('preview aún activo')):
+        with patch("worktree.preview_process.stop",side_effect=ValueError('preview aún activo')):
             with self.assertRaisesRegex(ValueError,'preview aún activo'):self.close(e)
         self.assertTrue(Path(e['directory']).exists())
         self.assertEqual(json.loads(path.read_text())['status'],'delivered')
@@ -254,7 +254,7 @@ class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         path=dw_nucleo.receipt(str(self.root),e['id']);data=json.loads(path.read_text())
         data['preview']={'pid':123,'started':'original','cwd':str(extra),'port':3106,'sha':unique}
         path.write_text(json.dumps(data))
-        with patch('preview_process.stop') as stop:
+        with patch("worktree.preview_process.stop") as stop:
             with self.assertRaisesRegex(ValueError,'no está integrado'):self.close(e)
             stop.assert_not_called()
         self.assertTrue(extra.exists())
@@ -265,7 +265,7 @@ class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         self.close(e)
         path=dw_nucleo.receipt(str(self.root),e['id']);data=json.loads(path.read_text())
         data['preview']={'pid':123};path.write_text(json.dumps(data))
-        with patch('preview_process.stop',side_effect=ValueError('preview aún activo')) as stop:
+        with patch("worktree.preview_process.stop",side_effect=ValueError('preview aún activo')) as stop:
             with self.assertRaisesRegex(ValueError,'preview aún activo'):self.close(e)
             stop.assert_called_once_with(data['preview'])
 
@@ -322,7 +322,7 @@ class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
             self.reubicar(e)
 
     def test_lanzar_con_linea_valida_dueno_y_la_guarda(self):
-        import inbox
+        import messaging.mailbox as inbox
         prompt = self.base/'prompt.md'; prompt.write_text('TO: dev T-1\nhaz T-1\n')
         with self.assertRaisesRegex(ValueError, 'no existe'):
             inbox.lanzar(str(self.root), 'PM-test', 'T-1', str(prompt), project=str(self.project), linea='repost')

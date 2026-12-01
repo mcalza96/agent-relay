@@ -13,9 +13,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import archivo_sesiones  # noqa: E402
+import core.session_archive as archivo_sesiones  # noqa: E402
 import harness  # noqa: E402
-import relay  # noqa: E402
+import cli.relay as relay  # noqa: E402
 
 RAIZ = Path(__file__).resolve().parents[4]
 REGISTRO_TS = RAIZ / "adapters/claude/buzon-relay/hooks/register.ts"

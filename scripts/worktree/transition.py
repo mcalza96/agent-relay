@@ -21,7 +21,7 @@ import json
 import os
 import threading
 
-from dw.nucleo import LANZAR_DIR, receipt
+from worktree.state import LANZAR_DIR, receipt
 
 _lock_hilo = threading.local()
 
@@ -35,7 +35,7 @@ def launch_lock_unico(root: str):
     """
     if getattr(_lock_hilo, "activo", False):
         raise ValueError("launch_lock ya tomado en este hilo: no es anidable")
-    from dw.nucleo import lanzar_modulo
+    from worktree.state import lanzar_modulo
     _candado_path = lanzar_modulo()._candado_path  # único punto que arma la ruta de la cola
     os.makedirs(os.path.dirname(_candado_path(root)), exist_ok=True)
     with open(_candado_path(root), "a+") as f:
@@ -100,7 +100,7 @@ def transicionar(root: str, id: str, a: str | None = None, **datos):
     el mensaje de ese rechazo. `_quitar` enumera claves a retirar y `_path`
     permite pasar la ruta ya resuelta por el comando (dobles de tests).
     """
-    import inbox  # perezoso: inbox importa dw.lineas
+    import messaging.mailbox as inbox  # perezoso: inbox importa dw.lineas
 
     esperado = datos.pop("_esperado", None)
     cambio = datos.pop("_cambio", "el recibo cambió durante la transición; reintenta")
@@ -127,7 +127,7 @@ def transicionar(root: str, id: str, a: str | None = None, **datos):
         vigente.update(datos)
         inbox.write_request(str(path), vigente)
     try:  # MOTOR-AVANZAR: fuera del candado; un fallo del aviso no rompe la transición
-        import motor  # perezoso: motor importa este módulo
+        import worktree.engine as motor  # perezoso: motor importa este módulo
         motor.despertar(root, vigente.get("project"))
     except Exception:
         pass
@@ -141,7 +141,7 @@ def escribir_estado(path, datos: dict) -> dict:
     recibos pasan por `transicionar`. Centraliza `write_request` para que en
     `scripts/dw/` y en `pr_watch.py` solo haya un escritor.
     """
-    import inbox  # perezoso: inbox importa dw.lineas
+    import messaging.mailbox as inbox  # perezoso: inbox importa dw.lineas
 
     inbox.write_request(str(path), datos)
     return datos

@@ -20,10 +20,10 @@ from unittest import mock
 
 HERE = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 SCRIPTS = os.path.dirname(HERE)
-import drenaje_fondo  # noqa: E402
-import gestion  # noqa: E402
-import inbox  # noqa: E402
-import proyectos  # noqa: E402
+import gate.drain as drenaje_fondo  # noqa: E402
+import core.config as gestion  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import core.projects as proyectos  # noqa: E402
 
 # Candado global: recorre scripts/; el gate incremental lo corre siempre.
 CANDADO_GLOBAL = True

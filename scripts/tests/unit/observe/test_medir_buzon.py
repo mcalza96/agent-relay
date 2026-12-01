@@ -14,9 +14,9 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import inbox  # noqa: E402
-import medir  # noqa: E402
-import observa  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import observe.measure as medir  # noqa: E402
+import observe.observe as observa  # noqa: E402
 
 CABECERA = """# Inbox of {pm}
 

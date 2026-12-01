@@ -16,9 +16,9 @@ from unittest.mock import patch
 
 AQUI = Path(__file__).resolve().parents[2]
 
-from dw import lineas, nucleo, transicion  # noqa: E402
-import dev_worktree  # noqa: E402
-import inbox  # noqa: E402
+from worktree import lines as lineas; from worktree import state as nucleo; from worktree import transition as transicion  # noqa: E402
+import cli.dev_worktree as dev_worktree  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
 
 PID = "T-RET--PM-test--001"
 SHA = "a" * 40
@@ -38,8 +38,8 @@ class MotorRetenerTest(unittest.TestCase):
         self.addCleanup(patch.stopall)
         patch.object(nucleo, "_entry", lambda root, rid: dict(self.entry)).start()
         patch.object(lineas, "_entry", lambda root, rid: dict(self.entry)).start()
-        self.despierta = patch("motor.despertar").start()
-        self.suelto = patch("proyectos.suelto").start()
+        self.despierta = patch("worktree.engine.despertar").start()
+        self.suelto = patch("core.projects.suelto").start()
 
     def recibo(self, **campos):
         datos = {"id": PID, "project": str(self.proyecto), "status": "delivered",
@@ -73,7 +73,7 @@ class MotorRetenerTest(unittest.TestCase):
         self.assertNotIn("linea_integrada", self.leer())
 
     def test_soltar_deja_integrar(self):
-        from dw import integrable  # módulo nuevo: se importa aquí para que la base falle aquí
+        from worktree import integrable as integrable  # módulo nuevo: se importa aquí para que la base falle aquí
         self.recibo(retenido="esperando al dueño")
         integrable.soltar(self.root, PID)
         self.assertNotIn("retenido", self.leer())
@@ -85,7 +85,7 @@ class MotorRetenerTest(unittest.TestCase):
         self.assertNotIn("retenido", self.leer())
 
     def test_retener_pasa_por_transicionar(self):
-        from dw import integrable  # módulo nuevo: se importa aquí para que la base falle aquí
+        from worktree import integrable as integrable  # módulo nuevo: se importa aquí para que la base falle aquí
         with self.assertRaisesRegex(ValueError, "falta una entrega con commit"):
             integrable.retener(self.root, PID, "motivo")
         self.recibo(status="closed")
@@ -99,7 +99,7 @@ class MotorRetenerTest(unittest.TestCase):
         self.assertEqual(self.leer()["status"], "delivered")
 
     def test_cli_retener_y_soltar(self):
-        from dw import integrable  # módulo nuevo: se importa aquí para que la base falle aquí
+        from worktree import integrable as integrable  # módulo nuevo: se importa aquí para que la base falle aquí
         self.recibo()
         self.assertEqual(dev_worktree.main(
             ["retener", self.root, "--pedido", PID, "--motivo", "esperando al dueño"]), 0)
@@ -116,7 +116,7 @@ class MotorRetenerTest(unittest.TestCase):
                         codigo.index("integrable.exigir("))
 
     def test_soltar_sin_modulo_motor_no_despierta(self):
-        from dw import integrable  # módulo nuevo: se importa aquí para que la base falle aquí
+        from worktree import integrable as integrable  # módulo nuevo: se importa aquí para que la base falle aquí
         self.recibo(retenido="motivo")
         self.suelto.reset_mock()
         with patch.dict(sys.modules, {"motor": None}):

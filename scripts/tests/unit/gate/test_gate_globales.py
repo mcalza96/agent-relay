@@ -17,8 +17,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dw import gate as dw_gate  # noqa: E402
-from dw import fallos  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
+from gate import failures as fallos  # noqa: E402
 import tests  # noqa: E402
 
 # Candado global: recorre todos los test_*.py; el gate incremental lo corre siempre.
@@ -69,7 +69,7 @@ class SeleccionTest(unittest.TestCase):
 
     def seleccion(self):
         # El adapter consulta el `git` y la config del núcleo: se dobla aquí.
-        from dw import contrato
+        from core import receipt_contract as contrato
         with patch.object(dw_gate, "git", side_effect=self._git), \
              patch.object(contrato, "compartidos", return_value=set()):
             return dw_gate._modulos_afectados("p", "base", "head", "scripts/tests")
@@ -263,7 +263,7 @@ class SeleccionDevWorktreeTest(unittest.TestCase):
         preview = (AQUI / "test_dw_preview.py").read_text(encoding="utf-8")
         cierre = (AQUI / "test_dw_cierre.py").read_text(encoding="utf-8")
         self.arbol = {
-            "scripts/carga.py": "x = 1\n",
+            "scripts/launcher/load.py": "x = 1\n",
             "scripts/worktree/preview.py": "def preparar(): pass\n",
             "scripts/worktree/close.py": "def cerrar(): pass\n",
             "scripts/tests/__init__.py": "",
@@ -273,7 +273,7 @@ class SeleccionDevWorktreeTest(unittest.TestCase):
         }
 
     def seleccion(self, *cambiados):
-        from dw import contrato
+        from core import receipt_contract as contrato
 
         def git(project, *args):
             if args[0] == "diff":
@@ -291,7 +291,7 @@ class SeleccionDevWorktreeTest(unittest.TestCase):
         return modulos
 
     def test_diff_solo_carga_no_elige_test_dw(self):
-        self.assertEqual(self.seleccion("scripts/carga.py"), ["test_carga"])
+        self.assertEqual(self.seleccion("scripts/launcher/load.py"), ["test_carga"])
 
     def test_diff_preview_elige_preview_y_no_cierre(self):
         self.assertEqual(self.seleccion("scripts/worktree/preview.py"), ["test_dw_preview"])

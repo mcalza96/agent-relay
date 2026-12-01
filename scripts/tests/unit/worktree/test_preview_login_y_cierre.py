@@ -13,8 +13,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from dw import preview as dw_preview
-import preview_process as pp
+from worktree import preview as dw_preview
+import worktree.preview_process as pp
 
 SHA = 'a' * 40
 PID = 4242

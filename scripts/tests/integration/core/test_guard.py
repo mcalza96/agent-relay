@@ -57,7 +57,7 @@ import tempfile
 GUARD = os.path.join(os.path.dirname(__file__), "../../../../adapters/opencode/guard.js")
 REGLAS = os.path.join(os.path.dirname(__file__), "../../../../adapters/lib/reglas_shell.js")
 
-import firmas
+import core.signatures as firmas
 
 CANDADO_GLOBAL = True
 
@@ -677,14 +677,14 @@ class SegundoPlanoTest(unittest.TestCase):
         for _f in ("inbox.py", "dev_worktree.py"):
             shutil.copy(os.path.join(skill, "scripts", _f), os.path.join(copia, _f))
         os.makedirs(os.path.join(copia, "scripts"))
-        shutil.copy(os.path.join(skill, "scripts", "inbox.py"),
-                    os.path.join(copia, "scripts", "inbox.py"))
+        shutil.copy(os.path.join(skill, "scripts", "messaging/mailbox.py"),
+                    os.path.join(copia, "scripts", "messaging/mailbox.py"))
         with open(os.path.join(copia, "scripts", "inbox.py"), "a") as _fh:
             _fh.write("\n# copia a medio modificar: ya no es el ayudante\n")
         relscripts = os.path.join(project, "scripts")
         os.makedirs(relscripts)
-        shutil.copy(os.path.join(skill, "scripts", "inbox.py"),
-                    os.path.join(relscripts, "inbox.py"))
+        shutil.copy(os.path.join(skill, "scripts", "messaging/mailbox.py"),
+                    os.path.join(relscripts, "messaging/mailbox.py"))
         casos = {"npx vitest run lib/a.test.ts": True, "bash scripts/verificar-commit.sh abc": True,
                  "cd x && npx tsc --noEmit 2>&1 | tail": True, "git status": False,
                  "grep vitest package.json": False, "npx tsc --version": False,

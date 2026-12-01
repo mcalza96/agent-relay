@@ -22,8 +22,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import relay  # noqa: E402
-import skill_al_dia  # noqa: E402
+import cli.relay as relay  # noqa: E402
+import sweep.skill_sync as skill_al_dia  # noqa: E402
 
 HEAD_VIEJO = "a" * 40
 HEAD_NUEVO = "f" * 40

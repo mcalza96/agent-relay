@@ -12,9 +12,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 
-from dw import contrato  # noqa: E402
-from dw import gate as dw_gate  # noqa: E402
-from dw import rojo as comandos_rojo  # noqa: E402  CORTE-CAPAS-CORE: casa nueva
+from core import receipt_contract as contrato  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
+from gate import red as comandos_rojo  # noqa: E402  CORTE-CAPAS-CORE: casa nueva
 
 GATE = "python3 -m unittest discover -s scripts/tests"
 

@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dw import contrato, fallos as dw_fallos, gate as dw_gate, nucleo as dw_nucleo  # noqa: E402
+from core import receipt_contract as contrato; from gate import failures as dw_fallos; from gate import runner as dw_gate; from worktree import state as dw_nucleo  # noqa: E402
 
 BASE = "a" * 40
 HEAD = "b" * 40

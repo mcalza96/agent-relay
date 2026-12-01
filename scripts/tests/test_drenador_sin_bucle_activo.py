@@ -14,9 +14,9 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import drenaje_fondo  # noqa: E402
-import gate_cola  # noqa: E402
-import umbrales  # noqa: E402
+import gate.drain as drenaje_fondo  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
 from unit.gate.test_gate_cola import ColaBase  # noqa: E402
 
 SCRIPTS = Path(__file__).resolve().parents[1]

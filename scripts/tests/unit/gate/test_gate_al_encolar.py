@@ -23,10 +23,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import consumidor  # noqa: E402
-import drenaje_fondo  # noqa: E402
-import gate_cola  # noqa: E402
-import gestion  # noqa: E402
+import core.consumer as consumidor  # noqa: E402
+import gate.drain as drenaje_fondo  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import core.config as gestion  # noqa: E402
 
 SCRIPTS = Path(__file__).resolve().parents[3]
 
@@ -136,7 +136,7 @@ class RelecturaTest(unittest.TestCase):
 
 class SinLaunchdTest(unittest.TestCase):
     def test_nadie_despierta_la_cola_por_kickstart(self):
-        for nombre in ("gate/queue.py", "proyectos.py"):
+        for nombre in ("gate/queue.py", "core/projects.py"):
             self.assertNotIn("kickstart", (SCRIPTS / nombre).read_text(encoding="utf-8"), nombre)
 
 

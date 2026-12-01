@@ -17,11 +17,11 @@ from unittest import mock
 
 AQUI = Path(__file__).resolve().parents[2]
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
-import consumidor  # noqa: E402
-import gestion  # noqa: E402
-import gate_cola  # noqa: E402
-import lanzar  # noqa: E402
-import umbrales  # noqa: E402
+import core.consumer as consumidor  # noqa: E402
+import core.config as gestion  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import launcher.launch as lanzar  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 

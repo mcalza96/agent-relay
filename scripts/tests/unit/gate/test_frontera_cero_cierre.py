@@ -20,9 +20,9 @@ HERE = Path(__file__).resolve().parent
 RAIZ = HERE.parents[3]
 
 import arbol_real  # noqa: E402
-import frontera  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
 import harness as puerto  # noqa: E402
-import roles  # noqa: E402
+import core.roles as roles  # noqa: E402
 
 CANDADO_GLOBAL = True
 
@@ -81,14 +81,14 @@ class FronteraCeroCierreTest(unittest.TestCase):
             base.mkdir(parents=True)
             (base / "harness.py").write_text(
                 "MARCAS = ()\ndef crear(root): pass\n", encoding="utf-8")
-            self.assertFalse((base / "wake.py").exists())
+            self.assertFalse((base / "cli/wake.py").exists())
             self.assertIn("minimo", puerto.adaptadores(str(base.parent)))
             self.assertIn("minimo", roles.harnesses_conocidos(str(base.parent)))
             self.assertIn("minimo", frontera._familias(base.parent.parent))
 
     def test_cierre_exige_capacidades_con_puerto_definido(self):
         """`dw/cierre.py` usa `puerto` después de pasar el early return (M-4870)."""
-        from dw import cierre as dw_cierre
+        from worktree import close as dw_cierre
 
         fuente = "def exigir_capacidades_nuevas(base, head, adapters, renombres): pass\n"
         respuestas = {"show": fuente, "ls-tree": "", "diff": ""}

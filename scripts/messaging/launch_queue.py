@@ -8,28 +8,28 @@ import os
 import re
 import subprocess
 
-import proyectos
+import core.projects as proyectos
 from core.paths import queue_dir  # COLA-RUTA-EN-CORE
 from core.records import (FINAL, LANZAR_DIR, launch_records,
                           line as leer_linea, recibos as leer_recibos)  # CORTE-CAPAS-MAILBOX
 from core import records as core_records
-from dw.congela import exigir_descongelado
-from dw.transicion import launch_lock_unico as launch_lock
-import lanzables
-from lanzables import _linea_ticket, _deps_fila, exigir_sesion_pm
+from worktree.freeze import exigir_descongelado
+from worktree.transition import launch_lock_unico as launch_lock
+import board.launchable as lanzables
+from board.launchable import _linea_ticket, _deps_fila, exigir_sesion_pm
 from messaging import identity
 from messaging.identity import estado_puerto
 from messaging.store import FMT, NAME, now, gestion_de
 
 try:
-    import gestion  # type: ignore
+    import core.config as gestion  # type: ignore
 except ImportError:
     gestion = None  # type: ignore
 
 
 def pending(root: str, buzon: str | None = None, sesion: str | None = None) -> str:
     """Línea del hook (implementación en `despertar.py`, su núcleo)."""
-    import despertar  # diferido: despertar importa inbox
+    import wakeup.wake as despertar  # diferido: despertar importa inbox
     return despertar.texto_pending(root, buzon, sesion)
 
 
@@ -205,6 +205,6 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
     # SUPERSEDE-AL-ENTREGAR: el relanzamiento no toca la entrega anterior ni
     # le abre recibo propio; lo materializa entregar.
     if not retry:
-        from dw.transicion import transicionar
+        from worktree.transition import transicionar
         transicionar(root, uniq, "encolado", **{k: v for k, v in data.items() if k not in ("id", "status")})
     return uniq

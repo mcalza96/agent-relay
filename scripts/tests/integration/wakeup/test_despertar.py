@@ -19,9 +19,9 @@ from worktree_fixture import lento, reloj_simulado  # noqa: E402
 import unittest.mock  # noqa: F401  (patch.dict en el e2e)
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import despertar  # noqa: E402
-import inbox  # noqa: E402
-import pm_sessions  # noqa: E402
+import wakeup.wake as despertar  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import wakeup.sessions as pm_sessions  # noqa: E402
 
 ADAPTERS = os.path.normpath(os.path.join(HERE, "..", "..", "adapters"))
 INBOX_JS = os.path.join(ADAPTERS, "opencode", "inbox.js")

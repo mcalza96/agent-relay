@@ -27,7 +27,7 @@ CAB = ("# FRONTERA-UNICA: fixture recortada (24 filas) del conflicto real.\n"
        "# Una entrada por línea; la cabecera se compara intacta.\n")
 FILAS = [f"T3 scripts/tests/x/f{i:02d}.py::T.f{i}  # TESTS-TRINQUETE"
          for i in range(24)]
-PUENTE = HERE.parent / "relay.py"
+PUENTE = HERE.parent / "cli/relay.py"
 
 
 def _txt(lineas, cab=CAB):
@@ -298,7 +298,7 @@ class ReubicarTest(DevWorktreeFixture, unittest.TestCase):
         return self.git(*args)
 
     def test_4_reubicar_no_choca(self):
-        from dw import cierre as dw_cierre, nucleo as dw_nucleo
+        from worktree import close as dw_cierre; from worktree import state as dw_nucleo
         base, ours, theirs, esperado = _patrones()[0]
         (self.project / "scripts").mkdir(exist_ok=True)
         (self.project / ".agent-relay").mkdir(exist_ok=True)

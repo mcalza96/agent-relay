@@ -11,8 +11,8 @@ import sys
 from pathlib import Path
 
 from core.records import INBOX
-from dw import nucleo as _nucleo
-from dw.nucleo import git as _git
+from worktree import state as _nucleo
+from worktree.state import git as _git
 
 
 def _motivo_pedido_vivo(gestion: str | None, ref: str, pedido: str | None,

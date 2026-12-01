@@ -14,12 +14,12 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
-import inbox  # noqa: E402
-import despertar  # noqa: E402
-import despertar_nucleo as nucleo  # noqa: E402
-import gate_cola  # noqa: E402
-import lanzar  # noqa: E402
-import servicio_fresco  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import wakeup.wake as despertar  # noqa: E402
+import wakeup.wake_core as nucleo  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import launcher.launch as lanzar  # noqa: E402
+import wakeup.fresh_service as servicio_fresco  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 T0 = "2026-10-30 00:40 -0300"

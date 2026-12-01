@@ -14,7 +14,7 @@ from core import paths as _paths
 AQUI = Path(__file__).resolve().parent
 RAIZ = AQUI.parent.parent
 sys.path.insert(0, str(AQUI.parent))
-from dw import gate as dw_gate  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
 
 ADAPTER = "adapters/gate/python_unittest.py"
 
@@ -37,7 +37,7 @@ class SeleccionLeeFuentesTest(unittest.TestCase):
         }
 
     def seleccion(self, *cambiados):
-        from dw import contrato
+        from core import receipt_contract as contrato
 
         def git(project, *args):
             if args[0] == "diff":

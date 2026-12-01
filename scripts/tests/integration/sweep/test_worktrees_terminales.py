@@ -11,7 +11,7 @@ from integracion import integracion
 import worktree_fixture
 from worktree_fixture import lento
 
-import stale_worktrees as sw  # noqa: E402
+import sweep.stale_worktrees as sw  # noqa: E402
 
 
 @integracion

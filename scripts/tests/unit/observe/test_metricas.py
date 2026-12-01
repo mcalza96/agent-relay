@@ -297,7 +297,7 @@ class MetricasTest(unittest.TestCase):
         self.assertIn("sin dato: tokens y US$/PR", texto)
 
     def test_cli_registra_subcomando(self):
-        import relay
+        import cli.relay as relay
         self.assertIn("metricas", relay.PROPIOS)
         self.assertTrue(callable(relay.cmd_metricas))
         parser = relay.build_parser(mods={})

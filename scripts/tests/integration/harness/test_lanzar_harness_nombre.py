@@ -52,7 +52,7 @@ from worktree_fixture import lento  # noqa: E402
 
 HERE = os.path.dirname(__file__)
 import harness as puerto  # noqa: E402
-import inbox  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
 import worktree_fixture  # noqa: E402
 
 ADAPTERS = os.path.normpath(os.path.join(HERE, "..", "..", "..", "..", "adapters"))

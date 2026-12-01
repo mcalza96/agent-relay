@@ -14,8 +14,8 @@ import subprocess
 import tempfile
 import uuid
 
-import gestion
-import roles
+import core.config as gestion
+import core.roles as roles
 from core.records import REGISTRO_SESIONES, sesiones  # CORTE-CAPAS-MAILBOX: capa 0
 
 
@@ -23,7 +23,7 @@ def _anotar_relevo(root: str, pm: str, old: str, new: str) -> None:
     """El relevo deja en `.wakes.log` el ID anterior y el nuevo (SESION-RELEVADA):
     es la trazabilidad de qué sesión quedó vigente. Importación tardía: este
     módulo lo usa el driver propio y `despertar_nucleo` es solo stdlib."""
-    import despertar_nucleo
+    import wakeup.wake_core as despertar_nucleo
     despertar_nucleo.registrar(root, pm, f"relevo {old} -> {new}")
 
 
@@ -32,7 +32,7 @@ REGISTRY = REGISTRO_SESIONES
 
 def _propio():
     """Harness declarado en la config, importado tarde para no cerrar ciclos."""
-    from dw.nucleo import lanzar_modulo
+    from worktree.state import lanzar_modulo
     lanzar = lanzar_modulo()
     return lanzar.propio()
 
@@ -43,7 +43,7 @@ def _tabla_sesiones():
     global _TABLA
     if _TABLA is None:
         import harness as puerto
-        from dw.nucleo import ADAPTERS
+        from worktree.state import ADAPTERS
         _TABLA = next((str(m) for m in getattr(puerto.cargar(ADAPTERS, _propio()), "MARCAS", ())
                        if re.fullmatch(r"session_[a-z0-9_]+", str(m))), None)
         if not _TABLA: raise ValueError("sin tabla de sesiones declarada por el puerto")

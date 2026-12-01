@@ -22,20 +22,20 @@ import time
 from core import paths as _paths  # rutas del paquete movido
 
 sys.path.insert(0, str(_paths.SCRIPTS))
-import consumidor  # noqa: E402
-import despertar_nucleo as nucleo  # noqa: E402
-import estado_avisos  # noqa: E402 -- CHECK-PARADO: reloj del check en el despertar
+import core.consumer as consumidor  # noqa: E402
+import wakeup.wake_core as nucleo  # noqa: E402
+import messaging.state_notices as estado_avisos  # noqa: E402 -- CHECK-PARADO: reloj del check en el despertar
 import harness as puerto  # noqa: E402
-import costo_fondo  # noqa: E402
-import inbox  # noqa: E402
-import pm_sessions  # noqa: E402
+import launcher.background_cost as costo_fondo  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import wakeup.sessions as pm_sessions  # noqa: E402
 from core import turn  # noqa: E402
-import roles as _roles  # noqa: E402 -- ROLES-CONFIG: harness/modelo por rol
-import umbrales  # noqa: E402
-import wake_nucleo  # noqa: E402
+import core.roles as _roles  # noqa: E402 -- ROLES-CONFIG: harness/modelo por rol
+import core.thresholds as umbrales  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
 
 try:
-    import gestion  # type: ignore
+    import core.config as gestion  # type: ignore
 except ImportError:
     gestion = None  # type: ignore
 
@@ -684,7 +684,7 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
                     # D4: solo se calcula cuando el ancla va a entregarse
                     # (inicio de sesión, compactación o cambio de huella), no
                     # en cada despertar. Mismo bloque acotado que `relay ancla`.
-                    import pendientes
+                    import board.pending as pendientes
                     bloque = pendientes.pendientes_bloque(proyecto, buzon, root=root)
                     aviso = f"{entregada}\n\n{bloque}\n\n{base}"
                 else:
@@ -696,7 +696,7 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
                     try:
                         # ESTRUCTURA-CORTE-CAPAS-FONDO R3 (M-2281): sin registro
                         # por import; la arista queda declarada en capas.txt.
-                        import estado
+                        import observe.role_status as estado
                         gestion = inbox._gestion_de(root) or os.path.dirname(
                             os.path.abspath(root))
                         salud = estado.linea_salud(root, gestion)
@@ -801,7 +801,7 @@ def esperar_y_despertar(root: str, buzon: str, *, crear=None, dormir=time.sleep,
     envío del mensaje. Con la sesión ocupada reintenta en este mismo proceso,
     sin monitor global, hasta `dp_turno_sin_tokens_s`; luego sale. Con
     `inbox/.pausa` solo despiertan su dueño y el PO (la regla del barrido)."""
-    import roles
+    import core.roles as roles
     if (pausa := inbox.pause(root)) is not None and buzon not in {pausa["owner"], roles.po(root)}:
         return 0, f"pausa: {buzon} no despierta"
     limite = reloj() + umbrales.leer(root)["dp_turno_sin_tokens_s"]
@@ -826,7 +826,7 @@ def _dir_pendiente(root: str) -> str:
 
 def _hoja_pendiente(root: str) -> str:
     """Solo hojas, nunca la raíz: la ruta pasa primero por la primitiva."""
-    import consumidor
+    import core.consumer as consumidor
     base = _dir_pendiente(raiz_buzon(root))
     consumidor._crear_hoja(os.path.dirname(base))
     consumidor._crear_hoja(base)
@@ -847,7 +847,7 @@ def _desmarcar(root: str, buzon: str) -> None:
 @contextlib.contextmanager
 def _en_curso(root: str, buzon: str):
     """Flock NB por buzón mientras dura todo el reintento; rinde None si ya hay uno."""
-    import consumidor
+    import core.consumer as consumidor
     try:
         base = _hoja_pendiente(root)
     except ValueError:
@@ -865,7 +865,7 @@ def retomar_pendientes(root: str) -> list[str]:
     """DESPERTAR-PENDIENTE: dispara el despertar de cada buzón con marca y la
     borra al arrancarlo; con un despertar en curso la deja. Devuelve los
     buzones retomados. Sin reloj: lo llama el siguiente evento."""
-    import proyectos
+    import core.projects as proyectos
     try:
         marcas = sorted(n for n in os.listdir(_dir_pendiente(raiz_buzon(root)))
                         if not n.endswith(".en-curso"))

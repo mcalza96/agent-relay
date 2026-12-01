@@ -11,8 +11,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import inbox
-import relay
+import messaging.mailbox as inbox
+import cli.relay as relay
 from integracion import integracion
 from worktree_fixture import lento  # noqa: E402
 

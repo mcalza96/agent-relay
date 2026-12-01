@@ -18,8 +18,8 @@ HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 SCRIPTS = os.path.join(HERE, "..")
 ADAPTERS = os.path.join(HERE, "../../adapters")
 import harness as puerto  # noqa: E402
-import inbox  # noqa: E402
-import pm_sessions  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import wakeup.sessions as pm_sessions  # noqa: E402
 
 
 def _cargar(nombre, harness):
@@ -34,7 +34,7 @@ def _cargar(nombre, harness):
 def _cargar_wake(nombre):
     """El driver opencode, que es donde vive la única `_db()` y find_all_sessions."""
     spec = importlib.util.spec_from_file_location(
-        f"wake_{nombre}_test", os.path.join(ADAPTERS, "opencode", "wake.py"))
+        f"wake_{nombre}_test", os.path.join(ADAPTERS, "opencode", "cli/wake.py"))
     mod = importlib.util.module_from_spec(spec)
     sys.modules[f"wake_{nombre}_test"] = mod
     spec.loader.exec_module(mod)
@@ -287,7 +287,7 @@ class ClaudePuertoTest(unittest.TestCase):
         self.assertEqual(h.preguntas(self.SID), [])
 
     def test_archivar_y_borrar(self):
-        import archivo_sesiones
+        import core.session_archive as archivo_sesiones
         destino = os.path.join(self.tmp.name, "archivo")
         self.assertEqual(self.h.archivar(self.SID, destino), destino)
         gestion = os.path.dirname(os.path.abspath(destino))
@@ -387,7 +387,7 @@ class CodexPuertoTest(unittest.TestCase):
 
     def test_cola_pendiente_cuenta_ocupada(self):
         import time as _t
-        import umbrales as _u
+        import core.thresholds as _u
         ahora_ms = int(_t.time() * 1000)
         db = sqlite3.connect(os.path.join(self.home, "queue_1.sqlite"))
         db.execute("insert into queued_items values (?, ?)",
@@ -418,7 +418,7 @@ class CodexPuertoTest(unittest.TestCase):
                 llamada()
 
     def test_archiva_rollout_y_borra(self):
-        import archivo_sesiones
+        import core.session_archive as archivo_sesiones
         # Rollout falso en el home: ni CLI ni red, solo el archivo leído por
         # el adapter y entregado al chokepoint del núcleo.
         roll = os.path.join(self.home, "sessions", "2026", "11", "18",

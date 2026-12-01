@@ -12,10 +12,10 @@ import tempfile
 import tomllib
 import unittest
 
-import gestion
+import core.config as gestion
 
 SCRIPTS = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-GESTION_PY = os.path.join(SCRIPTS, "gestion.py")
+GESTION_PY = os.path.join(SCRIPTS, "core/config.py")
 CLAVES_CONFIG = ("gestion", "gate", "preview_env", "relay", "modelo", "asistente_dueno")
 
 

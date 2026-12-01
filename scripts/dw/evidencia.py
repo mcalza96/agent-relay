@@ -10,7 +10,7 @@ from __future__ import annotations
 from core import main as refmain
 import os
 
-from . import gate, nucleo
+from gate import runner as gate; from worktree import state as nucleo
 
 # Motivos de infraestructura: nunca son un rojo real. `sin-conteo` ya no se escribe,
 # pero las filas históricas se leen.
@@ -90,9 +90,9 @@ def clasificar(estado: str, pedido: dict) -> str:
 
 def _avisar_dueno(project: str, fallos: list) -> None:
     """Un solo aviso a urgencias por SHA de main sin evidencia en rojo (best-effort)."""
-    import gestion
-    import roles
-    import ruteo
+    import core.config as gestion
+    import core.roles as roles
+    import messaging.routing as ruteo
     sha = nucleo.git(project, "rev-parse", gate.MAIN)
     marca = os.path.join(gestion.raiz_gestion(project), ".sesiones", AVISADO)
     try:

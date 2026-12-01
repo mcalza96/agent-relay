@@ -13,8 +13,8 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-import frontera  # noqa: E402
-from dw import frontera_pr as dw_frontera_pr  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
+from worktree import pr_boundary as dw_frontera_pr  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
@@ -88,7 +88,7 @@ class BaseComunTest(unittest.TestCase):
         (self.project / "scripts" / "sin_deuda.py").write_text("VALOR = 1\n", encoding="utf-8")
         pr_head = self.commitar("PR atrasada: no toca frontera.txt")
         self.correr("checkout", "-q", "main")
-        (self.project / "adapters" / "tecnico" / "wake.py").unlink()
+        (self.project / "adapters" / "tecnico" / "cli/wake.py").unlink()
         (self.project / "scripts" / "frontera.txt").write_text(_DEUDA_SIN_PAGADA, encoding="utf-8")
         main_tip = self.commitar("main paga la deuda de wake.py")
         return main_tip, pr_head

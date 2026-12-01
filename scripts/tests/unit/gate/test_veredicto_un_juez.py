@@ -16,8 +16,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from dw import contrato  # noqa: E402
-from dw import fallos  # noqa: E402
+from core import receipt_contract as contrato  # noqa: E402
+from gate import failures as fallos  # noqa: E402
 
 VITEST = ('<?xml version="1.0"?><testsuites name="vitest tests" tests="4" failures="2" errors="0">'
           '<testsuite name="a.test.ts" tests="2" failures="1" errors="0">'

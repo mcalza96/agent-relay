@@ -33,10 +33,10 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 
 sys.path.insert(0, str(_paths.SCRIPTS))
-import cierre_auto as _parseo  # noqa: E402 (parser puro, sin IO ni glob)
-import cierre_pr, cierra_trailer  # noqa: E401,E402
-import gestion as gmod  # noqa: E402
-from dw.entrega import _EXCEPCION_RE, retirar_no_finales  # noqa: E402 (regex único y retiro inyectado)
+import board.auto_close as _parseo  # noqa: E402 (parser puro, sin IO ni glob)
+import board.pr_close as cierre_pr, board.closes_trailer as cierra_trailer  # noqa: E401,E402
+import core.config as gmod  # noqa: E402
+from worktree.delivery import _EXCEPCION_RE, retirar_no_finales  # noqa: E402 (regex único y retiro inyectado)
 from core.records import FINAL, SIN_ENTREGA, vivo as _vivo  # noqa: E402 CORTE-CAPAS-BOARD: capa 0
 from core.records import deriva_returned  # noqa: E402 CORTE-CAPAS-BOARD: derivación pura en capa 0
 from messaging.store import now as _ahora  # noqa: E402 Updated: la misma hora (FMT) que los mensajes
@@ -274,7 +274,7 @@ def _indice_para(root: str, indice=None):
 
 def recibos(ticket: str, root: str, indice=None) -> list[tuple[str, dict, dict]]:
     """(id, recibo, registro de lanzamiento) vigentes del ticket, por pedido."""
-    from dw.nucleo import IndiceRecibos  # perezoso: dw.nucleo no importa status
+    from worktree.state import IndiceRecibos  # perezoso: dw.nucleo no importa status
 
     return (_indice_para(root, indice) or IndiceRecibos(root)).entregas_de(ticket)
 
@@ -368,7 +368,7 @@ def estado_derivado(ticket: str, gr: str, root: str | None = None, indice=None,
     `returned` caduca/deriva igual que cualquier fila; `dw.revision` la deriva del recibo.
     """
     from core.records import estado_pedido  # CORTE-CAPAS-BOARD: capa 0
-    import inbox  # perezoso: inbox importa status vía _filas_status
+    import messaging.mailbox as inbox  # perezoso: inbox importa status vía _filas_status
 
     if celda is None:  # llamada aislada: no hay lector que traiga la celda
         filas = _filas_derivadas(gmod.raiz_gestion(gr), ticket)
@@ -627,7 +627,7 @@ def alta(raiz: str, ticket: str, titulo: str, pm: str, depende: str = "—",
     if len(rutas) > 1:
         raise ValueError(f"{ticket}: ticket duplicado en {', '.join(rutas)}")
     ruta = os.path.join(os.path.dirname(os.path.dirname(rutas[0])), "STATUS.md")
-    import focus, roles  # perezoso: focus importa status de forma opcional
+    import board.focus as focus, core.roles as roles  # perezoso: focus importa status de forma opcional
     if errores := focus.errores_cabecera(focus.read(rutas[0]) or ""):
         raise ValueError(f"{ticket}: cabecera de clase inválida ({'; '.join(errores)}). "
                          f"Escribe en líneas propias tras el título:\n\n# {titulo}\n\n"
@@ -678,7 +678,7 @@ def _diferencias(gr: str, root: str) -> list[tuple[str, str, list[str], str, str
     Un solo recorrido de los STATUS: lo comparten `migrar` (solo lectura) y
     `sincronizar` (escritura). Respeta los estados a mano.
     """
-    from dw.nucleo import IndiceRecibos  # perezoso: dw.nucleo no importa status
+    from worktree.state import IndiceRecibos  # perezoso: dw.nucleo no importa status
 
     with con_ascendientes():
         indice = IndiceRecibos(root)
@@ -776,7 +776,7 @@ def _gestion_de_root(root: str) -> tuple[str, str]:
 def _tickets_sin_pedido_vivo(gr: str, root: str) -> list[str]:
     """Tickets de los STATUS sin pedido vivo en la foto: un pedido que cambia
     entre las dos derivaciones no debe dar un falso rojo."""
-    import inbox
+    import messaging.mailbox as inbox
     from core.records import estado_pedido, vivo_para
 
     vivos = set()
@@ -852,8 +852,8 @@ def _derivar_en(codigo: str, gr: str, root: str, tickets: list[str]) -> dict[str
 
 def registrar_ack(root: str, request_id: str, clave: str, motivo: str) -> None:
     """Deja `clave` y su firma en el recibo, con el chokepoint de los candados."""
-    from dw.aprobaciones import _sesion_firma
-    from dw.transicion import transicionar
+    from worktree.approvals import _sesion_firma
+    from worktree.transition import transicionar
     firma = _sesion_firma(root)
     cambios = {clave: motivo.strip()}
     if firma is not None:
@@ -990,7 +990,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     if args.cmd in ("marcar", "reactivar"):  # FONDO-A-EVENTOS: una decisión a mano puede liberar un lanzable
-        import proyectos
+        import core.projects as proyectos
         proyectos.suelto("lanzar", _root(args.raiz))
     return 0
 

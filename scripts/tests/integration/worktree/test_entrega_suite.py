@@ -13,7 +13,7 @@ from pathlib import Path
 from integracion import salta_en_rapido
 import dw_fixture as fixtures  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
-from dw import entrega as dw_entrega, nucleo as dw_nucleo  # noqa: E402
+from worktree import delivery as dw_entrega; from worktree import state as dw_nucleo  # noqa: E402
 
 
 @salta_en_rapido

@@ -24,9 +24,9 @@ import os
 import subprocess
 import time
 
-import gestion
+import core.config as gestion
 
-from . import contrato as _contrato
+from core import receipt_contract as _contrato
 
 CONFIRMACIONES = 6  # lecturas de GitHub tras el push
 ESPERA_CONFIRMACION_S = 2.0

@@ -21,10 +21,10 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, HERE)
-import candados  # noqa: E402
-import lanzables  # noqa: E402
-import proyectos  # noqa: E402
-from dw import entrega as dw_entrega  # noqa: E402
+import gate.locks as candados  # noqa: E402
+import board.launchable as lanzables  # noqa: E402
+import core.projects as proyectos  # noqa: E402
+from worktree import delivery as dw_entrega  # noqa: E402
 from dw_fixture import DevWorktreeFixture, DevWorktreeHelpers, salta_en_rapido  # noqa: E402
 from integracion import integracion  # noqa: E402
 from unit.board import test_solape_a_la_linea as base  # noqa: E402

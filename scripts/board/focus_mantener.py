@@ -13,7 +13,7 @@ import json
 import os
 import re
 
-from focus import (
+from board.focus import (
     DID,
     DATE,
     END_OF_ANCHOR,
@@ -98,7 +98,7 @@ def decisiones_sin_fila(root: str, today: datetime.date | None = None) -> list[s
     buzon = os.path.join(os.path.dirname(os.path.abspath(foco)), "inbox")
     if os.path.isdir(buzon):
         try:
-            import inbox  # perezoso: inbox no importa focus, no hay ciclo
+            import messaging.mailbox as inbox  # perezoso: inbox no importa focus, no hay ciclo
             for pm in inbox.mailboxes(buzon):
                 for msg in inbox.messages(buzon, pm):
                     fecha, mid = (msg.sent or "")[:10], re.search(r"\bM-\d+\b", msg.text)

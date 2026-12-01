@@ -17,10 +17,10 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import barrido  # noqa: E402
-import gestion  # noqa: E402
-import proyectos  # noqa: E402
-import umbrales  # noqa: E402
+import sweep.sweep as barrido  # noqa: E402
+import core.config as gestion  # noqa: E402
+import core.projects as proyectos  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
 
 
 def _real_registro() -> str:

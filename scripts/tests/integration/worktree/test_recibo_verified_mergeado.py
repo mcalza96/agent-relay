@@ -16,8 +16,8 @@ from contextlib import ExitStack, nullcontext
 from pathlib import Path
 from unittest import mock
 
-from dw import cierre as dw_cierre, lineas as dw_lineas, nucleo as dw_nucleo  # noqa: E402
-import inbox  # noqa: E402
+from worktree import close as dw_cierre; from worktree import lines as dw_lineas; from worktree import state as dw_nucleo  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import init_desde_plantilla, lento, _origin_de  # noqa: E402
 
@@ -141,8 +141,8 @@ class ReciboVerifiedMergeadoTest(unittest.TestCase):
         pila.enter_context(mock.patch.object(dw_cierre, "_idle", return_value=None))
         pila.enter_context(mock.patch.object(dw_cierre, "_borrar_rama_remota", return_value=None))
         pila.enter_context(mock.patch.object(dw_lineas, "_borrar_rama_remota", return_value=None))
-        pila.enter_context(mock.patch("despliegue.estado", return_value={"estado": "sin_estado"}))
-        pila.enter_context(mock.patch("despliegue.aviso", return_value=""))
+        pila.enter_context(mock.patch("worktree.deploy.estado", return_value={"estado": "sin_estado"}))
+        pila.enter_context(mock.patch("worktree.deploy.aviso", return_value=""))
 
     @lento("git real: bare, worktree, merge en main y retiro a medias del worktree")
     def test_1_cierra_desde_verified_con_la_carpeta_sin_git(self):

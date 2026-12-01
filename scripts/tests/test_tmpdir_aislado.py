@@ -17,7 +17,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-import roles  # noqa: E402 -- el bootstrap del gate ya pone scripts/ en sys.path
+import core.roles as roles  # noqa: E402 -- el bootstrap del gate ya pone scripts/ en sys.path
 
 CANDADO_GLOBAL = True
 

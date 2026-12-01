@@ -15,8 +15,8 @@ HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parents[2]
 ROOT = SCRIPTS.parent
 
-import frontera  # noqa: E402
-from dw import contrato  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
+from core import receipt_contract as contrato  # noqa: E402
 
 CONFIG = '[lineas]\ncomentario = { ".py" = "#", ".js" = "//" }\n'
 

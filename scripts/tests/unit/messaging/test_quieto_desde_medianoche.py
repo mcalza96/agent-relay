@@ -12,8 +12,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import status  # noqa: E402
-import umbrales  # noqa: E402
+import board.status as status  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
 from messaging import opportunities, watch  # noqa: E402
 from messaging.store import FMT  # noqa: E402
 

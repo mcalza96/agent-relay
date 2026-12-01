@@ -109,7 +109,7 @@ def _epoch(texto):
 
 def pedidos(gestion):
     """Solo pedidos de dev del log de lanzamiento, por el lector canónico."""
-    import inbox
+    import messaging.mailbox as inbox
     out = []
     for fila in inbox.launch_records(os.path.join(gestion, "inbox")):
         titulo = str(fila.get("title") or "")
@@ -120,7 +120,7 @@ def pedidos(gestion):
 
 def estados(gestion):
     """ticket -> lista de {'estado', 'nota', 'fila'} sobre todos los epic-*/STATUS.md."""
-    import status  # perezoso: el lector único del tablero vive en status.py
+    import board.status as status  # perezoso: el lector único del tablero vive en status.py
     out = {}
     for _, _, celdas in status.filas(gestion):
         if celdas[0] in ("Ticket", "") or all(re.fullmatch(r"-+", c) for c in celdas):
@@ -142,7 +142,7 @@ def gates(gestion):
 
 def recibos(gestion):
     """id de pedido -> recibo .delivery, si existe."""
-    from dw.nucleo import recibos as leer_recibos
+    from worktree.state import recibos as leer_recibos
     root = os.path.join(gestion, "inbox")
     return {str(pid): dato for pid, dato, _ in leer_recibos(root) if dato.get("id")}
 

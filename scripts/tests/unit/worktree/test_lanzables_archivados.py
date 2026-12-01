@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 
-import lanzables  # noqa: E402
+import board.launchable as lanzables  # noqa: E402
 
 CAB = "| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n|---|---|---|---|---|---|---|\n"
 
@@ -31,7 +31,7 @@ class ArchivadosCerradosTest(unittest.TestCase):
     def test_el_lanzador_no_llama_inexistente_a_una_dependencia_archivada(self):
         """Rojo sin el fix: TOPE-HUERFANO rechazado con «dependencia inexistente
         RECIBOS-UNA-PASADA» aunque estaba closed en STATUS-archivo (2026-11-26)."""
-        from dw import entrega
+        from worktree import delivery as entrega
         with tempfile.TemporaryDirectory() as g:
             epic = os.path.join(g, "epic-x")
             os.makedirs(epic)

@@ -14,10 +14,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from dw import cierre as dw_cierre, fila_merge  # noqa: E402
-import gate_cola  # noqa: E402
-import gestion as modulo_gestion  # noqa: E402
-import umbrales  # noqa: E402
+from worktree import close as dw_cierre; from dw import fila_merge as fila_merge  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import core.config as modulo_gestion  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
 
 HEADS = {1: "h1", 2: "h2", 3: "h3"}
 VISTAS = {n: {"state": "OPEN", "headRefOid": h} for n, h in HEADS.items()}

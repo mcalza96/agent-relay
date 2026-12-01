@@ -16,7 +16,7 @@ from worktree_fixture import lento
 AQUI = Path(__file__).resolve().parent
 SCRIPTS = AQUI.parent
 sys.path.insert(0, str(SCRIPTS))
-import build  # noqa: E402
+import dist.build as build  # noqa: E402
 
 ESPERADOS = ("claude", "codex", "opencode")
 

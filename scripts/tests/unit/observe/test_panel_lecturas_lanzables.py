@@ -21,13 +21,13 @@ from subprocess import CompletedProcess
 from unittest import mock
 
 import tests  # noqa: F401 — aísla el candado global y el turno de suite
-import cierra_trailer  # noqa: E402
-import cola_tickets  # noqa: E402
-import gate_cola  # noqa: E402
-import inbox  # noqa: E402
-import lanzables  # noqa: E402
-import pr_watch  # noqa: E402
-import proyectos  # noqa: E402
+import board.closes_trailer as cierra_trailer  # noqa: E402
+import board.ticket_queue as cola_tickets  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import board.launchable as lanzables  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
+import core.projects as proyectos  # noqa: E402
 from dw import estado as motor  # noqa: E402
 
 N = 12

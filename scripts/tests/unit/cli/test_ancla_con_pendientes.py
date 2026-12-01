@@ -18,12 +18,12 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import despertar  # noqa: E402
-import inbox  # noqa: E402
-import pendientes  # noqa: E402
-import pm_sessions  # noqa: E402
-import relay  # noqa: E402
-import umbrales  # noqa: E402
+import wakeup.wake as despertar  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import board.pending as pendientes  # noqa: E402
+import wakeup.sessions as pm_sessions  # noqa: E402
+import cli.relay as relay  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
 
 PROJECT = """# Objetivo del proyecto
 **Level:** project
@@ -188,7 +188,7 @@ class AnclaConPendientesTest(unittest.TestCase):
         self.filas([self.fila("QQ-1")])
         self.ticket("QQ-1")
         real = pendientes.pendientes
-        with mock.patch("pendientes.pendientes", wraps=real) as espia:
+        with mock.patch("board.pending.pendientes", wraps=real) as espia:
             self.despierta()
             self.assertEqual(espia.call_count, 1)
             self.despierta()
@@ -215,7 +215,7 @@ class AnclaConPendientesTest(unittest.TestCase):
             liberar.wait(5)
             return "llegó tarde"
 
-        with mock.patch("pendientes.pendientes", lento):
+        with mock.patch("board.pending.pendientes", lento):
             try:
                 t0 = time.monotonic()
                 bloque = pendientes.bloque(self.root, "PO", tope=0.01)

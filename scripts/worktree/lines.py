@@ -10,11 +10,11 @@ import os
 import re
 import subprocess
 from urllib.parse import quote
-from dw import contrato as _contrato
-from dw import integrable, nucleo
+from core import receipt_contract as _contrato
+from worktree import integrable as integrable; from worktree import state as nucleo
 from core.records import TOPE_LINEA, line_requests  # CORTE-CAPAS-BOARD: capa 0
-from dw.nucleo import CAMPOS_MARKER, FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _line_path, _main_fresco, _traer_main, git, line, metadata, receipt, recibos as leer_recibos, unlock_tolerante
-from dw.transicion import escribir_estado, transicionar
+from worktree.state import CAMPOS_MARKER, FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _line_path, _main_fresco, _traer_main, git, line, metadata, receipt, recibos as leer_recibos, unlock_tolerante
+from worktree.transition import escribir_estado, transicionar
 
 # TOPE_LINEA y `line_requests` se reexportan desde core.records (CORTE-CAPAS-BOARD).
 
@@ -50,7 +50,7 @@ def _pr_de_linea(root: str, name: str) -> int | None:
 def quieto_en_linea(root: str, ticket: str) -> str:
     """Ticket quieto en línea con PR: línea, PR y cómo sacarlo; '' si no hay."""
     import shlex
-    import inbox
+    import messaging.mailbox as inbox
     for _pid, data, _ in leer_recibos(root):
         if data.get("ticket") != ticket or data.get("status") != "delivered":
             continue
@@ -92,7 +92,7 @@ def _pr_abierta_de_linea(root: str, name: str) -> int | None:
 
 def _pr_sigue_abierta(project: str, pr: int) -> bool | None:
     """True si la PR sigue abierta; False si cerró; None si no verificable."""
-    import pr_watch
+    import worktree.pr_watch as pr_watch
     try:
         pr_watch.pull_identity(project, pr, require_open=True)
     except ValueError as exc:
@@ -104,8 +104,8 @@ def _pr_sigue_abierta(project: str, pr: int) -> bool | None:
 
 def _estado_fila(entry: dict) -> str:
     """La fila del ticket en STATUS: una sola lectura, la de `_corrige_devuelto`."""
-    import gestion
-    import status
+    import core.config as gestion
+    import board.status as status
     ticket = entry.get("ticket") or status.ticket_de_pedido(entry.get("id") or "")
     if not entry.get("gestion") or not ticket:
         return ""
@@ -146,7 +146,7 @@ def _on_line(ln: dict) -> str:
 
 def pm_line(root: str, pm: str, project: str) -> str:
     """Una línea por PM: reutiliza su línea activa en ese proyecto o abre una."""
-    import inbox
+    import messaging.mailbox as inbox
     project = os.path.realpath(project)
     mine = [ln["linea"] for ln in inbox._lineas_abiertas(root)
             if ln.get("pm") == pm and os.path.realpath(ln.get("project", "")) == project]
@@ -155,7 +155,7 @@ def pm_line(root: str, pm: str, project: str) -> str:
     if mine:
         # LINEA-CIERRE-LIMPIO punto 4: lanzar sobre una línea vieja exige que
         # no arrastre commits de tickets dropped o closed fuera de main.
-        from dw.nucleo import lanzar_modulo
+        from worktree.state import lanzar_modulo
         _lanzar = lanzar_modulo()  # tardío: lanzar importa dev_worktree
         _lanzar.exigir_linea_para_lanzar(root, mine[0])
         return mine[0]
@@ -163,7 +163,7 @@ def pm_line(root: str, pm: str, project: str) -> str:
 
 
 def open_line(root: str, name: str, pm: str, project: str) -> dict:
-    import inbox
+    import messaging.mailbox as inbox
     project = _binding(root, project)
     # GATE-FUERA-CANDADO: la red (fetch de origin/main) corre fuera del candado;
     # retenerlo aquí frenaba lanzamientos y cierres.
@@ -179,7 +179,7 @@ def open_line(root: str, name: str, pm: str, project: str) -> dict:
         # 2026-11-18: el PO creyó que «solo puede adoptar sesiones» y le pidió al dueño abrir un PM.
         # Toda línea nueva pasa por aquí (también la que abre lanzar sin --linea): un PM sin sesión
         # registrada se frena con el comando que la crea, en el momento en que hace falta.
-        import pm_sessions
+        import wakeup.sessions as pm_sessions
         from core import turn
         if pm not in pm_sessions.registry(root):
             alta = turn.cita_para(project, "wake", "--pm", root, pm, "--repo", project)  # P10
@@ -221,7 +221,7 @@ def destino(root: str, nombre: str) -> dict | None:
 
 def integrate(root: str, request_id: str, db_path: str) -> dict:
     """El PM integra una entrega verificada a su línea con merge --no-ff, en el worktree de la línea."""
-    import inbox
+    import messaging.mailbox as inbox
     with inbox.launch_lock(root):
         entry = _entry(root, request_id)
         path = receipt(root, request_id)
@@ -298,7 +298,7 @@ def integrate(root: str, request_id: str, db_path: str) -> dict:
     if pr is not None and _pr_sigue_abierta(entry["project"], pr) is False:
         pr = None
     if pr is not None:
-        from dw import registro as _registro  # tardío: rompe el ciclo lineas<->registro
+        from worktree import register as _registro  # tardío: rompe el ciclo lineas<->registro
         git(entry["project"], "push", "origin", ln["branch"])
         _registro.register_pr(root, request_id, pr, head, via_linea=True)
         data = json.loads(path.read_text())
@@ -346,7 +346,7 @@ def _revertir_commit(line_dir: str, objetivo: str, subject: str) -> str:
 
 def _bloqueo_revert(root: str, entry: dict, ln: dict, archivos: list[str], operacion: str) -> None:
     """Avisa al PM con [bloqueo] qué archivo frenó el revert en su línea."""
-    import ruteo
+    import messaging.routing as ruteo
     culpables = ", ".join(archivos) if archivos else "sin archivos listados"
     ruteo.enviar(root, "tecnico", "dev_worktree",
                  f"[bloqueo] {operacion} de {entry['id']} en {ln['branch']} en conflicto "
@@ -359,7 +359,7 @@ def revertir_integra(root: str, entry: dict, motivo: str) -> str | None:
 
     Idempotente; sin línea activa o sin integra propia ⇒ None.
     """
-    import inbox
+    import messaging.mailbox as inbox
     if not entry.get("linea"):
         return None
     path = _line_path(root, entry["linea"])
@@ -386,7 +386,7 @@ def revertir_integra(root: str, entry: dict, motivo: str) -> str | None:
 
 def sync_line(root: str, name: str, *, abort_on_conflict: bool = False) -> dict:
     """Trae origin/main a la línea con merge, sin reescribir SHA integrados."""
-    import inbox
+    import messaging.mailbox as inbox
     proyecto = line(root, name)["project"]
     # GATE-FUERA-CANDADO: la red (fetch) corre fuera del candado; dentro se
     # relee la línea por si cambió entre el fetch y el candado.
@@ -422,7 +422,7 @@ def _retirar_linea(root: str, ln: dict, estado: dict, *, forzado: bool,
 
     Idempotente; con `head` detecta avances concurrentes. Asume `launch_lock`.
     """
-    import inbox
+    import messaging.mailbox as inbox
     project, directory, branch = ln["project"], ln["directory"], ln["branch"]
     if Path(directory).exists():
         unlock_tolerante(project, directory)
@@ -461,7 +461,7 @@ def _vivos_tras_head(root: str, name: str, project: str, pr_head: str | None) ->
     """Pedidos vivos cuyo trabajo no está en el head de la PR mergeada."""
     if not pr_head:
         return []
-    import pr_watch
+    import worktree.pr_watch as pr_watch
     vivos = pr_watch.pedidos_vivos_por_linea(root).get(name, [])
     if not vivos:
         return []
@@ -501,8 +501,8 @@ def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchron
 
     Con el `pr_head` del recibo decide qué pedidos cierra (M-154: sin suites).
     """
-    import inbox
-    from dw import cierre as _cierre  # tardío: rompe el ciclo lineas<->cierre
+    import messaging.mailbox as inbox
+    from worktree import close as _cierre  # tardío: rompe el ciclo lineas<->cierre
     path = _line_path(root, name)
     if not path.is_file():
         raise ValueError(f"la línea {name} no existe")
@@ -587,8 +587,8 @@ def discard_line(root: str, name: str, reason: str) -> dict:
     Un solo retiro (LINEA-CIERRE-LIMPIO 1 y 5): salta lo que ya se retiró. Borra,
     no archiva: el tip queda en `sha_final` (y en `sha_remoto` si difería).
     """
-    import inbox
-    import pr_watch
+    import messaging.mailbox as inbox
+    import worktree.pr_watch as pr_watch
     from datetime import datetime
     if not reason or not reason.strip():
         raise ValueError("linea descartar exige --motivo no vacío")

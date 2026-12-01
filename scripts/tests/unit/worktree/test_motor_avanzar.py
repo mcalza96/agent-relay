@@ -11,8 +11,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import inbox  # noqa: E402
-from dw import abrir_pr, lineas, nucleo, registro, transicion  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+from worktree import open_pr as abrir_pr; from worktree import lines as lineas; from worktree import state as nucleo; from worktree import register as registro; from worktree import transition as transicion  # noqa: E402
 
 SCRIPTS = Path(__file__).resolve().parents[3]
 SHA = "a" * 40
@@ -20,7 +20,7 @@ PID = "T-1--PM-test--001"
 
 
 def _importa_motor():
-    import motor
+    import worktree.engine as motor
     return motor
 
 
@@ -37,7 +37,7 @@ class MotorAvanzarTest(unittest.TestCase):
                       "project": str(self.proyecto)}
         self.addCleanup(patch.stopall)
         patch.object(nucleo, "_entry", lambda root, rid: dict(self.entry)).start()
-        self.p_despierta = patch("motor.despertar")
+        self.p_despierta = patch("worktree.engine.despertar")
         self.despierta = self.p_despierta.start()
         self.motor = _importa_motor()
 
@@ -66,7 +66,7 @@ class MotorAvanzarTest(unittest.TestCase):
         self._enciende()
         self._recibo()
         with self._integrar_doble() as integra, \
-                patch("dw.motor_integrar._espera", return_value=False):
+                patch("worktree.engine_integrate._espera", return_value=False):
             self.assertTrue(self.motor.avanzar(self.root))
         integra.assert_called_once_with(self.root, PID, "")
         self.assertEqual(self._leer()["linea_integrada"], "b" * 40)
@@ -74,7 +74,7 @@ class MotorAvanzarTest(unittest.TestCase):
     def test_apagado_no_hace_nada(self):
         self._recibo()
         with self._integrar_doble() as integra, \
-                patch("dw.motor_integrar._espera", return_value=False):
+                patch("worktree.engine_integrate._espera", return_value=False):
             self.assertFalse(self.motor.avanzar(self.root))
             self._enciende("false")
             self.assertFalse(self.motor.avanzar(self.root))
@@ -85,8 +85,8 @@ class MotorAvanzarTest(unittest.TestCase):
         self._enciende()
         self._recibo()
         with self._integrar_doble() as integra, \
-                patch("dw.motor_integrar._espera", return_value=False), \
-                patch("dw.motor_registrar.aplica", return_value=False):
+                patch("worktree.engine_integrate._espera", return_value=False), \
+                patch("worktree.engine_register.aplica", return_value=False):
             self.motor.avanzar(self.root)
             self.assertFalse(self.motor.avanzar(self.root))
         self.assertEqual(integra.call_count, 1)
@@ -112,7 +112,7 @@ class MotorAvanzarTest(unittest.TestCase):
         self._enciende()
         self._recibo()
         with patch.object(lineas, "integrate", side_effect=ValueError("conflicto al integrar")), \
-                patch("dw.motor_integrar._espera", return_value=False):
+                patch("worktree.engine_integrate._espera", return_value=False):
             self.motor.avanzar(self.root)
             self.motor.avanzar(self.root)
         exc = self._leer()["excepcion"]
@@ -122,7 +122,7 @@ class MotorAvanzarTest(unittest.TestCase):
     def test_excepcion_se_quita_al_cambiar_el_commit(self):
         self._enciende()
         self._recibo(excepcion={"regla": "integrar", "motivo": "x", "commit": "c" * 40})
-        with self._integrar_doble(), patch("dw.motor_integrar._espera", return_value=False):
+        with self._integrar_doble(), patch("worktree.engine_integrate._espera", return_value=False):
             self.motor.avanzar(self.root)
         self.assertNotIn("excepcion", self._leer())
 
@@ -141,7 +141,7 @@ class MotorAvanzarTest(unittest.TestCase):
         self._enciende()
         self._recibo(retenido=True)
         with self._integrar_doble() as integra, \
-                patch("dw.motor_integrar._espera", return_value=False):
+                patch("worktree.engine_integrate._espera", return_value=False):
             self.assertFalse(self.motor.avanzar(self.root))
         integra.assert_not_called()
 
@@ -163,7 +163,7 @@ class MotorAvanzarTest(unittest.TestCase):
     def test_despertar_solo_con_el_motor_encendido(self):
         self.p_despierta.stop()
         self._recibo()
-        with patch("motor.proyectos.suelto") as suelto:
+        with patch("worktree.engine.proyectos.suelto") as suelto:
             transicion.transicionar(self.root, PID, "delivered", pr=1)
             suelto.assert_not_called()
             self.motor.despertar(self.root)

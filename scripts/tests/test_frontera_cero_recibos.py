@@ -19,18 +19,18 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(RAIZ / "scripts"))
 
-from dw.nucleo import LANZAR_DIR, receipt  # noqa: E402
+from worktree.state import LANZAR_DIR, receipt  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 BUZON = "/tmp/buzon-frontera-cero"
 LECTORES = (
-    "scripts/archivar.py", str(script("archivo_sesiones")), "scripts/cierre_auto.py",
-    "scripts/observe/compare_harness.py", "scripts/dev_worktree.py", "scripts/worktree/close.py",
+    "scripts/board/archive.py", str(script("archivo_sesiones")), "scripts/board/auto_close.py",
+    "scripts/observe/compare_harness.py", "scripts/cli/dev_worktree.py", "scripts/worktree/close.py",
     "scripts/worktree/freeze.py", "scripts/worktree/transition.py", "scripts/messaging/mailbox.py",
-    "scripts/lanzables.py", "scripts/observe/observe.py", "scripts/observe/observe_devs.py",
-    "scripts/observe/pulse.py", "scripts/registros.py", "scripts/status.py",
-    script("tick_plazo"), "scripts/umbrales.py", str(script("vigilar")),
-    "scripts/wake_nucleo.py",
+    "scripts/board/launchable.py", "scripts/observe/observe.py", "scripts/observe/observe_devs.py",
+    "scripts/observe/pulse.py", "scripts/core/records.py", "scripts/board/status.py",
+    script("tick_plazo"), "scripts/core/thresholds.py", str(script("vigilar")),
+    "scripts/wakeup/wake_loop.py",
 )
 
 

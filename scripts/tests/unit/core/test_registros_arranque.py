@@ -16,7 +16,7 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-import registros
+import core.records as registros
 
 HOY = datetime.datetime(2026, 11, 25, 16, 0, 0,
                         tzinfo=datetime.timezone(datetime.timedelta(hours=-3)))

@@ -18,7 +18,7 @@ import re
 import subprocess
 import sys
 
-from dw import contrato
+from core import receipt_contract as contrato
 
 ASSERTION = re.compile(r"\b(assert\w*|expect)\s*[.(]|\.should\b|\bassert\s")
 SKIP = re.compile(r"@unittest\.skip\w*\b|self\.skipTest\s*\(|pytest\.mark\.skip\w*\b")

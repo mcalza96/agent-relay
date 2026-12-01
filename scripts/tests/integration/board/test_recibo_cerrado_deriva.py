@@ -23,8 +23,8 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-import cierre_auto  # noqa: E402
-import status  # noqa: E402
+import board.auto_close as cierre_auto  # noqa: E402
+import board.status as status  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 

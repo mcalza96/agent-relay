@@ -62,15 +62,15 @@ if _ERROR_PYTHON is not None:
 from core import paths as _paths  # noqa: E402 -- rutas del paquete movido
 sys.path.insert(0, str(_paths.SCRIPTS))
 from install import install as instalar
-from dw import contrato
-import archivo_sesiones
-import gestion
-import roles
-import skill_al_dia
+from core import receipt_contract as contrato
+import core.session_archive as archivo_sesiones
+import core.config as gestion
+import core.roles as roles
+import sweep.skill_sync as skill_al_dia
 # CORTE-CAPAS-ENTRADAS: argv, descubrimiento y ancla viven en capa 0; este
 # módulo reexporta los MISMOS objetos, sin segunda definición.
 from core import turn  # noqa: E402
-from consumidor import invoca_consumidor, registrar_ruta_relay  # noqa: E402
+from core.consumer import invoca_consumidor, registrar_ruta_relay  # noqa: E402
 (ruta, _pyz, invoca, resuelve, cita, cita_para, _declara_main, _despachable,
  _fuente_real, _nombre_despacho, _texto_despacho, _fuentes, modulos,
  _lee_modulo, _lee_fuente, linea_turno, identidad_turno, _modulo_anclas,
@@ -82,7 +82,7 @@ from consumidor import invoca_consumidor, registrar_ruta_relay  # noqa: E402
         "linea_turno", "identidad_turno", "_modulo_anclas", "ancla_texto",
         "raiz_pendientes"))
 # El bloque de pendientes y su composición con el ancla viven en board (capa 1).
-from pendientes import ancla_con_pendientes, pendientes_bloque  # noqa: E402
+from board.pending import ancla_con_pendientes, pendientes_bloque  # noqa: E402
 
 
 @registrar_ruta_relay
@@ -454,7 +454,7 @@ def cmd_ancla(args) -> int:
 
 def cmd_quien(args) -> int:
     """IDENTIDAD-POR-REGISTRO: carpeta de buzones y buzón de la sesión, en JSON."""
-    import inbox
+    import messaging.mailbox as inbox
     try:
         root, buzon = inbox.identidad(os.path.abspath(args.cwd or os.getcwd()), args.sesion)
     except (ValueError, OSError) as exc:
@@ -484,9 +484,9 @@ def cmd_init(args) -> int:
     generar(project)
     # Un plist por máquina: este repo entra en la lista y se reinstala, sin
     # depender de qué harness use. La suite aísla la gestión y no toca launchd.
-    import gestion
+    import core.config as gestion
     if not gestion.en_suite():
-        import proyectos
+        import core.projects as proyectos
         proyectos.instalar_para(str(project))
     print("OK: entradas canónicas instaladas")
     return 0
@@ -506,7 +506,7 @@ def cmd_metricas(args) -> int:
 
 def cmd_hotspots(args) -> int:
     """TOPES-POR-COHESION: tamaño x churn x componentes, a demanda y sin reloj propio."""
-    import frontera
+    import gate.boundary as frontera
     raiz = Path(args.proyecto or os.getcwd()).resolve()
     print("archivo\tlineas\tchurn\tcomponentes\tticket")
     for ruta, lineas, churn, componentes, ticket in frontera.hotspots(raiz, dias=args.dias):

@@ -40,7 +40,7 @@ import shlex
 from typing import TypedDict
 
 from core import paths as _paths
-import registros
+import core.records as registros
 
 
 class Firma(TypedDict):

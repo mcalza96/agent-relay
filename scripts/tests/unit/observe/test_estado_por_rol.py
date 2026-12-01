@@ -24,12 +24,12 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import tests  # noqa: E402,F401 — aísla el candado global, el turno y los procesos
-import estado  # noqa: E402
-import inbox  # noqa: E402
-import pendientes  # noqa: E402
-import pr_watch  # noqa: E402
-import wake_nucleo  # noqa: E402
-from dw import pr_mergeada  # noqa: E402
+import observe.role_status as estado  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import board.pending as pendientes  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
+from worktree import merged_pr as pr_mergeada  # noqa: E402
 
 HOY = datetime.datetime(2026, 11, 27, 23, 0, tzinfo=datetime.timezone.utc)
 HEAD_A = "a" * 40

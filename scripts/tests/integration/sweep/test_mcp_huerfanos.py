@@ -19,13 +19,13 @@ SCRIPTS = os.path.join(HERE, "..")
 ADAPTERS = os.path.join(HERE, "../../adapters")
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 import harness as puerto  # noqa: E402
-import inbox  # noqa: E402
-import wake_nucleo  # noqa: E402
-import vigilar  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
+import sweep.watch as vigilar  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
-from dw import nucleo as dw_nucleo  # noqa: E402
-from dw import cierre as dw_cierre  # noqa: E402
+from worktree import state as dw_nucleo  # noqa: E402
+from worktree import close as dw_cierre  # noqa: E402
 from doble_ficticio import con_controles
 
 
@@ -220,7 +220,7 @@ class RetiroLimpiaTest(unittest.TestCase):
 class CandadosNucleoTest(unittest.TestCase):
     def test_nucleo_no_nombra_complementos(self):
         for path in (script("wake_nucleo"),
-                     os.path.join(SCRIPTS, "vigilar.py"),
+                     os.path.join(SCRIPTS, "sweep/watch.py"),
                      os.path.join(SCRIPTS, "worktree/state.py"),
                      os.path.join(SCRIPTS, "harness.py")):
             with open(path, encoding="utf-8") as f:

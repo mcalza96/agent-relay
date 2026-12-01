@@ -17,7 +17,7 @@ import glob
 import json
 import os
 import re
-import umbrales
+import core.thresholds as umbrales
 from pathlib import Path
 from typing import NamedTuple
 
@@ -902,7 +902,7 @@ def puede_lanzar(gestion: str, *, tope=None, vivos_en=None, tiene_demanda=None,
     tope = umbrales.cupo_maquina if tope is None else tope
     if gestiones is None:
         try:
-            import proyectos  # perezoso: el registro lo instaló FONDO-UNICO fase 1
+            import core.projects as proyectos  # perezoso: el registro lo instaló FONDO-UNICO fase 1
             gestiones = proyectos.gestiones()
         except Exception:
             gestiones = []

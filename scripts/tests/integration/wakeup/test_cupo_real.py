@@ -26,8 +26,8 @@ from unittest import mock
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPTS = os.path.join(HERE, "..")
 
-import lanzar  # noqa: E402
-import wake_nucleo  # noqa: E402
+import launcher.launch as lanzar  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
@@ -103,7 +103,7 @@ class CupoRealTest(unittest.TestCase):
         # sin `harness` resuelve igual haya o no importación previa del adapter.
         self.assertEqual(lanzar.propio(), "opencode")
         adapter = os.path.normpath(os.path.join(SCRIPTS, "..", "adapters",
-                                                "opencode", "lanzar.py"))
+                                                "opencode", "launcher/launch.py"))
         with open(adapter, encoding="utf-8") as f:
             arbol = ast.parse(f.read(), filename=adapter)
         inyecciones = [n for n in ast.walk(arbol)
@@ -134,7 +134,7 @@ class CupoRealTest(unittest.TestCase):
             json.dump({"id": "e3", "status": "delivered"}, f)
         self.registro("e4", "s4", harness="inexistente-jamas")
         self.vivos = {"s1"}
-        import lanzables
+        import board.launchable as lanzables
         por_el_cupo, activos = wake_nucleo.vivos_en(self.root)
         self.assertEqual(por_el_cupo, 2)  # e1 vivo + e4 desconocido
         self.assertEqual({e["id"] for e in activos}, {"e1", "e4"})
@@ -146,7 +146,7 @@ class CupoRealTest(unittest.TestCase):
         self.ticket("QQ-9", ["scripts/z.py"])
         self.registro("p1", "ses-viva")
         self.vivos = {"ses-viva"}
-        import lanzables
+        import board.launchable as lanzables
         motivos = {r["ticket"]: r["motivo"]
                    for r in lanzables.lanzables(self.gestion)}
         self.assertIsNone(motivos["QQ-1"])
@@ -159,7 +159,7 @@ class CupoRealTest(unittest.TestCase):
         for i in range(wake_nucleo.MAX_GLOBAL):
             self.registro(f"p{i}", f"s{i}")
         self.vivos = {f"s{i}" for i in range(wake_nucleo.MAX_GLOBAL)}
-        import lanzables
+        import board.launchable as lanzables
         self.assertEqual(lanzables.lanzables(self.gestion)[0]["motivo"],
                          "sin cupo")
 

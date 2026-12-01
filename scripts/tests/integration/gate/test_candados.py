@@ -6,8 +6,8 @@ import sys
 import unittest
 from integracion import salta_en_rapido
 
-import candados  # noqa: E402
-import inbox  # noqa: E402
+import gate.locks as candados  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
 import repo_base  # noqa: E402
 from test_wake_reap import ReapFinishedTest, wake  # noqa: E402
 from worktree_fixture import lento  # noqa: E402

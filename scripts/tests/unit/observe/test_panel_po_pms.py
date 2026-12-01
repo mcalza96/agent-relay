@@ -16,11 +16,11 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import estilo       # noqa: E402
-import panel        # noqa: E402
-import pulso        # noqa: E402
-import pulso_roles  # noqa: E402
-import teclado      # noqa: E402
+import observe.style as estilo       # noqa: E402
+import observe.panel as panel        # noqa: E402
+import observe.pulse as pulso        # noqa: E402
+import observe.pulse_roles as pulso_roles  # noqa: E402
+import observe.keys as teclado      # noqa: E402
 from unit.observe.test_panel import AHORA  # noqa: E402
 
 PLANO = estilo.Modo(color=False, unicode=True)
@@ -118,13 +118,13 @@ class PoPmsTest(unittest.TestCase):
                             "PM-creando": {"id": "s-nuevo", "creating": True}})
             estados = {"s-po": "inactiva", "s-uno": "ocupada", "s-dos": "inactiva"}
             puerto = PuertoFalso(estados)
-            with mock.patch("lanzables.lanzables", return_value=[{"motivo": None}]):
+            with mock.patch("board.launchable.lanzables", return_value=[{"motivo": None}]):
                 s = pulso_roles.sesiones(root, AHORA.timestamp(), puerto=lambda *_: puerto)
             self.assertEqual(s["registrados"], 2, s)
             self.assertEqual(s["activos"], 1, s)
             self.assertFalse(s["alerta"], s)
             puerto.estados["s-uno"] = "inactiva"
-            with mock.patch("lanzables.lanzables", return_value=[{"motivo": None}]):
+            with mock.patch("board.launchable.lanzables", return_value=[{"motivo": None}]):
                 s = pulso_roles.sesiones(root, AHORA.timestamp(), puerto=lambda *_: puerto)
             self.assertEqual(s["activos"], 0, s)
             self.assertTrue(s["alerta"], s)
@@ -232,7 +232,7 @@ class PoPmsTest(unittest.TestCase):
                 json.dump({"linea": "carga-en-fondo", "pm": "PM-uno",
                            "branch": "pm/carga-en-fondo", "project": "/repo"}, f)
             puerto = PuertoFalso({"s-po": "ocupada", "s-uno": "inactiva"})
-            with mock.patch("lanzables.lanzables", return_value=[]):
+            with mock.patch("board.launchable.lanzables", return_value=[]):
                 s = pulso_roles.sesiones(root, AHORA.timestamp(), puerto=lambda *_: puerto)
             self.assertEqual(s["po"]["estado"], "trabajando")
             self.assertEqual(s["po"]["min"], 2, s)

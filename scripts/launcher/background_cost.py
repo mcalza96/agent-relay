@@ -35,14 +35,14 @@ import time
 
 from core import paths as _paths  # rutas del repo: sin __file__ propio tras el movimiento
 
-import registros
+import core.records as registros
 
 try:
     import resource
 except ImportError:  # pragma: no cover - sin resource no hay CPU/RSS
     resource = None  # type: ignore[assignment]
 
-from umbrales import SEG_POR_MIN
+from core.thresholds import SEG_POR_MIN
 
 NOMBRE = "costo-fondo.jsonl"
 DIR = ".sesiones"
@@ -166,8 +166,8 @@ def _recorta(destino: str) -> None:
     escribe y nunca recorta; el recorte de la siguiente pasada Python lo cubre.
     """
     try:
-        from carga import CARGA_MAX_LINEAS
-        from dw.nucleo import lanzar_modulo
+        from launcher.load import CARGA_MAX_LINEAS
+        from worktree.state import lanzar_modulo
         _recorta_tick_log = lanzar_modulo()._recorta_tick_log
         _recorta_tick_log(destino, CARGA_MAX_LINEAS)
     except Exception:
@@ -321,10 +321,10 @@ def medir(n: int = N_POR_TAREA, tope_s: float = TOPE_S) -> int:
     """
     aqui = str(_paths.SCRIPTS)
     sys.path.insert(0, aqui)
-    from dw.nucleo import lanzar_modulo
+    from worktree.state import lanzar_modulo
     lanzar = lanzar_modulo()
     import harness as puerto  # noqa: E402
-    from dw import nucleo as nucleo_dw  # noqa: E402
+    from worktree import state as nucleo_dw  # noqa: E402
     nombre = lanzar.propio()
     adapt = str(_paths.ADAPTERS / nombre)
     tmp = tempfile.mkdtemp(prefix="costo-fondo-")
@@ -349,7 +349,7 @@ def medir(n: int = N_POR_TAREA, tope_s: float = TOPE_S) -> int:
     marca = os.path.join(root, ".barrido-check")
 
     sys.path.insert(0, adapt)
-    import despertar  # noqa: E402
+    import wakeup.wake as despertar  # noqa: E402
     # Este `wake` es el wake.py del adapter (está en `adapt`), no el cli/wake
     # de la tabla de capas. Se carga por nombre variable para que el grafo de
     # deuda no lo confunda con la entrada fija de la capa 4.

@@ -54,17 +54,17 @@ import glob
 import json
 import os
 import re
-import roles
+import core.roles as roles
 import sys
 from dataclasses import dataclass
 
 try:
-    import gestion  # type: ignore
+    import core.config as gestion  # type: ignore
 except ImportError:
     gestion = None  # type: ignore
 
 try:
-    import status  # type: ignore
+    import board.status as status  # type: ignore
 except ImportError:
     status = None  # type: ignore
 
@@ -229,7 +229,7 @@ def con_foco(root: str, buzon: str, texto: str, *, pendiente: bool,
         foco = os.path.join(proyecto, "focus")
         proyecto = foco if os.path.isfile(os.path.join(foco, "PROJECT.md")) else proyecto
         with turn.identidad_turno(buzon, linea):
-            import pendientes
+            import board.pending as pendientes
             ancla = pendientes.ancla_con_pendientes(proyecto).rstrip()
     except Exception:
         return texto  # el foco nunca impide despertar
@@ -514,7 +514,7 @@ def estados_tablero(focus_root: str) -> dict[str, str]:
     if gd is None:
         return {}
     try:
-        import inbox  # perezoso: inbox no importa focus, no hay ciclo
+        import messaging.mailbox as inbox  # perezoso: inbox no importa focus, no hay ciclo
         return {t: inbox._estado(celdas) for _, t, celdas in inbox._filas_status(gd)}
     except ImportError:  # pragma: no cover - focus cargado sin scripts/ en sys.path
         estados: dict[str, str] = {}

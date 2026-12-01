@@ -39,7 +39,7 @@ CASOS = {
 NUCLEO = (
     "scripts/gate/runner.py", "scripts/gate/red.py", "scripts/worktree/close.py",
     "scripts/worktree/register.py", "scripts/worktree/delivery.py", "scripts/gate/failures.py",
-    "scripts/dw/fases.py", "scripts/gate/queue.py",
+    "scripts/core/phases.py", "scripts/gate/queue.py",
 )
 TOKEN = re.compile(r"unittest|pytest|PYTHONPATH|python3|\.py\b|node_modules|_FailedTest|No module named")
 
@@ -256,7 +256,7 @@ class MetaContratoTest(unittest.TestCase):
 
     def test_claves_leidas_pertenecen_a_capacidades(self):
         import core.receipt_contract as contrato
-        arbol = ast.parse((SCRIPTS / "dw" / "contrato.py").read_text(encoding="utf-8"))
+        arbol = ast.parse((SCRIPTS / "core/receipt_contract.py").read_text(encoding="utf-8"))
         leidas = set()
         for nodo in ast.walk(arbol):
             if (isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Attribute)

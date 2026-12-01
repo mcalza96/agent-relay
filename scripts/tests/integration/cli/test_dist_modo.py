@@ -27,11 +27,11 @@ AQUI = Path(__file__).resolve().parents[2]
 SCRIPTS = AQUI.parent
 RAIZ = SCRIPTS.parent
 
-import build  # noqa: E402
-import gestion  # noqa: E402
+import dist.build as build  # noqa: E402
+import core.config as gestion  # noqa: E402
 import install  # noqa: E402
-import relay  # noqa: E402
-import wake  # noqa: E402
+import cli.relay as relay  # noqa: E402
+import cli.wake as wake  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
 ADAPTERS = RAIZ / "adapters" / "opencode"
@@ -207,7 +207,7 @@ class InitBinarioTest(unittest.TestCase):
             # El stub ejecuta el binario del proyecto con el mismo resultado.
             env = dict(os.environ, COLUMNS="200")  # usage sin wrap: el largo del prog no pesa
             directo = corre(str(self.pyz), "inbox", "--help", env=env)
-            por_stub = corre(str(proyecto / "scripts" / "inbox.py"), "--help", env=env)
+            por_stub = corre(str(proyecto / "scripts/messaging/mailbox.py"), "--help", env=env)
             self.assertEqual(por_stub.returncode, directo.returncode)
             self.assertEqual(normaliza(por_stub.stdout), normaliza(directo.stdout))
             self.assertEqual(normaliza(por_stub.stderr), normaliza(directo.stderr))
@@ -229,11 +229,11 @@ class InitBinarioTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="distmodo-mix-") as tmp:
             proyecto = Path(tmp)
             self.assertEqual(relay.main(["init", str(proyecto)]), 0)
-            viejo = (proyecto / "scripts" / "inbox.py").read_text(encoding="utf-8")
+            viejo = (proyecto / "scripts/messaging/mailbox.py").read_text(encoding="utf-8")
             self.assertIn("SCRUM_SKILL", viejo)
             r = corre(str(self.pyz), "init", str(proyecto))
             self.assertEqual(r.returncode, 0, r.stderr)
-            nuevo = (proyecto / "scripts" / "inbox.py").read_text(encoding="utf-8")
+            nuevo = (proyecto / "scripts/messaging/mailbox.py").read_text(encoding="utf-8")
             self.assertIn("relay.pyz", nuevo)
             self.assertEqual(install.install(proyecto, check=True), [])
 
@@ -260,7 +260,7 @@ class ConvivenciaTest(unittest.TestCase):
             self.assertNotIn(str(SCRIPTS), " ".join(argv_binario))
 
     def test_valida_base_acepta_stubs_binarios(self):
-        from dw import entrega as dw_entrega
+        from worktree import delivery as dw_entrega
         with tempfile.TemporaryDirectory(prefix="distmodo-base-") as tmp:
             proyecto = Path(tmp) / "app"
             proyecto.mkdir()
@@ -276,7 +276,7 @@ class ConvivenciaTest(unittest.TestCase):
             dw_entrega._validar_base_consumidor(str(proyecto), "HEAD")
             (proyecto / "scripts" / "inbox.py").write_text("# ajeno\n", encoding="utf-8")
             _git_mod(proyecto, "-c", "user.name=t", "-c", "user.email=t@e", "add",
-                "scripts/inbox.py")
+                "scripts/messaging/mailbox.py")
             _git_mod(proyecto, "-c", "user.name=t", "-c", "user.email=t@e",
                 "commit", "-qm", "stub ajeno")
             with self.assertRaisesRegex(ValueError, "entrada canónica"):
@@ -286,8 +286,8 @@ class ConvivenciaTest(unittest.TestCase):
 class BloqueCierreTest(unittest.TestCase):
     def test_bloques_usan_el_ejecutable_del_proyecto(self):
         try:
-            import lanzar
-            import pr_watch
+            import launcher.launch as lanzar
+            import worktree.pr_watch as pr_watch
         finally:
             sys.path.pop(0)
         with tempfile.TemporaryDirectory(prefix="distmodo-msg-") as tmp:

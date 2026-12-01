@@ -21,8 +21,8 @@ SCRIPTS = os.path.join(HERE, "..")
 CANDADO_GLOBAL = True
 
 import tests  # noqa: E402, F401 -- activa el aislamiento y el protocolo de tests
-import roles  # noqa: E402, F401 -- fachada: la config se lee en cada llamada
-import wake_nucleo  # noqa: E402 -- importado antes de configurar el buzón
+import core.roles as roles  # noqa: E402, F401 -- fachada: la config se lee en cada llamada
+import wakeup.wake_loop as wake_nucleo  # noqa: E402 -- importado antes de configurar el buzón
 
 
 class RolesAlLlamarTest(unittest.TestCase):

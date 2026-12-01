@@ -13,9 +13,9 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import inbox  # noqa: E402
-import pendientes  # noqa: E402
-import relay  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import board.pending as pendientes  # noqa: E402
+import cli.relay as relay  # noqa: E402
 from messaging import resuelto  # noqa: E402
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))

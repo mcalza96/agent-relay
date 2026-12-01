@@ -17,12 +17,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import cierre_pr  # noqa: E402
-import focus  # noqa: E402
-import inbox  # noqa: E402
-import pr_watch  # noqa: E402
-import status  # noqa: E402
-from dw import nucleo, registro  # noqa: E402
+import board.pr_close as cierre_pr  # noqa: E402
+import board.focus as focus  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
+import board.status as status  # noqa: E402
+from worktree import state as nucleo; from worktree import register as registro  # noqa: E402
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 TICKET = "MOTOR-X"
@@ -154,7 +154,7 @@ class RegistroExigePartesTest(unittest.TestCase):
         self.encolados = []
         self.completados = []
         for parche in (patch.dict(os.environ, {"SCRUM_GESTION": str(self.gestion)}),
-                       patch("proyectos.suelto")):
+                       patch("core.projects.suelto")):
             parche.start()
             self.addCleanup(parche.stop)
         self.addCleanup(patch.stopall)
@@ -195,13 +195,13 @@ class RegistroExigePartesTest(unittest.TestCase):
             patch.object(registro, "_exigir_frontera", return_value=None),
             patch.object(registro, "_ancestor", return_value=True),
             patch.object(registro, "_rojo_sin_fix", return_value=None),
-            patch("status.frenar", return_value=("ok", "")),
-            patch("pr_watch.pull_identity", return_value={"pr_head": HEAD}),
+            patch("board.status.frenar", return_value=("ok", "")),
+            patch("worktree.pr_watch.pull_identity", return_value={"pr_head": HEAD}),
             patch.object(pr_watch, "_gh", side_effect=lambda repo, *a: "owner/app\n"
                          if a[:2] == ("repo", "view") else json.dumps([[]])),
-            patch("despliegue.cupo", return_value=1),
+            patch("worktree.deploy.cupo", return_value=1),
             patch.object(registro, "completar", side_effect=self._completar),
-            patch("gate_cola.encolar", side_effect=self._encolar),
+            patch("gate.queue.encolar", side_effect=self._encolar),
         ]
         with contextlib.ExitStack() as pila:
             for parche in parches:

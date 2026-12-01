@@ -16,10 +16,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import motor
-import ruteo
-import umbrales
-from dw import lineas, nucleo
+import worktree.engine as motor
+import messaging.routing as ruteo
+import core.thresholds as umbrales
+from worktree import lines as lineas; from worktree import state as nucleo
 
 PID = "MOTOR-AVISO-ACTUAL--PM-x--20261130150000-1"
 SHA = "a" * 40
@@ -42,8 +42,8 @@ class MotorReintentaAntesDeRecordar(unittest.TestCase):
         self.addCleanup(patch.stopall)
         patch.object(nucleo, "_entry", lambda root, rid: dict(self.entry)).start()
         patch.object(motor, "despertar").start()
-        patch("dw.motor_registrar.aplica", return_value=False).start()
-        patch("dw.motor_reconciliar.aplica", return_value=False).start()
+        patch("worktree.engine_register.aplica", return_value=False).start()
+        patch("worktree.engine_reconcile.aplica", return_value=False).start()
         patch.object(umbrales, "leer", return_value={"gate_tope_s": TOPE}).start()
         self.enviados = []
         patch.object(ruteo, "enviar",
@@ -58,7 +58,7 @@ class MotorReintentaAntesDeRecordar(unittest.TestCase):
         efecto = ValueError(motivo) if motivo else None
         with patch.object(motor.time, "time", return_value=ahora), \
                 patch.object(lineas, "integrate", side_effect=efecto), \
-                patch("dw.motor_integrar._espera", return_value=False):
+                patch("worktree.engine_integrate._espera", return_value=False):
             return motor.avanzar(self.root)
 
     def _leer(self):
@@ -67,7 +67,7 @@ class MotorReintentaAntesDeRecordar(unittest.TestCase):
     def test_causa_resuelta_no_recuerda_y_borra_la_excepcion(self):
         self._pasada(0, "el SHA revisado no corresponde al head real del PR")
         self.assertEqual(len(self.enviados), 1)
-        with patch("dw.motor_integrar.aplica", return_value=False):
+        with patch("worktree.engine_integrate.aplica", return_value=False):
             self.assertTrue(self._pasada(TOPE + 1))
         self.assertEqual(len(self.enviados), 1, "sin causa vigente no hay recordatorio")
         recibo = self._leer()

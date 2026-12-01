@@ -17,13 +17,13 @@ import pkgutil
 import sys
 import time
 
-import consumidor
-import proyectos
+import core.consumer as consumidor
+import core.projects as proyectos
 from core.bridge import destino_de
-from dw import contrato, nucleo
-from dw.transicion import transicionar
-import ruteo
-import umbrales
+from core import receipt_contract as contrato; from worktree import state as nucleo
+from worktree.transition import transicionar
+import messaging.routing as ruteo
+import core.thresholds as umbrales
 
 PREFIJO = "motor_"
 CLAVE = "motor"
@@ -85,7 +85,7 @@ def _aviso_excepcion(root: str, entry: dict, data: dict, regla: str, motivo: str
 
 def _es_reintentable(regla: str, motivo: str) -> bool:
     """¿El propio motor reintenta esta causa (reubicar + re-registrar)?"""
-    from dw import registro
+    from worktree import register as registro
     return registro.es_reintentable(regla, motivo)
 
 
@@ -309,7 +309,7 @@ def main(argv: list[str]) -> int:
     if len(argv) != 1:
         print("uso: motor.py <buzon>", file=sys.stderr); return 2
     try:
-        import gestion
+        import core.config as gestion
         root = gestion.buzon(argv[0])
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr); return 2

@@ -10,11 +10,11 @@ from __future__ import annotations
 import datetime
 import os
 
-import destino_valido
-import estilo
-import pm_sessions
-import registros
-import roles
+import messaging.recipient as destino_valido
+import observe.style as estilo
+import wakeup.sessions as pm_sessions
+import core.records as registros
+import core.roles as roles
 
 # Vacío fail-closed: sin muestreo o con el registro/puerto caído, nadie inventa
 # estados. La columna dice CIEGO:sesiones y la expansión no muestra sublíneas.
@@ -29,7 +29,7 @@ def _puerto_de(root, nombre, puerto=None):
     """Inyección para tests; en producción, el puerto declarado por el registro."""
     if puerto is not None:
         return puerto(root, nombre) if callable(puerto) else puerto
-    from dw.nucleo import lanzar_modulo
+    from worktree.state import lanzar_modulo
     lanzar = lanzar_modulo()
     import harness
     return harness.cargar(harness._dir_adapters(), nombre or lanzar.propio()).crear(root)
@@ -42,7 +42,7 @@ def _min(root, buzon, ahora_ts, mensajes=None):
     el buzón no cacheado simplemente no tiene minuto, no se inventa.
     """
     if mensajes is None:
-        import inbox
+        import messaging.mailbox as inbox
         try:
             msgs = inbox.messages(root, buzon)
         except (OSError, ValueError):
@@ -57,7 +57,7 @@ def _min(root, buzon, ahora_ts, mensajes=None):
 
 def _lineas(root, lector=None):
     """Buzón PM -> `pm/<línea>` abierta; vacío si el registro de líneas falla."""
-    import inbox
+    import messaging.mailbox as inbox
     try:
         abiertas = lector.lineas(root) if lector is not None else inbox._lineas_abiertas(root)
         return {ln["pm"]: "pm/" + str(ln["linea"])
@@ -128,7 +128,7 @@ def sesiones(root, ahora_ts=None, puerto=None, listos=None, mensajes=None, lecto
     activos = sum(1 for p in pms if p["estado"] == "trabajando")
     if listos is None:
         try:
-            import lanzables
+            import board.launchable as lanzables
             listos = any(f.get("motivo") is None for f in lanzables.lanzables(root))
         except Exception:
             listos = False

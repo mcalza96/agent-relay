@@ -18,10 +18,10 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import inbox  # noqa: E402
-import pm_sessions  # noqa: E402
-import roles  # noqa: E402
-import wake  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import wakeup.sessions as pm_sessions  # noqa: E402
+import core.roles as roles  # noqa: E402
+import cli.wake as wake  # noqa: E402
 
 ESQUEMA = (
     "create table session_v2 (id text, parent_id text, title text, directory text,"

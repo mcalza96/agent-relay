@@ -12,7 +12,7 @@ from unittest.mock import patch
 HERE = os.path.dirname(__file__)
 import harness  # noqa: E402
 from doble_ficticio import con_controles
-from dw import nucleo  # noqa: E402
+from worktree import state as nucleo  # noqa: E402
 
 
 class IdlePuertoTest(unittest.TestCase):

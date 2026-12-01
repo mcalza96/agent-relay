@@ -10,9 +10,9 @@ import tempfile
 import unittest
 from unittest import mock
 
-from dw import cierre as dw_cierre, fila_merge  # noqa: E402
-import gate_cola  # noqa: E402
-import gestion as modulo_gestion  # noqa: E402
+from worktree import close as dw_cierre; from dw import fila_merge as fila_merge  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import core.config as modulo_gestion  # noqa: E402
 
 
 def _cola(gestion):

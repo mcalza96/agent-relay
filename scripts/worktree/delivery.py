@@ -6,17 +6,17 @@ from worktree import branch_guard
 import json
 import re
 import sys
-from dw import gate as _gate
+from gate import runner as _gate
 from dw import evidencia as _evidencia
-from dw import contrato as _contrato
+from core import receipt_contract as _contrato
 from worktree import batch as _lote  # LOTE-CHICOS: la decisión al entregar vive en el módulo de lotes
-from dw.frontera_pr import _conciliar_frontera
-from dw.nucleo import CAMPOS_MARKER, DECISIONES, FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _location, _main_fresco, _reporte, _retirar_worktree, _seccion, _validar_blobs, clase_del_pedido, git, line, metadata, receipt, refmain
-from dw.transicion import transicionar
+from worktree.pr_boundary import _conciliar_frontera
+from worktree.state import CAMPOS_MARKER, DECISIONES, FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _location, _main_fresco, _reporte, _retirar_worktree, _seccion, _validar_blobs, clase_del_pedido, git, line, metadata, receipt, refmain
+from worktree.transition import transicionar
 
 def _blob(project: str, base: str, relative: str) -> str:
     """Contenido de una entrada en el commit base; el lote se lee aquí, dentro de la costura."""
-    from dw.nucleo import _lote_de
+    from worktree.state import _lote_de
     contenido = _lote_de(project, base).get(relative)
     if contenido is None:
         raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}")
@@ -66,7 +66,7 @@ def _ticket_de_entry(entry: dict) -> str | None:
     ticket = entry.get("ticket")
     if ticket:
         return ticket
-    import status
+    import board.status as status
     return status.ticket_de_pedido(entry.get("id", ""))
 
 
@@ -76,7 +76,7 @@ def _exigir_predecesores_cerrados(gestion: str, entry: dict) -> None:
     Reusa `_filas_status`/`_deps_fila` de inbox y los `cerrados` de lanzables. Ignora referencias
     (`M-NNN`, `D-NN`); token sin fila es fail-closed. Una excepción citada lo admite igual.
     """
-    import inbox
+    import messaging.mailbox as inbox
     ticket = _ticket_de_entry(entry)
     if not ticket:
         return
@@ -86,7 +86,7 @@ def _exigir_predecesores_cerrados(gestion: str, entry: dict) -> None:
         return  # la fila única la exige _exigir_fila_lanzable, no esto
     if any(_EXCEPCION_RE.search(" ".join(celdas)) for celdas in propias):
         return
-    from lanzables import _lanzables_y_oportunidades_datos
+    from board.launchable import _lanzables_y_oportunidades_datos
     por_ticket, cerrados = _lanzables_y_oportunidades_datos(filas, entry=entry, gestion=gestion)
     # Las referencias no son dependencias; lo que queda debe ser un ticket real.
     deps = sorted({d for celdas in propias
@@ -108,7 +108,7 @@ def _exigir_fila_lanzable(gestion: str, entry: dict) -> None:
 
     Con --retry se salta el estado, nunca la exigencia de fila única.
     """
-    import status
+    import board.status as status
     ticket = _ticket_de_entry(entry)
     if not ticket:
         return
@@ -135,7 +135,7 @@ def _exigir_linea_al_dia(root: str, entry: dict, project: str, main: str) -> Non
     tip = git(project, "rev-parse", f"refs/heads/{ln['branch']}^{{commit}}")
     if _ancestor(project, main, tip):
         return
-    from dw import lineas
+    from worktree import lines as lineas
     # El aborto del merge automático vive en sync_line, bajo el mismo launch_lock
     # que lo inició. Aquí solo se propaga: un merge ajeno en curso queda intacto.
     lineas.sync_line(root, entry["linea"], abort_on_conflict=True)
@@ -240,7 +240,7 @@ def _files_vs_decisiones(entry: dict, sha: str, root: str) -> None:
     if not ticket:
         return
     gestion = entry.get("gestion") or str(Path(root).resolve().parent)
-    from lanzables import _archivos_ticket, _ruta_relativa
+    from board.launchable import _archivos_ticket, _ruta_relativa
     declarados = {_ruta_relativa(gestion, a) for a in _archivos_ticket(gestion, ticket)[1]}
     if not declarados:
         return  # sin estimación declarada no hay lista con qué comparar
@@ -293,7 +293,7 @@ def _superseder_entregas_anteriores(root: str, entry: dict, request_id: str) -> 
     """
     if not entry.get("retry") or not entry.get("ticket"):
         return
-    import inbox
+    import messaging.mailbox as inbox
     for prev in inbox.launch_records(root):
         pid = prev.get("id")
         if not pid or pid == request_id or prev.get("ticket") != entry["ticket"]:
@@ -306,14 +306,14 @@ def _superseder_entregas_anteriores(root: str, entry: dict, request_id: str) -> 
             continue
         from dw import estado as _estado  # un dev vivo se detiene como `descartar --detener`
         if _estado.vivo(_estado.estado(root, prev)):
-            from dw import cierre as _cierre
+            from worktree import close as _cierre
             _cierre._detener(root, prev)
         transicionar(root, pid, "superseded", superseded_by=request_id)
 
 
 def retirar_no_finales(root: str, ticket: str, motivo: str, db_path: str) -> dict:
     """Punto de entrada del comando: el retiro vive en `cierre`, sin import cruzado."""
-    from dw import cierre as _cierre
+    from worktree import close as _cierre
     return _cierre.retirar_no_finales(root, ticket, motivo, db_path)
 
 
@@ -322,7 +322,7 @@ def completar(root: str, request_id: str, sha: str) -> dict:
 
     La llama `deliver` y el worker tras el gate verde; las validaciones de contenido ya corrieron en fase 1.
     """
-    import inbox
+    import messaging.mailbox as inbox
     entry = pedido_vivo(root, request_id)
     sha = _commit(entry["project"], sha)
     decision = _lote.al_entregar(root, entry, sha)  # ANTES del candado: open_line lo toma
@@ -344,7 +344,7 @@ def completar(root: str, request_id: str, sha: str) -> dict:
 
 
 def deliver(root: str, request_id: str, commit: str, cwd: str, *, regate: str | None = None) -> dict:
-    import gate_cola
+    import gate.queue as gate_cola
     # ENTREGA-DOS-NIVELES + VEREDICTO-POR-ARBOL: con veredicto vigente del árbol no se encola.
     entry, sha = _validar_entrega(root, request_id, commit, cwd)
     old = _recibo_previo(root, request_id, sha)
@@ -373,8 +373,8 @@ def _sin_vivos(root: str, entry: dict, resultado: dict) -> dict:
     nombre = entry.get("linea")
     if not nombre:
         return resultado
-    from dw import lineas
-    import inbox, pr_watch
+    from worktree import lines as lineas
+    import messaging.mailbox as inbox, worktree.pr_watch as pr_watch
     try:
         abierta = inbox._linea_activa(json.loads(lineas._line_path(root, nombre).read_text()))
     except (OSError, ValueError):
@@ -392,7 +392,7 @@ def abort(root: str, request_id: str, motivo: str, db_path: str) -> dict:
 
     CUELLOS.md: `reubicar`/`descartar` exigen commit; una base vieja no tenía salida.
     """
-    import inbox
+    import messaging.mailbox as inbox
     from datetime import datetime
     if not motivo or not motivo.strip():
         raise ValueError("abortar exige --motivo no vacío")

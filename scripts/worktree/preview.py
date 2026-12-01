@@ -11,9 +11,9 @@ import os
 import re
 import subprocess
 import time
-from dw.nucleo import _clean, _commit, _entry, _estado, _gitdir, git, metadata, receipt, recibos as leer_recibos
-from dw.registro import _pedido_de_pr, _preview_pr
-from dw.transicion import transicionar
+from worktree.state import _clean, _commit, _entry, _estado, _gitdir, git, metadata, receipt, recibos as leer_recibos
+from worktree.register import _pedido_de_pr, _preview_pr
+from worktree.transition import transicionar
 
 
 
@@ -42,7 +42,7 @@ def _preview_directory(entry, directory, commit):
 
 def prepare_preview(root, request_id, pr, port, directory, sha, pr_branch=None):
     """Decide si se reutiliza un preview o si el PO puede arrancarlo, sin mutar el recibo."""
-    import preview_process
+    import worktree.preview_process as preview_process
     entry = _entry(root, request_id)
     data = json.loads(receipt(root, request_id).read_text())
     observed = _preview_pr(entry, data, pr, pr_branch, require_open=True)
@@ -73,7 +73,7 @@ def prepare_preview(root, request_id, pr, port, directory, sha, pr_branch=None):
 def _preview_vigente(previo: dict | None, pr_head: str) -> bool:
     """Vigente = sirve el head actual del PR y su proceso sigue vivo. Solo ese no se pisa;
     uno obsoleto bloqueaba el preview nuevo sin forma de limpiarlo (2026-11-17, M-538)."""
-    import preview_process
+    import worktree.preview_process as preview_process
     if not previo or previo.get("sha") != pr_head:
         return False
     try:
@@ -85,7 +85,7 @@ def _preview_vigente(previo: dict | None, pr_head: str) -> bool:
 
 def register_preview(root: str, request_id: str, pr: int | None, pid: int | None, port: int | None,
                      directory: str | None, sha: str | None, pr_branch: str | None = None) -> dict:
-    import preview_process
+    import worktree.preview_process as preview_process
     previo = json.loads(receipt(root, request_id).read_text())
     entrada = _entry(root, request_id)
     # GATE-FUERA-CANDADO: la observación del PR (red: gh) y la validación del
@@ -120,7 +120,7 @@ def register_preview(root: str, request_id: str, pr: int | None, pid: int | None
 
 def _puerto_libre(desde: int = 3100, hasta: int = 3199) -> int:
     import socket
-    import preview_process
+    import worktree.preview_process as preview_process
     for port in range(desde, hasta + 1):
         if preview_process.listeners(port):
             continue
@@ -156,7 +156,7 @@ def _servidores_next() -> list[str]:
 
 def _directorio_preview(entry: dict, commit: str) -> str:
     """El worktree del pedido si está en el head del PR; si no, uno detached dedicado."""
-    import gestion
+    import core.config as gestion
     directory = entry["directory"]
     if git(directory, "rev-parse", "HEAD") != commit:
         directory = entry["directory"] + "--preview"
@@ -196,7 +196,7 @@ def preview(root: str, request_id: str | None, pr: int | None, espera: float = 1
     5xx ni redirección a login, y lo registra. Si no queda listo, baja lo que arrancó.
     """
     import signal
-    import preview_process
+    import worktree.preview_process as preview_process
     if request_id is None:
         if pr is None:
             raise ValueError("indica --pedido o --pr")
@@ -277,8 +277,8 @@ def stop_preview(root: str, pid: int, port: int, motivo: str, por: str) -> dict:
     servidores en la máquina y bloquea kill sobre next dev: esta es la vía para liberar un cupo.
     Nunca baja el del checkout principal (el localhost del dueño) ni el preview de una entrega
     abierta (ese lo apaga cerrar). Cada detención queda en <inbox>/.servidores.log."""
-    import inbox
-    import preview_process
+    import messaging.mailbox as inbox
+    import worktree.preview_process as preview_process
     if not (motivo or "").strip() or not (por or "").strip():
         raise ValueError("detener-preview exige --motivo y --por no vacíos")
     observed = preview_process.identity(pid)

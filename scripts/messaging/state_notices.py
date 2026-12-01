@@ -26,7 +26,7 @@ import sys
 import tempfile
 import time
 
-import umbrales
+import core.thresholds as umbrales
 
 NOMBRE = "estado-avisos.jsonl"
 DIR = ".sesiones"
@@ -166,7 +166,7 @@ def marca_check(root: str) -> str:
 
 def repo_de(root: str) -> str | None:
     """Repo de la app de este buzón; None si la gestión no lo registra."""
-    import proyectos  # diferido: núcleo, sin ciclo con inbox
+    import core.projects as proyectos  # diferido: núcleo, sin ciclo con inbox
     gestion = os.path.dirname(os.path.abspath(root))
     for entrada in proyectos.lista():
         if os.path.realpath(entrada.get("gestion") or "") == os.path.realpath(gestion):
@@ -176,13 +176,13 @@ def repo_de(root: str) -> str | None:
 
 def hacer_check(repo: str, root: str) -> list[str]:
     """El check con `--sin-barrido` y el archivo: una sola primitiva, sin barrido."""
-    import archivar  # diferido: archivar e inbox traen los suyos
+    import board.archive as archivar  # diferido: archivar e inbox traen los suyos
     try:
         open(marca_check(root), "w").close()
     except OSError:
         pass
     try:
-        import inbox  # diferido: inbox importa ruteo, que importa este módulo
+        import messaging.mailbox as inbox  # diferido: inbox importa ruteo, que importa este módulo
         inbox.main(["check", root, "--sin-barrido"])
     except (Exception, SystemExit) as exc:
         print(f"inbox check: {exc}", file=sys.stderr)
@@ -196,7 +196,7 @@ def reloj(root: str, repo: str | None = None, *, checar=None, ahora=None) -> lis
     `check_y_archivar`, así no hay segunda vía de check. Sin `repo`, solo
     actúa si el buzón pertenece a una gestión con repo registrado.
     """
-    import inbox  # diferido: ver `hacer_check`
+    import messaging.mailbox as inbox  # diferido: ver `hacer_check`
     ts = _ts(ahora)
     try:
         ultimo = os.path.getmtime(marca_check(root))
@@ -215,7 +215,7 @@ def reloj(root: str, repo: str | None = None, *, checar=None, ahora=None) -> lis
     # SKILL-AL-DIA-TRAS-MERGE: el mismo tick del check lanza la skill como
     # consumidor propio, antes del check y best-effort (wake/kick/_barrer siguen igual).
     try:
-        import proyectos  # diferido: comparte import con `repo_de`
+        import core.projects as proyectos  # diferido: comparte import con `repo_de`
         proyectos.suelto("skill_al_dia", root)
     except Exception:
         pass
@@ -229,7 +229,7 @@ def _marca_alarma(cl: str, desde: float) -> str:
 
 def _ya_alarmada(root: str, cl: str, desde: float, asis: str) -> bool:
     """¿Ya se envió el `[al-dueño]` de este episodio al asistente?"""
-    import inbox  # diferido: inbox importa al_dueno, que importa este módulo
+    import messaging.mailbox as inbox  # diferido: inbox importa al_dueno, que importa este módulo
     marca = _marca_alarma(cl, desde)
     return any(marca in (m.text or "") for m in inbox.messages(root, asis))
 
@@ -242,8 +242,8 @@ def revisar_alarma(root: str, ahora=None) -> list[str]:
     nuevo. No nombra ningún puerto ni manda nada al teléfono: la instrucción
     del canal directo la da `al_dueno.instruccion` al leer el buzón.
     """
-    import al_dueno  # diferido: comparte import con ruteo/inbox
-    import ruteo  # diferido: ruteo importa este módulo desde `enviar`
+    import messaging.to_owner as al_dueno  # diferido: comparte import con ruteo/inbox
+    import messaging.routing as ruteo  # diferido: ruteo importa este módulo desde `enviar`
     ts = _ts(ahora)
     asis = al_dueno.asistente(root)
     umbral_s = umbrales.alarma_dueno_min * umbrales.SEG_POR_MIN

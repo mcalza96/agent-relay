@@ -49,9 +49,9 @@ import sys
 
 from core import paths as _paths  # rutas del paquete movido
 sys.path.insert(0, str(_paths.SCRIPTS))
-import frontera  # noqa: E402
-import inbox  # noqa: E402
-import gestion  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import core.config as gestion  # noqa: E402
 from core.paths import queue_dir  # noqa: E402 (COLA-RUTA-EN-CORE)
 
 INBOX_HOURS = 48     # owner decision
@@ -132,7 +132,7 @@ def podar_registros(root: str, now: datetime.datetime, dry: bool,
     el archivo mensual se escribe ANTES: una segunda pasada a lo sumo duplica,
     nunca pierde. Las líneas sin sello se quedan vivas para no perderlas.
     """
-    import registros
+    import core.records as registros
 
     gestion = registros.gestion_de(root)
     if nombres is None:
@@ -221,7 +221,7 @@ def statuses(repo: str, dry: bool) -> list[str]:
                   f"salieron de STATUS.md. Nunca se editan.\n\n{lines[head]}\n{lines[head + 1]}\n")
         append_new(archive, [lines[i] for i in moving], header, dry)
         if not dry:
-            import status
+            import board.status as status
             gone = set(moving)
             quedan = [l for i, l in enumerate(lines) if i not in gone]
             if text.endswith("\n"):
@@ -273,7 +273,7 @@ def _poda_recibos(repo: str, now: datetime.datetime, dry: bool) -> list[str]:
     ella, con el puerto caído el pedido daría `desconocido` y subiría el cupo.
     """
     from core.records import FINAL, LANZAR_DIR  # CORTE-CAPAS-BOARD: lectura pura en capa 0
-    import registros
+    import core.records as registros
 
     root = os.path.join(gestion.raiz_gestion(repo), "inbox")
     qdir = queue_dir(root)

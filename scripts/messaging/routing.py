@@ -72,8 +72,8 @@ def validar_entrada(root: str, to: str, sender: str, texto: str) -> None:
     La aplicación ocurre en `inbox.send` (único camino); la regla vive aquí.
     PO→PM, PM→PM, dev→PM y los remitentes de sistema siguen como antes.
     """
-    import inbox
-    import roles
+    import messaging.mailbox as inbox
+    import core.roles as roles
     # `PO` es alias del buzón del rol: se compara la ruta resuelta, no el nombre.
     if os.path.abspath(inbox.path_of(root, to)) != os.path.abspath(
             inbox.path_of(root, roles.po(root))):
@@ -93,8 +93,8 @@ def validar_entrada(root: str, to: str, sender: str, texto: str) -> None:
 
 def _pedido_abierto(root: str, pm: str, mid: str) -> bool:
     """`mid` es un pedido del PO a `pm` que pide respuesta y sigue sin leer."""
-    import inbox
-    import roles
+    import messaging.mailbox as inbox
+    import core.roles as roles
     po = roles.po(root)
     return any(m.id == mid and m.sender == po and m.unread
                and _etiqueta(m.text) in _RESponde
@@ -119,7 +119,7 @@ def _leer_hechos(root: str) -> list[dict]:
 
 
 def _escribir_hechos(root: str, change) -> None:
-    import inbox
+    import messaging.mailbox as inbox
 
     def cambio(old: str):
         filas = []
@@ -142,7 +142,7 @@ def reemplazar(root: str, anterior: dict, mid: str) -> None:
     Público (WAKE-AGRUPADO R2): lo llaman otros módulos (skill_sync), no solo
     este. El nombre privado queda como alias de compatibilidad.
     """
-    import inbox
+    import messaging.mailbox as inbox
     sello = inbox.now()
 
     def cambio(old: str) -> tuple[str, int]:
@@ -192,8 +192,8 @@ def _buzon_firma(root: str, pedido: dict, pr: int | None) -> list[str]:
     project = pedido.get("project")
     if not project:
         return []
-    from dw.aprobaciones import _ui_de_pr, politica
-    import roles
+    from worktree.approvals import _ui_de_pr, politica
+    import core.roles as roles
     ui = _ui_de_pr(root, pr) if pr is not None else None
     firmantes = politica(project, ui=(ui is not False))
     return [b for rol in firmantes
@@ -207,27 +207,27 @@ def _destinos(root: str, clase: str, *, ticket: str | None,
         return [pm]
     rol = TABLA[clase][0]
     if rol == "al-dueno":
-        import al_dueno
+        import messaging.to_owner as al_dueno
         return [al_dueno.asistente(root)]
     if rol == "pm":
         return [b for b in [_pedido(root, ticket, pr).get("pm")] if b]
     pedido = _pedido(root, ticket, pr)
     if rol == "firma":
         return _buzon_firma(root, pedido, pr)
-    import roles
+    import core.roles as roles
     return [b for b in [roles.buzon_de_rol(rol, root)] if b]
 
 
 def _ventana(root: str) -> float:
     """UN-AVISO-POR-ESTADO: la ventana es un número de la config de relojes."""
-    import umbrales
+    import core.thresholds as umbrales
     return float(umbrales.leer(root).get("aviso_ventana_s", 0))
 
 
 def _juntar(root: str, buzon: str, mid: str, texto: str, clase: str,
             desperto: bool) -> None:
     """Suma un hecho al mensaje sin leer; no abre turno si el grupo ya despertó."""
-    import inbox
+    import messaging.mailbox as inbox
     nuevo = " ".join(texto.split()).replace("|", "\\|")
 
     def cambio(old: str):
@@ -246,7 +246,7 @@ def _juntar(root: str, buzon: str, mid: str, texto: str, clase: str,
 
     inbox._locked_update(inbox.path_of(root, buzon), cambio)
     if not desperto and despierta_por_modo(clase):
-        import proyectos
+        import core.projects as proyectos
         proyectos.suelto("despertar", root, buzon)
 
 
@@ -319,13 +319,13 @@ def enviar(root: str, clase: str, remitente: str, texto: str, *,
     validar_clase(clase)
     if modo_de(clase) == "consultable":
         # ESTADO-NO-ES-MENSAJE: ni buzón ni despertar; una fila por clave.
-        import estado_avisos
+        import messaging.state_notices as estado_avisos
         estado_avisos.anotar(root, remitente, texto, ticket=ticket, pr=pr, objeto=objeto)
         return None
     destinos = _destinos(root, clase, ticket=ticket, pr=pr, pm=pm)
     sin_destino = not destinos
     if sin_destino:
-        import al_dueno
+        import messaging.to_owner as al_dueno
         destinos = [al_dueno.asistente(root)]
         texto = re.sub(r"^\[[^\]]+\]", "[al-dueño]", texto or "", count=1)
         if not texto.startswith("[al-dueño]"):
@@ -348,7 +348,7 @@ def enviar(root: str, clase: str, remitente: str, texto: str, *,
                              == (clave, objeto, head) and f.get("buzon") in destinos), None)
             destinos = restantes
         else:
-            import inbox
+            import messaging.mailbox as inbox
             grupo = [f for f in hechos if f.get("objeto") == objeto
                      and f.get("head") == head and f.get("buzon") in destinos]
             plano = " ".join(texto.split())
@@ -379,7 +379,7 @@ def enviar(root: str, clase: str, remitente: str, texto: str, *,
             if not destinos:
                 return next((f["mid"] for f in frescas.values()), None)
     marcado = f"{texto} {{clase:{clase}}}"
-    import inbox
+    import messaging.mailbox as inbox
     mid = None
     mids = {}
     for buzon in destinos:

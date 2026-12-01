@@ -21,8 +21,8 @@ import sys
 from core import paths as _paths  # rutas del repo: sin __file__ propio tras el movimiento
 
 sys.path.insert(0, str(_paths.SCRIPTS))
-from pid_vivo import pid_vivo  # noqa: E402
-import costo_fondo  # noqa: E402
+from core.pid import pid_vivo  # noqa: E402
+import launcher.background_cost as costo_fondo  # noqa: E402
 
 # 7 dias a 1 fila/min son 10 080 filas; el tope cubre mas de 7 dias.
 CARGA_MAX_LINEAS = 11_000
@@ -129,8 +129,8 @@ def _suites(root: str | None = None) -> int | None:
     cola visible. Sin root (o sin lectura) no se sabe: None.
     """
     try:
-        import gate_cola
-        from pid_vivo import pid_vivo
+        import gate.queue as gate_cola
+        from core.pid import pid_vivo
         if root is None:
             return None
         gestion = os.path.dirname(os.path.abspath(root))
@@ -161,7 +161,7 @@ def workers(root: str | None = None, *, nucleos=None, carga=None) -> int:
 def _devs(root: str) -> int | None:
     """Devs vivos segun el puerto de cada pedido, como cuenta el cupo."""
     try:
-        import wake_nucleo
+        import wakeup.wake_loop as wake_nucleo
         return wake_nucleo.vivos_en(root)[0]
     except Exception:
         return None
@@ -258,7 +258,7 @@ def registrar(root: str) -> None:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps(fila, ensure_ascii=False) + "\n")
-        from dw.nucleo import lanzar_modulo
+        from worktree.state import lanzar_modulo
         _recorta_tick_log = lanzar_modulo()._recorta_tick_log
         _recorta_tick_log(path, CARGA_MAX_LINEAS)
         with open(marca, "w", encoding="utf-8") as f:

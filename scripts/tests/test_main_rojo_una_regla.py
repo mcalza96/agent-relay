@@ -10,10 +10,10 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import gestion  # noqa: E402
-import roles  # noqa: E402
-import ruteo  # noqa: E402
-from dw import evidencia, gate  # noqa: E402
+import core.config as gestion  # noqa: E402
+import core.roles as roles  # noqa: E402
+import messaging.routing as ruteo  # noqa: E402
+from dw import evidencia as evidencia; from gate import runner as gate  # noqa: E402
 
 MAIN_TREE, MAIN_SHA = "tree-main", "a" * 40
 ROTO = "test_x.XTest.test_roto"

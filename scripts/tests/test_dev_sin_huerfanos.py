@@ -17,14 +17,14 @@ AQUI = Path(__file__).resolve().parent
 SCRIPTS = AQUI.parent
 sys.path.insert(0, str(SCRIPTS))
 
-import barrido  # noqa: E402
-import consumidor  # noqa: E402
-import despertar  # noqa: E402
-import gestion  # noqa: E402
+import sweep.sweep as barrido  # noqa: E402
+import core.consumer as consumidor  # noqa: E402
+import wakeup.wake as despertar  # noqa: E402
+import core.config as gestion  # noqa: E402
 import procesos  # noqa: E402
-import proyectos  # noqa: E402
-import relay  # noqa: E402
-import wake_nucleo  # noqa: E402
+import core.projects as proyectos  # noqa: E402
+import cli.relay as relay  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
 
 
 FICHA = "scrum-dev.json"
@@ -49,7 +49,7 @@ class DevSinHuerfanosTest(unittest.TestCase):
         self.root = self.base / "inbox"
         self.root.mkdir()
         self.wt = _dev_wt(self.base, "wt")
-        self.relay_dev = self.wt / "scripts" / "relay.py"
+        self.relay_dev = self.wt / "scripts/cli/relay.py"
         self.relay_dev.parent.mkdir(parents=True, exist_ok=True)
         self.relay_dev.write_text("", encoding="utf-8")
         self.skill = self.base / "skill"
@@ -106,7 +106,7 @@ class DevSinHuerfanosTest(unittest.TestCase):
             proyectos.suelto("despertar", str(self.root), "PM-x",
                              lanzar=lambda a, **kw: argv.append(a))
         self.assertEqual(len(argv), 1, "suelto no lanzó el consumidor")
-        esperado = str(self.skill / "scripts" / "relay.py")
+        esperado = str(self.skill / "scripts/cli/relay.py")
         self.assertEqual(argv[0][1], esperado,
                          "lanzó el relay del worktree: %s" % argv[0])
         self.assertEqual(argv[0][2:4], ["despertar", str(self.root)])
@@ -150,7 +150,7 @@ class DevSinHuerfanosTest(unittest.TestCase):
         fuera = self.base / "fuera"
         fuera.mkdir()
         trabajos2, relanzos2 = [], []
-        with mock.patch.object(consumidor, "_CODIGO", str(fuera / "relay.py")):
+        with mock.patch.object(consumidor, "_CODIGO", str(fuera / "cli/relay.py")):
             consumidor.correr("despertar", str(self.root),
                               lambda: trabajos2.append(1) or True,
                               relanzar=lambda: relanzos2.append(1))
@@ -192,8 +192,8 @@ class DevSinHuerfanosTest(unittest.TestCase):
     def test_9_argumento_posterior_y_skill_no_cuentan(self):
         comandos = (
             "python3 %s dev_worktree entregar %s" % (
-                self.skill / "scripts" / "relay.py", self.wt),
-            self._comando(self.skill / "scripts" / "relay.py"),
+                self.skill / "scripts/cli/relay.py", self.wt),
+            self._comando(self.skill / "scripts/cli/relay.py"),
         )
         for comando in comandos:
             tabla = {1002: str(self.base / "fuera")}

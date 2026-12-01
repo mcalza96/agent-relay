@@ -11,9 +11,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 
-import gate_cola  # noqa: E402
-import lanzar  # noqa: E402
-from dw import entrega as dw_entrega  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import launcher.launch as lanzar  # noqa: E402
+from worktree import delivery as dw_entrega  # noqa: E402
 
 SHA = "a" * 40
 PEDIDO = "T-1--PM-test--001"

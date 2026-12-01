@@ -17,13 +17,13 @@ _HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 _SCRIPTS = os.path.dirname(_HERE)
 _ADAPTERS = os.path.abspath(os.path.join(_HERE, "../../adapters"))
 
-import barrido  # noqa: E402
+import sweep.sweep as barrido  # noqa: E402
 import harness as puerto  # noqa: E402
-import inbox  # noqa: E402
-import pm_sessions  # noqa: E402
-import proyectos  # noqa: E402
-import servicio_fresco  # noqa: E402
-import vigilar  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import wakeup.sessions as pm_sessions  # noqa: E402
+import core.projects as proyectos  # noqa: E402
+import wakeup.fresh_service as servicio_fresco  # noqa: E402
+import sweep.watch as vigilar  # noqa: E402
 
 AHORA = datetime.datetime(2026, 11, 26, 17, 0,
                           tzinfo=datetime.timezone(datetime.timedelta(hours=-3)))

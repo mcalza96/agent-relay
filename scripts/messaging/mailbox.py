@@ -16,16 +16,16 @@ import re
 import sys
 import subprocess
 
-import gate_cola, proyectos, roles, destino_valido, messaging.resuelto as resuelto  # AVISO-OBSOLETO-SE-CIERRA
+import gate.queue as gate_cola, core.projects as proyectos, core.roles as roles, messaging.recipient as destino_valido, messaging.resuelto as resuelto  # AVISO-OBSOLETO-SE-CIERRA
 from messaging import unregistered, reposo_macos  # CORTE-CAPAS-CORE / RELOJ-SIN-REPOSO R3: adaptador del sistema fuera del núcleo
 from core.records import sesiones, FINAL, LANZAR_DIR, launch_records, line as leer_linea, recibos as leer_recibos  # CORTE-CAPAS-MAILBOX
 from core.lecturas import alarma_servicio, items_nuevos, procesos_en_worktree  # CORTE-CAPAS-MAILBOX
-import ruteo
-import umbrales
-import al_dueno
+import messaging.routing as ruteo
+import core.thresholds as umbrales
+import messaging.to_owner as al_dueno
 
 try:
-    import gestion  # type: ignore
+    import core.config as gestion  # type: ignore
 except ImportError:
     gestion = None  # type: ignore
 
@@ -62,12 +62,12 @@ from messaging.watch import (  # noqa: E402
     _diagnostico_buzon, _sin_barrido, _filas_status,
     _empieza, _cargar_estado, _guardar_estado, _vigilancia, _devs_corriendo,
     _enjambre, _cupo_ocioso, devs_corriendo)
-from lanzables import (_archivos_ticket, _deps_fila, _entregas_abiertas,
+from board.launchable import (_archivos_ticket, _deps_fila, _entregas_abiertas,
                        _lanzables_y_oportunidades_datos, _linea_ticket,
                        exigir_sesion_pm, lanzables)  # noqa: E402
-from dw.congela import exigir_descongelado  # noqa: E402
-from dw.transicion import launch_lock_unico as launch_lock  # noqa: E402,E501
-from dw.lineas import quieto_en_linea  # noqa: E402
+from worktree.freeze import exigir_descongelado  # noqa: E402
+from worktree.transition import launch_lock_unico as launch_lock  # noqa: E402,E501
+from worktree.lines import quieto_en_linea  # noqa: E402
 
 def diagnostico(root: str, today: datetime.datetime | None = None,
                 db_path: str | None = None) -> tuple[list[str], list[str]]:
@@ -132,7 +132,7 @@ def check(root: str, max_hours: float, today: datetime.datetime | None = None) -
     today = today or datetime.datetime.now().astimezone()
     flags = []
     with contextlib.suppress(Exception):  # DESPERTAR-PENDIENTE: best-effort, nunca rompe el check
-        import despertar
+        import wakeup.wake as despertar
         despertar.retomar_pendientes(root)
     for pm in mailboxes(root):
         seen = set()
@@ -160,7 +160,7 @@ def _kick(root: str) -> None:
     if not any(e.get("project") for e in launch_records(root)):
         return  # sin repo conocido, nada que barrer
     # El barrido es del núcleo: no depende de qué harness esté usando el buzón.
-    barrido = os.path.join(str(_paths.SCRIPTS), "barrido.py")
+    barrido = os.path.join(str(_paths.SCRIPTS), "sweep/sweep.py")
     subprocess.Popen([sys.executable, barrido, "--kick", root],
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL, start_new_session=(os.name == "posix"))
@@ -237,7 +237,7 @@ def main(argv: list[str] | None = None) -> int:
             if (args.msg is None) == (args.text is None):
                 raise ValueError("send necesita el texto posicional o --msg, no ambos ni ninguno")
             if args.pide:
-                import autorizacion
+                import messaging.authorization as autorizacion
                 print(autorizacion.pedir(args.root, args.pide, args.ticket,
                                          args.msg if args.msg is not None else args.text,
                                          args.sender, args.head, args.reemplazo))
@@ -282,7 +282,7 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print("ajena")
         elif args.cmd == "registrar":
-            import despertar
+            import wakeup.wake as despertar
             entry = despertar.registrar_sesion(args.root, args.buzon, args.harness, args.sesion)
             print(f"{plain(args.buzon)}: {entry['harness']} {entry['id']}")
         else:

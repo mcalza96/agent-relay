@@ -13,11 +13,11 @@ from pathlib import Path
 from unittest import mock
 
 
-import gate_cola  # noqa: E402
-import inbox  # noqa: E402
-from dw import cierre  # noqa: E402
-from dw import entrega as dw_entrega  # noqa: E402
-from dw import gate as dw_gate  # noqa: E402
+import gate.queue as gate_cola  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+from worktree import close as cierre  # noqa: E402
+from worktree import delivery as dw_entrega  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
 
 
 class ColaBase(unittest.TestCase):

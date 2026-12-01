@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 from core import main as refmain  # noqa: E402
-from dw import entrega as dw_entrega  # noqa: E402
+from worktree import delivery as dw_entrega  # noqa: E402
 
 BASE = "a" * 40
 HEAD = "b" * 40

@@ -29,13 +29,13 @@ def setUpModule():
     global focus, status, gate_cola, roles, dw_nucleo, dw_entrega, dw_aprobaciones
     if str(SCRIPTS) not in sys.path:
         sys.path.insert(0, str(SCRIPTS))
-    import focus
-    import status
-    import gate_cola
-    import roles
-    from dw import aprobaciones as dw_aprobaciones
-    from dw import entrega as dw_entrega
-    from dw import nucleo as dw_nucleo
+    import board.focus as focus
+    import board.status as status
+    import gate.queue as gate_cola
+    import core.roles as roles
+    from worktree import approvals as dw_aprobaciones
+    from worktree import delivery as dw_entrega
+    from worktree import state as dw_nucleo
 
 
 def _es_encolar(nodo: ast.Call) -> bool:

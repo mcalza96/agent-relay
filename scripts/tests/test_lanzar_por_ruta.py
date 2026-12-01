@@ -19,7 +19,7 @@ HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parent
 sys.path.insert(0, str(SCRIPTS))
 
-from dw import nucleo  # noqa: E402
+from worktree import state as nucleo  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 LANZAR = nucleo.lanzar_modulo()  # por ruta: registra la copia canonica

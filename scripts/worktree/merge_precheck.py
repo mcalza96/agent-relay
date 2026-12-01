@@ -32,8 +32,8 @@ def prechequear(project: str, root: str, pr: int, head: str | None, *,
     candados y frontera. Si no puede consultar (sin red, head no local), no
     rechaza: lo decide el worker.
     """
-    import roles
-    from dw import aprobaciones, frontera_pr, gate, pr_mergeada, registro
+    import core.roles as roles
+    from worktree import approvals as aprobaciones; from worktree import pr_boundary as frontera_pr; from gate import runner as gate; from worktree import merged_pr as pr_mergeada; from worktree import register as registro
     if (m := _motivo(roles.config, root)) is not None:
         return m
     if not registro._pedidos_de_pr(root, pr):
@@ -78,7 +78,7 @@ def rechazo(entry: dict, root: str, pr: int, head: str, candados_ok: str | None,
                          candados_ok=candados_ok, merge_auto=merge_auto)
     if motivo is None:
         return None
-    from dw.aprobaciones import alarma_merge_rojo
+    from worktree.approvals import alarma_merge_rojo
     alarma_merge_rojo(root, {"pr": pr, "head": head, "quien": entry.get("pm"),
                              "id": entry.get("ticket"), "merge_auto": merge_auto},
                       "rechazado", motivo)

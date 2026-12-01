@@ -5,8 +5,8 @@ integrar`. Congelada, sesión activa o línea llena no son excepción: reintenta
 """
 from __future__ import annotations
 
-from dw import lineas
-from dw.nucleo import _ancestor, _commit, git
+from worktree import lines as lineas
+from worktree.state import _ancestor, _commit, git
 
 ORDEN = 10
 

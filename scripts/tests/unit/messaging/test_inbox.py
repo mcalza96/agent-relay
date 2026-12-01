@@ -12,7 +12,7 @@ import types
 import unittest
 from unittest import mock
 
-import inbox  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
 import messaging.identity as identity  # noqa: E402
 import messaging.store as store  # noqa: E402
 
@@ -759,7 +759,7 @@ class AckIdentidadTest(unittest.TestCase):
         self.assertNotIn("ses=ses_PO", fila)
 
     def test_filas_viejas_y_nuevas_sobreviven_a_read_y_archivar(self):
-        import archivar
+        import board.archive as archivar
         vieja = inbox.Message("M-1", "PO", T0, '[aviso] vieja', "2026-10-30 01:00 -0300").row()
         try:
             nueva = inbox.Message("M-2", "PO", T0, '[aviso] nueva', "2026-10-30 01:00 -0300",

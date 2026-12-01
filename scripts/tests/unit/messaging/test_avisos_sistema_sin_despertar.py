@@ -9,8 +9,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-import inbox  # noqa: E402
-import ruteo  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import messaging.routing as ruteo  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))

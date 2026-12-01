@@ -9,17 +9,17 @@ import os
 import sys
 import time
 
-import carga
-import estilo
-import firmas
-import proyectos
-import pulso
-import pulso_roles
-import refresh_bg
-import roles
-import teclado as teclado_mod
-import umbrales
-from dw.nucleo import recibos as leer_recibos
+import launcher.load as carga
+import observe.style as estilo
+import core.signatures as firmas
+import core.projects as proyectos
+import observe.pulse as pulso
+import observe.pulse_roles as pulso_roles
+import observe.refresh_bg as refresh_bg
+import core.roles as roles
+import observe.keys as teclado_mod
+import core.thresholds as umbrales
+from worktree.state import recibos as leer_recibos
 
 SIN_REGISTRO = True  # PANEL-SIN-REGISTRO: solo lectura; `relay panel` no exige registro
 REFRESCO = 2.0       # D2

@@ -12,8 +12,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from dw import gate as dw_gate  # noqa: E402
-from dw import rojo as dw_rojo  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
+from gate import red as dw_rojo  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 from unittest import mock  # noqa: E402

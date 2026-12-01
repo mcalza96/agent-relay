@@ -28,7 +28,7 @@ def resuelve(proyecto=None) -> list:
     """argv para invocar relay en PROYECTO (punto único, DIST-MODO)."""
     if proyecto is None:
         return ["python3", str(ruta())]
-    import gestion
+    import core.config as gestion
     if gestion.modo_relay(str(proyecto)) != "binario":
         return ["python3", os.environ.get("RELAY_PY") or str(ruta())]
     pyz = gestion.ruta_binario(str(proyecto))
@@ -146,7 +146,7 @@ def _lee_fuente(nombre):
     """Texto de un solo `.py` junto al relay, o None si no se lee."""
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", nombre or ""):
         return None
-    if nombre == _paths.ruta_vieja("relay").stem:
+    if nombre == _paths.ruta_nueva("relay").stem:
         return None
     return _texto_despacho(nombre)
 
@@ -204,7 +204,7 @@ def ancla_texto(proyecto=None) -> str:
 
 def raiz_pendientes(proyecto=None) -> str:
     """La carpeta `inbox` de la gestión, derivada de la raíz del proyecto."""
-    import gestion
+    import core.config as gestion
     base = Path(proyecto).resolve() if proyecto else Path.cwd()
     nombres = gestion._nombres_config()
     for candidata in (base, *base.parents):

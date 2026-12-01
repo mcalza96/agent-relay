@@ -16,8 +16,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dw import cierre as dw_cierre  # noqa: E402
-import pr_watch  # noqa: E402
+from worktree import close as dw_cierre  # noqa: E402
+import worktree.pr_watch as pr_watch  # noqa: E402
 
 
 class PrAtrasadaSinReboteTest(unittest.TestCase):
@@ -35,7 +35,7 @@ class PrAtrasadaSinReboteTest(unittest.TestCase):
         self.sha, self.g, self.main, self.nuevo = "a" * 40, "b" * 40, "c" * 40, "d" * 40
 
     def _filas(self):
-        import gestion
+        import core.config as gestion
         gem = Path(gestion.raiz_gestion(self.project)) / ".sesiones" / "gates.jsonl"
         return [json.loads(l) for l in gem.read_text(encoding="utf-8").splitlines()]
 

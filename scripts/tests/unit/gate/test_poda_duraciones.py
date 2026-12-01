@@ -19,8 +19,8 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parents[2]
 
-import archivar  # noqa: E402
-import frontera  # noqa: E402
+import board.archive as archivar  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
 
 TESTS = ("scripts/tests/test_a.py::A.test_uno",
          "scripts/tests/test_a.py::A.test_dos",

@@ -25,10 +25,10 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import inbox  # noqa: E402
-import umbrales  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import core.thresholds as umbrales  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
-from dw import contrato  # noqa: E402
+from core import receipt_contract as contrato  # noqa: E402
 
 # Candado global: mira toda la suite o todo el árbol; el gate incremental lo corre siempre.
 CANDADO_GLOBAL = True
@@ -175,7 +175,7 @@ class UmbralesTest(unittest.TestCase):
                            "ocupada_frescura_s": 0}, f)
             inbox.send(root, "PM-cc", "dev", '[encargo] hola')  # DESPERTAR-CON-MENSAJES: [aviso] ya no despierta
             # El bucle ya vive en el núcleo; el driver solo aporta su puerto.
-            import despertar
+            import wakeup.wake as despertar
 
             class PuertoOcupado:
                 def encontrar(self, _root, _pm):
@@ -187,7 +187,7 @@ class UmbralesTest(unittest.TestCase):
             with mock.patch.object(despertar, "_crear_puerto",
                                    return_value=PuertoOcupado()), \
                     mock.patch.object(despertar, "migrar"), \
-                    mock.patch("pm_sessions.registry",
+                    mock.patch("wakeup.sessions.registry",
                                return_value={"PM-cc": {"harness": "claude",
                                                        "id": "sid-x"}}):
                 rc, r = despertar.despertar(root, "PM-cc")

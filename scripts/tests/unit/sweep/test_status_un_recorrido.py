@@ -14,11 +14,11 @@ import unittest
 from pathlib import Path
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import cierre_auto  # noqa: E402
-import inbox  # noqa: E402
-import status  # noqa: E402
-import vigilar  # noqa: E402
-import wake_nucleo  # noqa: E402
+import board.auto_close as cierre_auto  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
+import board.status as status  # noqa: E402
+import sweep.watch as vigilar  # noqa: E402
+import wakeup.wake_loop as wake_nucleo  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
@@ -31,7 +31,7 @@ FILAS = (
 # Files `.py` del ticket, relativos a la raíz de la aplicación.
 FILES = (
     script("status"), script("cierre_auto"), "scripts/messaging/mailbox.py",
-    str(script("vigilar")), "scripts/wake_nucleo.py", "scripts/observe/dream_board.py",
+    str(script("vigilar")), "scripts/wakeup/wake_loop.py", "scripts/observe/dream_board.py",
     "scripts/observe/compare_harness.py", "scripts/observe/dream.py", script("lanzar"),
     "scripts/worktree/state.py", "scripts/worktree/delivery.py", "scripts/worktree/lines.py",
     "scripts/worktree/register.py", "adapters/opencode/wake.py",
