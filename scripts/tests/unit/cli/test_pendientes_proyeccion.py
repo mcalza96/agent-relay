@@ -16,6 +16,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 import inbox  # noqa: E402
 import pendientes  # noqa: E402
 import relay  # noqa: E402
+from messaging import resuelto  # noqa: E402
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
 HOY = datetime.datetime(2026, 11, 26, 12, 0, tzinfo=TZ)
@@ -123,6 +124,19 @@ class PendientesProyeccionTest(unittest.TestCase):
         self.assertIn("QQ-9", salida)
         self.assertIn("no leido:", salida)
         self.assertIn("atiende QQ-9", salida)
+
+    def test_encargo_no_leido_con_sha_en_main_sigue_en_el_hook_del_pm(self):
+        """AVISO-OBSOLETO-SE-CIERRA R2: el filtro nunca toca los encargos."""
+        self.filas([self.fila("QQ-9")])
+        texto = "[encargo] mergea apenas entre sha abc1234"
+        inbox.send(self.root, "PM-a", "check", texto, clase="resultado")
+        # El sha sería «resuelto» si el hook lo consultara: se fuerza el doble
+        # y se comprueba que ni se consulta ni se oculta el encargo.
+        with mock.patch.object(resuelto, "_es_ancestro", return_value=True) as ancestro:
+            salida = pendientes.pendientes(self.root, "PM-a", today=HOY)
+        self.assertIn("no leido:", salida)
+        self.assertIn(texto, salida)
+        ancestro.assert_not_called()
 
     def test_relay_pendientes_con_buzon(self):
         self.filas([self.fila("QQ-9")])

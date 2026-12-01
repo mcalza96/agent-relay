@@ -16,7 +16,7 @@ import re
 import sys
 import subprocess
 
-import gate_cola, proyectos, roles, destino_valido
+import gate_cola, proyectos, roles, destino_valido, messaging.resuelto as resuelto  # AVISO-OBSOLETO-SE-CIERRA
 from messaging import unregistered  # CORTE-CAPAS-CORE: `sin_registro` vive con su único llamador
 from core.records import sesiones, FINAL, LANZAR_DIR, launch_records, line as leer_linea, recibos as leer_recibos  # CORTE-CAPAS-MAILBOX
 from core.lecturas import alarma_servicio, items_nuevos, procesos_en_worktree  # CORTE-CAPAS-MAILBOX
@@ -82,7 +82,7 @@ def diagnostico(root: str, today: datetime.datetime | None = None,
         estado = _cargar_estado(root)
         corte = _corte_arranque(estado, today)
         wakes = _lineas_wakes(root)  # semántica legacy: cuenta todas las wakes
-        pendientes = _decisiones_pendientes(root, corte)
+        memo = {}; pendientes, _ = resuelto.revisar(root, _decisiones_pendientes(root, corte), memo=memo)  # AVISO-OBSOLETO-SE-CIERRA (R2)
         for pm in mailboxes(root):
             noleidos = [m for m in messages(root, pm) if m.unread]
             linea, flag = _diagnostico_buzon(root, pm, noleidos, wakes,
@@ -92,10 +92,10 @@ def diagnostico(root: str, today: datetime.datetime | None = None,
             if flag:
                 flags.append(flag)
         asis = al_dueno.asistente(root)
-        le, fe = al_dueno.escala(root, pendientes, today, asis)
+        le, fe = al_dueno.escala(root, pendientes, today, asis, memo=memo)
         lineas.extend(le)
         flags.extend(fe)
-        la, fa = al_dueno.alarma(root, corte, today, asis)
+        la, fa = al_dueno.alarma(root, corte, today, asis, memo=memo)
         lineas.extend(la)
         flags.extend(fa)
         gestion = _gestion_de(root)

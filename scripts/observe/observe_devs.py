@@ -425,13 +425,22 @@ def muestrear_tokens(gestion: str, *, ahora=None, crear_lector=None) -> list[dic
             continue  # primera muestra con dato: solo línea base
         if totales is None and base is None and anterior is not None:
             continue  # ya se informó CIEGO para esta sesión
-        escritas.append({
+        fila = {
             "ts": ahora.isoformat(timespec="seconds"),
             "rol": "po" if buzon == roles.po(root) else "pm",
             "buzon": buzon, "harness": nombre,
             "modelo": entry.get("modelo") or modelo_detalle,
             "sesion": sid, "tokens": dif, "totales": totales,
-        })
+        }
+        # TOKENS-SIN-HUECO: si el fondo no corrió en 2 intervalos o más, el delta
+        # acumulado no es de un día: se acota para que el panel no lo adscriba a hoy.
+        prev_ts = anterior.get("ts") if isinstance(anterior, dict) else None
+        if isinstance(prev_ts, (int, float)) and ts - prev_ts > 2 * MUESTRA_INTERVALO_S:
+            fila["hueco"] = True
+            fila["desde"] = datetime.datetime.fromtimestamp(
+                prev_ts, ahora.tzinfo).isoformat(timespec="seconds")
+            fila["hasta"] = fila["ts"]
+        escritas.append(fila)
     if muestras:
         os.makedirs(os.path.dirname(estado), exist_ok=True)
         tmp = estado + ".tmp"
@@ -447,3 +456,49 @@ def muestrear_tokens(gestion: str, *, ahora=None, crear_lector=None) -> list[dic
             for fila in escritas:
                 f.write(json.dumps(fila, ensure_ascii=False, sort_keys=True) + "\n")
     return escritas
+
+
+def tokens_en_ventana(ev, desde, hasta, tz) -> tuple | None:
+    """Tokens de una muestra dentro de [desde, hasta]; un hueco se reparte por día.
+
+    TOKENS-SIN-HUECO: el delta de una muestra normal se cuenta entero (el llamador
+    ya filtró su sello). El de un hueco se prorratea entre los días que cubre: la
+    parte de ayer cae fuera de la ventana de hoy, nunca se le carga entera. El
+    redondeo es acumulado para que la suma de todos los días vuelva a dar el delta.
+    Sin tramo fiable se devuelve None (CIEGO), no se inventa un reparto.
+    """
+    import registros
+    tok = ev.get("tokens")
+    if not isinstance(tok, dict):
+        return None
+    vals = [tok.get(c) for c in TOKEN_CLAVES]
+    if not all(isinstance(v, int) and not isinstance(v, bool) for v in vals):
+        return None
+    if not ev.get("hueco"):
+        return tuple(vals)
+    ini, fin = registros.epoch(ev.get("desde")), registros.epoch(ev.get("hasta"))
+    if ini is None or fin is None or fin <= ini:
+        return None
+    lo, hi, total = max(desde, ini), min(hasta, fin), fin - ini
+    if hi <= lo:
+        return None
+    cortes = [ini]
+    dia = datetime.datetime.fromtimestamp(ini, tz).replace(
+        hour=0, minute=0, second=0, microsecond=0)
+    while True:
+        borde = (dia + datetime.timedelta(days=1)).timestamp()
+        if borde >= fin:
+            break
+        cortes.append(borde)
+        dia += datetime.timedelta(days=1)
+    cortes.append(fin)
+    out = []
+    for i in range(3):
+        parte = 0
+        for a, b in zip(cortes, cortes[1:]):
+            a2, b2 = max(a, lo), min(b, hi)
+            if b2 > a2:
+                parte += (round(vals[i] * (b2 - ini) / total)
+                          - round(vals[i] * (a2 - ini) / total))
+        out.append(parte)
+    return tuple(out)
