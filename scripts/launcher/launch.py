@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from core import main as refmain
 from core import paths as _paths  # rutas del repo: sin __file__ propio tras el movimiento
+_RELAY_FIJO = "relay"  # entrada fija: X4 no reescribe una variable, solo un literal
 import datetime
 import glob
 import inspect
@@ -695,7 +696,7 @@ def _prompt_canonico(root: str, gestion_dir: str, ticket: str, archivos: list) -
         f"2. Lee las reglas de la skill en {skill_md} y {prompts_md} antes de empezar (reporte y aviso al PM).\n"
         "3. Entrega (D-26b): corre los tests de lo que tocaste; haz commit de tus archivos; nombra cada ruta fuera de Files en `## Decisiones fuera del ticket` con una línea de porqué; "
         f"escribe {ruta_reporte} citando el SHA (`git rev-parse HEAD`); regístralo con "
-        f"`python3 {os.path.abspath(str(_paths.ruta_vieja('relay')))} dev_worktree entregar`. "
+        f"`python3 {os.path.abspath(str(_paths.ruta_vieja(_RELAY_FIJO)))} dev_worktree entregar`. "
         "Sin el SHA la entrega no vale. Un test nuevo debe fallar en main con una aserción sobre el resultado esperado, no con una excepción ni con un error de import. Si el bug es justo una excepción, el test la captura y verifica el resultado que debería haber.\n"
         "4. Prohibido: push, PR, merge o preview; publicar; cambiar modelo o configuración; "
         "editar `STATUS.md`: el tablero se deriva de tu entrega; leer sets ocultos. "

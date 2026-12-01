@@ -18,8 +18,8 @@ copies of the main tree's. Without --reap nothing is removed; the PM removes wha
 
 - A worktree goes when nothing runs in it and git saw no activity in it (commit, add, checkout)
   for --older-than hours. A younger one stays, because its dev may come back to it between runs.
-- A dev worktree with metadata is reaped when its receipt (`dw.nucleo.recibos`) is terminal
-  (`dw.nucleo.FINAL`) or it has no receipt and its pedido is `terminal`; a live receipt stays
+- A dev worktree with metadata is reaped when its receipt (`nucleo.recibos`) is terminal
+  (`nucleo.FINAL`) or it has no receipt and its pedido is `terminal`; a live receipt stays
   «kept» with its real status. `git worktree remove` never deletes the branch.
 - Before a DIRTY or AHEAD one goes, its whole state (commits, tracked changes and untracked files,
   never ignored ones) is saved as branch `conserva/wt-<name>`, without touching any index.
@@ -144,14 +144,14 @@ def dev_huerfano(meta: dict) -> tuple[bool, str, bool]:
     pid = meta.get("id")
     if not root or not pid or not os.path.isdir(root):
         return False, "entrega aislada pendiente de cierre verificado", False
-    import dw.nucleo
+    import worktree.state as nucleo
     import inbox
     import wake_nucleo
     ilegibles = []
-    estados = {rid: d.get("status") for rid, d, _ in dw.nucleo.recibos(root, ilegibles)}
+    estados = {rid: d.get("status") for rid, d, _ in nucleo.recibos(root, ilegibles)}
     if pid in estados or pid in {os.path.basename(p)[:-len(".delivery")] for p in ilegibles}:
         estado = estados.get(pid, "ilegible")
-        retirable = estado in dw.nucleo.FINAL or estado == "sin_entrega"
+        retirable = estado in nucleo.FINAL or estado == "sin_entrega"
         return retirable, f"entrega {estado} sin integrar", True
     entry = next((e for e in inbox.launch_records(root) if e.get("id") == pid), None)
     if entry is None:

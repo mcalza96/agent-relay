@@ -207,6 +207,46 @@ class MatrizAB(unittest.TestCase):
         self.assertIn('O = "mi_gate_cola"', resultado)
 
 
+class M92265(unittest.TestCase):
+    """M-92265: un atributo no es un módulo; un archivo vivo no es un puente."""
+
+    def test_x2_no_reescribe_el_caso_real_de_gestion_gate(self):
+        # `scripts/tests/integration/cli/test_rojo_en_registro.py:193` parchea
+        # el ATRIBUTO `gate` de la entrada fija `gestion`, que sobrevive.
+        tabla = {**TABLA, "gestion": ("core", "config")}
+        textos = {**arbol(),
+                  "scripts/gestion.py": PUENTE,
+                  "scripts/core/config.py": "def gate(): return 'real'\n",
+                  "scripts/tests/integration/cli/test_rojo_en_registro.py":
+                      'with patch("gestion.gate", return_value="x"): pass\n'}
+        p = plan(textos, tabla=tabla, entradas=("focus", "gestion"))
+        self.assertEqual(reglas(p, "X2"), [])
+        self.assertIn('patch("gestion.gate"',
+                      p.textos["scripts/tests/integration/cli/test_rojo_en_registro.py"])
+
+    def test_x2_no_reescribe_el_atributo_de_patch_object(self):
+        textos = {**arbol(), "scripts/tests/test_atributo.py":
+                  'with patch.object(modulo, "gate_cola", return_value=1): pass\n'
+                  'with mock.patch("gate_cola.X") as m: pass\n'}
+        p = plan(textos)
+        resultado = p.textos["scripts/tests/test_atributo.py"]
+        self.assertIn('patch.object(modulo, "gate_cola"', resultado)
+        self.assertEqual([e.despues for e in reglas(p, "X2")], ['"gate.queue.X"'])
+
+    def test_x8_no_toca_una_ruta_relativa_de_adapter_que_sigue_existiendo(self):
+        # `lanzar.py` es un puente borrado en `scripts/`, pero el mismo nombre
+        # en `adapters/opencode/` sigue vivo: X8 no debe reescribir la cadena.
+        # Las rutas se arman para que el codemod no reescriba la propia fixture.
+        tabla = {**TABLA, "lanzar": ("launcher", "launch")}
+        textos = {**arbol(),
+                  "scripts/" + "lanzar" + ".py": PUENTE,
+                  "scripts/launcher/" + "launch" + ".py": "X = 1\n",
+                  "adapters/opencode/" + "lanzar" + ".py": "ADAPTER = 1\n",
+                  "scripts/cliente.py": 'R = RAIZ / "lanzar.py"\n'}
+        p = plan(textos, tabla=tabla)
+        self.assertIn('"lanzar.py"', p.textos["scripts/cliente.py"])
+
+
 class Invariantes(unittest.TestCase):
     def test_idempotente_el_plan_sobre_el_resultado_no_tiene_nada(self):
         primero = plan({**arbol(), "scripts/cliente.py": "import gate_cola\n"})

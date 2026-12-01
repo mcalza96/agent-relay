@@ -9,6 +9,8 @@ Los estados siguen el vocabulario de harness.py: `declarada` (la clave está),
 """
 from __future__ import annotations
 
+_RELAY_FIJO = "relay"  # entrada fija: X4 no reescribe una variable, solo un literal
+
 import fnmatch
 import os
 import re
@@ -553,7 +555,7 @@ def argv_relay_puente(*argumentos: str) -> list[str]:
     vive en `cli/relay.py`, al que el puente delega; invocar el `cli` directo no
     arranca porque no lleva `scripts/` en `sys.path` (medido en este árbol).
     """
-    return [sys.executable, str(_paths.ruta_vieja("relay")), *argumentos]
+    return [sys.executable, str(_paths.ruta_vieja(_RELAY_FIJO)), *argumentos]
 
 
 def comando_driver() -> str:

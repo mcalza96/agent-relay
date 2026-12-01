@@ -7,6 +7,7 @@ en paralelo. Los árboles temporales prueban los casos rojos sin tocar main.
 """
 from __future__ import annotations
 
+import ast
 import contextlib
 import io
 import json
@@ -38,9 +39,10 @@ import frontera  # noqa: E402
 import motor  # noqa: E402
 import relay  # noqa: E402
 from core import bridge  # noqa: E402
+from core import paths as _paths  # noqa: E402
 from core import turn  # noqa: E402 -- CORTE-CAPAS-ENTRADAS: descubrimiento mudado
 from core.bridge import es_puente  # noqa: E402
-from core.layout import LAYERS, LAUNCHERS, MODULES, nombre, nombres_nuevos  # noqa: E402
+from core.layout import ENTRADAS, LAYERS, LAUNCHERS, MODULES, nombre, nombres_nuevos  # noqa: E402
 
 # Candado global: recorre el árbol real de scripts/ (el gate incremental lo corre siempre).
 CANDADO_GLOBAL = True
@@ -178,13 +180,19 @@ def _chequear_movimientos(scripts: Path) -> None:
             f"{paquete}: paquete a medio mover; movidas {movidas}, esperadas {claves}")
         for clave in claves:
             puente = _vieja(scripts, clave)
-            assert puente.is_file() and es_puente(puente.read_text(encoding="utf-8")), (
-                f"{puente}: ruta vieja sin puente")
+            if clave in LAUNCHERS or clave in ENTRADAS:
+                assert puente.is_file() and es_puente(puente.read_text(encoding="utf-8")), (
+                    f"{puente}: entrada fija sin puente")
+            else:
+                assert not puente.exists(), f"{puente}: ruta vieja de paquete movido todavía existe"
 
 
 class RaizCerrada(unittest.TestCase):
     def test_ningun_py_nuevo_en_la_raiz(self):
-        permitidos = {c for c in MODULES if "." not in c} | {"capas"}
+        # Tras el retiro solo quedan en la raíz las entradas fijas, los tres
+        # módulos de harness que siguen sin mover y `capas`.
+        sin_mover = {"harness", "harness_evidencia", "procesos"}
+        permitidos = set(LAUNCHERS) | set(ENTRADAS) | sin_mover | {"capas"}
         actuales = {p.stem for p in SCRIPTS.glob("*.py")}
         self.assertEqual(actuales, permitidos)
 
@@ -427,7 +435,7 @@ class CorteMailboxComportamiento(unittest.TestCase):
     """
 
     def test_lectores_de_la_cola_en_core(self):
-        import dw.nucleo as nucleo
+        from worktree import state as nucleo
         from core import records
         for nombre in ("line", "launch_records", "recibos", "FINAL", "LANZAR_DIR"):
             self.assertIs(getattr(nucleo, nombre), getattr(records, nombre), nombre)
@@ -534,7 +542,7 @@ class CorteDream(unittest.TestCase):
     MODULOS = ("cycle", "dispatch", "effect", "pmpo", "recalc", "state", "thresholds")
 
     def test_fachada_bajo_tope_y_siete_partes(self):
-        fachada = SCRIPTS / "observe" / "dream.py"
+        fachada = _paths.ruta_nueva("dream")
         self.assertTrue(fachada.is_file(),
                         f"{fachada.relative_to(REPO)}: falta la fachada")
         rel = fachada.relative_to(REPO).as_posix()
@@ -654,6 +662,88 @@ class Movido(unittest.TestCase):
                 self.assertEqual(nuevo.VALOR, 9)
 
 
+class Retirado(unittest.TestCase):
+    """ESTRUCTURA-RETIRO-UNICO: sin puentes ni nombres vivos tras el retiro."""
+
+    def test_sin_puentes_salvo_entradas(self):
+        permitidas = {f"{n}.py" for n in LAUNCHERS + ENTRADAS}
+        puentes = []
+        for ruta in sorted(SCRIPTS.rglob("*.py")):
+            relativo = ruta.relative_to(SCRIPTS).as_posix()
+            if relativo.startswith("tests/") or "__pycache__" in relativo \
+                    or relativo in permitidas:
+                continue
+            if es_puente(ruta.read_text(encoding="utf-8")):
+                puentes.append(relativo)
+        self.assertEqual(puentes, [], f"{len(puentes)} puentes vivos: {puentes[:10]}")
+
+    def test_nadie_importa_un_nombre_viejo(self):
+        retirados = set(MODULES) - set(LAUNCHERS) - {
+            "harness", "harness_evidencia", "procesos"}
+        dw = {c for c in retirados if c.startswith("dw.")}
+        entradas = {f"{n}.py" for n in LAUNCHERS + ENTRADAS}
+        # M-92265: un objetivo de `patch` con prefijo de entrada fija no se
+        # reescribe porque esa entrada SIGUE viva como puente (`gestion.gate`).
+        # Se excluye solo esa forma: imports y `import_module` siguen cubiertos.
+        vivos = set(LAUNCHERS) | set(ENTRADAS)
+        parches = {"mock.patch", "patch.object", "patch",
+                   "unittest.mock.patch", "unittest.mock.patch.object"}
+        vistos = []
+        for raiz in (SCRIPTS, REPO / "adapters"):
+            if not raiz.is_dir():
+                continue
+            for ruta in sorted(raiz.rglob("*.py")):
+                if "__pycache__" in ruta.parts or ruta.name in entradas:
+                    continue
+                try:
+                    arbol = ast.parse(ruta.read_text(encoding="utf-8"))
+                except (OSError, SyntaxError, ValueError):
+                    continue
+                for nodo in ast.walk(arbol):
+                    if isinstance(nodo, ast.Import):
+                        for alias in nodo.names:
+                            if alias.name in retirados:
+                                vistos.append(
+                                    f"{ruta.relative_to(REPO)}:{nodo.lineno} {alias.name}")
+                    elif isinstance(nodo, ast.ImportFrom) and nodo.level == 0 \
+                            and nodo.module:
+                        if nodo.module in retirados:
+                            vistos.append(
+                                f"{ruta.relative_to(REPO)}:{nodo.lineno} {nodo.module}")
+                        elif nodo.module == "dw":
+                            for alias in nodo.names:
+                                if alias.name in dw:
+                                    vistos.append(
+                                        f"{ruta.relative_to(REPO)}:{nodo.lineno} dw.{alias.name}")
+                    elif isinstance(nodo, ast.Call) and nodo.args:
+                        partes = []
+                        funcion = nodo.func
+                        while isinstance(funcion, ast.Attribute):
+                            partes.append(funcion.attr)
+                            funcion = funcion.value
+                        if isinstance(funcion, ast.Name):
+                            partes.append(funcion.id)
+                        nombre = ".".join(reversed(partes))
+                        arg = nodo.args[0]
+                        if not (isinstance(arg, ast.Constant) and isinstance(arg.value, str)):
+                            continue
+                        valor = arg.value
+                        if nombre in parches or nombre.endswith(".patch.object"):
+                            if valor.split(".")[0] in vivos:
+                                continue
+                            for clave in retirados:
+                                if valor == clave or (valor.startswith(clave + ".")
+                                                      and not valor.startswith(clave + ".py")):
+                                    vistos.append(
+                                        f"{ruta.relative_to(REPO)}:{nodo.lineno} {valor[:50]}")
+                                    break
+                        elif nombre in ("importlib.import_module", "__import__") \
+                                and valor in retirados:
+                            vistos.append(
+                                f"{ruta.relative_to(REPO)}:{nodo.lineno} {valor}")
+        self.assertEqual(vistos, [], f"{len(vistos)} nombres viejos: {vistos[:10]}")
+
+
 class Motor(unittest.TestCase):
     # Canónico: nombre nuevo de la tabla, estable aunque MOVER-WORKTREE cambie
     # el descubrimiento de `dw.motor_*` a `worktree.engine_*`.
@@ -754,7 +844,8 @@ class Entradas(unittest.TestCase):
             casa.mkdir()
             texto = proyectos.texto_plist_fondo(casa=str(casa))
             argv = plistlib.loads(texto.encode("utf-8"))["ProgramArguments"]
-            self.assertEqual(argv[1], str(_paths.ruta_vieja("relay")), argv)
+            clave_relay = "relay"  # entrada fija: X4 no reescribe una variable
+            self.assertEqual(argv[1], str(_paths.ruta_vieja(clave_relay)), argv)
             self.assertEqual(argv[2:], ["barrido", "--fondo"], argv)
 
             # Alcance 4: una instalación temporal existente se regenera sola.

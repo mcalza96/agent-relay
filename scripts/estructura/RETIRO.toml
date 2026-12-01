@@ -1095,3 +1095,316 @@ archivo = "scripts/worktree/pr_boundary.py"
 literal = "scripts/frontera.py"
 forma = "conservar"
 motivo = "literal de producción revisado: se conserva; RETIRO-UNICO decide su reescritura al aplicar el retiro"
+# RETIRO-UNICO R6: una decisión por (archivo, regla) de los PENDIENTE medidos
+# sobre main 273bf312 con `--retiro --revisar`, tras B1, B3 y el arreglo X2/X8
+# de M-92265. Reconstruidas a mano desde la receta R5 sobre este main. Cada
+# motivo dice por qué la cita NO es un nombre retirado o por qué ya está resuelta.
+
+[[revisado]]
+archivo = "adapters/lib/shell_guard.js"
+regla = "X6"
+motivo = "inbox.py es entrada fija (ENTRADAS): el guard cita el archivo instalado, que el retiro conserva"
+
+[[revisado]]
+archivo = "adapters/opencode/harness.py"
+regla = "D5"
+motivo = "inbox es nombre de entrada fija y valor de estado; no es el módulo retirado messaging/mailbox"
+
+[[revisado]]
+archivo = "references/traceability.md"
+regla = "X6"
+motivo = "inbox.py sigue existiendo como entrada fija; la cita documental no apunta a un puente borrado"
+
+[[revisado]]
+archivo = "scripts/board/status.py"
+regla = "D5"
+motivo = "inbox es entrada fija; la cadena nombra el buzón instalado, no el módulo retirado"
+
+[[revisado]]
+archivo = "scripts/core/config.py"
+regla = "D5"
+motivo = "inbox es entrada fija; las dos cadenas son claves de configuración, no imports retirados"
+
+[[revisado]]
+archivo = "scripts/core/consumer.py"
+regla = "D3"
+motivo = "relay.py es el lanzador único (LAUNCHERS): la ruta sigue viva y la cadena la nombra"
+
+[[revisado]]
+archivo = "scripts/core/projects.py"
+regla = "D3"
+motivo = "relay.py es lanzador fijo; las tres cadenas arman la ruta instalada, que el retiro conserva"
+
+[[revisado]]
+archivo = "scripts/core/roles.py"
+regla = "D5"
+motivo = "inbox es entrada fija; la cadena es un rol/valor, no un import del módulo retirado"
+
+[[revisado]]
+archivo = "scripts/core/thresholds.py"
+regla = "D5"
+motivo = "inbox es entrada fija; la cadena es un umbral/valor, no un import retirado"
+
+[[revisado]]
+archivo = "scripts/core/turn.py"
+regla = "D5"
+motivo = "relay se excluye por nombre en el descubrimiento; es entrada fija y no se retira"
+
+[[revisado]]
+archivo = "scripts/gate/drain.py"
+regla = "D3"
+motivo = "X8 ya reescribe esta cadena a sweep/sweep.py; el informe D3 de X5 es redundante y no se edita dos veces"
+
+[[revisado]]
+archivo = "scripts/harness_evidencia.py"
+regla = "D5"
+motivo = "inbox es entrada fija; la cadena nombra el buzón, no un módulo retirado"
+
+[[revisado]]
+archivo = "scripts/launcher/background_cost.py"
+regla = "D5"
+motivo = "inbox es entrada fija; la cadena nombra el buzón del fondo, no un módulo retirado"
+
+[[revisado]]
+archivo = "scripts/messaging/mailbox.py"
+regla = "D3"
+motivo = "X8 ya reescribe barrido.py a sweep/sweep.py; D3 es el informe redundante de X5 sobre la misma cadena"
+
+[[revisado]]
+archivo = "scripts/messaging/mailbox.py"
+regla = "D5"
+motivo = "lanzar es subcomando del buzón (args.cmd), no el puente launcher/launch retirado"
+
+[[revisado]]
+archivo = "scripts/messaging/opportunities.py"
+regla = "D2"
+motivo = "la cadena documenta una orden con relay.py status, entrada fija que sigue existiendo"
+
+[[revisado]]
+archivo = "scripts/messaging/state_notices.py"
+regla = "D5"
+motivo = "inbox es entrada fija; la cadena nombra el buzón, no un módulo retirado"
+
+[[revisado]]
+archivo = "scripts/observe/metricas.py"
+regla = "D5"
+motivo = "rojo es valor del campo resultado y del asunto 'main rojo', no el puente gate/red retirado"
+
+[[revisado]]
+archivo = "scripts/observe/observe.py"
+regla = "D3"
+motivo = "inbox.py es entrada fija; la cadena cuenta menciones en comandos, no importa el módulo retirado"
+
+[[revisado]]
+archivo = "scripts/sweep/watch.py"
+regla = "D5"
+motivo = "inbox es entrada fija; la cadena nombra el buzón vigilado, no un módulo retirado"
+
+[[revisado]]
+archivo = "scripts/tests/integration/cli/test_dist_modo.py"
+regla = "D2"
+motivo = "inbox.py es entrada fija; la cadena verifica el contenido del paquete distribuido"
+
+[[revisado]]
+archivo = "scripts/tests/integration/observe/test_dream_observa.py"
+regla = "D2"
+motivo = "la cadena es un registro de texto con una orden a inbox.py, entrada fija; no es un import"
+
+[[revisado]]
+archivo = "scripts/tests/test_autorizacion_tipada.py"
+regla = "D2"
+motivo = "la cadena nombra scripts/inbox.py como entrada fija en un mensaje, no como módulo importable"
+
+[[revisado]]
+archivo = "scripts/tests/test_dev_sin_tablero.py"
+regla = "D2"
+motivo = "la cadena es la orden canonical scripts/relay.py dev_worktree entregar; relay es entrada fija"
+
+[[revisado]]
+archivo = "scripts/tests/unit/cli/test_buzon_anidado_tras_merge.py"
+regla = "D1"
+motivo = "relay.py es lanzador fijo; la cadena comprueba la ruta instalada, no un puente borrado"
+
+[[revisado]]
+archivo = "scripts/tests/unit/launcher/test_ejec_dp.py"
+regla = "D2"
+motivo = "la cadena es una orden de prueba con relay.py inbox lanzar; relay e inbox son entradas fijas"
+
+[[revisado]]
+archivo = "scripts/tests/unit/messaging/test_etiqueta_accion.py"
+regla = "D5"
+motivo = "inbox es entrada fija; la cadena es una etiqueta de mensaje, no un import retirado"
+
+[[revisado]]
+archivo = "scripts/tests/unit/messaging/test_quieto_en_linea.py"
+regla = "D1"
+motivo = "el test verifica que un aviso NO contenga dev_worktree.py; la cadena es centinela de ausencia"
+
+[[revisado]]
+archivo = "scripts/tests/unit/worktree/test_aviso_motor_una_vez.py"
+regla = "D2"
+motivo = "la cadena cita un relay.py externo de scrum-kanban-agents, no un puente de este árbol"
+
+[[revisado]]
+archivo = "scripts/tests/unit/worktree/test_dev_termina_al_entregar.py"
+regla = "D2"
+motivo = "la cadena es la orden canonical con relay.py dev_worktree entregar; relay es entrada fija"
+
+[[revisado]]
+archivo = "scripts/tests/unit/worktree/test_ruteo_por_clase.py"
+regla = "D5"
+motivo = "inbox es entrada fija; la cadena nombra el buzón en una aserción de ruteo, no un módulo retirado"
+
+[[revisado]]
+archivo = "scripts/tests/unit/worktree/test_status_depende.py"
+regla = "D2"
+motivo = "las tres cadenas son órdenes de prueba con relay.py status, entrada fija que el retiro conserva"
+
+# RETIRO-UNICO R5: los tests del propio codemod son fixtures con nombres
+# viejos intencionales; conservar evita que X5/X8 reescriba sus literales.
+
+[[literal]]
+archivo = "scripts/tests/unit/dist/test_fondo_solo_skill.py"
+literal = "proyectos.py"
+forma = "conservar"
+motivo = "fixture del codemod: el nombre viejo es el dato bajo prueba, se conserva"
+
+[[literal]]
+archivo = "scripts/tests/unit/dist/test_fondo_solo_skill.py"
+literal = "relay.py"
+forma = "conservar"
+motivo = "fixture del codemod: el nombre viejo es el dato bajo prueba, se conserva"
+
+[[literal]]
+archivo = "scripts/tests/unit/dist/test_mover.py"
+literal = ":scripts/frontera.py"
+forma = "conservar"
+motivo = "fixture del codemod: el nombre viejo es el dato bajo prueba, se conserva"
+
+[[literal]]
+archivo = "scripts/tests/unit/dist/test_mover.py"
+literal = "borr\u00f3 scripts/frontera.py"
+forma = "conservar"
+motivo = "fixture del codemod: el nombre viejo es el dato bajo prueba, se conserva"
+
+[[literal]]
+archivo = "scripts/tests/unit/dist/test_mover.py"
+literal = "gate_cola.py"
+forma = "conservar"
+motivo = "fixture del codemod: el nombre viejo es el dato bajo prueba, se conserva"
+
+[[literal]]
+archivo = "scripts/tests/unit/dist/test_mover.py"
+literal = "scripts/dw/gate.py"
+forma = "conservar"
+motivo = "fixture del codemod: el nombre viejo es el dato bajo prueba, se conserva"
+
+[[literal]]
+archivo = "scripts/tests/unit/dist/test_mover.py"
+literal = "scripts/frontera.py"
+forma = "conservar"
+motivo = "fixture del codemod: el nombre viejo es el dato bajo prueba, se conserva"
+
+[[literal]]
+archivo = "scripts/tests/unit/dist/test_mover.py"
+literal = "scripts/gate_cola.py"
+forma = "conservar"
+motivo = "fixture del codemod: el nombre viejo es el dato bajo prueba, se conserva"
+
+[[literal]]
+archivo = "scripts/tests/unit/dist/test_mover.py"
+literal = "scripts/roles.py"
+forma = "conservar"
+motivo = "fixture del codemod: el nombre viejo es el dato bajo prueba, se conserva"
+
+[[literal]]
+archivo = "scripts/tests/unit/dist/test_mover.py"
+literal = "scripts/wake_nucleo.py"
+forma = "conservar"
+motivo = "fixture del codemod: el nombre viejo es el dato bajo prueba, se conserva"
+
+[[literal]]
+archivo = "scripts/tests/unit/dist/test_mover.py"
+literal = "wake_nucleo.py"
+forma = "conservar"
+motivo = "fixture del codemod: el nombre viejo es el dato bajo prueba, se conserva"
+
+[[literal]]
+archivo = "scripts/tests/unit/dist/test_retiro.py"
+literal = "R5 scripts/gate_cola.py:10"
+forma = "conservar"
+motivo = "fixture del codemod: el nombre viejo es el dato bajo prueba, se conserva"
+
+[[literal]]
+archivo = "scripts/tests/unit/dist/test_retiro.py"
+literal = "gate_cola.py"
+forma = "conservar"
+motivo = "fixture del codemod: el nombre viejo es el dato bajo prueba, se conserva"
+
+[[literal]]
+archivo = "scripts/tests/unit/dist/test_retiro.py"
+literal = "relay.py"
+forma = "conservar"
+motivo = "fixture del codemod: el nombre viejo es el dato bajo prueba, se conserva"
+
+[[literal]]
+archivo = "scripts/tests/unit/dist/test_retiro.py"
+literal = "scripts/dw/gate.py"
+forma = "conservar"
+motivo = "fixture del codemod: el nombre viejo es el dato bajo prueba, se conserva"
+
+[[literal]]
+archivo = "scripts/tests/unit/dist/test_retiro.py"
+literal = "scripts/dw/nucleo.py"
+forma = "conservar"
+motivo = "fixture del codemod: el nombre viejo es el dato bajo prueba, se conserva"
+
+[[literal]]
+archivo = "scripts/tests/unit/dist/test_retiro.py"
+literal = "scripts/focus.py"
+forma = "conservar"
+motivo = "fixture del codemod: el nombre viejo es el dato bajo prueba, se conserva"
+
+[[literal]]
+archivo = "scripts/tests/unit/dist/test_retiro.py"
+literal = "scripts/gate_cola.py"
+forma = "conservar"
+motivo = "fixture del codemod: el nombre viejo es el dato bajo prueba, se conserva"
+
+[[literal]]
+archivo = "scripts/tests/unit/dist/test_skill_al_dia.py"
+literal = "dream.py"
+forma = "conservar"
+motivo = "fixture del codemod: el nombre viejo es el dato bajo prueba, se conserva"
+
+[[literal]]
+archivo = "scripts/tests/unit/dist/test_skill_al_dia.py"
+literal = "proyectos.py"
+forma = "conservar"
+motivo = "fixture del codemod: el nombre viejo es el dato bajo prueba, se conserva"
+
+[[literal]]
+archivo = "scripts/tests/unit/dist/test_skill_al_dia_2.py"
+literal = "dream.py"
+forma = "conservar"
+motivo = "fixture del codemod: el nombre viejo es el dato bajo prueba, se conserva"
+
+# RETIRO-UNICO R5: tres fixtures de adapter que X8 reescribía a rutas de
+# paquete inexistentes dentro de adapters/ (errores de carga del gate).
+[[literal]]
+archivo = "scripts/tests/test_lanzador_sin_incierto.py"
+literal = "lanzar.py"
+forma = "conservar"
+motivo = "fixture: el adapter se carga por su nombre de archivo real en adapters/opencode, no por el paquete del núcleo"
+
+[[literal]]
+archivo = "scripts/tests/unit/launcher/test_tick_plazo.py"
+literal = "lanzar.py"
+forma = "conservar"
+motivo = "fixture: el adapter se carga por su nombre de archivo real en adapters/opencode, no por el paquete del núcleo"
+
+[[literal]]
+archivo = "scripts/tests/unit/wakeup/test_driver_codex.py"
+literal = "wake.py"
+forma = "conservar"
+motivo = "fixture: el driver se carga por su nombre de archivo real en adapters/codex, no por el paquete cli del núcleo"

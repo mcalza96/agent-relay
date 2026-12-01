@@ -25,7 +25,7 @@ from pathlib import Path
 
 from core import main as refmain
 from core.bridge import es_puente
-from core.layout import LAUNCHERS, MODULES
+from core.layout import ENTRADAS, LAUNCHERS, MODULES
 from _mover_datos import (Edicion, Hallazgo, Par, Plan, Decisiones, _segmento,
                           con_base as _con_base, escrituras as _escrituras)
 import _retiro
@@ -852,7 +852,20 @@ def aplicar(plan, raiz, *, git_mv=None, git_rm=None):
 
 def plan_retiro(textos, paquete=None, decisiones=None, tabla=None, launchers=None,
                 entradas=None, nombre_main=None):
-    """Plan del modo retiro: la misma interfaz pura que `planificar`."""
+    """Plan del modo retiro: la misma interfaz pura que `planificar`.
+
+    B1: un par en estado `a` sigue en la raíz con su nombre de siempre. No entra
+    en la tabla del retiro, así X1 no reescribe sus importadores hacia un paquete
+    que esta base no tiene. Es un punto de edición, no un parche por nombre.
+    """
+    tabla = MODULES if tabla is None else tabla
+    launchers = LAUNCHERS if launchers is None else launchers
+    entradas = ENTRADAS if entradas is None else entradas
+    sin_mover = {p.viejo for p in _retiro.pares_de_retiro(
+        textos, paquete, tabla, launchers, entradas) if p.estado == "a"}
+    if sin_mover:
+        tabla = {clave: valor for clave, valor in tabla.items()
+                 if clave not in sin_mover}
     return _retiro.planificar_retiro(textos, paquete, decisiones, tabla,
                                      launchers, entradas, nombre_main)
 
