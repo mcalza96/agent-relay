@@ -387,51 +387,43 @@ def es_test(proyecto, ruta):
                for g in tests_glob(proyecto).split(",") if g.strip())
 
 
-# REGLAS-COMO-TESTS F1: catálogo único de reglas. El núcleo valida y arma el
-# rechazo; ningún test repite el literal ni decide el formato por su cuenta.
+# REGLAS-COMO-TESTS / TOPES-POR-COHESION: registro único de las reglas. Cada
+# `[[regla]]` lleva por qué y arreglo; el rechazo y la receta salen de aquí,
+# nunca de un dict en el núcleo. Sin id registrado falla cerrado.
 CAMPOS_REGLA = ("id", "porque", "arreglo", "dueno", "ticket", "ruta")
 
 
 def reglas(proyecto):
-    """`{id: campos}` de los `[[regla]]` de la config; ValueError si están rotos.
-
-    Un `porque` o un `arreglo` vacío no es una regla: es un rechazo mudo. Fallar
-    aquí (y no más abajo) es lo que mantiene el catálogo al día.
-    """
-    entradas = leer(proyecto).get("regla", ())
+    """{id: registro} con los seis campos obligatorios y sin ids duplicados."""
+    entradas = leer(proyecto).get("regla", ()) or ()
     if not isinstance(entradas, (list, tuple)):
-        raise ValueError(f"regla debe ser una lista de [[regla]]: {entradas!r}")
-    por_id = {}
+        raise ValueError("regla debe ser una lista de tablas [[regla]]")
+    salida = {}
     for entrada in entradas:
         if not isinstance(entrada, dict):
-            raise ValueError(f"[[regla]] no es una tabla: {entrada!r}")
-        faltan = [c for c in CAMPOS_REGLA
-                  if not isinstance(entrada.get(c), str) or not entrada[c].strip()]
+            raise ValueError(f"regla no es una tabla: {entrada!r}")
+        id_regla = entrada.get("id", "?")
+        faltan = [c for c in CAMPOS_REGLA if not entrada.get(c)]
         if faltan:
-            raise ValueError(f"regla {entrada.get('id', '?')!r}: faltan {', '.join(faltan)}")
-        id_regla = entrada["id"].strip()
-        if id_regla in por_id:
+            raise ValueError(f"regla {id_regla}: faltan {', '.join(faltan)}")
+        if id_regla in salida:
             raise ValueError(f"regla duplicada: {id_regla}")
-        por_id[id_regla] = {c: entrada[c].strip() for c in CAMPOS_REGLA}
-    return por_id
+        salida[id_regla] = entrada
+    return salida
 
 
-def ensenanza(proyecto, id_regla):
-    """Receta (`arreglo`) de la regla desde el catálogo; '' si no está."""
-    return reglas(proyecto).get(id_regla, {}).get("arreglo", "")
+def ensenanza(proyecto, regla):
+    """Receta (`arreglo`) de una regla, o '' si no está en el registro."""
+    return reglas(proyecto).get(regla, {}).get("arreglo", "")
 
 
 def rechazo_regla(proyecto, id_regla, detalle):
-    """Formato único del rechazo, armado por el núcleo.
-
-    Un id que no está en el registro no tiene mensaje válido: se rechaza con
-    ValueError en vez de soltar un texto sin por qué ni arreglo.
-    """
-    regla = reglas(proyecto).get(id_regla)
-    if regla is None:
-        raise ValueError(f"regla {id_regla!r} no está en el registro; no se puede formatear el rechazo")
-    return (f"REGLA {id_regla}: {detalle} · por qué: {regla['porque']} "
-            f"· arreglo: {regla['arreglo']}")
+    """Texto único del rechazo de una regla: por qué y arreglo del registro."""
+    entrada = reglas(proyecto).get(id_regla)
+    if entrada is None:
+        raise ValueError(f"regla {id_regla} fuera del registro")
+    return (f"REGLA {id_regla}: {detalle} · por qué: {entrada['porque']} "
+            f"· arreglo: {entrada['arreglo']}")
 
 
 # CORTE-CAPAS-CORE: `comando_rojo` subió a `gate/red.py`, su único llamador;

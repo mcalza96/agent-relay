@@ -19,6 +19,7 @@ from dw import cierre as dw_cierre  # noqa: E402
 from dw import nucleo as dw_nucleo  # noqa: E402
 from dw import revision as dw_revision  # noqa: E402
 import estado_avisos  # noqa: E402
+import frontera  # noqa: E402
 import gate_cola  # noqa: E402
 import inbox  # noqa: E402
 import ruteo  # noqa: E402
@@ -201,8 +202,11 @@ class CandadosOkReintentoTest(Base):
     # 9
     def test_09_los_topes_no_suben(self):
         raiz = Path(__file__).resolve().parents[1]
-        self.assertLessEqual(len((raiz / "gate/queue.py").read_text().splitlines()), 917)
-        self.assertLessEqual(len((raiz / "frontera.txt").read_text().splitlines()), 926)
+        repo = raiz.parent
+        rel = "scripts/gate/queue.py"
+        self.assertLessEqual(frontera.lineas_de(repo, rel), frontera.tope_de(repo, rel))
+        self.assertLessEqual(len((raiz / "frontera.txt").read_text().splitlines()),
+                             frontera.tope_registro(repo))
 
 
 if __name__ == "__main__":

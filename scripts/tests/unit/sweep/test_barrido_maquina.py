@@ -13,12 +13,14 @@ import sys
 import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import barrido  # noqa: E402
 import barrido_maquina  # noqa: E402
+import frontera  # noqa: E402
 import umbrales  # noqa: E402
 
 
@@ -206,11 +208,12 @@ class MaquinaTest(unittest.TestCase):
         barre.assert_called_once_with("/r/a")
 
     def test_la_logica_vive_en_el_modulo_nuevo_y_barrido_no_crece(self):
-        """Candado de la decisión del dueño: deuda R5 no sube (barrido ≤ 983)."""
+        """Candado de la decisión del dueño: el tope lo da R5, no un literal aquí."""
         self.assertFalse(hasattr(barrido, "barrer_maquina"))
         self.assertTrue(hasattr(barrido_maquina, "barrer_maquina"))
-        with open(barrido.__file__, encoding="utf-8") as f:
-            self.assertLessEqual(len(f.read().splitlines()), 983)
+        rel = "scripts/sweep/sweep.py"
+        repo = Path(HERE).parent.parent
+        self.assertLessEqual(frontera.lineas_de(repo, rel), frontera.tope_de(repo, rel))
 
 
 if __name__ == "__main__":
