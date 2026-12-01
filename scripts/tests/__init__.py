@@ -111,6 +111,42 @@ import sys as _sys
 _sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 _sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+# ESTRUCTURA-ENTRADA-UNICA: los puentes de la raíz de scripts/ se retiraron. Los
+# tests que importan o parchan un módulo por su nombre viejo (`install`,
+# `inbox`, `gate_cola`...) lo alcanzan por un solo resolvedor aquí (punto único,
+# solo en tests), con la tabla de `core.layout`: el nombre viejo ES el módulo
+# nuevo, así `mock.patch("inbox.x")` parcha la implementación real.
+import importlib as _importlib
+import importlib.abc as _iabc
+import importlib.util as _iutil
+from core import layout as _layout
+
+
+# Los que siguen siendo archivo en scripts/ (relay.py, harness.py...) ganan.
+_SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+_REALES = {n for n in _layout.MODULES
+           if os.path.exists(os.path.join(_SCRIPTS, n + ".py"))
+           or os.path.exists(os.path.join(_SCRIPTS, n, "__init__.py"))}
+
+
+class _AliasViejo(_iabc.MetaPathFinder, _iabc.Loader):
+    def find_spec(self, nombre, path=None, target=None):
+        destino = _layout.MODULES.get(nombre) if "." not in nombre else None
+        if destino is None or nombre in _REALES:
+            return None
+        return _iutil.spec_from_loader(nombre, self)
+
+    def create_module(self, spec):
+        paquete, modulo = _layout.MODULES[spec.name]
+        return _importlib.import_module(f"{paquete}.{modulo}")
+
+    def exec_module(self, module):
+        return None
+
+
+if not any(isinstance(f, _AliasViejo) for f in _sys.meta_path):
+    _sys.meta_path.insert(0, _AliasViejo())
+
 
 def _limpiar() -> None:
     os.environ.pop(_gestion.TEST_REPO_ENV, None)

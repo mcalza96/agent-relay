@@ -28,7 +28,7 @@ import messaging.mailbox as inbox  # noqa: E402
 import board.launchable as lanzables  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 import core.projects as proyectos  # noqa: E402
-from dw import estado as motor  # noqa: E402
+from worktree import state_store as motor  # noqa: E402
 
 N = 12
 SHA, BASE = "a" * 40, "b" * 40

@@ -143,7 +143,7 @@ class Candados(AutorizacionBase):
     def test_05_files_sin_rutas_completas_sale_dos_sin_escribir(self):
         self.config(acciones_tecnica=["autoriza:files"])
         antes = self.bytes_totales()
-        codigo, err = self.cli("files", "AX-6", "hay que tocar scripts/inbox.py")
+        codigo, err = self.cli("files", "AX-6", "hay que tocar scripts/relay.py inbox")
         self.assertEqual(codigo, 2)
         self.assertIn("rutas completas", err)
         self.assertEqual(self.bytes_totales(), antes)

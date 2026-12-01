@@ -274,6 +274,32 @@ function commandsOf(cmd, dir = null) {
 }
 
 const SKILL = canonicalPath(fileURLToPath(new URL("../../", import.meta.url)));
+
+// ESTRUCTURA-ENTRADA-UNICA: `relay <modulo>` ya no se decide por la existencia
+// de `scripts/<modulo>.py` (la raíz solo tiene relay.py). La tabla única de
+// comandos sigue siendo core/layout.py: se lee una vez por proceso, sin copiar
+// la lista al JS y sin subprocesos en el camino del guard.
+let _tablaModulos;
+function tablaModulos() {
+  if (_tablaModulos === undefined) {
+    _tablaModulos = new Map();
+    try {
+      const texto = readFileSync(join(SKILL, "scripts", "core", "layout.py"), "utf8");
+      const bloque = texto.match(/MODULES[^=]*=\s*\{([\s\S]*?)\n\}/);
+      if (bloque) {
+        for (const m of bloque[1].matchAll(
+            /^\s*"([^"]+)"\s*:\s*\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\)/gm)) {
+          _tablaModulos.set(m[1], m[3] === "__init__" ? m[2] : `${m[2]}/${m[3]}`);
+        }
+      }
+    } catch {}
+  }
+  return _tablaModulos;
+}
+function modulosRelay() {
+  return new Set([...tablaModulos().keys()].filter(k => !k.includes(".")));
+}
+
 function referenciaAyudante(base, familia) {
   for (const d of [join(SKILL, "scripts"), join(SKILL, "adapters", familia)]) {
     try {
@@ -290,7 +316,20 @@ function esAyudante(segment, base = null, familia = "") {
   else if (/^python3?$/.test(prog.split("/").pop()) && first.split("/").pop() === "relay.py" &&
     second && !second.startsWith("-")) modulo = second;
   if (modulo) {
-    try { return existsSync(join(SKILL, "scripts", modulo + ".py")); } catch { return false; }
+    if (!modulosRelay().has(modulo)) return false;
+    const progBase = prog.split("/").pop();
+    if (!/^python3?$/.test(progBase)) return true;  // binario `relay`
+    // Igual que con los `.py` sueltos: una copia ajena del relay cuenta como
+    // ayudante SOLO si es byte-idéntica a la fuente versionada.
+    let ruta = first.replace(/^(~|\$HOME)(?=\/)/, process.env.HOME || "~");
+    if (!ruta.startsWith("/")) {
+      if (!base) return false;
+      ruta = join(base, ruta);
+    }
+    if (canonicalPath(dirname(ruta)) === join(SKILL, "scripts")) return true;
+    try {
+      return readFileSync(ruta, "utf8") === readFileSync(join(SKILL, "scripts", "relay.py"), "utf8");
+    } catch { return false; }
   }
   const [python, script = ""] = [prog, first];
   if (!/^python3?$/.test(python.split("/").pop()) || !script.endsWith(".py")) return false;
@@ -301,7 +340,10 @@ function esAyudante(segment, base = null, familia = "") {
   }
   const dir = canonicalPath(dirname(ruta));
   if ([join(SKILL, "scripts"), join(SKILL, "adapters", familia)].includes(dir)) return true;
-  const ref = referenciaAyudante(ruta.split("/").pop(), familia);
+  const nombre = ruta.split("/").pop();
+  const destino = tablaModulos().get(nombre.slice(0, -3));
+  const ref = destino ? join(SKILL, "scripts", destino + ".py")
+                      : referenciaAyudante(nombre, familia);
   if (!ref) return false;
   try {
     return readFileSync(ruta, "utf8") === readFileSync(ref, "utf8");
@@ -593,8 +635,8 @@ export function enforceSubagenteRol(root, event, herramienta = "") {
   if (!isSubagentRolBlocked(event?.tool, event?.input, herramienta)) return;
   logBloqueo(root, event.sessionID || "unknown", event.input.description, "subagente-rol");
   throw new Error("bloqueado: subagente-rol. Un PM es una sesión principal con buzón: " +
-    "`inbox.py send <inbox> --to PM-x --from <tú> \"<encargo>\"`. Un dev se lanza con " +
-    "`inbox.py lanzar <inbox> --pm PM-x --ticket <id> --prompt <ruta> --repo <app>`. " +
+    "`relay inbox send <inbox> --to PM-x --from <tú> \"<encargo>\"`. Un dev se lanza con " +
+    "`relay inbox lanzar <inbox> --pm PM-x --ticket <id> --prompt <ruta> --repo <app>`. " +
     "Los subagentes son solo para análisis auxiliar.");
 }
 

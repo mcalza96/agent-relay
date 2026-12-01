@@ -452,6 +452,10 @@ class EstructuraTest(Base):
 
     def test_pulso_no_nombra_harness_ni_proyecto(self):
         src = (Path(HERE).resolve().parents[1] / "scripts" / "observe/pulse.py").read_text()
+        # ESTRUCTURA-ENTRADA-UNICA: `worktree` es ahora el nombre de un paquete del
+        # núcleo; importarlo no nombra al harness. Las líneas de import no cuentan.
+        src = "\n".join(l for l in src.splitlines()
+                        if not l.lstrip().startswith(("import ", "from ")))
         for marcador in ("opencode", "session_v2", "claude", "codex",
                          "antigravity", "agent-relay", "worktree"):
             self.assertNotIn(marcador, src.lower())

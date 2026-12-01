@@ -382,22 +382,22 @@ class GuardGitTest(unittest.TestCase):
             (f'sh -c "git -C {S} reset --hard origin/main"', "", True),
             (f'bash -c "rm -rf {S}/scripts/tmp"', "", True),
             (f'eval "rm -rf {S}/scripts/tmp"', "", True),
-            (f"python3 {S}/scripts/inbox.py send inbox --msg \"el comando rm no aplica\"", "", False),
-            (f"python3 {S}/scripts/inbox.py send inbox --msg \"menciona mv en el texto\"", "", False),
+            (f"python3 {S}/scripts/relay.py inbox send inbox --msg \"el comando rm no aplica\"", "", False),
+            (f"python3 {S}/scripts/relay.py inbox send inbox --msg \"menciona mv en el texto\"", "", False),
             ("git reset --hard origin/main", S, True),
             ("rm adapters/lib/shell_guard.js", S, True),
             (f"git -C {S} pull --ff-only", "", False),
             (f"git -C {S} fetch origin && git -C {S} status --short", "", False),
             (f"cd {S} && python3 -m unittest discover -s scripts/tests", "", False),
-            (f"python3 {S}/scripts/inbox.py read inbox PO", "", False),
-            (f"python3 {S}/scripts/inbox.py read inbox PO", "", False),
+            (f"python3 {S}/scripts/relay.py inbox read inbox PO", "", False),
+            (f"python3 {S}/scripts/relay.py inbox read inbox PO", "", False),
             ("git reset --hard origin/main", "/Users/u/.scrum-worktrees/agent-relay/x", False),
             ("rm -rf inbox && python3 " + S + "/scripts/dev_worktree.py entregar /g/inbox --pedido X --commit " + "a" * 40, "", False),
             ("rm -rf /tmp/x && echo 'skills/scrum-kanban-agents ok'", "", False),
             (f"cd {S} && git reset --hard origin/main", "", True),
             (f"rm -rf /tmp/x && rm -rf {S}/tmp", "", True),
         ]
-        dolar_i = "python3 /s/scripts/inbox.py"
+        dolar_i = "python3 /s/scripts/relay.py inbox"
         dolar = [
             (f'{dolar_i} send inbox/ --to PO --from PM-a "[aviso] costo US$0,40"', True),
             (f'{dolar_i} reply inbox/ PM-a M-3 "[reporte] US$500 en total"', True),
@@ -672,19 +672,22 @@ class SegundoPlanoTest(unittest.TestCase):
         skill = os.path.realpath(os.path.join(os.path.dirname(GUARD), "../.."))
         # SEGUNDO-PLANO-FP: otra copia byte-idéntica de los ayudantes + una a
         # medio modificar + una relativa bajo el workdir.
+        from core.paths import fuente  # la raíz ya solo tiene relay.py
         copia = os.path.join(project, "otra-copia")
         os.makedirs(os.path.join(copia))
-        for _f in ("inbox.py", "dev_worktree.py"):
-            shutil.copy(os.path.join(skill, "scripts", _f), os.path.join(copia, _f))
+        # Entrada única: la copia fiel es `relay.py`; las antiguas copias de
+        # `inbox.py`/`dev_worktree.py` se prueban ahora como sus subcomandos.
+        shutil.copy(os.path.join(skill, "scripts", "relay.py"), os.path.join(copia, "relay.py"))
+        shutil.copy(str(fuente("dev_worktree")), os.path.join(copia, "dev_worktree.py"))
         os.makedirs(os.path.join(copia, "scripts"))
-        shutil.copy(os.path.join(skill, "scripts", "messaging/mailbox.py"),
-                    os.path.join(copia, "scripts", "messaging/mailbox.py"))
-        with open(os.path.join(copia, "scripts", "inbox.py"), "a") as _fh:
+        shutil.copy(os.path.join(skill, "scripts", "relay.py"),
+                    os.path.join(copia, "scripts", "relay.py"))
+        with open(os.path.join(copia, "scripts", "relay.py"), "a") as _fh:
             _fh.write("\n# copia a medio modificar: ya no es el ayudante\n")
         relscripts = os.path.join(project, "scripts")
         os.makedirs(relscripts)
-        shutil.copy(os.path.join(skill, "scripts", "messaging/mailbox.py"),
-                    os.path.join(relscripts, "messaging/mailbox.py"))
+        shutil.copy(os.path.join(skill, "scripts", "relay.py"),
+                    os.path.join(relscripts, "relay.py"))
         casos = {"npx vitest run lib/a.test.ts": True, "bash scripts/verificar-commit.sh abc": True,
                  "cd x && npx tsc --noEmit 2>&1 | tail": True, "git status": False,
                  "grep vitest package.json": False, "npx tsc --version": False,
@@ -716,10 +719,10 @@ class SegundoPlanoTest(unittest.TestCase):
                  "npx tsx scripts/tarea-larga.ts 2>&1 | tail -n 20": True,
                  "cd /tmp/w && npx tsx scripts/tarea-larga.ts 2>&1; echo \"EXIT:$?\"": True}
         # 2026-11-18: los ayudantes de esta skill son de segundos; los lentos siguen afuera. (igual que antes)
-        casos.update({f"python3 {skill}/scripts/inbox.py read /g/inbox --to pm": False,
+        casos.update({f"python3 {skill}/scripts/relay.py inbox read /g/inbox --to pm": False,
                       f"python3 {skill}/adapters/opencode/wake.py --dry-run": False,
-                      f"cd /tmp/w && python3 {skill}/scripts/dev_worktree.py entregar /g/inbox --pedido x 2>&1 | tail": False,
-                      f"python3 {skill}/scripts/dev_worktree.py cerrar /g/inbox --pedido x": True,
+                      f"cd /tmp/w && python3 {skill}/scripts/relay.py dev_worktree entregar /g/inbox --pedido x 2>&1 | tail": False,
+                      f"python3 {skill}/scripts/relay.py dev_worktree cerrar /g/inbox --pedido x": True,
                       f"python3 {skill}/scripts/tests/test_guard.py": True,
                       f"python3 {skill}/scripts/relay.py inbox read /g/inbox --to pm": False,
                       "relay inbox read /g/inbox --to pm": False,
@@ -730,19 +733,19 @@ class SegundoPlanoTest(unittest.TestCase):
                       "relay dev_worktree descartar /g/inbox --pedido x --motivo y": True,
                       f"python3 {skill}/scripts/relay.py dev_worktree registrar-pr /g/inbox --pr 3": True,
                       "relay dev_worktree registrar-pr /g/inbox --pr 3": True,
-                      f"python3 {skill}/scripts/dev_worktree.py registrar-pr /g/inbox --pr 3": True,
-                      f"python3 {skill}/scripts/dev_worktree.py mergear /g/inbox --pr 3": True,
+                      f"python3 {skill}/scripts/relay.py dev_worktree registrar-pr /g/inbox --pr 3": True,
+                      f"python3 {skill}/scripts/relay.py dev_worktree mergear /g/inbox --pr 3": True,
                       "relay dev_worktree mergear /g/inbox --pr 3": True,
-                      f"python3 {copia}/inbox.py read /g/inbox --to pm": False,
+                      f"python3 {copia}/relay.py inbox read /g/inbox --to pm": False,
                       f"python3 {copia}/dev_worktree.py entregar /g/inbox --pedido x": False,
                       f"python3 {copia}/dev_worktree.py registrar-preview /g/inbox --pr 3 --pid 1 --puerto 2": False,
                       f"python3 {copia}/dev_worktree.py linea sincronizar --linea ejecutable /g/inbox": False,
                       f"python3 {copia}/dev_worktree.py cerrar /g/inbox --pedido x": True,
                       f"python3 {copia}/dev_worktree.py registrar-pr /g/inbox --pr 3": True,
                       f"python3 {copia}/dev_worktree.py mergear /g/inbox --pr 3": True,
-                      f"python3 {copia}/scripts/inbox.py read /g/inbox --to pm": True,
-                      "python3 scripts/inbox.py read /g/inbox --to pm": False,
-                      "python3 /tmp/otra/scripts/inbox.py read /g/inbox": True})
+                      f"python3 {copia}/scripts/relay.py inbox read /g/inbox --to pm": True,
+                      "python3 scripts/relay.py inbox read /g/inbox --to pm": False,
+                      "python3 /tmp/otra/scripts/relay.py inbox read /g/inbox": True})
         cls.casos = casos
         # La función pura decide lo mismo que el hook (el hook la llama cuando nada
         # anterior bloquea; estos casos no bloquean): un proceso node para todo el lote.
@@ -1305,23 +1308,23 @@ class SesionRelevadaTest(unittest.TestCase):
         cerrar_t1 = (f"python3 scripts/dev_worktree.py cerrar {inbox_t1} "
                      "--pedido SESION-RELEVADA --integrado abc123")
         inbox_t2 = fixtures["t2"][1]
-        read_t2 = f"python3 scripts/inbox.py read {inbox_t2} PM-ejecutable"
+        read_t2 = f"python3 scripts/relay.py inbox read {inbox_t2} PM-ejecutable"
         cerrar_t2 = (f"python3 scripts/dev_worktree.py cerrar {inbox_t2} "
                      "--pedido SESION-RELEVADA --integrado abc123")
         inbox_t3 = fixtures["t3"][1]
-        send_t3 = f"python3 scripts/inbox.py send {inbox_t3} --to PO --from x \"hola\""
+        send_t3 = f"python3 scripts/relay.py inbox send {inbox_t3} --to PO --from x \"hola\""
         rele_t3 = f"python3 scripts/relay.py inbox send {inbox_t3} --to PO --from x \"hola\""
         push_t3 = "git push origin otra-rama"
         help_t3 = f"python3 scripts/dev_worktree.py cerrar {inbox_t3} --help"
         inbox_t4 = fixtures["t4"][1]
-        send_t4 = f"python3 scripts/inbox.py send {inbox_t4} --to PM-ejecutable --from PO \"x\""
+        send_t4 = f"python3 scripts/relay.py inbox send {inbox_t4} --to PM-ejecutable --from PO \"x\""
         ruta_t4 = os.path.join(os.path.dirname(inbox_t4), "epic-ejecutable", "STATUS.md")
         wt_t5, inbox_t5, _ = fixtures["t5dev"]
         cerrar_t5 = (f"python3 scripts/dev_worktree.py cerrar {inbox_t5} "
                      "--pedido SESION-RELEVADA --integrado abc123")
         ruta_t5 = os.path.join(os.path.dirname(inbox_t5), "epic-ejecutable", "STATUS.md")
         project_f, inbox_f, _ = fixtures["t5fuera"]
-        send_f = f"python3 scripts/inbox.py send {inbox_f} --to PO --from x \"hola\""
+        send_f = f"python3 scripts/relay.py inbox send {inbox_f} --to PO --from x \"hola\""
         hook = (f"const {{crear}}=await import({json.dumps(os.path.abspath(GUARD))});"
                 "delete process.env.AGENT_RELAY_BUZON;"
                 "const grupos = JSON.parse(process.argv[1]);"
@@ -1390,7 +1393,7 @@ class SesionRelevadaTest(unittest.TestCase):
         self.assertTrue(res[0].startswith("bloqueado: sesion-relevada (PM-ejecutable)"), res)
         self.assertIn("ses_NEW", res[0])
         self.assertIn("Cierra esta sesión", res[0])
-        self.assertIn("inbox.py read", res[0])
+        self.assertIn("relay inbox read", res[0])
         sid, logged, regla = self._linea_relevada(inbox)
         self.assertEqual(sid, "ses_OLD")
         self.assertTrue(logged.startswith("python3 scripts/dev_worktree.py cerrar"), logged)

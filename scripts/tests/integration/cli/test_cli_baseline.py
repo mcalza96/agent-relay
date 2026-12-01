@@ -43,6 +43,9 @@ class CliBaseline(unittest.TestCase):
                        if not k.startswith(("AGENT_RELAY_", "SCRUM_"))}
         cls.entorno["HOME"] = cls.temp.name
         cls.entorno["SCRUM_SKILL"] = os.path.join(cls.temp.name, "skill")
+        # La línea base se capturó sin sesión registrada: fija una identidad
+        # ajena al registro real para que `--help` no dependa de la máquina.
+        cls.entorno["AGENT_RELAY_SESION"] = "ses_sin_registro_baseline"
 
     @classmethod
     def tearDownClass(cls):
@@ -56,10 +59,8 @@ class CliBaseline(unittest.TestCase):
     def test_codigos_de_help_no_cambian(self):
         for comando, esperado in sorted(self.linea.items()):
             with self.subTest(comando=comando):
-                if comando == "install":
-                    argv = [sys.executable, "scripts/install.py", "--help"]
-                else:
-                    argv = [sys.executable, "scripts/relay.py", comando, "--help"]
+                # ESTRUCTURA-ENTRADA-UNICA: también `install` entra por relay.
+                argv = [sys.executable, "scripts/relay.py", comando, "--help"]
                 self.assertEqual(_codigo(argv, self.entorno), esperado, " ".join(argv))
 
 

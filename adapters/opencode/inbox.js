@@ -1,5 +1,5 @@
 // opencode (v2) plugin: every PM turn starts with its own unread messages from inbox/.
-// Install: scripts/install.py creates an entrypoint; this implementation stays in the skill.
+// Install: `relay install` creates an entrypoint; this implementation stays in the skill.
 //
 // It appends `relay inbox pending --titulo <título> --sesion <id>` to the user's message right
 // before the model call. Python resuelve la identidad en buzon_propio(): AGENT_RELAY_BUZON,

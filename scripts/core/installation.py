@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from core import paths as _paths
-from core.layout import ENTRADAS
+from core.layout import ENTRADAS, MODULES as _MODULES
 from core.config import modo_relay
 
 PUNTERO = "Ver .agent-relay/README.md (agent-relay: skill, registro, ORG y FLUJO).\n"
@@ -100,10 +100,20 @@ def modo_auto_hospedado(project) -> bool:
     return False
 
 
+def ruta_fuente(name: str) -> str:
+    """Ruta relativa al repo de la fuente real de una entrada (`inbox` → scripts/messaging/mailbox.py).
+
+    ESTRUCTURA-ENTRADA-UNICA: sin puentes en la raíz de scripts/, la fuente vive en
+    su paquete según `core.layout`.
+    """
+    destino = _MODULES.get(name)
+    return f"scripts/{destino[0]}/{destino[1]}.py" if destino else f"scripts/{name}.py"
+
+
 def contenido_fuente(name: str) -> str | None:
-    """Fuente versionada de la skill instalada para scripts/{name}.py, o None."""
+    """Fuente versionada de la skill instalada para la entrada `name`, o None."""
     try:
-        return (skill_dir() / "scripts" / f"{name}.py").read_text(encoding="utf-8")
+        return (skill_dir() / ruta_fuente(name)).read_text(encoding="utf-8")
     except OSError:
         return None
 

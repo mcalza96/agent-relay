@@ -20,7 +20,7 @@ from worktree_fixture import lento
 from worktree import close as dw_cierre; from worktree import state as dw_nucleo
 import repo_base  # noqa: E402
 import cli.dev_worktree as dw
-import install
+from dist import install  # noqa: E402
 
 
 PEDIDO = "MAN-7--PM-falso--000001"

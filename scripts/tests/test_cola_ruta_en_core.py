@@ -69,7 +69,7 @@ class ColaRutaEnCore(unittest.TestCase):
         self.assertEqual(lanzar.TICK_LOCK, core.paths.TICK_LOCK)
 
     def test_lectores_de_ruta_no_importan_lanzar(self):
-        for nombre in (script("tick_plazo"), "archivar.py", "observe/observe.py",
+        for nombre in (script("tick_plazo"), script("archivar"), "observe/observe.py",
                        "observe/pulse.py", "sweep/watch.py"):
             with self.subTest(nombre=nombre):
                 self.assertFalse(_importa_qdir_de_lanzar(_arbol(SCRIPTS / nombre)))

@@ -17,7 +17,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # noqa: E402
-from worktree import approvals as aprobaciones; from dw import fila_merge as fila_merge; from worktree import register as registro; from worktree import review as revision  # noqa: E402
+from worktree import approvals as aprobaciones; from gate import merge_row as fila_merge; from worktree import register as registro; from worktree import review as revision  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import init_desde_plantilla, lento  # noqa: E402
 

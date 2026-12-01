@@ -178,7 +178,7 @@ and nearly all of them were status echoes (D-282).
    caso: sin identidad conocida, con el buzón al día o con un buzón que no existe, no imprime
    nada. Los buzones ajenos atrasados ya los vigilan `wake.py` y el barrido con avisos
    dirigidos al PO; el aviso general sobra.
-   - **opencode:** run `python3 <skill>/scripts/install.py <project>`. This writes minimal plugin and Python entrypoints, never copies implementations. They load `~/.agents/skills/scrum-kanban-agents` (or `SCRUM_SKILL`). Keep one skill installation; other agent directories link to it. Use `--replace` only after comparing old copies; use `--check` as the regression gate. Management repositories hold tickets and evidence, not adapter copies.
+   - **opencode:** run `python3 <skill>/scripts/relay.py install <project>`. This writes minimal plugin and Python entrypoints, never copies implementations. They load `~/.agents/skills/scrum-kanban-agents` (or `SCRUM_SKILL`). Keep one skill installation; other agent directories link to it. Use `--replace` only after comparing old copies; use `--check` as the regression gate. Management repositories hold tickets and evidence, not adapter copies.
      It appends the line to the message right before the model call, passing the
      session title as `--titulo` and the session id as `--sesion`. En proyectos migrados,
      PO y PM reciben la línea solo en el ID registrado para ese buzón. Para migrar, consultar
@@ -218,7 +218,7 @@ human writes to it, so a message that unblocks it would wait for the human anywa
   `AGENT_RELAY_RELAY`, que el adapter escribe en el `.claude/settings.json` del proyecto; el plugin
   no arma rutas relativas. En `claude -p --resume` el plugin no abre turno (el driver ya lo hace):
   solo actúa cuando `isInteractive`.
-  - Instalación (decisión P1(a)): `python3 scripts/install.py <proyecto>` fusiona en su
+  - Instalación (decisión P1(a)): `python3 scripts/relay.py install <proyecto>` fusiona en su
     `.claude/settings.json` el marketplace `directory` (`agent-relay`), `enabledPlugins` y
     `env.AGENT_RELAY_RELAY`, sin tocar `~/.claude/settings.json`.
   - Respaldo (opción (b), solo si la aceptación única del marketplace bloquea):

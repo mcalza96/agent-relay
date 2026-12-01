@@ -137,7 +137,7 @@ class SuiteSinGestionRealTest(unittest.TestCase):
         entorno.pop("GESTION", None)
         codigo = (
             "import sys; sys.path.insert(0, %r); "
-            "import gestion; print(gestion.raiz_gestion(%r))"
+            "from core import config as gestion; print(gestion.raiz_gestion(%r))"
             % (str(HERE.parent.parent.parent), str(REPO))
         )
         corrida = self._corre(codigo, entorno)
@@ -169,7 +169,7 @@ class SuiteSinGestionRealTest(unittest.TestCase):
             entorno[gestion.TEST_GESTION_ENV] = str(aislada)
             codigo = (
                 "import sys; sys.path.insert(0, %r); "
-                "import gestion; print(gestion.raiz_gestion(%r))"
+                "from core import config as gestion; print(gestion.raiz_gestion(%r))"
                 % (str(HERE.parent.parent.parent), str(repo))
             )
             corrida = self._corre(codigo, entorno)

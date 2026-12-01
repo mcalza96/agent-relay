@@ -10,7 +10,7 @@ import contextlib
 import fcntl
 import fnmatch
 import core.config as _g
-from dw import evidencia as evidencia
+from worktree import evidence as evidencia
 from gate import gate_status as gate_estado
 from worktree import state as nucleo
 from worktree.transition import transicionar

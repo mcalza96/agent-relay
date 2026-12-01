@@ -111,7 +111,7 @@ class CorteBloqueableTest(unittest.TestCase):
     """El clasificador puro: qué se bloquea con sesión relevada y qué pasa."""
 
     BLOQUEA = [
-        "python3 scripts/inbox.py registrar /i PM-ejecutable --harness claude --sesion ses_X",
+        "python3 scripts/relay.py inbox registrar /i PM-ejecutable --harness claude --sesion ses_X",
         "python3 scripts/relay.py inbox registrar /i PM-ejecutable --harness claude --sesion ses_X",
         "inbox.py registrar /i PM-ejecutable --harness claude --sesion ses_X",
         "python3 adapters/opencode/wake.py --pm /i PM-ejecutable --adoptar ses_X --reemplazar ses_Y",
@@ -121,15 +121,15 @@ class CorteBloqueableTest(unittest.TestCase):
         "python3 adapters/opencode/wake.py --pm=PM-ejecutable --adoptar ses_X",
         "python3 scripts/dev_worktree.py cerrar /i --pedido X --integrado abc",
         "python3 scripts/dev_worktree.py descartar /i --pedido X --motivo y",
-        "python3 scripts/inbox.py send /i --to PO --from x hola",
+        "python3 scripts/relay.py inbox send /i --to PO --from x hola",
     ]
     PASA = [
         "python3 adapters/opencode/wake.py --pm /i",
         "python3 adapters/opencode/wake.py --pm /i PM-ejecutable",
         "python3 adapters/opencode/wake.py --pm /i PM-ejecutable --reemplazar ses_Y",
         "python3 scripts/dev_worktree.py cerrar /i --help",
-        "python3 scripts/inbox.py read /i PM-ejecutable",
-        "python3 scripts/inbox.py check /i",
+        "python3 scripts/relay.py inbox read /i PM-ejecutable",
+        "python3 scripts/relay.py inbox check /i",
     ]
 
     def _correr_hook(self, hook, casos):
@@ -204,12 +204,12 @@ class E5RegresionTest(unittest.TestCase):
                       "--pedido T-SESION --integrado abc123")
             descartar = (f"python3 scripts/dev_worktree.py descartar {inbox} "
                          "--pedido T-SESION --motivo x")
-            registrar = (f"python3 scripts/inbox.py registrar {inbox} PM-ejecutable "
+            registrar = (f"python3 scripts/relay.py inbox registrar {inbox} PM-ejecutable "
                          "--harness claude --sesion ses_OLD")
             adoptar = (f"python3 adapters/opencode/wake.py --pm {inbox} PM-ejecutable "
                        "--adoptar ses_OLD --reemplazar ses_NEW")
             estado = f"python3 adapters/opencode/wake.py --pm {inbox} PM-ejecutable"
-            read = f"python3 scripts/inbox.py read {inbox} PM-ejecutable"
+            read = f"python3 scripts/relay.py inbox read {inbox} PM-ejecutable"
             casos = [["shell", "ses_OLD", cerrar], ["shell", "ses_OLD", descartar],
                      ["shell", "ses_OLD", registrar], ["shell", "ses_OLD", adoptar],
                      ["shell", "ses_OLD", estado], ["shell", "ses_OLD", read],

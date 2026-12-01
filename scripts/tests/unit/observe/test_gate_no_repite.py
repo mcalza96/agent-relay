@@ -18,7 +18,7 @@ HERE = Path(__file__).resolve().parents[2]
 SCRIPTS = HERE.parent
 from gate import failures as fallos  # noqa: E402
 from gate import runner as dw_gate  # noqa: E402
-from dw import evidencia as evidencia; from gate import rerun as dw_repite  # noqa: E402
+from worktree import evidence as evidencia; from gate import rerun as dw_repite  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
 import observe.pulse as pulso  # noqa: E402
 

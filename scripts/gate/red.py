@@ -201,7 +201,7 @@ def sin_rojo_vigente(project: str, data: dict, main: str, head: str) -> str | No
     pr_head = data.get("pr_head")
     if not pr_head or (data.get("rojo") or {}).get("head") == pr_head:
         return None
-    from dw import fila_merge
+    from gate import merge_row as fila_merge
     try:
         if not fila_merge.misma_fusion(project, pr_head, head, main):
             return None

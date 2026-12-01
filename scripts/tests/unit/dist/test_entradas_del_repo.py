@@ -10,7 +10,7 @@ from pathlib import Path
 import sys
 import unittest
 
-import install
+import dist.install as install
 
 RAIZ = Path(__file__).resolve().parents[4]
 
@@ -24,7 +24,7 @@ class EntradasDelRepoTest(unittest.TestCase):
                 continue  # el repo no versiona esa entrada: no es salida que pueda quedar atrás
             if not install.entrada_vigente(relativa, ruta.read_text(encoding="utf-8"), contenido):
                 desfasadas.append(relativa)
-        self.assertEqual(desfasadas, [], "regenera con: python3 scripts/install.py --replace .")
+        self.assertEqual(desfasadas, [], "regenera con: python3 scripts/relay.py install --replace .")
 
 
 if __name__ == "__main__":

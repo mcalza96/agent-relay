@@ -146,7 +146,7 @@ class FocoUnaEntradaTest(unittest.TestCase):
         arbol = ast.parse(texto_focus)
         for nodo in ast.walk(arbol):
             if isinstance(nodo, ast.FunctionDef) and nodo.name == "hook":
-                hallados.append(f"scripts/focus.py:{nodo.lineno}: def hook()")
+                hallados.append(f"{script('focus')}:{nodo.lineno}: def hook()")
         self.assertEqual(hallados, [])
 
 

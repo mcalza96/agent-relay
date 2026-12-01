@@ -40,7 +40,7 @@ import arbol_real  # noqa: E402
 import cli.relay as relay  # noqa: E402
 from core import turn  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
 from core.bridge import destino_de, es_puente  # noqa: E402
-from core.paths import script  # noqa: E402 -- fuente real del módulo movido
+from core.paths import fuente, ruta_vieja, script  # noqa: E402 -- fuente real del módulo movido
 
 # Candado global: mira toda la suite o todo el árbol; el gate incremental lo corre siempre.
 CANDADO_GLOBAL = True
@@ -69,6 +69,37 @@ PUNTOS += sorted(str(p.relative_to(RAIZ)) for p in RAIZ.glob("templates/*.md"))
 # Invocación directa a un módulo (el primer token tras el intérprete nombra un
 # .py bajo scripts/). La entrada misma y el instalador quedan fuera.
 DIRECTA = re.compile(r"python3\s+(?!\S*relay\.py)(\S*scripts/\S+\.py)")
+
+# Enmienda de ESTRUCTURA-ENTRADA-UNICA: el grep de rutas literales no ve las
+# rutas armadas por partes. Solo cuentan las que parten de una raíz del repo:
+# un prefijo dinámico (la skill instalada) apunta a otro árbol, y su argv lo
+# resuelve #980, fuera de este pedido.
+RAICES = frozenset({"RAIZ", "SCRIPTS", "REPO"})
+
+
+def _py_armado(nodo: ast.Call) -> str | None:
+    """El `.py` de scripts/ al que apunta un `os.path.join` desde el repo."""
+    if not (isinstance(nodo.func, ast.Attribute) and nodo.func.attr == "join"):
+        return None
+    if not nodo.args:
+        return None
+    base = nodo.args[0]
+    if isinstance(base, ast.Name) and base.id in RAICES:
+        pass
+    elif (isinstance(base, ast.Call) and isinstance(base.func, ast.Name)
+          and base.func.id in ("str", "Path") and base.args
+          and isinstance(base.args[0], ast.Name) and base.args[0].id in RAICES):
+        pass
+    elif isinstance(base, ast.Constant) and base.value == ".":
+        pass
+    else:
+        return None
+    partes = [a.value for a in nodo.args
+              if isinstance(a, ast.Constant) and isinstance(a.value, str)]
+    if "scripts" not in partes:
+        return None
+    return next((p for p in partes[partes.index("scripts") + 1:]
+                 if p.endswith(".py")), None)
 
 
 def _declara_main(texto: str) -> bool:
@@ -99,9 +130,9 @@ def con_main_resuelto(path: Path) -> bool:
     return _declara_main(texto)
 
 
-def sale(*argv: str, timeout: int = 120) -> tuple:
+def sale(*argv: str, timeout: int = 120, entorno=None) -> tuple:
     r = subprocess.run([sys.executable, *argv], capture_output=True,
-                       text=True, timeout=timeout)
+                       text=True, timeout=timeout, env=entorno)
     return r.returncode, r.stdout, r.stderr
 
 
@@ -131,8 +162,13 @@ def llama_en_proceso(func, args, programa: str = "relay") -> tuple:
 
 
 def directo_en_proceso(mod: str) -> int:
-    """rc de mod.py --help en proceso (equivale al bloque __main__: M-229)."""
-    return llama_en_proceso(importlib.import_module(mod).main, ["--help"],
+    """rc de la fuente real de `mod` con --help (equivale a su __main__: M-229).
+
+    ESTRUCTURA-ENTRADA-UNICA: la raíz ya no tiene un `.py` por comando, así que
+    se importa el destino declarado en `core.layout`, nunca un archivo borrado.
+    """
+    nombre = turn._nombre_despacho(mod)
+    return llama_en_proceso(importlib.import_module(nombre).main, ["--help"],
                             programa=f"{mod}.py")[0]
 
 
@@ -204,6 +240,37 @@ class EntradaUnicaTest(unittest.TestCase):
                     restos.append(f"{relativo}:{i}: {m.group(1)}")
         self.assertEqual(restos, [], "invocación directa fuera de relay")
 
+    def test_rutas_armadas_por_partes_apuntan_a_py_existente(self):
+        # Enmienda del dueño: la ruta se arma por partes, así que el grep de
+        # rutas literales no la ve. Un join desde una raíz del repo no puede
+        # nombrar un .py que ya no está en scripts/.
+        fallos = []
+        for path in arbol_real.archivos("*.py"):
+            relativo = path.relative_to(RAIZ).as_posix()
+            if relativo.startswith(("scripts/tests/", "scripts/estructura/")):
+                continue  # fixtures sintéticos y manifiestos de movimientos
+            try:
+                arbol = ast.parse(path.read_text(encoding="utf-8"))
+            except (OSError, SyntaxError, ValueError):
+                continue
+            for nodo in ast.walk(arbol):
+                if not isinstance(nodo, ast.Call):
+                    continue
+                nombre = _py_armado(nodo)
+                if nombre and not (SCRIPTS / nombre).is_file():
+                    fallos.append(f"{relativo}:{nodo.lineno}: scripts/{nombre}")
+        self.assertEqual(fallos, [], "ruta armada por partes a .py inexistente")
+
+    def test_el_detector_ve_el_join_y_no_la_ruta_de_la_skill(self):
+        codigo = ('import os\nfrom core.paths import SCRIPTS\n'
+                  'os.path.join(str(SCRIPTS), "scripts", "no_existe.py")\n')
+        nodo = next(n for n in ast.walk(ast.parse(codigo))
+                    if isinstance(n, ast.Call))
+        self.assertEqual(_py_armado(nodo), "no_existe.py")
+        ajena = ast.parse('os.path.join(skill, "scripts", "proyectos.py")\n')
+        nodo = next(n for n in ast.walk(ajena) if isinstance(n, ast.Call))
+        self.assertIsNone(_py_armado(nodo))  # la skill instalada no es este repo
+
     def test_todo_main_invocable_por_relay_con_igual_salida(self):
         # --help llega al módulo tal cual (los argparse imprimen ayuda con 0;
         # los manuales su uso con 2): paridad exacta sin reescribir nada.
@@ -213,11 +280,12 @@ class EntradaUnicaTest(unittest.TestCase):
         # test_argumentos_llegan_al_modulo; la paridad que se candadea es la
         # delegación al main() del módulo, idéntica en ambos caminos.
         import sweep.skill_sync as skill_al_dia
-        mods = sorted(p.stem for p in arbol_real.archivos("scripts/*.py")
-                      if p.name != "relay.py" and con_main_resuelto(p))
+        mods = sorted(turn.modulos())
         self.assertIn("inbox", mods)
         original = skill_al_dia.verificar
         skill_al_dia.verificar = lambda *a, **k: None
+        registro = relay.exigir_registro
+        relay.exigir_registro = lambda *a, **k: None
         try:
             for mod in mods:
                 with self.subTest(modulo=mod):
@@ -227,6 +295,7 @@ class EntradaUnicaTest(unittest.TestCase):
                                      f"relay {mod} --help sale {por_relay}, directo {directo}")
         finally:
             skill_al_dia.verificar = original
+            relay.exigir_registro = registro
 
     def test_librerias_sin_main_no_expuestas(self):
         # En proceso vía la entrada real (relay.main): argparse rechaza el
@@ -259,14 +328,13 @@ class EntradaUnicaTest(unittest.TestCase):
         # M-229: dream pasaba sys.argv entero y 'relay dream <cmd>' imprimía
         # el uso. Todo módulo despachable por relay declara la convención en
         # su bloque __main__: main(sys.argv[1:]) o main().
-        mods = sorted(p.stem for p in arbol_real.archivos("scripts/*.py")
-                      if p.name != "relay.py" and con_main_resuelto(p))
-        self.assertIn("inbox", mods)
+        mods = sorted(turn.modulos())
+        self.assertIn("dream", mods)
         for mod in mods:
             with self.subTest(modulo=mod):
                 self.assertTrue(
-                    bloque_main_compatible(SCRIPTS / f"{mod}.py"),
-                    f"{mod}.py: su __main__ no llama main(sys.argv[1:]) ni main()")
+                    bloque_main_compatible(fuente(mod)),
+                    f"{mod}: su __main__ no llama main(sys.argv[1:]) ni main()")
 
     def test_argumentos_llegan_al_modulo(self):
         # M-229: 'invocable' solo probaba --help. Con un subcomando real los
@@ -277,12 +345,14 @@ class EntradaUnicaTest(unittest.TestCase):
         # proceso.
         with tempfile.TemporaryDirectory() as tmp:
             ausente = str(Path(tmp) / "no-existe")
-            # Ruta canónica: SCRIPTS / "observe" / "dream.py" (RETIRO.toml:1297).
-            # Se invoca como módulo: ejecutar el archivo hace que observe.py
-            # sombre al paquete observe y los imports relativos de dream fallen.
-            directo = sale("-m", "observe.dream", "umbrales", ausente)
+            # La fuente real ya no está en la raíz: se ejecuta como módulo con
+            # `scripts` en el path, igual que hace relay al importarla.
+            entorno = {**os.environ, "PYTHONPATH": str(SCRIPTS)}
+            modulo = fuente("dream").relative_to(SCRIPTS).with_suffix("")
+            directo = sale("-m", ".".join(modulo.parts), "umbrales", ausente,
+                           entorno=entorno)
             por_relay = sale(str(SCRIPTS / "cli/relay.py"), "dream", "umbrales",
-                             ausente)
+                             ausente, entorno=entorno)
         self.assertEqual(por_relay, directo, "salida relay dream umbrales")
 
     @lento('hereda salta_en_rapido de la clase; sin git ni subprocess reales')

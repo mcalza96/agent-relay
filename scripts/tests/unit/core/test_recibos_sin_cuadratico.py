@@ -21,7 +21,7 @@ import gate.queue as gate_cola  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
 from core import lecturas as indice  # noqa: E402
 from core import records  # noqa: E402
-from dw import estado  # noqa: E402
+from worktree import state_store  # noqa: E402
 
 
 class Base(unittest.TestCase):
@@ -94,23 +94,23 @@ class IndiceBaratoTest(Base):
     def test_recibo_reescrito_en_su_lugar_se_ve_en_la_segunda_llamada(self):
         self.recibo("p-uno", "lanzado")  # escritura en su lugar, sin os.replace
         entrada = {"id": "p-uno", "ticket": "T"}
-        self.assertEqual(estado.estado(str(self.root), entrada), "lanzado")
+        self.assertEqual(state_store.estado(str(self.root), entrada), "lanzado")
         self.recibo("p-uno", "delivered")  # cambia el mtime del recibo vivo
-        self.assertEqual(estado.estado(str(self.root), entrada), "entregado")
+        self.assertEqual(state_store.estado(str(self.root), entrada), "entregado")
 
     def test_recibo_reescrito_con_replace_se_ve_en_la_segunda_llamada(self):
         self.recibo("p-dos", "lanzado", reemplazar=True)
         entrada = {"id": "p-dos", "ticket": "T"}
-        self.assertEqual(estado.estado(str(self.root), entrada), "lanzado")
+        self.assertEqual(state_store.estado(str(self.root), entrada), "lanzado")
         self.recibo("p-dos", "delivered", reemplazar=True)
-        self.assertEqual(estado.estado(str(self.root), entrada), "entregado")
+        self.assertEqual(state_store.estado(str(self.root), entrada), "entregado")
 
     def test_recibo_que_pasa_al_archivo_cambia_la_firma(self):
         ruta = self.recibo("p-tres", "lanzado")
-        estado._recibos_de(str(self.root))
+        state_store._recibos_de(str(self.root))
         destino = self.cola / "archivo" / "2026-11" / ruta.name
         os.replace(ruta, destino)
-        indice_actual = estado._recibos_de(str(self.root))
+        indice_actual = state_store._recibos_de(str(self.root))
         self.assertEqual(indice_actual["p-tres"][1], str(destino))
         self.assertEqual(indice_actual["p-tres"][0]["status"], "lanzado")
 

@@ -18,7 +18,7 @@ import _junit_falso  # JUnit mínimo de los gates falsos (JUNIT-OBLIGATORIO)
 import gate.queue as gate_cola  # noqa: E402
 import cli.dev_worktree as dw
 import gate.queue as gate_cola
-import install
+from dist import install  # noqa: E402
 import messaging.mailbox as inbox
 import harness
 import worktree.pr_watch as pr_watch

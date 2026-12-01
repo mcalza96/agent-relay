@@ -16,7 +16,7 @@ import observe.pulse_roles as pulso_roles
 import core.records as registros
 import core.thresholds as umbrales
 from core import receipt_contract as contrato
-from dw import estado as estado_mod
+from worktree import state_store as estado_mod
 from core.paths import queue_dir  # COLA-RUTA-EN-CORE: la ruta de la cola es capa 0
 # --- Clasificación del gate (punto único; antes repartida en observa/dream) ---
 # Rojos reales: el gate falló de verdad. No cuentan `cache` (no corrió),

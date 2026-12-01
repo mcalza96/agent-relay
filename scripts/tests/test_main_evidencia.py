@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from dw import evidencia as evidencia; from gate import runner as gate; from worktree import state as nucleo  # noqa: E402
+from worktree import evidence as evidencia; from gate import runner as gate; from worktree import state as nucleo  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import init_desde_plantilla, lento  # noqa: E402
 

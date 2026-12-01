@@ -11,7 +11,7 @@ archivo = "adapters/gate/python_unittest.py"
 regla = "D5"
 motivo = "\"rojo\" es el modo de la cola elegido en el despacho del adapter, no el módulo dw.rojo; el alias no la toca"
 [[revisado]]
-archivo = "scripts/dw/evidencia.py"
+archivo = "scripts/worktree/evidence.py"
 regla = "D5"
 motivo = "\"rojo\" compara fila[\"resultado\"] en rojo_real y en el registro de revisión; es un estado, no el módulo dw.rojo"
 [[revisado]]

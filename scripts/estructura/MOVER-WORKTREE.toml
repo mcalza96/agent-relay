@@ -152,7 +152,7 @@ contexto = '"preview"'
 motivo = "tipo de recibo en mensajes y comparaciones; no depende del nombre del módulo"
 
 [[revisado]]
-archivo = "scripts/dw/estado.py"
+archivo = "scripts/worktree/state_store.py"
 regla = "D5"
 contexto = '"entrega"'
 motivo = "módulo no movido en esta PR (queda como puente); el dato de etapa sigue igual"

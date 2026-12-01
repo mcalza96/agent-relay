@@ -111,7 +111,7 @@ def transicionar(root: str, id: str, a: str | None = None, **datos):
         if not vigente:  # MIGRACIÓN (borrar 2026-12-31): materializa el vuelo
             cola = os.path.join(root, LANZAR_DIR, id + ".json")
             if any(os.path.exists(cola + s) for s in ("", ".claim", ".blocked", ".discarded")):
-                from dw import estado as _estado
+                from worktree import state_store as _estado
                 previo = _estado.estado(root, id)
                 permitido = a is None or TABLA.get(previo, {}).get(a, False) is not False
                 if permitido and previo in TABLA and previo not in _TERMINALES:

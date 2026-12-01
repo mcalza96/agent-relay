@@ -62,7 +62,7 @@ def devueltas(root: str, pr: int) -> list[str]:
 
 def faltantes(root: str, pr: int) -> list[str]:
     """Pedidos sin `ok` vigente: solo informa, `exigir` ya no la llama."""
-    from dw import fila_merge
+    from gate import merge_row as fila_merge
     sin_revision = []
     for pedido, datos in _recibos(root, pr):
         revision = datos.get("revision") or {}

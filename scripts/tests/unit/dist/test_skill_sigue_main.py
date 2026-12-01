@@ -25,7 +25,7 @@ from unittest.mock import patch
 import sweep.sweep as barrido  # noqa: E402
 import wakeup.wake as despertar  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
-import install  # noqa: E402
+from dist import install  # noqa: E402
 import wakeup.sessions as pm_sessions  # noqa: E402
 import sweep.skill_sync as skill_al_dia  # noqa: E402
 import sweep.watch as vigilar  # noqa: E402

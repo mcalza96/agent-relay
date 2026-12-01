@@ -16,7 +16,7 @@ import core.roles as roles
 import messaging.routing as ruteo
 import tomllib
 
-from dw import fila_merge
+from gate import merge_row as fila_merge
 
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 # `preview: si` en la cabecera del ticket (con o sin negrita), única forma de
@@ -245,7 +245,7 @@ def reencolar_espera(gestion: str, *, main_sha: str | None = None) -> list:
     una sola vez por sha (la fila deja de estar en `espera`).
     """
     import time
-    from dw import evidencia as evidencia; from gate import runner as dw_gate; from worktree import state as nucleo
+    from worktree import evidence as evidencia; from gate import runner as dw_gate; from worktree import state as nucleo
     import gate.queue as gate_cola
     def cambio(pedidos):
         ids = []

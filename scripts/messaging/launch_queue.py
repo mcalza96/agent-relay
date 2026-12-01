@@ -79,11 +79,11 @@ def pedido_abierto(root: str, ticket: str, *, retry: bool = False,
     """Id del primer pedido abierto de `ticket` (chokepoint); lo decide el motor.
 
     La cola sigue siendo del writer de `inbox`; el estado de cada candidato lo
-    deriva `dw.estado`, igual que los otros lectores. `--retry` ignora un recibo
+    deriva `worktree.state_store`, igual que los otros lectores. `--retry` ignora un recibo
     no final y un `.json.blocked` (el predecesor ya se quitó), pero un `.json` o
     `.json.claim` vivo sigue frenando. `registros` es la lectura ya hecha del log.
     """
-    from dw import estado as motor  # perezoso: dw.estado no importa inbox al cargar
+    from worktree import state_store as motor  # perezoso: worktree.state_store no importa inbox al cargar
     qdir = queue_dir(root)
     # RETRY-BLOQUEADO: el sufijo se filtra antes de derivar; el motor no necesita
     # una rama nueva en `estado`/`abierto` para distinguir por qué se reintentó.

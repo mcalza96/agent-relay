@@ -20,7 +20,7 @@ import messaging.mailbox as inbox  # noqa: E402
 import worktree.engine as motor  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 import board.status as status  # noqa: E402
-from worktree import approvals as aprobaciones; from dw import fila_merge as fila_merge; from worktree import engine_register as motor_registrar; from worktree import register as registro; from gate import red as rojo  # noqa: E402
+from worktree import approvals as aprobaciones; from gate import merge_row as fila_merge; from worktree import engine_register as motor_registrar; from worktree import register as registro; from gate import red as rojo  # noqa: E402
 from worktree import state as nucleo  # noqa: E402
 from unit.cli.test_motor_pr_por_pedido import _MotorFixture  # noqa: E402
 from unit.worktree.test_motor_registrar import PID  # noqa: E402
