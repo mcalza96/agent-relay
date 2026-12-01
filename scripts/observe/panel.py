@@ -88,6 +88,21 @@ def _fijar_reloj(estado, ahora) -> None:
     estado.hoy_ts = momento.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     estado.un_hora_ts = (momento - datetime.timedelta(hours=1)).timestamp()
 
+def _ahora_en_vivo(foto: dict, gestion: str) -> None:
+    """Mide vivos, suites y carga al pintar; el registro es solo respaldo."""
+    actual = foto["ahora"]["carga"]
+    root = os.path.join(gestion, "inbox")
+    medido = carga.maquina()
+    if medido.get("carga_1m") is not None:
+        actual["carga_1m"] = medido["carga_1m"]
+        actual.pop("hora", None)   # sin medición válida no hay marca de historia
+    vivos, turnos = carga.devs(root), carga.suites(root)
+    if vivos is not None:
+        actual["devs"] = vivos
+    if turnos is not None:
+        actual["suites"] = turnos
+
+
 class Panel:
     """Estado del refresco: un `Pulso`, un contador de bytes y su CPU."""
 
@@ -114,7 +129,7 @@ class Panel:
         razones = self.estado.razones(foto)
         if razones: foto["razones"] = razones
         # La carga de ahora se mide al mostrar, nunca se lee del registro.
-        foto["ahora"]["carga"]["en_vivo"] = carga.maquina()
+        _ahora_en_vivo(foto, self.gestion)
         cpu = round(_cpu_ms() - cpu_antes, 3)
         self.factor = pulso.factor_de_tope(foto)   # tope relativo: intervalo x2
         if self.medir: pulso.anotar_pintada(self.gestion, t0)
@@ -677,18 +692,6 @@ def _bloque_roles(foto: dict, ancho: int, modo=None, seleccion=0,
         lineas += [_cortar(x, ancho, modo=modo) for x in estilo.tabla(cols, tabla_filas, ancho, separador=" ", modo=modo)]
     return lineas
 
-def _bloque_lineas(foto, ancho, modo=None) -> list[str]:
-    filas = (foto.get("lineas") or {}).get("hoy") or []
-    if not filas: return []
-    cols = (("PM", 13, "<"), ("desp.", 7, ">"), ("lanz", 5, ">"), ("relanz", 6, ">"),
-            ("merges", 6, ">"), ("tok devs", 9, ">"), ("tok/merge", 10, ">"), ("tok PM", 7, ">"))
-    tabla = [{"PM": _nombre(f["pm"], ancho), "desp.": _dur(f["desp"]), "lanz": _dato(f["lanz"]),
-              "relanz": _dato(f["relanz"]), "merges": _dato(f["merges"]), "tok devs": _dato(f["tok_devs"], ciego="—"),
-              "tok/merge": _dato(f["tok_por_merge"], ciego="—"), "tok PM": "ciego" if f["tok_pm"] is None else _dato(f["tok_pm"])} for f in filas]
-    return [_cortar(x, ancho, modo=modo) for x in ["", estilo.pintar(
-        "LÍNEAS hoy · devs de cada PM", color=estilo.ACENTO, negrita=True, modo=modo)]
-        + estilo.tabla(cols, tabla, ancho, separador=" ", modo=modo)]
-
 def render_global(foto: dict, ancho: int = 120, modo=None, *, seleccion=0,
                   abierta=None) -> str:
     """Pestaña Global: MAQUINA en tabla, PROYECTOS y ROLES compactos."""
@@ -697,7 +700,7 @@ def render_global(foto: dict, ancho: int = 120, modo=None, *, seleccion=0,
          for x in _bloque_maquina_tabla(foto.get("maquina"), ancho, modo,
                                         gates=foto.get("gates"))
          + _bloque_proyectos(foto.get("proyectos", []), ancho, modo, seleccion, abierta)] +
-        _bloque_roles(foto, ancho, modo, seleccion, abierta) + _bloque_lineas(foto, ancho, modo)).rstrip()
+        _bloque_roles(foto, ancho, modo, seleccion, abierta)).rstrip()
 
 def _barra_pestanas(nombres: list[str], activa: int, ancho: int, modo=None) -> str:
     partes = []

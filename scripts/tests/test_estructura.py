@@ -70,6 +70,7 @@ INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                     ("worktree", "branch_guard"),  # WORKTREE-RAMA-AJENA: guarda nueva (M-2124)
                     ("worktree", "prune_orphans"),  # WORKTREE-RAMA-AJENA: mantención (M-2124)
                    ("worktree", "prefirma"),  # PREFIRMA-MECANICA: módulo nuevo
+                   ("worktree", "early_rules"),  # REGLAS-EN-ENTREGAR: módulo nuevo (inglés)
                    ("core", "turn"), ("core", "installation"),
                    ("core", "sweep_primitives"),  # CORTE-CAPAS-FONDO R3: primitivas sin estado
                    ("core", "session_archive")})  # R3: archivero de capa 0

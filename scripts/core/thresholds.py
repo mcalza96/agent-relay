@@ -97,6 +97,13 @@ drenador_espera_max_s = 1.0
 # es la forma del registro, no un umbral que un proyecto pueda sobrescribir.
 libro_gate_avisos_k = 20
 
+# PANEL-TOKENS (dueño 2026-12-01): cadencia del muestreo de tokens de PO/PM.
+# Lo dispara el despertar del rol (M-2666); sin tope golpearía el puerto en
+# cada mensaje, con el subprocess de hasta 30 s de #940.
+# Fuera de POR_DEFECTO por el mismo candado que `reposo_cache_s`: es un tope de
+# máquina, no un umbral que un proyecto pueda sobrescribir.
+tokens_muestreo_cada_s = 600
+
 # Los lectores externos al puerto aún piden la clave con prefijo de harness;
 # una regla comun resuelve por sufijo, sin que el nucleo nombre a ninguno.
 class _Umbrales(dict):
@@ -135,6 +142,8 @@ POR_DEFECTO: dict[str, float] = _Umbrales({
     "gracia_cierre_min": 30,
     # Tope del gate de dev_worktree (antes TOPE_GATE en ese archivo).
     "gate_tope_s": 900,
+    # REGLAS-EN-ENTREGAR: tope para prefirma y gate_reglas en sincronia.
+    "reglas_entrega_s": 120,
     # UN-AVISO-POR-ESTADO: ventana corta para juntar avisos de máquina sobre
     # el mismo ticket en un solo mensaje y despertar. Vive aquí, con los
     # relojes, no como tope escrito en `messaging/routing.py`.

@@ -10,6 +10,8 @@ from dw import gate as _gate
 from dw import evidencia as _evidencia
 from dw import contrato as _contrato
 from worktree import batch as _lote  # LOTE-CHICOS: la decisión al entregar vive en el módulo de lotes
+from worktree import early_rules as _tempranas
+from worktree import lines as _lineas
 from dw.frontera_pr import _conciliar_frontera
 from dw.nucleo import CAMPOS_MARKER, DECISIONES, FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _location, _main_fresco, _reporte, _retirar_worktree, _seccion, _validar_blobs, clase_del_pedido, git, line, metadata, receipt, refmain
 from dw.transicion import transicionar
@@ -350,6 +352,7 @@ def deliver(root: str, request_id: str, commit: str, cwd: str, *, regate: str | 
     old = _recibo_previo(root, request_id, sha)
     if old is not None:
         return old  # reentrega idempotente: sin gate
+    _tempranas.exigir(entry, sha)
     tree = git(entry["project"], "rev-parse", f"{sha}^{{tree}}")
     v = None if regate else _evidencia.evidencia_verde(entry["project"], tree)
     marca = not regate and _gate._verdes(entry["project"], tree)
@@ -366,25 +369,6 @@ def deliver(root: str, request_id: str, commit: str, cwd: str, *, regate: str | 
         gate_base=_gate._destino_entrega(root, entry), root=root, request_id=request_id, regate=regate)
     return {"id": request_id, "status": "gate-encolado", "sha": sha, "gate_pedido": pedido["id"],
             "siguiente": "avisa a tu PM y termina; el veredicto del gate le llega al PM"}
-
-
-def _sin_vivos(root: str, entry: dict, resultado: dict) -> dict:
-    """LINEA-HUERFANA: retira la línea al quedar sin pedidos vivos ni PR abierta."""
-    nombre = entry.get("linea")
-    if not nombre:
-        return resultado
-    from dw import lineas
-    import inbox, pr_watch
-    try:
-        abierta = inbox._linea_activa(json.loads(lineas._line_path(root, nombre).read_text()))
-    except (OSError, ValueError):
-        abierta = False
-    vivos = pr_watch.pedidos_vivos_por_linea(root).get(nombre)
-    pr = lineas._pr_abierta_de_linea(root, nombre)
-    if (abierta and not vivos
-            and (pr is None or lineas._pr_sigue_abierta(entry["project"], pr) is False)):
-        lineas.discard_line(root, nombre, "sin pedidos vivos")
-    return resultado
 
 
 def abort(root: str, request_id: str, motivo: str, db_path: str) -> dict:
@@ -416,4 +400,4 @@ def abort(root: str, request_id: str, motivo: str, db_path: str) -> dict:
         resultado = {"id": request_id, "status": "abortado", "motivo": motivo.strip(),
                      "fecha": datetime.now().astimezone().isoformat(timespec="seconds"),
                      "directory": directory, "branch": entry["branch"]}
-    return _sin_vivos(root, entry, resultado)
+    return _lineas.retirar_si_huerfana(root, entry, resultado)

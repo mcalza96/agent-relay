@@ -875,7 +875,7 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str, detener: bo
     """
     import inbox
     from datetime import datetime
-    from dw.entrega import _sin_vivos
+    from worktree.lines import retirar_si_huerfana as _sin_vivos
     if not motivo or not motivo.strip():
         raise ValueError("descartar exige --motivo no vacío")
     gate_cola.retirar_pedido(os.path.dirname(os.path.abspath(root)), root, request_id)
