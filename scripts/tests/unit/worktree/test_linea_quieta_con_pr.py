@@ -45,6 +45,11 @@ class LineaQuietaConPrTest(unittest.TestCase):
         (self.root / ".lanzar" / (PEDIDO + ".delivery")).write_text(json.dumps({
             "id": PEDIDO, "linea": "frontera-token", "status": "delivered",
             "linea_integrada": "e" * 40, "commit": "b" * 40}), encoding="utf-8")
+        # El movimiento se mide con el mtime del recibo: se fija al mismo reloj que HOY,
+        # o el test depende de la hora real (rojo desde el 2026-12-01 11:00).
+        quieto = (HOY - datetime.timedelta(minutes=61)).timestamp()
+        for ruta in (self.root / ".lanzar").iterdir():
+            os.utime(ruta, (quieto, quieto))
 
     def hace(self, minutos):
         return (HOY - datetime.timedelta(minutes=minutos)).strftime(inbox.FMT)
