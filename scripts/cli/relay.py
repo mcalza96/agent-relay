@@ -20,7 +20,7 @@ MIN_PYTHON = (3, 10)
 # su propio argparse, así que sus opciones llegan sin que este archivo las nombre.
 PROPIOS = ("init", "ancla", "generar", "registrar", "quien",
            "verificar", "registro", "gate", "fusionar-registro",
-           "metricas")  # METRICAS-SINCERAS: observe/metricas.py está en subpaquete
+           "metricas", "hotspots")  # TOPES-POR-COHESION: informe a demanda
 
 # `.agent-relay/` se GENERA desde lo versionado: config vigente (contrato.leer)
 # y roles. Tres archivos versionados, sin datos privados y con hash reproducible.
@@ -504,6 +504,16 @@ def cmd_metricas(args) -> int:
     return metricas.main(args.resto)
 
 
+def cmd_hotspots(args) -> int:
+    """TOPES-POR-COHESION: tamaño x churn x componentes, a demanda y sin reloj propio."""
+    import frontera
+    raiz = Path(args.proyecto or os.getcwd()).resolve()
+    print("archivo\tlineas\tchurn\tcomponentes\tticket")
+    for ruta, lineas, churn, componentes, ticket in frontera.hotspots(raiz, dias=args.dias):
+        print(f"{ruta}\t{lineas}\t{churn}\t{componentes}\t{ticket}")
+    return 0
+
+
 def cmd_fusionar_registro(args) -> int:
     """DRIVER-REGISTRO: `%O %A %B %P` de git; solo lee esos tres archivos.
 
@@ -580,6 +590,11 @@ def build_parser(mods=None):
     p.add_argument("resto", nargs=argparse.REMAINDER,
                    help="argumentos tal cual para observe/metricas.py")
     p.set_defaults(func=cmd_metricas)
+    p = sub.add_parser("hotspots", help="hotspots tamaño × churn × componentes (solo lectura)")
+    p.add_argument("--dias", type=int, default=14, help="ventana de churn (por defecto, 14)")
+    p.add_argument("proyecto", nargs="?", default=None,
+                   help="raíz del proyecto (por defecto, el directorio actual)")
+    p.set_defaults(func=cmd_hotspots)
     p = sub.add_parser("fusionar-registro", help="merge driver de git: %%O %%A %%B %%P")
     p.add_argument("base", help="%%O: versión base del registro")
     p.add_argument("ours", help="%%A: versión nuestra (se sobrescribe con la fusión)")

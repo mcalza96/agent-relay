@@ -44,8 +44,7 @@ from launcher import reservas  # noqa: E402  (LANZADOR-SIN-INCIERTO: política d
 from tick_plazo import _json_acotado  # noqa: E402,F401  (lo usa el adapter vía núcleo)
 from dw.transicion import transicionar  # noqa: E402
 from dw import abrir_pr  # noqa: E402  # RETRY-MISMA-PR: rama de la PR en el lanzamiento
-from dw import nucleo  # noqa: E402  # CORTE-CAPAS-ENTRADAS: primitivas antes en dev_worktree
-from dw import entrega  # noqa: E402  # ídem: prepare
+from dw import nucleo, entrega  # noqa: E402  # CORTE-CAPAS-ENTRADAS: primitivas antes en dev_worktree; ídem: prepare
 from core.paths import TICK_LOCK, queue_dir as qdir_of  # noqa: E402 (COLA-RUTA-EN-CORE)
 # CORTE-CAPAS-CORE: recorte y topes bajaron a capa 0; mismo objeto, sin copia.
 from consumidor import (TICK_LOG_MAX_LINES, _TICK_LOG_TRIM_BYTES,
