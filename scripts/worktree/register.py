@@ -11,7 +11,7 @@ from dw.congela import _congelado
 from dw.frontera_pr import _exigir_frontera, _frontera_en  # re-export: el módulo de cierre lo importa de aquí
 from dw.gate import _previa_fusion, _rojo_sin_fix, _traer_revision
 from dw.rojo import sin_rojo_vigente
-from dw.lineas import _line_requests
+from dw.lineas import line_requests
 from dw.nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _seccion, es_de_adapter, git, line, receipt, recibos as leer_recibos
 from dw.transicion import transicionar
 from core.records import pedidos_de_pr  # CORTE-CAPAS-MAILBOX: capa 0
@@ -98,7 +98,7 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     if entry.get("linea"):
         # T-CONGELA (E4: anuncio parcial con 4 tickets en la línea): el aviso
         # lista TODOS los pedidos de la línea, no solo el que registra.
-        pedidos = sorted(d["id"] for d in _line_requests(root, entry["linea"]) if d.get("id"))
+        pedidos = sorted(d["id"] for d in line_requests(root, entry["linea"]) if d.get("id"))
         alcance = f"(pedidos {', '.join(pedidos)})" if pedidos else f"(pedido {entry['id']},)"
     else:
         alcance = f"(pedido {entry['id']},)"
@@ -300,6 +300,10 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
         _exigir_linea_solo_codigo(root, entry["linea"])
     path = receipt(root, request_id)
     data = json.loads(path.read_text())
+    # LOTE-CHICOS: una PR de lote no se registra antes de que el barrido vea
+    # 5 pedidos, 300 líneas, 45 min o el pedido del PM; la reintenta el barrido.
+    from worktree import batch as _lote  # tardío: batch importa registro bajo demanda
+    _lote.exigir_listo(root, entry, data.get("linea") or entry.get("linea") or "")
     ajenos = [i for i in _pedidos_de_pr(root, pr) if i != request_id
               and (entry.get("linea") is None or _entry(root, i).get("linea") != entry.get("linea"))]
     if ajenos:

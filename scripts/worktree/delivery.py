@@ -8,6 +8,7 @@ import sys
 from dw import gate as _gate
 from dw import evidencia as _evidencia
 from dw import contrato as _contrato
+from worktree import batch as _lote  # LOTE-CHICOS: la decisión al entregar vive en el módulo de lotes
 from dw.frontera_pr import _conciliar_frontera
 from dw.nucleo import CAMPOS_MARKER, DECISIONES, FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _location, _main_fresco, _reporte, _retirar_worktree, _seccion, _validar_blobs, clase_del_pedido, git, line, metadata, receipt, refmain
 from dw.transicion import transicionar
@@ -324,6 +325,7 @@ def completar(root: str, request_id: str, sha: str) -> dict:
     import inbox
     entry = pedido_vivo(root, request_id)
     sha = _commit(entry["project"], sha)
+    decision = _lote.al_entregar(root, entry, sha)  # ANTES del candado: open_line lo toma
     with inbox.launch_lock(root):
         if git(entry["directory"], "rev-parse", "HEAD") != sha or sha == entry["base"]:
             raise ValueError("el HEAD cambió durante el gate; repite la entrega")
@@ -332,9 +334,7 @@ def completar(root: str, request_id: str, sha: str) -> dict:
         if old is not None:
             return old
         data = {key: entry[key] for key in ("id", "project", "branch", "base", "gestion", "directory", "session")}
-        data.update(commit=sha)
-        if entry.get("linea"):
-            data["linea"] = entry["linea"]
+        data.update(commit=sha, **_lote.campos(entry, decision))
     # TRANSICION-UNICA: el único escritor toma el candado, relee y valida.
     campos = {k: v for k, v in data.items() if k != "id"}
     foto = json.loads(r.read_text()) if (r := receipt(root, request_id)).exists() else None  # se completa el de lanzar

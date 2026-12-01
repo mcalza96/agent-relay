@@ -80,7 +80,7 @@ def _en_gracia(data: dict) -> bool:
 
 def _punta_de_linea(root: str, nombre: str, id: str) -> bool:
     """Con PR en la línea, solo el recibo que trae el `pr_head` cierra la línea."""
-    for dato in lineas._line_requests(root, nombre):
+    for dato in lineas.line_requests(root, nombre):
         if dato.get("pr_head"):
             return dato.get("id") == id
     return True
