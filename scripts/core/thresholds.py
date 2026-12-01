@@ -191,6 +191,10 @@ POR_DEFECTO: dict[str, float] = _Umbrales({
     # COMPACTAR-PM-ANTES (dueño 2026-11-27): contexto a partir del cual el
     # despertar pide compactar el buzón de gestión antes de entregar el aviso.
     "pm_compactar_tokens": 120_000,
+    # PM-SESION-ROTA (M-2330): contexto acumulado a partir del cual se renueva
+    # la sesión de un PM. Vive aquí para que el validador de [topes] acepte
+    # la clave del proyecto; el valor efectivo lo fija .agent-relay/proyecto.toml.
+    "pm_rotar_tokens": 150_000_000,
     # ASISTENTE-DUENO (dueño 2026-11-23): `check` avisa al asistente cuando un
     # [al-dueño] lleva más de esto sin un [decisión-dueño] que cite su M-NNN.
     "al_dueno_min": 10,

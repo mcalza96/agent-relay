@@ -35,6 +35,7 @@ barrido_intervalo_s = 120
 kick_intervalo_s = 300
 vigia_intervalo_s = 5  # dueño 2026-11-30: con #909 cada muestra cuesta ~0,5 s
 frontera_lineas = 926  # tope del registro; antes literal en test_merge_candados_reintento
+pm_rotar_tokens = 150000000  # PM-SESION-ROTA (M-2330): antes literal en sessions.py
 
 # TOPES-POR-COHESION fase 2: R5 cuenta código, no saltos. El núcleo no nombra
 # lenguaje: solo lee el marcador que cada extensión declara aquí.

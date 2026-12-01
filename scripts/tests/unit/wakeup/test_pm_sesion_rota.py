@@ -52,6 +52,7 @@ class Puerto:
         self.estado_ = "inactiva"
         self.ocupada_ = False
         self.enviados = []
+        self.renovaciones = []
 
     def estado(self, sid):
         return {"estado": self.estado_}
@@ -76,6 +77,17 @@ class Puerto:
     def enviar(self, sid, texto):
         self.enviados.append((sid, str(texto)))
         return True
+
+    def renovar(self, root, pm, actual, *, repo=None):
+        """Doble del puerto: relevo y stdout con el id nuevo al final (M-2330)."""
+        self.renovaciones.append((root, pm, actual, repo))
+        with closing(sqlite3.connect(self.db_path)) as db, db:
+            nueva = pm_sessions.configure(
+                db, root, pm, replace=actual,
+                create=lambda sid, title: self.crear_sesion(sid, title, self.app),
+                candidates=lambda *_: [s["id"] for s in self.sesiones(root)],
+                busy=lambda *_: self.ocupada_)
+        return f"relevo {pm} {actual} -> {nueva}".splitlines()[-1].split()[-1]
 
 
 class Base(unittest.TestCase):
@@ -107,13 +119,14 @@ class Base(unittest.TestCase):
                        (VIEJA, "PM-tests", self.app))
         self.puerto = Puerto(self.app, self.db_path)
         self.registro({})
-        # La vía de producción es la CLI pública del adapter; en el candado se
-        # sustituye solo ese paso, dejando la decisión y el relevo reales.
-        if hasattr(observa_devs, "_rotar_si_corresponde"):
-            parche = mock.patch.object(observa_devs, "_rotar_si_corresponde",
-                                       side_effect=self.rotar)
-            parche.start()
-            self.addCleanup(parche.stop)
+        # El repo principal sale del registro de proyectos; la vía de producción
+        # no se parchea: el relevo lo ejecuta el método público del puerto.
+        import proyectos
+        lista = mock.patch.object(
+            proyectos, "lista",
+            return_value=[{"repo": self.app, "gestion": self.gestion}])
+        lista.start()
+        self.addCleanup(lista.stop)
 
     def registro(self, entries):
         entries = {"PM-tests": {"harness": "doble", "id": VIEJA}, **entries}
@@ -132,19 +145,6 @@ class Base(unittest.TestCase):
         return observa_devs.muestrear_tokens(
             self.gestion, ahora=ahora or AHORA,
             crear_lector=lambda nombre, root: self.puerto)
-
-    def rotar(self, root, buzon, sid, cache, lector):
-        return pm_sessions.rotar_sobre_tope(
-            root, buzon, sid, cache, puerto=lector,
-            renovar=self.renovar, despertar=self.despertar)
-
-    def renovar(self, root, pm, actual):
-        with closing(sqlite3.connect(self.db_path)) as db, db:
-            return pm_sessions.configure(
-                db, root, pm, replace=actual,
-                create=lambda sid, title: self.puerto.crear_sesion(sid, title, self.app),
-                candidates=lambda *_: [s["id"] for s in self.puerto.sesiones(root)],
-                busy=lambda *_: self.puerto.ocupada_)
 
     def despertar(self, root, pm):
         despertar.despertar(root, pm, crear=lambda *_: self.puerto)
@@ -189,6 +189,9 @@ class SobreTopeIdleTest(Base):
                         "la muestra sobre el tope debe marcarse para rotar")
         nueva = self.corrige_id()
         self.assertNotEqual(nueva, VIEJA, "una sesión sobre el tope e idle debe rotar")
+        self.assertEqual(self.puerto.renovaciones,
+                         [(self.root, "PM-tests", VIEJA, self.app)],
+                         "el relevo pasa por el método público del puerto")
         relevos = [w for w in self.wakes() if " relevo " in w]
         eventos = [w for w in self.wakes() if " pm-rotado " in w]
         self.assertEqual(len(relevos), 1, self.wakes())
@@ -219,6 +222,7 @@ class SinRotacionTest(Base):
         self.assertTrue(any(f.get("rotar") is True for f in filas),
                         "sobre el tope se marca aunque no se pueda rotar")
         self.assertEqual(self.corrige_id(), VIEJA)
+        self.assertEqual(self.puerto.renovaciones, [], "ocupada no llama al puerto")
         self.assertEqual(self.estado_muestras()[VIEJA]["rotar"], CACHE_ALTA)
         self.assertFalse(any(" pm-rotado " in w for w in self.wakes()), self.wakes())
 
@@ -258,7 +262,37 @@ class SinRotacionTest(Base):
         filas = self.muestrear()
         self.assertTrue(any(f.get("rotar") is True for f in filas))
         self.assertEqual(self.corrige_id(), VIEJA)
+        self.assertEqual(self.puerto.renovaciones, [], "sin idle no llama al puerto")
         self.assertFalse(any(" pm-rotado " in w for w in self.wakes()), self.wakes())
+
+
+class RenovarPuertoTest(unittest.TestCase):
+    """Vía de producción del puerto: CLI y último token de stdout (M-2330)."""
+
+    def test_ultimo_token_y_fallo_cerrado(self):
+        import harness as puerto
+
+        class PuertoRenovar(puerto.Harness):
+            __module__ = "puerto_opencode"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            adapters = os.path.join(tmp, "adapters")
+            os.makedirs(os.path.join(adapters, "opencode"))
+            with open(os.path.join(adapters, "opencode", "wake.py"), "w",
+                      encoding="utf-8") as f:
+                f.write("# CLI de prueba\n")
+            h = PuertoRenovar(os.path.join(tmp, "inbox"))
+            with mock.patch.object(puerto, "_dir_adapters", return_value=adapters), \
+                 mock.patch.object(puerto.subprocess, "run") as correr:
+                correr.return_value = mock.Mock(returncode=0,
+                                                stdout="aviso\nses_nueva-XX\n")
+                self.assertEqual(h.renovar("/inbox", "PM-tests", VIEJA, repo="/app"),
+                                 "ses_nueva-XX")
+                cmd = correr.call_args.args[0]
+                self.assertEqual(cmd[-1], VIEJA)
+                self.assertEqual(cmd[-2], "--reemplazar")
+                correr.return_value = mock.Mock(returncode=1, stdout="")
+                self.assertIsNone(h.renovar("/inbox", "PM-tests", VIEJA, repo="/app"))
 
 
 class NoAdministradaTest(Base):

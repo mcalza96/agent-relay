@@ -29,11 +29,6 @@ def _anotar_relevo(root: str, pm: str, old: str, new: str) -> None:
 
 REGISTRY = REGISTRO_SESIONES
 
-# PM-SESION-ROTA (M-2311): contexto acumulado a partir del cual se renueva la
-# sesión de un PM. 150 M según el ticket; sin entrada nueva en [topes] (el
-# validador de umbrales rechaza claves desconocidas). Inyectable en tests.
-TOPE_ROTAR_TOKENS = 150_000_000
-
 
 def _propio():
     """Harness declarado en la config, importado tarde para no cerrar ciclos."""
@@ -211,10 +206,10 @@ def rotar_sobre_tope(root, buzon, sid, cache, *, puerto, renovar,
     el id no se rota. Solo buzones gestionados que sean PM: nunca el PO ni una
     sesión interactiva. La sesión vieja queda en la base para trazabilidad.
 
-    `puerto` es el `Harness` público (`estado`, `sesiones`); `renovar` es la vía
-    pública que ejecuta el relevo (la CLI `--pm --reemplazar`, que ya invoca
-    `configure` con las dependencias del adapter) y devuelve el id nuevo.
-    `despertar` entrega el anclaje y los no leídos a la sesión nueva.
+    `puerto` es el `Harness` público (`estado`, `sesiones`); `renovar` es su
+    método público de relevo y devuelve el id nuevo. `tope` llega de `[topes]`
+    del proyecto (M-2330): sin umbral no se rota. `despertar` entrega el
+    anclaje y los no leídos a la sesión nueva.
     """
     import despertar_nucleo
     import inbox
@@ -224,7 +219,7 @@ def rotar_sobre_tope(root, buzon, sid, cache, *, puerto, renovar,
         return False
     if not isinstance(cache, int) or isinstance(cache, bool):
         return False
-    if cache <= (TOPE_ROTAR_TOKENS if tope is None else tope):
+    if not isinstance(tope, int) or isinstance(tope, bool) or cache <= tope:
         return False
     try:
         estado = puerto.estado(sid)
