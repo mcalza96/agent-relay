@@ -18,6 +18,7 @@ import drenaje_fondo, ruteo, skill_al_dia  # R3 (M-2281): acción directa; arist
 from gate import lanes
 from core import sweep_primitives as _fondo  # CORTE-CAPAS-FONDO R3: huerfano() es primitiva baja
 from messaging import vigil_alarms  # VIGIA-MECANICO: la lógica de avisos vive en messaging
+from worktree import approvals as _aprobaciones  # reintentos y avisos de infra (única política)
 import os
 import signal
 import subprocess
@@ -41,7 +42,6 @@ MENSAJE_DRENADOR = "la cola la drena el worker {pid}; se encola y listo"
 # Un solo tipo de cola por pedido: el merge pasa antes que la entrega.
 TIPOS = ("merge", "entrega")
 SIN_VEREDICTO = "sin veredicto"  # el hijo murió sin dejar veredicto: fallo de infraestructura
-REINTENTOS_MAX = 1  # un fallo de infraestructura se repite una vez dentro de la fila
 
 # Estados con trabajo pendiente o en curso; el resto es terminal.
 # VIVOS se reexporta desde core.records (CORTE-CAPAS-BOARD).
@@ -277,7 +277,8 @@ def reclamar_huerfanos(gestion: str) -> list:
     hechos = [(pid, "interrumpido") for pid in muertos]
     for p, estado, detalle in cosechados:  # fuera del bloqueo: _terminar lo toma
         _terminar(gestion, p["id"], estado, {"detalle": detalle} if detalle else None)
-        if p.get("root") and not p.get("cierre-pendiente"): _avisar(p["root"], p, estado, p.get("sha") or "")
+        if p.get("root") and not p.get("cierre-pendiente") and not _aprobaciones.sin_resultados(p, detalle):
+            _avisar(p["root"], p, estado, p.get("sha") or "")
         hechos.append((p["id"], estado))
     for pid in muertos:
         if not (original := next((p for p in _leer(gestion) if p.get("id") == pid), None)): continue
@@ -286,17 +287,7 @@ def reclamar_huerfanos(gestion: str) -> list:
     return hechos
 
 
-def _reintentar(gestion: str, pedido: dict) -> dict | None:
-    """Un `interrumpido` (worker muerto o hijo sin veredicto) vuelve a la fila una vez; agotado, None."""
-    if pedido.get("estado") != "interrumpido" or pedido.get("reintentos", 0) >= REINTENTOS_MAX: return None
-    with _bloqueo(gestion):
-        pedidos = _leer(gestion)
-        seq = max([p.get("seq", 0) for p in pedidos] + [0]) + 1
-        nuevo = {k: v for k, v in pedido.items() if k not in ("id", "seq", "estado", "inicio_ts", "inicio", "dueno", "drenador",
-                                                               "fin", "espera_s", "avisado_tope", "motivo", "detalle", "veredicto")}
-        nuevo.update(id=f"G-{seq}", seq=seq, estado="encolado", encolado_ts=time.time(), encolado=_ahora_iso(),
-                     reintentos=pedido.get("reintentos", 0) + 1, reencolado_de=pedido.get("id"), reencolado=True)
-        pedidos.append(nuevo); _escribir(gestion, pedidos); return dict(nuevo)
+_reintentar = _aprobaciones.reintentar  # un reintento por (pr, head, main), agotado sin bucle
 
 
 def concurrencia() -> int:
@@ -346,6 +337,8 @@ def reclamar_turno_con_salida(argv):
 def _avisar(root: str, pedido: dict, estado: str, sha: str,
             causa: str = "") -> str | None:
     """Un aviso por hecho y la vuelta al dev si el gate de entrega salió rojo."""
+    if estado == "interrumpido" and _aprobaciones.sin_resultados(pedido, causa):
+        return _aprobaciones.alarma_infra_interrumpida(root, pedido, causa)
     if estado != "ok" and pedido.get("tipo") == "entrega" and pedido.get("request_id"):
         try: transicionar(root, pedido["request_id"], "lanzado")
         except ValueError: pass  # recibo ajeno o ya materializado: no es este gate
@@ -389,6 +382,8 @@ def _ejecutar_entrega(pedido: dict) -> tuple:
     except dw_gate.TopeExcedido as exc:
         return "tope", str(exc)
     except ValueError as exc:
+        if _aprobaciones.sin_resultados(None, str(exc)):
+            return "interrumpido", f"{_aprobaciones.SIN_RESULTADOS}: {str(exc).strip()}"
         return "rojo", f"entrega rechazada: gate en rojo sobre {sha[:12]}; no se escribe el recibo. {exc}"
     dw_entrega.completar(pedido["root"], pedido["request_id"], sha)
     return "ok", ""
@@ -429,8 +424,11 @@ def ejecutar_merge(pedido: dict) -> tuple:
     try:
         res = continuar_merge(pedido)
     except (dw_gate.TopeExcedido, ValueError) as exc:
+        detalle = str(exc).strip().splitlines()[0] or "error"
+        if _aprobaciones.sin_resultados(None, str(exc)):
+            return "interrumpido", f"{_aprobaciones.SIN_RESULTADOS}: {detalle}"  # reintenta antes de avisar
         estado = "tope" if isinstance(exc, dw_gate.TopeExcedido) else "rojo"
-        detalle = str(exc).strip().splitlines()[0] or estado; pedido.update(estado=estado, detalle=detalle, _avisado=True)
+        pedido.update(estado=estado, detalle=detalle, _avisado=True)
         _avisar(pedido["root"], pedido, estado, pedido.get("head") or pedido.get("sha") or "", detalle)
     else:
         if isinstance(res, dict) and res.get("cierre-pendiente") and pedido.get("root"): nucleo.cerrar_pendiente_fila(os.path.dirname(pedido["root"]), pedido["id"], res["cierre-pendiente"])
