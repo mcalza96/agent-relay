@@ -45,7 +45,7 @@ def _registrada(root: str, linea: str, project: str):
 def _de_la_rama(project: str, branch: str):
     """((pr, sha) o None, pulls): la PR de esta rama y la consulta ya hecha."""
     url = git(project, "config", "--get", "remote.origin.url")
-    nombre, pulls = pr_watch._pulls(project, pr_watch.origin_name(url.strip()))
+    nombre, pulls = pr_watch.pulls(project, pr_watch.origin_name(url.strip()))
     for pr in pulls:
         head = pr.get("head") or {}
         if head.get("ref") == branch:

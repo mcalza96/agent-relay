@@ -8,7 +8,7 @@ reutiliza, no los duplica):
 - `.sesiones/metricas.jsonl`: `dream._leer_filas` + `dream._agregar`.
 - `inbox/.wakes.log`: registro `wakes` de `registros` (mismo formato).
 - `inbox/.bloqueos.log`: `firmas._linea_bloqueo`.
-- PR abiertos: `pr_watch._pulls` sobre `pr_watch.gh` (`gh` solo lectura).
+- PR abiertos: `pr_watch.pulls` sobre `pr_watch.gh` (`gh` solo lectura).
 
 Si una fuente falta, su seccion lo dice en vez de romperse. No escribe
 gestion ni inbox: la salida va a `--salida` (por defecto
@@ -146,7 +146,7 @@ def bloqueos(gestion: str, n: int = RECENTES) -> list[dict]:
 
 
 def prs_abiertos(repo: str) -> tuple[str, list[dict]]:
-    """PR abiertos contra main con el parser del flujo (`pr_watch._pulls`).
+    """PR abiertos contra main con el parser del flujo (`pr_watch.pulls`).
 
     Retorna (nombre_repo, prs). Sin origin o sin `gh` -> _Ausente.
     """
@@ -157,7 +157,7 @@ def prs_abiertos(repo: str) -> tuple[str, list[dict]]:
         raise _Ausente("repo local sin origin: no se consulta red")
     try:
         esperado = pr_watch.origin_name(proc.stdout.strip())
-        nombre, pulls = pr_watch._pulls(repo, esperado)
+        nombre, pulls = pr_watch.pulls(repo, esperado)
     except (ValueError, OSError) as exc:
         raise _Ausente(f"gh solo lectura fallo: {exc}")
     return nombre, [{

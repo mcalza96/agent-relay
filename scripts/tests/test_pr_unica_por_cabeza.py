@@ -264,16 +264,14 @@ class AperturaTest(Base):
     def test_una_sola_consulta_de_pulls_por_asegurar(self):
         self._recibo(B, commit=HEAD_B)
         vistos = []
-        real = getattr(pr_watch, "pulls", None)
-        if real is None:  # base anterior a los helpers públicos (rojo-sin-fix)
-            real = getattr(pr_watch, "_pulls")
+        real = getattr(pr_watch, "_pulls")
 
         def cuenta(*args):
             nombre, lista = real(*args)
             vistos.append(lista)
             return nombre, lista
 
-        with patch.object(pr_watch, "_pulls", side_effect=cuenta), \
+        with patch.object(pr_watch, "pulls", side_effect=cuenta, create=True), \
                 patch.object(abrir_pr, "exigir_unica", create=True) as exigida:
             abrir_pr.asegurar(self.root, B)
         self.assertEqual(len(vistos), 1)
