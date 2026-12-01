@@ -565,17 +565,38 @@ def _afectados(argv: list) -> int:
 
 
 
+def _reglas(argv: list) -> int:
+    """Solo `gate_siempre`: las reglas tempranas que `entregar` corre en sincronia."""
+    parser = argparse.ArgumentParser(prog="python_unittest reglas")
+    parser.add_argument("--junit", required=True)
+    parser.add_argument("--dir", default="scripts/tests")
+    args = parser.parse_args(argv)
+    siempre = list(_gate_siempre(os.getcwd()))
+    if falta := next((r for r in siempre if not os.path.isfile(r)), None):
+        print(f"gate_siempre: ruta inexistente {falta}", file=sys.stderr)
+        return 2
+    prefijo = "" if args.dir in (".", "./") else args.dir.rstrip("/") + "/"
+    elegidos = sorted({_nombre_test(r, prefijo) for r in siempre})
+    print(f"[reglas] {' '.join(elegidos) or 'sin reglas'}")
+    if not elegidos:
+        return 0
+    rutas = [os.path.join(args.dir, *m.split(".")) + ".py" for m in elegidos]
+    return _correr(["--junit", args.junit, "--workers", "auto", "--", *rutas])
+
+
 def _main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv:
         print("uso: python_unittest.py correr --junit RUTA [--workers 1|3|auto] -- discover -s DIR | "
-              "afectados --junit RUTA | rojo {tests}", file=sys.stderr)
+              "afectados --junit RUTA | reglas --junit RUTA | rojo {tests}", file=sys.stderr)
         return 2
     modo, resto = argv[0], argv[1:]
     if modo == "correr":
         return _correr(resto)
     if modo == "afectados":
         return _afectados(resto)
+    if modo == "reglas":
+        return _reglas(resto)
     if modo == "rojo":
         return _rojo(resto)
     print(f"modo desconocido: {modo}", file=sys.stderr)
