@@ -308,6 +308,59 @@ class ColaTresMergesTest(unittest.TestCase):
         self.assertEqual(self.main, esperadas[-1])
 
 
+class CadenaSolape(CadenaDoble):
+    """Fusión que conflictúa solo contra las bases dadas (G-2295: la F de adelante)."""
+
+    def __init__(self, *conflictivas):
+        super().__init__()
+        self.conflictivas = conflictivas
+
+    def fusion(self, project, base, head, number, vista):
+        self.log.append(("fusion", number))
+        self.fusiones.append((base, head, number))
+        if base in self.conflictivas:
+            raise fila_merge.Conflicto(
+                f"el PR #{number} atrasa origin/main con conflictos de texto: no se tocó main")
+        return f"F{number}({base}+{head})"
+
+
+class CadenaSolapeAdelanteTest(unittest.TestCase):
+    """G-2295: solape con la F de adelante no rechaza; contra main sí se prueba."""
+
+    def test_solape_con_adelante_sin_mergear_entra_con_la_prueba_sobre_main(self):
+        adelante = "F1(M0+h1)"
+        doble = CadenaSolape(adelante)
+        doble.parches(self)
+        # La de adelante cae en rojo: `turno_fila` devuelve su base (main).
+        listo = lambda actual: "M0" if actual == adelante else None
+        # Sobre la base sin fix el Conflicto se convierte en aserción (FAIL),
+        # no en error de ejecución: un test que no corre no prueba nada.
+        try:
+            empujados, rojos = dw_cierre.mergear_cadena(
+                "proyecto", _pasos(2), ticket="T-2", _puerta=doble.puerta,
+                _vista=lambda project, number: {"headRefOid": HEADS[number]},
+                _base=adelante, _listo=listo)
+        except fila_merge.Conflicto as conflicto:
+            self.fail(f"sin fix: el solape con la de adelante rechazó la PR: {conflicto}")
+        self.assertEqual(rojos, {})
+        self.assertEqual([n for n, _ in empujados], [2])
+        self.assertEqual(empujados[0][1], "F2(M0+h2)")
+        self.assertEqual(doble.empujes, [("F2(M0+h2)", "M0")])
+        self.assertTrue(doble.puertas, "la PR se prueba antes de entrar")
+        self.assertTrue(all("M0" in f and "h1" not in f for f in doble.puertas))
+        self.assertEqual([b for b, _, _ in doble.fusiones], [adelante, "M0", "M0"])
+
+    def test_conflicto_real_contra_main_sigue_rechazando_sin_suite(self):
+        doble = CadenaSolape("M0")
+        doble.parches(self)
+        with self.assertRaisesRegex(fila_merge.Conflicto, "conflictos de texto"):
+            dw_cierre.mergear_cadena(
+                "proyecto", _pasos(2), ticket="T-2", _puerta=doble.puerta,
+                _vista=lambda project, number: {"headRefOid": HEADS[number]}, _base="M0")
+        self.assertEqual(doble.empujes, [])
+        self.assertEqual(doble.puertas, [])
+
+
 class TurnoAcotadoTest(unittest.TestCase):
     """La espera a la fila de adelante tiene tope de umbrales, no gira sin fin."""
 
