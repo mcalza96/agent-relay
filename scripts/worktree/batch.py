@@ -211,10 +211,15 @@ def pr_propia(entry: dict) -> str | None:
     medido es solo el arreglo y casi siempre es chico, pero su commit no vive en
     la línea del lote, así que el lote nunca lo vería integrado y la PR quedaría
     esperando para siempre. La rama ajena a `dev/<id>` delata el retry aunque el
-    recibo no conserve `rama_pr`.
+    recibo no conserve `rama_pr`. Un pedido del lote al que se le abrió su PR
+    propia después de entregar (`pr`/`pr_abierta`) también se delata: ya no debe
+    volver al lote, sigue en su PR.
     """
     if entry.get("pr_retry") or entry.get("rama_pr"):
         return entry.get("rama_pr") or f"PR #{entry['pr_retry']}"
+    pr = entry.get("pr") or entry.get("pr_abierta")
+    if pr and es_linea_lote(entry.get("linea")):
+        return f"PR #{pr}"
     rama = entry.get("branch") or ""
     if rama.startswith("dev/") and entry.get("id") and rama != f"dev/{entry['id']}":
         return rama
@@ -322,8 +327,9 @@ def listo_para_pr(pedidos, *, lineas_totales: int = 0, ahora: float | None = Non
                   forzar: bool = False, topes: dict | None = None) -> bool:
     """El lote abre su PR con lo primero que ocurra, sin reloj nuevo.
 
-    `pedidos` son los integrados vivos de la línea; cada uno trae `lote_ts` o
-    `creado`. El reloj lo mira el barrido en su pasada: no hay temporizador.
+    `pedidos` son los vivos de la línea, integrados o no; cada uno trae
+    `lote_ts` o `creado`. El reloj lo mira el barrido en su pasada: no hay
+    temporizador.
     """
     vigentes = dict(topes) if topes is not None else POR_DEFECTO
     if forzar:
@@ -348,7 +354,7 @@ def exigir_listo(root: str, entry: dict, linea: str, *, ahora: float | None = No
     if not es_linea_lote(linea):
         return
     from dw import lineas as _lineas, nucleo
-    pedidos = [d for d in _lineas.line_requests(root, linea) if d.get("linea_integrada")]
+    pedidos = _lineas.line_requests(root, linea)
     totales = sum((d.get("lote") or {}).get("lineas", 0) for d in pedidos)
     forzar = any(d.get("lote_forzar") for d in pedidos)
     try:
@@ -380,7 +386,7 @@ def revisar(root: str, repo: str, *, ahora: float | None = None) -> list[str]:
         nombre = ruta.stem
         if _lineas.destino(root, nombre) is None:
             continue
-        pedidos = [d for d in _lineas.line_requests(root, nombre) if d.get("linea_integrada")]
+        pedidos = _lineas.line_requests(root, nombre)
         totales = sum((d.get("lote") or {}).get("lineas", 0) for d in pedidos)
         if listo_para_pr(pedidos, lineas_totales=totales, ahora=ahora,
                          topes=umbrales(repo)):
