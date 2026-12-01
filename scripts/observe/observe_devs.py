@@ -17,6 +17,7 @@ import re
 import statistics
 
 import firmas
+import umbrales
 from dw.nucleo import recibos as leer_recibos
 
 # DREAM-PODA: punto único en `firmas` (igual que en `observa.py`).
@@ -366,7 +367,7 @@ def observa_devs(gestion: str, desde: str | None = None,
 # totales cada 10 min como máximo y escribe la diferencia contra la muestra
 # anterior en `.sesiones/tokens.jsonl`. El último total vive en un estado
 # aparte; sin dato la fila dice `null`, nunca 0.
-MUESTRA_INTERVALO_S = 600
+MUESTRA_INTERVALO_S = umbrales.tokens_muestreo_cada_s
 TOKEN_CLAVES = ("entrada", "cache", "salida")
 
 
@@ -377,8 +378,8 @@ def ruta_muestras(gestion: str) -> str:
 def muestrear_tokens(gestion: str, *, ahora=None, crear_lector=None) -> list[dict]:
     """Una pasada del muestreador de PO/PM; devuelve las filas escritas.
 
-    La fase 1 del fondo (`barrido`) la invoca por gestión. `crear_lector` y
-    `ahora` son los dobles de los candados.
+    La invoca el evento de pintar del panel por gestión (PANEL-TOKENS); el
+    fondo ya no la llama. `crear_lector` y `ahora` son los dobles de los candados.
     """
     import pm_sessions
     import registros
