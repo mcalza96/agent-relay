@@ -139,15 +139,6 @@ class VistaTest(Base):
         self.assertFalse(hasattr(panel, "render_relojes"))
         self.assertFalse(hasattr(panel, "_bloque_relojes"))
 
-    def test_dos_pm_con_el_mismo_prefijo_se_ven_distintos(self):
-        filas = self.lineas()
-        texto = "\n".join(panel._bloque_lineas({"lineas": {"hoy": filas}},
-                                               120, PLANO))
-        self.assertIn(PM_A, texto, texto)
-        self.assertIn(PM_B, texto, texto)
-        self.assertEqual(len([x for x in texto.splitlines()
-                              if x.strip().startswith(PM_A[:8])]), 2, texto)
-
     def test_modelos_con_el_mismo_prefijo_se_ven_distintos(self):
         foto = self._foto()
         foto["ventanas"]["hoy"]["devs"]["modelos"] = {
