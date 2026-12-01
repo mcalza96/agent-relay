@@ -65,6 +65,11 @@ def _gh(repo: str, *args: str) -> str:
     return result.stdout
 
 
+def gh(repo: str, *args: str) -> str:
+    """Envoltorio público de `_gh` para los comandos de GitHub del núcleo."""
+    return _gh(repo, *args)
+
+
 def merged_prs(repo: str, limite: int = 200) -> list[dict]:
     """Puerto de forja: PRs mergeadas a main, para el cierre por título.
 
@@ -93,6 +98,11 @@ def _origin_name(url: str) -> str:
     if not REPOSITORY.fullmatch(name):
         raise ValueError('origin no identifica un repositorio owner/name')
     return name
+
+
+def origin_name(url: str) -> str:
+    """Envoltorio público de `_origin_name`: owner/name del remoto."""
+    return _origin_name(url)
 
 
 def pull_identity(repo: str, number: int, *, require_open: bool = False) -> dict:
@@ -164,6 +174,14 @@ def _pulls(repo: str, expected: str) -> tuple[str, list[dict]]:
                 raise ValueError('URL del PR no corresponde al repositorio y número')
             found.append(pr)
     return name, found
+
+
+_pulls_real = _pulls  # los dobles parchean `_pulls`; aquí queda la original
+
+
+def pulls(repo: str, expected: str) -> tuple[str, list[dict]]:
+    """Envoltorio público de `_pulls`: las PR abiertas contra main."""
+    return _pulls_real(repo, expected)
 
 
 def _already_delivered(root: Path, token: str) -> bool:

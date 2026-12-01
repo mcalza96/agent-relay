@@ -141,8 +141,8 @@ def exigir_unica(root: str, request_id: str, sha: str, pulls: list[dict],
                 "no se cierra ni se abre otra PR")
         if pedido is not None and estado in nucleo.SIN_ENTREGA:
             try:
-                pr_watch._gh(project, "pr", "close", str(pr), "--comment",
-                             f"reemplazada por el pedido {request_id} (PR-UNICA-POR-CABEZA)")
+                pr_watch.gh(project, "pr", "close", str(pr), "--comment",
+                            f"reemplazada por el pedido {request_id} (PR-UNICA-POR-CABEZA)")
             except Exception as exc:
                 raise ValueError(
                     f"no se pudo cerrar la PR #{pr} del pedido {pedido}: {exc}; "

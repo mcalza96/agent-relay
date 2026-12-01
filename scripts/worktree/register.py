@@ -365,7 +365,7 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
                          "o junta los pedidos en una línea")
     from dw import abrir_pr as _abrir_pr
     if not entry.get("linea"):
-        _abrir_pr.exigir_unica(root, request_id, sha, pr_watch._pulls(entry["project"], pr_watch._origin_name(git(entry["project"], "config", "--get", "remote.origin.url").strip()))[1], propia=pr)
+        _abrir_pr.exigir_unica(root, request_id, sha, pr_watch.pulls(entry["project"], pr_watch.origin_name(git(entry["project"], "config", "--get", "remote.origin.url").strip()))[1], propia=pr)
     observado = _pr_registration(entry, data, pr, sha)
     # REGISTRO-EXIGE-PARTES (opción A): el título dispara la exigencia, nunca
     # decide el cierre. `pull_identity` ya garantiza un título de texto.

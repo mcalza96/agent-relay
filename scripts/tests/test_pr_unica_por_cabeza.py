@@ -1,7 +1,7 @@
 """PR-UNICA-POR-CABEZA: a lo más una PR abierta por ticket o por cabeza.
 
 17 candados unitarios, con los dobles de `test_retry_pr_unica`/`test_motor_registrar`:
-`git`, `pr_watch._gh`, lanzamientos y recibos en un tmp. Sin red, sin procesos y
+`git`, `pr_watch.gh`, lanzamientos y recibos en un tmp. Sin red, sin procesos y
 sin reloj. Los tres guardas (con línea, otro ticket, misma rama) están verdes
 también sobre la base anterior al cambio.
 """
@@ -264,7 +264,7 @@ class AperturaTest(Base):
     def test_una_sola_consulta_de_pulls_por_asegurar(self):
         self._recibo(B, commit=HEAD_B)
         vistos = []
-        real = pr_watch._pulls
+        real = pr_watch.pulls
 
         def cuenta(*args):
             nombre, lista = real(*args)
