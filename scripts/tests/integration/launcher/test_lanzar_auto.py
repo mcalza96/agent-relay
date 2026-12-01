@@ -48,8 +48,12 @@ class LanzarAutoTest(unittest.TestCase):
         with open(os.path.join(epic, "STATUS.md"), "w", encoding="utf-8") as f:
             f.write("# STATUS Q\n\n" + CABECERA + "".join(filas))
 
-    def _ticket(self, ticket, archivos):
+    def _ticket(self, ticket, archivos, prompt=True):
         cuerpo = f"# {ticket}\n\n## Files\n\n" + "".join(f"- `{a}`\n" for a in archivos)
+        if prompt:  # LANZAR-SIN-TURNO-PM: el ticket trae su propio prompt lanzable
+            cuerpo += (f"\n## Prompt dev\n\nTO: dev-{ticket}\n\n"
+                       f"Lee {ticket}.md, haz el trabajo y escribe "
+                       f"epic-Q/reports/{ticket}.md con el SHA (D-26b).\n")
         with open(os.path.join(self._gestion(), "epic-Q", "tickets", ticket + ".md"),
                   "w", encoding="utf-8") as f:
             f.write(cuerpo)
@@ -84,7 +88,9 @@ class LanzarAutoTest(unittest.TestCase):
         self.assertIn("D-26b", texto)
         avisos_pm = self._avisos("PM-a")
         avisos_po = self._avisos("PO")
-        self.assertTrue(any("QQ-1" in a and "lanzable" in a for a in avisos_pm), avisos_pm)
+        # LANZAR-SIN-TURNO-PM: el PM solo recibe el informativo `lanzado solo`.
+        self.assertTrue(any("lanzado solo:" in a for a in avisos_pm), avisos_pm)
+        self.assertFalse(any("lanzamiento automático" in a for a in avisos_pm), avisos_pm)
         self.assertFalse(any("QQ-1" in a and "lanzable" in a for a in avisos_po), avisos_po)
 
     def test_maximo_uno_por_tick_por_defecto_y_dos_si_el_umbral_lo_pide(self):
