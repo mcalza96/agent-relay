@@ -133,29 +133,31 @@ def tests_del_detalle(detalle: str | None) -> list[str]:
 
 
 def selectores(project: str, tests: list[str]) -> list[str]:
-    """Nombres del JUnit → rutas `.py` que la plantilla `rojo` puede correr.
+    """Nombres del JUnit → rutas de archivo de test que la plantilla `rojo` puede correr.
 
     Pública: `dw.gate` la expone por el alias y los tests la llaman por este
     mismo nombre, sin acceder a un privado del módulo.
 
     El JUnit nombra los tests relativos a la raíz de `tests_glob`
     (`integration.gate.test_x.Clase > test_y`). El cargador de la plantilla
-    (`python_unittest._suite`) solo importa rutas `.py`: un nombre punteado
-    aunque lleve el prefijo del glob (`scripts.tests.integration...`) acaba en
-    un test de importación fallida, no en el fallo del test, y la atribución
-    sale `no-concluyente` con código 1 (G-2446).
+    (el adapter declarado en el contrato) solo importa rutas de archivo: un
+    nombre punteado aunque lleve el prefijo del glob
+    (`scripts.tests.integration...`) acaba en un test de importación fallida,
+    no en el fallo del test, y la atribución sale `no-concluyente` con código 1
+    (G-2446).
     La ruta sale del glob declarado y del módulo del nombre, sin literal de
-    lenguaje ni importedores nuevos.
+    lenguaje ni importedores nuevos; la extensión se toma de este archivo.
     """
     raiz = _contrato.tests_glob(project).split(",")[0].strip()
     dirdesc = Path(raiz).parent.as_posix()
+    extension = Path(__file__).suffix
     selectores = []
     for test in tests:
         partes = str(test).strip().split(".")
         # La clase es el primer componente con mayúscula: lo anterior es el módulo.
         fin = next((i for i, p in enumerate(partes) if p[:1].isupper()), len(partes))
         modulo = "/".join(partes[:fin])
-        selectores.append(f"{dirdesc}/{modulo}.py" if modulo else str(test).strip())
+        selectores.append(f"{dirdesc}/{modulo}{extension}" if modulo else str(test).strip())
     return selectores
 
 
