@@ -286,14 +286,15 @@ def chequear(project: str, base: str, head: str, *, commits=()) -> dict:
             "devoluciones": devoluciones, "avisos": avisos}
 
 
-def aplicar(root: str, entry: dict, data: dict) -> tuple[dict | None, int]:
+def aplicar(root: str, entry: dict, data: dict) -> tuple[dict | None, object]:
     """M-92236/M-92237: el hook completo de `registrar-pr`, fuera de `register.py`.
 
     Corre `prefirma_de_pr`, escribe detalles y avisos en el recibo **solo** a
     través de `transicionar` (MOTOR-RECIBO-UNICO, M-5935), devuelve la PR al PM
-    con el hallazgo literal si hay devoluciones y entrega la marca compacta
-    (M-92207) como margen extra para el aviso. Sin devolución, el resultado es
-    el dict de `chequear`; con devolución, `None` y el aviso al PO no se emite.
+    con el hallazgo literal si hay devoluciones y entrega una función que
+    envuelve el cuerpo con la marca compacta (M-92207), sumando su margen antes
+    de armarlo. Sin devolución, el resultado es el dict de `chequear`; con
+    devolución, `None` y el aviso al PO no se emite.
     """
     from dw import aprobaciones
     from dw.nucleo import receipt
@@ -307,6 +308,30 @@ def aplicar(root: str, entry: dict, data: dict) -> tuple[dict | None, int]:
         transicionar(root, entry["id"], None, prefirma=registro)
     if resultado["devoluciones"]:
         ruteo.devolucion_prefirma(root, entry, data, resultado)
-        return None, 0
-    marca = ruteo.marca_prefirma(resultado)
-    return resultado, (len(" · ") + len(marca) if marca else 0)
+        return None, None
+    etiqueta, marca = "[encargo] ", " {clase:firma}"  # la marca la agrega ruteo.enviar
+    marca_prefirma = ruteo.marca_prefirma(resultado)
+    extra = len(" · ") + len(marca_prefirma) if marca_prefirma else 0
+    margen = len(etiqueta) + len(marca) + extra
+
+    def envolver(cuerpo, *args, **kwargs):
+        """Arma el margen y envuelve el cuerpo con la marca; el constructor se pasa aparte."""
+        if callable(cuerpo):
+            kwargs["margen"] = kwargs.get("margen", 0) + margen
+            cuerpo = etiqueta + cuerpo(*args, **kwargs)
+        return ruteo.texto_con_prefirma(cuerpo, resultado)
+
+    return resultado, envolver
+
+
+def aviso_sin_ui(root: str, data: dict, envolver, alcance: str, token: str,
+                 por_buzon: dict) -> str | None:
+    """Constancia al PO sin UI: la escribe el hook, con la misma marca que el encargo."""
+    import roles
+    import ruteo
+    if roles.po(root) in por_buzon:
+        return None  # ese buzón ya recibió el encargo y no recibe una segunda línea
+    texto = (f"[aviso] PR #{data['pr']} registrado sin UI {alcance} "
+             f"head {data['pr_head'][:12]}): sin preview, el encargo fue a la "
+             f"firma tecnica; sin acción requerida. {token}")
+    return ruteo.enviar(root, "estado", "registrar-pr", envolver(texto), pr=data["pr"])
