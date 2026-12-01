@@ -2,9 +2,10 @@
 
 Criterios 1 y 2 del ticket: con un registro viejo gana la medición en vivo y
 no aparece «hist»; si la medición da None queda el registro con su hora.
-Dobles en `carga.maquina`, `carga._devs` y `carga._suites`: ni `ps`, ni
-`sysctl`, ni `vm_stat` reales. Los privados ya existen en la base, así que sin
-el fix estas pruebas fallan por aserción, no por excepción ni error de import.
+Dobles en los públicos `carga.maquina`, `carga.devs` y `carga.suites`: ni `ps`,
+ni `sysctl`, ni `vm_stat` reales. La fila AHORA se lee de `panel.render`, así
+que sin el fix estas pruebas fallan por aserción, no por excepción ni error de
+import.
 """
 import datetime
 import json
@@ -36,15 +37,15 @@ class Base(unittest.TestCase):
         for parche in (
             mock.patch.object(carga, "maquina", return_value={
                 "cubierto": True, "registro": None, "carga_1m": 6.7}),
-            mock.patch.object(carga, "_devs", return_value=3),
-            mock.patch.object(carga, "_suites", return_value=2),
+            mock.patch.object(carga, "devs", return_value=3, create=True),
+            mock.patch.object(carga, "suites", return_value=2, create=True),
         ):
             parche.start()
             self.addCleanup(parche.stop)
 
     def texto(self):
         foto = panel.Panel(self.gestion, ahora=AHORA).refresco()
-        return panel._ahora(foto)[0], foto["ahora"]["carga"]
+        return panel.render(foto).splitlines()[0], foto["ahora"]["carga"]
 
 
 class AhoraVivoTest(Base):
@@ -62,8 +63,8 @@ class AhoraVivoTest(Base):
     def test_sin_medicion_el_registro_queda_con_hist(self):
         carga.maquina.return_value = {"cubierto": True, "registro": None,
                                       "carga_1m": None}
-        carga._devs.return_value = None
-        carga._suites.return_value = None
+        carga.devs.return_value = None
+        carga.suites.return_value = None
         texto, fila = self.texto()
         self.assertIn("carga 22,2 (hist 09:14)", texto)
         self.assertIn("vivos 0", texto)
