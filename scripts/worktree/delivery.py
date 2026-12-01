@@ -10,6 +10,7 @@ from dw import gate as _gate
 from dw import evidencia as _evidencia
 from dw import contrato as _contrato
 from worktree import batch as _lote  # LOTE-CHICOS: la decisión al entregar vive en el módulo de lotes
+from worktree import early_rules as _tempranas
 from dw.frontera_pr import _conciliar_frontera
 from dw.nucleo import CAMPOS_MARKER, DECISIONES, FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _location, _main_fresco, _reporte, _retirar_worktree, _seccion, _validar_blobs, clase_del_pedido, git, line, metadata, receipt, refmain
 from dw.transicion import transicionar
@@ -350,6 +351,7 @@ def deliver(root: str, request_id: str, commit: str, cwd: str, *, regate: str | 
     old = _recibo_previo(root, request_id, sha)
     if old is not None:
         return old  # reentrega idempotente: sin gate
+    _tempranas.exigir(entry, sha)
     tree = git(entry["project"], "rev-parse", f"{sha}^{{tree}}")
     v = None if regate else _evidencia.evidencia_verde(entry["project"], tree)
     marca = not regate and _gate._verdes(entry["project"], tree)

@@ -77,6 +77,7 @@ ESPERADOS = {
     "gracia_cierre_min": 30, "activos_min": 10,
     "pt_fallos_max": 0, "pt_test_max_s": 10,
     "gate_tope_s": 900,
+    "reglas_entrega_s": 120,
     "aviso_ventana_s": 120,
     # WAKE-AGRUPADO: el ticket manda el umbral a umbrales (300 s por defecto).
     "ventana_wake_s": 300,

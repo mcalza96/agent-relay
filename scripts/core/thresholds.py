@@ -135,6 +135,8 @@ POR_DEFECTO: dict[str, float] = _Umbrales({
     "gracia_cierre_min": 30,
     # Tope del gate de dev_worktree (antes TOPE_GATE en ese archivo).
     "gate_tope_s": 900,
+    # REGLAS-EN-ENTREGAR: tope para prefirma y gate_reglas en sincronia.
+    "reglas_entrega_s": 120,
     # UN-AVISO-POR-ESTADO: ventana corta para juntar avisos de máquina sobre
     # el mismo ticket en un solo mensaje y despertar. Vive aquí, con los
     # relojes, no como tope escrito en `messaging/routing.py`.
