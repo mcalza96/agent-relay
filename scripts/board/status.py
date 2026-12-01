@@ -611,6 +611,21 @@ def depende(raiz: str, ticket: str, deps: str) -> str:
     return f"{ticket}: Depende «{celdas[2]}» → «{valor}» en {ruta}"
 
 
+CABECERA_TABLERO = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
+                    "|---|---|---|---|---|---|---|\n")
+
+
+def _crear_tablero(ruta: str) -> None:
+    """Épica nueva (tiene `tickets/`, no `STATUS.md`): crea el tablero solo con su
+    cabecera. Creación exclusiva: si otro proceso lo creó, se usa el suyo."""
+    epica = os.path.basename(os.path.dirname(ruta))
+    try:
+        with open(ruta, "x", encoding="utf-8") as f:
+            f.write(f"# STATUS · {epica}\n\n{CABECERA_TABLERO}")
+    except FileExistsError:
+        pass
+
+
 def alta(raiz: str, ticket: str, titulo: str, pm: str, depende: str = "—",
          hoy: str | None = None) -> str:
     """Alta `pending` del ticket en su STATUS: único, sin fila y camino atómico."""
@@ -635,6 +650,7 @@ def alta(raiz: str, ticket: str, titulo: str, pm: str, depende: str = "—",
     actualizado, hoy = hoy or _ahora(), hoy or _ahora()[:10]
     fila = (f"| {ticket} {titulo} | {pm.strip()} | {depende or '—'} | pending {hoy} "
             f"| — | {os.path.relpath(rutas[0], gr)} | {actualizado} |")
+    _crear_tablero(ruta)
     for _ in range(REINTENTOS_ALTA):
         try:
             with open(ruta, encoding="utf-8") as f:
