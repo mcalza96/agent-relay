@@ -79,7 +79,8 @@ def _exigir_predecesores_cerrados(gestion: str, entry: dict) -> None:
     """
     import inbox
     ticket = _ticket_de_entry(entry)
-    if not ticket: return
+    if not ticket:
+        return
     filas = inbox._filas_status(gestion)
     propias = [celdas for _epic, t, celdas in filas if t == ticket]
     if not propias:
@@ -110,7 +111,8 @@ def _exigir_fila_lanzable(gestion: str, entry: dict) -> None:
     """
     import status
     ticket = _ticket_de_entry(entry)
-    if not ticket: return
+    if not ticket:
+        return
     if not status.hay_status(gestion):
         return  # sin STATUS no hay fuente que exigir (fixtures sin gestión real)
     filas = status._filas(gestion, ticket)
