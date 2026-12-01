@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import gate.queue as gate_cola  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
-import install  # noqa: E402
+import dist.install as install  # noqa: E402
 from core import installation  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
 import worktree.pr_watch as pr_watch  # noqa: E402
 import launcher.launch as launch  # noqa: E402

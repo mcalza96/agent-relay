@@ -711,7 +711,7 @@ def memoria(gestion: str, nombre: str) -> Memoria:
 # --- CORTE-CAPAS-BOARD: lecturas puras que subían de board/ a worktree/gate ---
 # Una sola definición; los módulos de arriba reexportan (identidad conservada).
 
-# Vida estricta del motor (antes `dw.estado.vivo`).
+# Vida estricta del motor (antes `worktree.state_store.vivo`).
 VIVOS = frozenset({"lanzado", "en_gate"})
 _LEGADO = frozenset({"vivo", "desconocido"})
 
@@ -774,7 +774,7 @@ MAX_GLOBAL = umbrales.cupo_maquina
 def estado_pedido(entry: dict, root: str, db_path: str | None = None, puerto=None,
                   pedidos=None, lector=None) -> str:
     """Vida del pedido: `vivo`, `terminal` o `desconocido`."""
-    from dw import estado as motor  # perezoso: el motor comparte el lector único
+    from worktree import state_store as motor  # perezoso: el motor comparte el lector único
     pid = entry.get("id")
     clave = (os.path.realpath(root), pid, entry.get("ticket"))
     if (lector is not None and puerto is None and db_path is None
@@ -942,7 +942,7 @@ def pedidos_vivos_por_linea(root: str, *, predicado=None, lector=None) -> dict[s
     `predicado` es el criterio de vida que inyecta el llamador; por defecto rige
     el mismo `vivo_para(estado_pedido(...), cupo=True)` de siempre.
     """
-    from dw import estado as motor  # perezoso: el motor y el índice comparten lectura
+    from worktree import state_store as motor  # perezoso: el motor y el índice comparten lectura
     decide = predicado or (lambda entry: vivo_para(estado_pedido(entry, root, lector=lector), cupo=True))
     por_linea: dict[str, list[dict]] = {}
     for entry in launch_records(root):

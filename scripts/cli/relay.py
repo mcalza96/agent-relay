@@ -64,7 +64,7 @@ if _ERROR_PYTHON is not None:
 from core import paths as _paths  # noqa: E402 -- rutas del paquete movido
 from core import records as lanzamientos  # noqa: E402 -- nombre canónico del buzón
 sys.path.insert(0, str(_paths.SCRIPTS))
-from install import install as instalar
+from dist.install import install as instalar
 from core import receipt_contract as contrato
 import core.session_archive as archivo_sesiones
 import core.config as gestion
@@ -547,7 +547,7 @@ def cmd_init(args) -> int:
 
 def cmd_gate(args) -> int:
     """MAIN-EVIDENCIA: `relay gate verificar-main [--desde FECHA]`, solo lectura."""
-    from dw import evidencia
+    from worktree import evidence
     return evidencia.main(["--desde", args.desde] if args.desde else [], args.proyecto or os.getcwd())
 
 

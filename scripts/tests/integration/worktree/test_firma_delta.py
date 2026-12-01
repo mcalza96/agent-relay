@@ -23,7 +23,7 @@ from unittest import mock
 
 import tests  # noqa: E402,F401 — activa el guard de protocolo y el aislamiento
 from integracion import integracion  # noqa: E402
-from worktree import approvals as aprobaciones; from dw import fila_merge as fila_merge  # noqa: E402
+from worktree import approvals as aprobaciones; from gate import merge_row as fila_merge  # noqa: E402
 import worktree_fixture  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Print and check the PM focus files (see references/focus-log.md).
 
-    focus.py hook focus/ < event.json   compatibility alias: delegates to `relay ancla`
-    focus.py anchor focus/ --line ui    the anchors the PM of line "ui" must hold
-    focus.py check focus/               flag what lets an objective drift
-    focus.py check focus/lines/ui.md    the same for one file
-    focus.py claim SIM --by PM-ui       the next free SIM-<n>, never handed out twice
-    focus.py claim MIG --by PM-x --files 'db/migrations/*.sql'   the next migration number
+    relay focus hook focus/ < event.json   compatibility alias: delegates to `relay ancla`
+    relay focus anchor focus/ --line ui    the anchors the PM of line "ui" must hold
+    relay focus check focus/               flag what lets an objective drift
+    relay focus check focus/lines/ui.md    the same for one file
+    relay focus claim SIM --by PM-ui       the next free SIM-<n>, never handed out twice
+    relay focus claim MIG --by PM-x --files 'db/migrations/*.sql'   the next migration number
 
 The focus folder holds one file per level, both from templates/FOCUS.md:
 

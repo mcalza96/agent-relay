@@ -361,6 +361,11 @@ def fija_modo_binario(project) -> None:
 installation.registrar_operaciones(install, entries, entradas_plugins)
 
 
+# El instalador es la puerta de arranque: no puede exigir registro para
+# instalarse (igual que `relay init`). `--check` solo lee.
+SIN_REGISTRO = True
+
+
 def main(argv=None) -> int:
     """ESTRUCTURA-ENTRADA-UNICA: `relay install` es la única entrada.
 

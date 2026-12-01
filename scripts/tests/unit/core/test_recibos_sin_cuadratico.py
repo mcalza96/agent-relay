@@ -21,7 +21,7 @@ import gate.queue as gate_cola  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
 from core import lecturas as indice  # noqa: E402
 from core import records  # noqa: E402
-from dw import estado  # noqa: E402
+from worktree import state_store  # noqa: E402
 
 
 class Base(unittest.TestCase):

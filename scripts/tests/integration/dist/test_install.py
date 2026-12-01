@@ -9,7 +9,7 @@ from unittest import mock
 from integracion import salta_en_rapido
 from worktree_fixture import lento
 
-import install
+import dist.install as install
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 SKILL = str(Path(__file__).resolve().parents[4])

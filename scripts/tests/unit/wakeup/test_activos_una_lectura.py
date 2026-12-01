@@ -64,7 +64,7 @@ class UnaLecturaTest(unittest.TestCase):
         """Envuelve los dos lectores sin cambiar qué leen: solo cuenta aperturas.
 
         CORTE-CAPAS-BOARD: `vivos_en` lee la cola en `core.records.gate_leer`;
-        el predicado suelto sigue pasando por `gate_cola._leer` (vía `dw.estado`).
+        el predicado suelto sigue pasando por `gate_cola._leer` (vía `worktree.state_store`).
         """
         leidas = []
 

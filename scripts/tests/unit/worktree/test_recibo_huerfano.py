@@ -14,7 +14,7 @@ from unittest import mock
 import sweep.sweep as barrido  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import board.launchable as lanzables  # noqa: E402
-from dw import estado  # noqa: E402
+from worktree import state_store  # noqa: E402
 
 CAB = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
        "|---|---|---|---|---|---|---|\n")

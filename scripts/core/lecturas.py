@@ -215,7 +215,7 @@ def indice_recibos_de(root: str) -> dict:
 
 def lector_recibos_de(root: str):
     """La foto del refresco que comparten las lecturas de una sola llamada."""
-    from dw import estado as motor  # perezoso: dw.estado importa core.records
+    from worktree import state_store as motor  # perezoso: worktree.state_store importa core.records
     return motor.MemoLectura(os.path.dirname(os.path.abspath(root)))
 
 

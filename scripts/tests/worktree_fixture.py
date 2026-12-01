@@ -10,7 +10,7 @@ import time
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-import install
+import dist.install as install  # ESTRUCTURA-ENTRADA-UNICA: la entrada se llama `relay install`
 import repo_base
 
 

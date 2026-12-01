@@ -166,12 +166,12 @@ regla = "D5"
 motivo = "D5 revisado en este ticket: se conserva hasta que RETIRO-UNICO aplique el retiro"
 
 [[revisado]]
-archivo = "scripts/dw/estado.py"
+archivo = "scripts/worktree/state_store.py"
 regla = "D5"
 motivo = "D5 revisado en este ticket: se conserva hasta que RETIRO-UNICO aplique el retiro"
 
 [[revisado]]
-archivo = "scripts/dw/evidencia.py"
+archivo = "scripts/worktree/evidence.py"
 regla = "D5"
 motivo = "D5 revisado en este ticket: se conserva hasta que RETIRO-UNICO aplique el retiro"
 

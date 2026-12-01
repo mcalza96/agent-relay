@@ -503,16 +503,21 @@ export function enforceSesionRelevada(root, event, projectDir) {
     `dev_worktree que muta, git push, escrituras en gestión) está bloqueado.`);
 }
 
-// PO-TECNICO: punto único de edición del buzón del rol (scripts/roles.py).
+// PO-TECNICO: punto único de edición del buzón del rol (core/roles.py).
 // Se resuelve una vez por proceso y se cachea; si no se puede resolver se
 // devuelve null y esPO es falso (el guard nunca bloquea por una duda).
+// ESTRUCTURA-ENTRADA-UNICA: la raíz ya no tiene `roles.py`; se importa la
+// fuente real por su nombre canónico, sin depender de un archivo retirado.
 let _poBuzon;
 function poBuzon(root) {
   if (_poBuzon !== undefined) return _poBuzon;
   _poBuzon = null;
   try {
-    const roles = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "scripts", "roles.py");
-    const salida = execFileSync("python3", [roles, root || ""], { encoding: "utf8", timeout: 20000 }).trim();
+    const scripts = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "scripts");
+    const codigo = "import sys; sys.path.insert(0, " + JSON.stringify(scripts) +
+      "); from core import roles; print(roles.po(sys.argv[1]))";
+    const salida = execFileSync("python3", ["-c", codigo, root || ""],
+      { encoding: "utf8", timeout: 20000 }).trim();
     if (salida) _poBuzon = salida;
   } catch {}
   return _poBuzon;

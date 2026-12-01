@@ -243,7 +243,7 @@ class DwImports(unittest.TestCase):
         self.assertEqual(len(p.textos["scripts/cliente.py"].splitlines()), 1)
         self.assertIn("from worktree import state as nucleo",
                       p.textos["scripts/cliente.py"])
-        self.assertIn("from dw import estado", p.textos["scripts/cliente.py"])
+        self.assertIn("from worktree import state_store", p.textos["scripts/cliente.py"])
         self.assertEqual(pendientes(p, "X1"), [])
 
     def test_from_dw_nucleo_con_worktree_en_el_plan(self):

@@ -109,7 +109,7 @@ class MemoLectura:
         clave = _clave(root)
         if clave not in self._procesados:
             try:
-                import messaging.mailbox as inbox  # perezoso: inbox importa dw.estado
+                import messaging.mailbox as inbox  # perezoso: inbox importa worktree.state_store
                 self._procesados[clave] = inbox.devs_procesados(clave)
             except Exception:
                 self._procesados[clave] = set()
@@ -291,7 +291,7 @@ class MemoLectura:
         """Filas del STATUS con derivado, una vez por gestión y refresco."""
         ck = _clave(gestion)
         if ck not in self._filas:
-            import messaging.mailbox as inbox  # perezoso: inbox importa dw.estado
+            import messaging.mailbox as inbox  # perezoso: inbox importa worktree.state_store
             from board.status import con_indice_recibos  # perezoso: status importa dw.entrega
             with con_indice_recibos(self.indice(gestion)):
                 self._filas[ck] = inbox._filas_status(ck, lector=self)

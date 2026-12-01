@@ -7,7 +7,7 @@ import json
 import re
 import sys
 from gate import runner as _gate
-from dw import evidencia as _evidencia
+from worktree import evidence as _evidencia
 from core import receipt_contract as _contrato
 from worktree import batch as _lote  # LOTE-CHICOS: la decisión al entregar vive en el módulo de lotes
 from worktree import early_rules as _tempranas
@@ -306,7 +306,7 @@ def _superseder_entregas_anteriores(root: str, entry: dict, request_id: str) -> 
         data = json.loads(path.read_text(encoding="utf-8"))
         if data.get("status") in FINAL:
             continue
-        from dw import estado as _estado  # un dev vivo se detiene como `descartar --detener`
+        from worktree import state_store as _estado  # un dev vivo se detiene como `descartar --detener`
         if _estado.vivo(_estado.estado(root, prev)):
             from worktree import close as _cierre
             _cierre._detener(root, prev)

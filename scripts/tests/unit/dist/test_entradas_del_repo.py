@@ -10,7 +10,7 @@ from pathlib import Path
 import sys
 import unittest
 
-import install
+import dist.install as install
 
 RAIZ = Path(__file__).resolve().parents[4]
 

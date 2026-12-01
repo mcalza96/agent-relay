@@ -190,7 +190,7 @@ class DriverTest(RepoBase):
 
     def test_3_fila_merge_fusion_sin_choque(self):
         nucleo = _nucleo()
-        from dw import fila_merge
+        from gate import merge_row
         nucleo.asegurar_driver_registros(str(self.project))
         fusion = fila_merge.fusion(str(self.project), self.main, self.head, 1, {})
         texto = ejecutar_git(self.project, "show", f"{fusion}:scripts/frontera.txt")
@@ -198,7 +198,7 @@ class DriverTest(RepoBase):
         self.assertEqual(len(fusion), 40)
 
     def test_5_sin_la_clave_igual_que_hoy(self):
-        from dw import fila_merge
+        from gate import merge_row
         self._config('gate = "true"\n')
         nucleo = _nucleo()
         nucleo.asegurar_driver_registros(str(self.project))
@@ -238,7 +238,7 @@ class CandadoTest(unittest.TestCase):
     @lento("git real: repo temporal con worktree para `pr_boundary._frontera_en`")
     def test_6_el_driver_no_se_salta_el_candado(self):
         nucleo = _nucleo()
-        from dw import fila_merge
+        from gate import merge_row
         from gate import boundary
         from worktree import pr_boundary
         base, _, theirs, _ = _patrones()[0]

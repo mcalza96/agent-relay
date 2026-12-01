@@ -279,21 +279,25 @@ const SKILL = canonicalPath(fileURLToPath(new URL("../../", import.meta.url)));
 // de `scripts/<modulo>.py` (la raíz solo tiene relay.py). La tabla única de
 // comandos sigue siendo core/layout.py: se lee una vez por proceso, sin copiar
 // la lista al JS y sin subprocesos en el camino del guard.
-let _modulosRelay;
-function modulosRelay() {
-  if (_modulosRelay === undefined) {
-    _modulosRelay = new Set();
+let _tablaModulos;
+function tablaModulos() {
+  if (_tablaModulos === undefined) {
+    _tablaModulos = new Map();
     try {
       const texto = readFileSync(join(SKILL, "scripts", "core", "layout.py"), "utf8");
       const bloque = texto.match(/MODULES[^=]*=\s*\{([\s\S]*?)\n\}/);
       if (bloque) {
-        for (const m of bloque[1].matchAll(/^\s*"([A-Za-z_][\w]*)"\s*:/gm)) {
-          _modulosRelay.add(m[1]);
+        for (const m of bloque[1].matchAll(
+            /^\s*"([^"]+)"\s*:\s*\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\)/gm)) {
+          _tablaModulos.set(m[1], m[3] === "__init__" ? m[2] : `${m[2]}/${m[3]}`);
         }
       }
     } catch {}
   }
-  return _modulosRelay;
+  return _tablaModulos;
+}
+function modulosRelay() {
+  return new Set([...tablaModulos().keys()].filter(k => !k.includes(".")));
 }
 
 function referenciaAyudante(base, familia) {
@@ -336,7 +340,10 @@ function esAyudante(segment, base = null, familia = "") {
   }
   const dir = canonicalPath(dirname(ruta));
   if ([join(SKILL, "scripts"), join(SKILL, "adapters", familia)].includes(dir)) return true;
-  const ref = referenciaAyudante(ruta.split("/").pop(), familia);
+  const nombre = ruta.split("/").pop();
+  const destino = tablaModulos().get(nombre.slice(0, -3));
+  const ref = destino ? join(SKILL, "scripts", destino + ".py")
+                      : referenciaAyudante(nombre, familia);
   if (!ref) return false;
   try {
     return readFileSync(ruta, "utf8") === readFileSync(ref, "utf8");

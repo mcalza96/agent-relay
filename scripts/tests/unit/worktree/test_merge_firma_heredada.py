@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from worktree import approvals as aprobaciones; from dw import fila_merge as fila_merge
+from worktree import approvals as aprobaciones; from gate import merge_row as fila_merge
 import gate.queue as gate_cola
 import worktree_fixture
 

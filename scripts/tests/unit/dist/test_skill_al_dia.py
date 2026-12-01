@@ -22,7 +22,7 @@ from unittest.mock import patch
 
 from worktree import close as dw_cierre  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
-import install  # noqa: E402
+import dist.install as install  # noqa: E402
 from core import installation  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
 import wakeup.sessions as pm_sessions  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402

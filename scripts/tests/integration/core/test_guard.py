@@ -1393,7 +1393,7 @@ class SesionRelevadaTest(unittest.TestCase):
         self.assertTrue(res[0].startswith("bloqueado: sesion-relevada (PM-ejecutable)"), res)
         self.assertIn("ses_NEW", res[0])
         self.assertIn("Cierra esta sesión", res[0])
-        self.assertIn("inbox.py read", res[0])
+        self.assertIn("relay inbox read", res[0])
         sid, logged, regla = self._linea_relevada(inbox)
         self.assertEqual(sid, "ses_OLD")
         self.assertTrue(logged.startswith("python3 scripts/dev_worktree.py cerrar"), logged)

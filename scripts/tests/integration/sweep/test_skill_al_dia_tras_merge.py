@@ -27,7 +27,7 @@ from unittest.mock import call, patch
 import messaging.state_notices as estado_avisos  # noqa: E402
 import core.projects as proyectos  # noqa: E402
 import launcher.background_cost as costo_fondo  # noqa: E402
-import install  # noqa: E402
+import dist.install as install  # noqa: E402
 from core import installation  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
 import sweep.skill_sync as skill_al_dia  # noqa: E402
 from integracion import integracion  # noqa: E402

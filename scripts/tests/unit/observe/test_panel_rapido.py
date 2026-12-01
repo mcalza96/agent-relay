@@ -16,7 +16,7 @@ import tests  # noqa: F401 — aísla el candado global y el turno de suite
 import gate.queue as gate_cola  # noqa: E402
 import observe.pulse as pulso  # noqa: E402
 from core import main as refmain  # noqa: E402
-from dw import estado as motor  # noqa: E402
+from worktree import state_store as motor  # noqa: E402
 
 N, L = 24, 3
 SHA, BASE = "a" * 40, "b" * 40

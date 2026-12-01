@@ -77,7 +77,14 @@ INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    ("worktree", "early_rules"),  # REGLAS-EN-ENTREGAR: módulo nuevo (inglés)
                    ("core", "turn"), ("core", "installation"),
                    ("core", "sweep_primitives"),  # CORTE-CAPAS-FONDO R3: primitivas sin estado
-                   ("core", "session_archive")})  # R3: archivero de capa 0
+                   ("core", "session_archive"),  # R3: archivero de capa 0
+                   # ESTRUCTURA-ENTRADA-UNICA: los tres módulos que quedaban en
+                   # `dw/` se mueven a su paquete con nombre inglés, pero NO
+                   # entran en la tabla: `core.records` y `board.launchable`
+                   # los llaman de forma perezosa y declararlos crearía dos
+                   # aristas nuevas en capas.txt (la deuda solo puede bajar).
+                   ("worktree", "state_store"), ("worktree", "evidence"),
+                   ("gate", "merge_row")})
 
 
 class _ProcesosFalsos:
@@ -618,7 +625,7 @@ class CorteBoardComportamiento(unittest.TestCase):
 
     def test_identidad_de_las_primitivas_en_core(self):
         import board.archive as archivar
-        import dw.estado as motor
+        import worktree.state_store as motor
         import gate.boundary as frontera
         import gate.boundary as boundary
         import gate.queue as gate_cola

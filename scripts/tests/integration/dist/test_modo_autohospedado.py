@@ -21,7 +21,7 @@ from pathlib import Path
 
 from worktree import delivery as dw_entrega; from worktree import state as dw_nucleo
 from core.paths import fuente  # noqa: E402 -- la fuente ya vive en su paquete, no en la raíz
-import install
+import dist.install as install
 
 REPO_SCRIPTS = Path(__file__).resolve().parents[3]
 

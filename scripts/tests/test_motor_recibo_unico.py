@@ -21,7 +21,7 @@ sys.path.insert(0, str(RAIZ))
 import messaging.mailbox as inbox  # noqa: E402
 import worktree.engine as motor  # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
-from dw import estado as estado; from worktree import state as nucleo; from worktree import transition as transicion  # noqa: E402
+from worktree import state_store as estado; from worktree import state as nucleo; from worktree import transition as transicion  # noqa: E402
 
 CANDADO_GLOBAL = True
 SHA = "a" * 40

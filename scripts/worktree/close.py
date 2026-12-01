@@ -25,9 +25,9 @@ from worktree.lines import _borrar_rama_remota, line_requests, _line_path, rever
 from worktree.state import LANZAR_DIR, SOLO_LECTURA, CheckoutConCambios, _ancestor, _binding, cabeza_o_huerfano, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _integrated, _location, _manual, _retirar_worktree, _traer_main, close_command, git, lane, marker_coincide, metadata, receipt
 from worktree import state as _nucleo
 from core import receipt_contract as _contrato
-from dw import fila_merge as fila_merge
+from gate import merge_row as fila_merge
 from worktree import merged_pr as pr_mergeada
-from dw.fila_merge import _fusion_temporal  # FILA-MERGE-ARBOL-EXACTO: vive en la fila; gate lo pide aquí
+from gate.merge_row import _fusion_temporal  # FILA-MERGE-ARBOL-EXACTO: vive en la fila; gate lo pide aquí
 from worktree.register import _exigir_frontera, _pedido_de_pr, _pedidos_de_pr, _preview_pr
 from worktree.transition import escribir_estado, transicionar
 

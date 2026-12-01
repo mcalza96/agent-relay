@@ -2,9 +2,9 @@
 """Move what is done out of the files agents read every turn. It moves, never deletes,
 salvo la ventana de duraciones, que se descarta por decisión del dueño.
 
-    archivar.py <repo>              archiva buzones y logs, una línea por movimiento
-    archivar.py <repo> --tableros   incluye STATUS/focus; ejecutar sin editores activos
-    archivar.py <repo> --dry-run    say what it would move, touch nothing
+    relay archivar <repo>              archiva buzones y logs, una línea por movimiento
+    relay archivar <repo> --tableros   incluye STATUS/focus; ejecutar sin editores activos
+    relay archivar <repo> --dry-run    say what it would move, touch nothing
 
 - Mailboxes `inbox/<name>.md`: rows already read whose read stamp (else sent) is older than
   INBOX_HOURS go to `inbox/archivo/<name>-AAAA-MM.md`, by the month they were sent. An unread row

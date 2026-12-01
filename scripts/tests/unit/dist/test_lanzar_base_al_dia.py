@@ -22,7 +22,7 @@ AQUI = Path(__file__).resolve().parents[2]
 from worktree import delivery as dw_entrega  # noqa: E402
 from worktree import lines as dw_lineas  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
-import install  # noqa: E402
+import dist.install as install  # noqa: E402
 from core import installation  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
 
 MAIN = "m" * 40
