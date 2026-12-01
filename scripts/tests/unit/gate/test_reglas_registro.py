@@ -40,7 +40,7 @@ class ReglasRegistroTest(unittest.TestCase):
     def test_id_fuera_del_registro_no_tiene_rechazo(self):
         with self.assertRaises(ValueError) as salida:
             contrato.rechazo_regla(REPO, "R999", "detalle del doble")
-        self.assertIn("no está en el registro", str(salida.exception))
+        self.assertIn("fuera del registro", str(salida.exception))
 
     def test_formato_unico_sale_del_registro(self):
         regla = contrato.reglas(REPO)["T2"]

@@ -26,7 +26,7 @@ class ReglasEnEntregaTest(unittest.TestCase):
     def test_doble_con_id_no_registrado_no_produce_mensaje(self):
         with self.assertRaises(ValueError) as salida:
             contrato.rechazo_regla(REPO, "test_inexistente", "fallo del doble")
-        self.assertIn("no está en el registro", str(salida.exception))
+        self.assertIn("fuera del registro", str(salida.exception))
 
 
 if __name__ == "__main__":
