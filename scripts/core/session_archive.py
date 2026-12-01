@@ -29,6 +29,7 @@ ya un objeto JSON (cada adapter decodifica su propio formato).
 from __future__ import annotations
 
 import datetime
+import glob
 import gzip
 import json
 import os
@@ -528,17 +529,48 @@ def registrados(raiz_gestion: str) -> list[dict]:
     return out
 
 
+def rol_normalizado(rol) -> str:
+    """Un solo rol por capitalización: `PO` y `po` son el mismo rol."""
+    return str(rol or "").strip().lower()
+
+
+def es_dev(rol) -> bool:
+    """Los roles de dev son `dev` o `dev-<ticket>`."""
+    normalizado = rol_normalizado(rol)
+    return normalizado == "dev" or normalizado.startswith("dev-")
+
+
+def sesiones_archivadas(raiz_gestion: str) -> set[str]:
+    """Ids con `.jsonl.gz`: la sesión terminó, su fila ya no cuenta.
+
+    `archivar` escribe el archivo cuando la sesión muere, así que es una señal
+    de disco: no necesita harness ni sesión viva para decidirlo.
+    """
+    sufijo = ".jsonl.gz"
+    # Solo las carpetas de mes: otros subdirectorios de `.sesiones/` también
+    # guardan `.gz` de logs y no son archivos de sesión.
+    meses = "[0-9][0-9][0-9][0-9]-[0-9][0-9]"
+    return {os.path.basename(path)[:-len(sufijo)]
+            for path in glob.glob(os.path.join(raiz_gestion, DIR, meses, "*" + sufijo))}
+
+
 def registrar(raiz_gestion: str, *, rol: str, hash: str, buzon=None,
               harness=None, sesion=None) -> dict:
-    """Alta/actualización por (sesión, rol): reemplaza la fila previa.
+    """Alta/actualización por (sesión, rol normalizado): reemplaza la fila previa.
 
     Re-registrar con el hash vigente es la única forma de levantar el rechazo
-    tras una regeneración. Escritura atómica con fsync: nunca medio registro.
+    tras una regeneración; la capitalización del rol no crea una fila nueva.
+    Un dev nunca guarda el buzón del proceso que lo lanzó (`AGENT_RELAY_BUZON`
+    del portavoz/PO): el suyo, si existe, se resuelve en el registro de
+    lanzamiento, no aquí. Escritura atómica con fsync: nunca medio registro.
     """
-    fila = {"rol": str(rol), "hash": str(hash), "buzon": buzon,
+    rol = rol_normalizado(rol)
+    if es_dev(rol):
+        buzon = None
+    fila = {"rol": rol, "hash": str(hash), "buzon": buzon,
             "harness": harness, "sesion": sesion}
     otras = [f for f in registrados(raiz_gestion)
-             if not (f.get("sesion") == sesion and f.get("rol") == fila["rol"])]
+             if not (f.get("sesion") == sesion and rol_normalizado(f.get("rol")) == rol)]
     destino = ruta_registro(raiz_gestion)
     os.makedirs(os.path.dirname(destino), exist_ok=True)
     tmp = destino + ".tmp"
