@@ -574,6 +574,11 @@ def _deps_de_argumento(ticket: str, deps: str) -> list[str]:
 
 def _escribir_depende(ruta: str, ticket: str, valor: str) -> str:
     """Reemplaza solo la celda 2: mismo flock y escritor que `marcar`."""
+    return _escribir_celda(ruta, ticket, 2, valor)
+
+
+def _escribir_celda(ruta: str, ticket: str, n: int, valor: str) -> str:
+    """Reemplaza solo la celda `n` (0 = Ticket) de la fila del ticket."""
     try:
         with open(ruta, encoding="utf-8") as f: antes = f.read()
     except OSError: return "error"
@@ -583,13 +588,31 @@ def _escribir_depende(ruta: str, ticket: str, valor: str) -> str:
            and (c[0] == ticket or c[0].startswith(ticket + " "))]
     if len(idx) != 1: return "cambio"
     tubos = [m.start() for m in CELDA.finditer(lineas[idx[0]])]
-    if len(tubos) < 4: return "cambio"
-    ini, fin = tubos[2] + 1, tubos[3]
+    if len(tubos) < n + 2: return "cambio"
+    ini, fin = tubos[n] + 1, tubos[n + 1]
     vieja = lineas[idx[0]][ini:fin]
     izq, der = vieja[:len(vieja) - len(vieja.lstrip())], vieja[len(vieja.rstrip()):]
     fila = lineas[idx[0]]
     lineas[idx[0]] = fila[:ini] + izq + valor + der + fila[fin:]
     return _escribir_atomico(ruta, antes, lineas)
+
+
+def reasignar(raiz: str, ticket: str, pm: str) -> str:
+    """Cambia el PM dueño (celda Lane): la decisión es del PO. La Lane decide a qué
+    PM se le ofrece el ticket para lanzar (`launchable._pm_de_lane`)."""
+    pm = (pm or "").strip()
+    if not re.fullmatch(r"PM-[A-Za-z0-9-]+", pm):
+        raise ValueError(f"{ticket}: PM inválido {pm!r} (se espera PM-<nombre>)")
+    gr = gmod.raiz_gestion(raiz)
+    filas = _filas(gr, ticket)
+    if not filas: raise ValueError(f"{ticket}: sin fila en los epic-*/STATUS.md")
+    if len(filas) > 1: raise ValueError(f"{ticket}: fila duplicada en {', '.join(r for r, _, _ in filas)}")
+    ruta, _, celdas = filas[0]
+    if _escribir_celda(ruta, ticket, 1, pm) != "ok":
+        raise ValueError(f"{ticket}: no se escribió; otro proceso movió {ruta}, reintenta")
+    gmod.commitear(gr, [os.path.relpath(os.path.abspath(ruta), gr)],
+                   f"gestion: status.py reasignar {ticket}")
+    return f"{ticket}: Lane «{celdas[1]}» → «{pm}» en {ruta}"
 
 
 def depende(raiz: str, ticket: str, deps: str) -> str:
@@ -941,6 +964,10 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("raiz")
     d.add_argument("ticket")
     d.add_argument("deps", help="IDs separados por comas, o — para ninguna")
+    ra = sub.add_parser("reasignar", help="cambia el PM dueño (celda Lane) de una fila")
+    ra.add_argument("raiz")
+    ra.add_argument("ticket")
+    ra.add_argument("pm", help="buzón del PM, ej. PM-rust")
     r = sub.add_parser("revisar", help="marca las filas con estado no reconocido")
     r.add_argument("raiz")
     g = sub.add_parser("migrar", help="informa las filas cuyo estado escrito difiere del derivado")
@@ -975,12 +1002,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         print(alta(args.raiz, args.ticket, args.titulo, args.pm, args.depende) if args.cmd == "alta"
               else depende(args.raiz, args.ticket, args.deps) if args.cmd == "depende"
+              else reasignar(args.raiz, args.ticket, args.pm) if args.cmd == "reasignar"
               else reactivar(args.raiz, args.ticket, args.nota) if args.cmd == "reactivar"
               else marcar(args.raiz, args.ticket, args.estado, args.nota))
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    if args.cmd in ("marcar", "reactivar"):  # FONDO-A-EVENTOS: una decisión a mano puede liberar un lanzable
+    if args.cmd in ("marcar", "reactivar", "reasignar"):  # FONDO-A-EVENTOS: una decisión a mano puede liberar un lanzable
         import core.projects as proyectos
         proyectos.suelto("lanzar", _root(args.raiz))
     return 0
