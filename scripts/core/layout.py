@@ -88,6 +88,7 @@ MODULES: dict[str, tuple[str, str]] = {
     "dw.motor_integrar": ("worktree", "engine_integrate"),
     "dw.motor_reconciliar": ("worktree", "engine_reconcile"),
     "dw.motor_registrar": ("worktree", "engine_register"),
+    "dw.motor_resume": ("worktree", "engine_resume"),  # DEV-DETENIDO-DESPIERTA
     "dw.abrir_pr": ("worktree", "open_pr"),
     "dw.integrable": ("worktree", "integrable"),
     "dw.revision": ("worktree", "review"),

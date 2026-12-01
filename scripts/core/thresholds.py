@@ -124,6 +124,10 @@ POR_DEFECTO: dict[str, float] = _Umbrales({
     # Borrado: nada con actividad en la ventana; bloqueo: sin leer.
     "inactividad_min": 60,
     "bloqueo_stale_min": 10,
+    # DEV-DETENIDO-DESPIERTA: minutos lanzado sin commit y sin dev vivo a partir
+    # de los cuales el motor declara la espera `resume`. Vive aquí, como los
+    # otros relojes, para que el proyecto lo ajuste en `[topes]` sin tocar código.
+    "detenido_min": 30,
     # Pausa con dueno: empujon y aviso al PO.
     "pausa_idle_s": 5 * 60,
     "pausa_alerta_s": 15 * 60,

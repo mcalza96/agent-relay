@@ -70,6 +70,9 @@ ESPERADOS = {
     "idle_s": 1200, "stale_s": 43200,
     "recent_ms": 1800000, "job_tope_ms": 1800000,
     "inactividad_min": 60, "bloqueo_stale_min": 10,
+    # DEV-DETENIDO-DESPIERTA: clave nueva, mismo valor que el default histórico
+    # que fija el ticket; sin reemplazos, solo se agrega al candado literal.
+    "detenido_min": 30,
     "pausa_idle_s": 300, "pausa_alerta_s": 900,
     "gracia_cierre_min": 30, "activos_min": 10,
     "pt_fallos_max": 0, "pt_test_max_s": 10,

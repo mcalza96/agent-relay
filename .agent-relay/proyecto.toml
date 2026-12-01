@@ -31,6 +31,7 @@ motor = true
 # un valor inválido avisa por stderr y cae al default. PULSO-RELOJES lista los
 # relojes desde POR_DEFECTO, no desde aquí.
 [topes]
+detenido_min = 30  # DEV-DETENIDO-DESPIERTA: tope para declarar un pedido detenido
 barrido_intervalo_s = 120
 kick_intervalo_s = 300
 vigia_intervalo_s = 5  # dueño 2026-11-30: con #909 cada muestra cuesta ~0,5 s
