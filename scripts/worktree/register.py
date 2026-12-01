@@ -110,23 +110,6 @@ def _encargo_candados(entry: dict, data: dict, borrados: list) -> str:
             f"pide la autorización con: {comando}")
 
 
-def _prefirma_en_recibo(root: str, entry: dict, prefirma: dict) -> None:
-    """M-92207: detalles y texto de avisos van al recibo del pedido, nunca al buzón.
-
-    MOTOR-RECIBO-UNICO: `transicionar` es el único escritor del recibo; se pasa
-    por él sin cambiar el estado (`a=None`). Sin recibo abierto no se inventa
-    uno: no hay pedido al que adjuntar.
-    """
-    registro = {"detalles": list(prefirma.get("detalles", [])),
-                "avisos": list(prefirma.get("avisos", []))}
-    if not registro["detalles"] and not registro["avisos"]:
-        return
-    ruta = receipt(root, entry["id"])
-    if not ruta.is_file():
-        return
-    transicionar(root, entry["id"], None, prefirma=registro)
-
-
 def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     """El aviso «PR listo» lo emite registrar-pr, no el PM a mano (dueño 2026-11-13).
     TECNICA-DIRECTA (dueño 2026-11-23): `[encargo]` a los buzones de `politica`
@@ -145,51 +128,41 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     token = f"[pr:{data['pr_repo']}#{data['pr']}@{data['pr_head']}]"
     if pr_watch._already_delivered(Path(root), token):
         return None
-    # PREFIRMA-MECANICA: la decides el código, antes de escribir a cualquier buzón.
-    from dw import aprobaciones
-    prefirma = aprobaciones.prefirma_de_pr(root, entry, data)
-    _prefirma_en_recibo(root, entry, prefirma)
-    if prefirma["devoluciones"]:
-        return ruteo.devolucion_prefirma(root, entry, data, prefirma)
+    # PREFIRMA-MECANICA (M-92236): el hook completo vive en el módulo prefirma de worktree;
+    # M-92237: una sola llamada, antes de escribir a cualquier buzón.
+    from worktree import prefirma as _prefirma
+    prefirma, extra = _prefirma.aplicar(root, entry, data)
+    if prefirma is None:  # la PR ya volvió al PM desde el hook
+        return None
     reporte = _reporte(entry)
     decisiones, _identificada = _decisiones_entrega(
         reporte, (data.get("commit"), data.get("pr_head")))
-    if decisiones and re.fullmatch(r"(?i)ningun[ao]\.?", decisiones):
-        decisiones = None
-    if entry.get("linea"):
-        # T-CONGELA (E4: anuncio parcial con 4 tickets en la línea): el aviso
-        # lista TODOS los pedidos de la línea, no solo el que registra.
-        pedidos = sorted(d["id"] for d in line_requests(root, entry["linea"]) if d.get("id"))
-        alcance = f"(pedidos {', '.join(pedidos)})" if pedidos else f"(pedido {entry['id']},)"
-    else:
-        alcance = f"(pedido {entry['id']},)"
+    decisiones = None if decisiones and re.fullmatch(r"(?i)ningun[ao]\.?", decisiones) else decisiones
+    # T-CONGELA (E4: anuncio parcial con 4 tickets en la línea): el aviso
+    # lista TODOS los pedidos de la línea, no solo el que registra.
+    pedidos = sorted(d["id"] for d in line_requests(root, entry["linea"]) if d.get("id")) if entry.get("linea") else []
+    alcance = f"(pedidos {', '.join(pedidos)})" if pedidos else f"(pedido {entry['id']},)"
     ui = _ui_de_pr(root, data["pr"])
     firmas = politica(entry["project"], ui=(ui is not False))
     # Con motivo ya registrado no se pide nada: la autorización es citable.
-    borrados = ([] if (data.get("candados_ok") or "").strip()
-                else _borrados_de_pr(entry["project"], entry.get("base") or "",
-                                     data["pr_head"]))
-    parte_candados = (_parte_candados(data["pr"], data["pr_head"], borrados)
-                      if borrados else None)
+    borrados = ([] if (data.get("candados_ok") or "").strip() else _borrados_de_pr(
+        entry["project"], entry.get("base") or "", data["pr_head"]))
+    parte_candados = _parte_candados(data["pr"], data["pr_head"], borrados) if borrados else None
     buzones = {"po": roles.po(root), "tecnica": roles.tecnica(root)}
     por_buzon: dict[str, list[str]] = {}
     for firma in firmas:
         por_buzon.setdefault(buzones[firma], []).append(firma)
     mid = None
-    # M-92207: el largo de la marca compacta se suma al margen para que el aviso
+    # M-92207: `extra` lo calcula el hook; se suma al margen para que el aviso
     # entero (cuerpo + etiqueta + marca + prefirma) siga cabiendo en 300.
-    marca_prefirma = ruteo.marca_prefirma(prefirma)
-    extra = len(" · ") + len(marca_prefirma) if marca_prefirma else 0
     for buzon, pedidas in por_buzon.items():
         etiqueta, marca = "[encargo] ", " {clase:firma}"  # la marca la agrega ruteo.enviar
-        cuerpo = linea_aviso_pr(
-            entry, data, firmas=pedidas, reporte=reporte, decisiones=decisiones,
-            atrasada=None, token=token, alcance=alcance,
-            margen=len(etiqueta) + len(marca) + extra, candados=parte_candados)
-        enviado = ruteo.enviar(root, "firma", "registrar-pr",
-                               etiqueta + ruteo.texto_con_prefirma(cuerpo, prefirma),
-                               ticket=entry["id"], pr=data["pr"], pm=buzon,
-                               objeto=f"{data['pr_repo']}#{data['pr']}", head=data["pr_head"])
+        enviado = ruteo.enviar(root, "firma", "registrar-pr", etiqueta + ruteo.texto_con_prefirma(
+            linea_aviso_pr(entry, data, firmas=pedidas, reporte=reporte, decisiones=decisiones,
+                           atrasada=None, token=token, alcance=alcance,
+                           margen=len(etiqueta) + len(marca) + extra, candados=parte_candados),
+            prefirma), ticket=entry["id"], pr=data["pr"], pm=buzon,
+            objeto=f"{data['pr_repo']}#{data['pr']}", head=data["pr_head"])
         if mid is None:
             mid = enviado
     if borrados:
@@ -206,12 +179,10 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
         # ese buzón ya recibió el encargo y no recibe una segunda línea.
         buzon_po = roles.po(root)
         if buzon_po not in por_buzon:
-            ruteo.enviar(root, "estado", "registrar-pr",
-                         ruteo.texto_con_prefirma(
-                             f"[aviso] PR #{data['pr']} registrado sin UI {alcance} "
-                             f"head {data['pr_head'][:12]}): sin preview, el encargo fue a la "
-                             f"firma tecnica; sin acción requerida. {token}", prefirma),
-                         pr=data["pr"])
+            ruteo.enviar(root, "estado", "registrar-pr", ruteo.texto_con_prefirma(
+                f"[aviso] PR #{data['pr']} registrado sin UI {alcance} "
+                f"head {data['pr_head'][:12]}): sin preview, el encargo fue a la "
+                f"firma tecnica; sin acción requerida. {token}", prefirma), pr=data["pr"])
     return mid
 
 

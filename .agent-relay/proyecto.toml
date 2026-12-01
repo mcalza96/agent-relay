@@ -34,6 +34,12 @@ motor = true
 barrido_intervalo_s = 120
 kick_intervalo_s = 300
 vigia_intervalo_s = 5  # dueño 2026-11-30: con #909 cada muestra cuesta ~0,5 s
+frontera_lineas = 926  # tope del registro; antes literal en test_merge_candados_reintento
+
+# TOPES-POR-COHESION fase 2: R5 cuenta código, no saltos. El núcleo no nombra
+# lenguaje: solo lee el marcador que cada extensión declara aquí.
+[lineas]
+comentario = { ".py" = "#", ".js" = "//" }
 
 [roles.po]
 harness = "codex"
@@ -64,3 +70,101 @@ acciones = ["sin-rojo", "candados-ok"]
 max_lineas = 60
 max_lineas_lote = 300
 espera_max_min = 45
+
+# REGLAS-COMO-TESTS fase 1 + TOPES-POR-COHESION: registro único. El lector es
+# `receipt_contract.reglas()`; `boundary.ensenanza()` y el rechazo salen de aquí.
+[[regla]]
+id = "R0"
+porque = "un archivo fuera de su capa rompe la frontera y vuelve impredecible quién lo llama"
+arreglo = "mueve el archivo a su capa (núcleo, puerto o directorio de adapter) y actualiza la tabla única"
+dueno = "dueño"
+ticket = "FRONTERA-UNICA"
+ruta = "scripts/gate/boundary.py"
+
+[[regla]]
+id = "R1"
+porque = "solo el puerto puede armar rutas o imports de adapters; hacerlo en el núcleo acopla los harness"
+arreglo = "deja la ruta en scripts/harness.py o scripts/frontera.py y pasa el dato al núcleo"
+dueno = "dueño"
+ticket = "FRONTERA-UNICA"
+ruta = "scripts/harness.py"
+
+[[regla]]
+id = "R2"
+porque = "el núcleo y adapters/lib nombrar un harness los hace dependientes de un adaptador concreto"
+arreglo = "saca el nombre del harness del código gobernado y resuélvelo en el adapter"
+dueno = "dueño"
+ticket = "REGLAS-A-CODIGO"
+ruta = "scripts/gate/boundary.py"
+
+[[regla]]
+id = "R3"
+porque = "un import directo de módulo ajeno salta la tabla única de módulos y rompe la frontera"
+arreglo = "declara el módulo en core/layout.py o importa por el puerto, nunca por cadena"
+dueno = "dueño"
+ticket = "ESTRUCTURA-BASE"
+ruta = "scripts/core/layout.py"
+
+[[regla]]
+id = "R4"
+porque = "una función pública nueva sin ticket es superficie sin dueño ni candado"
+arreglo = "declara la función en frontera.txt con su ticket o hazla privada"
+dueno = "dueño"
+ticket = "FRONTERA-UNICA"
+ruta = "scripts/gate/boundary.py"
+
+[[regla]]
+id = "R5"
+porque = "el tope mide saltos de línea, no complejidad; comprimir comentarios para caber es Goodhart"
+arreglo = "separa un componente medido; no comprimas comentarios"
+dueno = "dueño"
+ticket = "TOPES-POR-COHESION"
+ruta = "scripts/gate/boundary.py"
+
+[[regla]]
+id = "R6"
+porque = "un adapter que importa de otro harness crea una dependencia cruzada entre familias"
+arreglo = "mueve el código a adapters/lib o invierte la dependencia por el puerto"
+dueno = "dueño"
+ticket = "FRONTERA-UNICA"
+ruta = "scripts/gate/boundary.py"
+
+[[regla]]
+id = "R7"
+porque = "el literal del directorio de cola duplicado permite que dos lectores apunten a colas distintas"
+arreglo = "declara la ruta en core/paths.py y léela desde ahí"
+dueno = "dueño"
+ticket = "LANZAR-LECTOR-CANDADO"
+ruta = "scripts/core/paths.py"
+
+[[regla]]
+id = "T1"
+porque = "un test que llama a git o subprocess directo arranca procesos ajenos al fixture y no es reproducible"
+arreglo = "usa worktree_fixture() de scripts/tests/worktree_fixture.py (repo plantilla creado una vez y clonado), no subprocess/os.system/git directo"
+dueno = "dueño"
+ticket = "TESTS-TRINQUETE"
+ruta = "scripts/tests/worktree_fixture.py"
+
+[[regla]]
+id = "T2"
+porque = "un sleep real hace el gate lento e intermitente según la carga de la máquina"
+arreglo = "usa reloj_simulado() de scripts/tests/worktree_fixture.py o espera un evento con tope, no time.sleep real"
+dueno = "dueño"
+ticket = "TESTS-TRINQUETE"
+ruta = "scripts/tests/worktree_fixture.py"
+
+[[regla]]
+id = "T3"
+porque = "un test de integración sin marcar entra en la selección rápida y la vuelve impredecible"
+arreglo = "declara el test con @lento('<motivo>') de scripts/tests/worktree_fixture.py: el gate lo lee como integración"
+dueno = "dueño"
+ticket = "TESTS-TRINQUETE"
+ruta = "scripts/tests/worktree_fixture.py"
+
+[[regla]]
+id = "T4"
+porque = "un test lento sin mediana suficiente hace ruido en el tope de tiempo y bloquea el gate"
+arreglo = "declara el test con @lento('<motivo>') de scripts/tests/worktree_fixture.py o baja su mediana a 10 ms"
+dueno = "dueño"
+ticket = "TESTS-TRINQUETE"
+ruta = "scripts/tests/worktree_fixture.py"

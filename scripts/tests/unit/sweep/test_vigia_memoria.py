@@ -28,6 +28,7 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import barrido  # noqa: E402
+import frontera  # noqa: E402
 import gate_cola  # noqa: E402
 import inbox  # noqa: E402
 import lanzar  # noqa: E402  (precarga: el tripwire no debe confundir import)
@@ -284,7 +285,9 @@ class HiloDrenadorTest(unittest.TestCase):
         self.assertFalse(hasattr(gate_cola, "vigia"))
         self.assertFalse(hasattr(gate_cola, "worker_main"))
         self.assertNotIn("def vigia(", texto)
-        self.assertLessEqual(len(texto.splitlines()), 1000)
+        rel = "scripts/gate/queue.py"
+        repo = Path(HERE).parent.parent
+        self.assertLessEqual(frontera.lineas_de(repo, rel), frontera.tope_de(repo, rel))
 
 
 if __name__ == "__main__":

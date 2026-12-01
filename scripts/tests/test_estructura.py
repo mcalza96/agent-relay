@@ -34,6 +34,7 @@ sys.path.insert(0, str(SCRIPTS))
 
 import build  # noqa: E402
 import capas  # noqa: E402
+import frontera  # noqa: E402
 import motor  # noqa: E402
 import relay  # noqa: E402
 from core import bridge  # noqa: E402
@@ -390,9 +391,10 @@ class CorteDream(unittest.TestCase):
         fachada = SCRIPTS / "observe" / "dream.py"
         self.assertTrue(fachada.is_file(),
                         f"{fachada.relative_to(REPO)}: falta la fachada")
-        lineas = len(fachada.read_text(encoding="utf-8").splitlines())
-        self.assertLessEqual(lineas, 1000,
-                             f"{fachada.relative_to(REPO)}: {lineas} líneas, tope 1000")
+        rel = fachada.relative_to(REPO).as_posix()
+        lineas = frontera.lineas_de(REPO, rel)
+        self.assertLessEqual(lineas, frontera.tope_de(REPO, rel),
+                             f"{rel}: {lineas} líneas de código, tope R5")
 
         partes = SCRIPTS / "observe" / "dream_parts"
         self.assertTrue(partes.is_dir(),

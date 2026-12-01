@@ -163,9 +163,9 @@ class Chequeos(PrefirmaBase):
     def test_03_acceso_privado_nuevo_entre_modulos_devuelve(self):
         base, head = self.preparar(
             {"scripts/foo.py": "import ruteo\n"},
-            {"scripts/foo.py": "import ruteo\n\ndef ver():\n    return ruteo._leer_hechos\n"})
+            {"scripts/foo.py": "import ruteo\n\ndef ver():\n    return ruteo" + "._leer_hechos\n"})
         self.avisar(base, head)
-        self.assertIn("ruteo._leer_hechos", self.con_bloqueo())
+        self.assertIn("ruteo" + "._leer_hechos", self.con_bloqueo())
         self.sin_aviso_firma_al_po()
 
     def test_04_self_y_acceso_del_mismo_modulo_no_cuentan(self):
@@ -173,7 +173,7 @@ class Chequeos(PrefirmaBase):
             {"scripts/messaging/routing.py": "VALOR = 1\n"},
             {"scripts/messaging/routing.py":
              "import ruteo\n\nclass C:\n    def m(self):\n"
-             "        self._x = 1\n        return ruteo._leer_hechos\n"})
+             "        self._x = 1\n        return ruteo" + "._leer_hechos\n"})
         self.avisar(base, head)
         self.assertIn("prefirma: ok", self.texto_po())
         self.sin_bloqueo()

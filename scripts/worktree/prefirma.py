@@ -284,3 +284,29 @@ def chequear(project: str, base: str, head: str, *, commits=()) -> dict:
     ]
     return {"ok": not devoluciones, "detalles": detalles,
             "devoluciones": devoluciones, "avisos": avisos}
+
+
+def aplicar(root: str, entry: dict, data: dict) -> tuple[dict | None, int]:
+    """M-92236/M-92237: el hook completo de `registrar-pr`, fuera de `register.py`.
+
+    Corre `prefirma_de_pr`, escribe detalles y avisos en el recibo **solo** a
+    través de `transicionar` (MOTOR-RECIBO-UNICO, M-5935), devuelve la PR al PM
+    con el hallazgo literal si hay devoluciones y entrega la marca compacta
+    (M-92207) como margen extra para el aviso. Sin devolución, el resultado es
+    el dict de `chequear`; con devolución, `None` y el aviso al PO no se emite.
+    """
+    from dw import aprobaciones
+    from dw.nucleo import receipt
+    from dw.transicion import transicionar
+    import ruteo
+
+    resultado = aprobaciones.prefirma_de_pr(root, entry, data)
+    registro = {"detalles": list(resultado.get("detalles", [])),
+                "avisos": list(resultado.get("avisos", []))}
+    if (registro["detalles"] or registro["avisos"]) and receipt(root, entry["id"]).is_file():
+        transicionar(root, entry["id"], None, prefirma=registro)
+    if resultado["devoluciones"]:
+        ruteo.devolucion_prefirma(root, entry, data, resultado)
+        return None, 0
+    marca = ruteo.marca_prefirma(resultado)
+    return resultado, (len(" · ") + len(marca) if marca else 0)
