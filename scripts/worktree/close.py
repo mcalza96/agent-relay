@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 from core import main as refmain
-from core import consumer as consumidor, receipt_contract  # CORTE-CAPAS-FONDO
+from core import receipt_contract
+from core import consumer as consumidor  # CORTE-CAPAS-FONDO R2: evento del fondo
 from pathlib import Path
 from datetime import datetime
 from worktree import branch_guard
@@ -384,8 +385,9 @@ def _actualizar_skill_instalada(root: str, pm: str | None, ticket: str | None = 
     merge queda intacto; el aviso ya lo mandó `verificar()`, sin duplicarlo.
     """
     from core import installation
-    skill_al_dia = consumidor.modulo("skill_al_dia")  # CORTE-CAPAS-FONDO: capa 2 → 3 resuelta
-    if skill_al_dia.sincronizar(raiz_buzon=root) is not None:
+    # CORTE-CAPAS-FONDO R2: skill_sync inscribe sincronizar como evento; worktree
+    # (capa 2) no importa sweep (capa 3). Sin inscripción no hay fetch.
+    if consumidor.sincronizar_skill(raiz_buzon=root) is not None:
         return None
     try:
         return git(str(installation.skill_dir()), "rev-parse", "HEAD")

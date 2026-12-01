@@ -17,11 +17,12 @@ from core import installation
 # `core.installation`, con su nombre real. No es `instalacion as install`: el
 # nombre viejo no se revive; solo se conserva el atributo que los tests parchean.
 import json
-import consumidor, drenaje_fondo, ruteo  # CORTE-CAPAS-FONDO: resolución canónica
+import drenaje_fondo, ruteo
 from gate import lanes
+from core import consumer as consumidor  # CORTE-CAPAS-FONDO R2: eventos del fondo
+from core import fondo as _fondo  # CORTE-CAPAS-FONDO R2: huerfano() es primitiva baja
 import os
 import signal
-skill_al_dia = consumidor.modulo("skill_al_dia")  # CORTE-CAPAS-FONDO: capa 2 → 3 resuelta
 import subprocess
 import sys
 import threading
@@ -276,7 +277,7 @@ def reclamar_huerfanos(gestion: str) -> list:
                 continue
             if (v := _veredicto_hijo(gestion, p)): cosechados.append((dict(p), *v)); continue
             p.update(estado="interrumpido", fin=_ahora_iso(), motivo="worker muerto a mitad de corrida",
-                     **skill_al_dia.huerfano(p))  # P0: quién detectó y si el wt seguía
+                     **_fondo.huerfano(p))  # P0: quién detectó y si el wt seguía
             muertos.append(p.get("id"))
         if muertos: _escribir(gestion, pedidos)
     hechos = [(pid, "interrumpido") for pid in muertos]
@@ -531,7 +532,7 @@ _HEAD_SKILL_IMPORT = _head_skill_instalada()
 
 def _correr_hijo(gestion: str, pedido: dict) -> tuple:
     """Lanza `ejecutar <gestion> <id>` y cosecha (estado, detalle); nunca corre la suite."""
-    ruta, motivo, usar = skill_al_dia.instantanea(drenaje_fondo.head_hijo())
+    ruta, motivo, usar = consumidor.instantanea_skill(drenaje_fondo.head_hijo())
     script = os.path.join(ruta, "scripts", _paths.ruta_vieja("gate_cola").name) if ruta else str(_paths.ruta_vieja("gate_cola"))
     base = os.path.join(_sesiones(gestion), "gate-logs"); os.makedirs(base, exist_ok=True)
     log = os.path.join(base, f"{(pedido.get('sha') or 'sin-sha')[:12]}-{datetime.fromtimestamp(pedido.get('inicio_ts') or time.time()).strftime('%Y%m%d%H%M%S')}.log")
@@ -580,9 +581,8 @@ def _ejecutar_hijo(gestion: str, pedido_id: str) -> None:
 
 
 def _vigia(gestion, intervalo, parar, muestrear=None):  # delega en core.recibos_indice
-    barrido = consumidor.modulo("barrido")  # CORTE-CAPAS-FONDO: capa 2 → 3 resuelta
     from core.recibos_indice import vigia
-    return vigia(gestion, intervalo, parar, muestrear or barrido.muestrear)
+    return vigia(gestion, intervalo, parar, muestrear or consumidor.muestrear)
 
 
 def drenar(gestiones: list[str], *, fondo: bool = True) -> list:

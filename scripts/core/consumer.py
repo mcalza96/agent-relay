@@ -462,31 +462,32 @@ def invoca_consumidor(modulo: str, *args: str) -> list | None:
     return ["python3", str(destino), modulo, *args]
 
 
-# --- Inversión del fondo (ESTRUCTURA-CORTE-CAPAS-FONDO) -------------------
-# La capa baja ya no importa a la alta: resuelve el módulo por su nombre
-# canónico de `core.layout`, el mismo mecanismo que `wake_loop.contexto`
-# usa para entregar módulos al puerto. Es la MISMA función (no hay copia) y
-# la llamada sigue siendo en proceso, así que el comportamiento no cambia.
-def modulo(nombre: str):
-    """Módulo canónico `nombre`, sin import estático que suba de capa.
+# --- Eventos del fondo (ESTRUCTURA-CORTE-CAPAS-FONDO R2) ------------------
+# Misma idea que `al_asegurar` / `registrar_ruta_relay`: la capa alta inscribe
+# su acción al cargar y la capa baja la invoca, sin importarla ni resolver
+# módulos por cadena. Cada evento tiene nombre propio (no hay tabla por string).
+# La invocación es fresca: los parches por nombre siguen alcanzando al código.
+def _evento():
+    hueco = [None]
 
-    Conserva el efecto de `import <nombre>` en `sys.modules`: el puente viejo
-    sigue aliasando al módulo nuevo (lo que `watch.avisar_terminados` lee de
-    `sys.modules["barrido"]`), sin importar la ruta vieja desde la capa baja.
-    """
-    import importlib
-    import sys
-    from core.bridge import destino_de
-    resuelto = importlib.import_module(destino_de(nombre))
-    sys.modules.setdefault(nombre, resuelto)
-    return resuelto
+    def registrar(fn):
+        hueco[0] = fn
+        return fn
 
+    def invocar(*args, **kwargs):
+        fn = hueco[0]
+        return fn(*args, **kwargs) if fn is not None else None
 
-def obtener(nombre: str, atributo: str):
-    """Atributo del módulo canónico; lectura fresca para respetar los parches."""
-    return getattr(modulo(nombre), atributo)
+    return registrar, invocar
 
 
-def invocar(nombre: str, atributo: str, *args, **kwargs):
-    """Llama a la primitiva del módulo canónico, conservando su identidad."""
-    return obtener(nombre, atributo)(*args, **kwargs)
+registrar_linea_salud, linea_salud = _evento()              # observe/role_status
+registrar_sincronizar_skill, sincronizar_skill = _evento()  # sweep/skill_sync
+registrar_instantanea_skill, instantanea_skill = _evento()  # sweep/skill_sync
+registrar_muestrear, muestrear = _evento()                  # sweep/sweep
+registrar_avisar_reap_lento, avisar_reap_lento = _evento()  # sweep/sweep
+registrar_avisar_terminados, avisar_terminados = _evento()  # sweep/watch
+registrar_registro_sesiones, registro_sesiones = _evento()  # wakeup/sessions
+registrar_guardar_sesiones, guardar_sesiones = _evento()    # wakeup/sessions
+registrar_sesion_de, sesion_de = _evento()                  # wakeup/sessions
+registrar_candado_sesiones, candado_sesiones = _evento()    # wakeup/sessions

@@ -50,6 +50,8 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from core import fondo as _fondo  # CORTE-CAPAS-FONDO R2: primitiva baja huerfano()
+from core import consumer as consumidor  # CORTE-CAPAS-FONDO R2: eventos del fondo
 from core import paths as _paths  # rutas del repo: sin __file__ propio tras el movimiento
 
 sys.path.insert(0, str(_paths.SCRIPTS))
@@ -676,18 +678,19 @@ def instantanea(sha):
         return None, "instantánea no disponible (%s)" % detalle, contextlib.nullcontext()
 
 
-def huerfano(pedido):
-    """Datos del detectador y del `wt` temporal para un `interrumpido`."""
-    base = tempfile.gettempdir()
-    try:
-        wts = [n for n in os.listdir(base) if n.startswith("gate-")
-               and os.path.isdir(os.path.join(base, n, "wt"))
-               and os.path.getmtime(os.path.join(base, n, "wt"))
-               >= (pedido.get("inicio_ts") or 0)]
-    except OSError:
-        wts = []
-    return {"detectado_por": "pid %d %s" % (os.getpid(), " ".join(sys.argv)),
-            "wt_en_disco": wts}
+# CORTE-CAPAS-FONDO R2: solo lee /tmp y argv; bajó a capa 0 sin copia.
+huerfano = _fondo.huerfano
+
+
+# CORTE-CAPAS-FONDO R2: el cierre y el gate piden estas acciones como eventos.
+@consumidor.registrar_sincronizar_skill
+def _sincronizar_evento(*args, **kwargs):
+    return sincronizar(*args, **kwargs)
+
+
+@consumidor.registrar_instantanea_skill
+def _instantanea_evento(*args, **kwargs):
+    return instantanea(*args, **kwargs)
 
 
 if __name__ == "__main__":

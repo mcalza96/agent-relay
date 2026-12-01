@@ -68,7 +68,8 @@ INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                     ("worktree", "branch_guard"),  # WORKTREE-RAMA-AJENA: guarda nueva (M-2124)
                     ("worktree", "prune_orphans"),  # WORKTREE-RAMA-AJENA: mantención (M-2124)
                    ("worktree", "prefirma"),  # PREFIRMA-MECANICA: módulo nuevo
-                   ("core", "turn"), ("core", "installation")})  # CORTE-CAPAS-ENTRADAS
+                   ("core", "turn"), ("core", "installation"),
+                   ("core", "fondo")})  # CORTE-CAPAS-FONDO R2: primitivas bajas del fondo
 
 
 class _ProcesosFalsos:
@@ -212,7 +213,7 @@ class Capas(unittest.TestCase):
     def test_deuda_exacta(self):
         actual = capas.deuda(SCRIPTS)
         guardada = capas.parse((SCRIPTS / "capas.txt").read_text(encoding="utf-8"))
-        self.assertEqual(len(actual), 14, "deuda tras CORTE-CAPAS-FONDO debe ser 14 aristas")
+        self.assertEqual(len(actual), 15, "deuda tras CORTE-CAPAS-FONDO R2 debe ser 15 aristas")
         self.assertEqual(actual, guardada, "capas.txt debe ser exactamente la deuda medida")
         faltan, muertas = capas.violaciones(guardada, actual)
         self.assertEqual((faltan, muertas), ([], []))
@@ -220,11 +221,15 @@ class Capas(unittest.TestCase):
                          "el buzón ya no importa al lanzador")
 
     def test_familia_fondo_en_cero(self):
-        """CORTE-CAPAS-FONDO: las 11 aristas del fondo no vuelven al grafo.
+        """CORTE-CAPAS-FONDO R2: 10 aristas cortadas de verdad; 1 en Alcance 3.
 
         Sobre main (sin el corte) falla por aserción: las 11 están en `deuda`.
+        La que queda (`harness → wake_loop`) está nominada en el reporte: el
+        adapter carga solo `harness` y necesita el paquete que arma wake_loop.
         """
         deuda = capas.deuda(SCRIPTS)
+        quedan = {("harness/__init__", "wakeup/wake_loop", "ESTRUCTURA-BASE")}
+        self.assertTrue(quedan <= deuda, "la arista de Alcance 3 debe seguir en capas.txt")
         cortadas = (
             ("wakeup/wake", "observe/role_status"),
             ("launcher/dev_drainer", "sweep/watch"),
@@ -233,7 +238,6 @@ class Capas(unittest.TestCase):
             ("gate/queue", "sweep/sweep"),
             ("gate/queue", "sweep/skill_sync"),
             ("harness/__init__", "wakeup/sessions"),
-            ("harness/__init__", "wakeup/wake_loop"),
             ("wakeup/wake_loop", "sweep/session_archive"),
             ("wakeup/wake_loop", "sweep/sweep"),
             ("wakeup/wake_loop", "sweep/watch"),
@@ -241,11 +245,34 @@ class Capas(unittest.TestCase):
         for origen, destino in cortadas:
             self.assertNotIn((origen, destino, "ESTRUCTURA-BASE"), deuda,
                              f"{origen} → {destino} volvió al grafo")
-        self.assertEqual(len(cortadas), 11)
+        self.assertEqual(len(cortadas), 10)
         for _origen, destino, _ticket in deuda:
             self.assertNotIn(destino, ("sweep/sweep", "sweep/watch",
                                        "sweep/session_archive", "sweep/skill_sync",
-                                       "observe/role_status"), destino)
+                                       "observe/role_status", "wakeup/sessions"), destino)
+
+    def test_fondo_sin_imports_por_cadena(self):
+        """M-2272: ningún archivo del corte resuelve módulos por string.
+
+        Los eventos de `core.consumer` son funciones con nombre; no hay
+        `modulo`/`obtener`/`invocar` ni `import_module("literal")`.
+        """
+        import ast
+        archivos = ("core/consumer.py", "core/fondo.py", "core/archivo.py",
+                    "gate/queue.py", "harness.py", "launcher/dev_drainer.py",
+                    "wakeup/wake.py", "wakeup/wake_loop.py",
+                    "worktree/close.py", "worktree/register.py")
+        for relativo in archivos:
+            arbol = ast.parse((SCRIPTS / relativo).read_text(encoding="utf-8"))
+            for nodo in ast.walk(arbol):
+                if not isinstance(nodo, ast.Call):
+                    continue
+                func = nodo.func
+                llamado = func.attr if isinstance(func, ast.Attribute) else (
+                    func.id if isinstance(func, ast.Name) else "")
+                self.assertNotIn(llamado, ("modulo", "obtener", "invocar"), relativo)
+                if llamado in ("import_module", "__import__") and nodo.args:
+                    self.assertNotIsInstance(nodo.args[0], ast.Constant, relativo)
 
     def test_familia_entradas_en_cero(self):
         """CORTE-CAPAS-ENTRADAS: ninguna arista viva de esta familia vuelve al grafo.
@@ -340,50 +367,48 @@ class Capas(unittest.TestCase):
 
 
 class CorteFondoComportamiento(unittest.TestCase):
-    """CORTE-CAPAS-FONDO: la inversión resuelve el MISMO módulo y la MISMA función.
+    """CORTE-CAPAS-FONDO R2: las primitivas mudadas son UNA sola definición.
 
-    No hay copia de ninguna primitiva: `core.consumer.modulo` devuelve el
-    objeto canónico de `core.layout`, igual que `wake_loop.contexto`. Los
-    parches por nombre siguen alcanzando a la función resuelta (lectura
-    fresca), así que el comportamiento observable es el de antes del corte.
+    No hay copia: las casas viejas reexportan el objeto de `core.fondo` y el
+    archivero bajó a `core/archivo`. Los eventos son huecos nominales, sin
+    resolución de módulos por cadena.
     """
 
-    def test_resolucion_canonica_es_el_mismo_modulo(self):
+    def test_primitivas_bajas_son_el_mismo_objeto(self):
         import archivo_sesiones
         import barrido
-        import estado
-        import pm_sessions
-        import skill_al_dia
         import vigilar
-        import wake_nucleo
-        from core import consumer as consumidor
+        from core import archivo
+        from core import fondo
 
-        pares = (
-            ("estado", estado), ("vigilar", vigilar), ("barrido", barrido),
-            ("skill_al_dia", skill_al_dia), ("pm_sessions", pm_sessions),
-            ("wake_nucleo", wake_nucleo), ("archivo_sesiones", archivo_sesiones),
-        )
-        for nombre, original in pares:
-            self.assertIs(consumidor.modulo(nombre), original, nombre)
+        self.assertIs(vigilar._iso_a_ms, fondo.iso_a_ms)
+        self.assertIs(vigilar.CANDIDATAS_REAP, fondo.CANDIDATAS_REAP)
+        self.assertIs(barrido.CANDIDATAS_REAP, fondo.CANDIDATAS_REAP)
+        self.assertIs(barrido.linea_aviso_pr, fondo.linea_aviso_pr)
+        self.assertIs(archivo_sesiones, archivo)
 
-        # El diccionario compartido es UN solo objeto en las tres casas.
-        self.assertIs(consumidor.obtener("barrido", "CANDIDATAS_REAP"),
-                      barrido.CANDIDATAS_REAP)
-        self.assertIs(barrido.CANDIDATAS_REAP, vigilar.CANDIDATAS_REAP)
+    def test_conducta_de_las_primitivas_mudadas(self):
+        import skill_al_dia
+        from core import fondo
 
-    def test_parches_por_nombre_alcanzan_la_resolucion(self):
+        self.assertEqual(fondo.iso_a_ms("2026-01-01T00:00:00Z"), 1767225600000)
+        self.assertIsNone(fondo.iso_a_ms(None))
+        self.assertIsNone(fondo.iso_a_ms("no-es-fecha"))
+        self.assertEqual(fondo.ruta_vigia("/g"), "/g/.sesiones/vigia.jsonl")
+        self.assertEqual(skill_al_dia.huerfano, fondo.huerfano)
+        self.assertEqual(set(fondo.huerfano({"inicio_ts": 0})),
+                         {"detectado_por", "wt_en_disco"})
+
+    def test_eventos_nombrados_respetan_parches(self):
         import estado
         from core import consumer as consumidor
-        with mock.patch.object(estado, "linea_salud", return_value="salud:centinela"):
-            self.assertEqual(consumidor.invocar("estado", "linea_salud", "/inbox", "/gestion"),
-                             "salud:centinela")
 
-    def test_ayudante_resuelto_conserva_conducta(self):
-        from core import consumer as consumidor
-        iso_a_ms = consumidor.obtener("vigilar", "_iso_a_ms")
-        self.assertEqual(iso_a_ms("2026-01-01T00:00:00Z"), 1767225600000)
-        self.assertIsNone(iso_a_ms(None))
-        self.assertIsNone(iso_a_ms("no-es-fecha"))
+        self.assertFalse(hasattr(consumidor, "modulo"))
+        self.assertFalse(hasattr(consumidor, "obtener"))
+        self.assertFalse(hasattr(consumidor, "invocar"))
+        with mock.patch.object(estado, "linea_salud", return_value="salud:centinela"):
+            self.assertEqual(consumidor.linea_salud("/inbox", "/gestion"),
+                             "salud:centinela")
 
 
 class CorteMailboxComportamiento(unittest.TestCase):

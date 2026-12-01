@@ -21,6 +21,7 @@ import lanzables
 import pendientes
 import umbrales
 import wake_nucleo
+from core import consumer as consumidor  # CORTE-CAPAS-FONDO R2: evento del fondo
 from dw import aprobaciones
 
 TOPE_LINEAS = 40
@@ -225,6 +226,14 @@ def main(argv: list[str] | None = None) -> int:
                       or ["autorizaciones: ninguna"])
     sys.stdout.write("\n".join(_recorta(_sin_rutas(lineas, root, gestion))) + "\n")
     return 0
+
+
+# CORTE-CAPAS-FONDO R2: el despertar pide la línea de salud como evento; el
+# lambda resuelve el nombre al llamar, así `mock.patch.object(estado, ...)`
+# sigue alcanzándola.
+@consumidor.registrar_linea_salud
+def _linea_salud_evento(*args, **kwargs):
+    return linea_salud(*args, **kwargs)
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ C1 board/status -> worktree/approvals  # ESTRUCTURA-BASE
 C1 board/status -> worktree/delivery  # ESTRUCTURA-BASE
 C1 board/status -> worktree/state  # ESTRUCTURA-BASE
 C1 board/status -> worktree/transition  # ESTRUCTURA-BASE
+C1 harness/__init__ -> wakeup/wake_loop  # ESTRUCTURA-BASE
 C1 messaging/mailbox -> gate/queue  # ESTRUCTURA-BASE
 C1 messaging/mailbox -> wakeup/wake  # ESTRUCTURA-BASE
 C1 messaging/mailbox -> worktree/freeze  # ESTRUCTURA-BASE

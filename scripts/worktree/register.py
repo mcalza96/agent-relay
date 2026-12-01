@@ -15,7 +15,6 @@ from dw.lineas import line_requests
 from dw.nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _seccion, es_de_adapter, git, line, receipt, recibos as leer_recibos
 from dw.transicion import transicionar
 from core.records import pedidos_de_pr  # CORTE-CAPAS-MAILBOX: capa 0
-from core import consumer as consumidor  # CORTE-CAPAS-FONDO: capa 0
 
 MOTIVO_SHA_REVISADO = "el SHA revisado no corresponde al head real del PR"
 REGLA_REINTENTABLE = "registrar"
@@ -122,7 +121,7 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     resumen y el comando de firma, y el PM recibe un encargo por (PR, head).
     """
     import ruteo
-    linea_aviso_pr = consumidor.obtener("barrido", "linea_aviso_pr")  # CORTE-CAPAS-FONDO
+    from core.fondo import linea_aviso_pr  # CORTE-CAPAS-FONDO R2: primitiva baja, antes en barrido
     import pr_watch
     from dw.aprobaciones import _ui_de_pr, politica
     import roles

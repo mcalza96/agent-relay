@@ -20,7 +20,6 @@ import traceback
 
 import despertar_nucleo as nucleo  # noqa: E402
 import gestion  # noqa: E402
-import consumidor  # noqa: E402 -- CORTE-CAPAS-FONDO: resolución canónica
 import al_dueno  # noqa: E402
 import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
@@ -31,6 +30,8 @@ import roles  # noqa: E402
 import ruteo  # noqa: E402
 import umbrales  # noqa: E402
 from core import main as refmain  # noqa: E402
+from core import fondo as _fondo  # noqa: E402 -- CORTE-CAPAS-FONDO R2: primitivas bajas
+from core import consumer as consumidor  # noqa: E402 -- CORTE-CAPAS-FONDO R2: eventos del fondo
 from core.lecturas import (_en_worktree, _tabla_cwd,  # noqa: E402  CORTE-CAPAS-MAILBOX: capa 0
                            procesos_en_worktree)
 from core import bridge as _bridge  # noqa: E402
@@ -437,14 +438,14 @@ def detectar_terminados(h, root: str, candidatas=(), sesiones=None,
     El llamador tomó el candado y calculó `candidatas`; aquí solo corre el paso
     del núcleo contra el puerto. Sin telemetría del reap.
     """
-    barrido = consumidor.modulo("barrido")  # CORTE-CAPAS-FONDO: capa 2 → 3 resuelta
-    vigilar = consumidor.modulo("vigilar")  # CORTE-CAPAS-FONDO: capa 2 → 3 resuelta
-    barrido.CANDIDATAS_REAP[root] = set(candidatas)
+    # CORTE-CAPAS-FONDO R2: el dict bajó a core y el aviso es un evento que
+    # sweep inscribe; wake_loop (capa 2) ya no importa sweep (capa 3).
+    _fondo.CANDIDATAS_REAP[root] = set(candidatas)
     try:
-        return vigilar.avisar_terminados(h, root, en_seco=en_seco, sesiones=sesiones,
-                                         esperar_job=esperar_job)
+        return consumidor.avisar_terminados(h, root, en_seco=en_seco, sesiones=sesiones,
+                                            esperar_job=esperar_job)
     finally:
-        barrido.CANDIDATAS_REAP.pop(root, None)
+        _fondo.CANDIDATAS_REAP.pop(root, None)
 
 def worktrees(repo: str) -> list[str]:
     """The repo's other worktrees: a dev launched in one still works for this repo."""
@@ -664,7 +665,9 @@ def contexto(root=None) -> dict:
     neutrales que un harness necesita viajan dentro de `numeros["_extra"]`:
     así el contrato no crece y un adapter solo conoce `harness`.
     """
-    archivo_sesiones = consumidor.modulo("archivo_sesiones")  # CORTE-CAPAS-FONDO: capa 2 → 3
+    # CORTE-CAPAS-FONDO R2: archivo_sesiones bajó a core (solo lee/escribe
+    # archivos de sesión); el puerto sigue entregando el MISMO módulo.
+    from core import archivo as archivo_sesiones
     u = umbrales.leer(root)
     extra = {"gestion": gestion, "inbox": inbox, "pm_sessions": pm_sessions,
              "roles": roles, "umbrales": umbrales, "nucleo": None,
@@ -773,7 +776,6 @@ def ciclo_incremental(repo: str, root: str, correr, candidatas_fn,
                       en_seco: bool = False, ahora: float | None = None,
                       registrar=None, avisar=None) -> dict:
     """Una pasada: cursor, selección que entrega el adapter, registro y aviso."""
-    barrido = consumidor.modulo("barrido")  # CORTE-CAPAS-FONDO: capa 2 → 3 resuelta
     t0 = time.monotonic()
     ahora_s = time.time() if ahora is None else ahora
     u = umbrales.leer(root)
@@ -782,12 +784,12 @@ def ciclo_incremental(repo: str, root: str, correr, candidatas_fn,
     candidatas, max_upd = candidatas_fn(
         cursor, ahora_s * umbrales.MS_POR_SEG,
         u["inactividad_min"] * umbrales.SEG_POR_MIN * umbrales.MS_POR_SEG)
-    barrido.CANDIDATAS_REAP[root] = candidatas
+    _fondo.CANDIDATAS_REAP[root] = candidatas
     aviso = None
     try:
         correr()
     finally:
-        barrido.CANDIDATAS_REAP.pop(root, None)
+        _fondo.CANDIDATAS_REAP.pop(root, None)
     # Un solo enganche del barrido genérico: el reap usa su `--older-than` de
     # siempre y conserva las entregas (regla 12). Ningún umbral nuevo.
     try:
@@ -804,7 +806,7 @@ def ciclo_incremental(repo: str, root: str, correr, candidatas_fn,
         todos[buzon] = max_upd
         _cursor_guardar(root, todos)
         (registrar or _reap_registrar)(root, repo, duracion, len(candidatas), ahora_s)
-        aviso = (avisar or barrido.avisar_reap_lento)(
+        aviso = (avisar or consumidor.avisar_reap_lento)(
             root, duracion, umbrales.reap_alarma_s, buzon=os.path.basename(root))
         if aviso:
             log(root, "reap", aviso)
@@ -889,3 +891,4 @@ def reanudar_cuota(root: str, harness: str, ahora=None) -> list[str]:
             reencolados.append(entry["id"])
         log(root, "cuota", f"reanudado {harness}; reencolados {len(reencolados)}")
         return reencolados
+

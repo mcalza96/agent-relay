@@ -24,11 +24,11 @@ from __future__ import annotations
 import os
 import sys
 
+from core import fondo as _fondo  # CORTE-CAPAS-FONDO R2: _iso_a_ms bajó a capa 0
 from core import paths as _paths  # rutas del repo: sin __file__ propio tras el movimiento
 
 sys.path.insert(0, str(_paths.SCRIPTS))
 import al_dueno  # noqa: E402
-import consumidor  # noqa: E402 -- CORTE-CAPAS-FONDO: resolución canónica
 import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
 import proyectos  # noqa: E402
@@ -89,9 +89,8 @@ class Vigia:
                                          "corte", "interrumpido por el drenador")
 
     def _herramienta_larga(self, sid: str, herramientas: list) -> None:
-        vigilar = consumidor.modulo("vigilar")  # CORTE-CAPAS-FONDO: capa 2 → 3 resuelta
         for herr in herramientas:
-            inicio, tool = vigilar._iso_a_ms(herr.get("inicio")), herr.get("tool") or "desconocida"
+            inicio, tool = _fondo.iso_a_ms(herr.get("inicio")), herr.get("tool") or "desconocida"
             if inicio is None or (tool, inicio) in self._avisadas:
                 continue
             mins = (self._ahora() - inicio) / umbrales.MS_POR_MIN
