@@ -57,7 +57,7 @@ sys.modules["lanzar"] = sys.modules[__name__]
 MAX_GLOBAL = wake_nucleo.MAX_GLOBAL  # un solo tope, definido en el nucleo
 _REPO = str(_paths.REPO)
 ADAPTERS = puerto._dir_adapters()  # CIERRE: la ruta la conoce solo el puerto
-CAMPOS_REGISTRO = ("pm", "ticket", "prompt", "from", "id", "expected", "retry", "title", "project", "directory", "branch", "base", "gestion", "isolation", "linea", "harness", "auto", "rama_pr", "pr_retry")  # RETRY-PERSISTE-RAMA: abrir_pr escribe las dos últimas; entregar las lee del registro
+CAMPOS_REGISTRO = ("pm", "ticket", "prompt", "from", "id", "expected", "retry", "title", "project", "directory", "branch", "base", "gestion", "isolation", "linea", "harness", "perfil", "auto", "rama_pr", "pr_retry")  # RETRY-PERSISTE-RAMA: abrir_pr escribe las dos últimas; entregar las lee del registro; CAZA-BUGS-MUSE añade `perfil` a la misma fila
 def propio(project: str | None = None) -> str:
     """Harness por defecto: lo declara la config; sin declaración, falla cerrado."""
     nombre = roles.harness("dev", project or _REPO) or roles.harness("dev", _REPO)
@@ -535,7 +535,7 @@ def _launch_entry(root: str, entry: dict, binario: str | None, runner, db_path: 
                    "directorio": entry["directory"], "prompt": prompt_text, "titulo": entry["title"],
                    "modelo": _modelo,
                    "binario": binario, "al_observar": observed,
-                   "harness": _harness,
+                   "harness": _harness, "perfil": entry.get("perfil"),
                    "ejecutar": _leyendo_salida(lambda cmd, text, repo, on, parse: _stream_run(
                        cmd, text, repo, on, parse, env=_env, vigia=drenador_dev.Vigia(root, entry, harness, lambda: sid))
                        if runner is None else runner(cmd, text))}

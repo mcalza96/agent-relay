@@ -28,6 +28,11 @@ def _linea_activa(ln: dict) -> bool:
                           ln.get("base")) is None
 
 
+def linea_activa(ln: dict) -> bool:
+    """Entrada pública del predicado para otros módulos (sin tocar su privado)."""
+    return _linea_activa(ln)
+
+
 def _lineas_abiertas(root: str) -> list[dict]:
     """Líneas activas de `.lineas/*.json`, según su rama contra origin/main."""
     try:

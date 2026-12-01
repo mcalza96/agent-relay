@@ -18,6 +18,7 @@ Coordina las líneas y presenta localhost + cambios al dueño. Es el cuello secu
 
 - dev · harness opencode
 - dueno · sin-rojo, candados-ok
+- patrulla · harness opencode
 - pm · harness codex · asignar
 - po · harness codex · aprobar:po, asignar
 - revisor_pm · harness opencode

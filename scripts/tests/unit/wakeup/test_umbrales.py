@@ -91,6 +91,9 @@ ESPERADOS = {
     "pm_rotar_tokens": 150_000_000,
     "al_dueno_min": 10,
     "main_rojo_min": 10,
+    # CAZA-BUGS-MUSE: dos claves nuevas, sin cambiar ningún histórico.
+    "caza_max_dia": 1,
+    "delta_max_filas": 200,
     "dp_turno_sin_tokens_s": 300,
     "po_espera_min": 10,
     "cupo_ocioso_min": 10,

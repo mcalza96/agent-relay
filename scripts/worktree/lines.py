@@ -52,7 +52,7 @@ def _registro_activo(root: str, nombre: str) -> bool:
     import inbox
     registro = _line_path(root, nombre)
     try:
-        return registro.is_file() and inbox._linea_activa(json.loads(registro.read_text()))
+        return registro.is_file() and inbox.linea_activa(json.loads(registro.read_text()))
     except (OSError, ValueError):
         return False
 
@@ -176,7 +176,7 @@ def open_line(root: str, name: str, pm: str, project: str) -> dict:
         path = _line_path(root, name)
         if path.is_file():
             current = json.loads(path.read_text())
-            if inbox._linea_activa(current):
+            if inbox.linea_activa(current):
                 if current["pm"] != pm or current["project"] != project:
                     raise ValueError(f"la línea {name} ya es de {current['pm']}")
                 return current
@@ -367,7 +367,7 @@ def revertir_integra(root: str, entry: dict, motivo: str) -> str | None:
     if not entry.get("linea"):
         return None
     path = _line_path(root, entry["linea"])
-    if not path.is_file() or not inbox._linea_activa(json.loads(path.read_text())):
+    if not path.is_file() or not inbox.linea_activa(json.loads(path.read_text())):
         return None
     ln = line(root, entry["linea"])
     directory = ln["directory"]

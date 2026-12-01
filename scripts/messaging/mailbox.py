@@ -49,7 +49,7 @@ from messaging.launch_queue import (  # noqa: E402
     pending, age_hours, _infer_expected, write_request, devs_procesados,
     status_recibo, pedido_abierto, _review_pending, read_dev_prompt, lanzar)
 from messaging.opportunities import (  # noqa: E402
-    OPO_TERMINAL, _linea_activa, _lineas_abiertas, _pms_libres, _minutos,
+    OPO_TERMINAL, _linea_activa, linea_activa, _lineas_abiertas, _pms_libres, _minutos,
     edad_fila, _linea_en_main, _orden_drop, _visto_tecnico,
     _previo_vigilancia, _oportunidades, corte_arranque,
     corte_arranque as _corte_arranque, _desde_corte,

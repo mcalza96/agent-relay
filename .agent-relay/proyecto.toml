@@ -37,6 +37,8 @@ barrido_intervalo_s = 120
 kick_intervalo_s = 300
 vigia_intervalo_s = 5  # dueño 2026-11-30: con #909 cada muestra cuesta ~0,5 s
 main_rojo_min = 10  # VIGIA-MECANICO: rojo de main sin arreglo antes de avisar al PO
+caza_max_dia = 1  # CAZA-BUGS-MUSE: sesiones de caza por día calendario
+delta_max_filas = 200  # CAZA-BUGS-MUSE: tope de filas del delta en el prompt
 frontera_lineas = 926  # tope del registro; antes literal en test_merge_candados_reintento
 pm_rotar_tokens = 150000000  # PM-SESION-ROTA (M-2330): antes literal en sessions.py
 reglas_entrega_s = 120  # REGLAS-EN-ENTREGAR: tope para prefirma y gate_reglas en sincronia
@@ -73,6 +75,12 @@ harness = "claude"
 modelo = "claude-sonnet-5-5"
 
 [roles.revisor_pm]      # revisa la entrega del dev antes del veredicto del PM
+harness = "opencode"
+modelo = "opencode-go/muse-spark-1.3-contributor"
+
+# CAZA-BUGS-MUSE: sesión efímera de solo lectura que caza bugs del flujo.
+# Ningún nombre de harness o modelo vive en el código: se resuelve aquí.
+[roles.patrulla]
 harness = "opencode"
 modelo = "opencode-go/muse-spark-1.3-contributor"
 
