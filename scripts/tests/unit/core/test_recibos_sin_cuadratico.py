@@ -124,7 +124,7 @@ class VigiaTest(Base):
                 parar.set()
         return muestrear, vistos
 
-    def test_duracion_anotada_y_un_solo_aviso(self):
+    def test_pasada_lenta_queda_en_vigia_sin_aviso(self):
         parar = threading.Event()
         muestrear, vistos = self._muestreo_lento(parar)
         enviados = []
@@ -138,8 +138,7 @@ class VigiaTest(Base):
                  (self.gestion / ".sesiones" / "vigia.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertEqual(len(vistos), 2)
         self.assertEqual([f["duracion_s"] for f in filas], [3.0, 3.0])
-        self.assertEqual(len(enviados), 1)  # una sola vez aunque dos muestras pasen de 2 s
-        self.assertIn("vigía lento", enviados[0][0][3])
+        self.assertEqual(enviados, [])  # pasada lenta (>2 s) sin aviso al PO
 
     def test_espera_despues_de_cada_muestra_sin_solape(self):
         eventos = []
