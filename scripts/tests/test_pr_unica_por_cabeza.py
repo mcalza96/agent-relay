@@ -291,9 +291,14 @@ class RegistroTest(Base):
         with contextlib.ExitStack() as pila:
             for parche in self._parches_registro():
                 pila.enter_context(parche)
-            with self.assertRaises(ValueError) as contexto:
+            try:
                 registro.register_pr(self.root, B, P631, HEAD_B)
-        mensaje = str(contexto.exception)
+            except ValueError as e:
+                mensaje = str(e)
+            except Alcanzado:
+                self.fail("register_pr no rechazó la PR manual con otra viva: llegó a _pr_registration sin exigir_unica")
+            else:
+                self.fail("register_pr no rechazó la PR manual con otra viva: no levantó ValueError")
         self.assertIn(str(P625), mensaje)
         self.assertIn(A, mensaje)
         self.assertEqual(self.cerradas, [])
