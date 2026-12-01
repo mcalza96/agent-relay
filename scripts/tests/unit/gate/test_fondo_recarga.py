@@ -58,7 +58,7 @@ class FondoRecargaTest(unittest.TestCase):
                 mock.patch.object(gate_cola, "_HEAD_SKILL_IMPORT", HEAD_A, create=True),
                 mock.patch.object(gate_cola, "_head_skill_instalada",
                                   side_effect=lambda: cabeza[0], create=True),
-                mock.patch.object(gate_cola.install, "cambio_ajeno", return_value=False),
+                mock.patch.object(gate_cola.installation, "cambio_ajeno", return_value=False),
                 mock.patch.object(umbrales, "gate_concurrencia_efectiva",
                                   return_value=1)):
             parche.start()

@@ -74,12 +74,12 @@ def reglas(directorio: str | None = None) -> list:
 
 def _aviso_excepcion(root: str, entry: dict, data: dict, regla: str, motivo: str, **kw) -> str | None:
     """Un solo texto para el aviso inicial y para su recordatorio."""
-    import relay
+    from core import turn
     pid, ticket = data["id"], entry.get("ticket") or data["id"]
     return ruteo.enviar(root, "tecnico", "motor",
                         f"[encargo] {ticket}: el motor no pudo aplicar {regla} "
                         f"a {pid}: {motivo}. Resuélvelo y corre "
-                        f"{relay.cita('dev_worktree', 'integrar', root, pid)}",
+                        f"{turn.cita('dev_worktree', 'integrar', root, pid)}",
                         pm=entry.get("pm"), ticket=ticket, **kw)
 
 
@@ -215,14 +215,14 @@ def _espera(root: str, entry: dict, data: dict, regla: str, motivo: str,
     transicionar(root, data["id"], None, espera=nueva)
     data["espera"] = nueva  # la pasada lo cuenta como avance, no como un `continue` callado
     if salida:
-        import relay  # perezoso: relay importa el motor
+        from core import turn  # perezoso: sin importar el motor
         pid = data["id"]
         ruteo.enviar(root, "tecnico", "motor",
                      f"[encargo] {entry.get('ticket') or pid}: entregado sin PR y sin salida "
                      f"automática en {regla}: {motivo}. Resuélvelo con "
-                     f"{relay.cita('dev_worktree', 'registrar-pr', root, '--pedido', pid, '--pr', '<N>', '--sha', '<SHA>')}, "
-                     f"{relay.cita('dev_worktree', 'integrar', root, pid)} o "
-                     f"{relay.cita('dev_worktree', 'descartar', root, '--pedido', pid, '--motivo', motivo)}",
+                     f"{turn.cita('dev_worktree', 'registrar-pr', root, '--pedido', pid, '--pr', '<N>', '--sha', '<SHA>')}, "
+                     f"{turn.cita('dev_worktree', 'integrar', root, pid)} o "
+                     f"{turn.cita('dev_worktree', 'descartar', root, '--pedido', pid, '--motivo', motivo)}",
                      pm=entry.get("pm"), ticket=entry.get("ticket") or pid)
     return True
 

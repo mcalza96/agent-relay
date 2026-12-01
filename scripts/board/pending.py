@@ -377,6 +377,22 @@ def bloque(root: str, buzon: str | None = None, hoy=None,
     return _recorta("\n".join([ETIQUETA, texto.strip()]))
 
 
+# CORTE-CAPAS-ENTRADAS: estas dos primitivas bajaron de `cli/relay.py` a board
+# (capa 1), que es la capa de quien las pedía. `relay` las reexporta: una sola
+# definición, sin copia y sin que board importe a cli.
+def pendientes_bloque(proyecto=None, buzon=None, root=None) -> str:
+    """Bloque acotado del ancla, con la raíz resuelta en capa 0."""
+    from core import turn
+    return bloque(root or turn.raiz_pendientes(proyecto), buzon=buzon)
+
+
+def ancla_con_pendientes(proyecto=None) -> str:
+    """El ancla estática más el bloque de pendientes del turno."""
+    from core import turn
+    buzon = os.environ.get("AGENT_RELAY_BUZON", "").strip() or None
+    return turn.ancla_texto(proyecto) + "\n\n" + pendientes_bloque(proyecto, buzon)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("proyecto", nargs="?", default=None,

@@ -38,6 +38,7 @@ RAIZ = SCRIPTS.parent
 
 import arbol_real  # noqa: E402
 import relay  # noqa: E402
+from core import turn  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
 from core.bridge import destino_de, es_puente  # noqa: E402
 from core.paths import ruta_vieja, script  # noqa: E402 -- fuente real del módulo movido
 
@@ -237,7 +238,7 @@ class EntradaUnicaTest(unittest.TestCase):
         self.assertIn("firmas", libs)
         fuentes = relay._fuentes
         llamadas = []
-        with mock.patch.object(relay, "_fuentes",
+        with mock.patch.object(turn, "_fuentes",
                                lambda: llamadas.append(1) or fuentes()):
             mods = relay.modulos()  # una sola lectura del árbol
             with mock.patch.object(relay, "modulos", return_value=mods):
@@ -303,7 +304,7 @@ class EntradaUnicaTest(unittest.TestCase):
             "dist.tte_nuevo_sin": "X = 1\n",
         }
         with mock.patch.dict(core.layout.MODULES, tabla):
-            with mock.patch.object(relay, "_lee_modulo",
+            with mock.patch.object(turn, "_lee_modulo",
                                    side_effect=lambda nombre: fuentes[nombre]):
                 self.assertTrue(relay._despachable(puente, "tte_viejo_con"))
                 self.assertFalse(relay._despachable(puente, "tte_viejo_sin"))
