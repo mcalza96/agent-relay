@@ -1,13 +1,18 @@
 """AVISO-OBSOLETO-SE-CIERRA: el recordatorio de un hecho ya resuelto no se envía.
 
-Todos los casos usan dobles: ni red, ni cliente, ni git real. Se comprueba la
-decisión de `revisar` (lo que llega a enviarse) y la nota que queda en el
-original ('resuelto: <evidencia>'), sin mensaje nuevo.
+Los casos de decisión usan dobles: ni red, ni cliente, ni git real. El R5 añade
+un caso con git real: `_es_ancestro` debe leer la ref de `core/main.py` (donde
+se llama `REMOTO`, no `REMOTE`) o el cierre por sha nunca se dispara.
 """
 
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
+from tests.integracion import integracion  # noqa: E402
+from tests.worktree_fixture import lento  # noqa: E402
 from messaging import resuelto  # noqa: E402
 
 
@@ -157,6 +162,62 @@ class AvisoObsoletoTest(unittest.TestCase):
         pr.assert_called_once_with("otro/repo", 9)
         ancestro.assert_called_once_with("otro/repo", "abc1234", self.root)
         self.assertIn("abc1234", resueltos[0][2])
+
+
+@integracion
+@lento('git real: repo temporal con sha ancestral y sha fuera de origin/main')
+class AncestroRepoRealTest(unittest.TestCase):
+    """R5: `_es_ancestro` contra un repo git real, sin dobles.
+
+    `hecho_resuelto` traga con fail-open cualquier excepción, así que un test
+    que pasara por él no delataría el bug: con `refmain.REMOTE` (inexistente)
+    devuelve None igual que con un sha vigente. Llamar a `_es_ancestro` directo
+    levanta `AttributeError` sin el fix y pasa con él.
+    """
+
+    def worktree_fixture(self):
+        """Repo temporal con origin/main en el segundo commit; git pasa por aquí."""
+        temporal = tempfile.TemporaryDirectory(prefix="aviso-ancestro-")
+        self.addCleanup(temporal.cleanup)
+        raiz = Path(temporal.name)
+
+        def ejecutar_git(*argv):
+            return subprocess.run(["git", "-C", str(raiz), *argv], check=True,
+                                  capture_output=True, text=True).stdout.strip()
+
+        ejecutar_git("init", "-qb", "main")
+        ejecutar_git("config", "user.name", "Fixture")
+        ejecutar_git("config", "user.email", "fixture@example.invalid")
+        (raiz / "base.txt").write_text("base\n", encoding="utf-8")
+        ejecutar_git("add", ".")
+        ejecutar_git("commit", "-qm", "base")
+        base = ejecutar_git("rev-parse", "HEAD")
+        (raiz / "main.txt").write_text("main\n", encoding="utf-8")
+        ejecutar_git("add", ".")
+        ejecutar_git("commit", "-qm", "en main")
+        en_main = ejecutar_git("rev-parse", "HEAD")
+        ejecutar_git("update-ref", "refs/remotes/origin/main", en_main)
+        return raiz, base, en_main, ejecutar_git
+
+    def test_es_ancestro_con_repo_git_real(self):
+        raiz, base, en_main, ejecutar_git = self.worktree_fixture()
+        # El sha que sí está en origin/main y su punta son ancestros.
+        self.assertTrue(resuelto._es_ancestro(None, base, str(raiz)))
+        self.assertTrue(resuelto._es_ancestro(None, en_main, str(raiz)))
+        # Un commit que nació después de origin/main no es ancestro.
+        (raiz / "fuera.txt").write_text("fuera\n", encoding="utf-8")
+        ejecutar_git("add", ".")
+        ejecutar_git("commit", "-qm", "fuera de main")
+        fuera = ejecutar_git("rev-parse", "HEAD")
+        self.assertFalse(resuelto._es_ancestro(None, fuera, str(raiz)))
+
+    def test_el_cierre_por_sha_no_queda_tragado_por_fail_open(self):
+        raiz, _base, en_main, _git = self.worktree_fixture()
+        # Sin el fix, `hecho_resuelto` traga el AttributeError y devuelve None:
+        # el recordatorio se envía aunque el sha ya esté en main.
+        self.assertIn("en origin/main", resuelto.hecho_resuelto(
+            en_main, root=str(raiz)))
+        self.assertIsNone(resuelto.hecho_resuelto("1" * 40, root=str(raiz)))
 
 
 if __name__ == "__main__":
