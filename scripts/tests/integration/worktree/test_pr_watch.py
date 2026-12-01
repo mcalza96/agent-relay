@@ -175,6 +175,12 @@ class ClosureWatchTest(unittest.TestCase):
     tearDown = PRWatchTest.tearDown
     messages = PRWatchTest.messages
 
+    def avisos_linea(self):
+        # AVISOS-SOLO-CON-ACCION: el "sin merge" también va al PM; aquí solo
+        # cuentan los avisos de línea quieta que candea este test.
+        return [m for m in inbox.messages(str(self.root), 'PM-urgencias')
+                if '[linea-quieta:' in m.text]
+
     def scan(self):
         """Pasada completa: pr-watch solo avisa; el cierre lo hace el motor."""
         resultado = PRWatchTest.scan(self)
@@ -588,7 +594,7 @@ class ClosureWatchTest(unittest.TestCase):
             lineas,_=self.oportunidades(filas=filas)
         self.assertTrue(any('línea quieta: urgencias-x' in l and 'sin integrar' in l
                             and 'descarta' not in l for l in lineas),lineas)
-        avisos=inbox.messages(str(self.root),'PM-urgencias')
+        avisos=self.avisos_linea()
         self.assertEqual(len(avisos),1)
         self.assertIn('entrega cccccccccccc sin integrar',avisos[0].text)
         self.assertIn('--retry',avisos[0].text)
@@ -596,7 +602,7 @@ class ClosureWatchTest(unittest.TestCase):
         self.assertNotIn('descarta',avisos[0].text)
         with patch.object(inbox,'_devs_corriendo',return_value=ocupo):
             self.oportunidades(filas=filas)
-        self.assertEqual(len(inbox.messages(str(self.root),'PM-urgencias')),1)
+        self.assertEqual(len(self.avisos_linea()),1)
 
     def test_dev_busy_en_la_misma_linea_no_avisa(self):
         self.closed['state']='open';self.closed.pop('merged_at',None)
@@ -605,16 +611,16 @@ class ClosureWatchTest(unittest.TestCase):
         with patch.object(inbox,'_devs_corriendo',return_value={'PM-urgencias':['SIM']}):
             lineas,_=self.oportunidades()
         self.assertFalse(any('línea quieta' in l for l in lineas),lineas)
-        self.assertEqual(inbox.messages(str(self.root),'PM-urgencias'),[])
+        self.assertEqual(self.avisos_linea(),[])
 
     def test_aviso_de_linea_quieta_no_se_repite_en_el_mismo_estado(self):
         self.closed['state']='open';self.closed.pop('merged_at',None)
         self.preparar_linea(31)
         self.oportunidades()
-        avisos=inbox.messages(str(self.root),'PM-urgencias')
+        avisos=self.avisos_linea()
         self.assertEqual(len(avisos),1)
         self.oportunidades()
-        self.assertEqual(len(inbox.messages(str(self.root),'PM-urgencias')),1)
+        self.assertEqual(len(self.avisos_linea()),1)
 
     # M-775: la firma de dedup incluye la entrega. Primera entrega quieta -> 1
     # aviso; repetir la pasada -> 0 nuevos; entrega nueva quieta -> 1 mas.
@@ -623,13 +629,13 @@ class ClosureWatchTest(unittest.TestCase):
         self.delivery['commit']='c'*40
         self.preparar_linea(31)
         self.oportunidades()
-        self.assertEqual(len(inbox.messages(str(self.root),'PM-urgencias')),1)
+        self.assertEqual(len(self.avisos_linea()),1)
         self.oportunidades()
-        self.assertEqual(len(inbox.messages(str(self.root),'PM-urgencias')),1)
+        self.assertEqual(len(self.avisos_linea()),1)
         self.delivery['commit']='d'*40
         self.preparar_linea(31)
         self.oportunidades()
-        avisos=inbox.messages(str(self.root),'PM-urgencias')
+        avisos=self.avisos_linea()
         self.assertEqual(len(avisos),2)  # antes la 2a entrega quedaba muda
         self.assertIn(f'[linea-quieta:urgencias-x:{"c"*12}]',avisos[0].text)
         self.assertIn(f'[linea-quieta:urgencias-x:{"d"*12}]',avisos[1].text)
@@ -639,7 +645,7 @@ class ClosureWatchTest(unittest.TestCase):
         self.delivery['linea_integrada']=True
         self.preparar_linea(31)
         self.oportunidades()
-        avisos=inbox.messages(str(self.root),'PM-urgencias')
+        avisos=self.avisos_linea()
         self.assertEqual(len(avisos),1)
         self.assertIn('[linea-quieta:urgencias-x:vacía]',avisos[0].text)
 

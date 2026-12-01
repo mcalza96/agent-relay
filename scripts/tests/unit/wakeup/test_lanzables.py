@@ -88,8 +88,10 @@ class LanzablesTest(unittest.TestCase):
         return {r["ticket"]: r["motivo"] for r in inbox.lanzables(self.gestion)}
 
     def avisos_cupo(self):
+        # AVISOS-SOLO-CON-ACCION: el cupo ocioso va al PM del lanzable.
         return [m.text.split("cupo ocioso:", 1)[1]
-                for m in inbox.messages(self.root, "PO") if "cupo ocioso:" in m.text]
+                for pm in inbox.mailboxes(self.root) if pm != "PO"
+                for m in inbox.messages(self.root, pm) if "cupo ocioso:" in m.text]
 
     # --- candados SOLAPE-POR-LINEA (rojo antes del fix, verde después) ---
 

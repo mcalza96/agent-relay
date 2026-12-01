@@ -62,8 +62,9 @@ INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    ("dist", "mover"), ("dist", "_mover_datos"), ("dist", "_retiro"),
                    ("launcher", "reservas"),  # LANZADOR-SIN-INCIERTO: nombre del ticket
                    ("messaging", "resuelto"),  # AVISO-OBSOLETO-SE-CIERRA: módulo nuevo
-                    ("messaging", "vigil_alarms"),  # VIGIA-MECANICO: módulo nuevo (inglés)
-                    ("core", "hash_tree"),  # VIGIA-MECANICO R3 (M-2366): hash único (inglés)
+                   ("messaging", "in_progress"),  # AVISOS-SOLO-CON-ACCION: módulo nuevo
+                   ("messaging", "vigil_alarms"),  # VIGIA-MECANICO: módulo nuevo (inglés)
+                   ("core", "hash_tree"),  # VIGIA-MECANICO R3 (M-2366): hash único (inglés)
                    ("observe", "metricas"),  # METRICAS-SINCERAS: módulo propio del ticket
                    ("sweep", "lineas_vivas"),  # RELOJ-SIN-REPOSO R7: línea viva y clave estable
                     ("gate", "lanes"),  # GATE-CARRIL-ENTREGA: módulo nuevo (M-2167, inglés)

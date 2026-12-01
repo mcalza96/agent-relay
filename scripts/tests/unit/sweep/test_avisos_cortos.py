@@ -137,16 +137,18 @@ class AvisosCortosTest(unittest.TestCase):
                                             [self._lanzable(t) for t in tickets])
 
         corrida(["T-1", "T-2"])
-        self.assertEqual(len(vistos), 1)
-        self.assertIn("T-1", vistos[0][1])
-        self.assertIn("T-2", vistos[0][1])
-        corrida(["T-1", "T-2", "T-3"])
+        # AVISOS-SOLO-CON-ACCION: cada lanzable va a su PM, no un resumen al PO.
         self.assertEqual(len(vistos), 2)
-        self.assertIn("T-3", vistos[1][1])
-        self.assertNotIn("T-1", vistos[1][1])
-        self.assertNotIn("T-2", vistos[1][1])
+        self.assertEqual({to for to, _ in vistos}, {"PM-x"})
+        self.assertTrue(any("T-1" in x for _, x in vistos))
+        self.assertTrue(any("T-2" in x for _, x in vistos))
         corrida(["T-1", "T-2", "T-3"])
-        self.assertEqual(len(vistos), 2)
+        self.assertEqual(len(vistos), 3)
+        self.assertIn("T-3", vistos[2][1])
+        self.assertNotIn("T-1", vistos[2][1])
+        self.assertNotIn("T-2", vistos[2][1])
+        corrida(["T-1", "T-2", "T-3"])
+        self.assertEqual(len(vistos), 3)
 
     def test_bloqueo_quieto_segunda_pasada_solo_nombra_lo_nuevo(self):
         self._roles("UNICO", "UNICO")

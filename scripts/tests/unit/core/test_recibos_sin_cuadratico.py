@@ -18,6 +18,7 @@ from pathlib import Path
 from unittest import mock
 
 import gate_cola  # noqa: E402
+import ruteo  # noqa: E402
 from core import lecturas as indice  # noqa: E402
 from core import records  # noqa: E402
 from dw import estado  # noqa: E402
@@ -124,7 +125,7 @@ class VigiaTest(Base):
                 parar.set()
         return muestrear, vistos
 
-    def test_pasada_lenta_queda_en_vigia_sin_aviso(self):
+    def test_duracion_y_lenta_en_la_metrica_sin_correo(self):
         parar = threading.Event()
         muestrear, vistos = self._muestreo_lento(parar)
         enviados = []
@@ -139,6 +140,7 @@ class VigiaTest(Base):
         self.assertEqual(len(vistos), 2)
         self.assertEqual([f["duracion_s"] for f in filas], [3.0, 3.0])
         self.assertEqual(enviados, [])  # pasada lenta (>2 s) sin aviso al PO
+        self.assertEqual([f["lenta"] for f in filas], [True, True])
 
     def test_espera_despues_de_cada_muestra_sin_solape(self):
         eventos = []

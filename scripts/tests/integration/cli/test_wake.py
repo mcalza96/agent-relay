@@ -701,7 +701,8 @@ class BarridoCheckTest(unittest.TestCase):
     def test_barrido_corre_el_check_en_cada_pasada_sin_duplicar(self):
         with open(os.path.join(self.root, inbox.ESTADO_CHECK), "w") as f:
             json.dump({"corte_arranque": "2026-11-19 00:00 -0300"}, f)
-        inbox.send(self.root, "PO", "PM-ui", "[bloqueo] Falta la base",
+        # AVISOS-SOLO-CON-ACCION: el [bloqueo] al PO debe preguntar para exigir.
+        inbox.send(self.root, "PO", "PM-ui", "[bloqueo] Falta la base, ¿la subimos?",
                    "2026-11-19 01:00 -0300")
         ahora = datetime.datetime.fromisoformat("2026-11-19T03:00:00-03:00")
         diagnostico = partial(inbox.diagnostico, today=ahora,
