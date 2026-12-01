@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from core import main as refmain
 from pathlib import Path
+from worktree import branch_guard
 import json
 import os
 import re
@@ -433,7 +434,7 @@ def _retirar_linea(root: str, ln: dict, estado: dict, *, forzado: bool,
     if sha_final is not None:
         if head is not None and sha_final != head:
             raise ValueError("la rama avanzó durante el retiro")
-        git(project, "update-ref", "-d", ref, sha_final)
+        branch_guard.delete_branch_if_free(project, ref, sha_final, excluir=directory, git=git)
     elif head is not None:
         sha_final = head
     remoto = subprocess.run(
