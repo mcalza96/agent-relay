@@ -104,14 +104,18 @@ class DobleGit(Base):
 
 class PuenteTest(unittest.TestCase):
     def test_dw_gate_expone_el_selector_publico(self):
+        selectores = getattr(runner, "selectores", None)
+        self.assertIsNotNone(selectores)
         self.assertIs(dw_gate, runner)
-        self.assertIs(dw_gate.selectores, runner.selectores)
+        self.assertIs(getattr(dw_gate, "selectores", None), selectores)
         self.assertIs(dw_gate.atribuir_rojo, runner.atribuir_rojo)
         self.assertIs(dw_gate.tests_del_detalle, runner.tests_del_detalle)
 
     def test_el_selector_publico_da_la_ruta_de_g2446(self):
+        selectores = getattr(runner, "selectores", None)
+        self.assertIsNotNone(selectores)
         tests = dw_gate.tests_del_detalle(DETALLE_G2446)
-        self.assertEqual(runner.selectores(str(ROOT), tests), [RUTA_G2446])
+        self.assertEqual(selectores(str(ROOT), tests), [RUTA_G2446])
 
 
 class SeleccionTest(DobleGit):
