@@ -451,18 +451,14 @@ def cargar(dir_adapters: str, nombre: str):
 def sesiones_de(nombre: str):
     """Primitivas de sesión de un harness, resueltas tras la frontera del puerto.
 
-    El núcleo no conoce las tripas del adapter: aquí se carga su módulo `wake`
-    y se entregan `(db, candidatas, ocupada, despertar, binario)`. Si el harness
-    no expone alguna de las necesarias, devuelve `None` — sin dato, nunca una
-    excepción hacia el núcleo (fail-closed en `rotar_pm`).
+    El núcleo no conoce las tripas del adapter: el wake declara `sesiones()` en
+    el contrato del puerto y aquí se llama por su nombre, sin localizadores.
+    Si el harness no la expone, devuelve `None` — sin dato, nunca una excepción
+    hacia el núcleo (fail-closed en `rotar_pm`).
     """
     try:
         mod = cargar(_dir_adapters(), nombre)._wake()
-        db = getattr(mod, "_db", None)
-        candidatas = getattr(mod, "_find_all_sessions", None)
-        ocupada = getattr(mod, "_sesion_ocupada", None)
-        despertar = getattr(mod, "_run", None)
-        binario = getattr(mod, "_" + nombre.replace("-", "_"), None)
+        db, candidatas, ocupada, despertar, binario = mod.sesiones()
         if not all(callable(f) for f in (db, candidatas, ocupada, binario)):
             return None
         return (db, candidatas, ocupada,

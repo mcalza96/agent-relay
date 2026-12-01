@@ -2,10 +2,8 @@
 """Driver opencode del despertar: lectura de su base y entrega del aviso.
 
 FRONTERA-CERO-OPENCODE: la política y las rutas públicas viven en el núcleo
-(`scripts/wake_nucleo.py`, `scripts/wake.py`); aquí solo quedan privadas las
-lecturas de la base y el envío. Un turno ocupado recibe el retry en la pasada
-siguiente; una sesión con error se avisa al PO una sola vez. Cada decisión va
-a `.wakes.log`. El barrido y el reap los decide el núcleo por el puerto.
+(`scripts/wake_nucleo.py`, `scripts/wake.py`); aquí quedan las lecturas de la
+base y el envío. Cada decisión va a `.wakes.log`; barrido y reap los decide el núcleo.
 """
 from __future__ import annotations
 
@@ -57,10 +55,9 @@ nucleo = _ctx()["despertar_nucleo"]  # noqa: E402
 # ajuste por proyecto en <gestion>/umbrales.json; aqui solo se leen.
 DB = os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db"))
 
-# LECTURA-ACOTADA: un solo punto de apertura de la base, en solo lectura y con
-# plazo duro de 60 s (OK del dueño 2026-11-25). Al vencer, el handler devuelve 1,
-# SQLite cancela la consulta con `OperationalError: interrupted` y la pasada
-# salta esa sesión en vez de quedar colgada mientras la base crece.
+# LECTURA-ACOTADA: una apertura ro con plazo duro de 60 s (OK del dueño
+# 2026-11-25); al vencer el handler devuelve 1, SQLite interrumpe y la pasada
+# salta esa sesión en vez de colgarse mientras la base crece.
 PLAZO_DB_S = 60
 PASO_DB = 100_000  # instrucciones VM entre chequeos del reloj en producción
 
@@ -753,17 +750,15 @@ def _entregar_aviso(db, root, pm, sid: str, texto: str, send) -> bool:
     return _dispatch(db, root, pm, sid, texto, send)
 
 def _run(root: str, pm: str, send=None) -> str:
-    """Wake pm's session while new unread ids arrive. Returns the last decision logged."""
-    # DESPERTAR-SIN-ESPERA (dueno 2026-11-24): con la sesion ocupada el
-    # bucle registra `busy: <sid>` y termina sin dormir; el reintento lo
-    # hace la siguiente pasada, que lleva todo lo no leido junto.
+    """Wake pm's session while new unread ids arrive; returns the last decision."""
+    # DESPERTAR-SIN-ESPERA (dueno 2026-11-24): ocupado => `busy: <sid>`, sin dormir;
+    # el reintento lo hace la pasada siguiente con todo lo no leido junto.
     if send is None:
         send = _send_prompt
     with nucleo.candado_buzon(root, pm) as libre:
         if not libre:
             return "another waker is on it"
-        # COSTO-FONDO: sin nada que entregar no se abre la base: el bucle
-        # diría lo mismo ("nothing new unread") tras el scan de sesiones.
+        # COSTO-FONDO: sin no leídos no se abre la base (el bucle diría lo mismo).
         if not any(m.unread and _buzon().despierta(m.text)
                    for m in _buzon().messages(root, pm)):
             return "nothing new unread"
@@ -803,6 +798,11 @@ def _loop(db, root, pm, send) -> str:
         observar_ronda=lambda msgs: _nucleo()._stale_bloqueos(root, pm, msgs),
         avisar_sin_sesion=lambda msgs: _nucleo()._notify_po_bloqueo(root, pm, msgs, "skipped sin sesión"),
         tras_entregar=_tras)
+
+def sesiones():
+    """Contrato del puerto: primitivas del wake, publicadas sin privados para el núcleo."""
+    return (_db, _find_all_sessions, _sesion_ocupada, _run, _opencode)
+
 
 def _activos(repo: str, minutes: float | None = None, db_path: str = DB, at: float | None = None) -> list[str]:
     """One line per session of repo with activity in the last minutes, newest first.

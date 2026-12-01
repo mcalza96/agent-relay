@@ -378,9 +378,9 @@ def _rotador_adapter(nombre: str, root: str, lector):
     """Dependencias de `configure` desde el puerto, por datos y sin privados.
 
     El puerto entrega `sesiones_de(nombre)`: las tripas del adapter quedan tras
-    su frontera, el núcleo solo conoce esa función pública. Sin ella, o sin
-    primitivas, no hay dato (None) y la sesión queda marcada pero no se rota.
-    La política (repo, estado y creación vía CLI) sigue en el núcleo.
+    su frontera, el núcleo solo conoce esa función pública y la llama por nombre
+    directo. Sin primitivas no hay dato (None) y la sesión queda marcada pero no
+    se rota. La política (repo, estado y creación vía CLI) sigue en el núcleo.
     """
     try:
         import harness as puerto
@@ -391,10 +391,7 @@ def _rotador_adapter(nombre: str, root: str, lector):
                      if sesiones.home(e.get("repo"), root)), None)
         if not callable(estado) or not repo:
             return None
-        sesiones_de = getattr(puerto, "sesiones_de", None)
-        if not callable(sesiones_de):
-            return None
-        primitivas = sesiones_de(nombre)
+        primitivas = puerto.sesiones_de(nombre)
         if primitivas is None:
             return None
         db, candidatas, ocupada, despertar, binario = primitivas
