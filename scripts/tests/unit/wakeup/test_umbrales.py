@@ -78,6 +78,7 @@ ESPERADOS = {
     "pt_fallos_max": 0, "pt_test_max_s": 10,
     "gate_tope_s": 900,
     "reglas_entrega_s": 120,
+    "frontera_lineas": 0,
     "aviso_ventana_s": 120,
     # WAKE-AGRUPADO: el ticket manda el umbral a umbrales (300 s por defecto).
     "ventana_wake_s": 300,
@@ -243,6 +244,17 @@ class ConfigUnicaTopesTest(unittest.TestCase):
             with contextlib.redirect_stderr(io.StringIO()) as ruido:
                 self.assertEqual(umbrales.leer(tmp), umbrales.POR_DEFECTO)
             self.assertEqual(ruido.getvalue(), "")
+
+    def test_topes_del_proyecto_real_validan_sin_aviso(self):
+        """Una clave de [topes] sin declarar en POR_DEFECTO anula el bloque entero.
+
+        Pasó el 2026-12-01 con `frontera_lineas`: de 00:51 a 12:0x rigieron los
+        defaults (detenido_min, vigia_intervalo_s, main_rojo_min…) sin que nada fallara.
+        """
+        raiz = os.path.dirname(HERE)  # HERE es scripts/
+        with contextlib.redirect_stderr(io.StringIO()) as ruido:
+            umbrales.leer(raiz)
+        self.assertNotIn("[bloqueo]", ruido.getvalue())
 
     def test_relojes_tienen_un_solo_registro_en_por_defecto(self):
         self.assertEqual(umbrales.POR_DEFECTO["barrido_intervalo_s"], 120)

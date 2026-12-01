@@ -215,6 +215,9 @@ POR_DEFECTO: dict[str, float] = _Umbrales({
     # lo arregle antes de avisar al PO. Unico umbral nuevo del ticket; el
     # valor vive aqui y [topes] de proyecto.toml lo ajusta como los demas.
     "main_rojo_min": 10,
+    # TOPES-POR-COHESION: tope de líneas de frontera.txt. Lo lee gate.boundary
+    # desde [topes]; sin declararlo aquí, _validar rechazaba el bloque entero.
+    "frontera_lineas": 0,
     # POLITICA-TESTS §3: criterios del JUnit como datos (v1 solo avisa, sin
     # lectores propios: se leen con leer(), igual que el resto).
     "pt_fallos_max": 0,
