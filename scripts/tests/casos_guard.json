@@ -33,6 +33,10 @@
     {"id": "EXT-06", "origen": "alcance: anidados", "comando": "bash -c \"eval 'rm -rf {skill}/scripts/tmp'\"", "workdir": ""},
     {"id": "EXT-07", "origen": "alcance: anidados", "comando": "eval \"sh -c 'git -C {skill} reset --hard'\"", "workdir": ""},
     {"id": "EXT-08", "origen": "alcance: mención no es ejecución", "comando": "echo 'sh -c \"rm -rf {skill}/scripts/tmp\"'", "workdir": ""},
-    {"id": "EXT-09", "origen": "alcance: comillas simples", "comando": "'rm' -rf {skill}/scripts/tmp", "workdir": ""}
+    {"id": "EXT-09", "origen": "alcance: comillas simples", "comando": "'rm' -rf {skill}/scripts/tmp", "workdir": ""},
+    {"id": "SH-01", "origen": "reglas de shell compartidas", "comando": "git stash", "workdir": ""},
+    {"id": "SH-02", "origen": "reglas de shell compartidas", "comando": "launchctl bootout gui/501/com.ejemplo", "workdir": ""},
+    {"id": "SH-03", "origen": "reglas de shell compartidas", "comando": "sleep 30", "workdir": ""},
+    {"id": "SH-04", "origen": "reglas de shell compartidas", "comando": "pkill -f next", "workdir": ""}
   ]
 }

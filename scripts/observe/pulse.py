@@ -11,6 +11,7 @@ import statistics
 import subprocess
 import costo_fondo
 import firmas
+import observa_devs
 import pulso_roles
 import registros
 import umbrales
@@ -239,11 +240,9 @@ def _costo(resumen: dict, tarifa) -> float | None:
     return round(sum(resumen[c] * tarifa[c] for c in claves) / 1_000_000, 6)
 
 def _tokens_de_fila(tok) -> tuple | None:
-    if not isinstance(tok, dict):
-        return None
+    if not isinstance(tok, dict): return None
     vals = [tok.get(c) for c in ("entrada", "cache", "salida")]
-    if not all(isinstance(v, int) and not isinstance(v, bool) for v in vals):
-        return None
+    if not all(isinstance(v, int) and not isinstance(v, bool) for v in vals): return None
     return tuple(vals)
 
 class _Serie:
@@ -678,7 +677,8 @@ class Pulso:
                 clave = (ev.get("rol") or "pm", ev.get("modelo"),
                          ev.get("buzon"), ev.get("harness"))
                 roles.setdefault(clave, {"1h": [], "hoy": []})[ventana].append(
-                    _tokens_de_fila(ev.get("tokens")))
+                    observa_devs.tokens_en_ventana(
+                        ev, desde, self.ahora_ts, self.ahora.tzinfo))
         for modelo, vals in devs["hoy"]["por_modelo"].items():
             if modelo in devs["1h"]["por_modelo"]:
                 continue
@@ -734,8 +734,8 @@ class Pulso:
                              and not isinstance(e.get("retry"), bool) and e["retry"] > 0)
                 ses = [v[1:4] for v in self.series["metricas"].vals("token_sesion", desde, ahora) if v[4] == pm]
                 tok_d = _resumen_tokens(ses)["total"]
-                mues = [_tokens_de_fila(ev.get("tokens")) for t, ev in self._tokens_eventos
-                        if desde <= t <= ahora and ev.get("buzon") == pm]
+                mues = [observa_devs.tokens_en_ventana(ev, desde, ahora, self.ahora.tzinfo)
+                        for t, ev in self._tokens_eventos if desde <= t <= ahora and ev.get("buzon") == pm]
                 tok_p = _resumen_tokens([m for m in mues if m])["total"]
                 merges = sum(1 for t, ev in self._gate_eventos if desde <= t <= ahora
                              and ev.get("etapa") == "mergear-total" and ev.get("resultado") == "ok"

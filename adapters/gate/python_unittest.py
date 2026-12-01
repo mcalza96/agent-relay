@@ -228,19 +228,26 @@ def _correr_paralelo(resto: list, junit: str, n: int) -> int:
                            "--workers", str(n), "--", *resto], cwd=os.getcwd()).returncode
 
 
-def _junit_de_config(raiz: str) -> str | None:
-    """La ruta del JUnit del contrato; la lee el adaptador, no el núcleo."""
-    for nombre in (".scrum.toml", "scrum.toml"):
+def _config(raiz: str) -> dict:
+    """Config del proyecto leída por el adapter; proyecto.toml manda."""
+    datos = {}
+    for nombre in (".scrum.toml", "scrum.toml", ".agent-relay/proyecto.toml"):
         try:
             with open(os.path.join(raiz, nombre), "rb") as f:
-                datos = tomllib.load(f)
+                actual = tomllib.load(f)
         except (OSError, tomllib.TOMLDecodeError):
             continue
-        tabla = datos.get("project")
-        if isinstance(tabla, dict):
-            datos = {**tabla, **datos}
-        return datos.get("junit") or None
-    return None
+        tabla = actual.get("project")
+        datos.update({**tabla, **actual} if isinstance(tabla, dict) else actual)
+    return datos
+
+
+def _junit_de_config(raiz: str) -> str | None:
+    return _config(raiz).get("junit") or None
+
+
+def _gate_siempre(project: str) -> list:
+    return list(_config(project).get("gate_siempre") or ())
 
 
 def _rojo(rutas: list) -> int:
@@ -377,18 +384,6 @@ def _comando_incremental(comando: str | None, modulos: list) -> tuple | None:
     return [*prefijo, *banderas, *utiles], dirdesc
 
 
-def _fraccion_suite(project: str, tip: str, modulos: list, dirdesc: str) -> float | None:
-    """Fracción de la suite cubierta por `modulos`, o None si no se puede saber."""
-    try:
-        pys = _git(project, "ls-tree", "-r", "--name-only", tip).splitlines()
-    except Exception:
-        return None
-    pref = "" if dirdesc in (".", "./") else dirdesc.rstrip("/") + "/"
-    total = {Path(r).stem for r in pys if r.endswith(".py") and r.startswith(pref)
-             and "/" not in r[len(pref):] and Path(r).name.startswith("test")}
-    return len(set(modulos) & total) / len(total) if total else None
-
-
 def _imports_de(texto: str) -> set:
     """Top-level importados por un .py (ast; ante error de sintaxis: vacío)."""
     try:
@@ -511,6 +506,9 @@ def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tupl
     except ValueError:
         return None, "no se pudo listar el árbol al head"
     blobs = _blobs(project, head, pys)
+    siempre = list(_gate_siempre(project))
+    if falta := next((r for r in siempre if r not in pys), None):
+        return None, f"gate_siempre: ruta inexistente {falta}"
     importa = {ruta: _dependencias_de(texto) for ruta, texto in blobs.items()}
     globales = _stems_globales(project, head, blobs=blobs, pys=pys)
     prefijo = "" if dirdesc in (".", "./") else dirdesc.rstrip("/") + "/"
@@ -540,6 +538,8 @@ def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tupl
         elegidos |= {nombres[r] for r, imps in tests.items() if paquete in imps}
         elegidos |= {nombres[r] for r, imps in tests.items() if SIEMPRE in imps}
         elegidos |= {nombres[r] for r in tests if Path(r).stem in globales}
+    # GATE-SIEMPRE: también si el cambio no toca ningún test (caso de los dos PRs).
+    elegidos |= {_nombre_test(r, prefijo) for r in siempre}
     return sorted(elegidos), None
 
 
@@ -556,7 +556,10 @@ def _afectados(argv: list) -> int:
         print("afectados: GATE_BASE y GATE_HEAD son obligatorios", file=sys.stderr)
         return 2
     elegidos, motivo = _modulos_afectados(os.getcwd(), base, head, args.dir)
-    print(f"[afectados] {' '.join(elegidos) or (motivo or 'sin módulos afectados')}")
+    print(f"[afectados] {' '.join(elegidos or []) or (motivo or 'sin módulos afectados')}")
+    if motivo and motivo.startswith("gate_siempre:"):
+        print(motivo, file=sys.stderr)
+        return 2
     rutas = [os.path.join(args.dir, *m.split(".")) + ".py" for m in elegidos]
     return _correr(["--junit", args.junit, "--workers", "auto", "--", *rutas])
 

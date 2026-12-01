@@ -56,6 +56,7 @@ MODULES: dict[str, tuple[str, str]] = {
     "pendientes": ("board", "pending"),
     "focus": ("board", "focus"),
     "archivar": ("board", "archive"),
+    "archivar_foco": ("board", "focus_mantener"),  # FOCO-COHERENTE R2: mantenimiento del ancla
     "cierre_pr": ("board", "pr_close"),
     # messaging (1) — enmienda PAQUETE-MESSAGING: mailbox/ tapaba a la stdlib.
     "inbox": ("messaging", "mailbox"),
@@ -125,6 +126,7 @@ MODULES: dict[str, tuple[str, str]] = {
     "archivo_sesiones": ("sweep", "session_archive"),
     "skill_al_dia": ("sweep", "skill_sync"),
     "log_fondo_rota": ("sweep", "log_rotate"),
+    "foco_juez": ("sweep", "foco"),  # FOCO-COHERENTE R2: el juez del ancla en el barrido
     # observe (3)
     "pulso": ("observe", "pulse"),
     "panel": ("observe", "panel"),
