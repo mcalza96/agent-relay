@@ -51,22 +51,13 @@ CAPAS_NUCLEO = frozenset({"", "dw", "hooks"}) | frozenset(LAYERS)
 IDENT = frozenset({"id", "name", "attr", "arg", "module"})
 
 # Enseñar en el rechazo: el mensaje dice qué usar y dónde está (alcance 4).
-# Una sola fuente: `conciliar` agrega esto al detalle de la violación sin deuda,
-# así el rechazo de `registrar-pr` lo muestra sin tocar su capa de git.
-ENSENANZA = {
-    "T1": "usa worktree_fixture() de scripts/tests/worktree_fixture.py "
-          "(repo plantilla creado una vez y clonado), no subprocess/os.system/git directo",
-    "T2": "usa reloj_simulado() de scripts/tests/worktree_fixture.py o espera un "
-          "evento con tope, no time.sleep real",
-    "T3": "declara el test con @lento('<motivo>') de "
-          "scripts/tests/worktree_fixture.py: el gate lo lee como integración",
-    "T4": "declara el test con @lento('<motivo>') de "
-          "scripts/tests/worktree_fixture.py o baja su mediana a 10 ms",
-}
-
-
+# REGLAS-COMO-TESTS F1: la receta vive en el registro `[[regla]]`; el contrato
+# es su único lector. Cubre R0-R7 y T1-T4 con una sola fuente. `conciliar` la
+# agrega al detalle de la violación sin deuda, sin tocar la capa de git.
 def ensenanza(regla: str) -> str:
-    return ENSENANZA.get(regla, "")
+    return contrato.ensenanza(str(_paths.REPO), regla)
+
+
 _OK_DUENO = re.compile(r"(?i)\bOK\s+del\s+dueño\b")
 _CITA = re.compile(r"\bM-\d+\b", re.I)
 _JS_EXPORT = re.compile(
@@ -591,9 +582,9 @@ def conciliar(deuda: dict[tuple[str, str, str], str],
               halladas: set[tuple[str, str, str]]) -> tuple[list, list]:
     """(violaciones sin deuda, entradas muertas): ambas listas deben estar vacías.
 
-    T (alcance 4): el detalle de la violación sin deuda lleva la receta, así el
-    mensaje de `registrar-pr` enseña qué fixture o reloj usar y dónde está sin
-    que la capa de git tenga que cambiar. La deuda sigue con la clave canónica.
+    Alcance 4: el detalle de la violación sin deuda lleva la receta del registro
+    (R0-R7 y T1-T4), así el mensaje de `registrar-pr` enseña qué hacer y dónde
+    está sin que la capa de git tenga que cambiar. La deuda sigue canónica.
     """
     faltan = sorted(v for v in halladas if not _cubre(deuda, v))
     faltan = [(r, p, f"{d}  — {ensenanza(r)}" if ensenanza(r) else d)
