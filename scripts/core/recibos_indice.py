@@ -6,14 +6,13 @@ cuando pasa de 2 s). `gate_cola` solo delega aquí; el barrido y el enrutamiento
 se importan dentro de la función para no crear aristas nuevas en `capas.txt`.
 """
 import json
-import os
 import sys
 import time
 from datetime import datetime
 
 
 def vigia(gestion: str, intervalo: float, parar, muestra=None) -> None:
-    """Espera desde el FINAL de cada muestra, sin solape; avisa una sola vez."""
+    """Espera desde el FINAL de cada muestra, sin solape; anota la duración en vigia.jsonl."""
     from core import sweep_primitives as _fondo
     # R3 (M-2281): `muestra` llega como parámetro de quien orquesta (gate_cola),
     # no se resuelve en un registro global. Sin muestra, no hay pasada.
