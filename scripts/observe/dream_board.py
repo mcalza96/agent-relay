@@ -8,7 +8,7 @@ reutiliza, no los duplica):
 - `.sesiones/metricas.jsonl`: `dream._leer_filas` + `dream._agregar`.
 - `inbox/.wakes.log`: registro `wakes` de `registros` (mismo formato).
 - `inbox/.bloqueos.log`: `firmas._linea_bloqueo`.
-- PR abiertos: `pr_watch._pulls` sobre `pr_watch._gh` (`gh` solo lectura).
+- PR abiertos: `pr_watch._pulls` sobre `pr_watch.gh` (`gh` solo lectura).
 
 Si una fuente falta, su seccion lo dice en vez de romperse. No escribe
 gestion ni inbox: la salida va a `--salida` (por defecto
@@ -156,7 +156,7 @@ def prs_abiertos(repo: str) -> tuple[str, list[dict]]:
     if proc.returncode or not proc.stdout.strip():
         raise _Ausente("repo local sin origin: no se consulta red")
     try:
-        esperado = pr_watch._origin_name(proc.stdout.strip())
+        esperado = pr_watch.origin_name(proc.stdout.strip())
         nombre, pulls = pr_watch._pulls(repo, esperado)
     except (ValueError, OSError) as exc:
         raise _Ausente(f"gh solo lectura fallo: {exc}")

@@ -607,10 +607,10 @@ def discard_line(root: str, name: str, reason: str) -> dict:
     head = presente.stdout.strip() if presente.returncode == 0 else None
     if pr is not None:
         origin_url = git(project, "config", "--get", "remote.origin.url")
-        name_with_owner = pr_watch._origin_name(origin_url)
-        details = json.loads(pr_watch._gh(project, "api", f"repos/{name_with_owner}/pulls/{pr}"))
+        name_with_owner = pr_watch.origin_name(origin_url)
+        details = json.loads(pr_watch.gh(project, "api", f"repos/{name_with_owner}/pulls/{pr}"))
         if details.get("state") == "open" and details.get("merged") is not True:
-            pr_watch._gh(project, "pr", "close", str(pr))
+            pr_watch.gh(project, "pr", "close", str(pr))
     with inbox.launch_lock(root):
         current = json.loads(path.read_text())  # relectura bajo candado
         if head is not None:
