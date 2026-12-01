@@ -778,8 +778,8 @@ def lanzar_auto(root: str, project: str | None = None, db_path: str | None = Non
         except OSError:
             pass
         try:
-            ruteo.enviar(root, "resultado", "lanzador",
-                         f"[aviso] lanzado solo: {qid}", pm=pm, ticket=ticket)
+            aviso = f"[aviso] lanzado solo: {qid}"
+            ruteo.enviar(root, "resultado", "lanzador", aviso, pm=pm, ticket=ticket)
         except Exception:
             pass
         encolados.append(qid)
