@@ -3,6 +3,10 @@ import { appendFileSync, existsSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { devWorktree, raizGestion, sesionTokens } from "./gestion.js";
+import { relayCmdPara } from "./relay.js";
+import { enforceEscrituraPrincipal, enforceEsperaVacia, enforceGit, enforceKill,
+  enforceLaunchctl, enforceServidor, enforceSleep, enforceSubagenteRol,
+} from "./reglas_shell.js";
 
 // Formato de `.bloqueos.log`: `fecha sid "cmd" regla [extra]`.
 // El lector es `scripts/firmas.py::_linea_bloqueo` (`"([^"]*)"`): no entiende
@@ -504,16 +508,71 @@ export function enforceMergearSoloPo(root, event, projectDir) {
   throw new Error(`bloqueado: mergear-solo-po (${rol.rol}, ${rol.detalle}). Solo PO/dueño ejecuta mergear.`);
 }
 
-// GUARD-PUERTO: despachante de las reglas compartidas. Lo llama el hook
-// PreToolUse que instala `adapters/claude/harness.py`; el guard de opencode
-// invoca los mismos `enforce*` uno por uno. No define reglas nuevas ni copia
-// texto de las existentes: solo las ejecuta en el mismo orden que guard.js,
-// para que un evento equivalente tenga el mismo veredicto en ambos harness.
-// El nombre no empieza con `enforce` a propósito: `test_sync_reglas.py` exige
-// que cada `enforce*` emita su propia regla literal; aquí solo se delega.
-export function aplicarReglasCompartidas(root, event, projectDir = "", binario = "") {
+// Reglas de shell movidas desde el guard: se llaman solo desde el despachante.
+
+function sesionPmReclamado(root, sessionID) {
+  let salida;
+  try {
+    const relayPy = fileURLToPath(new URL("../../scripts/relay.py", import.meta.url));
+    salida = execFileSync("python3", [relayPy, "inbox", "relevada", root, "--sesion", sessionID],
+      { encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "pipe"] }).trim();
+  } catch {
+    return null;
+  }
+  const m = salida.match(/^(relevada|vigente)\s+(PM-[\w.-]+)/);
+  return m ? { estado: m[1], buzon: m[2] } : null;
+}
+
+export function esMergeDirectoPo(cmd) {
+  for (const palabras of shellSegments(cmd.split("<<")[0])) {
+    const args = palabras.slice();
+    while (/^\w+=/.test(args[0] || "")) args.shift();
+    if (args[0] !== "gh" || args[1] !== "pr" || args[2] !== "merge") continue;
+    const i = args.indexOf("--match-head-commit");
+    if ((i >= 0 && args[i + 1] && !args[i + 1].startsWith("-")) ||
+        args.some(a => a.startsWith("--match-head-commit=") && a.length > "--match-head-commit=".length))
+      return true;
+  }
+  return false;
+}
+
+// PO según el registro de roles que usan las reglas de rol de este módulo.
+export function esSesionPo(root) {
+  const po = poBuzon(root);
+  return po !== null && (process.env.AGENT_RELAY_BUZON || "").trim() === po;
+}
+
+export function enforceQuestion(root, event, projectDir) {
+  if (event?.tool !== "question") return;
+  let rol = rolPregunta(event.sessionID || "unknown", projectDir, root);
+  if (rol.rol !== "dev" && rol.rol !== "pm") {
+    const pm = sesionPmReclamado(root, event.sessionID || "unknown");
+    if (pm) rol = { rol: "pm", detalle: `${pm.estado}:${pm.buzon}` };
+  }
+  if (rol.rol !== "dev" && rol.rol !== "pm") return;
+  logBloqueo(root, event.sessionID || "unknown", "question", "question", rol.detalle);
+  const destino = rol.rol === "dev" ? "--to <tu PM> --from dev-<tu ticket>" : "--to PO --from <tu buzón>";
+  const relayPy = fileURLToPath(new URL("../../scripts/relay.py", import.meta.url));
+  const [rcmd, ...rargs] = relayCmdPara(projectDir, relayPy,
+    "inbox", "send", root, ...destino.split(" "), '"[bloqueo] <tu pregunta>"');
+  throw new Error(`bloqueado: question (${rol.rol}, ${rol.detalle}). Ningún dev ni PM ` +
+    `pregunta al humano: pregunta por buzón con \`${[rcmd, ...rargs].join(" ")}\` y termina ` +
+    `el turno; te responden por buzón y el wake te despierta. Si solo esperabas un comando ` +
+    `largo, no preguntes: ya corre en segundo plano (background: true) y el runtime te avisa al terminar, ` +
+    `no lo sondees.`);
+}
+
+// GUARD-PUERTO: despachante único. No define reglas ni copia texto: delega en
+// los `enforce*` en el mismo orden para todos los harness. El nombre no empieza
+// con `enforce` a propósito (`test_sync_reglas.py` exige regla literal propia).
+export function aplicarReglasCompartidas(root, event, projectDir = "", binario = "", adaptacion = {}) {
   const dir = projectDir || event?.input?.workdir || process.cwd();
+  const herramienta = adaptacion.herramientaSubagente || "";
+  const pidsLanzados = adaptacion.pidsLanzados;
+  enforceSubagenteRol(root, event, herramienta);
+  enforceQuestion(root, event, dir);
   if (event?.tool === "write" || event?.tool === "edit") {
+    enforceEscrituraPrincipal(root, event, dir);
     enforceSesionRelevada(root, event, dir);
     enforceStatusSoloStatuspy(root, event);
     return;
@@ -527,6 +586,12 @@ export function aplicarReglasCompartidas(root, event, projectDir = "", binario =
   enforcePublicarSoloDueno(root, event, dir);
   enforceMergearSoloPo(root, event, dir);
   enforceStatusSoloStatuspy(root, event);
+  enforceServidor(root, event, dir);
+  enforceSleep(root, event);
+  enforceEsperaVacia(root, event);
+  enforceGit(root, event, dir);
+  enforceLaunchctl(root, event);
+  enforceKill(root, event, dir, pidsLanzados);
 }
 
 // Las entradas de hook por stdin viven en adapters/<familia>/hook.js: este
