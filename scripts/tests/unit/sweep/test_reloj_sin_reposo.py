@@ -22,6 +22,7 @@ import barrido  # noqa: E402
 import gate_cola  # noqa: E402
 from gate import gate_status  # noqa: E402
 import inbox  # noqa: E402
+from sweep import lineas_vivas  # noqa: E402
 from sweep import machine_sweep  # noqa: E402
 import pr_watch  # noqa: E402
 import umbrales  # noqa: E402
@@ -150,12 +151,29 @@ class LineaVivaTest(ReposoBase):
         with patch.object(barrido, "_proyectos_con_lineas", return_value=[str(self.gestion)]), \
                 patch.object(barrido, "_git", side_effect=git_falso), \
                 patch.object(barrido.refmain, "sha", return_value="a" * 40), \
-                patch.object(barrido, "launch_records", return_value=[]), \
+                patch.object(lineas_vivas, "launch_records", return_value=[]), \
                 patch.object(barrido.inbox, "_linea_en_main", return_value=None), \
                 patch.object(barrido.inbox, "devs_corriendo", return_value={}), \
                 patch.object(barrido, "_dias_quieta", return_value=5.0):
             restos = barrido.restos_de_lineas(str(self.root), str(self.gestion))
         self.assertEqual(restos, [])
+
+
+class ModuloLineasVivasTest(ReposoBase):
+    def test_linea_viva_y_clave_estable_viven_en_el_modulo_propio(self):
+        """R7: la extracción conserva conducta y deja bajo tope a `sweep.py`."""
+        self.assertEqual(
+            lineas_vivas.clave_resto("linea l-demo sin commits propios sobre main desde hace 5 dias"),
+            "linea:l-demo")
+        self.assertEqual(
+            lineas_vivas.clave_resto("rama huerfana pm/x en /repo (sin registro de linea)"),
+            "rama:pm/x")
+        (self.root / ".lanzar" / "Q--PM-q--1.delivery").write_text(
+            json.dumps({"id": "Q--PM-q--1", "ticket": "QUIETO-1", "linea": "l-demo",
+                        "status": "en_gate"}), encoding="utf-8")
+        with patch.object(lineas_vivas.inbox, "devs_corriendo", return_value={}), \
+                patch.object(lineas_vivas, "launch_records", return_value=[]):
+            self.assertTrue(lineas_vivas.linea_con_pedido_vivo(str(self.root), "l-demo"))
 
 
 class PrimeraPasadaTest(ReposoBase):

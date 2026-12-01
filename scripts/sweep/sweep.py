@@ -23,7 +23,7 @@ from core import paths as _paths  # rutas del repo: sin __file__ propio tras el 
 from core import reposo  # RELOJ-SIN-REPOSO: la única medida de tiempo despierto
 from messaging import reposo_macos  # RELOJ-SIN-REPOSO R3: adaptador del sistema, fuera del núcleo
 from core.lecturas import items_nuevos  # CORTE-CAPAS-MAILBOX: capa 0
-from core.records import VIVOS, launch_records, recibos  # LINEA-VIVA: capa 0
+from sweep import lineas_vivas  # RELOJ-SIN-REPOSO R7: línea viva y clave estable
 
 sys.path.insert(0, str(_paths.SCRIPTS))
 import archivar
@@ -437,17 +437,6 @@ def _dias_quieta(root: str, name: str, project: str, branch: str) -> float | Non
     return reposo.minutos_despierto(max(momentos), time.time()) / 1440 if momentos else None
 
 
-def _linea_con_pedido_vivo(root: str, name: str) -> bool:
-    """Línea con dev vivo o recibo en `lanzado`/`en_gate`: no es descartable."""
-    por_id = {e.get("id"): e.get("linea") for e in launch_records(root)}
-    for pid, datos, _ruta in recibos(root):
-        if datos.get("status") in VIVOS and (datos.get("linea") or por_id.get(pid)) == name:
-            return True
-    try: corriendo = {t for ts in inbox.devs_corriendo(root).values() for t in ts}
-    except Exception: return False
-    return any(e.get("linea") == name and e.get("ticket") in corriendo for e in launch_records(root))
-
-
 def restos_de_lineas(root: str, repo: str) -> list[str]:
     """Restos que el fondo NO recoge: ramas huérfanas, activas abandonadas y
     registros a medias. Una línea integrada la cierra `motor_reconciliar`;
@@ -480,7 +469,8 @@ def restos_de_lineas(root: str, repo: str) -> list[str]:
                 continue  # inactiva: la recoge el fondo; sin main: sin conclusión
             if _commits_propios(project, branch, sha_main):
                 continue
-            if _linea_con_pedido_vivo(root, name): continue  # pedido vivo, no se descarta
+            if lineas_vivas.linea_con_pedido_vivo(root, name):
+                continue  # pedido vivo, no se descarta
             quieta = _dias_quieta(root, name, project, branch)
             if quieta is not None and quieta > LINEA_ABANDONADA_DIAS:
                 restos.append(
@@ -602,14 +592,10 @@ def linea_aviso_pr(entry: dict, data: dict, *, firmas: list[str], reporte: Path 
 def _avisar_restos(root: str, repo: str) -> list[str]:
     """Avisa al PO solo de los restos nuevos (dedup por buzón, `items_nuevos`)."""
     restos = restos_de_lineas(root, repo)
-    def clave(resto):
-        p = resto.split()
-        return ("rama:" + (p[2] if len(p) > 2 else resto) if resto.startswith("rama huerfana")
-                else "linea:" + (p[1] if resto.startswith("linea ") else resto))
     _avisar_nuevos(
         root, _RESTOS_AVISO, restos,
         lambda nuevos: "[encargo] restos del ciclo de lineas (requieren decisión):\n"
-        + "\n".join(f"- {r}" for r in nuevos), clave)
+        + "\n".join(f"- {r}" for r in nuevos), lineas_vivas.clave_resto)
     return restos
 
 
