@@ -264,7 +264,9 @@ class AperturaTest(Base):
     def test_una_sola_consulta_de_pulls_por_asegurar(self):
         self._recibo(B, commit=HEAD_B)
         vistos = []
-        real = getattr(pr_watch, "pulls", pr_watch._pulls)
+        real = getattr(pr_watch, "pulls", None)
+        if real is None:  # base anterior a los helpers públicos (rojo-sin-fix)
+            real = getattr(pr_watch, "_pulls")
 
         def cuenta(*args):
             nombre, lista = real(*args)
