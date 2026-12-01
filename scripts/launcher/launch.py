@@ -531,7 +531,7 @@ def _launch_entry(root: str, entry: dict, binario: str | None, runner, db_path: 
                    "directorio": entry["directory"], "prompt": prompt_text, "titulo": entry["title"],
                    "modelo": _modelo,
                    "binario": binario, "al_observar": observed,
-                   "harness": _harness, "perfil": entry.get("perfil"),
+                   "harness": _harness, "perfil": entry.get("perfil"), "expected": entry.get("expected"),
                    "ejecutar": _leyendo_salida(lambda cmd, text, repo, on, parse: _stream_run(
                        cmd, text, repo, on, parse, env=_env, vigia=drenador_dev.Vigia(root, entry, harness, lambda: sid))
                        if runner is None else runner(cmd, text))}
