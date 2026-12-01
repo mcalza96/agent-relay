@@ -213,7 +213,7 @@ _DEUDA_RE = re.compile(r"^(R[0-6]|R7|T[1-4])\s+(\S+)\s+#\s*(\S+)\s*$")
 # core/paths.py (dueño) y en el lanzar.py. `(?![\w(])` deja fuera el método
 # `lanzar` y los tests no hacen política, como en R5.
 _LANZAR = re.compile(r"\.lanzar(?![\w(])")
-LECTORES_LANZAR = frozenset({"scripts/core/paths.py", "scripts/lanzar.py"}) | frozenset(
+LECTORES_LANZAR = frozenset({"scripts/core/paths.py"}) | frozenset(
     _ruta_nueva(c) for c in ("lanzar",))
 _NUMERICAS = frozenset({"R5", "R7"})  # deuda con conteo que solo puede achicar
 
@@ -501,7 +501,7 @@ def violaciones(raiz: Path | str) -> set[tuple[str, str, str]]:
                 halladas.add(("R0", "adapters/" + partes[1], ""))
 
     # R1: solo el puerto arma rutas o imports de adapters/.
-    propios = {"scripts/harness.py", "scripts/frontera.py"} | frozenset(
+    propios = {"scripts/harness.py"} | frozenset(
         _ruta_nueva(c) for c in ("harness", "frontera"))
     for rel, path in fuentes:
         if not rel.startswith("scripts/") or rel.startswith("scripts/tests/") or rel in propios:

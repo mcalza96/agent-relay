@@ -261,9 +261,6 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
     «terminó sin entregar» cuando no, con los commits, reported, candados
     tocados y motivo colgado con el id del job. Un solo aviso por sesion
     (`.aviso-dev` con flock). No edita STATUS."""
-    # El puente se sustituye en sys.modules al terminar; en el ciclo
-    # barrido→vigilar el `import` de arriba alcanzó el puente a medio cargar.
-    barrido = sys.modules["barrido"]
     _registros = inbox.launch_records(root)
     lanzar = {e.get("session"): e.get("pm") for e in _registros if e.get("session")}
     if not lanzar:

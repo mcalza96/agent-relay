@@ -53,7 +53,7 @@ from consumidor import (TICK_LOG_MAX_LINES, _TICK_LOG_TRIM_BYTES,
 
 # TICK-MODULO-UNICO: el núcleo se registra como `lanzar` para que cualquier
 # nombre de carga vea esta copia y no aparezca otra sin configurar.
-sys.modules["lanzar"] = sys.modules[__name__]
+sys.modules["launcher.launch"] = sys.modules["lanzar"] = sys.modules[__name__]
 MAX_GLOBAL = wake_nucleo.MAX_GLOBAL  # un solo tope, definido en el nucleo
 _REPO = str(_paths.REPO)
 ADAPTERS = puerto._dir_adapters()  # CIERRE: la ruta la conoce solo el puerto

@@ -290,11 +290,10 @@ _LANZAR_NOMBRE = "_lanzar_nucleo_por_ruta"
 def lanzar_modulo():
     """Devuelve SIEMPRE el lanzador canónico, por ruta, sin segunda copia.
 
-    La ruta la da `core.paths.script("lanzar")`: si `scripts/lanzar.py` ya es
-    un puente (`from core.bridge import alias; alias(__name__)`), apunta al
-    módulo movido. Cargar el puente bajo `_LANZAR_NOMBRE` hacia que `alias`
-    buscara ese nombre en la tabla de módulos y lanzara
-    `KeyError '_lanzar_nucleo_por_ruta'` (inundación del 29-11).
+    La ruta la da `core.paths.script("lanzar")`: tras el retiro resuelve al
+    módulo canónico `launcher.launch`, no al puente borrado. Se carga bajo
+    `_LANZAR_NOMBRE` para que el alias de comando `lanzar` no produzca una
+    segunda copia del núcleo (inundación del 29-11).
 
     Si `sys.modules["lanzar"]` ya es ese archivo se reusa (TICK-MODULO-UNICO:
     lanzar se registra a sí mismo al cargarse). Si no, se carga por ruta bajo

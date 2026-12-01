@@ -568,7 +568,7 @@ class CorteMailboxComportamiento(unittest.TestCase):
     """
 
     def test_lectores_de_la_cola_en_core(self):
-        import dw.nucleo as nucleo
+        from worktree import state as nucleo
         from core import records
         for nombre in ("line", "launch_records", "recibos", "FINAL", "LANZAR_DIR"):
             self.assertIs(getattr(nucleo, nombre), getattr(records, nombre), nombre)

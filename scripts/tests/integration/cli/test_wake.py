@@ -762,7 +762,8 @@ class BarridoEnCheckTest(unittest.TestCase):
     def _assert_despecho(self, disparo):
         disparo.assert_called_once()
         argv = disparo.call_args.args[0]
-        self.assertEqual(os.path.basename(argv[1]), "barrido.py")
+        self.assertEqual(os.path.basename(argv[1]), "relay.py")
+        self.assertEqual(argv[2], "barrido")
         self.assertEqual(argv[-2:], ["--kick", self.root])
 
     def test_check_dispara_el_barrido_sin_programador_de_tareas(self):

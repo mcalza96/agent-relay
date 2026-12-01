@@ -1095,3 +1095,213 @@ archivo = "scripts/worktree/pr_boundary.py"
 literal = "scripts/frontera.py"
 forma = "conservar"
 motivo = "literal de producción revisado: se conserva; RETIRO-UNICO decide su reescritura al aplicar el retiro"
+
+# ESTRUCTURA-RETIRO-VENTANA: decisiones para los 57 PENDIENTE restantes. Cada
+# sitio conserva un nombre de comando o de dato, no un puente que se borre; por
+# eso se decide aquí y no se reescribe código.
+
+[[revisado]]
+archivo = "adapters/lib/shell_guard.js"
+regla = "X6"
+motivo = "inbox.py es entrada fija: el guard reconoce el comando del buzón, no un puente retirado"
+
+[[revisado]]
+archivo = "references/traceability.md"
+regla = "X6"
+motivo = "cita documental al comando inbox.py, entrada fija que sobrevive al retiro"
+
+[[revisado]]
+archivo = "adapters/opencode/harness.py"
+regla = "D5"
+motivo = "basename == 'inbox' nombra el directorio del buzón, no el módulo puente"
+
+[[revisado]]
+archivo = "scripts/board/brake_state.py"
+regla = "D5"
+motivo = "'rojo' es un valor de estado del gate, no el módulo dw.rojo"
+
+[[revisado]]
+archivo = "scripts/board/status.py"
+regla = "D5"
+motivo = "basename == 'inbox' nombra el directorio del buzón, no el módulo puente"
+
+[[revisado]]
+archivo = "scripts/core/config.py"
+regla = "D5"
+motivo = "basename == 'inbox' nombra el directorio del buzón, no el módulo puente"
+
+[[revisado]]
+archivo = "scripts/core/roles.py"
+regla = "D5"
+motivo = "basename == 'inbox' nombra el directorio del buzón, no el módulo puente"
+
+[[revisado]]
+archivo = "scripts/core/thresholds.py"
+regla = "D5"
+motivo = "basename == 'inbox' nombra el directorio del buzón, no el módulo puente"
+
+[[revisado]]
+archivo = "scripts/core/turn.py"
+regla = "D5"
+motivo = "'relay' es nombre de comando fijo, no el módulo puente cli.relay"
+
+[[revisado]]
+archivo = "scripts/harness_evidencia.py"
+regla = "D5"
+motivo = "basename == 'inbox' nombra el directorio del buzón, no el módulo puente"
+
+[[revisado]]
+archivo = "scripts/launcher/background_cost.py"
+regla = "D5"
+motivo = "basename == 'inbox' nombra el directorio del buzón, no el módulo puente"
+
+[[revisado]]
+archivo = "scripts/messaging/mailbox.py"
+regla = "D5"
+motivo = "'lanzar' es subcomando del buzón, no el módulo puente launcher.launch"
+
+[[revisado]]
+archivo = "scripts/messaging/state_notices.py"
+regla = "D5"
+motivo = "basename == 'inbox' nombra el directorio del buzón, no el módulo puente"
+
+[[revisado]]
+archivo = "scripts/messaging/vigil_alarms.py"
+regla = "D5"
+motivo = "basename == 'inbox' nombra el directorio del buzón, no el módulo puente"
+
+[[revisado]]
+archivo = "scripts/observe/metricas.py"
+regla = "D5"
+motivo = "'rojo' es valor de resultado del gate, no el módulo dw.rojo"
+
+[[revisado]]
+archivo = "scripts/sweep/watch.py"
+regla = "D5"
+motivo = "basename == 'inbox' nombra el directorio del buzón, no el módulo puente"
+
+[[revisado]]
+archivo = "scripts/tests/unit/messaging/test_etiqueta_accion.py"
+regla = "D5"
+motivo = "el test inspecciona un AST con 'inbox' como nombre en una muestra, no importa el módulo"
+
+[[revisado]]
+archivo = "scripts/tests/unit/worktree/test_ruteo_por_clase.py"
+regla = "D5"
+motivo = "el test inspecciona un AST con 'inbox' como nombre en una muestra, no importa el módulo"
+
+[[revisado]]
+archivo = "scripts/core/consumer.py"
+regla = "D3"
+motivo = "relay.py es entrada fija de la raíz: el script instalado sigue siendo scripts/relay.py"
+
+[[revisado]]
+archivo = "scripts/core/projects.py"
+regla = "D3"
+motivo = "relay.py es entrada fija de la raíz: las rutas del proyecto y de la skill no se traducen"
+
+[[revisado]]
+archivo = "scripts/gate/drain.py"
+regla = "D3"
+motivo = "FONDO_RELAY nombra la entrada fija relay.py; el nombre de comando no se traduce"
+
+[[revisado]]
+archivo = "scripts/harness.py"
+regla = "D3"
+motivo = "wake.py es archivo real de adapters/<harness>/, sobrevive al retiro"
+
+[[revisado]]
+archivo = "scripts/observe/observe.py"
+regla = "D3"
+motivo = "inbox.py es entrada fija; el conteo de comandos la nombra literalmente"
+
+[[revisado]]
+archivo = "scripts/messaging/opportunities.py"
+regla = "D2"
+motivo = "comando relay status marcar: relay es entrada fija"
+
+[[revisado]]
+archivo = "scripts/tests/integration/cli/test_dist_modo.py"
+regla = "D2"
+motivo = "fixture escribe scripts/inbox.py, entrada fija del checkout ajeno"
+
+[[revisado]]
+archivo = "scripts/tests/integration/observe/test_dream_observa.py"
+regla = "D2"
+motivo = "registro histórico de comandos: inbox.py es entrada fija"
+
+[[revisado]]
+archivo = "scripts/tests/test_autorizacion_tipada.py"
+regla = "D2"
+motivo = "mensaje de prueba que cita scripts/inbox.py, entrada fija"
+
+[[revisado]]
+archivo = "scripts/tests/test_dev_sin_tablero.py"
+regla = "D2"
+motivo = "texto de ayuda cita el comando fijo relay dev_worktree entregar"
+
+[[revisado]]
+archivo = "scripts/tests/unit/board/test_registro_freno_con_salida.py"
+regla = "D2"
+motivo = "fixture escribe board/status.py, ruta canónica del paquete board"
+
+[[revisado]]
+archivo = "scripts/tests/unit/launcher/test_ejec_dp.py"
+regla = "D2"
+motivo = "texto esperado cita el comando fijo relay inbox lanzar"
+
+[[revisado]]
+archivo = "scripts/tests/unit/wakeup/test_pm_sesion_rota.py"
+regla = "D2"
+motivo = "fixture escribe adapters/opencode/wake.py, archivo real del puerto"
+
+[[revisado]]
+archivo = "scripts/tests/unit/worktree/test_aviso_motor_una_vez.py"
+regla = "D2"
+motivo = "aviso cita relay.py de la skill instalada, entrada fija"
+
+[[revisado]]
+archivo = "scripts/tests/unit/worktree/test_dev_termina_al_entregar.py"
+regla = "D2"
+motivo = "texto de entrega cita el comando fijo relay dev_worktree entregar"
+
+[[revisado]]
+archivo = "scripts/tests/unit/worktree/test_status_depende.py"
+regla = "D2"
+motivo = "textos de espera citan relay status depende y marcar, entrada fija"
+
+[[revisado]]
+archivo = "scripts/tests/unit/cli/test_buzon_anidado_tras_merge.py"
+regla = "D1"
+motivo = "relay.py en el argv simulado es la entrada fija, no un puente"
+
+[[revisado]]
+archivo = "scripts/tests/unit/messaging/test_quieto_en_linea.py"
+regla = "D1"
+motivo = "assertNotIn cita dev_worktree.py como texto ausente del aviso, no un import"
+
+# ESTRUCTURA-RETIRO-VENTANA, intento 2: rutas de entradas fijas que el codemod
+# reescribía a destinos inexistentes, y literales de nombre de comando que X4
+# deja como nombre pelado sobre el árbol ya retirado.
+
+[[literal]]
+archivo = "scripts/tests/integration/cli/test_cli_baseline.py"
+literal = "scripts/relay.py"
+forma = "conservar"
+motivo = "relay es entrada fija: invocar scripts/cli/relay.py directo no tiene scripts/ en sys.path"
+
+[[literal]]
+archivo = "scripts/tests/test_estructura.py"
+literal = "dream.py"
+forma = "conservar"
+motivo = "SCRIPTS / 'observe' / 'dream.py' ya es la ruta canónica; M9 duplicaría el prefijo observe"
+
+[[revisado]]
+archivo = "scripts/gate/queue.py"
+regla = "D3"
+motivo = "X4 convierte ruta_vieja('gate_cola').name en el nombre de comando fijo gate_cola.py"
+
+[[revisado]]
+archivo = "scripts/observe/dream_parts/dispatch.py"
+regla = "D3"
+motivo = "X4 convierte ruta_vieja('dream').name en el nombre de comando fijo dream.py del USO"

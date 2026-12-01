@@ -166,16 +166,9 @@ if __name__ in ("wake", "cli.wake"):
     # el primer paso de `despertar._propio()` (M-975/D-49), nunca `propio()`.
     # Así un test que antepone `adapters/opencode` al sys.path no cuelga en el
     # adapter el nombre `lanzar` para los módulos que importan después.
-    import importlib.util
-    _lanzar = sys.modules.get("lanzar")
-    if _lanzar is None or not hasattr(_lanzar, "propio"):
-        # R12: el real vive en `cli/`, un nivel por debajo de `scripts/`.
-        _ruta = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                             "lanzar.py")
-        _spec = importlib.util.spec_from_file_location("lanzar", _ruta)
-        _lanzar = importlib.util.module_from_spec(_spec)
-        sys.modules["lanzar"] = _lanzar
-        _spec.loader.exec_module(_lanzar)
+    # R12: import normal del núcleo; antes se cargaba por ruta desde el puente
+    # `scripts/lanzar.py`, que el retiro borra.
+    from launcher import launch as _lanzar
     _proxy = _Proxy(__name__)
     for _nombre, _valor in list(globals().items()):
         if (_nombre.startswith("__") or _nombre in _Proxy._SALTAR):

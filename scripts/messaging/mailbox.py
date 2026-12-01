@@ -7,6 +7,7 @@ ok, 1 flagged, 2 usage error.
 from __future__ import annotations
 
 from core import main as refmain, paths as _paths, reposo
+from core.receipt_contract import argv_relay_puente
 import argparse
 import contextlib
 import datetime
@@ -175,8 +176,8 @@ def _kick(root: str) -> None:
     if not any(e.get("project") for e in launch_records(root)):
         return  # sin repo conocido, nada que barrer
     # El barrido es del núcleo: no depende de qué harness esté usando el buzón.
-    barrido = os.path.join(str(_paths.SCRIPTS), "barrido.py")
-    subprocess.Popen([sys.executable, barrido, "--kick", root],
+    # Arranca por nombre de comando, igual antes y después del retiro del puente.
+    subprocess.Popen(argv_relay_puente("barrido", "--kick", root),
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL, start_new_session=(os.name == "posix"))
 
