@@ -391,9 +391,14 @@ def _rotador_adapter(nombre: str, root: str, lector):
         if not callable(estado) or not repo:
             return None
 
+        # El binario se resuelve por el nombre del harness leído del registro.
+        binario = getattr(mod, "_" + nombre.replace("-", "_"), None)
+        if not callable(binario):
+            return None
+
         def crear(sid, pm):
             datos = {"id": sid, "title": pm, "location": {"directory": repo}}
-            if sesiones.api(mod._opencode(), "session.create", data=datos)["id"] != sid:
+            if sesiones.api(binario(), "session.create", data=datos)["id"] != sid:
                 raise RuntimeError("ID inesperado al crear la sesión del PM")
 
         return (mod._db, crear, mod._find_all_sessions, mod._sesion_ocupada,
