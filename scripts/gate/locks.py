@@ -111,13 +111,13 @@ def summary(found: list[tuple[str, str, str]], files: int = 3) -> str:
 # R4 (REVISOR-UNA-VUELTA): el armado del texto de candados vive con su lector.
 # Antes estaba en worktree/register.py, que rebasó el tope R5 por el disparo del
 # revisor del PO; se mueve aquí sin comprimir ni cambiar el texto ni la firma.
-def _parte_candados(pr: int, head: str, borrados: list) -> str:
+def parte_candados(pr: int, head: str, borrados: list) -> str:
     """Parte ya armada del aviso de firma: resumen del gate y comando de un paso."""
     return (f"candados: {summary(borrados)}; "
             f'aprobar --pr {pr} --sha {head} --candados-ok "<M-NNN>: <motivo>"')
 
 
-def _encargo_candados(entry: dict, data: dict, borrados: list) -> str:
+def encargo_candados(entry: dict, data: dict, borrados: list) -> str:
     """Encargo al PM para que pida la autorización antes de la firma."""
     ticket = entry.get("ticket") or entry["id"]
     head = data["pr_head"]
