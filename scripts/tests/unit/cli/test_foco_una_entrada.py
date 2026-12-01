@@ -24,7 +24,7 @@ REPO = os.path.abspath(os.path.join(SCRIPTS, ".."))
 
 import tests  # noqa: F401, E402 -- aísla la gestión de la máquina en los tests
 import relay  # noqa: E402
-from core import turno  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
+from core import turn  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 
@@ -56,7 +56,7 @@ PROYECTO = """# Objetivo del proyecto
 
 class FocoUnaEntradaTest(unittest.TestCase):
     def test_deteccion_del_modulo_no_exige_hook(self):
-        texto = (Path(SCRIPTS) / "core" / "turno.py").read_text(encoding="utf-8")
+        texto = (Path(SCRIPTS) / "core" / "turn.py").read_text(encoding="utf-8")
         arbol = ast.parse(texto)
         fn = next(n for n in ast.walk(arbol)
                   if isinstance(n, ast.FunctionDef) and n.name == "_modulo_anclas")
@@ -69,7 +69,7 @@ class FocoUnaEntradaTest(unittest.TestCase):
         self.assertNotIn("def hook(", texto)
         self.assertNotIn("PM_LINE", texto)
         focus = modulo_repo("focus", str(script("focus")), "candado_focus")
-        with mock.patch.object(turno, "ancla_texto", return_value="ANCLA-DE-RELAY") as espia:
+        with mock.patch.object(turn, "ancla_texto", return_value="ANCLA-DE-RELAY") as espia:
             salida = io.StringIO()
             with contextlib.redirect_stdout(salida):
                 rc = focus.main(["hook", "/tmp/foco-inexistente"])

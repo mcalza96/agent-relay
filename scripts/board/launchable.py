@@ -286,8 +286,8 @@ def exigir_sesion_pm(root: str, pm: str, project: str) -> None:
     registrados = sesiones(root)
     if not registrados or pm in registrados:
         return  # sin registro de sesiones no hay identidad que exigir
-    from core import turno as relay  # perezoso: sin importar inbox
-    alta = relay.cita_para(project, "wake", "--pm", root, pm, "--repo", project)
+    from core import turn  # perezoso: sin importar inbox
+    alta = turn.cita_para(project, "wake", "--pm", root, pm, "--repo", project)
     raise ValueError(f"{pm} no tiene sesión registrada en {os.path.join(root, REGISTRO_SESIONES)}. "
                      f"Créala tú, no se le pide al dueño: {alta}")
 

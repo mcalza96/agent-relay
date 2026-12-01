@@ -9,7 +9,7 @@ from pathlib import Path
 
 from core import paths as _paths  # rutas del paquete movido
 from core import receipt_contract
-from core import instalacion as _nucleo
+from core import installation
 from core.layout import ENTRADAS
 from gestion import raiz_gestion, modo_relay, ruta_binario
 import harness as puerto  # CIERRE: única fuente de la ruta de adapters
@@ -20,7 +20,7 @@ from dw import contrato
 (PUNTERO, _ENTRADAS_UNA_LINEA, _ENTRADAS_DEL_PROYECTO, MODULOS_FUENTE,
  _VALORES_BOOLEANOS, entrada_vigente, modo, skill_dir, cambio_ajeno,
  modo_auto_hospedado, contenido_fuente) = (
-    getattr(_nucleo, nombre) for nombre in (
+    getattr(installation, nombre) for nombre in (
         "PUNTERO", "_ENTRADAS_UNA_LINEA", "_ENTRADAS_DEL_PROYECTO",
         "MODULOS_FUENTE", "_VALORES_BOOLEANOS", "entrada_vigente", "modo",
         "skill_dir", "cambio_ajeno", "modo_auto_hospedado",
@@ -353,7 +353,7 @@ def fija_modo_binario(project) -> None:
 
 # El de arriba se inscribe: las capas 2 y 3 llaman a las primitivas de capa 0,
 # nunca a este módulo. Registro al cargar, antes de cualquier `prepare`.
-_nucleo.registrar_operaciones(install, entries, entradas_plugins)
+installation.registrar_operaciones(install, entries, entradas_plugins)
 
 
 if __name__ == "__main__":

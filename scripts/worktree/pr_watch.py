@@ -16,7 +16,7 @@ import gestion
 import roles
 import inbox
 import ruteo
-from core import turno as relay
+from core import turn
 import umbrales
 from dw.nucleo import FINAL, Espera, fallo, recibos as leer_recibos
 from dw.transicion import escribir_estado
@@ -516,7 +516,7 @@ def oportunidades_lineas_quietas(root: str, today, db, pendientes):
 def comando_cierre(repo: str, root: Path, request: str, sha: str, linea: str | None = None) -> str:
     """Cómo cierra el PO esta entrega (punto único: resuelve el ejecutable del proyecto)."""
     objetivo = ('--linea', str(linea)) if linea else ('--pedido', request)
-    return relay.cita_para(repo, 'dev_worktree', 'cerrar', str(root), *objetivo,
+    return turn.cita_para(repo, 'dev_worktree', 'cerrar', str(root), *objetivo,
                            '--integrado', sha, '--sincronizar')
 
 

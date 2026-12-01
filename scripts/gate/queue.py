@@ -12,7 +12,7 @@ import fnmatch
 import gestion as _g
 from dw import evidencia, gate_estado, nucleo
 from dw.transicion import transicionar
-from core import instalacion as install
+from core import installation
 import json
 import drenaje_fondo, ruteo
 from gate import lanes
@@ -511,7 +511,7 @@ def _instalar_registrador() -> None:
 def _head_skill_instalada() -> str | None:
     """HEAD de la skill instalada desde `.git/HEAD`, sin lanzar git."""
     try:
-        raiz = Path(str(install.skill_dir()))
+        raiz = Path(str(installation.skill_dir()))
         gitdir = raiz / ".git"
         if gitdir.is_file():  # worktree: "gitdir: <ruta>"
             primero = gitdir.read_text(encoding="utf-8").strip()

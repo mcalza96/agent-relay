@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gate_cola  # noqa: E402
 import inbox  # noqa: E402
 import install  # noqa: E402
-from core import instalacion  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
+from core import installation  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
 import pr_watch  # noqa: E402
 import launcher.launch as launch  # noqa: E402
 from dw import abrir_pr, entrega, motor_registrar, nucleo, registro  # noqa: E402
@@ -139,8 +139,8 @@ class Base(unittest.TestCase):
                 patch.object(entrega, "_exigir_predecesores_cerrados", return_value=None),
                 patch.object(entrega, "_exigir_fila_lanzable", return_value=None),
                 patch.object(entrega, "_estado", return_value=None),
-                patch.object(instalacion, "instalar", return_value=[]),
-                patch.object(instalacion, "modo_auto_hospedado", return_value=False))
+                patch.object(installation, "instalar", return_value=[]),
+                patch.object(installation, "modo_auto_hospedado", return_value=False))
 
 
 class RetryRamaTest(Base):

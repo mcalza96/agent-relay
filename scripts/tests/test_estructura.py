@@ -37,7 +37,7 @@ import capas  # noqa: E402
 import motor  # noqa: E402
 import relay  # noqa: E402
 from core import bridge  # noqa: E402
-from core import turno  # noqa: E402 -- CORTE-CAPAS-ENTRADAS: descubrimiento mudado
+from core import turn  # noqa: E402 -- CORTE-CAPAS-ENTRADAS: descubrimiento mudado
 from core.bridge import es_puente  # noqa: E402
 from core.layout import LAYERS, LAUNCHERS, MODULES, nombre, nombres_nuevos  # noqa: E402
 
@@ -66,7 +66,7 @@ INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                     ("gate", "lanes"),  # GATE-CARRIL-ENTREGA: módulo nuevo (M-2167, inglés)
                     ("worktree", "branch_guard"),  # WORKTREE-RAMA-AJENA: guarda nueva (M-2124)
                     ("worktree", "prune_orphans"),  # WORKTREE-RAMA-AJENA: mantención (M-2124)
-                     ("core", "turno"), ("core", "instalacion")})  # CORTE-CAPAS-ENTRADAS
+                     ("core", "turn"), ("core", "installation")})  # CORTE-CAPAS-ENTRADAS
 
 
 class _ProcesosFalsos:
@@ -474,7 +474,7 @@ class Puente(unittest.TestCase):
 class Relay(unittest.TestCase):
     def test_despacha_a_un_puente(self):
         texto_puente = "from core.bridge import alias\nalias(__name__)\n"
-        with mock.patch.object(turno, "_fuentes",
+        with mock.patch.object(turn, "_fuentes",
                                return_value=[("puente_prueba", texto_puente)]):
             self.assertIn("puente_prueba", relay.modulos(),
                           "relay debe listar un comando cuyo archivo es un puente")

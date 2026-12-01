@@ -23,7 +23,7 @@ from dw import entrega as dw_entrega  # noqa: E402
 from dw import lineas as dw_lineas  # noqa: E402
 from dw import nucleo as dw_nucleo  # noqa: E402
 import install  # noqa: E402
-from core import instalacion  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
+from core import installation  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
 
 MAIN = "m" * 40
 TIP_LINEA = "t" * 40
@@ -72,8 +72,8 @@ class LineaAlDiaTest(unittest.TestCase):
         gitdir = Path(self.tmp.name) / "gitdir"
         gitdir.mkdir()
         with mock.patch.object(dw_entrega, "_binding", return_value=self.entry["project"]), \
-             mock.patch.object(instalacion, "instalar", return_value=[]), \
-             mock.patch.object(instalacion, "modo_auto_hospedado", return_value=False), \
+             mock.patch.object(installation, "instalar", return_value=[]), \
+             mock.patch.object(installation, "modo_auto_hospedado", return_value=False), \
              mock.patch.object(dw_entrega, "_main_fresco", return_value=MAIN), \
              mock.patch.object(dw_entrega, "_validar_base_consumidor", return_value=None), \
              mock.patch.object(dw_entrega, "_location", return_value=(self.entry["directory"], self.entry["branch"])), \
@@ -93,8 +93,8 @@ class LineaAlDiaTest(unittest.TestCase):
                       "project": self.entry["project"], "pm": self.entry["pm"]}
                 ln[campo] = valor
                 with mock.patch.object(dw_entrega, "_binding", return_value=self.entry["project"]), \
-                     mock.patch.object(instalacion, "instalar", return_value=[]), \
-                     mock.patch.object(instalacion, "modo_auto_hospedado", return_value=False), \
+                     mock.patch.object(installation, "instalar", return_value=[]), \
+                     mock.patch.object(installation, "modo_auto_hospedado", return_value=False), \
                      mock.patch.object(dw_entrega, "_main_fresco", return_value=MAIN), \
                      mock.patch.object(dw_entrega, "_validar_base_consumidor", return_value=None), \
                      mock.patch.object(dw_entrega, "_location", return_value=(self.entry["directory"], self.entry["branch"])), \

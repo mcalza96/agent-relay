@@ -25,8 +25,8 @@ def _blob(project: str, base: str, relative: str) -> str:
 
 def _validar_base_consumidor(project: str, main: str) -> None:
     """Consumidores (D-12): los stubs siguen pasando la validación sin cambios."""
-    from core import instalacion as install
-    _validar_blobs(project, main, install.entries(install.modo(project)))
+    from core import installation
+    _validar_blobs(project, main, installation.entries(installation.modo(project)))
 
 
 def _validar_base_auto_hospedada(project: str, base: str, main: str) -> None:
@@ -34,12 +34,12 @@ def _validar_base_auto_hospedada(project: str, base: str, main: str) -> None:
 
     No contra la skill instalada: se rechaza una skill desfasada de main, no un buzón cambiado en el ticket.
     """
-    from core import instalacion as install
-    for relative, expected in install.entradas_plugins().items():
-        if not install.entrada_vigente(relative, _blob(project, base, relative), expected):
+    from core import installation
+    for relative, expected in installation.entradas_plugins().items():
+        if not installation.entrada_vigente(relative, _blob(project, base, relative), expected):
             raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}")
-    for name in install.MODULOS_FUENTE:
-        fuente = install.contenido_fuente(name)
+    for name in installation.MODULOS_FUENTE:
+        fuente = installation.contenido_fuente(name)
         if fuente is None: raise ValueError("sin skill instalada no se valida el modo auto-hospedado")
         if _blob(project, main, f"scripts/{name}{_contrato.EXT}") != fuente.strip():
             raise ValueError(f"la skill está desfasada de origin/main: scripts/{name}{_contrato.EXT}")
@@ -143,15 +143,15 @@ def _exigir_linea_al_dia(root: str, entry: dict, project: str, main: str) -> Non
 
 def prepare(root: str, entry: dict) -> dict:
     """Crea o recupera únicamente el worktree de este pedido, sin tocar el principal."""
-    from core import instalacion as install
+    from core import installation
     project = _binding(root, entry.get("project", "")) if entry.get("project") else None
     if project is None:
         raise ValueError("pedido sin project; encola con --repo del proyecto de aplicación")
-    errors = install.instalar(Path(project), check=True)
+    errors = installation.instalar(Path(project), check=True)
     if errors:
         raise ValueError("instala las entradas canónicas antes de lanzar: " + ", ".join(errors))
     main = _main_fresco(project)
-    auto = install.modo_auto_hospedado(project)
+    auto = installation.modo_auto_hospedado(project)
     if not auto:
         _validar_base_consumidor(project, main)
     rama_pr = entry.get("rama_pr")

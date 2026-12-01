@@ -36,7 +36,7 @@ import inbox  # noqa: E402
 import drenador_dev  # noqa: E402
 import pm_sessions  # noqa: E402
 import proyectos  # noqa: E402
-from core import turno as relay  # noqa: E402
+from core import turn  # noqa: E402
 import roles, ruteo  # noqa: E402
 import wake_nucleo  # noqa: E402
 import tick_plazo  # noqa: E402
@@ -343,7 +343,7 @@ def _has_close_block(text: str, pm: str) -> bool:
 def _close_block(pm: str, root: str, ticket: str, project: str | None = None) -> str:
     # Punto único: relay construye la invocación (mismo argv que el JS vía relayCmdPara)
     return (
-        f'\n\n5. Tell the PM: `{relay.cita_para(project or root, "inbox", "send", "--to", pm, "--from", f"dev-{ticket}", root, f"[listo] {ticket} reported: <report path>")}`.\n'
+        f'\n\n5. Tell the PM: `{turn.cita_para(project or root, "inbox", "send", "--to", pm, "--from", f"dev-{ticket}", root, f"[listo] {ticket} reported: <report path>")}`.\n'
     )
 
 
@@ -588,7 +588,7 @@ def _launch_entry(root: str, entry: dict, binario: str | None, runner, db_path: 
 
 def _notify_launch_error(root: str, entry: dict, msg: str) -> None:
     accion = entry.get("status") == "blocked"  # única fábrica para toda preparación rechazada
-    if accion: msg += f" Corrige y relanza con {relay.cita('inbox', 'lanzar', root, '--pm', str(entry.get('pm')), '--ticket', str(entry.get('ticket')), '--prompt', str(entry.get('prompt') or '<prompt>'), '--retry')}, o descarta con {relay.cita('dev_worktree', 'descartar', root, '--pedido', entry['id'], '--motivo', str(entry.get('error') or msg))}; revisa cualquier worktree conservado."
+    if accion: msg += f" Corrige y relanza con {turn.cita('inbox', 'lanzar', root, '--pm', str(entry.get('pm')), '--ticket', str(entry.get('ticket')), '--prompt', str(entry.get('prompt') or '<prompt>'), '--retry')}, o descarta con {turn.cita('dev_worktree', 'descartar', root, '--pedido', entry['id'], '--motivo', str(entry.get('error') or msg))}; revisa cualquier worktree conservado."
     try: ruteo.enviar(root, "tecnico" if accion else "resultado", "lanzador", f"{'[encargo]' if accion else '[bloqueo]'} {entry.get('ticket')}: {msg}", pm=entry.get("pm"), ticket=entry.get("ticket"))
     except Exception: pass
 

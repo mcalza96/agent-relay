@@ -382,15 +382,15 @@ def bloque(root: str, buzon: str | None = None, hoy=None,
 # definición, sin copia y sin que board importe a cli.
 def pendientes_bloque(proyecto=None, buzon=None, root=None) -> str:
     """Bloque acotado del ancla, con la raíz resuelta en capa 0."""
-    from core import turno
-    return bloque(root or turno.raiz_pendientes(proyecto), buzon=buzon)
+    from core import turn
+    return bloque(root or turn.raiz_pendientes(proyecto), buzon=buzon)
 
 
 def ancla_con_pendientes(proyecto=None) -> str:
     """El ancla estática más el bloque de pendientes del turno."""
-    from core import turno
+    from core import turn
     buzon = os.environ.get("AGENT_RELAY_BUZON", "").strip() or None
-    return turno.ancla_texto(proyecto) + "\n\n" + pendientes_bloque(proyecto, buzon)
+    return turn.ancla_texto(proyecto) + "\n\n" + pendientes_bloque(proyecto, buzon)
 
 
 def main(argv: list[str] | None = None) -> int:

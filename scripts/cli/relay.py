@@ -69,13 +69,13 @@ import roles
 import skill_al_dia
 # CORTE-CAPAS-ENTRADAS: argv, descubrimiento y ancla viven en capa 0; este
 # módulo reexporta los MISMOS objetos, sin segunda definición.
-from core import turno as _turno  # noqa: E402
+from core import turn  # noqa: E402
 from consumidor import invoca_consumidor, registrar_ruta_relay  # noqa: E402
 (ruta, _pyz, invoca, resuelve, cita, cita_para, _declara_main, _despachable,
  _fuente_real, _nombre_despacho, _texto_despacho, _fuentes, modulos,
  _lee_modulo, _lee_fuente, linea_turno, identidad_turno, _modulo_anclas,
  ancla_texto, raiz_pendientes) = (
-    getattr(_turno, nombre) for nombre in (
+    getattr(turn, nombre) for nombre in (
         "ruta", "_pyz", "invoca", "resuelve", "cita", "cita_para",
         "_declara_main", "_despachable", "_fuente_real", "_nombre_despacho",
         "_texto_despacho", "_fuentes", "modulos", "_lee_modulo", "_lee_fuente",
