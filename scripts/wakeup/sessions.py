@@ -16,7 +16,18 @@ import uuid
 
 import gestion
 import roles
+import umbrales
 from core.records import REGISTRO_SESIONES, sesiones  # CORTE-CAPAS-MAILBOX: capa 0
+
+# PM-SESION-ROTA: tope de contexto acumulado por sesión de PM. Se lee de
+# `[topes].pm_rotar_tokens` si la instalación lo declara; sin clave rige 150 M.
+TOPE_CONTEXTO_PM = 150_000_000
+
+
+def tope_contexto_pm(root: str) -> int:
+    valor = umbrales.leer(root).get("pm_rotar_tokens", TOPE_CONTEXTO_PM)
+    return valor if isinstance(valor, int) and not isinstance(valor, bool) and valor > 0 \
+        else TOPE_CONTEXTO_PM
 
 
 def _anotar_relevo(root: str, pm: str, old: str, new: str) -> None:
@@ -195,3 +206,50 @@ def configure(db, root, pm, *, create, candidates, busy, adopt=None, replace=Non
         if replace is not None:
             _anotar_relevo(root, pm, replace, sid)
         return sid
+
+
+def rotar_pm(root, pm, sid, cache, *, db, crear, candidates, busy, estado,
+             despertar=None, tope=None) -> str | None:
+    """PM-SESION-ROTA: renueva la sesión de un PM sobre el tope, solo si es segura.
+
+    Fail-closed: sin muestra de tokens, sin observación de idle, con turno en
+    curso o con un despertar pendiente no se rota. El relevo lo hace
+    `configure(replace=sid)`, que anota `relevo vieja -> nueva`; aquí solo se
+    decide, se registra `pm-rotado` y se entrega el correo a la sesión nueva.
+    Devuelve el ID nuevo o None (sin rotación).
+    """
+    # Solo PMs con sesión gestionada: nunca el PO ni una sesión interactiva.
+    if not (managed(pm) and roles.es_pm(pm, root) and pm != roles.po(root)):
+        return None
+    if not isinstance(cache, int) or isinstance(cache, bool):
+        return None
+    if cache < (tope if tope is not None else tope_contexto_pm(root)):
+        return None
+    try:
+        if current(db, root, pm) != sid:
+            return None
+        vista = estado(sid)
+        if (not isinstance(vista, dict)
+                or vista.get("estado") not in ("inactiva", "idle")
+                or vista.get("despertable") is False
+                or busy(db, sid)):
+            return None
+    except Exception:
+        return None
+    # DESPERTAR-PENDIENTE: un wake que rendió por ocupada aún debe retomarse
+    # en la sesión vieja; rotar aquí le quitaría el correo sin entregar.
+    if os.path.exists(os.path.join(root, ".consumidores", "despertar-pendiente", pm)):
+        return None
+    try:
+        nueva = configure(db, root, pm, create=crear, candidates=candidates,
+                          busy=busy, replace=sid)
+    except (ValueError, RuntimeError, OSError):
+        return None
+    import despertar_nucleo
+    despertar_nucleo.registrar(root, pm, f"pm-rotado {sid} -> {nueva} cache={cache}")
+    if callable(despertar):
+        try:
+            despertar(root, pm)
+        except Exception as e:
+            despertar_nucleo.registrar(root, pm, f"pm-rotado-sin-wake {nueva}: {e}")
+    return nueva

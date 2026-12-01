@@ -374,6 +374,77 @@ def ruta_muestras(gestion: str) -> str:
     return os.path.join(gestion, ".sesiones", "tokens-muestras.json")
 
 
+def _rotador_adapter(nombre: str, root: str, lector):
+    """Dependencias de `configure` desde el módulo wake del puerto, por datos.
+
+    Solo primitivas que el adapter ya expone al CLI `--pm`; sin alguna, se
+    devuelve None y la sesión queda marcada pero no se rota (fail-closed).
+    """
+    try:
+        import harness as puerto
+        import proyectos
+        import pm_sessions as sesiones
+        mod = puerto.cargar(puerto._dir_adapters(), nombre)._wake()
+        estado = getattr(lector, "estado", None)
+        repo = next((e.get("repo") for e in proyectos.lista()
+                     if sesiones.home(e.get("repo"), root)), None)
+        if not callable(estado) or not repo:
+            return None
+
+        def crear(sid, pm):
+            datos = {"id": sid, "title": pm, "location": {"directory": repo}}
+            if sesiones.api(mod._opencode(), "session.create", data=datos)["id"] != sid:
+                raise RuntimeError("ID inesperado al crear la sesión del PM")
+
+        return (mod._db, crear, mod._find_all_sessions, mod._sesion_ocupada,
+                estado, getattr(mod, "_run", None))
+    except Exception:
+        return None
+
+
+def _rotar_pm(root: str, buzon: str, sid: str, cache: int, lector, tope: int) -> bool:
+    """Marca y rota un PM; True solo si el relevo se ejecutó.
+
+    El puerto puede traer las dependencias (candados con dobles) o resolverse
+    desde el adapter. Sin muestra, sin idle o sin dependencias no hay relevo.
+    """
+    import pm_sessions as sesiones
+    dependencias = None
+    if not isinstance(lector, Exception):
+        abrir = getattr(lector, "db", None)
+        crear = getattr(lector, "crear_sesion", None)
+        candidatas = getattr(lector, "candidatas", None)
+        ocupada = getattr(lector, "ocupada", None)
+        estado = getattr(lector, "estado", None)
+        if all(callable(f) for f in (abrir, crear, candidatas, ocupada, estado)):
+            dependencias = (abrir, crear, candidatas, ocupada, estado,
+                            getattr(lector, "despertar", None))
+    if dependencias is None:
+        dependencias = _rotador_adapter(
+            (getattr(lector, "harness", None) or _harness_de_entry(root, sid)), root, lector)
+    if dependencias is None:
+        return False
+    abrir, crear, candidatas, ocupada, estado, despertar = dependencias
+    try:
+        db = abrir()
+        try:
+            nueva = sesiones.rotar_pm(
+                root, buzon, sid, cache, db=db, crear=crear, candidates=candidatas,
+                busy=ocupada, estado=estado, despertar=despertar, tope=tope)
+        finally:
+            db.close()
+    except Exception:
+        return False
+    return nueva is not None
+
+
+def _harness_de_entry(root: str, sid: str) -> str | None:
+    """Harness del registro por sid (el nombre viene de los datos)."""
+    import pm_sessions as sesiones
+    return next((e.get("harness") for e in sesiones.registry(root).values()
+                 if isinstance(e, dict) and e.get("id") == sid), None)
+
+
 def muestrear_tokens(gestion: str, *, ahora=None, crear_lector=None) -> list[dict]:
     """Una pasada del muestreador de PO/PM; devuelve las filas escritas.
 
@@ -394,6 +465,7 @@ def muestrear_tokens(gestion: str, *, ahora=None, crear_lector=None) -> list[dic
     except (OSError, ValueError):
         muestras = {}
     crear = crear_lector or _dev_lector_puerto
+    tope = pm_sessions.tope_contexto_pm(gestion)
     lectores: dict = {}
     escritas: list[dict] = []
     for buzon, entry in sorted(pm_sessions.registry(root).items()):
@@ -432,6 +504,16 @@ def muestrear_tokens(gestion: str, *, ahora=None, crear_lector=None) -> list[dic
             "modelo": entry.get("modelo") or modelo_detalle,
             "sesion": sid, "tokens": dif, "totales": totales,
         }
+        # PM-SESION-ROTA: sobre el tope se marca para rotar; el relevo solo se
+        # ejecuta si el puerto observa idle (fail-closed en `rotar_pm`).
+        if fila["rol"] == "pm" and isinstance(totales, dict):
+            cache = totales.get("cache")
+            if (isinstance(cache, int) and not isinstance(cache, bool)
+                    and cache >= tope):
+                muestras[sid]["rotar"] = cache
+                fila["rotar"] = True
+                if _rotar_pm(root, buzon, sid, cache, lector, tope):
+                    muestras.pop(sid, None)
         # TOKENS-SIN-HUECO: si el fondo no corrió en 2 intervalos o más, el delta
         # acumulado no es de un día: se acota para que el panel no lo adscriba a hoy.
         prev_ts = anterior.get("ts") if isinstance(anterior, dict) else None
