@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import time
 import roles
 import ruteo
 import tomllib
@@ -323,6 +324,60 @@ def _atribuir_merge(pedido: dict, detalle: str | None) -> tuple:
     except Exception as exc:
         razon = (str(exc).strip().splitlines() or [type(exc).__name__])[0]
         return "no-concluyente", razon, tests, ""
+
+
+SIN_RESULTADOS = "sin-resultados"  # JUnit ausente/inválido/vacío: infra, no veredicto
+
+
+def sin_resultados(pedido: dict | None, causa: str = "") -> bool:
+    """Detecta el detalle del gate sin JUnit sin confundir un rojo con conteo."""
+    fila = pedido or {}
+    texto = f"{fila.get('motivo') or ''} {fila.get('detalle') or ''} {causa or ''}"
+    return SIN_RESULTADOS in texto or "sin resultados:" in texto
+
+
+def _clave_reintento(pedido: dict) -> tuple:
+    """(pr, head, main): clave del reintento único de infraestructura."""
+    return (pedido.get("pr"), pedido.get("head") or pedido.get("sha"),
+            pedido.get("main_sha") or pedido.get("gate_base") or "")
+
+
+def reintentar(gestion: str, pedido: dict) -> dict | None:
+    """Un `interrumpido` vuelve a la fila una vez por (pr, head, main); agotado, None."""
+    import gate_cola
+    if not pedido or pedido.get("estado") != "interrumpido": return None
+    if pedido.get("reencolado"): return None  # ya es el reintento: sin bucle
+    clave = _clave_reintento(pedido)
+    creado = []
+    def cambio(pedidos):
+        if any(p.get("id") != pedido["id"] and _clave_reintento(p) == clave for p in pedidos):
+            return []
+        seq = max([p.get("seq", 0) for p in pedidos] + [0]) + 1
+        nuevo = {k: v for k, v in pedido.items() if k not in ("id", "seq", "estado", "inicio_ts", "inicio", "dueno", "drenador", "fin", "espera_s", "avisado_tope", "motivo", "detalle", "veredicto")}
+        nuevo.update(id=f"G-{seq}", seq=seq, estado="encolado", encolado_ts=time.time(),
+                     encolado=datetime.now().astimezone().isoformat(timespec="seconds"),
+                     reintentos=pedido.get("reintentos", 0) + 1,
+                     reencolado_de=pedido.get("id"), reencolado=True, main_sha=clave[2])
+        pedidos.append(nuevo); creado.append(dict(nuevo))
+        return [nuevo["id"]]
+    gate_cola.actualizar(gestion, cambio)
+    return creado[0] if creado else None
+
+
+def alarma_infra_interrumpida(root: str, pedido: dict, causa: str) -> str | None:
+    """Sin resultados por infra: aviso único al PO, sin firma ni devolución al PM."""
+    datos = pedido or {}
+    pr = datos.get("pr")
+    head = datos.get("head") or datos.get("sha") or "head sin fijar"
+    primera = (str(causa or "").strip().splitlines() or ["sin causa"])[0]
+    clave = ruteo.hecho_merge(pr, head, "interrumpido")
+    if ruteo.hecho_enviado(root, clave["hecho"], clave["objeto"], clave["head"]):
+        return None
+    texto = (f"[aviso] interrumpido por infraestructura, reintentado: {primera}; "
+             "sin firma ni devolución al PM")
+    ruteo.enviar(root, "bloqueo", "gate-cola", texto, pr=pr,
+                 ticket=datos.get("id"), **clave)
+    return texto
 
 
 def alarma_merge_rojo(root: str, pedido: dict, estado: str, detalle: str | None) -> str | None:

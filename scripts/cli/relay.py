@@ -326,7 +326,12 @@ def exigir_registro(project=None, sesion=None, buzon=None) -> str | None:
         sesion = (sesion_turno() or (None, None))[1]
     if buzon is None:
         buzon = (os.environ.get("AGENT_RELAY_BUZON") or "").strip() or None
-    filas = archivo_sesiones.registrados(gestion.raiz_gestion(proyecto))
+    raiz = gestion.raiz_gestion(proyecto)
+    archivadas = archivo_sesiones.sesiones_archivadas(raiz)
+    # Una fila de sesión muerta no autoriza ni exige: su `.jsonl.gz` dice que
+    # esa sesión terminó, aunque su hash siga vigente.
+    filas = [f for f in archivo_sesiones.registrados(raiz)
+             if str(f.get("sesion") or "") not in archivadas]
     if not filas:
         return None
     # Con id de sesión, el registro es por sesión: otra sesión del mismo buzón

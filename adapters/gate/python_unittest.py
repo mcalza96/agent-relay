@@ -570,6 +570,8 @@ def _reglas(argv: list) -> int:
     parser = argparse.ArgumentParser(prog="python_unittest reglas")
     parser.add_argument("--junit", required=True)
     parser.add_argument("--dir", default="scripts/tests")
+    # Mismo contrato que `correr`: la config del proyecto lo declara (gate_reglas).
+    parser.add_argument("--workers", default="auto")
     args = parser.parse_args(argv)
     siempre = list(_gate_siempre(os.getcwd()))
     if falta := next((r for r in siempre if not os.path.isfile(r)), None):
@@ -581,7 +583,7 @@ def _reglas(argv: list) -> int:
     if not elegidos:
         return 0
     rutas = [os.path.join(args.dir, *m.split(".")) + ".py" for m in elegidos]
-    return _correr(["--junit", args.junit, "--workers", "auto", "--", *rutas])
+    return _correr(["--junit", args.junit, "--workers", args.workers, "--", *rutas])
 
 
 def _main(argv=None) -> int:
