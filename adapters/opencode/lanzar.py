@@ -9,7 +9,9 @@ asignar atributos en `scripts/`.
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
+import shutil
 import sys
 
 _RAIZ = os.path.dirname(os.path.abspath(__file__))
@@ -91,3 +93,45 @@ def _fallback_session_id(db_path: str | None, entry: dict) -> str | None:
 def _reconcile_claims(root: str, db_path: str | None = None) -> None:
     # LANZADOR-SIN-INCIERTO: la política vive en el núcleo; aquí solo se lee.
     _ctx()["lanzar"].reservas._reconciliar_reservas(root, db_path)
+
+
+# CAZA-BUGS-MUSE: permisos REALES del CLI (opencode v2). `edit` cubre también
+# write y patch; `shell` cubre git que escribe, suites, barridos y gate_cola.
+# La única excepción es el archivo de salida declarado por el emisor.
+_NOMBRE = "opencode"
+_AGENTE = "caza-solo-lectura"
+
+
+def _config_solo_lectura(expected: str) -> str:
+    reglas = [
+        {"action": "edit", "resource": "*", "effect": "deny"},
+        {"action": "shell", "resource": "*", "effect": "deny"},
+        {"action": "webfetch", "resource": "*", "effect": "deny"},
+        {"action": "websearch", "resource": "*", "effect": "deny"},
+        {"action": "subagent", "resource": "*", "effect": "deny"},
+        {"action": "edit", "resource": expected, "effect": "allow"},
+    ]
+    agente = {"description": "Caza bugs de solo lectura", "mode": "primary",
+              "permissions": reglas}
+    return json.dumps({"agents": {_AGENTE: agente}}, ensure_ascii=False)
+
+
+def lanzar(harness, pedido: dict, leer_sid, cuota_agotada) -> str:
+    """Arranca el CLI; con perfil `solo_lectura` le quita herramientas de verdad."""
+    puerto.exigir(harness.capacidades, puerto.LANZAR, "lanzar")
+    harness.verificar_perfil(pedido)
+    binario = (pedido.get("binario") or shutil.which(_NOMBRE)
+               or os.path.expanduser("~/.opencode/bin/opencode"))
+    banderas = ["--title", pedido["titulo"], "--format", "json"]
+    if pedido.get("perfil") == puerto.SOLO_LECTURA:
+        expected = pedido.get("expected")
+        if not expected:
+            raise ValueError("perfil solo_lectura requiere la ruta expected de salida")
+        banderas = ["--agent", _AGENTE] + banderas
+        cmd = ["env", "OPENCODE_CONFIG_CONTENT=" + _config_solo_lectura(expected)]
+        cmd += [binario, "--standalone", "run"] + banderas
+    else:
+        cmd = [binario, "run"] + banderas
+    pedido.setdefault("harness", _NOMBRE)
+    pedido["cuota_agotada"] = cuota_agotada
+    return puerto.lanzar_proceso(pedido, cmd, leer_sid)
