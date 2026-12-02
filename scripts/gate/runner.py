@@ -166,6 +166,22 @@ def selectores(project: str, tests: list[str]) -> list[str]:
     return selectores
 
 
+def rojos_heredados(project: str, base: str, exc: ValueError) -> list | None:
+    """Tests rojos que ya fallan igual en la base, o None si hay un rojo nuevo.
+
+    ENTREGA-ROJO-DE-BASE: el handoff de `entregar` ante gate rojo. Cada test
+    rojo del aviso se corre sobre la base con el comando rojo existente
+    (`atribuir_rojo`); si TODOS dan `main-rojo`, el llamador entrega con los
+    heredados anotados. Un rojo nuevo (verde en base), no concluyente o sin
+    tests en el aviso da None y el llamador rechaza (fail-closed).
+    """
+    tests = tests_del_detalle(str(exc))
+    if tests and base and all(
+            atribuir_rojo(project, base, [t])[0] == "main-rojo" for t in tests):
+        return tests
+    return None
+
+
 def atribuir_rojo(project: str, base: str, tests: list[str]) -> tuple[str, str]:
     """Corre solo `tests` (≤3) sobre `base` en el worktree temporal del gate.
 

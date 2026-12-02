@@ -370,8 +370,13 @@ def deliver(root: str, request_id: str, commit: str, cwd: str, *, regate: str | 
         try:
             if marca: _gate.gate(entry["project"], sha, ticket=entry.get("ticket"), etapa="entrega")  # fila `cache`
         except ValueError as exc:
-            raise ValueError(f"entrega rechazada: gate en rojo sobre {sha[:12]}; no se escribe el recibo. "
-                             f"Corrige y repite la entrega. {exc}") from exc
+            heredados = _gate.rojos_heredados(entry["project"], entry["base"], exc)
+            if heredados is None:
+                raise ValueError(f"entrega rechazada: gate en rojo sobre {sha[:12]}; no se escribe el recibo. "
+                                 f"Corrige y repite la entrega. {exc}") from exc
+            recibo = completar(root, request_id, sha)
+            return transicionar(root, request_id,
+                                rojo_base={"tests": heredados, "base": entry["base"]})
         return completar(root, request_id, sha)
     pedido = gate_cola.encolar(
         entry["project"], sha=sha, tipo="entrega", ticket=entry.get("ticket"),
