@@ -79,20 +79,28 @@ class BaseLinea(unittest.TestCase):
 class FuenteUnicaTest(BaseLinea):
     def test_recibo_manda_sobre_el_lanzamiento(self):
         self._recibo(PID1)
-        patch.object(nucleo, "_entry",
-                     return_value={"id": PID1, "linea": "otra"}).start()
+        patch.object(nucleo, "launch_records",
+                     return_value=[{"id": PID1, "linea": "otra"}]).start()
         self.assertEqual(lote.linea_del_pedido(str(self.root), PID1), LINEA)
 
     def test_lanzamiento_cubre_el_recibo_sin_linea(self):
         self._recibo(PID1, linea=None)
+        patch.object(nucleo, "launch_records",
+                     return_value=[{"id": PID1, "linea": LINEA}]).start()
+        self.assertEqual(lote.linea_del_pedido(str(self.root), PID1), LINEA)
+
+    def test_lanzamiento_se_lee_sin_validar_el_worktree(self):
+        """En la firma no abre procesos: `_entry` valida con git; no se llama."""
+        self._recibo(PID1, linea=None)
+        patch.object(nucleo, "launch_records",
+                     return_value=[{"id": PID1, "linea": LINEA}]).start()
         patch.object(nucleo, "_entry",
-                     return_value={"id": PID1, "linea": LINEA}).start()
+                     side_effect=AssertionError("valida el worktree con git")).start()
         self.assertEqual(lote.linea_del_pedido(str(self.root), PID1), LINEA)
 
     def test_sin_linea_en_ninguno_es_none(self):
         self._recibo(PID1, linea=None)
-        patch.object(nucleo, "_entry",
-                     side_effect=ValueError("sin lanzamiento")).start()
+        patch.object(nucleo, "launch_records", return_value=[]).start()
         self.assertIsNone(lote.linea_del_pedido(str(self.root), PID1))
         self.assertIsNone(lote.linea_del_pedido(str(self.root), "INEXISTENTE--x--9"))
 

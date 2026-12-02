@@ -47,5 +47,31 @@ class GateHeredando(unittest.TestCase):
         self.assertIn("gate_heredando(", inspect.getsource(dw_cierre.mergear_cadena))
 
 
+class HeredadosSobreLaListaCompleta(unittest.TestCase):
+    """El aviso cita tres; la atribución revisa TODOS los rojos de la corrida."""
+
+    FALLOS = [f"unit.m.test_{i}.Caso > test_{i}" for i in range(5)]
+
+    def _heredados(self, en_base):
+        exc = dw_gate.GateRojo("gate rechazado (1); tests fallidos: "
+                               + ", ".join(self.FALLOS[:3]), self.FALLOS)
+        with mock.patch.object(dw_gate, "fallan_en_base", return_value=en_base) as corrida:
+            resultado = dw_gate.rojos_heredados("/app", BASE, exc)
+        self.pedidos = corrida.call_args.args[2] if corrida.call_args else None
+        return resultado
+
+    def test_rojo_nuevo_fuera_de_los_tres_citados_rechaza(self):
+        base = {t.replace(" > ", ".") for t in self.FALLOS[:4]}  # el quinto pasa en base
+        self.assertIsNone(self._heredados(base))
+        self.assertEqual(len(self.pedidos), 5)
+
+    def test_todos_en_base_con_nombres_junit_son_heredados(self):
+        base = {t.replace(" > ", ".") for t in self.FALLOS}
+        self.assertEqual(len(self._heredados(base)), 5)
+
+    def test_corrida_sin_resultados_rechaza(self):
+        self.assertIsNone(self._heredados(None))
+
+
 if __name__ == "__main__":
     unittest.main()

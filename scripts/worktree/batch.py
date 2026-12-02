@@ -298,10 +298,11 @@ def linea_del_pedido(root: str, request_id: str) -> str | None:
         datos = {}
     if isinstance(datos, dict) and datos.get("linea"):
         return datos["linea"]
-    try:
-        return _estado._entry(root, request_id).get("linea")
+    try:  # lectura pura del lanzamiento: `_entry` valida el worktree con git (proceso real)
+        hallados = [e for e in _estado.launch_records(root) if e.get("id") == request_id]
     except (OSError, ValueError):
         return None
+    return hallados[0].get("linea") if len(hallados) == 1 else None
 
 
 def preparar(root: str, entry: dict, decision: dict) -> str | None:
