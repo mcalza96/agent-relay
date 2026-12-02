@@ -11,3 +11,5 @@ __pycache__/
 reports/
 scripts/inbox/
 /--*
+# RUST-00: artefactos de Cargo, nunca versionados.
+/target/

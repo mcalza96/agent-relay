@@ -1,0 +1,10 @@
+[package]
+name = "relay-harness"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+relay-avisos = { path = "../relay-avisos" }
+relay-config = { path = "../relay-config" }
+relay-core = { path = "../relay-core" }

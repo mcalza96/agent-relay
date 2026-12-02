@@ -1,0 +1,26 @@
+[package]
+name = "relay-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "relay"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+relay-avisos = { path = "../relay-avisos" }
+relay-config = { path = "../relay-config" }
+relay-core = { path = "../relay-core" }
+relay-dist = { path = "../relay-dist" }
+relay-gate = { path = "../relay-gate" }
+relay-git = { path = "../relay-git" }
+relay-harness = { path = "../relay-harness" }
+relay-log = { path = "../relay-log" }
+relay-motor = { path = "../relay-motor" }
+relay-observe = { path = "../relay-observe" }
+relay-pedido = { path = "../relay-pedido" }
+relay-reglas = { path = "../relay-reglas" }
+relay-tablero = { path = "../relay-tablero" }
