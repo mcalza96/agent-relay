@@ -1,0 +1,1 @@
+{"id": "ESTRUCTURA-PLAN--claude--20261128161122-45914", "status": "bloqueado", "pm": "claude", "ticket": "ESTRUCTURA-PLAN", "prompt": "/Users/mcalzadilla/agent-relay-gestion/inbox/.lanzar/prompts-auto/ESTRUCTURA-PLAN-auto.md", "from": "lanzador", "created": "2026-11-28 16:11 -0300", "retry": false, "project": "/Users/mcalzadilla/agent-relay", "harness": "claude"}

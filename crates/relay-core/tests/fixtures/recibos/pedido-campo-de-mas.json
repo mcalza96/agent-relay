@@ -1,0 +1,14 @@
+{
+ "campo_raro": 1,
+ "id": "CANDADOS-REGISTRO-MAIN--PM-calidad--20261201090914-81340",
+ "intentos": [
+  {
+   "base": "ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12",
+   "id": "I-1",
+   "sesion": "ses_dce7d5b61ffev6wLMvgjl4Xrgt"
+  }
+ ],
+ "pr": 942,
+ "rama": "dev/candados",
+ "ticket": "CANDADOS-REGISTRO-MAIN"
+}

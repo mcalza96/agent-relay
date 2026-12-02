@@ -1,0 +1,46 @@
+{
+ "archivos_diff": [
+  "scripts/board/focus.py",
+  "scripts/board/focus_mantener.py",
+  "scripts/sweep/foco.py",
+  "scripts/tests/unit/board/test_foco_caduca.py",
+  "templates/FOCUS.md"
+ ],
+ "base": "3cfcda2291ad31ea58414396bcf61625e58ce147",
+ "branch": "dev/FOCO-CADUCA--PM-tests--20261201074207-1498",
+ "commit": "864658c860ca5751535180b299cf38a735ffff4a",
+ "cupo_despliegues": {
+  "cerca": false,
+  "tope": null,
+  "ultimas_24h": 0
+ },
+ "directory": "/Users/mcalzadilla/.scrum-worktrees/agent-relay/FOCO-CADUCA--PM-tests--20261201074207-1498",
+ "gestion": "/Users/mcalzadilla/agent-relay-gestion",
+ "id": "sintetico-verified",
+ "pr": 936,
+ "pr_abierta": 936,
+ "pr_abierta_rama": "dev/FOCO-CADUCA--PM-tests--20261201074207-1498",
+ "pr_branch": "dev/FOCO-CADUCA--PM-tests--20261201074207-1498",
+ "pr_head": "f388dcad9f2b5598a8276b2d3e03ec2df4ebd5fe",
+ "pr_repo": "mcalza96/agent-relay",
+ "prefirma": {
+  "avisos": [],
+  "detalles": [
+   "merge-tree: limpio",
+   "candados: 0 asserts borrados",
+   "privados: 0 accesos nuevos entre m\u00f3dulos",
+   "frontera: 0 filas nuevas",
+   "compactaci\u00f3n: 0 funciones compactadas",
+   "documentaci\u00f3n: 0 archivos con borrado para caber",
+   "candado modificado: 0 asserts cambiados"
+  ]
+ },
+ "preview_current": false,
+ "project": "/Users/mcalzadilla/agent-relay",
+ "rojo": {
+  "base": "3cfcda2291ad31ea58414396bcf61625e58ce147",
+  "head": "f388dcad9f2b5598a8276b2d3e03ec2df4ebd5fe"
+ },
+ "session": "ses_dceccff44ffeznIoFRT6vGQGFS",
+ "status": "verified"
+}

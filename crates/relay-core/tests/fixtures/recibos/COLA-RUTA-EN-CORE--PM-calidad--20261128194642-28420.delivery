@@ -1,0 +1,1 @@
+{"id": "COLA-RUTA-EN-CORE--PM-calidad--20261128194642-28420", "status": "encolado", "pm": "PM-calidad", "ticket": "COLA-RUTA-EN-CORE", "prompt": "/Users/mcalzadilla/agent-relay-gestion/inbox/.lanzar/prompts-auto/COLA-RUTA-EN-CORE-auto.md", "from": "lanzador", "created": "2026-11-28 19:46 -0300", "retry": false, "project": "/Users/mcalzadilla/agent-relay", "harness": "opencode"}
