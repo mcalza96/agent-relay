@@ -20,7 +20,7 @@ import sys
 import time
 import core.thresholds as umbrales
 from gate.runner import TopeExcedido, _candados_borrados, _carga_1m, _clasificar_total, _registrar_gate, _registrar_total, _traer_revision, MAIN, SOLO_TESTS, gate, gate_heredando
-from worktree.approvals import exigir as _exigir_aprobacion, _registrar_candados_ok, MSJ_SIN_ROJO_CON_PEDIDO
+from worktree.approvals import exigir as _exigir_aprobacion, _registrar_candados_ok, MSJ_SIN_ROJO_CON_PEDIDO, ui_de_pr as _ui_de_pr
 from worktree.lines import _borrar_rama_remota, line_requests, _line_path, revertir_integra, close_line, discard_line
 from worktree.state import LANZAR_DIR, SOLO_LECTURA, CheckoutConCambios, _ancestor, _binding, cabeza_o_huerfano, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _integrated, _location, _manual, _retirar_worktree, _traer_main, close_command, git, lane, marker_coincide, metadata, receipt
 from worktree import state as _nucleo
@@ -672,7 +672,7 @@ def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str,
 
     Un solo camino: `_merge_pr` prueba la fusión F y empuja ese F a main."""
     entradas = [(_entry(root, i), json.loads(receipt(root, i).read_text())) for i in pedidos]
-    if any("preview" not in data for _, data in entradas) and not merge_auto:
+    if any("preview" not in data for _, data in entradas) and not merge_auto and _ui_de_pr(root, pr) is not False:
         raise ValueError(f"registra el preview de la línea (registrar-preview --linea {name}) antes del merge")
     for _, data in entradas:
         _exigir_rojo_registrado(data, pr)

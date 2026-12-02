@@ -397,7 +397,7 @@ def continuar_merge(pedido: dict) -> dict:
     """
     from worktree import close as dw_cierre
     from worktree import merged_pr as pr_mergeada
-    from worktree.state import _entry
+    from worktree.batch import linea_del_pedido
     from worktree.register import _pedidos_de_pr
     root = pedido["root"]
     origen = pedido.get("origen") or {}
@@ -407,7 +407,7 @@ def continuar_merge(pedido: dict) -> dict:
                  _pedido=pedido)
     if "linea" in origen:
         pedidos = [i for i in _pedidos_de_pr(root, pedido["pr"])
-                   if _entry(root, i).get("linea") == origen["linea"]]
+                   if linea_del_pedido(root, i) == origen["linea"]]
         if not pedidos:
             if ya := pr_mergeada.constancia_pedido(root, pedido): return {"constancia": ya}
             raise ValueError(f"la línea {origen['linea']} ya no tiene pedidos para el PR #{pedido['pr']}; no se mergeó")
