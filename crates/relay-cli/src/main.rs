@@ -10,12 +10,27 @@ use clap::{Arg, ArgAction, Command};
 #[path = "cmd/config.rs"]
 mod config;
 mod enrutador;
+#[path = "cmd/pedido.rs"]
+mod pedido;
 
 fn cli() -> Command {
     let mut toplevel = Command::new("relay")
         .version(env!("CARGO_PKG_VERSION"))
         .about("Entrada única: lo migrado en nativo, el resto se enruta a Python")
         .arg_required_else_help(true);
+    toplevel = toplevel.subcommand(
+        Command::new("pedido")
+            .about("registro de eventos (nativo, RUST-20): transicionar|ver")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
     for nombre in enrutador::COMANDOS.iter().chain(enrutador::PROPIOS) {
         toplevel = toplevel.subcommand(
             Command::new(*nombre)
@@ -54,6 +69,18 @@ fn main() {
     if enrutador::es_migrado(subcomando) {
         eprintln!("relay: {subcomando} figura como migrado pero no tiene nativo");
         std::process::exit(1);
+    }
+    // RUST-20: `pedido transicionar|ver` es nativo; otro `pedido ...` es mal uso.
+    if subcomando == "pedido" {
+        let args = resto(&cotejo, subcomando);
+        match args.first().map(String::as_str) {
+            Some("transicionar") => std::process::exit(pedido::transicionar(&args[1..])),
+            Some("ver") => std::process::exit(pedido::ver(&args[1..])),
+            _ => {
+                eprintln!("uso: relay pedido <transicionar|ver> ...");
+                std::process::exit(2);
+            }
+        }
     }
     // RUST-12: `config mostrar` es nativo; el resto de `config` (migrar y
     // demás) sigue en Python hasta su ticket.

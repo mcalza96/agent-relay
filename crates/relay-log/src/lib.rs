@@ -1,2 +1,59 @@
 //! Registro de eventos append-only (epic-rust, `MODULOS.md` §2.1).
+//!
+//! `relay-log` es el unico escritor de `<raiz de inbox>/.relay/eventos.db`
+//! (SQLite WAL). `registrar` abre `BEGIN IMMEDIATE`, lee la proyeccion, llama
+//! a `relay_core::aplicar` y en la misma transaccion inserta el evento,
+//! actualiza la proyeccion y deja los avisos en `outbox` (`INSERT OR IGNORE`).
+//! Un rechazo revierte todo: no queda ninguna fila nueva.
+//!
+//! Reserva M-26/M-95: el latido del check tiene su tipo propio
+//! (`TIPO_LATIDO_CHECK`) y su propia entrada (`registrar_latido`), que no toca
+//! la proyeccion. El check nunca depende de las vueltas del fondo; RUST-22
+//! consume ese evento.
 #![forbid(unsafe_code)]
+
+pub mod esquema;
+pub mod proyeccion;
+pub mod registrar;
+
+pub use esquema::{conectar, ruta_db};
+pub use proyeccion::{guardar, leer, sembrar};
+pub use registrar::{registrar, registrar_latido};
+
+/// Tipo reservado al latido del check (M-26/M-95, BUGS.md).
+///
+/// Ningun evento del fondo usa este tipo y `registrar` lo rechaza: el latido
+/// entra solo por `registrar_latido`, sin pasar por la tabla de transiciones.
+pub const TIPO_LATIDO_CHECK: &str = "check.tick";
+
+/// ¿Es un tipo reservado (hoy solo el latido del check)?
+#[must_use]
+pub fn es_reservado(tipo: &str) -> bool {
+    tipo == TIPO_LATIDO_CHECK
+}
+
+/// Lo que puede fallar al registrar o leer (biblioteca: `thiserror`).
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// SQLite (apertura, transaccion, SQL).
+    #[error("sqlite: {0}")]
+    Sql(#[from] rusqlite::Error),
+    /// E/S al crear la carpeta de la base.
+    #[error("E/S en {ruta}: {motivo}")]
+    Io { ruta: String, motivo: String },
+    /// La tabla rechazo el evento: la transaccion se revierte sin filas.
+    #[error("el evento fue rechazado: {0}")]
+    Rechazo(#[from] relay_core::transicion::Rechazo),
+    /// La proyeccion cambio desde la foto `--esperado` (igual que Python).
+    #[error("el recibo cambió durante la transición; reintenta")]
+    ReciboCambiado,
+    /// Sin proyeccion y sin genesis: el primer evento debe ser `Lanzado`.
+    #[error("pedido desconocido: {0}")]
+    SinBase(String),
+    /// El fondo intento usar un tipo reservado (latido del check).
+    #[error("tipo reservado para el latido del check: {0}")]
+    TipoReservado(String),
+    /// El evento o la proyeccion no serializa a JSON.
+    #[error("JSON: {motivo}")]
+    Json { motivo: String },
+}
