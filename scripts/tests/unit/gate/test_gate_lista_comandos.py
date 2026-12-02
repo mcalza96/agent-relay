@@ -20,6 +20,18 @@ FASE_PY = "fase-py"
 FASE_RS = "fase-rs"
 
 
+def _exige_lista(test):
+    """Rojo legítimo sin el fix: el runner debe unir `gate=[...]`/`junit=[...]`.
+
+    Sin `_junits`/`_leer_junits` en scripts/gate/runner.py el `contrato.junit`
+    de la base revienta con `TypeError: ... not list` (carga, no veredicto).
+    Esta aserción nombra lo que falta y convierte ese error en fallo.
+    """
+    test.assertTrue(hasattr(gate, "_junits") and hasattr(gate, "_leer_junits"),
+                    "falta soporte de gate=[...]/junit=[...] en scripts/gate/runner.py"
+                    " (_junits/_leer_junits)")
+
+
 def _junit(tests, fallidos=0, errores=0, nombres=()):
     """JUnit con `tests` casos; los primeros `fallidos+errores` llevan marca."""
     raiz = ET.Element("testsuite", tests=str(tests), failures=str(fallidos), errors=str(errores))
@@ -98,6 +110,7 @@ class GateListaComandosTest(unittest.TestCase):
         return self.gate._gate_entrega(str(self.proyecto), HEAD, BASE, ticket="T-1")
 
     def test_lista_verde_une_los_dos_junit(self):
+        _exige_lista(self)
         fases = {FASE_PY: (0, "reports/junit.xml", _junit(2)),
                  FASE_RS: (0, "reports/junit-rust.xml", _junit(3))}
         with patch.object(self.gate, "_correr_en_temporal", side_effect=self._correr(fases)):
@@ -108,6 +121,7 @@ class GateListaComandosTest(unittest.TestCase):
         self.assertEqual(self.corridas[0][0], [FASE_PY, FASE_RS])
 
     def test_fallo_rust_es_rojo_y_nombra_el_test(self):
+        _exige_lista(self)
         fases = {FASE_PY: (0, "reports/junit.xml", _junit(2)),
                  FASE_RS: (1, "reports/junit-rust.xml", _junit(2, fallidos=1, nombres=["t_roto", "t_ok"]))}
         with patch.object(self.gate, "_correr_en_temporal", side_effect=self._correr(fases)):
@@ -119,6 +133,7 @@ class GateListaComandosTest(unittest.TestCase):
         self.assertEqual((fila["tests"]["corridos"], fila["tests"]["fallidos"]), (4, 1))
 
     def test_fallo_python_no_corre_la_fase_rust(self):
+        _exige_lista(self)
         fases = {FASE_PY: (1, "reports/junit.xml", _junit(2, fallidos=1, nombres=["t_py", "t_otro"])),
                  FASE_RS: (0, "reports/junit-rust.xml", _junit(3))}
         with patch.object(self.gate, "_correr_en_temporal", side_effect=self._correr(fases)):
@@ -129,6 +144,7 @@ class GateListaComandosTest(unittest.TestCase):
         self.assertEqual((fila["tests"]["corridos"], fila["tests"]["fallidos"]), (2, 1))
 
     def test_sin_ningun_junit_es_sin_resultados(self):
+        _exige_lista(self)
         fases = {FASE_PY: (1, None, ""), FASE_RS: (1, None, "")}
         with patch.object(self.gate, "_correr_en_temporal", side_effect=self._correr(fases)):
             with self.assertRaisesRegex(ValueError, "sin resultados"):
@@ -136,11 +152,13 @@ class GateListaComandosTest(unittest.TestCase):
         self.assertEqual(self.filas[-1]["motivo"], "sin-resultados")
 
     def test_junit_en_cadena_sigue_valiendo(self):
+        _exige_lista(self)
         (self.proyecto / ".agent-relay" / "proyecto.toml").write_text(
             'gate = "%s"\njunit = "reports/junit.xml"\n' % FASE_PY, encoding="utf-8")
         self.assertEqual(self.gate._junits(str(self.proyecto)), ["reports/junit.xml"])
 
     def test_junit_invalido_en_lista_es_error_config(self):
+        _exige_lista(self)
         (self.proyecto / ".agent-relay" / "proyecto.toml").write_text(
             'gate = ["%s"]\njunit = ["reports/junit.xml", "../x.xml"]\n' % FASE_PY, encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "junit debe ser relativo"):
