@@ -12,6 +12,8 @@ import json
 import os
 import shutil
 import subprocess
+import sys
+import types
 
 # Turnos nacidos por CLI (`claude -p ... < /dev/null`, 2.1.301): valores
 # observados en el `.jsonl` de la sesion desechable b51337f7 (humo EJEC-0D).
@@ -49,23 +51,60 @@ def _entradas(path: str):
                 continue
 
 
+# TRANSCRIPT-INCREMENTAL (2026-12-02): el panel preguntaba cada 2 s por cada
+# sesion y releia el transcript entero (450 mil `json.loads`, ~10 s de CPU por
+# refresco con un transcript de PO de cientos de MB). El transcript solo crece:
+# cada pliegue guarda (inodo, offset, estado) y lee solo las lineas nuevas. Si
+# el archivo se acorta o cambia de inodo, se pliega de nuevo desde cero.
+# `harness.cargar` re-ejecuta este modulo en cada llamada (a proposito: lee el
+# entorno al cargar), asi que el cache vive en un modulo estable de sys.modules.
+_PLIEGUES: dict = sys.modules.setdefault(
+    "agent_relay_pliegues_transcript", types.ModuleType("agent_relay_pliegues_transcript")
+).__dict__.setdefault("cache", {})
+
+
+def _plegar(path: str, clave: str, paso, inicial):
+    """Pliega `paso(estado, entrada)` sobre el transcript, leyendo solo lo nuevo."""
+    st = os.stat(path)
+    inodo, offset, estado = _PLIEGUES.get((path, clave), (None, 0, inicial))
+    if inodo != st.st_ino or offset > st.st_size:
+        offset, estado = 0, inicial
+    with open(path, "rb") as f:
+        f.seek(offset)
+        datos = f.read(max(st.st_size - offset, 0))
+    fin = datos.rfind(b"\n") + 1  # solo lineas completas; el resto espera
+    for linea in datos[:fin].decode("utf-8", errors="replace").splitlines():
+        linea = linea.strip()
+        if not linea:
+            continue
+        try:
+            entrada = json.loads(linea)
+        except ValueError:
+            continue
+        estado = paso(estado, entrada)
+    _PLIEGUES[(path, clave)] = (st.st_ino, offset + fin, estado)
+    return estado
+
+
+def _paso_usuario(ultimo, e):
+    if e.get("type") != "user":
+        return ultimo
+    if e.get("promptSource") == "system":
+        return ultimo  # aviso del sistema, no un turno nuevo
+    msg = e.get("message") or {}
+    if isinstance(msg, dict) and msg.get("role") == "user":
+        contenido = msg.get("content")
+        if isinstance(contenido, list) and contenido and all(
+                isinstance(c, dict) and c.get("type") == "tool_result"
+                for c in contenido):
+            return ultimo  # resultado de herramienta, no abre turno
+        return e
+    return ultimo
+
+
 def _ultimo_usuario(path: str) -> dict | None:
     """La ultima entrada `user` que abre un turno (no tool_result ni avisos)."""
-    ultimo = None
-    for e in _entradas(path):
-        if e.get("type") != "user":
-            continue
-        if e.get("promptSource") == "system":
-            continue  # aviso del sistema, no un turno nuevo
-        msg = e.get("message") or {}
-        if isinstance(msg, dict) and msg.get("role") == "user":
-            contenido = msg.get("content")
-            if isinstance(contenido, list) and contenido and all(
-                    isinstance(c, dict) and c.get("type") == "tool_result"
-                    for c in contenido):
-                continue  # resultado de herramienta, no abre turno
-            ultimo = e
-    return ultimo
+    return _plegar(path, "usuario", _paso_usuario, None)
 
 
 def _es_de_app(sid: str, path: str | None = None) -> bool:
@@ -98,26 +137,26 @@ def _jsonl_abierto(path: str | None) -> bool:
     """True si el transcript termina con un turno sin cerrar."""
     if path is None:
         return False
-    abierto = False
     try:
-        for e in _entradas(path):
-            tipo = e.get("type")
-            if tipo == "user":
-                msg = e.get("message") or {}
-                contenido = msg.get("content") if isinstance(msg, dict) else None
-                if isinstance(contenido, str):
-                    abierto = True
-            elif tipo == "assistant":
-                msg = e.get("message") or {}
-                contenido = msg.get("content") if isinstance(msg, dict) else []
-                partes = contenido if isinstance(contenido, list) else []
-                if any(isinstance(c, dict) and c.get("type") == "tool_use"
-                       for c in partes):
-                    abierto = True  # herramienta en curso
-                else:
-                    abierto = False  # texto final: turno cerrado
+        return _plegar(path, "abierto", _paso_abierto, False)
     except OSError:
         return False
+
+
+def _paso_abierto(abierto, e):
+    tipo = e.get("type")
+    if tipo == "user":
+        msg = e.get("message") or {}
+        contenido = msg.get("content") if isinstance(msg, dict) else None
+        if isinstance(contenido, str):
+            return True
+    elif tipo == "assistant":
+        msg = e.get("message") or {}
+        contenido = msg.get("content") if isinstance(msg, dict) else []
+        partes = contenido if isinstance(contenido, list) else []
+        if any(isinstance(c, dict) and c.get("type") == "tool_use" for c in partes):
+            return True  # herramienta en curso
+        return False  # texto final: turno cerrado
     return abierto
 
 
