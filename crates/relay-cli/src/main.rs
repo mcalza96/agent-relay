@@ -14,7 +14,7 @@ fn cli() -> Command {
         .version(env!("CARGO_PKG_VERSION"))
         .about("Entrada única: lo migrado en nativo, el resto se enruta a Python")
         .arg_required_else_help(true);
-    for nombre in enrutador::COMANDOS {
+    for nombre in enrutador::COMANDOS.iter().chain(enrutador::PROPIOS) {
         toplevel = toplevel.subcommand(
             Command::new(*nombre)
                 .about(format!("enruta a Python (sin migrar): scripts/{nombre}.py"))

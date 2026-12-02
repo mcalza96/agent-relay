@@ -98,7 +98,7 @@ fn ayuda_lista_los_subcomandos_de_hoy() {
         .expect("el binario relay corre");
     assert!(salida.status.success(), "`relay --help` sale 0 (decisión D3)");
     let texto = String::from_utf8_lossy(&salida.stdout);
-    for cmd in ["inbox", "dev_worktree", "gate_cola", "archivar", "wake"] {
+    for cmd in ["inbox", "dev_worktree", "gate_cola", "archivar", "wake", "registrar", "config"] {
         assert!(texto.contains(cmd), "--help no lista {cmd}:\n{texto}");
     }
 }

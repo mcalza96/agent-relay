@@ -21,6 +21,24 @@ pub const INTERPRETE: &str = "python3";
 /// enrutar; `scripts/relay.py` la respeta y sigue en Python.
 pub const MARCA_DESDE_RUST: &str = "RELAY_DESDE_RUST";
 
+/// Subcomandos con parser propio en `scripts/cli/relay.py` (`PROPIOS`): también
+/// están sin migrar y se enrutan igual. Van aparte para que se vea que la
+/// lista completa de `relay --help` es `COMANDOS + PROPIOS`.
+pub const PROPIOS: &[&str] = &[
+    "ancla",
+    "config",
+    "fusionar-registro",
+    "gate",
+    "generar",
+    "hotspots",
+    "init",
+    "metricas",
+    "quien",
+    "registrar",
+    "registro",
+    "verificar",
+];
+
 /// Subcomandos de hoy: `turn.modulos()` medido en RUST-00 (40; misma lista
 /// que `scripts/tests/fixtures/cli_baseline.json`). Cada uno existe como
 /// subcomando clap y se enruta a Python.
@@ -145,7 +163,7 @@ mod pruebas {
     #[test]
     fn f0_nada_migrado_todo_se_enruta() {
         assert!(MIGRADOS.is_empty(), "en RUST-00 todo se enruta a Python");
-        for cmd in COMANDOS {
+        for cmd in COMANDOS.iter().chain(PROPIOS) {
             assert!(!es_migrado(cmd), "{cmd} no puede estar migrado en RUST-00");
         }
     }
