@@ -30,16 +30,14 @@ LANZAR, BASICA, HISTORIAL, INTERRUMPIR, BORRAR = (
 
 
 def _gestion_por_defecto():
-    """Raiz de gestion: `SCRUM_GESTION` o la declarada en `.scrum.toml`."""
+    """Raiz de gestion: `SCRUM_GESTION` o la declarada en la config del repo."""
     declarado = os.environ.get("SCRUM_GESTION")
     if declarado:
         return os.path.abspath(declarado)
-    ruta = os.path.normpath(os.path.join(
-        os.path.dirname(os.path.abspath(__file__)), "..", ".scrum.toml"))
+    repo = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
     try:
-        import tomllib
-        with open(ruta, "rb") as f:
-            valor = tomllib.load(f).get("gestion")
+        import core.config as config_nucleo
+        valor = config_nucleo.leer(repo).get("gestion")
         if isinstance(valor, str) and valor:
             return os.path.abspath(valor)
     except (OSError, ValueError, ImportError):

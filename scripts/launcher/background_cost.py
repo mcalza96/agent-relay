@@ -333,7 +333,8 @@ def medir(n: int = N_POR_TAREA, tope_s: float = TOPE_S) -> int:
     root = os.path.join(ges, "inbox")
     os.makedirs(os.path.join(app, ".git"))
     os.makedirs(root)
-    with open(os.path.join(app, ".scrum.toml"), "w", encoding="utf-8") as f:
+    os.makedirs(os.path.join(app, ".agent-relay"))
+    with open(os.path.join(app, ".agent-relay", "local.toml"), "w", encoding="utf-8") as f:
         f.write('gestion = "../gestion"\n')
     with open(os.path.join(root, ".pm-sessions.json"), "w", encoding="utf-8") as f:
         # Sin clave harness: legado se lee como opencode en ambos lados

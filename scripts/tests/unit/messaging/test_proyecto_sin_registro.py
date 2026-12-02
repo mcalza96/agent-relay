@@ -16,6 +16,7 @@ from unittest import mock
 import messaging.mailbox as inbox  # noqa: E402
 import core.projects as proyectos  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 HOY = datetime.datetime.strptime("2026-11-25 14:00 -0300", inbox.FMT)
 
@@ -44,7 +45,7 @@ class SinRegistroTest(unittest.TestCase):
             inbox.send(root, "PM-x", "PO", "[aviso] viejo", when)
         if repo is not None:
             os.makedirs(repo, exist_ok=True)
-            with open(os.path.join(repo, ".scrum.toml"), "w",
+            with open(str(config_local(repo)), "w",
                       encoding="utf-8") as f:
                 f.write(f'gestion = "{gestion}"\n')
         return gestion, root

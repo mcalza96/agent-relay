@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 from gate import runner as dw_gate  # noqa: E402
 from gate import failures as fallos  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 FALLOS = ["test_a.A > test_uno", "test_a.A > test_dos", "test_a.A > test_tres"]
 SALIDA_ROJA = ("..F.FE.\nFAIL: test_uno (test_a.A.test_uno)\nFAIL: test_dos (test_a.A.test_dos)\nERROR: test_tres (test_a.A.test_tres)\nRan 2079 tests in 3.210s\n\nFAILED (failures=2, errors=1)\n")
@@ -46,7 +47,7 @@ class RojoIncrementalMudoTest(unittest.TestCase):
         os.makedirs(self.gestion)
         self.scratch = base / "temporal"
         (self.scratch / "reports").mkdir(parents=True)
-        Path(self.proyecto, ".scrum.toml").write_text(
+        config_local(self.proyecto).write_text(
             f'gestion = "{self.gestion}"\n'
             'gate = "python3 adapters/gate/python_unittest.py correr --junit reports/junit.xml -- discover -s scripts/tests"\n'
             'junit = "reports/junit.xml"\n')

@@ -22,6 +22,7 @@ import worktree.engine as motor  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 from worktree import open_pr as abrir_pr; from worktree import engine_register as motor_registrar; from worktree import state as nucleo; from worktree import register as registro  # noqa: E402
 from worktree_fixture import reloj_simulado  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 TICKET = "AVISO-SE-REPITE"
 OTRO = "PATRONES-DISPERSOS"
@@ -47,7 +48,7 @@ class Base(unittest.TestCase):
         self.gestion = raiz / "gestion"
         self.project = raiz / "app"
         self.project.mkdir()
-        self.project.joinpath(".scrum.toml").write_text(f'gestion = "{self.gestion}"\n')
+        config_local(self.project).write_text(f'gestion = "{self.gestion}"\n')
         self.entries = {}
         for pid, ticket, retry in ((R1, TICKET, False), (R2, TICKET, True),
                                    (R3, OTRO, True)):

@@ -574,10 +574,10 @@ def _deps_de_argumento(ticket: str, deps: str) -> list[str]:
 
 def _escribir_depende(ruta: str, ticket: str, valor: str) -> str:
     """Reemplaza solo la celda 2: mismo flock y escritor que `marcar`."""
-    return _escribir_celda(ruta, ticket, 2, valor)
+    return _escribir_columna(ruta, ticket, 2, valor)
 
 
-def _escribir_celda(ruta: str, ticket: str, n: int, valor: str) -> str:
+def _escribir_columna(ruta: str, ticket: str, n: int, valor: str) -> str:
     """Reemplaza solo la celda `n` (0 = Ticket) de la fila del ticket."""
     try:
         with open(ruta, encoding="utf-8") as f: antes = f.read()
@@ -608,7 +608,7 @@ def reasignar(raiz: str, ticket: str, pm: str) -> str:
     if not filas: raise ValueError(f"{ticket}: sin fila en los epic-*/STATUS.md")
     if len(filas) > 1: raise ValueError(f"{ticket}: fila duplicada en {', '.join(r for r, _, _ in filas)}")
     ruta, _, celdas = filas[0]
-    if _escribir_celda(ruta, ticket, 1, pm) != "ok":
+    if _escribir_columna(ruta, ticket, 1, pm) != "ok":
         raise ValueError(f"{ticket}: no se escribió; otro proceso movió {ruta}, reintenta")
     gmod.commitear(gr, [os.path.relpath(os.path.abspath(ruta), gr)],
                    f"gestion: status.py reasignar {ticket}")

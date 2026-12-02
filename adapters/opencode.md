@@ -13,7 +13,7 @@ El registro rige en todo inbox, sin interruptor por proyecto: la skill compartid
 igual en todos.
 
 La sesión de PO y de cada PM vive en el checkout principal de la app (la carpeta con `.git` que
-declara su gestión en `.scrum.toml`), porque ahí el dueño la ve y la monitorea. Una sesión nacida
+declara su gestión en `.agent-relay/local.toml`), porque ahí el dueño la ve y la monitorea. Una sesión nacida
 en la carpeta de gestión, en un worktree o en otro directorio no se puede adoptar ni crear, y
 si ya estaba registrada queda bloqueada hasta el relevo: el wake no la despierta y avisa al PO.
 Sus subagentes heredan el directorio del padre, así que tampoco aparecerían en la lista.

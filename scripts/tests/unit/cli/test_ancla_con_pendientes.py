@@ -24,6 +24,7 @@ import board.pending as pendientes  # noqa: E402
 import wakeup.sessions as pm_sessions  # noqa: E402
 import cli.relay as relay  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 PROJECT = """# Objetivo del proyecto
 **Level:** project
@@ -75,7 +76,7 @@ class AnclaConPendientesTest(unittest.TestCase):
         foco = os.path.join(self.gestion, "focus")
         os.makedirs(os.path.join(foco, "lines"))
         self.proyecto = foco
-        with open(os.path.join(self.base, ".scrum.toml"), "w", encoding="utf-8") as f:
+        with open(str(config_local(self.base)), "w", encoding="utf-8") as f:
             f.write('gestion = "g"\n')
         with open(os.path.join(foco, "PROJECT.md"), "w", encoding="utf-8") as f:
             f.write(PROJECT)

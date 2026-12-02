@@ -22,6 +22,7 @@ from unittest.mock import patch
 
 from worktree import close as dw_cierre  # noqa: E402
 import core.projects as proyectos  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 PEDIDO = "RECHAZOLINEA--PM-x--20261124225111-1"
 PR = 348
@@ -40,7 +41,7 @@ class MergeRechazoLineaTest(unittest.TestCase):
         self.root = self.gestion / "inbox"  # `root` es el buzón, no su padre
         (self.root / ".lanzar").mkdir(parents=True)
         (self.gestion / ".sesiones").mkdir(parents=True)
-        (self.project / ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             f'gestion = "{self.gestion}"\n', encoding="utf-8")
         self.recibo = self.root / ".lanzar" / (PEDIDO + ".delivery")
 

@@ -23,6 +23,7 @@ import messaging.mailbox as inbox  # noqa: E402
 from worktree import approvals as aprobaciones  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 import worktree_fixture  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 LINEA = ("atrasada sin conflicto: firma; mergear la integra "
          "(regate incremental si hay solape). No pidas sincronizar.")
@@ -54,9 +55,9 @@ class PrAtrasadaAvisoTest(unittest.TestCase):
         self.project = base / "app"
         self.project.mkdir()
         worktree_fixture.repo_base.clonar(self.project)
-        (self.project / ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             'merge_autoriza = ["po", "tecnica"]\n', encoding="utf-8")
-        ejecutar(self.project, "add", ".scrum.toml")
+        ejecutar(self.project, "add", ".agent-relay/local.toml")
         ejecutar(self.project, "commit", "-q", "-m", "config")
         self.rama = ejecutar(self.project, "rev-parse", "--abbrev-ref", "HEAD")
 

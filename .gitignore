@@ -1,3 +1,13 @@
 __pycache__/
 *.pyc
 .codex/
+# CONFIG-RETIRO: config de la instalación y estado vivo, nunca versionados.
+.agent-relay/local.toml
+.sesiones/
+.pytest_cache/
+.worktrees/
+.claude/settings.local.json*
+.claude/worktrees/
+reports/
+scripts/inbox/
+/--*

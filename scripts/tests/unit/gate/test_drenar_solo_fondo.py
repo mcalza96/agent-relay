@@ -23,6 +23,7 @@ SCRIPTS = Path(__file__).resolve().parents[3]
 import gate.drain as drenaje_fondo  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 DEV_ARGV = [str(SCRIPTS / "gate/queue.py"), "avanzar", "<gestion>"]
 FONDO_ARGV = [str(SCRIPTS / "sweep/sweep.py"), "--fondo"]
@@ -37,7 +38,7 @@ class DrenarSoloFondoBase(unittest.TestCase):
         os.makedirs(self.project)
         self.gest = str(base / "gestion")
         os.makedirs(self.gest)
-        Path(self.project, ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             'gestion = "%s"\ngate = "python3 -m unittest discover -s scripts/tests"\n'
             % self.gest)
         self._hijo = mock.patch.object(

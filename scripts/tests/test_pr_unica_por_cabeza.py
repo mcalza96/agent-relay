@@ -22,6 +22,7 @@ import messaging.mailbox as inbox  # noqa: E402
 import worktree.engine as motor  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 from worktree import open_pr as abrir_pr; from worktree import state as nucleo; from worktree import register as registro  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 CANDADO_GLOBAL = True  # test_un_solo_lugar_cierra_por_reemplazo recorre scripts/
 
@@ -57,8 +58,8 @@ class Base(unittest.TestCase):
         (self.gestion / ".sesiones").mkdir(parents=True)
         self.project = str(raiz / "app")
         Path(self.project).mkdir()
-        Path(self.project, ".scrum.toml").write_text(f'gestion = "{self.gestion}"\n')
-        (Path(self.project) / ".agent-relay").mkdir()
+        config_local(self.project).write_text(f'gestion = "{self.gestion}"\n')
+        (Path(self.project) / ".agent-relay").mkdir(exist_ok=True)
         self.entries = {}
         for pid, ticket in ((A, TICKET), (B, TICKET), (C, TICKET), (D, OTRO)):
             self.entries[pid] = {

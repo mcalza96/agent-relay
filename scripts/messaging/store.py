@@ -146,7 +146,7 @@ def _archived_max(root: str, pm: str) -> int:
 
 
 def mailbox_arg(arg: str, create: bool = False) -> str:
-    """The mailbox for a CLI argument: the repo (its .scrum.toml names it) or the folder.
+    """The mailbox for a CLI argument: the repo (its .agent-relay/local.toml names it) or the folder.
 
     A wrong path must fail, never read as an empty mailbox (2026-11-05).
     """
@@ -159,7 +159,7 @@ def mailbox_arg(arg: str, create: bool = False) -> str:
 
 
 def ensure_mailbox(folder: str) -> None:
-    """Create a missing folder only if its repo's .scrum.toml names it.
+    """Create a missing folder only if its repo's .agent-relay/local.toml names it.
 
     A stale path would recreate an orphan mailbox nobody reads (2026-11-05).
     """
@@ -187,7 +187,7 @@ def pause(root: str) -> dict | None:
 
 
 def named_mailbox(path: str) -> str | None:
-    """The mailbox named by the .scrum.toml of the repo holding path, even if gone.
+    """The mailbox named by the .agent-relay/local.toml of the repo holding path, even if gone.
 
     None outside a repo or without gestion.py.
     """

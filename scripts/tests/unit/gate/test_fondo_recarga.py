@@ -24,6 +24,7 @@ SCRIPTS = Path(HERE).parents[0]
 import gate.queue as gate_cola  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 HEAD_A = "a" * 40
 HEAD_B = "b" * 40
@@ -38,7 +39,7 @@ class FondoRecargaTest(unittest.TestCase):
         os.makedirs(self.project)
         self.gest = str(base / "gestion")
         os.makedirs(self.gest)
-        Path(self.project, ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             'gestion = "%s"\ngate = "python3 -m unittest discover -s tests"\n'
             % self.gest)
         # El gate corre en un hijo: en el unitario el doble de `_ejecutar`

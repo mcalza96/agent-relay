@@ -21,6 +21,7 @@ import messaging.mailbox as inbox  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
 import sweep.watch as vigilar  # noqa: E402
 from doble_ficticio import con_controles
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 def _cargar_falso():
@@ -44,7 +45,7 @@ class VigilarPuertoTest(unittest.TestCase):
         self.root = os.path.join(self.project, "inbox")
         os.makedirs(os.path.join(self.root, ".lanzar"))
         os.makedirs(os.path.join(self.project, ".git"), exist_ok=True)
-        with open(os.path.join(self.project, ".scrum.toml"), "w") as f:
+        with open(str(config_local(self.project)), "w") as f:
             f.write('gestion = "."\n')
         for box in ("PO", "claude", "PM-x"):
             with open(os.path.join(self.root, box + ".md"), "w") as f:

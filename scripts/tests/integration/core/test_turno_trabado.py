@@ -85,7 +85,7 @@ class QuestionPmTest(unittest.TestCase):
         gestion = os.path.join(temp, "gestion")
         inbox_dir = os.path.join(gestion, "inbox")
         os.makedirs(inbox_dir)
-        with open(os.path.join(project, ".scrum.toml"), "w") as f:
+        with open(str(config_local(project)), "w") as f:
             f.write(f'[project]\ngestion = "{gestion}"\n')
         with open(os.path.join(inbox_dir, ".pm-sessions.json"), "w") as f:
             json.dump({"PM-ejecutable": {"harness": "opencode", "id": "ses_NEW"},
@@ -220,6 +220,7 @@ import wakeup.sessions as pm_sessions  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
 import sweep.watch as vigilar  # noqa: E402
 from doble_ficticio import con_controles
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 def _cargar_falso():
@@ -245,7 +246,7 @@ class FormColgadoMixin:
         self.root = os.path.join(self.project, "inbox")
         os.makedirs(os.path.join(self.root, ".lanzar"))
         os.makedirs(os.path.join(self.project, ".git"), exist_ok=True)
-        with open(os.path.join(self.project, ".scrum.toml"), "w") as f:
+        with open(str(config_local(self.project)), "w") as f:
             f.write('gestion = "."\n')
         for box in ("PO", "claude", "PM-ejecutable"):
             with open(os.path.join(self.root, box + ".md"), "w") as f:

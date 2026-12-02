@@ -36,6 +36,7 @@ from dist import install  # noqa: E402
 import sweep.skill_sync as skill_al_dia  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 def _git(repo, *args):
@@ -70,7 +71,7 @@ class _Base(unittest.TestCase):
         os.makedirs(os.path.join(self.gest, "inbox"))
         self.project = str(base / "app")
         os.makedirs(self.project)
-        Path(self.project, ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             f'gestion = "{self.gest}"\n', encoding="utf-8")
         self._despierta = mock.patch.object(gate_cola, "_despertar", lambda g: None)
         self._despierta.start()

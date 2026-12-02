@@ -26,6 +26,7 @@ from integracion import integracion  # noqa: E402
 from worktree import approvals as aprobaciones; from gate import merge_row as fila_merge  # noqa: E402
 import worktree_fixture  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 CANDADO_GLOBAL = True
 PR = 7
@@ -47,7 +48,7 @@ def arma_proyecto(base: Path) -> tuple[Path, Path]:
     project = base / "app"
     project.mkdir()
     gestion = base / "gestion"
-    (project / ".scrum.toml").write_text(
+    config_local(project).write_text(
         f'gestion = "{gestion}"\nmerge_autoriza = ["po", "tecnica"]\n',
         encoding="utf-8",
     )
@@ -174,7 +175,7 @@ class FirmaDeltaE2e(unittest.TestCase):
         shutil.copytree(str(self.plantilla / "app"), str(self.project),
                         symlinks=True)
         self.gestion = base / "gestion"
-        (self.project / ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             f'gestion = "{self.gestion}"\nmerge_autoriza = ["po", "tecnica"]\n',
             encoding="utf-8",
         )

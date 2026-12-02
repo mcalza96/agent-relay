@@ -18,6 +18,7 @@ from unittest.mock import patch
 
 from gate import runner as dw_gate  # noqa: E402
 from gate import failures as fallos  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 # Corresponde al extracto literal del log de la PR 364 (2164/18/9, skipped=1).
 JUNIT_PR364 = ('<?xml version="1.0"?><testsuite tests="2164" failures="18" errors="9" '
@@ -53,7 +54,7 @@ class GateOkConFallosTest(unittest.TestCase):
         os.makedirs(self.gestion)
         self.scratch = base / "temporal"
         (self.scratch / "reports").mkdir(parents=True)
-        Path(self.proyecto, ".scrum.toml").write_text(
+        config_local(self.proyecto).write_text(
             f'gestion = "{self.gestion}"\n'
             'gate = "python3 adapters/gate/python_unittest.py correr --junit reports/junit.xml -- discover -s scripts/tests"\n'
             'junit = "reports/junit.xml"\n')

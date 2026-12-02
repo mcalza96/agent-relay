@@ -58,6 +58,7 @@ GUARD = os.path.join(os.path.dirname(__file__), "../../../../adapters/opencode/g
 REGLAS = os.path.join(os.path.dirname(__file__), "../../../../adapters/lib/reglas_shell.js")
 
 import core.signatures as firmas
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 CANDADO_GLOBAL = True
 
@@ -323,7 +324,7 @@ class GuardGitTest(unittest.TestCase):
             # ... un par proyecto+gestion sin commits (add-todo) y un init pelado ...
             for repo in (repo_d, gestion_d):
                 subprocess.run(["git", "init", "-q", repo], check=True)
-            with open(os.path.join(repo_d, ".scrum.toml"), "w") as f:
+            with open(str(config_local(repo_d)), "w") as f:
                 f.write(f'[project]\ngestion = "{gestion_d}"\n')
             subprocess.run(["git", "init", "-q", repo_c], check=True)
 
@@ -336,7 +337,7 @@ class GuardGitTest(unittest.TestCase):
             gitdir_s = os.path.join(app_s, ".git", "worktrees", "wtS")
             os.makedirs(gitdir_s)
             os.makedirs(os.path.join(wt_s, "scripts"))
-            with open(os.path.join(app_s, ".scrum.toml"), "w") as f:
+            with open(str(config_local(app_s)), "w") as f:
                 f.write('gestion = "."\nsesion = ["better-auth.session_token"]  # cookie de login\n')
             with open(os.path.join(wt_s, ".git"), "w") as f:
                 f.write(f"gitdir: {gitdir_s}\n")
@@ -1151,7 +1152,7 @@ class SinQuestionTest(unittest.TestCase):
             gestion = os.path.join(base, "gestion")
             inbox = os.path.join(gestion, "inbox")
             os.makedirs(inbox)
-            with open(os.path.join(project, ".scrum.toml"), "w") as f:
+            with open(str(config_local(project)), "w") as f:
                 f.write(f'[project]\ngestion = "{gestion}"\n')
             return project, inbox
 
@@ -1241,7 +1242,7 @@ class SesionRelevadaTest(unittest.TestCase):
             gestion = os.path.join(base, "gestion")
             inbox = os.path.join(gestion, "inbox")
             os.makedirs(inbox)
-            with open(os.path.join(project, ".scrum.toml"), "w") as f:
+            with open(str(config_local(project)), "w") as f:
                 f.write(f'[project]\ngestion = "{gestion}"\n')
             registros = {"PM-ejecutable": {"harness": "opencode", "id": "ses_NEW"},
                          "PO": {"harness": "opencode", "id": "ses_PO_NEW"}}
@@ -1460,7 +1461,7 @@ class PublicarSoloDuenoTest(unittest.TestCase):
             os.makedirs(project)
             gestion = os.path.join(base, "gestion")
             os.makedirs(os.path.join(gestion, "inbox"))
-            with open(os.path.join(project, ".scrum.toml"), "w") as f:
+            with open(str(config_local(project)), "w") as f:
                 f.write(f'[project]\ngestion = "{gestion}"\n')
             return project, os.path.join(gestion, "inbox")
 

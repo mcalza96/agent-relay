@@ -34,6 +34,7 @@ from core import receipt_contract as contrato  # noqa: E402
 import cli.dev_worktree as dw  # noqa: E402 -- hasattr sobre el CLI delgado
 import core.thresholds as umbrales  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 GEN = """\
 import os
@@ -85,7 +86,7 @@ class PoliticaTestsTest(unittest.TestCase):
         repo_base.ejecutar(repo, "init", "-q", "-b", "main")
         repo_base.escribir_config(
             repo, "[user]\n\temail = t@t\n\tname = t\n[core]\n\thooksPath = /dev/null\n")
-        (repo / ".scrum.toml").write_text(
+        config_local(repo).write_text(
             'gestion = "GESTION"\ngate = "python3 gen.py"\n'
             'junit = "reports/junit.xml"\n')
         (repo / "gen.py").write_text(GEN)
@@ -105,10 +106,10 @@ class PoliticaTestsTest(unittest.TestCase):
         self.gestion = Path(self.tmp.name) / "gestion"
         self.gestion.mkdir()
         # La gestion es por test: se reescribe y commitea para dejar el árbol limpio.
-        (self.repo / ".scrum.toml").write_text(
+        config_local(self.repo).write_text(
             f'gestion = "{self.gestion}"\ngate = "python3 gen.py"\n'
             'junit = "reports/junit.xml"\n')
-        self.git("add", ".scrum.toml")
+        self.git("add", ".agent-relay/local.toml")
         self.git("-c", "user.name=t", "-c", "user.email=t@t",
                  "commit", "-qm", "gestion del test")
         self.lock = patch.dict(
@@ -149,7 +150,7 @@ class PoliticaTestsTest(unittest.TestCase):
     def test_sin_junit_fila_sin_campos_y_veredicto_igual(self):
         # Candado 1 JUNIT-OBLIGATORIO: sin `junit` declarado el gate termina en
         # error con el mensaje, sin veredicto ni fila de resultado.
-        (self.repo / ".scrum.toml").write_text(
+        config_local(self.repo).write_text(
             f'gestion = "{self.gestion}"\ngate = "python3 gen.py"\n')
         sha = self.commit_texto()
         with self.assertRaisesRegex(ValueError, "junit"):
@@ -236,15 +237,15 @@ class PoliticaTestsTest(unittest.TestCase):
     def test_ruta_con_puntos_o_absoluta_es_error_config(self):
         for mala in ("../x.xml", "/tmp/x.xml"):
             with self.subTest(mala=mala):
-                (self.repo / ".scrum.toml").write_text(
+                config_local(self.repo).write_text(
                     f'gestion = "{self.gestion}"\ngate = "python3 gen.py"\n'
                     f'junit = "{mala}"\n')
                 with self.assertRaises(ValueError):
                     contrato.junit(str(self.repo))
-        (self.repo / ".scrum.toml").write_text(
+        config_local(self.repo).write_text(
             f'gestion = "{self.gestion}"\ngate = "python3 gen.py"\n'
             'junit = "../x.xml"\n')
-        self.git_fixture("add", ".scrum.toml")
+        self.git_fixture("add", ".agent-relay/local.toml")
         self.git_fixture("-c", "user.name=t", "-c", "user.email=t@t",
                  "commit", "-qm", "junit malo")
         sha = self.git_fixture("rev-parse", "HEAD")
@@ -308,7 +309,7 @@ class PoliticaTestsTest(unittest.TestCase):
         # solo los tests que toca el PR sobre la base, nunca pasa por
         # `_politica_tests`: sin `junit` declarado tampoco imprime
         # `[politica-tests]` ni trae `junit`/avisos; deja su fila de etapa.
-        (self.repo / ".scrum.toml").write_text(
+        config_local(self.repo).write_text(
             f'gestion = "{self.gestion}"\ngate = "python3 gen.py"\n')
         (self.repo / "gen.py").write_text(GEN_ROJO)
         (self.repo / "prod.txt").write_text("viejo")
@@ -316,7 +317,7 @@ class PoliticaTestsTest(unittest.TestCase):
         (self.repo / "reports" / "junit.xml").write_text(
             '<?xml version="1.0"?><testsuite tests="1" failures="0" errors="0" skipped="0">'
             '<testcase classname="a" name="t" time="0.1"/></testsuite>', encoding="utf-8")
-        self.git_fixture("add", "gen.py", "prod.txt", ".scrum.toml", "reports/junit.xml")
+        self.git_fixture("add", "gen.py", "prod.txt", ".agent-relay/local.toml", "reports/junit.xml")
         self.git_fixture("-c", "user.name=t", "-c", "user.email=t@t",
                  "commit", "-qm", "base")
         base = self.git_fixture("rev-parse", "HEAD")

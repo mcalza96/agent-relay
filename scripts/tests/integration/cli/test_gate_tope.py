@@ -25,6 +25,7 @@ import cli.dev_worktree as dw  # noqa: E402 -- hasattr sobre el CLI delgado (pue
 import core.thresholds as umbrales  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 from worktree_fixture import reloj_simulado  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 def _existe(pid):
@@ -93,7 +94,7 @@ class GateTopeTest(DevWorktreeFixture, unittest.TestCase):
         self.addCleanup(self._candado.stop)
 
     def con_gate_y_tope(self, comando, tope):
-        with open(self.project / ".scrum.toml", "a", encoding="utf-8") as f:
+        with open(config_local(self.project), "a", encoding="utf-8") as f:
             f.write(f"gate = '{comando}'\n")
         with open(self.root.parent / "umbrales.json", "w", encoding="utf-8") as f:
             json.dump({"gate_tope_s": tope}, f)
@@ -108,7 +109,7 @@ class GateTopeTest(DevWorktreeFixture, unittest.TestCase):
     def test_tope_ya_no_se_lee_de_scrum_toml(self):
         self.assertFalse(hasattr(dw, "TOPE_GATE"))
         self.assertFalse(hasattr(dw, "_TOPE_RE"))
-        with open(self.project / ".scrum.toml", "a", encoding="utf-8") as f:
+        with open(config_local(self.project), "a", encoding="utf-8") as f:
             f.write("gate_tope = 2\n")
         self.assertEqual(dw_gate._tope_gate(str(self.project)), 900)
 
@@ -160,7 +161,7 @@ class GateTopeTest(DevWorktreeFixture, unittest.TestCase):
         # Nota: el pin tope_ok recorre el texto crudo del método (incluida la
         # cadena del gate falso) y rechaza `time.sleep(>= 1)`; los 60 s viven
         # en el comando falso, no en el test, así que van con alias `t.sleep`.
-        with open(self.project / ".scrum.toml", "a", encoding="utf-8") as f:
+        with open(config_local(self.project), "a", encoding="utf-8") as f:
             f.write(f"gate = \"{_junit_falso.comando()}; "
                     "python3 -c 'import os,time as t; os.setsid(); t.sleep(60)' & sleep 60\"\n")
         with open(self.root.parent / "umbrales.json", "w", encoding="utf-8") as f:

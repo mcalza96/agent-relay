@@ -25,6 +25,7 @@ import observe.role_status as estado  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import core.roles as roles  # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 HOY = datetime.datetime(2026, 11, 28, 12, 0, tzinfo=datetime.timezone.utc)
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
@@ -37,7 +38,7 @@ class AutorizacionBase(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.base = Path(tmp.name)
         self.proyecto = self.base / "app"
-        (self.proyecto / ".agent-relay").mkdir(parents=True)
+        (self.proyecto / ".agent-relay").mkdir(parents=True, exist_ok=True)
         self.root = self.proyecto / "inbox"
         self.root.mkdir()
         (self.proyecto / "epic-A").mkdir()
@@ -54,7 +55,7 @@ class AutorizacionBase(unittest.TestCase):
         self.config()
 
     def config(self, acciones_tecnica=(), con_dueno=True, asistente="asistente"):
-        (self.proyecto / ".scrum.toml").write_text(
+        config_local(self.proyecto).write_text(
             f'gestion = "{self.proyecto}"\nasistente_dueno = "{asistente}"\n',
             encoding="utf-8")
         lineas = ['[roles.po]', 'buzon = "PO"', '[roles.tecnica]', 'buzon = "claude"']

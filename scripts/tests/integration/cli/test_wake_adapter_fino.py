@@ -42,6 +42,7 @@ import wakeup.wake_loop as wake_nucleo  # noqa: E402
 puerto_opencode = wake._puerto_mod()
 
 from doble_ficticio import con_controles
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 # Candado global: recorre adapters/ y scripts/; el gate incremental lo corre siempre.
 CANDADO_GLOBAL = True
@@ -65,7 +66,7 @@ class DeteccionComunTest(unittest.TestCase):
         self.root = os.path.join(self.project, "inbox")
         os.makedirs(self.root)
         os.makedirs(os.path.join(self.project, ".git"), exist_ok=True)
-        with open(os.path.join(self.project, ".scrum.toml"), "w") as f:
+        with open(str(config_local(self.project)), "w") as f:
             f.write('gestion = "."\n')
         self._db_antes = wake.DB
         wake.DB = os.path.join(self.tmp.name, "opencode.db")
@@ -279,7 +280,7 @@ class TrabajoPendientePuertoTest(unittest.TestCase):
         self.root = os.path.join(self.project, "inbox")
         os.makedirs(self.root)
         os.makedirs(os.path.join(self.project, ".git"), exist_ok=True)
-        with open(os.path.join(self.project, ".scrum.toml"), "w") as f:
+        with open(str(config_local(self.project)), "w") as f:
             f.write('gestion = "."\n')
         self.db_path = os.path.join(self.tmp.name, "opencode.db")
         db = sqlite3.connect(self.db_path)

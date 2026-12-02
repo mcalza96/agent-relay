@@ -201,7 +201,7 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
     if proyectos.es_copia_de_skill(project):
         raise ValueError(proyectos.texto_no_aplicacion(project, origen))
     if not project or not gestion or os.path.realpath(gestion.inbox_root(project)) != os.path.realpath(root):
-        raise ValueError("indica --repo con el repositorio de aplicación cuyo .scrum.toml apunta a este buzón")
+        raise ValueError("indica --repo con el repositorio de aplicación cuyo .agent-relay/local.toml apunta a este buzón")
     linea = linea or _linea_ticket(gestion_de(root) or "", ticket)
     if not linea:
         exigir_sesion_pm(root, pm, project)  # antes lo exigía `pm_line` → `open_line`

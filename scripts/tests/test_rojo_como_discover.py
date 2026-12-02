@@ -22,6 +22,7 @@ from unittest.mock import patch
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS.parent / "adapters" / "gate"))
 import python_unittest  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 class RojoComoDiscoverTest(unittest.TestCase):
@@ -29,7 +30,7 @@ class RojoComoDiscoverTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         raiz = Path(tmp.name)
-        (raiz / ".scrum.toml").write_text('junit = "junit.xml"\n', encoding="utf-8")
+        config_local(raiz).write_text('junit = "junit.xml"\n', encoding="utf-8")
         carpeta = raiz / "pkg_rcd" / "tests"
         carpeta.mkdir(parents=True)
         (raiz / "pkg_rcd" / "__init__.py").write_text("", encoding="utf-8")

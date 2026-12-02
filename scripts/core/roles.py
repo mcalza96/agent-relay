@@ -220,7 +220,7 @@ def config_autoriza(base: str | os.PathLike | None = None) -> tuple[dict, str | 
     """(config, base) que manda para `autoriza:*`.
 
     La declara el repo del proyecto, no la gestión: si la config que recibe la
-    llamada no trae `autoriza:*`, se busca el repo cuya `.scrum.toml` apunta a
+    llamada no trae `autoriza:*`, se busca el repo cuya config (`.agent-relay/local.toml`) apunta a
     esa gestión. Así el resultado no depende de la raíz que reciba la llamada.
     """
     cfg = config(base)

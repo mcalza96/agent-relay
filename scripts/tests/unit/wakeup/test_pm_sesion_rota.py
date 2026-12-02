@@ -21,6 +21,7 @@ from unittest import mock
 import wakeup.wake as despertar  # noqa: E402
 import observe.observe_devs as observa_devs  # noqa: E402
 import wakeup.sessions as pm_sessions  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
 AHORA = datetime.datetime(2026, 12, 1, 12, 0, 0, tzinfo=TZ)
@@ -104,7 +105,7 @@ class Base(unittest.TestCase):
         self.db_path = os.path.join(base, "opencode.db")
         for repo in (self.app, self.gestion):
             os.makedirs(os.path.join(repo, ".git"))
-        with open(os.path.join(self.app, ".scrum.toml"), "w", encoding="utf-8") as f:
+        with open(str(config_local(self.app)), "w", encoding="utf-8") as f:
             f.write(f'gestion = "{self.gestion}"\n')
         os.makedirs(self.root)
         os.makedirs(os.path.join(self.gestion, ".sesiones"))

@@ -16,6 +16,7 @@ from unittest import mock
 import core.session_archive as archivo_sesiones  # noqa: E402
 import harness  # noqa: E402
 import cli.relay as relay  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 RAIZ = Path(__file__).resolve().parents[4]
 REGISTRO_TS = RAIZ / "adapters/claude/buzon-relay/hooks/register.ts"
@@ -32,9 +33,9 @@ class BuzonRelaySesionTest(unittest.TestCase):
         base = Path(self.tmp.name)
         self.repo = base / "repo"
         self.gestion = base / "gestion"
-        (self.repo / ".agent-relay").mkdir(parents=True)
+        (self.repo / ".agent-relay").mkdir(parents=True, exist_ok=True)
         (self.gestion / "inbox").mkdir(parents=True)
-        (self.repo / ".scrum.toml").write_text(
+        config_local(self.repo).write_text(
             f'gestion = "{self.gestion}"\ngate = "gate de prueba"\n',
             encoding="utf-8")
         (self.repo / ".agent-relay" / "proyecto.toml").write_text(

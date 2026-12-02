@@ -21,6 +21,7 @@ import worktree.engine as motor  # noqa: E402
 from unit.worktree import test_motor_registrar  # noqa: E402
 from worktree import open_pr as abrir_pr; from worktree import state as nucleo; from worktree import register as registro  # noqa: E402
 from unittest.mock import patch  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 PID = test_motor_registrar.PID
 SHA = test_motor_registrar.SHA
@@ -42,7 +43,7 @@ class LanzarLineaTest(unittest.TestCase):
         with open(os.path.join(self.root, ".pm-sessions.json"), "w", encoding="utf-8") as f:
             json.dump({"PM-x": {"id": "ses-x", "harness": "opencode"}}, f)
         os.makedirs(self.project)
-        with open(os.path.join(self.project, ".scrum.toml"), "w", encoding="utf-8") as f:
+        with open(str(config_local(self.project)), "w", encoding="utf-8") as f:
             f.write(f'gestion = "{self.gestion}"\n')
         os.makedirs(os.path.join(self.gestion, "epic-X", "tickets"))
         with open(os.path.join(self.gestion, "epic-X", "STATUS.md"), "w", encoding="utf-8") as f:

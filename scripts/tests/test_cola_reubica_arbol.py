@@ -21,6 +21,7 @@ import tests  # noqa: E402,F401 — activa el guard de protocolo y el aislamient
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 from worktree import approvals as aprobaciones; from gate import merge_row as fila_merge  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 CANDADO_GLOBAL = True
 PR = 7
@@ -137,7 +138,7 @@ class ColaReubicaArbolE2e(unittest.TestCase):
         self.project = base / "app"
         shutil.copytree(str(self.plantilla / "app"), str(self.project), symlinks=True)
         self.gestion = base / "gestion"
-        (self.project / ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             f'gestion = "{self.gestion}"\nmerge_autoriza = ["po"]\n', encoding="utf-8")
         self.raiz = base / "root"
         self.raiz.mkdir()

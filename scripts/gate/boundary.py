@@ -20,7 +20,6 @@ import posixpath
 import re
 import subprocess
 import sys
-import tomllib
 from pathlib import Path
 
 # El gate carga este archivo por ruta desde un árbol temporal, sin scripts/
@@ -282,7 +281,7 @@ def _declaradas(raiz: Path, familias: dict[str, bool]) -> set[str]:
 
     P7: `adapters/gate` no es un harness, pero el contrato del gate ya declara
     su adapter (`dw/contrato.py`, `ADAPTER`). La familia se reconoce por ese
-    archivo, sin mover la ruta pública de `.scrum.toml`.
+    archivo, sin mover la ruta pública de la config.
     """
     declaradas = {nombre for nombre, tiene in familias.items() if tiene}
     base = raiz / "adapters"
@@ -827,7 +826,7 @@ def violaciones_tiempo(historial: dict, *, tope_ms: float = TOPE_TEST_MS,
 
 
 def topes_tiempo(proyecto: str | None = None) -> dict:
-    """Topes de tiempo desde `[tiempos]` del `.scrum.toml` del proyecto.
+    """Topes de tiempo desde `[tiempos]` de la config del proyecto (lector único).
 
     Sin configuración rige `TOPE_TEST_MS` (el tope propio de agent-relay): el
     núcleo no sube ningún tope por su cuenta. `por_clase` lleva fragmentos del
@@ -839,8 +838,8 @@ def topes_tiempo(proyecto: str | None = None) -> dict:
     if not proyecto:
         return topes
     try:
-        with open(Path(proyecto) / ".scrum.toml", "rb") as f:
-            cfg = tomllib.load(f).get("tiempos", {})
+        import core.config as config_nucleo
+        cfg = config_nucleo.leer(proyecto).get("tiempos", {})
         if "tope_ms" in cfg:
             topes["defecto"] = float(cfg["tope_ms"])
         por_clase = cfg.get("por_clase", {})

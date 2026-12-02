@@ -30,6 +30,7 @@ import messaging.mailbox as inbox  # noqa: E402
 from integracion import integracion  # noqa: E402
 import worktree_fixture  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 BASE = "a" * 40
 HEAD = "d" * 40       # cabeza de la línea (integra)
@@ -53,7 +54,7 @@ class Fixture(unittest.TestCase):
         self.project = str(base / "app")
         worktree_fixture.init_desde_plantilla(self.project)
         self.addCleanup(worktree_fixture.cleanup, self.project)
-        Path(self.project, ".scrum.toml").write_text(f'gestion = "{self.gestion}"\n')
+        config_local(self.project).write_text(f'gestion = "{self.gestion}"\n')
         self.linea = {"id": "linea-n", "linea": "n", "pm": "PM-test",
                       "project": self.project, "branch": "pm/n", "base": BASE,
                       "gestion": str(self.gestion),

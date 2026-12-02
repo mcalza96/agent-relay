@@ -17,6 +17,7 @@ from unittest import mock
 import core.session_archive as archivo_sesiones  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import cli.relay as relay  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 _ROLES = ('[roles.po]\nbuzon = "PO"\n'
           '[roles.tecnica]\nbuzon = "claude"\n')
@@ -31,9 +32,9 @@ class RegistroRechazoReparaTest(unittest.TestCase):
         self.repo = base / "repo"
         self.gestion = base / "gestion"
         self.root = self.gestion / "inbox"
-        (self.repo / ".agent-relay").mkdir(parents=True)
+        (self.repo / ".agent-relay").mkdir(parents=True, exist_ok=True)
         self.root.mkdir(parents=True)
-        (self.repo / ".scrum.toml").write_text(
+        config_local(self.repo).write_text(
             f'gestion = "{self.gestion}"\ngate = "gate de prueba"\n',
             encoding="utf-8")
         (self.repo / ".agent-relay" / "proyecto.toml").write_text(

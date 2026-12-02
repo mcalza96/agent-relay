@@ -2,7 +2,7 @@
 // `relay.invoca()` en scripts/relay.py: ["python3", relayPy, modulo, ...args].
 // LANZAR (adapters/opencode/lanzar.py) queda fuera: no vive en scripts/.
 // DIST-MODO: `relayCmdPara` resuelve el ejecutable del proyecto leyendo la
-// clave relay de su .scrum.toml (binario del proyecto o relayPy, lo de hoy).
+// clave relay de su `.agent-relay/local.toml` (binario del proyecto o relayPy, lo de hoy).
 import { existsSync } from "node:fs";
 import { modoRelay, rutaBinario } from "./gestion.js";
 

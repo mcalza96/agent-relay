@@ -25,6 +25,7 @@ import worktree.pr_watch as pr_watch
 import wakeup.wake_loop as wake_nucleo
 import worktree_fixture
 import repo_base
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 # Un repo plantilla por suite, no por test. El repo base (con su remoto bare y su
@@ -59,7 +60,7 @@ def _construir_base(base):
 \turl = https://github.com/owner/app.git
 \tfetch = +refs/heads/*:refs/remotes/origin/*
 ''')
-    (project / '.scrum.toml').write_text(
+    config_local(project).write_text(
         f'gestion = "{root.parent}"\njunit = "reports/junit.xml"\nmerge_autoriza = ["po", "tecnica"]\n'
         'compartidos = ["scripts/dev_worktree.py", "scripts/tests/__init__.py", '
         '"scripts/tests/integracion.py", "scripts/verificar-commit.sh", ".scrum.toml"]\n')
@@ -532,7 +533,7 @@ class DevWorktreeHelpers:
         for i in range(8):
             (self.project / 'scripts' / 'tests' / f'test_relleno_{i:02d}.py').write_text(
                 'import unittest\nclass T(unittest.TestCase):\n    def test_ok(self): pass\n')
-        with open(self.project / '.scrum.toml', 'a', encoding='utf-8') as f:
+        with open(config_local(self.project), 'a', encoding='utf-8') as f:
             f.write('gate = "python3 -m unittest discover -s scripts/tests"\n')
         _junit_falso.escribir(self.project)  # el gate corre sobre el SHA: el XML viaja en el commit
         self.git('add', '.')

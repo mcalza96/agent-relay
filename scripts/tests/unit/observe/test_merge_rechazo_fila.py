@@ -20,6 +20,7 @@ from unittest.mock import patch
 
 from worktree import close as dw_cierre  # noqa: E402
 import observe.observe as observa  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 PEDIDO = "RECHAZO--PM-x--20261124213400-1"
 PR = 7
@@ -37,7 +38,7 @@ class MergeRechazoFilaTest(unittest.TestCase):
         self.project.mkdir()
         self.gestion = base / "gestion"
         (self.gestion / ".sesiones").mkdir(parents=True)
-        (self.project / ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             f'gestion = "{self.gestion}"\n', encoding="utf-8")
         self.recibo = self.root / ".lanzar" / (PEDIDO + ".delivery")
         self.recibo.write_text(json.dumps({"id": PEDIDO, "pr": PR,

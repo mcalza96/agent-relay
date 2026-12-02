@@ -17,6 +17,7 @@ import messaging.mailbox as inbox  # noqa: E402
 import worktree.engine as motor  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 from worktree import open_pr as abrir_pr; from worktree import state as nucleo; from worktree import register as registro  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 # Candado global: test_un_solo_creador_de_pr recorre scripts/; el gate incremental lo corre siempre.
 CANDADO_GLOBAL = True
@@ -41,8 +42,8 @@ class MotorRegistrarTest(unittest.TestCase):
         (self.gestion / ".sesiones").mkdir(parents=True)
         self.project = str(base / "app")
         Path(self.project).mkdir()
-        Path(self.project, ".scrum.toml").write_text(f'gestion = "{self.gestion}"\n')
-        (Path(self.project) / ".agent-relay").mkdir()
+        config_local(self.project).write_text(f'gestion = "{self.gestion}"\n')
+        (Path(self.project) / ".agent-relay").mkdir(exist_ok=True)
         (Path(self.project) / ".agent-relay" / "proyecto.toml").write_text("motor = true\n")
         self.gitdir = base / "gitdir"
         self.gitdir.mkdir()

@@ -21,6 +21,7 @@ import launcher.launch as lanzar  # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
 from integration.launcher import test_lanzar  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 THREAD = "01a1fe38-bfbc-7e10-86a5-5d1b385346a3"
 STREAM = (json.dumps({"type": "thread.started", "thread_id": THREAD}) + "\n"
@@ -63,7 +64,7 @@ class LanzarPuertoTest(unittest.TestCase):
         # LANZAR-SIN-GUARD: aunque el proyecto configure modelo_codex, sin
         # GUARD el pedido se rechaza antes del CLI (el modelo por harness
         # sigue cubierto en test_modelo_por_harness_de_scrum_toml).
-        with open(os.path.join(self.project, ".scrum.toml"), "a", encoding="utf-8") as f:
+        with open(str(config_local(self.project)), "a", encoding="utf-8") as f:
             f.write('\nmodelo_codex = "modelo-del-proyecto"\n')
         self.enqueue(self.root, "PM-calidad", "CAL-99", self._prompt(), harness="codex")
         self.assertIsNone(self._lanzar())
@@ -111,7 +112,7 @@ class LanzarPuertoTest(unittest.TestCase):
                 self.assertEqual(len(wake_nucleo.vivos_en(self.root, db_path=self.db)[1]), int(ocupada))
 
     def test_modelo_por_harness_de_scrum_toml(self):
-        with open(os.path.join(self.project, ".scrum.toml"), "a", encoding="utf-8") as f:
+        with open(str(config_local(self.project)), "a", encoding="utf-8") as f:
             f.write('modelo_x = "m1"\nmodelo_y = \'m2\'  # nota\n')
         self.assertEqual((gestion.modelo(self.project, "x"), gestion.modelo(self.project, "y"),
                           gestion.modelo(self.project, "z")), ("m1", "m2", None))

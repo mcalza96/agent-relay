@@ -23,6 +23,7 @@ from worktree import delivery as dw_entrega; from worktree import state as dw_nu
 from core.paths import fuente  # noqa: E402 -- la fuente ya vive en su paquete, no en la raíz
 import dist.install as install
 from core.installation import ruta_fuente  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 REPO_SCRIPTS = Path(__file__).resolve().parents[3]
 
@@ -71,7 +72,7 @@ class ModoAutoHospedadoTest(unittest.TestCase):
 
     def init_repo(self, auto=False, fuentes=False):
         """Checkout principal operativo con su origin local (sin red)."""
-        (self.project / ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             f'gestion = "{self.root.parent}"\n' + ("auto_hospedado = true\n" if auto else ""))
         (self.project / ".gitignore").write_text("node_modules/\n")
         if fuentes:
@@ -233,7 +234,7 @@ class ModoAutoHospedadoTest(unittest.TestCase):
                         encoding="utf-8")
                     self.assertFalse(install.modo_auto_hospedado(str(self.project)))
         with self.subTest(archivo=".scrum.toml", clave="auto_hospedado entrecomillado"):
-            (self.project / ".scrum.toml").write_text(
+            config_local(self.project).write_text(
                 f'gestion = "{self.root.parent}"\nauto_hospedado = "true"\n',
                 encoding="utf-8")
             self.assertFalse(install.modo_auto_hospedado(str(self.project)))

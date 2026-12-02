@@ -134,7 +134,7 @@ El instalador crea las entradas mínimas. Por defecto cargan
 `~/.agents/skills/scrum-kanban-agents`; `SCRUM_SKILL` permite indicar otra ubicación canónica.
 Si encuentra una implementación previa que requiere revisión, informa el conflicto.
 
-La configuración de `.scrum.toml` permite separar el repositorio de aplicación del de gestión.
+La configuración de `.agent-relay/` (`local.toml` para la instalación, `proyecto.toml` versionado) permite separar el repositorio de aplicación del de gestión.
 Con `sesion = ["<cookie de login>"]` declara qué delata un inicio de sesión a mano: un dev no
 verifica con login (ni cookies firmadas ni cuentas de prueba). Si un comando suyo, o un archivo que
 nombra, contiene ese texto, el guard lo bloquea (regla `sesion-solo-po`). Lo que requiera sesión

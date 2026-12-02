@@ -18,6 +18,7 @@ import gate.queue as gate_cola  # noqa: E402
 import core.config as gestion  # noqa: E402
 from worktree import delivery as dw_entrega  # noqa: E402
 from gate import runner as dw_gate  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 A = "tests.test_a > TestA::test_a"
 B = "tests.test_b > TestB::test_b"
@@ -55,7 +56,7 @@ class EntregaBase(unittest.TestCase):
         os.makedirs(self.gest)
         self.root = os.path.join(self.gest, "inbox")
         os.makedirs(self.root)
-        Path(self.project, ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             'gestion = "%s"\ngate = "python3 -m unittest discover -s scripts/tests"\n' % self.gest)
         self.sha, self.fusion, self.destino = "d" * 40, "f" * 40, "refs/heads/pm/x"
 

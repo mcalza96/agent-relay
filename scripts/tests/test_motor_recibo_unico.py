@@ -22,6 +22,7 @@ import messaging.mailbox as inbox  # noqa: E402
 import worktree.engine as motor  # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
 from worktree import state_store as estado; from worktree import state as nucleo; from worktree import transition as transicion  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 CANDADO_GLOBAL = True
 SHA = "a" * 40
@@ -68,7 +69,7 @@ class MotorReciboUnicoTest(unittest.TestCase):
         (self.root / "PM-test.md").write_text(inbox.HEADER.format(pm="PM-test"))
         self.project = base / "proj"
         self.project.mkdir()
-        (self.project / ".scrum.toml").write_text('gestion = "gestion"\n')
+        config_local(self.project).write_text('gestion = "gestion"\n')
         self.prompt = base / "prompt.md"
         self.prompt.write_text("TO: dev T-1\nhola\n")
         entorno = mock.patch.dict(os.environ, {"SCRUM_GESTION": str(self.gestion)})

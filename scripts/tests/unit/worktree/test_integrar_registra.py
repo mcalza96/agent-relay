@@ -28,6 +28,7 @@ import worktree.pr_watch as pr_watch  # noqa: E402
 from integracion import integracion  # noqa: E402
 import worktree_fixture  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 BASE = "a" * 40
 G = "b" * 40          # main sobre el que pasó el gate de la entrega
@@ -53,7 +54,7 @@ class Fixture(unittest.TestCase):
         self.project = str(base / "app")
         worktree_fixture.init_desde_plantilla(self.project)
         self.addCleanup(worktree_fixture.cleanup, self.project)
-        Path(self.project, ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             f'gestion = "{self.gestion}"\njunit = "reports/junit.xml"\n'
             'compartidos = ["scripts/dev_worktree.py"]\n')
         self.gitdir = str(base / "gitdir")

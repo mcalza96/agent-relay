@@ -121,13 +121,13 @@ def anchor_text(path: str, text: str) -> str:
 
 def focus_dir(path: str) -> str:
     """La carpeta focus que corresponde a path. Si path no tiene PROJECT.md, sube hasta el
-    .scrum.toml del proyecto y usa <gestión>/focus. 2026-11-17: los hooks de Claude pasaban
+    config del proyecto (`.agent-relay/` o un `.scrum.toml` sin migrar) y usa <gestión>/focus. 2026-11-17: los hooks de Claude pasaban
     $CLAUDE_PROJECT_DIR (portafolio) o $CLAUDE_PROJECT_DIR/focus (costos) y ninguno tenía
     PROJECT.md: el objetivo vive en la carpeta de gestión, y ninguna sesión lo recibía."""
     if os.path.isfile(os.path.join(path, "PROJECT.md")) or gestion is None:
         return path
     repo = os.path.abspath(path)
-    while not os.path.isfile(os.path.join(repo, ".scrum.toml")):
+    while not any(os.path.isfile(os.path.join(repo, n)) for n in gestion.NOMBRES):
         if os.path.dirname(repo) == repo:
             return path
         repo = os.path.dirname(repo)

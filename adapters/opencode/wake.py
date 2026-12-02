@@ -394,12 +394,12 @@ def _repo_principal(arg: str, root: str | None = None) -> str:
                 pass
         if not project or not os.path.isdir(os.path.join(project, ".git")):
             raise SystemExit(f"{arg}: worktree sin checkout principal registrado; "
-                             "pásale el repo de la app declarado en .scrum.toml")
+                             "pásale el repo de la app declarado en .agent-relay/local.toml")
         repo = os.path.abspath(project)
     if root is not None and _gestion().declarada(repo) is not None:
         if os.path.realpath(_gestion().inbox_root(repo)) != os.path.realpath(root):
             raise SystemExit(f"{repo}: no es el repo registrado del buzón {root} "
-                             "(.scrum.toml apunta a otro inbox)")
+                             "(.agent-relay/local.toml apunta a otro inbox)")
     return repo
 
 
@@ -899,7 +899,7 @@ def _manage_pm(argv: list[str]) -> int:
             repo = os.path.realpath(_nucleo().repo_arg(args.repo))
             if not _registro().home(repo, root):
                 parser.error("--repo debe ser el checkout principal de la app, que declara su "
-                             "gestión en .scrum.toml y usa el inbox indicado")
+                             "gestión en .agent-relay/local.toml y usa el inbox indicado")
         def _active(_db, sid):
             return sid in _registro().api(_opencode(), "session.active")
 

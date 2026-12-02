@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tests  # noqa: E402,F401 — activa el guard de protocolo y el aislamiento
 from gate import merge_row as fila_merge; from worktree import review as revision  # noqa: E402
 from unit.cli.test_motor_revisar import PEDIDO, PR, SHA, SHA_NUEVO, PM, TICKET  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 class FixtureRevision:
@@ -31,7 +32,7 @@ class FixtureRevision:
         self.root = self.gestion / "inbox"
         self.root.mkdir()
         (self.root / ".lanzar").mkdir()
-        (self.project / ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             f'gestion = "{self.gestion}"\nmerge_autoriza = ["po", "tecnica"]\n')
         self._firmas(SHA)
         self._firmas(SHA_NUEVO)

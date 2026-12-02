@@ -27,6 +27,7 @@ from worktree_fixture import lento  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
 from worktree import close as dw_cierre  # noqa: E402
 from doble_ficticio import con_controles
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 def _cargar_falso():
@@ -119,7 +120,7 @@ class DeteccionLimpiaTest(unittest.TestCase):
         self.root = os.path.join(self.project, "inbox")
         os.makedirs(os.path.join(self.root, ".lanzar"))
         os.makedirs(os.path.join(self.project, ".git"), exist_ok=True)
-        with open(os.path.join(self.project, ".scrum.toml"), "w") as f:
+        with open(str(config_local(self.project)), "w") as f:
             f.write('gestion = "."\n')
         for box in ("PO", "PM-x"):
             with open(os.path.join(self.root, box + ".md"), "w") as f:

@@ -18,6 +18,7 @@ import messaging.to_owner as al_dueno  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
 from worktree import register as dw_registro  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
 HOY = datetime.datetime(2026, 11, 19, 12, 0, tzinfo=TZ)
@@ -130,7 +131,7 @@ class AvisosViejosTest(unittest.TestCase):
     def _aviso_registro(self, commit):
         project = Path(self.tmp.name) / "app"
         project.mkdir(exist_ok=True)
-        (project / ".scrum.toml").write_text(
+        config_local(project).write_text(
             'gestion = "x"\nmerge_autoriza = ["po", "tecnica"]\n',
             encoding="utf-8")
         entry = {"id": "T-1--PM-x--001", "project": str(project),

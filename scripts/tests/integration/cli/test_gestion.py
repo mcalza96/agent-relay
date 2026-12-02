@@ -26,6 +26,7 @@ import cli.wake as wake  # noqa: E402
 import wakeup.wake_loop as wake_nucleo
 import worktree_fixture  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 # Candado global: mira toda la suite o todo el árbol; el gate incremental lo corre siempre.
 CANDADO_GLOBAL = True
@@ -115,17 +116,17 @@ class EstaticoTest(unittest.TestCase):
                 finally:
                     os.environ.pop("SCRUM_GESTION", None)
                 # con .scrum.toml
-                with open(os.path.join(td, ".scrum.toml"), "w", encoding="utf-8") as f:
+                with open(str(config_local(td)), "w", encoding="utf-8") as f:
                     f.write('gestion = "gestion"\n')
                 self.assertTrue(gestion.raiz_gestion(td).endswith("/gestion"))
-                os.remove(os.path.join(td, ".scrum.toml"))
+                os.remove(str(config_local(td)))
                 self.assertEqual(gestion.raiz_gestion(td), os.path.abspath(td))
 
     def test_rutas_relativas_conservan_padres_y_directorios_ocultos(self):
         with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, {k:v for k,v in os.environ.items() if k not in ("SCRUM_GESTION", "GESTION")}, clear=True):
             for raw in ["./../hermano", "./.gestion", "././gestion", ".//hermano", "../hermano", "gestion"]:
                 with self.subTest(raw=raw):
-                    with open(os.path.join(td, ".scrum.toml"), "w") as f:
+                    with open(str(config_local(td)), "w") as f:
                         f.write(f'gestion = "{raw}"\n')
                     expected = os.path.normpath(os.path.join(td, raw))
                     self.assertEqual(gestion.raiz_gestion(td), expected)
@@ -156,10 +157,10 @@ class GateConfigTest(unittest.TestCase):
     def test_gate_raiz_y_project(self):
         with tempfile.TemporaryDirectory() as td:
             self.assertIsNone(gestion.gate(td))
-            with open(os.path.join(td, ".scrum.toml"), "w", encoding="utf-8") as f:
+            with open(str(config_local(td)), "w", encoding="utf-8") as f:
                 f.write('gestion = "gestion"\ngate = "npx tsc --noEmit && npx vitest run"\n')
             self.assertEqual(gestion.gate(td), "npx tsc --noEmit && npx vitest run")
-            with open(os.path.join(td, ".scrum.toml"), "w", encoding="utf-8") as f:
+            with open(str(config_local(td)), "w", encoding="utf-8") as f:
                 f.write('[project]\napp = "/x"\ngestion = "/y"\ngate = "make gate"\n')
             self.assertEqual(gestion.gate(td), "make gate")
 
@@ -231,7 +232,7 @@ class CompatibilidadConGestionTest(unittest.TestCase):
             repo = os.path.join(td, "proj")
             os.makedirs(repo)
             # config
-            with open(os.path.join(repo, ".scrum.toml"), "w", encoding="utf-8") as f:
+            with open(str(config_local(repo)), "w", encoding="utf-8") as f:
                 f.write('gestion = "gestion"\n')
             gest = os.path.join(repo, "gestion")
             os.makedirs(os.path.join(gest, "epic-demo"), exist_ok=True)

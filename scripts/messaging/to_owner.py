@@ -1,7 +1,7 @@
 """Preguntas al dueño: entrega al asistente, alarma y modo asistente.
 
 ASISTENTE-DUENO (dueño 2026-11-23, afinado 2026-11-27): una sola fuente para el
-buzón del asistente (`asistente_dueno` en .scrum.toml, default el rol PO); la etiqueta
+buzón del asistente (`asistente_dueno` en .agent-relay/local.toml, default el rol PO); la etiqueta
 `[al-dueño]` llega siempre a ese buzón; `check` le avisa pasado
 `al_dueno_min` (10) sin `[decisión-dueño]` que cite; y su despertar entrega
 la instrucción del canal directo. Núcleo puro: stdlib más

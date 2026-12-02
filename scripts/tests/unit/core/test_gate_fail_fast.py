@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 
@@ -62,7 +63,7 @@ class ContratoFailFastTest(unittest.TestCase):
     def _config(self, texto):
         temporal = tempfile.TemporaryDirectory()
         self.addCleanup(temporal.cleanup)
-        (Path(temporal.name) / ".scrum.toml").write_text(texto, encoding="utf-8")
+        config_local(Path(temporal.name)).write_text(texto, encoding="utf-8")
         return temporal.name
 
     def test_gate_entrega_se_lee_del_contrato(self):

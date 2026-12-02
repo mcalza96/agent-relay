@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 from gate import runner as dw_gate  # noqa: E402
 from gate import failures as fallos  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 VERDE = ('<?xml version="1.0"?><testsuite tests="3" failures="0" errors="0" skipped="0">'
          '<testcase classname="a" name="uno" time="0.1"/>'
@@ -52,7 +53,7 @@ class ResultadoUnicoTest(unittest.TestCase):
                   '--junit reports/junit.xml -- discover -s scripts/tests"']
         if junit:
             lineas.append('junit = "reports/junit.xml"')
-        (self.proyecto / ".scrum.toml").write_text("\n".join(lineas) + "\n", encoding="utf-8")
+        config_local(self.proyecto).write_text("\n".join(lineas) + "\n", encoding="utf-8")
 
     def conjunto(self, nombre, xml):
         (self.scratch / "reports" / f"{nombre}.xml").write_text(xml, encoding="utf-8")
@@ -128,7 +129,7 @@ class ResultadoUnicoTest(unittest.TestCase):
         self.config(junit=False)
         mensaje = self._corre(0)
         self.assertIn("junit", mensaje)
-        self.assertIn(".scrum.toml", mensaje)
+        self.assertIn(".agent-relay/proyecto.toml", mensaje)
         self.assertEqual(self.filas, [])
 
     def test_junit_sobre_el_tope_no_aporta_tiempos(self):

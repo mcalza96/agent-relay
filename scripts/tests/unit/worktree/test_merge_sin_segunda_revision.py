@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 import tests  # noqa: E402,F401 — guard de protocolo y aislamiento
 from worktree import approvals as aprobaciones; from worktree import review as revision  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 SHA = "a" * 40
 SHA_NUEVO = "b" * 40
@@ -37,7 +38,7 @@ class MergeSinSegundaRevisionTest(unittest.TestCase):
         self.gestion.mkdir()
         self.root = self.gestion / "inbox"
         (self.root / ".lanzar").mkdir(parents=True)
-        (self.project / ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             f'gestion = "{self.gestion}"\nmerge_autoriza = ["po", "tecnica"]\n',
             encoding="utf-8")
         ruta = self.gestion / ".sesiones/aprobaciones.jsonl"

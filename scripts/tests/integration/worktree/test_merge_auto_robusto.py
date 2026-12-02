@@ -25,6 +25,7 @@ from integracion import salta_en_rapido  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import worktree_fixture  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 CANDADO_GLOBAL = True
 PR = 7
@@ -43,7 +44,7 @@ class Base(unittest.TestCase):
         self.gestion.mkdir()
         self.root = self.gestion / "inbox"
         (self.root / ".lanzar").mkdir(parents=True)
-        (self.project / ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             f'gestion = "{self.gestion}"\n'
             'gate = "python3 -m unittest discover -s scripts/tests"\n'
             'merge_autoriza = ["po", "tecnica"]\n', encoding="utf-8")
@@ -311,7 +312,7 @@ class FetchConReintentoTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             repo, remoto = self._repo(base)
-            (repo / ".scrum.toml").write_text(
+            config_local(repo).write_text(
                 f'gestion = "{base / "gestion"}"\n', encoding="utf-8")
             root = base / "gestion" / "inbox"
             (root / ".lanzar").mkdir(parents=True)

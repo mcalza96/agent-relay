@@ -7,7 +7,6 @@ import datetime as dt
 import json
 import os
 import sys
-import tomllib
 
 import observe.observe as observa
 import core.thresholds as umbrales
@@ -16,14 +15,12 @@ ARCHIVO = "indicadores.jsonl"
 
 
 def configuracion(gestion: str) -> dict:
-    for nombre in (".agent-relay/config.toml", ".scrum.toml", "scrum.toml"):
-        try:
-            with open(os.path.join(gestion, nombre), "rb") as f:
-                seccion = tomllib.load(f).get("mejora", {})
-            return seccion if isinstance(seccion, dict) else {}
-        except (OSError, tomllib.TOMLDecodeError):
-            continue
-    return {}
+    import core.config as config_nucleo
+    try:
+        seccion = config_nucleo.leer(gestion).get("mejora", {})
+    except ValueError:
+        return {}
+    return seccion if isinstance(seccion, dict) else {}
 
 
 def medir(gestion: str, proyecto: str | None = None, ahora: dt.datetime | None = None) -> dict:

@@ -8,6 +8,7 @@ from integracion import salta_en_rapido
 from worktree_fixture import lento  # noqa: E402
 
 import messaging.mailbox as inbox
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 CONTROL_SH = Path(__file__).resolve().parents[4] / 'adapters/opencode/control.sh'
 
@@ -27,7 +28,7 @@ class ControlTest(unittest.TestCase):
             project=base/'app'; project.mkdir()
             root=base/'hermano/inbox'
             root.mkdir(parents=True)
-            (project/'.scrum.toml').write_text(f'gestion = "{root.parent}"\n')
+            config_local(project).write_text(f'gestion = "{root.parent}"\n')
             inbox.send(str(root),'PO','PM-test','[encargo] MENSAJE_FIXTURE')
             # El fixture no consulta la DB operativa ni depende de sqlite3 instalado.
             fakebin=base/'bin'; fakebin.mkdir()

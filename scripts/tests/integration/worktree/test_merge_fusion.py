@@ -23,6 +23,7 @@ from worktree_fixture import lento  # noqa: E402
 import repo_base  # noqa: E402
 from worktree import close as dw_cierre  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 FIXTURA = HERE.parents[1] / "fixtures" / "eco_falso"
 
@@ -43,7 +44,7 @@ class MergeFusionEcoFalsoTest(unittest.TestCase):
         repo_base.clonar(project)
         repo_base.escribir_config(project, "[user]\n\temail = fixture@test\n\tname = Fixture\n")
         gate = f"sh {shlex.quote(str(FIXTURA / 'correr.sh'))} ."
-        (project / ".scrum.toml").write_text(
+        config_local(project).write_text(
             f'gestion = "{base / "gestion"}"\ngate = "{gate}"\njunit = "resultados.xml"\n',
             encoding="utf-8")
         # `ejemplo_falla.prueba` queda fuera: siempre falla y el gate sería rojo
@@ -83,10 +84,10 @@ class MergeFusionEcoFalsoTest(unittest.TestCase):
         gate = f"sh {shlex.quote(str(FIXTURA / 'correr.sh'))} ."
         self.gestion = base / "gestion"
         (self.gestion / ".sesiones").mkdir(parents=True)
-        (self.project / ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             f'gestion = "{self.gestion}"\ngate = "{gate}"\njunit = "resultados.xml"\n',
             encoding="utf-8")
-        _git(self.project, "add", ".scrum.toml")
+        _git(self.project, "add", ".agent-relay/local.toml")
         _git(self.project, "commit", "-qm", "gestion del test")
 
     def _pr_atrasada(self, *, fusion_rota=False, conflicto=False):

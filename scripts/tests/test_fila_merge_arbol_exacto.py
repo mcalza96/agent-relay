@@ -26,6 +26,7 @@ import repo_base  # noqa: E402
 from worktree import close as dw_cierre; from gate import merge_row as fila_merge  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 CANDADO_GLOBAL = True  # recorre scripts/: lo exige el protocolo de tests
 FIXTURA = HERE / "fixtures" / "eco_falso"
@@ -46,7 +47,7 @@ class FilaMergeArbolExactoTest(unittest.TestCase):
         repo_base.clonar(project)
         repo_base.escribir_config(project, "[user]\n\temail = fixture@test\n\tname = Fixture\n")
         gate = f"sh {shlex.quote(str(FIXTURA / 'correr.sh'))} ."
-        (project / ".scrum.toml").write_text(
+        config_local(project).write_text(
             f'gestion = "{base / "gestion"}"\ngate = "{gate}"\njunit = "resultados.xml"\n',
             encoding="utf-8")
         shutil.copy(FIXTURA / "ejemplo_ok.prueba", project)
@@ -79,9 +80,9 @@ class FilaMergeArbolExactoTest(unittest.TestCase):
         gate = f"sh {shlex.quote(str(FIXTURA / 'correr.sh'))} ."
         self.gestion = base / "gestion"
         (self.gestion / ".sesiones").mkdir(parents=True)
-        (self.project / ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             f'gestion = "{self.gestion}"\ngate = "{gate}"\njunit = "resultados.xml"\n', encoding="utf-8")
-        _git(self.project, "add", ".scrum.toml")
+        _git(self.project, "add", ".agent-relay/local.toml")
         _git(self.project, "commit", "-qm", "gestion del test")
         self.heads = {}
         self.prs = {}

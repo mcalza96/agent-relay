@@ -129,6 +129,14 @@ class AltaTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "sin fila"):
             status.reasignar(self.gestion, "NO-EXISTE", "PM-rust")
 
+    def test_marcar_sigue_escribiendo_tras_depende_y_reasignar(self):
+        """Regresión #987: la escritura por columna no debe tapar la de `marcar`."""
+        self.ticket("MAR-1")
+        status.alta(self.gestion, "MAR-1", "a diferir", "PM-x", depende="OTRO", hoy="2026-12-01")
+        status.reasignar(self.gestion, "MAR-1", "PM-y")
+        status.marcar(self.gestion, "MAR-1", "deferred", nota="lo hace el PO")
+        self.assertRegex(self.contenido(), r"\| MAR-1 a diferir \| PM-y \| OTRO \| deferred ")
+
     def test_dos_altas_concurrentes_no_pierden_filas(self):
         self.ticket("ALTA-C1")
         self.ticket("ALTA-C2")

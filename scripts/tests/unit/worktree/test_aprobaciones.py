@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from worktree import approvals as aprobaciones
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 CANDADO_GLOBAL = True
 HEAD = "a" * 40
@@ -19,7 +20,7 @@ class AprobacionesTest(unittest.TestCase):
         self.project = self.base / "app"
         self.project.mkdir()
         self.gestion = self.base / "gestion"
-        (self.project / ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             f'gestion = "{self.gestion}"\nmerge_autoriza = ["po", "tecnica"]\n')
 
     def tearDown(self):
@@ -53,7 +54,7 @@ class AprobacionesTest(unittest.TestCase):
                 aprobaciones.aprobar("inbox", 7, HEAD)
 
     def test_configuracion_ausente_requiere_po(self):
-        (self.project / ".scrum.toml").unlink()
+        config_local(self.project).unlink()
         self.assertEqual(aprobaciones.politica(str(self.project)), ["po"])
         with self.assertRaisesRegex(ValueError, "faltan aprobaciones po"):
             aprobaciones.exigir(str(self.project), "inbox", 7, HEAD)
@@ -80,7 +81,7 @@ class UiDeclaradaTest(unittest.TestCase):
         }))
 
     def _config(self, extra=""):
-        (self.project / ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             f'gestion = "{self.gestion}"\n'
             'merge_autoriza = ["po", "tecnica"]\n' + extra)
 

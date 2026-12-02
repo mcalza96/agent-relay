@@ -18,6 +18,7 @@ import unittest
 from unittest import mock
 
 import core.roles as roles  # noqa: E402 -- el bootstrap del gate ya pone scripts/ en sys.path
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 CANDADO_GLOBAL = True
 
@@ -96,9 +97,9 @@ class ResolucionTest(unittest.TestCase):
             # Árbol falso del proyecto en la raíz del temp, sin git real.
             (raiz_temp / "scripts").mkdir()
             (raiz_temp / "scripts" / "roles.py").write_text("")
-            (raiz_temp / ".scrum.toml").write_text(_config("intruso"))
+            config_local(raiz_temp).write_text(_config("intruso"))
             proyecto = raiz_temp / "proyecto"
-            (proyecto / ".agent-relay").mkdir(parents=True)
+            (proyecto / ".agent-relay").mkdir(parents=True, exist_ok=True)
             (proyecto / ".agent-relay" / "proyecto.toml").write_text(_config("propio"))
             (proyecto / "inbox").mkdir()
             with mock.patch.object(tempfile, "gettempdir", return_value=str(raiz_temp)):
@@ -115,11 +116,11 @@ class ResolucionTest(unittest.TestCase):
             (repo / ".git").mkdir(parents=True)  # doble de la raíz git
             dentro = repo / "scripts" / "tests"
             dentro.mkdir(parents=True)
-            (base_tmp / ".scrum.toml").write_text(_config("intruso"))
+            config_local(base_tmp).write_text(_config("intruso"))
             with mock.patch.object(tempfile, "gettempdir", return_value=str(neutral)):
                 sin_config = roles._raiz(str(dentro))
                 self.assertEqual(sin_config, str(dentro))
-                (repo / ".agent-relay").mkdir()
+                (repo / ".agent-relay").mkdir(exist_ok=True)
                 (repo / ".agent-relay" / "proyecto.toml").write_text(_config("del-repo"))
                 con_config = roles._raiz(str(dentro))
                 inyectado = roles._raiz(str(dentro), tope=str(repo))
@@ -139,7 +140,7 @@ class CandadoTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as falso_temp:
             intruso = Path(falso_temp) / "intruso"
             (intruso / "scripts").mkdir(parents=True)
-            (intruso / ".scrum.toml").write_text(_config("intruso"))
+            config_local(intruso).write_text(_config("intruso"))
             hijo = intruso / "hijo"
             hijo.mkdir()
             patron = re.escape(str(intruso))

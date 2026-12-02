@@ -24,6 +24,7 @@ from dist import install  # noqa: E402
 import core.projects as proyectos  # noqa: E402
 from core import paths as core_paths  # noqa: E402
 from worktree import state as nucleo  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 TEXTO = "skill instalada"
 
@@ -59,7 +60,7 @@ class LanzarProyectoNoSkillTest(unittest.TestCase):
         ruta.mkdir(parents=True, exist_ok=True)
         subprocess.run(["git", "init", "-q", "-b", "main", str(ruta)],
                        check=True, capture_output=True)
-        (ruta / ".scrum.toml").write_text(
+        config_local(ruta).write_text(
             f'gestion = "{self.gestion}"\n', encoding="utf-8")
 
     def _encolados(self) -> list:

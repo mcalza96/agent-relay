@@ -18,6 +18,7 @@ import messaging.mailbox as inbox  # noqa: E402
 from worktree import close as cierre  # noqa: E402
 from worktree import delivery as dw_entrega  # noqa: E402
 from gate import runner as dw_gate  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 class ColaBase(unittest.TestCase):
@@ -30,7 +31,7 @@ class ColaBase(unittest.TestCase):
         os.makedirs(self.gest)
         self.root = os.path.join(self.gest, "inbox")
         os.makedirs(self.root)
-        Path(self.project, ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             'gestion = "%s"\ngate = "python3 -m unittest discover -s tests"\n' % self.gest)
         self._despierta = mock.patch.object(gate_cola, "_despertar", lambda g: None)
         self._despierta.start()

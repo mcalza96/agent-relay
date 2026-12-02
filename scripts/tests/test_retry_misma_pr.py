@@ -24,6 +24,7 @@ from core import installation  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
 import worktree.pr_watch as pr_watch  # noqa: E402
 import launcher.launch as launch  # noqa: E402
 from worktree import open_pr as abrir_pr; from worktree import delivery as entrega; from worktree import engine_register as motor_registrar; from worktree import state as nucleo; from worktree import register as registro  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 CANDADO_GLOBAL = True
 TICKET = "T-1"
@@ -45,8 +46,8 @@ class Base(unittest.TestCase):
         (self.gestion / ".sesiones").mkdir(parents=True)
         self.project = raiz / "app"
         self.project.mkdir()
-        (self.project / ".scrum.toml").write_text(f'gestion = "{self.gestion}"\n')
-        (self.project / ".agent-relay").mkdir()
+        config_local(self.project).write_text(f'gestion = "{self.gestion}"\n')
+        (self.project / ".agent-relay").mkdir(exist_ok=True)
         (self.project / ".agent-relay" / "proyecto.toml").write_text("motor = true\n")
         self.gitdir = raiz / "gitdir"
         self.gitdir.mkdir()

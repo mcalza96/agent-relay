@@ -21,6 +21,7 @@ from worktree import close as dw_cierre; from worktree import state as dw_nucleo
 import repo_base  # noqa: E402
 import cli.dev_worktree as dw
 from dist import install  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 PEDIDO = "MAN-7--PM-falso--000001"
@@ -43,7 +44,7 @@ class RetiroCierreManualTest(unittest.TestCase):
             project,
             "[user]\n\temail = fixture@example.test\n\tname = Fixture\n"
             "[core]\n\thooksPath = /dev/null\n")
-        (project / ".scrum.toml").write_text('gestion = "/tmp/GESTION-plantilla"\n')
+        config_local(project).write_text('gestion = "/tmp/GESTION-plantilla"\n')
         (project / ".gitignore").write_text("node_modules/\n")
         install.install(project)
         repo_base.ejecutar(project, "add", ".")
@@ -62,13 +63,13 @@ class RetiroCierreManualTest(unittest.TestCase):
         self.root = self.base / "gestion" / "inbox"
         (self.root / ".lanzar").mkdir(parents=True)
         # Rutas del test en archivos versionados: se reescriben y commitean.
-        (self.project / ".scrum.toml").write_text(f'gestion = "{self.root.parent}"\n')
+        config_local(self.project).write_text(f'gestion = "{self.root.parent}"\n')
         gate = self.project / "scripts" / "verificar-commit.sh"
         gate.write_text(f'''#!/bin/sh
 printf "%s\\n" "$1" >> "{self.base}/gate.log"
 test ! -e "{self.base}/gate-red"
 ''')
-        self.git("add", ".scrum.toml", "scripts/verificar-commit.sh")
+        self.git("add", ".agent-relay/local.toml", "scripts/verificar-commit.sh")
         self.git("commit", "-qm", "rutas del test")
         # El buzón conoce el proyecto por otro pedido; el manual no deja rastro en el log.
         with (self.root / ".lanzar" / "log").open("a") as f:

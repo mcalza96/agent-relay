@@ -18,9 +18,9 @@ import { raizGestion } from "../lib/gestion.js";
 import { relayCmdPara } from "../lib/relay.js";
 
 export function crear(PROJECT) {
-// The mailbox is read from .scrum.toml on every use, never once at load: the service outlives a
+// The mailbox is read from the project config on every use, never once at load: the service outlives a
 // move of the mailbox, and on 2026-11-05 a path fixed at 11:55 kept writing to the old folder and
-// recreated it every minute after .scrum.toml changed at 12:54, while nobody watched the new one.
+// recreated it every minute after the config changed at 12:54, while nobody watched the new one.
 const root = () => join(raizGestion(PROJECT), "inbox");
 const SCRIPTS = dirname(fileURLToPath(new URL("../../scripts/relay.py", import.meta.url)));
 const RELAY = process.env.RELAY_PY || join(SCRIPTS, "relay.py");

@@ -201,7 +201,7 @@ def _datos_ticket(gestion: str, ticket: str) -> tuple[bool, set[str], str | None
 
     Sin archivos declarados = conjunto vacio (no se adivina). NO se infiere nada
     de la prosa: solo backticks con `/` dentro de `## Files`, más el que abre
-    un ítem (p. ej. `.scrum.toml`): un archivo de la raíz no tiene `/` (M-4268, M-4277).
+    un ítem (p. ej. `.gitignore`): un archivo de la raíz no tiene `/` (M-4268, M-4277).
     Sin `**Línea:**`, línea None: la PR es por pedido, no por defecto en la línea del PM.
     """
     rutas = sorted(glob.glob(os.path.join(gestion, "epic-*", "tickets", ticket + ".md")))

@@ -10,6 +10,7 @@ from unittest.mock import patch
 import core.roles as roles
 from worktree import approvals as aprobaciones
 from worktree import close as dw_cierre
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 HEAD = "a" * 40
 OTRO = "b" * 40
@@ -66,7 +67,7 @@ class PoTecnicoTest(unittest.TestCase):
         project = base / "app"
         project.mkdir()
         gestion = base / "gestion"
-        (project / ".scrum.toml").write_text(
+        config_local(project).write_text(
             f'gestion = "{gestion}"\nmerge_autoriza = ["po", "tecnica"]\n')
         return project, gestion
 
