@@ -15,6 +15,7 @@ import unittest
 from pathlib import Path
 
 from core import turn  # noqa: E402
+import core.session_archive as archivo_sesiones  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
@@ -46,6 +47,16 @@ class CliBaseline(unittest.TestCase):
         # La línea base se capturó sin sesión registrada: fija una identidad
         # ajena al registro real para que `--help` no dependa de la máquina.
         cls.entorno["AGENT_RELAY_SESION"] = "ses_sin_registro_baseline"
+        # CONFIG-RETIRO: la gestión ya no viene versionada (antes `.scrum.toml`
+        # apuntaba a la gestión real del dueño). La línea base mide el CLI con
+        # el registro activo, así que el test trae su propia gestión con una
+        # sesión ajena registrada: la de la baseline queda sin registro, igual que antes.
+        gestion = Path(cls.temp.name) / "gestion"
+        registro = Path(archivo_sesiones.ruta_registro(str(gestion)))
+        registro.parent.mkdir(parents=True)
+        registro.write_text(json.dumps({"sesion": "ses_ajena_baseline", "buzon": "PM-x",
+                                        "hash": "0" * 64}) + "\n", encoding="utf-8")
+        cls.entorno["SCRUM_GESTION"] = str(gestion)
 
     @classmethod
     def tearDownClass(cls):
