@@ -281,6 +281,29 @@ def campos(entry: dict, decision: dict) -> dict:
     return {"linea": entry["linea"]} if entry.get("linea") else {}
 
 
+def linea_del_pedido(root: str, request_id: str) -> str | None:
+    """Fuente única de la línea del pedido: recibo con fallback al lanzamiento.
+
+    El recibo manda (el lote lo escribe al entregar vía `campos`); el
+    lanzamiento solo cubre el hueco cuando el recibo aún no trae línea
+    (MERGE-LOTE-LINEA #994: el recibo trae `lote-X` y el lanzamiento no).
+    Sin línea en ninguno, None. Nunca lanza: recibo ilegible o pedido sin
+    lanzamiento verificable es «sin línea», no un error.
+    """
+    import json
+    from worktree import state as _estado
+    try:
+        datos = json.loads(_estado.receipt(root, request_id).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        datos = {}
+    if isinstance(datos, dict) and datos.get("linea"):
+        return datos["linea"]
+    try:
+        return _estado._entry(root, request_id).get("linea")
+    except (OSError, ValueError):
+        return None
+
+
 def preparar(root: str, entry: dict, decision: dict) -> str | None:
     """Abre la línea-lote si falta y devuelve su nombre (la abre quien decide)."""
     if decision["destino"] != "lote":
