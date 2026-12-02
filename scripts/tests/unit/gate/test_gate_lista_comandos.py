@@ -204,7 +204,11 @@ class RojoJunitListaTest(unittest.TestCase):
     def test_rojo_con_lista_vacia_es_error_config(self):
         with patch.object(adaptador_rojo, "_junit_de_config", return_value=[]), \
              patch.object(adaptador_rojo.sys.stderr, "write"):
-            self.assertEqual(adaptador_rojo._rojo(["scripts/tests/test_x.py"]), 2)
+            try:
+                codigo = adaptador_rojo._rojo(["scripts/tests/test_x.py"])
+            except TypeError as e:
+                self.fail(f"sin soporte de junit-lista en _rojo (RUST-02): {e}")
+            self.assertEqual(codigo, 2)
 
 
 if __name__ == "__main__":
