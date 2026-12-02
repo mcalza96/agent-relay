@@ -1,0 +1,11 @@
+{
+ "Lanzado": {
+  "actor": "pm",
+  "base": "ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12",
+  "campo_raro": 1,
+  "en": "2026-12-02T12:00:00Z",
+  "intento": "I-1",
+  "pedido": "CANDADOS-REGISTRO-MAIN--PM-calidad--20261201090914-81340",
+  "rama": "dev/candados"
+ }
+}
