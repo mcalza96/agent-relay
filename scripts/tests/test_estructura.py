@@ -75,6 +75,7 @@ INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    ("worktree", "prefirma"),  # PREFIRMA-MECANICA: módulo nuevo
                    ("worktree", "early_rules"),  # REGLAS-EN-ENTREGAR: módulo nuevo (inglés)
                    ("core", "turn"), ("core", "installation"),
+                   ("core", "rust_puente"),  # RUST-00: puente temporal Python↔Rust; se retira al cerrar la migración (PLAN §6.0)
                    ("core", "sweep_primitives"),  # CORTE-CAPAS-FONDO R3: primitivas sin estado
                    ("core", "session_archive"),  # R3: archivero de capa 0
                    # ESTRUCTURA-ENTRADA-UNICA: los tres módulos que quedaban en
