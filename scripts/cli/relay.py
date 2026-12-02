@@ -12,11 +12,7 @@ import json
 import os
 import re
 import sys
-import tomllib
 from pathlib import Path
-
-from core import config as config_nucleo
-from core import hash_tree
 
 MIN_PYTHON = (3, 10)
 # Comandos con parser propio en este relay. El resto se delega por descubrimiento
@@ -29,7 +25,7 @@ PROPIOS = ("init", "ancla", "generar", "registrar", "quien",
 # `.agent-relay/` se GENERA desde lo versionado: config vigente (contrato.leer)
 # y roles. Tres archivos versionados, sin datos privados y con hash reproducible.
 # Lo vivo (PMs, líneas, foco y decisiones) se consulta en la gestión, con `relay panel`.
-ARCHIVOS_GENERADOS = hash_tree.ARCHIVOS_GENERADOS
+# (Asignación bajo la puerta: `core.config` importa `tomllib`, 3.11+.)
 SKILL_MIN = "0.10.0"          # versión mínima declarada en SKILL.md
 PASOS_LECTURA = (
     "1) carga la skill (versión mínima {min}), "
@@ -64,6 +60,9 @@ if _ERROR_PYTHON is not None:
     sys.exit(2)
 
 from core import paths as _paths  # noqa: E402 -- rutas del paquete movido
+from core import config as config_nucleo  # noqa: E402 -- bajo la puerta _revisa_python (D-RUST-3)
+from core import hash_tree  # noqa: E402 -- bajo la puerta _revisa_python (D-RUST-3)
+ARCHIVOS_GENERADOS = hash_tree.ARCHIVOS_GENERADOS  # noqa: E402 -- idem
 from core import records as lanzamientos  # noqa: E402 -- nombre canónico del buzón
 sys.path.insert(0, str(_paths.SCRIPTS))
 from dist.install import install as instalar
@@ -89,6 +88,7 @@ from core.consumer import invoca_consumidor, registrar_ruta_relay  # noqa: E402
         "raiz_pendientes"))
 # El bloque de pendientes y su composición con el ancla viven en board (capa 1).
 from board.pending import ancla_con_pendientes, pendientes_bloque  # noqa: E402
+import tomllib  # noqa: E402 -- 3.11+; bajo la puerta _revisa_python (D-RUST-3)
 
 
 @registrar_ruta_relay
