@@ -4,8 +4,6 @@ Una fase por comando (Python, nextest, clippy); el veredicto une los JUnit
 declarados (`junit = [...]`) y es rojo si alguna fase falla. Unitario con
 dobles sobre el núcleo: ni git ni procesos (el `git` y `_correr_en_temporal`
 son dobles; el JUnit lo escribe el doble en un temporal).
-
-Sin `sys.path` a nivel de módulo: la ruta se resuelve al llamar.
 """
 import io
 import tempfile
@@ -14,18 +12,12 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import patch
 
+from gate import runner as gate  # noqa: E402
+
 BASE = "b" * 40
 HEAD = "a" * 40
 FASE_PY = "fase-py"
 FASE_RS = "fase-rs"
-
-
-def _rutas():
-    """Resuelve `scripts/` en la ruta al llamar, nunca al importar el módulo."""
-    import sys
-    ruta = str(Path(__file__).resolve().parents[2])
-    if ruta not in sys.path:
-        sys.path.insert(0, ruta)
 
 
 def _junit(tests, fallidos=0, errores=0, nombres=()):
@@ -46,8 +38,6 @@ class GateListaComandosTest(unittest.TestCase):
     """El veredicto de la lista sale de los JUnit unidos, no de uno solo."""
 
     def setUp(self):
-        _rutas()
-        from gate import runner as gate
         self.gate = gate
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
