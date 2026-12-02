@@ -23,7 +23,11 @@ from pathlib import Path
 RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 VENTANA_DURACIONES = 5
-TOPE_WORKER_S = 300
+# TOPE-WORKER (2026-12-02): con 300 s, la suite completa (260-330 s por worker en
+# carga) mataba al worker 0 como «colgado» sin JUnit, y todo merge quedaba
+# «sin resultados» (G-2557/2559/2560). El cuelgue real lo corta el tope del gate
+# (`gate_tope_s`, 900 s); este queda justo debajo para nombrar al worker.
+TOPE_WORKER_S = 840
 DURACIONES_NOMBRE = "duraciones-tests.jsonl"
 UMBRAL_DIVIDIR_S = 4.0  # 3b: una unidad pesada se ofrece por clase
 _MARCA_PARALELO = "dw-paralelo-activo"
