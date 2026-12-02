@@ -672,8 +672,7 @@ def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str,
 
     Un solo camino: `_merge_pr` prueba la fusión F y empuja ese F a main."""
     entradas = [(_entry(root, i), json.loads(receipt(root, i).read_text())) for i in pedidos]
-    if (any("preview" not in data for _, data in entradas) and not merge_auto
-            and _ui_de_pr(root, pr) is not False):
+    if any("preview" not in data for _, data in entradas) and not merge_auto and _ui_de_pr(root, pr) is not False:
         raise ValueError(f"registra el preview de la línea (registrar-preview --linea {name}) antes del merge")
     for _, data in entradas:
         _exigir_rojo_registrado(data, pr)
