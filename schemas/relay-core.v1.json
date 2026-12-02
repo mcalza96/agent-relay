@@ -1,38 +1,4 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "RelayCoreV1",
-  "description": "Raiz del esquema versionado `schemas/relay-core.v1.json`.\n\nExiste solo para fijar el contrato con lo no-Rust (plugin buzon-relay en\nTS, guard de opencode): junta los tipos que se leen de disco en un solo\ndocumento y el test `esquema` falla si el generado difiere del publicado.",
-  "type": "object",
-  "properties": {
-    "capacidad": {
-      "description": "Fija `Capacidad` y su `Alcance`.",
-      "$ref": "#/$defs/Capacidad"
-    },
-    "estado": {
-      "description": "Fija `Estado`, a donde traduce `desde_legacy`.",
-      "$ref": "#/$defs/Estado"
-    },
-    "evento": {
-      "description": "Ejemplo de hecho: fija `Evento` y todo lo que alcanza.",
-      "$ref": "#/$defs/Evento"
-    },
-    "pedido": {
-      "description": "Ejemplo de pedido: fija `Pedido` y todo lo que alcanza.",
-      "$ref": "#/$defs/Pedido"
-    },
-    "raiz": {
-      "description": "Fija `RaizProyecto`.",
-      "$ref": "#/$defs/RaizProyecto"
-    }
-  },
-  "additionalProperties": false,
-  "required": [
-    "pedido",
-    "evento",
-    "estado",
-    "capacidad",
-    "raiz"
-  ],
   "$defs": {
     "Actor": {
       "description": "Quien emite el hecho: un rol o la sesion que ejecuta.",
@@ -42,30 +8,30 @@
       "description": "Hasta donde alcanza la capacidad: un pedido o un buzon.",
       "oneOf": [
         {
+          "additionalProperties": false,
           "description": "Vale solo dentro de este pedido.",
-          "type": "object",
           "properties": {
             "Pedido": {
               "$ref": "#/$defs/PedidoId"
             }
           },
-          "additionalProperties": false,
           "required": [
             "Pedido"
-          ]
+          ],
+          "type": "object"
         },
         {
+          "additionalProperties": false,
           "description": "Vale solo sobre este buzon.",
-          "type": "object",
           "properties": {
             "Buzon": {
               "$ref": "#/$defs/Buzon"
             }
           },
-          "additionalProperties": false,
           "required": [
             "Buzon"
-          ]
+          ],
+          "type": "object"
         }
       ]
     },
@@ -76,8 +42,8 @@
       "type": "string"
     },
     "Capacidad": {
+      "additionalProperties": false,
       "description": "Prueba de identidad emitida al lanzar. Los campos son privados: nadie la\narma a mano fuera de este crate.",
-      "type": "object",
       "properties": {
         "alcance": {
           "$ref": "#/$defs/Alcance"
@@ -89,50 +55,49 @@
           "$ref": "#/$defs/SesionId"
         }
       },
-      "additionalProperties": false,
       "required": [
         "rol",
         "alcance",
         "sesion"
-      ]
+      ],
+      "type": "object"
     },
     "Estado": {
       "description": "Estado estable del pedido. Solo el motor transiciona entre ellos.",
       "oneOf": [
         {
+          "const": "Alta",
           "description": "Pedido creado, aun no entra a la cola.",
-          "type": "string",
-          "const": "Alta"
+          "type": "string"
         },
         {
+          "const": "Encolado",
           "description": "En la cola, esperando cupo.",
-          "type": "string",
-          "const": "Encolado"
+          "type": "string"
         },
         {
+          "const": "Trabajando",
           "description": "Con sesion corriendo.",
-          "type": "string",
-          "const": "Trabajando"
+          "type": "string"
         },
         {
+          "const": "Entregado",
           "description": "El intento entrego un `head`, esperando veredicto del gate.",
-          "type": "string",
-          "const": "Entregado"
+          "type": "string"
         },
         {
+          "const": "EnRevision",
           "description": "Gate verde: esperando revision del PM.",
-          "type": "string",
-          "const": "EnRevision"
+          "type": "string"
         },
         {
+          "additionalProperties": false,
           "description": "PR abierta con `head` exacto; la firma anterior ya cayo si cambio.",
-          "type": "object",
           "properties": {
             "PrAbierta": {
-              "type": "object",
+              "additionalProperties": false,
               "properties": {
                 "head": {
-                  "description": "Sin datos cuando viene de un recibo legado (RUST-21 enriquece).",
                   "anyOf": [
                     {
                       "$ref": "#/$defs/Sha"
@@ -140,10 +105,10 @@
                     {
                       "type": "null"
                     }
-                  ]
+                  ],
+                  "description": "Sin datos cuando viene de un recibo legado (RUST-21 enriquece)."
                 },
                 "pr": {
-                  "description": "Sin datos cuando viene de un recibo legado (RUST-21 enriquece).",
                   "anyOf": [
                     {
                       "$ref": "#/$defs/NumeroPr"
@@ -151,26 +116,26 @@
                     {
                       "type": "null"
                     }
-                  ]
+                  ],
+                  "description": "Sin datos cuando viene de un recibo legado (RUST-21 enriquece)."
                 }
               },
-              "additionalProperties": false
+              "type": "object"
             }
           },
-          "additionalProperties": false,
           "required": [
             "PrAbierta"
-          ]
+          ],
+          "type": "object"
         },
         {
+          "additionalProperties": false,
           "description": "Firmada para un `head` exacto (I3).",
-          "type": "object",
           "properties": {
             "Firmada": {
-              "type": "object",
+              "additionalProperties": false,
               "properties": {
                 "head": {
-                  "description": "Sin datos cuando viene de un recibo legado (RUST-21 enriquece).",
                   "anyOf": [
                     {
                       "$ref": "#/$defs/Sha"
@@ -178,51 +143,52 @@
                     {
                       "type": "null"
                     }
-                  ]
+                  ],
+                  "description": "Sin datos cuando viene de un recibo legado (RUST-21 enriquece)."
                 }
               },
-              "additionalProperties": false
+              "type": "object"
             }
           },
-          "additionalProperties": false,
           "required": [
             "Firmada"
-          ]
+          ],
+          "type": "object"
         },
         {
+          "const": "EnColaMerge",
           "description": "Esperando turno de merge con una corrida vigente o un motivo (I4).",
-          "type": "string",
-          "const": "EnColaMerge"
+          "type": "string"
         },
         {
+          "const": "Mergeado",
           "description": "Fusionada a main.",
-          "type": "string",
-          "const": "Mergeado"
+          "type": "string"
         },
         {
+          "const": "Cerrado",
           "description": "Cierre idempotente: sin worktree, rama ni candado (I2).",
-          "type": "string",
-          "const": "Cerrado"
+          "type": "string"
         },
         {
+          "const": "Detenido",
           "description": "Detenido a pedido, reanuda con un intento nuevo.",
-          "type": "string",
-          "const": "Detenido"
+          "type": "string"
         },
         {
+          "const": "Caido",
           "description": "El intento murio o expiro sin entregar.",
-          "type": "string",
-          "const": "Caido"
+          "type": "string"
         },
         {
+          "const": "Devuelto",
           "description": "Devuelto para reintentar o reubicar.",
-          "type": "string",
-          "const": "Devuelto"
+          "type": "string"
         },
         {
+          "const": "Descartado",
           "description": "Fuera del flujo, terminal.",
-          "type": "string",
-          "const": "Descartado"
+          "type": "string"
         }
       ]
     },
@@ -230,11 +196,11 @@
       "description": "Un hecho del pedido. Cada variante lleva su actor y su momento.",
       "oneOf": [
         {
+          "additionalProperties": false,
           "description": "El pedido entra a la cola con su primer intento y su base.",
-          "type": "object",
           "properties": {
             "Lanzado": {
-              "type": "object",
+              "additionalProperties": false,
               "properties": {
                 "actor": {
                   "$ref": "#/$defs/Actor"
@@ -255,7 +221,6 @@
                   "type": "string"
                 }
               },
-              "additionalProperties": false,
               "required": [
                 "pedido",
                 "intento",
@@ -263,20 +228,21 @@
                 "rama",
                 "actor",
                 "en"
-              ]
+              ],
+              "type": "object"
             }
           },
-          "additionalProperties": false,
           "required": [
             "Lanzado"
-          ]
+          ],
+          "type": "object"
         },
         {
+          "additionalProperties": false,
           "description": "La sesion del intento arranca a trabajar.",
-          "type": "object",
           "properties": {
             "Arrancado": {
-              "type": "object",
+              "additionalProperties": false,
               "properties": {
                 "actor": {
                   "$ref": "#/$defs/Actor"
@@ -294,27 +260,27 @@
                   "$ref": "#/$defs/SesionId"
                 }
               },
-              "additionalProperties": false,
               "required": [
                 "pedido",
                 "intento",
                 "sesion",
                 "actor",
                 "en"
-              ]
+              ],
+              "type": "object"
             }
           },
-          "additionalProperties": false,
           "required": [
             "Arrancado"
-          ]
+          ],
+          "type": "object"
         },
         {
+          "additionalProperties": false,
           "description": "El intento entrego un `head` para el gate de entrega.",
-          "type": "object",
           "properties": {
             "Entregado": {
-              "type": "object",
+              "additionalProperties": false,
               "properties": {
                 "actor": {
                   "$ref": "#/$defs/Actor"
@@ -332,27 +298,27 @@
                   "$ref": "#/$defs/PedidoId"
                 }
               },
-              "additionalProperties": false,
               "required": [
                 "pedido",
                 "intento",
                 "head",
                 "actor",
                 "en"
-              ]
+              ],
+              "type": "object"
             }
           },
-          "additionalProperties": false,
           "required": [
             "Entregado"
-          ]
+          ],
+          "type": "object"
         },
         {
+          "additionalProperties": false,
           "description": "Gate verde sobre lo entregado: pasa a revision del PM.",
-          "type": "object",
           "properties": {
             "ARevision": {
-              "type": "object",
+              "additionalProperties": false,
               "properties": {
                 "actor": {
                   "$ref": "#/$defs/Actor"
@@ -367,26 +333,26 @@
                   "$ref": "#/$defs/PedidoId"
                 }
               },
-              "additionalProperties": false,
               "required": [
                 "pedido",
                 "arbol",
                 "actor",
                 "en"
-              ]
+              ],
+              "type": "object"
             }
           },
-          "additionalProperties": false,
           "required": [
             "ARevision"
-          ]
+          ],
+          "type": "object"
         },
         {
+          "additionalProperties": false,
           "description": "Revision que abre (o actualiza) la PR con su `head`.",
-          "type": "object",
           "properties": {
             "PrAbierta": {
-              "type": "object",
+              "additionalProperties": false,
               "properties": {
                 "actor": {
                   "$ref": "#/$defs/Actor"
@@ -404,27 +370,27 @@
                   "$ref": "#/$defs/NumeroPr"
                 }
               },
-              "additionalProperties": false,
               "required": [
                 "pedido",
                 "pr",
                 "head",
                 "actor",
                 "en"
-              ]
+              ],
+              "type": "object"
             }
           },
-          "additionalProperties": false,
           "required": [
             "PrAbierta"
-          ]
+          ],
+          "type": "object"
         },
         {
+          "additionalProperties": false,
           "description": "Firma ligada al `head` exacto (I3).",
-          "type": "object",
           "properties": {
             "Firmada": {
-              "type": "object",
+              "additionalProperties": false,
               "properties": {
                 "actor": {
                   "$ref": "#/$defs/Actor"
@@ -439,26 +405,26 @@
                   "$ref": "#/$defs/PedidoId"
                 }
               },
-              "additionalProperties": false,
               "required": [
                 "pedido",
                 "head",
                 "actor",
                 "en"
-              ]
+              ],
+              "type": "object"
             }
           },
-          "additionalProperties": false,
           "required": [
             "Firmada"
-          ]
+          ],
+          "type": "object"
         },
         {
+          "additionalProperties": false,
           "description": "Entra a la cola de merge.",
-          "type": "object",
           "properties": {
             "EncoladaMerge": {
-              "type": "object",
+              "additionalProperties": false,
               "properties": {
                 "actor": {
                   "$ref": "#/$defs/Actor"
@@ -470,25 +436,25 @@
                   "$ref": "#/$defs/PedidoId"
                 }
               },
-              "additionalProperties": false,
               "required": [
                 "pedido",
                 "actor",
                 "en"
-              ]
+              ],
+              "type": "object"
             }
           },
-          "additionalProperties": false,
           "required": [
             "EncoladaMerge"
-          ]
+          ],
+          "type": "object"
         },
         {
+          "additionalProperties": false,
           "description": "Fusionada a main.",
-          "type": "object",
           "properties": {
             "Mergeada": {
-              "type": "object",
+              "additionalProperties": false,
               "properties": {
                 "actor": {
                   "$ref": "#/$defs/Actor"
@@ -500,25 +466,25 @@
                   "$ref": "#/$defs/PedidoId"
                 }
               },
-              "additionalProperties": false,
               "required": [
                 "pedido",
                 "actor",
                 "en"
-              ]
+              ],
+              "type": "object"
             }
           },
-          "additionalProperties": false,
           "required": [
             "Mergeada"
-          ]
+          ],
+          "type": "object"
         },
         {
+          "additionalProperties": false,
           "description": "Cierre idempotente (I2).",
-          "type": "object",
           "properties": {
             "Cerrado": {
-              "type": "object",
+              "additionalProperties": false,
               "properties": {
                 "actor": {
                   "$ref": "#/$defs/Actor"
@@ -530,25 +496,25 @@
                   "$ref": "#/$defs/PedidoId"
                 }
               },
-              "additionalProperties": false,
               "required": [
                 "pedido",
                 "actor",
                 "en"
-              ]
+              ],
+              "type": "object"
             }
           },
-          "additionalProperties": false,
           "required": [
             "Cerrado"
-          ]
+          ],
+          "type": "object"
         },
         {
+          "additionalProperties": false,
           "description": "Detenido a pedido, con motivo.",
-          "type": "object",
           "properties": {
             "Detenido": {
-              "type": "object",
+              "additionalProperties": false,
               "properties": {
                 "actor": {
                   "$ref": "#/$defs/Actor"
@@ -563,26 +529,26 @@
                   "$ref": "#/$defs/PedidoId"
                 }
               },
-              "additionalProperties": false,
               "required": [
                 "pedido",
                 "motivo",
                 "actor",
                 "en"
-              ]
+              ],
+              "type": "object"
             }
           },
-          "additionalProperties": false,
           "required": [
             "Detenido"
-          ]
+          ],
+          "type": "object"
         },
         {
+          "additionalProperties": false,
           "description": "El intento cayo sin entregar, con motivo.",
-          "type": "object",
           "properties": {
             "Caido": {
-              "type": "object",
+              "additionalProperties": false,
               "properties": {
                 "actor": {
                   "$ref": "#/$defs/Actor"
@@ -600,27 +566,27 @@
                   "$ref": "#/$defs/PedidoId"
                 }
               },
-              "additionalProperties": false,
               "required": [
                 "pedido",
                 "intento",
                 "motivo",
                 "actor",
                 "en"
-              ]
+              ],
+              "type": "object"
             }
           },
-          "additionalProperties": false,
           "required": [
             "Caido"
-          ]
+          ],
+          "type": "object"
         },
         {
+          "additionalProperties": false,
           "description": "Devuelto para reintentar o reubicar, con motivo.",
-          "type": "object",
           "properties": {
             "Devuelto": {
-              "type": "object",
+              "additionalProperties": false,
               "properties": {
                 "actor": {
                   "$ref": "#/$defs/Actor"
@@ -635,26 +601,26 @@
                   "$ref": "#/$defs/PedidoId"
                 }
               },
-              "additionalProperties": false,
               "required": [
                 "pedido",
                 "motivo",
                 "actor",
                 "en"
-              ]
+              ],
+              "type": "object"
             }
           },
-          "additionalProperties": false,
           "required": [
             "Devuelto"
-          ]
+          ],
+          "type": "object"
         },
         {
+          "additionalProperties": false,
           "description": "Fuera del flujo, con motivo.",
-          "type": "object",
           "properties": {
             "Descartado": {
-              "type": "object",
+              "additionalProperties": false,
               "properties": {
                 "actor": {
                   "$ref": "#/$defs/Actor"
@@ -669,26 +635,26 @@
                   "$ref": "#/$defs/PedidoId"
                 }
               },
-              "additionalProperties": false,
               "required": [
                 "pedido",
                 "motivo",
                 "actor",
                 "en"
-              ]
+              ],
+              "type": "object"
             }
           },
-          "additionalProperties": false,
           "required": [
             "Descartado"
-          ]
+          ],
+          "type": "object"
         },
         {
+          "additionalProperties": false,
           "description": "Reintento: intento nuevo con su propia base al nacer.",
-          "type": "object",
           "properties": {
             "Reintentado": {
-              "type": "object",
+              "additionalProperties": false,
               "properties": {
                 "actor": {
                   "$ref": "#/$defs/Actor"
@@ -706,20 +672,20 @@
                   "$ref": "#/$defs/PedidoId"
                 }
               },
-              "additionalProperties": false,
               "required": [
                 "pedido",
                 "intento",
                 "base",
                 "actor",
                 "en"
-              ]
+              ],
+              "type": "object"
             }
           },
-          "additionalProperties": false,
           "required": [
             "Reintentado"
-          ]
+          ],
+          "type": "object"
         }
       ]
     },
@@ -728,48 +694,60 @@
       "type": "string"
     },
     "Intento": {
-      "description": "Un intento dentro del pedido: fija su base al nacer y no la suelta.",
-      "type": "object",
+      "additionalProperties": false,
+      "description": "Un intento dentro del pedido: fija su base al nacer y no la suelta.\nLa sesion se ata al arrancar (`Arrancado`): un intento anunciado aun no\ntiene sesion viva (`None`), y `aplicar` la fija una sola vez.",
       "properties": {
         "base": {
-          "description": "`origin/main` al nacer el intento, nunca la punta heredada (I1).",
-          "$ref": "#/$defs/Sha"
+          "$ref": "#/$defs/Sha",
+          "description": "`origin/main` al nacer el intento, nunca la punta heredada (I1)."
         },
         "id": {
           "$ref": "#/$defs/IntentoId"
         },
         "sesion": {
-          "$ref": "#/$defs/SesionId"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SesionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Sesion que ejecuta; `None` hasta que arranca de verdad."
         }
       },
-      "additionalProperties": false,
       "required": [
         "id",
-        "base",
-        "sesion"
-      ]
+        "base"
+      ],
+      "type": "object"
     },
     "IntentoId": {
       "type": "string"
     },
     "NumeroPr": {
       "description": "Numero de PR en el forjador: `u64` con cero prohibido.",
-      "type": "integer",
       "format": "uint64",
-      "minimum": 0
+      "minimum": 0,
+      "type": "integer"
     },
     "Pedido": {
-      "description": "El pedido: un ticket, una rama y a lo sumo una PR durante toda su vida.",
-      "type": "object",
+      "additionalProperties": false,
+      "description": "El pedido: un ticket, una rama y a lo sumo una PR durante toda su vida.\nEl `estado` lo mueve solo `aplicar` (RUST-11); nace en `Alta`.",
       "properties": {
+        "estado": {
+          "$ref": "#/$defs/Estado",
+          "default": "Alta",
+          "description": "Estado estable actual; falta en recibos viejos y vale `Alta`."
+        },
         "id": {
           "$ref": "#/$defs/PedidoId"
         },
         "intentos": {
-          "type": "array",
           "items": {
             "$ref": "#/$defs/Intento"
-          }
+          },
+          "type": "array"
         },
         "pr": {
           "anyOf": [
@@ -788,13 +766,13 @@
           "$ref": "#/$defs/Ticket"
         }
       },
-      "additionalProperties": false,
       "required": [
         "id",
         "ticket",
         "rama",
         "intentos"
-      ]
+      ],
+      "type": "object"
     },
     "PedidoId": {
       "type": "string"
@@ -816,5 +794,39 @@
     "Ticket": {
       "type": "string"
     }
-  }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Raiz del esquema versionado `schemas/relay-core.v1.json`.\n\nExiste solo para fijar el contrato con lo no-Rust (plugin buzon-relay en\nTS, guard de opencode): junta los tipos que se leen de disco en un solo\ndocumento y el test `esquema` falla si el generado difiere del publicado.",
+  "properties": {
+    "capacidad": {
+      "$ref": "#/$defs/Capacidad",
+      "description": "Fija `Capacidad` y su `Alcance`."
+    },
+    "estado": {
+      "$ref": "#/$defs/Estado",
+      "description": "Fija `Estado`, a donde traduce `desde_legacy`."
+    },
+    "evento": {
+      "$ref": "#/$defs/Evento",
+      "description": "Ejemplo de hecho: fija `Evento` y todo lo que alcanza."
+    },
+    "pedido": {
+      "$ref": "#/$defs/Pedido",
+      "description": "Ejemplo de pedido: fija `Pedido` y todo lo que alcanza."
+    },
+    "raiz": {
+      "$ref": "#/$defs/RaizProyecto",
+      "description": "Fija `RaizProyecto`."
+    }
+  },
+  "required": [
+    "pedido",
+    "evento",
+    "estado",
+    "capacidad",
+    "raiz"
+  ],
+  "title": "RelayCoreV1",
+  "type": "object"
 }

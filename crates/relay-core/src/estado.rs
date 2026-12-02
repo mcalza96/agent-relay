@@ -51,18 +51,22 @@ pub enum Estado {
 }
 
 /// Un intento dentro del pedido: fija su base al nacer y no la suelta.
+/// La sesion se ata al arrancar (`Arrancado`): un intento anunciado aun no
+/// tiene sesion viva (`None`), y `aplicar` la fija una sola vez.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Intento {
     id: IntentoId,
     /// `origin/main` al nacer el intento, nunca la punta heredada (I1).
     base: Sha,
-    sesion: SesionId,
+    /// Sesion que ejecuta; `None` hasta que arranca de verdad.
+    sesion: Option<SesionId>,
 }
 
 impl Intento {
     /// Nace con su base fijada; no hay forma de cambiarla despues.
-    pub fn nuevo(id: IntentoId, base: Sha, sesion: SesionId) -> Self {
+    /// La sesion llega al arrancar (`None` = anunciado, sin sesion viva).
+    pub fn nuevo(id: IntentoId, base: Sha, sesion: Option<SesionId>) -> Self {
         Self { id, base, sesion }
     }
 
@@ -78,14 +82,20 @@ impl Intento {
         &self.base
     }
 
-    /// Sesion duenya del intento.
+    /// Sesion duenya del intento, si ya arranco.
     #[must_use]
-    pub fn sesion(&self) -> &SesionId {
-        &self.sesion
+    pub fn sesion(&self) -> Option<&SesionId> {
+        self.sesion.as_ref()
+    }
+
+    /// Ata la sesion al arrancar; solo la llama `aplicar` (RUST-11).
+    pub(crate) fn fijar_sesion(&mut self, sesion: SesionId) {
+        self.sesion = Some(sesion);
     }
 }
 
 /// El pedido: un ticket, una rama y a lo sumo una PR durante toda su vida.
+/// El `estado` lo mueve solo `aplicar` (RUST-11); nace en `Alta`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Pedido {
@@ -94,6 +104,78 @@ pub struct Pedido {
     rama: String,
     pr: Option<NumeroPr>,
     intentos: Vec<Intento>,
+    /// Estado estable actual; falta en recibos viejos y vale `Alta`.
+    #[serde(default = "estado_inicial")]
+    estado: Estado,
+}
+
+/// Estado con el que nace todo pedido (y el que asume un recibo sin estado).
+fn estado_inicial() -> Estado {
+    Estado::Alta
+}
+
+/// La fase del pedido sin sus datos: discrimina a donde mira la tabla de
+/// avisos sin arrastrar `pr` ni `head`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Fase {
+    Alta,
+    Encolado,
+    Trabajando,
+    Entregado,
+    EnRevision,
+    PrAbierta,
+    Firmada,
+    EnColaMerge,
+    Mergeado,
+    Cerrado,
+    Detenido,
+    Caido,
+    Devuelto,
+    Descartado,
+}
+
+impl Estado {
+    /// Nombre corto y estable: errores, claves de aviso y semillas.
+    #[must_use]
+    pub fn nombre(&self) -> &'static str {
+        match self {
+            Self::Alta => "Alta",
+            Self::Encolado => "Encolado",
+            Self::Trabajando => "Trabajando",
+            Self::Entregado => "Entregado",
+            Self::EnRevision => "EnRevision",
+            Self::PrAbierta { .. } => "PrAbierta",
+            Self::Firmada { .. } => "Firmada",
+            Self::EnColaMerge => "EnColaMerge",
+            Self::Mergeado => "Mergeado",
+            Self::Cerrado => "Cerrado",
+            Self::Detenido => "Detenido",
+            Self::Caido => "Caido",
+            Self::Devuelto => "Devuelto",
+            Self::Descartado => "Descartado",
+        }
+    }
+
+    /// La fase sin datos.
+    #[must_use]
+    pub fn fase(&self) -> Fase {
+        match self {
+            Self::Alta => Fase::Alta,
+            Self::Encolado => Fase::Encolado,
+            Self::Trabajando => Fase::Trabajando,
+            Self::Entregado => Fase::Entregado,
+            Self::EnRevision => Fase::EnRevision,
+            Self::PrAbierta { .. } => Fase::PrAbierta,
+            Self::Firmada { .. } => Fase::Firmada,
+            Self::EnColaMerge => Fase::EnColaMerge,
+            Self::Mergeado => Fase::Mergeado,
+            Self::Cerrado => Fase::Cerrado,
+            Self::Detenido => Fase::Detenido,
+            Self::Caido => Fase::Caido,
+            Self::Devuelto => Fase::Devuelto,
+            Self::Descartado => Fase::Descartado,
+        }
+    }
 }
 
 impl Pedido {
@@ -105,6 +187,7 @@ impl Pedido {
             rama,
             pr: None,
             intentos: Vec::new(),
+            estado: estado_inicial(),
         }
     }
 
@@ -147,5 +230,21 @@ impl Pedido {
     #[must_use]
     pub fn intentos(&self) -> &[Intento] {
         &self.intentos
+    }
+
+    /// Estado estable actual; solo `aplicar` (RUST-11) lo mueve.
+    #[must_use]
+    pub fn estado(&self) -> &Estado {
+        &self.estado
+    }
+
+    /// Mueve el estado; solo la llama `aplicar` (mismo crate).
+    pub(crate) fn fijar_estado(&mut self, estado: Estado) {
+        self.estado = estado;
+    }
+
+    /// Intento mutable por id; solo lo usa `aplicar` para atar la sesion.
+    pub(crate) fn intento_mut(&mut self, id: &crate::ids::IntentoId) -> Option<&mut Intento> {
+        self.intentos.iter_mut().find(|i| i.id() == id)
     }
 }
