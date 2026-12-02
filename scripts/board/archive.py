@@ -28,7 +28,7 @@ salvo la ventana de duraciones, que se descarta por decisión del dueño.
   the same ticket criterion or age out after BLOCKED_DAYS. The single reader (`dw.nucleo.recibos`)
   also sees the archive, and removing the log line keeps an archived request out of the cupo when
   the harness port is down. Move, never delete.
-- `inbox/.lanzar/log`: lines with a terminal certificate (a FINAL `.delivery`, live or
+- el `log` de la cola (lanzamientos): lines with a terminal certificate (a FINAL `.delivery`, live or
   archived, or `<id>.json.discarded`) and a stamp older than LANZAR_LOG_HORAS go to
   `archivo/log-AAAA-MM`, by the month of their stamp, with a verified backup first
   (`archivo/log-respaldo-AAAAMMDD-HHMMSS`). No id, no stamp, or broken: stays live,
