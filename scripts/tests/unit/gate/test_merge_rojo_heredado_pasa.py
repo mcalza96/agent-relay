@@ -69,6 +69,12 @@ class HeredadosSobreLaListaCompleta(unittest.TestCase):
         base = {t.replace(" > ", ".") for t in self.FALLOS}
         self.assertEqual(len(self._heredados(base)), 5)
 
+    def test_base_sin_paquete_y_con_subtest_es_el_mismo_test(self):
+        """El runner acotado nombra `test_x.Clase.t` y `t (param)`: calza igual."""
+        base = {"test_0.Caso.test_0 (comando='x')"} | {
+            t.replace(" > ", ".").split(".", 2)[2] for t in self.FALLOS[1:]}
+        self.assertEqual(len(self._heredados(base)), 5)
+
     def test_corrida_sin_resultados_rechaza(self):
         self.assertIsNone(self._heredados(None))
 
