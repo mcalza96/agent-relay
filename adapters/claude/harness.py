@@ -165,6 +165,10 @@ def _esperando(agente: dict) -> bool:
             or "input needed" in (agente.get("waitingFor") or "").lower())
 
 
+def _paso_cwd(directorio, e):
+    return e["cwd"] if isinstance(e, dict) and e.get("cwd") else directorio
+
+
 def _entradas(path: str):
     with open(path, encoding="utf-8") as f:
         for line in f:
@@ -372,13 +376,10 @@ class Claude(puerto.Harness):
             path = self._transcript(sid)
             if path is None:
                 continue  # sin transcript no hay prueba de sesion CLI
-            directorio = ""
-            try:
-                for e in _entradas(path):
-                    if isinstance(e, dict) and e.get("cwd"):
-                        directorio = e["cwd"]
+            try:  # TRANSCRIPT-INCREMENTAL: solo las lineas nuevas desde la ultima vez
+                directorio = _wake()._plegar(path, "cwd", _paso_cwd, "")
             except OSError:
-                pass
+                directorio = ""
             out.append({"id": sid, "rol": "pm", "buzon": buzon, "ticket": None,
                         "padre": None, "directorio": directorio})
         return out
