@@ -1,0 +1,38 @@
+# RUST-12 (M-79): `cargo deny check` como fase del gate.
+# Licencias, advisories y duplicados. El lock solo trae crates.io
+# (allow-registry) y la licencia del workspace es AGPL-3.0-only.
+[graph]
+targets = []
+
+[advisories]
+db-path = "~/.cargo/advisory-dbs"
+db-urls = ["https://github.com/RustSec/advisory-db"]
+yanked = "warn"
+
+[licenses]
+allow = [
+    "AGPL-3.0-only",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.8
+exceptions = []
+
+[bans]
+multiple-versions = "warn"
+# Las path-deps internas van sin versión (estilo RUST-00): el `warn` las
+# deja visibles sin tumbar; un `*` contra crates.io se vería aquí mismo.
+wildcards = "warn"
+
+[sources]
+unknown-registry = "warn"
+unknown-git = "warn"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

@@ -34,22 +34,22 @@ impl Reloj for Sistema {
         let dias = (secs / 86_400) as i64 + 719_468;
         let era = dias.div_euclid(146_097);
         let dia_era = dias.rem_euclid(146_097);
-        let anyo_era =
-            (dia_era - dia_era / 1_460 + dia_era / 36_524 - dia_era / 146_096) / 365;
-        let dia_anyo = dia_era
-            - (365 * anyo_era + anyo_era / 4 - anyo_era / 100);
+        let anyo_era = (dia_era - dia_era / 1_460 + dia_era / 36_524 - dia_era / 146_096) / 365;
+        let dia_anyo = dia_era - (365 * anyo_era + anyo_era / 4 - anyo_era / 100);
         let mes_p = (5 * dia_anyo + 2) / 153;
         let dia = (dia_anyo - (153 * mes_p + 2) / 5 + 1) as u32;
         let mes = if mes_p < 10 { mes_p + 3 } else { mes_p - 9 } as u32;
         let anyo = (era * 400 + anyo_era + i64::from(mes <= 2)) as u32;
         let resto = (secs % 86_400) as u32;
+        // Válido por construcción (ASCII de 20 caracteres con `T`): la reserva
+        // solo existe porque el reloj no puede fallar (M-79, sin `expect`).
         Instante::nuevo(format!(
             "{anyo:04}-{mes:02}-{dia:02}T{:02}:{:02}:{:02}Z",
             resto / 3_600,
             resto % 3_600 / 60,
             resto % 60,
         ))
-        .expect("instante del sistema valido")
+        .unwrap_or_else(|_| Instante::epoca())
     }
 }
 
@@ -64,7 +64,9 @@ pub mod testkit {
 
     impl Reloj for FalsoReloj {
         fn ahora(&self) -> Instante {
-            Instante::nuevo(self.0).expect("instante falso valido")
+            // Hora fija del doble: si alguien la escribe mal, el test lo
+            // ve como época en vez de tumbar el harness (M-79, sin `expect`).
+            Instante::nuevo(self.0).unwrap_or_else(|_| Instante::epoca())
         }
     }
 

@@ -42,9 +42,7 @@ fn sin_espacios(valor: &str, que: &str) -> Result<(), ErrorId> {
 }
 
 fn hexadecimal(valor: &str, que: &str) -> Result<(), ErrorId> {
-    if !(7..=64).contains(&valor.len())
-        || !valor.bytes().all(|b| b.is_ascii_hexdigit())
-    {
+    if !(7..=64).contains(&valor.len()) || !valor.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(ErrorId::Invalido(que.to_string()));
     }
     Ok(())

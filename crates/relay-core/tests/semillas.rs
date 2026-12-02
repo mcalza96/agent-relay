@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 //! 19 semillas de la familia A (vida del pedido) de
 //! `MAQUINA-ESTADOS.md` §1: cada una lleva el ticket que reproduce.
 

@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+# RUST-12 (M-79): niega `unwrap`/`expect` fuera de tests.
+[lints]
+workspace = true
+
 [dependencies]
 schemars.workspace = true
 serde.workspace = true

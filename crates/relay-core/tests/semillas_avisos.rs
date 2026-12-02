@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 //! 13 semillas de la familia B (avisos) de `MAQUINA-ESTADOS.md` §1:
 //! cada una lleva el ticket que reproduce.
 

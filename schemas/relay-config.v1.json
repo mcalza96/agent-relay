@@ -1,0 +1,655 @@
+{
+  "$defs": {
+    "EntradaRegistro": {
+      "additionalProperties": false,
+      "description": "Un proyecto registrado: repo y gestión, nada más.",
+      "properties": {
+        "gestion": {
+          "type": "string"
+        },
+        "repo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo",
+        "gestion"
+      ],
+      "type": "object"
+    },
+    "LoteCfg": {
+      "additionalProperties": false,
+      "description": "`[lote]`: topes de la línea-lote; lo ausente apaga, no inventa.",
+      "properties": {
+        "espera_max_min": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_lineas": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_lineas_lote": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ProyectoConfig": {
+      "additionalProperties": false,
+      "description": "Config del proyecto: cada clave de hoy, estricta (M-56).\n\n`ruta` no se serializa (Python la devuelve aparte en `config()`); `topes`\ntrae valores efectivos (defaults + declarado, aviso y caída al default\nante lo inválido, igual que `thresholds.leer`).",
+      "properties": {
+        "asistente_dueno": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "compartidos": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "gate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StrOLista"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "gate_entrega": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StrOLista"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "gate_reglas": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gate_siempre": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "gate_sin": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "gestion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "junit": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "lineas": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "type": "object"
+        },
+        "lote": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LoteCfg"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "merge_autoriza": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "motor": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "por_defecto": {
+          "additionalProperties": {
+            "$ref": "#/$defs/RolEntrada"
+          },
+          "type": "object"
+        },
+        "precios": {
+          "additionalProperties": {
+            "format": "double",
+            "type": "number"
+          },
+          "type": "object"
+        },
+        "preview_env": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "registros_por_linea": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "regla": {
+          "items": {
+            "$ref": "#/$defs/Regla"
+          },
+          "type": "array"
+        },
+        "relay": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revisor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RevisorCfg"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rojo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "roles": {
+          "additionalProperties": {
+            "$ref": "#/$defs/RolEntrada"
+          },
+          "type": "object"
+        },
+        "skill_min": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tests_glob": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "topes": {
+          "$ref": "#/$defs/Topes",
+          "default": {
+            "activos_min": 10,
+            "al_dueno_min": 10,
+            "aviso_pm_sin_leer_min": 30,
+            "aviso_ventana_s": 120,
+            "barrido_intervalo_s": 120,
+            "bloqueo_stale_min": 10,
+            "busy_largo_min": 20,
+            "caza_max_dia": 1,
+            "cita_minima": 20,
+            "cupo_ocioso_min": 10,
+            "delta_max_filas": 200,
+            "detenido_min": 30,
+            "dp_atasco_min": 15,
+            "dp_atasco_wakes": 3,
+            "dp_aviso_max_chars": 8000,
+            "dp_aviso_max_mensajes": 10,
+            "dp_enjambre_min": 10,
+            "dp_po_tecnica_min": 60,
+            "dp_stop_min": 30,
+            "dp_tope_reenvios": 5,
+            "dp_turno_sin_tokens_s": 300,
+            "frontera_lineas": 0,
+            "gate_p90_s": 0,
+            "gate_tope_s": 900,
+            "gracia_cierre_min": 30,
+            "idle_s": 1200,
+            "inactividad_min": 60,
+            "job_tope_ms": 1800000,
+            "kick_intervalo_s": 300,
+            "main_rojo_min": 10,
+            "ocupada_frescura_s": 900,
+            "pausa_alerta_s": 900,
+            "pausa_idle_s": 300,
+            "pm_compactar_tokens": 120000,
+            "pm_rotar_tokens": 150000000,
+            "pm_vivo_min": 10,
+            "po_espera_min": 10,
+            "pt_fallos_max": 0,
+            "pt_test_max_s": 10,
+            "recent_ms": 1800000,
+            "reglas_entrega_s": 120,
+            "stale_s": 43200,
+            "ticket_p90_s": 0,
+            "ventana_wake_s": 300,
+            "vigia_huella_mb": 2048,
+            "vigia_intervalo_s": 60,
+            "vigia_lento_s": 2
+          }
+        },
+        "ui": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UiValor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Regla": {
+      "additionalProperties": false,
+      "description": "Una `[[regla]]` del registro único de reglas de proceso.",
+      "properties": {
+        "arreglo": {
+          "type": "string"
+        },
+        "dueno": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "porque": {
+          "type": "string"
+        },
+        "ruta": {
+          "type": "string"
+        },
+        "ticket": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "porque",
+        "arreglo",
+        "dueno",
+        "ticket",
+        "ruta"
+      ],
+      "type": "object"
+    },
+    "RevisorCfg": {
+      "additionalProperties": false,
+      "description": "`[revisor]`: activo y fracción 0–1.",
+      "properties": {
+        "activo": {
+          "type": "boolean"
+        },
+        "fraccion": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "activo",
+        "fraccion"
+      ],
+      "type": "object"
+    },
+    "RolEntrada": {
+      "additionalProperties": false,
+      "description": "Una entrada de `[roles.<rol>]`: todo opcional, como en Python.",
+      "properties": {
+        "acciones": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "buzon": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "modelo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "StrOLista": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      ],
+      "description": "Texto o lista (`gate`, `gate_entrega`, `rojo` aceptan ambas, como Python)."
+    },
+    "Topes": {
+      "description": "Umbrales efectivos: defaults históricos salvo lo declarado en `[topes]`.\n\nCada campo lleva su default de `POR_DEFECTO`; la deserialización es total\nsalvo clave desconocida (falla) para igualar a `thresholds.leer`.",
+      "properties": {
+        "activos_min": {
+          "format": "double",
+          "type": "number"
+        },
+        "al_dueno_min": {
+          "format": "double",
+          "type": "number"
+        },
+        "aviso_pm_sin_leer_min": {
+          "format": "double",
+          "type": "number"
+        },
+        "aviso_ventana_s": {
+          "format": "double",
+          "type": "number"
+        },
+        "barrido_intervalo_s": {
+          "format": "double",
+          "type": "number"
+        },
+        "bloqueo_stale_min": {
+          "format": "double",
+          "type": "number"
+        },
+        "busy_largo_min": {
+          "format": "double",
+          "type": "number"
+        },
+        "caza_max_dia": {
+          "format": "double",
+          "type": "number"
+        },
+        "cita_minima": {
+          "format": "double",
+          "type": "number"
+        },
+        "cupo_ocioso_min": {
+          "format": "double",
+          "type": "number"
+        },
+        "delta_max_filas": {
+          "format": "double",
+          "type": "number"
+        },
+        "detenido_min": {
+          "format": "double",
+          "type": "number"
+        },
+        "dp_atasco_min": {
+          "format": "double",
+          "type": "number"
+        },
+        "dp_atasco_wakes": {
+          "format": "double",
+          "type": "number"
+        },
+        "dp_aviso_max_chars": {
+          "format": "double",
+          "type": "number"
+        },
+        "dp_aviso_max_mensajes": {
+          "format": "double",
+          "type": "number"
+        },
+        "dp_enjambre_min": {
+          "format": "double",
+          "type": "number"
+        },
+        "dp_po_tecnica_min": {
+          "format": "double",
+          "type": "number"
+        },
+        "dp_stop_min": {
+          "format": "double",
+          "type": "number"
+        },
+        "dp_tope_reenvios": {
+          "format": "double",
+          "type": "number"
+        },
+        "dp_turno_sin_tokens_s": {
+          "format": "double",
+          "type": "number"
+        },
+        "frontera_lineas": {
+          "format": "double",
+          "type": "number"
+        },
+        "gate_p90_s": {
+          "format": "double",
+          "type": "number"
+        },
+        "gate_tope_s": {
+          "format": "double",
+          "type": "number"
+        },
+        "gracia_cierre_min": {
+          "format": "double",
+          "type": "number"
+        },
+        "idle_s": {
+          "format": "double",
+          "type": "number"
+        },
+        "inactividad_min": {
+          "format": "double",
+          "type": "number"
+        },
+        "job_tope_ms": {
+          "format": "double",
+          "type": "number"
+        },
+        "kick_intervalo_s": {
+          "format": "double",
+          "type": "number"
+        },
+        "main_rojo_min": {
+          "format": "double",
+          "type": "number"
+        },
+        "ocupada_frescura_s": {
+          "format": "double",
+          "type": "number"
+        },
+        "pausa_alerta_s": {
+          "format": "double",
+          "type": "number"
+        },
+        "pausa_idle_s": {
+          "format": "double",
+          "type": "number"
+        },
+        "pm_compactar_tokens": {
+          "format": "double",
+          "type": "number"
+        },
+        "pm_rotar_tokens": {
+          "format": "double",
+          "type": "number"
+        },
+        "pm_vivo_min": {
+          "format": "double",
+          "type": "number"
+        },
+        "po_espera_min": {
+          "format": "double",
+          "type": "number"
+        },
+        "pt_fallos_max": {
+          "format": "double",
+          "type": "number"
+        },
+        "pt_test_max_s": {
+          "format": "double",
+          "type": "number"
+        },
+        "recent_ms": {
+          "format": "double",
+          "type": "number"
+        },
+        "reglas_entrega_s": {
+          "format": "double",
+          "type": "number"
+        },
+        "stale_s": {
+          "format": "double",
+          "type": "number"
+        },
+        "ticket_p90_s": {
+          "format": "double",
+          "type": "number"
+        },
+        "ventana_wake_s": {
+          "format": "double",
+          "type": "number"
+        },
+        "vigia_huella_mb": {
+          "format": "double",
+          "type": "number"
+        },
+        "vigia_intervalo_s": {
+          "format": "double",
+          "type": "number"
+        },
+        "vigia_lento_s": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "ocupada_frescura_s",
+        "idle_s",
+        "stale_s",
+        "recent_ms",
+        "job_tope_ms",
+        "inactividad_min",
+        "bloqueo_stale_min",
+        "detenido_min",
+        "pausa_idle_s",
+        "pausa_alerta_s",
+        "gracia_cierre_min",
+        "gate_tope_s",
+        "reglas_entrega_s",
+        "aviso_ventana_s",
+        "ventana_wake_s",
+        "ticket_p90_s",
+        "gate_p90_s",
+        "cita_minima",
+        "activos_min",
+        "dp_stop_min",
+        "dp_po_tecnica_min",
+        "dp_enjambre_min",
+        "dp_atasco_min",
+        "dp_atasco_wakes",
+        "dp_turno_sin_tokens_s",
+        "busy_largo_min",
+        "po_espera_min",
+        "cupo_ocioso_min",
+        "dp_tope_reenvios",
+        "dp_aviso_max_mensajes",
+        "dp_aviso_max_chars",
+        "pm_compactar_tokens",
+        "pm_rotar_tokens",
+        "al_dueno_min",
+        "main_rojo_min",
+        "frontera_lineas",
+        "caza_max_dia",
+        "delta_max_filas",
+        "pt_fallos_max",
+        "pt_test_max_s",
+        "vigia_intervalo_s",
+        "vigia_huella_mb",
+        "aviso_pm_sin_leer_min",
+        "pm_vivo_min",
+        "vigia_lento_s",
+        "barrido_intervalo_s",
+        "kick_intervalo_s"
+      ],
+      "type": "object"
+    },
+    "UiValor": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      ],
+      "description": "`ui`: booleano o lista de globs (fail closed: sin declaración, `None`)."
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Raíz del esquema versionado `schemas/relay-config.v1.json`.\n\nJunta los tipos que se leen de disco en un solo documento y el test\n`esquema` falla si el generado difiere del publicado (M-56).",
+  "properties": {
+    "config": {
+      "$ref": "#/$defs/ProyectoConfig",
+      "description": "La config del proyecto (topes efectivos, roles, reglas, fases)."
+    },
+    "registro": {
+      "$ref": "#/$defs/EntradaRegistro",
+      "description": "Una entrada del registro de proyectos."
+    }
+  },
+  "required": [
+    "config",
+    "registro"
+  ],
+  "title": "RelayConfigV1",
+  "type": "object"
+}

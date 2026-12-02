@@ -6,18 +6,23 @@
 # RUST-02: el gate corre Python, Rust (nextest) y clippy como fases, en orden
 # y con corte en el primer rojo. Cada fase de tests escribe su propio JUnit
 # (`junit = [...]`); el veredicto une los conteos y nombra los tests que fallan.
+# RUST-12 (M-79): `cargo fmt --check` y `cargo deny check` cierran el gate.
 gate = [
   "python3 adapters/gate/python_unittest.py correr --junit reports/junit.xml --workers auto -- discover -s scripts/tests",
   "cargo nextest run --workspace --profile ci",
   "cargo clippy --workspace --all-targets -- -D warnings",
+  "cargo fmt --check",
+  "cargo deny check",
 ]
 # RUST-02: la entrega corre lo afectado de cada lenguaje. La fase Rust elige
 # `-p <crate>` según los archivos tocados bajo `crates/` (GATE_BASE..GATE_HEAD);
 # si toca `relay-core` corre todo el workspace; si no toca `crates/`, sale 0
 # sin compilar (un PR solo Python no paga la compilación Rust).
+# RUST-12 (M-79): la rama Rust también exige formato y deny, para que lo
+# atrape la entrega y no solo el merge.
 gate_entrega = [
   "python3 adapters/gate/python_unittest.py afectados --junit reports/junit.xml",
-  'crates=$(git diff --name-only --no-renames "$GATE_BASE" "$GATE_HEAD" -- crates/ | cut -d/ -f2 | sort -u) && if [ -z "$crates" ]; then exit 0; elif printf "%s\n" "$crates" | grep -qx "relay-core"; then cargo nextest run --workspace --profile ci && cargo clippy --workspace --all-targets -- -D warnings; else pkgs=$(printf " -p %s" $crates) && cargo nextest run --profile ci $pkgs && cargo clippy --all-targets $pkgs -- -D warnings; fi',
+  'crates=$(git diff --name-only --no-renames "$GATE_BASE" "$GATE_HEAD" -- crates/ | cut -d/ -f2 | sort -u) && if [ -z "$crates" ]; then exit 0; elif printf "%s\n" "$crates" | grep -qx "relay-core"; then cargo nextest run --workspace --profile ci && cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --check && cargo deny check; else pkgs=$(printf " -p %s" $crates) && cargo nextest run --profile ci $pkgs && cargo clippy --all-targets $pkgs -- -D warnings && cargo fmt --check && cargo deny check; fi',
 ]
 gate_reglas = "python3 adapters/gate/python_unittest.py reglas --junit reports/junit.xml --workers auto"
 # GATE-SIEMPRE: candados que recorren el árbol real y no entran por importación,

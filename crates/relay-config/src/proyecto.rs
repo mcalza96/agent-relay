@@ -1,0 +1,295 @@
+//! Config del proyecto (`.agent-relay/proyecto.toml`, reserva `.scrum.toml`).
+//!
+//! Espejo de solo lectura de `scripts/core/config.py` + `receipt_contract`:
+//! el versionado manda, `local.toml` sigue y el legacy solo rellena (con
+//! aviso cuando es la única config, igual que Python). `[project]` se aplana
+//! por archivo antes de fusionar. Un `.toml` desconocido en `.agent-relay/`
+//! es error explícito; un campo desconocido también (M-56).
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use crate::roles::RolEntrada;
+use crate::topes::Topes;
+use crate::Error;
+
+/// Rutas que abre el lector único (las mismas que `core.config`).
+pub const RUTA_CONFIG: &str = ".agent-relay/proyecto.toml";
+pub const RUTA_LOCAL: &str = ".agent-relay/local.toml";
+pub const RUTA_RESERVA: &str = ".scrum.toml";
+const TABLA_PROYECTO: &str = "project";
+
+/// Texto o lista (`gate`, `gate_entrega`, `rojo` aceptan ambas, como Python).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum StrOLista {
+    Texto(String),
+    Lista(Vec<String>),
+}
+
+/// `ui`: booleano o lista de globs (fail closed: sin declaración, `None`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum UiValor {
+    Fijo(bool),
+    Globs(Vec<String>),
+}
+
+/// `[revisor]`: activo y fracción 0–1.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RevisorCfg {
+    pub activo: bool,
+    pub fraccion: f64,
+}
+
+/// `[lote]`: topes de la línea-lote; lo ausente apaga, no inventa.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LoteCfg {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_lineas: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_lineas_lote: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub espera_max_min: Option<u64>,
+}
+
+/// Una `[[regla]]` del registro único de reglas de proceso.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Regla {
+    pub id: String,
+    pub porque: String,
+    pub arreglo: String,
+    pub dueno: String,
+    pub ticket: String,
+    pub ruta: String,
+}
+
+/// Config del proyecto: cada clave de hoy, estricta (M-56).
+///
+/// `ruta` no se serializa (Python la devuelve aparte en `config()`); `topes`
+/// trae valores efectivos (defaults + declarado, aviso y caída al default
+/// ante lo inválido, igual que `thresholds.leer`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProyectoConfig {
+    #[serde(skip)]
+    pub ruta: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate: Option<StrOLista>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate_entrega: Option<StrOLista>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate_reglas: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gate_siempre: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub junit: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub compartidos: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub registros_por_linea: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill_min: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merge_autoriza: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motor: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui: Option<UiValor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rojo: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tests_glob: Option<String>,
+    #[serde(default)]
+    pub topes: Topes,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub lineas: HashMap<String, HashMap<String, String>>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub roles: HashMap<String, RolEntrada>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub por_defecto: HashMap<String, RolEntrada>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revisor: Option<RevisorCfg>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lote: Option<LoteCfg>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub regla: Vec<Regla>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub precios: HashMap<String, f64>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub gate_sin: HashMap<String, serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gestion: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asistente_dueno: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preview_env: Vec<String>,
+}
+
+impl Default for ProyectoConfig {
+    /// Sin archivos rige `{}` (igual que Python): todo ausente, topes de serie.
+    fn default() -> Self {
+        Self {
+            ruta: None,
+            gate: None,
+            gate_entrega: None,
+            gate_reglas: None,
+            gate_siempre: Vec::new(),
+            junit: Vec::new(),
+            compartidos: Vec::new(),
+            registros_por_linea: Vec::new(),
+            skill_min: None,
+            merge_autoriza: Vec::new(),
+            motor: None,
+            ui: None,
+            rojo: None,
+            tests_glob: None,
+            topes: Topes::default(),
+            lineas: HashMap::new(),
+            roles: HashMap::new(),
+            por_defecto: HashMap::new(),
+            revisor: None,
+            lote: None,
+            regla: Vec::new(),
+            precios: HashMap::new(),
+            gate_sin: HashMap::new(),
+            gestion: None,
+            relay: None,
+            asistente_dueno: None,
+            preview_env: Vec::new(),
+        }
+    }
+}
+
+impl ProyectoConfig {
+    /// Vacía: sin archivos rige `{}` (igual que Python).
+    #[must_use]
+    pub fn vacia() -> Self {
+        Self::default()
+    }
+
+    /// Roles vigentes: `[por_defecto]` completa, lo declarado gana.
+    #[must_use]
+    pub fn roles_vigentes(&self) -> HashMap<String, RolEntrada> {
+        crate::roles::vigentes(&self.por_defecto, &self.roles)
+    }
+
+    /// La config como JSON: lo que imprime `relay config mostrar --json`.
+    pub fn a_json(&self) -> Result<String, Error> {
+        serde_json::to_string_pretty(self).map_err(|e| Error::Json {
+            motivo: e.to_string(),
+        })
+    }
+}
+
+/// `nuevo` manda por clave; donde ambos son tablas, fusiona en profundidad.
+fn fusionar(
+    base: toml::map::Map<String, toml::Value>,
+    nuevo: toml::map::Map<String, toml::Value>,
+) -> toml::map::Map<String, toml::Value> {
+    let mut salida = base;
+    for (clave, valor) in nuevo {
+        match (salida.remove(&clave), valor) {
+            (Some(toml::Value::Table(a)), toml::Value::Table(b)) => {
+                salida.insert(clave, toml::Value::Table(fusionar(a, b)));
+            }
+            (_, valor) => {
+                salida.insert(clave, valor);
+            }
+        }
+    }
+    salida
+}
+
+/// TOML de un archivo con `[project]` aplanado; `None` si no existe.
+fn leer_archivo(camino: &Path) -> Result<Option<toml::map::Map<String, toml::Value>>, Error> {
+    let texto = match std::fs::read_to_string(camino) {
+        Ok(texto) => texto,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            return Err(Error::Io {
+                ruta: camino.display().to_string(),
+                motivo: e.to_string(),
+            });
+        }
+    };
+    let valor: toml::Value = toml::from_str(&texto).map_err(|e| Error::TomlRoto {
+        ruta: camino.display().to_string(),
+        motivo: e.to_string(),
+    })?;
+    let mut mapa = match valor {
+        toml::Value::Table(mapa) => mapa,
+        _ => {
+            return Err(Error::TomlRoto {
+                ruta: camino.display().to_string(),
+                motivo: "la raíz debe ser una tabla".to_string(),
+            });
+        }
+    };
+    if let Some(toml::Value::Table(tabla)) = mapa.remove(TABLA_PROYECTO) {
+        mapa = fusionar(tabla, mapa);
+    }
+    Ok(Some(mapa))
+}
+
+/// Lector único: el versionado manda, el local sigue, el legacy rellena.
+pub fn leer(proyecto: &Path) -> Result<ProyectoConfig, Error> {
+    let carpeta = proyecto.join(".agent-relay");
+    if let Ok(entradas) = std::fs::read_dir(&carpeta) {
+        let mut huerfanos = Vec::new();
+        for entrada in entradas.flatten() {
+            let nombre = entrada.file_name().to_string_lossy().into_owned();
+            if nombre.ends_with(".toml") && nombre != "proyecto.toml" && nombre != "local.toml" {
+                huerfanos.push(nombre);
+            }
+        }
+        if !huerfanos.is_empty() {
+            huerfanos.sort();
+            return Err(Error::Huerfano {
+                carpeta: carpeta.display().to_string(),
+                nombres: huerfanos.join(", "),
+            });
+        }
+    }
+    let propio = leer_archivo(&proyecto.join(RUTA_CONFIG))?;
+    let local = leer_archivo(&proyecto.join(RUTA_LOCAL))?;
+    let camino_legacy = proyecto.join(RUTA_RESERVA);
+    let legacy = leer_archivo(&camino_legacy)?;
+    if propio.is_none() && local.is_none() && legacy.is_some() {
+        eprintln!(
+            "[aviso] {RUTA_RESERVA} sin migrar ({}); migra con relay config migrar.",
+            camino_legacy.display()
+        );
+    }
+    let fusionado = fusionar(
+        fusionar(legacy.unwrap_or_default(), local.unwrap_or_default()),
+        propio.unwrap_or_default(),
+    );
+    if fusionado.is_empty() {
+        return Ok(ProyectoConfig::vacia());
+    }
+    let ruta = [RUTA_CONFIG, RUTA_LOCAL, RUTA_RESERVA]
+        .iter()
+        .map(|n| proyecto.join(n))
+        .find(|c| c.is_file());
+    let mut config: ProyectoConfig =
+        toml::Value::Table(fusionado)
+            .try_into()
+            .map_err(|e: toml::de::Error| Error::TomlRoto {
+                ruta: RUTA_CONFIG.to_string(),
+                motivo: e.to_string(),
+            })?;
+    config.ruta = ruta;
+    let origen = RUTA_CONFIG.to_string();
+    for (rol, entrada) in config.roles.iter().chain(config.por_defecto.iter()) {
+        entrada.validar(rol, &origen)?;
+    }
+    Ok(config)
+}
