@@ -184,10 +184,15 @@ class PodaLanzarTest(unittest.TestCase):
             for p in self.qdir.rglob("*.delivery"))
 
     def _lineas_log(self):
+        """Todas las líneas del log, vivo o archivado: el invariante vale sobre
+        log + archivo (LANZAR-LOG-ARCHIVA archiva terminales viejas por diseño;
+        los respaldos `log-respaldo-*` son copias, no decisiones)."""
+        pistas = [self.qdir / "log", *sorted((self.qdir / "archivo").rglob("log")),
+                  *sorted((self.qdir / "archivo").glob("log-*"))]
         return collections.Counter(
             linea
-            for p in [self.qdir / "log", *sorted((self.qdir / "archivo").rglob("log"))]
-            if p.is_file()
+            for p in pistas
+            if p.is_file() and not p.name.startswith("log-respaldo-")
             for linea in p.read_text(encoding="utf-8").splitlines() if linea.strip())
 
     def _bloqueados(self):

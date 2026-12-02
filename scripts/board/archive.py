@@ -28,6 +28,12 @@ salvo la ventana de duraciones, que se descarta por decisión del dueño.
   the same ticket criterion or age out after BLOCKED_DAYS. The single reader (`dw.nucleo.recibos`)
   also sees the archive, and removing the log line keeps an archived request out of the cupo when
   the harness port is down. Move, never delete.
+- el `log` de la cola (lanzamientos): lines with a terminal certificate (a FINAL `.delivery`, live or
+  archived, or `<id>.json.discarded`) and a stamp older than LANZAR_LOG_HORAS go to
+  `archivo/log-AAAA-MM`, by the month of their stamp, with a verified backup first
+  (`archivo/log-respaldo-AAAAMMDD-HHMMSS`). No id, no stamp, or broken: stays live,
+  never lost. The single reader (`core.records.historial_lanzamientos`) also sees the
+  archive; `launch_records` stays live-only. Move, never delete.
 
 The archive is written before the live file, and a row already in the archive is not written
 again, so a crash or a second run leaves a duplicate at worst, never a loss. In buzones the dedup
@@ -367,6 +373,111 @@ def _poda_recibos(repo: str, now: datetime.datetime, dry: bool) -> list[str]:
     return done
 
 
+LANZAR_LOG_HORAS = 48   # igual que INBOX_HOURS: el panel de ayer sigue viendo lo reciente
+
+
+def _finales_lanzar(qdir: str) -> set[str]:
+    """Ids con certificado terminal: recibo `.delivery` en FINAL (vivo o
+    archivado) o `<id>.json.discarded` (vivo o archivado).
+
+    Solo certificado, sin máquina de estados (fuera de alcance del ticket):
+    lo archivable hoy es lo que ya tiene su recibo final o su descarte.
+    """
+    import core.records as registros
+    from core.records import FINAL
+
+    finales: set[str] = set()
+    try:
+        for pid, datos, _ in registros.recibos(os.path.dirname(qdir)):
+            if isinstance(datos, dict) and datos.get("status") in FINAL:
+                finales.add(pid)
+    except OSError:
+        pass
+    for patron in (os.path.join(qdir, "*.json.discarded"),
+                   os.path.join(qdir, "archivo", "**", "*.json.discarded")):
+        for path in glob.glob(patron, recursive=True):
+            finales.add(os.path.basename(path)[: -len(".json.discarded")])
+    return finales
+
+
+def lanzar_log(repo: str, now: datetime.datetime, dry: bool) -> list[str]:
+    """Archiva del log vivo las líneas terminales viejas a `archivo/log-AAAA-MM`.
+
+    Mueve la línea cuya entrada tiene certificado terminal (`_finales_lanzar`)
+    y sello (`ts`, o `created`) más viejo que `LANZAR_LOG_HORAS`, agrupada por
+    el mes de SU sello. Sin id, sin sello o rota: se queda viva, nunca se
+    pierde. Con `dry` lista sin mover. Antes de mover escribe el respaldo
+    `archivo/log-respaldo-AAAAMMDD-HHMMSS` y lo verifica por relectura byte a
+    byte: si no calza, no se mueve nada.
+    """
+    import core.records as registros
+    from core.records import LANZAR_DIR
+
+    root = os.path.join(gestion.raiz_gestion(repo), "inbox")
+    qdir = queue_dir(root)
+    log = os.path.join(qdir, "log")
+    try:
+        with open(log, encoding="utf-8") as f:
+            crudo = f.read()
+    except OSError:
+        return []
+    lineas = crudo.splitlines()
+    if not lineas:
+        return []
+    finales = _finales_lanzar(qdir)
+    limite = now.timestamp() - LANZAR_LOG_HORAS * 3600
+    quedan, por_mes = [], {}
+    for linea in lineas:
+        try:
+            datos = json.loads(linea)
+        except ValueError:
+            quedan.append(linea)
+            continue
+        pid = datos.get("id") if isinstance(datos, dict) else None
+        sello = datos.get("ts") or datos.get("created") if isinstance(datos, dict) else None
+        t = registros.epoch(sello)
+        if not pid or t is None or t > limite or pid not in finales:
+            quedan.append(linea)
+        else:
+            por_mes.setdefault(registros.mes(sello, now), []).append(linea)
+    if not por_mes:
+        return []
+    movidas = sorted(pid for pid in {json.loads(l).get("id") for l in
+                                     sum(por_mes.values(), [])} if pid)
+    if dry:
+        return [f"{LANZAR_DIR}/log: {sum(len(v) for v in por_mes.values())} "
+                f"líneas terminales (dry-run: no se movió nada)"]
+    respaldo = os.path.join(qdir, "archivo",
+                            f"log-respaldo-{now.strftime('%Y%m%d-%H%M%S')}")
+    os.makedirs(os.path.dirname(respaldo), exist_ok=True)
+    with open(respaldo, "w", encoding="utf-8") as f:
+        f.write(crudo)
+    with open(respaldo, encoding="utf-8") as f:
+        if f.read() != crudo:
+            print(f"warn: {respaldo}: el respaldo no calza; no se mueve nada",
+                  file=sys.stderr)
+            return []
+    for mes, filas in sorted(por_mes.items()):
+        # Dos líneas iguales son dos decisiones: nunca se deduplica.
+        append_new(os.path.join(qdir, "archivo", f"log-{mes}"),
+                   filas, "", dry, dedup=False)
+    with open(log, "r+", encoding="utf-8") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            actuales = f.read().splitlines()
+            # Ids archivados, no líneas: un append concurrente con el mismo id
+            # ya quedó archivado (una segunda pasada a lo sumo duplica).
+            movidos = set(movidas)
+            finales_vivo = [l for l in actuales if _id_de(l) not in movidos]
+            f.seek(0)
+            f.write("\n".join(finales_vivo) + ("\n" if finales_vivo else ""))
+            f.truncate()
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+    return [f"{LANZAR_DIR}/log: {sum(len(v) for v in por_mes.values())} "
+            f"líneas a {LANZAR_DIR}/archivo/log-AAAA-MM"]
+
+
 # El cuerpo del antiguo `lanzar` ya no decide el mes: lo delega a
 # `registros.mes`. El alias conserva el contrato cerrado de PODA-LANZAR.
 lanzar = _poda_recibos
@@ -444,7 +555,7 @@ def archive(repo: str, now: datetime.datetime | None = None, dry: bool = False,
         # Primero el STATUS: una fila que sale en esta pasada deja su recibo
         # elegible para la poda del mismo ciclo.
         done += statuses(repo, dry) + directives(repo, dry)
-    return done + _poda_recibos(repo, now, dry) + duraciones(repo, dry)
+    return done + _poda_recibos(repo, now, dry) + lanzar_log(repo, now, dry) + duraciones(repo, dry)
 
 
 def main(argv: list[str]) -> int:

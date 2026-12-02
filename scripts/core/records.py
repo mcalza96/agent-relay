@@ -142,6 +142,51 @@ def launch_records(root: str) -> list[dict]:
     return out
 
 
+def historial_lanzamientos(root: str) -> list[dict]:
+    """Historial completo de lanzamientos: log vivo + archivo, sin duplicados.
+
+    `launch_records` sigue vivo-solo para quien busca vivos; quien necesita el
+    historial (métricas, panel de ayer) entra por aquí: une el vivo, el archivo
+    mensual nuevo (`archivo/log-AAAA-MM`, sin respaldos) y el legacy de la poda
+    de recibos (`archivo/*/log`), deduplicando por id (el vivo manda). Las
+    líneas rotas se saltan y las entradas sin id se conservan tal cual.
+    """
+    vistos: dict = {}
+    orden: list = []
+    for entrada in launch_records(root):
+        pid = entrada.get("id")
+        if pid is None:
+            orden.append(entrada)
+        elif pid not in vistos:
+            vistos[pid] = entrada
+            orden.append(entrada)
+    base = Path(gestion_de(root)) / INBOX / LANZAR_DIR / "archivo"
+    rutas = sorted(base.glob("log-*")) + sorted(base.glob("*/log"))
+    for path in rutas:
+        if path.name.startswith("log-respaldo-") or not path.is_file():
+            continue
+        try:
+            lineas = path.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeError):
+            continue
+        for linea_texto in lineas:
+            if not linea_texto.strip():
+                continue
+            try:
+                entrada = json.loads(linea_texto)
+            except ValueError:
+                continue
+            if not isinstance(entrada, dict):
+                continue
+            pid = entrada.get("id")
+            if pid is None:
+                orden.append(entrada)
+            elif pid not in vistos:
+                vistos[pid] = entrada
+                orden.append(entrada)
+    return orden
+
+
 SIN_ENTREGA = frozenset({"descartado", "superseded", "dropped"})
 FINAL = SIN_ENTREGA | {"closed"}
 
