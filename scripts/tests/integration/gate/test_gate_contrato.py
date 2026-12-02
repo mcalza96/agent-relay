@@ -212,6 +212,37 @@ class ContratoEcoFalsoTest(unittest.TestCase):
                 self.assertEqual(bool(correr(cmd, sha)), bool(esperado))
             cfg.write_text(""); self.assertEqual(correr("sh -c 'test ! -e vendor/v.txt'"), 0)
 
+    @lento('GATE-TIBIO: el worktree del gate se reutiliza, limpio, y conserva solo las dependencias vigentes')
+    def test_estado_tibio(self):
+        from gate import runner as dw_gate
+        with tempfile.TemporaryDirectory() as tmp:
+            p, cfg, sha1, sha2 = self.preparar_repo_estado(tmp)
+            mira = lambda d: (d, os.stat(Path(d) / "vendor" / "v.txt").st_ino)
+            # 1ª corrida: ensucia el árbol (versionado, sin versionar e ignorado) y la dependencia.
+            codigo, _, (d1, ino1) = dw_gate._correr_en_temporal(
+                p, sha1, "sh -c 'printf x > lock.txt && printf n > nuevo.txt && mkdir -p cache && printf c > cache/c'",
+                despues=mira)
+            self.assertEqual(codigo, 0)
+            # 2ª corrida: mismo directorio, misma copia de la dependencia, árbol limpio en sha2.
+            codigo, _, (d2, ino2) = dw_gate._correr_en_temporal(
+                p, sha2, "sh -c 'test \"$(cat lock.txt)\" = v2 && test ! -e nuevo.txt && test ! -e cache/c'",
+                despues=mira)
+            self.assertEqual((codigo, d2, ino2), (0, d1, ino1))
+            self.assertEqual((Path(p) / "lock.txt").read_text(), "v2\n")
+            # El origen cambia (se reinstala): el gate vuelve a clonar.
+            os.utime(Path(p) / "vendor", ns=(1, 1)); (Path(p) / "vendor" / "w.txt").write_text("w\n")
+            codigo, _, (d3, ino3) = dw_gate._correr_en_temporal(p, sha2, "sh -c 'test -f vendor/w.txt'", despues=mira)
+            self.assertEqual((codigo, d3), (0, d1))
+            self.assertNotEqual(ino3, ino1)
+            # Una ranura ocupada (otro gate en curso) no bloquea: toma otra.
+            import fcntl
+            from gate import tibio
+            with open(tibio.raiz(p) / "0.lock") as ocupado:
+                fcntl.flock(ocupado, fcntl.LOCK_EX)
+                codigo, _, (d4, _) = dw_gate._correr_en_temporal(p, sha1, "true", despues=mira)
+            self.assertEqual(codigo, 0)
+            self.assertNotEqual(d4, d1)
+
 
 class ContratoSinDeclararTest(unittest.TestCase):
     """Sin `junit` la matriz nombra la capacidad no declarada y qué se pierde.

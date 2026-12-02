@@ -846,8 +846,19 @@ def _correr_en_temporal(project: str, tip: str, comando: str | list, preparar=No
     temporal = os.path.join(base, "wt")
     tmp_suite = os.path.join(base, "tmp")  # TMPDIR-AISLADO: uno por corrida, agnóstico al lenguaje
     os.makedirs(tmp_suite, exist_ok=True)
+    from gate import tibio  # GATE-TIBIO: con `[estado].dependencias`, worktree reutilizado
+    with tibio.tomar(project, tip, _contrato.estado(project)[0]) as reutilizado:
+        if reutilizado:
+            temporal = reutilizado
+        return _correr_en_arbol(project, tip, comando, preparar, tope, despues, extra_env, fases,
+                                base, temporal, tmp_suite, reutilizado is not None)
+
+
+def _correr_en_arbol(project, tip, comando, preparar, tope, despues, extra_env, fases,
+                     base, temporal, tmp_suite, reutilizado):
     try:
-        git(project, "worktree", "add", "--detach", temporal, tip)
+        if not reutilizado:
+            git(project, "worktree", "add", "--detach", temporal, tip)
         _estado(project, temporal)
         for relativo in _junits(project):  # JUNIT-CREA-DIR: el temporal no trae el directorio de cada JUnit
             os.makedirs(os.path.join(temporal, os.path.dirname(relativo)), exist_ok=True)
@@ -881,11 +892,12 @@ def _correr_en_temporal(project: str, tip: str, comando: str | list, preparar=No
             return codigo, salida
         return codigo, salida, despues(temporal)
     finally:
-        subprocess.run(["git", "-C", project, "worktree", "unlock", temporal], capture_output=True)
-        try:
-            git(project, "worktree", "remove", "--force", temporal)
-        except ValueError:
-            pass
+        if not reutilizado:
+            subprocess.run(["git", "-C", project, "worktree", "unlock", temporal], capture_output=True)
+            try:
+                git(project, "worktree", "remove", "--force", temporal)
+            except ValueError:
+                pass
         shutil.rmtree(base, ignore_errors=True)
 
 
