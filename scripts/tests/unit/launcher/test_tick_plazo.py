@@ -24,7 +24,7 @@ import core.thresholds as umbrales  # noqa: E402
 
 # Referencia directa al módulo del adapter (igual que hace `_db`
 # en adapters/opencode/wake.py).
-_spec = importlib.util.spec_from_file_location("adapter_plazo", str(ADAPTER / "launcher/launch.py"))
+_spec = importlib.util.spec_from_file_location("adapter_plazo", str(ADAPTER / "lanzar.py"))
 adapter = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(adapter)
 

@@ -267,7 +267,7 @@ class SeleccionDevWorktreeTest(unittest.TestCase):
             "scripts/worktree/preview.py": "def preparar(): pass\n",
             "scripts/worktree/close.py": "def cerrar(): pass\n",
             "scripts/tests/__init__.py": "",
-            "scripts/tests/test_carga.py": "import carga\n",
+            "scripts/tests/test_carga.py": "import launcher.load as carga\n",  # puente retirado: el destino
             "scripts/tests/test_dw_preview.py": preview,
             "scripts/tests/test_dw_cierre.py": cierre,
         }

@@ -34,7 +34,7 @@ def _cargar(nombre, harness):
 def _cargar_wake(nombre):
     """El driver opencode, que es donde vive la única `_db()` y find_all_sessions."""
     spec = importlib.util.spec_from_file_location(
-        f"wake_{nombre}_test", os.path.join(ADAPTERS, "opencode", "cli/wake.py"))
+        f"wake_{nombre}_test", os.path.join(ADAPTERS, "opencode", "wake.py"))
     mod = importlib.util.module_from_spec(spec)
     sys.modules[f"wake_{nombre}_test"] = mod
     spec.loader.exec_module(mod)
