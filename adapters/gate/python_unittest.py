@@ -253,6 +253,10 @@ def _gate_siempre(project: str) -> list:
 def _rojo(rutas: list) -> int:
     """`rojo {tests}`: corre los tests del PR sobre la base y deja el JUnit del contrato."""
     junit = _junit_de_config(os.getcwd())
+    if isinstance(junit, (list, tuple)):
+        # RUST-02 declara un JUnit por fase (`junit = [...]`); la corrida
+        # sobre la base es Python: usa su JUnit, el primero (orden M-53).
+        junit = junit[0] if junit else None
     if junit is None:
         print("rojo: junit no declarado en .agent-relay/proyecto.toml", file=sys.stderr)
         return 2

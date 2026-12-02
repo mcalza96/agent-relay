@@ -14,6 +14,14 @@ from unittest.mock import patch
 
 from gate import runner as gate  # noqa: E402
 
+import importlib.util as _ilu  # noqa: E402
+# Bajo `unit/` no se toca `sys.path` (test_reglas_tests): el adapter se carga
+# por ruta, igual que en `test_candados_en_entrega.py`.
+_ADAPTER_RUTA = Path(__file__).resolve().parents[3].parent / "adapters" / "gate" / "python_unittest.py"
+_ESP_ADAPTER = _ilu.spec_from_file_location("python_unittest_rojo_lista", _ADAPTER_RUTA)
+adaptador_rojo = _ilu.module_from_spec(_ESP_ADAPTER)
+_ESP_ADAPTER.loader.exec_module(adaptador_rojo)
+
 BASE = "b" * 40
 HEAD = "a" * 40
 FASE_PY = "fase-py"
@@ -163,6 +171,40 @@ class GateListaComandosTest(unittest.TestCase):
             'gate = ["%s"]\njunit = ["reports/junit.xml", "../x.xml"]\n' % FASE_PY, encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "junit debe ser relativo"):
             self.gate._junits(str(self.proyecto))
+
+
+class RojoJunitListaTest(unittest.TestCase):
+    """R4 (M-53): `rojo` con `junit = [...]` usa el JUnit de la fase Python.
+
+    Sin el fix, `_rojo` pasaba la lista tal cual a `--junit` y
+    `ElementTree.write` reventaba con `TypeError`: la corrida sobre la base
+    no dejaba JUnit y `fallan_en_base` daba None (G-2544/G-2545, fail-closed).
+    Unitario con dobles sobre el adapter en proceso: ni git ni subprocess.
+    """
+
+    def _rojo(self, junit_config):
+        vistos = []
+        with patch.object(adaptador_rojo, "_junit_de_config", return_value=junit_config), \
+             patch.object(adaptador_rojo, "_correr",
+                          side_effect=lambda argv: (vistos.append(argv), 0)[1]):
+            codigo = adaptador_rojo._rojo(["scripts/tests/test_x.py"])
+        return codigo, (vistos[0] if vistos else None)
+
+    def test_rojo_con_junit_en_lista_usa_el_primero(self):
+        codigo, argv = self._rojo(["reports/junit.xml", "reports/junit-rust.xml"])
+        self.assertEqual(codigo, 0)
+        self.assertEqual(argv[:3], ["--junit", "reports/junit.xml", "--"])
+        self.assertIsInstance(argv[1], str)
+
+    def test_rojo_con_junit_en_cadena_no_cambia(self):
+        codigo, argv = self._rojo("reports/junit.xml")
+        self.assertEqual(codigo, 0)
+        self.assertEqual(argv[:3], ["--junit", "reports/junit.xml", "--"])
+
+    def test_rojo_con_lista_vacia_es_error_config(self):
+        with patch.object(adaptador_rojo, "_junit_de_config", return_value=[]), \
+             patch.object(adaptador_rojo.sys.stderr, "write"):
+            self.assertEqual(adaptador_rojo._rojo(["scripts/tests/test_x.py"]), 2)
 
 
 if __name__ == "__main__":
