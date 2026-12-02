@@ -163,3 +163,47 @@ pub enum Evento {
         en: Instante,
     },
 }
+
+impl Evento {
+    /// El pedido al que pertenece el hecho: todo evento lo lleva.
+    #[must_use]
+    pub fn pedido(&self) -> &PedidoId {
+        match self {
+            Self::Lanzado { pedido, .. }
+            | Self::Arrancado { pedido, .. }
+            | Self::Entregado { pedido, .. }
+            | Self::ARevision { pedido, .. }
+            | Self::PrAbierta { pedido, .. }
+            | Self::Firmada { pedido, .. }
+            | Self::EncoladaMerge { pedido, .. }
+            | Self::Mergeada { pedido, .. }
+            | Self::Cerrado { pedido, .. }
+            | Self::Detenido { pedido, .. }
+            | Self::Caido { pedido, .. }
+            | Self::Devuelto { pedido, .. }
+            | Self::Descartado { pedido, .. }
+            | Self::Reintentado { pedido, .. } => pedido,
+        }
+    }
+
+    /// Nombre corto y estable: errores, oraculo del generador y semillas.
+    #[must_use]
+    pub fn nombre(&self) -> &'static str {
+        match self {
+            Self::Lanzado { .. } => "Lanzado",
+            Self::Arrancado { .. } => "Arrancado",
+            Self::Entregado { .. } => "Entregado",
+            Self::ARevision { .. } => "ARevision",
+            Self::PrAbierta { .. } => "PrAbierta",
+            Self::Firmada { .. } => "Firmada",
+            Self::EncoladaMerge { .. } => "EncoladaMerge",
+            Self::Mergeada { .. } => "Mergeada",
+            Self::Cerrado { .. } => "Cerrado",
+            Self::Detenido { .. } => "Detenido",
+            Self::Caido { .. } => "Caido",
+            Self::Devuelto { .. } => "Devuelto",
+            Self::Descartado { .. } => "Descartado",
+            Self::Reintentado { .. } => "Reintentado",
+        }
+    }
+}

@@ -1,0 +1,391 @@
+//! Tabla de transiciones pura (`MAQUINA-ESTADOS.md` §3).
+//!
+//! `aplicar` es pura: del `(Pedido, Evento)` al pedido nuevo con efectos,
+//! o un rechazo accionable. Cada evento lista sus estados validos y agrupa
+//! los invalidos; si aparece un estado o evento nuevo no compila hasta
+//! cubrirlo aqui. Sin reloj, sin entorno, sin IO.
+
+use crate::avisos_tabla::avisos_de;
+use crate::efecto::Efecto;
+use crate::estado::{Estado, Fase, Intento, Pedido};
+use crate::evento::Evento;
+use crate::ids::{ArbolId, IntentoId, NumeroPr, SesionId, Sha};
+
+/// El pedido nuevo mas lo que el motor debe ejecutar fuera de el.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Transicion {
+    nuevo: Pedido,
+    efectos: Vec<Efecto>,
+}
+
+impl Transicion {
+    pub fn nueva(nuevo: Pedido, efectos: Vec<Efecto>) -> Self {
+        Self { nuevo, efectos }
+    }
+
+    /// El pedido despues del evento.
+    #[must_use]
+    pub fn nuevo_pedido(&self) -> &Pedido {
+        &self.nuevo
+    }
+
+    /// Lo que el motor debe hacer fuera del pedido.
+    #[must_use]
+    pub fn efectos(&self) -> &[Efecto] {
+        &self.efectos
+    }
+}
+
+/// Por que se rechaza un evento: lleva estado y evento para saber que si
+/// se puede hacer.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum Rechazo {
+    #[error("el evento es de otro pedido: {0}")]
+    PedidoDistinto(String),
+    /// `Lanzado` trae otra rama: la rama se hereda, no se cambia (I1).
+    #[error("la rama del evento no es la del pedido (I1)")]
+    RamaDistinta,
+    /// El intento ya existe: un intento nuevo trae id nuevo (I1).
+    #[error("el intento ya existe en el pedido (I1)")]
+    IntentoDuplicado,
+    #[error("el pedido no tiene ese intento")]
+    IntentoDesconocido,
+    /// La sesion que arranca no es la anunciada: la identidad no se hereda.
+    #[error("la sesion no es la del intento")]
+    SesionDistinta,
+    /// El evento abre otra PR: una PR por pedido (I1).
+    #[error("el pedido ya registra otra PR (I1)")]
+    PrDistinta,
+    /// Firma sobre un estado sin PR registrada: falta enriquecer (RUST-21).
+    #[error("firma sin PR registrada en el pedido")]
+    PrSinRegistrar,
+    /// La firma no es para este `head`: cae, la PR sigue (I3).
+    #[error("la firma no vale para este head (I3)")]
+    HeadDistinto,
+    /// Par (estado, evento) sin transicion en `MAQUINA-ESTADOS.md` §3.
+    #[error("transicion invalida: {evento} en estado {estado}")]
+    TransicionInvalida { estado: String, evento: String },
+}
+
+fn invalida(p: &Pedido, e: &Evento) -> Rechazo {
+    Rechazo::TransicionInvalida {
+        estado: p.estado().nombre().to_string(),
+        evento: e.nombre().to_string(),
+    }
+}
+
+fn mismo_pedido(p: &Pedido, e: &Evento) -> Result<(), Rechazo> {
+    if p.id() == e.pedido() {
+        Ok(())
+    } else {
+        Err(Rechazo::PedidoDistinto(e.pedido().to_string()))
+    }
+}
+
+fn intento_nuevo(p: &Pedido, id: &IntentoId) -> Result<(), Rechazo> {
+    if p.intentos().iter().any(|i| i.id() == id) {
+        Err(Rechazo::IntentoDuplicado)
+    } else {
+        Ok(())
+    }
+}
+
+fn con_pr(p: &mut Pedido, pr: NumeroPr) -> Result<(), Rechazo> {
+    match p.pr() {
+        None => {
+            p.registrar_pr(pr);
+            Ok(())
+        }
+        Some(n) if n == pr => Ok(()),
+        Some(_) => Err(Rechazo::PrDistinta),
+    }
+}
+
+/// Aplica el evento al pedido: pedido nuevo con efectos, o rechazo.
+pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
+    mismo_pedido(p, e)?;
+    match e {
+        Evento::Lanzado {
+            intento,
+            base,
+            rama,
+            ..
+        } => match p.estado() {
+            Estado::Alta => lanzar(p, intento, base, rama),
+            Estado::Encolado | Estado::Trabajando | Estado::Entregado => Err(invalida(p, e)),
+            Estado::EnRevision | Estado::PrAbierta { .. } => Err(invalida(p, e)),
+            Estado::Firmada { .. } | Estado::EnColaMerge | Estado::Mergeado => Err(invalida(p, e)),
+            Estado::Cerrado | Estado::Detenido | Estado::Caido => Err(invalida(p, e)),
+            Estado::Devuelto | Estado::Descartado => Err(invalida(p, e)),
+        },
+        Evento::Arrancado {
+            intento, sesion, ..
+        } => match p.estado() {
+            Estado::Encolado => arrancar(p, intento, sesion),
+            Estado::Alta | Estado::Trabajando | Estado::Entregado => Err(invalida(p, e)),
+            Estado::EnRevision | Estado::PrAbierta { .. } => Err(invalida(p, e)),
+            Estado::Firmada { .. } | Estado::EnColaMerge | Estado::Mergeado => Err(invalida(p, e)),
+            Estado::Cerrado | Estado::Detenido | Estado::Caido => Err(invalida(p, e)),
+            Estado::Devuelto | Estado::Descartado => Err(invalida(p, e)),
+        },
+        Evento::Entregado { intento, .. } => match p.estado() {
+            Estado::Trabajando | Estado::Entregado => entregar(p, intento),
+            Estado::Alta | Estado::Encolado | Estado::EnRevision => Err(invalida(p, e)),
+            Estado::PrAbierta { .. } | Estado::Firmada { .. } => Err(invalida(p, e)),
+            Estado::EnColaMerge | Estado::Mergeado | Estado::Cerrado => Err(invalida(p, e)),
+            Estado::Detenido | Estado::Caido | Estado::Devuelto => Err(invalida(p, e)),
+            Estado::Descartado => Err(invalida(p, e)),
+        },
+        Evento::ARevision { arbol, .. } => match p.estado() {
+            Estado::Entregado => revisar(p, arbol),
+            Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
+            Estado::EnRevision | Estado::PrAbierta { .. } => Err(invalida(p, e)),
+            Estado::Firmada { .. } | Estado::EnColaMerge | Estado::Mergeado => Err(invalida(p, e)),
+            Estado::Cerrado | Estado::Detenido | Estado::Caido => Err(invalida(p, e)),
+            Estado::Devuelto | Estado::Descartado => Err(invalida(p, e)),
+        },
+        Evento::PrAbierta { pr, head, .. } => match p.estado() {
+            Estado::EnRevision | Estado::PrAbierta { .. } => abrir_pr(p, *pr, head),
+            Estado::Firmada { .. } => abrir_pr(p, *pr, head),
+            Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
+            Estado::Entregado | Estado::EnColaMerge | Estado::Mergeado => Err(invalida(p, e)),
+            Estado::Cerrado | Estado::Detenido | Estado::Caido => Err(invalida(p, e)),
+            Estado::Devuelto | Estado::Descartado => Err(invalida(p, e)),
+        },
+        Evento::Firmada { head, .. } => match p.estado() {
+            Estado::PrAbierta { .. } | Estado::Firmada { .. } => firmar(p, head),
+            Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
+            Estado::Entregado | Estado::EnRevision => Err(invalida(p, e)),
+            Estado::EnColaMerge | Estado::Mergeado | Estado::Cerrado => Err(invalida(p, e)),
+            Estado::Detenido | Estado::Caido | Estado::Devuelto => Err(invalida(p, e)),
+            Estado::Descartado => Err(invalida(p, e)),
+        },
+        Evento::EncoladaMerge { .. } => match p.estado() {
+            Estado::Firmada { .. } | Estado::EnColaMerge => encolar(p),
+            Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
+            Estado::Entregado | Estado::EnRevision => Err(invalida(p, e)),
+            Estado::PrAbierta { .. } | Estado::Mergeado | Estado::Cerrado => Err(invalida(p, e)),
+            Estado::Detenido | Estado::Caido | Estado::Devuelto => Err(invalida(p, e)),
+            Estado::Descartado => Err(invalida(p, e)),
+        },
+        Evento::Mergeada { .. } => match p.estado() {
+            Estado::EnColaMerge | Estado::Mergeado => mergear(p),
+            Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
+            Estado::Entregado | Estado::EnRevision => Err(invalida(p, e)),
+            Estado::PrAbierta { .. } | Estado::Firmada { .. } => Err(invalida(p, e)),
+            Estado::Cerrado | Estado::Detenido | Estado::Caido => Err(invalida(p, e)),
+            Estado::Devuelto | Estado::Descartado => Err(invalida(p, e)),
+        },
+        Evento::Cerrado { .. } => match p.estado() {
+            Estado::Mergeado | Estado::Cerrado => cerrar(p),
+            Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
+            Estado::Entregado | Estado::EnRevision => Err(invalida(p, e)),
+            Estado::PrAbierta { .. } | Estado::Firmada { .. } => Err(invalida(p, e)),
+            Estado::EnColaMerge | Estado::Detenido | Estado::Caido => Err(invalida(p, e)),
+            Estado::Devuelto | Estado::Descartado => Err(invalida(p, e)),
+        },
+        Evento::Detenido { .. } => match p.estado() {
+            Estado::Encolado | Estado::Trabajando => detener(p),
+            Estado::Entregado | Estado::EnRevision => detener(p),
+            Estado::Alta | Estado::PrAbierta { .. } => Err(invalida(p, e)),
+            Estado::Firmada { .. } | Estado::EnColaMerge | Estado::Mergeado => Err(invalida(p, e)),
+            Estado::Cerrado | Estado::Detenido | Estado::Caido => Err(invalida(p, e)),
+            Estado::Devuelto | Estado::Descartado => Err(invalida(p, e)),
+        },
+        Evento::Caido { intento, .. } => match p.estado() {
+            Estado::Encolado | Estado::Trabajando => caer(p, intento),
+            Estado::Entregado => caer(p, intento),
+            Estado::Alta | Estado::EnRevision => Err(invalida(p, e)),
+            Estado::PrAbierta { .. } | Estado::Firmada { .. } => Err(invalida(p, e)),
+            Estado::EnColaMerge | Estado::Mergeado | Estado::Cerrado => Err(invalida(p, e)),
+            Estado::Detenido | Estado::Caido | Estado::Devuelto => Err(invalida(p, e)),
+            Estado::Descartado => Err(invalida(p, e)),
+        },
+        Evento::Devuelto { .. } => match p.estado() {
+            Estado::Entregado | Estado::EnRevision => devolver(p),
+            Estado::PrAbierta { .. } | Estado::Firmada { .. } => devolver(p),
+            Estado::EnColaMerge => devolver(p),
+            Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
+            Estado::Mergeado | Estado::Cerrado | Estado::Detenido => Err(invalida(p, e)),
+            Estado::Caido | Estado::Devuelto | Estado::Descartado => Err(invalida(p, e)),
+        },
+        Evento::Descartado { .. } => match p.estado() {
+            Estado::Cerrado | Estado::Descartado => Err(invalida(p, e)),
+            Estado::Alta | Estado::Encolado | Estado::Trabajando => descartar(p),
+            Estado::Entregado | Estado::EnRevision => descartar(p),
+            Estado::PrAbierta { .. } | Estado::Firmada { .. } => descartar(p),
+            Estado::EnColaMerge | Estado::Mergeado => descartar(p),
+            Estado::Detenido | Estado::Caido | Estado::Devuelto => descartar(p),
+        },
+        Evento::Reintentado { intento, base, .. } => match p.estado() {
+            Estado::Detenido | Estado::Caido => reintentar(p, intento, base),
+            Estado::Devuelto => reintentar(p, intento, base),
+            Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
+            Estado::Entregado | Estado::EnRevision => Err(invalida(p, e)),
+            Estado::PrAbierta { .. } | Estado::Firmada { .. } => Err(invalida(p, e)),
+            Estado::EnColaMerge | Estado::Mergeado | Estado::Cerrado => Err(invalida(p, e)),
+            Estado::Descartado => Err(invalida(p, e)),
+        },
+    }
+}
+
+fn mover(p: &Pedido, hasta: Estado, efectos: Vec<Efecto>) -> Transicion {
+    let desde = p.estado().fase();
+    let mut nuevo = p.clone();
+    nuevo.fijar_estado(hasta);
+    let hasta_fase = nuevo.estado().fase();
+    let mut todos = avisos_de(desde, hasta_fase, nuevo.id().as_str());
+    todos.extend(efectos);
+    Transicion::nueva(nuevo, todos)
+}
+
+fn lanzar(p: &Pedido, intento: &IntentoId, base: &Sha, rama: &str) -> Result<Transicion, Rechazo> {
+    if rama != p.rama() {
+        return Err(Rechazo::RamaDistinta);
+    }
+    intento_nuevo(p, intento)?;
+    let mut nuevo = p.clone();
+    nuevo.agregar_intento(Intento::nuevo(intento.clone(), base.clone(), None));
+    nuevo.fijar_estado(Estado::Encolado);
+    Ok(Transicion::nueva(nuevo, vec![]))
+}
+
+fn arrancar(p: &Pedido, intento: &IntentoId, sesion: &SesionId) -> Result<Transicion, Rechazo> {
+    let mut nuevo = p.clone();
+    let vivo = nuevo
+        .intento_mut(intento)
+        .ok_or(Rechazo::IntentoDesconocido)?;
+    match vivo.sesion() {
+        None => vivo.fijar_sesion(sesion.clone()),
+        Some(actual) if actual == sesion => {}
+        Some(_) => return Err(Rechazo::SesionDistinta),
+    }
+    nuevo.fijar_estado(Estado::Trabajando);
+    Ok(Transicion::nueva(nuevo, vec![]))
+}
+
+fn entregar(p: &Pedido, intento: &IntentoId) -> Result<Transicion, Rechazo> {
+    if !p.intentos().iter().any(|i| i.id() == intento) {
+        return Err(Rechazo::IntentoDesconocido);
+    }
+    Ok(mover(p, Estado::Entregado, vec![]))
+}
+
+fn revisar(p: &Pedido, arbol: &ArbolId) -> Result<Transicion, Rechazo> {
+    Ok(mover(
+        p,
+        Estado::EnRevision,
+        vec![
+            Efecto::PedirGate {
+                arbol: arbol.clone(),
+            },
+            Efecto::obligacion("pm", "revision_min"),
+        ],
+    ))
+}
+
+fn abrir_pr(p: &Pedido, pr: NumeroPr, head: &Sha) -> Result<Transicion, Rechazo> {
+    let mut base = p.clone();
+    con_pr(&mut base, pr)?;
+    let primera = base.estado().fase() == Fase::EnRevision;
+    let mut efectos = vec![];
+    if primera {
+        efectos.push(Efecto::obligacion("po", "firma"));
+    }
+    Ok(mover(
+        &base,
+        Estado::PrAbierta {
+            pr: Some(pr),
+            head: Some(head.clone()),
+        },
+        efectos,
+    ))
+}
+
+fn firmar(p: &Pedido, head: &Sha) -> Result<Transicion, Rechazo> {
+    if p.pr().is_none() {
+        return Err(Rechazo::PrSinRegistrar);
+    }
+    match p.estado() {
+        Estado::Firmada { head: Some(h) } if h == head => Ok(mover(
+            p,
+            Estado::Firmada {
+                head: Some(head.clone()),
+            },
+            vec![],
+        )),
+        Estado::PrAbierta { head: Some(h), .. } | Estado::Firmada { head: Some(h) }
+            if h != head =>
+        {
+            Err(Rechazo::HeadDistinto)
+        }
+        Estado::PrAbierta { .. } | Estado::Firmada { .. } => Ok(mover(
+            p,
+            Estado::Firmada {
+                head: Some(head.clone()),
+            },
+            vec![],
+        )),
+        _ => Err(Rechazo::HeadDistinto),
+    }
+}
+
+fn encolar(p: &Pedido) -> Result<Transicion, Rechazo> {
+    if p.estado().fase() == Fase::EnColaMerge {
+        // `Rojo{Base}`: espera a main verde; se avisa al duenyo de main.
+        Ok(mover(
+            p,
+            Estado::EnColaMerge,
+            vec![Efecto::obligacion("pm-urgencias", "arreglar_main")],
+        ))
+    } else {
+        Ok(mover(p, Estado::EnColaMerge, vec![]))
+    }
+}
+
+fn mergear(p: &Pedido) -> Result<Transicion, Rechazo> {
+    Ok(mover(p, Estado::Mergeado, vec![]))
+}
+
+fn cerrar(p: &Pedido) -> Result<Transicion, Rechazo> {
+    // Idempotente (I2): cerrar lo cerrado no cambia nada.
+    Ok(mover(p, Estado::Cerrado, vec![]))
+}
+
+fn detener(p: &Pedido) -> Result<Transicion, Rechazo> {
+    let sesion = p
+        .intentos()
+        .last()
+        .and_then(|i| i.sesion())
+        .cloned()
+        .map(|sesion| Efecto::Detener { sesion });
+    Ok(mover(p, Estado::Detenido, sesion.into_iter().collect()))
+}
+
+fn caer(p: &Pedido, intento: &IntentoId) -> Result<Transicion, Rechazo> {
+    if !p.intentos().iter().any(|i| i.id() == intento) {
+        return Err(Rechazo::IntentoDesconocido);
+    }
+    Ok(mover(p, Estado::Caido, vec![]))
+}
+
+fn devolver(p: &Pedido) -> Result<Transicion, Rechazo> {
+    Ok(mover(p, Estado::Devuelto, vec![]))
+}
+
+fn descartar(p: &Pedido) -> Result<Transicion, Rechazo> {
+    Ok(mover(p, Estado::Descartado, vec![]))
+}
+
+fn reintentar(p: &Pedido, intento: &IntentoId, base: &Sha) -> Result<Transicion, Rechazo> {
+    intento_nuevo(p, intento)?;
+    let mut nuevo = p.clone();
+    nuevo.agregar_intento(Intento::nuevo(intento.clone(), base.clone(), None));
+    nuevo.fijar_estado(Estado::Encolado);
+    Ok(Transicion::nueva(
+        nuevo,
+        vec![Efecto::Lanzar {
+            intento: intento.clone(),
+        }],
+    ))
+}

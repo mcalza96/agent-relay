@@ -1,22 +1,29 @@
 //! Tipos del dominio y maquina de estados pura (epic-rust, `MODULOS.md` §2.0).
 #![forbid(unsafe_code)]
 
+pub mod avisos_tabla;
 pub mod capacidad;
+pub mod efecto;
 pub mod entorno;
 pub mod estado;
 pub mod evento;
 pub mod ids;
+pub mod invariantes;
 pub mod legacy;
+pub mod transicion;
 
+pub use avisos_tabla::{avisos_de, destinatarios, TABLA};
 pub use capacidad::{Alcance, Capacidad, Rol};
+pub use efecto::Efecto;
 pub use entorno::{Entorno, Reloj, Sistema};
-pub use estado::{Estado, Intento, Pedido};
+pub use estado::{Estado, Fase, Intento, Pedido};
 pub use evento::{Actor, Evento, Instante};
 pub use ids::{
-    ArbolId, Buzon, ErrorId, IntentoId, NumeroPr, PedidoId, RaizProyecto, SesionId,
-    Sha, Ticket,
+    ArbolId, Buzon, ErrorId, IntentoId, NumeroPr, PedidoId, RaizProyecto, SesionId, Sha, Ticket,
 };
+pub use invariantes::{invariantes, Violacion};
 pub use legacy::Desconocido;
+pub use transicion::{aplicar, Rechazo, Transicion};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
