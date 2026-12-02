@@ -112,39 +112,32 @@ def _guardar_log(project: str, fila: dict, salida: str) -> None:
     nombre si lo hubiera y la fila no cita nada.
     """
     import core.config as gestion
-    sha = (fila.get("sha_dev") or fila.get("sha") or "sin-sha")[:12]  # entrega: sha del dev, no el de la fusión
-    base = os.path.join(gestion.raiz_gestion(project), ".sesiones", "gate-logs")
     try:
+        sha = (fila.get("sha_dev") or fila.get("sha") or "sin-sha")[:12]  # entrega: sha del dev, no el de la fusión
+        base = os.path.join(gestion.raiz_gestion(project), ".sesiones", "gate-logs")
         os.makedirs(base, exist_ok=True)
         tallo = f"{sha}-{datetime.fromisoformat(fila['inicio']):%Y%m%d%H%M%S}"
         ruta = os.path.join(base, tallo + ".log")
         if salida:
             with open(ruta, "w", encoding="utf-8") as f:
                 f.write(salida)
-    except Exception as exc:
-        print(f"aviso: no se pudo guardar el log del gate: {exc}", file=sys.stderr)
-        return
-    if fila.get("resultado") not in ("rojo", "tope"):
-        fila.pop("fallos_txt", None)
-        try:
+        if fila.get("resultado") not in ("rojo", "tope"):
+            fila.pop("fallos_txt", None)
             resto = os.path.join(base, tallo + ".fallos.txt")
             if os.path.isfile(resto):
                 os.remove(resto)
-        except Exception:
-            pass
-        return  # el log queda; la fila verde no lo cita
-    if salida:
-        fila["log"] = ruta
-    fallos = fila.get("fallos")
-    if isinstance(fallos, list) and fallos:
-        ruta_fallos = os.path.join(base, tallo + ".fallos.txt")
-        try:
+            return  # el log queda; la fila verde no lo cita
+        if salida:
+            fila["log"] = ruta
+        fallos = fila.get("fallos")
+        if isinstance(fallos, list) and fallos:
+            ruta_fallos = os.path.join(base, tallo + ".fallos.txt")
             with open(ruta_fallos, "w", encoding="utf-8") as f:
                 f.write("\n".join(str(n) for n in fallos) + "\n")
-        except Exception as exc:
-            print(f"aviso: no se pudo guardar la lista de fallos del gate: {exc}", file=sys.stderr)
-            return
-        fila["fallos_txt"] = ruta_fallos
+            fila["fallos_txt"] = ruta_fallos
+    except Exception as exc:
+        print(f"aviso: no se pudo guardar el log del gate: {exc}", file=sys.stderr)
+        return
 
 
 def _detalle_rechazo(codigo: int, fallos: list | None, incremental: bool) -> str:
