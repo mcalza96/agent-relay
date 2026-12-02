@@ -1,4 +1,4 @@
-"""Contrato del gate: capacidades, su estado en .scrum.toml y qué se pierde.
+"""Contrato del gate: capacidades, su estado en la config y qué se pierde.
 
 F0 del plan núcleo-testing; F3 (ROJO-POR-CONTRATO) lo hace lector único de
 `rojo`/`tests_glob` y juez de «qué es un test». El bloqueo de D3 llega en
@@ -17,10 +17,11 @@ import subprocess
 import sys
 import tomllib
 
+from core import config as _config
 from core import paths as _paths
 from pathlib import Path
 
-# Capacidad -> clave(s) en .scrum.toml. `rojo` necesita el comando y el glob
+# Capacidad -> clave(s) en la config del proyecto. `rojo` necesita el comando y el glob
 # de selección; es la única capacidad con dos claves (plan, sección 2.1).
 CAPACIDADES = {
     "completa": ("gate",),
@@ -54,10 +55,14 @@ SIN = {
 
 TABLA_RENUNCIA = "gate_sin"
 TABLA_PROYECTO = "project"  # JUNIT-TABLA: tabla, no clave; sus claves valen como si fueran raíz
-# Enmienda 19:4x: único archivo de configuración y único lugar que lo abre.
-RUTA_CONFIG = ".agent-relay/proyecto.toml"
-RUTA_RESERVA = ".scrum.toml"
-NOMBRES = (RUTA_CONFIG, RUTA_RESERVA)
+# ESTRUCTURA-CONFIG-UNICA: el lector único vive en `core.config`; aquí solo se
+# reexponen sus nombres. RUTA_RESERVA sigue siendo la config vieja: los
+# instaladores y presets la usan como antes y el migrador la retira (tramos
+# 2 y 3 mueven esas escrituras a `.agent-relay/`).
+RUTA_CONFIG = _config.RUTA_CONFIG
+RUTA_LOCAL = _config.RUTA_LOCAL
+RUTA_RESERVA = _config.RUTA_LEGACY
+NOMBRES = _config.NOMBRES
 
 # PREVIEW-SOLO-UI R3: la config versionada se lee una sola vez por proceso y
 # (proyecto, ref). `ui()` se consulta en cada registración de la PR; releer el
@@ -95,9 +100,6 @@ ADAPTER = "python_unittest.py"
 CLAVE_RUTA = "PYTHONPATH"
 INTERPRETE = "python3"
 EXT = ".py"
-# R6: el aviso de reserva sale una vez por proceso, no en cada lectura (el log
-# del fondo se llenaba con una línea por llamada a `leer`).
-_RESERVA_AVISADA: set[str] = set()
 # VEREDICTO-UN-JUEZ: claves que una capacidad acepta sin exigirlas para quedar declarada.
 # `precios` es observabilidad, no capacidad de gate: entra aquí para que CLAVES la conozca.
 OPCIONALES = {"resultados": ("fallos_conocidos",), "precios": ("precios",),
@@ -117,11 +119,7 @@ ES_TEST = re.compile("|".join(fnmatch.translate(g) for g in TESTS_GLOB_DEFAULT.s
 
 
 def ruta(proyecto):
-    """Archivo de configuración vigente, o None si no hay ninguno.
-
-    El nombre del archivo (y el de la reserva) se decide solo aquí: nadie más
-    conoce `.scrum.toml` como fuente de configuración del proyecto.
-    """
+    """Archivo de configuración vigente, o None si no hay ninguno."""
     for nombre in NOMBRES:
         candidato = os.path.join(proyecto, nombre)
         if os.path.isfile(candidato):
@@ -129,58 +127,9 @@ def ruta(proyecto):
     return None
 
 
-def _fusionar(base: dict, nuevo: dict) -> dict:
-    """`nuevo` manda por clave; donde ambos son tablas, se fusionan en profundidad."""
-    salida = dict(base)
-    for clave, valor in nuevo.items():
-        if isinstance(valor, dict) and isinstance(salida.get(clave), dict):
-            salida[clave] = _fusionar(salida[clave], valor)
-        else:
-            salida[clave] = valor
-    return salida
-
-
 def leer(proyecto):
-    """Único lugar que abre la configuración. Sin archivos: vacío; TOML roto: ValueError.
-
-    Se leen AMBOS: `RUTA_CONFIG` manda por clave y `RUTA_RESERVA` rellena las
-    que falten (R6, M-4288). `[project]` se aplana en cada uno antes de fusionar
-    (JUNIT-TABLA), así una clave de la reserva bajo `[project]` no se pierde
-    aunque el otro archivo traiga `[project]`. El aviso de reserva sale solo si
-    no hay config y una sola vez por proceso.
-    """
-    carpeta = os.path.join(proyecto, os.path.dirname(RUTA_CONFIG))
-    propio = os.path.basename(RUTA_CONFIG)
-    # CONFIG-HUERFANA (2026-11-26): `.agent-relay/config.toml` quedó sin leer tras
-    # el cambio de nombre y el buzón PO volvió en silencio al valor por defecto.
-    huerfanos = sorted(n for n in (os.listdir(carpeta) if os.path.isdir(carpeta) else ())
-                       if n.endswith(".toml") and n != propio)
-    if huerfanos:
-        raise ValueError(f"{carpeta}: {', '.join(huerfanos)} no se lee; "
-                         f"fusiónalo en {propio} y bórralo")
-    leidos = {}
-    for nombre in NOMBRES:
-        camino = os.path.join(proyecto, nombre)
-        try:
-            with open(camino, "rb") as f:
-                actual = tomllib.load(f)
-        except OSError:
-            continue
-        except tomllib.TOMLDecodeError as exc:  # CONFIG-HUERFANA: roto no es vacío
-            raise ValueError(f"{camino}: TOML roto ({exc})") from exc
-        tabla = actual.get(TABLA_PROYECTO)
-        leidos[nombre] = {**tabla, **actual} if isinstance(tabla, dict) else actual
-    config = leidos.get(RUTA_CONFIG)
-    reserva = leidos.get(RUTA_RESERVA)
-    if config is None:
-        if reserva is not None:
-            clave = os.path.abspath(os.path.join(proyecto, RUTA_RESERVA))
-            if clave not in _RESERVA_AVISADA:
-                _RESERVA_AVISADA.add(clave)
-                print(f"[aviso] {RUTA_CONFIG} (antes .agent-relay/config.toml) no existe; "
-                      f"leyendo {RUTA_RESERVA} ({clave}).", file=sys.stderr)
-        return reserva or {}
-    return _fusionar(reserva or {}, config)
+    """El contrato delega en el lector único de `core.config`."""
+    return _config.leer(proyecto)
 
 
 def precios(proyecto):
@@ -194,11 +143,11 @@ def _config_de_ref(proyecto, git, ref):
     """Config versionada en `ref`, con la precedencia de `leer`; None si git falla.
 
     PREVIEW-SOLO-UI: el merge rige por lo que dice origin/main, no por el
-    árbol de trabajo de un checkout que nadie sincroniza. Lee solo las dos
-    rutas de NOMBRES por la primitiva de git que ya usa el núcleo; un archivo
+    árbol de trabajo de un checkout que nadie sincroniza. Lee las tres rutas
+    de NOMBRES por la primitiva de git que ya usa el núcleo; un archivo
     ausente en el ref se salta. TOML roto sí se propaga: no se disfraza de
     «sin configuración» para caer al árbol. R3: el resultado se memoriza por
-    (proyecto, ref) en el proceso para que el re-registro no repita los dos
+    (proyecto, ref) en el proceso para que el re-registro no repita los
     `git show` de cada `ui()`.
     """
     clave = (str(proyecto), str(ref))
@@ -214,13 +163,18 @@ def _config_de_ref(proyecto, git, ref):
         tabla = actual.get(TABLA_PROYECTO)
         leidos[nombre] = {**tabla, **actual} if isinstance(tabla, dict) else actual
     config = leidos.get(RUTA_CONFIG)
-    reserva = leidos.get(RUTA_RESERVA)
+    local = leidos.get(RUTA_LOCAL)
+    reserva = leidos.get(_config.RUTA_LEGACY)
+    # Misma precedencia que `leer`: el legacy rellena, el local sigue y el
+    # versionado manda. Sin ningún archivo el resultado es None (no {}), para
+    # que `ui()` caiga al árbol como antes.
+    base = _config._fusionar(reserva or {}, local or {})
     if config is None:
-        resultado = reserva
-    elif reserva is None:
+        resultado = base or None
+    elif not base:
         resultado = config
     else:
-        resultado = _fusionar(reserva, config)
+        resultado = _config._fusionar(base, config)
     _CONFIG_DE_REF[clave] = resultado
     return resultado
 

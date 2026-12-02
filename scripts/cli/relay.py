@@ -12,8 +12,10 @@ import json
 import os
 import re
 import sys
+import tomllib
 from pathlib import Path
 
+from core import config as config_nucleo
 from core import hash_tree
 
 MIN_PYTHON = (3, 10)
@@ -22,7 +24,7 @@ MIN_PYTHON = (3, 10)
 # su propio argparse, así que sus opciones llegan sin que este archivo las nombre.
 PROPIOS = ("init", "ancla", "generar", "registrar", "quien",
            "verificar", "registro", "gate", "fusionar-registro",
-           "metricas", "hotspots")  # TOPES-POR-COHESION: informe a demanda
+           "metricas", "hotspots", "config")  # TOPES-POR-COHESION: informe a demanda
 
 # `.agent-relay/` se GENERA desde lo versionado: config vigente (contrato.leer)
 # y roles. Tres archivos versionados, sin datos privados y con hash reproducible.
@@ -209,7 +211,7 @@ def contenidos(project, foto=None) -> dict:
         "- Regeneración idempotente: misma fuente, mismo hash. Solo `relay generar` "
         "escribe, en una PR y cuando cambia la config; el barrido no toca el checkout.",
         "- Sin datos privados en esta carpeta; la ruta de la gestión sigue en "
-        "`.scrum.toml`.", "",
+        "`.agent-relay/local.toml`.", "",
     ]
     return {nombre: "\n".join(texto) + "\n"
             for nombre, texto in (("README.md", readme), ("ORG.md", org),
@@ -595,6 +597,114 @@ def cmd_fusionar_registro(args) -> int:
     return 1
 
 
+# --- ESTRUCTURA-CONFIG-UNICA: migración sin pisar nada -----------------------
+# El único lugar del código que nombra la config vieja como FUENTE (el lector
+# solo la nombra en el aviso). Se lee, se respalda y se retira tras copiar.
+RUTA_LEGACY = ".scrum.toml"
+CLAVES_LOCALES = ("gestion", "relay", "asistente_dueno", "preview_env")
+
+
+def _toml_valor(valor):
+    if isinstance(valor, bool):
+        return "true" if valor else "false"
+    if isinstance(valor, (int, float)):
+        return str(valor)
+    if isinstance(valor, str):
+        return json.dumps(valor)
+    if isinstance(valor, (list, tuple)):
+        return "[" + ", ".join(_toml_valor(v) for v in valor) + "]"
+    raise ValueError(f"valor de config no serializable: {valor!r}")
+
+
+def _toml_texto(datos, prefijo=""):
+    """Serializa tablas simples y anidadas; [[regla]] para listas de tablas."""
+    lineas = []
+    simples = {k: v for k, v in datos.items() if not isinstance(v, dict)}
+    anidadas = {k: v for k, v in datos.items() if isinstance(v, dict)}
+    if prefijo and simples:
+        lineas.append(f"[{prefijo}]")
+    for clave, valor in simples.items():
+        if (isinstance(valor, list) and valor
+                and all(isinstance(v, dict) for v in valor)):
+            for entrada in valor:
+                lineas.append(f"[[{clave}]]")
+                lineas.extend(_toml_texto(entrada))
+        else:
+            lineas.append(f"{clave} = {_toml_valor(valor)}")
+    for clave, valor in anidadas.items():
+        lineas.extend(_toml_texto(valor, f"{prefijo}.{clave}" if prefijo else clave))
+    return lineas
+
+
+def _respaldo(camino):
+    """Copia con nombre único: nunca pisa un respaldo anterior."""
+    candidato = camino.with_suffix(camino.suffix + ".bak")
+    numero = 1
+    while candidato.exists():
+        candidato = camino.with_suffix(f"{camino.suffix}.bak.{numero}")
+        numero += 1
+    candidato.write_bytes(camino.read_bytes())
+    return candidato
+
+
+def migrar_config(proyecto="."):
+    """Convierte la config vieja en `.agent-relay/` sin perder valores.
+
+    Devuelve 0 si migró (o si no había nada que migrar). Si el destino ya
+    existe con otro valor no se pisa: se avisa por stderr, se conserva lo
+    existente y el respaldo guarda lo que traía la config vieja.
+    """
+    base = Path(proyecto).resolve()
+    vieja = base / RUTA_LEGACY
+    if not vieja.is_file():
+        print("sin config que migrar: " + str(vieja))
+        return 0
+    with open(vieja, "rb") as f:
+        crudo = tomllib.load(f)
+    tabla = crudo.get("project")
+    datos = {**tabla, **crudo} if isinstance(tabla, dict) else dict(crudo)
+    # La tabla [project] se aplana como en el lector; la clave misma no es
+    # un valor y no se migra (si no, proyecto.toml ganaría una [project]
+    # redundante con las mismas claves).
+    datos.pop(config_nucleo.TABLA_PROYECTO, None)
+    local = {k: datos[k] for k in CLAVES_LOCALES if k in datos}
+    proyecto_datos = {k: v for k, v in datos.items() if k not in CLAVES_LOCALES}
+    destino = base / config_nucleo.RUTA_LOCAL
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    if destino.exists():
+        with open(destino, "rb") as f:
+            ya = tomllib.load(f)
+        for clave, valor in local.items():
+            if clave in ya and ya[clave] != valor:
+                print(f"[aviso] {destino}: {clave} ya declarado con otro valor; no se pisa",
+                      file=sys.stderr)
+    if local and not destino.exists():
+        destino.write_text("\n".join(_toml_texto(local)) + "\n", encoding="utf-8")
+    destino_proyecto = base / config_nucleo.RUTA_CONFIG
+    if proyecto_datos:
+        ya_proyecto = {}
+        if destino_proyecto.exists():
+            with open(destino_proyecto, "rb") as f:
+                ya_proyecto = tomllib.load(f)
+        faltan = {k: v for k, v in proyecto_datos.items() if k not in ya_proyecto}
+        if faltan:
+            bloque = "\n".join(_toml_texto(faltan))
+            if destino_proyecto.exists() and bloque:
+                destino_proyecto.write_text(
+                    destino_proyecto.read_text(encoding="utf-8").rstrip("\n") + "\n\n" + bloque + "\n",
+                    encoding="utf-8")
+            else:
+                destino_proyecto.write_text(bloque + "\n", encoding="utf-8")
+    respaldo = _respaldo(vieja)
+    vieja.unlink()
+    print(f"migrado {vieja} -> {destino} y {destino_proyecto}; respaldo: {respaldo}")
+    return 0
+
+
+def cmd_config_migrar(args):
+    return migrar_config(getattr(args, "proyecto", None) or ".")
+
+
 def build_parser(mods=None):
     import argparse
     mods = mods if mods is not None else modulos()
@@ -648,6 +758,12 @@ def build_parser(mods=None):
     p.add_argument("proyecto", nargs="?", default=None,
                    help="raíz del proyecto (por defecto, el directorio actual)")
     p.set_defaults(func=cmd_hotspots)
+    p = sub.add_parser("config", help="configuración del proyecto")
+    config_sub = p.add_subparsers(dest="config_comando", required=True)
+    q = config_sub.add_parser("migrar", help="mueve la config vieja a .agent-relay/ con respaldo")
+    q.add_argument("proyecto", nargs="?", default=None,
+                   help="raíz del proyecto (por defecto, el directorio actual)")
+    q.set_defaults(func=cmd_config_migrar)
     p = sub.add_parser("fusionar-registro", help="merge driver de git: %%O %%A %%B %%P")
     p.add_argument("base", help="%%O: versión base del registro")
     p.add_argument("ours", help="%%A: versión nuestra (se sobrescribe con la fusión)")

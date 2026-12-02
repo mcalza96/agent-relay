@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Un solo punto de resolución para la carpeta que contiene epic-*, focus/ e inbox/.
 
-Lee de:
+El lector único de configuración vive aquí (ESTRUCTURA-CONFIG-UNICA). Lee:
 
   1) variable de entorno SCRUM_GESTION (override para CI / tests temporales);
-  2) archivo .scrum.toml en la raíz del repo con ``gestion = "gestion"``;
-  3) por defecto la raíz del repo (``.``), igual que hoy.
+  2) `.agent-relay/proyecto.toml` (versionado, manda) y `.agent-relay/local.toml`
+     (dato de instalación de esta máquina, ignorado por git);
+  3) un `.scrum.toml` sin migrar, solo en lectura y con aviso, para que los
+     proyectos que todavía no migraron sigan funcionando;
+  4) por defecto la raíz del repo (``.``), igual que hoy.
 
 Justificación: el archivo es persistente por repo (ORDEN-4 lo creará con
 ``gestion = "gestion"``) y no requiere dependencia externa; la env var
@@ -30,8 +33,20 @@ import re
 import subprocess
 import sys
 import time
+import tomllib
 
 ENV_VAR = "SCRUM_GESTION"
+
+# ESTRUCTURA-CONFIG-UNICA: dos archivos en la misma carpeta. El versionado manda;
+# el local lleva solo datos de instalación (ruta de la gestión, relay, buzón del
+# asistente). El tercer nombre existe SOLO para leer un proyecto sin migrar y
+# avisar: nunca se escribe.
+RUTA_CONFIG = ".agent-relay/proyecto.toml"
+RUTA_LOCAL = ".agent-relay/local.toml"
+RUTA_LEGACY = ".scrum.toml"
+NOMBRES = (RUTA_CONFIG, RUTA_LOCAL, RUTA_LEGACY)
+TABLA_PROYECTO = "project"
+_RESERVA_AVISADA: set[str] = set()
 
 # GESTION-COMMITEADA: un solo punto de commit para toda la gestión. Reintentos
 # cortos ante index.lock (otro commit en curso) y nunca lanza: si falla, deja
@@ -60,21 +75,73 @@ def en_suite() -> bool:
     return bool(os.environ.get(TEST_REPO_ENV, "").strip()) or (
         "unittest" in sys.modules or "pytest" in sys.modules)
 
-# ROLES-CONFIG R6: los nombres los decide `contrato.NOMBRES` (un solo lugar).
-# CORTE-CAPAS-CORE: `comando_rojo` ya está en `gate/red.py`; aquí sigue siendo
-# import perezoso para no invertir el sentido contrato → configuración.
-
-
 def _nombres_config():
-    """Nombres de config vigentes; `contrato.NOMBRES` manda (sin ciclo)."""
-    from core import receipt_contract as contrato
-    return contrato.NOMBRES
+    """Nombres de config vigentes (los mismos que expone el contrato)."""
+    return NOMBRES
+
+
+def _fusionar(base: dict, nuevo: dict) -> dict:
+    """`nuevo` manda por clave; donde ambos son tablas, se fusiona en profundidad."""
+    salida = dict(base)
+    for clave, valor in nuevo.items():
+        if isinstance(valor, dict) and isinstance(salida.get(clave), dict):
+            salida[clave] = _fusionar(salida[clave], valor)
+        else:
+            salida[clave] = valor
+    return salida
+
+
+def _leer_archivo(camino: str) -> dict | None:
+    """TOML de un archivo con `[project]` aplanado; None si no existe."""
+    try:
+        with open(camino, "rb") as f:
+            actual = tomllib.load(f)
+    except OSError:
+        return None
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"{camino}: TOML roto ({exc})") from exc
+    tabla = actual.get(TABLA_PROYECTO)
+    return {**tabla, **actual} if isinstance(tabla, dict) else actual
+
+
+def leer(proyecto: str) -> dict:
+    """Lector único: `.agent-relay/` manda; un legacy sin migrar se lee y avisa.
+
+    Nunca escribe. `[project]` se aplana en cada archivo antes de fusionar, así
+    una clave bajo esa tabla no se pierde aunque otro archivo traiga la suya.
+    Un `.toml` desconocido dentro de `.agent-relay/` es un error explícito:
+    CONFIG-HUERFANA (2026-11-26) dejó un buzón en silencio.
+    El aviso sale solo cuando el legacy es la única config (proyecto sin
+    migrar): con `proyecto.toml` o `local.toml` presentes el legacy solo
+    rellena en silencio, para no romper la paridad de salidas entre la
+    entrada relay y los módulos directos.
+    """
+    base = os.path.abspath(os.fspath(proyecto))
+    carpeta = os.path.join(base, os.path.dirname(RUTA_CONFIG))
+    permitidos = {os.path.basename(RUTA_CONFIG), os.path.basename(RUTA_LOCAL)}
+    huerfanos = sorted(n for n in (os.listdir(carpeta) if os.path.isdir(carpeta) else ())
+                       if n.endswith(".toml") and n not in permitidos)
+    if huerfanos:
+        raise ValueError(f"{carpeta}: {', '.join(huerfanos)} no se lee; "
+                         f"fusiónalo en {os.path.basename(RUTA_CONFIG)} y bórralo")
+    propio = _leer_archivo(os.path.join(base, RUTA_CONFIG))
+    local = _leer_archivo(os.path.join(base, RUTA_LOCAL))
+    legacy = None
+    camino_legacy = os.path.join(base, RUTA_LEGACY)
+    if os.path.isfile(camino_legacy):
+        if propio is None and local is None and camino_legacy not in _RESERVA_AVISADA:
+            _RESERVA_AVISADA.add(camino_legacy)
+            print(f"[aviso] {RUTA_LEGACY} sin migrar ({camino_legacy}); "
+                  f"migra con relay config migrar.", file=sys.stderr)
+        legacy = _leer_archivo(camino_legacy)
+    if propio is None and local is None and legacy is None:
+        return {}
+    return _fusionar(_fusionar(legacy or {}, local or {}), propio or {})
 
 
 def _config(repo: str) -> dict:
-    """Config del proyecto leída por `contrato.leer` (tomllib, lector único)."""
-    from core import receipt_contract as contrato
-    return contrato.leer(repo)
+    """Config del proyecto leída por `leer` (tomllib, lector único)."""
+    return leer(repo)
 
 BINARIO = "relay.pyz"  # el binario vive en la raíz del proyecto (DIST-MODO)
 
@@ -232,7 +299,7 @@ def es_gestion(ruta: str) -> bool:
     if not os.path.isdir(r) or os.path.basename(r) == "inbox":
         return False
     return (os.path.isdir(os.path.join(r, "inbox"))
-            or os.path.isfile(os.path.join(r, ".scrum.toml"))
+            or os.path.isdir(os.path.join(r, os.path.dirname(RUTA_LOCAL)))
             or _es_repo(r)
             or (_from_env() is not None and os.path.realpath(raiz_gestion(r)) == r))
 

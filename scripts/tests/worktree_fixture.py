@@ -14,6 +14,35 @@ import dist.install as install  # ESTRUCTURA-ENTRADA-UNICA: la entrada se llama 
 import repo_base
 
 
+# ESTRUCTURA-CONFIG-UNICA: único punto por el que una fixture escribe config.
+# Crea `.agent-relay/` y devuelve la ruta, así el mismo helper sirve para
+# escribir, leer, borrar o hacer `git add` sin repetir `mkdir` en cada test.
+RUTA_LOCAL = ".agent-relay/local.toml"
+RUTA_PROYECTO = ".agent-relay/proyecto.toml"
+
+
+def config_local(proyecto):
+    """Ruta de `local.toml` de una fixture, con su carpeta ya creada."""
+    destino = Path(proyecto) / RUTA_LOCAL
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    return destino
+
+
+def config_proyecto(proyecto):
+    """Ruta de `proyecto.toml` de una fixture, con su carpeta ya creada."""
+    destino = Path(proyecto) / RUTA_PROYECTO
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    return destino
+
+
+def escribir_config(proyecto, texto, *, nombre=RUTA_LOCAL, modo="w"):
+    """Escribe config de fixture por el helper único; devuelve la ruta."""
+    destino = config_proyecto(proyecto) if nombre == RUTA_PROYECTO else config_local(proyecto)
+    with open(destino, modo, encoding="utf-8") as f:
+        f.write(texto)
+    return destino
+
+
 def _origin_de(project):
     project = Path(project)
     return project.parent / f'{project.name}-origin.git'
@@ -30,8 +59,8 @@ def init(project):
     # validación de entradas canónicas (AGENT-RELAY-DIR R4).
     subprocess.run(['git','-C',str(project),'add','.opencode','scripts','.gitignore',
                     'AGENTS.md','CLAUDE.md'],check=True,capture_output=True)
-    if (project/'.scrum.toml').exists():
-        subprocess.run(['git','-C',str(project),'add','.scrum.toml'],check=True,capture_output=True)
+    if config_local(project).exists():
+        subprocess.run(['git','-C',str(project),'add',RUTA_LOCAL],check=True,capture_output=True)
     subprocess.run(['git','-C',str(project),'-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','Base'],check=True,capture_output=True)
     # Los worktrees nacen de origin/main recién traído: el fixture trae su origin bare local.
     origin=_origin_de(project)
