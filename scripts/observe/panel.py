@@ -112,6 +112,9 @@ class Panel:
         # Sin PO/PM en el refresco de una gestión: parámetro, no atributo ajeno.
         self.estado = pulso.Pulso(gestion, ahora=ahora, abrir=self.contador, sesiones=False)
         self.inicio, self.n, self.arranque_ms, self.factor = time.perf_counter(), 0, None, 1
+        from core import records as _registros  # PANEL-CPU: proceso largo, memo de terminales
+        if _registros.MEMO_TERMINALES is None:
+            _registros.MEMO_TERMINALES = {}
 
     def refresco(self, ahora=None) -> dict:
         if ahora is not None:

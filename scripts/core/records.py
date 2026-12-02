@@ -771,12 +771,35 @@ def gate_orden(pedido: dict) -> tuple:
 MAX_GLOBAL = umbrales.cupo_maquina
 
 
+# PANEL-CPU (dueño 2026-12-02): el panel refresca cada 2 s y recalculaba la vida
+# de los ~750 pedidos históricos (25 mil aperturas, ~7 s de CPU por refresco).
+# Un proceso de larga vida (el panel) activa este memo con `{}`: guarda solo los
+# `terminal`, con la firma de los archivos del pedido en la cola (LANZAR_DIR); si alguno
+# cambia (reintento, recibo nuevo) se recalcula. None = apagado (motor, fondo).
+MEMO_TERMINALES: dict | None = None
+_SUFIJOS_PEDIDO = (".json", ".json.claim", ".json.blocked", ".json.discarded", ".delivery")
+
+
+def _firma_pedido(root: str, pid: str) -> tuple:
+    firma = []
+    for sufijo in _SUFIJOS_PEDIDO:
+        try:
+            firma.append(os.stat(os.path.join(root, LANZAR_DIR, pid + sufijo)).st_mtime_ns)
+        except OSError:
+            firma.append(None)
+    return tuple(firma)
+
+
 def estado_pedido(entry: dict, root: str, db_path: str | None = None, puerto=None,
                   pedidos=None, lector=None) -> str:
     """Vida del pedido: `vivo`, `terminal` o `desconocido`."""
     from worktree import state_store as motor  # perezoso: el motor comparte el lector único
     pid = entry.get("id")
     clave = (os.path.realpath(root), pid, entry.get("ticket"))
+    memo = MEMO_TERMINALES if pid and puerto is None and db_path is None else None
+    firma = _firma_pedido(root, pid) if memo is not None else None
+    if memo is not None and memo.get(clave) == firma:
+        return "terminal"
     if (lector is not None and puerto is None and db_path is None
             and getattr(lector, "estados", None) is not None
             and clave in lector.estados):
@@ -791,6 +814,11 @@ def estado_pedido(entry: dict, root: str, db_path: str | None = None, puerto=Non
     if (lector is not None and puerto is None and db_path is None
             and getattr(lector, "estados", None) is not None):
         lector.estados[clave] = vida
+    if memo is not None:
+        if vida == "terminal":
+            memo[clave] = firma
+        else:
+            memo.pop(clave, None)
     return vida
 
 
