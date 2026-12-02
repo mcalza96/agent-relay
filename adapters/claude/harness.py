@@ -169,6 +169,44 @@ def _paso_cwd(directorio, e):
     return e["cwd"] if isinstance(e, dict) and e.get("cwd") else directorio
 
 
+def _paso_turno(estado: dict, e) -> dict:
+    """Pliega una entrada del transcript en el estado que devuelve `ultimo_turno`.
+
+    Misma regla que el barrido inverso de antes: el último prompt de usuario
+    (tool_results no abren turno; un usuario con texto propio fija el prompt),
+    las herramientas del último `assistant` y el sello de la última entrada.
+    """
+    if not isinstance(e, dict):
+        return estado
+    herramientas: list = []
+    shell: list = []
+    prompt, fijo = estado["prompt"], estado["fijo"]
+    if not fijo and e.get("type") == "user":
+        msg = e.get("message") or {}
+        contenido = msg.get("content") if isinstance(msg, dict) else None
+        if isinstance(contenido, str):
+            prompt = contenido
+        elif not (isinstance(contenido, list) and contenido and all(
+                isinstance(c, dict) and c.get("type") == "tool_result"
+                for c in contenido)):
+            fijo = True  # el usuario tomó la palabra: lo anterior ya no cuenta
+    if e.get("type") == "assistant":
+        msg = e.get("message") or {}
+        contenido = msg.get("content") if isinstance(msg, dict) else []
+        partes = contenido if isinstance(contenido, list) else []
+        if any(isinstance(c, dict) and c.get("type") == "tool_use" for c in partes):
+            for c in partes:
+                if not (isinstance(c, dict) and c.get("type") == "tool_use"):
+                    continue
+                nombre = c.get("name") or "desconocida"
+                herramientas.append({"tool": nombre, "inicio": _iso(e.get("timestamp"))})
+                entrada = c.get("input") if isinstance(c.get("input"), dict) else None
+                if nombre == "Bash" and entrada and entrada.get("command"):
+                    shell.append(entrada["command"])
+    return {"prompt": prompt, "fijo": fijo, "herramientas": herramientas,
+            "shell": shell, "cuando": _iso(e.get("timestamp")), "visto": True}
+
+
 def _entradas(path: str):
     with open(path, encoding="utf-8") as f:
         for line in f:
@@ -444,49 +482,25 @@ class Claude(puerto.Harness):
         if path is None:
             return vacio
         try:
-            entradas = [e for e in _entradas(path) if isinstance(e, dict)]
+            # TRANSCRIPT-INCREMENTAL: el check de la pasada preguntaba el turno
+            # de cada PM y `ultimo_turno` releía el transcript entero. Reusa el
+            # mismo pliegue (inodo + offset) que `sesiones` y el panel.
+            estado = _wake()._plegar(path, "turno", _paso_turno,
+                                     {"prompt": "", "fijo": False,
+                                      "herramientas": [], "shell": [],
+                                      "cuando": "", "visto": False})
         except OSError:
             return vacio
-        if not entradas:
+        if not estado["visto"]:
             return vacio
-        prompt = ""
-        for e in reversed(entradas):
-            if e.get("type") == "user":
-                msg = e.get("message") or {}
-                contenido = msg.get("content") if isinstance(msg, dict) else None
-                if isinstance(contenido, str):
-                    prompt = contenido
-                    break
-                if isinstance(contenido, list) and contenido and all(
-                        isinstance(c, dict) and c.get("type") == "tool_result"
-                        for c in contenido):
-                    continue
-                break
-        herramientas: list = []
-        shell: list = []
-        ultimo = entradas[-1]
-        if ultimo.get("type") == "assistant":
-            msg = ultimo.get("message") or {}
-            contenido = msg.get("content") if isinstance(msg, dict) else []
-            partes = contenido if isinstance(contenido, list) else []
-            if any(isinstance(c, dict) and c.get("type") == "tool_use" for c in partes):
-                for c in partes:
-                    if not (isinstance(c, dict) and c.get("type") == "tool_use"):
-                        continue
-                    nombre = c.get("name") or "desconocida"
-                    herramientas.append({"tool": nombre,
-                                         "inicio": _iso(ultimo.get("timestamp"))})
-                    entrada = c.get("input") if isinstance(c.get("input"), dict) else None
-                    if nombre == "Bash" and entrada and entrada.get("command"):
-                        shell.append(entrada["command"])
-        cuando = _iso(entradas[-1].get("timestamp"))
+        cuando = estado["cuando"]
         if not cuando:
             try:
                 cuando = _iso(os.path.getmtime(path))
             except OSError:
                 cuando = ""
-        return {"prompt": prompt, "herramientas": herramientas, "shell": shell,
-                "cuando": cuando}
+        return {"prompt": estado["prompt"], "herramientas": estado["herramientas"],
+                "shell": estado["shell"], "cuando": cuando}
 
     def detalle_sesion(self, sid: str) -> dict:
         """Totales y modelo del transcript (PULSO-TOKENS, solo lectura)."""
