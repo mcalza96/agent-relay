@@ -13,10 +13,14 @@
 #![forbid(unsafe_code)]
 
 pub mod esquema;
+pub mod importar;
+pub mod importar_chain;
+pub mod importar_gate;
 pub mod proyeccion;
 pub mod registrar;
 
 pub use esquema::{conectar, ruta_db};
+pub use importar::{importar, importar_seco, Informe, SinMapear};
 pub use proyeccion::{guardar, leer, sembrar};
 pub use registrar::{registrar, registrar_latido};
 
@@ -56,4 +60,7 @@ pub enum Error {
     /// El evento o la proyeccion no serializa a JSON.
     #[error("JSON: {motivo}")]
     Json { motivo: String },
+    /// Una línea legacy no pudo mapearse: va al informe, nunca se adivina.
+    #[error("importar {origen}: {motivo}")]
+    Importacion { origen: String, motivo: String },
 }

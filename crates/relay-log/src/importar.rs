@@ -1,0 +1,379 @@
+//! Importador idempotente de recibos, firmas y libro del gate (RUST-21).
+//!
+//! Lee `.lanzar/*.json` y sus sufijos, `.sesiones/aprobaciones.jsonl` y
+//! `.sesiones/gates.jsonl` sin modificarlos. Cada línea mapeada emite un
+//! evento con `origen = ruta#línea` (UNIQUE en `eventos`): importar dos veces
+//! no duplica nada. Lo que no mapea va al informe; nunca se adivina.
+//!
+//! La traducción `status`/sufijo ⇒ `Estado` es la de `relay_core::legacy`;
+//! aquí solo se enriquece `pr`/`head` y se aplica la tabla pura en memoria
+//! para dejar la proyección en el estado que deriva Python.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Display;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use relay_core::estado::{Estado, Pedido};
+use relay_core::evento::{Actor, Evento, Instante};
+use relay_core::ids::{NumeroPr, PedidoId, Sha};
+use rusqlite::{params, Connection, TransactionBehavior};
+use serde_json::Value;
+
+use crate::importar_chain::{cadena, campos, proyectar};
+use crate::{importar_gate, proyeccion, Error};
+
+pub(crate) const EPOCA: &str = "1970-01-01T00:00:00Z";
+const SUFIJOS: [&str; 5] = [
+    ".json.discarded",
+    ".json.blocked",
+    ".json.claim",
+    ".delivery",
+    ".json",
+];
+
+/// Una línea que no mapea: se informa, no se inventa su significado.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SinMapear {
+    pub origen: String,
+    pub motivo: String,
+}
+
+/// Resultado de la importación (o de `--seco`, sin escribir).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Informe {
+    pub lineas: usize,
+    pub eventos: usize,
+    pub pedidos: usize,
+    pub sin_mapear: Vec<SinMapear>,
+}
+
+impl Informe {
+    /// Informe en texto, con una línea por fuente sin mapear.
+    #[must_use]
+    pub fn a_texto(&self) -> String {
+        let mut texto = format!(
+            "importar: {} líneas mapeadas, {} eventos, {} pedidos, {} sin mapear\n",
+            self.lineas,
+            self.eventos,
+            self.pedidos,
+            self.sin_mapear.len()
+        );
+        for fila in &self.sin_mapear {
+            texto.push_str(&format!("  sin mapear {}: {}\n", fila.origen, fila.motivo));
+        }
+        texto
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Importada {
+    pub(crate) origen: String,
+    pub(crate) pedido: String,
+    pub(crate) evento: Evento,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Plan {
+    pub(crate) lineas: Vec<Importada>,
+    pub(crate) proyecciones: Vec<(Pedido, String)>,
+    pub(crate) informe: Informe,
+}
+
+pub(crate) fn fallo(origen: &str, motivo: impl Display) -> Error {
+    Error::Importacion {
+        origen: origen.to_string(),
+        motivo: motivo.to_string(),
+    }
+}
+
+pub(crate) fn texto<'a>(datos: &'a Value, clave: &str) -> Option<&'a str> {
+    datos.get(clave).and_then(Value::as_str)
+}
+
+pub(crate) fn texto_o<'a>(datos: &'a Value, clave: &str, por_defecto: &'a str) -> &'a str {
+    texto(datos, clave).unwrap_or(por_defecto)
+}
+
+pub(crate) fn nuevo<T, E: Display>(
+    origen: &str,
+    valor: impl Into<String>,
+    f: impl FnOnce(String) -> Result<T, E>,
+) -> Result<T, Error> {
+    f(valor.into()).map_err(|e| fallo(origen, e))
+}
+
+pub(crate) fn sha_de(datos: &Value, claves: &[&str]) -> Option<Sha> {
+    claves
+        .iter()
+        .filter_map(|clave| texto(datos, clave))
+        .find_map(|valor| Sha::nuevo(valor.to_string()).ok())
+}
+
+pub(crate) fn sha_fijo() -> Result<Sha, Error> {
+    nuevo("sha fijo", "0".repeat(40), Sha::nuevo)
+}
+
+pub(crate) fn actor_de(datos: &Value) -> Result<Actor, Error> {
+    nuevo(
+        "actor",
+        texto_o(datos, "por", texto_o(datos, "from", "importado")),
+        Actor::nuevo,
+    )
+}
+
+pub(crate) fn instante_de(datos: &Value) -> Result<Instante, Error> {
+    nuevo(
+        "instante",
+        texto_o(datos, "fecha", texto_o(datos, "created", EPOCA)),
+        Instante::nuevo,
+    )
+}
+
+pub(crate) fn pr_de(datos: &Value) -> Option<NumeroPr> {
+    datos
+        .get("pr")
+        .and_then(Value::as_u64)
+        .and_then(|n| NumeroPr::nuevo(n).ok())
+}
+
+/// Mismo árbol de decisión que `state_store.estado` sobre las fuentes dadas.
+fn estado_legacy<'a>(
+    datos: &'a Value,
+    firmas: &[importar_gate::Linea],
+    en_log: bool,
+    sufijo: &str,
+) -> &'a str {
+    if sufijo != ".delivery" {
+        return if sufijo.ends_with(".discarded") {
+            "descartado"
+        } else if sufijo.ends_with(".blocked") {
+            "bloqueado"
+        } else if en_log {
+            "lanzado"
+        } else {
+            "encolado"
+        };
+    }
+    let sit = texto(datos, "status").unwrap_or("");
+    match sit {
+        "encolado" | "bloqueado" | "lanzado" | "en_gate" | "sin_entrega" => sit,
+        "closed" => "cerrado",
+        "descartado" | "superseded" | "dropped" => sit,
+        _ if datos.get("excepcion").is_some() => "excepcion",
+        _ if datos.get("merged_at").is_some() => "mergeado",
+        _ => {
+            let pr = pr_de(datos);
+            let firmado = pr.is_some_and(|pr| {
+                firmas.iter().any(|linea| {
+                    importar_gate::pr(&linea.fila) == Some(pr.get())
+                        && importar_gate::firma_valida(&linea.fila)
+                })
+            });
+            if firmado {
+                "firmado"
+            } else if datos.get("linea_integrada").is_some() {
+                "integrado"
+            } else if pr.is_some() {
+                "registrado"
+            } else {
+                "entregado"
+            }
+        }
+    }
+}
+
+/// Usa el traductor común y enriquece lo que solo el recibo sabe.
+fn destino(estado_py: &str, sufijo: &str, datos: &Value, origen: &str) -> Result<Estado, Error> {
+    let estado_legacy_py = if estado_py == "cerrado" {
+        "closed"
+    } else {
+        estado_py
+    };
+    let base = if estado_py == "integrado" {
+        Estado::Mergeado
+    } else {
+        Estado::desde_legacy(estado_legacy_py, sufijo).map_err(|e| fallo(origen, e))?
+    };
+    Ok(match base {
+        Estado::PrAbierta { .. } => Estado::PrAbierta {
+            pr: pr_de(datos),
+            head: sha_de(datos, &["pr_head", "commit"]),
+        },
+        Estado::Firmada { .. } => Estado::Firmada {
+            head: sha_de(datos, &["pr_head", "commit", "base"]),
+        },
+        otro => otro,
+    })
+}
+
+/// Cadena que lleva del génesis al destino; la tabla pura la valida.
+pub(crate) fn pedido_de(datos: &Value, nombre: &str) -> Result<PedidoId, Error> {
+    let crudo = texto(datos, "id").ok_or_else(|| fallo(nombre, "sin id"))?;
+    nuevo(nombre, crudo, PedidoId::nuevo)
+}
+
+fn ids_en_log(ruta: &Path) -> BTreeSet<String> {
+    let Ok(contenido) = fs::read_to_string(ruta) else {
+        return BTreeSet::new();
+    };
+    contenido
+        .lines()
+        .filter_map(|linea| serde_json::from_str::<Value>(linea).ok())
+        .filter_map(|fila| texto(&fila, "id").map(str::to_string))
+        .collect()
+}
+
+fn sufijo_de(nombre: &str) -> Option<&'static str> {
+    SUFIJOS.iter().find(|s| nombre.ends_with(**s)).copied()
+}
+
+/// Lee todo y produce el plan, sin tocar la base ni las fuentes.
+fn planificar(raiz_inbox: &Path) -> Result<Plan, Error> {
+    let lanzar = raiz_inbox.join(".lanzar");
+    let gestion = raiz_inbox.parent().unwrap_or(raiz_inbox);
+    let sesiones = gestion.join(".sesiones");
+    let firmas = importar_gate::lineas(
+        &sesiones.join("aprobaciones.jsonl"),
+        ".sesiones/aprobaciones.jsonl",
+    )?;
+    let gates = importar_gate::lineas(&sesiones.join("gates.jsonl"), ".sesiones/gates.jsonl")?;
+    let en_log = ids_en_log(&lanzar.join("log"));
+    let mut plan = Plan::default();
+    let mut recibos: BTreeMap<String, (Value, String)> = BTreeMap::new();
+    let mut por_pr: BTreeMap<u64, (String, Value)> = BTreeMap::new();
+
+    let mut rutas: Vec<PathBuf> = match fs::read_dir(&lanzar) {
+        Ok(entradas) => entradas.filter_map(Result::ok).map(|e| e.path()).collect(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(fallo(&lanzar.display().to_string(), e)),
+    };
+    rutas.sort();
+
+    for ruta in rutas {
+        let Some(nombre) = ruta.file_name().map(|n| n.to_string_lossy().to_string()) else {
+            continue;
+        };
+        let Some(sufijo) = sufijo_de(&nombre) else {
+            continue;
+        };
+        let origen = format!(".lanzar/{nombre}#1");
+        let contenido = match fs::read_to_string(&ruta) {
+            Ok(texto) => texto,
+            Err(e) => {
+                plan.informe.sin_mapear.push(SinMapear {
+                    origen,
+                    motivo: e.to_string(),
+                });
+                continue;
+            }
+        };
+        let Ok(datos) = serde_json::from_str::<Value>(&contenido) else {
+            plan.informe.sin_mapear.push(SinMapear {
+                origen,
+                motivo: "JSON ilegible".to_string(),
+            });
+            continue;
+        };
+        if !datos.is_object() {
+            continue;
+        }
+        let id = match pedido_de(&datos, &origen) {
+            Ok(id) => id,
+            Err(Error::Importacion { motivo, .. }) => {
+                plan.informe.sin_mapear.push(SinMapear { origen, motivo });
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        if sufijo == ".delivery" {
+            recibos.insert(id.as_str().to_string(), (datos.clone(), origen.clone()));
+            if let Some(pr) = pr_de(&datos) {
+                por_pr.insert(pr.get(), (id.as_str().to_string(), datos.clone()));
+            }
+        }
+        let estado_py = estado_legacy(&datos, &firmas, en_log.contains(id.as_str()), sufijo);
+        let destino_estado = match destino(estado_py, sufijo, &datos, &origen) {
+            Ok(estado) => estado,
+            Err(Error::Importacion { motivo, .. }) => {
+                plan.informe.sin_mapear.push(SinMapear { origen, motivo });
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        match proyectar(&id, &datos, &destino_estado, &origen) {
+            Ok((pedido, ts)) => {
+                let mut eventos = cadena(&id, &datos, &destino_estado, &origen)?;
+                let evento = eventos
+                    .pop()
+                    .ok_or_else(|| fallo(&origen, "cadena vacía"))?;
+                plan.lineas.push(Importada {
+                    origen,
+                    pedido: id.as_str().to_string(),
+                    evento,
+                });
+                plan.proyecciones.push((pedido, ts));
+                plan.informe.lineas += 1;
+            }
+            Err(Error::Importacion { motivo, .. }) => {
+                plan.informe.sin_mapear.push(SinMapear { origen, motivo });
+            }
+            Err(e) => return Err(e),
+        }
+    }
+
+    importar_gate::anadir_sesiones(&mut plan, &firmas, &gates, &por_pr)?;
+
+    plan.informe.pedidos = plan
+        .proyecciones
+        .iter()
+        .map(|(pedido, _)| pedido.id().as_str())
+        .collect::<BTreeSet<_>>()
+        .len();
+    Ok(plan)
+}
+
+/// `--seco`: lee, mapea e informa sin escribir nada.
+pub fn importar_seco(raiz_inbox: &Path) -> Result<Informe, Error> {
+    let mut informe = planificar(raiz_inbox)?.informe;
+    informe.eventos = informe.lineas;
+    Ok(informe)
+}
+
+/// Importa de forma idempotente. `origen` es UNIQUE: repetir no duplica.
+pub fn importar(base: &mut Connection, raiz_inbox: &Path) -> Result<Informe, Error> {
+    let plan = planificar(raiz_inbox)?;
+    let tx = base.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut nuevos = BTreeSet::new();
+    let mut eventos = 0usize;
+    for linea in &plan.lineas {
+        let (intento, datos, actor, ts) = campos(&linea.evento, &linea.origen)?;
+        let antes = tx.total_changes();
+        tx.execute(
+            "INSERT OR IGNORE INTO eventos(pedido, intento, tipo, datos, actor, ts, origen)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                linea.pedido,
+                intento,
+                linea.evento.nombre(),
+                datos,
+                actor,
+                ts,
+                linea.origen,
+            ],
+        )?;
+        if tx.total_changes() > antes {
+            eventos += 1;
+            nuevos.insert(linea.pedido.as_str());
+        }
+    }
+    for (pedido, ts) in &plan.proyecciones {
+        if nuevos.contains(pedido.id().as_str()) {
+            proyeccion::guardar(&tx, pedido, ts)?;
+        }
+    }
+    tx.commit()?;
+    let mut informe = plan.informe;
+    informe.eventos = eventos;
+    Ok(informe)
+}
