@@ -524,7 +524,7 @@ def encolar_merge(entry: dict, *, root: str, candados_ok: str | None,
     from worktree.state import clase_del_pedido
     candados_ok = candados_ok_vigente(root, pr, candados_ok, head)
     from worktree.merge_precheck import rechazo  # PRECHECK: antes de la fila, no en el worker
-    if r := rechazo(entry, root, pr, head, candados_ok, merge_auto):
+    if r := rechazo(entry, root, pr, head, candados_ok, merge_auto, linea=linea):
         return r
     pedido = gate_cola.encolar(
         entry["project"], sha=head, tipo="merge",
