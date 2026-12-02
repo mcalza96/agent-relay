@@ -81,11 +81,11 @@ class Base(unittest.TestCase):
         return patch.object(self.entrega._gate, "gate", side_effect=gate)
 
     def _atribuir(self):
-        def atribuir(project, base, tests):
+        def en_base(project, base, tests):
             assert base == BASE, f"la atribución corre sobre la base del pedido, no {base!r}"
             self.atribuidas.append((project, base, list(tests)))
-            return self.veredictos[tests[0]]
-        return patch.object(self.entrega._gate, "atribuir_rojo", side_effect=atribuir)
+            return {t for t in tests if self.veredictos[t][0] == "main-rojo"}
+        return patch.object(self.entrega._gate, "fallan_en_base", side_effect=en_base)
 
     def _deliver(self):
         return self.entrega.deliver(

@@ -120,6 +120,14 @@ def _guardar_log(project: str, fila: dict, salida: str) -> None:
     fila["log"] = ruta
 
 
+class GateRojo(ValueError):
+    """Rojo del gate con la lista completa de fallos (el mensaje cita solo tres)."""
+
+    def __init__(self, detalle: str, fallos: list | None = None):
+        super().__init__(detalle)
+        self.fallos = list(fallos or [])
+
+
 def _detalle_rechazo(codigo: int, fallos: list | None, incremental: bool) -> str:
     nombre = "gate incremental rechazado" if incremental else "gate rechazado"
     detalle = f"{nombre} ({codigo}); se conserva el worktree"
@@ -166,20 +174,53 @@ def selectores(project: str, tests: list[str]) -> list[str]:
     return selectores
 
 
+def _nombre(test) -> str:
+    """`modulo.Clase > test` (JUnit) y `modulo.Clase.test` (selector) son el mismo test."""
+    return str(test).strip().replace(" > ", ".")
+
+
+def fallan_en_base(project: str, base: str, tests: list) -> set | None:
+    """Corre `tests` juntos sobre `base` y devuelve los que fallan ahí (nombres normalizados).
+
+    Una sola corrida acotada con la plantilla `rojo` (nunca la suite). None si
+    no hay comando, no hay resultados o el runner falló de forma rara.
+    """
+    seleccion = sorted({_nombre(t) for t in tests or [] if str(t).strip()})
+    if not seleccion:
+        return None
+    try:
+        plantilla = _contrato.rojo(project)
+        if not plantilla or "{tests}" not in plantilla:
+            return None
+        comando = plantilla.replace(
+            "{tests}", " ".join(shlex.quote(t) for t in selectores(project, seleccion)))
+        codigo, _salida, politica = _tres(_correr_en_temporal(
+            project, _commit(project, base), comando,
+            despues=lambda temporal: _resumen_junit(project, temporal)))
+        resumen = politica[0] if politica else None
+        if resumen is None or not resumen.get("tests") or codigo not in (0, 1):
+            return None
+        return {_nombre(n) for n in resumen.get("nombres") or []}
+    except Exception:
+        return None
+
+
 def rojos_heredados(project: str, base: str, exc: ValueError) -> list | None:
     """Tests rojos que ya fallan igual en la base, o None si hay un rojo nuevo.
 
-    ENTREGA-ROJO-DE-BASE: el handoff de `entregar` ante gate rojo. Cada test
-    rojo del aviso se corre sobre la base con el comando rojo existente
-    (`atribuir_rojo`); si TODOS dan `main-rojo`, el llamador entrega con los
-    heredados anotados. Un rojo nuevo (verde en base), no concluyente o sin
-    tests en el aviso da None y el llamador rechaza (fail-closed).
+    ENTREGA-ROJO-DE-BASE y MERGE-ROJO-DE-BASE: TODOS los rojos de la corrida
+    (`GateRojo.fallos`; sin ella, los que nombra el aviso) se corren juntos
+    sobre la base. Solo si cada uno falla también ahí son heredados. Un rojo
+    nuevo (verde en base o inexistente ahí), una corrida sin resultados o un
+    aviso sin tests da None y el llamador rechaza (fail-closed).
     """
-    tests = tests_del_detalle(str(exc))
-    if tests and base and all(
-            atribuir_rojo(project, base, [t])[0] == "main-rojo" for t in tests):
-        return tests
-    return None
+    tests = [_nombre(t) for t in (getattr(exc, "fallos", None) or tests_del_detalle(str(exc)))]
+    if not tests or not base:
+        return None
+    en_base = fallan_en_base(project, base, tests)
+    if en_base is None or not set(tests) <= en_base:
+        return None
+    return tests
 
 
 def gate_heredando(correr, project: str, fusion: str, base: str, **kwargs) -> None:
@@ -223,7 +264,7 @@ def atribuir_rojo(project: str, base: str, tests: list[str]) -> tuple[str, str]:
         resumen = politica[0] if politica else None
         if resumen is None or not resumen.get("tests"):
             return "no-concluyente", "la corrida no dejó resultados"
-        corrio = set(seleccion) & set(map(str, resumen.get("nombres") or []))
+        corrio = {_nombre(t) for t in seleccion} & {_nombre(n) for n in resumen.get("nombres") or []}
         if (resumen.get("errores") and not corrio) or codigo not in (0, 1):  # ERROR ajeno al test (p. ej. no cargó)
             return "no-concluyente", f"el runner de atribución falló (código {codigo})"
         if resumen.get("fallidos") or resumen.get("errores"):  # el ERROR del mismo test también es rojo de base
@@ -379,7 +420,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
         if codigo or _conteo_con_fallos(tests):
             resultado = "rojo"
             fallos = _fallos(resumen)
-            raise ValueError(_detalle_rechazo(codigo, fallos, incremental=False))
+            raise GateRojo(_detalle_rechazo(codigo, fallos, incremental=False), fallos)
         resultado = "ok"
         fallos = []
     finally:
@@ -601,7 +642,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
         if _conteo_con_fallos(tests) or codigo:
             resultado = "rojo"
             fallos = _fallos(resumen)
-            raise ValueError(_detalle_rechazo(codigo, fallos, incremental=True))
+            raise GateRojo(_detalle_rechazo(codigo, fallos, incremental=True), fallos)
         resultado = "ok-incremental"
         fallos = []
     except TopeExcedido:
