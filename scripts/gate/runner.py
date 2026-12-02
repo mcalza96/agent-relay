@@ -205,9 +205,10 @@ def atribuir_rojo(project: str, base: str, tests: list[str]) -> tuple[str, str]:
         resumen = politica[0] if politica else None
         if resumen is None or not resumen.get("tests"):
             return "no-concluyente", "la corrida no dejó resultados"
-        if resumen.get("errores") or codigo not in (0, 1):
+        corrio = set(seleccion) & set(map(str, resumen.get("nombres") or []))
+        if (resumen.get("errores") and not corrio) or codigo not in (0, 1):  # ERROR ajeno al test (p. ej. no cargó)
             return "no-concluyente", f"el runner de atribución falló (código {codigo})"
-        if resumen.get("fallidos"):
+        if resumen.get("fallidos") or resumen.get("errores"):  # el ERROR del mismo test también es rojo de base
             nombres = list(map(str, resumen.get("nombres") or seleccion))[:3]
             return "main-rojo", ", ".join(nombres)
         if codigo == 0:
