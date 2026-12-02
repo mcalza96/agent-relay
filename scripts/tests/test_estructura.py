@@ -27,6 +27,7 @@ from unittest import mock
 
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
+import indice_arbol  # noqa: E402 — SUITE-RAPIDA-A: índice único del árbol real
 
 TESTS = Path(__file__).resolve().parent
 SCRIPTS = TESTS.parent
@@ -221,17 +222,29 @@ def _importadores_de_retirados(raiz: Path, retirados: set[str]) -> list[str]:
                "unittest.mock.patch", "unittest.mock.patch.object"}
     dinamicos = {"importlib.import_module", "__import__"}
     vistos = []
-    for base in (raiz / "scripts", raiz / "adapters"):
-        if not base.is_dir():
+    # SUITE-RAPIDA-A: sobre el árbol real se consulta el índice único
+    # (mismos archivos, mismo orden y mismo tratamiento de errores que el
+    # rglob directo); los temporales se siguen recorriendo directos.
+    if Path(raiz) == REPO:
+        candidatas = list(indice_arbol.rutas_py())
+        base_adapters = raiz / "adapters"
+        if base_adapters.is_dir():
+            candidatas += sorted(base_adapters.rglob("*.py"))
+    else:
+        candidatas = []
+        for base in (raiz / "scripts", raiz / "adapters"):
+            if not base.is_dir():
+                continue
+            candidatas += sorted(base.rglob("*.py"))
+    for ruta in candidatas:
+        if "__pycache__" in ruta.parts or ruta.name in entradas:
             continue
-        for ruta in sorted(base.rglob("*.py")):
-            if "__pycache__" in ruta.parts or ruta.name in entradas:
-                continue
-            try:
-                arbol = ast.parse(ruta.read_text(encoding="utf-8"))
-            except (OSError, SyntaxError, ValueError):
-                continue
-            for nodo in ast.walk(arbol):
+        try:
+            arbol = indice_arbol.arbol_de(ruta) if Path(raiz) == REPO \
+                else ast.parse(ruta.read_text(encoding="utf-8"))
+        except (OSError, SyntaxError, ValueError):
+            continue
+        for nodo in ast.walk(arbol):
                 if isinstance(nodo, ast.Import):
                     for alias in nodo.names:
                         # `install` sigue siendo nombre vivo (relay install):
@@ -322,26 +335,35 @@ class NombresEnIngles(unittest.TestCase):
     def test_paquetes_y_modulos_nuevos(self):
         # Solo cuentan los directorios con código: `scripts/inbox/` es datos
         # (.lanzar), no un paquete, y no puede exigir fila en LAYERS.
+        # SUITE-RAPIDA-A: el listado sale del índice único (mismo conjunto
+        # que iterdir + rglob directos sobre el árbol real).
+        rutas = indice_arbol.rutas_py()
+        top_con_py = {p.relative_to(SCRIPTS).parts[0] for p in rutas
+                      if len(p.relative_to(SCRIPTS).parts) > 1}
         directorios = {p.name for p in SCRIPTS.iterdir()
                        if p.is_dir() and not p.name.startswith(".")
                        and p.name not in ("tests", "hooks", "dw", "__pycache__")
-                       and any(q.suffix == ".py" for q in p.rglob("*")
-                               if q.is_file())}
+                       and p.name in top_con_py}
         self.assertLessEqual(directorios, set(LAYERS), "directorio fuera de LAYERS")
+        por_paquete = {}
+        for p in rutas:
+            partes = p.relative_to(SCRIPTS).parts
+            if len(partes) == 2 and p.suffix == ".py":
+                por_paquete.setdefault(partes[0], []).append(p)
         for paquete in sorted(directorios):
             nuevos = nombres_nuevos(paquete)
-            for path in sorted((SCRIPTS / paquete).glob("*.py")):
+            for path in sorted(por_paquete.get(paquete, [])):
                 stem = path.stem
                 if (paquete, stem) in INFRA or stem in nuevos:
                     continue
-                texto = path.read_text(encoding="utf-8")
+                texto = indice_arbol.texto_de(path)
                 self.assertTrue(es_puente(texto),
                                 f"{path.relative_to(REPO)}: nombre viejo y no es puente")
 
 
 class Capas(unittest.TestCase):
     def test_deuda_exacta(self):
-        actual = capas.deuda(SCRIPTS)
+        actual = indice_arbol.deuda_capas()
         guardada = capas.parse((SCRIPTS / "capas.txt").read_text(encoding="utf-8"))
         self.assertEqual(len(actual), 22, "deuda tras CORTE-CAPAS-FONDO R3 debe ser 22 aristas")
         self.assertEqual(actual, guardada, "capas.txt debe ser exactamente la deuda medida")
@@ -383,7 +405,7 @@ class Capas(unittest.TestCase):
         R3 quita ese hueco: las acciones se llaman directamente y su arista se
         declara en `capas.txt`. Solo bajan a capa 0 el dato sin estado.
         """
-        deuda = capas.deuda(SCRIPTS)
+        deuda = indice_arbol.deuda_capas()
         quedan = {
             ("wakeup/wake", "observe/role_status", "ESTRUCTURA-BASE"),
             ("worktree/close", "sweep/skill_sync", "ESTRUCTURA-BASE"),
@@ -436,7 +458,7 @@ class Capas(unittest.TestCase):
         → `cli/wake` era el wake.py del adapter, ahora cargado por nombre
         variable (no es la entrada fija de la capa 4).
         """
-        deuda = capas.deuda(SCRIPTS)
+        deuda = indice_arbol.deuda_capas()
         cortadas = (
             ("launcher/background_cost", "cli/wake"),
             ("wakeup/wake", "cli/relay"),
@@ -471,7 +493,7 @@ class Capas(unittest.TestCase):
         reincorporaron a capas.txt y ya no son parte del corte; este candado
         cubre únicamente lo que sí se bajó a capa 0.
         """
-        deuda = capas.deuda(SCRIPTS)
+        deuda = indice_arbol.deuda_capas()
         for destino in ("worktree/state", "wakeup/sessions", "sweep/sweep",
                         "worktree/merged_pr", "worktree/register"):
             self.assertNotIn(("messaging/mailbox", destino, "ESTRUCTURA-BASE"), deuda, destino)
@@ -492,7 +514,7 @@ class Capas(unittest.TestCase):
         (no caben en los destinos 1–3 sin un cambio de arquitectura); este
         candado bloquea exactamente lo que sí se bajó de capa.
         """
-        deuda = capas.deuda(SCRIPTS)
+        deuda = indice_arbol.deuda_capas()
         cortadas = (
             ("board/archive", "worktree/state"),
             ("board/launchable", "wakeup/sessions"), ("board/launchable", "gate/boundary"),
@@ -896,24 +918,15 @@ class Entradas(unittest.TestCase):
     def _versionados(self):
         # Sin subproceso: el árbol de trabajo del gate está limpio, así que
         # recorrerlo equivale a `git ls-files` y el test sigue siendo unitario.
-        for raiz, directorios, archivos in os.walk(REPO):
-            directorios[:] = [d for d in directorios if d not in
-                              (".git", "__pycache__", ".codegraph", "node_modules")]
-            for nombre in archivos:
-                ruta = Path(raiz) / nombre
-                relativo = ruta.relative_to(REPO).as_posix()
-                if relativo.startswith("scripts/tests/") or relativo.startswith("scripts/estructura/"):
-                    continue
-                yield relativo
+        # SUITE-RAPIDA-A: el recorrido sale del índice único (mismo criterio).
+        return indice_arbol.versionados()
 
     @staticmethod
     def _texto_versionado(relativo):
         # Los versionados binarios no son texto; el parsing del candado vive
         # fuera del test para que ningún `except` trague un fallo en él.
-        try:
-            return (REPO / relativo).read_text(encoding="utf-8")
-        except (UnicodeDecodeError, OSError):
-            return None
+        # SUITE-RAPIDA-A: la lectura sale del índice único (mismo criterio).
+        return indice_arbol.texto_versionado(relativo)
 
     def test_nadie_ejecuta_un_puente(self):
         # Control positivo: el candado no está vacío.

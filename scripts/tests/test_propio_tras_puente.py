@@ -16,6 +16,7 @@ from pathlib import Path
 
 from integracion import integracion
 from worktree_fixture import lento
+import indice_arbol  # noqa: E402 — SUITE-RAPIDA-A: índice único del árbol real
 
 CANDADO_GLOBAL = True  # el criterio 4 recorre scripts/tests con HERE.glob
 
@@ -68,9 +69,11 @@ class PropioTrasPuenteTest(unittest.TestCase):
         # Cargar los 20 módulos en el mismo orden ya detecta la sombra; los 20
         # completos los corre el gate en esta misma pasada, así que aquí solo
         # se ejecuta el primer caso de cada módulo.
+        # SUITE-RAPIDA-A: el listado de módulos sale del índice único (mismo
+        # conjunto y mismo orden que los glob directos).
         modulos = (["integration.cli.test_wake"]
-                   + sorted(p.stem for p in HERE.glob("test_despertar*.py"))
-                   + sorted(p.stem for p in HERE.glob("test_lanzar*.py")))
+                   + indice_arbol.stems_tests("test_despertar*.py")
+                   + indice_arbol.stems_tests("test_lanzar*.py"))
         sonda = (
             "import unittest, unittest.loader\n"
             f"modulos = {modulos!r}\n"

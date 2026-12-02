@@ -14,6 +14,7 @@ from pathlib import Path
 CANDADO_GLOBAL = True  # recorre scripts/: el gate incremental lo corre siempre
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
+import indice_arbol  # noqa: E402 — SUITE-RAPIDA-A: índice único del árbol real
 
 ELIMINADOS = frozenset({
     "_via_sin_regate", "_gate_regate", "_RegatePendiente", "_encolar_regate",
@@ -38,11 +39,13 @@ def _nombres(arbol: ast.AST):
 class MergeUnCaminoTest(unittest.TestCase):
     def test_ningun_atajo_eliminado_existe_en_scripts(self):
         # Este archivo nombra los símbolos en ELIMINADOS: se salta a sí mismo.
+        # SUITE-RAPIDA-A: archivos y AST salen del índice único (mismo
+        # conjunto ordenado y mismo parse que el rglob directo).
         vivos = []
-        for ruta in sorted(SCRIPTS.rglob("*.py")):
+        for ruta in indice_arbol.rutas_py():
             if ruta == Path(__file__).resolve():
                 continue
-            arbol = ast.parse(ruta.read_text(encoding="utf-8"))
+            arbol = indice_arbol.arbol_de(ruta)
             vivos += [f"{ruta.relative_to(SCRIPTS)}:{linea} {nombre}"
                       for nombre, linea in _nombres(arbol) if nombre in ELIMINADOS]
         self.assertEqual(vivos, [], "atajos de merge que deben seguir borrados")

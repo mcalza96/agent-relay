@@ -24,6 +24,7 @@ from integracion import integracion
 from worktree_fixture import lento
 import launcher.load as carga
 import python_parallel as nucleo
+import indice_arbol  # noqa: E402 — SUITE-RAPIDA-A: índice único del árbol real
 
 ADAPTER = RAIZ / "adapters" / "gate" / "python_unittest.py"
 DW = RAIZ / "scripts" / "tests" / "test_dw_cierre.py"
@@ -113,12 +114,14 @@ class FronteraNucleoTest(unittest.TestCase):
     def test_scripts_no_reparte_unittest(self):
         # SUITE-PARALELA-AL-ADAPTER: el reparto vive en adapters/gate/python_parallel.py;
         # en el núcleo solo queda el comando que da N.
+        # SUITE-RAPIDA-A: los AST salen del índice único (mismo conjunto y
+        # mismo criterio que el rglob + parse directos).
         import ast
         hallados = []
-        for ruta in sorted((RAIZ / "scripts").rglob("*.py")):
+        for ruta in indice_arbol.rutas_py():
             if "tests" in ruta.relative_to(RAIZ).parts:
                 continue
-            arbol = ast.parse(ruta.read_text(encoding="utf-8"))
+            arbol = indice_arbol.arbol_de(ruta)
             if any((isinstance(n, ast.Import)
                     and any(a.name.split(".")[0] == "unittest" for a in n.names))
                    or (isinstance(n, ast.ImportFrom)
