@@ -4,6 +4,7 @@ from __future__ import annotations
 from core import main as refmain, paths as _paths
 from pathlib import Path
 from datetime import datetime
+import contextlib
 import json
 import os
 import re
@@ -847,15 +848,10 @@ def _correr_en_temporal(project: str, tip: str, comando: str | list, preparar=No
     tmp_suite = os.path.join(base, "tmp")  # TMPDIR-AISLADO: uno por corrida, agnóstico al lenguaje
     os.makedirs(tmp_suite, exist_ok=True)
     from gate import warm_worktree as tibio  # GATE-TIBIO: con `[estado].dependencias`, worktree reutilizado
-    with tibio.tomar(project, tip, _contrato.estado(project)[0]) as reutilizado:
-        if reutilizado:
-            temporal = reutilizado
-        return _correr_en_arbol(project, tip, comando, preparar, tope, despues, extra_env, fases,
-                                base, temporal, tmp_suite, reutilizado is not None)
-
-
-def _correr_en_arbol(project, tip, comando, preparar, tope, despues, extra_env, fases,
-                     base, temporal, tmp_suite, reutilizado):
+    pila = contextlib.ExitStack()
+    reutilizado = pila.enter_context(tibio.tomar(project, tip, _contrato.estado(project)[0]))
+    if reutilizado:
+        temporal = reutilizado
     try:
         if not reutilizado:
             git(project, "worktree", "add", "--detach", temporal, tip)
@@ -899,6 +895,7 @@ def _correr_en_arbol(project, tip, comando, preparar, tope, despues, extra_env, 
             except ValueError:
                 pass
         shutil.rmtree(base, ignore_errors=True)
+        pila.close()  # suelta la ranura del worktree tibio
 
 
 # Dueño 2026-11-17: en costos el PR 118 perdió los sub-tabs que main ya tenía (base vieja) y 121 + 122,
