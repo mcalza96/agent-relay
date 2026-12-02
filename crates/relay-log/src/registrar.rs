@@ -9,6 +9,7 @@ use relay_core::estado::Pedido;
 use relay_core::evento::Evento;
 use relay_core::transicion::Transicion;
 use rusqlite::{params, Connection, TransactionBehavior};
+use std::path::{Path, PathBuf};
 
 use crate::{es_reservado, proyeccion, Error, TIPO_LATIDO_CHECK};
 
@@ -34,6 +35,27 @@ fn campo_texto(cuerpo: &serde_json::Value, campo: &str) -> Result<String, Error>
         })
 }
 
+/// Raiz de inbox deducida de la ruta real de la base (`<raiz>/.relay/eventos.db`).
+/// Sin `std::env`: la base sabe donde esta, sin reloj ni entorno globales.
+fn raiz_en_base(base: &Connection) -> Option<PathBuf> {
+    let archivo: String = base
+        .query_row("PRAGMA database_list", [], |fila| fila.get(2))
+        .ok()?;
+    let archivo = Path::new(&archivo);
+    archivo.parent()?.parent().map(Path::to_path_buf)
+}
+
+/// Con `eventos` vacia, trae primero el estado legacy (RUST-21).
+fn auto_importar(base: &mut Connection) -> Result<(), Error> {
+    let total: i64 = base.query_row("SELECT COUNT(*) FROM eventos", [], |fila| fila.get(0))?;
+    if total == 0 {
+        if let Some(raiz) = raiz_en_base(base) {
+            crate::importar::importar(base, &raiz)?;
+        }
+    }
+    Ok(())
+}
+
 /// Registra el evento: aplica la tabla y persiste evento + proyeccion +
 /// avisos en una sola transaccion. Devuelve la transicion aplicada.
 pub fn registrar(
@@ -45,6 +67,7 @@ pub fn registrar(
     if es_reservado(evento.nombre()) {
         return Err(Error::TipoReservado(evento.nombre().to_string()));
     }
+    auto_importar(base)?;
     let tx = base.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let vigente = match proyeccion::leer(&tx, evento.pedido())? {
         Some(pedido) => pedido,

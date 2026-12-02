@@ -10,6 +10,8 @@ use clap::{Arg, ArgAction, Command};
 #[path = "cmd/config.rs"]
 mod config;
 mod enrutador;
+#[path = "cmd/log.rs"]
+mod log;
 #[path = "cmd/pedido.rs"]
 mod pedido;
 
@@ -18,6 +20,19 @@ fn cli() -> Command {
         .version(env!("CARGO_PKG_VERSION"))
         .about("Entrada única: lo migrado en nativo, el resto se enruta a Python")
         .arg_required_else_help(true);
+    toplevel = toplevel.subcommand(
+        Command::new("log")
+            .about("registro de eventos (nativo, RUST-21): importar [--seco]")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
     toplevel = toplevel.subcommand(
         Command::new("pedido")
             .about("registro de eventos (nativo, RUST-20): transicionar|ver")
@@ -69,6 +84,10 @@ fn main() {
     if enrutador::es_migrado(subcomando) {
         eprintln!("relay: {subcomando} figura como migrado pero no tiene nativo");
         std::process::exit(1);
+    }
+    // RUST-21: `log importar [--seco]` es nativo; otro `log ...` es mal uso.
+    if subcomando == "log" {
+        std::process::exit(log::ejecutar(&resto(&cotejo, subcomando)));
     }
     // RUST-20: `pedido transicionar|ver` es nativo; otro `pedido ...` es mal uso.
     if subcomando == "pedido" {
