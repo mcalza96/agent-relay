@@ -774,7 +774,7 @@ MAX_GLOBAL = umbrales.cupo_maquina
 # PANEL-CPU (dueño 2026-12-02): el panel refresca cada 2 s y recalculaba la vida
 # de los ~750 pedidos históricos (25 mil aperturas, ~7 s de CPU por refresco).
 # Un proceso de larga vida (el panel) activa este memo con `{}`: guarda solo los
-# `terminal`, con la firma de los archivos del pedido en `.lanzar/`; si alguno
+# `terminal`, con la firma de los archivos del pedido en la cola (LANZAR_DIR); si alguno
 # cambia (reintento, recibo nuevo) se recalcula. None = apagado (motor, fondo).
 MEMO_TERMINALES: dict | None = None
 _SUFIJOS_PEDIDO = (".json", ".json.claim", ".json.blocked", ".json.discarded", ".delivery")
