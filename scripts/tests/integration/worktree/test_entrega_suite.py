@@ -1,6 +1,7 @@
 """Candados ENTREGA-SUITE: `entregar` corre el gate sobre el commit antes del recibo.
 
-- gate rojo: no hay recibo y el error sube con los fallos;
+- gate rojo nuevo (no hereda de base): no hay recibo y el error sube con los fallos;
+- gate rojo heredado (todo el rojo falla igual en la base): hay recibo con `rojo_base`;
 - gate verde: hay recibo;
 - el gate corre fuera de launch_lock (GATE-FUERA-CANDADO);
 - reentrega idempotente: devuelve el recibo sin correr el gate.
@@ -26,12 +27,21 @@ class EntregaSuiteTest(fixtures.DevWorktreeFixture, unittest.TestCase):
     def _deliver(self, e, sha):
         return dw_entrega.deliver(str(self.root), e["id"], sha, e["directory"])
 
-    def test_gate_rojo_no_deja_recibo_y_sube_los_fallos(self):
+    def test_gate_rojo_nuevo_no_deja_recibo_y_sube_los_fallos(self):
         e, sha = self._entrega()
         self.entrega_gate.side_effect = ValueError("gate en rojo: test_x")
+        dw_entrega._gate.rojos_heredados.return_value = None
         with self.assertRaisesRegex(ValueError, "test_x"):
             self._deliver(e, sha)
         self.assertFalse(dw_nucleo.receipt(str(self.root), e["id"]).exists())
+
+    def test_gate_rojo_heredado_deja_recibo_con_rojo_base(self):
+        e, sha = self._entrega()
+        self.entrega_gate.side_effect = ValueError("gate en rojo: test_x")
+        dw_entrega._gate.rojos_heredados.return_value = ["test_x"]
+        data = self._deliver(e, sha)
+        self.assertTrue(dw_nucleo.receipt(str(self.root), e["id"]).exists())
+        self.assertEqual(data["rojo_base"], {"tests": ["test_x"], "base": e["base"]})
 
     def test_gate_verde_deja_recibo_y_corre_fuera_del_candado(self):
         e, sha = self._entrega()
