@@ -110,10 +110,20 @@ def _ultima_actividad(root: str, sid: str | None):
 def _conteo_wakes(root: str, pm: str, ids: list[str],
                   corte: datetime.datetime | None = None,
                   lineas: list | None = None) -> dict[str, int]:
-    """Wakes que nombran ese id para ese buzón sin ack (M-598); `lineas` evita releer."""
+    """Wakes que nombran ese id para ese buzón sin ack (M-598); `lineas` evita releer.
+
+    BARRIDO-MAQUINA-LENTO: antes se recorría TODO `.wakes.log` por cada id
+    (90 buzones × no-leídos × 36 MB). Un solo recorrido cuenta los ids de cada
+    línea `woke` y devuelve los pedidos; el resultado es idéntico (un id
+    repetido dentro de una línea cuenta una vez, como `mid in wids`).
+    """
     lineas = lineas if lineas is not None else _lineas_wakes(root, corte)
-    return {mid: sum(1 for _, p, woke, wids in lineas if woke and p == pm and mid in wids)
-            for mid in ids}
+    conteos: dict[str, int] = {}
+    for _, p, woke, wids in lineas:
+        if woke and p == pm:
+            for mid in set(wids):
+                conteos[mid] = conteos.get(mid, 0) + 1
+    return {mid: conteos.get(mid, 0) for mid in ids}
 
 
 def _tope_reenvios(root: str) -> float:
