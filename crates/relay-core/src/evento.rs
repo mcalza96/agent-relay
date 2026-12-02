@@ -1,0 +1,165 @@
+//! Hechos del registro: un caso por transicion, con actor y momento.
+//!
+//! Los avisos salen de estos hechos (clave por id del evento), nunca de
+//! sondear el estado.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::ids::{ArbolId, IntentoId, NumeroPr, PedidoId, SesionId, Sha};
+
+/// Quien emite el hecho: un rol o la sesion que ejecuta.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Actor(String);
+
+impl Actor {
+    /// Construye validando que no venga vacio.
+    pub fn nuevo(valor: impl Into<String>) -> Result<Self, String> {
+        let texto = valor.into();
+        if texto.is_empty() || texto.trim().is_empty() {
+            return Err("actor vacio".to_string());
+        }
+        Ok(Self(texto))
+    }
+
+    /// Vista prestada.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Momento del hecho en RFC 3339, sin reloj propio: lo pone el motor.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Instante(String);
+
+impl Instante {
+    /// Construye validando forma minima (fecha con hora); el reloj lo da
+    /// `relay_core::entorno`, nunca `std::time` directo.
+    pub fn nuevo(valor: impl Into<String>) -> Result<Self, String> {
+        let texto = valor.into();
+        let bien = texto.len() <= 64
+            && texto.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
+            && texto.contains('T');
+        if !bien {
+            return Err("instante invalido, se espera RFC 3339".to_string());
+        }
+        Ok(Self(texto))
+    }
+
+    /// Vista prestada.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Un hecho del pedido. Cada variante lleva su actor y su momento.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub enum Evento {
+    /// El pedido entra a la cola con su primer intento y su base.
+    Lanzado {
+        pedido: PedidoId,
+        intento: IntentoId,
+        base: Sha,
+        rama: String,
+        actor: Actor,
+        en: Instante,
+    },
+    /// La sesion del intento arranca a trabajar.
+    Arrancado {
+        pedido: PedidoId,
+        intento: IntentoId,
+        sesion: SesionId,
+        actor: Actor,
+        en: Instante,
+    },
+    /// El intento entrego un `head` para el gate de entrega.
+    Entregado {
+        pedido: PedidoId,
+        intento: IntentoId,
+        head: Sha,
+        actor: Actor,
+        en: Instante,
+    },
+    /// Gate verde sobre lo entregado: pasa a revision del PM.
+    ARevision {
+        pedido: PedidoId,
+        arbol: ArbolId,
+        actor: Actor,
+        en: Instante,
+    },
+    /// Revision que abre (o actualiza) la PR con su `head`.
+    PrAbierta {
+        pedido: PedidoId,
+        pr: NumeroPr,
+        head: Sha,
+        actor: Actor,
+        en: Instante,
+    },
+    /// Firma ligada al `head` exacto (I3).
+    Firmada {
+        pedido: PedidoId,
+        head: Sha,
+        actor: Actor,
+        en: Instante,
+    },
+    /// Entra a la cola de merge.
+    EncoladaMerge {
+        pedido: PedidoId,
+        actor: Actor,
+        en: Instante,
+    },
+    /// Fusionada a main.
+    Mergeada {
+        pedido: PedidoId,
+        actor: Actor,
+        en: Instante,
+    },
+    /// Cierre idempotente (I2).
+    Cerrado {
+        pedido: PedidoId,
+        actor: Actor,
+        en: Instante,
+    },
+    /// Detenido a pedido, con motivo.
+    Detenido {
+        pedido: PedidoId,
+        motivo: String,
+        actor: Actor,
+        en: Instante,
+    },
+    /// El intento cayo sin entregar, con motivo.
+    Caido {
+        pedido: PedidoId,
+        intento: IntentoId,
+        motivo: String,
+        actor: Actor,
+        en: Instante,
+    },
+    /// Devuelto para reintentar o reubicar, con motivo.
+    Devuelto {
+        pedido: PedidoId,
+        motivo: String,
+        actor: Actor,
+        en: Instante,
+    },
+    /// Fuera del flujo, con motivo.
+    Descartado {
+        pedido: PedidoId,
+        motivo: String,
+        actor: Actor,
+        en: Instante,
+    },
+    /// Reintento: intento nuevo con su propia base al nacer.
+    Reintentado {
+        pedido: PedidoId,
+        intento: IntentoId,
+        base: Sha,
+        actor: Actor,
+        en: Instante,
+    },
+}
