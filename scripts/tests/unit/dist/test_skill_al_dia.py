@@ -27,6 +27,7 @@ from core import installation  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
 import wakeup.sessions as pm_sessions  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 import sweep.skill_sync as skill_al_dia  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 class SkillAlDiaTest(unittest.TestCase):
@@ -37,7 +38,7 @@ class SkillAlDiaTest(unittest.TestCase):
         os.makedirs(self.project)
         gestion = str(base / "gestion")
         os.makedirs(gestion)
-        Path(self.project, ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             'gestion = "%s"\nmerge_autoriza = ["po"]\n' % gestion)
         self.gestion = gestion
         self.skill = str(base / "skill-instalada")

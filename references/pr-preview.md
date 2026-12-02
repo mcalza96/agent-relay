@@ -14,7 +14,7 @@ se envía al buzón del PO; el barrido de 5 minutos cubre omisiones y HEAD nuevo
 1. El PO ejecuta `dev_worktree.py preview <gestion/inbox> --pr <N>` (o `--pedido <ID>`). En un solo
    paso hace lo que sigue en 2 a 5: reutiliza el preview registrado si sigue vivo; si no, usa el
    worktree del pedido en el head del PR (o crea uno detached `<worktree>--preview`), enlaza los
-   archivos de `preview_env = [".env"]` de `.scrum.toml` (sin la clave no enlaza nada), arranca
+   archivos de `preview_env = [".env"]` de `.agent-relay/local.toml` (sin la clave no enlaza nada), arranca
    `next dev` en un puerto libre de loopback (3100–3199) respetando el tope de 5 servidores next,
    espera hasta 120 s (`--espera`) a que la portada responda sin 5xx ni redirección a login y lo
    registra. Si no queda listo, baja lo que arrancó, no registra nada y muestra el final del log.
@@ -151,4 +151,4 @@ de identidad; si sigue terminando, se repite.
 el SHA exacto. El buzón ofrece una garantía de procedimiento del harness, no una prueba
 criptográfica de identidad frente a quien pueda sobrescribir la variable de entorno.
 
-`ui` en la configuración versionada (`.agent-relay/proyecto.toml` manda, `.scrum.toml` rellena, leída de origin/main) decide preview: `false` no pide preview salvo `preview: si` en el ticket; `true` o sin declarar fallan cerrado; una lista de globs (p. ej. `["app/**", "*.tsx"]`) pide preview solo si el diff `base...pr_head` toca algún archivo que calce.
+`ui` en la configuración versionada (`.agent-relay/proyecto.toml`, leída de origin/main) decide preview: `false` no pide preview salvo `preview: si` en el ticket; `true` o sin declarar fallan cerrado; una lista de globs (p. ej. `["app/**", "*.tsx"]`) pide preview solo si el diff `base...pr_head` toca algún archivo que calce.

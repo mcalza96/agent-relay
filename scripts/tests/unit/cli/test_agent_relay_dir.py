@@ -23,6 +23,7 @@ _SCRIPTS = _TESTS.parent
 
 import cli.relay as relay  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente del módulo movido
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 _REPO_REAL = _SCRIPTS.parent
 _CONFIG_ROLES = ('[roles.po]\nharness = "codex"\n'
@@ -50,11 +51,11 @@ class AgentRelayDirTest(unittest.TestCase):
         self.base = Path(self.tmp.name)
         self.repo = self.base / "repo"
         self.gestion = self.base / "gestion"
-        (self.repo / ".agent-relay").mkdir(parents=True)
+        (self.repo / ".agent-relay").mkdir(parents=True, exist_ok=True)
         (self.gestion / "inbox" / ".lineas").mkdir(parents=True)
         (self.gestion / "focus" / "lines").mkdir(parents=True)
         (self.gestion / "decisiones").mkdir(parents=True)
-        (self.repo / ".scrum.toml").write_text(
+        config_local(self.repo).write_text(
             f'gestion = "{self.gestion}"\ngate = "gate de prueba"\n',
             encoding="utf-8")
         (self.repo / ".agent-relay" / "proyecto.toml").write_text(
@@ -119,10 +120,10 @@ class AgentRelayDirTest(unittest.TestCase):
     def test_org_no_depende_de_la_gestion(self):
         otro = self.base / "repo2"
         otra_gestion = self.base / "gestion2"
-        (otro / ".agent-relay").mkdir(parents=True)
+        (otro / ".agent-relay").mkdir(parents=True, exist_ok=True)
         (otra_gestion / "inbox" / ".lineas").mkdir(parents=True)
         (otra_gestion / "decisiones").mkdir(parents=True)
-        (otro / ".scrum.toml").write_text(
+        config_local(otro).write_text(
             f'gestion = "{otra_gestion}"\ngate = "gate de prueba"\n',
             encoding="utf-8")
         (otro / ".agent-relay" / "proyecto.toml").write_text(

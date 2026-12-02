@@ -16,6 +16,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # noqa: E402
 from core import main as refmain  # noqa: E402
 from worktree import approvals as aprobaciones; from core import receipt_contract as contrato; from gate import runner as dw_gate; from worktree import state as dw_nucleo; from worktree import merged_pr as pr_mergeada  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 PR = 7
 HEAD = "a" * 40
@@ -62,7 +63,7 @@ class Base(unittest.TestCase):
         self.base_config = (f'gestion = "{self.gestion}"\n'
                             'merge_autoriza = ["po", "tecnica"]\n')
         # Checkout compartido atrasado: sin la línea `ui = false` en el árbol.
-        (self.project / ".scrum.toml").write_text(self.base_config, encoding="utf-8")
+        config_local(self.project).write_text(self.base_config, encoding="utf-8")
         self.git = GitFalso(self.base_config)
         for modulo in (dw_nucleo, dw_gate):
             parche = patch.object(modulo, "git", self.git)
@@ -132,7 +133,7 @@ class PreviewSoloUiTest(Base):
 
     def test_criterio_6_sin_git_cae_al_arbol_de_trabajo(self):
         self.git.falla = True
-        (self.project / ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             self.base_config + "ui = false\n", encoding="utf-8")
         self.assertIs(contrato.ui(str(self.project)), False)
 

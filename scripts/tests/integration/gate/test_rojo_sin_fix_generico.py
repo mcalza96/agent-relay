@@ -31,6 +31,7 @@ _espec.loader.exec_module(gestion)
 from core import receipt_contract as contrato  # noqa: E402
 from gate import runner as dw_gate  # noqa: E402
 from gate import red as comandos_rojo  # noqa: E402  CORTE-CAPAS-CORE: casa nueva
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 RUN = ("#!/bin/sh\n"
        "junit=resultados.xml\n"
@@ -60,7 +61,7 @@ class SinClaveTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td, \
                 patch.dict(sys.modules, {"gestion": gestion}), \
                 patch.dict(os.environ, {"PYTHONPATH": "/falso/wt/scripts"}):
-            Path(td, ".scrum.toml").write_text(
+            config_local(td).write_text(
                 'gate = "python3 -m unittest discover -s scripts/tests"\n')
             self.assertIsNone(contrato.rojo(td))
             self.assertEqual(contrato.tests_glob(td), contrato.TESTS_GLOB_DEFAULT)
@@ -89,7 +90,7 @@ class RojoGenericoTest(unittest.TestCase):
         self.repo.mkdir()
         self.gestion = base / "gestion"
         self.gestion.mkdir()
-        (self.repo / ".scrum.toml").write_text(
+        config_local(self.repo).write_text(
             f'gestion = "{self.gestion}"\n'
             'rojo = "sh run.sh {tests}"\n'
             'tests_glob = "tests/*.spec.ts"\n'

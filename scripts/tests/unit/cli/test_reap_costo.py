@@ -15,6 +15,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 import sweep.sweep as barrido  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
 import cli.wake as wake  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 
@@ -38,7 +39,7 @@ class BaseReap(unittest.TestCase):
         self.root = os.path.join(self.project, "inbox")
         os.makedirs(self.root, exist_ok=True)
         os.makedirs(os.path.join(self.project, ".git"), exist_ok=True)
-        with open(os.path.join(self.project, ".scrum.toml"), "w", encoding="utf-8") as f:
+        with open(str(config_local(self.project)), "w", encoding="utf-8") as f:
             f.write('gestion = "."\n')
         self.db_path = os.path.join(self.tmp.name, "opencode.db")
         self.db = sqlite3.connect(self.db_path)
@@ -201,7 +202,7 @@ class DestinoTest(BaseReap):
     def test_repo_ajeno_al_buzon_se_rechaza_con_mensaje(self):
         otro = os.path.join(self.tmp.name, "otro")
         os.makedirs(os.path.join(otro, ".git"), exist_ok=True)
-        with open(os.path.join(otro, ".scrum.toml"), "w", encoding="utf-8") as f:
+        with open(str(config_local(otro)), "w", encoding="utf-8") as f:
             f.write('gestion = "otra-gestion"\n')
         with open(os.path.join(self.gitdir, "scrum-dev.json"), "w", encoding="utf-8") as f:
             json.dump({"id": "x", "project": otro, "gestion": otro,

@@ -10,6 +10,7 @@ import unittest
 
 import core.roles as roles
 from core import receipt_contract as contrato
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 class RolesTest(unittest.TestCase):
@@ -38,14 +39,14 @@ class RolesTest(unittest.TestCase):
     def test_proyecto_toml_manda_si_existen_los_dos(self):
         # [roles] viene de proyecto.toml (config única), no de la reserva.
         self.escribir('[roles.po]\nbuzon = "desde-config"\n')
-        (self.base / ".scrum.toml").write_text('[roles.po]\nbuzon = "desde-reserva"\n')
+        config_local(self.base).write_text('[roles.po]\nbuzon = "desde-reserva"\n')
         self.assertEqual(roles.po(str(self.base)), "desde-config")
 
     def test_proyecto_toml_manda_sobre_reserva_sin_aviso(self):
         # Candado 4 con la ruta de la enmienda: proyecto.toml, no config.toml.
         self.escribir('merge_autoriza = ["tecnica"]\n'
                       '[roles.po]\nbuzon = "desde-config"\n')
-        (self.base / ".scrum.toml").write_text(
+        config_local(self.base).write_text(
             'merge_autoriza = ["po"]\n[roles.po]\nbuzon = "desde-reserva"\n')
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
@@ -54,7 +55,7 @@ class RolesTest(unittest.TestCase):
         self.assertEqual(err.getvalue(), "")
 
     def test_solo_scrum_toml_se_lee_con_aviso(self):
-        (self.base / ".scrum.toml").write_text(
+        config_local(self.base).write_text(
             'merge_autoriza = ["po"]\n[roles.po]\nbuzon = "reserva"\n')
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
@@ -115,7 +116,7 @@ class RolesTest(unittest.TestCase):
         from worktree import approvals as aprobaciones
         self.escribir('merge_autoriza = ["tecnica"]\n'
                       '[roles.po]\nbuzon = "PO"\n[roles.tecnica]\nbuzon = "claude"\n')
-        (self.base / ".scrum.toml").write_text('merge_autoriza = ["po"]\n')
+        config_local(self.base).write_text('merge_autoriza = ["po"]\n')
         self.assertEqual(aprobaciones.politica(str(self.base)), ["tecnica"])
 
     def test_config_heredada_sin_acciones_no_clausura(self):
@@ -157,7 +158,7 @@ class RolesTest(unittest.TestCase):
             'compartidos = "de-la-reserva"\n'
         )
         self.config.unlink(missing_ok=True)
-        (self.base / ".scrum.toml").write_text(reserva, encoding="utf-8")
+        config_local(self.base).write_text(reserva, encoding="utf-8")
         with contextlib.redirect_stderr(io.StringIO()):
             antes = contrato.matriz(str(self.base))
 
@@ -169,7 +170,7 @@ class RolesTest(unittest.TestCase):
             '[roles.po]\n'
             'buzon = "desde-config"\n',
             encoding="utf-8")
-        (self.base / ".scrum.toml").write_text(
+        config_local(self.base).write_text(
             reserva + '[roles.po]\nbuzon = "desde-reserva"\n', encoding="utf-8")
         despues = contrato.matriz(str(self.base))
 

@@ -23,6 +23,7 @@ from gate import runner as dw_gate  # noqa: E402
 import core.config as gestion  # noqa: E402
 from integracion import salta_en_rapido  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 def _filas(gestion):
@@ -42,7 +43,7 @@ class GateFasesTest(DevWorktreeFixture, unittest.TestCase):
         self.addCleanup(self._candado.stop)
 
     def con_gate(self, comando):
-        with open(self.project / ".scrum.toml", "a", encoding="utf-8") as f:
+        with open(config_local(self.project), "a", encoding="utf-8") as f:
             f.write(f"gate = '{comando}'\n")
 
     def test_duracion_real_aunque_la_cola_supere_a_la_corrida(self):

@@ -24,6 +24,7 @@ import gate.queue as gate_cola  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
 import worktree_fixture  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 CANDADO_GLOBAL = True
 PR = 606
@@ -44,7 +45,7 @@ class Base(unittest.TestCase):
         self.gestion.mkdir()
         self.root = self.gestion / "inbox"
         (self.root / ".lanzar").mkdir(parents=True)
-        (self.project / ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             f'gestion = "{self.gestion}"\n'
             'merge_autoriza = ["po", "tecnica"]\n', encoding="utf-8")
         directorio = str(base / ".scrum-worktrees" / "app" / PID)

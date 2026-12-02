@@ -7,12 +7,12 @@ con el mismo descubrimiento y orden que `python3 -m unittest`, y escribe un
 
 Cómo emitir JUnit (JUNIT-OBLIGATORIO, alcance 3)
 ------------------------------------------------
-El gate exige la capacidad `resultados`: declara en `.scrum.toml` la MISMA ruta
+El gate exige la capacidad `resultados`: declara en `.agent-relay/proyecto.toml` la MISMA ruta
 que pasas a `--junit`. Sin `junit` el gate termina en error aunque la suite
 pase; con `junit` declarado, un XML ausente, inválido o vacío es rojo de
 infraestructura, nunca verde:
 
-    # .scrum.toml
+    # .agent-relay/proyecto.toml
     gate = "python3 adapters/gate/python_unittest.py correr --junit reports/junit.xml -- discover -s scripts/tests"
     junit = "reports/junit.xml"
 
@@ -231,7 +231,7 @@ def _correr_paralelo(resto: list, junit: str, n: int) -> int:
 def _config(raiz: str) -> dict:
     """Config del proyecto leída por el adapter; proyecto.toml manda."""
     datos = {}
-    for nombre in (".scrum.toml", "scrum.toml", ".agent-relay/proyecto.toml"):
+    for nombre in (".scrum.toml", "scrum.toml", ".agent-relay/local.toml", ".agent-relay/proyecto.toml"):
         try:
             with open(os.path.join(raiz, nombre), "rb") as f:
                 actual = tomllib.load(f)
@@ -254,7 +254,7 @@ def _rojo(rutas: list) -> int:
     """`rojo {tests}`: corre los tests del PR sobre la base y deja el JUnit del contrato."""
     junit = _junit_de_config(os.getcwd())
     if junit is None:
-        print("rojo: junit no declarado en .scrum.toml", file=sys.stderr)
+        print("rojo: junit no declarado en .agent-relay/proyecto.toml", file=sys.stderr)
         return 2
     # Mismo descubrimiento que `python3 -m unittest`: el cwd es raíz de imports,
     # y los subprocesos heredan la ruta (lo que antes armaba `dw.rojo._argv_rojo`).
@@ -265,7 +265,7 @@ def _rojo(rutas: list) -> int:
 
 # ---------------------------------------------------------------------------
 # Selección de Python (GATE-FAIL-FAST enmienda 2): mudada de `dw/gate.py` sin
-# cambiar su lógica. `git` y el lector de `.scrum.toml` son locales porque este
+# cambiar su lógica. `git` y el lector de config son locales porque este
 # adapter es un ejecutable autónomo, sin imports relativos del núcleo.
 # ---------------------------------------------------------------------------
 
@@ -481,15 +481,8 @@ def _stems_globales(project: str, revs, solo_tests_bajo: str | None = None,
 
 
 def _compartidos(project: str) -> set:
-    """Globs declarados en `compartidos` de `.scrum.toml`; sin valor oculto."""
-    import tomllib
-    try:
-        with open(os.path.join(project, ".scrum.toml"), "rb") as f:
-            datos = tomllib.load(f)
-    except (OSError, tomllib.TOMLDecodeError):
-        return set()
-    datos = {**(datos.get("project") or {}), **datos}
-    return set(datos.get("compartidos") or ())
+    """Globs declarados en `compartidos` de la config del proyecto; sin valor oculto."""
+    return set(_config(project).get("compartidos") or ())
 
 
 def _nombre_test(ruta: str, prefijo: str) -> str:

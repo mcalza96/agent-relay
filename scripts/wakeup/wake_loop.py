@@ -99,7 +99,7 @@ def woken_ids(root: str, pm: str, sid: str) -> set[str]:
     return nucleo.ids_anunciados(root, pm, sid)
 
 def repo_arg(arg: str) -> str:
-    """El repo de la app, nunca el buzón: puede vivir en otro repo (.scrum.toml)."""
+    """El repo de la app, nunca el buzón: puede vivir en otro repo (.agent-relay/local.toml)."""
     repo = os.path.abspath(arg)
     if not os.path.exists(os.path.join(repo, ".git")):
         raise SystemExit(f"{arg}: no es un repo (sin .git); el barrido toma el repo de la app")

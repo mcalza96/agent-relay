@@ -26,6 +26,7 @@ HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parents[2]
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 FIXTURA = HERE.parents[1] / "fixtures" / "eco_falso"
 CASOS = {
@@ -63,7 +64,7 @@ def _proyecto(destino, *, con_resultados=True, sin=None, rojo=None,
         lineas += [f'{cap} = "{motivo}"' for cap, motivo in sin.items()]
     for prueba in FIXTURA.glob("*.prueba"):
         shutil.copy(prueba, destino)
-    (Path(destino) / ".scrum.toml").write_text("\n".join(lineas) + "\n", encoding="utf-8")
+    config_local(Path(destino)).write_text("\n".join(lineas) + "\n", encoding="utf-8")
 
 
 @integracion
@@ -275,7 +276,7 @@ class MetaContratoTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             lineas = [f'{c} = "valor"' for c in contrato.CLAVES]
             lineas.append('clave_fantasma = "no"')
-            (Path(tmp) / ".scrum.toml").write_text("\n".join(lineas) + "\n", encoding="utf-8")
+            config_local(Path(tmp)).write_text("\n".join(lineas) + "\n", encoding="utf-8")
             estados = contrato.matriz(tmp)
         self.assertTrue(all(e["estado"] == "declarada" for e in estados.values()))
         self.assertNotIn("clave_fantasma", str(estados))

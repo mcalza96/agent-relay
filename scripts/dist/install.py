@@ -220,7 +220,8 @@ def _claves_gate(project):
 
 
 def _escribir_preset(project, texto):
-    destino = Path(project) / contrato.RUTA_RESERVA
+    destino = Path(project) / contrato.RUTA_CONFIG
+    destino.parent.mkdir(parents=True, exist_ok=True)
     previo = destino.read_text(encoding="utf-8") if destino.exists() else ""
     if previo and not previo.endswith("\n"):
         previo += "\n"
@@ -243,7 +244,7 @@ def proponer_gate(project, confirmar=None):
     print(texto)
     if confirmar is None:
         try:
-            confirmar = input("¿Escribir este preset en .scrum.toml? [s/N] ")
+            confirmar = input("¿Escribir este preset en .agent-relay/proyecto.toml? [s/N] ")
         except EOFError:
             confirmar = ""
     escribio = str(confirmar).strip().lower() in _VALORES_BOOLEANOS

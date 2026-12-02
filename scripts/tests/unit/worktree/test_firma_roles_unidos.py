@@ -25,6 +25,7 @@ from unittest.mock import patch
 import tests  # noqa: E402,F401 — protocolo de tests y aislamiento
 from worktree import approvals as aprobaciones  # noqa: E402
 import core.roles as roles  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 CANDADO_GLOBAL = True
 SHA = "a" * 40
@@ -40,7 +41,7 @@ class FirmaRolesUnidosTest(unittest.TestCase):
         self.gestion = base / "gestion"
         self.root = base / "inbox"
         self.root.mkdir()
-        (self.project / ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             f'gestion = "{self.gestion}"\nmerge_autoriza = ["po", "tecnica"]\n',
             encoding="utf-8")
 

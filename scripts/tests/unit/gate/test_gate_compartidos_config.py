@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parents[2]
@@ -27,7 +28,7 @@ class CompartidosConfigTest(unittest.TestCase):
     def _proyecto(self, lineas):
         temporal = tempfile.TemporaryDirectory()
         self.addCleanup(temporal.cleanup)
-        (Path(temporal.name) / ".scrum.toml").write_text("\n".join(lineas) + "\n", encoding="utf-8")
+        config_local(Path(temporal.name)).write_text("\n".join(lineas) + "\n", encoding="utf-8")
         return temporal.name
 
     def test_agente_relay_declara_su_lista_de_hoy(self):

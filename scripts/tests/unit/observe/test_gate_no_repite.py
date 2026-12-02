@@ -21,6 +21,7 @@ from gate import runner as dw_gate  # noqa: E402
 from worktree import evidence as evidencia; from gate import rerun as dw_repite  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
 import observe.pulse as pulso  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 TREE = "a" * 40
 OLD = "b" * 40
@@ -58,7 +59,7 @@ class NoRepiteTest(unittest.TestCase):
         (self.scratch / "resultados.xml").write_text(JUNIT_ECO, encoding="utf-8")
 
     def config(self):
-        (self.proyecto / ".scrum.toml").write_text(
+        config_local(self.proyecto).write_text(
             f'gestion = "{self.gestion}"\n'
             'junit = "reports/junit.xml"\n', encoding="utf-8")
 

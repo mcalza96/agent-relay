@@ -18,6 +18,7 @@ HERE = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 
 import gate.boundary as frontera  # noqa: E402
 from gate import failures as fallos  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 def junit(segundos, nombre="caso lento", archivo="pantallas.test.tsx"):
@@ -42,7 +43,7 @@ class TiemposJUnitTest(unittest.TestCase):
         self.config("")
 
     def config(self, extra):
-        (self.proyecto / ".scrum.toml").write_text(
+        config_local(self.proyecto).write_text(
             f'gestion = "{self.gestion}"\n'
             'gate = "python3 -m unittest"\n'
             'junit = "reports/junit.xml"\n' + extra, encoding="utf-8")

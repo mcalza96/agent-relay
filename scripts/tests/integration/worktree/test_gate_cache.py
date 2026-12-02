@@ -13,6 +13,7 @@ from dw_fixture import DevWorktreeFixture  # noqa: E402
 import worktree_fixture  # noqa: E402
 import _junit_falso  # noqa: E402
 from worktree import close as dw_cierre; from worktree import delivery as dw_entrega; from gate import runner as dw_gate; from worktree import lines as dw_lineas; from worktree import state as dw_nucleo; from worktree import preview as dw_preview  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 @salta_en_rapido
@@ -84,7 +85,7 @@ class GateCacheTest(DevWorktreeFixture, unittest.TestCase):
         self.git_fixture("commit", "-qm", "fix con test que lo detecta", repo=e["directory"])
         head = self.git_fixture("rev-parse", "HEAD", repo=e["directory"])
         conteo = self.base / "conteo-gate.log"
-        with open(self.project / ".scrum.toml", "a", encoding="utf-8") as f:
+        with open(config_local(self.project), "a", encoding="utf-8") as f:
             f.write(f'gate = \'{_junit_falso.comando()}; echo corrido >> "$CONTEO"; '
                     'python3 -m unittest -q >/dev/null 2>&1\'\n')
         with patch.dict(os.environ, {"CONTEO": str(conteo),

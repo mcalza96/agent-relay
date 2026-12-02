@@ -42,7 +42,7 @@ class ReapJobTest(unittest.TestCase):
         self.root = os.path.join(self.project, "inbox")
         os.makedirs(os.path.join(self.root, ".lanzar"))
         os.makedirs(os.path.join(self.project, ".git"), exist_ok=True)
-        with open(os.path.join(self.project, ".scrum.toml"), "w") as f:
+        with open(str(config_local(self.project)), "w") as f:
             f.write('gestion = "."\n')
         self._db_antes = wake.DB
         wake.DB = os.path.join(self.tmp.name, "opencode.db")
@@ -400,6 +400,7 @@ lanzar = lanzar_modulo()  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
 import cli.wake as wake  # noqa: E402
 import worktree_fixture
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 @salta_en_rapido

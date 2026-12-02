@@ -27,6 +27,7 @@ import gate.queue as gate_cola  # noqa: E402
 import _junit_falso  # noqa: E402
 from worktree import delivery as dw_entrega  # noqa: E402
 from gate import runner as dw_gate  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 CANDADO_GLOBAL = True  # AST de scripts/dw
 
@@ -37,7 +38,7 @@ def _proyecto_descubrimiento(base: Path):
     os.makedirs(project, exist_ok=True)
     gest = str(base / "gestion")
     os.makedirs(gest, exist_ok=True)
-    Path(project, ".scrum.toml").write_text(
+    config_local(project).write_text(
         'gestion = "%s"\ngate = "python3 -m unittest discover -s tests"\n' % gest)
     return project, gest
 
@@ -152,7 +153,7 @@ class SeleccionTest(unittest.TestCase):
         base = Path(self.temp.name)
         project = str(base / "app")
         os.makedirs(project)
-        Path(project, ".scrum.toml").write_text(
+        config_local(project).write_text(
             'gate = "python3 -m unittest discover -s tests"\n'
             'junit = "reports/junit.xml"\n')
         gitdir = base / "gitdir"

@@ -38,6 +38,7 @@ import wakeup.sessions as pm_sessions  # noqa: E402
 import core.roles as roles  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
 from worktree import approvals as aprobaciones; from worktree import register as registro  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 HEAD = "a" * 40
 DOS_BUZONES = '[roles.po]\nbuzon = "A"\n[roles.tecnica]\nbuzon = "B"\n'
@@ -57,10 +58,10 @@ class Temporal(unittest.TestCase):
         self.project.mkdir()
 
     def config_gestion(self, texto):
-        (self.gestion / ".scrum.toml").write_text(texto, encoding="utf-8")
+        config_local(self.gestion).write_text(texto, encoding="utf-8")
 
     def config_project(self, extra=""):
-        (self.project / ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             f'gestion = "{self.gestion}"\n'
             'merge_autoriza = ["po", "tecnica"]\n'
             'merge_autoriza_sin_ui = ["tecnica"]\n' + extra,

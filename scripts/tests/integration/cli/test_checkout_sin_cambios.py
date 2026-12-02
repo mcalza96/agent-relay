@@ -26,6 +26,7 @@ from tests.integracion import integracion  # noqa: E402
 from tests.worktree_fixture import lento  # noqa: E402
 import sweep.sweep as barrido  # noqa: E402
 import cli.relay as relay  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 def _git(repo, *args):
@@ -41,9 +42,9 @@ class CheckoutSinCambiosTest(unittest.TestCase):
         self.base = Path(self.tmp.name)
         self.repo = self.base / "repo"
         self.gestion = self.base / "gestion"
-        (self.repo / ".agent-relay").mkdir(parents=True)
+        (self.repo / ".agent-relay").mkdir(parents=True, exist_ok=True)
         (self.gestion / "inbox" / ".lineas").mkdir(parents=True)
-        (self.repo / ".scrum.toml").write_text(
+        config_local(self.repo).write_text(
             f'gestion = "{self.gestion}"\n', encoding="utf-8")
         (self.repo / ".agent-relay" / "proyecto.toml").write_text(
             'gate = "gate de prueba"\nskill_min = "0.10.0"\n'
@@ -53,7 +54,7 @@ class CheckoutSinCambiosTest(unittest.TestCase):
         _git(self.repo, "init", "-q")
         _git(self.repo, "config", "user.email", "dev@example.invalid")
         _git(self.repo, "config", "user.name", "dev")
-        _git(self.repo, "add", ".scrum.toml", ".agent-relay")
+        _git(self.repo, "add", ".agent-relay/local.toml", ".agent-relay")
         _git(self.repo, "commit", "-qm", "base")
         self.assertEqual(self.estado(), "")
 

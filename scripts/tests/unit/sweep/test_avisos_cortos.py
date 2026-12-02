@@ -21,6 +21,7 @@ import tests  # noqa: E402,F401 — aísla el candado global y el turno de suite
 import messaging.mailbox as inbox  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 from worktree import register as dw_registro  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 HOY = datetime.datetime(2026, 11, 24, 23, 0, tzinfo=datetime.timezone.utc)
 HEAD = "a" * 40
@@ -45,7 +46,7 @@ class AvisosCortosTest(unittest.TestCase):
                                 encoding="utf-8")
         self.project = self.base / "app"
         self.project.mkdir()
-        (self.project / ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             f'gestion = "{self.gestion}"\nmerge_autoriza = ["po", "tecnica"]\n',
             encoding="utf-8")
         (self.gestion / ".sesiones").mkdir()

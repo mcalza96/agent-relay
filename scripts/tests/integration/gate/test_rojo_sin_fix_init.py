@@ -18,6 +18,7 @@ from integracion import salta_en_rapido  # noqa: E402
 import repo_base  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 from gate import runner as dw_gate  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 F_INICIAL = "def f(): return 1\n"
 F_FIX = "def f(): return 2\n"
@@ -59,7 +60,7 @@ class RojoConSoporteTest(unittest.TestCase):
         base = Path(self.tmp.name)
         self.repo = base / "app"
         repo_base.clonar(self.repo)
-        (self.repo / ".scrum.toml").write_text("gate = 'python3 -m unittest -q'\n")
+        config_local(self.repo).write_text("gate = 'python3 -m unittest -q'\n")
         self.base = self.commit({
             "src.py": "def g(): return 1\n",
             "tests/__init__.py": F_INICIAL,

@@ -26,6 +26,7 @@ import worktree.preview_process as preview_process
 
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 A = "/tmp/wt-A"
@@ -236,7 +237,7 @@ class DescartarRamaCompartida(unittest.TestCase):
         (Path(self.root) / ".lanzar").mkdir(parents=True)
         self.project = str(base / "repo")
         Path(self.project).mkdir()
-        (Path(self.project) / ".scrum.toml").write_text(
+        config_local(Path(self.project)).write_text(
             f'gestion = "{base / "gestion"}"\n')
         self._git("init", "-q", "-b", "main")
         self._git("config", "user.email", "prueba@example.com")

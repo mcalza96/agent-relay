@@ -22,6 +22,7 @@ import worktree.engine as motor
 import worktree.pr_watch as pr_watch
 import core.thresholds as umbrales
 from worktree import close as dw_cierre; from worktree import state as nucleo
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 def _proceso(*args, **kwargs):
@@ -47,7 +48,7 @@ class PRWatchTest(unittest.TestCase):
         self.root=self.base/'gestion/inbox';self.root.mkdir(parents=True)
         subprocess.run(['git','init','-q',str(self.repo)],check=True)
         subprocess.run(['git','-C',str(self.repo),'remote','add','origin','https://github.com/owner/app.git'],check=True)
-        (self.repo/'.scrum.toml').write_text('gestion = "../gestion"\n')
+        config_local(self.repo).write_text('gestion = "../gestion"\n')
         self.pages=[[pull()]]
         self.calls=[]
         self.mock=patch.object(pr_watch,'_gh',side_effect=self.gh)

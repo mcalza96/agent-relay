@@ -13,6 +13,7 @@ import tomllib
 import unittest
 
 import core.config as gestion
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 SCRIPTS = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 GESTION_PY = os.path.join(SCRIPTS, "core/config.py")
@@ -26,7 +27,7 @@ class ConfigTomllibTest(unittest.TestCase):
         self.repo = tmp.name
 
     def _escribir(self, texto):
-        with open(os.path.join(self.repo, ".scrum.toml"), "w", encoding="utf-8") as f:
+        with open(str(config_local(self.repo)), "w", encoding="utf-8") as f:
             f.write(texto)
 
     def test_gate_con_comillas_escapadas_es_el_valor_de_tomllib(self):

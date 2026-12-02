@@ -105,14 +105,14 @@ class GatePresetsTest(unittest.TestCase):
         self.assertIn("Capacidades del gate", texto)
         for capacidad in contrato.CAPACIDADES:
             self.assertIn(f"{capacidad:12} pendiente", texto)
-        self.assertFalse((self.proyecto / contrato.RUTA_RESERVA).exists())
+        self.assertFalse((self.proyecto / contrato.RUTA_CONFIG).exists())
 
     def test_escribe_solo_con_confirmacion_y_la_matriz_queda_declarada(self):
         (self.proyecto / "package.json").write_text('{"devDependencies":{"vitest":"^2"}}')
         salida = io.StringIO()
         with contextlib.redirect_stdout(salida), mock.patch("builtins.input", return_value="sí"):
             self.assertTrue(install.proponer_gate(self.proyecto))
-        escrito = (self.proyecto / contrato.RUTA_RESERVA).read_text(encoding="utf-8")
+        escrito = (self.proyecto / contrato.RUTA_CONFIG).read_text(encoding="utf-8")
         self.assertIn("npx vitest run --reporter=junit", escrito)
         estados = contrato.matriz(str(self.proyecto))
         self.assertTrue(all(r["estado"] == "declarada" for r in estados.values()))

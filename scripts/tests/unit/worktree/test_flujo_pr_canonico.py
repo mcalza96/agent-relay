@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from worktree import approvals as aprobaciones
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 CANDADO_GLOBAL = True
 HEAD_A = "a" * 40
@@ -21,7 +22,7 @@ class FlujoAprobacionCanonicoTest(unittest.TestCase):
             project = base / "app"
             project.mkdir()
             gestion = base / "gestion"
-            (project / ".scrum.toml").write_text(
+            config_local(project).write_text(
                 f'gestion = "{gestion}"\nmerge_autoriza = ["po", "tecnica"]\n')
             records = [{"project": str(project)}]
             with patch("inbox.launch_records", return_value=records), \

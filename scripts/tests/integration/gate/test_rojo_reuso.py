@@ -22,6 +22,7 @@ from worktree_fixture import lento  # noqa: E402
 from gate import runner as dw_gate  # noqa: E402
 from gate import red as dw_rojo  # noqa: E402
 import repo_base  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 TEST_QUE_DETECTA = "import unittest, src\nclass T(unittest.TestCase):\n    def test_f(self): self.assertEqual(src.f(), 2)\n"
 
@@ -93,7 +94,7 @@ class RojoReusoTest(unittest.TestCase):
         repo_base.clonar(self.repo)
         self.gestion = str(base / "gestion")
         os.makedirs(self.gestion)
-        Path(self.repo, ".scrum.toml").write_text('gestion = "%s"\n' % self.gestion)
+        config_local(self.repo).write_text('gestion = "%s"\n' % self.gestion)
         self.b0 = commitar(self.repo, {"src.py": "def f(): return 1\n", "test_base.py": (
             "import unittest, src\nclass B(unittest.TestCase):\n    def test_existe(self): self.assertTrue(callable(src.f))\n")})
         git_en(self.repo, "checkout", "-qb", "pr")
@@ -239,7 +240,7 @@ class RojoCandadoHuerfanoTest(unittest.TestCase):
         os.makedirs(self.repo)
         self.gestion = str(base / "gestion")
         os.makedirs(self.gestion)
-        Path(self.repo, ".scrum.toml").write_text('gestion = "%s"\n' % self.gestion)
+        config_local(self.repo).write_text('gestion = "%s"\n' % self.gestion)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -276,7 +277,7 @@ class RojoConcurrenteTest(unittest.TestCase):
         repo_base.clonar(self.repo)
         self.gestion = str(base / "gestion")
         os.makedirs(self.gestion)
-        Path(self.repo, ".scrum.toml").write_text('gestion = "%s"\n' % self.gestion)
+        config_local(self.repo).write_text('gestion = "%s"\n' % self.gestion)
         self.b0 = commitar(self.repo, {"src.py": "def f(): return 1\n", "test_base.py": (
             "import unittest, src\nclass B(unittest.TestCase):\n    def test_existe(self): self.assertTrue(callable(src.f))\n")})
         self.h0 = commitar(self.repo, {"src.py": "def f(): return 2\n", "test_src.py": TEST_QUE_DETECTA})

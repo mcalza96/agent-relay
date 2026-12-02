@@ -23,6 +23,7 @@ from worktree_fixture import lento  # noqa: E402
 HERE = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 import gate.ratchet as trinquete  # noqa: E402
 from gate import runner as dw_gate  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 FIXTURAS = Path(HERE) / "fixtures"
 DOS = FIXTURAS / "junit_dos_fallos.xml"
@@ -49,7 +50,7 @@ class GateJUnitFallosTest(unittest.TestCase):
         self.gestion.mkdir()
         self.comunes = self.base / "comunes"
         self.comunes.mkdir()
-        (self.proyecto / ".scrum.toml").write_text(
+        config_local(self.proyecto).write_text(
             f'gestion = "{self.gestion}"\n'
             'gate = "python3 -m unittest discover -s scripts/tests"\n'
             'junit = "reports/junit.xml"\n')
@@ -159,7 +160,7 @@ class GateJUnitRealTest(unittest.TestCase):
         self.corre_git("config", "user.email", "t@t")
         self.corre_git("config", "user.name", "t")
         self.corre_git("config", "core.hooksPath", "/dev/null")
-        (self.repo / ".scrum.toml").write_text(
+        config_local(self.repo).write_text(
             f'gestion = "{self.gestion}"\ngate = "python3 gen.py"\n'
             'junit = "reports/junit.xml"\n')
         (self.repo / "gen.py").write_text(GEN)

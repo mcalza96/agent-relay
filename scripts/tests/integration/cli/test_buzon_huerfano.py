@@ -20,6 +20,7 @@ import launcher.launch as lanzar  # noqa: E402
 import cli.wake as wake  # noqa: E402
 import wakeup.wake_loop as wake_nucleo
 from worktree_fixture import lento  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 PLUGIN_DIR = os.path.join(HERE, "../../adapters/opencode")
 
@@ -36,7 +37,7 @@ class BuzonHuerfanoTest(unittest.TestCase):
         self.repo = os.path.join(self.tmp, "app")
         self.nuevo = os.path.join(self.tmp, "app-gestion", "inbox")
         os.makedirs(os.path.join(self.repo, ".git"))
-        with open(os.path.join(self.repo, ".scrum.toml"), "w") as f:
+        with open(str(config_local(self.repo)), "w") as f:
             f.write(f'gestion = "{os.path.dirname(self.nuevo)}"\n')
         self.viejo = os.path.join(self.repo, "gestion", "inbox")  # la ruta de antes de mudarse
 
@@ -107,7 +108,7 @@ class GestionEnRepoHermanoTest(unittest.TestCase):
         for d in (app, gest):
             os.makedirs(d)
             _proceso(["git", "init", "-q", d], check=True)
-        with open(os.path.join(app, ".scrum.toml"), "w") as f:
+        with open(str(config_local(app)), "w") as f:
             f.write(f'gestion = "{gest}"\n')
         root = os.path.join(gest, "inbox")
         inbox.send(root, "PM-calidad", "PO", '[aviso] hola')

@@ -23,6 +23,7 @@ import gate.queue as gate_cola  # noqa: E402
 import core.projects as proyectos  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
 from worktree_fixture import reloj_simulado  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 
@@ -150,7 +151,7 @@ class FondoBarreTodosTest(unittest.TestCase):
         for repo in self.repos:
             ges = repo + "-ges"
             os.makedirs(os.path.join(ges, "inbox", ".sesiones"), exist_ok=True)
-            with open(os.path.join(repo, ".scrum.toml"), "w",
+            with open(str(config_local(repo)), "w",
                       encoding="utf-8") as f:
                 f.write(f'gestion = "{ges}"\n')
         with mock.patch.object(barrido, "barrer", return_value=[]):
@@ -172,7 +173,7 @@ class SweepMarcaFondoTest(unittest.TestCase):
         self.repo = os.path.realpath(os.path.join(self.tmp.name, "proj"))
         os.makedirs(os.path.join(self.repo, ".git"))
         os.makedirs(os.path.join(self.repo, "gestion", "inbox", ".lanzar"))
-        with open(os.path.join(self.repo, ".scrum.toml"), "w") as f:
+        with open(str(config_local(self.repo)), "w") as f:
             f.write('gestion = "gestion"\n')
         with open(os.path.join(self.repo, "gestion", "inbox", ".lanzar", "log"), "w") as f:
             f.write("{}")
@@ -258,7 +259,7 @@ class DrenajeGateFondoTest(unittest.TestCase):
             ges = os.path.realpath(os.path.join(self.tmp.name, "ges-" + nombre))
             os.makedirs(os.path.join(repo, ".git"))
             os.makedirs(os.path.join(ges, "inbox", ".sesiones"))
-            with open(os.path.join(repo, ".scrum.toml"), "w",
+            with open(str(config_local(repo)), "w",
                       encoding="utf-8") as f:
                 f.write(f'gestion = "{ges}"\n')
             proyectos.registrar(repo, ges)

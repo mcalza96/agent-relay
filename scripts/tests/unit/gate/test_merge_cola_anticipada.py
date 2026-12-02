@@ -18,6 +18,7 @@ from worktree import close as dw_cierre; from gate import merge_row as fila_merg
 import gate.queue as gate_cola  # noqa: E402
 import core.config as modulo_gestion  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 HEADS = {1: "h1", 2: "h2", 3: "h3"}
 VISTAS = {n: {"state": "OPEN", "headRefOid": h} for n, h in HEADS.items()}
@@ -207,7 +208,7 @@ class ColaTresMergesTest(unittest.TestCase):
         self.gestion.mkdir()
         self.root = self.gestion / "inbox"
         (self.root / ".lanzar").mkdir(parents=True)
-        (self.project / ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             f'gestion = "{self.gestion}"\ngate = "doble"\n', encoding="utf-8")
         self.main, self.fusiones, self.suites, self.empujes = "M0", [], [], []
         self.activas, self.pico, self.anticipacion = 0, 0, []

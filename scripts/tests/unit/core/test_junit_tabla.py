@@ -16,13 +16,14 @@ import tempfile
 import unittest
 
 from core import receipt_contract as contrato
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 class JunitTablaTest(unittest.TestCase):
     def proyecto(self, texto):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        with open(os.path.join(tmp.name, ".scrum.toml"), "w", encoding="utf-8") as f:
+        with open(str(config_local(tmp.name)), "w", encoding="utf-8") as f:
             f.write(texto)
         return tmp.name
 

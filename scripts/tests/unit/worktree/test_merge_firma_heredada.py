@@ -14,6 +14,7 @@ from unittest.mock import patch
 from worktree import approvals as aprobaciones; from gate import merge_row as fila_merge
 import gate.queue as gate_cola
 import worktree_fixture
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 CANDADO_GLOBAL = True
 H0 = "a" * 40
@@ -28,7 +29,7 @@ class MergeFirmaHeredadaTest(unittest.TestCase):
         self.project = self.base / "app"
         self.project.mkdir()
         self.gestion = self.base / "gestion"
-        (self.project / ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             f'gestion = "{self.gestion}"\nmerge_autoriza = ["po", "tecnica"]\n')
 
     def tearDown(self):

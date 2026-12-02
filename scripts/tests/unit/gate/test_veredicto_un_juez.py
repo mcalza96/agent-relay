@@ -18,6 +18,7 @@ from pathlib import Path
 
 from core import receipt_contract as contrato  # noqa: E402
 from gate import failures as fallos  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 VITEST = ('<?xml version="1.0"?><testsuites name="vitest tests" tests="4" failures="2" errors="0">'
           '<testsuite name="a.test.ts" tests="2" failures="1" errors="0">'
@@ -39,7 +40,7 @@ class VeredictoUnJuezTest(unittest.TestCase):
         (self.arbol / ".gate" / "junit.xml").write_text(VITEST, encoding="utf-8")
 
     def contrato(self, extra=""):
-        (self.proyecto / ".scrum.toml").write_text('junit = ".gate/junit.xml"\n' + extra, encoding="utf-8")
+        config_local(self.proyecto).write_text('junit = ".gate/junit.xml"\n' + extra, encoding="utf-8")
 
     def lista(self, *nombres):
         texto = "# comentario\n\n" + "".join(n + "\n" for n in nombres)

@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # noqa: E402
 from worktree import approvals as aprobaciones; from gate import merge_row as fila_merge; from worktree import register as registro; from worktree import review as revision  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import init_desde_plantilla, lento  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 C = "c" * 40  # commit del dev
 H = "f" * 40  # pr_head registrado
@@ -43,7 +44,7 @@ class Base(unittest.TestCase):
         self.root = self.gestion / "inbox"
         (self.root / ".lanzar").mkdir(parents=True)
         (self.gestion / ".sesiones").mkdir()
-        (self.project / ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             f'gestion = "{self.gestion}"\nmerge_autoriza = ["tecnica"]\n', encoding="utf-8")
         self.entry = {"id": PEDIDO, "project": str(self.project),
                       "branch": f"dev/{PEDIDO}", "base": "0" * 40,
@@ -75,7 +76,7 @@ class Base(unittest.TestCase):
     def _repo_pr611(self):
         """PR 611 con el fixture común: B en origin/main, C hijo de B, H merge de C."""
         init_desde_plantilla(self.project)
-        (self.project / ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             f'gestion = "{self.gestion}"\nmerge_autoriza = ["tecnica"]\n', encoding="utf-8")
         run = lambda *a: subprocess.run(
             ["git", "-C", str(self.project), *a], check=True, capture_output=True, text=True)

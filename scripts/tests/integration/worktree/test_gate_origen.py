@@ -31,6 +31,7 @@ from gate import runner as dw_gate; from worktree import origin as dw_origen  # 
 from integracion import salta_en_rapido  # noqa: E402
 import worktree_fixture  # noqa: E402
 import core.config as gestion  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 def _fila() -> dict:
@@ -161,8 +162,8 @@ class GateOrigenGitTest(unittest.TestCase):
         self.gestion_dir = str(base / "gestion")
         os.makedirs(self.project)
         worktree_fixture.repo_base.clonar(self.project)
-        (base / "repo" / ".scrum.toml").write_text(f'gestion = "{self.gestion_dir}"\n')
-        self._ejecutar(self.project, "add", ".scrum.toml")
+        config_local(base / "repo").write_text(f'gestion = "{self.gestion_dir}"\n')
+        self._ejecutar(self.project, "add", ".agent-relay/local.toml")
         self._ejecutar(self.project, "commit", "-qm", "base")
         raiz = base / "gestion" / "inbox" / ".lanzar"
         raiz.mkdir(parents=True)

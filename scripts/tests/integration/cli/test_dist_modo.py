@@ -68,7 +68,7 @@ class ModoRelayTest(unittest.TestCase):
 
     def test_gramatica_de_la_clave(self):
         with tempfile.TemporaryDirectory() as tmp:
-            toml = Path(tmp) / ".scrum.toml"
+            toml = config_local(Path(tmp))
             casos = {
                 'relay = "binario"\n': ("binario", "relay.pyz"),
                 "relay = 'binario'\n": ("binario", "relay.pyz"),
@@ -92,7 +92,7 @@ class ModoRelayTest(unittest.TestCase):
     def test_valor_desconocido_falla_explicito(self):
         # R2.1: un typo como «binaro» no cae en silencio a código.
         with tempfile.TemporaryDirectory() as tmp:
-            toml = Path(tmp) / ".scrum.toml"
+            toml = config_local(Path(tmp))
             for contenido in ('relay = "otro"\n', 'relay = "binaro"\n',
                               'relay = "otro"\n'):
                 with self.subTest(contenido=contenido):
@@ -121,7 +121,7 @@ class ModoRelayTest(unittest.TestCase):
     def test_install_binario_exige_el_pyz_declarado(self):
         # R2.2: install verifica el .pyz declarado (no solo el de la raíz).
         with tempfile.TemporaryDirectory() as tmp:
-            (Path(tmp) / ".scrum.toml").write_text('relay = "dist/relay.pyz"\n')
+            config_local(Path(tmp)).write_text('relay = "dist/relay.pyz"\n')
             errores = install.install(Path(tmp))
             self.assertTrue(any("dist/relay.pyz" in e for e in errores), errores)
             (Path(tmp) / "dist").mkdir()
@@ -142,7 +142,7 @@ class ModoRelayTest(unittest.TestCase):
 
     def test_resuelve_binario_sin_pyz_falla_claro(self):
         with tempfile.TemporaryDirectory() as tmp:
-            (Path(tmp) / ".scrum.toml").write_text('relay = "binario"\n', encoding="utf-8")
+            config_local(Path(tmp)).write_text('relay = "binario"\n', encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "modo binario sin"):
                 relay.resuelve(tmp)
 
@@ -150,7 +150,7 @@ class ModoRelayTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             pyz = Path(tmp) / "relay.pyz"
             pyz.write_bytes(b"falso")
-            (Path(tmp) / ".scrum.toml").write_text('relay = "binario"\n', encoding="utf-8")
+            config_local(Path(tmp)).write_text('relay = "binario"\n', encoding="utf-8")
             self.assertEqual(relay.resuelve(tmp), ["python3", str(pyz)])
             citado = relay.cita_para(tmp, "inbox", "read", "x")
             self.assertIn("relay.pyz", citado)
@@ -189,7 +189,7 @@ class InitBinarioTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory(prefix="distmodo-proj-") as tmp:
             proyecto = Path(tmp)
-            (proyecto / ".scrum.toml").write_text('gestion = "g"\n', encoding="utf-8")
+            config_local(proyecto).write_text('gestion = "g"\n', encoding="utf-8")
             r = corre(str(self.pyz), "init", str(proyecto))
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("OK", r.stdout)
@@ -221,7 +221,7 @@ class InitBinarioTest(unittest.TestCase):
             proyecto = Path(tmp)
             rc = relay.main(["init", str(proyecto)])
             self.assertEqual(rc, 0)
-            toml = proyecto / ".scrum.toml"
+            toml = config_local(proyecto)
             self.assertFalse(toml.exists() and "relay" in toml.read_text(encoding="utf-8"))
             self.assertEqual(install.install(proyecto, check=True), [])
 
@@ -249,7 +249,7 @@ class ConvivenciaTest(unittest.TestCase):
             binario = Path(tmp) / "costos"
             codigo.mkdir()
             binario.mkdir()
-            (binario / ".scrum.toml").write_text(
+            config_local(binario).write_text(
                 'gestion = "/g/costos-gestion"\nrelay = "binario"\n', encoding="utf-8")
             (binario / "relay.pyz").write_bytes(b"falso")
             argv_codigo = relay.resuelve(str(codigo))
@@ -264,7 +264,7 @@ class ConvivenciaTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="distmodo-base-") as tmp:
             proyecto = Path(tmp) / "app"
             proyecto.mkdir()
-            (proyecto / ".scrum.toml").write_text('relay = "binario"\n', encoding="utf-8")
+            config_local(proyecto).write_text('relay = "binario"\n', encoding="utf-8")
             for relativo, contenido in install.entries("binario").items():
                 ruta = proyecto / relativo
                 ruta.parent.mkdir(parents=True, exist_ok=True)
@@ -293,7 +293,7 @@ class BloqueCierreTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="distmodo-msg-") as tmp:
             binario = Path(tmp) / "costos"
             binario.mkdir()
-            (binario / ".scrum.toml").write_text('relay = "binario"\n', encoding="utf-8")
+            config_local(binario).write_text('relay = "binario"\n', encoding="utf-8")
             (binario / "relay.pyz").write_bytes(b"falso")
             codigo = Path(tmp) / "otro"
             codigo.mkdir()
@@ -348,11 +348,11 @@ class ResuelveJSTest(unittest.TestCase):
             for d in (codigo, binario, raro, sinpyz):
                 os.makedirs(d)
             open(os.path.join(binario, "relay.pyz"), "wb").write(b"falso")
-            with open(os.path.join(binario, ".scrum.toml"), "w") as f:
+            with open(str(config_local(binario)), "w") as f:
                 f.write('relay = "binario"\n')
-            with open(os.path.join(raro, ".scrum.toml"), "w") as f:
+            with open(str(config_local(raro)), "w") as f:
                 f.write('relay = "binaro"\n')
-            with open(os.path.join(sinpyz, ".scrum.toml"), "w") as f:
+            with open(str(config_local(sinpyz)), "w") as f:
                 f.write('relay = "binario"\n')
             script = (
                 "delete process.env.RELAY_PY;"
@@ -405,6 +405,7 @@ estructura, sin git, node ni CLI y sin importar otros modulos.
 import re
 import unittest
 from pathlib import Path
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 RAIZ = Path(__file__).resolve().parents[4]
 INBOX = RAIZ / "adapters" / "opencode" / "inbox.js"
@@ -446,7 +447,7 @@ class GuardDetenerTest(unittest.TestCase):
         aviso = pre[i_catch:i_catch + 400]
         self.assertIn("DETENER =", aviso, "el catch debe dejar DETENER usable")
         self.assertIn("relay", aviso, "el aviso debe nombrar el error")
-        self.assertIn(".scrum.toml", aviso, "el aviso debe apuntar a la config")
+        self.assertIn(".agent-relay/local.toml", aviso, "el aviso debe apuntar a la config")
 
     def test_punto_unico_intacto(self):
         src = REGLAS.read_text(encoding="utf-8")

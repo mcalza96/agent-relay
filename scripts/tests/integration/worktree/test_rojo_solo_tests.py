@@ -18,6 +18,7 @@ from integracion import salta_en_rapido  # noqa: E402
 from dw_fixture import DevWorktreeFixture  # noqa: E402
 import worktree_fixture  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 BASE, HEAD = "a" * 40, "b" * 40
 SOLO_TESTS = dw_gate.SOLO_TESTS
@@ -122,9 +123,9 @@ class SoloTestsIntegracionTest(DevWorktreeFixture, unittest.TestCase):
     """Punta a punta con git y cola: recibo y merge sin OK del dueño."""
 
     def _declarar_glob(self):
-        config = self.project / ".scrum.toml"
+        config = config_local(self.project)
         config.write_text(config.read_text() + 'tests_glob = "test_*.py"\n')
-        self.git("add", ".scrum.toml")
+        self.git("add", ".agent-relay/local.toml")
         self.git("commit", "-qm", "declara el directorio de tests")
         self.git("push", "-q", "origin", "main")
 

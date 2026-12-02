@@ -30,6 +30,7 @@ import board.pending as pendientes  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
 from worktree import merged_pr as pr_mergeada  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 HOY = datetime.datetime(2026, 11, 27, 23, 0, tzinfo=datetime.timezone.utc)
 HEAD_A = "a" * 40
@@ -51,7 +52,7 @@ class EstadoPorRolTest(unittest.TestCase):
         (self.gestion / "epic-A" / "STATUS.md").write_text(CABECERA, encoding="utf-8")
         self.project = self.base / "app"
         self.project.mkdir()
-        (self.project / ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             f'gestion = "{self.gestion}"\n'
             'merge_autoriza = ["po", "tecnica"]\n'
             'merge_autoriza_sin_ui = ["tecnica"]\n', encoding="utf-8")

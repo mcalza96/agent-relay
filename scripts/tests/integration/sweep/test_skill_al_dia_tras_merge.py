@@ -32,6 +32,7 @@ from core import installation  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
 import sweep.skill_sync as skill_al_dia  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 def _correr(*args, cwd=None):
@@ -63,7 +64,7 @@ class SkillAlDiaTrasMergeTest(unittest.TestCase):
                            check=True, capture_output=True)
             _correr("config", "user.name", "t", cwd=repo)
             _correr("config", "user.email", "t@t", cwd=repo)
-        Path(self.project, ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             'gestion = "%s"\n' % self.gestion, encoding="utf-8")
         _correr("remote", "add", "origin", self.origin, cwd=self.work)
         self.c0 = self._commit("C0")

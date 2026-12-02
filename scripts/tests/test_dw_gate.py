@@ -5,6 +5,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dw_fixture import (DevWorktreeFixture, DevWorktreeHelpers, HarnessEstadoFixture, Path, _BASE, _FIXTURE_TEMPS, _HUERFANOS_SIMULADOS, _PLANTILLA, _PLANTILLAS, _congelar_prefijo, _construir_base, _fixture_base, _junit_falso, _parchear, _restaurar_copia, dw, dw_cierre, dw_entrega, dw_gate, dw_lineas, dw_nucleo, dw_preview, dw_registro, gate_cola, harness, inbox, install, integracion, json, os, patch, pr_watch, repo_base, salta_en_rapido, shutil, subprocess, sys, tempfile, unittest, wake_nucleo, worktree_fixture)  # noqa: F401 -- dobles y fixtures en una sola copia
 from gate import runner as dw_gate  # noqa: F401 -- ancla de la selección incremental
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 @salta_en_rapido
 class DevWorktreeGateTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.TestCase):
@@ -185,7 +186,7 @@ class GateDescartarTest(DevWorktreeFixture, unittest.TestCase):
                 if line.startswith('worktree ')]
 
     def con_gate(self, comando):
-        with open(self.project/'.scrum.toml', 'a', encoding='utf-8') as f:
+        with open(config_local(self.project), 'a', encoding='utf-8') as f:
             f.write(f"gate = '{_junit_falso.comando()}; {comando}'\n")
 
     def test_gate_declarado_verde_cierra_sin_dejar_temporal(self):

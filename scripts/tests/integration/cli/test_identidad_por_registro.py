@@ -15,6 +15,7 @@ import messaging.mailbox as inbox
 import cli.relay as relay
 from integracion import integracion
 from worktree_fixture import lento  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 def _checkout_con_gestion(tmp):
@@ -23,7 +24,7 @@ def _checkout_con_gestion(tmp):
     for d in (app, os.path.join(gest, "inbox")):
         os.makedirs(d)
     subprocess.run(["git", "init", "-q", app], check=True, capture_output=True)
-    Path(app, ".scrum.toml").write_text(f'gestion = "{gest}"\n', encoding="utf-8")
+    config_local(app).write_text(f'gestion = "{gest}"\n', encoding="utf-8")
     return app, os.path.join(gest, "inbox")
 
 

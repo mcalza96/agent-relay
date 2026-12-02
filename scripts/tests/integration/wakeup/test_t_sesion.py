@@ -22,6 +22,7 @@ from worktree_fixture import lento  # noqa: E402
 import board.archive as archivar  # noqa: E402
 import wakeup.wake_core as despertar_nucleo  # noqa: E402
 import wakeup.sessions as pm_sessions  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 SHELL = os.path.join(os.path.dirname(__file__), "../../../../adapters/lib/shell_guard.js")
 GUARD = os.path.join(os.path.dirname(__file__), "../../../../adapters/opencode/guard.js")
@@ -39,7 +40,7 @@ class RelevoLogTest(unittest.TestCase):
         self.gestion = os.path.join(base, "gestion")
         os.makedirs(os.path.join(self.app, ".git"))
         os.makedirs(os.path.join(self.gestion, "inbox"))
-        with open(os.path.join(self.app, ".scrum.toml"), "w") as f:
+        with open(str(config_local(self.app)), "w") as f:
             f.write(f'gestion = "{self.gestion}"\n')
         self.root = os.path.join(self.gestion, "inbox")
         self.db = os.path.join(base, "opencode.db")
@@ -176,7 +177,7 @@ class E5RegresionTest(unittest.TestCase):
             gestion = os.path.join(temp, "gestion")
             inbox = os.path.join(gestion, "inbox")
             os.makedirs(inbox)
-            with open(os.path.join(project, ".scrum.toml"), "w") as f:
+            with open(str(config_local(project)), "w") as f:
                 f.write(f'[project]\ngestion = "{gestion}"\n')
             with open(os.path.join(inbox, ".pm-sessions.json"), "w") as f:
                 json.dump({"PM-ejecutable": {"harness": "opencode", "id": "ses_NEW"}}, f)

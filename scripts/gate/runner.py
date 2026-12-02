@@ -62,7 +62,7 @@ def _declara_resultados(project: str) -> bool:
     return contrato.matriz(project)["resultados"]["estado"] == "declarada"
 
 
-SIN_JUNIT = ('gate sin junit: declara junit = "reports/junit.xml" en .scrum.toml '
+SIN_JUNIT = ('gate sin junit: declara junit = "reports/junit.xml" en .agent-relay/proyecto.toml '
              'y emite un JUnit con la suite; sin resultados el gate no da veredicto')
 
 
@@ -269,7 +269,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
 
     `motivo` deja constancia en la fila de por qué se corrió la completa.
 
-    Con `gate = "<comando>"` en .scrum.toml corre el comando con `sh -c` en un
+    Con `gate = "<comando>"` en .agent-relay/proyecto.toml corre el comando con `sh -c` en un
     worktree temporal limpio de ese SHA (con las dependencias enlazadas) y lo retira
     siempre. Sin `gate` corre `scripts/verificar-commit.sh <sha>` en el
     checkout principal, igual que hoy.
@@ -408,7 +408,7 @@ def _verificar_gate(project: str, tip: str, fases=None, gate_base: str | None = 
     if comando is None:
         verifier = Path(project) / "scripts/verificar-commit.sh"
         if not verifier.is_file():
-            raise ValueError('sin gate para el proyecto: declara gate = "<comando>" en .scrum.toml '
+            raise ValueError('sin gate para el proyecto: declara gate = "<comando>" en .agent-relay/proyecto.toml '
                              "o agrega scripts/verificar-commit.sh")
         codigo, salida = _correr_con_tope(["bash", str(verifier), tip], project, None, tope)
         # El verifier corre en el proyecto (sin temporal): el JUnit declarado
@@ -619,7 +619,7 @@ def _gate_entrega(project: str, head: str, base: str | None, ticket: str | None 
 
 
 # POLITICA-TESTS §2 (v1 solo avisa): el gate puede declarar un JUnit
-# (`junit = "reports/junit.xml"` en .scrum.toml). Se lee en este chokepoint
+# (`junit = "reports/junit.xml"` en .agent-relay/proyecto.toml). Se lee en este chokepoint
 # con el lector único de los fallos; solo avisa, nunca cambia el veredicto.
 
 

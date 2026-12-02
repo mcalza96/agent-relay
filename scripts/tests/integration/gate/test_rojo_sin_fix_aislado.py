@@ -22,6 +22,7 @@ from gate.failures import _leer_junit_xml  # noqa: E402
 from gate.queue import MENSAJE_SUITE_MANUAL  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 ADAPTER = SCRIPTS.parent / "adapters" / "gate" / "python_unittest.py"
 
@@ -87,7 +88,7 @@ class AislamientoCadaCorridaTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.raiz = Path(self.tmp.name)
         (self.raiz / "scripts" / "tests").mkdir(parents=True)
-        (self.raiz / ".scrum.toml").write_text('junit = "junit.xml"\n', encoding="utf-8")
+        config_local(self.raiz).write_text('junit = "junit.xml"\n', encoding="utf-8")
         (self.raiz / "scripts" / "gestion.py").write_text("", encoding="utf-8")
         (self.raiz / "scripts" / "gate_cola.py").write_text(GATE_COLA, encoding="utf-8")
         (self.raiz / "scripts" / "tests" / "__init__.py").write_text(INIT, encoding="utf-8")

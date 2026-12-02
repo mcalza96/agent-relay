@@ -85,7 +85,7 @@ def save(root: str, records: dict) -> None:
 def home(directory, root: str) -> bool:
     """La sesión de un PM vive en el checkout principal de la app, donde el dueño la ve.
 
-    El checkout principal tiene una carpeta .git y declara su gestión (.scrum.toml o
+    El checkout principal tiene una carpeta .git y declara su gestión (.agent-relay/ o
     SCRUM_GESTION) apuntando a este buzón. La carpeta de gestión no declara nada: un PM
     nacido ahí (PM-nucleo en portafolio-gestion, 2026-11-13) no aparece en la lista de
     sesiones del proyecto, y sus subagentes heredan el mismo directorio.

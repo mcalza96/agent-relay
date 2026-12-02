@@ -25,6 +25,7 @@ import cli.wake as wake  # noqa: E402
 import wakeup.wake_loop as wake_nucleo
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 from worktree_fixture import lento  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 # El modulo puerto opencode (R2 M-432): plist vive ahi. Se obtiene por el
 # loader cacheado de wake: un solo objeto en el proceso.
@@ -43,7 +44,7 @@ class WakeTest(unittest.TestCase):
         os.makedirs(self.root)
         # El checkout principal: las sesiones de PO/PM solo valen ahí (pm_sessions.home).
         os.makedirs(os.path.join(self.project, ".git"), exist_ok=True)
-        with open(os.path.join(self.project, ".scrum.toml"), "w") as f:
+        with open(str(config_local(self.project)), "w") as f:
             f.write('gestion = "."\n')
         self._db_antes = wake.DB
         wake.DB = os.path.join(self.tmp.name, "opencode.db")
@@ -201,7 +202,7 @@ class WakeTest(unittest.TestCase):
         os.makedirs(os.path.join(self.project, ".git"), exist_ok=True)
         nuevo = os.path.join(self.tmp.name, "proj-gestion", "inbox")
         os.makedirs(nuevo)
-        with open(os.path.join(self.project, ".scrum.toml"), "w") as f:
+        with open(str(config_local(self.project)), "w") as f:
             f.write(f'gestion = "{os.path.dirname(nuevo)}"\n')
         viejo = os.path.join(self.project, "gestion", "inbox")
         self.session("ses_ui", f"inbox.py read {viejo} PM-ui", 1)
@@ -683,7 +684,7 @@ class BarridoCheckTest(unittest.TestCase):
         self.repo = os.path.realpath(os.path.join(self.tmp.name, "proj"))
         os.makedirs(os.path.join(self.repo, ".git"))
         os.makedirs(os.path.join(self.repo, "gestion", "inbox"))
-        with open(os.path.join(self.repo, ".scrum.toml"), "w") as f:
+        with open(str(config_local(self.repo)), "w") as f:
             f.write('gestion = "gestion"\n')
         self.root = wake_nucleo.mailbox_root(self.repo)
 
@@ -750,7 +751,7 @@ class BarridoEnCheckTest(unittest.TestCase):
         self.repo = os.path.realpath(os.path.join(self.tmp.name, "proj"))
         os.makedirs(os.path.join(self.repo, ".git"))
         os.makedirs(os.path.join(self.repo, "gestion", "inbox", ".lanzar"))
-        with open(os.path.join(self.repo, ".scrum.toml"), "w") as f:
+        with open(str(config_local(self.repo)), "w") as f:
             f.write('gestion = "gestion"\n')
         with open(os.path.join(self.repo, "gestion", "inbox", ".lanzar", "log"), "w") as f:
             f.write(json.dumps({"project": self.repo}) + "\n")

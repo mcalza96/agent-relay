@@ -294,10 +294,12 @@ def gestiones(casa: str | None = None) -> list:
 
 
 def repo_de(gestion: str, raiz: str) -> str:
-    """Repo que declara `gestion` en su `.scrum.toml`, o la propia gestion."""
+    """Repo que declara `gestion` en su config (`.agent-relay/` o legacy), o la propia gestion."""
     import core.config as g
-    for config in sorted(glob.glob(os.path.join(raiz, "*", ".scrum.toml"))):
-        repo = os.path.dirname(config)
+    repos = sorted({os.path.dirname(os.path.dirname(c)) if os.sep + ".agent-relay" + os.sep in c
+                    else os.path.dirname(c)
+                    for n in g.NOMBRES for c in glob.glob(os.path.join(raiz, "*", n))})
+    for repo in repos:
         declarada = g._from_file(repo)
         if (declarada and os.path.realpath(os.path.join(repo, declarada))
                 == os.path.realpath(gestion)):

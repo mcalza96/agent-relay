@@ -503,7 +503,7 @@ export function enforceServidor(root, event, projectDir) {
         "<inbox>", "--pid", "<PID>", "--puerto", "<PUERTO>",
         "--por", "<tu buzón>", "--motivo", "<por qué lo bajas>").join(" ");
     } catch (e) {
-      DETENER = `(relay roto: ${e && e.message ? e.message : e}; revisa relay en .scrum.toml)`;
+      DETENER = `(relay roto: ${e && e.message ? e.message : e}; revisa relay en .agent-relay/local.toml)`;
     }
     logBloqueo(root, sessionID, command, "tope-servidores", lista);
     throw new Error(`bloqueado: tope-servidores. Ya hay ${todos.length} servidores next en la máquina ` +

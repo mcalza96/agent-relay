@@ -26,6 +26,7 @@ import tests  # noqa: F401, E402 -- aísla la gestión de la máquina en los tes
 import cli.relay as relay  # noqa: E402
 from core import turn  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 def modulo_repo(nombre, ruta, alias):
@@ -118,7 +119,7 @@ class FocoUnaEntradaTest(unittest.TestCase):
             os.makedirs(os.path.join(foco, "lines"))
             os.makedirs(os.path.join(gestion, "inbox"))
             os.makedirs(os.path.join(gestion, "epic-Q", "tickets"))
-            with open(os.path.join(base, ".scrum.toml"), "w", encoding="utf-8") as f:
+            with open(str(config_local(base)), "w", encoding="utf-8") as f:
                 f.write('gestion = "g"\n')
             grande = PROYECTO.replace("objetivo-del-proyecto", "x" * 13000)
             with open(os.path.join(foco, "PROJECT.md"), "w", encoding="utf-8") as f:

@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import observe.improve as mejora
 import observe.observe as observa
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 class MejoraTests(unittest.TestCase):
@@ -70,7 +71,7 @@ class MejoraTests(unittest.TestCase):
 
     def test_config_mejora_opcional(self):
         with tempfile.TemporaryDirectory() as d:
-            with open(os.path.join(d, ".scrum.toml"), "w") as f:
+            with open(str(config_local(d)), "w") as f:
                 f.write("[mejora]\nintervalo_h = 3\nn_minima = 8\nindicadores = ['gate_total']\n")
             row = mejora.medir(d)
             self.assertEqual((row["intervalo_h"], row["n_minima"]), (3, 8))

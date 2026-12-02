@@ -35,6 +35,7 @@ import tests  # noqa: E402,F401 — activa el guard de protocolo y el aislamient
 from worktree import approvals as aprobaciones  # noqa: E402
 from worktree import close as dw_cierre  # noqa: E402
 import harness as puerto  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 CANDADO_GLOBAL = True
 HEAD = "a" * 40
@@ -189,7 +190,7 @@ class AprobarFirmaTest(unittest.TestCase):
         self.gestion = base / "gestion"
         self.root = base / "inbox"
         self.root.mkdir()
-        (self.project / ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             f'gestion = "{self.gestion}"\nmerge_autoriza = ["po", "tecnica"]\n',
             encoding="utf-8")
 

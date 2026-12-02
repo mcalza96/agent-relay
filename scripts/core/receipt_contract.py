@@ -56,9 +56,8 @@ SIN = {
 TABLA_RENUNCIA = "gate_sin"
 TABLA_PROYECTO = "project"  # JUNIT-TABLA: tabla, no clave; sus claves valen como si fueran raíz
 # ESTRUCTURA-CONFIG-UNICA: el lector único vive en `core.config`; aquí solo se
-# reexponen sus nombres. RUTA_RESERVA sigue siendo la config vieja: los
-# instaladores y presets la usan como antes y el migrador la retira (tramos
-# 2 y 3 mueven esas escrituras a `.agent-relay/`).
+# reexponen sus nombres. RUTA_RESERVA es la config vieja: solo se lee como
+# reserva; nadie la escribe (CONFIG-RETIRO) y el migrador la retira.
 RUTA_CONFIG = _config.RUTA_CONFIG
 RUTA_LOCAL = _config.RUTA_LOCAL
 RUTA_RESERVA = _config.RUTA_LEGACY

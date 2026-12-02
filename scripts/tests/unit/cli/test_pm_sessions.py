@@ -10,6 +10,7 @@ import unittest
 from unittest import mock
 
 import cli.wake as wake
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 class PmSessionsFixture:
@@ -31,7 +32,7 @@ class PmSessionsFixture:
         self.gestion = base / "app-gestion"
         for repo in (self.app, self.gestion):
             (repo / ".git").mkdir(parents=True)
-        (self.app / ".scrum.toml").write_text(f'gestion = "{self.gestion}"\n')
+        config_local(self.app).write_text(f'gestion = "{self.gestion}"\n')
         (self.gestion / "inbox").mkdir()
         self.root = str(self.gestion / "inbox")
         self.db = os.path.join(self.temp.name, "opencode.db")
@@ -137,7 +138,7 @@ class CheckoutPrincipalTest(PmSessionsFixture, unittest.TestCase):
         self.assertFalse(home(str(self.gestion), self.root))  # no declara su gestión
         otro = Path(self.temp.name) / "otro"
         (otro / ".git").mkdir(parents=True)
-        (otro / ".scrum.toml").write_text('gestion = "/en/otra/parte"\n')
+        config_local(otro).write_text('gestion = "/en/otra/parte"\n')
         self.assertFalse(home(str(otro), self.root))
         self.assertFalse(home(None, self.root))
 

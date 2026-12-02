@@ -17,6 +17,7 @@ from unittest.mock import patch
 from gate import runner as dw_gate  # noqa: E402
 from core import receipt_contract as contrato  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 SHA = "a" * 40
 TREE = "t" * 40
@@ -47,7 +48,7 @@ class Fixture(unittest.TestCase):
                   'gate = "python3 -m unittest discover -s scripts/tests"']
         if junit:
             lineas.append('junit = "reports/junit.xml"')
-        Path(self.project, ".scrum.toml").write_text("\n".join(lineas) + "\n")
+        config_local(self.project).write_text("\n".join(lineas) + "\n")
 
     def _git(self, project, *args):
         a = list(args)
@@ -139,7 +140,7 @@ class ContratoTest(Fixture):
         self.config(junit=False)
         mensaje, _ = self._correr(0, None, "cola del log\n")
         self.assertIn("junit", mensaje)
-        self.assertIn(".scrum.toml", mensaje)
+        self.assertIn(".agent-relay/proyecto.toml", mensaje)
         self.assertEqual(self._filas(), [])
 
 

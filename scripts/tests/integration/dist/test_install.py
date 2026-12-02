@@ -11,6 +11,7 @@ from worktree_fixture import lento
 
 from dist import install  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 SKILL = str(Path(__file__).resolve().parents[4])
 
@@ -74,7 +75,7 @@ for (const name of ['inbox', 'guard']) {
         with tempfile.TemporaryDirectory() as temp:
             project = Path(temp)
             install.install(project)
-            (project/".scrum.toml").write_text('gestion = "gestion"\n')
+            config_local(project).write_text('gestion = "gestion"\n')
             replica = project/"gestion/adapters/opencode/wake.py"
             replica.parent.mkdir(parents=True)
             replica.write_text("# réplica obsoleta")

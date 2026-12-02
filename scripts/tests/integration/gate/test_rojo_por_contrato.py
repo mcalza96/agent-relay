@@ -21,6 +21,7 @@ from worktree_fixture import lento  # noqa: E402
 
 import gate.locks as candados  # noqa: E402
 from core import receipt_contract as contrato; from gate import runner as dw_gate  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 FIXTURA = _AQUI.parents[1] / "fixtures" / "eco_falso"
 PASA = "#!/bin/sh\nexit 0\n"
@@ -42,7 +43,7 @@ class RojoPorContratoTest(unittest.TestCase):
         self.git("init", "-q", "-b", "main")
         self.git("config", "user.email", "t@t")
         self.git("config", "user.name", "t")
-        (self.repo / ".scrum.toml").write_text(
+        config_local(self.repo).write_text(
             'gate = "sh correr.sh ."\n'
             'junit = "resultados.xml"\n'
             'rojo = "sh correr.sh {tests}"\n'
@@ -120,7 +121,7 @@ class ContratoUnicoTest(unittest.TestCase):
 
     def test_mismo_juez_de_tests_en_gate_y_candados(self):
         with tempfile.TemporaryDirectory() as tmp:
-            Path(tmp, ".scrum.toml").write_text('tests_glob = "Foo*.cs,tests/*.prueba"\n',
+            config_local(tmp).write_text('tests_glob = "Foo*.cs,tests/*.prueba"\n',
                                                 encoding="utf-8")
             diff = ("diff --git a/FooTests.cs b/FooTests.cs\n"
                     "-        expect(f()).toBe(2)\n")
@@ -131,7 +132,7 @@ class ContratoUnicoTest(unittest.TestCase):
 
     def test_renuncia_no_corre_el_rojo(self):
         with tempfile.TemporaryDirectory() as tmp:
-            Path(tmp, ".scrum.toml").write_text(
+            config_local(tmp).write_text(
                 'rojo = "sh run.sh {tests}"\ntests_glob = "tests/*.prueba"\n'
                 '[gate_sin]\nrojo = "el proyecto no tiene rojo"\n', encoding="utf-8")
             self.assertEqual(contrato.rojo(tmp), None)

@@ -18,6 +18,7 @@ from unittest.mock import patch
 
 from worktree import close as dw_cierre  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 class PrAtrasadaSinReboteTest(unittest.TestCase):
@@ -29,7 +30,7 @@ class PrAtrasadaSinReboteTest(unittest.TestCase):
         os.makedirs(self.project)
         self.gestion = str(base / "gestion")
         os.makedirs(self.gestion)
-        Path(self.project, ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             'gestion = "%s"\ngate = "python3 -m unittest"\nmerge_autoriza = ["po"]\n'
             % self.gestion)
         self.sha, self.g, self.main, self.nuevo = "a" * 40, "b" * 40, "c" * 40, "d" * 40

@@ -24,6 +24,7 @@ import worktree.engine as motor  # noqa: E402
 import wakeup.sessions as pm_sessions  # noqa: E402
 import cli.relay as relay  # noqa: E402
 from worktree import approvals as aprobaciones  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 class Base(unittest.TestCase):
@@ -34,7 +35,7 @@ class Base(unittest.TestCase):
         self.G = base / "gestion"
         self.buzon = self.G / "inbox"
         self.buzon.mkdir(parents=True)
-        (self.G / ".scrum.toml").write_text('gestion = "."\n', encoding="utf-8")
+        config_local(self.G).write_text('gestion = "."\n', encoding="utf-8")
         (self.buzon / ".consumidores").mkdir()
         (self.buzon / "PM-x.md").write_text("", encoding="utf-8")
         anterior = os.getcwd()

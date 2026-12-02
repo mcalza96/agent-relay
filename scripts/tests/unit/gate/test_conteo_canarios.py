@@ -18,6 +18,7 @@ from unittest.mock import patch
 
 from gate import runner as dw_gate  # noqa: E402
 from gate import failures as fallos  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 G414 = ("............\nRan 2225 tests in 281.128s\n\nOK (skipped=1)\n"
         "F\n======================================================================\n"
@@ -47,7 +48,7 @@ class ConteoCanariosTest(unittest.TestCase):
         os.makedirs(self.gestion)
         self.scratch = base / "temporal"
         (self.scratch / "reports").mkdir(parents=True)
-        Path(self.proyecto, ".scrum.toml").write_text(
+        config_local(self.proyecto).write_text(
             f'gestion = "{self.gestion}"\n'
             'gate = "python3 adapters/gate/python_unittest.py correr --junit reports/junit.xml -- discover -s scripts/tests"\n'
             'junit = "reports/junit.xml"\n')

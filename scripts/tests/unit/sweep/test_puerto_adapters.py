@@ -20,6 +20,7 @@ ADAPTERS = os.path.join(HERE, "../../adapters")
 import harness as puerto  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import wakeup.sessions as pm_sessions  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 def _cargar(nombre, harness):
@@ -48,7 +49,7 @@ class OpencodePuertoTest(unittest.TestCase):
         self.root = os.path.join(self.project, "inbox")
         os.makedirs(os.path.join(self.root, ".lanzar"))
         os.makedirs(os.path.join(self.project, ".git"), exist_ok=True)
-        with open(os.path.join(self.project, ".scrum.toml"), "w") as f:
+        with open(str(config_local(self.project)), "w") as f:
             f.write('gestion = "."\n')
         pm_sessions.save(self.root, {"PM-x": {"harness": "opencode", "id": "ses_pm"}})
         self.db_path = os.path.join(self.tmp.name, "opencode.db")
@@ -535,7 +536,7 @@ def _fixture_opencode(n, tmp=None):
     root = os.path.join(project, "inbox")
     os.makedirs(os.path.join(root, ".lanzar"))
     os.makedirs(os.path.join(project, ".git"))
-    with open(os.path.join(project, ".scrum.toml"), "w") as f:
+    with open(str(config_local(project)), "w") as f:
         f.write('gestion = "."\n')
     pm_sessions.save(root, {"PM-x": {"harness": "opencode", "id": _SID["opencode"]}})
     dbp = os.path.join(tmp.name, "opencode.db")

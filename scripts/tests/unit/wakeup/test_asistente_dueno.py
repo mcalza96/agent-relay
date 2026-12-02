@@ -35,6 +35,7 @@ import messaging.to_owner as al_dueno  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
 HOY = datetime.datetime(2026, 11, 19, 12, 0, tzinfo=TZ)
@@ -53,7 +54,7 @@ class AsistenteDuenoTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def con_asistente(self, buzon):
-        with open(os.path.join(self.tmp.name, ".scrum.toml"), "w", encoding="utf-8") as f:
+        with open(str(config_local(self.tmp.name)), "w", encoding="utf-8") as f:
             f.write(f'gestion = "x"\nasistente_dueno = "{buzon}"\n')
 
     def avisos_asistente(self, buzon="claude"):

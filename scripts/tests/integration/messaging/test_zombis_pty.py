@@ -22,6 +22,7 @@ HERE = os.path.dirname(__file__)
 import messaging.mailbox as inbox  # noqa: E402
 import importlib.util  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 # P10: la politica del reap vive en el nucleo; el adapter es solo un stub.
 def _cargar_wake():
     _spec_wake = importlib.util.spec_from_file_location("wake_nucleo_cli", str(script("wake")))
@@ -49,7 +50,7 @@ class ZombisPtyTest(unittest.TestCase):
         self.root = os.path.join(self.project, "inbox")
         os.makedirs(os.path.join(self.root, ".lanzar"))
         os.makedirs(os.path.join(self.project, ".git"), exist_ok=True)
-        with open(os.path.join(self.project, ".scrum.toml"), "w") as f:
+        with open(str(config_local(self.project)), "w") as f:
             f.write('gestion = "."\n')
         self.dobles = []
 

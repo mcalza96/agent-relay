@@ -17,6 +17,7 @@ from worktree import close as dw_cierre; from worktree import delivery as dw_ent
 from dw_fixture import DevWorktreeFixture  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 PR = 17
 SHA = "a" * 40
@@ -89,7 +90,7 @@ class RechazoHeadMovidoTest(unittest.TestCase):
         self.project.mkdir()
         self.gestion = base / 'gestion'
         (self.gestion / '.sesiones').mkdir(parents=True)
-        (self.project / '.scrum.toml').write_text(
+        config_local(self.project).write_text(
             f'gestion = "{self.gestion}"\n', encoding='utf-8')
 
     def test_head_cambio_durante_gate_deja_motivo_head_movido(self):

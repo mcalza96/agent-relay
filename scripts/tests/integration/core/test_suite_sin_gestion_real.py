@@ -65,6 +65,7 @@ from worktree_fixture import lento
 import tests  # noqa: E402,F401
 import core.config as gestion  # noqa: E402
 import core.roles as roles  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 @salta_en_rapido
@@ -158,7 +159,7 @@ class SuiteSinGestionRealTest(unittest.TestCase):
             conf = declarada / ".agent-relay"
             conf.mkdir(parents=True)
             (conf / "proyecto.toml").write_text('[roles.po]\nbuzon = "claude"\n')
-            (repo / ".scrum.toml").write_text(f'gestion = "{declarada}"\n')
+            config_local(repo).write_text(f'gestion = "{declarada}"\n')
             aislada = Path(base) / "aislada"
             aislada.mkdir()
 

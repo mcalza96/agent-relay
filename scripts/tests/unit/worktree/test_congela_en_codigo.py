@@ -26,6 +26,7 @@ from unittest import mock
 from worktree import freeze as dw_congela; from worktree import state as dw_nucleo; from worktree import register as dw_registro  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 BASE = "a" * 40
 HEAD = "b" * 40
@@ -46,7 +47,7 @@ class CongelaEnCodigoTest(unittest.TestCase):
         os.makedirs(os.path.join(self.gestion, "epic-cal", "tickets"))
         self.project = str(base / "proj")
         os.makedirs(self.project)
-        Path(self.project, ".scrum.toml").write_text('gestion = "../gestion"\n')
+        config_local(self.project).write_text('gestion = "../gestion"\n')
         linea = {"id": "linea-n", "linea": "n", "pm": "PM-test",
                  "project": os.path.realpath(self.project),
                  "branch": "pm/n", "base": BASE,

@@ -20,6 +20,7 @@ from unittest.mock import patch
 from gate import runner as dw_gate  # noqa: E402
 from gate import failures as fallos  # noqa: E402
 import tests  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 # Candado global: recorre todos los test_*.py; el gate incremental lo corre siempre.
 CANDADO_GLOBAL = True
@@ -97,7 +98,7 @@ class FilaTest(unittest.TestCase):
         gestion.mkdir()
         self.scratch = base / "temporal"
         (self.scratch / "reports").mkdir(parents=True)
-        Path(self.project, ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             'gestion = "%s"\ngate = "python3 adapters/gate/python_unittest.py correr --junit reports/junit.xml -- discover -s tests"\n'
             'junit = "reports/junit.xml"\n' % gestion)
         self.gitdir = base / "gitdir"

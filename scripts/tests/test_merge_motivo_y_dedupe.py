@@ -19,6 +19,7 @@ import worktree_fixture  # noqa: E402
 from unit.cli.test_merge_en_cola import PID, PR, Base  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 class _Montaje(Base):
@@ -121,8 +122,8 @@ class DedupeTest(_Montaje):
     def test_misma_pr_en_dos_proyectos_no_colisiona(self):
         otro = self.project.parent / "otro"
         otro.mkdir()
-        (otro / ".scrum.toml").write_text(
-            (self.project / ".scrum.toml").read_text(encoding="utf-8"), encoding="utf-8")
+        config_local(otro).write_text(
+            config_local(self.project).read_text(encoding="utf-8"), encoding="utf-8")
         uno = gate_cola.encolar(str(self.project), sha=None, tipo="merge", pr=7, etapa="merge")
         dos = gate_cola.encolar(str(otro), sha=None, tipo="merge", pr=7, etapa="merge")
         self.assertNotEqual(uno["id"], dos["id"])

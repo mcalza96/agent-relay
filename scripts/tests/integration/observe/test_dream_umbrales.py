@@ -33,6 +33,7 @@ from core.paths import ruta_vieja  # noqa: E402
 import observe.dream as dream  # noqa: E402
 import core.config as gestion  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 def _iso_hace(dias=0, segundos=0):
@@ -136,7 +137,7 @@ class GateRegistroTest(DevWorktreeFixture, unittest.TestCase):
         with self.assertRaises(ValueError):
             dw_gate.gate(str(self.project), sha)
         (self.base / "gate-red").unlink()
-        with open(self.project / ".scrum.toml", "a", encoding="utf-8") as f:
+        with open(config_local(self.project), "a", encoding="utf-8") as f:
             f.write(f"gate = '{_junit_falso.comando()} && sleep 60'\n")
         with open(self.root.parent / "umbrales.json", "w",
                   encoding="utf-8") as f:

@@ -22,6 +22,7 @@ import worktree.pr_watch as pr_watch  # noqa: E402
 from worktree import approvals as aprobaciones  # noqa: E402
 from worktree.register import _avisar_pr_al_po  # noqa: E402
 import worktree_fixture  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 TEST_A = "def test_a():\n    assert x == 1\n    assert y > 0\n"
 TEST_B = "def test_b():\n    assert z == 2\n"
@@ -57,9 +58,9 @@ class CandadosRegistroMainTest(unittest.TestCase):
         self.project = base / "app"
         self.project.mkdir()
         worktree_fixture.repo_base.clonar(self.project)
-        (self.project / ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             'merge_autoriza = ["po", "tecnica"]\n', encoding="utf-8")
-        ejecutar(self.project, "add", ".scrum.toml")
+        ejecutar(self.project, "add", ".agent-relay/local.toml")
         ejecutar(self.project, "-c", "user.name=t", "-c", "user.email=t",
                  "commit", "-qm", "config")
         self.rama_main = ejecutar(self.project, "rev-parse", "--abbrev-ref", "HEAD")

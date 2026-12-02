@@ -8,6 +8,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 def _modulo_repo(nombre):
     """Carga hermética del .py junto a este archivo: gana a cualquier módulo
@@ -315,7 +316,7 @@ class HookTest(unittest.TestCase):
     def test_hook_con_el_repo_o_su_focus_vacio_lee_la_carpeta_de_gestion(self):
         repo = os.path.join(self.root, "repo")
         os.makedirs(os.path.join(repo, "focus"))  # costos: carpeta vacía en el repo
-        with open(os.path.join(repo, ".scrum.toml"), "w") as f:
+        with open(str(config_local(repo)), "w") as f:
             f.write(f'[project]\ngestion = "{self.root}"\n')
         os.rename(os.path.join(self.root, "lines"), os.path.join(self.root, "lines-tmp"))
         os.makedirs(os.path.join(self.root, "focus"))

@@ -18,6 +18,7 @@ import arbol_real  # noqa: E402
 import gate.boundary as frontera  # noqa: E402
 import harness as puerto  # noqa: E402
 from dist import install  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 
@@ -34,7 +35,7 @@ class AdapterMinimoTest(unittest.TestCase):
                 encoding="utf-8")
             proyecto = Path(temporal, "proyecto")
             proyecto.mkdir()
-            (proyecto / ".scrum.toml").write_text(
+            config_local(proyecto).write_text(
                 f'gestion = "{Path(temporal, "gestion")}"\n', encoding="utf-8")
 
             instalados = []
@@ -67,7 +68,7 @@ class AdapterMinimoTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporal:
             proyecto = Path(temporal, "proyecto")
             proyecto.mkdir()
-            (proyecto / ".scrum.toml").write_text(
+            config_local(proyecto).write_text(
                 f'gestion = "{Path(temporal, "gestion")}"\n', encoding="utf-8")
             self.assertEqual(install.install(proyecto, proponer=False), [])
             plugin = proyecto / ".opencode/plugin/guard.js"

@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from gate import runner as dw_gate  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 SHA = "a" * 40
 TREE = "t" * 40
@@ -36,7 +37,7 @@ class JunitObligatorioTest(unittest.TestCase):
                   'gate = "python3 -m unittest discover -s scripts/tests"']
         if junit:
             lineas.append('junit = "reports/junit.xml"')
-        (self.project / ".scrum.toml").write_text("\n".join(lineas) + "\n")
+        config_local(self.project).write_text("\n".join(lineas) + "\n")
 
     def _git(self, project, *args):
         a = list(args)
@@ -76,7 +77,7 @@ class JunitObligatorioTest(unittest.TestCase):
         self.assertIsNotNone(mensaje)
         self.assertIn("junit", mensaje)
         self.assertIn("junit = ", mensaje)
-        self.assertIn(".scrum.toml", mensaje)
+        self.assertIn(".agent-relay/proyecto.toml", mensaje)
         self.assertEqual(self.filas, [])
 
     def test_sin_junit_la_incremental_es_error_y_dice_que_declarar(self):

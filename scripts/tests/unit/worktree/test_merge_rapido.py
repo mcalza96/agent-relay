@@ -20,6 +20,7 @@ from unittest.mock import patch
 
 from worktree import close as dw_cierre; from gate import runner as dw_gate  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 class MergeRapidoTest(unittest.TestCase):
@@ -30,7 +31,7 @@ class MergeRapidoTest(unittest.TestCase):
         os.makedirs(self.project)
         self.gestion = str(base / "gestion")
         os.makedirs(self.gestion)
-        Path(self.project, ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             'gestion = "%s"\ngate = "python3 -m unittest discover -s scripts/tests"\n'
             'merge_autoriza = ["po"]\n' % self.gestion)
         tests = Path(self.project, "scripts", "tests")

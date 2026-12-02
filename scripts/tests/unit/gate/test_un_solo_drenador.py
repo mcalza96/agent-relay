@@ -23,6 +23,7 @@ from unittest import mock
 
 import gate.queue as gate_cola  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 def _proyecto(base: Path):
@@ -30,7 +31,7 @@ def _proyecto(base: Path):
     os.makedirs(project)
     gest = str(base / "gestion")
     os.makedirs(gest)
-    Path(project, ".scrum.toml").write_text(
+    config_local(project).write_text(
         'gestion = "%s"\ngate = "python3 -m unittest discover -s scripts/tests"\n' % gest)
     return project, gest
 

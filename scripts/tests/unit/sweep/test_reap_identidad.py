@@ -10,6 +10,7 @@ SCRIPTS = os.path.join(HERE, "..")
 ADAPTERS = os.path.join(HERE, "../../adapters")
 import harness as puerto  # noqa: E402
 import sweep.watch as vigilar  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 def cargar(nombre):
@@ -108,7 +109,7 @@ class ReapIdentidadTest(unittest.TestCase):
             inbox_root = os.path.join(root, "inbox")
             os.makedirs(inbox_root)
             os.makedirs(os.path.join(project, ".git"))
-            with open(os.path.join(project, ".scrum.toml"), "w") as f:
+            with open(str(config_local(project)), "w") as f:
                 f.write('gestion = "../inbox"\n')
             for pm in ("PM-a", "PM-b"):
                 with open(os.path.join(inbox_root, pm + ".md"), "w") as f:
@@ -260,7 +261,7 @@ class ReapIdentidadTest(unittest.TestCase):
             os.makedirs(root)
             os.makedirs(project)
             os.makedirs(os.path.join(project, ".git"))
-            with open(os.path.join(project, ".scrum.toml"), "w") as f:
+            with open(str(config_local(project)), "w") as f:
                 f.write('gestion = ".."\n')
             with open(os.path.join(root, "PM-prueba.md"), "w") as f:
                 f.write("# PM-prueba\n")

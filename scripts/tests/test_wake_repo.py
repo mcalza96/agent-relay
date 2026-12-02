@@ -26,6 +26,7 @@ import messaging.mailbox as inbox  # noqa: E402
 import cli.wake as wake  # noqa: E402
 import wakeup.wake_loop as wake_nucleo
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 # El modulo puerto opencode (R2 M-432): plist vive ahi. Se obtiene por el
 # loader cacheado de wake: un solo objeto en el proceso.
@@ -50,7 +51,7 @@ class RepoTest(unittest.TestCase):
     def test_mailbox_and_repo_follow_scrum_toml(self):
         # 2026-11-05: ORDEN-4 movió inbox/ a gestion/ y el barrido de launchd, con la ruta vieja,
         # recreó inbox/ en la raíz: nadie despertó y sus alarmas no las leyó nadie.
-        with open(os.path.join(self.repo, ".scrum.toml"), "w") as f:
+        with open(str(config_local(self.repo)), "w") as f:
             f.write('gestion = "gestion"\n')
         box = os.path.join(self.repo, "gestion", "inbox")
         self.assertEqual(wake_nucleo.mailbox_root(self.repo), box)

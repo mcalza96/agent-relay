@@ -14,6 +14,7 @@ from pathlib import Path
 import messaging.mailbox as inbox  # noqa: E402 -- puente de messaging.launch_queue
 from worktree import state_store as dw_estado  # noqa: E402
 from worktree.state import receipt  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 TICKET = "RETRY-BLOQUEADO"
 PM = "PM-test"
@@ -32,7 +33,7 @@ class RetryBloqueadoTest(unittest.TestCase):
         (self.root / ".lineas").mkdir()
         self.project = base / "proyecto"
         self.project.mkdir()
-        (self.project / ".scrum.toml").write_text('gestion = "../gestion"\n', encoding="utf-8")
+        config_local(self.project).write_text('gestion = "../gestion"\n', encoding="utf-8")
         (self.root / ".lineas" / "n.json").write_text(json.dumps({
             "linea": "n", "pm": PM, "project": os.path.realpath(str(self.project)),
             "branch": "pm/n", "status": "open"}), encoding="utf-8")

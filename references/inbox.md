@@ -95,7 +95,7 @@ It moves and never deletes; whoever commits a `STATUS.md` or focus file commits 
   is the label.
 - `[al-dueño]` is always delivered to the assistant's mailbox, like
   `[decisión-dueño]`: the assistant asks and comes back with `[decisión-dueño]`.
-- The assistant's mailbox is `asistente_dueno = "<mailbox>"` in `.scrum.toml`,
+- The assistant's mailbox is `asistente_dueno = "<mailbox>"` in `.agent-relay/local.toml`,
   read as the other keys; without it the default is the buzón declared for the
   `po` role (`claude` in today's config), so nothing breaks. The code never
   falls back to the technical buzón.

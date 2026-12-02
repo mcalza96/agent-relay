@@ -20,6 +20,7 @@ import tests  # noqa: E402,F401 — aísla el turno de suite y la gestión real
 import gate.queue as gate_cola  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 from worktree import origin as origen  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 SHA = "19507bd376084f7a1e2d3c4b5a69788776655443"
 FALLO = "test_fondo_a_eventos.FondoUnaVezTest > test_sin_lider"
@@ -36,11 +37,11 @@ class EstadoBase(unittest.TestCase):
         self.gest = base / "gestion"
         (self.gest / ".sesiones").mkdir(parents=True)
         self.root = self.gest / "inbox"
-        (self.root / ".agent-relay").mkdir(parents=True)
+        (self.root / ".agent-relay").mkdir(parents=True, exist_ok=True)
         (self.root / ".agent-relay" / "proyecto.toml").write_text(
             '[roles.po]\nbuzon = "PO"\n[roles.tecnica]\nbuzon = "claude"\n',
             encoding="utf-8")
-        (self.project / ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             f'gestion = "{self.gest}"\ngate = "python3 -m unittest"\n',
             encoding="utf-8")
         self._despierta = mock.patch.object(gate_cola, "_despertar", lambda g: None)

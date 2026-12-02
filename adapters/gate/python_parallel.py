@@ -31,14 +31,16 @@ _MARCA_PARALELO = "dw-paralelo-activo"
 
 def _config() -> dict:
     """Config del proyecto leída del checkout, sin rutas privadas inventadas."""
-    for nombre in (".scrum.toml", "scrum.toml"):
+    # Mismo orden que core/config.leer: reserva sin migrar, local y proyecto (manda).
+    datos = {}
+    for nombre in (".scrum.toml", "scrum.toml", ".agent-relay/local.toml", ".agent-relay/proyecto.toml"):
         try:
             with open(os.path.join(RAIZ, nombre), "rb") as f:
-                datos = tomllib.load(f)
+                actual = tomllib.load(f)
         except (OSError, tomllib.TOMLDecodeError):
             continue
-        return {**(datos.get("project") or {}), **datos}
-    return {}
+        datos.update({**(actual.get("project") or {}), **actual})
+    return datos
 
 
 def _gestion() -> str | None:

@@ -17,6 +17,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from worktree import approvals as aprobaciones  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 SHA = "a" * 40
 SHA_NUEVO = "b" * 40
@@ -39,7 +40,7 @@ class MotorRevisarTest(unittest.TestCase):
         self.root = self.gestion / "inbox"
         self.root.mkdir()
         (self.root / ".lanzar").mkdir()
-        (self.project / ".scrum.toml").write_text(
+        config_local(self.project).write_text(
             f'gestion = "{self.gestion}"\nmerge_autoriza = ["po", "tecnica"]\n')
         self._firmas(SHA)
         self._firmas(SHA_NUEVO)

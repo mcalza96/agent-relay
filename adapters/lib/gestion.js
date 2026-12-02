@@ -1,11 +1,13 @@
 // Un solo punto de resolución para JS (par de gestion.py).
-// Lee SCRUM_GESTION / GESTION del entorno y .scrum.toml (gestion = "gestion").
+// Lee SCRUM_GESTION / GESTION del entorno y la config del proyecto (gestion = "gestion").
 // Por defecto es la raíz del repo. Uso: raizGestion(repo) -> /abs/path
 import { readFileSync, existsSync } from "node:fs";
 import { join, resolve, isAbsolute, normalize } from "node:path";
 
 const ENV_VARS = ["SCRUM_GESTION", "GESTION"];
-const CONFIG_NAMES = [".scrum.toml", "scrum.toml"];
+// Mismo orden que core/config.leer: local (instalación) y proyecto antes que el
+// `.scrum.toml` sin migrar, que solo se lee como reserva (CONFIG-RETIRO).
+const CONFIG_NAMES = [".agent-relay/local.toml", ".agent-relay/proyecto.toml", ".scrum.toml", "scrum.toml"];
 
 function fromEnv() {
   for (const k of ENV_VARS) {
@@ -44,7 +46,7 @@ export function devWorktree(base) {
 
 const managedGestion = base => devWorktree(base)?.gestion || null;
 
-// `sesion = ["cookie", ...]` en .scrum.toml: lo que solo aparece al iniciar sesión a mano.
+// `sesion = ["cookie", ...]` en la config del proyecto: lo que solo aparece al iniciar sesión a mano.
 export function sesionTokens(repo) {
   for (const name of CONFIG_NAMES) {
     try {
