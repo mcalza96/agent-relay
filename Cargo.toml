@@ -1,0 +1,43 @@
+# RUST-00: workspace Cargo con un crate por módulo (epic-rust, fase F0).
+# Todas las dependencias externas viven aquí: los tickets siguientes no tocan
+# este archivo ni `Cargo.lock`.
+[workspace]
+resolver = "2"
+members = [
+    "crates/relay-avisos",
+    "crates/relay-cli",
+    "crates/relay-config",
+    "crates/relay-core",
+    "crates/relay-dist",
+    "crates/relay-gate",
+    "crates/relay-git",
+    "crates/relay-harness",
+    "crates/relay-log",
+    "crates/relay-motor",
+    "crates/relay-observe",
+    "crates/relay-pedido",
+    "crates/relay-reglas",
+    "crates/relay-tablero",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+
+[workspace.dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+fs4 = "1"
+insta = "1"
+proptest = "1"
+proptest-state-machine = "0.9"
+quick-xml = "0.42"
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["rt", "process", "time", "signal", "fs"] }
+toml = "1"

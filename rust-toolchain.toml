@@ -1,0 +1,4 @@
+# RUST-00: fija la versión estable (decisión D1 aprobada).
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]

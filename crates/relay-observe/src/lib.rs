@@ -1,0 +1,2 @@
+//! Panel, pulso y métricas como consultas (epic-rust, `MODULOS.md` §2.6).
+#![forbid(unsafe_code)]
