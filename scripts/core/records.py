@@ -815,8 +815,10 @@ def estado_pedido(entry: dict, root: str, db_path: str | None = None, puerto=Non
             and getattr(lector, "estados", None) is not None):
         lector.estados[clave] = vida
     if memo is not None:
-        if vida == "terminal": memo[clave] = firma
-        else: memo.pop(clave, None)
+        if vida == "terminal":
+            memo[clave] = firma
+        else:
+            memo.pop(clave, None)
     return vida
 
 
