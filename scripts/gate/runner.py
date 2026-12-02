@@ -182,6 +182,24 @@ def rojos_heredados(project: str, base: str, exc: ValueError) -> list | None:
     return None
 
 
+def gate_heredando(correr, project: str, fusion: str, base: str, **kwargs) -> None:
+    """MERGE-ROJO-DE-BASE (dueño 2026-12-02): la puerta de `mergear` sobre una F.
+
+    Corre el gate de la F con `correr` (el `gate` del llamador); si sale rojo y cada test rojo falla igual sobre la
+    base de esa F (`rojos_heredados`), la F pasa: el merge no rompe main, ya
+    venía roto. Un rojo nuevo, no concluyente o el tope siguen rechazando.
+    """
+    try:
+        correr(project, fusion, gate_base=base, **kwargs)
+    except TopeExcedido:
+        raise
+    except ValueError as exc:
+        if (heredados := rojos_heredados(project, base, exc)) is None:
+            raise
+        print(f"aviso: rojo heredado de la base {base[:12]}, la F pasa: {', '.join(heredados)}",
+              file=sys.stderr)
+
+
 def atribuir_rojo(project: str, base: str, tests: list[str]) -> tuple[str, str]:
     """Corre solo `tests` (≤3) sobre `base` en el worktree temporal del gate.
 

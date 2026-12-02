@@ -19,7 +19,7 @@ import subprocess
 import sys
 import time
 import core.thresholds as umbrales
-from gate.runner import TopeExcedido, _candados_borrados, _carga_1m, _clasificar_total, _registrar_gate, _registrar_total, _traer_revision, MAIN, SOLO_TESTS, gate
+from gate.runner import TopeExcedido, _candados_borrados, _carga_1m, _clasificar_total, _registrar_gate, _registrar_total, _traer_revision, MAIN, SOLO_TESTS, gate, gate_heredando
 from worktree.approvals import exigir as _exigir_aprobacion, _registrar_candados_ok, MSJ_SIN_ROJO_CON_PEDIDO, ui_de_pr as _ui_de_pr
 from worktree.lines import _borrar_rama_remota, line_requests, _line_path, revertir_integra, close_line, discard_line
 from worktree.state import LANZAR_DIR, SOLO_LECTURA, CheckoutConCambios, _ancestor, _binding, cabeza_o_huerfano, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _integrated, _location, _manual, _retirar_worktree, _traer_main, close_command, git, lane, marker_coincide, metadata, receipt
@@ -441,8 +441,8 @@ def mergear_cadena(project, pasos, *, ticket=None, etapas=None,
     se rearma desde la primera F. Devuelve (empujados, rojos): [(number, F)] y
     {number: detalle}. `pasos` es [(number, head, vista)].
     """
-    puerta = _puerta or (lambda fusion, base, numero: gate(
-        project, fusion, ticket=ticket, pr=numero, gate_base=base, etapa="mergear"))
+    puerta = _puerta or (lambda fusion, base, numero: gate_heredando(  # MERGE-ROJO-DE-BASE
+        gate, project, fusion, base, ticket=ticket, pr=numero, etapa="mergear"))
     ver_vista = _vista or pr_mergeada._vista_pr
     pendientes = list(pasos)
     with _etapa(etapas, "fetch"):
