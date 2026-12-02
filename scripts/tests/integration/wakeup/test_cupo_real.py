@@ -103,7 +103,7 @@ class CupoRealTest(unittest.TestCase):
         # sin `harness` resuelve igual haya o no importación previa del adapter.
         self.assertEqual(lanzar.propio(), "opencode")
         adapter = os.path.normpath(os.path.join(SCRIPTS, "..", "adapters",
-                                                "opencode", "launcher/launch.py"))
+                                                "opencode", "lanzar.py"))
         with open(adapter, encoding="utf-8") as f:
             arbol = ast.parse(f.read(), filename=adapter)
         inyecciones = [n for n in ast.walk(arbol)
@@ -179,7 +179,7 @@ class CupoRealProcesoLimpioTest(unittest.TestCase):
     SONDA = """
 import json, sys
 sys.path.insert(0, {scripts!r})
-from wake_nucleo import estado_pedido, vivo_para
+from wakeup.wake_loop import estado_pedido, vivo_para  # puente retirado: el destino
 with open({entrada!r}, encoding="utf-8") as f:
     entry = json.load(f)
 estado = estado_pedido(entry, {root!r}, db_path={db!r})

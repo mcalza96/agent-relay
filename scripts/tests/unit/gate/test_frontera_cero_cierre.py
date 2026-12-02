@@ -81,7 +81,7 @@ class FronteraCeroCierreTest(unittest.TestCase):
             base.mkdir(parents=True)
             (base / "harness.py").write_text(
                 "MARCAS = ()\ndef crear(root): pass\n", encoding="utf-8")
-            self.assertFalse((base / "cli/wake.py").exists())
+            self.assertFalse((base / "wake.py").exists())
             self.assertIn("minimo", puerto.adaptadores(str(base.parent)))
             self.assertIn("minimo", roles.harnesses_conocidos(str(base.parent)))
             self.assertIn("minimo", frontera._familias(base.parent.parent))

@@ -57,9 +57,9 @@ class CorteDwTest(unittest.TestCase):
         for nombre, (forma, origen) in sorted(importados.items()):
             if forma == "modulo":
                 continue
-            if origen == "dw":
+            if origen in ("dw", "worktree"):  # ESTRUCTURA: el paquete dw pasó a worktree
                 self.assertIn(nombre.lstrip("_"), MODULOS, nombre)
-            elif origen.startswith("dw."):
+            elif origen.startswith(("dw.", "worktree.")):
                 self.assertIn(nombre, PUENTE, nombre)
             elif origen in ("__future__",):
                 continue

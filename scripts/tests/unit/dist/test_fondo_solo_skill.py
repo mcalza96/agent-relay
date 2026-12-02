@@ -42,7 +42,7 @@ class SoloSkillTest(unittest.TestCase):
         return mock.patch.dict(os.environ, {"HOME": self.casa})
 
     def test_copia_fuera_de_la_skill_rechaza_el_plist_real(self):
-        relay_py = os.path.realpath(os.path.join(str(_paths.SCRIPTS), "cli/relay.py"))
+        relay_py = os.path.realpath(os.path.join(str(_paths.SCRIPTS), "relay.py"))  # entrada única del fondo
         con_skill = {"SCRUM_SKILL": self.skill}
         with (self._real_simulado(), mock.patch.dict(os.environ, con_skill)):
             skill = os.path.realpath(str(install.skill_dir()))
@@ -73,13 +73,12 @@ class SoloSkillTest(unittest.TestCase):
     def test_desde_la_skill_si_instala(self):
         skill = os.path.join(self.casa, "skill")
         os.makedirs(os.path.join(skill, "scripts"))
-        relay_py = os.path.join(skill, "scripts", "cli/relay.py")
+        relay_py = os.path.join(skill, "scripts", "relay.py")  # entrada única del fondo
         with open(relay_py, "w", encoding="utf-8") as f:
             f.write("# relay de la skill\n")
-        fuente = os.path.join(skill, "scripts", "core/projects.py")
         with (self._real_simulado(),
               mock.patch.dict(os.environ, {"SCRUM_SKILL": skill}),
-              mock.patch.object(_paths, "SCRIPTS", os.path.dirname(fuente))):
+              mock.patch.object(_paths, "SCRIPTS", os.path.join(skill, "scripts"))):
             destino = proyectos.instala_fondo(ejecuta=self.llamadas.append,
                                               casa=self.casa)
         self.assertEqual(destino, self.plist)

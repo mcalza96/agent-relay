@@ -46,7 +46,7 @@ def _conocidos_dentro(pyz, cwd):
     """Sonda con el .pyz en sys.path, desde un cwd sin checkout."""
     sonda = (
         "import sys; sys.path.insert(0, %r); "
-        "import roles; "
+        "import core.roles as roles; "  # puente retirado: el destino
         "conocidos = roles.harnesses_conocidos(); "
         "assert %r <= conocidos, conocidos; "
         "print(' '.join(sorted(conocidos)))" % (str(pyz), set(ESPERADOS))

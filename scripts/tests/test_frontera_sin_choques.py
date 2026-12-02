@@ -27,7 +27,7 @@ CAB = ("# FRONTERA-UNICA: fixture recortada (24 filas) del conflicto real.\n"
        "# Una entrada por línea; la cabecera se compara intacta.\n")
 FILAS = [f"T3 scripts/tests/x/f{i:02d}.py::T.f{i}  # TESTS-TRINQUETE"
          for i in range(24)]
-PUENTE = HERE.parent / "cli/relay.py"
+PUENTE = HERE.parent / "relay.py"  # entrada única: el driver ya no apunta a cli/
 
 
 def _txt(lineas, cab=CAB):

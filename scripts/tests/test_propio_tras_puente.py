@@ -34,7 +34,7 @@ class PropioTrasPuenteTest(unittest.TestCase):
     @lento('subprocess: wake.py --help en intérprete nuevo, env mínimo y cwd temporal')
     def test_criterio_1_wake_help_arranca_sin_attributeerror(self):
         with tempfile.TemporaryDirectory() as cwd:
-            r = _correr([str(SCRIPTS / "cli/wake.py"), "--help"], cwd=cwd)
+            r = _correr([str(SCRIPTS / "relay.py"), "wake", "--help"], cwd=cwd)  # entrada única
         self.assertNotIn("AttributeError", r.stderr)
         self.assertIn("Subcomando `relay wake`", r.stderr)
         # `cli/wake.main` devuelve 2 para un `--help` suelto desde antes de la
@@ -47,7 +47,7 @@ class PropioTrasPuenteTest(unittest.TestCase):
         sonda = (
             "import sys\n"
             f"sys.path.insert(0, {str(SCRIPTS)!r})\n"
-            "import despertar\n"
+            "import wakeup.wake as despertar\n"  # puente retirado: el destino
             "print(despertar._propio())\n"
         )
         with tempfile.TemporaryDirectory() as cwd:
