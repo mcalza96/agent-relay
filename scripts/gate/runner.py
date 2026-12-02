@@ -166,6 +166,22 @@ def selectores(project: str, tests: list[str]) -> list[str]:
     return selectores
 
 
+def rojos_heredados(project: str, base: str, exc: ValueError) -> list | None:
+    """Tests rojos que ya fallan igual en la base, o None si hay un rojo nuevo.
+
+    ENTREGA-ROJO-DE-BASE: el handoff de `entregar` ante gate rojo. Cada test
+    rojo del aviso se corre sobre la base con el comando rojo existente
+    (`atribuir_rojo`); si TODOS dan `main-rojo`, el llamador entrega con los
+    heredados anotados. Un rojo nuevo (verde en base), no concluyente o sin
+    tests en el aviso da None y el llamador rechaza (fail-closed).
+    """
+    tests = tests_del_detalle(str(exc))
+    if tests and base and all(
+            atribuir_rojo(project, base, [t])[0] == "main-rojo" for t in tests):
+        return tests
+    return None
+
+
 def atribuir_rojo(project: str, base: str, tests: list[str]) -> tuple[str, str]:
     """Corre solo `tests` (≤3) sobre `base` en el worktree temporal del gate.
 
@@ -189,9 +205,10 @@ def atribuir_rojo(project: str, base: str, tests: list[str]) -> tuple[str, str]:
         resumen = politica[0] if politica else None
         if resumen is None or not resumen.get("tests"):
             return "no-concluyente", "la corrida no dejó resultados"
-        if resumen.get("errores") or codigo not in (0, 1):
+        corrio = set(seleccion) & set(map(str, resumen.get("nombres") or []))
+        if (resumen.get("errores") and not corrio) or codigo not in (0, 1):  # ERROR ajeno al test (p. ej. no cargó)
             return "no-concluyente", f"el runner de atribución falló (código {codigo})"
-        if resumen.get("fallidos"):
+        if resumen.get("fallidos") or resumen.get("errores"):  # el ERROR del mismo test también es rojo de base
             nombres = list(map(str, resumen.get("nombres") or seleccion))[:3]
             return "main-rojo", ", ".join(nombres)
         if codigo == 0:

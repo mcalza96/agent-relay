@@ -370,7 +370,7 @@ def _avisar(root: str, pedido: dict, estado: str, sha: str,
 def _ejecutar_entrega(pedido: dict) -> tuple:
     """Previa de la entrega: la selección sobre el commit del dev; verde da recibo, rojo nombra los tests."""
     from gate import runner as dw_gate
-    from worktree import delivery as dw_entrega
+    from worktree import base_red, delivery as dw_entrega
     project, sha = pedido["project"], pedido["sha"]
     destino = dw_gate._destino_entrega(pedido["root"], dw_entrega.pedido_vivo(pedido["root"], pedido["request_id"]))  # GATE-PEDIDO-VIVO
     try:
@@ -382,7 +382,7 @@ def _ejecutar_entrega(pedido: dict) -> tuple:
     except ValueError as exc:
         if _aprobaciones.sin_resultados(None, str(exc)):
             return "interrumpido", f"{_aprobaciones.SIN_RESULTADOS}: {str(exc).strip()}"
-        return "rojo", f"entrega rechazada: gate en rojo sobre {sha[:12]}; no se escribe el recibo. {exc}"
+        return base_red.veredicto_rojo(pedido["root"], pedido["request_id"], project, sha, exc)  # ENTREGA-ROJO-DE-BASE
     dw_entrega.completar(pedido["root"], pedido["request_id"], sha)
     return "ok", ""
 
