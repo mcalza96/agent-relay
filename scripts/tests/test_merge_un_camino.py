@@ -50,7 +50,7 @@ class MergeUnCaminoTest(unittest.TestCase):
     def test_mergear_llama_a_gate_una_sola_vez(self):
         fuente = (SCRIPTS / "worktree/close.py").read_text(encoding="utf-8")
         llamadas = [n for n in ast.walk(ast.parse(fuente))
-                    if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "gate"]
+                    if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in ("gate", "gate_heredando")]  # MERGE-ROJO-DE-BASE: la puerta pasa `gate` a gate_heredando
         self.assertEqual(len(llamadas), 1, "mergear debe tener una sola llamada a gate()")
 
 
