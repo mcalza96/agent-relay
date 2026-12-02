@@ -38,9 +38,9 @@ class MismoArbolTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.project = Path(self.temp.name) / "repo"
-        (self.project / "scripts").mkdir(parents=True)
+        (self.project / "scripts" / "gate").mkdir(parents=True)  # regla en su ruta canónica (R1 la exime ahí)
         (self.project / "adapters" / "tecnico").mkdir(parents=True)
-        (self.project / "scripts" / "frontera.py").write_text(_REGLA_BASE, encoding="utf-8")
+        (self.project / "scripts" / "gate" / "boundary.py").write_text(_REGLA_BASE, encoding="utf-8")
         (self.project / "scripts" / "harness.py").write_text(
             "_PRIMITIVA_CAPACIDAD = {'estado': 'B'}\n", encoding="utf-8")
         (self.project / "scripts" / "base_marca.py").write_text(
@@ -73,7 +73,7 @@ class MismoArbolTest(unittest.TestCase):
 
     def test_cambio_de_regla_con_deuda_borrada_pasa(self):
         """Rojo sin el fix: hoy da `sin deuda` por evaluar con la regla de main."""
-        (self.project / "scripts" / "frontera.py").write_text(_REGLA_SIN_R2, encoding="utf-8")
+        (self.project / "scripts" / "gate" / "boundary.py").write_text(_REGLA_SIN_R2, encoding="utf-8")
         (self.project / "scripts" / "frontera.txt").write_text(_SIN_DEUDA, encoding="utf-8")
         head = self._commit("R2 por token: cae la deuda que ya no se ve")
 

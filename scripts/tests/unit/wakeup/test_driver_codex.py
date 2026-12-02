@@ -17,7 +17,7 @@ ADAPTERS = os.path.abspath(os.path.join(HERE, "../../adapters"))
 
 
 def cargar_driver():
-    ruta = os.path.join(ADAPTERS, "codex", "cli/wake.py")
+    ruta = os.path.join(ADAPTERS, "codex", "wake.py")
     spec = importlib.util.spec_from_file_location("wake_codex", ruta)
     mod = importlib.util.module_from_spec(spec)
     sys.modules["wake_codex"] = mod
@@ -44,7 +44,7 @@ class TrioTest(unittest.TestCase):
 
     def test_sin_cli_legado(self):
         import ast
-        ruta = os.path.join(ADAPTERS, "codex", "cli/wake.py")
+        ruta = os.path.join(ADAPTERS, "codex", "wake.py")
         with open(ruta, encoding="utf-8") as f:
             src = f.read()
         arbol = ast.parse(src)

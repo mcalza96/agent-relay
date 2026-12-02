@@ -337,7 +337,7 @@ class TrabajoPendientePuertoTest(unittest.TestCase):
 @lento('sqlite y sesiones reales: adaptador de wake en repos temporales')
 class ContratoRespaldoTest(unittest.TestCase):
     def test_respaldo_entra_por_detectar_terminados(self):
-        ruta = os.path.join(ADAPTERS, "opencode", "cli/wake.py")
+        ruta = os.path.join(ADAPTERS, "opencode", "wake.py")
         tree = ast.parse(open(ruta, encoding="utf-8").read())
         nombres = {n.name for n in ast.walk(tree)
                    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
@@ -388,7 +388,7 @@ class SuperficieAdapterTest(unittest.TestCase):
             carpeta = os.path.join(ADAPTERS, nombre)
             if not os.path.isdir(carpeta):
                 continue
-            ruta = os.path.join(carpeta, "cli/wake.py")
+            ruta = os.path.join(carpeta, "wake.py")
             if not os.path.isfile(ruta):
                 continue
             with open(ruta, encoding="utf-8") as f:
@@ -408,7 +408,7 @@ class SuperficieAdapterTest(unittest.TestCase):
             carpeta = os.path.join(ADAPTERS, nombre)
             if not os.path.isdir(carpeta):
                 continue
-            ruta = os.path.join(carpeta, "cli/wake.py")
+            ruta = os.path.join(carpeta, "wake.py")
             if not os.path.isfile(ruta):
                 continue
             with open(ruta, encoding="utf-8") as f:

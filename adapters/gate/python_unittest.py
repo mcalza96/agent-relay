@@ -392,12 +392,15 @@ def _imports_de(texto: str) -> set:
         return set()
     nombres = set()
     for nodo in ast.walk(arbol):
+        # Cada parte del nombre punteado ancla: `import launcher.load` y
+        # `from worktree.state import x` llegan a `load.py` y `state.py`
+        # (ESTRUCTURA movió los módulos a paquetes; antes solo contaba la raíz).
         if isinstance(nodo, ast.Import):
             for alias in nodo.names:
-                nombres.add(alias.name.split(".")[0])
+                nombres.update(alias.name.split("."))
         elif isinstance(nodo, ast.ImportFrom):
             if nodo.module:
-                nombres.add(nodo.module.split(".")[0])
+                nombres.update(nodo.module.split("."))
             if not nodo.level or not nodo.module:
                 for alias in nodo.names:
                     nombres.add(alias.name.split(".")[0])

@@ -19,8 +19,10 @@ from worktree_fixture import lento  # noqa: E402
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RAIZ = os.path.join(HERE, "..", "..")
+# ENTRADA-UNICA: el CLI de dream ya no es `scripts/dream.py` (retirado);
+# se invoca como subcomando de la entrada única: `relay.py dream <cmd>`.
+RELAY = os.path.join(RAIZ, "scripts", "relay.py")
 import observe.dream as dream  # noqa: E402
-from core.paths import ruta_vieja  # noqa: E402
 
 I1 = "2026-11-18T09:33:06-03:00"
 I2 = "2026-11-18T10:15:00-03:00"
@@ -386,7 +388,7 @@ class EfectoTest(Base):
 class CliTest(Base):
     def _cli(self, *args):
         return subprocess.run(
-            [sys.executable, str(ruta_vieja("dream")), *args],
+            [sys.executable, RELAY, "dream", *args],
             capture_output=True, text=True, cwd=RAIZ, timeout=60)
 
     def test_cli_estado_ok(self):
@@ -487,7 +489,7 @@ class RecalcularTest(Base):
     def _cli_recalcular(self):
         """Recalcular en intérprete hijo (CLI del helper, no del test: regla T1)."""
         return subprocess.run(
-            [sys.executable, str(ruta_vieja("dream")),
+            [sys.executable, RELAY, "dream",
              "recalcular", self.gestion],
             capture_output=True, text=True, cwd=RAIZ, timeout=60)
 

@@ -104,6 +104,31 @@ class AltaTest(unittest.TestCase):
         self.assertEqual(self.contenido(), antes)
         self.assertEqual(self.commitear.call_count, 0)
 
+    def test_epica_nueva_sin_status_crea_el_tablero_con_cabecera(self):
+        """Épica con `tickets/` y sin `STATUS.md`: el alta crea el tablero (antes:
+        «no se pudo leer» y el guard no deja escribirlo a mano)."""
+        ruta = os.path.join(self.gestion, "epic-nueva", "STATUS.md")
+        self.ticket("NUE-1", epic="epic-nueva")
+        status.alta(self.gestion, "NUE-1", "primer ticket", "PM-x", hoy="2026-12-01")
+        texto = self.contenido(ruta)
+        self.assertTrue(texto.startswith("# STATUS · epic-nueva\n\n" + CABECERA), texto)
+        self.assertIn("| NUE-1 primer ticket | PM-x | — | pending 2026-12-01 ", texto)
+        self.assertEqual(self.por_ticket()["NUE-1"][3].split()[0], "pending")
+
+    def test_reasignar_cambia_solo_la_lane(self):
+        """`status reasignar`: el PO pasa un ticket a otro PM sin editar el tablero a mano."""
+        self.ticket("REA-1")
+        status.alta(self.gestion, "REA-1", "a reasignar", "PM-x", depende="—", hoy="2026-12-01")
+        antes = self.contenido()
+        status.reasignar(self.gestion, "REA-1", "PM-rust")
+        despues = self.contenido()
+        self.assertIn("| REA-1 a reasignar | PM-rust | — | pending 2026-12-01 ", despues)
+        self.assertEqual(antes.replace("| PM-x |", "| PM-rust |", 1), despues)
+        with self.assertRaisesRegex(ValueError, "PM inválido"):
+            status.reasignar(self.gestion, "REA-1", "rust")
+        with self.assertRaisesRegex(ValueError, "sin fila"):
+            status.reasignar(self.gestion, "NO-EXISTE", "PM-rust")
+
     def test_dos_altas_concurrentes_no_pierden_filas(self):
         self.ticket("ALTA-C1")
         self.ticket("ALTA-C2")

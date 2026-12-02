@@ -47,9 +47,9 @@ class BaseComunTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.project = Path(self.temp.name) / "repo"
-        (self.project / "scripts").mkdir(parents=True)
+        (self.project / "scripts" / "gate").mkdir(parents=True)  # regla en su ruta canónica (R1 la exime ahí)
         (self.project / "adapters" / "tecnico").mkdir(parents=True)
-        (self.project / "scripts" / "frontera.py").write_text(_REGLA_BASE, encoding="utf-8")
+        (self.project / "scripts" / "gate" / "boundary.py").write_text(_REGLA_BASE, encoding="utf-8")
         (self.project / "scripts" / "harness.py").write_text(
             "_PRIMITIVA_CAPACIDAD = {'estado': 'B'}\n", encoding="utf-8")
         (self.project / "adapters" / "tecnico" / "harness.py").write_text(
@@ -88,7 +88,7 @@ class BaseComunTest(unittest.TestCase):
         (self.project / "scripts" / "sin_deuda.py").write_text("VALOR = 1\n", encoding="utf-8")
         pr_head = self.commitar("PR atrasada: no toca frontera.txt")
         self.correr("checkout", "-q", "main")
-        (self.project / "adapters" / "tecnico" / "cli/wake.py").unlink()
+        (self.project / "adapters" / "tecnico" / "wake.py").unlink()
         (self.project / "scripts" / "frontera.txt").write_text(_DEUDA_SIN_PAGADA, encoding="utf-8")
         main_tip = self.commitar("main paga la deuda de wake.py")
         return main_tip, pr_head
@@ -118,7 +118,7 @@ class BaseComunTest(unittest.TestCase):
     def test_regla_del_head_acepta_prefijo_de_deuda_nuevo(self):
         """Rojo sin el fix: `frontera.crece` de main no parsea T1 (M-1674)."""
         self.correr("checkout", "-qb", "pr", self.base_comun)
-        (self.project / "scripts" / "frontera.py").write_text(_REGLA_CON_T1, encoding="utf-8")
+        (self.project / "scripts" / "gate" / "boundary.py").write_text(_REGLA_CON_T1, encoding="utf-8")
         (self.project / "scripts" / "frontera.txt").write_text(
             _DEUDA_BASE + "T1 scripts/nuevo.txt:cosa  # TRINQUETE\n", encoding="utf-8")
         head = self.commitar("regla del head: acepta T1")

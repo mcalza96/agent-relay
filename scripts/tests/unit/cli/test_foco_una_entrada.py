@@ -96,7 +96,7 @@ class FocoUnaEntradaTest(unittest.TestCase):
             sys.stdin = stdin
 
     def test_opencode_sin_ancla_propia_y_nudge_por_el_despertar(self):
-        ruta_wake = os.path.join(REPO, "adapters", "opencode", "cli/wake.py")
+        ruta_wake = os.path.join(REPO, "adapters", "opencode", "wake.py")
         texto = fuente(ruta_wake)
         for nombre in ("_foco_pendiente", "_con_foco", "focus.anchor_pm("):
             self.assertNotIn(nombre, texto, nombre)

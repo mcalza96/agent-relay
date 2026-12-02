@@ -207,7 +207,7 @@ class InitBinarioTest(unittest.TestCase):
             # El stub ejecuta el binario del proyecto con el mismo resultado.
             env = dict(os.environ, COLUMNS="200")  # usage sin wrap: el largo del prog no pesa
             directo = corre(str(self.pyz), "inbox", "--help", env=env)
-            por_stub = corre(str(proyecto / "scripts/messaging/mailbox.py"), "--help", env=env)
+            por_stub = corre(str(proyecto / "scripts/inbox.py"), "--help", env=env)
             self.assertEqual(por_stub.returncode, directo.returncode)
             self.assertEqual(normaliza(por_stub.stdout), normaliza(directo.stdout))
             self.assertEqual(normaliza(por_stub.stderr), normaliza(directo.stderr))
@@ -229,11 +229,11 @@ class InitBinarioTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="distmodo-mix-") as tmp:
             proyecto = Path(tmp)
             self.assertEqual(relay.main(["init", str(proyecto)]), 0)
-            viejo = (proyecto / "scripts/messaging/mailbox.py").read_text(encoding="utf-8")
+            viejo = (proyecto / "scripts/inbox.py").read_text(encoding="utf-8")
             self.assertIn("SCRUM_SKILL", viejo)
             r = corre(str(self.pyz), "init", str(proyecto))
             self.assertEqual(r.returncode, 0, r.stderr)
-            nuevo = (proyecto / "scripts/messaging/mailbox.py").read_text(encoding="utf-8")
+            nuevo = (proyecto / "scripts/inbox.py").read_text(encoding="utf-8")
             self.assertIn("relay.pyz", nuevo)
             self.assertEqual(install.install(proyecto, check=True), [])
 
@@ -276,7 +276,7 @@ class ConvivenciaTest(unittest.TestCase):
             dw_entrega._validar_base_consumidor(str(proyecto), "HEAD")
             (proyecto / "scripts" / "inbox.py").write_text("# ajeno\n", encoding="utf-8")
             _git_mod(proyecto, "-c", "user.name=t", "-c", "user.email=t@e", "add",
-                "scripts/messaging/mailbox.py")
+                "scripts/inbox.py")
             _git_mod(proyecto, "-c", "user.name=t", "-c", "user.email=t@e",
                 "commit", "-qm", "stub ajeno")
             with self.assertRaisesRegex(ValueError, "entrada canónica"):

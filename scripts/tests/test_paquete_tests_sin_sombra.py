@@ -136,7 +136,7 @@ class PaqueteTestsSinSombraTest(unittest.TestCase):
     def test_reproduccion_dist_update(self):
         self.assertEqual(self.proceso.returncode, 0, self.proceso.stderr)
         self.assertEqual(self.resultado.get("dist_update"),
-                         str(_SCRIPTS / "dist" / "dist/update.py"),
+                         str(_SCRIPTS / "dist" / "update.py"),
                          self.proceso.stderr)
 
     def test_invariante_subpaquetes_del_arbol(self):
