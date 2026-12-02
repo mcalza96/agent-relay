@@ -142,6 +142,15 @@ def _superseder_bloqueado(root: str, pid: str, nuevo: str) -> None:
             actual = json.loads(ruta_recibo.read_text(encoding="utf-8")).get("status")
         except (OSError, ValueError):
             actual = None
+    if actual in FINAL:
+        # BLOQUEO-RANCIO: el recibo ya es terminal (p. ej. superseded por otra
+        # vía), no hay nada que superseder; se retira el `.blocked` sin
+        # transicionar en vez de chocar con `superseded → superseded`.
+        try:
+            os.remove(os.path.join(queue_dir(root), f"{pid}.json.blocked"))
+        except OSError:
+            pass
+        return
     if actual == "en_gate":
         motor.transicionar(root, pid, "sin_entrega")  # puente de TABLA hacia superseded
     elif actual is None:
