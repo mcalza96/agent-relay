@@ -26,7 +26,7 @@ import gate.boundary as frontera  # noqa: E402
 from worktree import register as dw_registro  # noqa: E402
 from integracion import integracion  # noqa: E402
 import repo_base  # noqa: E402
-import arbol_real  # noqa: E402
+import indice_arbol  # noqa: E402 — SUITE-RAPIDA-A: índice único del árbol real
 from worktree_fixture import lento  # noqa: E402
 
 CANDADO_GLOBAL = True
@@ -63,7 +63,7 @@ def _arbol():
 class FronteraTest(unittest.TestCase):
     def test_deuda_y_violaciones_coinciden_en_el_arbol_real(self):
         deuda = frontera.parse_deuda((RAIZ / "scripts" / "frontera.txt").read_text(encoding="utf-8"))
-        faltan, muertas = frontera.conciliar(deuda, arbol_real.violaciones_reales())
+        faltan, muertas = frontera.conciliar(deuda, indice_arbol.violaciones())
         self.assertEqual((faltan, muertas), ([], []),
                          f"violaciones sin deuda: {faltan}; entradas muertas: {muertas}")
 
@@ -259,7 +259,7 @@ class FronteraTest(unittest.TestCase):
         detalle) sin tocar el trinquete ni la base de comparación."""
         texto = (RAIZ / "scripts" / "frontera.txt").read_text(encoding="utf-8")
         en_deuda = {k for k in frontera.parse_deuda(texto) if k[0] == "R7"}
-        reales = {v for v in arbol_real.violaciones_reales() if v[0] == "R7"}
+        reales = {v for v in indice_arbol.violaciones() if v[0] == "R7"}
         self.assertEqual(en_deuda, reales,
                          f"solo en deuda: {sorted(en_deuda - reales)}; "
                          f"solo en el árbol: {sorted(reales - en_deuda)}")
@@ -269,8 +269,8 @@ class FronteraTest(unittest.TestCase):
         no en segundos; un tope de reloj salía rojo con la máquina cargada
         (G-624, G-668). Lineal = cada archivo se lee y se parsea un número fijo
         de veces; una pasada cuadrática rompe esto con cualquier carga."""
-        arbol_real.violaciones_reales()  # la pasada compartida
-        lecturas, parses, pasadas = arbol_real.conteo()
+        indice_arbol.violaciones()  # la pasada compartida
+        lecturas, parses, pasadas = indice_arbol.conteo()
         self.assertEqual(pasadas, 1, "el árbol real se recorrió más de una vez")
         self.assertLessEqual(max(lecturas.values()), 4, lecturas.most_common(3))
         self.assertLessEqual(max(parses.values()), 2, parses.most_common(3))

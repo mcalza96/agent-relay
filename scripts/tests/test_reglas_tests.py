@@ -42,7 +42,7 @@ from pathlib import Path
 CANDADO_GLOBAL = True
 
 AQUI = Path(__file__).resolve().parent
-import arbol_real  # noqa: E402
+import indice_arbol  # noqa: E402 — SUITE-RAPIDA-A: índice único del árbol real
 
 MARCAS = {"integracion", "salta_en_rapido"}
 TOPE_SLEEP_S = 1
@@ -423,11 +423,11 @@ def _barrido():
         return _LIBRETA["todo"]
     viol_s, viol_h, viol_r, viol_p = [], [], [], []
     usadas_s, usadas_h, usadas_r, usadas_p = set(), set(), set(), set()
-    for ruta in (p for p in arbol_real.archivos() if AQUI in p.parents):
+    for ruta in (p for p in indice_arbol.archivos() if AQUI in p.parents):
         partes = ruta.relative_to(AQUI).parts
         if "fixtures" in partes:
             continue
-        texto = ruta.read_text(encoding="utf-8")
+        texto = indice_arbol.texto_de(ruta)
         v, u = violaciones_sleep(ruta, texto)
         viol_s.extend(v)
         usadas_s |= u
