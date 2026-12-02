@@ -1,0 +1,13 @@
+# RUST-02-GATE-CARGO: perfil `ci` con JUnit para el gate.
+#
+# `cargo nextest run --workspace --profile ci` escribe `reports/junit-rust.xml`
+# (el gate lo une con `reports/junit.xml`; el junit nombra el test que falla).
+# La ruta del junit es relativa a `store.dir/<perfil>` (`target/nextest/ci/`),
+# de ahí los `../..`: `target/nextest/ci/../../../reports/junit-rust.xml`
+# es `<raíz>/reports/junit-rust.xml`. `reports/` está en `.gitignore`.
+[profile.ci]
+# Sin fail-fast: el gate nombra todos los tests que fallan, no solo el primero.
+fail-fast = false
+
+[profile.ci.junit]
+path = "../../../reports/junit-rust.xml"

@@ -76,6 +76,66 @@ def _exigir_junit(project: str) -> None:
         raise ValueError(SIN_JUNIT)
 
 
+def _junits(project: str) -> list:
+    """JUnits declarados (`junit = "..."` o `junit = [...]`), normalizados a lista.
+
+    RUST-02: cada fase del gate escribe su propio JUnit (Python
+    `reports/junit.xml`, Rust `reports/junit-rust.xml`) y el veredicto une
+    los conteos. Con una sola cadena se usa `contrato.junit` (misma
+    validación y mismo punto de parche que antes); con una lista cada
+    elemento se valida igual: relativo dentro del árbol, sin `..` ni
+    absoluto. Un valor inválido es error de configuración y el gate queda rojo.
+    """
+    from core import receipt_contract as contrato
+    valor = contrato.leer(project).get("junit")
+    if not isinstance(valor, (list, tuple)):
+        unico = contrato.junit(project)
+        return [unico] if unico else []
+    for visto in valor:
+        if (not isinstance(visto, str) or not visto or os.path.isabs(visto)
+                or ".." in visto.split("/")):
+            raise ValueError(f"junit debe ser relativo dentro del árbol del gate: {visto!r}")
+    return list(valor)
+
+
+def _mezclar_junit(primero: dict | None, segundo: dict) -> dict:
+    """Une dos resúmenes del JUnit: suma conteos y concatena nombres."""
+    if primero is None:
+        return {**segundo, "nombres": list(segundo.get("nombres") or []),
+                "conocidos": list(segundo.get("conocidos") or []),
+                "errores_mensajes": list(segundo.get("errores_mensajes") or []),
+                "lentos": list(segundo.get("lentos") or [])}
+    lentos = sorted((primero.get("lentos") or []) + (segundo.get("lentos") or []),
+                    key=lambda d: -d.get("segundos", 0))[:10]
+    return {**primero,
+            **{k: (primero.get(k) or 0) + (segundo.get(k) or 0)
+               for k in ("tests", "fallos", "fallidos", "errores", "saltados", "flaky")},
+            "nombres": list(primero.get("nombres") or []) + list(segundo.get("nombres") or []),
+            "conocidos": list(primero.get("conocidos") or []) + list(segundo.get("conocidos") or []),
+            "errores_mensajes": (list(primero.get("errores_mensajes") or [])
+                                 + list(segundo.get("errores_mensajes") or [])),
+            "lentos": lentos}
+
+
+def _leer_junits(temporal: str, relativos: list, project: str) -> tuple:
+    """(resumen unido, avisos) de cada JUnit declarado. Nunca lanza.
+
+    Sin ningún archivo no hay veredicto (None, como `_leer_junit` con uno
+    solo); un JUnit ausente suma su aviso pero no tapa los que sí se
+    generaron: la fase que no corrió (p. ej. Rust sin crates tocados, o la
+    que sigue a un rojo) no invalida el conteo de la que sí corrió.
+    """
+    unido, avisos = None, []
+    for relativo in relativos:
+        resumen, propios = _leer_junit(temporal, relativo, project)
+        avisos.extend(propios)
+        if resumen is not None:
+            unido = _mezclar_junit(unido, resumen)
+    if unido is None:
+        return None, avisos or ["junit declarado y no generado"]
+    return unido, avisos
+
+
 def _filas_gate(project: str) -> list:
     """Filas del proyecto en gates.jsonl; único lector (solo lectura).
 
@@ -358,7 +418,10 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
 
     Con `gate = "<comando>"` en .agent-relay/proyecto.toml corre el comando con `sh -c` en un
     worktree temporal limpio de ese SHA (con las dependencias enlazadas) y lo retira
-    siempre. Sin `gate` corre `scripts/verificar-commit.sh <sha>` en el
+    siempre. Con `gate = [...]` corre una fase por elemento, en orden y con
+    corte en el primer rojo (RUST-02: Python, nextest y clippy); cada fase
+    escribe su propio JUnit (`junit = [...]`) y el veredicto une los conteos.
+    Sin `gate` corre `scripts/verificar-commit.sh <sha>` en el
     checkout principal, igual que hoy.
 
     GATE-COLA: la concurrencia la pone la cola visible (el worker corre un pedido a la
@@ -587,7 +650,7 @@ def _seleccion_gate(project: str, base: str | None, head: str, pr: int | None = 
 
 def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: str | None = None,
                        pr: int | None = None, gate_base: str | None = None, clase: str = "mejora", espera: float = 0.0,
-                       sha_dev: str | None = None, comando: str | None = None) -> str:
+                       sha_dev: str | None = None, comando: str | list | None = None) -> str:
     """Corre `comando` (el declarado o el reescrito) en el camino único.
 
     Fila `entrega` con el comando declarado, `incremental` en el camino viejo.
@@ -635,12 +698,11 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
         "duracion_s": 0, "salida_por_hilo": True,
         "resultado": resultado, "fallos": fallos, "carga_1m": carga,
         "modo": "incremental"}
-    from core import receipt_contract as contrato
-    relativo = contrato.junit(project)
+    relativos = _junits(project)
     try:
         codigo, salida, politica = _tres(_correr_en_temporal(
             project, tip, comando, extra_env=extra,
-            despues=(lambda temporal: _leer_junit(temporal, relativo, project)) if relativo else None))
+            despues=(lambda temporal: _leer_junits(temporal, relativos, project)) if relativos else None))
         if salida:
             sys.stdout.write(salida)
         resumen, avisos = politica if politica else (None, [])
@@ -719,13 +781,13 @@ def _politica_tests(project: str, temporal: str):
 
     La ruta la da `dw.contrato`, único lector de la configuración; una ruta
     inválida (absoluta o con `..`) lanza ValueError y el gate queda rojo.
+    Con `junit = [...]` une los JUnit de cada fase (RUST-02).
     """
-    from core import receipt_contract as contrato
-    relativo = contrato.junit(project)
-    if relativo is None:
+    relativos = _junits(project)
+    if not relativos:
         # Capacidad no declarada: `fila["sin"]` lo dice; sin aviso de ruido.
         return (None, [])
-    resumen, avisos = _leer_junit(temporal, relativo, project)
+    resumen, avisos = _leer_junits(temporal, relativos, project)
     for aviso in avisos:
         sys.stdout.write(f"[politica-tests] {aviso}\n")
     return (resumen, avisos)
@@ -737,13 +799,12 @@ def _tres(resultado) -> tuple:
 
 
 def _resumen_junit(project: str, temporal: str) -> tuple:
-    """(resumen, avisos) sin imprimir: para corridas acotadas y de fusión."""
-    from core import receipt_contract as contrato
-    relativo = contrato.junit(project)
-    return _leer_junit(temporal, relativo, project) if relativo else (None, [])
+    """(resumen unido, avisos) sin imprimir: para corridas acotadas y de fusión."""
+    relativos = _junits(project)
+    return _leer_junits(temporal, relativos, project) if relativos else (None, [])
 
 
-def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, tope: int | None = None,
+def _correr_en_temporal(project: str, tip: str, comando: str | list, preparar=None, tope: int | None = None,
                         despues=None, extra_env=None, fases: dict | None = None):
     """Corre `comando` en un worktree temporal limpio de `tip` y lo retira.
 
@@ -768,8 +829,8 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
     try:
         git(project, "worktree", "add", "--detach", temporal, tip)
         _estado(project, temporal)
-        from core import receipt_contract as contrato  # JUNIT-CREA-DIR: el temporal no trae el directorio del JUnit
-        if contrato.junit(project): os.makedirs(os.path.join(temporal, os.path.dirname(contrato.junit(project))), exist_ok=True)
+        for relativo in _junits(project):  # JUNIT-CREA-DIR: el temporal no trae el directorio de cada JUnit
+            os.makedirs(os.path.join(temporal, os.path.dirname(relativo)), exist_ok=True)
         raiz = _paths.REPO  # ADAPTER-DESDE-SKILL: un script del gate que el árbol probado no trae sale de la herramienta
         _rx = r"(?<![\w./-])[\w.-]+/[\w./-]+\.(?:py|sh|js|mjs)\b"
         _rep = lambda m: m[0] if os.path.exists(os.path.join(temporal, m[0])) or not (raiz / m[0]).is_file() else str(raiz / m[0])
@@ -793,8 +854,9 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
             comando,
             lambda p: _correr_con_tope(["sh", "-c", f"{prefijo} {p}"], temporal, entorno, tope),
             fases)
-        junit = contrato.junit(project)
-        if codigo == 0 or (junit and os.path.isfile(os.path.join(temporal, junit))): _estado(project, temporal, publicar=True)
+        junits = _junits(project)
+        if codigo == 0 or any(os.path.isfile(os.path.join(temporal, j)) for j in junits):
+            _estado(project, temporal, publicar=True)
         if despues is None:
             return codigo, salida
         return codigo, salida, despues(temporal)

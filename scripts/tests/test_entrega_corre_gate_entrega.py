@@ -216,8 +216,11 @@ class SeleccionGlobalTest(unittest.TestCase):
         self.assertIsNone(motivo)
         self.assertIn("test_reglas_tests", seleccion)
         self.assertIn("test_estructura", seleccion)
-        self.assertEqual(contrato.gate_entrega(str(raiz)),
+        entrega = contrato.gate_entrega(str(raiz))
+        self.assertEqual(entrega[0],
                          "python3 adapters/gate/python_unittest.py afectados --junit reports/junit.xml")
+        self.assertIn("-p", entrega[1])
+        self.assertIn("crates/", entrega[1])
 
 
 if __name__ == "__main__":
