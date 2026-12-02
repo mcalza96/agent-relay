@@ -42,3 +42,10 @@ tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["rt", "process", "time", "signal", "fs"] }
 toml = "1"
+
+# RUST-12 (M-79): fuera de tests ni `unwrap` ni `expect`; el manejo de
+# errores va con `?`/`thiserror`. Cada crate lo activa con
+# `[lints] workspace = true` en su `Cargo.toml`.
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"

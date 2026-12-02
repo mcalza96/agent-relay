@@ -89,14 +89,14 @@ impl Capacidad {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod pruebas {
     use super::*;
     use crate::ids::{IntentoId, PedidoId, SesionId};
 
     #[test]
     fn cubre_solo_su_pedido() {
-        let pedido =
-            PedidoId::nuevo("P-1").expect("fijo valido");
+        let pedido = PedidoId::nuevo("P-1").expect("fijo valido");
         let otro = PedidoId::nuevo("P-2").expect("fijo valido");
         let cap = Capacidad::nueva(
             Rol::nuevo("pm").expect("rol fijo"),

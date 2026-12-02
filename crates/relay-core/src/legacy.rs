@@ -52,7 +52,10 @@ impl Estado {
             "lanzado" => Self::Trabajando,
             "en_gate" | "delivered" | "entregado" => Self::Entregado,
             "verified" => Self::EnRevision,
-            "registrado" => Self::PrAbierta { pr: None, head: None },
+            "registrado" => Self::PrAbierta {
+                pr: None,
+                head: None,
+            },
             "firmado" => Self::Firmada { head: None },
             "mergeado" => Self::Mergeado,
             "superseded" => Self::Devuelto,
@@ -61,8 +64,7 @@ impl Estado {
             "descartado" | "discarded" | "dropped" => Self::Descartado,
             otro => return Err(Desconocido::Status(otro.to_string())),
         };
-        if (sufijo == ".blocked" || sufijo == ".json.blocked") && estado == Self::Encolado
-        {
+        if (sufijo == ".blocked" || sufijo == ".json.blocked") && estado == Self::Encolado {
             return Ok(Self::Detenido);
         }
         Ok(estado)

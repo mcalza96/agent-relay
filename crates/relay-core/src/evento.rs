@@ -54,6 +54,14 @@ impl Instante {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Época Unix como instante, sin validar: la reserva total para los
+    /// relojes de `entorno`, que no pueden fallar (el formato que generan
+    /// es válido por construcción y el doble falso trae hora fija).
+    #[must_use]
+    pub(crate) fn epoca() -> Self {
+        Self("1970-01-01T00:00:00Z".to_string())
+    }
 }
 
 /// Un hecho del pedido. Cada variante lleva su actor y su momento.

@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 //! `desde_legacy` total sobre una copia de `inbox/.lanzar/`.
 //!
 //! Un recibo por valor: los reales copiados tal cual y los que ya no aparecen
@@ -42,7 +43,10 @@ fn esperado(status: &str) -> Option<Estado> {
         "lanzado" => Estado::Trabajando,
         "en_gate" | "delivered" => Estado::Entregado,
         "verified" => Estado::EnRevision,
-        "registrado" => Estado::PrAbierta { pr: None, head: None },
+        "registrado" => Estado::PrAbierta {
+            pr: None,
+            head: None,
+        },
         "firmado" => Estado::Firmada { head: None },
         "mergeado" => Estado::Mergeado,
         "superseded" => Estado::Devuelto,
@@ -61,14 +65,17 @@ fn cubre_todos_los_status_y_sufijos() {
     let mut recibos = 0;
     for entrada in std::fs::read_dir(&dir).expect("existen fixtures") {
         let ruta = entrada.expect("entrada legible").path();
-        let nombre = ruta.file_name().expect("con nombre").to_string_lossy().into_owned();
+        let nombre = ruta
+            .file_name()
+            .expect("con nombre")
+            .to_string_lossy()
+            .into_owned();
         if nombre.starts_with("pedido-") || nombre.starts_with("evento-") {
             continue;
         }
         recibos += 1;
         let texto = std::fs::read_to_string(&ruta).expect("recibo legible");
-        let valor: serde_json::Value =
-            serde_json::from_str(&texto).expect("recibo JSON valido");
+        let valor: serde_json::Value = serde_json::from_str(&texto).expect("recibo JSON valido");
         let status = valor
             .get("status")
             .and_then(|s| s.as_str())
@@ -84,9 +91,7 @@ fn cubre_todos_los_status_y_sufijos() {
         vistos_sufijos.insert(suf.clone());
         match esperado(&status) {
             // `.json.blocked` sobre un pedido en cola lo deja detenido.
-            Some(mut estado)
-                if suf.ends_with(".blocked") && estado == Estado::Encolado =>
-            {
+            Some(mut estado) if suf.ends_with(".blocked") && estado == Estado::Encolado => {
                 estado = Estado::Detenido;
                 assert_eq!(Estado::desde_legacy(&status, &suf), Ok(estado), "{nombre}");
             }
@@ -101,22 +106,46 @@ fn cubre_todos_los_status_y_sufijos() {
                 assert_eq!(Estado::desde_legacy(&status, &suf), Ok(estado), "{nombre}");
             }
             None => {
-                assert!(matches!(
-                    Estado::desde_legacy(&status, &suf),
-                    Err(Desconocido::Status(_))
-                ), "{nombre}: lo desconocido es error, no default");
+                assert!(
+                    matches!(
+                        Estado::desde_legacy(&status, &suf),
+                        Err(Desconocido::Status(_))
+                    ),
+                    "{nombre}: lo desconocido es error, no default"
+                );
             }
         }
     }
     assert!(recibos >= 16, "un recibo por valor, hay {recibos}");
     for exigido in [
-        "encolado", "bloqueado", "blocked", "lanzado", "en_gate", "delivered",
-        "verified", "registrado", "firmado", "mergeado", "superseded",
-        "sin_entrega", "closed", "descartado", "discarded",
+        "encolado",
+        "bloqueado",
+        "blocked",
+        "lanzado",
+        "en_gate",
+        "delivered",
+        "verified",
+        "registrado",
+        "firmado",
+        "mergeado",
+        "superseded",
+        "sin_entrega",
+        "closed",
+        "descartado",
+        "discarded",
     ] {
-        assert!(vistos_status.contains(exigido), "falta fixture de {exigido}");
+        assert!(
+            vistos_status.contains(exigido),
+            "falta fixture de {exigido}"
+        );
     }
-    for exigido in [".delivery", ".json", ".json.blocked", ".json.discarded", ".json.claim"] {
+    for exigido in [
+        ".delivery",
+        ".json",
+        ".json.blocked",
+        ".json.discarded",
+        ".json.claim",
+    ] {
         assert!(vistos_sufijos.contains(exigido), "falta sufijo {exigido}");
     }
 }
@@ -140,9 +169,7 @@ fn desconocido_da_error_y_no_default() {
 #[test]
 fn campo_desconocido_falla_al_leer() {
     let dir = dir_fixtures();
-    let lee = |nombre: &str| {
-        std::fs::read_to_string(dir.join(nombre)).expect("fixture legible")
-    };
+    let lee = |nombre: &str| std::fs::read_to_string(dir.join(nombre)).expect("fixture legible");
     let pedido: Pedido =
         serde_json::from_str(&lee("pedido-ejemplo.json")).expect("pedido valido lee");
     assert_eq!(pedido.ticket().as_str(), "CANDADOS-REGISTRO-MAIN");

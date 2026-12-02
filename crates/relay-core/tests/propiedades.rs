@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 //! Generador de propiedades (`proptest-state-machine`): el modelo minimo
 //! (`Fase`) pliega secuencias validas e invalidas sobre `aplicar` y
 //! comprueba invariantes, rechazos sin movimiento y avisos de `TABLA`.

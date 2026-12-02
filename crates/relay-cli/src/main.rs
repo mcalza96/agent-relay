@@ -7,6 +7,8 @@
 use anyhow::Context;
 use clap::{Arg, ArgAction, Command};
 
+#[path = "cmd/config.rs"]
+mod config;
 mod enrutador;
 
 fn cli() -> Command {
@@ -52,6 +54,14 @@ fn main() {
     if enrutador::es_migrado(subcomando) {
         eprintln!("relay: {subcomando} figura como migrado pero no tiene nativo");
         std::process::exit(1);
+    }
+    // RUST-12: `config mostrar` es nativo; el resto de `config` (migrar y
+    // demás) sigue en Python hasta su ticket.
+    if subcomando == "config" {
+        let args = resto(&cotejo, subcomando);
+        if args.first().is_some_and(|a| a == "mostrar") {
+            std::process::exit(config::mostrar(&args[1..]));
+        }
     }
     let args = resto(&cotejo, subcomando);
     let mut cmd = enrutador::comando(subcomando, &args)

@@ -31,7 +31,11 @@ impl Falso {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("bin")).unwrap();
         fs::create_dir_all(dir.join("scripts").join("cli")).unwrap();
-        fs::write(dir.join("scripts").join("cli").join("relay.py"), "# falso\n").unwrap();
+        fs::write(
+            dir.join("scripts").join("cli").join("relay.py"),
+            "# falso\n",
+        )
+        .unwrap();
         let log = dir.join("invocaciones.log");
         fs::write(
             dir.join("bin").join("python3"),
@@ -61,12 +65,7 @@ impl Falso {
         )
     }
 
-    fn corre(
-        &self,
-        args: &[&str],
-        marca_previa: Option<&str>,
-        rc_falso: &str,
-    ) -> (i32, String) {
+    fn corre(&self, args: &[&str], marca_previa: Option<&str>, rc_falso: &str) -> (i32, String) {
         let mut cmd = Command::new(binario());
         cmd.args(args);
         cmd.env("PATH", self.path_con_falso());
@@ -96,9 +95,20 @@ fn ayuda_lista_los_subcomandos_de_hoy() {
         .arg("--help")
         .output()
         .expect("el binario relay corre");
-    assert!(salida.status.success(), "`relay --help` sale 0 (decisión D3)");
+    assert!(
+        salida.status.success(),
+        "`relay --help` sale 0 (decisión D3)"
+    );
     let texto = String::from_utf8_lossy(&salida.stdout);
-    for cmd in ["inbox", "dev_worktree", "gate_cola", "archivar", "wake", "registrar", "config"] {
+    for cmd in [
+        "inbox",
+        "dev_worktree",
+        "gate_cola",
+        "archivar",
+        "wake",
+        "registrar",
+        "config",
+    ] {
         assert!(texto.contains(cmd), "--help no lista {cmd}:\n{texto}");
     }
 }
@@ -107,13 +117,21 @@ fn ayuda_lista_los_subcomandos_de_hoy() {
 fn no_migrado_llega_a_python_con_argv_intacto() {
     let falso = Falso::nuevo();
     let (codigo, log) = falso.corre(
-        &["inbox", "--help", "valor con espacios", "--flag=con=iguales"],
+        &[
+            "inbox",
+            "--help",
+            "valor con espacios",
+            "--flag=con=iguales",
+        ],
         None,
         "7",
     );
     let cli = falso.dir.join("scripts").join("cli").join("relay.py");
     assert_eq!(codigo, 7, "el código de salida es el de Python");
-    assert!(log.contains("marca:1"), "el hijo ve RELAY_DESDE_RUST=1:\n{log}");
+    assert!(
+        log.contains("marca:1"),
+        "el hijo ve RELAY_DESDE_RUST=1:\n{log}"
+    );
     for (i, esperado) in [
         cli.display().to_string(),
         "inbox".to_string(),
@@ -130,7 +148,10 @@ fn no_migrado_llega_a_python_con_argv_intacto() {
         );
     }
     assert!(
-        log.contains(&format!("pythonpath:{}", falso.dir.join("scripts").display())),
+        log.contains(&format!(
+            "pythonpath:{}",
+            falso.dir.join("scripts").display()
+        )),
         "PYTHONPATH deja `core` importable:\n{log}"
     );
 }
@@ -146,5 +167,8 @@ fn con_marca_no_hay_bucle() {
         "una sola invocación a Python, sin re-ejecutar el binario:\n{log}"
     );
     assert!(log.contains("marca:1"), "la marca sobrevive:\n{log}");
-    assert!(log.contains("argv[1]=estado"), "el subcomando llega:\n{log}");
+    assert!(
+        log.contains("argv[1]=estado"),
+        "el subcomando llega:\n{log}"
+    );
 }

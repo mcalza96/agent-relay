@@ -1,0 +1,101 @@
+//! Paridad con Python: `relay config mostrar --json` es el dict de hoy.
+//!
+//! La esperada (`config_esperada.json`) es el snapshot capturado con (sin
+//! parcial heredado: la fixture no trae `umbrales.json`, igual que el repo):
+//!
+//! ```sh
+//! python3 -c "import sys; sys.path.insert(0, 'scripts');
+//! from core import receipt_contract as c, thresholds as u;
+//! d = c.leer('.');
+//! d['topes'] = {**u.POR_DEFECTO, **d.get('topes', {})};
+//! import json; print(json.dumps(d, indent=2, sort_keys=True))" \
+//!   > crates/relay-config/tests/fixtures/config_esperada.json
+//! ```
+#![allow(clippy::expect_used)]
+
+use std::path::PathBuf;
+
+fn raiz_fixture() -> PathBuf {
+    [env!("CARGO_MANIFEST_DIR"), "tests", "fixtures", "proyecto"]
+        .iter()
+        .collect()
+}
+
+fn leer_fixture() -> relay_config::ProyectoConfig {
+    relay_config::leer(&raiz_fixture()).expect("la fixture se lee")
+}
+
+#[test]
+fn mostrar_igual_al_dict_python() {
+    let config = leer_fixture();
+    let salida: serde_json::Value = serde_json::to_value(&config).expect("la config serializa");
+    let ruta: PathBuf = [
+        env!("CARGO_MANIFEST_DIR"),
+        "tests",
+        "fixtures",
+        "config_esperada.json",
+    ]
+    .iter()
+    .collect();
+    let texto = std::fs::read_to_string(&ruta).expect("existe config_esperada.json");
+    let esperada: serde_json::Value =
+        serde_json::from_str(&texto).expect("la esperada es JSON valido");
+    assert_eq!(salida, esperada, "mostrar --json difiere del dict Python");
+}
+
+#[test]
+fn campo_desconocido_falla_al_leer() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let dir = tmp.path().join(".agent-relay");
+    std::fs::create_dir_all(&dir).expect("carpeta .agent-relay");
+    std::fs::write(dir.join("proyecto.toml"), "campo_raro = 1\n").expect("fixture");
+    let error = relay_config::leer(tmp.path()).expect_err("lo desconocido falla");
+    assert!(error.to_string().contains("campo_raro"), "{error}");
+}
+
+#[test]
+fn tope_invalido_avisa_y_cae_al_default() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let dir = tmp.path().join(".agent-relay");
+    std::fs::create_dir_all(&dir).expect("carpeta .agent-relay");
+    std::fs::write(
+        dir.join("proyecto.toml"),
+        "[topes]\ndetenido_min = \"mucho\"\n",
+    )
+    .expect("fixture");
+    let config = relay_config::leer(tmp.path()).expect("lo inválido no tumba");
+    assert_eq!(config.topes.detenido_min, 30.0, "cae al default");
+}
+
+#[test]
+fn roles_responden_como_python() {
+    let config = leer_fixture();
+    let roles = config.roles_vigentes();
+    assert_eq!(relay_config::harness(&roles, "pm"), Some("codex"));
+    assert_eq!(relay_config::modelo(&roles, "dev"), Some("gpt-6-luna"));
+    assert!(relay_config::puede(&roles, "claude", "mergear"));
+    assert!(!relay_config::puede(&roles, "claude", "aprobar:po"));
+    assert!(!relay_config::puede(&roles, "nadie", "autoriza:files"));
+}
+
+#[test]
+fn registro_solo_lectura() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let camino = tmp.path().join("proyectos.toml");
+    std::fs::write(
+        &camino,
+        "[[proyecto]]\nrepo = \"/b\"\ngestion = \"/g\"\n\
+         [[proyecto]]\nrepo = \"/a\"\ngestion = \"/g\"\n\
+         [[pausado]]\ngestion = \"/vieja\"\n",
+    )
+    .expect("fixture");
+    let registro = relay_config::leer_registro(&camino).expect("el registro se lee");
+    let lista = registro.lista();
+    assert_eq!(lista.len(), 2);
+    assert_eq!(lista[0].repo, "/a", "lista ordena por repo");
+    assert!(registro.pausada("/vieja"));
+    assert!(!registro.pausada("/g"));
+    let vacio =
+        relay_config::leer_registro(&tmp.path().join("no-existe.toml")).expect("sin archivo");
+    assert_eq!(vacio, relay_config::Registro::default());
+}

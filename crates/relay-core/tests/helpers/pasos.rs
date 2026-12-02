@@ -6,6 +6,7 @@
 //! Cada target usa un subconjunto: lo demas queda sin uso en ese target
 //! y el `allow` evita el ruido (el codigo si se usa, en el otro).
 #![allow(dead_code)]
+#![allow(clippy::expect_used)]
 
 use relay_core::{
     aplicar, invariantes, Actor, Efecto, Evento, Instante, IntentoId, NumeroPr, Pedido, PedidoId,
