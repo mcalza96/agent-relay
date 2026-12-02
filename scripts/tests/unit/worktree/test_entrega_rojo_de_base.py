@@ -123,5 +123,32 @@ class RojoNuevoTest(Base):
                          [(self.entry["project"], BASE, [TEST_NUEVO])])
 
 
+class RelanzamientoAtribuyeContraMainTest(Base):
+    """Un relanzamiento nace con base = cabeza del intento previo: el rojo de base se mide en main."""
+
+    def test_base_del_pedido_es_otro_intento_y_se_atribuye_en_el_merge_base_con_main(self):
+        main = "c" * 40
+        llamadas = []
+
+        def git(project, *args):
+            llamadas.append(args)
+            if args[0] == "merge-base":
+                return main
+            raise AssertionError(args)
+
+        def en_base(project, base, tests):
+            self.atribuidas.append((project, base, list(tests)))
+            return set(tests) if base == main else None
+
+        self.veredictos = {TEST_VIEJO: ("main-rojo", "")}
+        with self._gate_rojo(DETALLE_VIEJO), \
+                patch.object(self.entrega._gate, "git", side_effect=git), \
+                patch.object(self.entrega._gate, "fallan_en_base", side_effect=en_base):
+            recibo = self._deliver()
+        self.assertIn(("merge-base", self.entrega._gate.MAIN, HEAD), llamadas)
+        self.assertEqual(self.atribuidas, [(self.entry["project"], main, [TEST_VIEJO])])
+        self.assertEqual(recibo.get("rojo_base"), {"tests": [TEST_VIEJO], "base": main})
+
+
 if __name__ == "__main__":
     unittest.main()
