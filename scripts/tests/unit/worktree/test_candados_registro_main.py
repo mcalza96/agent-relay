@@ -10,6 +10,7 @@ Todo con repositorios git temporales: reales son `_avisar_pr_al_po`, `candados`
 y `git`; falsos son `pr_watch`, la prefirma y `ruteo.enviar`.
 """
 import sys
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -48,22 +49,40 @@ def commit(project: Path, ruta: str, texto: str, mensaje: str) -> str:
 @integracion
 @worktree_fixture.lento('git real: merge-base contra origin/main en _avisar_pr_al_po')
 class CandadosRegistroMainTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Una sola plantilla (clon + config); cada test copia su árbol.
+        cls._base_tmp = tempfile.TemporaryDirectory()
+        base = Path(cls._base_tmp.name)
+        (base / "gestion" / "inbox" / ".lanzar").mkdir(parents=True)
+        project = base / "app"
+        project.mkdir()
+        worktree_fixture.repo_base.clonar(project)
+        config_local(project).write_text(
+            'merge_autoriza = ["po", "tecnica"]\n', encoding="utf-8")
+        ejecutar(project, "add", ".agent-relay/local.toml")
+        ejecutar(project, "-c", "user.name=t", "-c", "user.email=t",
+                 "commit", "-qm", "config")
+        cls._base_rama = ejecutar(project, "rev-parse", "--abbrev-ref", "HEAD")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._base_tmp.cleanup()
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         base = Path(self.temp.name)
+        for hijo in Path(self._base_tmp.name).iterdir():
+            destino = base / hijo.name
+            if hijo.is_dir():
+                shutil.copytree(hijo, destino, symlinks=True)
+            else:
+                shutil.copy2(hijo, destino)
         self.gestion = base / "gestion"
         self.root = self.gestion / "inbox"
-        (self.root / ".lanzar").mkdir(parents=True)
         self.project = base / "app"
-        self.project.mkdir()
-        worktree_fixture.repo_base.clonar(self.project)
-        config_local(self.project).write_text(
-            'merge_autoriza = ["po", "tecnica"]\n', encoding="utf-8")
-        ejecutar(self.project, "add", ".agent-relay/local.toml")
-        ejecutar(self.project, "-c", "user.name=t", "-c", "user.email=t",
-                 "commit", "-qm", "config")
-        self.rama_main = ejecutar(self.project, "rev-parse", "--abbrev-ref", "HEAD")
+        self.rama_main = self._base_rama
 
     def _entry(self, base: str) -> dict:
         return {"id": "CRM--PM-x--001", "project": str(self.project),
