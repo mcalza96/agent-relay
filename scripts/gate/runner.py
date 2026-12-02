@@ -179,13 +179,24 @@ def _nombre(test) -> str:
     return str(test).strip().replace(" > ", ".")
 
 
+def _clave(test) -> str:
+    """Identidad del test para comparar corridas: `modulo.Clase.test`, sin paquete ni subtest.
+
+    El runner acotado reporta el módulo sin su paquete (`test_x.Clase.t` por
+    `integration.cli.test_x.Clase.t`) y el subtest con parámetros
+    (`t (comando='x')`): las dos formas nombran el mismo test.
+    """
+    nombre = re.sub(r"\s*\(.*\)\s*$", "", _nombre(test))
+    return ".".join(nombre.split(".")[-3:])
+
+
 def fallan_en_base(project: str, base: str, tests: list) -> set | None:
     """Corre `tests` juntos sobre `base` y devuelve los que fallan ahí (nombres normalizados).
 
     Una sola corrida acotada con la plantilla `rojo` (nunca la suite). None si
     no hay comando, no hay resultados o el runner falló de forma rara.
     """
-    seleccion = sorted({_nombre(t) for t in tests or [] if str(t).strip()})
+    seleccion = sorted({re.sub(r"\s*\(.*\)\s*$", "", _nombre(t)) for t in tests or [] if str(t).strip()})
     if not seleccion:
         return None
     try:
@@ -200,7 +211,7 @@ def fallan_en_base(project: str, base: str, tests: list) -> set | None:
         resumen = politica[0] if politica else None
         if resumen is None or not resumen.get("tests") or codigo not in (0, 1):
             return None
-        return {_nombre(n) for n in resumen.get("nombres") or []}
+        return {_clave(n) for n in resumen.get("nombres") or []}
     except Exception:
         return None
 
@@ -218,7 +229,7 @@ def rojos_heredados(project: str, base: str, exc: ValueError) -> list | None:
     if not tests or not base:
         return None
     en_base = fallan_en_base(project, base, tests)
-    if en_base is None or not set(tests) <= en_base:
+    if en_base is None or not {_clave(t) for t in tests} <= {_clave(n) for n in en_base}:
         return None
     return tests
 
@@ -264,7 +275,7 @@ def atribuir_rojo(project: str, base: str, tests: list[str]) -> tuple[str, str]:
         resumen = politica[0] if politica else None
         if resumen is None or not resumen.get("tests"):
             return "no-concluyente", "la corrida no dejó resultados"
-        corrio = {_nombre(t) for t in seleccion} & {_nombre(n) for n in resumen.get("nombres") or []}
+        corrio = {_clave(t) for t in seleccion} & {_clave(n) for n in resumen.get("nombres") or []}
         if (resumen.get("errores") and not corrio) or codigo not in (0, 1):  # ERROR ajeno al test (p. ej. no cargó)
             return "no-concluyente", f"el runner de atribución falló (código {codigo})"
         if resumen.get("fallidos") or resumen.get("errores"):  # el ERROR del mismo test también es rojo de base
