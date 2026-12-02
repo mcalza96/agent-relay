@@ -866,7 +866,7 @@ def _tiene_comando(codigo: str) -> bool:
 
 
 _HIJO_DERIVAR = (
-    "import json, sys, status\n"
+    "import json, sys\nfrom board import status\n"
     "tickets = json.load(sys.stdin)\n"
     "print(json.dumps({t: status.estado_derivado(t, sys.argv[1], sys.argv[2])"
     " for t in tickets}))\n"
