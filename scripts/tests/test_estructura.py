@@ -84,7 +84,8 @@ INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    # los llaman de forma perezosa y declararlos crearía dos
                    # aristas nuevas en capas.txt (la deuda solo puede bajar).
                    ("worktree", "state_store"), ("worktree", "evidence"),
-                   ("gate", "merge_row")})
+                   ("gate", "merge_row"),
+                   ("gate", "warm_worktree")})  # GATE-TIBIO R2 (M-2803): renombre de gate/tibio.py
 
 
 class _ProcesosFalsos:

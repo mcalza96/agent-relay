@@ -846,7 +846,7 @@ def _correr_en_temporal(project: str, tip: str, comando: str | list, preparar=No
     temporal = os.path.join(base, "wt")
     tmp_suite = os.path.join(base, "tmp")  # TMPDIR-AISLADO: uno por corrida, agnóstico al lenguaje
     os.makedirs(tmp_suite, exist_ok=True)
-    from gate import tibio  # GATE-TIBIO: con `[estado].dependencias`, worktree reutilizado
+    from gate import warm_worktree as tibio  # GATE-TIBIO: con `[estado].dependencias`, worktree reutilizado
     with tibio.tomar(project, tip, _contrato.estado(project)[0]) as reutilizado:
         if reutilizado:
             temporal = reutilizado

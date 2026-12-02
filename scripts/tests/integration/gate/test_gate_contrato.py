@@ -236,7 +236,7 @@ class ContratoEcoFalsoTest(unittest.TestCase):
             self.assertNotEqual(ino3, ino1)
             # Una ranura ocupada (otro gate en curso) no bloquea: toma otra.
             import fcntl
-            from gate import tibio
+            from gate import warm_worktree as tibio
             with open(tibio.raiz(p) / "0.lock") as ocupado:
                 fcntl.flock(ocupado, fcntl.LOCK_EX)
                 codigo, _, (d4, _) = dw_gate._correr_en_temporal(p, sha1, "true", despues=mira)
