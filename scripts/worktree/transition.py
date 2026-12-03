@@ -34,7 +34,7 @@ _SUFIJOS = (".json.discarded", ".json.blocked", ".json.claim", ".json", ".delive
 def _escribir(path, vigente: dict, *, root=None, id=None) -> dict:
     """Punto único de escritura: delega en Rust y devuelve la proyección.
 
-    Los recibos de `.lanzar/` NO tienen respaldo Python: sin binario utilizable
+    Los recibos de la cola NO tienen respaldo Python: sin binario utilizable
     `rust_puente.llamar` falla con error explícito (RUST-22 R3). El escritor
     JSON común sigue vigente solo para entradas que no son recibos (líneas,
     cursores): no hay segundo escritor del estado del pedido.

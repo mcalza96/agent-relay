@@ -16,9 +16,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from binario_relay import asegurar_binario  # noqa: E402 -- RUST-02: compila una vez
-asegurar_binario()
-from integracion import integracion  # noqa: E402 -- el puente corre un binario real
 from worktree import transition as transicion  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 from core import rust_puente  # noqa: E402
@@ -47,7 +44,6 @@ def _escribe_status(nodo) -> bool:
     return False
 
 
-@integracion
 class TransicionUnicaTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
