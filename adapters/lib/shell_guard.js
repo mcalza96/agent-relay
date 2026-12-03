@@ -197,9 +197,10 @@ export function enforceSkillInstalada(root, event) {
   if (segmento === null) return;
   logBloqueo(root, event.sessionID || "unknown", command, "skill-instalada");
   throw new Error(`bloqueado: skill-instalada (segmento: "${segmento.replace(/"/g, "'")}"). ` +
-    "La copia instalada de la skill se actualiza solo con " +
-    "`git -C <directorio de la skill> pull --ff-only`. Si falla por cambios locales, son " +
-    "trabajo de otra sesión: no los borres, muevas ni resetees; avisa al dueño.");
+    "La copia instalada de la skill se actualiza solo con `relay skill_al_dia`: " +
+    "compila, publica el binario del nuevo HEAD y avisa si falla. " +
+    "Ningún otro comando sobre esa copia. Los cambios locales son trabajo de otra " +
+    "sesión: no los borres, muevas ni resetees; avisa al dueño.");
 }
 
 
