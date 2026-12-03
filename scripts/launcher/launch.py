@@ -42,7 +42,8 @@ import wakeup.wake_loop as wake_nucleo  # noqa: E402
 import launcher.deadline_tick as tick_plazo  # noqa: E402
 from launcher import reservas  # noqa: E402  (LANZADOR-SIN-INCIERTO: política de reservas)
 from launcher.deadline_tick import _json_acotado  # noqa: E402,F401  (lo usa el adapter vía núcleo)
-from worktree.transition import transicionar  # noqa: E402
+from worktree.transition import (transicionar, escribir_estado, abrir_estado,  # noqa: E402
+                                 crear_dir_estado, mover_estado, borrar_estado)  # RUST-21B: único escritor
 from worktree import open_pr as abrir_pr  # noqa: E402  # RETRY-MISMA-PR: rama de la PR en el lanzamiento
 from worktree import state as nucleo; from worktree import delivery as entrega  # CORTE-CAPAS-ENTRADAS: primitivas antes en dev_worktree; ídem: prepare
 from worktree import reviewer  # REVISOR-UNA-VUELTA: worktree de solo lectura en el head exacto
@@ -145,8 +146,8 @@ def _load_queue(root: str) -> list[dict]:
 def _append_log(root: str, entry: dict) -> None:
     if not os.path.isdir(root):  # a stale root: never recreate it
         raise FileNotFoundError(f"no existe el buzón {root}")
-    os.makedirs(qdir_of(root), exist_ok=True)
-    with open(log_path(root), "a", encoding="utf-8") as f:
+    crear_dir_estado(qdir_of(root))
+    with abrir_estado(log_path(root), "a", encoding="utf-8") as f:
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
@@ -230,10 +231,7 @@ def _record_session_locked(root: str, entry: dict, sid: str) -> None:
     if not prior:
         record = {k: entry[k] for k in CAMPOS_REGISTRO if k in entry} | dict(ts=datetime.datetime.now().astimezone().isoformat(), session=sid, harness=entry.get("harness") or _dev_config(entry.get("project") or root)[0])
         _append_log(root, record)
-    try:
-        os.remove(entry["_path"])
-    except FileNotFoundError:
-        pass
+    borrar_estado(entry["_path"], falta_ok=True)
 
 
 def puerto_de_sesion(root: str, entry: dict | None = None, db_path: str | None = None):
@@ -255,7 +253,7 @@ def try_launch_one(root: str, binario: str | None = None, runner=None, db_path: 
     managed = nucleo.metadata(project) if project else None
     if managed:
         project = managed["project"]
-    os.makedirs(qdir_of(root), exist_ok=True)
+    crear_dir_estado(qdir_of(root))
     # Toda marca vencida se reanuda antes de mirar la cola, fuera del candado
     # de lanzamiento (reanudar_cuota toma su propio flock).
     for path in glob.glob(os.path.join(root, wake_nucleo.CUOTA_PREFIJO + "*")):
@@ -312,7 +310,7 @@ def try_launch_one(root: str, binario: str | None = None, runner=None, db_path: 
             if error:
                 if candidate.get("status") != "blocked" or candidate.get("error") != error:
                     candidate.update(status="blocked", error=error)
-                    inbox.write_request(candidate["_path"], candidate)
+                    escribir_estado(candidate["_path"], candidate)
                     _notify_launch_error(root, candidate, error)
                     cambios.append((candidate, "bloqueado"))
                 continue
@@ -322,8 +320,8 @@ def try_launch_one(root: str, binario: str | None = None, runner=None, db_path: 
         if entry is not None:
             claimed = entry["_path"] + ".claim"
             entry.update(status="launching", launcher_pid=os.getpid(), title=reservas._titulo(entry), fase="reservado")
-            inbox.write_request(entry["_path"], entry)
-            os.rename(entry["_path"], claimed)
+            escribir_estado(entry["_path"], entry)
+            mover_estado(entry["_path"], claimed, atomico=False)
             entry["_path"] = claimed
     for pedido, cambio in cambios: transicionar(root, pedido["id"], cambio)
     if entry is None: return None
@@ -496,7 +494,7 @@ def _launch_entry(root: str, entry: dict, binario: str | None, runner, db_path: 
         abrir_pr.reusar_rama(root, entry)  # retry con PR abierta: rama de esa PR, sin dev/<id nuevo>
         entry.update((reviewer.preparar(root, entry) if entry.get("rol") == "revisor" else entrega.prepare(root, entry)), isolation=1, fase="preparado")
         with inbox.launch_lock(root):
-            inbox.write_request(entry["_path"], entry)
+            escribir_estado(entry["_path"], entry)
         # Los prompts anteriores contienen rutas absolutas del checkout compartido.
         # Reescribir solo ese prefijo completo, nunca el repo hermano de gestión.
         prompt_text = re.sub("(" + re.escape(root) + r")(?=/|[\s\"'`]|$)|" + re.escape(entry["project"]) + r"(?=/|[\s\"'`]|$)",
@@ -536,7 +534,7 @@ def _launch_entry(root: str, entry: dict, binario: str | None, runner, db_path: 
                        cmd, text, repo, on, parse, env=_env, vigia=drenador_dev.Vigia(root, entry, harness, lambda: sid))
                        if runner is None else runner(cmd, text))}
         with inbox.launch_lock(root):
-            entry.update(fase="cli", cli_desde=int(time.time())); inbox.write_request(entry["_path"], entry)
+            entry.update(fase="cli", cli_desde=int(time.time())); escribir_estado(entry["_path"], entry)
         cli_attempted = True
         try:
             harness.lanzar(pedido)
@@ -547,9 +545,9 @@ def _launch_entry(root: str, entry: dict, binario: str | None, runner, db_path: 
             with inbox.launch_lock(root):
                 entry.update(status="pending", error=None)
                 entry.pop("launcher_pid", None)
-                inbox.write_request(entry["_path"], entry)
+                escribir_estado(entry["_path"], entry)
                 destino = entry["_path"].removesuffix(".claim") + ".json"
-                os.rename(entry["_path"], destino)
+                mover_estado(entry["_path"], destino, atomico=False)
                 entry["_path"] = destino
             wake_nucleo.atender_cuota(root, nombre, e.reanudar)
             _tick_skip(root, f"cuota {nombre} agotada; pedido {entry['id']} devuelto a la cola")
@@ -566,8 +564,8 @@ def _launch_entry(root: str, entry: dict, binario: str | None, runner, db_path: 
         if not cli_attempted:
             with inbox.launch_lock(root):
                 entry.update(status="blocked", error=str(e))
-                inbox.write_request(entry["_path"], entry)
-                os.rename(entry["_path"], entry["_path"].removesuffix(".claim") + ".blocked")
+                escribir_estado(entry["_path"], entry)
+                mover_estado(entry["_path"], entry["_path"].removesuffix(".claim") + ".blocked", atomico=False)
             _notify_launch_error(root, entry, f"preparación rechazada antes del CLI: {e}. Revisa cualquier worktree conservado.")
             return None
         if sid is None:
@@ -578,7 +576,7 @@ def _launch_entry(root: str, entry: dict, binario: str | None, runner, db_path: 
                 if prior:
                     return prior["session"]
                 entry.update(status="uncertain", error=str(e))
-                inbox.write_request(entry["_path"], entry)
+                escribir_estado(entry["_path"], entry)
             _notify_launch_error(root, entry, f"inicio incierto, no reintentar automáticamente: {e}")
         return sid
 
@@ -616,7 +614,7 @@ def _reap_failed(root: str, db_path: str | None = None) -> None:
     if seen:
         # persist marks
         try:
-            with open(failed_mark, "w", encoding="utf-8") as f:
+            with abrir_estado(failed_mark, "w", encoding="utf-8") as f:
                 for s in seen:
                     f.write(s + "\n")
         except Exception:
@@ -701,9 +699,9 @@ def _prompt_canonico(root: str, gestion_dir: str, ticket: str, archivos: list) -
         "Si algo del gate parece necesitar cambio: STOP y reporta.\n"
     )
     qdir = qdir_of(root)
-    os.makedirs(os.path.join(qdir, "prompts-auto"), exist_ok=True)
+    crear_dir_estado(os.path.join(qdir, "prompts-auto"))
     ruta = os.path.join(qdir, "prompts-auto", ticket + "-auto.md")
-    with open(ruta, "w", encoding="utf-8") as f:
+    with abrir_estado(ruta, "w", encoding="utf-8") as f:
         f.write(texto)
     return ruta
 
@@ -754,9 +752,9 @@ def lanzar_auto(root: str, project: str | None = None, db_path: str | None = Non
                     root, gestion_dir, ticket, cand.get("files") or [])
             else:
                 qdir = os.path.join(qdir_of(root), "prompts-auto")
-                os.makedirs(qdir, exist_ok=True)
+                crear_dir_estado(qdir)
                 prompt = os.path.join(qdir, ticket + "-dev.md")
-                with open(prompt, "w", encoding="utf-8") as f:
+                with abrir_estado(prompt, "w", encoding="utf-8") as f:
                     f.write(dev)
         try:
             qid = inbox.lanzar(root, pm, ticket, prompt, sender="lanzador",
@@ -772,7 +770,7 @@ def lanzar_auto(root: str, project: str | None = None, db_path: str | None = Non
                 esperado = _esperado_canonico(gestion_dir, ticket)
                 if esperado:
                     pedido["expected"] = esperado
-            inbox.write_request(ruta, pedido)
+            escribir_estado(ruta, pedido)
         except OSError:
             pass
         try:
@@ -800,9 +798,9 @@ def _tick_skip(root: str, motivo: str) -> None:
     linea = (f"{datetime.datetime.now().astimezone().isoformat(timespec='seconds')}"
              f" tick omitido: {motivo}")
     try:
-        os.makedirs(qdir_of(root), exist_ok=True)
+        crear_dir_estado(qdir_of(root))
         p = os.path.join(qdir_of(root), TICK_LOG)
-        with open(p, "a", encoding="utf-8") as f:
+        with abrir_estado(p, "a", encoding="utf-8") as f:
             f.write(linea + "\n")
         _recorta_tick_log(p)
     except OSError:
@@ -833,8 +831,8 @@ def _tick_cupo_lleno(root: str, conteo: int, desconocidos: int) -> None:
         return
     _tick_skip(root, f"cupo lleno {conteo}/{MAX_GLOBAL}; {desconocidos} en desconocido")
     try:
-        os.makedirs(qdir_of(root), exist_ok=True)
-        with open(ruta, "w", encoding="utf-8") as f:
+        crear_dir_estado(qdir_of(root))
+        with abrir_estado(ruta, "w", encoding="utf-8") as f:
             f.write(firma)
     except OSError:
         pass
@@ -846,7 +844,7 @@ def _tick_cupo_lleno(root: str, conteo: int, desconocidos: int) -> None:
 def tick(root: str, project: str | None = None) -> str | None:
     """El consumidor 'lanzar' corre bajo la primitiva; lo llaman CLI y fondo."""
     import core.consumer as consumidor
-    os.makedirs(qdir_of(root), exist_ok=True)
+    crear_dir_estado(qdir_of(root))
     resultado = tick_plazo.adquirir_tick(
         root, avisar=lambda motivo: _tick_skip(root, motivo),
         tomar_flock=lambda: _try_flock(os.path.join(qdir_of(root), TICK_LOCK)))

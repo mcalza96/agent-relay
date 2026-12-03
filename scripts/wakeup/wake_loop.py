@@ -35,6 +35,7 @@ from core.lecturas import (_en_worktree, _tabla_cwd,  # noqa: E402  CORTE-CAPAS-
                            procesos_en_worktree)
 from core import bridge as _bridge  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
+from worktree.transition import escribir_estado  # noqa: E402  RUST-21B: único escritor de la cola
 
 BLOQUEO_LOG = ".wake-bloqueos.log"
 
@@ -888,7 +889,7 @@ def reanudar_cuota(root: str, harness: str, ahora=None) -> list[str]:
             datos.update(id=pid, status="pending", retry=True,
                          cuota_reencolado=entry["id"])
             datos.pop("session", None)
-            inbox.write_request(os.path.join(qdir, pid + ".json"), datos)
+            escribir_estado(os.path.join(qdir, pid + ".json"), datos)
             reencolados.append(entry["id"])
         log(root, "cuota", f"reanudado {harness}; reencolados {len(reencolados)}")
         return reencolados

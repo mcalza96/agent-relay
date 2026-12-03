@@ -14,7 +14,8 @@ from core.records import (FINAL, LANZAR_DIR, launch_records,
                           line as leer_linea, recibos as leer_recibos)  # CORTE-CAPAS-MAILBOX
 from core import records as core_records
 from worktree.freeze import exigir_descongelado
-from worktree.transition import launch_lock_unico as launch_lock
+from worktree.transition import (launch_lock_unico as launch_lock, escribir_estado,
+                                 crear_dir_estado, borrar_estado)  # RUST-21B: único escritor
 import board.launchable as lanzables
 from board.launchable import _linea_ticket, _deps_fila, exigir_sesion_pm
 from messaging import identity
@@ -147,7 +148,7 @@ def _superseder_bloqueado(root: str, pid: str, nuevo: str) -> None:
         # vía), no hay nada que superseder; se retira el `.blocked` sin
         # transicionar en vez de chocar con `superseded → superseded`.
         try:
-            os.remove(os.path.join(queue_dir(root), f"{pid}.json.blocked"))
+            borrar_estado(os.path.join(queue_dir(root), f"{pid}.json.blocked"))
         except OSError:
             pass
         return
@@ -219,7 +220,7 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
         if ln["pm"] != pm or os.path.realpath(ln["project"]) != project:
             raise ValueError(f"la línea {linea} es de {ln['pm']} en {ln['project']}")
     qdir = queue_dir(root)
-    os.makedirs(qdir, exist_ok=True)
+    crear_dir_estado(qdir)
     # Un ticket no se encola dos veces: un solo predicado decide el pedido abierto.
     with launch_lock(root):
         # RETRY-BLOQUEADO: los `.blocked` del ticket se identifican bajo el mismo
@@ -258,7 +259,7 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
             data["expected"] = expected
         if linea:
             data["linea"] = linea
-        write_request(path, data)
+        escribir_estado(path, data)
     for pid in bloqueados:
         _superseder_bloqueado(root, pid, uniq)
     # SUPERSEDE-AL-ENTREGAR: el relanzamiento no toca la entrega anterior ni

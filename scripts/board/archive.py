@@ -84,8 +84,8 @@ def append_new(path: str, lines: list[str], header: str, dry: bool,
         have = None
     new = [l for l in lines if not dedup or l not in (have or set())]
     if new and not dry:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "a", encoding="utf-8") as f:
+        inbox.crear_dir_estado(os.path.dirname(path))
+        with inbox.abrir_estado(path, "a", encoding="utf-8") as f:
             f.write(("" if have is not None else header) + "\n".join(new) + "\n")
     return len(new)
 
@@ -346,8 +346,8 @@ def _poda_recibos(repo: str, now: datetime.datetime, dry: bool) -> list[str]:
         if os.path.exists(dst):
             continue  # el archivo ya tiene ese registro: no se sobrescribe nada
         if not dry:
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            os.replace(src, dst)
+            inbox.crear_dir_estado(os.path.dirname(dst))
+            inbox.mover_estado(src, dst)
         movidos[pid] = mes
 
     if not movidos:
@@ -359,7 +359,7 @@ def _poda_recibos(repo: str, now: datetime.datetime, dry: bool) -> list[str]:
         lineas = [l for l in archivadas if movidos.get(_id_de(l)) == mes]
         append_new(os.path.join(qdir, "archivo", mes, "log"), lineas, "", dry)
     if not dry and archivadas:
-        with open(log, "r+", encoding="utf-8") as f:
+        with inbox.abrir_estado(log, "r+", encoding="utf-8") as f:
             fcntl.flock(f, fcntl.LOCK_EX)
             try:
                 actuales = f.read().splitlines()
@@ -449,8 +449,8 @@ def lanzar_log(repo: str, now: datetime.datetime, dry: bool) -> list[str]:
                 f"líneas terminales (dry-run: no se movió nada)"]
     respaldo = os.path.join(qdir, "archivo",
                             f"log-respaldo-{now.strftime('%Y%m%d-%H%M%S')}")
-    os.makedirs(os.path.dirname(respaldo), exist_ok=True)
-    with open(respaldo, "w", encoding="utf-8") as f:
+    inbox.crear_dir_estado(os.path.dirname(respaldo))
+    with inbox.abrir_estado(respaldo, "w", encoding="utf-8") as f:
         f.write(crudo)
     with open(respaldo, encoding="utf-8") as f:
         if f.read() != crudo:
@@ -461,7 +461,7 @@ def lanzar_log(repo: str, now: datetime.datetime, dry: bool) -> list[str]:
         # Dos líneas iguales son dos decisiones: nunca se deduplica.
         append_new(os.path.join(qdir, "archivo", f"log-{mes}"),
                    filas, "", dry, dedup=False)
-    with open(log, "r+", encoding="utf-8") as f:
+    with inbox.abrir_estado(log, "r+", encoding="utf-8") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         try:
             actuales = f.read().splitlines()
