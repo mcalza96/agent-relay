@@ -6,6 +6,7 @@ La documentación de la tabla vive en `references/inbox.md`; la lógica, solo aq
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -186,13 +187,54 @@ def hecho_enviado(root: str, clase: str, objeto, head) -> bool:
                and f.get("head") == str(head) for f in filas)
 
 
+# BLOQUEO-AL-DECISOR: un [bloqueo] de dev que pide una autorización se copia al
+# buzón con `autoriza:<tipo>`; el PM recibe el original como siempre. La marca
+# distingue la copia para que esta misma regla no vuelva a copiar la copia.
+_COPIA = "(copia BLOQUEO-AL-DECISOR)"
+_DEV = re.compile(r"^dev-")
+_BLOQUEO = re.compile(r"^\[bloqueo\]", re.I)
+
+
+def _tipos_autorizados_en(texto: str) -> list[str]:
+    """Tipos de `autorizacion.TIPOS` presentes, sin segunda tabla de destinos."""
+    import messaging.authorization as autorizacion
+    marcada = autorizacion.parse(texto)
+    if marcada and marcada["tipo"] in autorizacion.TIPOS:
+        return [marcada["tipo"]]
+    patron = re.compile(r"\b(?:" + "|".join(re.escape(t) for t in autorizacion.TIPOS)
+                        + r")\b", re.I)
+    return list(dict.fromkeys(m.group(0).lower() for m in patron.finditer(texto or "")))
+
+
+def _copiar_bloqueo_al_decisor(root: str, to: str, sender: str, texto: str) -> None:
+    """Copia con clave al que decide; un [bloqueo] sin pedido no se copia."""
+    if _COPIA in texto or not _DEV.match(sender or "") or not _BLOQUEO.match(texto or ""):
+        return
+    tipos = _tipos_autorizados_en(texto)
+    if not tipos:
+        return
+    import core.roles as roles
+    plano = " ".join(texto.split())
+    head = hashlib.sha256(plano.encode("utf-8")).hexdigest()[:16]
+    for tipo in tipos:
+        for decisor in roles.roles_con_autoriza(f"autoriza:{tipo}", root):
+            if decisor == to:
+                continue
+            enviar(root, "bloqueo", sender,
+                   f"{texto} {_COPIA}: {decisor} · autoriza:{tipo}",
+                   pm=decisor, hecho=f"bloqueo-decisor:{tipo}",
+                   objeto=sender, head=head)
+
+
 def reclasificar_entrada(root: str, to: str, sender: str, texto: str) -> str:
     """Un `[bloqueo]` de PM al PO sin pregunta se entrega como `[aviso]`.
 
     El mensaje NO se pierde y NO levanta ValueError: cambia de etiqueta y el
     remitente ve por stderr cómo pedir respuesta. `[bloqueo]` de dev a PM y los
-    de sistema siguen como antes.
+    de sistema siguen como antes. Si el dev pide una autorización, se copia al
+    buzón que la decide (`autoriza:<tipo>`); el original sigue hacia su PM.
     """
+    _copiar_bloqueo_al_decisor(root, to, sender, texto)
     import messaging.to_owner as al_dueno
     import messaging.mailbox as inbox
     import core.roles as roles
