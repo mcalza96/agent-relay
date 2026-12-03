@@ -40,11 +40,6 @@ R2 = f"{TICKET}--{PM}--20261129181100-10002"
 R3 = f"{TICKET}--{PM}--20261129182100-10003"
 
 
-from binario_relay import asegurar_binario  # noqa: E402 -- RUST-02: compila una vez
-asegurar_binario()
-from integracion import integracion  # noqa: E402 -- el puente corre un binario real
-
-@integracion
 class UnaPrPorPedidoRetryTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix="una-pr-por-pedido-retry-")

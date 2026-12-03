@@ -38,11 +38,6 @@ PR_NUEVA = 11
 PR_OTRA = 12
 
 
-from binario_relay import asegurar_binario  # noqa: E402 -- RUST-02: compila una vez
-asegurar_binario()
-from integracion import integracion  # noqa: E402 -- el puente corre un binario real
-
-@integracion
 class Base(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix="retry-pr-unica-")
@@ -153,7 +148,6 @@ class Base(unittest.TestCase):
         return json.loads(nucleo.receipt(self.root, pid).read_text())
 
 
-@integracion
 class ResuelveTicketTest(Base):
     def test_criterio1_recibo_sin_ticket_se_resuelve_por_el_log(self):
         self._recibo(R1, pr=PR_VIEJA, pr_branch=self.entries[R1]["branch"])
@@ -180,7 +174,6 @@ class ResuelveTicketTest(Base):
         self.assertNotIn("rama_pr", con_linea)
 
 
-@integracion
 class PersistePrTest(Base):
     def test_criterio4_asegurar_anota_antes_de_registrar_y_aplica_sigue_true(self):
         self._recibo(R1)
@@ -216,7 +209,6 @@ class PersistePrTest(Base):
         self.assertEqual(self._leer(R2)["pr_abierta"], PR_VIEJA)
 
 
-@integracion
 class CierraSupersededTest(Base):
     def _preparar(self, *, pr_vieja=PR_VIEJA, pr_nueva=PR_NUEVA,
                   estado_vieja="open", ticket_r1=None):
@@ -267,7 +259,6 @@ class CierraSupersededTest(Base):
         self.assertEqual([c[2] for c in self.cerradas], [str(PR_VIEJA)])
 
 
-@integracion
 class AislamientoTest(Base):
     def test_criterio10_dobles_activos_sin_sueno_ni_red(self):
         self.assertTrue(hasattr(nucleo.launch_records, "mock"))

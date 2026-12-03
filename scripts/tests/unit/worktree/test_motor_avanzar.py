@@ -24,11 +24,6 @@ def _importa_motor():
     return motor
 
 
-from binario_relay import asegurar_binario  # noqa: E402 -- RUST-02: compila una vez
-asegurar_binario()
-from integracion import integracion  # noqa: E402 -- el puente corre un binario real
-
-@integracion
 class MotorAvanzarTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -205,7 +200,6 @@ class MotorAvanzarTest(unittest.TestCase):
         self.assertEqual(marca.read_text(), "motor_prueba")
 
 
-@integracion
 class MotorDescubreReglasTest(unittest.TestCase):
     def test_integrar_esta_descubierta(self):
         motor = _importa_motor()

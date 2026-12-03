@@ -8,6 +8,13 @@ import os
 import shutil
 import tempfile
 
+# RUST-22 R3: el puente no tiene respaldo Python; la suite compila `relay` UNA
+# vez por proceso antes de instalar el guard de procesos y permite solo ese
+# binario en los tests unitarios (patrón RUST-02). Sin toolchain, el error es
+# explícito aquí, no un test roto a medias.
+from .binario_relay import BINARIO as _BINARIO_PUENTE, asegurar_binario as _asegurar_binario
+_asegurar_binario()
+
 # TESTS-SIN-CARGA: el puente del cronómetro del gate (sitecustomize por
 # PYTHONPATH) ya envolvió TestCase.run en ESTE proceso antes de importar el
 # paquete; sus variables no deben llegar a los subprocesos que lanzan los tests
@@ -213,6 +220,12 @@ def _popen_vigilado(self, *args, **kwargs):
         # aquí, en el punto de comparación; la lista no se toca.
         if clase.startswith("tests."):
             clase = clase[len("tests."):]
+        # RUST-22 R3: el único proceso permitido en un unitario es el binario
+        # del puente, que substituye la escritura Python que había aquí.
+        orden = args[0] if args else kwargs.get("args")
+        primero = orden[0] if isinstance(orden, (list, tuple)) and orden else orden
+        if str(primero) == str(_BINARIO_PUENTE):
+            return _popen_original(self, *args, **kwargs)
         if clase not in _PERMITIDOS:
             if _CENSO:
                 with open(_CENSO, "a", encoding="utf-8") as f:

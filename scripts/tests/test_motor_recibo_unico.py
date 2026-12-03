@@ -18,9 +18,6 @@ from unittest import mock
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ))
 
-from binario_relay import asegurar_binario  # noqa: E402 -- RUST-02: compila una vez
-asegurar_binario()
-from integracion import integracion  # noqa: E402 -- el puente corre un binario real
 import messaging.mailbox as inbox  # noqa: E402
 import worktree.engine as motor  # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
@@ -59,7 +56,6 @@ def _escritor_de_recibo(ruta: Path) -> list[str]:
     return encontrados
 
 
-@integracion
 class MotorReciboUnicoTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix="recibo-unico-")

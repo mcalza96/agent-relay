@@ -22,11 +22,6 @@ PM = "PM-test"
 BLOQ = f"{TICKET}--{PM}--20261201140000-9"
 
 
-from binario_relay import asegurar_binario  # noqa: E402 -- RUST-02: compila una vez
-asegurar_binario()
-from integracion import integracion  # noqa: E402 -- el puente corre un binario real
-
-@integracion
 class RetryBlockedRancioTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

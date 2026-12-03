@@ -24,11 +24,6 @@ SHA = "a" * 40
 TOPE = 100
 
 
-from binario_relay import asegurar_binario  # noqa: E402 -- RUST-02: compila una vez
-asegurar_binario()
-from integracion import integracion  # noqa: E402 -- el puente corre un binario real
-
-@integracion
 class AvisoSeRepiteTest(unittest.TestCase):
     def setUp(self):
         temporal = tempfile.TemporaryDirectory()
