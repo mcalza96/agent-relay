@@ -8,8 +8,9 @@ en el clon de la skill y delega en `verificar()`. Lo lanza el reloj del check
 `verificar()` solo (con el último fetch, sin red).
 
 Con P2 (decisión D1 del dueño) el avance automático llega solo al commit
-first-parent más nuevo con una fila verde `completa` vigente del proyecto
-fuente; si `origin/main` va más allá, avisa una vez «retenida en <sha12>».
+first-parent más nuevo con veredicto de `mergear` ok en el libro del proyecto
+fuente (fila `mergear-total` ok sobre la F; un merge directo sin fila no cuenta);
+si `origin/main` va más allá, avisa una vez «retenida en <sha12>».
 `--forzar` avanza a `origin/main` sin mirar el libro. Sin proyecto fuente rige
 P1 (todo `origin/main`, como el contrato original).
 
@@ -61,7 +62,7 @@ RAMA_ESPERADA = refmain.NOMBRE
 REMITENTE = "relay"
 
 _MENSAJE_ATRASADA = "[bloqueo] skill atrasada en %d commits y no se puede avanzar: %s"
-_MENSAJE_RETENIDA = ("skill retenida en %s: main %s sin gate verde; "
+_MENSAJE_RETENIDA = ("skill retenida en %s: main %s sin veredicto de `mergear`; "
                      "`relay skill_al_dia --forzar` o el próximo `mergear` la instalan")
 _MARCA_BLOQUEO = ".skill-al-dia-bloqueo"
 
@@ -443,6 +444,27 @@ def _proyecto_fuente(git, skill: str) -> str | None:
     return None
 
 
+def _merge_ok(filas: list, sha: str) -> bool:
+    """¿La F tiene veredicto de `mergear` ok en el libro? Sin definir verde.
+
+    La señal es la fila `mergear-total` con `resultado: ok`, ligada a la F por
+    la fila `mergear` de ese sha (mismo ticket y PR): la puerta de `mergear`
+    dejó pasar la F aunque sus rojos sean heredados. En libros sin fila total
+    (históricos o de prueba) la propia fila `mergear` ok es el veredicto. Sin
+    fila de `mergear` no hay veredicto: un merge directo nunca avanza la skill,
+    aunque su árbol tenga una completa verde.
+    """
+    propias = [f for f in filas if f.get("sha") == sha and f.get("etapa") == "mergear"]
+    if not propias:
+        return False
+    if any(f.get("resultado") == "ok" for f in propias):
+        return True
+    ok = {(f.get("ticket"), f.get("pr")) for f in filas
+          if f.get("etapa") == "mergear-total" and f.get("resultado") == "ok"
+          and (f.get("ticket") is not None or f.get("pr") is not None)}
+    return any((f.get("ticket"), f.get("pr")) in ok for f in propias)
+
+
 def _destino(git, skill: str, foto: dict, forzar: bool) -> tuple[str, str | None]:
     """(sha hasta el que avanza, sha retenido o None). Sin libro legible, P1."""
     if forzar:
@@ -458,14 +480,11 @@ def _destino(git, skill: str, foto: dict, forzar: bool) -> tuple[str, str | None
         return foto["remoto"], None
     if not cadena:
         return foto["remoto"], None
-    from worktree import evidence as evidencia
+    from gate import runner as gate
+    filas = gate._filas_gate(project)
     for sha in cadena:  # rev-list lista del más nuevo al más viejo
-        try:
-            arbol = git(skill, "rev-parse", sha + "^{tree}")
-            if evidencia.evidencia_verde(project, arbol, "completa"):
-                return sha, None if sha == foto["remoto"] else sha
-        except Exception:
-            continue
+        if _merge_ok(filas, sha):
+            return sha, None if sha == foto["remoto"] else sha
     return foto["head"], foto["head"]  # retenida en el head, no en origin/main
 
 
