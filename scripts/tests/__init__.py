@@ -8,12 +8,13 @@ import os
 import shutil
 import tempfile
 
-# RUST-22 R3: el puente no tiene respaldo Python; la suite compila `relay` UNA
-# vez por proceso antes de instalar el guard de procesos y permite solo ese
-# binario en los tests unitarios (patrón RUST-02). Sin toolchain, el error es
-# explícito aquí, no un test roto a medias.
-from .binario_relay import BINARIO as _BINARIO_PUENTE, asegurar_binario as _asegurar_binario
-_asegurar_binario()
+# RUST-22 R3: el puente no tiene respaldo Python y solo ese binario se permite
+# en los tests unitarios (patrón RUST-02). GATE-CPU-DOBLE: importar NUNCA
+# compila; el gate compila una vez por árbol ANTES de repartir los 4 workers y
+# aquí solo se verifica que el binario esté. Sin él, el mensaje es el claro de
+# `rust_puente`, no un test roto a medias.
+from .binario_relay import BINARIO as _BINARIO_PUENTE, verificar_binario as _verificar_binario
+_verificar_binario()
 
 # TESTS-SIN-CARGA: el puente del cronómetro del gate (sitecustomize por
 # PYTHONPATH) ya envolvió TestCase.run en ESTE proceso antes de importar el
