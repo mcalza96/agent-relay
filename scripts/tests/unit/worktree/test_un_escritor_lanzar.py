@@ -126,6 +126,24 @@ class UnEscritorLanzarTest(unittest.TestCase):
         bueno = 'ruta = os.path.join(qdir, "x.json")\nescribir_estado(ruta, {"x": 1})\n'
         self.assertEqual(_escrituras(bueno), [])
 
+    def test_los_envoltorios_escriben_de_verdad(self):
+        """Si `abrir_estado`/`crear_dir_estado` dejan de escribir, `test_pulso_conteos` se vuelve ciego: exigen que sigan llamando a `open`/`os.makedirs`."""
+        arbol = ast.parse((SCRIPTS / ESCRITOR).read_text(encoding="utf-8"))
+        funciones = {n.name: n for n in ast.walk(arbol)
+                     if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        abrir, crear = funciones.get("abrir_estado"), funciones.get("crear_dir_estado")
+        self.assertIsNotNone(abrir, " falta abrir_estado en transition.py")
+        self.assertIsNotNone(crear, " falta crear_dir_estado en transition.py")
+
+        def llama(fn, nombre):
+            return any(isinstance(n, ast.Call) and _nombre(n.func) == nombre
+                       for n in ast.walk(fn))
+
+        self.assertTrue(llama(abrir, "open"),
+                        "abrir_estado dejó de llamar a open")
+        self.assertTrue(llama(crear, "makedirs"),
+                        "crear_dir_estado dejó de llamar a os.makedirs")
+
 
 if __name__ == "__main__":
     unittest.main()
