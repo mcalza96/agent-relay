@@ -43,6 +43,11 @@ _RECHAZO_PM_PO = (
     "`inbox send --pide …` para pedir una autorización (AUTORIZACION-TIPADA), "
     "o `[decisión]` citando el `M-NNN` si respondes a una pregunta del PO"
 )
+_RECHAZO_FIRMA_DUP = "registrar-pr ya avisó al PO para {objeto}@{head}: no pidas su firma de nuevo"
+# PM-RUIDO: la firma duplicada nombra la PR canónica o «PR #N, head <sha>».
+_PR_TOKEN = re.compile(r"\[pr:(?P<repo>[^\]#]+)#(?P<num>\d+)(?:@(?P<sha>[0-9a-fA-F]{7,40}))?\]")
+_PR_HEAD = re.compile(r"\bPR\s*#(?P<num>\d+)(?:\W+head\s+(?P<sha>[0-9a-fA-F]{7,40}))?", re.I)
+_PIDE_FIRMA = re.compile(r"(?i)(queda a tu firma|necesita tu firma|por favor firm|firma la PR|firmar la PR|tu firma)")
 
 
 def validar_clase(clase: str) -> None:
@@ -85,6 +90,8 @@ def validar_entrada(root: str, to: str, sender: str, texto: str) -> None:
     if (sender in (to, roles.po(root), roles.PO_POR_DEFECTO)
             or sender in inbox.SISTEMA or not roles.es_pm(sender, root)):
         return
+    if aviso := _aviso_firma_vigente(root, texto):
+        raise ValueError(_RECHAZO_FIRMA_DUP.format(objeto=aviso[0], head=aviso[1][:12]))
     etiqueta = _etiqueta(texto)
     if etiqueta in _PIDE:
         return
@@ -103,6 +110,48 @@ def _pedido_abierto(root: str, pm: str, mid: str) -> bool:
     return any(m.id == mid and m.sender == po and m.unread
                and _etiqueta(m.text) in _RESponde
                for m in inbox.messages(root, pm))
+
+
+def _aviso_firma_vigente(root: str, texto: str) -> tuple[str, str] | None:
+    """(objeto, head) del aviso de `registrar-pr` aún sin leer, o None.
+
+    Reusa la clave pr/head de `.hechos.jsonl` (la misma que `_aviso_pr_ya_emitido`
+    y `registrar-pr`): sin red y fail-open, ante duda pasa como hoy. Solo cierra
+    un aviso vigente; si ya fue leído o no existe, la firma se pide como antes.
+    """
+    if not _PIDE_FIRMA.search(texto or ""):
+        return None
+    refs: list[tuple[str, str | None]] = []
+    if m := _PR_TOKEN.search(texto or ""):
+        refs.append((f"{m.group('repo')}#{m.group('num')}", m.group("sha")))
+    for m in _PR_HEAD.finditer(texto or ""):
+        refs.append((f"#{m.group('num')}", m.group("sha")))
+    if not refs:
+        return None
+    try:
+        hechos = _leer_hechos(root)
+    except Exception:
+        return None
+    import messaging.mailbox as inbox
+    for objeto, head in refs:
+        if not head:
+            continue
+        for fila in hechos:
+            if fila.get("clase") != "firma":
+                continue
+            objeto_aviso, head_aviso = str(fila.get("objeto") or ""), str(fila.get("head") or "")
+            if objeto_aviso != objeto and not (objeto.startswith("#")
+                                               and objeto_aviso.endswith(objeto)):
+                continue
+            if head.lower() != head_aviso.lower() and not (
+                    head_aviso.lower().startswith(head.lower())
+                    or head.lower().startswith(head_aviso.lower())):
+                continue
+            buzon, mid = fila.get("buzon"), fila.get("mid")
+            if buzon and mid and any(m.id == mid and m.unread
+                                     for m in inbox.messages(root, buzon)):
+                return objeto_aviso, head_aviso
+    return None
 
 
 def _leer_hechos(root: str) -> list[dict]:
