@@ -561,8 +561,13 @@ def texto_pending(root, buzon, sesion=None):
                       f"({', '.join(m.id for m in nuevos)}), el más antiguo {nuevos[0].sent}. "
                       f"Léelos antes que nada: inbox.py read {root} {buzon}{aviso}")
     if ya:
+        # PM-RUIDO: el comando `ack` cubre también los ya anunciados; antes solo
+        # se nombraban y el PM acababa con decenas de ids sin cerrar.
+        script_pending = " ".join(_paths.script("inbox"))
         partes.append(f"[inbox] {buzon}: ya en tu historial: "
-                      f"{', '.join(m.id for m in ya)}; `ack` tras actuar")
+                      f"{', '.join(m.id for m in ya)}; tras actuar: "
+                      f"`python3 {script_pending} ack {root} {buzon} "
+                      f"{' '.join(m.id for m in ya)}`")
     return "\n".join(partes)
 
 
@@ -612,8 +617,11 @@ def aviso_wake(root: str, pm: str, sid: str | None) -> AvisoWake:
                       f"para verlos corre `python3 {script} read {root} {pm}`")
     if viejos:
         partes.append("siguen sin ack: " + ", ".join(m.id for m in viejos))
-    if ids:
-        partes.append(f"Tras actuar: `python3 {script} ack {root} {pm} {' '.join(ids)}`")
+    # PM-RUIDO: el comando listo para ejecutar cubre nuevos Y ya anunciados;
+    # antes el PM solo recibía el comando de los nuevos y el resto quedaba sin cerrar.
+    todos_ids = ids + [m.id for m in viejos]
+    if todos_ids:
+        partes.append(f"Tras actuar: `python3 {script} ack {root} {pm} {' '.join(todos_ids)}`")
     partes.append(REGLAS_AVISO)
     texto = "\n".join(partes)
     instr = inbox.al_dueno.instruccion(root, pm, todos)
