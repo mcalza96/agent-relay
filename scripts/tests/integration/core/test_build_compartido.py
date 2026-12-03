@@ -48,6 +48,15 @@ class DirTargetTest(unittest.TestCase):
             self.assertEqual(build_cache.entorno(self.wt)["CARGO_TARGET_DIR"],
                              str(build_cache.dir_target(self.repo)))
 
+    def test_gate_no_da_cache_a_arbol_anterior(self):
+        # BUILD-LEGADO: sin build_cache.py el árbol trae el binario_relay viejo.
+        self.assertEqual(build_cache.entorno_para_arbol(self.repo, self.wt), {})
+        (self.wt / "scripts/core").mkdir(parents=True)
+        (self.wt / "scripts/core/build_cache.py").write_text("")
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("CARGO_TARGET_DIR", None)
+            self.assertIn("CARGO_TARGET_DIR", build_cache.entorno_para_arbol(self.repo, self.wt))
+
     def test_fijar_escribe_config_solo_en_arbol_rust_y_sin_pisar(self):
         self.assertIsNone(build_cache.fijar_en_worktree(self.wt))  # sin Cargo.toml
         (self.wt / "Cargo.toml").write_text("[workspace]\n")
@@ -63,7 +72,7 @@ class DirTargetTest(unittest.TestCase):
 
 class PuntosDeUsoTest(unittest.TestCase):
     def test_gate_alta_y_tests_usan_el_mismo_punto(self):
-        self.assertIn("build_cache.entorno(project)",
+        self.assertIn("build_cache.entorno_para_arbol(project, temporal)",
                       (SCRIPTS / "gate/runner.py").read_text(encoding="utf-8"))
         self.assertIn("build_cache.fijar_en_worktree(directory)",
                       (SCRIPTS / "worktree/delivery.py").read_text(encoding="utf-8"))

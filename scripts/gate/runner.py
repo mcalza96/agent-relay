@@ -868,7 +868,7 @@ def _correr_en_temporal(project: str, tip: str, comando: str | list, preparar=No
         entorno = {k: os.environ[k] for k in ENTORNO_SUITE if k in os.environ}
         # BUILD-COMPARTIDO: el temporal compila contra la caché del repo, no desde cero.
         from core import build_cache
-        entorno.update(build_cache.entorno(project))
+        entorno.update(build_cache.entorno_para_arbol(project, temporal))
         # TMPDIR-AISLADO: el núcleo aísla al hijo; los adapters solo traducen.
         # Las tres variables se fijan en el shell del hijo, no se heredan del
         # allowlist (así ningún control de gestión entra en el entorno).
