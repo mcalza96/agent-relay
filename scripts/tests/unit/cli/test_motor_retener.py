@@ -119,7 +119,7 @@ class MotorRetenerTest(unittest.TestCase):
         from worktree import integrable as integrable  # módulo nuevo: se importa aquí para que la base falle aquí
         self.recibo(retenido="motivo")
         self.suelto.reset_mock()
-        with patch.dict(sys.modules, {"motor": None}):
+        with patch.dict(sys.modules, {"worktree.engine": None}):
             integrable.soltar(self.root, PID)
         self.assertNotIn("retenido", self.leer())
         self.suelto.assert_not_called()
