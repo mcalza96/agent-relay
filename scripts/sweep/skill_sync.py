@@ -65,6 +65,7 @@ _MENSAJE_ATRASADA = "[bloqueo] skill atrasada en %d commits y no se puede avanza
 _MENSAJE_RETENIDA = ("skill retenida en %s: main %s sin veredicto de `mergear`; "
                      "`relay skill_al_dia --forzar` o el próximo `mergear` la instalan")
 _MARCA_BLOQUEO = ".skill-al-dia-bloqueo"
+_MARCA_BINARIO = "relay-bin-head"  # sha del HEAD con que se publicó bin/relay, en el git-dir
 
 
 class NoVerificable(Exception):
@@ -240,6 +241,43 @@ def _instalar(fuente: Path, skill: str) -> Path:
     return destino
 
 
+def _ruta_marca_binario(skill: str) -> Path | None:
+    """La marca vive en el git-dir (como el lock): nunca ensucia `status`."""
+    entrada = Path(skill) / ".git"
+    if entrada.is_dir():
+        return entrada / _MARCA_BINARIO
+    try:  # worktree enlazado: `.git` es un archivo `gitdir: ...`
+        texto = entrada.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    if not texto.startswith("gitdir: "):
+        return None
+    gitdir = Path(texto[len("gitdir: "):])
+    return (gitdir if gitdir.is_absolute() else Path(skill) / gitdir) / _MARCA_BINARIO
+
+
+def _marcar_binario(skill: str, sha: str) -> None:
+    """Anota el HEAD con que se publicó el binario. Best-effort como el lock."""
+    ruta = _ruta_marca_binario(skill)
+    if ruta is None:
+        return
+    try:
+        ruta.write_text(sha, encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _sha_binario(skill: str) -> str | None:
+    """HEAD con que se publicó bin/relay; None si no hay marca (pull manual)."""
+    ruta = _ruta_marca_binario(skill)
+    if ruta is None:
+        return None
+    try:
+        return ruta.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+
+
 def avanzar(git, skill: str, remoto: str, destino: str | None = None,
             compilar=None, instalar=None) -> str:
     """Avanza al ref ya traído (o sha verde, P2) y publica el binario.
@@ -255,6 +293,11 @@ def avanzar(git, skill: str, remoto: str, destino: str | None = None,
         instalar = _instalar
     viejo = git(skill, "rev-parse", "HEAD")
     git(skill, "merge", "--ff-only", destino or remoto)
+    return _publicar(git, skill, viejo, compilar, instalar)
+
+
+def _publicar(git, skill: str, viejo: str, compilar, instalar) -> str:
+    """Compila, publica y marca el binario; revierte a `viejo` si falla."""
     try:
         fuente = compilar(skill)
         if fuente is not None:
@@ -264,7 +307,22 @@ def avanzar(git, skill: str, remoto: str, destino: str | None = None,
     except Exception:
         git(skill, "reset", "--hard", viejo)
         raise
-    return git(skill, "rev-parse", "HEAD")
+    head = git(skill, "rev-parse", "HEAD")
+    _marcar_binario(skill, head)
+    return head
+
+
+def recompilar(git, skill: str, compilar=None, instalar=None) -> str:
+    """Publica el binario del HEAD actual sin merge (salida del pull manual).
+
+    Comparte `_publicar` con `avanzar`: mismo rollback y misma marca, sin abrir
+    una segunda puerta de avance.
+    """
+    if compilar is None:
+        compilar = _compilar
+    if instalar is None:
+        instalar = _instalar
+    return _publicar(git, skill, git(skill, "rev-parse", "HEAD"), compilar, instalar)
 
 
 def md_cambiados(git, skill: str, viejo: str, nuevo: str) -> list:
@@ -551,6 +609,14 @@ def verificar(git=None, skill: str | None = None, enviar=None, buzones=None,
         if salida is not None:
             salida["resultado"] = "al día"
         if foto["atras"] <= 0:
+            # SKILL-BIN-SUCIO: un `pull` manual deja el HEAD nuevo con el
+            # binario del viejo (o sin binario). La marca lo detecta y
+            # recompila aquí, sin segunda puerta ni rechazo.
+            if _sha_binario(skill) != foto["head"]:
+                try:
+                    recompilar(_git, skill)
+                except Exception:
+                    pass  # best-effort: la acción sigue, como el resto de verificar
             return None
         n = foto["atras"]
         if foto["rama"] != RAMA_ESPERADA:

@@ -13,3 +13,5 @@ scripts/inbox/
 /--*
 # RUST-00: artefactos de Cargo, nunca versionados.
 /target/
+# SKILL-BIN-SUCIO: binario publicado en la skill, nunca versionado.
+/bin/
