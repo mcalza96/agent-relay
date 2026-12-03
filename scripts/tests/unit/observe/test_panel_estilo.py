@@ -209,7 +209,7 @@ class EstructuraTest(unittest.TestCase):
         with open(fuente, encoding="utf-8") as f:
             texto = f.read()
         self.assertNotIn("\\x1b[3", texto)
-        self.assertIn("import estilo", texto)
+        self.assertIn("import observe.style as estilo", texto)
 
     def test_los_colores_viven_solo_en_estilo(self):
         fuente = os.path.join(HERE, "..", "observe/style.py")

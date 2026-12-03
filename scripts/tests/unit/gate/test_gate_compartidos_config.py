@@ -16,11 +16,8 @@ HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parents[2]
 
 COMPARTIDOS_DE_AGENT_RELAY = {
-    "scripts/cli/dev_worktree.py",
     "scripts/tests/__init__.py",
     "scripts/tests/integracion.py",
-    "scripts/verificar-commit.sh",
-    ".scrum.toml",
 }
 
 

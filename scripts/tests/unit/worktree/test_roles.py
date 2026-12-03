@@ -9,6 +9,7 @@ import tomllib
 import unittest
 
 import core.roles as roles
+from core import config as gestion
 from core import receipt_contract as contrato
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
@@ -20,7 +21,7 @@ class RolesTest(unittest.TestCase):
         self.config = self.base / ".agent-relay" / "proyecto.toml"  # config única
         self.proyecto = self.config
         self.config.parent.mkdir()
-        getattr(contrato, "_RESERVA_AVISADA", set()).clear()  # aviso virgen
+        getattr(gestion, "_RESERVA_AVISADA", set()).clear()  # aviso virgen
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -55,18 +56,21 @@ class RolesTest(unittest.TestCase):
         self.assertEqual(err.getvalue(), "")
 
     def test_solo_scrum_toml_se_lee_con_aviso(self):
-        config_local(self.base).write_text(
-            'merge_autoriza = ["po"]\n[roles.po]\nbuzon = "reserva"\n')
+        # Legacy sin config única: el aviso nombra `.scrum.toml`, la fuente de [roles].
+        (self.base / ".scrum.toml").write_text(
+            'merge_autoriza = ["po"]\n[roles.po]\nbuzon = "reserva"\n',
+            encoding="utf-8")
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             self.assertEqual(roles.po(str(self.base)), "reserva")
-        self.assertIn("config.toml", err.getvalue())  # fuente de [roles]
-        getattr(contrato, "_RESERVA_AVISADA", set()).clear()  # 2a lectura: otro proceso
+        self.assertIn(".scrum.toml", err.getvalue())
+        getattr(gestion, "_RESERVA_AVISADA", set()).clear()  # 2a lectura: otro proceso
+        self.escribir('merge_autoriza = ["po"]\n[roles.po]\nbuzon = "desde-config"\n')
         err2 = io.StringIO()
         with contextlib.redirect_stderr(err2):
             cfg = roles.config(str(self.base))
         self.assertEqual(cfg["datos"]["merge_autoriza"], ["po"])
-        self.assertIn("proyecto.toml", err2.getvalue())  # candado 4
+        self.assertEqual(err2.getvalue(), "")  # con config única, el legacy calló
 
     def test_accion_desconocida_falla_la_validacion(self):
         self.escribir('[roles.po]\nacciones = ["aprobar:po", "hacer-cafe"]\n')

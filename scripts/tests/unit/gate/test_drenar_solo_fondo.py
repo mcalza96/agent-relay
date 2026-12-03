@@ -26,7 +26,7 @@ import core.thresholds as umbrales  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 DEV_ARGV = [str(SCRIPTS / "gate/queue.py"), "avanzar", "<gestion>"]
-FONDO_ARGV = [str(SCRIPTS / "sweep/sweep.py"), "--fondo"]
+FONDO_ARGV = [str(SCRIPTS / "relay.py"), "barrido", "--fondo"]
 
 
 class DrenarSoloFondoBase(unittest.TestCase):

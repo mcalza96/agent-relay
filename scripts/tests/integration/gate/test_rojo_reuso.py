@@ -266,7 +266,7 @@ class RojoCandadoHuerfanoTest(unittest.TestCase):
 class RojoConcurrenteTest(unittest.TestCase):
     """Candado 4: dos registros concurrentes del mismo head corren el rojo una sola vez."""
 
-    DRIVER = ("import sys; from dw import gate as dw_gate; "
+    DRIVER = ("import sys; from gate import runner as dw_gate; "
               "r = dw_gate._rojo_sin_fix(sys.argv[1], sys.argv[2], sys.argv[3], "
               "ticket='T', pr=7); print('DETECTA' if r is None else r)")
 

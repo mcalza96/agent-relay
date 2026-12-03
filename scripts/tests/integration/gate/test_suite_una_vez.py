@@ -36,7 +36,7 @@ def _paquete_de_juguete(destino: Path) -> Path:
     paquete.mkdir()
     Path(paquete, "__init__.py").write_text(
         "import os, sys\n"
-        "import gate_cola\n"
+        "from gate import queue as gate_cola\n"
         "modo, _ = gate_cola.reclamar_turno_con_salida(sys.argv)\n"
         "if os.environ.get('SUITE_MODO_FILE'):\n"
         "    open(os.environ['SUITE_MODO_FILE'], 'w').write(modo or '')\n")
@@ -95,7 +95,7 @@ class SuiteUnaVezTest(unittest.TestCase):
 
 class SuiteManualRechazadaTest(unittest.TestCase):
     def _correr_paquete(self, paquete: Path, *, marca=False, modo_file=None):
-        raiz = Path(core.paths.ruta_vieja("gate_cola")).resolve().parents[1]
+        raiz = Path(core.paths.REPO)
         entorno = {k: v for k, v in os.environ.items()
                    if k != gate_cola.TURNO_HIJO_ENV}
         previo = entorno.get("PYTHONPATH", "")
@@ -134,7 +134,7 @@ class SuiteManualRechazadaTest(unittest.TestCase):
     @lento("lanza unittest discover en un hijo sin red: comprueba el rechazo de la suite completa")
     @integracion
     def test_discover_sin_marca_sale_distinto_de_cero_con_mensaje(self):
-        raiz = Path(core.paths.ruta_vieja("gate_cola")).resolve().parents[1]
+        raiz = Path(core.paths.REPO)
         entorno = {k: v for k, v in os.environ.items()
                    if k != gate_cola.TURNO_HIJO_ENV}
         proc = discover_en_hijo(raiz, entorno)

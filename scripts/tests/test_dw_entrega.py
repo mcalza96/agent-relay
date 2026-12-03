@@ -146,7 +146,10 @@ class DevWorktreeEntregaTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Te
         e = self.launch(); base = self.commit(e)
         dw_entrega.deliver(str(self.root), e['id'], base, e['directory'])
         self.register_pr(e, base)
-        head = self._corregir_en_rama(e, "scripts/cli/dev_worktree.py", 'X = 2\n')
+        compartido = Path(e['directory']) / 'scripts/verificar-commit.sh'
+        head = self._corregir_en_rama(
+            e, 'scripts/verificar-commit.sh',
+            compartido.read_text(encoding='utf-8') + '# compartido tocado\n')
         with patch.object(dw_gate, '_gate_incremental',
                           side_effect=AssertionError('compartidos: suite completa')) as inc:
             self.register_pr(e, head)

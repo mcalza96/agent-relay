@@ -262,8 +262,8 @@ class ConsumidorTest(Base):
         self.assertIn("negado: código de worktree de dev", self.log_consumidor())
 
         base = Path(self.tmp.name) / "casa"
-        instantanea = base / "skill" / "abc123456789" / "scripts/cli/relay.py"
-        instalada = Path(self.tmp.name) / "skills" / "scrum-kanban-agents" / "scripts/cli/relay.py"
+        instantanea = base / "skill" / "abc123456789" / "scripts/relay.py"
+        instalada = Path(self.tmp.name) / "skills" / "scrum-kanban-agents" / "scripts/relay.py"
         for archivo in (instantanea, instalada):
             archivo.parent.mkdir(parents=True, exist_ok=True)
             archivo.write_text("", encoding="utf-8")
