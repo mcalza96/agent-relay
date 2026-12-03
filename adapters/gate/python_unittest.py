@@ -180,6 +180,8 @@ def _correr(argv: list, suite=None) -> int:
     import unittest
     sys.path.insert(0, os.getcwd())  # igual que `python3 -m unittest`: el cwd es raíz de imports
     resto = args.resto[1:] if args.resto and args.resto[0] == "--" else args.resto
+    if suite is None:
+        _asegurar_binario(resto)
     workers = _resolver_workers(args.workers)
     if workers > 1 and suite is None:
         # Los módulos (no los casos del proceso padre) se reparten en intérpretes
@@ -221,6 +223,33 @@ def _resolver_workers(valor: str) -> int:
             or os.environ.get("DW_PARALELO_ACTIVO") == "1"):
         return 1
     return max(1, numero)
+
+
+def _directorio_tests(resto: list) -> str:
+    """Directorio del paquete de tests, antes de repartir workers."""
+    args = [a for a in resto if a not in ("-q", "-v", "-f")]
+    if args and args[0] == "discover":
+        for i, a in enumerate(args):
+            if a == "-s" and i + 1 < len(args):
+                return args[i + 1]
+        return "."
+    rutas = [a for a in args if a.endswith(".py")]
+    return os.path.dirname(rutas[0]) or "." if rutas else ""
+
+
+def _asegurar_binario(resto: list) -> None:
+    """Paso explícito del gate: compila `relay` una vez por árbol, sin workers.
+
+    Se invoca como script, no se importa: el `__init__` del paquete reclama el
+    turno de la suite y los árboles de muestra de los tests del adapter no
+    traen el helper (no compilan nada). El helper usa `build_cache.entorno`
+    y un flock: si el binario ya está en el árbol, no hace nada.
+    """
+    directorio = _directorio_tests(resto)
+    helper = os.path.join(directorio, "binario_relay.py") if directorio else ""
+    if helper and os.path.isfile(helper):
+        subprocess.run([sys.executable, helper], cwd=os.getcwd(),
+                       check=True, timeout=1200)
 
 
 def _correr_paralelo(resto: list, junit: str, n: int) -> int:
