@@ -447,6 +447,19 @@ def _dependencias_de(texto: str) -> set:
     return deps
 
 
+def _alcanza_de(deps, grafo, objetivo):
+    """Punto fijo: desde las dependencias de un módulo hasta `objetivo` (stems)."""
+    vistos, pila = set(), list(deps)
+    while pila:
+        actual = pila.pop()
+        if actual in objetivo:
+            return True
+        if actual not in vistos:
+            vistos.add(actual)
+            pila.extend(grafo.get(actual, ()))
+    return False
+
+
 _CANDADO_GLOBAL_RE = re.compile(r"^CANDADO_GLOBAL\s*=\s*True\b", re.MULTILINE)
 
 
@@ -510,6 +523,9 @@ def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tupl
     if falta := next((r for r in siempre if r not in pys), None):
         return None, f"gate_siempre: ruta inexistente {falta}"
     importa = {ruta: _dependencias_de(texto) for ruta, texto in blobs.items()}
+    grafo = {}
+    for ruta, imps in importa.items():
+        grafo.setdefault(Path(ruta).stem, set()).update(imps)
     globales = _stems_globales(project, head, blobs=blobs, pys=pys)
     prefijo = "" if dirdesc in (".", "./") else dirdesc.rstrip("/") + "/"
 
@@ -525,6 +541,13 @@ def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tupl
              if r.startswith(prefijo) and Path(r).name.startswith("test")}
     nombres = {r: _nombre_test(r, prefijo) for r in tests}
     elegidos = {nombre for r, nombre in nombres.items() if nombre in alcanzados}
+    # SELECTOR-TRANSITIVO: SELECCION-LEE-FUENTES descartó cerrar su grafo de
+    # rutas; aquí el hueco son imports/subprocess a través de un intermediario.
+    elegidos |= {n for r, n in nombres.items() if _alcanza_de(importa[r], grafo, anclas)}
+    if any(c.startswith("crates/") for c in cambiados):
+        # RUST-22: un diff Rust rompe tests Python por `rust_puente.llamar`.
+        elegidos |= {n for r, n in nombres.items()
+                     if _alcanza_de(importa[r], grafo, {"rust_puente"})}
     # GATE-SELECTOR-SUBCARPETA: un test bajo subcarpeta no está en `alcanzados`
     # (su nombre punteado no es su stem), así que se siembra por su nombre
     # punteado. Un cambio de producción no agrega nada aquí: el resto de la
