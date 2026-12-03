@@ -1,18 +1,24 @@
 """Puente Python→Rust: pide un subcomando al binario `relay` (RUST-00)."""
 from __future__ import annotations
 import json
-import os
 import subprocess
 from pathlib import Path
+
+from core import installation
 
 
 def _binario() -> Path | None:
     """El `relay` compilado junto al repo o en la skill instalada."""
     repo = Path(__file__).resolve().parent.parent.parent
     candidatos = [repo / "target" / "release" / "relay"]
-    skill = os.environ.get("SCRUM_SKILL", "").strip()
-    if skill:
-        candidatos.append(Path(skill).expanduser() / "bin" / "relay")
+    try:
+        # La misma vía que el resto del repo: SCRUM_SKILL es override, no único camino.
+        skill = Path(installation.skill_dir()).expanduser()
+    except Exception:
+        skill = None
+    if skill is not None:
+        candidatos += [skill / "bin" / "relay",
+                       skill / "target" / "release" / "relay"]
     return next((c for c in candidatos if c.is_file()), None)
 
 
