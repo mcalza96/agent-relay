@@ -7,6 +7,7 @@ acción) en vez de caer con `ModuleNotFoundError: No module named core`.
 from __future__ import annotations
 
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -24,6 +25,7 @@ from worktree_fixture import lento  # noqa: E402
 
 import messaging.mailbox as inbox  # noqa: E402
 from core import receipt_contract as _contrato  # noqa: E402
+from core.paths import script  # noqa: E402 -- el comando se corre donde vive su fuente hoy
 from worktree import lines as dw_lineas  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
 from worktree import register as dw_registro  # noqa: E402
@@ -40,8 +42,13 @@ class ComandoHerramientaTest(unittest.TestCase):
         self.assertEqual(argv[1], _contrato.HERRAMIENTA)
         self.assertNotIn(str(Path(dw_nucleo.__file__).resolve()), comando)
         self.assertNotIn("__file__", comando)
-        resultado = subprocess.run([*argv, "--help"], cwd=str(SCRIPTS),
-                                   capture_output=True, text=True, timeout=60)
+        # El `--help` corre en la carpeta de la fuente; el PYTHONPATH relativo
+        # de la suite ya no alcanza `core` desde ahí, así que se absolutiza.
+        entorno = dict(os.environ)
+        entorno["PYTHONPATH"] = os.pathsep.join(
+            [str(SCRIPTS), entorno.get("PYTHONPATH", "")]).strip(os.pathsep)
+        resultado = subprocess.run([*argv, "--help"], cwd=str(script("dev_worktree").parent),
+                                   env=entorno, capture_output=True, text=True, timeout=60)
         self.assertEqual(resultado.returncode, 0, resultado.stdout + resultado.stderr)
         self.assertIn("usage:", resultado.stdout)
         self.assertNotIn("ModuleNotFoundError", resultado.stderr)

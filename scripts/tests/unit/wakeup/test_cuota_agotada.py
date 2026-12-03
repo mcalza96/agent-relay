@@ -18,6 +18,8 @@ HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 import wakeup.wake as despertar  # noqa: E402
 import harness as puerto  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
+import messaging.to_owner as al_dueno  # noqa: E402 -- destinos del aviso desde la config
+import core.roles as roles  # noqa: E402 -- el PO se resuelve al avisar, no al importar
 import wakeup.sessions as pm_sessions  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
@@ -122,7 +124,8 @@ class CuotaAgotadaTest(unittest.TestCase):
         self.assertFalse(segundo)  # dos turnos fallidos, una sola marca y aviso
         # ASISTENTE-DUENO: el aviso va al asistente (default `claude`) y al PO
         self.assertEqual(len(enviados), 2)
-        self.assertEqual({to for to, _, _ in enviados}, {"claude", "PO"})
+        self.assertEqual({to for to, _, _ in enviados},
+                         {al_dueno.asistente(self.root), roles.po()})
         self.assertEqual(len({texto for _, _, texto in enviados}), 1)
         self.assertIn("[aviso] cuota de codex agotada", enviados[0][2])
         self.assertIn("1 devs murieron sin entregar: sid-1", enviados[0][2])
@@ -198,7 +201,8 @@ class CuotaAgotadaTest(unittest.TestCase):
     # -- candado 5 -------------------------------------------------------
     def test_texto_de_proveedor_solo_en_el_adapter(self):
         nucleo = Path(HERE).parent
-        for nombre in ("harness.py", "umbrales.py", script("wake_nucleo"), script("lanzar")):
+        for nombre in (script("harness"), script("umbrales"),
+                       script("wake_nucleo"), script("lanzar")):
             texto = (nucleo / nombre).read_text(encoding="utf-8").lower()
             self.assertNotIn("usage limit", texto, nombre)
         self.assertIn("usage limit", (nucleo / ".." / "adapters" / "codex" /

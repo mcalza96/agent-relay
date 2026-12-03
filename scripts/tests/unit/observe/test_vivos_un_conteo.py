@@ -97,8 +97,8 @@ class EstructuraTest(unittest.TestCase):
     def test_fuera_del_nucleo_naide_combina_log_y_claims_para_contar(self):
         # `inbox.lanzar` mira claims y log para deduplicar un TICKET, no para
         # contar devs: no es el conteo del cupo y queda fuera de este candado.
-        for nombre in ("board/launchable.py", "lanzar.py", "observe/pulse.py", "launcher/load.py",
-                       str(script("barrido"))):
+        for nombre in (script("lanzables"), script("lanzar"), script("pulso"), script("carga"),
+                       script("barrido")):
             texto = (RAIZ / "scripts" / nombre).read_text(encoding="utf-8")
             lineas = texto.splitlines()
             for nodo in ast.walk(ast.parse(texto)):
@@ -110,8 +110,8 @@ class EstructuraTest(unittest.TestCase):
                     f"{nombre}:{nodo.name} cuenta combinando log y claims")
 
     def test_las_dos_copias_del_conteo_ya_no_existen(self):
-        for nombre, funcion in (("lanzables.py", "_activos"),
-                                ("lanzar.py", "_active_counts")):
+        for nombre, funcion in ((script("lanzables"), "_activos"),
+                                (script("lanzar"), "_active_counts")):
             arbol = ast.parse((RAIZ / "scripts" / nombre).read_text(encoding="utf-8"))
             definidas = {n.name for n in ast.walk(arbol)
                          if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}

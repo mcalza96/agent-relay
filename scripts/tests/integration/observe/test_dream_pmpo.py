@@ -15,7 +15,7 @@ import unittest
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RAIZ = os.path.join(HERE, "..", "..")
 import messaging.mailbox as inbox_mod  # noqa: E402
-from core.paths import ruta_vieja  # noqa: E402
+from core.paths import script  # noqa: E402 -- entrada única: la fuente ya no está en la raíz
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
@@ -90,7 +90,7 @@ class Base(unittest.TestCase):
 class CliTest(Base):
     def _cli(self, *args):
         return subprocess.run(
-            [sys.executable, str(ruta_vieja("dream")),
+            [sys.executable, *script("dream"),
              *args], capture_output=True, text=True, cwd=RAIZ, timeout=60)
 
     def test_cli_pmpo_ok(self):
