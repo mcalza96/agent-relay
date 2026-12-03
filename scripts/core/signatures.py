@@ -121,7 +121,7 @@ _INTERPRETES = {"python3", "python", "node", "deno", "bun", "bash", "sh"}
 REGLAS_GUARD = frozenset({
     "escritura-principal", "subagente-rol", "servidor-duplicado",
     "tope-servidores", "segundo-plano", "sleep-loop", "sleep-umbral",
-    "espera-vacia", "launchctl-barrido", "pkill-bloqueado",
+    "espera-vacia", "launchctl-barrido", "copia-repo", "pkill-bloqueado",
     "kill-lsof-bloqueado",
     "kill-protegido", "kill-ajeno", "git-stash", "git-checkout",
     "git-reset-hard", "git-clean", "git-add-todo", "git-commit-todo",
