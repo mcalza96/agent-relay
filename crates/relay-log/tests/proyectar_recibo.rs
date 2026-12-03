@@ -8,6 +8,7 @@ use std::fmt::Debug;
 use tempfile::tempdir;
 
 const ID: &str = "RUST22-PARIDAD--PM-test--001";
+const ID_CIERRE: &str = "RUST22-PARIDAD-CIERRE--PM-test--001";
 const COMMIT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 /// Tests sin `unwrap`/`expect`: el lint del workspace los prohíbe hasta aquí.
@@ -34,15 +35,33 @@ fn proyecto(
     commit: &str,
     origen: &str,
 ) -> (tempfile::TempDir, std::path::PathBuf, rusqlite::Connection) {
+    proyecto_datos(datos(status, commit), ID, origen)
+}
+
+fn proyecto_datos(
+    carga: Value,
+    id_texto: &str,
+    origen: &str,
+) -> (tempfile::TempDir, std::path::PathBuf, rusqlite::Connection) {
     let temporal = valor(tempdir());
     let raiz = temporal.path().to_path_buf();
     let mut base = valor(conectar(&ruta_db(&raiz)));
-    let id = valor(PedidoId::nuevo(ID));
+    let id = valor(PedidoId::nuevo(id_texto));
+    let mut carga = carga;
+    // El puente siempre pasa `_ruta`: sin él, un descarte elegiría `.json.discarded`
+    // y no el `.delivery` que Python dejó. La fixture replica ese contrato.
+    if carga.get("_ruta").is_none() {
+        let ruta = raiz.join(".lanzar").join(format!("{id_texto}.delivery"));
+        opcion(carga.as_object_mut()).insert(
+            "_ruta".to_string(),
+            Value::String(ruta.to_string_lossy().to_string()),
+        );
+    }
     valor(proyectar_recibo(
         &mut base,
         &raiz,
         &id,
-        &datos(status, commit),
+        &carga,
         "2026-12-03T00:00:00Z",
         "dev-test",
         origen,
@@ -50,24 +69,109 @@ fn proyecto(
     (temporal, raiz, base)
 }
 
-/// Snapshot capturado sobre `worktree.transition.transicionar` antes del corte:
-/// salida real de la fixture con `status=delivered` y `commit=aaaa...`.
-#[test]
-fn proyeccion_igual_a_la_fixture_de_python() {
-    let (_temporal, raiz, _base) = proyecto("delivered", COMMIT, "paridad-py-1");
-    let ruta = raiz.join(".lanzar").join(format!("{ID}.delivery"));
+/// Recibo escrito, ordenado como en la fixture de Python (`json.dumps(..., sort_keys=True)`).
+fn escrito_ordenado(raiz: &std::path::Path, id: &str) -> String {
+    let ruta = raiz.join(".lanzar").join(format!("{id}.delivery"));
     let escrito: Value = valor(serde_json::from_str(&valor(std::fs::read_to_string(&ruta))));
     let mut ordenado = BTreeMap::new();
     for (clave, valor) in opcion(escrito.as_object()) {
         ordenado.insert(clave.clone(), valor.clone());
     }
-    let texto = valor(serde_json::to_string_pretty(&ordenado)) + "\n";
+    valor(serde_json::to_string_pretty(&ordenado)) + "\n"
+}
+
+/// Snapshot capturado sobre `worktree.transition.transicionar` antes del corte:
+/// salida real de la fixture con `status=delivered` y `commit=aaaa...`.
+#[test]
+fn proyeccion_igual_a_la_fixture_de_python() {
+    let (_temporal, raiz, _base) = proyecto("delivered", COMMIT, "paridad-py-1");
+    let texto = escrito_ordenado(&raiz, ID);
     insta::assert_snapshot!(texto, @r###"
     {
       "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "id": "RUST22-PARIDAD--PM-test--001",
       "por": "dev-test",
       "status": "delivered"
+    }
+    "###);
+}
+
+/// Cierre desde `delivered` con PR: snapshot capturado de Python (base
+/// `98fe92b4`, `close.close` → `verified` → `closed`) antes de tocar el proyector.
+#[test]
+fn cierre_desde_delivered_con_pr_igual_a_python() {
+    let datos = json!({
+        "id": ID_CIERRE, "ticket": "SIM", "branch": "dev/SIM",
+        "base": "d".repeat(40), "project": "/tmp/app", "gestion": "/tmp/gestion",
+        "directory": "/tmp/wt", "session": "ses-SIM",
+        "status": "closed", "commit": COMMIT, "pr": 1, "pr_repo": "owner/app",
+        "pr_branch": "dev/SIM", "pr_head": "b".repeat(40), "por": "dev-test",
+        "verified": "b".repeat(40),
+        "cerrado-por": format!("integracion-en-main {}", "b".repeat(40)),
+        "despliegue": {"estado": "sin_estado"},
+    });
+    let (_temporal, raiz, _base) = proyecto_datos(datos, ID_CIERRE, "paridad-cierre-py");
+    let texto = escrito_ordenado(&raiz, ID_CIERRE);
+    insta::assert_snapshot!(texto, @r###"
+    {
+      "base": "dddddddddddddddddddddddddddddddddddddddd",
+      "branch": "dev/SIM",
+      "cerrado-por": "integracion-en-main bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "despliegue": {
+        "estado": "sin_estado"
+      },
+      "directory": "/tmp/wt",
+      "gestion": "/tmp/gestion",
+      "id": "RUST22-PARIDAD-CIERRE--PM-test--001",
+      "por": "dev-test",
+      "pr": 1,
+      "pr_branch": "dev/SIM",
+      "pr_head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "pr_repo": "owner/app",
+      "project": "/tmp/app",
+      "session": "ses-SIM",
+      "status": "closed",
+      "ticket": "SIM",
+      "verified": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+    "###);
+}
+
+/// Descarte con motivo: snapshot capturado de Python sobre la misma base,
+/// antes de tocar el proyector. `motivo` viaja intacto al recibo proyectado.
+#[test]
+fn descarte_con_motivo_igual_a_python() {
+    let datos = json!({
+        "id": ID_CIERRE, "ticket": "SIM", "branch": "dev/SIM",
+        "base": "d".repeat(40), "project": "/tmp/app", "gestion": "/tmp/gestion",
+        "directory": "/tmp/wt", "session": "ses-SIM",
+        "status": "descartado", "commit": COMMIT, "pr": 1, "pr_repo": "owner/app",
+        "pr_branch": "dev/SIM", "pr_head": "b".repeat(40), "por": "dev-test",
+        "motivo": "PR #1 cerrada sin merge",
+        "fecha": "2026-12-03T00:00:00+00:00",
+    });
+    let (_temporal, raiz, _base) = proyecto_datos(datos, ID_CIERRE, "paridad-descarte-py");
+    let texto = escrito_ordenado(&raiz, ID_CIERRE);
+    insta::assert_snapshot!(texto, @r###"
+    {
+      "base": "dddddddddddddddddddddddddddddddddddddddd",
+      "branch": "dev/SIM",
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "directory": "/tmp/wt",
+      "fecha": "2026-12-03T00:00:00+00:00",
+      "gestion": "/tmp/gestion",
+      "id": "RUST22-PARIDAD-CIERRE--PM-test--001",
+      "motivo": "PR #1 cerrada sin merge",
+      "por": "dev-test",
+      "pr": 1,
+      "pr_branch": "dev/SIM",
+      "pr_head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "pr_repo": "owner/app",
+      "project": "/tmp/app",
+      "session": "ses-SIM",
+      "status": "descartado",
+      "ticket": "SIM"
     }
     "###);
 }

@@ -167,6 +167,10 @@ pub fn proyectar_recibo(
     // La vista de compatibilidad conserva el `status` que el puente recibió:
     // los lectores Python distinguen `en_gate`/`delivered` y `excepcion` de
     // sus equivalentes tipados; la tabla solo decide el sufijo y el evento.
+    // R4: el cierre desde `delivered` con PR (con `verified` y `cerrado-por`)
+    // y el descarte con `motivo` llegan ya resueltos desde Python; el
+    // proyector no los reinterpreta y conserva esas claves tal cual (paridad
+    // `insta` en los tests del crate).
     let status = datos
         .get("status")
         .and_then(Value::as_str)
