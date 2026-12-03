@@ -170,10 +170,10 @@ def _avisar_cumplidas(root: str, fila: dict, enviar=None) -> bool:
         enviar(root, avisar.removeprefix("avisar:"), "lanzador",
                f"[encargo] {fila['ticket']}: hitos cumplidos ({', '.join(cumplidas)})")
         marcas.update(claves)
-        os.makedirs(os.path.dirname(ruta), exist_ok=True)
-        with open(ruta + ".tmp", "w", encoding="utf-8") as f:
+        inbox.crear_dir_estado(os.path.dirname(ruta))
+        with inbox.abrir_estado(ruta + ".tmp", "w", encoding="utf-8") as f:
             json.dump({c: True for c in sorted(marcas)}, f)
-        os.replace(ruta + ".tmp", ruta)
+        inbox.mover_estado(ruta + ".tmp", ruta)
     return True
 
 

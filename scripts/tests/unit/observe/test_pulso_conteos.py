@@ -46,7 +46,8 @@ PRODUCTORES = {
     ("wakes", None): (script("despertar_nucleo"), "registrar", "ruta_log(root)"),
     ("ticks", None): (script("lanzar"), "_tick_skip", "TICK_LOG"),
 }
-ESCRITURA = ("_registrar_gate", "_append_atomico", "open", "gate")
+ESCRITURA = ("_registrar_gate", "_append_atomico", "open", "gate",
+             "abrir_estado", "crear_dir_estado")
 
 
 class Base(unittest.TestCase):

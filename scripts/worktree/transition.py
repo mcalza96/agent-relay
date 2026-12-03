@@ -145,3 +145,31 @@ def escribir_estado(path, datos: dict) -> dict:
 
     inbox.write_request(str(path), datos)
     return datos
+
+
+# RUST-21B: las cuatro primitivas con las que se escribía la cola fuera
+# de este módulo viven aquí. Son envoltorios de una línea: misma llamada y mismo
+# efecto que tenían los módulos, para que el corte del escritor (RUST-22) cambie
+# un solo punto. `escribir_estado` sigue siendo la entrada de los no-recibos.
+def abrir_estado(path, modo="r", **kwargs):
+    """Abre un archivo de la cola; devuelve el mismo manager que `open`."""
+    return open(path, modo, **kwargs)
+
+
+def crear_dir_estado(path):
+    """Crea el directorio de la cola; idéntico a los `makedirs(..., exist_ok=True)`."""
+    os.makedirs(path, exist_ok=True)
+
+
+def mover_estado(origen, destino, *, atomico=True):
+    """Mueve una entrada de la cola: `os.replace` o `os.rename`, según el llamador."""
+    (os.replace if atomico else os.rename)(origen, destino)
+
+
+def borrar_estado(path, *, falta_ok=False):
+    """Borra una entrada de la cola; `falta_ok` reproduce el `except` del llamador."""
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        if not falta_ok:
+            raise
