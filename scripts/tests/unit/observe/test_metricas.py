@@ -6,6 +6,7 @@ usa red, subscriptions ni procesos largos (solo git local en un tmpdir).
 import io
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -130,14 +131,49 @@ class Escenario:
         return next(m for m in self.informe(dias, ahora).medidas
                     if m.nombre.startswith(nombre))
 
+    @classmethod
+    def copia(cls, tmp, gh_salida="[]"):
+        """Escenario sobre un árbol ya construido (copia de la plantilla de
+        la clase): no lanza ningún proceso git, solo cablea las rutas."""
+        yo = cls.__new__(cls)
+        yo.raiz = Path(tmp)
+        yo.gestion = yo.raiz / "gestion"
+        yo.repo = yo.raiz / "repo"
+        yo.skill = yo.raiz / "skill"
+        yo.gh_salida = gh_salida
+        yo.comandos = []
+        return yo
+
+
+def copiar_arbol(origen, destino):
+    """Copia aislada del árbol del escenario, sin procesos (los commits de
+    una copia nunca aparecen en otra: cada copia tiene su propio `.git`)."""
+    for hijo in Path(origen).iterdir():
+        meta = Path(destino) / hijo.name
+        if hijo.is_dir():
+            shutil.copytree(hijo, meta, symlinks=True)
+        else:
+            shutil.copy2(hijo, meta)
+
 
 @lento('git temporal real con recibos; gh se simula, sin red ni subprocesos largos')
 @integracion  # git temporal real; gh se simula en el runner inyectado
 class MetricasTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Un solo escenario construido con git; cada test copia su árbol.
+        cls._base_tmp = tempfile.TemporaryDirectory()
+        cls._base = Escenario(cls._base_tmp.name)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._base_tmp.cleanup()
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.x = Escenario(self.tmp.name)
+        copiar_arbol(self._base_tmp.name, self.tmp.name)
+        self.x = Escenario.copia(self.tmp.name)
 
     # 1 — lead time -------------------------------------------------------
     def test_m1_lead_time_con_tramos(self):
@@ -308,7 +344,8 @@ class MetricasTest(unittest.TestCase):
     def test_sin_fuentes_no_estima(self):
         temporal = tempfile.TemporaryDirectory()
         self.addCleanup(temporal.cleanup)
-        vacio = Escenario(temporal.name, gh_salida="")
+        copiar_arbol(self._base_tmp.name, temporal.name)
+        vacio = Escenario.copia(temporal.name, gh_salida="")
         informe = vacio.informe()
         for m in informe.medidas:
             if m.nombre.startswith("5b"):

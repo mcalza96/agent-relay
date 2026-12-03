@@ -39,11 +39,32 @@ def commit(repo, files, msg):
     return repo_fixture.ejecutar(repo, "rev-parse", "HEAD")
 
 
+_PLANTILLA = None
+
+
+def plantilla():
+    """Plantilla perezosa del proceso: init + commit base en el primer uso.
+
+    `setUpClass` corre fuera de un test y el vigilante de unitarios sigue
+    apuntando al test que la carga (SinTemporalesTest): un `git init` ahí cae
+    como proceso real de unitario. Construida dentro de un método de esta
+    clase —marcada @integracion— el proceso queda en el test que lo permite.
+    """
+    global _PLANTILLA
+    if _PLANTILLA is None or not os.path.isdir(_PLANTILLA[0]):
+        repo = tempfile.mkdtemp()
+        repo_fixture.ejecutar(repo, "init", "-q", "-b", "main")
+        base = commit(repo, {"lib/a.test.ts": TEST}, "base")
+        _PLANTILLA = (repo, base)
+    return _PLANTILLA
+
+
 def repo_nuevo(test):
+    """Copia aislada de la plantilla perezosa: sin `git init` por test."""
     repo = tempfile.mkdtemp()
     test.addCleanup(shutil.rmtree, repo, True)
-    repo_fixture.ejecutar(repo, "init", "-q", "-b", "main")
-    base = commit(repo, {"lib/a.test.ts": TEST}, "base")
+    origen, base = plantilla()
+    repo_fixture.copiar(origen, repo)
     return repo, base
 
 
@@ -55,6 +76,13 @@ def fija_origin_main(repo, sha):
 @lento('repo git temporal: candados contra el merge-base de origin/main')
 @salta_en_rapido
 class CandadosBasePrTest(unittest.TestCase):
+    @classmethod
+    def tearDownClass(cls):
+        global _PLANTILLA
+        if _PLANTILLA is not None:
+            shutil.rmtree(_PLANTILLA[0], True)
+            _PLANTILLA = None
+
     def test_diagnostico_base_vieja_lista_lo_que_trajo_la_sincronizacion(self):
         # G = base del gate registrado antes de sincronizar; main1 reescribe
         # una aserción y el PR sincronizado la fusiona sin tocar ese test.
