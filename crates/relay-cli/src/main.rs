@@ -12,8 +12,12 @@ mod config;
 mod enrutador;
 #[path = "cmd/log.rs"]
 mod log;
+#[path = "cmd/log_verificar.rs"]
+mod log_verificar;
 #[path = "cmd/pedido.rs"]
 mod pedido;
+#[path = "cmd/pedido_plano.rs"]
+mod pedido_plano;
 
 fn cli() -> Command {
     let mut toplevel = Command::new("relay")
@@ -22,7 +26,7 @@ fn cli() -> Command {
         .arg_required_else_help(true);
     toplevel = toplevel.subcommand(
         Command::new("log")
-            .about("registro de eventos (nativo, RUST-21): importar [--seco]")
+            .about("registro de eventos (nativo): importar [--seco] | verificar")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -92,6 +96,10 @@ fn main() {
     // RUST-20: `pedido transicionar|ver` es nativo; otro `pedido ...` es mal uso.
     if subcomando == "pedido" {
         let args = resto(&cotejo, subcomando);
+        // RUST-22: `--payload-json` activa el modo puente (misma firma).
+        if args.iter().any(|a| a == "--payload-json") {
+            std::process::exit(pedido_plano::transicionar(&args));
+        }
         match args.first().map(String::as_str) {
             Some("transicionar") => std::process::exit(pedido::transicionar(&args[1..])),
             Some("ver") => std::process::exit(pedido::ver(&args[1..])),

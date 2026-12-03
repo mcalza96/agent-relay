@@ -17,11 +17,15 @@ pub mod importar;
 pub mod importar_chain;
 pub mod importar_gate;
 pub mod proyeccion;
+pub mod proyectar_recibo;
 pub mod registrar;
 
 pub use esquema::{conectar, ruta_db};
 pub use importar::{importar, importar_seco, Informe, SinMapear};
 pub use proyeccion::{guardar, leer, sembrar};
+pub use proyectar_recibo::{
+    proyectar_recibo, verificar, Informe as InformeVerificacion, TIPO_ESCRITURA,
+};
 pub use registrar::{registrar, registrar_latido};
 
 /// Tipo reservado al latido del check (M-26/M-95, BUGS.md).

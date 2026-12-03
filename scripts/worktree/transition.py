@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-"""Único punto que escribe las transiciones de un pedido (recibo `.delivery`).
+"""Puente a `relay pedido transicionar`: el registro es el único escritor.
 
+Mantiene la firma pública de RUST-21B. Con binario `relay`, los recibos los
+proyecta `relay-log` (escritura atómica y evento `recibo.escrito`); sin él,
+los tests siguen usando el viejo camino de `write_request` sobre fixtures.
 Un `transicionar` toma `launch_lock` UNA vez, relee el recibo, valida `de → a`
 contra `TABLA`, aplica los datos y suelta el candado. Todo lo largo (gate, push,
 `gh`, retiro de worktrees) corre afuera, así que el candado nunca se anida y
@@ -21,9 +24,44 @@ import json
 import os
 import threading
 
+from core import rust_puente
 from worktree.state import LANZAR_DIR, receipt
 
 _lock_hilo = threading.local()
+
+_SUFIJOS = (".json.discarded", ".json.blocked", ".json.claim", ".json", ".delivery")
+
+
+def _escribir(path, vigente: dict, *, root=None, id=None) -> dict:
+    """Punto único de escritura: delega en Rust y devuelve la proyección.
+
+    Sin binario (fixtures de tests) conserva el camino anterior; con binario,
+    Python no escribe el archivo: `relay-log` lo proyecta y reporta el dict.
+    """
+    if root is None or id is None:
+        texto = str(path)
+        marca = os.sep + LANZAR_DIR + os.sep
+        if marca not in texto:
+            import messaging.mailbox as inbox  # perezoso: inbox importa este módulo
+            inbox.write_request(str(path), vigente)
+            return vigente
+        root, nombre = texto.split(marca, 1)
+        id = nombre.split(".json")[0].split(".delivery")[0]
+    if rust_puente._binario() is not None:
+        carga = {k: v for k, v in vigente.items() if not k.startswith("_")}
+        carga["_sufijo"] = next((s for s in _SUFIJOS if str(path).endswith(s)), "")
+        cuerpo = {
+            "id": id, "datos": carga, "inbox": root,
+            "actor": vigente.get("por") or vigente.get("actor") or "relay-py",
+            "origen": "worktree.transition",
+        }
+        try:
+            return rust_puente.llamar("pedido transicionar", cuerpo)
+        except RuntimeError as exc:
+            raise ValueError(f"la proyección de {id} falló: {exc}") from exc
+    import messaging.mailbox as inbox  # perezoso: inbox importa este módulo
+    inbox.write_request(str(path), vigente)
+    return vigente
 
 
 @contextlib.contextmanager
@@ -108,14 +146,17 @@ def transicionar(root: str, id: str, a: str | None = None, **datos):
     path = datos.pop("_path", None) or receipt(root, id)
     with inbox.launch_lock(root):
         vigente = json.loads(path.read_text()) if path.exists() else {}
-        if not vigente:  # MIGRACIÓN (borrar 2026-12-31): materializa el vuelo
+        if not vigente:
+            # Semilla de un pedido en vuelo: el lector único de la cola ya
+            # deriva su estado. No es una migración con fecha de caducidad;
+            # se retira en RUST-94, con el último lector de sufijos.
             cola = os.path.join(root, LANZAR_DIR, id + ".json")
             if any(os.path.exists(cola + s) for s in ("", ".claim", ".blocked", ".discarded")):
-                from worktree import state_store as _estado
-                previo = _estado.estado(root, id)
-                permitido = a is None or TABLA.get(previo, {}).get(a, False) is not False
-                if permitido and previo in TABLA and previo not in _TERMINALES:
-                    vigente["status"] = previo
+                from worktree import state_store as _lector
+                previo = _lector.estado(root, id)
+                if previo in TABLA and previo not in _TERMINALES:
+                    if a is None or TABLA[previo].get(a, False) is not False:
+                        vigente["status"] = previo
         if esperado is not None and vigente != esperado:
             raise ValueError(cambio)
         vigente.setdefault("id", id)
@@ -125,7 +166,7 @@ def transicionar(root: str, id: str, a: str | None = None, **datos):
         for clave in quitar:
             vigente.pop(clave, None)
         vigente.update(datos)
-        inbox.write_request(str(path), vigente)
+        vigente = _escribir(path, vigente, root=root, id=id)
     try:  # MOTOR-AVANZAR: fuera del candado; un fallo del aviso no rompe la transición
         import worktree.engine as motor  # perezoso: motor importa este módulo
         motor.despertar(root, vigente.get("project"))
@@ -138,13 +179,10 @@ def escribir_estado(path, datos: dict) -> dict:
     """Escritura no-recibo (registro de línea, cola, cursor de PR) del mismo punto.
 
     No toma `launch_lock`: quien la llama ya lo tiene, y los escritores de
-    recibos pasan por `transicionar`. Centraliza `write_request` para que en
-    `scripts/dw/` y en `pr_watch.py` solo haya un escritor.
+    recibos pasan por `transicionar`. Las entradas de `.lanzar/` se proyectan
+    en Rust; el resto (líneas, cursor) sigue con el escritor JSON común.
     """
-    import messaging.mailbox as inbox  # perezoso: inbox importa dw.lineas
-
-    inbox.write_request(str(path), datos)
-    return datos
+    return _escribir(path, datos)
 
 
 # RUST-21B: las cuatro primitivas con las que se escribía la cola fuera

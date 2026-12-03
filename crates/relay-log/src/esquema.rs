@@ -34,6 +34,13 @@ CREATE TABLE IF NOT EXISTS outbox(
   cuerpo TEXT NOT NULL,
   entregado_ts TEXT
 );
+CREATE TABLE IF NOT EXISTS recibos(
+  id TEXT PRIMARY KEY,
+  datos TEXT NOT NULL,
+  huella TEXT NOT NULL,
+  sufijo TEXT NOT NULL,
+  ts TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_eventos_pedido ON eventos(pedido);
 ";
 

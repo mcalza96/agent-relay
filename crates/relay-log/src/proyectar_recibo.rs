@@ -1,0 +1,293 @@
+//! Proyección de la vista de compatibilidad (RUST-22).
+//!
+//! `relay-log` es el único escritor de `inbox/.lanzar/<id>.json` y de sus
+//! sufijos (`.claim/.blocked/.discarded/.delivery`). La proyección sale de la
+//! tabla `pedidos`; el recibo se guarda también en `recibos` con su huella,
+//! para que `verificar` distinga una escritura ajena.
+//!
+//! Ningún reloj ni entorno global: `ts`, `actor` y `origen` los pasa quien
+//! llama desde el límite (`relay-cli`).
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use relay_core::estado::Estado;
+use relay_core::ids::PedidoId;
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use serde_json::{Map, Value};
+
+use crate::importar_chain::proyectar;
+use crate::{proyeccion, Error, TIPO_LATIDO_CHECK};
+
+/// Evento con el que el registro deja constancia de cada proyección escrita.
+pub const TIPO_ESCRITURA: &str = "recibo.escrito";
+
+/// Sufijos que hoy leen los módulos Python de la cola.
+pub const SUFIJOS: [&str; 5] = [
+    ".json",
+    ".json.claim",
+    ".json.blocked",
+    ".json.discarded",
+    ".delivery",
+];
+
+/// `status` que los lectores Python esperan para cada estado del pedido.
+#[must_use]
+pub fn estado_legacy(estado: &Estado) -> &'static str {
+    match estado {
+        Estado::Alta => "pending",
+        Estado::Encolado => "encolado",
+        Estado::Trabajando => "lanzado",
+        Estado::Entregado => "delivered",
+        Estado::EnRevision => "verified",
+        Estado::PrAbierta { .. } => "registrado",
+        Estado::Firmada { .. } => "firmado",
+        Estado::EnColaMerge => "integrado",
+        Estado::Mergeado => "mergeado",
+        Estado::Cerrado => "closed",
+        Estado::Detenido => "bloqueado",
+        Estado::Caido => "sin_entrega",
+        Estado::Devuelto => "superseded",
+        Estado::Descartado => "descartado",
+    }
+}
+
+/// El sufijo de hoy para cada estado: antes de entregar vive en la cola,
+/// después en el recibo `.delivery`.
+#[must_use]
+pub fn sufijo(estado: &Estado) -> &'static str {
+    match estado {
+        Estado::Alta | Estado::Encolado => ".json",
+        Estado::Trabajando => ".json.claim",
+        Estado::Detenido => ".json.blocked",
+        Estado::Descartado => ".json.discarded",
+        _ => ".delivery",
+    }
+}
+
+/// Huella estable del contenido exacto que se escribe (FNV-1a de 64 bits).
+fn huella(bytes: &[u8]) -> String {
+    let mut valor: u64 = 0xcbf29ce484222325;
+    for byte in bytes {
+        valor ^= u64::from(*byte);
+        valor = valor.wrapping_mul(0x100000001b3);
+    }
+    format!("{valor:016x}")
+}
+
+/// Traduce el `status` legado del puente al estado de la tabla pura.
+fn destino(datos: &Value) -> Result<Estado, Error> {
+    let estado = datos.get("status").and_then(Value::as_str).unwrap_or("");
+    // `pending` es el estado con el que la cola nace en Python.
+    let estado = if estado == "pending" {
+        "encolado"
+    } else {
+        estado
+    };
+    let extension = datos.get("_sufijo").and_then(Value::as_str).unwrap_or("");
+    Estado::desde_legacy(estado, extension).map_err(|e| Error::Importacion {
+        origen: format!("proyección/{estado}"),
+        motivo: e.to_string(),
+    })
+}
+
+/// Ruta de la vista de compatibilidad.
+fn ruta_recibo(raiz: &Path, id: &str, sufijo: &str) -> PathBuf {
+    raiz.join(".lanzar").join(format!("{id}{sufijo}"))
+}
+
+/// Escritura atómica: tmp en el mismo directorio y `rename`.
+fn escribir_atomico(ruta: &Path, contenido: &[u8]) -> Result<(), Error> {
+    let padre = ruta.parent().ok_or_else(|| Error::Io {
+        ruta: ruta.display().to_string(),
+        motivo: "sin directorio padre".to_string(),
+    })?;
+    fs::create_dir_all(padre).map_err(|e| Error::Io {
+        ruta: padre.display().to_string(),
+        motivo: e.to_string(),
+    })?;
+    let temporal = PathBuf::from(format!("{}.tmp", ruta.display()));
+    let mut archivo = fs::File::create(&temporal).map_err(|e| Error::Io {
+        ruta: temporal.display().to_string(),
+        motivo: e.to_string(),
+    })?;
+    archivo.write_all(contenido).map_err(|e| Error::Io {
+        ruta: temporal.display().to_string(),
+        motivo: e.to_string(),
+    })?;
+    archivo.sync_all().map_err(|e| Error::Io {
+        ruta: temporal.display().to_string(),
+        motivo: e.to_string(),
+    })?;
+    drop(archivo);
+    fs::rename(&temporal, ruta).map_err(|e| Error::Io {
+        ruta: ruta.display().to_string(),
+        motivo: e.to_string(),
+    })
+}
+
+/// Proyecta un pedido en su recibo legado y lo escribe como único escritor.
+///
+/// Devuelve el dict que los puentes Python reciben como proyección vigente.
+pub fn proyectar_recibo(
+    base: &mut Connection,
+    raiz: &Path,
+    id: &PedidoId,
+    datos: &Value,
+    ts: &str,
+    actor: &str,
+    origen: &str,
+) -> Result<Value, Error> {
+    let estado = destino(datos)?;
+    let extension = sufijo(&estado);
+    let (pedido, ts_pedido) = proyectar(id, datos, &estado, origen)?;
+
+    let mut recibo: Map<String, Value> = datos.as_object().cloned().unwrap_or_default();
+    recibo.retain(|clave, _| !clave.starts_with('_'));
+    recibo.insert("id".to_string(), Value::String(id.as_str().to_string()));
+    recibo.insert(
+        "status".to_string(),
+        Value::String(estado_legacy(&estado).to_string()),
+    );
+    let texto = serde_json::to_string(&Value::Object(recibo.clone())).map_err(|e| Error::Json {
+        motivo: e.to_string(),
+    })?;
+    let huella_actual = huella(texto.as_bytes());
+    let datos_evento = serde_json::to_string(datos).map_err(|e| Error::Json {
+        motivo: e.to_string(),
+    })?;
+
+    let tx = base.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    tx.execute(
+        "INSERT INTO eventos(pedido, intento, tipo, datos, actor, ts, origen)
+         VALUES(?1, NULL, ?2, ?3, ?4, ?5, ?6)",
+        params![id.as_str(), TIPO_ESCRITURA, datos_evento, actor, ts, origen],
+    )?;
+    proyeccion::guardar(&tx, &pedido, &ts_pedido)?;
+    tx.execute(
+        "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES(?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(id) DO UPDATE SET datos = excluded.datos, huella = excluded.huella,
+         sufijo = excluded.sufijo, ts = excluded.ts",
+        params![id.as_str(), texto, huella_actual, extension, ts],
+    )?;
+    tx.commit()?;
+
+    escribir_atomico(&ruta_recibo(raiz, id.as_str(), extension), texto.as_bytes())?;
+    Ok(Value::Object(recibo))
+}
+
+/// Lo que informa `relay log verificar`.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Informe {
+    pub revisados: usize,
+    pub ajenas: Vec<String>,
+    pub sin_proyeccion: Vec<String>,
+    pub eventos_desde_tick: usize,
+}
+
+impl Informe {
+    /// Texto para la CLI: una línea por escritura ajena.
+    #[must_use]
+    pub fn a_texto(&self) -> String {
+        let mut texto = format!(
+            "verificar: {} recibos esperados, {} escrituras ajenas, {} sin proyección, \
+             {} eventos desde el último check.tick\n",
+            self.revisados,
+            self.ajenas.len(),
+            self.sin_proyeccion.len(),
+            self.eventos_desde_tick
+        );
+        for ruta in &self.ajenas {
+            texto.push_str(&format!("escritura ajena: {ruta}\n"));
+        }
+        for ruta in &self.sin_proyeccion {
+            texto.push_str(&format!("sin proyección: {ruta}\n"));
+        }
+        texto
+    }
+}
+
+/// Cuenta los eventos a partir del último `check.tick`: el check consume su
+/// propio evento en vez de depender de las vueltas del fondo (M-26/M-95).
+fn eventos_desde_tick(base: &Connection) -> Result<usize, Error> {
+    let ultimo: Option<i64> = base
+        .query_row(
+            "SELECT id FROM eventos WHERE tipo = ?1 ORDER BY id DESC LIMIT 1",
+            [TIPO_LATIDO_CHECK],
+            |fila| fila.get(0),
+        )
+        .optional()?;
+    let total: i64 = match ultimo {
+        Some(desde) => base.query_row(
+            "SELECT COUNT(*) FROM eventos WHERE id >= ?1",
+            [desde],
+            |fila| fila.get(0),
+        )?,
+        None => 0,
+    };
+    Ok(usize::try_from(total).unwrap_or(0))
+}
+
+/// Compara los archivos de la cola con la huella que dejó la proyección.
+pub fn verificar(base: &Connection, raiz: &Path) -> Result<Informe, Error> {
+    let mut consulta = base.prepare("SELECT id, huella, sufijo FROM recibos")?;
+    let filas = consulta.query_map([], |fila| {
+        Ok((
+            fila.get::<_, String>(0)?,
+            fila.get::<_, String>(1)?,
+            fila.get::<_, String>(2)?,
+        ))
+    })?;
+    let mut esperados: BTreeMap<String, (String, String)> = BTreeMap::new();
+    for fila in filas {
+        let (id, huella, sufijo) = fila?;
+        esperados.insert(id, (huella, sufijo));
+    }
+
+    let mut informe = Informe {
+        eventos_desde_tick: eventos_desde_tick(base)?,
+        ..Informe::default()
+    };
+    for (id, (huella_esperada, sufijo)) in &esperados {
+        let ruta = ruta_recibo(raiz, id, sufijo);
+        if let Ok(contenido) = fs::read(&ruta) {
+            informe.revisados += 1;
+            if huella(&contenido) != *huella_esperada {
+                informe.ajenas.push(ruta.display().to_string());
+            }
+        }
+    }
+
+    let lanzar = raiz.join(".lanzar");
+    let entradas = match fs::read_dir(&lanzar) {
+        Ok(entradas) => entradas,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(informe),
+        Err(e) => {
+            return Err(Error::Io {
+                ruta: lanzar.display().to_string(),
+                motivo: e.to_string(),
+            })
+        }
+    };
+    for entrada in entradas {
+        let entrada = match entrada {
+            Ok(entrada) => entrada,
+            Err(_) => continue,
+        };
+        let nombre = entrada.file_name().to_string_lossy().to_string();
+        let extension = SUFIJOS.iter().find(|sufijo| nombre.ends_with(**sufijo));
+        let Some(extension) = extension else {
+            continue;
+        };
+        let id = nombre.strip_suffix(*extension).unwrap_or(nombre.as_str());
+        if esperados.contains_key(id) {
+            continue;
+        }
+        informe
+            .sin_proyeccion
+            .push(entrada.path().display().to_string());
+    }
+    Ok(informe)
+}

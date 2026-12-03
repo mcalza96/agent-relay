@@ -452,8 +452,8 @@ def estado(root: str, pedido, *, recibo=None, puerto=None, pedidos=None,
             return "integrado"
         return "registrado" if pr else "entregado"
 
-    # MIGRACIÓN (borrar 2026-12-31): sin recibo, el primer `transicionar`
-    # materializa el pedido en vuelo; luego esta rama se retira.
+    # Sin recibo materializado, el sufijo de la cola dice el estado. Esta
+    # lectura se retira en RUST-94, cuando migre su último lector (PLAN §6.2).
     en_cola = _en_cola(root, pid, ticket, lector) if datos is None else None
     if en_cola:
         if en_cola == "encolado" and any(e.get("id") == pid

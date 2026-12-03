@@ -23,7 +23,8 @@ def llamar(subcomando: str, payload: dict) -> dict:
         raise RuntimeError("sin binario relay: corre `cargo build --release` (RUST-00)")
     entrada = json.dumps(payload)
     try:
-        proc = subprocess.run([str(binario), subcomando, "--payload-json", entrada],
+        argv = [str(binario), *subcomando.split(), "--payload-json", entrada]
+        proc = subprocess.run(argv,
                               capture_output=True, text=True,
                               stdin=subprocess.DEVNULL, timeout=60, check=False)
     except OSError as exc:
