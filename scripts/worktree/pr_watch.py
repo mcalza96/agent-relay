@@ -105,6 +105,57 @@ def origin_name(url: str) -> str:
     return _origin_name(url)
 
 
+def dueno_de(data: dict) -> str | None:
+    """Login del dueño del repositorio: el `owner` de `owner/name`.
+
+    El recibo de una PR registrada ya trae `pr_repo`; sin ese dato no se
+    inventa identidad (fail closed, sin consultas a `git`).
+    """
+    nombre = data.get('pr_repo') if isinstance(data, dict) else None
+    if isinstance(nombre, str) and '/' in nombre:
+        return nombre.split('/', 1)[0] or None
+    return None
+
+
+def reviews(repo: str, number: int) -> list[dict]:
+    """Reviews de la PR: único lector de `gh pr view --json reviews`.
+
+    Un rate-limit de `gh` ya alza `Espera` transitoria desde `_gh`; el motor la
+    aplaza y retoma en la próxima pasada, sin cron ni timer nuevo.
+    """
+    if not isinstance(number, int) or isinstance(number, bool) or number < 1:
+        raise ValueError('PR inválida')
+    datos = json.loads(gh(repo, 'pr', 'view', str(number), '--json', 'reviews'))
+    if not isinstance(datos, dict) or not isinstance(datos.get('reviews'), list):
+        raise ValueError('reviews de PR inválidas')
+    return datos['reviews']
+
+
+def aprobo_dueno(repo: str, number: int, dueno: str) -> bool:
+    """¿Algún review «Approve» pertenece al dueño?
+
+    Solo cuenta `state == APPROVED` y el `login` del autor igual al del dueño,
+    sin distinción de mayúsculas. Cualquier duda (respuesta rara, sin login)
+    es no-aprobación: fail closed, sin merge ni comentario.
+    """
+    if not isinstance(dueno, str) or not dueno.strip():
+        return False
+    esperado = dueno.strip().lower()
+    for revision in reviews(repo, number):
+        if not isinstance(revision, dict) or revision.get('state') != 'APPROVED':
+            continue
+        autor = revision.get('author') or {}
+        login = autor.get('login') if isinstance(autor, dict) else None
+        if isinstance(login, str) and login.strip().lower() == esperado:
+            return True
+    return False
+
+
+def comentar(repo: str, number: int, texto: str) -> str:
+    """Comentario en la PR por el mismo `gh` del núcleo (sin segunda puerta)."""
+    return gh(repo, 'pr', 'comment', str(number), '--body', texto)
+
+
 def pull_identity(repo: str, number: int, *, require_open: bool = False) -> dict:
     """Identidad observada del PR contra main en el repositorio de origin."""
     if not isinstance(number, int) or isinstance(number, bool) or number < 1:

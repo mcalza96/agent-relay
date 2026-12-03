@@ -20,6 +20,106 @@ from worktree import batch as _lote
 
 ORDEN = 20
 MARCA_REGISTRO = "registro_quieta_ts"  # último re-registro: da una ventana al gate
+MARCA_RECHAZO_GITHUB = "merge_github_rechazo"  # (pr, head) del último comentario rojo
+
+
+def _aprobado_en_github(entry: dict, data: dict) -> bool:
+    """MOTOR-MERGE-DESDE-GITHUB: review «Approve» del dueño sobre una PR abierta.
+
+    La lectura va por `pr_watch` sobre la cadencia de eventos del motor (sin
+    cron nuevo). Un `gh` con rate-limit alza `Espera` transitoria y el motor la
+    aplaza; cualquier otra duda es no-aprobación (fail closed).
+    """
+    pr, F = data.get("pr"), data.get("pr_head")
+    if (not isinstance(pr, int) or isinstance(pr, bool) or pr < 1
+            or not isinstance(F, str) or not F):
+        return False
+    project = entry.get("project") or data.get("project")
+    dueno = pr_watch.dueno_de(data)
+    if not project or not dueno:
+        return False
+    try:
+        if not pr_watch.aprobo_dueno(project, pr, dueno):
+            return False
+        from worktree import merged_pr as pr_mergeada
+        vista = pr_mergeada._vista_pr(project, pr)
+        return vista.get("state") == "OPEN" and not vista.get("mergeCommit")
+    except nucleo.Espera:
+        raise  # rate-limit de `gh`: el motor lo guarda como espera transitoria
+    except Exception:
+        return False  # sin lectura concluyente no se mergea ni se comenta
+
+
+def _firmar_review(root: str, entry: dict, data: dict, F: str) -> None:
+    """Traduce el review del dueño a la firma local que `close.mergear` exige.
+
+    `mergear` no cambia: sigue exigiendo su aprobación registrada sobre el head
+    exacto. Esta fila es la del dueño de GitHub, escrita una sola vez por
+    (pr, head), para que el handoff llegue al gate sin segunda firma local.
+    """
+    import json
+    from datetime import datetime, timezone
+    from pathlib import Path
+    from core.config import raiz_gestion
+    pr = data["pr"]
+    proyecto = entry.get("project") or data.get("project")
+    gestion = data.get("gestion") or entry.get("gestion")
+    ruta = Path(raiz_gestion(proyecto) if proyecto else gestion) / ".sesiones" / "aprobaciones.jsonl"
+    vistas = []
+    if ruta.is_file():
+        for linea in ruta.read_text(encoding="utf-8").splitlines():
+            try:
+                vistas.append(json.loads(linea))
+            except ValueError:
+                continue
+    if any(f.get("pr") == pr and f.get("sha") == F and f.get("por") == "po"
+           for f in vistas if isinstance(f, dict)):
+        return
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    fila = {"pr": pr, "sha": F, "por": "po",
+            "nota": "review Approve del dueño en GitHub",
+            "fecha": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    with ruta.open("a", encoding="utf-8") as archivo:
+        archivo.write(json.dumps(fila, ensure_ascii=False) + "\n")
+
+
+def _devolver_rojo(root: str, entry: dict, data: dict, exc: Exception) -> None:
+    """Comenta en la PR el veredicto rojo y el log; una vez por (pr, head).
+
+    El recibo queda sin marca de merge: `_mergear_desde_github` alza `Espera`
+    de merge y la próxima pasada lo retoma cuando venza la ventana.
+    """
+    pr, F = data["pr"], data["pr_head"]
+    detalle = str(exc).strip()
+    motivo = (detalle.splitlines() or ["sin detalle"])[0][:400]
+    marca = {"pr": pr, "head": F, "motivo": motivo}
+    if data.get(MARCA_RECHAZO_GITHUB) == marca:
+        return
+    texto = (f"🔴 MOTOR-MERGE-DESDE-GITHUB: gate en rojo sobre la fusión F de "
+             f"{F[:12]}; no se mergeó. Veredicto: {motivo}. "
+             f"Log: {detalle[:1500]}. "
+             "Corrige y vuelve a aprobar para que el motor lo reintente.")
+    try:
+        pr_watch.comentar(entry.get("project") or data.get("project"), pr, texto)
+    except nucleo.Espera:
+        raise
+    except Exception:
+        return  # un `gh` que falla no deshace el rechazo; se reintenta
+    transicion.transicionar(root, data["id"], None, **{MARCA_RECHAZO_GITHUB: marca})
+
+
+def _mergear_desde_github(root: str, entry: dict, data: dict) -> None:
+    """Entrega la candidata a `close.mergear` con `head=F`: gate y push de ese F."""
+    from worktree import close as cierre
+    pr, F = data["pr"], data["pr_head"]
+    _firmar_review(root, entry, data, F)
+    try:
+        cierre.mergear(str(root), data["id"], pr, "", head=F, merge_auto=True)
+    except nucleo.Espera:
+        raise  # transitorio (rate-limit `gh`): sin comentario, retoma la pasada siguiente
+    except Exception as exc:
+        _devolver_rojo(root, entry, data, exc)
+        raise nucleo.Espera(f"merge de GitHub en rojo: {exc}", tipo="merge", de=pr)
 
 
 def _arbol_de_main(project: str, head: str) -> str | None:
@@ -114,6 +214,11 @@ def motivo_espera(root: str, entry: dict, data: dict) -> tuple[str, bool] | None
 def aplica(root: str, entry: dict, data: dict) -> bool:
     if data.get("status") != "delivered":
         return False
+    # MOTOR-MERGE-DESDE-GITHUB: antes de re-registrar, una aprobación del dueño
+    # en GitHub manda la PR a `mergear` (gate sobre F, push de ese F).
+    if _aprobado_en_github(entry, data):
+        data["_merge_github"] = True  # `avanzar` no repite la consulta a `gh`
+        return True
     # RE-REGISTRA-REUBICADA: una PR ya registrada cuyo head cambió se registra
     # otra vez. `asegurar` la reencuentra por rama (push fast-forward: reubicar
     # fusiona, sin lease) y `register_pr` acepta el mismo número.
@@ -175,6 +280,9 @@ def _cerrar_superseded(root: str, entry: dict, data: dict, pr_nueva: int) -> Non
 
 
 def avanzar(root: str, entry: dict, data: dict) -> None:
+    if data.get("_merge_github") or _aprobado_en_github(entry, data):
+        _mergear_desde_github(root, entry, data)
+        return
     linea = entry.get("linea")
     quieta = _quieta(entry, data, time.time())
     try:
