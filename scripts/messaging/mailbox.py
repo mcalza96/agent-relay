@@ -49,6 +49,10 @@ from messaging.identity import (  # noqa: E402
 from messaging.launch_queue import (  # noqa: E402
     pending, age_hours, _infer_expected, write_request, devs_procesados,
     status_recibo, pedido_abierto, _review_pending, read_dev_prompt, lanzar)
+# RUST-21B: el único escritor de la cola se reexporta aquí para que `board/`
+# no abra una arista nueva de capa (la de mailbox → transition ya existe).
+from worktree.transition import (  # noqa: E402
+    abrir_estado, crear_dir_estado, mover_estado, borrar_estado)
 from messaging.opportunities import (  # noqa: E402
     OPO_TERMINAL, _linea_activa, linea_activa, _lineas_abiertas, _pms_libres, _minutos,
     edad_fila, _linea_en_main, _orden_drop, _visto_tecnico,
