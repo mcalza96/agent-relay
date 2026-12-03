@@ -117,38 +117,64 @@ def dueno_de(data: dict) -> str | None:
     return None
 
 
-def reviews(repo: str, number: int) -> list[dict]:
-    """Reviews de la PR: único lector de `gh pr view --json reviews`.
+def _fecha_utc(texto):
+    """Fecha ISO de GitHub en UTC, o None si es ilegible (fail closed)."""
+    if not isinstance(texto, str) or not texto.strip():
+        return None
+    try:
+        momento = datetime.datetime.fromisoformat(texto.strip().replace('Z', '+00:00'))
+    except ValueError:
+        return None
+    if momento.tzinfo is None:
+        return None
+    return momento.astimezone(datetime.timezone.utc)
 
-    Un rate-limit de `gh` ya alza `Espera` transitoria desde `_gh`; el motor la
-    aplaza y retoma en la próxima pasada, sin cron ni timer nuevo.
+
+def comentario_merge(repo: str, number: int, dueno: str) -> dict | None:
+    """Único lector del «/merge» del dueño, atado al head que vio (M-2571).
+
+    Una sola consulta: `gh pr view <n> --json comments,commits`. Cuenta un
+    comentario solo si su cuerpo, sin espacios, es exactamente `/merge`; su
+    `author.login` es el dueño del repositorio (`dueno_de`); y su `createdAt`
+    es posterior al `committedDate` del último commit de la PR. Un push
+    posterior mueve ese último commit y deja la señal sin valor: hace falta un
+    `/merge` nuevo. Cualquier duda (datos raros, sin URL, fechas ilegibles)
+    cuenta como no: fail closed, sin merge ni comentario. Devuelve el
+    comentario —con su URL— o None. Un rate-limit ya alza `Espera` desde `_gh`.
     """
-    if not isinstance(number, int) or isinstance(number, bool) or number < 1:
-        raise ValueError('PR inválida')
-    datos = json.loads(gh(repo, 'pr', 'view', str(number), '--json', 'reviews'))
-    if not isinstance(datos, dict) or not isinstance(datos.get('reviews'), list):
-        raise ValueError('reviews de PR inválidas')
-    return datos['reviews']
-
-
-def aprobo_dueno(repo: str, number: int, dueno: str) -> bool:
-    """¿Algún review «Approve» pertenece al dueño?
-
-    Solo cuenta `state == APPROVED` y el `login` del autor igual al del dueño,
-    sin distinción de mayúsculas. Cualquier duda (respuesta rara, sin login)
-    es no-aprobación: fail closed, sin merge ni comentario.
-    """
-    if not isinstance(dueno, str) or not dueno.strip():
-        return False
+    if (not isinstance(number, int) or isinstance(number, bool) or number < 1
+            or not isinstance(dueno, str) or not dueno.strip()):
+        return None
+    datos = json.loads(gh(repo, 'pr', 'view', str(number), '--json', 'comments,commits'))
+    if not isinstance(datos, dict):
+        return None
+    comentarios, commits = datos.get('comments'), datos.get('commits')
+    if not isinstance(comentarios, list) or not isinstance(commits, list) or not commits:
+        return None
+    ultimo = commits[-1]
+    if not isinstance(ultimo, dict):
+        return None
+    cabeza = _fecha_utc(ultimo.get('committedDate'))
+    if cabeza is None:
+        return None
     esperado = dueno.strip().lower()
-    for revision in reviews(repo, number):
-        if not isinstance(revision, dict) or revision.get('state') != 'APPROVED':
+    for comentario in comentarios:
+        if not isinstance(comentario, dict):
+            return None  # duda: fail closed
+        cuerpo = comentario.get('body')
+        if not isinstance(cuerpo, str) or re.sub(r'\s+', '', cuerpo) != '/merge':
             continue
-        autor = revision.get('author') or {}
+        autor = comentario.get('author') or {}
         login = autor.get('login') if isinstance(autor, dict) else None
-        if isinstance(login, str) and login.strip().lower() == esperado:
-            return True
-    return False
+        if not isinstance(login, str) or login.strip().lower() != esperado:
+            continue
+        creado = _fecha_utc(comentario.get('createdAt'))
+        url = comentario.get('url')
+        if (creado is None or creado <= cabeza
+                or not isinstance(url, str) or not url.startswith('https://')):
+            continue
+        return dict(comentario)
+    return None
 
 
 def comentar(repo: str, number: int, texto: str) -> str:
