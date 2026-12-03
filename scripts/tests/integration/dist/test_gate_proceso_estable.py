@@ -55,10 +55,10 @@ def _esperar(ruta, segundos=8):
 
 
 def _hijo_inyectado(ruta):
-    """Inyecta el hijo antes y después del move: `__file__` y `ruta_vieja` apuntan al mismo fixture."""
+    """Inyecta el hijo: la entrada única ejecuta `relay.py`, no `gate_cola.py`."""
     real = _core_paths.ruta_vieja
     def ruta_vieja(nombre):
-        return Path(ruta) if nombre == "gate_cola" else real(nombre)
+        return Path(ruta) if nombre == "relay" else real(nombre)
     return mock.patch.object(_core_paths, "ruta_vieja", ruta_vieja)
 
 
@@ -79,7 +79,7 @@ class _Base(unittest.TestCase):
 
     def encolo(self):
         return gate_cola.encolar(self.project, sha="a" * 40, tipo="entrega",
-                                 etapa="entrega")
+                                 etapa="entrega", root=self.gest)
 
     def sesion(self):
         return Path(gate_cola._sesiones(self.gest))
@@ -99,11 +99,11 @@ class SkillReescritaTest(_Base):
         _git(skill, "init", "-q", "-b", "main")
         _git(skill, "config", "user.email", "fixture@example.test")
         _git(skill, "config", "user.name", "Fixture")
-        # El hijo de prueba se llama gate_cola.py para que `_correr_hijo` lo
-        # lance igual que al real (cambiando `__file__` en el test).
-        (scripts / "gate_cola.py").write_text('''\
+        # El hijo de prueba se llama relay.py: la entrada única lo lanza como
+        # `relay.py gate_cola ejecutar <gestion> <id>` también en la instantánea.
+        (scripts / "relay.py").write_text('''\
 import json, os, sys, time
-ses = os.path.join(sys.argv[2], ".sesiones")
+ses = os.path.join(sys.argv[3], ".sesiones")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import m1
 with open(os.path.join(ses, "listo"), "w"):
@@ -121,7 +121,7 @@ ruta = os.path.join(ses, "gate-cola.jsonl")
 with open(ruta) as f:
     filas = [json.loads(l) for l in f.read().splitlines() if l.strip()]
 for fila in filas:
-    if fila["id"] == sys.argv[3]:
+    if fila["id"] == sys.argv[4]:
         fila["veredicto"] = {"estado": estado, "detalle": detalle, "ts": time.time()}
 with open(ruta, "w") as f:
     f.write("".join(json.dumps(fila) + "\\n" for fila in filas))
@@ -153,9 +153,7 @@ with open(ruta, "w") as f:
 
         # El hijo corre sobre un repo git de verdad; esa es la skill que ve
         # `instantanea`, no la de tests/__init__.py (que no es checkout).
-        with mock.patch.object(gate_cola, "__file__", str(scripts / "gate/queue.py")), \
-             _hijo_inyectado(scripts / "gate/queue.py"), \
-             mock.patch.object(gate_cola, "_HEAD_SKILL_IMPORT", sha_a), \
+        with mock.patch.object(gate_cola, "_HEAD_SKILL_IMPORT", sha_a), \
              mock.patch.object(gate_cola, "_head_skill_instalada", lambda: sha_a), \
              mock.patch.object(skill_al_dia, "_skill_dir", return_value=str(skill)):
             hilo = threading.Thread(target=correr)
@@ -183,7 +181,7 @@ class SenalTest(_Base):
         self.hijo.write_text('''\
 import os, signal, sys, time
 sys.path.insert(0, %r)
-ses = os.path.join(sys.argv[2], ".sesiones")
+ses = os.path.join(sys.argv[3], ".sesiones")
 with open(os.path.join(ses, "listo"), "w"):
     pass
 while not os.path.exists(os.path.join(ses, "continuar")):
@@ -226,11 +224,11 @@ class StderrHijoTest(_Base):
         self.hijo = Path(self.tmp.name) / "hijo_stderr.py"
         self.hijo.write_text('''\
 import json, os, sys, time
-ruta = os.path.join(sys.argv[2], ".sesiones", "gate-cola.jsonl")
+ruta = os.path.join(sys.argv[3], ".sesiones", "gate-cola.jsonl")
 with open(ruta) as f:
     filas = [json.loads(l) for l in f.read().splitlines() if l.strip()]
 for fila in filas:
-    if fila["id"] == sys.argv[3]:
+    if fila["id"] == sys.argv[4]:
         fila["inicio_ts"] = time.time()
 with open(ruta, "w") as f:
     f.write("".join(json.dumps(fila) + "\\n" for fila in filas))
@@ -271,7 +269,7 @@ class VeredictoEscritoTest(_Base):
         self.hijo = Path(self.tmp.name) / "hijo_veredicto.py"
         self.hijo.write_text('''\
 import json, os, sys, time
-ruta = os.path.join(sys.argv[2], ".sesiones", "gate-cola.jsonl")
+ruta = os.path.join(sys.argv[3], ".sesiones", "gate-cola.jsonl")
 
 def volcar(filas):
     with open(ruta, "w") as f:
@@ -280,7 +278,7 @@ def volcar(filas):
 with open(ruta) as f:
     filas = [json.loads(l) for l in f.read().splitlines() if l.strip()]
 for fila in filas:
-    if fila["id"] == sys.argv[3]:
+    if fila["id"] == sys.argv[4]:
         fila["inicio_ts"] = time.time()
 volcar(filas)
 sys.stderr.write("causa-del-hijo: veredicto escrito\\n")
@@ -288,7 +286,7 @@ time.sleep(0.05)
 with open(ruta) as f:
     filas = [json.loads(l) for l in f.read().splitlines() if l.strip()]
 for fila in filas:
-    if fila["id"] == sys.argv[3]:
+    if fila["id"] == sys.argv[4]:
         fila["veredicto"] = {"estado": "ok", "detalle": "", "ts": time.time()}
 volcar(filas)
 ''', encoding="utf-8")
@@ -353,7 +351,8 @@ class FailOpenTest(unittest.TestCase):
             popen.return_value.wait.return_value = 0
             gate_cola._correr_hijo(gest, {"id": "G-1"})
         argv = popen.call_args.args[0]
-        self.assertEqual(argv[1], str(_core_paths.ruta_vieja("gate_cola")))
+        self.assertEqual(argv[1:4], [str(_core_paths.ruta_vieja("relay")),
+                                     "gate_cola", "ejecutar"])
 
 
 if __name__ == "__main__":

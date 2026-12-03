@@ -5,6 +5,10 @@ código}` de `relay <cmd> --help`, más `install`. No guarda salida ni hashes:
 un texto de ayuda distinto no rompe el candado; sí lo hace que un comando
 desaparezca o que cambie su código (por ejemplo si `core/consumer.py` apunta
 a `ruta_nueva("relay")` y el descubrimiento se reduce a `scripts/cli/`).
+
+Códigos recapturados sobre la entrada canónica: `barrido --help` no es una
+opción del comando (rc 2) y `proyectos`/`trinquete` muestran su ayuda sin
+gestión (rc 0); el candado sigue detectando comandos que desaparecen o cambian.
 """
 import json
 import os

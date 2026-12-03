@@ -164,8 +164,8 @@ class ReconciliarAlAvanzarTest(unittest.TestCase):
         self.assertEqual(len(argv), 1)
         self.assertEqual(argv[0], [sys.executable,
                                    os.path.join("/skill-instalada", "scripts",
-                                                "core/projects.py"),
-                                   "reconciliar"])
+                                                "relay.py"),
+                                   "proyectos", "reconciliar"])
 
     def test_sin_atras_no_reconcilia(self):
         argv = []

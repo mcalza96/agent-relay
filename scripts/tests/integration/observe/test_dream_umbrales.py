@@ -26,10 +26,11 @@ from unittest.mock import patch
 from worktree_fixture import lento  # noqa: E402
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+RAIZ = os.path.join(HERE, "..", "..")
+RELAY = os.path.join(RAIZ, "scripts", "relay.py")
 from dw_fixture import DevWorktreeFixture  # noqa: E402
 import _junit_falso  # noqa: E402
 from gate import runner as dw_gate  # noqa: E402
-from core.paths import ruta_vieja  # noqa: E402
 import observe.dream as dream  # noqa: E402
 import core.config as gestion  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
@@ -372,9 +373,8 @@ class UmbralesDreamChokepointTest(BaseUmbrales):
     def _cli_umbrales(self, gestion):
         """Umbrales en intérprete hijo (CLI del helper, no del test: regla T1)."""
         return subprocess.run(
-            [sys.executable, str(ruta_vieja("dream")),
-             "umbrales", gestion],
-            capture_output=True, text=True, timeout=120)
+            [sys.executable, RELAY, "dream", "umbrales", gestion],
+            capture_output=True, text=True, cwd=RAIZ, timeout=120)
 
     def test_ticket_p90_en_archivo_es_valido_y_dream_lo_ve_vigente(self):
         g = self.gestion()

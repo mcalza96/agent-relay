@@ -22,7 +22,7 @@ class CheckDespiertaEncoladosTest(unittest.TestCase):
         hoy = datetime.datetime.now().astimezone()
         with mock.patch.object(gate_cola, "reclamar_huerfanos", return_value=[]), \
              mock.patch.object(gate_cola, "_leer", return_value=pedidos), \
-             mock.patch.object(gate_cola, "_despertar", despiertos.append):
+             mock.patch.object(gate_cola, "despertar", despiertos.append):
             try:
                 gate_cola.seccion_check("/root", "/gestion", hoy)
             except Exception:  # lo que siga en check no importa aquí

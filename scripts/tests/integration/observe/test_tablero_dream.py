@@ -211,7 +211,7 @@ class CliTest(Base):
     def _cli(self):
         """CLI del tablero en intérprete hijo (git/CLI del helper, no del test)."""
         return subprocess.run(
-            [sys.executable, str(ruta_vieja("tablero_dream")),
+            [sys.executable, str(ruta_vieja("relay")), "tablero_dream",
              self.gestion, "--repo", self.repo, "--salida", self.repo_art],
             capture_output=True, text=True, cwd=RAIZ, timeout=60)
 

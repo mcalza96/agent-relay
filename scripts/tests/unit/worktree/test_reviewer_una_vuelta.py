@@ -162,7 +162,7 @@ class VeredictoTest(unittest.TestCase):
         self.assertEqual(v["veredicto"], "firmo")
         self.assertIsNone(v["motivo"])
         aviso.assert_called_once()
-        with mock.patch("inbox.send", return_value="M-1") as enviar:
+        with mock.patch("messaging.mailbox.send", return_value="M-1") as enviar:
             reviewer.avisar(str(self.gestion), "po", "PEDIDO-1", self.sha, v)
             enviar.assert_called_once()
             self.assertIn("{clase:veredicto}", enviar.call_args.args[3])
@@ -261,7 +261,7 @@ class DisparoTest(unittest.TestCase):
         self.assertNotIn("disparar_pm", texto)
         self.assertIn("    if sha[:8] not in texto:\n"
                       "        raise ValueError(f\"el reporte", texto)
-        self.assertIn("    from dw.nucleo import _lote_de\n", texto)
+        self.assertIn("    from worktree.state import _lote_de\n", texto)
 
 
 if __name__ == "__main__":
