@@ -78,8 +78,8 @@ class LineaDerivadaTest(unittest.TestCase):
         """Candado de texto: rompe si vuelve un `status: open/closed/discarded`."""
         patron = r"[\"']status[\"']\s*:\s*[\"'](?:open|closed|discarded)[\"']|" \
                  r"\bstatus\s*=\s*[\"'](?:open|closed|discarded)[\"']"
-        for modulo in ("messaging/mailbox.py", "lanzables.py", "pendientes.py", "worktree/pr_watch.py",
-                       str(script("barrido")), "worktree/lines.py"):
+        for modulo in ("messaging/mailbox.py", str(script("lanzables")), str(script("pendientes")),
+                       "worktree/pr_watch.py", str(script("barrido")), "worktree/lines.py"):
             texto = (SCRIPTS / modulo).read_text(encoding="utf-8")
             self.assertIsNone(re.search(patron, texto), f"{modulo} vuelve a escribir status de línea")
 

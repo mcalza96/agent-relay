@@ -87,16 +87,16 @@ class CargaEnFondoTest(unittest.TestCase):
         self.assertNotIn("en_vivo", actual)              # un solo valor, sin dos caminos
 
     def test_ni_el_fondo_ni_el_tick_escriben_carga(self):
-        def llama_registrar(archivo):
-            fuente = script(archivo.removesuffix(".py"))
+        def llama_registrar(modulo):
+            fuente = script(modulo)
             arbol = ast.parse(fuente.read_text(encoding="utf-8"))
             return any(isinstance(n, ast.Attribute) and n.attr == "registrar"
                        and isinstance(n.value, ast.Name) and n.value.id == "carga"
                        for n in ast.walk(arbol))
 
-        self.assertFalse(llama_registrar("sweep/sweep.py"))
-        self.assertFalse(llama_registrar("costo_fondo.py"))
-        self.assertTrue(llama_registrar("lanzar.py"))
+        self.assertFalse(llama_registrar("barrido"))
+        self.assertFalse(llama_registrar("costo_fondo"))
+        self.assertTrue(llama_registrar("lanzar"))
 
     def test_un_lanzamiento_escribe_una_fila(self):
         with mock.patch.object(status, "sincronizar", return_value=[]), \

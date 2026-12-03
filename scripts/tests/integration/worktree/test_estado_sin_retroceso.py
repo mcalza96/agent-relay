@@ -52,7 +52,7 @@ VIEJO = '''def estado_derivado(ticket: str, gr: str, root: str | None = None) ->
     `reported`: PR registrada abierta; `closed`: última parte en main;
     `pending`: ninguna. Un estado manual escrito a mano gana siempre.
     """
-    import wake_nucleo  # perezoso: el predicado de vida vive en el núcleo
+    import core.records as wake_nucleo  # CORTE-CAPAS-BOARD: el predicado de vida vive en capa 0
 
     filas = cierre_auto._filas(gmod.raiz_gestion(gr), ticket)
     escrito = estado_de(filas[0][2][3]) if filas else None
@@ -63,7 +63,7 @@ VIEJO = '''def estado_derivado(ticket: str, gr: str, root: str | None = None) ->
     # entregas. Para simular 1d9e0ea se necesita el recibo `descartado` que la
     # API nueva ya no devuelve: se reconstruye con el lector único del núcleo
     # y los dos filtros que aplicaba el `recibos` de esa ref.
-    from dw.nucleo import recibos as _leer
+    from core.records import recibos as _leer  # CORTE-CAPAS-MAILBOX: el lector único en capa 0
     entregas = []
     for pid, datos, _ in _leer(root):
         if datos.get("status") in ("superseded", "dropped"):
@@ -73,7 +73,7 @@ VIEJO = '''def estado_derivado(ticket: str, gr: str, root: str | None = None) ->
         entregas.append((pid, datos, {}))
     vivos = []
     ids = {pid for pid, _, _ in entregas}
-    import inbox  # perezoso: inbox importa status
+    import core.records as inbox  # CORTE-CAPAS-MAILBOX: los lanzamientos viven en capa 0
     for entry in inbox.launch_records(root):
         if entry.get("ticket") != ticket or entry.get("id") in ids:
             continue

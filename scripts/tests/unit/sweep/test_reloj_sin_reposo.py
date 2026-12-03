@@ -274,6 +274,14 @@ class RelojGateTest(ReposoBase):
 class WaketimeCacheTest(ReposoBase):
     """R5: `sysctl kern.waketime` decide cuándo se vuelve a correr `pmset`."""
 
+    def setUp(self):
+        super().setUp()
+        # `leer()` recorta con el reloj de pared real: sin inyectarlo, el log
+        # fijo de noviembre queda fuera de la ventana de 48 h de hoy.
+        reloj = patch.object(reposo_macos.time, "time", return_value=HOY.timestamp())
+        reloj.start()
+        self.addCleanup(reloj.stop)
+
     WAKETIME = "{ sec = 1796074742, usec = 245094 } Mon Nov 30 18:39:02 2026\n"
     LOG_VIEJO = (
         "2026-11-01 10:00:00 -0300 Sleep               \t"
