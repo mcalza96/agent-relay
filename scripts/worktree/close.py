@@ -29,7 +29,7 @@ from gate import merge_row as fila_merge
 from worktree import merged_pr as pr_mergeada
 from gate.merge_row import _fusion_temporal  # FILA-MERGE-ARBOL-EXACTO: vive en la fila; gate lo pide aquí
 from worktree.register import _exigir_frontera, _pedido_de_pr, _pedidos_de_pr, _preview_pr
-from worktree.transition import escribir_estado, transicionar
+from worktree.transition import escribir_estado, transicionar, abrir_estado, crear_dir_estado, borrar_estado  # RUST-21B: único escritor
 
 
 def _transicionar(root, pedido, a=None, **datos):
@@ -747,8 +747,8 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
     """Merge del head revisado + cierre + aviso al PM (--match-head-commit, bajo el candado `.merge.lock` de la cola).
 
     La completa corre en `_merge_pr` sobre la fusión F; si ya está mergeado, retoma el cierre."""
-    os.makedirs(os.path.join(root, LANZAR_DIR), exist_ok=True)
-    with open(os.path.join(root, LANZAR_DIR, ".merge.lock"), "a+") as _candado_merge:
+    crear_dir_estado(os.path.join(root, LANZAR_DIR))
+    with abrir_estado(os.path.join(root, LANZAR_DIR, ".merge.lock"), "a+") as _candado_merge:
         fcntl.flock(_candado_merge, fcntl.LOCK_EX)
         try:
             if request_id is None:
@@ -814,7 +814,7 @@ def _descartar_pendiente(root: str, request_id: str, motivo: str) -> dict:
     data.update(status="discarded", motivo=motivo.strip(),
                 fecha=datetime.now().astimezone().isoformat(timespec="seconds"))
     escribir_estado(base + ".discarded", data)
-    os.remove(actual)
+    borrar_estado(actual)
     return data
 
 
@@ -889,7 +889,7 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str, detener: bo
         if _es_stub_sin_entrega(path):
             # Stub sin commit: se retira bajo el candado para que `abort` lo vea
             # como pedido sin recibo (abort rechaza cualquier `.delivery` presente).
-            path.unlink()
+            borrar_estado(path)
         if not path.exists():
             # Sin recibo: LINEA-REVERT y abort fuera del candado (abort toma launch_lock propio).
             revertir_integra(root, entry, "cerrado sin merge")
