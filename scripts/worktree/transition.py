@@ -24,7 +24,6 @@ import json
 import os
 import threading
 
-from core import rust_puente
 from worktree.state import LANZAR_DIR, receipt
 
 _lock_hilo = threading.local()
@@ -47,6 +46,8 @@ def _escribir(path, vigente: dict, *, root=None, id=None) -> dict:
             return vigente
         root, nombre = texto.split(marca, 1)
         id = nombre.split(".json")[0].split(".delivery")[0]
+    from core import rust_puente  # perezoso: no abre una arista nueva de capa (R7)
+
     if rust_puente._binario() is not None:
         carga = {k: v for k, v in vigente.items() if not k.startswith("_")}
         carga["_sufijo"] = next((s for s in _SUFIJOS if str(path).endswith(s)), "")
@@ -179,7 +180,7 @@ def escribir_estado(path, datos: dict) -> dict:
     """Escritura no-recibo (registro de línea, cola, cursor de PR) del mismo punto.
 
     No toma `launch_lock`: quien la llama ya lo tiene, y los escritores de
-    recibos pasan por `transicionar`. Las entradas de `.lanzar/` se proyectan
+    recibos pasan por `transicionar`. Las entradas de la cola se proyectan
     en Rust; el resto (líneas, cursor) sigue con el escritor JSON común.
     """
     return _escribir(path, datos)
