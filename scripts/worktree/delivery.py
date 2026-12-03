@@ -202,6 +202,9 @@ def prepare(root: str, entry: dict) -> dict:
         git(project, "worktree", "add", "-b", branch, directory, base)
     # El lock de Git añade protección aun frente a limpiadores que no conocen la metadata.
     git(project, "worktree", "lock", "--reason", "pedido pendiente de integración y gate", directory)
+    # BUILD-COMPARTIDO: cualquier `cargo` del dev usa la caché del repo.
+    from core import build_cache
+    build_cache.fijar_en_worktree(directory)
     valores = {"id": entry["id"], "project": project, "branch": branch, "base": base,
                "gestion": str(Path(root).resolve().parent), "directory": directory}
     data = {key: valores[key] for key in CAMPOS_MARKER}

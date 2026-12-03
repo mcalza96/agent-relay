@@ -439,6 +439,31 @@ export function enforceGit(root, event, projectDir) {
   );
 }
 
+// BUILD-COMPARTIDO (03-12): un agente clonó el repo en un tmp y compiló todo el
+// workspace Rust desde cero con la máquina en load 53; el gate de merge quedó
+// sin CPU. El árbol de trabajo es el worktree asignado: no se copia el repo.
+const COPIA_REPO = /^(?:-[cC] \S+ )*(?:clone|worktree add)(?: |$)/;
+
+export function isCopiaRepoBlocked(cmd) {
+  return shellSegments(cmd.split("<<")[0]).some(palabras => {
+    const i = palabras.findIndex(w => !/^\w+=/.test(w));  // salta VAR=valor
+    return i >= 0 && basename(palabras[i]) === "git"
+      && COPIA_REPO.test(palabras.slice(i + 1).join(" "));
+  });
+}
+
+export function enforceCopiaRepo(root, event) {
+  const command = event?.input?.command || "";
+  if (!isCopiaRepoBlocked(command)) return;
+  logBloqueo(root, event.sessionID || "unknown", command, "copia-repo");
+  throw new Error(
+    "bloqueado: copia-repo. Cada copia del repositorio recompila todo desde cero y le quita CPU " +
+    "al gate de los demás. Trabaja en tu worktree. Para leer otra versión usa " +
+    "`git show <sha>:<ruta>` o `git diff <base>..HEAD`; los rojos de la base ya vienen en tu recibo " +
+    "(`rojo_base`). Si de verdad necesitas otro árbol, pídeselo a tu PM."
+  );
+}
+
 export function enforceLaunchctl(root, event) {
   const command = event?.input?.command || "";
   if (!isLaunchctlBlocked(command)) return;

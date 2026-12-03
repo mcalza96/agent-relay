@@ -15,3 +15,5 @@ scripts/inbox/
 /target/
 # SKILL-BIN-SUCIO: binario publicado en la skill, nunca versionado.
 /bin/
+# BUILD-COMPARTIDO: target compartido que escribe el alta del worktree.
+/.cargo/config.toml

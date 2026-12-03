@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { devWorktree, raizGestion, sesionTokens } from "./gestion.js";
 import { relayCmdPara } from "./relay.js";
-import { enforceEscrituraPrincipal, enforceEsperaVacia, enforceGit, enforceKill,
+import { enforceCopiaRepo, enforceEscrituraPrincipal, enforceEsperaVacia, enforceGit, enforceKill,
   enforceLaunchctl, enforceServidor, enforceSleep, enforceSubagenteRol,
 } from "./reglas_shell.js";
 
@@ -647,6 +647,7 @@ export function aplicarReglasCompartidas(root, event, projectDir = "", binario =
   enforceSleep(root, event);
   enforceEsperaVacia(root, event);
   enforceGit(root, event, dir);
+  enforceCopiaRepo(root, event);
   enforceLaunchctl(root, event);
   enforceKill(root, event, dir, pidsLanzados);
 }
