@@ -47,11 +47,23 @@ def recibos_cerrados(root: str) -> frozenset[str]:
                      if d.get("ticket") and d.get("status") in RECIBO_FINAL)
 
 
+def responde(sender: str, root: str) -> bool:
+    """EXIGENTE-IDENTIDAD: ¿`sender` es una identidad que puede responder?
+
+    Un [bloqueo] solo obliga si lo firma alguien con buzón que responda: el
+    PO o una línea PM (`roles.es_pm`), el asistente del dueño o un `dev-*`.
+    Cualquier otra firma es de sistema para la exigencia, aunque no esté en
+    `store.SISTEMA` (lista cerrada que rige despierta, ruteo y sufijos).
+    """
+    return (roles.es_pm(sender, root) or sender == asistente(root)
+            or sender.startswith("dev-"))
+
+
 def exigente(m, root: str, pm: str, mergeadas: set[int],
              cerrados: frozenset[str]) -> bool:
     """OBLIGACION-ABIERTA: exige acción hasta una salida observable; el ack no cierra.
 
-    [bloqueo] de cualquier remitente fuera del sistema (dev no managed incluido);
+    [bloqueo] solo de una identidad que responde (EXIGENTE-IDENTIDAD);
     [decisión-dueño] solo de un PM (la del asistente es respuesta ya dada,
     regresión #797); [encargo]/[decisión] con pregunta del asistente a un PM.
     """
@@ -60,6 +72,11 @@ def exigente(m, root: str, pm: str, mergeadas: set[int],
         return False
     et = etiqueta(m)
     if et == "bloqueo":
+        # EXIGENTE-IDENTIDAD: la firma de un proceso (`relay`, `vigia`, el que
+        # venga) no abre una obligación: el ack o la resolución lo cierra. No
+        # se agrega remitente a SISTEMA: esa lista sigue siendo la de ruteo.
+        if not responde(m.sender, root):
+            return False
         # AVISOS-SOLO-CON-ACCION: el [bloqueo] informativo que un PM dejó en el
         # buzón del PO sin '?' no pide nada (cubre los ya enviados). El de un
         # dev a su PM y los de sistema no cambian.
