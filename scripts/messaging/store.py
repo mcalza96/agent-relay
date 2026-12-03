@@ -39,7 +39,7 @@ BLOQUEO_RE = re.compile(r"\[bloqueo\]", re.IGNORECASE)
 # SISTEMA-SIN-RESPUESTA: única lista; todo literal de `send` debe estar aquí
 # (candado en tests/test_sistema_sin_respuesta.py).
 SISTEMA = frozenset({"check", "wake", "barrido", "lanzador", "registrar-pr",
-                     "vigilante", "gate-cola", "mergear", "aprobar",
+                     "vigilante", "vigia", "gate-cola", "mergear", "aprobar",
                      "dev_worktree", "pr-watch", "motor", "main-rojo"})
 ETIQUETAS = frozenset("encargo|decisión-dueño|decisión|decision|al-dueño|aviso|bloqueo|reporte|listo|técnica|aceptación|respuesta|oportunidades".split("|")); ETIQUETA_RE = re.compile(r"^\[([^\]]+)\](?:\s|$)")
 # DESPERTAR-CON-MENSAJES: una clasificación, junto a ETIQUETAS; fail-closed.
