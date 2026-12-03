@@ -7,14 +7,10 @@ Unitarios puros: buzones en tempdir y dobles, sin red ni procesos.
 """
 import json
 import os
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
-
-HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, HERE)
 
 import messaging.mailbox as inbox  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
