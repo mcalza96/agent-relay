@@ -43,6 +43,7 @@ MODULES: dict[str, tuple[str, str]] = {
     "gestion": ("core", "config"),
     "umbrales": ("core", "thresholds"),
     "roles": ("core", "roles"),
+    "build_cache": ("core", "build_cache"),  # BUILD-COMPARTIDO (#1034): nace con nombre en inglés
     "proyectos": ("core", "projects"),
     "registros": ("core", "records"),
     "firmas": ("core", "signatures"),
