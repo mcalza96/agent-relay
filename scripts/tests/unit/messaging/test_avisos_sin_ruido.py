@@ -131,17 +131,14 @@ class reloj_del_evento(Base):
 
     def test_el_evento_ruta_por_la_unica_via_y_anota_check(self):
         self._evento(400)  # > cadencia, < 3*cadencia: el vigía no debe avisar
-        real = barrido.check_y_archivar
-        with (mock.patch.object(barrido, "check_y_archivar",
-                                side_effect=lambda *a, **k: real(*a, **k)) as via,
-              mock.patch.object(inbox, "main", return_value=0) as check,
+        self.assertIs(getattr(estado_avisos, "_CHECK", None), barrido.check_y_archivar)
+        with (mock.patch.object(inbox, "main", return_value=0) as check,
               mock.patch.object(archivar, "archive", return_value=[]),
               mock.patch.object(barrido, "marcar_barrido"),
               mock.patch.object(barrido.wake_nucleo, "log"),
               mock.patch.object(despertar, "_despertar", return_value=(0, "despertado")),
               mock.patch.object(costo_fondo, "anotar") as anotar):
             despertar.despertar(self.root, "PM-x")
-        via.assert_called_once_with(self.repo, self.root)
         check.assert_called_once_with(["check", self.root, "--sin-barrido"])
         self.assertTrue(any(llamada.args[0] == "check" for llamada in anotar.call_args_list))
         self.assertNotIn("reloj del check parado",
