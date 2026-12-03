@@ -455,6 +455,8 @@ export function isCopiaRepoBlocked(cmd) {
 export function enforceCopiaRepo(root, event) {
   const command = event?.input?.command || "";
   if (!isCopiaRepoBlocked(command)) return;
+  // El PO abre sus ramas de arreglo (merge directo urgente); el bloqueo es para devs y PMs.
+  if (esSesionPo(root)) return;
   logBloqueo(root, event.sessionID || "unknown", command, "copia-repo");
   throw new Error(
     "bloqueado: copia-repo. Cada copia del repositorio recompila todo desde cero y le quita CPU " +

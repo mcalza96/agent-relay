@@ -412,6 +412,16 @@ class GuardGitTest(unittest.TestCase):
             (f"{dolar_i} send inbox/ --to PO --from PM-a \"$(cat <<'EOF'\nUS$0,40\nEOF\n)\"", False),
             ('echo "US$0,40"', False),
         ]
+        # BUILD-COMPARTIDO: copiar el repo (clone / worktree add) se bloquea; lo demás pasa.
+        copia = [
+            ("git clone /Users/x/agent-relay /tmp/b", True),
+            ("cd /tmp && git -C /Users/x/repo worktree add /tmp/y HEAD", True),
+            ("GIT_DIR=x /usr/bin/git clone a b", True),
+            ("git worktree list", False),
+            ("git show main:a.py", False),
+            ('echo "git clone"', False),
+            ('relay inbox send x "git clone y"', False),
+        ]
         barrido = [
             ("launchctl bootout gui/501/cl.jitdata.portafolio.sweep", True),
             ("cd x && launchctl unload ~/Library/LaunchAgents/a.plist", True),
@@ -494,6 +504,7 @@ class GuardGitTest(unittest.TestCase):
             "R.skill = P.skill.map(([c, w]) => lib.isSkillInstaladaDestructiva(c, w));"
             "R.dolar = P.dolar.map(([c]) => lib.isMensajeConDolarExpandido(c));"
             "R.barrido = P.barrido.map(([c]) => r.isLaunchctlBlocked(c));"
+            "R.copia = P.copia.map(([c]) => r.isCopiaRepoBlocked(c));"
             "R.segmento = []; for (const [cmd, workdir] of P.segmento) {"
             " try { lib.enforceSkillInstalada('/tmp/no-write', {tool:'shell',sessionID:'s',input:{command:cmd,workdir}}); R.segmento.push('pasa'); }"
             " catch(e) { R.segmento.push(e.message); } }"
@@ -546,7 +557,7 @@ class GuardGitTest(unittest.TestCase):
         with _futuros.ThreadPoolExecutor(max_workers=4) as _ex:
             fut_puro = _ex.submit(_node_lote, script_puro, {
                 "cases": CASES, "alta": alta, "skill": skill, "dolar": dolar,
-                "barrido": barrido, "segmento": segmento,
+                "barrido": barrido, "copia": copia, "segmento": segmento,
                 "sesion": sesion, "sesionRoot": tmp,
                 "ruta": proyecto_sesion,
                 "cierre20": cierre20, "cierre9": [c for c, _ in cierre9],
@@ -564,6 +575,7 @@ class GuardGitTest(unittest.TestCase):
         cls.lote = r
         cls.alta, cls.skill, cls.dolar = alta, skill, dolar
         cls.barrido, cls.segmento, cls.sesion = barrido, segmento, sesion
+        cls.copia = copia
         cls.cierre20, cls.cierre9, cls.subagente = cierre20, cierre9, subagente
         cls.addtodo, cls.sha = addtodo, sha
         cls.rev_t1 = _git(repo_a, "rev-parse", "dev/T-1")
@@ -653,6 +665,10 @@ class GuardGitTest(unittest.TestCase):
                 self.assertEqual(res, esperado)
         # Escribir en la gestión (reportes de los devs) no se vuelve "escritura-principal".
         self.assertEqual(self.lote["addtodoShared"], False)
+
+    def test_copia_del_repo_se_bloquea(self):
+        # BUILD-COMPARTIDO (03-12): un clon en tmp recompiló todo el workspace con load 53.
+        self.assertEqual(self.lote["copia"], [b for _, b in self.copia])
 
     def test_el_barrido_no_se_apaga(self):
         # 2026-11-05: el plan de pausa de ORDEN-5 hizo bootout del barrido y nadie vio al dueño parado.
