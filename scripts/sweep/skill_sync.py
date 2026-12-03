@@ -211,9 +211,58 @@ def estado(git, skill: str) -> dict:
             "atras": atras, "adelante": adelante}
 
 
-def avanzar(git, skill: str, remoto: str, destino: str | None = None) -> str:
-    """Avanza la skill al ref ya traído (o al sha verde, P2), sin fetch."""
+def _compilar(skill: str) -> Path | None:
+    """`cargo build --release` en la skill; None bajo suite (sin procesos reales)."""
+    import core.config as gestion
+    if gestion.en_suite():
+        return None
+    proc = subprocess.run(["cargo", "build", "--release"], cwd=skill,
+                          capture_output=True, text=True, timeout=600)
+    if proc.returncode:
+        detalle = (proc.stderr or proc.stdout).strip().splitlines()
+        raise ValueError("cargo build --release: %s" % (detalle[0] if detalle else "falló"))
+    return Path(skill) / "target" / "release" / "relay"
+
+
+def _instalar(fuente: Path, skill: str) -> Path:
+    """Publica `bin/relay` con rename atómico: nunca deja binario a medias."""
+    destino = Path(skill) / "bin" / "relay"
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    temporal = destino.with_name("relay.tmp")
+    try:
+        shutil.copy2(fuente, temporal)
+        os.chmod(temporal, 0o755)
+        os.replace(temporal, destino)
+    finally:
+        if temporal.exists():
+            temporal.unlink()
+    return destino
+
+
+def avanzar(git, skill: str, remoto: str, destino: str | None = None,
+            compilar=None, instalar=None) -> str:
+    """Avanza al ref ya traído (o sha verde, P2) y publica el binario.
+
+    Si la compilación falla o no produce el binario, revierte al head previo
+    (`git reset --hard`) y lanza: nunca queda skill nueva sin binario.
+    `compilar(skill)` e `instalar(fuente, skill)` son el punto de sutura de los
+    tests (dobles, sin cargo real); None usa los reales.
+    """
+    if compilar is None:
+        compilar = _compilar
+    if instalar is None:
+        instalar = _instalar
+    viejo = git(skill, "rev-parse", "HEAD")
     git(skill, "merge", "--ff-only", destino or remoto)
+    try:
+        fuente = compilar(skill)
+        if fuente is not None:
+            if not fuente.is_file():
+                raise ValueError("sin binario compilado: %s" % fuente)
+            instalar(fuente, skill)
+    except Exception:
+        git(skill, "reset", "--hard", viejo)
+        raise
     return git(skill, "rev-parse", "HEAD")
 
 
