@@ -223,7 +223,12 @@ def reloj(root: str, repo: str | None = None, *, checar=None, ahora=None) -> lis
         proyectos.suelto("skill_al_dia", root)
     except Exception:
         pass
-    return (checar or hacer_check)(repo, root)
+    if checar is None:
+        # CHECK-PARADO: el evento llama sin inyección; sin esto cae en `hacer_check`
+        # y se salta la única vía de check (con su marca y su costo en `costo_fondo`).
+        from sweep import sweep as barrido  # diferido: sweep importa este módulo
+        checar = barrido.check_y_archivar
+    return checar(repo, root)
 
 
 def _marca_alarma(cl: str, desde: float) -> str:

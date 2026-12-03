@@ -664,6 +664,9 @@ def check_y_archivar(repo: str, root: str) -> list[str]:
     for linea in salidas:
         wake_nucleo.log(root, "archivo", linea)
     costo_fondo.anotar("sweep", root, t0, "hizo")
+    # AVISOS-SIN-RUIDO: el check corre por esta única vía; dejar su propia
+    # tarea en `costo-fondo.jsonl` para que el reloj parado sea medible.
+    costo_fondo.anotar("check", root, t0, "hizo")
     marcar_barrido(repo)
     return salidas
 
