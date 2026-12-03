@@ -106,7 +106,7 @@ class DevSinHuerfanosTest(unittest.TestCase):
             proyectos.suelto("despertar", str(self.root), "PM-x",
                              lanzar=lambda a, **kw: argv.append(a))
         self.assertEqual(len(argv), 1, "suelto no lanzó el consumidor")
-        esperado = str(self.skill / "scripts/cli/relay.py")
+        esperado = str(self.skill / "scripts/relay.py")
         self.assertEqual(argv[0][1], esperado,
                          "lanzó el relay del worktree: %s" % argv[0])
         self.assertEqual(argv[0][2:4], ["despertar", str(self.root)])

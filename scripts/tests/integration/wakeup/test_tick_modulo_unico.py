@@ -52,7 +52,7 @@ try:
     runpy.run_path({ADAPTER!r}, run_name="__main__")
 except SystemExit:
     pass
-import lanzar
+import launcher.launch as lanzar
 print(hasattr(lanzar, "_puerto_lecturas"), lanzar.propio())
 """
 
@@ -74,7 +74,7 @@ class PuertoVivo:
 
 nucleo._puerto = lambda entry, root, **kw: PuertoVivo()
 
-import wake_nucleo
+from wakeup import wake_loop as wake_nucleo
 with open({entrada!r}, encoding="utf-8") as f:
     entry = json.load(f)
 print(wake_nucleo.estado_pedido(entry, {root!r}, db_path={db!r}))
