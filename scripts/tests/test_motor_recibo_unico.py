@@ -18,6 +18,9 @@ from unittest import mock
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ))
 
+from binario_relay import asegurar_binario  # noqa: E402 -- RUST-02: compila una vez
+asegurar_binario()
+from integracion import integracion  # noqa: E402 -- el puente corre un binario real
 import messaging.mailbox as inbox  # noqa: E402
 import worktree.engine as motor  # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
@@ -56,6 +59,7 @@ def _escritor_de_recibo(ruta: Path) -> list[str]:
     return encontrados
 
 
+@integracion
 class MotorReciboUnicoTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix="recibo-unico-")
@@ -181,9 +185,9 @@ class MotorReciboUnicoTest(unittest.TestCase):
             if "tests" in py.parts or "write_request" not in py.read_text(encoding="utf-8"):
                 continue
             escritores.extend(_escritor_de_recibo(py))
-        self.assertEqual(set(escritores), {"worktree/transition.py"}, "\n".join(escritores))
+        self.assertEqual(escritores, [], "\n".join(escritores))
         fuente = (RAIZ / "worktree/transition.py").read_text(encoding="utf-8")
-        self.assertIn("write_request(str(path), vigente)", fuente)
+        self.assertIn('rust_puente.llamar("pedido transicionar", cuerpo)', fuente)
 
 
 if __name__ == "__main__":

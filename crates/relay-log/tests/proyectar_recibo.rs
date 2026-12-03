@@ -87,6 +87,44 @@ fn verificar_informa_escritura_ajena() {
     );
 }
 
+/// El puente elige la ruta del recibo: el sufijo de la vista no cambia.
+#[test]
+fn respeta_la_ruta_del_puente() {
+    let temporal = valor(tempdir());
+    let raiz = temporal.path().to_path_buf();
+    let ruta = raiz.join(".lanzar").join(format!("{ID}.delivery"));
+    let mut carga = datos("encolado", "");
+    opcion(carga.as_object_mut()).insert(
+        "_ruta".to_string(),
+        Value::String(ruta.to_string_lossy().to_string()),
+    );
+    let mut base = valor(conectar(&ruta_db(&raiz)));
+    let id = valor(PedidoId::nuevo(ID));
+    valor(proyectar_recibo(
+        &mut base,
+        &raiz,
+        &id,
+        &carga,
+        "2026-12-03T00:00:00Z",
+        "dev-test",
+        "puente-ruta",
+    ));
+    assert!(ruta.is_file(), "el puente escribió otra ruta");
+    let informe = valor(verificar(&base, &raiz));
+    assert_eq!(informe.revisados, 1, "{informe:?}");
+    assert!(informe.ajenas.is_empty(), "{informe:?}");
+}
+
+/// Un cierre manual sin PR sigue escribiendo: la tabla tipada no bloquea la vista.
+#[test]
+fn cierra_sin_pr_no_bloquea_la_vista() {
+    let (_temporal, raiz, base) = proyecto("closed", COMMIT, "cierre-manual");
+    let ruta = raiz.join(".lanzar").join(format!("{ID}.delivery"));
+    assert!(ruta.is_file(), "el cierre manual no proyectó el recibo");
+    let informe = valor(verificar(&base, &raiz));
+    assert_eq!(informe.revisados, 1, "{informe:?}");
+}
+
 /// El check consume su evento propio: dos latidos dejan una marca de agua.
 #[test]
 fn check_tick_marca_el_verificado() {

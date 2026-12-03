@@ -19,6 +19,9 @@ def _binario() -> Path | None:
     if skill is not None:
         candidatos += [skill / "bin" / "relay",
                        skill / "target" / "release" / "relay"]
+    # Desarrollo y tests: `cargo build` deja el binario aquí (patrón RUST-02).
+# (R3) Los puentes solo escriben por este binario; sin él, `llamar` falla.
+    candidatos.append(repo / "target" / "debug" / "relay")
     return next((c for c in candidatos if c.is_file()), None)
 
 

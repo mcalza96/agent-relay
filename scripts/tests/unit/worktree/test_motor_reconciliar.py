@@ -22,6 +22,11 @@ PID = "T-1--PM-test--001"
 PID2 = "T-2--PM-test--002"
 
 
+from binario_relay import asegurar_binario  # noqa: E402 -- RUST-02: compila una vez
+asegurar_binario()
+from integracion import integracion  # noqa: E402 -- el puente corre un binario real
+
+@integracion
 class MotorReconciliarTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

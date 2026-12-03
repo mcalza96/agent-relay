@@ -24,6 +24,11 @@ SHA = "a" * 40
 OTRO = "b" * 40
 
 
+from binario_relay import asegurar_binario  # noqa: E402 -- RUST-02: compila una vez
+asegurar_binario()
+from integracion import integracion  # noqa: E402 -- el puente corre un binario real
+
+@integracion
 class ReciboLanzadoEntregaTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix="recibo-lanzado-")

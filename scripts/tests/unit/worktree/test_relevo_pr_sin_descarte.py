@@ -34,6 +34,11 @@ def _pull(number, sha, state='open'):
     }
 
 
+from binario_relay import asegurar_binario  # noqa: E402 -- RUST-02: compila una vez
+asegurar_binario()
+from integracion import integracion  # noqa: E402 -- el puente corre un binario real
+
+@integracion
 class RelevoPrSinDescarteTest(unittest.TestCase):
     def setUp(self):
         temporal = tempfile.TemporaryDirectory()

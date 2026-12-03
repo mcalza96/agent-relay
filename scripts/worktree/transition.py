@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Puente a `relay pedido transicionar`: el registro es el único escritor.
 
-Mantiene la firma pública de RUST-21B. Con binario `relay`, los recibos los
-proyecta `relay-log` (escritura atómica y evento `recibo.escrito`); sin él,
-los tests siguen usando el viejo camino de `write_request` sobre fixtures.
-Un `transicionar` toma `launch_lock` UNA vez, relee el recibo, valida `de → a`
-contra `TABLA`, aplica los datos y suelta el candado. Todo lo largo (gate, push,
-`gh`, retiro de worktrees) corre afuera, así que el candado nunca se anida y
-ningún otro módulo escribe recibos ni asigna `status`.
+Mantiene la firma pública de RUST-21B. Los recibos los proyecta `relay-log`
+(escritura atómica y evento `recibo.escrito`); sin binario utilizable falla
+con error explícito: Python NUNCA escribe un recibo. Un `transicionar` toma
+`launch_lock` UNA vez, relee el recibo, valida `de → a` contra `TABLA`, aplica
+los datos y suelta el candado. Todo lo largo (gate, push, `gh`, retiro de
+worktrees) corre afuera, así que el candado nunca se anida y ningún otro
+módulo escribe recibos ni asigna `status`.
 
 `integrado` y `registrado` del ticket son fases del recibo `delivered`: las
 marcan `linea_integrada` y `pr` (ESTADO-PEDIDO deriva la fila del tablero desde
@@ -34,34 +34,34 @@ _SUFIJOS = (".json.discarded", ".json.blocked", ".json.claim", ".json", ".delive
 def _escribir(path, vigente: dict, *, root=None, id=None) -> dict:
     """Punto único de escritura: delega en Rust y devuelve la proyección.
 
-    Sin binario (fixtures de tests) conserva el camino anterior; con binario,
-    Python no escribe el archivo: `relay-log` lo proyecta y reporta el dict.
+    Los recibos de `.lanzar/` NO tienen respaldo Python: sin binario utilizable
+    `rust_puente.llamar` falla con error explícito (RUST-22 R3). El escritor
+    JSON común sigue vigente solo para entradas que no son recibos (líneas,
+    cursores): no hay segundo escritor del estado del pedido.
     """
-    if root is None or id is None:
-        texto = str(path)
-        marca = os.sep + LANZAR_DIR + os.sep
-        if marca not in texto:
-            import messaging.mailbox as inbox  # perezoso: inbox importa este módulo
-            inbox.write_request(str(path), vigente)
-            return vigente
-        root, nombre = texto.split(marca, 1)
-        id = nombre.split(".json")[0].split(".delivery")[0]
     from core import rust_puente  # perezoso: no abre una arista nueva de capa (R7)
 
-    if rust_puente._binario() is not None:
-        carga = {k: v for k, v in vigente.items() if not k.startswith("_")}
-        carga["_sufijo"] = next((s for s in _SUFIJOS if str(path).endswith(s)), "")
-        cuerpo = {
-            "id": id, "datos": carga, "inbox": root,
-            "actor": vigente.get("por") or vigente.get("actor") or "relay-py",
-            "origen": "worktree.transition",
-        }
-        try:
-            return rust_puente.llamar("pedido transicionar", cuerpo)
-        except RuntimeError as exc:
-            raise ValueError(f"la proyección de {id} falló: {exc}") from exc
-    import messaging.mailbox as inbox  # perezoso: inbox importa este módulo
-    inbox.write_request(str(path), vigente)
+    texto = str(path)
+    marca = os.sep + LANZAR_DIR + os.sep
+    if marca not in texto:
+        import messaging.mailbox as inbox  # perezoso: inbox importa este módulo
+        inbox.write_request(texto, vigente)
+        return vigente
+    if root is None or id is None:
+        root, nombre = texto.split(marca, 1)
+        id = nombre.split(".json")[0].split(".delivery")[0]
+    carga = {k: v for k, v in vigente.items() if not k.startswith("_")}
+    carga["_sufijo"] = next((s for s in _SUFIJOS if texto.endswith(s)), "")
+    carga["_ruta"] = texto  # el recibo que eligió Python: la firma no cambia
+    cuerpo = {
+        "id": id, "datos": carga, "inbox": root,
+        "actor": vigente.get("por") or vigente.get("actor") or "relay-py",
+        "origen": "worktree.transition",
+    }
+    try:
+        rust_puente.llamar("pedido transicionar", cuerpo)
+    except RuntimeError as exc:
+        raise ValueError(f"la proyección de {id} falló: {exc}") from exc
     return vigente
 
 

@@ -141,16 +141,37 @@ pub fn proyectar_recibo(
     origen: &str,
 ) -> Result<Value, Error> {
     let estado = destino(datos)?;
-    let extension = sufijo(&estado);
-    let (pedido, ts_pedido) = proyectar(id, datos, &estado, origen)?;
+    // El puente pasa la ruta que Python ya había resuelto: la vista de
+    // compatibilidad conserva el sufijo de siempre, aunque el estado interno
+    // no coincida (p. ej. un `encolado` que nace directamente en `.delivery`).
+    let ruta = datos
+        .get("_ruta")
+        .and_then(Value::as_str)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| ruta_recibo(raiz, id.as_str(), sufijo(&estado)));
+    let extension = SUFIJOS
+        .iter()
+        .find(|s| ruta.to_string_lossy().ends_with(**s))
+        .copied()
+        .unwrap_or_else(|| sufijo(&estado));
+    // La proyección tipada (RUST-21) exige PR para estados avanzados. Los
+    // recibos del puente pueden venir de cierres manuales sin PR: el archivo
+    // legado sigue siendo el que mandan los lectores actuales, así que una
+    // cadena no representable no bloquea la escritura; solo deja de alimentar
+    // la vista tipada hasta que RUST-94 retire los sufijos.
+    let proyectado = proyectar(id, datos, &estado, origen);
 
     let mut recibo: Map<String, Value> = datos.as_object().cloned().unwrap_or_default();
     recibo.retain(|clave, _| !clave.starts_with('_'));
     recibo.insert("id".to_string(), Value::String(id.as_str().to_string()));
-    recibo.insert(
-        "status".to_string(),
-        Value::String(estado_legacy(&estado).to_string()),
-    );
+    // La vista de compatibilidad conserva el `status` que el puente recibió:
+    // los lectores Python distinguen `en_gate`/`delivered` y `excepcion` de
+    // sus equivalentes tipados; la tabla solo decide el sufijo y el evento.
+    let status = datos
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or_else(|| estado_legacy(&estado));
+    recibo.insert("status".to_string(), Value::String(status.to_string()));
     let texto = serde_json::to_string(&Value::Object(recibo.clone())).map_err(|e| Error::Json {
         motivo: e.to_string(),
     })?;
@@ -165,7 +186,9 @@ pub fn proyectar_recibo(
          VALUES(?1, NULL, ?2, ?3, ?4, ?5, ?6)",
         params![id.as_str(), TIPO_ESCRITURA, datos_evento, actor, ts, origen],
     )?;
-    proyeccion::guardar(&tx, &pedido, &ts_pedido)?;
+    if let Ok((pedido, ts_pedido)) = proyectado {
+        proyeccion::guardar(&tx, &pedido, &ts_pedido)?;
+    }
     tx.execute(
         "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES(?1, ?2, ?3, ?4, ?5)
          ON CONFLICT(id) DO UPDATE SET datos = excluded.datos, huella = excluded.huella,
@@ -174,7 +197,7 @@ pub fn proyectar_recibo(
     )?;
     tx.commit()?;
 
-    escribir_atomico(&ruta_recibo(raiz, id.as_str(), extension), texto.as_bytes())?;
+    escribir_atomico(&ruta, texto.as_bytes())?;
     Ok(Value::Object(recibo))
 }
 
