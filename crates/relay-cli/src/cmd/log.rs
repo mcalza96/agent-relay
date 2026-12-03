@@ -35,6 +35,9 @@ fn raiz(args: &[String]) -> PathBuf {
 
 /// `0` si importa (o informa en seco), `1` si falla, `2` si mal uso.
 pub fn ejecutar(args: &[String]) -> i32 {
+    if args.first().map(String::as_str) == Some("verificar") {
+        return crate::log_verificar::ejecutar(&args[1..]);
+    }
     if args.first().map(String::as_str) != Some("importar") {
         return uso();
     }

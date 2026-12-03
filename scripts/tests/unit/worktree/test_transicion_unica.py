@@ -18,6 +18,7 @@ from unittest.mock import patch
 
 from worktree import transition as transicion  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
+from core import rust_puente  # noqa: E402
 
 SCRIPTS = Path(__file__).resolve().parents[3]
 CANDADO_GLOBAL = True  # recorre `scripts/`: el gate incremental lo corre siempre
@@ -86,6 +87,15 @@ class TransicionUnicaTest(unittest.TestCase):
                     encontrados.append(f"{py.relative_to(SCRIPTS)}:{nodo.lineno}: asigna status a un recibo")
         self.assertEqual(encontrados, [], "\n".join(encontrados))
 
+    def test_sin_binario_falla_sin_escribir_por_python(self):
+        """Sin binario no hay respaldo: ni archivo nuevo ni `write_request`."""
+        with patch.object(rust_puente, "_binario", return_value=None), \
+                patch.object(inbox, "write_request",
+                             side_effect=AssertionError("escritura Python prohibida")):
+            with self.assertRaisesRegex(ValueError, "sin binario relay"):
+                transicion.transicionar(str(self.root), self.pid, "delivered", commit=SHA)
+        self.assertFalse(self.path.exists())
+
     def test_lock_no_anidable(self):
         antes = self._recibo()
         with inbox.launch_lock(str(self.root)):
@@ -104,13 +114,13 @@ class TransicionUnicaTest(unittest.TestCase):
 
     def test_paridad_secuencia_y_una_escritura_por_paso(self):
         escritos = []
-        real = inbox.write_request
+        real = rust_puente.llamar
 
-        def escribir(path, data):
-            escritos.append(path)
-            real(path, data)
+        def proyectar(subcomando, carga):
+            escritos.append(carga["id"])
+            return real(subcomando, carga)
 
-        with patch.object(inbox, "write_request", side_effect=escribir):
+        with patch.object(rust_puente, "llamar", side_effect=proyectar):
             entregado = transicion.transicionar(str(self.root), self.pid, "delivered",
                                                 **{k: v for k, v in self.identidad.items() if k != "id"},
                                                 commit=SHA)
@@ -121,7 +131,7 @@ class TransicionUnicaTest(unittest.TestCase):
             self.assertEqual(cerrado["status"], "closed")
             self.assertEqual(cerrado["verified"], SHA)
             self.assertEqual(cerrado["despliegue"], {"estado": "ok"})
-        self.assertEqual(escritos, [str(self.path)] * 3)
+        self.assertEqual(escritos, [self.pid] * 3)
         self.assertEqual(self._leer(), cerrado)
 
 

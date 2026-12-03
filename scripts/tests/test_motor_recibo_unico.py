@@ -181,9 +181,9 @@ class MotorReciboUnicoTest(unittest.TestCase):
             if "tests" in py.parts or "write_request" not in py.read_text(encoding="utf-8"):
                 continue
             escritores.extend(_escritor_de_recibo(py))
-        self.assertEqual(set(escritores), {"worktree/transition.py"}, "\n".join(escritores))
+        self.assertEqual(escritores, [], "\n".join(escritores))
         fuente = (RAIZ / "worktree/transition.py").read_text(encoding="utf-8")
-        self.assertIn("write_request(str(path), vigente)", fuente)
+        self.assertIn('rust_puente.llamar("pedido transicionar", cuerpo)', fuente)
 
 
 if __name__ == "__main__":

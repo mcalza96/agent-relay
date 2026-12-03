@@ -49,7 +49,7 @@ impl Estado {
         let estado = match status {
             "encolado" => Self::Encolado,
             "bloqueado" | "blocked" => Self::Detenido,
-            "lanzado" => Self::Trabajando,
+            "lanzado" | "launching" | "uncertain" => Self::Trabajando,
             "en_gate" | "delivered" | "entregado" => Self::Entregado,
             "verified" => Self::EnRevision,
             "registrado" => Self::PrAbierta {
