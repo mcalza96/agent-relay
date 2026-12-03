@@ -5,15 +5,12 @@ Sin cargo real: `compilar` es un doble, `instalar` es el real (solo copia y
 rename) y el git recuerda los `reset --hard` de la reversión.
 """
 import os
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, HERE)
-import sweep.skill_sync as skill_al_dia  # noqa: E402
+import sweep.skill_sync as skill_al_dia
 from core import rust_puente  # noqa: E402
 
 VIEJO = "1" * 40
