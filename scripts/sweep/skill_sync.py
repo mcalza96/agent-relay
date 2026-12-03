@@ -615,8 +615,13 @@ def verificar(git=None, skill: str | None = None, enviar=None, buzones=None,
             if _sha_binario(skill) != foto["head"]:
                 try:
                     recompilar(_git, skill)
-                except Exception:
-                    pass  # best-effort: la acción sigue, como el resto de verificar
+                except Exception as exc:
+                    # R2: no silenciar el fallo; avisar al PO una vez por head,
+                    # sin lanzar: la acción sigue, como el resto de `verificar`.
+                    detalle = str(exc).strip().splitlines()[0] if str(exc).strip() else "falló"
+                    _avisar_bloqueo(enviar, raiz_buzon,
+                                    "binario de la skill viejo: %s" % detalle,
+                                    sha=foto["head"])
             return None
         n = foto["atras"]
         if foto["rama"] != RAMA_ESPERADA:

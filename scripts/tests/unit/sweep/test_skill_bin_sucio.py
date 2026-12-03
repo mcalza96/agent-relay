@@ -60,14 +60,16 @@ class SkillBinSucioTest(unittest.TestCase):
         self.skill.mkdir()
         (self.skill / ".git").mkdir()  # git-dir del doble: la marca no ensucia status
 
-    def _verificar(self, git, compilar=None):
-        """`verificar` real, sin red, cargo, avisos ni procesos sueltos."""
+    def _verificar(self, git, compilar=None, enviar=None):
+        """`verificar` real, sin red, cargo ni procesos sueltos."""
         if compilar is None:
             compilar = lambda skill: None
+        if enviar is None:
+            enviar = lambda *a: None
         with patch.object(skill_al_dia, "_es_binario", return_value=False), \
              patch.object(skill_al_dia, "_compilar", side_effect=compilar):
             return skill_al_dia.verificar(
-                git=git, skill=str(self.skill), enviar=lambda *a: None,
+                git=git, skill=str(self.skill), enviar=enviar,
                 buzones=lambda raiz: [], raiz_buzon=self.tmp.name,
                 en_binario=False, reconciliar=lambda argv: None,
                 candado_tenido=True)
@@ -135,6 +137,29 @@ class SkillBinSucioTest(unittest.TestCase):
         otro.skill = self.skill
         self._verificar(GitFalso(head=NUEVO, remoto=NUEVO), otro)
         self.assertEqual(otro.llamadas, 0, "no debe recompilar si la marca ya coincide")
+
+    def test_recompilar_fallida_aviso_al_po_una_vez_por_head(self):
+        # SKILL-BIN-SUCIO-4 (R2): semilla del ticket Rust 4.
+        git = GitFalso(head=NUEVO, remoto=NUEVO)
+        (self.skill / "bin").mkdir()
+        (self.skill / MARCA).write_text(VIEJO, encoding="utf-8")
+        avisos = []
+
+        def enviar(raiz, to, texto):
+            avisos.append((to, texto))
+
+        def compilar(skill):
+            raise ValueError("cargo build --release: error[E0425]")
+
+        self.assertIsNone(self._verificar(git, compilar, enviar),
+                          "el fallo de recompilación no debe lanzar hacia arriba")
+        self.assertEqual(len(avisos), 1, "debe avisar al PO una sola vez")
+        self.assertEqual(avisos[0][0], skill_al_dia.roles.po())
+        self.assertIn("binario de la skill viejo", avisos[0][1])
+        self.assertIn("error[E0425]", avisos[0][1])
+
+        self.assertIsNone(self._verificar(git, compilar, enviar))
+        self.assertEqual(len(avisos), 1, "el aviso es una vez por head")
 
 
 if __name__ == "__main__":
