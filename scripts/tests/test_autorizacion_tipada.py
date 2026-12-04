@@ -26,6 +26,8 @@ import messaging.mailbox as inbox  # noqa: E402
 import core.roles as roles  # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # RUST-30 R9: los pedidos --pide envían por el puente outbox (G-2720)
+from worktree_fixture import lento  # RUST-30 R9: frontera T3 lee integración vía @lento (igual que R8)
 
 HOY = datetime.datetime(2026, 11, 28, 12, 0, tzinfo=datetime.timezone.utc)
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
@@ -90,6 +92,8 @@ class AutorizacionBase(unittest.TestCase):
 
 class Candados(AutorizacionBase):
     # 1
+    @lento('usa el binario relay real vía el puente outbox (RUST-30)')
+    @integracion
     def test_01_files_a_tecnica_y_cero_en_po(self):
         self.config(acciones_tecnica=["autoriza:files"])
         codigo, err = self.cli("files", "AX-1", "/repo/a.py\n/repo/b.py")
@@ -104,6 +108,8 @@ class Candados(AutorizacionBase):
         self.assertIn("/repo/b.py", texto)
 
     # 2
+    @lento('usa el binario relay real vía el puente outbox (RUST-30)')
+    @integracion
     def test_02_tope_sin_rol_va_al_asistente_con_al_dueno(self):
         self.config(acciones_tecnica=["autoriza:files"])
         codigo, err = self.cli("tope", "AX-2", "hay que crecer")
@@ -117,6 +123,8 @@ class Candados(AutorizacionBase):
         self.assertIn("Files", filas[0].text)
 
     # 3
+    @lento('usa el binario relay real vía el puente outbox (RUST-30)')
+    @integracion
     def test_03_candados_sin_reemplazo_al_dueno_con_reemplazo_a_tecnica(self):
         self.config(acciones_tecnica=["autoriza:candados-ok"])
         codigo, _ = self.cli("candados-ok", "AX-3", "borra una aserción")
@@ -164,6 +172,8 @@ class Candados(AutorizacionBase):
         self.assertTrue(roles.puede("claude", "autoriza:files", str(self.proyecto)))
 
     # 8
+    @lento('usa el binario relay real vía el puente outbox (RUST-30)')
+    @integracion
     def test_08_exigir_acepta_autorizacion_de_tecnica_no_de_un_pm(self):
         self.config(acciones_tecnica=["autoriza:sin-rojo"])
         self.cli("sin-rojo", "AX-8", "rojo sin fix")
@@ -180,6 +190,8 @@ class Candados(AutorizacionBase):
                                         base=str(self.root), tipo="sin-rojo", ticket="AX-9")
 
     # 9
+    @lento('usa el binario relay real vía el puente outbox (RUST-30)')
+    @integracion
     def test_09_cita_de_otro_ticket_o_tipo_falla(self):
         self.config(acciones_tecnica=["autoriza:sin-rojo", "autoriza:candados-ok"])
         self.cli("sin-rojo", "AX-10", "rojo sin fix")
@@ -193,6 +205,8 @@ class Candados(AutorizacionBase):
                                         base=str(self.root), tipo="candados-ok", ticket="AX-10")
 
     # 10
+    @lento('usa el binario relay real vía el puente outbox (RUST-30)')
+    @integracion
     def test_10_estado_lista_y_deja_de_listar_al_cerrar(self):
         self.config(acciones_tecnica=["autoriza:files"])
         self.cli("files", "AX-11", "/repo/a.py")
