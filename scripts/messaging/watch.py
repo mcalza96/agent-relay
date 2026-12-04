@@ -279,6 +279,20 @@ def _guardar_estado(root: str, estado: dict) -> None:
     launch_queue.write_request(os.path.join(root, ESTADO_CHECK), estado)
 
 
+def _en_cola_de_merge(root: str, ticket: str) -> bool:
+    """MERGE-EN-COLA: PR firmada esperando merge, según recibo o cola (una sola fuente)."""
+    for fila in core_records.gate_leer(os.path.dirname(os.path.abspath(root))):
+        if (fila.get("tipo") == "merge" and fila.get("estado") in core_records.GATE_VIVOS
+                and (fila.get("ticket") == ticket
+                     or str(fila.get("request_id") or "").startswith(ticket + "--"))):
+            return True
+    for _pid, datos, _ruta in core_records.recibos(root):
+        merge = datos.get("merge_auto")
+        if datos.get("ticket") == ticket and isinstance(merge, dict) and merge.get("estado") == "merge-encolado":
+            return True
+    return False
+
+
 def _vigilancia(root: str, gestion: str, today: datetime.datetime, estado: dict,
                 filas: list[tuple[str, str, list[str]]]) -> tuple[list[str], list[str]]:
     """STOP/reported quietos: [bloqueo] al PO y al asistente, solo ítems nuevos."""
@@ -301,9 +315,10 @@ def _vigilancia(root: str, gestion: str, today: datetime.datetime, estado: dict,
         detalle = lineas_mod.quieto_en_linea(root, ticket)
         lineas.append(f"vigilancia: {ticket} ({epic}) quieto hace {quieto:.0f} min: {motivo}{detalle}")
         datos[ticket] = (epic, motivo, detalle, quieto)
-        if quieto >= u["dp_stop_min"]:
+        en_cola = _en_cola_de_merge(root, ticket)
+        if not en_cola and quieto >= u["dp_stop_min"]:
             candidatas_po.append(f"quieto:{ticket}")
-        if quieto >= u["dp_po_tecnica_min"]:
+        if not en_cola and quieto >= u["dp_po_tecnica_min"]:
             candidatas_asis.append(f"quieto:{ticket}")
     nuevas_po = set(items_nuevos(avisados, f"vigilancia:{buzon_po}", candidatas_po or avisados.get(f"vigilancia:{buzon_po}", [])))
     nuevas_asis = (nuevas_po if asis == buzon_po else
@@ -315,13 +330,15 @@ def _vigilancia(root: str, gestion: str, today: datetime.datetime, estado: dict,
         if clave in candidatas_po:
             vistos[ticket]["po"] = True
             if clave in nuevas_po:
-                ruteo.enviar(root, "decision", "check", texto + "Revisa su STATUS o reasígnalo.")
+                ruteo.enviar(root, "decision", "check", texto + "Revisa su STATUS o reasígnalo.",
+                             hecho="vigia:quieto", objeto=ticket, head=str(reg["visto"]))
                 flags.append(f"PO: {base}")
         if clave in candidatas_asis:
             vistos[ticket]["tecnica"] = True
             if asis != buzon_po and clave in nuevas_asis:
                 aviso = texto.replace(": ", " (ya avisado al PO): ", 1)
-                ruteo.enviar(root, "al-dueno", "check", aviso + "Revisa su STATUS o reasígnalo.")
+                ruteo.enviar(root, "al-dueno", "check", aviso + "Revisa su STATUS o reasígnalo.",
+                             hecho="vigia:quieto", objeto=ticket, head=str(reg["visto"]))
                 flags.append(f"{asis}: {base}")
     for ticket in [t for t in vistos if t not in actuales]:
         del vistos[ticket]
