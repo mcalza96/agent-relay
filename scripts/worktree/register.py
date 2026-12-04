@@ -8,7 +8,7 @@ import re
 import sys
 from core import receipt_contract as _contrato
 from worktree.freeze import _congelado
-from worktree.pr_boundary import _exigir_frontera, _frontera_en; from worktree.borra_python import _exigir_borra_python  # re-export: el módulo de cierre lo importa de aquí
+from worktree.pr_boundary import _exigir_borra_python, _exigir_frontera, _frontera_en  # re-export: el módulo de cierre lo importa de aquí
 from gate.runner import _previa_fusion, _rojo_sin_fix, _traer_revision
 from gate.red import sin_rojo_vigente
 from worktree.lines import line_requests
