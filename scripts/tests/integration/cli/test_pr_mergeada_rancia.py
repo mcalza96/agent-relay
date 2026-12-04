@@ -80,24 +80,15 @@ class AvisoPrMergeadaTest(unittest.TestCase):
 
     def test_cierra_sin_alias_inbox_en_sys_modules(self):
         """Candado: el cierre no depende de que otro worker haya importado `inbox`."""
-        import subprocess
+        import io
         import sys
-        raiz = Path(__file__).resolve().parents[4]
-        codigo = (
-            "import sys, unittest\n"
-            "import integration.cli.test_pr_mergeada_rancia as m\n"
-            "sys.modules.pop('inbox', None)\n"
-            "nombres = ('test_mergeada_sin_rojo_y_worktree_en_pr_head_cierra_y_retira',\n"
-            "           'test_abierta_sin_rojo_rechaza_igual_que_antes')\n"
-            "suite = unittest.TestSuite(m.MergearPrMergeadaTest(n) for n in nombres)\n"
-            "r = unittest.TextTestRunner(verbosity=0).run(suite)\n"
-            "sys.exit(0 if r.wasSuccessful() else 1)\n"
-        )
-        entorno = dict(os.environ, PYTHONPATH=os.pathsep.join(
-            str(raiz / ruta) for ruta in ("scripts", "scripts/tests", "adapters/gate")))
-        proc = subprocess.run([sys.executable, "-c", codigo], capture_output=True,
-                              text=True, env=entorno)
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        nombres = ("test_mergeada_sin_rojo_y_worktree_en_pr_head_cierra_y_retira",
+                   "test_abierta_sin_rojo_rechaza_igual_que_antes")
+        with patch.dict(sys.modules):
+            sys.modules.pop("inbox", None)
+            suite = unittest.TestSuite(MergearPrMergeadaTest(n) for n in nombres)
+            resultado = unittest.TextTestRunner(stream=io.StringIO()).run(suite)
+        self.assertTrue(resultado.wasSuccessful(), "los cierres dependen del alias `inbox`")
 
 
 @salta_en_rapido
