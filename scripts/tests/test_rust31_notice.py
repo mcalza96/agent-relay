@@ -18,6 +18,7 @@ sys.path.insert(0, str(RAIZ))
 
 import tests  # noqa: E402,F401 — aísla reloj, turno y procesos
 from tests.integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import messaging.resuelto as resuelto  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
@@ -25,6 +26,7 @@ import messaging.to_owner as al_dueno  # noqa: E402
 
 
 @integracion
+@lento("20 subprocesos reales del binario notice; no caben en el presupuesto por test")
 class PuenteNoticeTest(unittest.TestCase):
     def test_puentes_delegan_en_notice(self):
         for modulo in (ruteo, al_dueno, resuelto):
