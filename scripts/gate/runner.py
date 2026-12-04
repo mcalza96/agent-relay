@@ -714,7 +714,6 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
     No marca el verde del árbol: se reserva a la suite completa (ver `gate()`).
     """
     import core.config as gestion
-    import shlex
     _exigir_junit(project)
     tip = _commit(project, tip)
     tree = git(project, "rev-parse", f"{tip}^{{tree}}")
@@ -1031,11 +1030,6 @@ def _previa_fusion(project: str, main: str, head: str) -> tuple:
         return False, duracion, archivos
     raise ValueError(f"no se pudo pre-chequear la fusión ({(proc.stderr or '').strip()}); "
                      "no se mergeó")
-
-
-def _suite_vacia(project: str, resumen: dict | None) -> bool:
-    """Suite vacía = 0 `testcase` en el JUnit; sin `junit` declarado no hay cómo saberlo."""
-    return _declara_resultados(project) and (resumen is None or resumen["tests"] == 0)
 
 
 def _tests_del_pr(project: str, base: str, head: str) -> list:
