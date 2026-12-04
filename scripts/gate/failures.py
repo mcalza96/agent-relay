@@ -1,9 +1,14 @@
-"""Lector único del JUnit del gate: conteo, nombres y tiempos en un solo parseo."""
+"""Lector único del JUnit del gate: conteo, nombres y tiempos en un solo parseo.
+
+Puente (RUST-41): la misma API pública; el parseo vive en
+`relay gate --payload-json` (`junit.leer`, `junit.unir`, `junit.conteo`,
+`junit.fallos`). Los umbrales, los conocidos del árbol, los avisos y el
+JSONL de tiempos siguen aquí.
+"""
 from __future__ import annotations
 
 import json
 import os
-import xml.etree.ElementTree as ET
 
 import core.thresholds as umbrales
 
@@ -46,6 +51,11 @@ def _registrar_tiempos(ruta: str, corrida: dict[str, list[float]]) -> None:
         pass
 
 
+def _llamar(carga: dict) -> dict:
+    from core import rust_puente
+    return rust_puente.llamar("gate", carga)
+
+
 def _parsear(ruta: str, test_max_s: float = 0, conocidos: frozenset = frozenset()) -> tuple:
     """Único parseo del JUnit: (resumen|None, aviso|None, tiempos por id).
 
@@ -54,69 +64,9 @@ def _parsear(ruta: str, test_max_s: float = 0, conocidos: frozenset = frozenset(
     no cambian `fallos` ni el veredicto. Por encima del tope no se parsea
     ninguna parte, incluidos los tiempos (enmienda 1).
     """
-    if not os.path.isfile(ruta) or os.path.getsize(ruta) == 0:
-        return None, "junit declarado y no generado", {}
-    if os.path.getsize(ruta) > JUNIT_TOPE_BYTES:
-        return None, "reporte demasiado grande, no se parsea", {}
-    try:
-        raiz = ET.parse(ruta).getroot()
-    except Exception:
-        return None, "junit inválido, no se pudo parsear", {}
-    casos = list(raiz.iter("testcase"))
-
-    def _entero(nodo, clave: str) -> int:
-        try:
-            return int(float(nodo.get(clave, 0)))
-        except (TypeError, ValueError):
-            return 0
-
-    nombres, vistos, flaky, fallidos, errores, saltados, errores_mensajes = [], [], 0, 0, 0, 0, []
-    corrida: dict[str, list[float]] = {}
-    lentos: list = []
-    if casos:
-        for c in casos:
-            id_test = c.get("name") or "?"
-            if c.get("classname"):
-                id_test = f"{c.get('classname')}::{id_test}"
-            try:
-                seg = float(c.get("time", 0) or 0)
-            except (TypeError, ValueError):
-                seg = 0.0
-            corrida.setdefault(id_test, []).append(round(seg * 1000, 3))
-            fallo = c.find("failure")
-            error = c.find("error")
-            if fallo is not None or error is not None:
-                nombre = c.get("name", "?")
-                if c.get("classname"):
-                    nombre = f"{c.get('classname')} > {nombre}"
-                if nombre in conocidos:  # VEREDICTO-UN-JUEZ: el contrato los declara; no cuentan
-                    vistos.append(nombre)
-                    continue
-                if error is not None:
-                    errores += 1
-                    errores_mensajes.append(error.get("message") or "")
-                else:
-                    fallidos += 1
-                nombres.append(nombre)
-            if c.find("skipped") is not None:
-                saltados += 1
-            flaky += len(c.findall("flakyFailure")) + len(c.findall("rerunFailure"))
-            if test_max_s > 0 and seg > test_max_s:
-                lentos.append((id_test, seg))
-        tests = _entero(raiz, "tests") or len(casos)
-    else:
-        tests = _entero(raiz, "tests")
-        fallidos = _entero(raiz, "failures")
-        errores = _entero(raiz, "errors")
-        saltados = _entero(raiz, "skipped")
-    fallos = fallidos + errores
-    lentos.sort(key=lambda t: -t[1])
-    lentos = lentos[:10]
-    resumen = {"tests": tests, "fallos": fallos, "fallidos": fallidos,
-               "errores": errores, "saltados": saltados, "nombres": nombres, "conocidos": vistos,
-               "errores_mensajes": errores_mensajes, "flaky": flaky,
-               "lentos": [{"nombre": n, "segundos": round(s, 3)} for n, s in lentos]}
-    return resumen, None, corrida
+    salida = _llamar({"op": "junit.leer", "ruta": ruta,
+                      "test_max_s": test_max_s, "conocidos": sorted(conocidos)})
+    return salida["resumen"], salida["aviso"], salida["tiempos"]
 
 
 def _leer_junit_xml(ruta: str, test_max_s: float = 0) -> tuple:
@@ -222,15 +172,12 @@ def fila_para_libro(fila: dict) -> dict:
 
 def conteo(resumen: dict | None) -> dict | None:
     """El conteo de la fila, siempre del JUnit leído por `_leer_junit`."""
-    if resumen is None:
-        return None
-    return {"corridos": resumen["tests"], "fallidos": resumen["fallidos"],
-            "errores": resumen["errores"], "saltados": resumen["saltados"]}
+    return _llamar({"op": "junit.conteo", "resumen": resumen})["conteo"]
 
 
 def _fallos(resumen: dict | None) -> list | None:
     """Nombres del JUnit: único lector de fallos del gate."""
-    return (resumen or {}).get("nombres") or None
+    return _llamar({"op": "junit.fallos", "resumen": resumen})["nombres"]
 
 
 def main(argv=None) -> int:

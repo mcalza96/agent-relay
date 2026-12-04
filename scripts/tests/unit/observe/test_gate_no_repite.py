@@ -18,7 +18,7 @@ HERE = Path(__file__).resolve().parents[2]
 SCRIPTS = HERE.parent
 from gate import failures as fallos  # noqa: E402
 from gate import runner as dw_gate  # noqa: E402
-from worktree import evidence as evidencia; from gate import rerun as dw_repite  # noqa: E402
+from worktree import evidence as evidencia  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
 import observe.pulse as pulso  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
@@ -175,7 +175,7 @@ class NoRepiteTest(unittest.TestCase):
                   "tipo": "registro", "observado": {"pr_head": HEAD}}
         with patch("worktree.pr_watch.pull_identity", return_value={"pr_head": ACTUAL}), \
              patch.object(dw_gate, "git", side_effect=self._git):
-            with self.assertRaises(dw_repite.HeadMovido):
+            with self.assertRaises(dw_gate.HeadMovido):
                 dw_gate.verificar_head(pedido, actual=ACTUAL)
         fila = self.filas()[-1]
         self.assertEqual((fila["resultado"], fila["etapa"]), ("reemplazado", "reemplazado"))

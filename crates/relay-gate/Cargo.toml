@@ -4,9 +4,21 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+# RUST-12 (M-79): no `unwrap` or `expect` outside tests.
+[lints]
+workspace = true
+
 [dependencies]
 relay-config = { path = "../relay-config" }
 relay-core = { path = "../relay-core" }
 relay-git = { path = "../relay-git" }
 relay-log = { path = "../relay-log" }
 relay-rules = { path = "../relay-rules" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+fs4.workspace = true
+quick-xml.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

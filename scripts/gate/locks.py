@@ -3,6 +3,10 @@
 
     candados.py <repo> <sha>...     one "sha path: line" per removed assertion; exit 1 if any
 
+Puente (RUST-41): la misma API pública; el escaneo puro vive en
+`relay gate --payload-json` (`candado.escanear`, `candado.resumir`). El git
+y la elección de la base siguen aquí.
+
 A gate changes only with the human's OK (rule 4). A dev that rewrites an assertion to make its own
 change pass weakens the gate it is judged by, and a commit message that says «sin debilitar
 candados» is a claim, not evidence. This lists every removed assertion line, so the PM sees it
@@ -25,35 +29,34 @@ SKIP = re.compile(r"@unittest\.skip\w*\b|self\.skipTest\s*\(|pytest\.mark\.skip\
 NUEVO_TEST = re.compile(r"\+\s*(?:def test_\w*|class\s+\w*Test\b|test\s*\()")
 
 
+def _llamar(carga: dict) -> dict:
+    from core import rust_puente
+    return rust_puente.llamar("gate", carga)
+
+
+def _pruebas_de(diff: str, repo: str) -> list:
+    """Rutas del diff que el contrato trata como tests (ROJO-POR-CONTRATO)."""
+    rutas = []
+    for linea in diff.splitlines():
+        if linea.startswith("diff --git "):
+            ruta = linea.split(" a/", 1)[-1].split(" b/", 1)[0]
+            if ruta not in rutas and contrato.es_test(repo, ruta):
+                rutas.append(ruta)
+    return rutas
+
+
+def _tuplas(hallados: list) -> list[tuple[str, str, str]]:
+    return [(h["referencia"], h["ruta"], h["linea"]) for h in hallados]
+
+
 def _skips_en_diff(diff: str, ref: str, repo: str) -> list[tuple[str, str, str]]:
     """(ref, path, line) por skip agregado a un test que ya existía (M-2124).
 
     El diff de un test NUEVO con skip no cuenta: en el mismo hunk aparece la
     función/clase que lo crea. Saltar un test ajeno sí cuenta como candado.
     """
-    out: list[tuple[str, str, str]] = []
-    path = None
-    hunk: list[str] = []
-
-    def volcar() -> None:
-        if not hunk or not path or not contrato.es_test(repo, path):
-            return
-        if any(NUEVO_TEST.search(linea) for linea in hunk):
-            return
-        out.extend((ref, path, linea[1:].strip()) for linea in hunk if SKIP.search(linea))
-
-    for line in diff.splitlines():
-        if line.startswith("diff --git "):
-            volcar()
-            hunk = []
-            path = line.split(" a/", 1)[-1].split(" b/", 1)[0]
-        elif line.startswith("@@"):
-            volcar()
-            hunk = []
-        elif line.startswith("+") and not line.startswith("+++"):
-            hunk.append(line)
-    volcar()
-    return out
+    return _tuplas(_llamar({"op": "candado.escanear", "diff": diff, "referencia": ref,
+                            "pruebas": _pruebas_de(diff, repo), "solo": "omisiones"})["hallados"])
 
 
 def _borrados_en_diff(diff: str, ref: str, repo: str) -> list[tuple[str, str, str]]:
@@ -62,15 +65,8 @@ def _borrados_en_diff(diff: str, ref: str, repo: str) -> list[tuple[str, str, st
     ROJO-POR-CONTRATO: «qué es un test» lo decide el mismo `tests_glob` que
     usa `dw.rojo`: un archivo que uno trata como test, el otro también.
     """
-    out = []
-    path = None
-    for line in diff.splitlines():
-        if line.startswith("diff --git "):
-            path = line.split(" a/", 1)[-1].split(" b/", 1)[0]
-        elif line.startswith("-") and not line.startswith("---") and path and \
-                contrato.es_test(repo, path) and ASSERTION.search(line):
-            out.append((ref, path, line[1:].strip()))
-    return out
+    return _tuplas(_llamar({"op": "candado.escanear", "diff": diff, "referencia": ref,
+                            "pruebas": _pruebas_de(diff, repo), "solo": "borrados"})["hallados"])
 
 
 def removed(repo: str, shas: list[str]) -> list[tuple[str, str, str]]:
@@ -82,7 +78,11 @@ def removed(repo: str, shas: list[str]) -> list[tuple[str, str, str]]:
                                   capture_output=True, text=True, timeout=30).stdout
         except (OSError, subprocess.SubprocessError):
             continue
-        out.extend(_borrados_en_diff(diff, sha, repo) + _skips_en_diff(diff, sha, repo))
+        pruebas = _pruebas_de(diff, repo)
+        if not pruebas:
+            continue
+        out.extend(_tuplas(_llamar({"op": "candado.escanear", "diff": diff,
+                                    "referencia": sha, "pruebas": pruebas})["hallados"]))
     return out
 
 
@@ -98,7 +98,11 @@ def removed_net(repo: str, base: str, head: str) -> list[tuple[str, str, str]]:
                               capture_output=True, text=True, timeout=30).stdout
     except (OSError, subprocess.SubprocessError):
         return []
-    return _borrados_en_diff(diff, head, repo) + _skips_en_diff(diff, head, repo)
+    pruebas = _pruebas_de(diff, repo)
+    if not pruebas:
+        return []
+    return _tuplas(_llamar({"op": "candado.escanear", "diff": diff,
+                            "referencia": head, "pruebas": pruebas})["hallados"])
 
 
 # CANDADOS-REGISTRO-MAIN: la base de los borrados la elige este módulo, igual
@@ -133,9 +137,10 @@ def borrados_de_pr(project: str, base_recibo: str, head: str, git=None) -> list:
 
 def summary(found: list[tuple[str, str, str]], files: int = 3) -> str:
     """One line for a message: how many, and in which files."""
-    paths = sorted({p for _, p, _ in found})
-    more = f" y {len(paths) - files} más" if len(paths) > files else ""
-    return f"{len(found)} assert borrados en {', '.join(paths[:files])}{more}"
+    return str(_llamar({"op": "candado.resumir",
+                        "hallados": [{"referencia": ref, "ruta": ruta, "linea": linea}
+                                     for ref, ruta, linea in found],
+                        "archivos": files})["texto"])
 
 
 # R4 (REVISOR-UNA-VUELTA): el armado del texto de candados vive con su lector.

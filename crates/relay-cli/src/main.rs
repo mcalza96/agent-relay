@@ -13,6 +13,8 @@ use clap::{Arg, ArgAction, Command};
 #[path = "cmd/config.rs"]
 mod config;
 mod enrutador;
+#[path = "cmd/gate.rs"]
+mod gate;
 #[path = "cmd/log.rs"]
 mod log;
 #[path = "cmd/payload.rs"]
@@ -118,6 +120,13 @@ fn main() {
                 }
             }
         }
+        // RUST-41: `gate --payload-json` enables bridge mode (same signature).
+        "gate" => {
+            let args = remaining(&matches, subcommand);
+            if args.iter().any(|a| a == "--payload-json") {
+                std::process::exit(gate::ejecutar(&args));
+            }
+        }
         // RUST-12: `config show` is native; the rest of `config` stays in
         // Python until its ticket.
         "config" => {
@@ -125,7 +134,6 @@ fn main() {
             if args.first().is_some_and(|a| a == "show") {
                 std::process::exit(config::mostrar(&args[1..]));
             }
-        }
         _ => {}
     }
 

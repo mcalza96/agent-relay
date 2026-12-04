@@ -147,14 +147,18 @@ class ResultadoUnicoTest(unittest.TestCase):
 
     def test_un_solo_parseo_por_corrida(self):
         # Enmienda 1: resultado y tiempos salen de UN parseo del JUnit.
+        # Tras el puente (RUST-41) el parseo vive en el binario: la costura
+        # es una sola llamada `junit.leer` por corrida (el doble unitario
+        # la proyecta sin proceso; integración usa el binario real).
         llamadas = []
-        parse = fallos.ET.parse
+        real = fallos._llamar
 
-        def contando(ruta, *a, **k):
-            llamadas.append(ruta)
-            return parse(ruta, *a, **k)
+        def contando(carga):
+            if carga.get("op") == "junit.leer":
+                llamadas.append(carga.get("ruta"))
+            return real(carga)
 
-        with patch.object(fallos.ET, "parse", side_effect=contando):
+        with patch.object(fallos, "_llamar", side_effect=contando):
             resumen, _ = self.conjunto("uno", VERDE)
         self.assertEqual(resumen["tests"], 3)
         self.assertEqual(len(llamadas), 1, llamadas)
