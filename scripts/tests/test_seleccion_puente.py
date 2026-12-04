@@ -1,12 +1,9 @@
-"""GATE-SELECCION-PUENTE: un diff en un crate fuera del puente no marca todo.
+"""GATE-SELECCION-PUENTE: un diff Rust solo marca la integración que llega al binario.
 
-El puente Python→Rust solo cubre `pedido transicionar`
-(`worktree/transition.py` → `rust_puente.llamar` → `relay pedido
-transicionar` → `relay-cli/cmd/pedido*.rs` → `relay-core` + `relay-log`).
-`relay-avisos` (buzones/outbox de motor/harness) no está en ese camino:
-un diff solo ahí no selecciona a los alcanzadores de `rust_puente`
-(hub vía `transition.py`, ~4.500 tests por entrega). Un diff en
-`relay-core` sí los selecciona (recall del puente intacto).
+En un test unitario el puente no lanza el binario (doble común de
+scripts/tests), así que un diff en `crates/` solo puede romper un test marcado
+`@integracion` que alcanza `rust_puente` o `binario_relay`. Sin lista de
+crates: `relay-avisos` (otro camino) y `relay-core` cuentan igual.
 
 Todo con `git` doble y árbol en memoria: sin suite, sin red, sin procesos.
 """
@@ -29,6 +26,13 @@ class SeleccionPuenteTest(unittest.TestCase):
         "scripts/intermedio_puente.py": "import rust_puente\n",
         "scripts/tests/__init__.py": "",
         "scripts/tests/test_puente.py": "import intermedio_puente\n",
+        "scripts/tests/test_puente_real.py": (
+            "import intermedio_puente\nfrom integracion import integracion\n\n"
+            "@integracion\nclass T: pass\n"),
+        "scripts/tests/test_binario.py": (
+            "import binario_relay\nfrom integracion import integracion\n\n"
+            "class T:\n    @integracion\n    def test_x(self): pass\n"),
+        "scripts/tests/binario_relay.py": "",
         "scripts/tests/test_sin_cadena.py": "import unittest\n",
     }
 
@@ -54,14 +58,16 @@ class SeleccionPuenteTest(unittest.TestCase):
         self.assertIsNone(motivo)
         return modulos
 
-    def test_diff_en_relay_avisos_no_entra_al_que_alcanza_rust_puente(self):
+    def test_diff_en_cualquier_crate_marca_la_integracion_que_llega_al_binario(self):
+        for crate in ("relay-avisos", "relay-core", "relay-gate"):
+            with self.subTest(crate=crate):
+                modulos = self.seleccion(f"crates/{crate}/src/lib.rs")
+                self.assertIn("test_puente_real", modulos)
+                self.assertIn("test_binario", modulos)
+
+    def test_diff_en_crate_no_marca_al_unitario_que_usa_el_doble(self):
         modulos = self.seleccion("crates/relay-avisos/src/lib.rs")
         self.assertNotIn("test_puente", modulos)
-        self.assertNotIn("test_sin_cadena", modulos)
-
-    def test_diff_en_relay_core_entra_al_que_alcanza_rust_puente(self):
-        modulos = self.seleccion("crates/relay-core/src/lib.rs")
-        self.assertIn("test_puente", modulos)
         self.assertNotIn("test_sin_cadena", modulos)
 
 

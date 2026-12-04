@@ -26,7 +26,11 @@ class SeleccionTest(unittest.TestCase):
         "scripts/tests/test_cadena.py": "import intermedio\n",
         "scripts/tests/test_directo.py": "import mod_cambiado\n",
         "scripts/tests/test_sin_cadena.py": "import unittest\n",
-        "scripts/tests/test_puente.py": "import intermedio_puente\n",
+        # GATE-SELECCION-PUENTE: un diff Rust solo alcanza tests de integración
+        # (el unitario usa el doble del puente).
+        "scripts/tests/test_puente.py": (
+            "import intermedio_puente\nfrom integracion import integracion\n\n"
+            "@integracion\nclass T: pass\n"),
     }
 
     def _git(self, project, *args):

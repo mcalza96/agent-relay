@@ -557,27 +557,19 @@ def _nombre_test(ruta: str, prefijo: str) -> str:
     return rel[:-3].replace("/", ".") if rel.endswith(".py") else rel.replace("/", ".")
 
 
-# GATE-SELECCION-PUENTE: el puente Python→Rust solo cubre
-# `pedido transicionar` (`worktree/transition.py` → `rust_puente.llamar` →
-# `relay pedido transicionar` → `relay-cli/cmd/pedido*.rs`, que solo usan
-# `relay-core` + `relay-log`). Un diff en otro crate (p. ej. `relay-avisos`,
-# buzones/outbox de motor/harness) rebuilda el binario pero no cambia ese
-# subcomando: marcar a todo alcanzador de `rust_puente` (hub vía
-# `transition.py`, ~4.500 tests por entrega) corría de más. Solo los crates
-# del camino del puente seleccionan por RUST-22; el resto no agrega nada por
-# el puente (las vías normales por imports/CLI siguen intactas). Si un crate
-# nuevo entra al camino de `pedido transicionar`, se agrega aquí.
-_PUENTE_CRATES = frozenset({"relay-cli", "relay-core", "relay-log"})
+# GATE-SELECCION-PUENTE: en un test unitario el puente no lanza el binario
+# (doble común de scripts/tests, PUENTE-DOBLE-UNITARIOS + TESTS-CARGA), así que
+# un diff en `crates/` solo puede romper un test marcado de integración que
+# alcanza el binario (`rust_puente`, `binario_relay`). Sin lista de crates:
+# todo crate cuenta igual, y la marca la pone el propio test. Antes, cualquier
+# diff Rust marcaba a todo alcanzador de `rust_puente` (~4.500 tests).
+_ALCANZAN_BINARIO = frozenset({"rust_puente", "binario_relay"})
+_MARCA_INTEGRACION_RE = re.compile(r"^\s*@(?:integracion|salta_en_rapido)\b", re.MULTILINE)
 
 
-def _crates_cambiados(cambiados: list) -> set:
-    """Nombres de crates tocados por el diff (`crates/<nombre>/...`)."""
-    crates = set()
-    for cambiado in cambiados:
-        partes = cambiado.split("/")
-        if len(partes) >= 2 and partes[0] == "crates" and partes[1]:
-            crates.add(partes[1])
-    return crates
+def _marcado_integracion(texto: str | None) -> bool:
+    """El test lleva la marca @integracion (scripts/tests/integracion.py)."""
+    return bool(texto) and bool(_MARCA_INTEGRACION_RE.search(texto))
 
 
 def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tuple:
@@ -637,11 +629,12 @@ def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tupl
     # SELECTOR-TRANSITIVO: SELECCION-LEE-FUENTES descartó cerrar su grafo de
     # rutas; aquí el hueco son imports/subprocess a través de un intermediario.
     elegidos |= {n for r, n in nombres.items() if _alcanza_de(importa[r], grafo, anclas)}
-    if _crates_cambiados(cambiados) & _PUENTE_CRATES:
-        # RUST-22 (acotado por GATE-SELECCION-PUENTE): un diff Rust en el
-        # camino del puente rompe tests Python por `rust_puente.llamar`.
+    if any(c.startswith("crates/") for c in cambiados):
+        # RUST-22, acotado por GATE-SELECCION-PUENTE: solo el test de
+        # integración ejecuta el binario; el unitario usa el doble.
         elegidos |= {n for r, n in nombres.items()
-                     if _alcanza_de(importa[r], grafo, {"rust_puente"})}
+                     if _marcado_integracion(blobs.get(r))
+                     and _alcanza_de(importa[r], grafo, _ALCANZAN_BINARIO)}
     # GATE-SELECTOR-SUBCARPETA: un test bajo subcarpeta no está en `alcanzados`
     # (su nombre punteado no es su stem), así que se siembra por su nombre
     # punteado. Un cambio de producción no agrega nada aquí: el resto de la
