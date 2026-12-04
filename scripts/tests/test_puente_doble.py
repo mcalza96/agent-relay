@@ -67,6 +67,29 @@ class PuenteDobleTest(unittest.TestCase):
                 transicion.transicionar(str(self.root), "T-1--PM-test--001",
                                         "encolado", ticket="T-1")
 
+    def test_inbox_send_y_ack_por_el_doble_sin_binario_real(self):
+        # RUST-30 (TESTS-CARGA): con el puente de buzones, cada send/ack de un
+        # unitario lanzaría el binario. El doble escribe la fila y la marca
+        # leída con la misma forma que el buzón, sin procesos.
+        falso = Path("/no/existe/relay-falso")
+        root = str(self.root)
+        with mock.patch.object(rust_puente, "_binario", return_value=falso):
+            uno = rust_puente.llamar("inbox send", {
+                "accion": "send", "root": root, "pm": "PM-test", "sender": "claude",
+                "texto": "[encargo] hola", "when": "2026-12-04 12:00 -0300",
+                "pedido": "", "evento": "x#1"})["id"]
+            dos = rust_puente.llamar("inbox send", {
+                "accion": "send", "root": root, "pm": "PM-test", "sender": "claude",
+                "texto": "[encargo] otra", "when": "2026-12-04 12:01 -0300",
+                "pedido": "", "evento": "x#2"})["id"]
+            faltan = rust_puente.llamar("inbox ack", {
+                "accion": "ack", "root": root, "pm": "PM-test", "ids": [uno, "M-999"],
+                "when": "2026-12-04 12:02 -0300", "actor": "claude"})["faltan"]
+        self.assertEqual((uno, dos), ("M-1", "M-2"))
+        self.assertEqual(faltan, ["M-999"])
+        estados = {m.id: m.unread for m in inbox.messages(root, "PM-test")}
+        self.assertEqual(estados, {"M-1": False, "M-2": True})
+
 
 if __name__ == "__main__":
     unittest.main()

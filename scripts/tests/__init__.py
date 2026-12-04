@@ -289,9 +289,9 @@ _real_llamar = _puente.llamar
 
 
 def _llamar_con_doble(subcomando, carga):
+    from .puente_doble import SUBCOMANDOS as _doblados, proyectar as _proyectar
     if _actual["id"] is not None and not _actual["integracion"] \
-            and subcomando == "pedido transicionar":
-        from .puente_doble import proyectar as _proyectar
+            and subcomando in _doblados:
         return _proyectar(subcomando, carga, _puente._binario())
     return _real_llamar(subcomando, carga)
 

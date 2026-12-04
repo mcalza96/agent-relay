@@ -14,7 +14,7 @@ import sys
 import tempfile
 import threading
 import unittest
-from integracion import salta_en_rapido
+from integracion import PLAZO_ARRANQUE_HIJO, salta_en_rapido
 from worktree_fixture import lento, reloj_simulado  # noqa: E402
 import unittest.mock  # noqa: F401  (patch.dict en el e2e)
 
@@ -48,7 +48,7 @@ def codex_falso(tmp):
     return binario, log
 
 
-def esperar_log(ruta, tope=2, paso=0.02):
+def esperar_log(ruta, tope=PLAZO_ARRANQUE_HIJO, paso=0.02):
     """Espera acotada a que aparezca `ruta`, sin `time.sleep` (T2).
 
     El reloj simulado lleva el tope y `Event.wait` hace la espera real con el
@@ -290,7 +290,7 @@ class PuntaAPuntaCodexFalsoTest(unittest.TestCase):
         self.assertIn("nothing new unread", buf.getvalue())
         with open(os.path.join(root, ".wakes.log"), encoding="utf-8") as f:
             self.assertIn("woke hilo-e2e", f.read())
-        self.assertTrue(esperar_log(log), "Codex falso no escribió cola.log en 2 s")
+        self.assertTrue(esperar_log(log), f"Codex falso no escribió cola.log en {PLAZO_ARRANQUE_HIJO} s")
         with open(log, encoding="utf-8") as f:
             cola = f.read()
         self.assertIn("exec resume hilo-e2e", cola)
