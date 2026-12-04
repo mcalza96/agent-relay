@@ -19,7 +19,7 @@ import messaging.routing as ruteo
 from core import turn
 import core.thresholds as umbrales
 from worktree.state import FINAL, Espera, fallo, recibos as leer_recibos
-from worktree.transition import escribir_estado
+from messaging.store import escribir_estado
 import board.pr_close as cierre_pr  # noqa: E402
 from core.records import estado_pedido, vivo_para  # CORTE-CAPAS-BOARD: capa 0
 
@@ -383,8 +383,8 @@ def _descartar_por_chokepoint(root: Path, data: dict, pr: dict) -> tuple[bool, s
     from worktree import close as cierre
     relevo = _relevo_abierto(data.get("project", ""), data.get("pr_repo", ""), pr)
     if relevo is not None:
-        from worktree.transition import transicionar
-        transicionar(str(root), data['id'], pr=relevo['number'],
+        from messaging.store import proyectar_recibo
+        proyectar_recibo(str(root), data['id'], pr=relevo['number'],
                      pr_reemplazado=pr['number'])
         return True, (f"CLOSED #{pr['number']} sin merge → relevo #{relevo['number']} "
                       f"abierto con el mismo head; pedido sigue delivered")

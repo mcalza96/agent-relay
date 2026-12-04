@@ -35,7 +35,7 @@ from core.lecturas import (_en_worktree, _tabla_cwd,  # noqa: E402  CORTE-CAPAS-
                            procesos_en_worktree)
 from core import bridge as _bridge  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
-from worktree.transition import escribir_estado  # noqa: E402  RUST-21B: único escritor de la cola
+from messaging.store import escribir_estado  # noqa: E402  RUST-25: único escritor de la cola
 
 BLOQUEO_LOG = ".wake-bloqueos.log"
 

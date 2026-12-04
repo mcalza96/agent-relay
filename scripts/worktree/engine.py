@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """MOTOR-AVANZAR: un motor bajo `consumidor` avanza el pedido sin esperar a un PM.
 
-`despertar(root)` es el evento (lo llama `transicionar` tras escribir un recibo);
+`despertar(root)` is the event (called by `proyectar_recibo` after projecting a receipt);
 `avanzar(root)` aplica a cada recibo abierto la primera regla que calce. Las
 reglas son los módulos `dw/motor_<nombre>.py` (`ORDEN`, `aplica`, `avanzar`):
 agregar una regla es agregar un archivo, este módulo no se edita. Sin reloj ni
@@ -22,7 +22,7 @@ import core.consumer as consumidor
 import core.projects as proyectos
 from core.bridge import destino_de
 from core import receipt_contract as contrato; from worktree import state as nucleo
-from worktree.transition import transicionar
+from messaging.store import proyectar_recibo
 import messaging.routing as ruteo
 import core.thresholds as umbrales
 
@@ -106,14 +106,14 @@ def _excepcion(root: str, entry: dict, data: dict, regla: str, motivo: str) -> b
     estrena = (previa.get("regla") != regla or previa.get("commit") != nueva["commit"]
                or "avisado_ts" not in data)
     if estrena:
-        transicionar(root, data["id"], None, excepcion=nueva,
+        proyectar_recibo(root, data["id"], None, excepcion=nueva,
                      avisado_ts=time.time(),
                      _quitar=_MARCAS_AVISO[1:])
         if not _es_reintentable(regla, motivo):
             _aviso_excepcion(root, entry, data, regla, motivo,
                              hecho=f"motor:{regla}", objeto=data["id"], head=data.get("commit"))
     else:
-        transicionar(root, data["id"], None, excepcion=nueva)
+        proyectar_recibo(root, data["id"], None, excepcion=nueva)
     return True
 
 
@@ -137,7 +137,7 @@ def _releer(root: str, data: dict) -> dict:
 
 def _sin_excepcion(root: str, data: dict) -> dict:
     """La causa ya no está: se borra la excepción con sus marcas, sin aviso."""
-    return transicionar(root, data["id"], None, _quitar=("excepcion",) + _MARCAS_AVISO)
+    return proyectar_recibo(root, data["id"], None, _quitar=("excepcion",) + _MARCAS_AVISO)
 
 
 def _seguimiento(root: str, entry: dict, data: dict, ahora: float, tope: float) -> bool:
@@ -146,7 +146,7 @@ def _seguimiento(root: str, entry: dict, data: dict, ahora: float, tope: float) 
     if not exc.get("regla") or exc.get("commit") != data.get("commit") or "avisado_ts" not in data:
         return False
     if "recordado_ts" not in data and ahora - data["avisado_ts"] > tope:
-        transicionar(root, data["id"], None, recordado_ts=ahora)
+        proyectar_recibo(root, data["id"], None, recordado_ts=ahora)
         motivo = exc.get("motivo", "")
         if _es_reintentable(exc["regla"], motivo):  # antes del tope solo estaba en el recibo
             motivo = f"sigue igual tras el tope: {motivo}"
@@ -156,7 +156,7 @@ def _seguimiento(root: str, entry: dict, data: dict, ahora: float, tope: float) 
         return True
     if ("recordado_ts" in data and "escalado_ts" not in data
             and ahora - data["recordado_ts"] > tope):
-        transicionar(root, data["id"], None, escalado_ts=ahora)
+        proyectar_recibo(root, data["id"], None, escalado_ts=ahora)
         pid, head = data["id"], exc["commit"]
         ruteo.enviar(root, "decision", "motor",
                      f"[encargo] {entry.get('ticket') or pid}: {pid} sin acción del PM tras "
@@ -181,7 +181,7 @@ def _aplazar(root: str, entry: dict, data: dict, regla: str, exc, ahora: float) 
     intentos = int(previa.get("intentos", 0)) + 1 if repetida else 1
     if exc.tipo == "transitorio":
         if intentos > TOPE_TRANSITORIO:
-            transicionar(root, data["id"], None, _quitar=("espera",))
+            proyectar_recibo(root, data["id"], None, _quitar=("espera",))
             cuando = time.strftime("%H:%M", time.localtime(desde))
             return _excepcion(root, entry, data, regla,
                               f"fallo transitorio tras {intentos} intentos desde {cuando}: {exc}")
@@ -191,7 +191,7 @@ def _aplazar(root: str, entry: dict, data: dict, regla: str, exc, ahora: float) 
     espera = {"regla": regla, "motivo": str(exc), "commit": data.get("commit"),
               "tipo": exc.tipo, "de": exc.de, "desde": desde,
               "intentos": intentos, "proximo": proximo}
-    transicionar(root, data["id"], None, espera=espera)
+    proyectar_recibo(root, data["id"], None, espera=espera)
     data["espera"] = espera
     if exc.tipo == "merge" and not repetida:
         ticket = entry.get("ticket") or data["id"]
@@ -206,14 +206,14 @@ def _espera(root: str, entry: dict, data: dict, regla: str, motivo: str,
             salida: bool = False) -> bool:
     """Deja el motivo en el recibo; avisa una vez si el hecho no tiene salida automática.
 
-    Mismo camino y dedupe que `_excepcion`: `transicionar` reescribe solo cuando
+    Mismo camino y dedupe que `_excepcion`: `proyectar_recibo` reescribe solo cuando
     cambia el hecho (regla, motivo o commit). La espera con salida automática se
     resuelve sola, así que no molesta al PM; la que no, nombra las tres salidas.
     """
     nueva = {"regla": regla, "motivo": motivo, "commit": data.get("commit")}
     if data.get("espera") == nueva:
         return False
-    transicionar(root, data["id"], None, espera=nueva)
+    proyectar_recibo(root, data["id"], None, espera=nueva)
     data["espera"] = nueva  # la pasada lo cuenta como avance, no como un `continue` callado
     if salida:
         from core import turn  # perezoso: sin importar el motor
@@ -260,10 +260,10 @@ def avanzar(root: str, directorio: str | None = None) -> bool:
             entry["de"] = dependencias_abiertas(gestion, ticket)
             previa = data.get("excepcion")
             if previa and (data.get("linea_integrada") or previa.get("commit") != data.get("commit")):
-                data = transicionar(root, data["id"], None,
+                data = proyectar_recibo(root, data["id"], None,
                                     _quitar=("excepcion",) + _MARCAS_AVISO); avance = True
             if data.get("espera") and data["espera"].get("commit") != data.get("commit"):
-                data = transicionar(root, data["id"], None, _quitar=("espera",)); avance = True
+                data = proyectar_recibo(root, data["id"], None, _quitar=("espera",)); avance = True
             vigente = data.get("excepcion") or {}
             pendiente_pm = (vigente.get("regla") is not None
                             and vigente.get("commit") == data.get("commit"))
@@ -295,7 +295,7 @@ def avanzar(root: str, directorio: str | None = None) -> bool:
                 regla.avanzar(root, entry, data)
                 avance = True
                 if data.get("espera"):  # ya ocurrió: no dejes el motivo viejo en el recibo
-                    transicionar(root, data["id"], None, _quitar=("espera",))
+                    proyectar_recibo(root, data["id"], None, _quitar=("espera",))
                 if reintento:  # la regla pasó: la excepción vieja ya no es verdad
                     _sin_excepcion(root, data)
                 break

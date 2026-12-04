@@ -26,7 +26,7 @@ BUZON = "/tmp/buzon-frontera-cero"
 LECTORES = (
     "scripts/board/archive.py", str(script("archivo_sesiones")), "scripts/board/auto_close.py",
     "scripts/observe/compare_harness.py", "scripts/cli/dev_worktree.py", "scripts/worktree/close.py",
-    "scripts/worktree/freeze.py", "scripts/worktree/transition.py", "scripts/messaging/mailbox.py",
+    "scripts/worktree/freeze.py", "scripts/messaging/mailbox.py",
     "scripts/board/launchable.py", "scripts/observe/observe.py", "scripts/observe/observe_devs.py",
     "scripts/observe/pulse.py", "scripts/core/records.py", "scripts/board/status.py",
     script("tick_plazo"), "scripts/core/thresholds.py", str(script("vigilar")),
@@ -65,8 +65,8 @@ class PuntoUnicoRutasTest(unittest.TestCase):
 
 
 class CeroLiteralesTest(unittest.TestCase):
-    def test_los_19_lectores_no_escriben_el_literal(self):
-        """Rojo sin el fix: los 19 archivos tenían el literal armado a mano."""
+    def test_los_18_lectores_no_escriben_el_literal(self):
+        """Rojo sin el fix: los 18 archivos tenían el literal armado a mano."""
         patron = re.compile(r"\.lanzar(?![\w(])")
         for rel in LECTORES:
             fuente = (RAIZ / rel).read_text(encoding="utf-8")

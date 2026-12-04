@@ -56,7 +56,7 @@ class Base(unittest.TestCase):
             patch.object(entrega, "_tempranas"),
             patch.object(entrega, "_evidencia"),
             patch.object(entrega, "completar", side_effect=self._completar),
-            patch.object(entrega, "transicionar", side_effect=self._anotar),
+            patch.object(entrega, "proyectar_recibo", side_effect=self._anotar),
             patch.object(entrega, "git", side_effect=lambda *a: "e" * 40),
             patch.object(entrega._gate, "_verdes", return_value=True),
         ]

@@ -13,7 +13,7 @@ import subprocess
 import time
 from worktree.state import _clean, _commit, _entry, _estado, _gitdir, git, metadata, receipt, recibos as leer_recibos
 from worktree.register import _pedido_de_pr, _preview_pr
-from worktree.transition import transicionar
+from messaging.store import proyectar_recibo
 
 
 
@@ -113,7 +113,7 @@ def register_preview(root: str, request_id: str, pr: int | None, pid: int | None
     if preview and data.get("preview") != preview and not preview_process.loopback_listener(pid, port):
         raise ValueError("el preview debe escuchar solo en loopback")
     cambios = dict(observed_pr, preview=preview, preview_current=bool(preview))
-    return transicionar(root, request_id, _esperado=previo, _cambio=(
+    return proyectar_recibo(root, request_id, _esperado=previo, _cambio=(
         "el pedido cambió durante la observación del PR; repite registrar-preview; no se registra"), **cambios)
 
 

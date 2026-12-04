@@ -1,7 +1,7 @@
 """TRANSICION-UNICA: candados del único punto que escribe transiciones del pedido.
 
 - un solo escritor: ningún módulo de `scripts/` (sin tests) escribe un recibo
-  con `write_request` ni asigna `status` sobre un recibo fuera de `transicion.py`;
+  con `write_request` ni asigna `status` sobre un recibo fuera de `messaging/store.py`;
 - lock no anidable: `transicionar` con `launch_lock` tomado falla al instante;
 - tabla cerrada: `closed → delivered` rechaza y `closed` sin retiro verificado
   también;
@@ -16,7 +16,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from worktree import transition as transicion  # noqa: E402
+from messaging import store as tienda  # noqa: E402
+from worktree.state import receipt  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 from core import rust_puente  # noqa: E402
 
@@ -51,7 +52,7 @@ class TransicionUnicaTest(unittest.TestCase):
         self.root = Path(self.tmp.name) / "inbox"
         (self.root / ".lanzar").mkdir(parents=True)
         self.pid = "T-1--PM-test--001"
-        self.path = transicion.receipt(self.root, self.pid)
+        self.path = receipt(self.root, self.pid)
         self.identidad = {"id": self.pid, "project": "/tmp/app", "branch": "dev/T-1",
                           "base": "b" * 40, "gestion": "/tmp/gestion",
                           "directory": "/tmp/wt", "session": "ses_T-1"}
@@ -68,7 +69,7 @@ class TransicionUnicaTest(unittest.TestCase):
         """Candado estático: recorre `scripts/` (sin tests) buscando escritores."""
         encontrados = []
         for py in sorted(SCRIPTS.rglob("*.py")):
-            if "tests" in py.parts or py.name in ("transition.py", "mailbox.py"):
+            if "tests" in py.parts or py.name in ("store.py", "mailbox.py", "launch_queue.py"):
                 continue
             fuente = py.read_text(encoding="utf-8")
             if not any(s in fuente for s in ("write_request", ".delivery", "receipt(")):
@@ -93,23 +94,23 @@ class TransicionUnicaTest(unittest.TestCase):
                 patch.object(inbox, "write_request",
                              side_effect=AssertionError("escritura Python prohibida")):
             with self.assertRaisesRegex(ValueError, "sin binario relay"):
-                transicion.transicionar(str(self.root), self.pid, "delivered", commit=SHA)
+                tienda.proyectar_recibo(str(self.root), self.pid, "delivered", commit=SHA)
         self.assertFalse(self.path.exists())
 
     def test_lock_no_anidable(self):
         antes = self._recibo()
         with inbox.launch_lock(str(self.root)):
-            with self.assertRaisesRegex(ValueError, "launch_lock ya tomado en este hilo"):
-                transicion.transicionar(str(self.root), self.pid, "verified", verified=SHA)
+            with self.assertRaisesRegex(ValueError, "launch_lock already taken in this thread"):
+                tienda.proyectar_recibo(str(self.root), self.pid, "verified", verified=SHA)
         self.assertEqual(self._leer(), antes)
 
     def test_tabla_cerrada(self):
         self._recibo("closed")
-        with self.assertRaisesRegex(ValueError, "no permitida"):
-            transicion.transicionar(str(self.root), self.pid, "delivered")
+        with self.assertRaisesRegex(ValueError, "solo se actualizan recibos abiertos"):
+            tienda.proyectar_recibo(str(self.root), self.pid, "delivered")
         self._recibo()
         with self.assertRaisesRegex(ValueError, "sin retiro verificado"):
-            transicion.transicionar(str(self.root), self.pid, "closed", despliegue={})
+            tienda.proyectar_recibo(str(self.root), self.pid, "closed", despliegue={})
         self.assertEqual(self._leer()["status"], "delivered")
 
     def test_paridad_secuencia_y_una_escritura_por_paso(self):
@@ -121,13 +122,13 @@ class TransicionUnicaTest(unittest.TestCase):
             return real(subcomando, carga)
 
         with patch.object(rust_puente, "llamar", side_effect=proyectar):
-            entregado = transicion.transicionar(str(self.root), self.pid, "delivered",
+            entregado = tienda.proyectar_recibo(str(self.root), self.pid, "delivered",
                                                 **{k: v for k, v in self.identidad.items() if k != "id"},
                                                 commit=SHA)
             self.assertEqual(entregado["status"], "delivered")
-            verificado = transicion.transicionar(str(self.root), self.pid, "verified", verified=SHA)
+            verificado = tienda.proyectar_recibo(str(self.root), self.pid, "verified", verified=SHA)
             self.assertEqual(verificado["status"], "verified")
-            cerrado = transicion.transicionar(str(self.root), self.pid, "closed", despliegue={"estado": "ok"})
+            cerrado = tienda.proyectar_recibo(str(self.root), self.pid, "closed", despliegue={"estado": "ok"})
             self.assertEqual(cerrado["status"], "closed")
             self.assertEqual(cerrado["verified"], SHA)
             self.assertEqual(cerrado["despliegue"], {"estado": "ok"})

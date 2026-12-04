@@ -13,7 +13,7 @@ import core.config as _g
 from worktree import evidence as evidencia
 from gate import gate_status as gate_estado
 from worktree import state as nucleo
-from worktree.transition import transicionar
+from messaging.store import proyectar_recibo
 from core import installation
 import json
 import gate.drain as drenaje_fondo, messaging.routing as ruteo, sweep.skill_sync as skill_al_dia  # R3 (M-2281): acción directa; arista en capas.txt
@@ -129,7 +129,8 @@ def encolar(project: str, *, sha: str, tipo: str, ticket: str | None = None,
     despertar(gest)
     if (tipo == "entrega" and carga.get("root") and carga.get("request_id")
             and nucleo.receipt(carga["root"], carga["request_id"]).exists()):
-        transicionar(carga["root"], carga["request_id"], "en_gate", _commit=sha)
+        # RUST-25: `proyectar_recibo` re-verifies `_commit` for `sin_entrega → en_gate`.
+        proyectar_recibo(carga["root"], carga["request_id"], "en_gate", _commit=sha)
     return pedido
 
 
@@ -338,7 +339,7 @@ def _avisar(root: str, pedido: dict, estado: str, sha: str,
     if estado == "interrumpido" and _aprobaciones.sin_resultados(pedido, causa):
         return _aprobaciones.alarma_infra_interrumpida(root, pedido, causa)
     if estado != "ok" and pedido.get("tipo") == "entrega" and pedido.get("request_id"):
-        try: transicionar(root, pedido["request_id"], "lanzado")
+        try: proyectar_recibo(root, pedido["request_id"], "lanzado")
         except ValueError: pass  # recibo ajeno o ya materializado: no es este gate
     if estado == "rojo-base": return None  # MAIN-ROJO-UNA-REGLA: espera el arreglo; el dueño ya recibió su aviso único
     if pedido.get("tipo") == "merge" and estado != "ok":

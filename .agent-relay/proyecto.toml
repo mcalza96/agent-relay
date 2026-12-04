@@ -48,6 +48,7 @@ gate_siempre = [
     "scripts/tests/unit/gate/test_refactor_no_crece.py",
     # Candado de regresión de este ticket: corre en el mismo paso que protege.
     "scripts/tests/unit/worktree/test_reglas_entrega_completas.py",
+    "scripts/tests/unit/test_rust25_borra_escritor.py",
     "scripts/tests/unit/worktree/test_un_escritor_lanzar.py",  # RUST-21B: recorre el árbol
 ]
 # REGISTROS-POR-LINEA: rutas relativas al repo cuyas entradas se editan por

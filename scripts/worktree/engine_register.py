@@ -15,7 +15,7 @@ import worktree.pr_watch as pr_watch
 import core.thresholds as umbrales
 
 from core.records import epoch
-from worktree import open_pr as abrir_pr; from gate import runner as _gate; from worktree import lines as lineas; from worktree import state as nucleo; from worktree import register as registro; from worktree import transition as transicion
+from worktree import open_pr as abrir_pr; from gate import runner as _gate; from worktree import lines as lineas; from worktree import state as nucleo; from worktree import register as registro; from messaging import store as tienda
 from worktree import batch as _lote
 
 ORDEN = 20
@@ -104,7 +104,7 @@ def _pedir_firma(root: str, entry: dict, data: dict, comentario: dict) -> None:
                  f"[encargo] el dueño escribió /merge en la PR #{pr} sobre {F[:12]}: "
                  f"firma con el escritor existente — `{cmd}` — y el motor la mergea con gate.",
                  pr=pr, ticket=data.get("ticket"))
-    transicion.transicionar(str(root), data["id"], None, **{MARCA_FIRMA_GITHUB: marca})
+    tienda.proyectar_recibo(str(root), data["id"], None, **{MARCA_FIRMA_GITHUB: marca})
 
 
 def _devolver_rojo(root: str, entry: dict, data: dict, exc: Exception) -> None:
@@ -129,7 +129,7 @@ def _devolver_rojo(root: str, entry: dict, data: dict, exc: Exception) -> None:
         raise
     except Exception:
         return  # un `gh` que falla no deshace el rechazo; se reintenta
-    transicion.transicionar(root, data["id"], None, **{MARCA_RECHAZO_GITHUB: marca})
+    tienda.proyectar_recibo(root, data["id"], None, **{MARCA_RECHAZO_GITHUB: marca})
 
 
 def _mergear_desde_github(root: str, entry: dict, data: dict) -> None:
@@ -300,7 +300,7 @@ def _cerrar_superseded(root: str, entry: dict, data: dict, pr_nueva: int) -> Non
         except Exception as exc:  # un `gh` que falla no deshace el registro
             fallos.append(f"#{anterior}: {exc}")
     if fallos:
-        transicion.transicionar(root, data["id"], None, cierre_pr_fallido=fallos)
+        tienda.proyectar_recibo(root, data["id"], None, cierre_pr_fallido=fallos)
 
 
 def avanzar(root: str, entry: dict, data: dict) -> None:
@@ -327,7 +327,7 @@ def avanzar(root: str, entry: dict, data: dict) -> None:
         registro.register_pr(root, data["id"], pr, sha, via_linea=bool(linea))
         _cerrar_superseded(root, entry, data, pr)
         if quieta:  # rama quieta: no repetir sin gate
-            transicion.transicionar(root, data["id"], None,
+            tienda.proyectar_recibo(root, data["id"], None,
                                     **{MARCA_REGISTRO: time.time()})
     except nucleo.Espera:
         raise  # el motor la guarda como espera; el envoltorio no le borra el tipo

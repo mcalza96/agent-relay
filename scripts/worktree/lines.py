@@ -14,7 +14,7 @@ from core import receipt_contract as _contrato
 from worktree import integrable as integrable; from worktree import state as nucleo
 from core.records import TOPE_LINEA, line_requests  # CORTE-CAPAS-BOARD: capa 0
 from worktree.state import CAMPOS_MARKER, FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _line_path, _main_fresco, _traer_main, git, line, metadata, receipt, recibos as leer_recibos, unlock_tolerante
-from worktree.transition import escribir_estado, transicionar
+from messaging.store import escribir_estado, proyectar_recibo
 
 # TOPE_LINEA y `line_requests` se reexportan desde core.records (CORTE-CAPAS-BOARD).
 
@@ -285,7 +285,7 @@ def integrate(root: str, request_id: str, db_path: str) -> dict:
                                  f"({', '.join(exc.archivos) if exc.archivos else 'sin archivos listados'}): "
                                  "revert abortado, línea intacta, PM avisado con [bloqueo]") from exc
     campos = {k: v for k, v in data.items() if k not in ("id", "status", "linea_integrada")}
-    transicionar(root, request_id, _esperado=data, linea_integrada=head, **campos)
+    proyectar_recibo(root, request_id, _esperado=data, linea_integrada=head, **campos)
     data = dict(data, linea_integrada=head)
     pr = _pr_abierta_de_linea(root, entry["linea"])
 
@@ -622,7 +622,7 @@ def discard_line(root: str, name: str, reason: str) -> dict:
                                     capture_output=True, text=True)
             if actual.returncode != 0 or actual.stdout.strip() != head:
                 raise ValueError("la línea cambió durante el descarte; no se retiró localmente")
-        # Los recibos devueltos se escriben después: transicionar toma el mismo
+        # Los recibos devueltos se escriben después: proyectar_recibo toma el mismo
         # candado, así que llamarlo aquí lo anidaría.
         devueltos = [d["id"] for d in integrated]
         resultado = _retirar_linea(
@@ -635,7 +635,7 @@ def discard_line(root: str, name: str, reason: str) -> dict:
         data = json.loads(receipt(root, pid).read_text())
         if data.get("status") == "delivered":
             nota = _lote.nota_salida(root, pid, reason) if _lote.es_linea_lote(name) else ""
-            transicionar(root, pid, _quitar=("linea_integrada", "pr", "pr_head", "preview"),
+            proyectar_recibo(root, pid, _quitar=("linea_integrada", "pr", "pr_head", "preview"),
                          **({"lote_salida": nota} if nota else {}))
     return resultado
 

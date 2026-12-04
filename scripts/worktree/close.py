@@ -29,11 +29,11 @@ from gate import merge_row as fila_merge
 from worktree import merged_pr as pr_mergeada
 from gate.merge_row import _fusion_temporal  # FILA-MERGE-ARBOL-EXACTO: vive en la fila; gate lo pide aquí
 from worktree.register import _exigir_frontera, _pedido_de_pr, _pedidos_de_pr, _preview_pr
-from worktree.transition import escribir_estado, transicionar, abrir_estado, crear_dir_estado, borrar_estado  # RUST-21B: único escritor
+from messaging.store import escribir_estado, proyectar_recibo, abrir_estado, crear_dir_estado, borrar_estado  # RUST-25: único escritor
 
 
 def _transicionar(root, pedido, a=None, **datos):
-    return transicionar(root, pedido, a, _path=receipt(root, pedido), **datos)
+    return proyectar_recibo(root, pedido, a, _path=receipt(root, pedido), **datos)
 
 
 def _en_main(project: str, commit: str) -> bool:

@@ -1,10 +1,11 @@
-"""RUST-21B: un solo escritor Python de `inbox/.lanzar/`.
+"""RUST-21B + RUST-25: un solo escritor Python de `inbox/.lanzar/`.
 
 Recorre el árbol de `scripts/` y falla si un módulo que escribe en la cola usa
-una primitiva de escritura directa en vez de las de `worktree/transition.py`.
-Es preparación del corte (RUST-22): cuando el escritor pase a Rust, el único
-punto que hay que cambiar es `transicionar`/`escribir_estado`. Se borra en
-RUST-94, cuando el registro de eventos retira los archivos de la cola.
+una primitiva de escritura directa en vez de las de `messaging/store.py`
+(puente `relay request transition` vía `rust_puente`).
+Es preparación del corte (RUST-22): el único punto que hay que cambiar es
+`proyectar_recibo`/`escribir_estado`. Se borra en RUST-94, cuando el registro
+de eventos retira los archivos de la cola.
 """
 import ast
 import unittest
@@ -14,14 +15,14 @@ SCRIPTS = Path(__file__).resolve().parents[3]
 CANDADO_GLOBAL = True  # recorre el árbol: lo corre siempre el gate incremental
 
 # Los módulos del ticket que escribían en la cola. Un módulo nuevo que escriba
-# ahí se agrega aquí y tiene que pasar por `transition.py`.
+# ahí se agrega aquí y tiene que pasar por `store.py`.
 MODULOS = frozenset((
     "launcher/launch.py", "wakeup/wake_loop.py", "board/launchable.py",
     "wakeup/wake.py", "messaging/launch_queue.py", "sweep/bug_hunt.py",
     "board/archive.py", "worktree/close.py", "harness_evidencia.py",
     "worktree/state.py", "messaging/mailbox.py", "core/lecturas.py",
 ))
-ESCRITOR = "worktree/transition.py"
+ESCRITOR = "messaging/store.py"
 
 # Rutas de la cola: el literal, las constantes y los resolvedores canónicos.
 RUTA_COLA = (
@@ -116,7 +117,7 @@ class UnEscritorLanzarTest(unittest.TestCase):
     def test_el_escritor_expone_las_primitivas(self):
         arbol = ast.parse((SCRIPTS / ESCRITOR).read_text(encoding="utf-8"))
         funciones = {n.name for n in arbol.body if isinstance(n, ast.FunctionDef)}
-        self.assertTrue({"transicionar", "escribir_estado", "abrir_estado",
+        self.assertTrue({"proyectar_recibo", "escribir_estado", "abrir_estado",
                          "crear_dir_estado", "mover_estado", "borrar_estado"} <= funciones)
 
     def test_el_candado_detecta_una_escritura_nueva(self):
@@ -132,8 +133,8 @@ class UnEscritorLanzarTest(unittest.TestCase):
         funciones = {n.name: n for n in ast.walk(arbol)
                      if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
         abrir, crear = funciones.get("abrir_estado"), funciones.get("crear_dir_estado")
-        self.assertIsNotNone(abrir, " falta abrir_estado en transition.py")
-        self.assertIsNotNone(crear, " falta crear_dir_estado en transition.py")
+        self.assertIsNotNone(abrir, " falta abrir_estado en messaging/store.py")
+        self.assertIsNotNone(crear, " falta crear_dir_estado en messaging/store.py")
 
         def llama(fn, nombre):
             return any(isinstance(n, ast.Call) and _nombre(n.func) == nombre

@@ -191,8 +191,8 @@ def main(argv: list[str] | None = None) -> int:
                 "continuar" if args.continuar else "abortar" if args.abortar else None)
         elif args.action == "integrar":
             if (args.candados_ok or "").strip():
-                from worktree.transition import transicionar
-                transicionar(args.root, args.pedido, None, candados_ok=args.candados_ok)
+                from messaging.store import proyectar_recibo
+                proyectar_recibo(args.root, args.pedido, None, candados_ok=args.candados_ok)
             result = _lineas.integrate(args.root, args.pedido, "")
         elif args.action == "linea":
             if args.op == "podar-remotas":

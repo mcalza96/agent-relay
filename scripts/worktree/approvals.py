@@ -768,8 +768,8 @@ def _registrar_candados_ok(root: str, request_id: str, motivo: str | None, *,
     if firma is not None:
         cambios["candados_ok_firma"] = {"buzon": firma[0], "harness": firma[1],
                                         "sesion": firma[2]}
-    from worktree.transition import transicionar
-    transicionar(root, request_id, **cambios)
+    from messaging.store import proyectar_recibo
+    proyectar_recibo(root, request_id, **cambios)
     return firma
 
 

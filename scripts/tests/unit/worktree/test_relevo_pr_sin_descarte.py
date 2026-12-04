@@ -18,7 +18,7 @@ from unittest import mock
 import worktree.pr_watch as pr_watch
 from worktree import close as dw_cierre
 from worktree import register as dw_registro
-from worktree.transition import transicionar
+from messaging.store import proyectar_recibo
 
 
 HEAD = 'a' * 40
@@ -65,7 +65,7 @@ class RelevoPrSinDescarteTest(unittest.TestCase):
 
     @staticmethod
     def _descartar_falso(root, request, motivo, database):
-        transicionar(root, request, 'descartado', motivo=motivo)
+        proyectar_recibo(root, request, 'descartado', motivo=motivo)
 
     def test_pr_cerrada_con_relevo_sigue_delivered_con_pr_b(self):
         with self._gh_con_abiertas([_pull(2, HEAD)]), \

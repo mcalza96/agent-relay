@@ -16,7 +16,7 @@ from unittest.mock import patch
 import worktree.engine as motor
 import messaging.routing as ruteo
 import core.thresholds as umbrales
-from worktree import lines as lineas; from worktree import state as nucleo; from worktree import transition as transicion
+from messaging import store as tienda; from worktree import lines as lineas; from worktree import state as nucleo  # noqa: E402
 from launcher import launch as lanzar
 
 PID = "AVISO-SE-REPITE--PM-x--001"
@@ -94,7 +94,7 @@ class AvisoSeRepiteTest(unittest.TestCase):
         self._recibo()
         self._falla(0)
         self.assertEqual(self._leer()["excepcion"]["commit"], SHA)
-        transicion.transicionar(self.root, PID, None, commit="b" * 40)
+        tienda.proyectar_recibo(self.root, PID, None, commit="b" * 40)
         with patch("worktree.engine_integrate.aplica", return_value=False):
             self.assertTrue(self._avanzar(TOPE + 10),
                             "el cambio de commit quita la excepción vieja")

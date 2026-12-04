@@ -437,7 +437,7 @@ def cierre_pendiente(root: str, request_id: str, entry: dict, data: dict,
     G-2457 y G-2459 comparten un solo aviso. Sin merge en main, sigue el error de hoy.
     """
     import messaging.routing as ruteo
-    from worktree.transition import transicionar
+    from messaging.store import proyectar_recibo
 
     if not en_main:
         raise ValueError(f"merge hecho ({sha[:12]}) pero el cierre quedó pendiente: {exc}. Cuando se resuelva: {cita}") from exc
@@ -448,7 +448,7 @@ def cierre_pendiente(root: str, request_id: str, entry: dict, data: dict,
         return {"estado": "ok", "cierre-pendiente": next(p for p in vistos if p.get("hecho") == clave)}
     pendiente = {"hecho": clave, "pr": pr, "head": head, "main": sha,
                  "motivo": str(exc).strip()}
-    transicionar(root, request_id, None, **{
+    proyectar_recibo(root, request_id, None, **{
         "cierre-pendiente": pendiente, "avisado_ts": time.time(),
         "excepcion": {"regla": "reconciliar", "motivo": pendiente["motivo"],
                       "commit": data.get("commit")}})

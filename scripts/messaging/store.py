@@ -1,12 +1,15 @@
 """ESTRUCTURA-CORTE-INBOX: filas, envío y lectura de mensajes del buzón."""
 from __future__ import annotations
 
+import contextlib
 import datetime
 import fcntl
 import glob
+import json
 import os
 import re
 import sys
+import threading
 import uuid
 from dataclasses import dataclass
 
@@ -17,7 +20,7 @@ import messaging.recipient as destino_valido
 import core.projects as proyectos
 import core.roles as roles
 import messaging.routing as ruteo
-from core.records import sesiones  # CORTE-CAPAS-MAILBOX
+from core.records import LANZAR_DIR, sesiones  # CORTE-CAPAS-MAILBOX
 
 try:
     import core.config as gestion  # type: ignore
@@ -285,27 +288,12 @@ def ack(root: str, pm: str, ids: list[str], when=None, actor="") -> list[str]:
     path = path_of(root, pm)
     if not os.path.exists(path):
         return sorted(ids)
-    # The Rust writer skips unparsable rows; keep the warning and the
-    # "reported as missing" contract of Python's ack, without writing here.
-    marcables, vistos, saltados = [], set(), set()
-    with open(path, encoding="utf-8") as f:
-        for linea in f:
-            m = ROW.match(linea)
-            if not m or m.group(1) not in ids:
-                continue
-            if parse(linea):
-                vistos.add(m.group(1))
-                marcables.append(m.group(1))
-            else:
-                print(f"aviso: fila {m.group(1)} no parseada, se salta", file=sys.stderr)
-                saltados.add(m.group(1))
-    marcables += [i for i in ids if i not in vistos and i not in saltados]
-    # RUST-30 bridge: relay-notify writes the read marks.
+    # RUST-25 (M-311): no Python pre-read; relay-notify classifies rows.
     faltan = set(rust_puente.llamar("inbox ack", {
-        "accion": "ack", "root": root, "pm": pm, "ids": marcables,
+        "accion": "ack", "root": root, "pm": pm, "ids": sorted(ids),
         "when": stamp, "actor": actor,
     })["faltan"])
-    return sorted(faltan | (saltados - vistos))
+    return sorted(faltan)
 
 
 def ack_propio(root, pm, ids, when=None, sesion=None) -> list[str]:
@@ -333,4 +321,190 @@ def read(root: str, pm: str, todos: bool = False) -> str:
     lines = [_linea_mensaje(m, root) for m in mostrados]
     ids = " ".join(m.id for m in mostrados)
     return "\n".join(lines) + f"\nAfter acting on them: inbox.py ack {root} {pm} {ids}"
+
+
+# RUST-25 bridge host: the queue writers left by `worktree/transition.py`.
+# No transition table and no state derivation here, only the file primitives
+# (no bridge endpoint until RUST-94), the lock, and the merge-and-forward
+# entry points of the former `transicionar` callers. Writers reach the
+# bridge through `proyectar_recibo`; anything else keeps plain JSON files.
+
+_bloqueo_hilo = threading.local()
+
+_SUFIJOS = (".json.discarded", ".json.blocked", ".claim", ".json", ".delivery")
+
+_TERMINALES = ("closed", "descartado")
+
+# Sources the retired table allowed to move back toward open, per action.
+# Anything else (delivered, terminal, foreign, missing) refused, as before.
+_MOVIBLES_AL_ABIERTO = {
+    "sin_entrega": ("encolado", "bloqueado", "lanzado", "en_gate"),
+    "lanzado": ("encolado", "en_gate"),
+}
+
+
+@contextlib.contextmanager
+def launch_lock_unico(root: str):
+    """The launch queue lock; fails at once if this thread already holds it.
+
+    `flock` is not reentrant: taking it twice in the same thread hung the
+    process (INTEGRAR-SIN-AUTOBLOQUEO). Other processes keep waiting.
+    """
+    if getattr(_bloqueo_hilo, "activo", False):
+        raise ValueError("launch_lock already taken in this thread: it does not nest")
+    from worktree.state import lanzar_modulo  # lazy: the queue owns its lock path (R7)
+    _candado_path = lanzar_modulo()._candado_path  # single place building the queue path
+    os.makedirs(os.path.dirname(_candado_path(root)), exist_ok=True)
+    with open(_candado_path(root), "a+") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        _bloqueo_hilo.activo = True
+        try:
+            yield
+        finally:
+            _bloqueo_hilo.activo = False
+
+
+def abrir_estado(path, modo="r", **kwargs):
+    """Open a queue file; the same manager `open` returns."""
+    return open(path, modo, **kwargs)
+
+
+def crear_dir_estado(path):
+    """Create the queue directory; same as `makedirs(..., exist_ok=True)`."""
+    os.makedirs(path, exist_ok=True)
+
+
+def mover_estado(origen, destino, *, atomico=True):
+    """Move a queue entry: `os.replace` or `os.rename`, as the caller chose."""
+    (os.replace if atomico else os.rename)(origen, destino)
+
+
+def borrar_estado(path, *, falta_ok=False):
+    """Delete a queue entry; `falta_ok` mirrors the caller's old `except`."""
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        if not falta_ok:
+            raise
+
+
+def _cuerpo_recibo(root: str, ruta: str, vigente: dict) -> dict:
+    """Bridge payload for a receipt path: merged receipt plus routing keys.
+
+    The id comes from the file name and the suffix from its ending, as the
+    retired writer did; `_ruta` tells the test double where to project and
+    `_sufijo` tells the binary which legacy suffix this projection keeps.
+    """
+    nombre = os.path.basename(ruta)
+    pid = nombre.split(".json")[0].split(".delivery")[0]
+    carga = {k: v for k, v in vigente.items() if not k.startswith("_")}
+    carga["id"] = pid
+    carga["_sufijo"] = next((s for s in _SUFIJOS if ruta.endswith(s)), "")
+    carga["_ruta"] = ruta
+    return {"id": pid, "datos": carga, "inbox": root,
+            "actor": vigente.get("por") or vigente.get("actor") or "relay-py",
+            "origen": "messaging.store"}
+
+
+def _proyectar(root: str, ruta: str, vigente: dict) -> dict:
+    """Forward one receipt to the bridge; return the projected receipt."""
+    cuerpo = _cuerpo_recibo(root, ruta, vigente)
+    try:
+        return rust_puente.llamar("request transition", cuerpo)
+    except RuntimeError as exc:
+        raise ValueError(f"projection of {cuerpo['id']} failed: {exc}") from exc
+
+
+def escribir_estado(path, datos: dict) -> dict:
+    """Single point for queue writes outside `proyectar_recibo`.
+
+    Receipt paths (under the queue dir) go through the bridge like any other
+    receipt; anything else (lines, cursors) keeps the plain JSON writer. It
+    never takes `launch_lock`: receipt writers hold it or go through
+    `proyectar_recibo`.
+    """
+    texto = str(path)
+    if os.sep + LANZAR_DIR + os.sep in texto:
+        root = texto.split(os.sep + LANZAR_DIR + os.sep, 1)[0]
+        return _proyectar(root, texto, datos)
+    import messaging.mailbox as inbox  # lazy: one JSON writer for non-receipts
+    inbox.write_request(texto, datos)
+    return datos
+
+
+def proyectar_recibo(root: str, pid: str, a: str | None = None, **datos):
+    """Merge `datos` into the receipt and forward it to the bridge.
+
+    Retired vs `worktree.transition.transicionar`: it still takes
+    `launch_lock`, as before, so concurrent writers serialize and nested
+    takes still fail; no `TABLA` check (legality is enforced by
+    `relay-core::transicion` + `registrar`, and unknown legacy statuses
+    still fail inside `proyectar_recibo`); the `_esperado` stale-photo
+    compare stays, the payload bridge has no CAS; no flight-seed
+    (queue-only entries materialize through `lanzar`). `_commit` is the
+    freshness proof for `sin_entrega → en_gate` (commit must be the
+    worktree HEAD, as `deliver` checks); `_quitar` still drops keys.
+    Terminal receipts (`closed`, `descartado`) still refuse writes with
+    `ValueError`, and the two move-back actions (`sin_entrega`, `lanzado`)
+    still refuse any source the retired table did not list — so the old
+    `except ValueError` guards keep working.
+    A data-only projection without any receipt still fails closed, as
+    `transicionar` did (`falta una entrega con commit`).
+    """
+    cambio = datos.pop("_cambio", "el recibo cambió durante la transición; reintenta")
+    esperado = datos.pop("_esperado", None)
+    commit = datos.pop("_commit", None)  # ENTREGA-DESDE-SIN-ENTREGA: validates, never persists
+    ruta_dada = datos.pop("_path", None)  # the command's resolved receipt (and test doubles)
+    quitar = datos.pop("_quitar", ())
+    if "status" in datos:
+        raise ValueError("proyectar_recibo: the state goes in `a`, not in the data")
+    with launch_lock_unico(root):
+        from worktree.state import receipt  # lazy, as `git` below: one path rule (`_id`)
+        ruta = str(ruta_dada or receipt(root, pid))
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                vigente = json.load(f)
+        except OSError:
+            vigente = {}
+        if not isinstance(vigente, dict):
+            vigente = {}
+        if esperado is not None and vigente != esperado:
+            raise ValueError(cambio)
+        if vigente.get("status") in _TERMINALES:
+            raise ValueError(f"el recibo está en «{vigente.get('status')}»: solo se actualizan recibos abiertos")
+        if not vigente.get("status") and a is None:
+            raise ValueError("falta una entrega con commit")
+        if a in ("sin_entrega", "lanzado") and vigente.get("status") not in _MOVIBLES_AL_ABIERTO[a]:
+            # The retired table only moved open receipts back: every other
+            # source (delivered, terminal, foreign, missing) refused, and the
+            # old `except ValueError` guards rely on that refusal.
+            de = vigente.get("status") or "lanzado"
+            raise ValueError(f"transición {de} → {a} no permitida")
+        if a == "closed" and not vigente.get("verified") and datos.get("sin_merge") is not True:
+            raise ValueError("pasar a closed sin retiro verificado no está permitido")
+        if a == "en_gate" and vigente.get("status") == "sin_entrega":
+            # The receipt fallen to `sin_entrega` returns to the gate only
+            # with the worktree HEAD (same proof as `deliver`); looked up
+            # lazily so the unit double on `worktree.state.git` applies.
+            from worktree.state import git
+            directorio = vigente.get("directory")
+            try:
+                head = git(directorio, "rev-parse", "HEAD") if directorio else None
+            except ValueError:
+                head = None
+            if not commit or head != commit:
+                raise ValueError("pasar a en_gate desde sin_entrega exige el commit del worktree del pedido")
+        vigente.setdefault("id", pid)
+        if a is not None:
+            vigente["status"] = a
+        for clave in quitar:
+            vigente.pop(clave, None)
+        vigente.update(datos)
+        recibo = _proyectar(root, ruta, vigente)
+    try:  # best-effort wake, as the retired writer did; a wake failure never breaks the write
+        import worktree.engine as motor  # lazy: the engine calls back into this module (R7)
+        motor.despertar(root, recibo.get("project"))
+    except Exception:
+        pass
+    return recibo
 
