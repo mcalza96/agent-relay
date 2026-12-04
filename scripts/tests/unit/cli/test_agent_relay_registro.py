@@ -185,3 +185,31 @@ class RegistroTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GestionAjenaTest(unittest.TestCase):
+    """M-4329/M-6495: la gestión de otro repo no se genera ni exige registro."""
+
+    def setUp(self):
+        RegistroTest.setUp(self)
+        (self.gestion / ".agent-relay").mkdir()
+        (self.gestion / ".agent-relay" / "proyecto.toml").write_text(
+            _ROLES, encoding="utf-8")
+        import core.projects as proyectos
+        filas = [{"repo": str(self.repo), "gestion": str(self.gestion)}]
+        parche = mock.patch.object(proyectos, "lista", return_value=filas)
+        parche.start()
+        self.addCleanup(parche.stop)
+
+    def test_generar_no_escribe_en_la_gestion(self):
+        self.assertEqual(relay.generar(self.gestion), [])
+        self.assertFalse((self.gestion / ".agent-relay" / "FLUJO.md").exists())
+        self.assertEqual(relay.generar(self.repo), [])  # el repo sigue al día
+
+    def test_gestion_con_generados_viejos_no_exige_registro(self):
+        for nombre in ("FLUJO.md", "ORG.md", "README.md"):
+            (self.gestion / ".agent-relay" / nombre).write_text(
+                (self.repo / ".agent-relay" / nombre).read_text(encoding="utf-8"),
+                encoding="utf-8")
+        RegistroTest.registrar(self)  # hay filas: sin el arreglo, "otra" se rechazaría
+        self.assertIsNone(relay.exigir_registro(self.gestion, sesion="otra"))
