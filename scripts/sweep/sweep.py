@@ -31,7 +31,6 @@ from sweep import foco  # FOCO-COHERENTE R2: el juez vive en su propio módulo
 import board.archive as archivar
 import core.consumer as consumidor
 import launcher.background_cost as costo_fondo
-import messaging.state_notices as estado_avisos
 import core.config as gestion
 import harness
 import messaging.mailbox as inbox
@@ -638,16 +637,20 @@ def verificar_harnesses(repo: str, *, correr=None, humo=None, crear=None,
     return salidas
 
 
-# La cadencia del check y el archivo la imponía el barrido del adapter; vive aquí
-# desde que el barrido lo corre todo el núcleo (WAKE-ADAPTER-FINO P1).
-BARRIDO_MARCA = estado_avisos.MARCA_CHECK
+# RUST-32: the check mark lives here now; state_notices is gone.
+BARRIDO_MARCA = ".barrido-check"
 # PULSO-RELOJES: la cadencia vive en `umbrales.POR_DEFECTO`, que es el único
 # registro (`umbrales.RELOJES` son sus claves de intervalo).
 
 
 def check_y_archivar(repo: str, root: str) -> list[str]:
-    """Check con `--sin-barrido` y archivo, una vez por cadencia; nunca tumba el barrido."""
-    if not os.path.isdir(root):  # dobles de test y buzones mudos: sin marca ni efectos
+    """Single notice drain plus archive, once per cadence; never breaks the sweep.
+
+    RUST-32: the only notice call point. `relay avisos pasar` drains the
+    transition outbox and expires obligations; the archive is the retained
+    non-notice logic.
+    """
+    if not os.path.isdir(root):
         return []
     t0 = costo_fondo.ahora_ms()
     try:
@@ -657,36 +660,40 @@ def check_y_archivar(repo: str, root: str) -> list[str]:
     except OSError:
         pass
     try:
-        salidas = estado_avisos.hacer_check(repo, root)
+        lineas, _ = inbox.diagnostico(root)
+        salidas = list(lineas) + list(archivar.archive(repo, tables=True))
+        try:
+            open(os.path.join(root, BARRIDO_MARCA), "w").close()
+        except OSError:
+            pass
     except (Exception, SystemExit):
         costo_fondo.anotar("sweep", root, t0, "error")
         raise
     for linea in salidas:
         wake_nucleo.log(root, "archivo", linea)
     costo_fondo.anotar("sweep", root, t0, "hizo")
-    # AVISOS-SIN-RUIDO: dejar la tarea del check en `costo-fondo.jsonl` para que
-    # el reloj parado sea medible; antes el check corría sin dejar rastro.
     costo_fondo.anotar("check", root, t0, "hizo")
     marcar_barrido(repo)
     return salidas
 
 
-# AVISOS-SIN-RUIDO: el evento (`wake.despertar` -> `estado_avisos.reloj`) llama
-# sin `checar`; registramos la única vía aquí para que no vuelva a caer en
-# `hacer_check` y desaparezca del registro del fondo.
-estado_avisos._CHECK = check_y_archivar
-
-
 def reloj_check(repo: str, root: str, *, ahora=None) -> list[str]:
-    """El reloj del check, llamado por un evento (no por `_barrer`).
+    """Event-driven check clock: cadence gate, then the single drain path.
 
-    La cadencia y el aviso viven en `estado_avisos.reloj`; aquí se inyecta la
-    única vía de check (`check_y_archivar`) y se deja el error en `costo_fondo`
-    sin tumbar al evento que llamó.
+    RUST-32: no clock-stopped notice here; overdue obligations escalate in
+    `relay avisos pasar` itself.
     """
     t0 = costo_fondo.ahora_ms()
     try:
-        return estado_avisos.reloj(root, repo, checar=check_y_archivar, ahora=ahora)
+        try:
+            ultimo = os.path.getmtime(os.path.join(root, BARRIDO_MARCA))
+        except OSError:
+            ultimo = 0.0
+        cadencia = umbrales.POR_DEFECTO["kick_intervalo_s"]
+        ahora_ts = float(ahora) if isinstance(ahora, (int, float)) else time.time()
+        if ahora_ts - ultimo < cadencia:
+            return []
+        return check_y_archivar(repo, root)
     except (Exception, SystemExit):
         costo_fondo.anotar("sweep", root, t0, "error")
         raise
@@ -772,13 +779,11 @@ def _barrer(repo: str, root: str, *, ahora=None, tabla=None, leer=None, send=Non
         # GESTION-COMMITEADA: al final de la pasada, después de todos los escritos.
         salidas.extend(_commitear_pendiente(repo))
     finally:
-        # CHECK-PARADO: una excepción de una etapa previa no salta el check ni
-        # la alarma de estado; el error original sigue propagándose.
+        # A prior stage error never skips the single drain pass.
         try:
             salidas.extend(check_y_archivar(repo, root))
-            salidas.extend(f"estado: alarma {cl}" for cl in estado_avisos.revisar_alarma(root))
         except (Exception, SystemExit):
-            pass  # el check ya dejó su error en costo_fondo; no tapa al original
+            pass
     return salidas
 
 

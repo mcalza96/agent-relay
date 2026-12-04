@@ -87,12 +87,6 @@ class LanzablesTest(unittest.TestCase):
     def motivos(self):
         return {r["ticket"]: r["motivo"] for r in inbox.lanzables(self.gestion)}
 
-    def avisos_cupo(self):
-        # AVISOS-SOLO-CON-ACCION: el cupo ocioso va al PM del lanzable.
-        return [m.text.split("cupo ocioso:", 1)[1]
-                for pm in inbox.mailboxes(self.root) if pm != "PO"
-                for m in inbox.messages(self.root, pm) if "cupo ocioso:" in m.text]
-
     # --- candados SOLAPE-POR-LINEA (rojo antes del fix, verde después) ---
 
     def test_fila_in_progress_sin_linea_ni_pedido_no_frena(self):
@@ -163,64 +157,6 @@ class LanzablesTest(unittest.TestCase):
         self.status_filas([self.fila("QQ-1")])
         self.ticket("QQ-1", [])
         self.assertEqual(self.motivos()["QQ-1"], "sin archivos declarados")
-
-    def test_sin_cupo_bloquea_y_sin_aviso(self):
-        self.status_filas([self.fila("QQ-1", updated=self.hace(11))])
-        self.ticket("QQ-1", ["scripts/a.py"])
-        os.makedirs(os.path.join(self.root, ".lanzar"), exist_ok=True)
-        with open(os.path.join(self.root, ".lanzar", "log"), "w", encoding="utf-8") as f:
-            for i in range(wake_nucleo.MAX_GLOBAL):
-                f.write(json.dumps({"id": f"p{i}", "pm": "PM-x", "ticket": "T-x",
-                                    "session": f"s{i}", "status": "pending",
-                                    "title": f"dev T-x [p{i}]"}) + "\n")
-        self.assertEqual(inbox.lanzables(self.gestion)[0]["motivo"], "sin cupo")
-        inbox.diagnostico(self.root, today=HOY)
-        self.assertEqual(self.avisos_cupo(), [])
-        os.remove(os.path.join(self.root, ".lanzar", "log"))
-        inbox.diagnostico(self.root, today=HOY)
-        self.assertEqual(len(self.avisos_cupo()), 1)
-
-    def test_aviso_lista_solo_motivo_none_con_quietud_mayor_al_umbral(self):
-        self.status_filas([self.fila("QQ-1", updated=self.hace(11)),
-                           self.fila("QQ-2", updated=self.hace(5))])
-        self.ticket("QQ-1", ["scripts/a.py"])
-        self.ticket("QQ-2", ["scripts/b.py"])
-        inbox.diagnostico(self.root, today=HOY)
-        self.assertEqual(len(self.avisos_cupo()), 1)
-        self.assertIn("QQ-1", self.avisos_cupo()[0])
-        self.assertNotIn("QQ-2", self.avisos_cupo()[0])
-        inbox.diagnostico(self.root, today=HOY)
-        self.assertEqual(len(self.avisos_cupo()), 1)  # un aviso por período
-
-    def test_check_y_f2_usan_la_misma_funcion(self):
-        self.status_filas([self.fila("ZZ-1", updated=self.hace(11))])
-        self.ticket("ZZ-1", ["scripts/z.py"])
-        original, llamadas = inbox.lanzables, []
-
-        def falso(gestion):
-            llamadas.append(gestion)
-            return [{"ticket": "ZZ-1", "pm": "PM-a", "files": ["scripts/z.py"],
-                     "motivo": None}]
-
-        inbox.lanzables = falso
-        try:
-            lineas, _ = inbox.diagnostico(self.root, today=HOY)
-        finally:
-            inbox.lanzables = original
-        self.assertEqual(llamadas, [self.gestion])
-        self.assertTrue(any("lanzable: ZZ-1" in l for l in lineas))
-        self.assertEqual(len(self.avisos_cupo()), 1)
-
-    def test_umbral_sale_de_umbrales(self):
-        self.status_filas([self.fila("QQ-1", updated=self.hace(11))])
-        self.ticket("QQ-1", ["scripts/a.py"])
-        original = umbrales.leer
-        umbrales.leer = lambda root=None: dict(original(root), cupo_ocioso_min=10000)
-        try:
-            inbox.diagnostico(self.root, today=HOY)
-        finally:
-            umbrales.leer = original
-        self.assertEqual(self.avisos_cupo(), [])
 
 
 if __name__ == "__main__":

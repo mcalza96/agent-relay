@@ -18,9 +18,9 @@ os.environ["PYTHONPATH"] = os.pathsep.join(
 # Sin `sys.path[:0]`: `unit/__init__.py` ya pone `scripts` en el path y el
 # candado PATH de `test_reglas_tests` prohíbe mutarlo en la cabecera (G-2447).
 
-import messaging.state_notices as estado_avisos  # noqa: E402
 import harness as puerto  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
+import sweep.sweep as barrido  # noqa: E402 -- RUST-32: check mark lives here
 import core.projects as proyectos  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
 from core import records  # noqa: E402
@@ -42,7 +42,7 @@ class Base(unittest.TestCase):
         suelto = mock.patch.object(proyectos, "suelto")
         suelto.start()
         self.addCleanup(suelto.stop)
-        marca = os.path.join(self.root, estado_avisos.MARCA_CHECK)
+        marca = os.path.join(self.root, barrido.BARRIDO_MARCA)
         with open(marca, "w"):
             pass
         os.utime(marca, (BASE, BASE))

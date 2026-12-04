@@ -1,0 +1,208 @@
+//! One pass over the notice outbox and the obligations (RUST-32).
+//!
+//! `pasar` delivers every pending `Avisar` row to its mailbox and escalates
+//! every due obligation that is still current. Both writes go through
+//! `relay-notify`, whose idempotency keys turn a resend into a no-op: running
+//! the pass N times still leaves exactly one message per key. Nothing here
+//! writes to `eventos.db`; that base keeps its single writer (`relay-log`).
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use rusqlite::Connection;
+
+use relay_core::estado::{Fase, Pedido};
+use relay_notify::mailbox::{Mailbox, SendRequest};
+
+use crate::obligaciones::{buzon_para, fmt_cuando, Obligacion};
+use crate::Error;
+
+/// What one pass did, for the sweep log.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Reporte {
+    /// `Avisar` rows delivered (resends excluded).
+    pub entregados: usize,
+    /// Due obligations escalated (resends excluded).
+    pub escalados: usize,
+    /// Rows skipped (unknown term or unreadable projection).
+    pub omitidas: usize,
+    /// Human lines, one per delivery plus a summary.
+    pub lineas: Vec<String>,
+}
+
+/// One undelivered `outbox` row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Aviso {
+    pedido: String,
+    clave: String,
+    destinatario: String,
+    tipo: String,
+}
+
+/// Current phase and branch of every order in the projection.
+fn fases(base: &Connection) -> Result<HashMap<String, (Fase, String)>, Error> {
+    let mut stmt = base.prepare("SELECT id, datos FROM pedidos")?;
+    let filas = stmt.query_map([], |fila| {
+        let id: String = fila.get(0)?;
+        let datos: String = fila.get(1)?;
+        Ok((id, datos))
+    })?;
+    let mut mapa = HashMap::new();
+    for fila in filas {
+        let (id, datos) = fila?;
+        let pedido: Pedido = serde_json::from_str(&datos)
+            .map_err(|e| Error::Drenaje(e.to_string()))?;
+        mapa.insert(id, (pedido.estado().fase(), pedido.rama().to_string()));
+    }
+    Ok(mapa)
+}
+
+/// Undelivered `Avisar` rows, oldest first.
+fn avisos_pendientes(base: &Connection) -> Result<Vec<Aviso>, Error> {
+    let mut stmt = base.prepare(
+        "SELECT clave, destinatario, cuerpo FROM outbox
+         WHERE entregado_ts IS NULL ORDER BY rowid",
+    )?;
+    let filas = stmt.query_map([], |fila| {
+        let clave: String = fila.get(0)?;
+        let destinatario: String = fila.get(1)?;
+        let cuerpo: String = fila.get(2)?;
+        Ok((clave, destinatario, cuerpo))
+    })?;
+    let mut avisos = Vec::new();
+    for fila in filas {
+        let (clave, destinatario, cuerpo) = fila?;
+        let tipo: String = serde_json::from_str::<serde_json::Value>(&cuerpo)
+            .ok()
+            .and_then(|v| v.get("tipo")?.as_str().map(str::to_string))
+            .unwrap_or_default();
+        let pedido: String = serde_json::from_str::<serde_json::Value>(&cuerpo)
+            .ok()
+            .and_then(|v| v.get("pedido")?.as_str().map(str::to_string))
+            .unwrap_or_default();
+        avisos.push(Aviso {
+            pedido,
+            clave,
+            destinatario,
+            tipo,
+        });
+    }
+    Ok(avisos)
+}
+
+/// Obligations joined with the current phase and branch of their order.
+fn obligaciones(base: &Connection) -> Result<Vec<(Obligacion, String, Fase)>, Error> {
+    let mapa = fases(base)?;
+    let mut stmt = base.prepare("SELECT pedido, dueno, nominal, abierta_ts FROM obligaciones")?;
+    let filas = stmt.query_map([], |fila| {
+        let pedido: String = fila.get(0)?;
+        let dueno: String = fila.get(1)?;
+        let nominal: String = fila.get(2)?;
+        let abierta_ts: String = fila.get(3)?;
+        Ok((pedido, dueno, nominal, abierta_ts))
+    })?;
+    let mut lista = Vec::new();
+    for fila in filas {
+        let (pedido, dueno, nominal, abierta_ts) = fila?;
+        let Some((fase, rama)) = mapa.get(&pedido).cloned() else {
+            continue;
+        };
+        let Some(ts) = crate::obligaciones::epoch_of(&abierta_ts) else {
+            continue;
+        };
+        lista.push((
+            Obligacion {
+                pedido,
+                dueno,
+                nominal,
+                abierta_ts: ts,
+            },
+            rama,
+            fase,
+        ));
+    }
+    Ok(lista)
+}
+
+/// Sender of pass messages: a system sender never escalates and gets no reply.
+const REMITENTE: &str = "motor";
+
+/// Deliver one message through the mailbox, counting only new rows.
+fn enviar(
+    raiz: &Path,
+    buzon: &str,
+    texto: &str,
+    cuando: &str,
+    pedido: &str,
+    clave: &str,
+    reporte: &mut Reporte,
+) -> Result<(), Error> {
+    let destino = Mailbox::new(raiz, buzon)?;
+    let resultado = destino.send(&SendRequest {
+        sender: REMITENTE,
+        text: texto,
+        when: cuando,
+        ticket: pedido,
+        event: Some(clave),
+    })?;
+    if resultado.duplicated {
+        return Ok(());
+    }
+    reporte.lineas.push(format!("{buzon}: {}", resultado.id));
+    Ok(())
+}
+
+/// Drain the outbox and expire due obligations (see the module docs).
+pub fn pasar(base: &Connection, raiz: &Path, ahora: i64) -> Result<Reporte, Error> {
+    let mut reporte = Reporte::default();
+    let cuando = fmt_cuando(ahora);
+    let mapa = fases(base)?;
+    for aviso in avisos_pendientes(base)? {
+        let Some((_, rama)) = mapa.get(&aviso.pedido).cloned() else {
+            reporte.omitidas += 1;
+            continue;
+        };
+        let buzon = buzon_para(&aviso.destinatario, &rama);
+        let texto = format!(
+            "[aviso] pedido {}: {} para {}",
+            aviso.pedido, aviso.tipo, aviso.destinatario
+        );
+        let antes = reporte.lineas.len();
+        enviar(raiz, &buzon, &texto, &cuando, &aviso.pedido, &aviso.clave, &mut reporte)?;
+        if reporte.lineas.len() > antes {
+            reporte.entregados += 1;
+        }
+    }
+    for (obligacion, rama, fase) in obligaciones(base)? {
+        if !obligacion.vencida(ahora) {
+            continue;
+        }
+        if !crate::obligaciones::vigente(&obligacion.dueno, &obligacion.nominal, fase) {
+            reporte.omitidas += 1;
+            continue;
+        }
+        let buzon = buzon_para(&obligacion.dueno, &rama);
+        let texto = format!(
+            "[bloqueo] obligacion vencida: {} esperaba a {} ({})",
+            obligacion.pedido, obligacion.dueno, obligacion.nominal
+        );
+        let antes = reporte.lineas.len();
+        enviar(
+            raiz,
+            &buzon,
+            &texto,
+            &cuando,
+            &obligacion.pedido,
+            &obligacion.clave(),
+            &mut reporte,
+        )?;
+        if reporte.lineas.len() > antes {
+            reporte.escalados += 1;
+        }
+    }
+    reporte.lineas.push(format!(
+        "avisos: {} entregados, {} escalados, {} omitidos",
+        reporte.entregados, reporte.escalados, reporte.omitidas
+    ));
+    Ok(reporte)
+}

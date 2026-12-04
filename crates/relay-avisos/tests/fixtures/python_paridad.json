@@ -1,0 +1,34 @@
+{
+  "activas_en_T0": [
+    {
+      "clave": "check:hola",
+      "desde": 1800000000.0,
+      "texto": "[x] hola",
+      "ultimo": 1800000004.0
+    }
+  ],
+  "activas_tras_ventana": [],
+  "clave": "check:PR:#7",
+  "filas_tras_5_anotar_misma_clave": [
+    {
+      "clave": "check:hola",
+      "desde": 1800000000.0,
+      "texto": "[x] hola",
+      "ultimo": 1800000004.0
+    }
+  ],
+  "filas_tras_reemision_tardia": [
+    {
+      "clave": "check:hola",
+      "desde": 1800000250.0,
+      "texto": "[x] hola",
+      "ultimo": 1800000250.0
+    }
+  ],
+  "linea": "estado: check:hola hace 0 min: [x] hola",
+  "objeto_pr": "PR:#7",
+  "objeto_texto": "hola mundo",
+  "objeto_ticket": "ticket:T-1",
+  "umbral_alarma_min": 15,
+  "ventana_s": 240
+}

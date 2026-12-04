@@ -459,8 +459,6 @@ class ClosureWatchTest(unittest.TestCase):
         recibo=json.loads(self.path.read_text())
         self.assertEqual(recibo['status'],'closed')
         self.assertEqual(self.abiertas(),[])
-        lineas,_=self.oportunidades()
-        self.assertFalse(any('PR #1' in linea for linea in lineas))
 
     def test_recibo_con_pr_cerrada_tambien_deja_de_aparecer(self):
         self.preparar_chokepoint(en_main=False)
@@ -537,117 +535,5 @@ class ClosureWatchTest(unittest.TestCase):
         self.assertEqual(self.abiertas(),[self.delivery['id']])
 
     # --- RECIBO-PR-TERMINAL: candados de línea quieta (M-2096/M-2114) ---
-
-    def preparar_linea(self,minutos):
-        self.delivery['linea']='urgencias-x';self.save()
-        (self.root/'.lineas').mkdir(exist_ok=True)
-        (self.root/'.lineas'/'urgencias-x.json').write_text(json.dumps({
-            'linea':'urgencias-x','pm':'PM-urgencias','branch':'pm/urgencias-x'}))
-        hace=time.time()-minutos*umbrales.SEG_POR_MIN
-        os.utime(self.path,(hace,hace))
-
-    def oportunidades(self,estado=None,today=None,filas=None):
-        return inbox._oportunidades(str(self.root),'',
-            today or datetime.datetime.now().astimezone(),None,
-            estado if estado is not None else {},filas or {},{},lanz=[])
-
-    def lanzamiento(self,ticket,pm,linea,session):
-        entry={'id':ticket+'--001','ticket':ticket,'pm':pm,'linea':linea,
-               'session':session,'branch':'pm/'+linea}
-        with (self.root/'.lanzar'/'log').open('a') as f:
-            f.write(json.dumps(entry)+'\n')
-
-    def test_linea_quieta_31_min_aviso_y_29_min_ninguno(self):
-        self.closed['state']='open';self.closed.pop('merged_at',None)
-        self.preparar_linea(29)
-        lineas,_=self.oportunidades()
-        self.assertFalse(any('línea quieta' in linea for linea in lineas))
-        self.preparar_linea(31)
-        lineas,flags=self.oportunidades()
-        self.assertTrue(any('línea quieta: urgencias-x' in linea for linea in lineas))
-        self.assertTrue(any('lineas quietas por PM: PM-urgencias 1' in flag for flag in flags))
-
-    def test_linea_que_espera_decision_del_dueno_no_avisa(self):
-        self.closed['state']='open';self.closed.pop('merged_at',None)
-        self.preparar_linea(31)
-        antiguo=(datetime.datetime.now().astimezone()-datetime.timedelta(minutes=31)).strftime(inbox.FMT)
-        # OBLIGACION-ABIERTA: la [decisión-dueño] del PO es respuesta ya dada
-        # (enmienda #797); la obligación abierta que exime la línea es un
-        # [bloqueo] de dev sin respuesta citada.
-        (self.root/'PM-urgencias.md').write_text(
-            inbox.HEADER.format(pm='PM-urgencias')
-            + f'| M-1 | dev-X | {antiguo} | [bloqueo] urgencias-x: ¿descartamos? | unread |\n')
-        corte=(datetime.datetime.now().astimezone()-datetime.timedelta(minutes=60)).strftime(inbox.FMT)
-        lineas,_=self.oportunidades(estado={'corte_arranque':corte})
-        self.assertFalse(any('línea quieta' in linea for linea in lineas))
-
-    # LINEA-QUIETA-POR-LINEA: rojo sin el fix; el PM tiene otro dev busy en OTRA
-    # línea, pero la entrega de urgencias-x lleva 31 min sin integrar.
-    def test_otro_dev_del_pm_no_exime_linea_con_entrega_sin_integrar(self):
-        self.closed['state']='open';self.closed.pop('merged_at',None)
-        self.delivery['commit']='c'*40;self.save()
-        self.preparar_linea(31)
-        self.lanzamiento('SIM','PM-urgencias','urgencias-x','ses-idle')
-        self.lanzamiento('OTRA','PM-urgencias','otra-linea','ses-busy')
-        filas=[('EP','SIM',['','','','in progress','',''])]
-        ocupo={'PM-urgencias':['OTRA']}  # SIM idle, OTRA busy en otra línea
-        with patch.object(inbox,'_devs_corriendo',return_value=ocupo):
-            lineas,_=self.oportunidades(filas=filas)
-        self.assertTrue(any('línea quieta: urgencias-x' in l and 'sin integrar' in l
-                            and 'descarta' not in l for l in lineas),lineas)
-        avisos=self.avisos_linea()
-        self.assertEqual(len(avisos),1)
-        self.assertIn('entrega cccccccccccc sin integrar',avisos[0].text)
-        self.assertIn('--retry',avisos[0].text)
-        self.assertIn(f'[linea-quieta:urgencias-x:{"c"*12}]',avisos[0].text)
-        self.assertNotIn('descarta',avisos[0].text)
-        with patch.object(inbox,'_devs_corriendo',return_value=ocupo):
-            self.oportunidades(filas=filas)
-        self.assertEqual(len(self.avisos_linea()),1)
-
-    def test_dev_busy_en_la_misma_linea_no_avisa(self):
-        self.closed['state']='open';self.closed.pop('merged_at',None)
-        self.preparar_linea(31)
-        self.lanzamiento('SIM','PM-urgencias','urgencias-x','ses-busy')
-        with patch.object(inbox,'_devs_corriendo',return_value={'PM-urgencias':['SIM']}):
-            lineas,_=self.oportunidades()
-        self.assertFalse(any('línea quieta' in l for l in lineas),lineas)
-        self.assertEqual(self.avisos_linea(),[])
-
-    def test_aviso_de_linea_quieta_no_se_repite_en_el_mismo_estado(self):
-        self.closed['state']='open';self.closed.pop('merged_at',None)
-        self.preparar_linea(31)
-        self.oportunidades()
-        avisos=self.avisos_linea()
-        self.assertEqual(len(avisos),1)
-        self.oportunidades()
-        self.assertEqual(len(self.avisos_linea()),1)
-
-    # M-775: la firma de dedup incluye la entrega. Primera entrega quieta -> 1
-    # aviso; repetir la pasada -> 0 nuevos; entrega nueva quieta -> 1 mas.
-    def test_clave_por_entrega_dedup_y_nueva_entrega_avisa(self):
-        self.closed['state']='open';self.closed.pop('merged_at',None)
-        self.delivery['commit']='c'*40
-        self.preparar_linea(31)
-        self.oportunidades()
-        self.assertEqual(len(self.avisos_linea()),1)
-        self.oportunidades()
-        self.assertEqual(len(self.avisos_linea()),1)
-        self.delivery['commit']='d'*40
-        self.preparar_linea(31)
-        self.oportunidades()
-        avisos=self.avisos_linea()
-        self.assertEqual(len(avisos),2)  # antes la 2a entrega quedaba muda
-        self.assertIn(f'[linea-quieta:urgencias-x:{"c"*12}]',avisos[0].text)
-        self.assertIn(f'[linea-quieta:urgencias-x:{"d"*12}]',avisos[1].text)
-
-    def test_clave_por_entrega_vacia_sin_entrega_pendiente(self):
-        self.closed['state']='open';self.closed.pop('merged_at',None)
-        self.delivery['linea_integrada']=True
-        self.preparar_linea(31)
-        self.oportunidades()
-        avisos=self.avisos_linea()
-        self.assertEqual(len(avisos),1)
-        self.assertIn('[linea-quieta:urgencias-x:vacía]',avisos[0].text)
 
 if __name__=='__main__':unittest.main()

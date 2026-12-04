@@ -33,28 +33,6 @@ class BarridoInstaladoTest(unittest.TestCase):
         self.repo = os.path.join(self.tmp.name, "app")
         self.db = os.path.join(self.tmp.name, "no-hay-base.db")
 
-    def diagnostico(self, contestacion):
-        """`contestacion` es la respuesta del puerto: False/True/None."""
-        with mock.patch.object(proyectos, "lista", return_value=[
-                {"repo": self.repo, "gestion": self.gestion}]), \
-             mock.patch.object(harness, "barrido_instalado",
-                               return_value=contestacion, create=True):
-            return inbox.diagnostico(self.root, today=HOY, db_path=self.db)
-
-    def test_sin_barrido_avisa(self):
-        """Doble del puerto <<no instalado>>: la línea aparece en diagnostico."""
-        lineas, flags = self.diagnostico(False)
-        self.assertIn(
-            f"sin barrido instalado: {self.repo}; corre wake.py --instala-barrido {self.repo}",
-            lineas)
-        self.assertFalse([f for f in flags if "sin barrido" in f])
-        self.assertNotIn("sin barrido", inbox.check(self.root, 8, today=HOY))
-
-    def test_con_barrido_no_avisa(self):
-        """Con el job cargado, ninguna línea."""
-        lineas, _ = self.diagnostico(True)
-        self.assertFalse([linea for linea in lineas if "sin barrido instalado:" in linea])
-
     def test_respuesta_del_puerto_consultajobs(self):
         """La respuesta del puerto sale de los jobs que ve en launchd."""
         bases = os.path.normpath(os.path.join(HERE, "..", "..", "..", "..", "adapters"))

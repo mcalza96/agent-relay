@@ -17,11 +17,26 @@ import subprocess
 import sys
 from pathlib import Path
 
-import messaging.state_notices as estado_avisos
 import core.roles as roles
 import messaging.routing as ruteo
 import core.thresholds as umbrales
 from core import records as _records
+
+# RUST-32: check-mark path retired with state_notices.
+MARCA_CHECK = ".barrido-check"
+
+
+def _repo_de(root: str) -> str | None:
+    """Repo registered for this mailbox; None when the gestion has none."""
+    import core.projects as proyectos
+    gestion = os.path.dirname(os.path.abspath(root))
+    for entrada in proyectos.lista():
+        try:
+            if os.path.realpath(entrada.get("gestion") or "") == os.path.realpath(gestion):
+                return entrada.get("repo") or None
+        except (OSError, ValueError):
+            continue
+    return None
 
 CAZA = "caza"
 ARCHIVO_DIA = "caza-{dia}.json"
@@ -66,9 +81,9 @@ def guardar_dia(gestion: str, estado: dict, ahora=None) -> None:
 
 
 def marca(root: str) -> float:
-    """Sello de la marca del check ya existente (0 si aún no hay marca)."""
+    """Stamp of the existing check mark (0 when there is no mark yet)."""
     try:
-        return os.path.getmtime(estado_avisos.marca_check(root))
+        return os.path.getmtime(os.path.join(root, MARCA_CHECK))
     except OSError:
         return 0.0
 
@@ -191,11 +206,9 @@ def hash_evidencia(hallazgo: dict) -> str:
 
 
 def _ya_con_aviso(root: str, gestion: str, hallazgo: dict, ahora=None) -> bool:
+    # RUST-32: state-store dedup retired; route dedup plus ticket files remain.
     objeto = str(hallazgo.get("clave") or hallazgo.get("sintoma") or "")
-    for fila in estado_avisos.activos(root, ahora):
-        if objeto and objeto in " ".join((str(fila.get("clave", "")),
-                                          str(fila.get("texto", "")))):
-            return True
+    _ = (root, ahora, objeto)
     texto = json.dumps(hallazgo, ensure_ascii=False)
     return any(Path(t).stem in texto
                for t in glob.glob(os.path.join(gestion, "epic-*", "tickets", "*.md")))
@@ -216,7 +229,7 @@ def pasar(root: str, gestion: str | None = None, *, ahora=None,
     id_pedido = f"caza-{dia_de(ahora)}-{len(estado['sesiones']) + 1}"
     expected = os.path.join(root, SALIDA, id_pedido + ".json")
     lanzar = lanzar_fn or _lanzar
-    proyecto = estado_avisos.repo_de(root) or ""
+    proyecto = _repo_de(root) or ""
     sid = lanzar(root, id_pedido, "\n".join(ev), expected=expected, sha=sha,
                  base=sha, proyecto=proyecto, recorte=recorte,
                  destino=roles.po(root))

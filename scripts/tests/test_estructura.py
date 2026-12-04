@@ -59,12 +59,10 @@ INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    ("gate", "comando_rojo"),  # CORTE-CAPAS-CORE R3: fuera del núcleo
                    # ESTRUCTURA-CORTE-INBOX: particiones de messaging/mailbox.py
                    ("messaging", "store"), ("messaging", "identity"),
-                   ("messaging", "launch_queue"), ("messaging", "watch"),
-                   ("messaging", "opportunities"),
+                   ("messaging", "launch_queue"),
                    ("launcher", "reservas"),  # LANZADOR-SIN-INCIERTO: nombre del ticket
                    ("messaging", "resuelto"),  # AVISO-OBSOLETO-SE-CIERRA: módulo nuevo
                     ("messaging", "in_progress"),  # AVISOS-SOLO-CON-ACCION: módulo nuevo
-                    ("messaging", "vigil_alarms"),  # VIGIA-MECANICO: módulo nuevo (inglés)
                     ("core", "hash_tree"),  # VIGIA-MECANICO R3 (M-2366): hash único (inglés)
                     ("sweep", "bug_hunt"),  # CAZA-BUGS-MUSE: módulo nuevo (inglés)
                    ("observe", "metricas"),  # METRICAS-SINCERAS: módulo propio del ticket
@@ -364,7 +362,7 @@ class Capas(unittest.TestCase):
     def test_deuda_exacta(self):
         actual = indice_arbol.deuda_capas()
         guardada = capas.parse((SCRIPTS / "capas.txt").read_text(encoding="utf-8"))
-        self.assertEqual(len(actual), 20, "deuda tras RUST-25 debe ser 20 aristas")
+        self.assertEqual(len(actual), 19, "deuda tras RUST-32 debe ser 19 aristas")
         self.assertEqual(actual, guardada, "capas.txt debe ser exactamente la deuda medida")
         faltan, muertas = capas.violaciones(guardada, actual)
         self.assertEqual((faltan, muertas), ([], []))

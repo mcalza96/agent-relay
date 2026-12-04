@@ -77,23 +77,6 @@ class FronteraCeroRolTest(unittest.TestCase):
             # focus: valida la clase con cualquiera de los buzones del rol.
             self.assertEqual(focus.clase_ticket(self.ticket), "bug")
 
-            # inbox: el aviso de vigilancia va al técnico declarado.
-            celdas = ["", "", "—", "STOP: viejo", "", "", ""]
-            estado = {"vigilancia": {"X-1": {"hash": "|".join(celdas),
-                                             "visto": HOY.timestamp() - 70 * 60,
-                                             "po": False, "tecnica": False}},
-                      "avisados": {}}
-            enviados = []
-            with patch.object(inbox, "send",
-                              side_effect=lambda r, to, s, x: enviados.append((to, x))), \
-                    patch.object(inbox, "quieto_en_linea", return_value=""), \
-                    patch.object(inbox.umbrales, "leer",
-                                 return_value={"dp_stop_min": 30, "dp_po_tecnica_min": 60}):
-                inbox._vigilancia(str(self.root), str(self.gestion), HOY, estado,
-                                  [("epic-A", "X-1", celdas)])
-            self.assertIn(TECNICO, [to for to, _ in enviados])
-            self.assertNotIn("claude", [to for to, _ in enviados])
-
             # dw/pr_mergeada: el texto del aviso nombra al técnico declarado.
             with patch.object(pr_mergeada, "_propuesta_mergeada", return_value=None):
                 texto, _ = pr_mergeada._aviso_pr(str(self.root), "pid", {"pr": 7},

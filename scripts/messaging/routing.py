@@ -186,12 +186,7 @@ def _leer_hechos(root: str) -> list[dict]:
 
 
 def hecho_enviado(root: str, clase: str, objeto, head) -> bool:
-    """¿Ya salió esa clase para (objeto, head)? Fail-open: ante duda, False.
-
-    Público (AVISOS-SOLO-CON-ACCION): lo usa `messaging/opportunities.py`, que
-    ya importa este módulo, para no crear la arista `board/pending -> ruteo`.
-    `_leer_hechos` sigue privado.
-    """
+    """Whether that class already went out for (object, head). Fail-open: False on doubt."""
     try:
         filas = _leer_hechos(root)
     except Exception:
@@ -468,9 +463,8 @@ def enviar(root: str, clase: str, remitente: str, texto: str, *,
     """
     validar_clase(clase)
     if modo_de(clase) == "consultable":
-        # ESTADO-NO-ES-MENSAJE: ni buzón ni despertar; una fila por clave.
-        import messaging.state_notices as estado_avisos
-        estado_avisos.anotar(root, remitente, texto, ticket=ticket, pr=pr, objeto=objeto)
+        # RUST-32: state notices retired; consultable classes produce no
+        # mailbox message and no wake. Transition effects own notices now.
         return None
     destinos = _destinos(root, clase, ticket=ticket, pr=pr, pm=pm)
     sin_destino = not destinos

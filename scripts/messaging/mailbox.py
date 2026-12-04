@@ -17,7 +17,7 @@ import re
 import sys
 import subprocess
 
-import gate.queue as gate_cola, core.projects as proyectos, core.roles as roles, messaging.recipient as destino_valido, messaging.resuelto as resuelto  # AVISO-OBSOLETO-SE-CIERRA
+import core.projects as proyectos, core.roles as roles, messaging.recipient as destino_valido  # AVISO-OBSOLETO-SE-CIERRA
 from messaging import reposo_macos, unregistered  # CORTE-CAPAS-CORE / RELOJ-SIN-REPOSO R3: adaptador del sistema fuera del núcleo
 from core.records import sesiones, FINAL, LANZAR_DIR, launch_records, line as leer_linea, recibos as leer_recibos  # CORTE-CAPAS-MAILBOX
 from core.lecturas import alarma_servicio, items_nuevos, procesos_en_worktree  # CORTE-CAPAS-MAILBOX
@@ -292,20 +292,7 @@ def pedir(root: str, tipo: str, ticket: str | None, motivo: str,
                         ticket=ticket, pm=dest)
 from messaging.store import (  # noqa: E402
     abrir_estado, crear_dir_estado, mover_estado, borrar_estado)
-from messaging.opportunities import (  # noqa: E402
-    OPO_TERMINAL, _linea_activa, linea_activa, _lineas_abiertas, _pms_libres, _minutos,
-    edad_fila, _linea_en_main, _orden_drop, _visto_tecnico,
-    _previo_vigilancia, _oportunidades, corte_arranque,
-    corte_arranque as _corte_arranque, _desde_corte,
-    _posterior, _fecha_estricta, _CACHE_DECISIONES,
-    decisiones_pendientes, decisiones_pendientes as _decisiones_pendientes)
-from messaging.watch import (  # noqa: E402
-    ESTADO_CHECK, TICKET_RE, _dev_buzon_vivo, _lineas_wakes,
-    _sesion_registrada, _ultima_actividad, _conteo_wakes, _tope_reenvios,
-    resumen_wake, aviso_wake, _despertar_falla, _min_desde,
-    _diagnostico_buzon, _sin_barrido, _filas_status,
-    _empieza, _cargar_estado, _guardar_estado, _vigilancia, _devs_corriendo,
-    _enjambre, _cupo_ocioso, devs_corriendo)
+import glob as _glob  # noqa: E402 -- `_lineas_abiertas` (RUST-32) lista `.lineas/*.json`
 from board.launchable import (_archivos_ticket, _deps_fila, _entregas_abiertas,
                        _lanzables_y_oportunidades_datos, _linea_ticket,
                        exigir_sesion_pm, lanzables)  # noqa: E402
@@ -313,14 +300,236 @@ from worktree.freeze import exigir_descongelado  # noqa: E402
 from messaging.store import launch_lock_unico as launch_lock  # noqa: E402,E501
 from worktree.lines import quieto_en_linea  # noqa: E402
 
-# M-2381: `inbox` es la fachada; los llamadores ajenos usan este puerto público
-# en vez de tocar el privado `_oportunidades` (y `_decisiones_pendientes`, ya
-# público en el import de arriba). Reenvía: sin lógica ni conducta nueva.
-def oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado: dict,
-                  filas: list, previo: dict, lanz: list[dict] | None = None,
-                  cupo: tuple[str, str] = ("", "")) -> tuple[list[str], list[str]]:
-    """Puerto público de `_oportunidades` para tests y lectores ajenos."""
-    return _oportunidades(root, gestion, today, db, estado, filas, previo, lanz, cupo)
+# M-2381/M-2354: `inbox` es la fachada; los lectores ajenos usan estos puertos.
+# RUST-32: lecturas mudadas desde `messaging.opportunities` y `messaging.watch`
+# (borrados). Los avisos viven en `relay avisos pasar`; aquí solo quedan las
+# lecturas que usan el tablero, las vistas y el despertar. Sin lógica nueva.
+OPO_TERMINAL = ("closed", "dropped", "descartado", "fusionado")
+
+ESTADO_CHECK = ".check-estado.json"  # registro de enviados (sin duplicar nivel)
+TICKET_RE = re.compile(r"([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)")
+
+
+def _linea_en_main(project: str, branch: str, base: str | None) -> str | None:
+    """SHA de main si el head ya está ahí; None si activo, '' si la rama no existe."""
+    if not project or not branch:
+        return None
+    try:
+        rama = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch],
+                              capture_output=True, text=True)
+        if rama.returncode:
+            return ""  # rama retirada: no está activa, aunque quede el registro
+        head = rama.stdout.strip()
+        if not head:
+            return ""
+        if base and head == base:
+            return None  # recién abierta: activa sin commits propios
+        sha_main = refmain.sha(project)
+        if not sha_main:
+            return None
+        viejo = subprocess.run(["git", "-C", project, "merge-base",
+                                "--is-ancestor", head, sha_main], capture_output=True)
+        return sha_main if viejo.returncode == 0 else None
+    except Exception:
+        return None
+
+
+def _linea_activa(ln: dict) -> bool:
+    """Único predicado: `_linea_en_main` es None ⇒ activa (o duda, fail-closed)."""
+    return _linea_en_main(ln.get("project") or "", ln.get("branch") or "",
+                          ln.get("base")) is None
+
+
+def linea_activa(ln: dict) -> bool:
+    """Entrada pública del predicado para otros módulos (sin tocar su privado)."""
+    return _linea_activa(ln)
+
+
+def _lineas_abiertas(root: str) -> list[dict]:
+    """Líneas activas de `.lineas/*.json`, según su rama contra origin/main."""
+    try:
+        rutas = sorted(_glob.glob(os.path.join(root, ".lineas", "*.json")))
+    except OSError:
+        return []
+    lineas = []
+    for path in rutas:
+        try:
+            with open(path, encoding="utf-8") as f:
+                datos = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(datos, dict) and datos.get("branch") and _linea_activa(datos):
+            lineas.append(datos)
+    return lineas
+
+
+def _minutos(texto: str, today: datetime.datetime) -> float | None:
+    """Minutos entre `today` y Updated (FMT); sin hora, fail-closed."""
+    try:
+        momento = datetime.datetime.strptime(texto.strip(), FMT)
+    except ValueError:
+        m = re.match(r"(\d{4}-\d{2}-\d{2})", (texto or "").strip())
+        if not m:
+            return None
+        try:
+            dia = datetime.datetime.strptime(m.group(1), "%Y-%m-%d").date()
+        except ValueError:
+            return None
+        if dia >= today.date():  # hoy (o futuro): sin hora no se sabe la edad
+            return None
+        momento = datetime.datetime.combine(dia, datetime.time(23, 59),
+                                            tzinfo=today.tzinfo)
+    return reposo.minutos_despierto(momento, today)
+
+
+def edad_fila(celdas: list[str], today: datetime.datetime) -> float | None:
+    """Minutos desde Updated (o la fecha en State) de la fila, o None."""
+    actual = celdas[6].strip() if len(celdas) > 6 else ""
+    minutos = _minutos(actual, today) if actual else None
+    if minutos is None:
+        m = re.search(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} [+-]\d{4}", _estado(celdas))
+        minutos = _minutos(m.group(0), today) if m else None
+    return minutos
+
+
+def _orden_drop(gestion: str, t: str) -> str:
+    return f"python3 scripts/relay.py status marcar {gestion} {t} dropped --nota <porque>"
+
+
+def _visto_tecnico(reg: dict) -> bool:
+    """Visto del técnico: clave neutral, con la histórica como reserva de lectura."""
+    return bool(reg.get("tecnica", reg.get(roles.BUZON_TECNICO_HISTORICO, False)))
+
+
+def _previo_vigilancia(estado: dict) -> dict:
+    """Vigilancia previa: único punto para el cálculo de oportunidades."""
+    return {t: (bool(r.get("po")), _visto_tecnico(r))
+            for t, r in ((estado.get("vigilancia") or {}).items())
+            if isinstance(r, dict)}
+
+
+def corte_arranque(estado: dict, today: datetime.datetime) -> datetime.datetime:
+    """Corte = primera corrida guardada en el estado; sin estado, la fija hoy."""
+    raw = estado.get("corte_arranque") if isinstance(estado, dict) else None
+    if isinstance(raw, str):
+        try:
+            return datetime.datetime.strptime(raw, FMT)
+        except ValueError:
+            pass
+    estado["corte_arranque"] = today.strftime(FMT)
+    return today
+
+
+_corte_arranque = corte_arranque
+
+
+def _desde_corte(m: Message, corte: datetime.datetime) -> bool:
+    """R5 (fix 1): el mensaje cuenta si es posterior al corte de arranque
+    (momento de la primera corrida, en estado). Fecha ilegible: cuenta (no
+    se pierde un pendiente por un formato malo)."""
+    try:
+        return datetime.datetime.strptime(m.sent, FMT) >= corte
+    except ValueError:
+        return True
+
+
+def _posterior(pm2: str, m2: Message, pm: str, m: Message,
+               orden: dict[tuple[str, str], int]) -> bool:
+    """M-629 (R4 fix 1): mismo buzón manda el orden de fila; entre buzones,
+    la fecha (el PO responde en el buzón del PM, que se enumera primero)."""
+    o1, o2 = orden[(pm, m.id)], orden[(pm2, m2.id)]
+    if o2 != o1:
+        if o2 > o1:
+            return True
+        try:
+            t1 = datetime.datetime.strptime(m.sent, FMT)
+            t2 = datetime.datetime.strptime(m2.sent, FMT)
+        except ValueError:
+            return False
+        return t2 >= t1
+    return False
+
+
+def _fecha_estricta(m2: Message, m: Message) -> bool:
+    try:
+        return datetime.datetime.strptime(m2.sent, FMT) > datetime.datetime.strptime(m.sent, FMT)
+    except ValueError:
+        return False
+
+
+_CACHE_DECISIONES: dict = {}
+
+
+def decisiones_pendientes(root: str, corte: datetime.datetime) -> list[tuple[str, Message]]:
+    """Pendientes que exigen acción sin salida observable (OBLIGACION-ABIERTA, R2-R5)."""
+    todas: list[tuple[str, Message]] = [(pm, m) for pm in mailboxes(root)
+                                        for m in messages(root, pm)]
+    cerrados = al_dueno.recibos_cerrados(root)
+    clave = (os.path.abspath(root), corte, tuple((pm, m.id, m.text, m.unread) for pm, m in todas), tuple(sorted(cerrados)))
+    if clave in _CACHE_DECISIONES:
+        return _CACHE_DECISIONES[clave]
+    orden = {(pm, m.id): i for i, (pm, m) in enumerate(todas)}
+    citas: dict[str, list[tuple[str, Message]]] = {}
+    for pm2, m2 in todas:
+        for cid in re.findall(r"\bM-\d+\b", m2.text):
+            citas.setdefault(cid, []).append((pm2, m2))
+    mergeadas = al_dueno.prs_mergeadas(root)
+    exigentes = [(pm, m) for pm, m in todas
+                 if al_dueno.exigente(m, root, pm, mergeadas, cerrados) and _desde_corte(m, corte)]
+    pendientes = []
+    for pm, m in exigentes:
+        pat = re.compile(r"\b" + re.escape(pm) + r"\s+" + re.escape(m.id) + r"\b")
+        if not any((pm2, m2) != (pm, m)
+                   and (pat.search(m2.text) or pm2 in (pm, m.sender)) and (
+                       re.match(r"\[respuesta\](?:\s|$)", m2.text, re.I)
+                       and (orden[(pm2, m2.id)] > orden[(pm, m.id)] if pm2 == pm
+                            else _fecha_estricta(m2, m))
+                       or m2.sender not in SISTEMA
+                       and _posterior(pm2, m2, pm, m, orden))
+                   for pm2, m2 in citas.get(m.id, ())):
+            pendientes.append((pm, m))
+    if len(_CACHE_DECISIONES) > 8: _CACHE_DECISIONES.clear()
+    _CACHE_DECISIONES[clave] = pendientes
+    return pendientes
+
+
+_decisiones_pendientes = decisiones_pendientes
+
+
+def _empieza(estado: str, *prefs: str) -> bool:
+    e = estado.strip().lower()
+    return any(e.startswith(p) for p in prefs)
+
+
+def _cargar_estado(root: str) -> dict:
+    try:
+        with open(os.path.join(root, ESTADO_CHECK), encoding="utf-8") as f:
+            datos = json.load(f)
+            return datos if isinstance(datos, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _filas_status(gestion: str, lector=None) -> list[tuple[str, str, list[str]]]:
+    """[(epica, ticket, celdas)]; en el fondo vale la celda que él escribió.
+
+    `lector` es el memo del refresco: se lo pasa a la derivación para que el
+    predicado de vida no vuelva a abrir las mismas fuentes por cada fila.
+    """
+    import board.status as status  # noqa: E402  (perezoso: se importan entre sí)
+    salida = []
+    with status.con_ascendientes():  # un solo `gh pr list` por llamada, no por fila
+        for ruta, _, celdas in status.filas(gestion):
+            if celdas[0].strip().lower() == "ticket":
+                continue
+            m = TICKET_RE.match(celdas[0].strip())
+            if not m: continue
+            e = status.estado_de(celdas[3])
+            if not status.en_fondo() and e in status.DERIVADOS:
+                celdas = list(celdas); celdas[3] = status.estado_derivado(m.group(1), gestion, celda=celdas[3], lector=lector) + celdas[3][len(e):]
+            salida.append((os.path.basename(os.path.dirname(ruta)), m.group(1), celdas))
+    return salida
+
 
 # M-2354: `inbox` es la fachada; los lectores ajenos usan este puerto público.
 def filas_status(gestion: str, lector=None) -> list[tuple[str, str, list[str]]]:
@@ -328,63 +537,198 @@ def filas_status(gestion: str, lector=None) -> list[tuple[str, str, list[str]]]:
     return _filas_status(gestion, lector)
 
 
+def _lineas_wakes(root: str, corte: datetime.datetime | None = None) -> list[tuple[str, str, bool, list[str]]]:
+    """(cruda, pm, woke, ids) de `.wakes.log`; con corte, solo lee el final."""
+    try:
+        with open(os.path.join(root, ".wakes.log"), "rb") as f:
+            if corte is None:
+                crudas = f.read().decode("utf-8", "replace").splitlines()
+            else:
+                pref, tam = corte.strftime("%Y-%m-%d %H:%M"), os.fstat(f.fileno()).st_size
+                f.seek(max(0, tam - 65536))
+                crudas = f.read().decode("utf-8", "replace").splitlines()
+                crudas = crudas[1:] if tam > 65536 else crudas
+                crudas = [r for r in crudas if not (r[:4].isdigit() and r[:16] < pref)]
+    except OSError:
+        return []
+    out = []
+    for raw in crudas:
+        p = raw.split()
+        if len(p) >= 4:
+            woke = len(p) >= 8 and p[4] == "woke" and p[6] == "for"
+            out.append((raw, p[3], woke, p[7:] if woke else []))
+    return out
+
+
+def _sesion_registrada(root: str, pm: str) -> str | None:
+    """Id de sesión del buzón en el registro (cualquier harness), o None.
+
+    Sin registro es «sin sesión», no atasco: mide actividad, no vigencia.
+    """
+    try:
+        entrada = sesiones(root).get(pm)
+    except Exception:
+        return None
+    if isinstance(entrada, str):
+        return entrada or None
+    if isinstance(entrada, dict) and not entrada.get("creating"):
+        return entrada.get("id") or None
+    return None
+
+
+def _conteo_wakes(root: str, pm: str, ids: list[str],
+                  corte: datetime.datetime | None = None,
+                  lineas: list | None = None) -> dict[str, int]:
+    """Wakes que nombran ese id para ese buzón sin ack (M-598); `lineas` evita releer.
+
+    BARRIDO-MAQUINA-LENTO: antes se recorría TODO `.wakes.log` por cada id
+    (90 buzones × no-leídos × 36 MB). Un solo recorrido cuenta los ids de cada
+    línea `woke` y devuelve los pedidos; el resultado es idéntico (un id
+    repetido dentro de una línea cuenta una vez, como `mid in wids`).
+    """
+    lineas = lineas if lineas is not None else _lineas_wakes(root, corte)
+    conteos: dict[str, int] = {}
+    for _, p, woke, wids in lineas:
+        if woke and p == pm:
+            for mid in set(wids):
+                conteos[mid] = conteos.get(mid, 0) + 1
+    return {mid: conteos.get(mid, 0) for mid in ids}
+
+
+def _tope_reenvios(root: str) -> float:
+    """Tope M-598 desde UMBRALES-UNICO (R4 fix 4): reenvios sin ack antes del
+    resumen + ATASCO con sesion activa."""
+    return umbrales.leer(root)["dp_tope_reenvios"]
+
+
+def resumen_wake(root: str, pm: str) -> str | None:
+    """Resumen del wake al superar el tope de reenvíos (M-598), o la instrucción
+    ASISTENTE-DUENO si el buzón del asistente tiene [al-dueño] sin leer. None si
+    no hay nada (el wake entrega el cuerpo normal)."""
+    noleidos = [m for m in messages(root, pm) if m.unread]
+    if not noleidos:
+        return None
+    partes = []
+    instr = al_dueno.instruccion(root, pm, noleidos)
+    if instr:
+        partes.append(instr)
+    if any(n > _tope_reenvios(root) for n in
+           _conteo_wakes(root, pm, [m.id for m in noleidos]).values()):  # M-598
+        ids = ", ".join(m.id for m in noleidos)
+        partes.append(f"tienes {len(noleidos)} pendientes: {ids}, haz ack")
+    return " ".join(partes) if partes else None
+
+
+def aviso_wake(root: str, pm: str, sid: str | None):
+    """Constructor único del aviso (implementado en `despertar.py`, su núcleo)."""
+    import wakeup.wake as despertar  # diferido: despertar importa inbox
+    return despertar.aviso_wake(root, pm, sid)
+
+
+def _dev_buzon_vivo(root: str, buzon: str) -> bool:
+    """Pedido vigente con sesión activa para este buzón, según `sesiones`/`estado` del puerto."""
+    import board.archive as archivar  # primitiva de archivado existente
+    try:
+        if os.path.getsize(os.path.join(root, ".wakes.log")) > 256 * 1024:  # como `tick.log`
+            archivar.wakes(root, datetime.datetime.now().astimezone(), False)
+    except OSError:
+        pass
+    terminales = FINAL | {"finished", "verified"}  # legados sin recibo real
+    procesados = devs_procesados(root)
+    sesiones = sesiones_puerto(root)
+    for pedido in launch_records(root):
+        sid = pedido.get("session")
+        if not sid or sid in procesados or pedido.get("status") in terminales:
+            continue
+        if estado_puerto(root, sid) != "ocupada":
+            continue
+        s = next((s for s in sesiones if s.get("id") == sid), {})
+        destino = s.get("buzon")
+        if destino in (None, "dev") and pedido.get("ticket"):
+            destino = f"dev-{pedido['ticket']}"
+        if destino != buzon:
+            continue
+        if pedido.get("id") and status_recibo(root, pedido["id"]) in terminales:
+            continue
+        return True
+    return False
+
+
+def _devs_corriendo(root: str, db=None) -> dict:
+    """pm -> [tickets] con dev vivo: puerto ocupado o proceso en su worktree.
+
+    LINEA-QUIETA-DEV-VIVO: `inactiva` con el `run` vivo; la vida sale de `wake_nucleo`.
+    """
+    corriendo: dict = {}
+    try:
+        registros = launch_records(root)
+    except Exception:
+        return corriendo
+    for e in registros:
+        sid = e.get("session")
+        directorio = e.get("directory")
+        if sid and (estado_puerto(root, sid) == "ocupada"
+                    or (directorio and os.path.isdir(directorio)
+                        and procesos_en_worktree(directorio))):
+            corriendo.setdefault(e.get("pm") or "?", []).append(e.get("ticket") or "?")
+    return corriendo
+
+
+devs_corriendo = _devs_corriendo  # pública: `sweep` la llama sin nombre privado
+
+
+def _cupo_ocioso(root: str, gestion: str, today: datetime.datetime, estado: dict,
+                 lanz: list[dict], filas: list[tuple[str, str, list[str]]]
+                 ) -> tuple[list[str], str, str]:
+    """Sección de cupo del aviso único (`motivo` None, quietud > umbral): calcula
+    la firma estable de tickets; el aviso (`_oportunidades`) lo envía a cada PM
+    con `hecho="oportunidad"` y `head="ocioso"`, no en un `[oportunidades]`."""
+    u = umbrales.leer(root)
+    celdas_por_ticket = {t: c for _, t, c in filas}
+    quietos = []
+    for item in lanz:
+        if item["motivo"] is not None:
+            continue
+        celdas = celdas_por_ticket.get(item["ticket"])
+        mins = edad_fila(celdas, today) if celdas else None
+        if mins is not None and mins > u["cupo_ocioso_min"]:
+            quietos.append((item, mins))
+    vistos = estado.setdefault("cupo_ocioso", {})
+    if not isinstance(vistos, dict):
+        vistos = estado["cupo_ocioso"] = {}
+    if not quietos:
+        vistos.pop("firma", None)
+        return [f"cupo ocioso: ninguno > {u['cupo_ocioso_min']} min"], "", ""
+    firma = "|".join(item["ticket"] for item, _ in quietos)
+    detalle = " · ".join(
+        f"{item['ticket']} (PM {item['pm']}, {', '.join(item['files'])}) quieto {mins:.0f} min"
+        for item, mins in quietos)
+    vistos["firma"] = firma
+    return ([f"cupo ocioso: {len(quietos)} lanzables quietos > {u['cupo_ocioso_min']} min: "
+             + ", ".join(item["ticket"] for item, _ in quietos)], detalle, firma)
+
+
+def _pasar_avisos(root: str) -> tuple[list[str], list[str]]:
+    """One drain pass through the binary (`relay avisos pasar`); best-effort,
+    so a missing binary or a red pass never breaks the caller."""
+    try:
+        proc = subprocess.run(argv_relay_puente("avisos", "pasar", "--inbox", root),
+                              capture_output=True, text=True, timeout=120)
+    except Exception as exc:
+        return [f"avisos: sin pasar ({exc})"], []
+    lineas = [l for l in proc.stdout.splitlines() if l.strip()]
+    if proc.returncode != 0:
+        detalle = proc.stderr.strip().splitlines()
+        cola = f": {detalle[-1]}" if detalle else ""
+        lineas.append(f"avisos: sin pasar (rc={proc.returncode}{cola})")
+    return lineas, []
+
+
 def diagnostico(root: str, today: datetime.datetime | None = None,
                 db_path: str | None = None) -> tuple[list[str], list[str]]:
-    """Diagnóstico EJEC-DP para `check`: buzon, vigilancia, enjambre y opportunities.
-    Escala pendientes y [al-dueño] al asistente (`al_dueno.escala`/`alarma`); el
-    corte de la primera corrida evita escalar lo previo. Retorna (lineas, flags)."""
-    today = today or datetime.datetime.now().astimezone()
-    lineas: list[str] = []
-    flags: list[str] = []
-    db = None  # el diagnóstico ya no abre bases: `db_path` queda por compatibilidad
-    try:
-        estado = _cargar_estado(root)
-        corte = _corte_arranque(estado, today)
-        wakes = _lineas_wakes(root)  # semántica legacy: cuenta todas las wakes
-        memo = {}; pendientes, _ = resuelto.revisar(root, _decisiones_pendientes(root, corte), memo=memo)  # AVISO-OBSOLETO-SE-CIERRA (R2)
-        for pm in mailboxes(root):
-            noleidos = [m for m in messages(root, pm) if m.unread]
-            linea, flag = _diagnostico_buzon(root, pm, noleidos, wakes,
-                                             _sesion_registrada(root, pm), today,
-                                             pendientes)
-            lineas.append(linea)
-            if flag:
-                flags.append(flag)
-        asis = al_dueno.asistente(root)
-        le, fe = al_dueno.escala(root, pendientes, today, asis, memo=memo)
-        lineas.extend(le)
-        flags.extend(fe)
-        la, fa = al_dueno.alarma(root, corte, today, asis, memo=memo)
-        lineas.extend(la)
-        flags.extend(fa)
-        gestion = _gestion_de(root)
-        if not gestion:
-            lineas.append("vigilancia: sin STATUS junto al buzón, solo buzón")
-            _guardar_estado(root, estado)  # R5 fix 1: persiste el corte aunque no haya STATUS
-            return lineas, flags
-        if reposo.pasada_muda(estado, today):  # primera pasada tras despertar: muda
-            _guardar_estado(root, estado); return lineas, flags
-        filas = _filas_status(gestion)
-        previo = _previo_vigilancia(estado)
-        lanz = lanzables(gestion)  # una sola lista: check, cupo ocioso y F2
-        cupo_lineas, cupo_detalle, cupo_firma = _cupo_ocioso(
-            root, gestion, today, estado, lanz, filas)
-        for parte in (_vigilancia(root, gestion, today, estado, filas),
-                      _enjambre(root, gestion, today, db, estado, filas),
-                      _oportunidades(root, gestion, today, db, estado, filas, previo, lanz, (cupo_detalle, cupo_firma)),
-                      gate_cola.seccion_check(root, gestion, today)):
-            lineas.extend(parte[0])
-            flags.extend(parte[1])
-        lineas.extend(cupo_lineas)
-        lineas.extend(_sin_barrido(root, gestion))
-        _guardar_estado(root, estado)
-    finally:
-        try:
-            if db is not None:
-                db.close()
-        except Exception:
-            pass
-    return lineas, flags
+    """RUST-32: notices drain from the transition log now. Returns one pass of
+    `relay avisos pasar` as (lines, flags); the polling diagnostic is gone."""
+    return _pasar_avisos(root)
 
 
 def check(root: str, max_hours: float, today: datetime.datetime | None = None) -> list[str]:

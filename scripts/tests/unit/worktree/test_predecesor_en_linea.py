@@ -13,7 +13,7 @@ from unittest import mock
 
 HERE = os.path.dirname(__file__)
 import messaging.mailbox as inbox  # noqa: E402
-from messaging import opportunities  # noqa: E402 -- dueño de _linea_en_main tras R6
+from messaging import mailbox as opportunities  # noqa: E402 -- RUST-32: readers live in the mailbox facade
 from worktree import delivery as dw_entrega  # noqa: E402
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"

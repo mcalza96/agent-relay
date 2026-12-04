@@ -24,7 +24,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import call, patch
 
-import messaging.state_notices as estado_avisos  # noqa: E402
 import core.projects as proyectos  # noqa: E402
 import launcher.background_cost as costo_fondo  # noqa: E402
 from dist import install  # noqa: E402
@@ -126,29 +125,7 @@ class SkillAlDiaTrasMergeTest(unittest.TestCase):
     def avisos_po(self):
         return [texto for to, texto in self.avisos if to == "PO"]
 
-    # -- 1: el reloj del check lanza el consumidor ----------------------------
-
-    def test_reloj_lanza_suelto_solo_con_la_marca_vencida(self):
-        ahora = time.time()
-        marca = estado_avisos.marca_check(self.root)
-        Path(marca).write_text("", encoding="utf-8")
-        os.utime(marca, (ahora, ahora))
-        checar = lambda repo, root: []
-        with patch.object(proyectos, "suelto") as suelto:
-            self.assertEqual(estado_avisos.reloj(self.root, self.work,
-                                                checar=checar, ahora=ahora), [])
-            suelto.assert_not_called()
-            os.utime(marca, (ahora - 1000, ahora - 1000))
-            estado_avisos.reloj(self.root, self.work, checar=checar, ahora=ahora)
-            # VIGIA-MECANICO: con la marca vencida el check también escribe un
-            # `[bloqueo] reloj del check parado` en el buzón del PO (criterio 1
-            # del ticket). La clase `bloqueo` es `buzon-despierta`, así que
-            # `ruteo.enviar` despierta al PO antes del lanzamiento de la skill.
-            # Consecuencia directa del comportamiento pedido, no regresión.
-            self.assertEqual(suelto.call_args_list, [
-                call("despertar", self.root, "PO"),
-                call("skill_al_dia", self.root),
-            ])
+    # -- 1: retired with the polling check clock (RUST-32) --------------------
 
     # -- 2: P2, retención única y --forzar ------------------------------------
 

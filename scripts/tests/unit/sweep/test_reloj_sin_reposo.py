@@ -71,29 +71,6 @@ class ReposoBase(unittest.TestCase):
         return [("epic-Q", "QUIETO-1", ["QUIETO-1", "pm/q", "-", "STOP: sin mover",
                                        "-", "-", "2026-11-30"])]
 
-    def _parches_diagnostico(self, enviados, conf=None):
-        """Aísla `diagnostico` de todo lo que no es el reloj de quietud."""
-        if conf is None:
-            conf = dict(umbrales.leer(self.root))
-        parches = (
-            patch.object(inbox, "_diagnostico_buzon", return_value=("buzon: ok", None)),
-            patch.object(inbox.al_dueno, "escala", return_value=([], [])),
-            patch.object(inbox.al_dueno, "alarma", return_value=([], [])),
-            patch.object(inbox, "_filas_status", side_effect=lambda gestion: self.filas()),
-            patch.object(inbox, "lanzables", return_value=[]),
-            patch.object(inbox, "_sin_barrido", return_value=[]),
-            patch.object(inbox, "quieto_en_linea", return_value=""),
-            patch.object(pr_watch, "oportunidades_lineas_quietas", return_value=([], [])),
-            patch.object(gate_cola, "seccion_check", return_value=([], [])),
-            patch.object(inbox.ruteo, "enviar", side_effect=lambda *a, **k: enviados.append(a)),
-            patch.object(inbox.umbrales, "leer", side_effect=lambda root: dict(conf)),
-        )
-        for parche in parches:
-            parche.start()
-            self.addCleanup(parche.stop)
-        return conf
-
-
 class MinutosDespiertoTest(ReposoBase):
     def test_doble_reposo_60_de_pared_55_dormidos_dan_5_y_no_aviso(self):
         """Criterio 1: dos tramos de reposo se descuentan una sola vez cada uno."""
@@ -102,21 +79,6 @@ class MinutosDespiertoTest(ReposoBase):
                          (desde.timestamp() + 40 * SEG, desde.timestamp() + 60 * SEG))
         self.assertEqual(reposo.minutos_despierto(desde, HOY, fuente), 5.0)
 
-        reposo.FUENTE = fuente
-        estado = {"vigilancia": {"QUIETO-1": {"epic": "epic-Q", "hash": "|".join(self.filas()[0][2]),
-                                              "visto": desde.timestamp(), "po": False, "tecnica": False}},
-                   "avisados": {}}
-        inbox.write_request(str(self.root / inbox.ESTADO_CHECK), estado)
-        enviados = []
-        conf = self._parches_diagnostico(enviados)
-        conf.update(dp_stop_min=30)
-
-        inbox.diagnostico(str(self.root), today=HOY)  # vía pública: primera pasada, muda
-        lineas, flags = inbox.diagnostico(str(self.root), today=HOY)
-        self.assertIn("quieto hace 5 min", "\n".join(lineas))
-        self.assertEqual(enviados, [])
-        self.assertEqual(flags, [])
-
     def test_sin_fuente_es_el_reloj_de_pared_de_hoy(self):
         """Criterio 2: sin fuente el resultado es exactamente el de siempre."""
         desde = HOY - datetime.timedelta(minutes=60)
@@ -124,73 +86,6 @@ class MinutosDespiertoTest(ReposoBase):
         self.assertEqual(reposo.minutos_despierto(desde.timestamp(), HOY.timestamp()), 60.0)
 
 
-class PrimeraPasadaTest(ReposoBase):
-    def test_primera_pasada_tras_despertar_es_muda_y_la_siguiente_mide(self):
-        """Criterio 4: se calla al despertar; se re-mide en la pasada siguiente."""
-        desde = HOY - datetime.timedelta(minutes=40)
-        reposo.FUENTE = _fuente(((HOY - datetime.timedelta(hours=3)).timestamp(),
-                                 (HOY - datetime.timedelta(hours=2)).timestamp()))
-        estado = {"vigilancia": {"QUIETO-1": {"epic": "epic-Q", "hash": "|".join(self.filas()[0][2]),
-                                              "visto": desde.timestamp(), "po": False, "tecnica": False}},
-                   "avisados": {}}
-        inbox.write_request(str(self.root / inbox.ESTADO_CHECK), estado)
-        enviados = []
-        real = umbrales.leer
-        parches = (
-            patch.object(inbox, "_diagnostico_buzon", return_value=("buzon: ok", None)),
-            patch.object(inbox.al_dueno, "escala", return_value=([], [])),
-            patch.object(inbox.al_dueno, "alarma", return_value=([], [])),
-            patch.object(inbox, "_filas_status", side_effect=lambda gestion: self.filas()),
-            patch.object(inbox, "lanzables", return_value=[]),
-            patch.object(inbox, "_sin_barrido", return_value=[]),
-            patch.object(inbox, "quieto_en_linea", return_value=""),
-            patch.object(pr_watch, "oportunidades_lineas_quietas", return_value=([], [])),
-            patch.object(gate_cola, "seccion_check", return_value=([], [])),
-            patch.object(inbox.ruteo, "enviar", side_effect=lambda *a, **k: enviados.append(a)),
-            patch.object(inbox.umbrales, "leer", side_effect=lambda root: dict(
-                real(root), dp_stop_min=30, dp_po_tecnica_min=60, dp_enjambre_min=60)),
-        )
-        for parche in parches:
-            parche.start()
-            self.addCleanup(parche.stop)
-
-        lineas, flags = inbox.diagnostico(str(self.root), today=HOY)
-        self.assertFalse(any("quieto hace" in l for l in lineas))
-        self.assertEqual(enviados, [])
-        self.assertEqual(flags, [])
-
-        lineas, flags = inbox.diagnostico(str(self.root), today=HOY)
-        self.assertTrue(any("quieto hace 40 min" in l for l in lineas))
-        self.assertTrue(any("QUIETO-1" in t for _to, _clase, _sender, t, *_ in enviados))
-        guardado = json.loads((self.root / inbox.ESTADO_CHECK).read_text(encoding="utf-8"))
-        self.assertEqual(guardado["reposo"]["visto"], reposo.despertar_entre(
-            HOY.timestamp() - 86400, HOY.timestamp()))
-
-        antes = len(enviados)
-        inbox.diagnostico(str(self.root), today=HOY)  # mismo hecho, tercera pasada
-        self.assertEqual(len(enviados), antes)  # criterio 5: un aviso por hecho
-
-
-class AvisoUnicoTest(ReposoBase):
-    def test_hecho_que_desaparece_y_vuelve_no_avisa_dos_veces(self):
-        """R3 punto 3: `candidatas or avisados.get(...)` conserva el hecho."""
-        desde = HOY - datetime.timedelta(minutes=40)
-        estado = {"vigilancia": {"QUIETO-1": {"epic": "epic-Q", "hash": "|".join(self.filas()[0][2]),
-                                              "visto": desde.timestamp(), "po": False, "tecnica": False}},
-                   "avisados": {}}
-        inbox.write_request(str(self.root / inbox.ESTADO_CHECK), estado)
-        enviados = []
-        conf = self._parches_diagnostico(enviados)
-        conf.update(dp_stop_min=30, dp_po_tecnica_min=60, dp_enjambre_min=60)
-
-        inbox.diagnostico(str(self.root), today=HOY)
-        self.assertEqual(len(enviados), 1)
-        conf.update(dp_stop_min=1000, dp_po_tecnica_min=1000)  # pasada sin candidatas
-        inbox.diagnostico(str(self.root), today=HOY)
-        self.assertEqual(len(enviados), 1)
-        conf.update(dp_stop_min=30, dp_po_tecnica_min=60)  # el hecho vuelve
-        inbox.diagnostico(str(self.root), today=HOY)
-        self.assertEqual(len(enviados), 1)
 
 
 class FuenteMacOSTest(ReposoBase):
@@ -212,27 +107,6 @@ class FuenteMacOSTest(ReposoBase):
             reposo_macos.instalar()  # pasada nueva: vuelve a leer el registro
             reposo.minutos_despierto(desde, hasta)
             self.assertEqual(corrida.call_count, 2)
-
-    def test_check_sin_aviso_de_quietud_bajo_el_reposo(self):
-        """El reloj del `check` tampoco avisa si todo el rato estuvo dormido."""
-        desde = datetime.datetime(2026, 11, 30, 17, 30,
-                                  tzinfo=datetime.timezone(datetime.timedelta(hours=-3)))
-        hoy = desde + datetime.timedelta(minutes=60)
-        estado = {"vigilancia": {"QUIETO-1": {"epic": "epic-Q", "hash": "|".join(self.filas()[0][2]),
-                                              "visto": desde.timestamp(), "po": False, "tecnica": False}},
-                   "avisados": {}}
-        inbox.write_request(str(self.root / inbox.ESTADO_CHECK), estado)
-        enviados = []
-        conf = self._parches_diagnostico(enviados)
-        conf.update(dp_stop_min=30, dp_po_tecnica_min=60, dp_enjambre_min=60)
-        with patch.object(reposo_macos, "leer", side_effect=lambda: reposo_macos.intervalos_de_log(LOG_MACOS)):
-            reposo_macos.instalar()
-            inbox.diagnostico(str(self.root), today=hoy)  # primera pasada: muda
-            lineas, flags = inbox.diagnostico(str(self.root), today=hoy)
-        self.assertTrue(any("quieto hace 0 min" in l for l in lineas))
-        self.assertFalse(any("quieto hace 60 min" in l for l in lineas))
-        self.assertEqual(enviados, [])
-        self.assertEqual(flags, [])
 
 
 class InstalacionEnProduccionTest(ReposoBase):

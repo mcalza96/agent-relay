@@ -20,7 +20,6 @@ import gate.drain as drenaje_fondo, messaging.routing as ruteo, sweep.skill_sync
 from gate import boundary as frontera
 from subprocess import Popen
 from core import sweep_primitives as _fondo  # CORTE-CAPAS-FONDO R3: huerfano() es primitiva baja
-from messaging import vigil_alarms  # VIGIA-MECANICO: la lógica de avisos vive en messaging
 from worktree import approvals as _aprobaciones  # reintentos y avisos de infra (única política)
 import os
 import signal
@@ -194,14 +193,6 @@ def retirar_pedido(gestion: str, root: str, request_id: str) -> list:
     return ids
 
 
-def _marcar_avisado(gestion: str, pedido_id: str) -> None:
-    with _bloqueo(gestion):
-        pedidos = _leer(gestion)
-        for p in pedidos:
-            if p.get("id") == pedido_id: p["avisado_tope"] = True
-        _escribir(gestion, pedidos)
-
-
 def actualizar(gestion, fn):
     """Muta la cola: bloquea, lee, aplica fn(pedidos), escribe y despierta si cambió."""
     with _bloqueo(gestion):
@@ -224,7 +215,8 @@ linea_estado = gate_estado.linea_estado  # GATE-ESTADO-UNA-LINEA: el formateador
 
 
 def seccion_check(root: str, gestion: str, today: datetime) -> tuple[list[str], list[str]]:
-    """Cola para `check`: quién espera y aviso único al PO tras `gate_tope_s`."""
+    """Queue status for `check`: who waits. RUST-32: polling alarms are gone;
+    timeout escalation is an obligation drained by `relay avisos pasar`."""
     import messaging.mailbox as inbox
     import core.roles as roles
     import core.thresholds as umbrales
@@ -238,25 +230,14 @@ def seccion_check(root: str, gestion: str, today: datetime) -> tuple[list[str], 
         pedidos = _leer(gestion)
     except Exception as exc:
         return [f"cola-gates: sin lectura ({exc})"], []
-    lineas.extend(vigil_alarms.alarmas(root, gestion, today))
     vivos = sorted((p for p in pedidos if p.get("estado") in VIVOS),
                    key=_orden)
     if not vivos:
         return ["cola-gates: vacia"], []
-    tope = umbrales.leer(gestion).get("gate_tope_s", 900)
-    ahora = today.timestamp()
     espera_n = sum(1 for p in vivos if p.get("estado") == "encolado")
     lineas.append(f"cola-gates: {espera_n} en espera, {len(vivos) - espera_n} corriendo")
     for p in vivos:
-        que = " ".join(x for x in (p.get("tipo") or "?",
-                                   f"PR#{p['pr']}" if p.get("pr") is not None else "",
-                                   p.get("ticket") or "", p.get("clase") or "") if x)
-        espera = max(0.0, ahora - p.get("encolado_ts", ahora))
         lineas.append("  " + linea_estado(gestion, p))
-        mas_lineas, mas_flags = vigil_alarms.cola_aviso(
-            root, gestion, p, que, espera, tope, ahora, _marcar_avisado)
-        lineas.extend(mas_lineas)
-        flags.extend(mas_flags)
     return lineas, flags
 
 

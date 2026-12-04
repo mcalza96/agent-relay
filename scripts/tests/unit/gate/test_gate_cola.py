@@ -19,7 +19,6 @@ from pathlib import Path
 from unittest import mock
 
 
-import messaging.state_notices as estado_avisos  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
@@ -245,7 +244,6 @@ class CheckColaTest(ColaBase):
         hoy = datetime.datetime.now().astimezone()
         with mock.patch.object(inbox.umbrales, "leer",
                                return_value={"gate_tope_s": kw.pop("tope", 900)}), \
-             mock.patch.object(estado_avisos, "anotar", return_value=None), \
              mock.patch.object(inbox, "send", return_value="M-1") as enviar:
             lineas, flags = gate_cola.seccion_check("/root", self.gest, hoy)
         return lineas, flags, enviar
@@ -256,20 +254,18 @@ class CheckColaTest(ColaBase):
         self.assertEqual(flags, [])
         enviar.assert_not_called()
 
-    def test_muestra_lugar_y_avisa_al_po_una_sola_vez(self):
+    def test_muestra_lugar_sin_aviso_polling(self):
+        # RUST-32: timeout escalation is an obligation drained by the binary;
+        # the queue section only reports state.
         pedido = self.encolo("5" * 40, "entrega", quien="PM-x")
         with gate_cola._bloqueo(self.gest):
             pedidos = gate_cola._leer(self.gest)
             pedidos[0]["encolado_ts"] = time.time() - 100
             gate_cola._escribir(self.gest, pedidos)
         lineas, flags, enviar = self._check(tope=10)
-        self.assertTrue(any("lugar 1 de 1" in l for l in lineas))
+        self.assertTrue(any(pedido["id"] in l for l in lineas))
         enviar.assert_not_called()
-        self.assertEqual(len(flags), 1)
-        self.assertTrue(flags[0].startswith(f"PO: gate {pedido['id']}"), flags)
-        # Segunda corrida: ya avisado, no duplica.
-        _l2, _f2, enviar2 = self._check(tope=10)
-        enviar2.assert_not_called()
+        self.assertEqual(flags, [])
 
     def test_bajo_el_tope_no_avisa(self):
         self.encolo("6" * 40, "entrega", quien="PM-x")

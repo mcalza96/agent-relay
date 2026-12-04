@@ -152,15 +152,7 @@ class SolapeALaLineaTest(unittest.TestCase):
         self.assertIsNone(t2["motivo"])
         self.assertEqual((t2["pm"], t2["linea"]), ("PM-a", "a"))
 
-    # --- 7: el aviso de oportunidades muestra PM y línea de destino ---
-
-    def test_aviso_muestra_comando_con_pm_y_linea_destino(self):
-        self.escenario_una_linea(integrada=True, linea_t2="a")
-        lineas, _ = inbox.diagnostico(self.root, today=HOY)
-        candidatas = [l for l in lineas if "lanzable: T2" in l]
-        self.assertEqual(len(candidatas), 1)
-        self.assertIn("--pm PM-a --ticket T2", candidatas[0])
-        self.assertIn("--linea a", candidatas[0])
+    # --- 7: covered by the Rust drain (RUST-32); polling notice retired ---
 
 
 if __name__ == "__main__":
