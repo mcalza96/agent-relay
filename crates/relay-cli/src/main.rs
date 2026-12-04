@@ -148,8 +148,13 @@ fn main() {
         }
         // RUST-30: `inbox send|leer|ack|check` es nativo y es el único escritor
         // de `inbox/*.md`. El modo `--payload-json` atiende a los puentes Python.
+        // Other actions (`lanzar`, `hook`, `pending`, `registrar`, `relevada`)
+        // still live in Python and fall through to the router.
         "inbox" => {
-            std::process::exit(inbox::run(&remaining(&matches, subcommand)));
+            let args = remaining(&matches, subcommand);
+            if inbox::is_native(&args) {
+                std::process::exit(inbox::run(&args));
+            }
         }
         _ => {}
     }

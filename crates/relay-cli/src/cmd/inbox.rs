@@ -266,6 +266,17 @@ fn bridge_mode(args: &Args) -> i32 {
 }
 
 /// Native subcommand entry point.
+/// True when `relay inbox <args>` is served natively; anything else is routed
+/// to Python with argv intact.
+pub fn is_native(args: &[String]) -> bool {
+    let parsed = parse_args(args);
+    parsed.flags.contains_key("--payload-json")
+        || matches!(
+            parsed.pos.first().map(String::as_str),
+            Some("send" | "leer" | "read" | "ack" | "check")
+        )
+}
+
 pub fn run(args: &[String]) -> i32 {
     let mut args = parse_args(args);
     if args.flags.contains_key("--payload-json") {
