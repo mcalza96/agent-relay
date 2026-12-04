@@ -20,7 +20,6 @@ CANDADO_GLOBAL = True  # recorre adapters/ buscando importaciones de autorizacio
 sys.path.insert(0, SCRIPTS)
 
 import tests  # noqa: E402,F401 — aísla reloj, turno y procesos
-import messaging.authorization as autorizacion  # noqa: E402
 import observe.role_status as estado  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import core.roles as roles  # noqa: E402
@@ -207,9 +206,10 @@ class Candados(AutorizacionBase):
 
     # 11
     def test_11_tipos_salen_de_acciones_y_adapters_no_importan(self):
-        fuente = Path(SCRIPTS, "messaging/authorization.py").read_text(encoding="utf-8")
-        self.assertIn("roles.ACCIONES", fuente)
-        self.assertEqual(set(autorizacion.TIPOS),
+        # RUST-31: los tipos los decide `relay notice`; el puente no duplica
+        # la tabla (salen de `roles.ACCIONES`, como antes).
+        tipos = inbox._notice({"op": "autorizacion.tipos"})["tipos"]
+        self.assertEqual(set(tipos),
                          {a.split(":", 1)[1] for a in roles.ACCIONES
                           if a.startswith("autoriza:")})
         for base, dirs, archivos in os.walk(os.path.join(ROOT_REPO, "adapters")):
@@ -222,7 +222,8 @@ class Candados(AutorizacionBase):
                                  Path(ruta).read_text(encoding="utf-8"), ruta)
         fuente_inbox = Path(SCRIPTS, "messaging/mailbox.py").read_text(encoding="utf-8")
         self.assertIn('"--pide"', fuente_inbox)
-        self.assertNotIn("def pedir(", fuente_inbox)
+        self.assertIn("def pedir(", fuente_inbox)
+        self.assertIn('"autorizacion.validar"', fuente_inbox)
 
     def test_tope_que_pide_subir_el_tope_sale_dos(self):
         self.config(acciones_tecnica=["autoriza:tope"])

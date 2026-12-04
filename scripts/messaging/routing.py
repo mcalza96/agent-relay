@@ -51,15 +51,28 @@ _PR_HEAD = re.compile(r"\bPR\s*#(?P<num>\d+)(?:\W+head\s+(?P<sha>[0-9a-fA-F]{7,4
 _PIDE_FIRMA = re.compile(r"(?i)(queda a tu firma|necesita tu firma|por favor firm|firma la PR|firmar la PR|tu firma)")
 
 
+from core import rust_puente
+
+
+def _llamar(carga: dict) -> dict:
+    """Pure routing decisions live in `relay notice` (RUST-31)."""
+    return rust_puente.llamar("notice", carga)
+
+
 def validar_clase(clase: str) -> None:
     """Clase fuera de la tabla: ValueError, antes de escribir nada."""
     if clase not in TABLA:
         raise ValueError(f"clase de ruteo desconocida {clase!r}; usa una de {sorted(CLASES)}")
+    # The table is the contract; the binary owns the decision (RUST-31).
+    if "error" in _llamar({"op": "ruteo.validar", "clase": clase}):
+        raise ValueError(f"clase de ruteo desconocida {clase!r}; usa una de {sorted(CLASES)}")
 
 
 def modo_de(clase: str) -> str:
-    validar_clase(clase)
-    return TABLA[clase][1]
+    salida = _llamar({"op": "ruteo.modo", "clase": clase})
+    if "error" in salida:
+        raise ValueError(f"clase de ruteo desconocida {clase!r}; usa una de {sorted(CLASES)}")
+    return salida["modo"]
 
 
 def despierta_por_modo(clase: str | None) -> bool:
@@ -68,7 +81,7 @@ def despierta_por_modo(clase: str | None) -> bool:
     La etiqueta no interviene. Una clase sin fila en la tabla no despierta
     (fail-closed): el emisor debe declarar una clase conocida para abrir un turno.
     """
-    return clase in TABLA and modo_de(clase) == "buzon-despierta"
+    return bool(_llamar({"op": "ruteo.despierta", "clase": clase})["despierta"])
 
 
 def _etiqueta(texto: str) -> str:
@@ -197,11 +210,12 @@ _BLOQUEO = re.compile(r"^\[bloqueo\]", re.I)
 
 def _tipos_autorizados_en(texto: str) -> list[str]:
     """Tipos de `autorizacion.TIPOS` presentes, sin segunda tabla de destinos."""
-    import messaging.authorization as autorizacion
-    marcada = autorizacion.parse(texto)
-    if marcada and marcada["tipo"] in autorizacion.TIPOS:
+    salida = _llamar({"op": "autorizacion.tipos"})
+    tipos = salida.get("tipos") or []
+    marcada = _llamar({"op": "autorizacion.parse", "texto": texto}).get("marca")
+    if marcada and marcada.get("tipo") in tipos:
         return [marcada["tipo"]]
-    patron = re.compile(r"\b(?:" + "|".join(re.escape(t) for t in autorizacion.TIPOS)
+    patron = re.compile(r"\b(?:" + "|".join(re.escape(t) for t in tipos)
                         + r")\b", re.I)
     return list(dict.fromkeys(m.group(0).lower() for m in patron.finditer(texto or "")))
 
@@ -545,5 +559,4 @@ def enviar(root: str, clase: str, remitente: str, texto: str, *,
 
 def clase_de(texto: str) -> str | None:
     """La marca que `enviar` deja al final; la usa `inbox.send` si también la recibe."""
-    m = _MARCA.search(texto or "")
-    return m.group(1) if m else None
+    return _llamar({"op": "ruteo.clase_de", "texto": texto}).get("clase")

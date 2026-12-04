@@ -502,6 +502,22 @@ def registrados(dir_adapters: str) -> list:
             if getattr(cargar(dir_adapters, nombre), "BINARIO_HUMO", None)]
 
 
+def puertos() -> list:
+    """Adapters reales cargados, en orden de registro.
+
+    RUST-31: el descubrimiento vive en el puerto, no en quien lo usa.
+    Ante el error de un puerto se sigue, como hacía el llamador.
+    """
+    base = _dir_adapters()
+    cargados = []
+    for nombre in registrados(base):
+        try:
+            cargados.append(cargar(base, nombre))
+        except Exception:
+            continue
+    return cargados
+
+
 def barrido_instalado(root: str, repo: str) -> bool | None:
     """Opcional: respuesta del puerto; None si nadie observa el job."""
     bases = _dir_adapters()
