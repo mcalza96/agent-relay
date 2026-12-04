@@ -305,6 +305,9 @@ class Pulso:
         self.cursor_tokens = registros.Cursor(gestion, "tokens", desde=desde,
                                               abrir=abrir)
         self._tokens_eventos: list[tuple[float, dict]] = []
+        # Modelo de cada sesión PM, ya leído de `metricas` en esta misma pasada:
+        # `tokens.jsonl` no lo trae y el panel no abre el puerto (sin 2.º lector).
+        self._modelos_pm: dict[str, str] = {}
         self._tokens_cobertura = {"desde": None, "ausente": True}
         self.cobertura = {f: {"desde": None, "rotas": 0, "ausente": True}
                           for f in self.FUENTES}
@@ -339,7 +342,16 @@ class Pulso:
         if fuente == "gates":
             self._agregar_gates(s, t, ev)
         elif fuente == "metricas":
-            if ev.get("rol") not in (None, "dev"):
+            rol = ev.get("rol")
+            if rol == "pm":
+                # La sesión PM trae su modelo aquí (PO/DEV ya lo traen en su
+                # fila). Solo se guarda el modelo: sus tokens NO entran en los
+                # agregados de dev ni se abre ninguna sesión adicional.
+                modelo, sid = ev.get("gen_ai.request.model"), ev.get("gen_ai.conversation.id")
+                if isinstance(modelo, str) and modelo and isinstance(sid, str) and sid:
+                    self._modelos_pm[sid] = modelo
+                return
+            if rol is not None and rol != "dev":
                 return
             s.valor(t, "sesion", 1)
             d = _num(ev.get("duracion_s"))
@@ -675,8 +687,12 @@ class Pulso:
             for t, ev in self._tokens_eventos:
                 if not desde <= t <= self.ahora_ts:
                     continue
-                clave = (ev.get("rol") or "pm", ev.get("modelo"),
-                         ev.get("buzon"), ev.get("harness"))
+                rol = ev.get("rol") or "pm"
+                modelo = ev.get("modelo")
+                if not modelo and str(rol).startswith("pm"):
+                    sid = ev.get("sesion")
+                    modelo = self._modelos_pm.get(sid) if isinstance(sid, str) else None
+                clave = (rol, modelo, ev.get("buzon"), ev.get("harness"))
                 roles.setdefault(clave, {"1h": [], "hoy": []})[ventana].append(
                     observa_devs.tokens_en_ventana(
                         ev, desde, self.ahora_ts, self.ahora.tzinfo))
