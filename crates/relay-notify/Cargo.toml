@@ -5,6 +5,12 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-relay-config = { path = "../relay-config" }
-relay-core = { path = "../relay-core" }
-relay-log = { path = "../relay-log" }
+rusqlite.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true
