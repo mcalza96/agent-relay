@@ -12,11 +12,13 @@ from __future__ import annotations
 
 from core import main as refmain
 from pathlib import Path
+import json
 import os
+import re
 import shutil
 import tempfile
 
-from worktree.state import _commit, git
+from worktree.state import _commit, _ruta_ticket, git
 
 
 _FRONTERA = "scripts/frontera.txt"
@@ -25,6 +27,73 @@ _FRONTERA = "scripts/frontera.txt"
 _REGLA_NUEVA = "scripts/gate/boundary.py"
 _REGLA = "scripts/frontera.py"
 _RUTAS_REGLA = (_REGLA_NUEVA, _REGLA)
+
+_TABLA_LEGADO = Path(__file__).with_name("tabla_legado_destino.json")
+
+
+def _tabla_borra_python() -> dict:
+    """Tabla «legado → destino» como dato (PLAN §2.2), no como código."""
+    return json.loads(_TABLA_LEGADO.read_text(encoding="utf-8"))
+
+
+def _puente_declarado(entry: dict) -> bool:
+    """`queda como puente: <motivo>` en el ticket exime del borrado en esa PR."""
+    ruta = _ruta_ticket(entry)
+    if ruta is None:
+        return False
+    try:
+        texto = ruta.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return bool(re.search(r"(?mi)^\s*[-*]?\s*queda como puente:\s*\S", texto))
+
+
+def _es_epic_rust(entry: dict) -> bool:
+    """M-175: el chequeo BORRA-PYTHON corre solo si el ticket es de epic-rust.
+
+    Manda la ruta del ticket; si no existe, se mira la fila en epic-*/STATUS.md.
+    """
+    if not (entry.get("ticket") or entry.get("id")):
+        return False
+    ruta = _ruta_ticket(entry)
+    if ruta is not None:
+        return ruta.parent.parent.name == "epic-rust"
+    import board.status as status
+    ticket = entry.get("ticket") or entry["id"].split("--")[0]
+    gestion = entry.get("gestion")
+    if not gestion:
+        return False
+    return any(Path(f).parent.name == "epic-rust"
+               for f, _i, _cs in status._filas(gestion, ticket))
+
+
+def _exigir_borra_python(entry: dict, project: str, main: str, head: str,
+                         archivos: list[str], tabla: dict | None = None) -> None:
+    """BORRA-PYTHON: tocar un legado obliga a borrar su Python y sus tests.
+
+    Solo corre para tickets de epic-rust (M-175). Solo mira filas sin
+    `excepcion` (ticket dueño vivo) ni `quedan` (adapters/JS/sh). El mensaje
+    nombra las rutas exactas que faltan borrar.
+    """
+    if not _es_epic_rust(entry):
+        return
+    tabla = _tabla_borra_python() if tabla is None else tabla
+    tocados = set(archivos)
+    filas = [f for f in tabla.get("filas", [])
+             if not f.get("excepcion") and not f.get("quedan")
+             and (f["legado"] in tocados
+                  or any(a.startswith(f["legado"].rstrip("/") + "/") for a in tocados))]
+    if not filas or _puente_declarado(entry):
+        return
+    borrados = {l for l in git(project, "diff", "--diff-filter=D", "--name-only",
+                               "--no-renames", f"{main}...{head}").splitlines() if l.strip()}
+    faltan = [p for f in filas for p in f.get("borrar", []) if p not in borrados]
+    if faltan:
+        raise ValueError(
+            "registrar-pr no registra: toca el legado "
+            f"{', '.join(sorted(f['legado'] for f in filas))} sin borrar su Python; "
+            f"borra en esta PR {', '.join(dict.fromkeys(faltan))} "
+            "o declara `queda como puente: <motivo>` en el ticket; no se corre el gate")
 
 
 def _ruta_regla(raiz: Path, base_con_regla: bool = False) -> Path | None:
@@ -207,6 +276,13 @@ def _conciliar_frontera(project: str, base: str, head: str, quien: str | None = 
     estado = _estado_frontera(project, base, head)
     if estado is not None:
         _conciliar(estado[2], estado[1], project, quien)
+
+
+def _archivos_y_borra(entry: dict, project: str, main: str, head: str, diff: str) -> list[str]:
+    """Consume el diff que `register_pr` ya pidió y aplica el chequeo BORRA-PYTHON."""
+    archivos = sorted(l for l in diff.splitlines() if l.strip())
+    _exigir_borra_python(entry, project, main, head, archivos)
+    return archivos
 
 
 def _exigir_frontera(project: str, base: str, head: str, motivo: str | None = None) -> None:
