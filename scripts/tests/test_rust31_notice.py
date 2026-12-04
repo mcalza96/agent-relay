@@ -64,12 +64,14 @@ class PuenteNoticeTest(unittest.TestCase):
         self.assertFalse(ruteo.despierta_por_modo("resultado"))
 
     def test_rechazo_ensena_como_corregir(self):
+        pedir = getattr(inbox, "pedir", None)
+        self.assertTrue(callable(pedir), "mailbox.pedir must exist (RUST-31 bridge)")
         with self.assertRaisesRegex(ValueError, "frontera.txt"):
-            inbox.pedir("/no/existe", "tope", "AX-1", "subir el tope", "PM-x")
+            pedir("/no/existe", "tope", "AX-1", "subir el tope", "PM-x")
         with self.assertRaisesRegex(ValueError, "rutas completas"):
-            inbox.pedir("/no/existe", "files", "AX-1", "sin rutas", "PM-x")
+            pedir("/no/existe", "files", "AX-1", "sin rutas", "PM-x")
         with self.assertRaisesRegex(ValueError, "desconocido"):
-            inbox.pedir("/no/existe", "otro", "AX-1", "x", "PM-x")
+            pedir("/no/existe", "otro", "AX-1", "x", "PM-x")
 
     def test_pregunta_fuera_de_codigo(self):
         self.assertTrue(al_dueno.es_pregunta("¿puedes firmarlo?"))
