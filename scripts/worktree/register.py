@@ -10,7 +10,7 @@ from core import receipt_contract as _contrato
 from worktree.freeze import _congelado
 from worktree.pr_boundary import _archivos_y_borra, _exigir_frontera, _frontera_en  # re-export: el módulo de cierre lo importa de aquí
 from gate.runner import _previa_fusion, _rojo_sin_fix, _traer_revision
-from gate import boundary as frontera
+from gate import candados
 from gate.red import sin_rojo_vigente
 from worktree.lines import line_requests
 from worktree.state import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _seccion, es_de_adapter, git, line, receipt, recibos as leer_recibos
@@ -20,7 +20,7 @@ from core.records import pedidos_de_pr  # CORTE-CAPAS-MAILBOX: capa 0
 
 def parte_candados(pr: int, head: str, borrados: list) -> str:
     """Parte ya armada del aviso de firma: resumen del gate y comando de un paso."""
-    return (f"candados: {frontera._resumen(borrados)}; "
+    return (f"candados: {candados._resumen(borrados)}; "
             f'aprobar --pr {pr} --sha {head} --candados-ok "<M-NNN>: <motivo>"')
 
 
@@ -33,7 +33,7 @@ def encargo_candados(entry: dict, data: dict, borrados: list) -> str:
     comando = (f"relay inbox send --pide candados-ok "
                f"--ticket {ticket} --head {head} {reemplazos} "
                f'"reemplazo declarado en el reporte de {ticket}"')
-    return (f"[encargo] PR #{data['pr']} borra {frontera._resumen(borrados)}; antes de firmar "
+    return (f"[encargo] PR #{data['pr']} borra {candados._resumen(borrados)}; antes de firmar "
             f"pide la autorización con: {comando}")
 
 MOTIVO_SHA_REVISADO = "el SHA revisado no corresponde al head real del PR"
@@ -136,7 +136,7 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     firmas = politica(entry["project"], ui=(ui is not False))
     # Con motivo ya registrado no se pide nada: la autorización es citable.
     borrados = ([] if (data.get("candados_ok") or "").strip()
-                else frontera.borrados_de_pr(entry["project"], entry.get("base") or "",
+                else candados.borrados_de_pr(entry["project"], entry.get("base") or "",
                                     data["pr_head"], git))
     texto_candados = (parte_candados(data["pr"], data["pr_head"], borrados)
                       if borrados else None)

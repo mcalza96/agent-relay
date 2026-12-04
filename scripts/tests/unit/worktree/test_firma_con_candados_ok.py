@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import gate.boundary as frontera  # noqa: E402
+import gate.candados as candados  # noqa: E402
 from worktree import approvals as aprobaciones  # noqa: E402
 from worktree import register as dw_registro  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
@@ -88,8 +88,8 @@ class Base(unittest.TestCase):
         with contextlib.ExitStack() as pila:
             for parche in self._dobles_gate():
                 pila.enter_context(parche)
-            pila.enter_context(patch.object(frontera, "borrados_de_pr", return_value=borrados))
-            pila.enter_context(patch.object(frontera, "_resumen",
+            pila.enter_context(patch.object(candados, "borrados_de_pr", return_value=borrados))
+            pila.enter_context(patch.object(candados, "_resumen",
                                             return_value="1 assert borrado en test_x.py"))
             return dw_registro.register_pr(str(self.root), PID, PR, HEAD)
 
@@ -145,8 +145,8 @@ class AvisoConCandadosTest(Base):
         with contextlib.ExitStack() as pila:
             for parche in self._dobles_gate():
                 pila.enter_context(parche)
-            pila.enter_context(patch.object(frontera, "borrados_de_pr", return_value=[BORRADO]))
-            pila.enter_context(patch.object(frontera, "_resumen",
+            pila.enter_context(patch.object(candados, "borrados_de_pr", return_value=[BORRADO]))
+            pila.enter_context(patch.object(candados, "_resumen",
                                             return_value="1 assert borrado en test_x.py"))
             pila.enter_context(patch.object(ruteo, "enviar", side_effect=enviar))
             dw_registro.register_pr(str(self.root), PID, PR, HEAD, candados_ok=MOTIVO)

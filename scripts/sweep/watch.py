@@ -55,7 +55,7 @@ import messaging.routing as ruteo  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
 from core.paths import queue_dir  # noqa: E402 (COLA-RUTA-EN-CORE)
-import gate.boundary as frontera  # noqa: E402 (RUST-41 R6: escaneo de candados y carriles)
+import gate.candados as candados  # noqa: E402 (RUST-41 R7: escaneo de candados)
 
 FORM_TOPE_MIN = 5
 # Hogar real en core.sweep_primitives; barrido y wake_loop comparten ESTE mismo objeto.
@@ -332,11 +332,11 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
         if shas:
             repo = _repos.get(sid)
             try:
-                touched = frontera.borrados_por_shas(repo, shas) if repo else []
+                touched = candados.borrados_por_shas(repo, shas) if repo else []
             except Exception:
                 touched = []
             if touched:
-                gate = (f" Candados tocados: {frontera._resumen(touched)} "
+                gate = (f" Candados tocados: {candados._resumen(touched)} "
                         f"({' '.join(sorted({c for c, _, _ in touched}))});"
                         " justifícalo en el reporte o pide el OK del dueño antes de cerrar (regla 4).")
         pend = None

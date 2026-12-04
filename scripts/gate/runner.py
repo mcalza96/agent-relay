@@ -116,6 +116,12 @@ def _exigir_junit(project: str) -> None:
         raise ValueError(SIN_JUNIT)
 
 
+def _leer_junits(temporal: str, relativos: list, project: str) -> tuple:
+    """Une los JUnit de `junit=[...]`; el lector vive en `gate.boundary` (RUST-41)."""
+    import gate.boundary as frontera
+    return frontera._leer_junits(temporal, relativos, project)
+
+
 def _junits(project: str) -> list:
     """JUnits declarados (`junit = "..."` o `junit = [...]`), normalizados a lista.
 
@@ -723,7 +729,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
     try:
         codigo, salida, politica = _tres(_correr_en_temporal(
             project, tip, comando, extra_env=extra,
-            despues=(lambda temporal: frontera._leer_junits(temporal, relativos, project)) if relativos else None))
+            despues=(lambda temporal: _leer_junits(temporal, relativos, project)) if relativos else None))
         if salida:
             sys.stdout.write(salida)
         resumen, avisos = politica if politica else (None, [])
@@ -810,7 +816,7 @@ def _politica_tests(project: str, temporal: str):
     if not relativos:
         # Capacidad no declarada: `fila["sin"]` lo dice; sin aviso de ruido.
         return (None, [])
-    resumen, avisos = frontera._leer_junits(temporal, relativos, project)
+    resumen, avisos = _leer_junits(temporal, relativos, project)
     for aviso in avisos:
         sys.stdout.write(f"[politica-tests] {aviso}\n")
     return (resumen, avisos)
@@ -825,7 +831,7 @@ def _resumen_junit(project: str, temporal: str) -> tuple:
     """(resumen unido, avisos) sin imprimir: para corridas acotadas y de fusión."""
     import gate.boundary as frontera  # lector único del JUnit (RUST-41 R6)
     relativos = _junits(project)
-    return frontera._leer_junits(temporal, relativos, project) if relativos else (None, [])
+    return _leer_junits(temporal, relativos, project) if relativos else (None, [])
 
 
 def _correr_en_temporal(project: str, tip: str, comando: str | list, preparar=None, tope: int | None = None,

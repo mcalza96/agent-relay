@@ -14,6 +14,7 @@ import re
 import subprocess
 
 import gate.boundary as frontera
+import gate.candados as candados
 from core.layout import MODULES
 from core.receipt_contract import es_test
 from worktree.state import git
@@ -274,7 +275,7 @@ def chequear(project: str, base: str, head: str, *, commits=()) -> dict:
         return vacio
     archivos = _diff(project, base, head)
     commits = list(commits) or [head]
-    borrados = frontera.borrados_por_shas(project, commits)
+    borrados = candados.borrados_por_shas(project, commits)
 
     fusion = subprocess.run(
         ["git", "-C", project, "merge-tree", "--write-tree", "--no-messages",
@@ -301,7 +302,7 @@ def chequear(project: str, base: str, head: str, *, commits=()) -> dict:
 
     avisos = []
     if borrados:
-        avisos.append(f"asserts borrados: {frontera._resumen(borrados)}")
+        avisos.append(f"asserts borrados: {candados._resumen(borrados)}")
         avisos.extend(f"{sha[:12]} {ruta}: {linea}" for sha, ruta, linea in borrados)
     avisos.extend(f"prefirma: candado modificado: {h}" for h in modificados)
 

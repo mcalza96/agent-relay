@@ -114,8 +114,8 @@ def borra_asserts(project: str, base: str, sha: str) -> bool:
                               capture_output=True, text=True, timeout=30).stdout
     except (OSError, subprocess.SubprocessError):
         return False
-    import gate.boundary as frontera
-    return bool(frontera.hallados_en_diff(diff, sha, project))
+    import gate.candados as candados
+    return bool(candados.hallados_en_diff(diff, sha, project))
 
 
 def toca_compartido(project: str, archivos) -> bool:
