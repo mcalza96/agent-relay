@@ -105,5 +105,49 @@ class SeleccionBaseTest(unittest.TestCase):
         self.assertEqual(self.filas[-1]["resultado"], "ok-incremental")
 
 
+class BaseSinMainLocalTest(unittest.TestCase):
+    """R2 (G-2668): con la ref de main ausente, la base nueva sigue rigiendo.
+
+    Dobles en memoria: el árbol temporal sin `refs/remotes/origin/main` se
+    simula con un `git` que rechaza esa consulta; el main integrado en el head
+    es su segundo padre.
+    """
+
+    def setUp(self):
+        _rutas()
+        from gate import runner as gate
+        self.gate = gate
+
+    def _env_con(self, git):
+        with patch.object(self.gate, "git", side_effect=git):
+            return self.gate._env_gate("/app", HEAD, BASE_PEDIDO)
+
+    def test_sin_main_local_la_base_sale_del_main_integrado_en_el_head(self):
+        consultas = []
+
+        def git(_proyecto, *args):
+            consultas.append(args)
+            if args[1] == "refs/remotes/origin/main":
+                raise ValueError("sin refs/remotes/origin/main en el temporal")
+            return MAIN_INTEGRADO
+
+        env = self._env_con(git)
+        self.assertEqual(consultas, [("merge-base", "refs/remotes/origin/main", HEAD),
+                                     ("merge-base", f"{HEAD}^2", HEAD)])
+        self.assertEqual(env, {"GATE_BASE": MAIN_INTEGRADO, "GATE_HEAD": HEAD})
+
+    def test_sin_main_local_ni_head_merge_conserva_la_base_del_pedido(self):
+        consultas = []
+
+        def git(_proyecto, *args):
+            consultas.append(args)
+            raise ValueError("sin main local")
+
+        env = self._env_con(git)
+        self.assertEqual(consultas, [("merge-base", "refs/remotes/origin/main", HEAD),
+                                     ("merge-base", f"{HEAD}^2", HEAD)])
+        self.assertEqual(env, {"GATE_BASE": BASE_PEDIDO, "GATE_HEAD": HEAD})
+
+
 if __name__ == "__main__":
     unittest.main()
