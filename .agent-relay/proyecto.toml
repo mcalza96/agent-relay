@@ -132,6 +132,35 @@ max_lineas = 60
 max_lineas_lote = 300
 espera_max_min = 45
 
+# TOKENS-API-PRECIOS: USD por millón para la columna «USD hoy» del panel.
+# Solo valores con fuente. OpenCode: captura del dueño de la tabla de precios en
+# https://opencode.ai/console/go#pricing (2026-12-03; la documentación de la
+# tabla está en https://opencode.ai/docs/go). Anthropic: captura del dueño en
+# https://www.anthropic.com/pricing (2026-12-03). Sin fuente, la fila queda
+# CIEGO: no se inventa tarifa. Las claves son los ids que registran las sesiones.
+[precios.hy4-flash]
+entrada = 0.07     # $0.07 / 1M entrada
+cache = 0.003      # $0.003 / 1M lectura de caché
+salida = 0.281     # $0.281 / 1M salida
+
+[precios.hy4-flash-free]  # mismo modelo, id de sesiones anteriores
+entrada = 0.07
+cache = 0.003
+salida = 0.281
+
+[precios."muse-spark-1.3-contributor"]
+entrada = 0.10
+cache = 0.002
+salida = 0.20
+
+# El lector de Claude suma la escritura de caché al bucket de entrada
+# (adapters/claude/harness.py); por eso no hay cuarta clave: la escritura de
+# $5 / 1M se contabiliza a la tarifa de entrada.
+[precios.claude-opus-5-5]
+entrada = 4.0
+cache = 0.20
+salida = 20.0
+
 # REGLAS-COMO-TESTS fase 1 + TOPES-POR-COHESION: registro único. El lector es
 # `receipt_contract.reglas()`; `boundary.ensenanza()` y el rechazo salen de aquí.
 [[regla]]

@@ -664,8 +664,17 @@ def check_y_archivar(repo: str, root: str) -> list[str]:
     for linea in salidas:
         wake_nucleo.log(root, "archivo", linea)
     costo_fondo.anotar("sweep", root, t0, "hizo")
+    # AVISOS-SIN-RUIDO: dejar la tarea del check en `costo-fondo.jsonl` para que
+    # el reloj parado sea medible; antes el check corría sin dejar rastro.
+    costo_fondo.anotar("check", root, t0, "hizo")
     marcar_barrido(repo)
     return salidas
+
+
+# AVISOS-SIN-RUIDO: el evento (`wake.despertar` -> `estado_avisos.reloj`) llama
+# sin `checar`; registramos la única vía aquí para que no vuelva a caer en
+# `hacer_check` y desaparezca del registro del fondo.
+estado_avisos._CHECK = check_y_archivar
 
 
 def reloj_check(repo: str, root: str, *, ahora=None) -> list[str]:
