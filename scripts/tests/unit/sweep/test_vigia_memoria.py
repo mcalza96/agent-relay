@@ -193,6 +193,21 @@ class VigiaTest(unittest.TestCase):
 
 
 class HiloDrenadorTest(unittest.TestCase):
+    def setUp(self):
+        # RUST-41 R6: `drenar` sirve el cupo por `relay gate`; estos candados
+        # prueban el hilo/vigía, no la regla (Rust `carril.rs`): el seam se
+        # dobla con el primero encolado, sin procesos.
+        def _primero(pedidos, conc, carril, clave=None):
+            ordenados = sorted((p for p in pedidos if p.get("estado") == "encolado"),
+                               key=clave or (lambda p: p.get("seq", 0)))
+            return ordenados[0] if ordenados else None
+        self._cupo = mock.patch.object(frontera, "cupo_carril", return_value=1)
+        self._cupo.start()
+        self.addCleanup(self._cupo.stop)
+        self._carril = mock.patch.object(frontera, "reclamo_carril", side_effect=_primero)
+        self._carril.start()
+        self.addCleanup(self._carril.stop)
+
     def test_hilo_vive_solo_mientras_avanzar_corre_la_suite(self):
         eventos = []
 

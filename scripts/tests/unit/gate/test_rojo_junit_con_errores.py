@@ -12,7 +12,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from core import receipt_contract as contrato; from gate import failures as dw_fallos; from gate import runner as dw_gate; from worktree import state as dw_nucleo  # noqa: E402
+from core import receipt_contract as contrato; from gate import runner as dw_gate; from worktree import state as dw_nucleo  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
@@ -179,7 +180,7 @@ class JuntoConErroresTest(unittest.TestCase):
             '</testsuite>')
         ruta = Path(self.tmp.name) / "junit.xml"
         ruta.write_text(junit, encoding="utf-8")
-        resumen, aviso, _ = dw_fallos._parsear(
+        resumen, aviso, _ = frontera._parsear(
             str(ruta), 0, frozenset({"pkg.test_x > test_conocido"}))
         self.assertIsNone(aviso)
         self.assertEqual((resumen["errores"], resumen["fallidos"]), (2, 1))

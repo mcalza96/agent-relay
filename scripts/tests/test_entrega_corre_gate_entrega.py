@@ -3,7 +3,8 @@
 Criterios 1-5 del ticket, con dobles: ni git real ni procesos. El único
 recorrido sobre el árbol real (criterio 5) usa el `git` del repositorio y deja
 la fila `etapa: entrega` en el registro. Sin `sys.path`/`sys.modules` a nivel
-de módulo: la ruta se resuelve dentro de las pruebas.
+de módulo: la ruta se resuelve dentro de las pruebas. El JUnit lo lee el
+binario real (`junit.leer`), así que la clase es integración.
 """
 import io
 import tempfile
@@ -11,6 +12,9 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import patch
+
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 BASE, HEAD = "b" * 40, "a" * 40
 COMANDO = "sh sel.sh"
@@ -36,13 +40,16 @@ def _junit(tests, fallidos=0, errores=0, nombres=()):
     return ET.tostring(raiz, encoding="unicode")
 
 
+@integracion
+@lento('junit.leer por el binario real: el veredicto sale del relay de verdad')
 class EntregaCorreGateTest(unittest.TestCase):
     """Dobles sobre el núcleo: la fila y el veredicto salen del JUnit leído."""
 
     def setUp(self):
         _rutas()
-        from gate import failures as fallos; from gate import runner as gate
-        self.gate, self.fallos = gate, fallos
+        from gate import runner as gate
+        import gate.boundary as frontera
+        self.gate, self.fallos = gate, frontera
         # El rojo-sin-fix cita este nombre nuevo en la base: la regla de carga
         # legítima exige que cada error cite un nombre que el PR agrega.
         self.env_gate = gate._env_gate

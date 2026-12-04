@@ -20,8 +20,8 @@ from unittest.mock import patch
 
 RAIZ = Path(__file__).resolve().parents[3]
 import python_unittest as adaptador  # noqa: E402
-from gate import failures as fallos  # noqa: E402
 from gate import runner as dw_gate  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
@@ -92,9 +92,9 @@ class AdapterFielTest(unittest.TestCase):
         self.assertIn("SENAL-ROJA", texto)
         self.assertIn("boom-fiel", texto)
         self.assertIn("FAIL:", texto)
-        resumen, aviso = fallos._leer_junit_xml(str(junit))
+        resumen, aviso = frontera._leer_junit_xml(str(junit))
         self.assertIsNone(aviso, aviso)
-        self.assertEqual(fallos.conteo(resumen), CONTEO_MEZCLADO)
+        self.assertEqual(frontera.conteo(resumen), CONTEO_MEZCLADO)
 
     def test_afectados_bufferiza_la_suite_armada(self):
         nombre = "fiel_afectados"
@@ -111,18 +111,18 @@ class AdapterFielTest(unittest.TestCase):
         texto = salida.getvalue()
         self.assertNotIn("RUIDO-VERDE", texto)
         self.assertIn("SENAL-ROJA", texto)
-        resumen, aviso = fallos._leer_junit_xml(str(junit))
+        resumen, aviso = frontera._leer_junit_xml(str(junit))
         self.assertIsNone(aviso, aviso)
-        self.assertEqual(fallos.conteo(resumen), CONTEO_MEZCLADO)
+        self.assertEqual(frontera.conteo(resumen), CONTEO_MEZCLADO)
 
     def test_con_f_failfast_corta_la_suite_de_dos_rojos(self):
         codigo, texto, junit = self._correr("fiel_failfast", FUENTE_DOS_ROJOS, banderas=("-f",))
         self.assertEqual(codigo, 1)
         self.assertIn("test_rojo_primero", texto)
         self.assertNotIn("test_rojo_segundo", texto)
-        resumen, aviso = fallos._leer_junit_xml(str(junit))
+        resumen, aviso = frontera._leer_junit_xml(str(junit))
         self.assertIsNone(aviso, aviso)
-        self.assertEqual(fallos.conteo(resumen), CONTEO_UN_ROJO)
+        self.assertEqual(frontera.conteo(resumen), CONTEO_UN_ROJO)
 
 
 class Reloj(datetime):
@@ -158,7 +158,7 @@ class CorridasFielTest(unittest.TestCase):
 
     def _politica(self, xml, nombre):
         (self.scratch / "reports" / nombre).write_text(xml, encoding="utf-8")
-        return fallos._leer_junit(str(self.scratch), f"reports/{nombre}", self.proyecto)
+        return frontera._leer_junit(str(self.scratch), f"reports/{nombre}", self.proyecto)
 
     def _git(self, *args):
         if args and args[-1].endswith("^{tree}"):

@@ -17,6 +17,7 @@ from worktree import approvals as aprobaciones  # noqa: E402
 from worktree import close as dw_cierre  # noqa: E402
 from gate import runner as dw_gate  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
+import gate.boundary as frontera  # noqa: E402 (RUST-41 R6: cupo/carril por el binario; aquí se dobla el seam)
 import messaging.mailbox as inbox  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 import worktree_fixture  # noqa: E402
@@ -44,9 +45,20 @@ class MergeAutoTest(unittest.TestCase):
             'gate = "python3 -m unittest discover -s scripts/tests"\n'
             'merge_autoriza = ["po", "tecnica"]\n', encoding="utf-8")
         # GATE-PROCESO-POR-PEDIDO: los dobles del gate viven en este proceso.
+        # RUST-41 R6: el cupo lo sirve `relay gate`; estos candados prueban
+        # el flujo de firmas, no la regla (Rust `carril.rs`): el seam se dobla
+        # con el primero encolado, sin procesos. `despertar` es el nombre que
+        # usa `encolar`; `_despertar`, el alias vecino.
+        def _primero(pedidos, conc, carril, clave=None):
+            ordenados = sorted((p for p in pedidos if p.get("estado") == "encolado"),
+                               key=clave or (lambda p: p.get("seq", 0)))
+            return ordenados[0] if ordenados else None
         for parche in (patch.object(gate_cola, "_correr_hijo",
                                     side_effect=lambda g, p: gate_cola._ejecutar(p)),
-                       patch.object(gate_cola, "_despertar", lambda g: None)):
+                       patch.object(gate_cola, "despertar", lambda g: None),
+                       patch.object(gate_cola, "_despertar", lambda g: None),
+                       patch.object(frontera, "cupo_carril", return_value=1),
+                       patch.object(frontera, "reclamo_carril", side_effect=_primero)):
             parche.start()
             self.addCleanup(parche.stop)
         self.sha, self.otro = "a" * 40, "b" * 40

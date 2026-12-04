@@ -73,7 +73,10 @@ class ProcesoPorPedidoTest(Base):
         self.assertNotIn("_ejecutar_con_turno", funciones)
         self.assertNotIn("_RECURSOS", fuente)
         self.assertNotIn("zip(lote, resultados)", fuente)
-        self.assertIn("subprocess.Popen", fuente)
+        # RUST-41 R6: `Popen` se trae por nombre (`from subprocess import
+        # Popen`) para que el seam `gate_cola.Popen` se doble sin tocar el
+        # `Popen` global que usa el puente al binario.
+        self.assertIn("Popen([sys.executable", fuente)
 
     @lento('dos hijos de Python reales: mide cpu_ms por proceso, no por hilo')
     @integracion
@@ -124,7 +127,10 @@ gate_cola.main(["ejecutar", {self.gest!r}, sys.argv[1]])
         self.assertGreater(cpus[1], cpus[0] * 3, filas)
 
 
+@integracion
+@lento('drenar sirve cupo y carril por el binario real, con hilos de verdad')
 class DrenajeContinuoTest(Base):
+    """Integración: `drenar` sirve cupo y carril por el binario real."""
     def test_aviso_del_corto_y_su_cupo_antes_de_que_terminale_el_largo(self):
         corto = self.encolo("c" * 40, root="/r", quien="PM-x")
         largo = self.encolo("d" * 40, root="/r", quien="PM-x")

@@ -21,7 +21,6 @@ import tempfile
 import time
 from worktree.state import _ancestor, _commit, _estado, git
 from worktree.origin import _registrar_gate  # re-export: los módulos de cierre y registro lo importan de aquí
-from gate.failures import conteo, _fallos, _leer_junit  # único lector del JUnit, en el módulo de fallos
 from gate.red import (_correr_rojo_sin_fix, _cruza_completa_pre_fix, _m_p_compartidos,  # re-export: los tests usan dw_gate.*
                    _responde_cache_rojo, _soltar_candado_rojo, _tomar_candado_rojo,
                    _cachear_rojo, _ruta_cache_rojo)
@@ -139,30 +138,6 @@ def _junits(project: str) -> list:
     return list(valor)
 
 
-def _mezclar_junit(primero: dict | None, segundo: dict) -> dict:
-    """Une dos resúmenes del JUnit: suma conteos y concatena nombres."""
-    return _llamar({"op": "junit.unir", "primero": primero, "segundo": segundo})["unido"]
-
-
-def _leer_junits(temporal: str, relativos: list, project: str) -> tuple:
-    """(resumen unido, avisos) de cada JUnit declarado. Nunca lanza.
-
-    Sin ningún archivo no hay veredicto (None, como `_leer_junit` con uno
-    solo); un JUnit ausente suma su aviso pero no tapa los que sí se
-    generaron: la fase que no corrió (p. ej. Rust sin crates tocados, o la
-    que sigue a un rojo) no invalida el conteo de la que sí corrió.
-    """
-    unido, avisos = None, []
-    for relativo in relativos:
-        resumen, propios = _leer_junit(temporal, relativo, project)
-        avisos.extend(propios)
-        if resumen is not None:
-            unido = _mezclar_junit(unido, resumen)
-    if unido is None:
-        return None, avisos or ["junit declarado y no generado"]
-    return unido, avisos
-
-
 def _filas_gate(project: str) -> list:
     """Filas del proyecto en gates.jsonl; único lector (solo lectura).
 
@@ -193,7 +168,7 @@ def _guardar_log(project: str, fila: dict, salida: str) -> None:
 
     GATE-JUNIT-PERSISTE: en rojo/tope con fallos conocidos deja además
     `<mismo-nombre>.fallos.txt` (un nombre por línea, formato de
-    `fallos-conocidos.txt`) tomado de la fila ya parseada (`failures._fallos`),
+    `fallos-conocidos.txt`) tomado de la fila ya parseada (`_fallos`),
     sin re-parsear el XML; la fila roja lo cita en `fallos_txt` además del log.
     En verde (y demás no-rojos) no se deja rastro: se retira el resto del mismo
     nombre si lo hubiera y la fila no cita nada.
@@ -505,6 +480,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
                         carga_1m=_carga_1m(), modo="completa", tests=None)
             _registrar_gate(project, fila)
         return tip  # mismo árbol ya verde: no se recompila
+    import gate.boundary as frontera  # lector único del JUnit (RUST-41 R6)
     try:
         carga = round(os.getloadavg()[0], 2)
     except OSError:
@@ -521,7 +497,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
         if salida:
             sys.stdout.write(salida)
         resumen, avisos = politica if politica else (None, [])
-        tests = conteo(resumen)
+        tests = frontera.conteo(resumen)
         fila["tests"] = tests
         if resumen is None or resumen["tests"] == 0:
             # Sin resultados no es verde: infraestructura, nunca pase vacuo.
@@ -530,7 +506,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
             raise ValueError("gate sin resultados: JUnit declarado ausente, inválido o vacío")
         if codigo or _conteo_con_fallos(tests):
             resultado = "rojo"
-            fallos = _fallos(resumen)
+            fallos = frontera._fallos(resumen)
             raise GateRojo(_detalle_rechazo(codigo, fallos, incremental=False), fallos)
         resultado = "ok"
         fallos = []
@@ -742,15 +718,16 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
         "duracion_s": 0, "salida_por_hilo": True,
         "resultado": resultado, "fallos": fallos, "carga_1m": carga,
         "modo": "incremental"}
+    import gate.boundary as frontera  # lector único del JUnit (RUST-41 R6)
     relativos = _junits(project)
     try:
         codigo, salida, politica = _tres(_correr_en_temporal(
             project, tip, comando, extra_env=extra,
-            despues=(lambda temporal: _leer_junits(temporal, relativos, project)) if relativos else None))
+            despues=(lambda temporal: frontera._leer_junits(temporal, relativos, project)) if relativos else None))
         if salida:
             sys.stdout.write(salida)
         resumen, avisos = politica if politica else (None, [])
-        tests = conteo(resumen)
+        tests = frontera.conteo(resumen)
         fila["tests"] = tests
         if resumen is None or resumen["tests"] == 0:
             resultado = "rojo"
@@ -758,7 +735,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
             raise ValueError("gate incremental sin resultados: JUnit declarado ausente, inválido o vacío")
         if _conteo_con_fallos(tests) or codigo:
             resultado = "rojo"
-            fallos = _fallos(resumen)
+            fallos = frontera._fallos(resumen)
             raise GateRojo(_detalle_rechazo(codigo, fallos, incremental=True), fallos)
         resultado = "ok-incremental"
         fallos = []
@@ -828,11 +805,12 @@ def _politica_tests(project: str, temporal: str):
     inválida (absoluta o con `..`) lanza ValueError y el gate queda rojo.
     Con `junit = [...]` une los JUnit de cada fase (RUST-02).
     """
+    import gate.boundary as frontera  # lector único del JUnit (RUST-41 R6)
     relativos = _junits(project)
     if not relativos:
         # Capacidad no declarada: `fila["sin"]` lo dice; sin aviso de ruido.
         return (None, [])
-    resumen, avisos = _leer_junits(temporal, relativos, project)
+    resumen, avisos = frontera._leer_junits(temporal, relativos, project)
     for aviso in avisos:
         sys.stdout.write(f"[politica-tests] {aviso}\n")
     return (resumen, avisos)
@@ -845,8 +823,9 @@ def _tres(resultado) -> tuple:
 
 def _resumen_junit(project: str, temporal: str) -> tuple:
     """(resumen unido, avisos) sin imprimir: para corridas acotadas y de fusión."""
+    import gate.boundary as frontera  # lector único del JUnit (RUST-41 R6)
     relativos = _junits(project)
-    return _leer_junits(temporal, relativos, project) if relativos else (None, [])
+    return frontera._leer_junits(temporal, relativos, project) if relativos else (None, [])
 
 
 def _correr_en_temporal(project: str, tip: str, comando: str | list, preparar=None, tope: int | None = None,
@@ -1134,14 +1113,27 @@ def _candados_borrados(project: str, head: str, candados_ok: str | None = None) 
 
     La base la calcula esta función (tres puntos contra origin/main): lo que
     trae la sincronización no cuenta. Sin motivo y con borrados, rechaza.
+    El escaneo puro lo sirve `relay gate` (`candado.escanear`,
+    `candado.resumir`); la base y el diff siguen aquí.
     """
-    import gate.locks as candados
     motivo = (candados_ok or "").strip()
     main = git(project, "rev-parse", refmain.REF)
     base = git(project, "merge-base", main, _commit(project, head))
-    borrados = candados.removed_net(project, base, _commit(project, head))
+    try:
+        diff = git(project, "diff", "--unified=3", base, _commit(project, head), "--")
+    except Exception:
+        diff = ""
+    pruebas = _contrato.pruebas_en_diff(diff, project)
+    hallados = (_llamar({"op": "candado.escanear", "diff": diff,
+                         "referencia": _commit(project, head),
+                         "pruebas": pruebas})["hallados"] if pruebas else [])
+    borrados = [(h["referencia"], h["ruta"], h["linea"]) for h in hallados]
     if borrados and not motivo:
-        raise ValueError(f"candados: el PR borra {candados.summary(borrados)} sin justificación. "
+        texto = _llamar({"op": "candado.resumir",
+                         "hallados": [{"referencia": ref, "ruta": ruta, "linea": linea}
+                                      for ref, ruta, linea in borrados],
+                         "archivos": 3})["texto"]
+        raise ValueError(f"candados: el PR borra {texto} sin justificación. "
                          'Si la baja es intencional (refactor, limpieza, cambio de comportamiento), '
                          'repite con --candados-ok "<motivo>" y el motivo queda en el recibo')
     return motivo or None

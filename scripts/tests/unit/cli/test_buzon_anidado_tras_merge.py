@@ -18,6 +18,7 @@ from unittest import mock
 import core.consumer as consumidor  # noqa: E402
 import wakeup.wake as despertar  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
+import gate.boundary as frontera  # noqa: E402 (RUST-41 R6: cupo/carril por el binario; aquí se dobla el seam)
 import core.config as gestion  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import worktree.engine as motor  # noqa: E402
@@ -80,7 +81,10 @@ class BuzonAnidadoTest(Base):
         self.assertFalse((anidado / ".consumidores").exists())
 
     def test_3_encolar_merge_guarda_raiz_absoluta(self):
-        with mock.patch.object(gate_cola, "_despertar", lambda g: None), \
+        # `encolar` no arranca drenador en el unitario (`despertar` es el
+        # nombre que usa `encolar`; `_despertar`, el alias vecino).
+        with mock.patch.object(gate_cola, "despertar", lambda g: None), \
+             mock.patch.object(gate_cola, "_despertar", lambda g: None), \
              mock.patch("worktree.merge_precheck.prechequear", return_value=None):
             salida = aprobaciones.encolar_merge(
                 {"id": "X", "gestion": str(self.G), "project": str(self.G),
@@ -91,6 +95,12 @@ class BuzonAnidadoTest(Base):
         self.assertEqual(fila["root"], self.raiz)
 
     def test_4_pedido_viejo_relativo_se_resuelve_contra_la_gestion(self):
+        # RUST-41 R6: `drenar` sirve el cupo por `relay gate`; este candado
+        # prueba la resolución del root, no la regla (Rust `carril.rs`).
+        def _primero(pedidos, conc, carril, clave=None):
+            ordenados = sorted((p for p in pedidos if p.get("estado") == "encolado"),
+                               key=clave or (lambda p: p.get("seq", 0)))
+            return ordenados[0] if ordenados else None
         for cwd in (self.G / ".sesiones", self.buzon):
             with self.subTest(cwd=str(cwd)):
                 cwd.mkdir(parents=True, exist_ok=True)
@@ -102,6 +112,8 @@ class BuzonAnidadoTest(Base):
                     with mock.patch("sweep.sweep.muestrear", return_value=None), \
                          mock.patch("gate.drain.relevar", return_value=False), \
                          mock.patch.object(gate_cola, "_reintentar", return_value=None), \
+                         mock.patch.object(frontera, "cupo_carril", return_value=1), \
+                         mock.patch.object(frontera, "reclamo_carril", side_effect=_primero), \
                          mock.patch.object(gate_cola, "_correr_hijo",
                                            return_value=("verde", "ok")), \
                          mock.patch.object(gate_cola, "_avisar",

@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from gate import runner as dw_gate  # noqa: E402
-from gate import failures as fallos  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
@@ -61,7 +61,7 @@ class RojoIncrementalMudoTest(unittest.TestCase):
 
     def politica(self, xml):
         (self.scratch / "reports" / "junit.xml").write_text(xml, encoding="utf-8")
-        return fallos._leer_junit(str(self.scratch), "reports/junit.xml", str(self.proyecto))
+        return frontera._leer_junit(str(self.scratch), "reports/junit.xml", str(self.proyecto))
 
     def _git(self, proyecto, *args):
         a = list(args)
@@ -159,7 +159,7 @@ class RojoIncrementalMudoTest(unittest.TestCase):
         intercalada = ("Ran 429 tests in 1.000s\n\nFAILED (failures=3)\n"
                        "Ran 2079 tests in 300.0s\n\nOK\n")
         resumen, _ = self.politica(junit(rojo=False))
-        self.assertEqual(fallos.conteo(resumen), CONTEO_VERDE)
+        self.assertEqual(frontera.conteo(resumen), CONTEO_VERDE)
         self._correr(intercalada, 0, incremental=False, xml=junit(rojo=False))
         fila = self.filas[-1]
         self.assertEqual(fila["tests"], CONTEO_VERDE)

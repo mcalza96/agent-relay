@@ -21,7 +21,7 @@ from unittest.mock import patch
 from worktree import approvals as aprobaciones  # noqa: E402
 from worktree import close as dw_cierre  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
-from integracion import salta_en_rapido  # noqa: E402
+from integracion import integracion, salta_en_rapido  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import worktree_fixture  # noqa: E402
@@ -55,7 +55,8 @@ class Base(unittest.TestCase):
              "base": "0" * 40, "gestion": str(self.gestion),
              "directory": self.directorio, "session": "ses-mar", "pm": "PM-x"}) + "\n",
             encoding="utf-8")
-        for parche in (patch.object(gate_cola, "_despertar", lambda g: None),
+        for parche in (patch.object(gate_cola, "despertar", lambda g: None),
+                       patch.object(gate_cola, "_despertar", lambda g: None),
                        patch.object(gate_cola, "_correr_hijo",
                                     side_effect=lambda g, p: gate_cola._ejecutar(p))):
             parche.start()
@@ -147,6 +148,8 @@ class CandadosOkAprobarTest(Base):
                          "bateo autorizado por el dueño")
 
 
+@integracion
+@worktree_fixture.lento('el worker drena por el binario real, con subproceso de verdad')
 class AprobarSubprocesoTest(Base):
     def _cierra_en_worker(self):
         """Doble de `dw_cierre.mergear`: código fresco y cierre del recibo."""

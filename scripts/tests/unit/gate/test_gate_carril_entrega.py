@@ -25,57 +25,11 @@ from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
 
-def _lanes(test):
-    try:
-        from gate import lanes
-    except ImportError:
-        test.fail("scripts/gate/lanes.py no existe")
-    return lanes
-
-
 def _efectiva(test):
     try:
         return umbrales.gate_carril_entrega_efectiva
     except AttributeError:
         test.fail("umbrales.gate_carril_entrega_efectiva no existe")
-
-
-def _pedido(id_, tipo, estado, seq):
-    return {"id": id_, "tipo": tipo, "estado": estado, "seq": seq}
-
-
-@lento('puente gate al binario real: cada op corre el relay de verdad')
-@integracion
-class ReglaCuposTest(unittest.TestCase):
-    def test_criterio1_entrega_entra_con_merge_y_segundo_merge_no(self):
-        lanes = _lanes(self)
-        pedidos = [_pedido("M1", "merge", "corriendo", 1),
-                   _pedido("E1", "entrega", "encolado", 2),
-                   _pedido("M2", "merge", "encolado", 3)]
-        self.assertEqual(lanes.reclamable(pedidos, concurrencia=1, carril=1)["id"], "E1")
-        pedidos[1]["estado"] = "corriendo"  # el carril ya está ocupado
-        self.assertIsNone(lanes.reclamable(pedidos, concurrencia=1, carril=1))
-
-    def test_criterio2_carril_cero_es_identico_a_hoy(self):
-        lanes = _lanes(self)
-        pedidos = [_pedido("M1", "merge", "corriendo", 1),
-                   _pedido("E1", "entrega", "encolado", 2)]
-        self.assertIsNone(lanes.reclamable(pedidos, concurrencia=1, carril=0))
-        solos = [_pedido("E1", "entrega", "corriendo", 1),
-                 _pedido("E2", "entrega", "encolado", 2)]
-        self.assertIsNone(lanes.reclamable(solos, concurrencia=1, carril=0))
-        self.assertEqual(lanes.reclamable(solos, concurrencia=2, carril=0)["id"], "E2")
-
-    def test_criterio3_sin_merges_dos_entregas_usan_dos_cupos(self):
-        lanes = _lanes(self)
-        pedidos = [_pedido("E1", "entrega", "encolado", 1),
-                   _pedido("E2", "entrega", "encolado", 2),
-                   _pedido("E3", "entrega", "encolado", 3)]
-        self.assertEqual(lanes.reclamable(pedidos, concurrencia=2, carril=1)["id"], "E1")
-        pedidos[0]["estado"] = "corriendo"
-        self.assertEqual(lanes.reclamable(pedidos, concurrencia=2, carril=1)["id"], "E2")
-        pedidos[1]["estado"] = "corriendo"
-        self.assertIsNone(lanes.reclamable(pedidos, concurrencia=2, carril=1))
 
 
 @lento('puente gate al binario real: cada op corre el relay de verdad')
@@ -101,7 +55,6 @@ class DrenadorCarrilTest(unittest.TestCase):
             self.addCleanup(parche.stop)
 
     def test_criterio1_drenador_correa_entrega_mientras_merge_esta_adentro(self):
-        _lanes(self)  # en main: self.fail con aserción, no ImportError
         merge = gate_cola.encolar(self.project, sha="a" * 40, tipo="merge", pr=1)
         entrega = gate_cola.encolar(self.project, sha="b" * 40, tipo="entrega")
         dentro, vistos = threading.Event(), []

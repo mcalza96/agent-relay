@@ -25,6 +25,7 @@ from unittest import mock
 
 
 import gate.queue as gate_cola  # noqa: E402
+import gate.boundary as frontera  # noqa: E402 (RUST-41 R6: cupo/carril por el binario; aquí se dobla el seam)
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
@@ -52,14 +53,34 @@ class BaseVivo(unittest.TestCase):
         self.addCleanup(self._freno.stop)
         # La suite corre en un hijo: el doble de `_ejecutar` se cuelga del seam
         # del lanzador, y `encolar` no arranca un drenador en segundo plano.
+        # `despertar` es el nombre que usa `encolar` (RUST-41 R6: `_despertar`
+        # es solo el alias vecino); se parchan los dos para que el `ps` de
+        # `harness.sesion_actual` no fugue un proceso real en el unitario.
         self._hijo = mock.patch.object(
             gate_cola, "_correr_hijo",
             side_effect=lambda g, p: gate_cola._ejecutar(p))
         self._hijo.start()
         self.addCleanup(self._hijo.stop)
-        self._despierta = mock.patch.object(gate_cola, "_despertar", lambda g: None)
+        self._despierta = mock.patch.object(gate_cola, "despertar", lambda g: None)
         self._despierta.start()
         self.addCleanup(self._despierta.stop)
+        self._despierta2 = mock.patch.object(gate_cola, "_despertar", lambda p: None)
+        self._despierta2.start()
+        self.addCleanup(self._despierta2.stop)
+        # RUST-41 R6: `_reclamar`/`drenar` sirven el cupo por `relay gate`.
+        # Estos candados prueban el drenaje en este proceso, no la regla de
+        # cupos (cubierta en Rust `carril.rs` + `PrioridadTest` de integración):
+        # el seam se dobla con el primero encolado, sin procesos.
+        def _primero(pedidos, conc, carril, clave=None):
+            ordenados = sorted((p for p in pedidos if p.get("estado") == "encolado"),
+                               key=clave or (lambda p: p.get("seq", 0)))
+            return ordenados[0] if ordenados else None
+        self._cupo = mock.patch.object(frontera, "cupo_carril", return_value=1)
+        self._cupo.start()
+        self.addCleanup(self._cupo.stop)
+        self._carril = mock.patch.object(frontera, "reclamo_carril", side_effect=_primero)
+        self._carril.start()
+        self.addCleanup(self._carril.stop)
 
     def _encolo(self, sha, **kw):
         kw.setdefault("tipo", "entrega")

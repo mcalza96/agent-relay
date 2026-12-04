@@ -17,7 +17,7 @@ from unittest.mock import patch
 HERE = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 
 import gate.boundary as frontera  # noqa: E402
-from gate import failures as fallos  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
@@ -56,12 +56,12 @@ class TiemposJUnitTest(unittest.TestCase):
         """Una corrida del gate: escribe el JUnit y lo lee el lector único."""
         (self.scratch / "reports" / "junit.xml").write_text(
             junit(segundos, nombre, archivo), encoding="utf-8")
-        return fallos._leer_junit(str(self.scratch), "reports/junit.xml",
+        return frontera._leer_junit(str(self.scratch), "reports/junit.xml",
                                   str(self.proyecto))
 
     def historial(self):
         ruta = self.gestion / ".sesiones" / frontera.DURACIONES
-        return fallos.tiempos(str(ruta))
+        return frontera.tiempos(str(ruta))
 
     def test_lector_unico_da_tiempos_por_test_y_archivo(self):
         self.corrida(0.012)
@@ -73,7 +73,7 @@ class TiemposJUnitTest(unittest.TestCase):
         ruta = self.base / "duraciones.jsonl"
         ruta.write_text("", encoding="utf-8")
         esperado = {"a.test.ts::uno": [8.0, 10.0, 12.0, 14.0, 30.0]}
-        with patch.object(fallos, "tiempos", return_value=esperado) as lector:
+        with patch.object(frontera, "tiempos", return_value=esperado) as lector:
             historial = frontera.historial_duraciones(ruta)
         lector.assert_called_once_with(str(ruta))
         self.assertEqual(historial, esperado)

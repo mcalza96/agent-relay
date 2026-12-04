@@ -16,8 +16,8 @@ from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parents[2]
 SCRIPTS = HERE.parent
-from gate import failures as fallos  # noqa: E402
 from gate import runner as dw_gate  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
 from worktree import evidence as evidencia  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
 import observe.pulse as pulso  # noqa: E402
@@ -85,7 +85,7 @@ class NoRepiteTest(unittest.TestCase):
         return fila
 
     def politica(self):
-        return fallos._leer_junit(str(self.scratch), "resultados.xml", str(self.proyecto))
+        return frontera._leer_junit(str(self.scratch), "resultados.xml", str(self.proyecto))
 
     def _git(self, project, *args):
         if args[:1] == ("rev-parse",):

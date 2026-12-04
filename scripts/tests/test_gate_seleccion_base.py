@@ -1,6 +1,7 @@
 """GATE-SELECCION-BASE: la selección de entrega compara contra merge-base(main, head).
 
-Dobles en memoria para git, suite, caché y adapter: sin suites ni procesos reales.
+Dobles en memoria para git, suite, caché y adapter: sin suites ni git real.
+El JUnit del temporal lo parsea el binario real (`relay gate`): integración.
 El head integró un main que traía cambios de núcleo; la base del pedido es la
 ref del lanzamiento. Con la regla, solo se selecciona el módulo del pedido.
 """
@@ -9,6 +10,9 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import patch
+
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 BASE_PEDIDO = "refs/remotes/origin/main"  # lo que el pedido guarda al lanzarse
 MAIN_INTEGRADO = "1" * 40                 # main ya integrado en el head
@@ -49,12 +53,15 @@ class Adaptador:
                       if c.startswith(dirdesc.rstrip("/") + "/")), None
 
 
+@integracion
+@lento('el JUnit del temporal lo parsea el binario real')
 class SeleccionBaseTest(unittest.TestCase):
     def setUp(self):
         _rutas()
-        from gate import failures as fallos
         from gate import runner as gate
-        self.gate, self.fallos = gate, fallos
+        import gate.boundary as frontera
+        self.gate = gate
+        self.frontera = frontera
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         raiz = Path(self.temp.name)
@@ -87,7 +94,7 @@ class SeleccionBaseTest(unittest.TestCase):
         destino = Path(proyecto) / "reports"
         destino.mkdir(parents=True, exist_ok=True)
         (destino / "junit.xml").write_text(_junit(), encoding="utf-8")
-        resumen, avisos = self.fallos._leer_junit_xml(str(destino / "junit.xml"))
+        resumen, avisos = self.frontera._leer_junit_xml(str(destino / "junit.xml"))
         return 0, "", (resumen, avisos)
 
     def test_head_que_integra_main_selecciona_solo_el_modulo_del_pedido(self):
@@ -116,7 +123,9 @@ class BaseSinMainLocalTest(unittest.TestCase):
     def setUp(self):
         _rutas()
         from gate import runner as gate
+        import gate.boundary as frontera
         self.gate = gate
+        self.frontera = frontera
 
     def _env_con(self, git):
         with patch.object(self.gate, "git", side_effect=git):

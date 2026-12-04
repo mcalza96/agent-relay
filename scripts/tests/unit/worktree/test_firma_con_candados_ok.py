@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import gate.locks as candados  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
 from worktree import approvals as aprobaciones  # noqa: E402
 from worktree import register as dw_registro  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
@@ -88,7 +88,9 @@ class Base(unittest.TestCase):
         with contextlib.ExitStack() as pila:
             for parche in self._dobles_gate():
                 pila.enter_context(parche)
-            pila.enter_context(patch.object(candados, "removed_net", return_value=borrados))
+            pila.enter_context(patch.object(frontera, "borrados_de_pr", return_value=borrados))
+            pila.enter_context(patch.object(frontera, "_resumen",
+                                            return_value="1 assert borrado en test_x.py"))
             return dw_registro.register_pr(str(self.root), PID, PR, HEAD)
 
 
@@ -105,7 +107,7 @@ class AvisoConCandadosTest(Base):
         firmas = [t for c, t, _ in self.enviados if c == "firma"]
         tecnicos = [(t, kw) for c, t, kw in self.enviados if c == "tecnico"]
         self.assertTrue(firmas)
-        self.assertIn(candados.summary([BORRADO]), firmas[0])
+        self.assertIn("1 assert borrado", firmas[0])
         self.assertIn(f"aprobar --pr {PR} --sha {HEAD} --candados-ok", firmas[0])
         self.assertEqual(len(tecnicos), 1)
         self.assertIn("[encargo]", tecnicos[0][0])
@@ -143,7 +145,9 @@ class AvisoConCandadosTest(Base):
         with contextlib.ExitStack() as pila:
             for parche in self._dobles_gate():
                 pila.enter_context(parche)
-            pila.enter_context(patch.object(candados, "removed_net", return_value=[BORRADO]))
+            pila.enter_context(patch.object(frontera, "borrados_de_pr", return_value=[BORRADO]))
+            pila.enter_context(patch.object(frontera, "_resumen",
+                                            return_value="1 assert borrado en test_x.py"))
             pila.enter_context(patch.object(ruteo, "enviar", side_effect=enviar))
             dw_registro.register_pr(str(self.root), PID, PR, HEAD, candados_ok=MOTIVO)
         self.assertFalse([c for c, _, _ in self.enviados if c == "tecnico"])

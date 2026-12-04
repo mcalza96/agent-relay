@@ -3,7 +3,7 @@
 Candados (dobles, sin suite real):
 - G-414: principal de 2225 tests con canarios anidados en la salida → rojo
   legible, con el conteo del JUnit y la salida completa en el log.
-- un rojo real con fallos propios conserva su conteo y nombra solo sus fallos.
+- un rojo real con fallos propios conserva su conteo y nombra solo sus dw_gate.
 - dos suites empatadas en N con resumen distinto → se cuentan sus casos
   (VEREDICTO-UN-JUEZ: no hay ambigüedad en el JUnit).
 """
@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from gate import runner as dw_gate  # noqa: E402
-from gate import failures as fallos  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
@@ -62,7 +62,7 @@ class ConteoCanariosTest(unittest.TestCase):
 
     def conjunto(self, xml, nombre="junit.xml"):
         (self.scratch / "reports" / nombre).write_text(xml, encoding="utf-8")
-        return fallos._leer_junit(str(self.scratch), f"reports/{nombre}", str(self.proyecto))
+        return frontera._leer_junit(str(self.scratch), f"reports/{nombre}", str(self.proyecto))
 
     def junit(self, tests, fallidos=0, saltados=0, nombres=()):
         casos = "".join(f'<testcase classname="suite" name="{n}" time="0.1">'

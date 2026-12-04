@@ -24,8 +24,53 @@ import json
 import os
 from pathlib import Path
 
-from gate.failures import fila_para_libro
 from worktree.state import _proyectos_del_buzon, git
+import core.thresholds as umbrales
+
+
+# LIBRO-GATE-INDEXADO: un solo tope (el K del ticket) para los avisos de tiempo de la fila.
+LIBRO_AVISOS_TIEMPO = umbrales.libro_gate_avisos_k
+
+
+def para_libro(avisos: list | None) -> list | None:
+    """Avisos tal como van a la fila de `gates.jsonl` (LIBRO-SIN-AVISOS-GLOBALES).
+
+    Los avisos de tiempo de `frontera` juzgan el historial global, no la
+    corrida: cada fila copiaba la misma lista de ~530 tests (108 de 111 MB
+    del libro). La fila guarda los primeros y un resumen; el detalle vive en
+    el JSONL de duraciones y `frontera.avisos_tiempo` lo recalcula.
+    """
+    if not avisos:
+        return avisos
+    tiempo = [a for a in avisos if isinstance(a, str) and " ms en " in a and ": mediana " in a]
+    if len(tiempo) <= LIBRO_AVISOS_TIEMPO:
+        return avisos
+    resto = [a for a in avisos if a not in tiempo]
+    return resto + tiempo[:LIBRO_AVISOS_TIEMPO] + [
+        f"{len(tiempo) - LIBRO_AVISOS_TIEMPO} avisos de tiempo más ({len(tiempo)} en total; "
+        "detalle en frontera.avisos_tiempo)"]
+
+
+TOPE_FILA_BYTES = 64 * 1024
+
+
+def fila_para_libro(fila: dict) -> dict:
+    """La fila tal como se escribe en `gates.jsonl`: única puerta de tamaño del libro.
+
+    LIBRO-SIN-AVISOS-GLOBALES + LIBRO-GATE-INDEXADO. Del libro solo se leen
+    conteos y `fallos`; el detalle completo vive en el log del gate. Sin mutar la fila del llamador:
+    - `avisos`: acotados por `para_libro`; `avisos_n` guarda la cantidad real.
+    - `junit`: sin las listas (`nombres` duplica `fallos`; `errores_mensajes`,
+      `lentos`, etc. se descartan); quedan los contadores.
+    """
+    out = dict(fila)
+    if isinstance(out.get("avisos"), list):
+        out["avisos_n"] = len(out["avisos"])
+        out["avisos"] = para_libro(out["avisos"])
+    junit = out.get("junit")
+    if isinstance(junit, dict) and any(isinstance(v, list) for v in junit.values()):
+        out["junit"] = {k: v for k, v in junit.items() if not isinstance(v, list)}
+    return out
 
 
 def _origen_registrado(project: str, gestion_dir: str, *, git=None) -> tuple:
@@ -100,7 +145,6 @@ def _registrar_gate(project: str, fila: dict) -> None:
             return
         base = os.path.join(gestion_dir, ".sesiones", _puerta.GATES)
         os.makedirs(os.path.dirname(base), exist_ok=True)
-        from gate.failures import TOPE_FILA_BYTES
         liviana = fila_para_libro(fila)
         linea = json.dumps(liviana, ensure_ascii=False)
         if len(linea.encode("utf-8")) > TOPE_FILA_BYTES:

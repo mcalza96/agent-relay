@@ -31,6 +31,8 @@ for _ruta in (str(RAIZ), str(RAIZ / "scripts"), str(Path(__file__).resolve().par
 import python_parallel as nucleo  # noqa: E402
 from gate import runner as dw_gate  # noqa: E402
 from config_fixture import config_local  # noqa: E402
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 LINEAS = [
     "[paralelo] worker 0: 25.124 s, suma de duraciones 4.293 s, 1 trabajos",
@@ -97,8 +99,13 @@ class RegistroPerfilTest(unittest.TestCase):
                             for linea in lineas), SALIDA)
 
 
+@integracion
+@lento('`gate()` cuenta el JUnit por el binario real')
 class GateConPerfilTest(unittest.TestCase):
-    """El gate deja el perfil en la fila que `_registrar_gate` recibe."""
+    """El gate deja el perfil en la fila que `_registrar_gate` recibe.
+
+    Integración: `gate()` cuenta el JUnit por el binario real (`relay gate`).
+    """
 
     def setUp(self):
         temporal = tempfile.TemporaryDirectory(prefix="suite-perfil-")
@@ -110,8 +117,11 @@ class GateConPerfilTest(unittest.TestCase):
             'gate = "python3 adapters/gate/python_unittest.py correr --junit reports/junit.xml"\n'
             'junit = "reports/junit.xml"\n', encoding="utf-8")
         self.filas = []
-        resumen = {"tests": 2, "fallidos": 0, "errores": 0, "saltados": 0,
-                   "flaky": [], "nombres": [], "lentos": []}
+        # Forma real de `junit.leer` del binario (`crates/relay-gate/src/junit.rs::Summary`):
+        # `flaky` es conteo, no lista; `fallos` existe junto a `fallidos`.
+        resumen = {"tests": 2, "fallos": 0, "fallidos": 0, "errores": 0, "saltados": 0,
+                   "nombres": [], "conocidos": [], "errores_mensajes": [],
+                   "flaky": 0, "lentos": []}
         self.parches = (
             patch.object(dw_gate, "git", side_effect=lambda p, *a: "ARBOL" if a and str(a[-1]).endswith("^{tree}") else "COMUN"),
             patch.object(dw_gate, "_commit", return_value="TIP"),

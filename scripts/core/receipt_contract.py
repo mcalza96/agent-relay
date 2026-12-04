@@ -340,6 +340,22 @@ def es_test(proyecto, ruta):
                for g in tests_glob(proyecto).split(",") if g.strip())
 
 
+def pruebas_en_diff(diff: str, proyecto) -> list:
+    """Rutas del diff que el contrato trata como tests (ROJO-POR-CONTRATO).
+
+    Chokepoint único para el escaneo de candados (RUST-41 R6): los cuatro
+    llamadores del binario (`batch`, `prefirma`, `watch`, `register` vía
+    `runner`) filtran con esto antes de `candado.escanear`.
+    """
+    rutas = []
+    for linea in diff.splitlines():
+        if linea.startswith("diff --git "):
+            ruta = linea.split(" a/", 1)[-1].split(" b/", 1)[0]
+            if ruta not in rutas and es_test(proyecto, ruta):
+                rutas.append(ruta)
+    return rutas
+
+
 # REGLAS-COMO-TESTS / TOPES-POR-COHESION: registro único de las reglas. Cada
 # `[[regla]]` lleva por qué y arreglo; el rechazo y la receta salen de aquí,
 # nunca de un dict en el núcleo. Sin id registrado falla cerrado.

@@ -108,8 +108,14 @@ def archivos_tocados(project: str, base: str, sha: str, *, git=None) -> list[str
 
 def borra_asserts(project: str, base: str, sha: str) -> bool:
     """El diff neto quita una aserción de un test (candados los juzga el PO)."""
-    import gate.locks as candados
-    return bool(candados.removed_net(project, base, sha))
+    import subprocess
+    try:
+        diff = subprocess.run(["git", "-C", project, "diff", "--unified=3", base, sha, "--"],
+                              capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    import gate.boundary as frontera
+    return bool(frontera.hallados_en_diff(diff, sha, project))
 
 
 def toca_compartido(project: str, archivos) -> bool:

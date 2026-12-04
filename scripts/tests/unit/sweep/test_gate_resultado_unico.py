@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from gate import runner as dw_gate  # noqa: E402
-from gate import failures as fallos  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
@@ -61,7 +61,7 @@ class ResultadoUnicoTest(unittest.TestCase):
 
     def conjunto(self, nombre, xml):
         (self.scratch / "reports" / f"{nombre}.xml").write_text(xml, encoding="utf-8")
-        return fallos._leer_junit(str(self.scratch), f"reports/{nombre}.xml", str(self.proyecto))
+        return frontera._leer_junit(str(self.scratch), f"reports/{nombre}.xml", str(self.proyecto))
 
     def _git(self, *args):
         if any(str(a).endswith("^{tree}") for a in args):
@@ -101,7 +101,7 @@ class ResultadoUnicoTest(unittest.TestCase):
 
     def test_junit_invalido_no_se_cuenta_como_verde(self):
         (self.scratch / "reports" / "malo.xml").write_text("<no-xml", encoding="utf-8")
-        resumen, avisos = fallos._leer_junit(str(self.scratch), "reports/malo.xml",
+        resumen, avisos = frontera._leer_junit(str(self.scratch), "reports/malo.xml",
                                              str(self.proyecto))
         self.assertIsNone(resumen)
         self._corre(0, (resumen, avisos))
@@ -139,7 +139,7 @@ class ResultadoUnicoTest(unittest.TestCase):
     def test_junit_sobre_el_tope_no_aporta_tiempos(self):
         grande = ('<testsuite tests="1" failures="0" errors="0" skipped="0">'
                   '<testcase classname="a" name="lento" time="0.1">'
-                  '<system-out>' + "x" * (fallos.JUNIT_TOPE_BYTES + 1) +
+                  '<system-out>' + "x" * (20 * 1024 * 1024 + 1) +  # relay-gate TOP_BYTES
                   '</system-out></testcase></testsuite>')
         jsonl = self.gestion / ".sesiones" / "duraciones.jsonl"
         antes = jsonl.read_text(encoding="utf-8") if jsonl.exists() else ""
@@ -155,14 +155,14 @@ class ResultadoUnicoTest(unittest.TestCase):
         # es una sola llamada `junit.leer` por corrida (el doble unitario
         # la proyecta sin proceso; integración usa el binario real).
         llamadas = []
-        real = fallos._llamar
+        real = frontera._puerta
 
         def contando(carga):
             if carga.get("op") == "junit.leer":
                 llamadas.append(carga.get("ruta"))
             return real(carga)
 
-        with patch.object(fallos, "_llamar", side_effect=contando):
+        with patch.object(frontera, "_puerta", side_effect=contando):
             resumen, _ = self.conjunto("uno", VERDE)
         self.assertEqual(resumen["tests"], 3)
         self.assertEqual(len(llamadas), 1, llamadas)
