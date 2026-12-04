@@ -219,6 +219,11 @@ class CandadosTest(Base):
 
         def falso_llamar(subcomando, payload):
             llamadas.append(payload)
+            if subcomando == "notice":
+                # RUST-31: `store.send` clasifica por `relay notice`; el doble
+                # común proyecta la decisión sin procesos (protocolo-tests).
+                from tests.puente_doble import proyectar
+                return proyectar(subcomando, payload, None)
             if payload.get("accion") == "send":
                 return {"id": "M-1"}
             if payload.get("accion") == "ack":

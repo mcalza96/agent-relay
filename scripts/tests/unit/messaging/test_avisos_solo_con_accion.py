@@ -26,10 +26,8 @@ from core import records
 from messaging import resuelto, store, to_owner
 import board.pending as pendientes
 
-try:
-    from messaging import in_progress  # módulo nuevo del ticket
-except ImportError:  # base sin el ticket: los tests lo reportan por aserción
-    in_progress = None
+# RUST-31: `messaging.in_progress` se borró; su única consulta vive en
+# `messaging.resuelto.hecho_en_curso` (clave y evidencia en `relay notice`).
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
 HOY = datetime.datetime(2026, 12, 1, 12, 0, tzinfo=TZ)
@@ -207,8 +205,9 @@ class OportunidadesDestino(Base):
 
 class HechoEnCurso(Base):
     def modulo_en_curso(self):
-        self.assertIsNotNone(in_progress, "falta messaging/in_progress.py")
-        return in_progress
+        self.assertTrue(hasattr(resuelto, "hecho_en_curso"),
+                        "falta resuelto.hecho_en_curso (RUST-31)")
+        return resuelto
 
     def test_in_progress_encargo_blocks_reminder(self):
         modulo = self.modulo_en_curso()

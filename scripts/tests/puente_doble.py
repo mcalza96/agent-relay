@@ -18,9 +18,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import unicodedata
 
 
-SUBCOMANDOS = frozenset({"request transition", "inbox send", "inbox ack"})
+SUBCOMANDOS = frozenset({"request transition", "inbox send", "inbox ack", "notice"})
 
 
 def proyectar(subcomando: str, carga: dict, binario) -> dict:
@@ -32,6 +34,8 @@ def proyectar(subcomando: str, carga: dict, binario) -> dict:
     """
     if subcomando not in SUBCOMANDOS:
         raise RuntimeError(f"{subcomando} has no unit double: mark the test @integracion")
+    if subcomando == "notice":
+        return _notice(carga)
     if binario is None:
         raise RuntimeError("sin binario relay: corre `cargo build --release` (RUST-00)")
     if subcomando == "inbox send":
@@ -107,3 +111,525 @@ def _inbox_ack(carga: dict) -> dict:
         return "\n".join(salida) + "\n", faltan
 
     return {"faltan": store._locked_update(ruta, cambio)}
+
+
+# RUST-31 (PUENTE-DOBLE-NOTICE): pure projection of `relay notice` for unit
+# tests. Mirrors `relay-avisos` op by op (same wire names, same fail-closed
+# answers); the real binary stays the source of truth and the `@integracion`
+# test pins it. Anything that reads the disk or network lives in the Python
+# bridges, never here: this only decides over the given payload.
+_TABLA = (
+    ("firma", "firma", "buzon-despierta"),
+    ("autorizacion", "tecnica", "buzon-despierta"),
+    ("decision", "po", "buzon-despierta"),
+    ("al-dueno", "al-dueno", "buzon-despierta"),
+    ("tecnico", "pm", "buzon-despierta"),
+    ("resultado", "pm", "buzon-silencioso"),
+    ("estado", "po", "consultable"),
+    ("bloqueo", "po", "buzon-despierta"),
+)
+_FILAS = {clase: (rol, modo) for clase, rol, modo in _TABLA}
+_TIPOS = ("sin-rojo", "candados-ok", "files", "tope")
+
+_BASE_LATINA = {
+    "á": "a", "à": "a", "â": "a", "ä": "a", "ã": "a", "å": "a",
+    "ā": "a", "ă": "a", "ą": "a", "Á": "A", "À": "A", "Â": "A",
+    "Ä": "A", "Ã": "A", "Å": "A", "Ā": "A", "Ă": "A", "Ą": "A",
+    "é": "e", "è": "e", "ê": "e", "ë": "e", "ē": "e", "ĕ": "e",
+    "ė": "e", "ę": "e", "ě": "e", "É": "E", "È": "E", "Ê": "E",
+    "Ë": "E", "Ē": "E", "Ĕ": "E", "Ė": "E", "Ę": "E", "Ě": "E",
+    "í": "i", "ì": "i", "î": "i", "ï": "i", "ĩ": "i", "ī": "i",
+    "ĭ": "i", "į": "i", "ı": "i", "Í": "I", "Ì": "I", "Î": "I",
+    "Ï": "I", "Ĩ": "I", "Ī": "I", "Ĭ": "I", "Į": "I", "İ": "I",
+    "ó": "o", "ò": "o", "ô": "o", "ö": "o", "õ": "o", "ø": "o",
+    "ō": "o", "ŏ": "o", "ő": "o", "Ó": "O", "Ò": "O", "Ô": "O",
+    "Ö": "O", "Õ": "O", "Ø": "O", "Ō": "O", "Ŏ": "O", "Ő": "O",
+    "ú": "u", "ù": "u", "û": "u", "ü": "u", "ũ": "u", "ū": "u",
+    "ŭ": "u", "ů": "u", "ű": "u", "ų": "u", "Ú": "U", "Ù": "U",
+    "Û": "U", "Ü": "U", "Ũ": "U", "Ū": "U", "Ŭ": "U", "Ů": "U",
+    "Ű": "U", "Ų": "U", "ñ": "n", "Ñ": "N", "ý": "y", "ÿ": "y",
+    "Ý": "Y", "Ÿ": "Y", "ç": "c", "ć": "c", "ĉ": "c", "ċ": "c",
+    "č": "c", "Ç": "C", "Ć": "C", "Ĉ": "C", "Ċ": "C", "Č": "C",
+    "ß": "ss", "æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE",
+}
+
+
+def _plain(nombre: str) -> str:
+    fuera = []
+    for c in nombre or "":
+        if "\u0300" <= c <= "\u036f":
+            continue
+        if c in _BASE_LATINA:
+            fuera.append(_BASE_LATINA[c])
+            continue
+        descompuesto = unicodedata.normalize("NFD", c)
+        base = "".join(x for x in descompuesto
+                       if not unicodedata.combining(x) and ord(x) < 128)
+        fuera.append(base if base else c)
+    return "".join(fuera)
+
+
+def _find_clave(hay: str, clave: str):
+    if clave == "PM=":
+        return hay.find("PM=")
+    return hay.lower().find(clave.lower())
+
+
+def _parse_marca(texto: str):
+    lower = (texto or "").lower()
+    inicio = lower.find("autorizacion tipo=")
+    if inicio < 0:
+        return None
+    resto = texto[inicio + len("autorizacion tipo="):]
+    valores = {}
+    actual = resto
+    for clave in ("tipo=", "ticket=", "head=", "PM=", "motivo="):
+        if clave == "tipo=":
+            valor = actual
+        else:
+            pos = _find_clave(actual, clave)
+            if pos is None or pos < 0:
+                return None
+            valor = actual[pos + len(clave):]
+        siguientes = [_find_clave(valor, c) for c in
+                      ("tipo=", "ticket=", "head=", "PM=", "motivo=") if c != clave]
+        siguientes = [p for p in siguientes if p is not None and p >= 0]
+        fin = min(siguientes) if siguientes else len(valor)
+        valores[clave] = valor[:fin].strip()
+        if clave != "motivo=":
+            actual = valor[fin:]
+    if valores["tipo="] not in _TIPOS:
+        return None
+    return {"tipo": valores["tipo="], "ticket": valores["ticket="],
+            "head": valores["head="], "pm": valores["PM="],
+            "motivo": valores["motivo="]}
+
+
+def _rutas(motivo: str):
+    return [l.strip() for l in (motivo or "").splitlines()
+            if l.strip().startswith("/") and len(l.strip()) > 1]
+
+
+def _cita_mid(texto: str):
+    fuera, resto = [], texto or ""
+    while True:
+        pos = resto.find("M-")
+        if pos < 0:
+            return fuera
+        i = pos + 2
+        while i < len(resto) and resto[i].isdigit():
+            i += 1
+        digitos = resto[pos + 2:i]
+        if digitos:
+            fuera.append(f"M-{digitos}")
+        resto = resto[pos + 2 + max(len(digitos), 1):]
+
+
+def _cita_estado(filas, tipo, ticket, motivo, autorizados):
+    solicitadas = {}
+    for fila in filas:
+        buzon, mid, _remitente, texto = fila[0], fila[1], fila[2], fila[3]
+        marca = _parse_marca(texto)
+        if marca:
+            solicitadas[mid] = (buzon, marca["tipo"], marca["ticket"])
+    for mid in _cita_mid(motivo):
+        pedido = solicitadas.get(mid)
+        if pedido is None:
+            continue
+        buzon, tipo_citado, ticket_citado = pedido
+        if tipo_citado != tipo:
+            return "otro-tipo", mid
+        if ticket is not None and ticket_citado != ticket:
+            return "otro-ticket", mid
+        respondida = any(
+            not (b == buzon and i == mid) and remitente in autorizados
+            and mid in _cita_mid(texto2)
+            for b, i, remitente, texto2 in filas)
+        return ("ok" if respondida else "sin-respuesta"), mid
+    return "sin-cita", ""
+
+
+def _es_sha(valor: str) -> bool:
+    return 7 <= len(valor) <= 40 and all(c in "0123456789abcdefABCDEF" for c in valor)
+
+
+def _referencia(texto):
+    texto = texto or ""
+    if not texto:
+        return None
+    inicio = texto.find("[pr:")
+    if inicio >= 0:
+        resto = texto[inicio + 4:]
+        fin = resto.find("]")
+        if fin >= 0:
+            dentro = resto[:fin]
+            if "@" in dentro:
+                repo_num, sha = dentro.rsplit("@", 1)
+                sha = sha if _es_sha(sha) else None
+                if sha is None:
+                    repo_num, sha = dentro, None
+            else:
+                repo_num, sha = dentro, None
+            if "#" in repo_num:
+                repo, num = repo_num.rsplit("#", 1)
+                if repo and num.isdigit() and int(num) > 0:
+                    return {"pr": {"repo": repo, "num": int(num), "sha": sha}}
+    for i in range(len(texto)):
+        resto = texto[i:]
+        j = 0
+        while j < len(resto) and (resto[j].isalnum() or resto[j] in "_.-"):
+            j += 1
+        repo = resto[:j]
+        if not repo or not resto[j:].startswith("#"):
+            continue
+        k = j + 1
+        while k < len(resto) and resto[k].isdigit():
+            k += 1
+        num = resto[j + 1:k]
+        if num and int(num) > 0:
+            antes = texto[i - 1] if i > 0 else ""
+            if antes == "" or not (antes.isalnum() or antes in "_-"):
+                return {"pr": {"repo": repo, "num": int(num), "sha": None}}
+    for palabra in ("sha ", "head ", "commit "):
+        resto = texto
+        while True:
+            pos = resto.lower().find(palabra)
+            if pos < 0:
+                break
+            j = pos + len(palabra)
+            while j < len(resto) and resto[j] in "0123456789abcdefABCDEF":
+                j += 1
+            sha = resto[pos + len(palabra):j]
+            if _es_sha(sha):
+                return {"sha": sha}
+            resto = resto[max(pos + len(palabra), 1):]
+    i = 0
+    while True:
+        pos = texto.find("-", i)
+        if pos < 0:
+            return None
+        j = pos - 1
+        while j >= 0 and texto[j].isalnum():
+            j -= 1
+        izq = texto[j + 1:pos]
+        k = pos + 1
+        while k < len(texto) and texto[k].isdigit():
+            k += 1
+        der = texto[pos + 1:k]
+        if (len(izq) >= 2 and izq[0].isupper()
+                and all(c.isupper() or c.isdigit() for c in izq) and der):
+            return {"ticket": f"{izq}-{der}"}
+        i = pos + 1
+
+
+def _clave_curso(referencia):
+    if isinstance(referencia, dict) and "pr" in referencia and referencia["pr"]:
+        pr = referencia["pr"]
+        return {"repo": pr["repo"], "num": pr["num"], "sha": pr.get("sha")}
+    return None
+
+
+def _clave_json(referencia):
+    if isinstance(referencia, dict):
+        if referencia.get("pr"):
+            pr = referencia["pr"]
+            return f"pr:{pr['repo']}#{pr['num']}@{pr.get('sha') or ''}"
+        if referencia.get("sha"):
+            return f"sha:{referencia['sha']}"
+        if referencia.get("ticket"):
+            return f"ticket:{referencia['ticket']}"
+    return "nula"
+
+
+def _enmascarar(texto: str) -> str:
+    fuera, i = [], 0
+    while i < len(texto):
+        if texto[i:].startswith("```"):
+            fin = texto[i + 3:].find("```")
+            if fin < 0:
+                fuera.append(" ")
+                break
+            fuera.append(" ")
+            i += 3 + fin + 3
+            continue
+        resto = texto[i:]
+        cierre = None
+        if resto.startswith("`"):
+            cierre = "`"
+        elif resto.startswith('"'):
+            cierre = '"'
+        elif resto.startswith("'"):
+            cierre = "'"
+        elif resto.startswith("\u201c"):
+            cierre = "\u201d"
+        elif resto.startswith("\u00ab"):
+            cierre = "\u00bb"
+        if cierre:
+            pos = resto[len(cierre):].find(cierre)
+            if pos >= 0:
+                fuera.append(" ")
+                i += len(cierre) + pos + len(cierre)
+                continue
+        fuera.append(texto[i])
+        i += 1
+    return "".join(fuera)
+
+
+def _es_pregunta(texto) -> bool:
+    sin_codigo = _enmascarar(texto or "")
+    sin_git = sin_codigo.replace("??", " ")
+    if "?" in sin_git:
+        return True
+    bajo = sin_git.lower()
+    return "dime cual" in bajo or "dime cuál" in bajo
+
+
+def _etiqueta_dueno(texto: str):
+    recorte = (texto or "").lstrip()
+    if not recorte.startswith("["):
+        return None
+    fin = recorte.find("]")
+    if fin < 0:
+        return None
+    dentro = recorte[1:fin].lower().replace("ñ", "n").replace("ó", "o")
+    if dentro == "decision-dueno":
+        return "decisión"
+    if dentro == "bloqueo":
+        return "bloqueo"
+    return None
+
+
+def _destinatario(prompt: str):
+    recorte = (prompt or "").lstrip(" \t\n\r\"'")
+    if recorte.startswith("TO:"):
+        ficha = recorte[3:].lstrip()
+        fin = 0
+        while fin < len(ficha) and (ficha[fin].isalnum() or ficha[fin] in "_-."):
+            fin += 1
+        return _plain(ficha[:fin]) if fin > 0 else None
+    bajo = recorte.lower()
+    if not bajo.startswith("eres"):
+        return None
+    resto = recorte[4:].lstrip()
+    rbajo = resto.lower()
+    if rbajo.startswith("el "):
+        resto = resto[3:]
+    elif rbajo.startswith("la "):
+        resto = resto[3:]
+    for prefijo in ("PM-", "Director-"):
+        if resto.startswith(prefijo):
+            cola = resto[len(prefijo):]
+            fin = 0
+            while fin < len(cola) and (cola[fin].isalnum() or cola[fin] in "_-."):
+                fin += 1
+            return _plain(prefijo + cola[:fin]) if fin > 0 else None
+    resto_bajo = resto.lower()
+    if resto_bajo.startswith("po"):
+        cola = resto[2:]
+    else:
+        return None
+    if cola == "" or not (cola[0].isalnum() or cola[0] in "_-."):
+        return "PO"
+    return None
+
+
+def _notice(carga: dict) -> dict:
+    """Pure projection of every `relay notice` op (RUST-31)."""
+    op = (carga or {}).get("op", "")
+    get = (carga or {}).get
+    if op == "ruteo.tabla":
+        return {"filas": [{"clase": c, "rol": r, "modo": m} for c, r, m in _TABLA]}
+    if op == "ruteo.validar":
+        clase = get("clase") or ""
+        if clase in _FILAS:
+            rol, modo = _FILAS[clase]
+            return {"clase": clase, "rol": rol, "modo": modo}
+        return {"error": f"unknown name: {clase}"}
+    if op == "ruteo.modo":
+        clase = get("clase") or ""
+        if clase in _FILAS:
+            return {"modo": _FILAS[clase][1]}
+        return {"error": f"unknown name: {clase}"}
+    if op == "ruteo.despierta":
+        clase = get("clase")
+        return {"despierta": bool(clase in _FILAS and _FILAS[clase][1] == "buzon-despierta")}
+    if op == "ruteo.clase_de":
+        texto = get("texto") or ""
+        inicio = texto.rfind("{clase:")
+        if inicio >= 0:
+            resto = texto[inicio + 7:]
+            fin = resto.find("}")
+            if fin >= 0 and resto[:fin] in _FILAS:
+                return {"clase": resto[:fin]}
+        return {"clase": None}
+    if op == "autorizacion.tipos":
+        return {"tipos": list(_TIPOS)}
+    if op == "autorizacion.validar":
+        tipo, ticket, motivo = get("tipo") or "", (get("ticket") or "").strip(), (get("motivo") or "").strip()
+        if tipo not in _TIPOS:
+            return {"denegado": f"--pide '{tipo}' desconocido; usa uno de candados-ok, files, sin-rojo, tope"}
+        if not ticket:
+            return {"denegado": f"--pide {tipo} necesita --ticket <ID>"}
+        if not motivo:
+            return {"denegado": f"--pide {tipo} necesita el motivo"}
+        if tipo == "files" and not _rutas(motivo):
+            return {"denegado": "--pide files exige las rutas completas en el motivo, una por línea"}
+        bajo = motivo.lower()
+        if tipo == "tope" and ("frontera.txt" in bajo or "subir el tope" in bajo
+                               or "elevar el tope" in bajo or "aumentar el tope" in bajo
+                               or "tope de frontera" in bajo):
+            return {"denegado": "--pide tope no autoriza subir el tope de frontera.txt; "
+                    "pide mover la lógica a un módulo nuevo o agregar el archivo a Files"}
+        return {"tipo": tipo, "ticket": ticket, "motivo": motivo}
+    if op == "autorizacion.destino":
+        tipo, reemplazos, buzones = get("tipo") or "", list(get("reemplazos") or []), list(get("buzones") or [])
+        if tipo == "candados-ok" and not reemplazos:
+            return {"destino": None}
+        if tipo not in _TIPOS:
+            return {"destino": None}
+        return {"destino": buzones[0] if buzones else None}
+    if op == "autorizacion.parse":
+        return {"marca": _parse_marca(get("texto") or "")}
+    if op == "autorizacion.cita":
+        estado, mid = _cita_estado(list(get("filas") or []), get("tipo") or "",
+                                   get("ticket"), get("motivo") or "",
+                                   list(get("autorizados") or []))
+        return {"estado": estado, "mid": mid}
+    if op == "autorizacion.rutas":
+        return {"rutas": _rutas(get("motivo") or "")}
+    if op == "identidad.desde_sesion":
+        sesion = (get("sesion") or "").strip()
+        reclamos = list(get("reclamos") or [])
+        registro = dict(get("registro") or {})
+        if not sesion:
+            return {"estado": "ajena"}
+        for buzon in sorted(registro):
+            entrada = registro[buzon] or {}
+            if not entrada.get("creating") and (entrada.get("id") or "") == sesion:
+                return {"estado": "vigente", "buzon": buzon, "sesion": sesion}
+        for buzon in reclamos:
+            entrada = registro.get(buzon)
+            if not entrada or entrada.get("creating") or not (entrada.get("id") or ""):
+                continue
+            if entrada["id"] == sesion:
+                return {"estado": "vigente", "buzon": buzon, "sesion": sesion}
+            return {"estado": "relevada", "buzon": buzon, "vigente": entrada["id"]}
+        return {"estado": "ajena"}
+    if op == "identidad.plain":
+        return {"plano": _plain(get("nombre") or "")}
+    if op == "identidad.destinatario":
+        return {"buzon": _destinatario(get("prompt") or "")}
+    if op == "dueno.etiqueta":
+        return {"etiqueta": _etiqueta_dueno(get("texto") or "")}
+    if op == "dueno.clase":
+        etiqueta = (get("etiqueta") or "").lower()
+        if etiqueta in ("decisión", "decision"):
+            return {"clase": "decisión"}
+        if etiqueta == "bloqueo":
+            return {"clase": "bloqueo"}
+        return {"clase": "encargo"}
+    if op == "dueno.es_pregunta":
+        return {"pregunta": _es_pregunta(get("texto"))}
+    if op == "dueno.exige":
+        etiqueta = (get("etiqueta") or "").lower()
+        if etiqueta in ("decisión", "decision") and get("escribe_asistente"):
+            return {"etiqueta": None}
+        if etiqueta in ("decisión", "decision"):
+            return {"etiqueta": "decisión"}
+        return {"etiqueta": "bloqueo" if etiqueta == "bloqueo" else None}
+    if op == "dueno.exigente":
+        etiqueta = (get("etiqueta") or "").lower()
+        remitente, texto = get("remitente") or "", get("texto") or ""
+        ctx = dict(get("ctx") or {})
+        if ctx.get("es_sistema") or ctx.get("cita_mergeada"):
+            return {"exigente": False}
+        if etiqueta == "bloqueo":
+            if not ctx.get("responde"):
+                return {"exigente": False}
+            if ctx.get("buzon_es_pm") and ctx.get("remitente_es_pm") and not _es_pregunta(texto):
+                return {"exigente": False}
+            return {"exigente": not ctx.get("cerrados_mencionados")}
+        if etiqueta in ("decisión", "decision"):
+            return {"exigente": bool(ctx.get("remitente_es_pm"))}
+        recorte = texto.lstrip().lower()
+        es_encargo = recorte.startswith("[encargo]") or recorte.startswith("[decisión]") or recorte.startswith("[decision]")
+        return {"exigente": bool(es_encargo and ctx.get("buzon_es_pm")
+                                 and ctx.get("asistente") == remitente and _es_pregunta(texto))}
+    if op == "dueno.instruccion":
+        asistente, pm = get("asistente") or "", get("pm") or ""
+        if pm != asistente:
+            return {"texto": None}
+        preguntas = [f"{mid}: {texto}" for mid, texto in (get("noleidos") or [])
+                     if "[al-dueno]" in (texto or "").lower().replace("ñ", "n")]
+        if not preguntas:
+            return {"texto": None}
+        return {"texto": "asistente: lleva esta pregunta al dueño ahora por el canal directo de tu "
+                "harness (notificación al teléfono), con el M-NNN y las opciones: " + "; ".join(preguntas)}
+    if op == "dueno.es_al_dueno":
+        return {"al_dueno": "[al-dueno]" in (get("texto") or "").lower().replace("ñ", "n")}
+    if op == "resuelto.referencia":
+        return {"referencia": _referencia(get("texto"))}
+    if op == "resuelto.evidencia_pr":
+        repo, num, sha, estado = get("repo") or "", get("num") or 0, get("sha"), get("estado") or ""
+        if estado in ("merged", "closed"):
+            return {"evidencia": f"PR {repo}#{num} {estado}"}
+        if sha:
+            return {"evidencia": f"sha {sha} en origin/main de {repo}"}
+        return {"evidencia": None}
+    if op == "resuelto.evidencia_ticket":
+        ticket, estado = get("ticket") or "", get("estado") or ""
+        if estado in ("closed", "dropped"):
+            return {"evidencia": f"ticket {ticket} {estado}"}
+        return {"evidencia": None}
+    if op == "resuelto.clave_curso":
+        return {"clave": _clave_curso(_referencia_de_carga(get("referencia")))}
+    if op == "resuelto.hecho_curso":
+        referencia = _referencia_de_carga(get("referencia"))
+        clave = _clave_curso(referencia)
+        if clave is None:
+            return {"evidencia": None}
+        objeto = f"{clave['repo']}#{clave['num']}"
+        head = clave.get("sha") or ""
+        posteriores = [tuple(p) for p in (get("posteriores") or [])]
+        mids = {tuple(m) for m in (get("mids") or [])}
+        for buzon, mid, _texto in posteriores:
+            if (mid, buzon) in mids:
+                return {"evidencia": f"encargo en curso {buzon} {mid} para {objeto}@{head}"}
+        if head:
+            marca = f"[pr:{objeto}@{head}]"
+            for buzon, mid, texto in posteriores:
+                if marca in (texto or ""):
+                    return {"evidencia": f"encargo en curso {buzon} {mid} con {marca}"}
+        for pid, pm, viva in (get("devoluciones") or []):
+            if viva:
+                return {"evidencia": f"devolución vigente {pid} de {pm} en {objeto}@{head}"}
+        return {"evidencia": None}
+    if op == "resuelto.revisar":
+        pares = list(get("pares") or [])
+        consultas = dict(get("consultas") or {})
+        cursos = dict(get("cursos") or {})
+        vigentes, resueltos = [], {}
+        for par in pares:
+            ref = _referencia(par.get("texto"))
+            clave = _clave_json(ref)
+            evidencia = consultas.get(clave)
+            if evidencia is None:
+                evidencia = cursos.get(clave)
+            if evidencia:
+                resueltos[par["id"]] = evidencia
+            else:
+                vigentes.append(par["id"])
+        return {"vigentes": vigentes, "resueltos": resueltos}
+    raise RuntimeError(f"notice op without unit double: {op}")
+
+
+def _referencia_de_carga(referencia):
+    if not isinstance(referencia, dict):
+        return None
+    if referencia.get("pr"):
+        return {"pr": referencia["pr"]}
+    if referencia.get("sha"):
+        return {"sha": referencia["sha"]}
+    if referencia.get("ticket"):
+        return {"ticket": referencia["ticket"]}
+    return None

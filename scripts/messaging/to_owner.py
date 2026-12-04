@@ -18,6 +18,12 @@ import core.roles as roles
 import core.thresholds as umbrales
 from core.records import FINAL as RECIBO_FINAL, recibos as leer_recibos  # CORTE-CAPAS-MAILBOX
 from messaging import resuelto  # AVISO-OBSOLETO-SE-CIERRA: módulo nuevo del paquete
+from core import rust_puente
+
+
+def _llamar(carga: dict) -> dict:
+    """Pure owner-routing decisions live in `relay notice` (RUST-31)."""
+    return rust_puente.llamar("notice", carga)
 
 AL_DUENO_RE = re.compile(r"\[al-due[ñn]o\]", re.IGNORECASE)
 # AVISOS-VIEJOS: cita de PR en el cuerpo («PR N» o «pr:…#N»).
@@ -33,8 +39,7 @@ _GIT_STATUS_RE = re.compile(r"\?\?")
 
 def es_pregunta(texto: str | None) -> bool:
     """Único predicado de pregunta: el `?` fuera de código/comillas sí cuenta."""
-    sin_codigo = _CODIGO_RE.sub(" ", texto or "")
-    return bool(PREGUNTA_RE.search(_GIT_STATUS_RE.sub(" ", sin_codigo)))
+    return bool(_llamar({"op": "dueno.es_pregunta", "texto": texto})["pregunta"])
 
 _MERGEADAS_CACHE: dict = {}
 
@@ -46,10 +51,10 @@ def etiqueta(m) -> str | None:
     en el cuerpo no cuenta. Un solo punto: toda clasificación de pendiente pasa
     por aquí (inbox._decisiones_pendientes y este módulo).
     """
-    mm = re.match(r"\s*\[(decisi[oó]n-due[ñn]o|bloqueo)\]", m.text or "", re.IGNORECASE)
-    if not mm:
-        return None
-    return "decision" if mm.group(1).lower().startswith("decisi") else "bloqueo"
+    mm = _llamar({"op": "dueno.etiqueta", "texto": m.text}).get("etiqueta")
+    if mm == "decisión":
+        return "decision"
+    return mm if mm == "bloqueo" else None
 
 
 def recibos_cerrados(root: str) -> frozenset[str]:
@@ -106,7 +111,7 @@ def exigente(m, root: str, pm: str, mergeadas: set[int],
 def clase_de(m) -> str:
     """Etiqueta legible del pendiente en las líneas y el resumen."""
     et = etiqueta(m)
-    return {"decision": "decisión", "bloqueo": "bloqueo"}.get(et, "encargo")
+    return str(_llamar({"op": "dueno.clase", "etiqueta": et})["clase"])
 
 
 def exige(root: str, m) -> str | None:
@@ -121,9 +126,11 @@ def exige(root: str, m) -> str | None:
     if tipo != "decision":
         return tipo
     try:
-        return None if m.sender == asistente(root) else tipo
+        escribe = m.sender == asistente(root)
     except ValueError:  # sin asistente resoluble: se mantiene la exigencia
         return tipo
+    return _llamar({"op": "dueno.exige", "etiqueta": tipo,
+                    "escribe_asistente": escribe}).get("etiqueta")
 
 
 def prs_mergeadas(root: str) -> set[int]:
@@ -213,13 +220,9 @@ def instruccion(root: str, pm: str, noleidos: list) -> str | None:
     por el canal directo de su harness, con el M-NNN y las opciones."""
     if pm != asistente(root):
         return None
-    preguntas = [m for m in noleidos if AL_DUENO_RE.search(m.text)]
-    if not preguntas:
-        return None
-    detalle = "; ".join(f"{m.id}: {m.text}" for m in preguntas)
-    return ("asistente: lleva esta pregunta al dueño ahora por el canal "
-            "directo de tu harness (notificación al teléfono), con el M-NNN "
-            f"y las opciones: {detalle}")
+    pares = [(m.id, m.text) for m in noleidos]
+    return _llamar({"op": "dueno.instruccion", "asistente": pm, "pm": pm,
+                    "noleidos": pares}).get("texto")
 
 
 def preguntas_pendientes(root: str, corte) -> list:

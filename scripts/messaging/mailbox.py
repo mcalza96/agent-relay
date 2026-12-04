@@ -39,19 +39,257 @@ from messaging.store import (  # noqa: E402
     _aviso_imperativo, ARCHIVED, _archived_max, mailbox_arg, ensure_mailbox,
     pause, named_mailbox, _locked_update, send, ack, ack_propio,
     _linea_mensaje, read, gestion_de as _gestion_de, estado as _estado)
-from messaging.identity import (  # noqa: E402
-    buzon_propio, identidad, _TITULO_PM, _titulo_sesion, relevo_estado,
-    commands, plain, _PUERTOS, _puertos,
-    sesiones_puerto, sesiones_puerto as _sesiones_puerto,
-    turno_puerto, estado_puerto, estado_puerto as _estado_puerto, ms_de,
-    texto_usuario, destinatario_de, firmantes_de,
-    _READ, _buzon_por_sesion)
 from messaging.launch_queue import (  # noqa: E402
     pending, age_hours, _infer_expected, write_request, devs_procesados,
-    status_recibo, pedido_abierto, _review_pending, read_dev_prompt, lanzar)
-# RUST-25: the queue primitives live in `messaging.store`; `inbox`
-# only re-exports them so `board/` opens no new layer edge (the edge
-# already existed for the retired `worktree.transition` module).
+    status_recibo, pedido_abierto, _review_pending, read_dev_prompt, lanzar,
+    sesiones_puerto, sesiones_puerto as _sesiones_puerto,
+    turno_puerto, estado_puerto, estado_puerto as _estado_puerto, ms_de)
+from core import rust_puente  # noqa: E402
+
+
+def _notice(carga: dict) -> dict:
+    """Pure routing/authorization/identity decisions live in `relay notice` (RUST-31)."""
+    return rust_puente.llamar("notice", carga)
+
+
+# --- Identidad por registro (RUST-31): mudado desde `messaging.identity`
+# (borrado). La decisión vive en `relay-avisos::identidad::desde_sesion`;
+# aquí solo se juntan los reclamos (env, título, última lectura) como antes.
+def plain(name: str) -> str:
+    """`PM-auditoría` y `PM-auditoria` son el mismo buzón: los prompts traen tilde, los archivos no."""
+    return str(_notice({"op": "identidad.plain", "nombre": name or ""})["plano"])
+
+
+def destinatario_de(prompt: str) -> str | None:
+    """Identidad explícita en el primer prompt: TO: <buzón> o Eres PM-<línea>."""
+    return _notice({"op": "identidad.destinatario", "prompt": prompt or ""}).get("buzon")
+
+
+def commands(data: str) -> list[str]:
+    """Los comandos shell que corrió un mensaje guardado: solo la entrada, nunca la salida."""
+    try:
+        content = json.loads(data).get("content") or []
+    except (ValueError, AttributeError):
+        return []
+    found = []
+    for c in content if isinstance(content, list) else []:
+        cmd = ((c.get("state") or {}).get("input") or {}).get("command") if isinstance(c, dict) else None
+        if isinstance(cmd, str):
+            found.append(cmd)
+    return found
+
+
+def texto_usuario(fila) -> str:
+    """El texto que la persona escribió, en la forma neutral que entrega el puerto."""
+    try:
+        datos = json.loads(fila[0]) if fila else {}
+    except (ValueError, TypeError):
+        return fila[0] if fila else ""
+    if not isinstance(datos, dict):
+        return ""
+    partes = datos.get("content") if isinstance(datos.get("content"), list) else []
+    return datos.get("text") or "".join(c.get("text", "") for c in partes if isinstance(c, dict))
+
+
+def firmantes_de(turno: dict) -> set[str]:
+    """Nombres con que la sesión firma sus envíos, según lo que el puerto observó."""
+    firma = re.compile(r"inbox\.py\s+send\b[^\n;&|]*?--from[=\s]+[\"']?([\w.-]+)")
+    out = set()
+    for valor in (turno.get("firmantes") or []):
+        if "--from" in valor:
+            out.update(plain(n) for n in firma.findall(valor))
+        else:
+            out.add(plain(valor))
+    return out
+
+
+_TITULO_PM = re.compile(r"^\s*(PO|PM-[\w.-]+)")
+
+
+def _titulo_sesion(root: str, sesion: str, db_path: str | None = None) -> str | None:
+    """El buzón que la sesión reclama por su título, o None.
+
+    Solo cuenta si nombra un buzón gestionado (`PM-*`, `PO`).
+    """
+    titulo = None
+    for s in sesiones_puerto(root):
+        if s.get("id") == sesion:
+            titulo = s.get("titulo")
+            break
+    if not titulo:
+        return None
+    m = _TITULO_PM.match(str(titulo))
+    if not m:
+        return None
+    buzon = plain(m.group(1))
+    return buzon if roles.es_buzon_gestionado(buzon) else None
+
+
+_READ = re.compile(r"inbox\.py\s+read\s+(?P<root>\"[^\"]+\"|'[^']+'|\S+)\s+(?P<pm>[\w.-]+)(?![\w.-])")
+
+
+def _buzon_por_sesion(root: str, sesion: str, db_path: str | None = None) -> tuple[str | None, bool]:
+    """(último buzón propio leído, identidad conocida) desde `ultimo_turno` del
+    puerto; una lectura de revisión no cuenta si hay identidad. Sin puerto,
+    (None, False)."""
+    sesion = (sesion or "").strip()
+    if not sesion:
+        return None, False
+    turno = turno_puerto(root, sesion)
+    if not turno:
+        return None, False
+    a = destinatario_de(turno.get("primer_prompt") or turno.get("prompt") or "")
+    permitidos = ({a} if a else set()) | firmantes_de(turno)
+    real = os.path.realpath(root)
+    cajas = set(mailboxes(root))
+    cwd = turno.get("directorio") or ""
+    for s in sesiones_puerto(root):
+        if s.get("id") == sesion and s.get("directorio"):
+            cwd = s["directorio"]
+            break
+    for cmd in reversed(turno.get("shell") or []):
+        if not isinstance(cmd, str):
+            continue
+        m = _READ.search(cmd)
+        if not m:
+            continue
+        pm = plain(m.group("pm"))
+        if pm not in cajas:
+            continue
+        if permitidos and pm not in permitidos:
+            continue  # leyó un buzón ajeno para revisarlo: no es el suyo
+        path = os.path.join(cwd or "", os.path.expanduser(m.group("root").strip("'\"")))
+        if real == os.path.realpath(path):
+            return pm, bool(permitidos)
+        named = named_mailbox(path)
+        if named and real == os.path.realpath(named):
+            return pm, bool(permitidos)
+    return None, bool(permitidos)
+
+
+def _reclamos(root: str, sesion: str) -> list[str]:
+    """Reclamos normalizados de buzón (env, título, última lectura)."""
+    reclamos: list[str] = []
+    env = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
+    if env and roles.es_buzon_gestionado(plain(env)):
+        reclamos.append(plain(env))
+    try:
+        titulo = _titulo_sesion(root, sesion)
+    except Exception:
+        titulo = None
+    if titulo and titulo not in reclamos:
+        reclamos.append(titulo)
+    try:
+        leido, _ = _buzon_por_sesion(root, sesion)
+    except Exception:
+        leido = None
+    if leido and roles.es_buzon_gestionado(plain(leido)) and plain(leido) not in reclamos:
+        reclamos.append(plain(leido))
+    return reclamos
+
+
+def relevo_estado(root: str, sesion: str, db_path: str | None = None) -> tuple[str, str | None, str | None]:
+    """(estado, buzon, vigente): `vigente`, `relevada` o `ajena`.
+
+    El registro decide (RUST-31); el reclamo sale del env, el título o la
+    última lectura. Sin base o con falla, `ajena`."""
+    sesion = (sesion or "").strip()
+    if not sesion:
+        return ("ajena", None, None)
+    try:
+        records = sesiones(root)
+    except Exception:
+        return ("ajena", None, None)
+    salida = _notice({"op": "identidad.desde_sesion", "sesion": sesion,
+                      "reclamos": _reclamos(root, sesion), "registro": records})
+    estado = salida.get("estado")
+    if estado == "vigente":
+        return ("vigente", salida.get("buzon"), salida.get("sesion"))
+    if estado == "relevada":
+        return ("relevada", salida.get("buzon"), salida.get("vigente"))
+    return ("ajena", None, None)
+
+
+def buzon_propio(root: str, titulo: str | None = None, sesion: str | None = None,
+                 db_path: str | None = None) -> str | None:
+    """Buzón propio: AGENT_RELAY_BUZON o el título exacto; con identidad conocida
+    el candidato debe estar entre destinatarios/firmantes, sin ella la última
+    lectura y luego el título."""
+    env = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
+    if env:
+        return env
+    records = sesiones(root) if sesion else None
+    if records is not None:
+        for pm, entry in records.items():
+            if entry["id"] == sesion and not entry.get("creating"):
+                return pm
+    if sesion:
+        try:
+            cand, con_identidad = _buzon_por_sesion(root, sesion, db_path)
+        except Exception:
+            cand, con_identidad = None, False
+        if cand:
+            return None if records is not None and roles.es_buzon_gestionado(cand) else cand
+        if con_identidad:
+            return None
+    titulo = (titulo or "").strip()
+    if records is not None and roles.es_buzon_gestionado(plain(titulo)):
+        return None
+    return titulo if titulo in mailboxes(root) else None
+
+
+def identidad(cwd: str, sesion: str | None = None) -> tuple[str, str | None]:
+    """(carpeta de buzones, buzón propio) de una sesión que vive en `cwd`.
+
+    IDENTIDAD-POR-REGISTRO: el único punto que lo resuelve (`relay quien`, el
+    hook y el plugin lo usan). Sin gestión es un ValueError, nunca una ruta inventada.
+    """
+    r = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=cwd,
+                       capture_output=True, text=True)
+    top = r.stdout.strip()
+    if r.returncode != 0 or not top or gestion is None:
+        raise ValueError(f"{cwd} no está en un repositorio con gestión")
+    root = os.path.abspath(gestion.inbox_root(top))
+    if not os.path.isdir(root):
+        raise ValueError(f"no existe la carpeta de buzones {root}")
+    return root, buzon_propio(root, sesion=sesion)
+
+
+# --- Autorización tipada (RUST-31): mudado desde `messaging.authorization`
+# (borrado). La validación y el destino los decide `relay notice`; el envío
+# y el barrido siguen aquí, junto al buzón.
+def _pedir_destino(root: str, tipo: str, reemplazos=()) -> str | None:
+    """Buzón que tiene `autoriza:<tipo>`, o None (fail-closed → al-dueño)."""
+    salida = _notice({"op": "autorizacion.destino", "tipo": tipo,
+                      "reemplazos": list(reemplazos),
+                      "buzones": roles.roles_con_autoriza(f"autoriza:{tipo}", root)})
+    return salida.get("destino")
+
+
+def pedir(root: str, tipo: str, ticket: str | None, motivo: str,
+          sender: str, head: str | None = None, reemplazos=()) -> str | None:
+    """Valida, resuelve el destino y envía una autorización por `ruteo.enviar`."""
+    salida = _notice({"op": "autorizacion.validar", "tipo": tipo,
+                      "ticket": ticket, "motivo": motivo})
+    if "denegado" in salida:
+        raise ValueError(salida["denegado"])
+    tipo, ticket, motivo = salida["tipo"], salida["ticket"], salida["motivo"]
+    if tipo == "files":
+        rutas = _notice({"op": "autorizacion.rutas", "motivo": motivo})["rutas"]
+        motivo = f"{motivo} · rutas: {'; '.join(rutas)}"
+    fija = (f"autorizacion tipo={tipo} ticket={ticket} head={head or '-'} "
+            f"PM={sender} motivo={motivo}")
+    dest = _pedir_destino(root, tipo, reemplazos)
+    if dest is None:
+        texto = f"[al-dueño] {fija}"
+        if tipo == "candados-ok" and not reemplazos:
+            texto += " (sin reemplazo por assert borrado)"
+        if tipo == "tope":
+            texto += (" (pide mover la lógica a un módulo nuevo o agregar el archivo "
+                      "nuevo a Files; no se sube el tope de frontera.txt)")
+        return ruteo.enviar(root, "al-dueno", sender, texto, ticket=ticket)
+    return ruteo.enviar(root, "autorizacion", sender, f"[encargo] {fija}",
+                        ticket=ticket, pm=dest)
 from messaging.store import (  # noqa: E402
     abrir_estado, crear_dir_estado, mover_estado, borrar_estado)
 from messaging.opportunities import (  # noqa: E402
@@ -258,10 +496,9 @@ def main(argv: list[str] | None = None) -> int:
             if (args.msg is None) == (args.text is None):
                 raise ValueError("send necesita el texto posicional o --msg, no ambos ni ninguno")
             if args.pide:
-                import messaging.authorization as autorizacion
-                print(autorizacion.pedir(args.root, args.pide, args.ticket,
-                                         args.msg if args.msg is not None else args.text,
-                                         args.sender, args.head, args.reemplazo))
+                print(pedir(args.root, args.pide, args.ticket,
+                            args.msg if args.msg is not None else args.text,
+                            args.sender, args.head, args.reemplazo))
                 return 0
             if not args.to:
                 raise ValueError("send necesita --to (o --pide)")

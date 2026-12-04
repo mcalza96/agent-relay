@@ -18,14 +18,77 @@ from messaging.store import (launch_lock_unico as launch_lock, escribir_estado,
                                  crear_dir_estado, borrar_estado)  # RUST-25: único escritor
 import board.launchable as lanzables
 from board.launchable import _linea_ticket, _deps_fila, exigir_sesion_pm
-from messaging import identity
-from messaging.identity import estado_puerto
 from messaging.store import FMT, NAME, now, gestion_de
 
 try:
     import core.config as gestion  # type: ignore
 except ImportError:
     gestion = None  # type: ignore
+
+
+# --- Puerto de harness (RUST-31): mudado desde `messaging.identity`
+# (borrado). Descubre adapters por datos, no por nombre escrito. Ante error
+# de un puerto se sigue: el diagnóstico nunca rompe el buzón.
+_PUERTOS: list | None = None
+
+
+def _puertos() -> list:
+    global _PUERTOS
+    if _PUERTOS is None:
+        import harness as puerto
+        base = puerto._dir_adapters()
+        cargados = []
+        for nombre in puerto.registrados(base):
+            try:
+                cargados.append(puerto.cargar(base, nombre))
+            except Exception:
+                continue
+        _PUERTOS = cargados
+    return list(_PUERTOS)
+
+
+def sesiones_puerto(root: str) -> list[dict]:
+    sesiones: list[dict] = []
+    for mod in _puertos():
+        try:
+            sesiones.extend(mod.crear(root).sesiones(root) or [])
+        except Exception:
+            continue
+    return sesiones
+
+
+def turno_puerto(root: str, sid: str) -> dict:
+    for mod in _puertos():
+        try:
+            turno = mod.crear(root).ultimo_turno(sid)
+        except Exception:
+            continue
+        if isinstance(turno, dict):
+            return turno
+    return {}
+
+
+def estado_puerto(root: str, sid: str) -> str | None:
+    for mod in _puertos():
+        try:
+            est = mod.crear(root).estado(sid)
+        except Exception:
+            continue
+        if isinstance(est, dict) and est.get("estado") in ("ocupada", "inactiva", "muerta"):
+            return est["estado"]
+    return None
+
+
+def ms_de(valor) -> float | None:
+    """Cuando del puerto (ISO o ms) a ms desde época; None si no se lee."""
+    if isinstance(valor, (int, float)) and not isinstance(valor, bool):
+        return float(valor)
+    if not isinstance(valor, str) or not valor:
+        return None
+    try:
+        return datetime.datetime.fromisoformat(valor.replace("Z", "+00:00")).timestamp() * 1000
+    except ValueError:
+        return None
 
 
 def pending(root: str, buzon: str | None = None, sesion: str | None = None) -> str:
@@ -169,7 +232,7 @@ def _review_pending(root: str, entry: dict, db_path: str | None = None) -> bool:
             return True
     sid = entry.get("session")
     if sid and estado_puerto(root, sid) not in (None, "ocupada"):
-        return identity.turno_puerto(root, sid).get("outcome") == "succeeded"
+        return turno_puerto(root, sid).get("outcome") == "succeeded"
     return False
 
 
@@ -232,7 +295,7 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
             # en el mensaje. La decisión ya la tomó `pedido_abierto`.
             sid = next((e.get("session") for e in core_records.launch_records(root)
                         if e.get("id") == abierto), None)
-            estado = identity.estado_puerto(root, sid) if sid else None
+            estado = estado_puerto(root, sid) if sid else None
             detalle = (f" con dev vivo {sid}" if estado == "ocupada"
                        else " no observable" if estado in (None, "muerta") else "")
             raise ValueError(f"en cola, no reintentes, mira inbox/{LANZAR_DIR}/log "

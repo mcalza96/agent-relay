@@ -5,6 +5,7 @@
 resolver = "2"
 members = [
     "crates/relay-board",
+    "crates/relay-avisos",
     "crates/relay-cli",
     "crates/relay-config",
     "crates/relay-core",

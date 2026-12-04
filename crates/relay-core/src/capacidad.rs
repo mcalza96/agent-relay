@@ -51,11 +51,11 @@ pub struct Capacidad {
 }
 
 impl Capacidad {
-    /// Emite una capacidad. Solo el lanzador la llama (la fabrica que la
-    /// cruza entre crates llega con RUST-31 en `relay-harness`; el test la
-    /// ejerce mientras tanto).
+    /// Emite una capacidad. La llama el lanzador; `relay-avisos::identidad`
+    /// la reconstruye desde el registro de sesiones (RUST-31) mientras el
+    /// lanzador siga siendo Python.
     #[allow(dead_code)]
-    pub(crate) fn nueva(rol: Rol, alcance: Alcance, sesion: SesionId) -> Self {
+    pub fn nueva(rol: Rol, alcance: Alcance, sesion: SesionId) -> Self {
         Self {
             rol,
             alcance,

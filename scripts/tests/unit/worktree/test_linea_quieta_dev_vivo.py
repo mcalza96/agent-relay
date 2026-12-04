@@ -20,7 +20,7 @@ from unittest import mock
 HERE = os.path.dirname(__file__)
 import messaging.mailbox as inbox  # noqa: E402
 import core.lecturas as lecturas  # noqa: E402
-import messaging.identity as identity  # noqa: E402
+import messaging.launch_queue as launch_queue  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
 
@@ -62,7 +62,7 @@ class LineaQuietaDevVivoTest(unittest.TestCase):
     @contextlib.contextmanager
     def dev(self, estado="inactiva", pids=(4242,)):
         """Dobles del puerto y del registro de procesos: ningún test lanza lsof/ps."""
-        with mock.patch.object(identity, "estado_puerto", return_value=estado), \
+        with mock.patch.object(launch_queue, "estado_puerto", return_value=estado), \
                 mock.patch.object(lecturas, "procesos_en_worktree",
                                   return_value=list(pids)):
             yield

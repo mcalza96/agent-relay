@@ -15,12 +15,15 @@ antes de escribir en un buzón.
 from __future__ import annotations
 
 from core import main as refmain
+from core import rust_puente
 
+import datetime
 import glob
 import json
 import os
 import re
 import subprocess
+import time
 
 # PR explícita, con sha opcional; PR corta `repo#N`; sha etiquetado; ticket STATUS.
 _PR_RE = re.compile(r"\[pr:(?P<repo>[^\]#]+)#(?P<num>\d+)(?:@(?P<sha>[0-9a-fA-F]{7,40}))?\]")
@@ -155,6 +158,82 @@ def hecho_resuelto(referencia: str | None, *, root: str | None = None,
     return None
 
 
+def _llamar(carga: dict) -> dict:
+    """Pure resolved-reference decisions live in `relay notice` (RUST-31)."""
+    return rust_puente.llamar("notice", carga)
+
+
+def _referencia_estructurada(referencia: str | None) -> dict | None:
+    """Structured reference for the bridge; None when the text cites nothing."""
+    return _llamar({"op": "resuelto.referencia", "texto": referencia}).get("referencia")
+
+
+def hecho_en_curso(referencia, desde, *, root) -> str | None:
+    """Evidencia de que el hecho está en curso, o None (se avisa).
+
+    RUST-31: reemplaza a `messaging.in_progress` (borrado). La clave y la
+    evidencia las decide `relay notice`; el barrido (encargos posteriores,
+    índice, devoluciones con PM vivo) sigue aquí, junto a la red.
+    """
+    from messaging import store  # diferido: store se importa desde este paquete
+    if not referencia or desde is None:
+        return None
+    try:
+        inicio = datetime.datetime.strptime(str(desde).strip(), store.FMT).timestamp()
+    except (AttributeError, ValueError):
+        return None
+    ref = _referencia_estructurada(referencia if isinstance(referencia, str) else None)
+    if not ref:
+        return None
+    clave = _llamar({"op": "resuelto.clave_curso", "referencia": ref}).get("clave")
+    if not clave:
+        return None
+    objeto = f"{clave['repo']}#{clave['num']}"
+    sha = clave.get("sha")
+    try:
+        posteriores = []
+        for buzon in store.mailboxes(root):
+            for mensaje in store.messages(root, buzon):
+                if not re.match(r"^\[encargo\](?:\s|$)", mensaje.text or "", re.IGNORECASE):
+                    continue
+                if mensaje.sender in store.SISTEMA:
+                    continue
+                try:
+                    when = datetime.datetime.strptime(mensaje.sent.strip(), store.FMT).timestamp()
+                except (AttributeError, ValueError):
+                    continue
+                if when > inicio:
+                    posteriores.append((buzon, mensaje.id, mensaje.text or ""))
+        try:
+            filas = [json.loads(l) for l in
+                     open(os.path.join(root, ".hechos.jsonl"), encoding="utf-8").read().splitlines()]
+        except OSError:
+            filas = []
+        mids = [(f.get("mid"), f.get("buzon")) for f in filas if isinstance(f, dict)
+                and f.get("hecho") and f.get("objeto") == objeto and f.get("head") == sha]
+        devoluciones = []
+        if sha:
+            import core.thresholds as umbrales
+            from core import records
+            from wakeup import wake_core  # diferido: permitido por capas
+            vivo_min = float(umbrales.leer(root).get("pm_vivo_min", 10))
+            ahora = time.time()
+            for pid, datos, _path in records.recibos(root):
+                if datos.get("pr_head") != sha and datos.get("commit") != sha:
+                    continue
+                if not records.deriva_returned(datos, False):
+                    continue
+                pm = datos.get("pm")
+                despertar = wake_core.ultimo_despertar(root, pm)
+                if despertar is not None and ahora - despertar < vivo_min * 60:
+                    devoluciones.append((pid, pm, True))
+        return _llamar({"op": "resuelto.hecho_curso", "referencia": ref,
+                        "posteriores": posteriores, "mids": mids,
+                        "devoluciones": devoluciones}).get("evidencia")
+    except Exception:
+        return None  # fail-open: ante duda se avisa
+
+
 def _marcar(root: str, buzon: str, mensaje, evidencia: str) -> None:
     """Marca el original leído con la nota, sin enviar nada nuevo."""
     if getattr(mensaje, "unread", False):
@@ -177,9 +256,7 @@ def revisar(root: str, pares, *, marcar: bool = True,
     consultar = consultar or (lambda ref, *, root: hecho_resuelto(
         ref, root=root, memo=memo, red=red))
     if en_curso is None:
-        def en_curso(ref, *, root, desde):
-            from messaging import in_progress  # diferido: in_progress lee store
-            return in_progress.hecho_en_curso(ref, desde, root=root)
+        en_curso = hecho_en_curso
     vigentes: list = []
     resueltos: list = []
     for buzon, mensaje in pares:
