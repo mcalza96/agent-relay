@@ -221,12 +221,11 @@ def _popen_vigilado(self, *args, **kwargs):
         # aquí, en el punto de comparación; la lista no se toca.
         if clase.startswith("tests."):
             clase = clase[len("tests."):]
-        # RUST-22 R3: el único proceso permitido en un unitario es el binario
-        # del puente, que substituye la escritura Python que había aquí.
+        # PUENTE-DOBLE-UNITARIOS (M-2918): ningún binario se permite en un
+        # unitario, ni siquiera el del puente. Los unitarios usan el doble
+        # común de `puente_doble` (instalado abajo); solo lo marcado con
+        # @integracion lanza el binario real.
         orden = args[0] if args else kwargs.get("args")
-        primero = orden[0] if isinstance(orden, (list, tuple)) and orden else orden
-        if str(primero) == str(_BINARIO_PUENTE):
-            return _popen_original(self, *args, **kwargs)
         if clase not in _PERMITIDOS:
             if _CENSO:
                 with open(_CENSO, "a", encoding="utf-8") as f:
@@ -277,6 +276,29 @@ def _run_con_tope(self, result=None):
 
 if _pruebas.TestCase.run is _run_original:
     _pruebas.TestCase.run = _run_con_tope
+
+# PUENTE-DOBLE-UNITARIOS (M-2918): en los tests unitarios el puente no lanza
+# el binario real. Un solo punto: `llamar` se envuelve aquí y, cuando el test
+# en curso es unitario (no marcado con @integracion), proyecta con el doble
+# común de `puente_doble` en vez de spawnear `target/*/relay`. Con un
+# `release` presente el resultado es el mismo (M-2918: ya no depende de qué
+# binario resolvió `_binario`). Integración y producción siguen por el real.
+import core.rust_puente as _puente
+
+_real_llamar = _puente.llamar
+
+
+def _llamar_con_doble(subcomando, carga):
+    if _actual["id"] is not None and not _actual["integracion"] \
+            and subcomando == "pedido transicionar":
+        from .puente_doble import proyectar as _proyectar
+        return _proyectar(subcomando, carga, _puente._binario())
+    return _real_llamar(subcomando, carga)
+
+
+if getattr(_puente.llamar, "_doble_unitarios", False) is not True:
+    _puente.llamar = _llamar_con_doble
+    _llamar_con_doble._doble_unitarios = True
 
 
 def _resumen_tope():
