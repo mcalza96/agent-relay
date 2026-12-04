@@ -294,6 +294,18 @@ _PRIMITIVA_CAPACIDAD = {"estado": BASICA, "ultimo_turno": HISTORIAL}
             base, head = _repo_con_renombrado(repo)
             self.assertIsNone(dw_cierre._exigir_capacidades_harness(repo, base, head))
 
+    def test_pr_atrasada_se_compara_contra_su_merge_base(self):
+        # DEV-CLAUDE-SID: main ya promovió GUARD de claude; una PR anterior no lo «modifica».
+        leidos = []
+        def git(project, *args):
+            return "mb" if args[0] == "merge-base" else ""
+        def fuente(_git, _project, ref):
+            leidos.append(ref)
+            raise ValueError("sin puerto")
+        with patch.object(dw_cierre, "git", git), patch.object(dw_cierre._contrato, "fuente_puerto", fuente):
+            dw_cierre._exigir_capacidades_harness("/repo", "main", "pr")
+        self.assertEqual(leidos, ["mb"])
+
     @integracion
     @lento("repo git temporal: el puerto migra a scripts/harness/ sin marcar capacidades modificadas")
     def test_puerto_en_paquete_no_marca_todo_como_modificado(self):

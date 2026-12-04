@@ -69,7 +69,7 @@ def _releer_ya_cerrado(path: Path, project: str, sha: str) -> dict | None:
 def _exigir_capacidades_harness(project: str, base: str, head: str) -> None:
     import harness
     try:
-        base_source = _contrato.fuente_puerto(git, project, base)
+        base_source = _contrato.fuente_puerto(git, project, base := git(project, "merge-base", base, head))  # solo lo que trae la PR
         head_source = _contrato.fuente_puerto(git, project, head)
     except ValueError:
         return  # repo sin puerto (fixtures): no hay matriz que verificar

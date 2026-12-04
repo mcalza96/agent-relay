@@ -91,7 +91,7 @@ class FronteraCeroCierreTest(unittest.TestCase):
         from worktree import close as dw_cierre
 
         fuente = "def exigir_capacidades_nuevas(base, head, adapters, renombres): pass\n"
-        respuestas = {"show": fuente, "ls-tree": "", "diff": ""}
+        respuestas = {"show": fuente, "ls-tree": "", "diff": "", "merge-base": "base"}
 
         def falso_git(project, comando, *args, **kwargs):
             return respuestas[comando]
