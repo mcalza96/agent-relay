@@ -256,15 +256,15 @@ def _conciliar_frontera(project: str, base: str, head: str, quien: str | None = 
         _conciliar(estado[2], estado[1], project, quien)
 
 
-def _exigir_frontera(project: str, base: str, head: str, motivo: str | None = None,
-                     entry: dict | None = None, archivos: list[str] | None = None) -> None:
-    """Conciliación + crecimiento: `registrar-pr` (con OK) y merge de respaldo.
+def _archivos_y_borra(entry: dict, project: str, main: str, head: str, diff: str) -> list[str]:
+    """Consume el diff que `register_pr` ya pidió y aplica el chequeo BORRA-PYTHON."""
+    archivos = sorted(l for l in diff.splitlines() if l.strip())
+    _exigir_borra_python(entry, project, main, head, archivos)
+    return archivos
 
-    Con `entry` (registrar-pr) corre además BORRA-PYTHON sobre `archivos`, el diff
-    que `register_pr` ya calculó: no agrega ni una llamada `git`.
-    """
-    if entry is not None:
-        _exigir_borra_python(entry, project, base, head, archivos or [])
+
+def _exigir_frontera(project: str, base: str, head: str, motivo: str | None = None) -> None:
+    """Conciliación + crecimiento: `registrar-pr` (con OK) y merge de respaldo."""
     import gate.boundary as frontera
     estado = _estado_frontera(project, base, head)
     if estado is None:

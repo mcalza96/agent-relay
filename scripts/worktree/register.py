@@ -8,7 +8,7 @@ import re
 import sys
 from core import receipt_contract as _contrato
 from worktree.freeze import _congelado
-from worktree.pr_boundary import _exigir_frontera, _frontera_en  # re-export: el módulo de cierre lo importa de aquí
+from worktree.pr_boundary import _archivos_y_borra, _exigir_frontera, _frontera_en  # re-export: el módulo de cierre lo importa de aquí
 from gate.runner import _previa_fusion, _rojo_sin_fix, _traer_revision
 from gate.red import sin_rojo_vigente
 from worktree.lines import line_requests
@@ -366,9 +366,7 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
                          "espera a que caduque el congelamiento o pide al PO que lo libere; no se corre el gate")
     # FILES-NO-JUEZ (dueño 2026-11-26): `## Files` ya no juzga la PR; el recibo
     # lista los archivos del diff para que el PM vea el alcance real.
-    observado["archivos_diff"] = sorted(
-        l for l in git(entry["project"], "diff", "--name-only", "--no-renames",
-                       f"{main}...{observado['pr_head']}").splitlines() if l.strip())
+    observado["archivos_diff"] = _archivos_y_borra(entry, entry["project"], main, observado["pr_head"], git(entry["project"], "diff", "--name-only", "--no-renames", f"{main}...{observado['pr_head']}"))
     # ADAPTERS-EQUILIBRIO: la compuerta D-41 del merge corre antes del gate,
     # sobre el diff de la PR.
     if cambia_matriz_harness:
@@ -384,9 +382,9 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
     if (estado_ok or "").strip():  # ESTADO-SIN-RETROCESO: ack firmado
         status.registrar_ack(root, request_id, "estado_ok", estado_ok)
         data = json.loads(path.read_text())
-    # FRONTERA-UNICA + BORRA-PYTHON: mismo chokepoint, antes del gate. El dato
-    # de la tabla se aplica dentro de `_exigir_frontera` con `entry`.
-    _exigir_frontera(entry["project"], main, observado["pr_head"], candados_ok, entry, observado["archivos_diff"])
+    # FRONTERA-UNICA: rechaza antes del gate, diciendo regla, archivo y capa destino.
+    # BORRA-PYTHON ya se aplicó al construir `archivos_diff`, con el mismo diff.
+    _exigir_frontera(entry["project"], main, observado["pr_head"], candados_ok)
     al_dia = _ancestor(entry["project"], main, observado["pr_head"])
     if not al_dia:
         limpia, _, archivos = _previa_fusion(entry["project"], main, observado["pr_head"])
