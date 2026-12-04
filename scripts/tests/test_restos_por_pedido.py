@@ -75,7 +75,7 @@ class RestosFixture(fixtures.DevWorktreeFixture):
                 for pid, datos, _ in dw_nucleo.recibos(str(self.root))}
 
     def estado_de(self, pid):
-        from worktree import state_store as dw_estado
+        from messaging import store as dw_estado
         return dw_estado.estado(str(self.root), pid)
 
     def ramas_dev(self):

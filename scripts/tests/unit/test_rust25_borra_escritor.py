@@ -1,11 +1,13 @@
-"""RUST-25-BORRA-ESCRITOR-PY (R2): el puente absorbio al escritor, sin logica vendida.
+"""RUST-25-BORRA-ESCRITOR-PY (R2, actualizado en RUST-25B): el puente absorbio
+al escritor y al lector, sin logica vendida.
 
-Candado de regresion: `worktree/transition.py` y sus tests dedicados ya no
-existen; la proyeccion vive en `messaging.store.proyectar_recibo` (puente
-`relay request transition` via `rust_puente`) con las primitivas de la cola y
-sin TABLA. `worktree/state_store.py` sigue vivo como lector ([bloqueo] R2: el
-puente no tiene `request show`). Todo con asercion sobre el resultado esperado:
-en main falla el `assert`, no el import.
+Candado de regresion: `worktree/transition.py` y `worktree/state_store.py`
+con sus tests dedicados ya no existen; la proyeccion vive en
+`messaging.store.proyectar_recibo` (puente `relay request transition` via
+`rust_puente`) y la lectura en `messaging.store.mostrar_recibo` (puente
+`relay request show`), con las primitivas de la cola y sin TABLA.
+Todo con asercion sobre el resultado esperado: en main falla el `assert`,
+no el import.
 """
 import unittest
 from pathlib import Path
@@ -42,10 +44,12 @@ class PuenteRecibosTest(unittest.TestCase):
                          "transicionar sigue en state")
 
     def test_lector_sigue_vivo(self):
-        # [bloqueo] R2: los lectores no tienen camino en el puente (`request
-        # show` no existe), asi que `state_store.py` queda como lector.
-        self.assertTrue((SCRIPTS / "worktree" / "state_store.py").is_file(),
-                        "state_store.py falta: los lectores quedan sin modulo")
+        # RUST-25B: el [bloqueo] R2 se resolvió con `request show`; el lector
+        # vive junto al puente y `state_store.py` queda borrado.
+        for rel in ("worktree/state_store.py",):
+            self.assertFalse((SCRIPTS / rel).exists(), f"{rel} sigue vivo")
+        self.assertIn('llamar("request show"', (SCRIPTS / "messaging" / "store.py").read_text(
+            encoding="utf-8"))
 
     def test_ningun_test_lee_un_borrado_como_dato(self):
         # G-2756: ningun test vivo puede leer como dato un archivo que este

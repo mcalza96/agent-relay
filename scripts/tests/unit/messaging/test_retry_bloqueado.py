@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 import messaging.mailbox as inbox  # noqa: E402 -- puente de messaging.launch_queue
-from worktree import state_store as dw_estado  # noqa: E402
+from messaging import store as dw_estado  # noqa: E402
 from worktree.state import receipt  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 

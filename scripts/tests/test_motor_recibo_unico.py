@@ -21,7 +21,7 @@ sys.path.insert(0, str(RAIZ))
 import messaging.mailbox as inbox  # noqa: E402
 import worktree.engine as motor  # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
-from worktree import state_store as estado; from worktree import state as nucleo  # noqa: E402
+from messaging import store as estado; from worktree import state as nucleo  # noqa: E402
 from messaging import store as tienda  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 

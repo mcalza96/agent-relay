@@ -50,6 +50,7 @@ gate_siempre = [
     "scripts/tests/unit/worktree/test_reglas_entrega_completas.py",
     "scripts/tests/unit/test_rust25_borra_escritor.py",
     "scripts/tests/unit/worktree/test_un_escritor_lanzar.py",  # RUST-21B: recorre el árbol
+    "scripts/tests/unit/test_rust25b_read_path.py",  # RUST-25B: recorre el árbol (cero importadores)
 ]
 # REGISTROS-POR-LINEA: rutas relativas al repo cuyas entradas se editan por
 # línea; no bloquean lanzamientos por choque de Files ni por congelamiento.

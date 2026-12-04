@@ -205,7 +205,66 @@ pub fn proyectar_recibo(
     Ok(Value::Object(recibo))
 }
 
-/// Lo que informa `relay log verify`.
+/// Lee un recibo por el camino real (`recibos`), con repliegue al archivo.
+///
+/// La base manda: si el puente proyectó el pedido, sale su `datos`. Sin fila,
+/// la vista de compatibilidad cubre lo que nunca se proyectó (legado directo,
+/// fixtures): el `.delivery` vivo y, si no, el archivado. Sin nada, `None`.
+/// Solo lectura: no escribe ni la base ni los archivos.
+pub fn mostrar_recibo(
+    base: &Connection,
+    raiz: &Path,
+    id: &PedidoId,
+) -> Result<Option<Value>, Error> {
+    let fila: Option<String> = base
+        .query_row(
+            "SELECT datos FROM recibos WHERE id = ?1",
+            [id.as_str()],
+            |fila| fila.get(0),
+        )
+        .optional()?;
+    if let Some(texto) = fila {
+        return serde_json::from_str(&texto)
+            .map(Some)
+            .map_err(|e| Error::Json {
+                motivo: e.to_string(),
+            });
+    }
+    Ok(leer_archivo(raiz, id))
+}
+
+fn leer_json(ruta: &Path) -> Option<Value> {
+    let texto = fs::read_to_string(ruta).ok()?;
+    let valor: Value = serde_json::from_str(&texto).ok()?;
+    valor.is_object().then_some(valor)
+}
+
+/// El `.delivery` vivo y, si no, el archivado; `None` sin recibo legible.
+fn leer_archivo(raiz: &Path, id: &PedidoId) -> Option<Value> {
+    let nombre = format!("{}.delivery", id.as_str());
+    let viva = raiz.join(".lanzar").join(&nombre);
+    if let Some(valor) = leer_json(&viva) {
+        return Some(valor);
+    }
+    let mut pila = vec![raiz.join(".lanzar").join("archivo")];
+    while let Some(dir) = pila.pop() {
+        let entradas = match fs::read_dir(&dir) {
+            Ok(entradas) => entradas,
+            Err(_) => continue,
+        };
+        for entrada in entradas.flatten() {
+            let ruta = entrada.path();
+            if ruta.is_dir() {
+                pila.push(ruta);
+            } else if ruta.file_name().is_some_and(|n| n == nombre.as_str()) {
+                if let Some(valor) = leer_json(&ruta) {
+                    return Some(valor);
+                }
+            }
+        }
+    }
+    None
+}
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Informe {
     pub revisados: usize,

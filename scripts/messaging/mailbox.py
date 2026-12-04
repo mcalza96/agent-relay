@@ -38,7 +38,7 @@ from messaging.store import (  # noqa: E402
     despierta, aviso_no_respuesta, now, path_of, parse, messages, mailboxes,
     _aviso_imperativo, ARCHIVED, _archived_max, mailbox_arg, ensure_mailbox,
     pause, named_mailbox, _locked_update, send, ack, ack_propio,
-    _linea_mensaje, read, gestion_de as _gestion_de, estado as _estado)
+    _linea_mensaje, read, gestion_de as _gestion_de, estado_celda as _estado)
 from messaging.identity import (  # noqa: E402
     buzon_propio, identidad, _TITULO_PM, _titulo_sesion, relevo_estado,
     commands, plain, _PUERTOS, _puertos,

@@ -20,7 +20,7 @@ import json
 import os
 
 
-SUBCOMANDOS = frozenset({"request transition", "inbox send", "inbox ack"})
+SUBCOMANDOS = frozenset({"request transition", "request show", "inbox send", "inbox ack"})
 
 
 def proyectar(subcomando: str, carga: dict, binario) -> dict:
@@ -38,6 +38,8 @@ def proyectar(subcomando: str, carga: dict, binario) -> dict:
         return _inbox_send(carga)
     if subcomando == "inbox ack":
         return _inbox_ack(carga)
+    if subcomando == "request show":
+        return _mostrar(carga)
     datos = dict(carga.get("datos") or {})
     ruta = datos.get("_ruta")
     if not ruta:
@@ -52,6 +54,39 @@ def proyectar(subcomando: str, carga: dict, binario) -> dict:
         f.write(texto)
     os.replace(tmp, str(ruta))
     return recibo
+
+
+def _leer_json(ruta) -> dict | None:
+    try:
+        with open(str(ruta), encoding="utf-8") as f:
+            datos = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return datos if isinstance(datos, dict) else None
+
+
+# RUST-25B (LECTURA-POR-PUENTE): `request show` en un unitario lee el recibo
+# que escribió `request transition`, sin `subprocess`. Misma resolución que el
+# puente real: el `.delivery` vivo y, si no, el archivado; `None` sin recibo.
+# Sin lógica de negocio: el contenido sale del archivo tal cual.
+def _mostrar(carga: dict) -> dict | None:
+    from worktree.state import LANZAR_DIR
+    root, pid = carga.get("inbox"), carga.get("id")
+    if not root or not pid:
+        return None
+    vivo = _leer_json(os.path.join(str(root), LANZAR_DIR, f"{pid}.delivery"))
+    if vivo is not None:
+        return vivo
+    base = os.path.join(str(root), LANZAR_DIR, "archivo")
+    candidatos = []
+    for dirpath, _, filenames in os.walk(base):
+        if f"{pid}.delivery" in filenames:
+            candidatos.append(os.path.join(dirpath, f"{pid}.delivery"))
+    for ruta in sorted(candidatos):
+        datos = _leer_json(ruta)
+        if datos is not None:
+            return datos
+    return None
 
 
 # RUST-30 (TESTS-CARGA): `relay inbox send|ack` escriben `inbox/<pm>.md`. En

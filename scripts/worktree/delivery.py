@@ -320,7 +320,7 @@ def _superseder_entregas_anteriores(root: str, entry: dict, request_id: str) -> 
         data = json.loads(path.read_text(encoding="utf-8"))
         if data.get("status") in FINAL:
             continue
-        from worktree import state_store as _estado  # un dev vivo se detiene como `descartar --detener`
+        from messaging import store as _estado  # un dev vivo se detiene como `descartar --detener`
         if _estado.vivo(_estado.estado(root, prev)):
             from worktree import close as _cierre
             _cierre._detener(root, prev)

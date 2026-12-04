@@ -23,7 +23,7 @@ RAIZ = HERE.parent
 sys.path.insert(0, str(RAIZ))
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
-from worktree import state_store as motor  # noqa: E402
+from messaging import store as motor  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import board.launchable as lanzables  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
@@ -219,7 +219,7 @@ class MotorLectorUnicoTest(unittest.TestCase):
             for sufijo in (".blocked", ".discarded", ".claim"):
                 self.assertNotIn(sufijo, cuerpo, f"{ruta}:{nombre} lee {sufijo}")
         # Ningún lector nuevo de flujo puede aparecer fuera de la lista de dueños.
-        exentos = {"worktree/state_store.py", "worktree/transition.py", "lanzar.py", "messaging/mailbox.py",
+        exentos = {"worktree/transition.py", "lanzar.py", "messaging/mailbox.py",
                    "wake_nucleo.py", "archivar.py", "worktree/close.py",
                    "observe/observe.py", "observe/panel.py", "observe/pulse.py", "observe/dream.py", "observe/observe_devs.py"}
         for modulo in sorted(RAIZ.glob("*.py")) + sorted((RAIZ / "dw").glob("*.py")):

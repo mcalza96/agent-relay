@@ -24,7 +24,7 @@ class MemoTerminalesTest(unittest.TestCase):
 
     def contar(self, vida):
         """Dobla la máquina del motor; devuelve el mock que cuenta los cálculos."""
-        from worktree import state_store as motor
+        from messaging import store as motor
         self.enterContext(mock.patch.object(motor, "vivo", return_value=vida == "vivo"))
         return mock.patch.object(motor, "estado", return_value="x")
 
