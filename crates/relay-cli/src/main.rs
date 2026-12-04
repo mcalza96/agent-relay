@@ -134,6 +134,7 @@ fn main() {
             if args.first().is_some_and(|a| a == "show") {
                 std::process::exit(config::mostrar(&args[1..]));
             }
+        }
         _ => {}
     }
 

@@ -137,11 +137,22 @@ fn aviso() -> Lectura {
     )
 }
 
-/// The root `tests` attribute, read once from the first element.
-fn raiz(elemento: &quick_xml::events::BytesStart, visto: &mut bool, tests: &mut Option<String>) {
+/// The root counts, read once from the first element: when the report
+/// carries no `<testcase>` children the Python reader falls back to these
+/// attributes (`tests`, `failures`, `errors`, `skipped` of the root).
+fn raiz(
+    elemento: &quick_xml::events::BytesStart,
+    visto: &mut bool,
+    conteo: &mut Option<[String; 4]>,
+) {
     if !*visto {
         *visto = true;
-        *tests = atributo(elemento, "tests");
+        *conteo = Some([
+            atributo(elemento, "tests").unwrap_or_default(),
+            atributo(elemento, "failures").unwrap_or_default(),
+            atributo(elemento, "errors").unwrap_or_default(),
+            atributo(elemento, "skipped").unwrap_or_default(),
+        ]);
     }
 }
 
@@ -178,7 +189,7 @@ pub fn parse_bytes(xml: &[u8], test_max_s: f64, conocidos: &BTreeSet<String>) ->
     };
     let mut lector = Reader::from_str(texto);
     let mut buf = Vec::new();
-    let mut raiz_tests: Option<String> = None;
+    let mut raiz_conteo: Option<[String; 4]> = None;
     let mut visto_raiz = false;
     let mut casos: Vec<Caso> = Vec::new();
     let mut actual: Option<Caso> = None;
@@ -189,7 +200,7 @@ pub fn parse_bytes(xml: &[u8], test_max_s: f64, conocidos: &BTreeSet<String>) ->
         match evento {
             Ok(Event::Start(e)) => {
                 let nombre = e.local_name();
-                raiz(&e, &mut visto_raiz, &mut raiz_tests);
+                raiz(&e, &mut visto_raiz, &mut raiz_conteo);
                 hondo += 1;
                 if nombre.as_ref() == "testcase" {
                     actual = Some(Caso::nuevo(&e));
@@ -200,7 +211,7 @@ pub fn parse_bytes(xml: &[u8], test_max_s: f64, conocidos: &BTreeSet<String>) ->
             }
             Ok(Event::Empty(e)) => {
                 let nombre = e.local_name();
-                raiz(&e, &mut visto_raiz, &mut raiz_tests);
+                raiz(&e, &mut visto_raiz, &mut raiz_conteo);
                 if nombre.as_ref() == "testcase" {
                     casos.push(Caso::nuevo(&e));
                 } else if let Some(caso) = actual.as_mut() {
@@ -262,11 +273,24 @@ pub fn parse_bytes(xml: &[u8], test_max_s: f64, conocidos: &BTreeSet<String>) ->
             });
         }
     }
-    let raiz_n = entero(raiz_tests.as_deref());
+    let raiz_atributos = raiz_conteo.unwrap_or_default();
+    let raiz_n = entero(Some(raiz_atributos[0].as_str()));
     let tests = if !casos.is_empty() && raiz_n == 0 {
         casos.len()
     } else {
         raiz_n
+    };
+    // Without `<testcase>` children the counts come from the root
+    // attributes, like the Python reader; otherwise they come from the
+    // cases and the attributes are ignored.
+    let (fallidos, errores, saltados) = if casos.is_empty() {
+        (
+            entero(Some(raiz_atributos[1].as_str())),
+            entero(Some(raiz_atributos[2].as_str())),
+            entero(Some(raiz_atributos[3].as_str())),
+        )
+    } else {
+        (fallidos, errores, saltados)
     };
     lentos.sort_by(|a, b| {
         b.segundos
