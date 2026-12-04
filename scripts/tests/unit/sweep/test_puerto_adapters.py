@@ -324,6 +324,24 @@ class ClaudePuertoTest(unittest.TestCase):
         self.assertEqual(self.h.lanzar(pedido), "ses-dev")
         self.assertEqual(self.observados, ["ses-dev"])
 
+    def test_lanzar_resuelve_el_id_corto_del_cli(self):
+        # DEV-CLAUDE-SID: `claude --bg` imprime `claude logs <id corto>`, no JSON.
+        self.agentes = [{"id": self.ID_CORTO, "sessionId": self.SID, "kind": "background"}]
+
+        def ejecutar(cmd, texto, directorio, al_ver, leer):
+            for linea in ("Starting background service…", f"  claude logs {self.ID_CORTO}   show recent output"):
+                sid = leer(linea)
+                if sid:
+                    al_ver(sid)
+            return "", "", 0
+
+        sid = self.h.lanzar({"buzon": "PM-cc", "rol": "dev", "ticket": "T-9", "padre": None,
+                             "titulo": "dev T-9", "directorio": "/tmp/wt-9", "prompt": "haz T-9",
+                             "binario": "/fake/claude", "ejecutar": ejecutar,
+                             "al_observar": self.observados.append})
+        self.assertEqual(sid, self.SID)
+        self.assertEqual(self.observados, [self.SID])
+
     def test_lanzar_pasa_el_modelo_del_pedido(self):
         vistos = []
 
@@ -359,6 +377,7 @@ class ClaudePuertoTest(unittest.TestCase):
         (entrada,) = ajustes["hooks"]["PreToolUse"]
         self.assertIn("guard-puerto", entrada["hooks"][0]["command"])
         self.assertIn("Bash", entrada["matcher"])
+        self.assertEqual(ajustes["env"]["AGENT_RELAY_BUZON"], "PM-cc")  # no hereda el del repo
         self.assertTrue(self.h.instalar_guard(self.tmp.name).endswith("settings.json"))
 
 
