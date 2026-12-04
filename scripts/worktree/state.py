@@ -538,7 +538,7 @@ def _seccion(reporte: Path | None, titulo: str) -> str | None:
         return None
     m = re.search(rf"^##\s*{re.escape(titulo)}\s*\n(.*?)(?=^##\s|\Z)",
                   reporte.read_text(encoding="utf-8", errors="replace"), re.M | re.S)
-    return " ".join(m.group(1).split())[:600] if m else None
+    return " ".join(m.group(1).split()) if m else None
 
 
 

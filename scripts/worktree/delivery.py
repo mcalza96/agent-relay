@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from worktree import branch_guard
+import fnmatch
 import json
 import re
 import sys
@@ -261,7 +262,7 @@ def _files_vs_decisiones(entry: dict, sha: str, root: str) -> None:
         return  # sin estimación declarada no hay lista con qué comparar
     texto = _seccion(_reporte(entry), DECISIONES) or ""
     nombrados = {_ruta_relativa(gestion, m.group(1) or m.group(2)) for m in re.finditer(r"`([^`]+)`|([^\s,;:]+/[^\s,;:]+)", texto)}
-    faltan = sorted({_ruta_relativa(gestion, p) for p in _cambiados(entry, sha)} - declarados - nombrados)
+    faltan = sorted(p for p in {_ruta_relativa(gestion, p) for p in _cambiados(entry, sha)} - nombrados if not any(fnmatch.fnmatchcase(p, d) for d in declarados))
     if faltan:
         raise ValueError(f"el diff trae rutas fuera de Files sin nombrar en `## {DECISIONES}`: " + ", ".join(faltan))
 
