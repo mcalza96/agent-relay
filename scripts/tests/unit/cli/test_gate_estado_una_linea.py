@@ -170,10 +170,10 @@ class Candado5Test(EstadoBase):
     def test_el_hijo_deja_gate_id_en_la_fila_del_registrador(self):
         antes = {nombre: getattr(mod, "_registrar_gate", None)
                  for nombre, mod in list(sys.modules.items())
-                 if nombre.startswith("dw.")}
-        marcado = getattr(antes.get("dw.origen"), "_medido", False)
+                 if nombre.startswith("worktree.")}
+        marcado = getattr(antes.get("worktree.origin"), "_medido", False)
         if marcado:  # otra corrida ya decoró: se fuerza una capa nueva y se restaura
-            delattr(antes["dw.origen"], "_medido")
+            delattr(antes["worktree.origin"], "_medido")
 
         def restaurar():
             for nombre, original in antes.items():
@@ -181,7 +181,7 @@ class Candado5Test(EstadoBase):
                 if mod is not None and getattr(mod, "_registrar_gate", None) is not original:
                     mod._registrar_gate = original
             if marcado:
-                antes["dw.origen"]._medido = True
+                antes["worktree.origin"]._medido = True
         self.addCleanup(restaurar)
         with mock.patch.object(sys, "argv",
                                ["queue.py", "ejecutar", str(self.gest), "G-7"]):
@@ -193,6 +193,22 @@ class Candado5Test(EstadoBase):
                     (self.gest / ".sesiones" / "gates.jsonl").read_text(
                         encoding="utf-8").splitlines() if l.strip()]
         self.assertEqual(escritas[-1]["gate_id"], "G-7")
+
+    def test_reinstalar_no_apila_capas_y_gana_el_ultimo_gate(self):
+        """CANDADO5-ORDEN: si otro test (o gate) ya decoró el escritor, la capa
+        nueva envuelve al original; con dos capas la interna pisaba el gate_id."""
+        previo = origen._registrar_gate
+        self.addCleanup(lambda: setattr(origen, "_registrar_gate", previo))
+        for gid in ("G-1", "G-8"):
+            with mock.patch.object(sys, "argv", ["queue.py", "ejecutar", str(self.gest), gid]):
+                gate_cola._instalar_registrador()
+        self.assertIs(origen._registrar_gate._original, getattr(previo, "_original", previo))
+        origen._registrar_gate(str(self.project), {"proyecto": "app", "inicio": gate_cola._ahora_iso(),
+                                                   "sha": SHA, "resultado": "ok"})
+        escritas = [json.loads(l) for l in
+                    (self.gest / ".sesiones" / "gates.jsonl").read_text(
+                        encoding="utf-8").splitlines() if l.strip()]
+        self.assertEqual(escritas[-1]["gate_id"], "G-8")
 
 
 class Candado6Test(EstadoBase):
