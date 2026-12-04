@@ -4,13 +4,10 @@
 puente la llamaba con 60 s fijos y todo gate más largo terminaba en `error`
 (G-2767, 2026-12-04)."""
 import json
-import subprocess
-import sys
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 from unittest import mock
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from core import rust_puente  # noqa: E402
 from gate import runner  # noqa: E402
@@ -22,7 +19,7 @@ class TopePuenteTest(unittest.TestCase):
 
         def ejecutar(argv, *, timeout):
             vistos.append(timeout)
-            return subprocess.CompletedProcess(argv, 0, json.dumps({"codigo": 0, "salida": "ok"}), "")
+            return SimpleNamespace(returncode=0, stdout=json.dumps({"codigo": 0, "salida": "ok"}), stderr="")
 
         with mock.patch.object(rust_puente, "_binario", return_value=Path("/bin/relay")), \
                 mock.patch.object(rust_puente, "_ejecutar", side_effect=ejecutar):
@@ -35,7 +32,7 @@ class TopePuenteTest(unittest.TestCase):
 
         def ejecutar(argv, *, timeout):
             vistos.append(timeout)
-            return subprocess.CompletedProcess(argv, 0, "{}", "")
+            return SimpleNamespace(returncode=0, stdout="{}", stderr="")
 
         with mock.patch.object(rust_puente, "_binario", return_value=Path("/bin/relay")), \
                 mock.patch.object(rust_puente, "_ejecutar", side_effect=ejecutar):

@@ -240,11 +240,29 @@ def _completar_config(proyecto, datos) -> list:
     return ["proyecto.toml"]
 
 
+def _es_gestion_ajena(proyecto: str) -> bool:
+    """¿`proyecto` es la gestión registrada de OTRO repo? (M-4329, M-6495)
+
+    La gestión no es un proyecto: generar `.agent-relay/` ahí le da un hash y,
+    desde ese momento, todo comando con cwd en la gestión (el hijo del gate,
+    registrar-pr) exige registro y cae. Ni `generar` ni `exigir_registro`
+    actúan sobre ella.
+    """
+    import core.projects as proyectos
+    real = os.path.realpath(proyecto)
+    try:
+        filas = proyectos.lista()
+    except (OSError, ValueError):
+        return False
+    return any(os.path.realpath(f.get("gestion") or "") == real
+               and os.path.realpath(f.get("repo") or "") != real for f in filas)
+
+
 def generar(project) -> list:
     """Genera `.agent-relay/` desde lo versionado; devuelve lo que cambió."""
     proyecto = os.path.abspath(os.fspath(project))
-    if contrato.ruta(proyecto) is None:
-        return []  # proyecto sin configurar: nada que generar
+    if contrato.ruta(proyecto) is None or _es_gestion_ajena(proyecto):
+        return []  # sin configurar, o gestión de otro repo: nada que generar
     foto = fuente(proyecto)
     cambios = _completar_config(proyecto, foto["datos"])
     textos = contenidos(proyecto, foto)
@@ -349,6 +367,8 @@ def exigir_registro(project=None, sesion=None, buzon=None) -> str | None:
         if superior == proyecto:
             return None
         proyecto, actual = superior, hash_archivos(superior)
+    if _es_gestion_ajena(proyecto):
+        return None  # la gestión de otro repo no tiene versión que exigir
     minimo = str(contrato.leer(proyecto).get("skill_min") or SKILL_MIN)
     pasos = PASOS_LECTURA.format(min=minimo)
     if sesion is None:
