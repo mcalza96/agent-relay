@@ -40,9 +40,10 @@ gate_siempre = [
     "scripts/tests/unit/wakeup/test_frontera_cero_puerto.py",
     "scripts/tests/test_gate_siempre_completo.py",
     "scripts/tests/unit/gate/test_candados_en_entrega.py",
-    # REGLAS-ENTREGA-COMPLETAS: las cuatro que más rechazan entregas (dueño 2026-12-01; RUST-25 retira test_motor_recibo_unico con su código).
+    # REGLAS-ENTREGA-COMPLETAS: las cinco que más rechazan entregas (dueño 2026-12-01).
     "scripts/tests/test_reglas_tests.py",
     "scripts/tests/integration/cli/test_relay_entrada_unica.py",
+    "scripts/tests/test_motor_recibo_unico.py",
     "scripts/tests/integration/gate/test_gate_contrato.py",
     "scripts/tests/unit/gate/test_refactor_no_crece.py",
     # Candado de regresión de este ticket: corre en el mismo paso que protege.
