@@ -114,12 +114,76 @@ pub fn expandir_plantilla(rutas: &[String], plantilla: &str) -> String {
     plantilla.replace("{tests}", &lista)
 }
 
+/// Live descendants of `raiz` from a `ps` snapshot, breadth-first.
+///
+/// Empty when `ps` is missing or fails: the caller still kills the direct
+/// child, it just cannot sweep grandchildren.
+fn descendientes(raiz: i32) -> Vec<i32> {
+    let salida = Command::new("ps").args(["-o", "pid=,ppid=", "-A"]).output();
+    let Ok(salida) = salida else {
+        return Vec::new();
+    };
+    if !salida.status.success() {
+        return Vec::new();
+    }
+    let mut hijos: BTreeMap<i32, Vec<i32>> = BTreeMap::new();
+    for linea in String::from_utf8_lossy(&salida.stdout).lines() {
+        let mut partes = linea.split_whitespace();
+        let (Some(pid), Some(ppid)) = (partes.next(), partes.next()) else {
+            continue;
+        };
+        let (Ok(pid), Ok(ppid)) = (pid.parse::<i32>(), ppid.parse::<i32>()) else {
+            continue;
+        };
+        hijos.entry(ppid).or_default().push(pid);
+    }
+    let mut vistos = vec![raiz];
+    let mut cola = vec![raiz];
+    while let Some(actual) = cola.pop() {
+        if let Some(mas) = hijos.get(&actual) {
+            for pid in mas {
+                if !vistos.contains(pid) {
+                    vistos.push(*pid);
+                    cola.push(*pid);
+                }
+            }
+        }
+    }
+    vistos.remove(0);
+    vistos
+}
+
+/// SIGKILL the child and every live descendant, sweeping until the tree is
+/// empty (bounded): no orphans left behind past the timeout. The root goes
+/// in the same sweep, so the shell never reports its killed jobs.
+fn matar_arbol(raiz: i32) {
+    let limite = Instant::now() + Duration::from_secs(2);
+    loop {
+        let mut objetivos = descendientes(raiz);
+        objetivos.push(raiz);
+        for pid in objetivos {
+            let _ = nix::sys::signal::kill(
+                nix::unistd::Pid::from_raw(pid),
+                nix::sys::signal::Signal::SIGKILL,
+            );
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        if descendientes(raiz).is_empty() || Instant::now() >= limite {
+            break;
+        }
+    }
+}
+
 /// Run `argv` with a clean environment and a hard timeout.
 ///
 /// The child inherits only the allowlisted variables from `entorno`,
 /// plus `TMPDIR`/`TMP`/`TEMP` pointing at `tmpdir` and every `extra`
-/// override. Both streams merge into `salida`. Past the timeout the
-/// child is killed and `expiro` is set; the gate stays red.
+/// override. Both streams merge into `salida`. Past the timeout the child
+/// and every live descendant die (no orphans) and `expiro` is set; the gate
+/// stays red. Only a fully reparented orphan (double fork) outlives the
+/// tree kill holding stdout: like the Python runner before it (second
+/// `communicate(timeout=5)`, then discard), the output join is bounded and
+/// the partial output dropped.
 pub fn correr(
     argv: &[String],
     cwd: &std::path::Path,
@@ -127,7 +191,7 @@ pub fn correr(
     permitir: &[String],
     extra: &BTreeMap<String, String>,
     tmpdir: &std::path::Path,
-    tope_s: Option<u64>,
+    tope_s: Option<f64>,
 ) -> Result<Corrida, Error> {
     let (programa, resto) = argv
         .split_first()
@@ -159,7 +223,7 @@ pub fn correr(
         path: cwd.display().to_string(),
         reason: e.to_string(),
     })?;
-    let tope = Duration::from_secs(tope_s.unwrap_or(TOPE_POR_DEFECTO_S).max(1));
+    let tope = Duration::from_secs_f64(tope_s.unwrap_or(TOPE_POR_DEFECTO_S as f64).max(0.0));
     let salida_fuera = hijo.stdout.take();
     let salida_error = hijo.stderr.take();
     let lector_fuera = std::thread::spawn(move || {
@@ -186,6 +250,12 @@ pub fn correr(
             Some(_) => break,
             None => {
                 if inicio.elapsed() >= tope {
+                    // The Python runner killed the whole process group
+                    // (`start_new_session` + `killpg`); `pre_exec` is
+                    // unavailable under `forbid(unsafe_code)`, so the tree
+                    // is swept from a `ps` snapshot until empty, then the
+                    // direct child falls to `kill` either way.
+                    matar_arbol(hijo.id() as i32);
                     let _ = hijo.kill();
                     expiro = true;
                     break;
@@ -198,8 +268,22 @@ pub fn correr(
         path: cwd.display().to_string(),
         reason: e.to_string(),
     })?;
-    let mut salida = lector_fuera.join().unwrap_or_default();
-    salida.push_str(&lector_error.join().unwrap_or_default());
+    // A setsid child inherits stdout and outlives the tree kill: waiting
+    // for EOF would hang the gate. Bound the reader join (like the second
+    // `communicate(timeout=5)` before it) and drop the partial output.
+    // Abandoned readers hold no locks; they end when the orphan exits.
+    let limite = Instant::now() + Duration::from_secs(5);
+    while !(lector_fuera.is_finished() && lector_error.is_finished()) {
+        if Instant::now() >= limite {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let mut salida = String::new();
+    if lector_fuera.is_finished() && lector_error.is_finished() {
+        salida.push_str(&lector_fuera.join().unwrap_or_default());
+        salida.push_str(&lector_error.join().unwrap_or_default());
+    }
     Ok(Corrida {
         codigo: estado.code(),
         salida,

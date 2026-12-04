@@ -37,7 +37,7 @@ fn entorno_solo_permitido() {
         &["PATH".to_string(), "HOME".to_string()],
         &BTreeMap::new(),
         &tmp,
-        Some(30),
+        Some(30.0),
     )
     .expect("correr");
     assert!(!corrida.expiro);
@@ -74,7 +74,7 @@ fn corridas_distintas_no_se_esperan() {
                 &["PATH".to_string()],
                 &BTreeMap::new(),
                 &tmp,
-                Some(30),
+                Some(30.0),
             )
             .expect("uno");
             (corrida, tmp, base)
@@ -96,7 +96,7 @@ fn corridas_distintas_no_se_esperan() {
                 &["PATH".to_string()],
                 &BTreeMap::new(),
                 &tmp,
-                Some(30),
+                Some(30.0),
             )
             .expect("dos");
             (corrida, tmp, base)
@@ -331,7 +331,7 @@ fn cubre_corrida_devuelve_salida_y_codigo() {
         &[],
         &BTreeMap::new(),
         &tmp,
-        Some(30),
+        Some(30.0),
     )
     .expect("correr");
     assert_eq!(corrida.codigo, Some(3));
@@ -352,7 +352,7 @@ fn cubre_corrida_con_tope_expira() {
         &[],
         &BTreeMap::new(),
         &tmp,
-        Some(1),
+        Some(1.0),
     )
     .expect("correr");
     assert!(corrida.expiro);
@@ -367,4 +367,137 @@ fn cubre_junit_ausente_es_aviso() {
             .expect("parse_file");
     assert_eq!(resumen, None);
     assert_eq!(aviso.as_deref(), Some("junit declarado y no generado"));
+}
+
+// R2 (G-2729, `test_entrega_atrasada_guarda_merge_base_no_tip`): partial
+// summaries (no `conocidos`/`errores_mensajes`, like the gate row mock)
+// parse, as the Python reader tolerated them.
+#[test]
+fn cubre_resumen_parcial_cuenta() {
+    let resumen: junit::Summary = serde_json::from_value(serde_json::json!({
+        "tests": 10, "fallos": 0, "fallidos": 0, "errores": 0,
+        "saltados": 0, "nombres": [], "flaky": 0, "lentos": []
+    }))
+    .expect("resumen parcial");
+    let conteo = resumen::count(Some(&resumen)).expect("conteo");
+    assert_eq!((conteo.corridos, conteo.fallidos), (10, 0));
+    assert_eq!(resumen::failure_names(Some(&resumen)), None);
+}
+
+// R2 (G-2729, `test_gate_colgado_rojo_en_segundos_sin_huerfanos_ni_cache`):
+// the timeout kills the whole group: grandchildren die too, red in seconds.
+#[test]
+fn cubre_tope_mata_grupo_sin_huerfanos() {
+    let base = tempdir();
+    let tmp = base.path().join("tmp");
+    std::fs::create_dir(&tmp).expect("tmp");
+    let inicio = std::time::Instant::now();
+    let corrida = runner::correr(
+        &[
+            "sh".to_string(),
+            "-c".to_string(),
+            "echo $$; sleep 30 & echo $!; wait".to_string(),
+        ],
+        &PathBuf::from(base.path()),
+        &BTreeMap::new(),
+        &[],
+        &BTreeMap::new(),
+        &tmp,
+        Some(1.0),
+    )
+    .expect("correr");
+    assert!(corrida.expiro);
+    assert!(inicio.elapsed() < std::time::Duration::from_secs(20));
+    let mut lineas = corrida.salida.lines();
+    let pids: Vec<i32> = [lineas.next().unwrap_or(""), lineas.next().unwrap_or("")]
+        .iter()
+        .filter_map(|p| p.trim().parse().ok())
+        .collect();
+    assert_eq!(pids.len(), 2);
+    for pid in pids {
+        let pid = nix::unistd::Pid::from_raw(pid);
+        assert!(matches!(
+            nix::sys::signal::kill(pid, None),
+            Err(nix::errno::Errno::ESRCH)
+        ));
+    }
+}
+
+// R2 (G-2729, `test_hijo_en_sesion_propia_rojo_en_tope_mas_10`): a setsid
+// child is still the shell's child, so the tree sweep kills it with the
+// rest: red well under timeout + margin, no hang.
+#[test]
+fn cubre_hijo_sesion_propia_no_cuelga() {
+    let base = tempdir();
+    let tmp = base.path().join("tmp");
+    std::fs::create_dir(&tmp).expect("tmp");
+    let inicio = std::time::Instant::now();
+    let corrida = runner::correr(
+        &[
+            "sh".to_string(),
+            "-c".to_string(),
+            "python3 -c 'import os,time; os.setsid(); time.sleep(30)' & sleep 30".to_string(),
+        ],
+        &PathBuf::from(base.path()),
+        &BTreeMap::new(),
+        &[],
+        &BTreeMap::new(),
+        &tmp,
+        Some(1.0),
+    )
+    .expect("correr");
+    let duracion = inicio.elapsed();
+    assert!(corrida.expiro);
+    assert!(duracion < std::time::Duration::from_secs(12));
+}
+
+// R2: a fully reparented orphan (double fork) holding stdout does not hang
+// the gate: the reader join is bounded and the partial output dropped,
+// like the second `communicate(timeout=5)` before it.
+#[test]
+fn cubre_huerfano_reparentado_descarta_salida() {
+    let base = tempdir();
+    let tmp = base.path().join("tmp");
+    std::fs::create_dir(&tmp).expect("tmp");
+    let inicio = std::time::Instant::now();
+    let corrida = runner::correr(
+        &[
+            "sh".to_string(),
+            "-c".to_string(),
+            "python3 -c 'import os,time; c=os.fork(); (os.setsid(), os.fork() or time.sleep(25), os._exit(0)) if c==0 else None' & sleep 25".to_string(),
+        ],
+        &PathBuf::from(base.path()),
+        &BTreeMap::new(),
+        &[],
+        &BTreeMap::new(),
+        &tmp,
+        Some(1.0),
+    )
+    .expect("correr");
+    let duracion = inicio.elapsed();
+    assert!(corrida.expiro);
+    assert_eq!(corrida.salida, "");
+    assert!(duracion < std::time::Duration::from_secs(12));
+}
+
+// R2 (G-2729, `test_hijo_en_sesion_propia_rojo_en_tope_mas_10`):
+// fractional timeouts expire on time, not on the 900 s default.
+#[test]
+fn cubre_tope_fraccionado_expira() {
+    let base = tempdir();
+    let tmp = base.path().join("tmp");
+    std::fs::create_dir(&tmp).expect("tmp");
+    let inicio = std::time::Instant::now();
+    let corrida = runner::correr(
+        &["sh".to_string(), "-c".to_string(), "sleep 30".to_string()],
+        &PathBuf::from(base.path()),
+        &BTreeMap::new(),
+        &[],
+        &BTreeMap::new(),
+        &tmp,
+        Some(0.1),
+    )
+    .expect("correr");
+    assert!(corrida.expiro);
+    assert!(inicio.elapsed() < std::time::Duration::from_secs(5));
 }

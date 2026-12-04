@@ -31,10 +31,14 @@ pub struct Summary {
     pub fallidos: usize,
     pub errores: usize,
     pub saltados: usize,
+    #[serde(default)]
     pub nombres: Vec<String>,
+    #[serde(default)]
     pub conocidos: Vec<String>,
+    #[serde(default)]
     pub errores_mensajes: Vec<String>,
     pub flaky: usize,
+    #[serde(default)]
     pub lentos: Vec<Slow>,
 }
 

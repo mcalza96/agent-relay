@@ -306,7 +306,7 @@ pub fn ejecutar(args: &[String]) -> i32 {
                 Some(t) => PathBuf::from(t),
                 None => return fallar("correr sin tmpdir".to_string()),
             };
-            let tope = payload.get("tope_s").and_then(Value::as_u64);
+            let tope = payload.get("tope_s").and_then(Value::as_f64);
             match runner::correr(&argv, &cwd, &entorno, &permitir, &extra, &tmpdir, tope) {
                 Ok(corrida) => responder(json!({
                     "codigo": corrida.codigo,
