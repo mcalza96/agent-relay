@@ -272,25 +272,21 @@ def _clave(test) -> str:
 
 
 def fallan_en_base(project: str, base: str, tests: list) -> set | None:
-    """Corre `tests` juntos sobre `base` y devuelve los que fallan ahí (nombres normalizados).
+    """Corre el gate declarado sobre `base` y devuelve sus rojos (nombres normalizados).
 
-    Una sola corrida acotada con la plantilla `rojo` (nunca la suite). None si
-    no hay comando, no hay resultados o el runner falló de forma rara.
+    GATE-BASE-CARGO: la comparación usa el MISMO comando que la corrida de la F
+    (`gate` del proyecto: una fase por elemento y su JUnit), no la plantilla
+    `rojo`, que solo corre Python. Así un rojo de cualquier fase —cargo, Python
+    o la que venga— se atribuye a la base con el mismo criterio, sin caso
+    especial por lenguaje. None si no hay resultados o el runner falló (fail-closed).
     """
-    seleccion = sorted({re.sub(r"\s*\(.*\)\s*$", "", _nombre(t)) for t in tests or [] if str(t).strip()})
-    if not seleccion:
+    if not tests or not base:
         return None
     try:
-        plantilla = _contrato.rojo(project)
-        if not plantilla or "{tests}" not in plantilla:
-            return None
-        comando = plantilla.replace(
-            "{tests}", " ".join(shlex.quote(t) for t in selectores(project, seleccion)))
-        codigo, _salida, politica = _tres(_correr_en_temporal(
-            project, _commit(project, base), comando,
-            despues=lambda temporal: _resumen_junit(project, temporal)))
+        _codigo, politica, _salida = _verificar_gate(
+            project, _commit(project, base), etapa=_ETAPA_MERGEAR)
         resumen = politica[0] if politica else None
-        if resumen is None or not resumen.get("tests") or codigo not in (0, 1):
+        if resumen is None or not resumen.get("tests"):
             return None
         return {_clave(n) for n in resumen.get("nombres") or []}
     except Exception:

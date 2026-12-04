@@ -119,8 +119,14 @@ class EntregaCorreGateTest(unittest.TestCase):
         pedido = {"id": "G-1", "project": str(self.proyecto), "sha": HEAD, "request_id": "T-1--PM-x--001",
                   "ticket": "T-1", "pr": None, "clase": "mejora", "root": str(Path(self.temp.name) / "inbox"),
                   "gate_base": BASE, "espera_s": 0.0}
+        # GATE-BASE-CARGO R2: el doble de `_correr` deja el mismo JUnit rojo en
+        # la corrida de la base, así que `rojos_heredados` lo daría por
+        # heredado y `veredicto_rojo` intentaría escribir el recibo. Este test
+        # comprueba un rojo NUEVO (sin recibo); la atribución se prueba en
+        # test_entrega_rojo_de_base.py y test_gate_base_cargo.py.
         with patch.object(self.gate, "_correr_en_temporal", side_effect=self._correr(xml, 1, "FALLO\n")), \
              patch.object(self.gate, "_destino_entrega", return_value=BASE), \
+             patch.object(self.gate, "rojos_heredados", return_value=None), \
              patch.object(entrega, "pedido_vivo", return_value={}), \
              patch.object(entrega, "completar") as completar:
             with self.assertRaises(ValueError) as ctx:
