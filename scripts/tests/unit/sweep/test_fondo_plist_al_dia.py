@@ -95,6 +95,30 @@ class ReconciliarFondoTest(unittest.TestCase):
         self.assertEqual(self.llamadas[-1],
                          ["launchctl", "load", "-w", self.destino])
 
+    # -- FONDO-SE-APAGA: el job se relanza solo tras salir, con exit 0 o no --
+
+    def test_texto_plist_lleva_keep_alive_activo(self):
+        datos = plistlib.loads(self._texto().encode("utf-8"))
+        self.assertIs(datos.get("KeepAlive"), True)
+
+    def test_plist_sin_keep_alive_se_reinsta_y_recarga(self):
+        # Instalado = generado salvo por el KeepAlive que falta. Sin el fix no
+        # hay drift, `reconciliar_fondo` dice «al día» y este test falla; con
+        # el fix se reescribe, se recarga y el plist vuelve a traer KeepAlive.
+        texto = self._texto()
+        with open(self.destino, "w", encoding="utf-8") as f:
+            f.write(texto.replace("\t<key>KeepAlive</key>\n\t<true/>\n", ""))
+        with (mock.patch.dict(os.environ, {"PATH": "/path/de/quien/avanza"}),
+              mock.patch.object(proyectos.sys, "executable", "/otro/python"),
+              contextlib.redirect_stderr(io.StringIO())):
+            resultado = proyectos.reconciliar_fondo(
+                agentes=self.agentes, ejecuta=self.llamadas.append, casa=self.casa)
+        self.assertEqual(resultado, "reinstalado")
+        self.assertIs(self._datos().get("KeepAlive"), True)
+        self.assertEqual(self.llamadas,
+                         [["launchctl", "unload", "-w", self.destino],
+                          ["launchctl", "load", "-w", self.destino]])
+
 
 class EsperaPadreFondoTest(unittest.TestCase):
     """P1: si el padre es el fondo, se espera a su pasada antes del `unload`."""
