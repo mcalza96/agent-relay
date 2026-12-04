@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
 """REGLAS-ENTREGA-COMPLETAS: candados del paso de reglas de `entregar`.
 
-Fija en un solo lugar los tres puntos del arreglo: las cuatro reglas que más
+Fija en un solo lugar los tres puntos del arreglo: las cinco reglas que más
 rechazan entregas están en `gate_siempre`, el presupuesto del conjunto sale de
 `umbrales` y el criterio nuevo (un test que haya rechazado una entrega sin ser
 del ticket) está declarado en el registro `[[regla]]`. El último caso comprueba,
 con dobles, que una regla en rojo rechaza `deliver` antes de encolar el gate.
-(RUST-25: `test_motor_recibo_unico` sale de la lista con su código borrado;
-`test_reglas_tests` sigue siendo la cabeza.)
 """
 from __future__ import annotations
 
@@ -28,9 +26,10 @@ RAIZ = Path(__file__).resolve().parents[4]
 CONFIG = RAIZ / ".agent-relay" / "proyecto.toml"
 CANDADO = RAIZ / "scripts" / "tests" / "test_gate_siempre_completo.py"
 
-CUATRO = (
+CINCO = (
     "scripts/tests/test_reglas_tests.py",
     "scripts/tests/integration/cli/test_relay_entrada_unica.py",
+    "scripts/tests/test_motor_recibo_unico.py",
     "scripts/tests/integration/gate/test_gate_contrato.py",
     "scripts/tests/unit/gate/test_refactor_no_crece.py",
 )
@@ -65,15 +64,15 @@ def _fuera_de_lista():
 
 
 class ReglasEntregaCompletasTest(unittest.TestCase):
-    def test_cuatro_reglas_estan_en_gate_siempre(self):
+    def test_cinco_reglas_estan_en_gate_siempre(self):
         configuradas = set(_config().get("gate_siempre") or ())
-        self.assertEqual(set(CUATRO) - configuradas, set())
+        self.assertEqual(set(CINCO) - configuradas, set())
 
     def test_el_candado_nuevo_corren_en_las_reglas(self):
         self.assertIn(NUEVO, set(_config().get("gate_siempre") or ()))
 
     def test_reglas_tests_no_esta_fuera_de_la_lista(self):
-        self.assertNotIn(CUATRO[0], _fuera_de_lista())
+        self.assertNotIn(CINCO[0], _fuera_de_lista())
 
     def test_gate_siempre_y_fuera_de_lista_no_se_solapan(self):
         self.assertEqual(set(_config().get("gate_siempre") or ()) & _fuera_de_lista(),
@@ -156,7 +155,7 @@ class CabecerasEnEntregaTest(unittest.TestCase):
         return llamadas
 
     def test_cabeceras_en_rojo_rechaza_sin_encolar(self):
-        self.assertIn(CUATRO[0], set(_config().get("gate_siempre") or ()))
+        self.assertIn(CINCO[0], set(_config().get("gate_siempre") or ()))
         salida = ("FAIL: test_cabeceras_sin_path_ni_modules "
                   "(tests.test_reglas_tests.ReglasTestsTest)\n"
                   "AssertionError: ['unit/x/test.py:3: sys.path.insert'] != []\n")

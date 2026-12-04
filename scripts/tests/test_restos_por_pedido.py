@@ -192,6 +192,13 @@ class TransicionTest(unittest.TestCase):
                         "superseded", f"arista {sit} → superseded no permitida: la agrega el PR")
             for sit in ("closed", "descartado"):
                 with self.subTest(sit=sit):
+                    rid = f"T-9--PM-test--{sit}"
+                    (Path(root) / ".lanzar" / (rid + ".delivery")).write_text(
+                        json.dumps({"id": rid, "status": sit}), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "solo se actualizan recibos abiertos"):
+                        tienda.proyectar_recibo(root, rid, "superseded", superseded_by="T-9--PM-test--Z")
+            for sit in ("closed", "descartado"):
+                with self.subTest(sit=sit):
                     rid = f"T-8--PM-test--{sit}"
                     (Path(root) / ".lanzar" / (rid + ".delivery")).write_text(
                         json.dumps({"id": rid, "status": sit}), encoding="utf-8")

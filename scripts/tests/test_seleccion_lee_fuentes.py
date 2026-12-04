@@ -61,20 +61,15 @@ class SeleccionLeeFuentesTest(unittest.TestCase):
             f'TEXTO = (RAIZ / "{ruta_rel}").read_text()\n')
         self.assertIn("test_lee", self.seleccion("scripts/worktree/lines.py"))
 
-    def test_caso_pr_614_linea_derivada(self):
-        # `test_linea_derivada` lee `worktree/lines.py` por ruta (candado de
-        # texto sobre los módulos que tocan líneas): cambia `lines.py` y la
-        # selección incremental lo elige, igual que al retirado
-        # `test_recibos_vigentes` (RUST-25: ningún test vivo lee como dato un
-        # archivo que el ticket borra, G-2756).
+    def test_caso_pr_614_recibos_vigentes(self):
         # `test_status_un_recorrido` se movió a unit/sweep/: se lee de su ruta
         # nueva, pero la clave del árbol falso sigue en la raíz para fijar el nombre.
-        self.arbol["scripts/tests/test_linea_derivada.py"] = (
-            RAIZ / "scripts/tests/unit/sweep/test_linea_derivada.py").read_text(encoding="utf-8")
+        self.arbol["scripts/tests/test_recibos_vigentes.py"] = (
+            RAIZ / "scripts/tests/unit/worktree/test_recibos_vigentes.py").read_text(encoding="utf-8")
         self.arbol["scripts/tests/test_status_un_recorrido.py"] = (
             RAIZ / "scripts/tests/unit/sweep/test_status_un_recorrido.py").read_text(encoding="utf-8")
         modulos = self.seleccion("scripts/worktree/lines.py")
-        self.assertIn("test_linea_derivada", modulos)
+        self.assertIn("test_recibos_vigentes", modulos)
         self.assertIn("test_status_un_recorrido", modulos)
 
     def test_ruta_compuesta_anclada_se_elige_siempre(self):
