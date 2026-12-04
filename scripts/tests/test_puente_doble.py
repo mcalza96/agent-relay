@@ -90,35 +90,6 @@ class PuenteDobleTest(unittest.TestCase):
         estados = {m.id: m.unread for m in inbox.messages(root, "PM-test")}
         self.assertEqual(estados, {"M-1": False, "M-2": True})
 
-    def test_notice_por_el_doble_sin_procesos(self):
-        # RUST-31: las decisiones puras (tabla, validar, pregunta) se
-        # proyectan sin el binario; el `@integracion` de RUST-31 fija el
-        # binario real y aquí solo se fija el contrato del doble.
-        from tests.puente_doble import SUBCOMANDOS
-        self.assertIn("notice", SUBCOMANDOS)
-        falso = Path("/no/existe/relay-falso")
-        with mock.patch.object(rust_puente, "_binario", return_value=falso):
-            filas = rust_puente.llamar("notice", {"op": "ruteo.tabla"})["filas"]
-            self.assertEqual(
-                [(f["clase"], f["rol"], f["modo"]) for f in filas],
-                [("firma", "firma", "buzon-despierta"),
-                 ("autorizacion", "tecnica", "buzon-despierta"),
-                 ("decision", "po", "buzon-despierta"),
-                 ("al-dueno", "al-dueno", "buzon-despierta"),
-                 ("tecnico", "pm", "buzon-despierta"),
-                 ("resultado", "pm", "buzon-silencioso"),
-                 ("estado", "po", "consultable"),
-                 ("bloqueo", "po", "buzon-despierta")])
-            salida = rust_puente.llamar("notice", {"op": "ruteo.modo", "clase": "aviso"})
-            self.assertIn("error", salida)
-            denegado = rust_puente.llamar(
-                "notice", {"op": "autorizacion.validar", "tipo": "otro",
-                           "ticket": "AX-1", "motivo": "x"})["denegado"]
-            self.assertIn("desconocido", denegado)
-            pregunta = rust_puente.llamar(
-                "notice", {"op": "dueno.es_pregunta", "texto": "¿puedes firmarlo?"})
-            self.assertTrue(pregunta["pregunta"])
-
 
 if __name__ == "__main__":
     unittest.main()

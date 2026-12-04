@@ -113,11 +113,12 @@ def _inbox_ack(carga: dict) -> dict:
     return {"faltan": store._locked_update(ruta, cambio)}
 
 
-# RUST-31 (PUENTE-DOBLE-NOTICE): pure projection of `relay notice` for unit
-# tests. Mirrors `relay-avisos` op by op (same wire names, same fail-closed
-# answers); the real binary stays the source of truth and the `@integracion`
-# test pins it. Anything that reads the disk or network lives in the Python
-# bridges, never here: this only decides over the given payload.
+# RUST-31 (PUENTE-DOBLE-NOTICE): projection of the `relay notice` ops with
+# live Python callers (R4 keeps only those; the crate tests pin the rest).
+# Mirrors `relay-avisos` op by op (same wire names, same fail-closed
+# answers); the real binary stays the source of truth. Anything that reads
+# the disk or network lives in the Python bridges, never here: this only
+# decides over the given payload.
 _TABLA = (
     ("firma", "firma", "buzon-despierta"),
     ("autorizacion", "tecnica", "buzon-despierta"),
@@ -210,45 +211,6 @@ def _rutas(motivo: str):
             if l.strip().startswith("/") and len(l.strip()) > 1]
 
 
-def _cita_mid(texto: str):
-    fuera, resto = [], texto or ""
-    while True:
-        pos = resto.find("M-")
-        if pos < 0:
-            return fuera
-        i = pos + 2
-        while i < len(resto) and resto[i].isdigit():
-            i += 1
-        digitos = resto[pos + 2:i]
-        if digitos:
-            fuera.append(f"M-{digitos}")
-        resto = resto[pos + 2 + max(len(digitos), 1):]
-
-
-def _cita_estado(filas, tipo, ticket, motivo, autorizados):
-    solicitadas = {}
-    for fila in filas:
-        buzon, mid, _remitente, texto = fila[0], fila[1], fila[2], fila[3]
-        marca = _parse_marca(texto)
-        if marca:
-            solicitadas[mid] = (buzon, marca["tipo"], marca["ticket"])
-    for mid in _cita_mid(motivo):
-        pedido = solicitadas.get(mid)
-        if pedido is None:
-            continue
-        buzon, tipo_citado, ticket_citado = pedido
-        if tipo_citado != tipo:
-            return "otro-tipo", mid
-        if ticket is not None and ticket_citado != ticket:
-            return "otro-ticket", mid
-        respondida = any(
-            not (b == buzon and i == mid) and remitente in autorizados
-            and mid in _cita_mid(texto2)
-            for b, i, remitente, texto2 in filas)
-        return ("ok" if respondida else "sin-respuesta"), mid
-    return "sin-cita", ""
-
-
 def _es_sha(valor: str) -> bool:
     return 7 <= len(valor) <= 40 and all(c in "0123456789abcdefABCDEF" for c in valor)
 
@@ -327,18 +289,6 @@ def _clave_curso(referencia):
         pr = referencia["pr"]
         return {"repo": pr["repo"], "num": pr["num"], "sha": pr.get("sha")}
     return None
-
-
-def _clave_json(referencia):
-    if isinstance(referencia, dict):
-        if referencia.get("pr"):
-            pr = referencia["pr"]
-            return f"pr:{pr['repo']}#{pr['num']}@{pr.get('sha') or ''}"
-        if referencia.get("sha"):
-            return f"sha:{referencia['sha']}"
-        if referencia.get("ticket"):
-            return f"ticket:{referencia['ticket']}"
-    return "nula"
 
 
 def _enmascarar(texto: str) -> str:
@@ -434,11 +384,9 @@ def _destinatario(prompt: str):
 
 
 def _notice(carga: dict) -> dict:
-    """Pure projection of every `relay notice` op (RUST-31)."""
+    """Projection of the `relay notice` ops with live Python callers (RUST-31)."""
     op = (carga or {}).get("op", "")
     get = (carga or {}).get
-    if op == "ruteo.tabla":
-        return {"filas": [{"clase": c, "rol": r, "modo": m} for c, r, m in _TABLA]}
     if op == "ruteo.validar":
         clase = get("clase") or ""
         if clase in _FILAS:
@@ -490,11 +438,6 @@ def _notice(carga: dict) -> dict:
         return {"destino": buzones[0] if buzones else None}
     if op == "autorizacion.parse":
         return {"marca": _parse_marca(get("texto") or "")}
-    if op == "autorizacion.cita":
-        estado, mid = _cita_estado(list(get("filas") or []), get("tipo") or "",
-                                   get("ticket"), get("motivo") or "",
-                                   list(get("autorizados") or []))
-        return {"estado": estado, "mid": mid}
     if op == "autorizacion.rutas":
         return {"rutas": _rutas(get("motivo") or "")}
     if op == "identidad.desde_sesion":
@@ -537,24 +480,6 @@ def _notice(carga: dict) -> dict:
         if etiqueta in ("decisión", "decision"):
             return {"etiqueta": "decisión"}
         return {"etiqueta": "bloqueo" if etiqueta == "bloqueo" else None}
-    if op == "dueno.exigente":
-        etiqueta = (get("etiqueta") or "").lower()
-        remitente, texto = get("remitente") or "", get("texto") or ""
-        ctx = dict(get("ctx") or {})
-        if ctx.get("es_sistema") or ctx.get("cita_mergeada"):
-            return {"exigente": False}
-        if etiqueta == "bloqueo":
-            if not ctx.get("responde"):
-                return {"exigente": False}
-            if ctx.get("buzon_es_pm") and ctx.get("remitente_es_pm") and not _es_pregunta(texto):
-                return {"exigente": False}
-            return {"exigente": not ctx.get("cerrados_mencionados")}
-        if etiqueta in ("decisión", "decision"):
-            return {"exigente": bool(ctx.get("remitente_es_pm"))}
-        recorte = texto.lstrip().lower()
-        es_encargo = recorte.startswith("[encargo]") or recorte.startswith("[decisión]") or recorte.startswith("[decision]")
-        return {"exigente": bool(es_encargo and ctx.get("buzon_es_pm")
-                                 and ctx.get("asistente") == remitente and _es_pregunta(texto))}
     if op == "dueno.instruccion":
         asistente, pm = get("asistente") or "", get("pm") or ""
         if pm != asistente:
@@ -565,22 +490,8 @@ def _notice(carga: dict) -> dict:
             return {"texto": None}
         return {"texto": "asistente: lleva esta pregunta al dueño ahora por el canal directo de tu "
                 "harness (notificación al teléfono), con el M-NNN y las opciones: " + "; ".join(preguntas)}
-    if op == "dueno.es_al_dueno":
-        return {"al_dueno": "[al-dueno]" in (get("texto") or "").lower().replace("ñ", "n")}
     if op == "resuelto.referencia":
         return {"referencia": _referencia(get("texto"))}
-    if op == "resuelto.evidencia_pr":
-        repo, num, sha, estado = get("repo") or "", get("num") or 0, get("sha"), get("estado") or ""
-        if estado in ("merged", "closed"):
-            return {"evidencia": f"PR {repo}#{num} {estado}"}
-        if sha:
-            return {"evidencia": f"sha {sha} en origin/main de {repo}"}
-        return {"evidencia": None}
-    if op == "resuelto.evidencia_ticket":
-        ticket, estado = get("ticket") or "", get("estado") or ""
-        if estado in ("closed", "dropped"):
-            return {"evidencia": f"ticket {ticket} {estado}"}
-        return {"evidencia": None}
     if op == "resuelto.clave_curso":
         return {"clave": _clave_curso(_referencia_de_carga(get("referencia")))}
     if op == "resuelto.hecho_curso":
@@ -604,22 +515,6 @@ def _notice(carga: dict) -> dict:
             if viva:
                 return {"evidencia": f"devolución vigente {pid} de {pm} en {objeto}@{head}"}
         return {"evidencia": None}
-    if op == "resuelto.revisar":
-        pares = list(get("pares") or [])
-        consultas = dict(get("consultas") or {})
-        cursos = dict(get("cursos") or {})
-        vigentes, resueltos = [], {}
-        for par in pares:
-            ref = _referencia(par.get("texto"))
-            clave = _clave_json(ref)
-            evidencia = consultas.get(clave)
-            if evidencia is None:
-                evidencia = cursos.get(clave)
-            if evidencia:
-                resueltos[par["id"]] = evidencia
-            else:
-                vigentes.append(par["id"])
-        return {"vigentes": vigentes, "resueltos": resueltos}
     raise RuntimeError(f"notice op without unit double: {op}")
 
 
