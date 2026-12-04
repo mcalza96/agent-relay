@@ -312,6 +312,7 @@ class FormColgadoMixin:
 class FormColgadoTest(FormColgadoMixin, unittest.TestCase):
     """Candados (b): el question colgado se cancela sin cortar el turno."""
 
+    @lento('usa el binario relay real vía el puente outbox (RUST-30)')
     @integracion
     def test_pm_question_6min_se_cancela_entrega_y_avisa(self):
         sid = self.busy(buzon="PM-ejecutable", rol="pm", titulo="turno PM-1",
@@ -349,6 +350,7 @@ class FormColgadoTest(FormColgadoMixin, unittest.TestCase):
         self.assertEqual(self.corro(), [])
         self.assertEqual(self.canceladas, [])
 
+    @lento('usa el binario relay real vía el puente outbox (RUST-30)')
     @integracion
     def test_dueno_no_se_cancela_y_avisa(self):
         sid = self.busy(buzon="dev-x", rol="pm", titulo="mi sesión", padre=None)
@@ -367,6 +369,7 @@ class FormColgadoTest(FormColgadoMixin, unittest.TestCase):
         self.assertEqual(self.corro(), [])
         self.assertEqual(len(self.avisos("PO")), 1)
 
+    @lento('usa el binario relay real vía el puente outbox (RUST-30)')
     @integracion
     def test_segunda_corrida_no_duplica_el_cancelado(self):
         sid = self.busy(buzon="PM-ejecutable", rol="pm", padre=None)
@@ -378,6 +381,7 @@ class FormColgadoTest(FormColgadoMixin, unittest.TestCase):
         self.assertEqual(len(self.avisos("PO")), 1)
         self.assertEqual(len(self.avisos("claude")), 1)
 
+    @lento('usa el binario relay real vía el puente outbox (RUST-30)')
     @integracion
     def test_turno_nunca_interrumpido_y_sin_api_real(self):
         llamadas = []
@@ -400,6 +404,7 @@ class FormColgadoTest(FormColgadoMixin, unittest.TestCase):
         self.assertEqual(llamadas, [])
         self.assertEqual(len(self.canceladas), 1)
 
+    @lento('usa el binario relay real vía el puente outbox (RUST-30)')
     @integracion
     def test_form_en_otro_directorio_tambien_se_cancela(self):
         # El núcleo no filtra por directorio: lista POR SESIÓN (M-93(2)).
@@ -452,6 +457,7 @@ class FormRealesR2Test(FormColgadoMixin, unittest.TestCase):
                                    "--param", "formID=f_Y"])
         self.assertNotIn("--data", args[0])
 
+    @lento('usa el binario relay real vía el puente outbox (RUST-30)')
     @integracion
     def test_barrido_usa_operation_ids_reales(self):
         # Equivalente del puerto: listar POR SESIÓN (`preguntas`) y cancelar
