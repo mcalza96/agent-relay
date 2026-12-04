@@ -6,32 +6,27 @@ flags from `git diff --name-only --no-renames`. A directory rename leaves
 deleted paths for the old crate in that diff; passing the old name to cargo
 fails with `package ID specification <name> did not match any packages`.
 
-This test runs the declared command over a throwaway git repository that
-renames a crate. A cargo stub reproduces the package lookup against the
-fixture tree, so no real build or network access happens. Without the
-`-d crates/$c` filter the command exits non-zero; with it, it succeeds.
+This test runs the declared command through the gate's own temporary-worktree
+runner over a cloned fixture repo that renames a crate. A cargo stub reproduces
+the package lookup against the fixture tree, so no real build or network access
+happens. Without the `-d crates/$c` filter the command exits non-zero; with it,
+it succeeds.
 """
 from __future__ import annotations
 
 import os
 import stat
-import subprocess
-import sys
 import tempfile
 import tomllib
 import unittest
 from pathlib import Path
 
+from gate import runner as gate  # noqa: E402 — the gate's own process chokepoint
 from integracion import integracion  # noqa: E402 — real git and shell in a fixture
+from repo_base import ejecutar  # noqa: E402 — git only through the test fixture helper
+from worktree_fixture import cleanup, init_desde_plantilla, lento  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-
-
-def _git(repo: Path, *args: str) -> str:
-    result = subprocess.run(
-        ["git", "-C", str(repo), *args],
-        check=True, capture_output=True, text=True, timeout=60)
-    return result.stdout.strip()
 
 
 def _cargo_stub(folder: Path) -> None:
@@ -64,10 +59,13 @@ class GateExistingCratesTest(unittest.TestCase):
         self.assertEqual(len(cargo), 1, "one declared cargo selection command expected")
         return cargo[0]
 
+    @lento("cloned git fixture and the declared gate command in a temporary worktree")
     def test_renamed_crate_is_not_selected(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             repo = base / "repo"
+            init_desde_plantilla(repo)
+            self.addCleanup(cleanup, repo)
             crate = repo / "crates" / "relay-avisos"
             (crate / "src").mkdir(parents=True)
             (crate / "Cargo.toml").write_text(
@@ -75,29 +73,26 @@ class GateExistingCratesTest(unittest.TestCase):
                 encoding="utf-8")
             (crate / "src" / "lib.rs").write_text("", encoding="utf-8")
             identidad = ("-c", "user.email=dev@example.invalid", "-c", "user.name=dev")
-            _git(repo, "init", "-q")
-            _git(repo, *identidad, "add", ".")
-            _git(repo, *identidad, "commit", "-q", "-m", "add crate")
-            old = _git(repo, "rev-parse", "HEAD")
-            _git(repo, "mv", "crates/relay-avisos", "crates/relay-notify")
-            _git(repo, *identidad, "commit", "-q", "-m", "rename crate")
-            new = _git(repo, "rev-parse", "HEAD")
+            ejecutar(repo, *identidad, "add", "crates")
+            ejecutar(repo, *identidad, "commit", "-qm", "add crate")
+            old = ejecutar(repo, "rev-parse", "HEAD")
+            ejecutar(repo, "mv", "crates/relay-avisos", "crates/relay-notify")
+            ejecutar(repo, *identidad, "commit", "-qm", "rename crate")
+            new = ejecutar(repo, "rev-parse", "HEAD")
             self.assertNotEqual(old, new)
 
             bin_dir = base / "bin"
             bin_dir.mkdir()
             _cargo_stub(bin_dir)
-            env = dict(os.environ)
-            env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
-            env["GATE_BASE"] = old
-            env["GATE_HEAD"] = new
-            result = subprocess.run(
-                ["sh", "-c", self._declared_command()], cwd=repo, env=env,
-                capture_output=True, text=True, timeout=120)
-            self.assertEqual(
-                result.returncode, 0,
-                f"deleted crate selected: "
-                f"{result.stderr.strip() or result.stdout.strip()}")
+            extra_env = {
+                "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+                "GATE_BASE": old,
+                "GATE_HEAD": new,
+            }
+            codigo, salida = gate._correr_en_temporal(
+                str(repo), new, self._declared_command(),
+                extra_env=extra_env, tope=120)
+            self.assertEqual(codigo, 0, f"deleted crate selected: {salida.strip()}")
 
 
 if __name__ == "__main__":
