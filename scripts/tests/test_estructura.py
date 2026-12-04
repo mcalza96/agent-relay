@@ -83,8 +83,6 @@ INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    # entran en la tabla: `core.records` y `board.launchable`
                    # los llaman de forma perezosa y declararlos crearía dos
                    # aristas nuevas en capas.txt (la deuda solo puede bajar).
-                   # RUST-25B: `worktree/state_store` se borró (el lector vive
-                   # junto al puente, en `messaging/store`, invisible a capas).
                    ("worktree", "evidence"),
                    ("gate", "merge_row"),
                    ("gate", "warm_worktree")})  # GATE-TIBIO R2 (M-2803): renombre de gate/tibio.py

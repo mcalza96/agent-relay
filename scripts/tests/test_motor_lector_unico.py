@@ -207,8 +207,6 @@ class MotorLectorUnicoTest(unittest.TestCase):
                                    lanzables.lanzables(gestion)).get("T-LANZADO"))
 
     def test_grep_sin_sufijos_fuera_del_lector(self):
-        # `inbox.py` queda exento en su parte de cola (punto 5 del ticket): el
-        # writer sigue nombrando los sufijos; el estado ya lo pide al motor.
         lectores = ((script("wake_nucleo"), "estado_pedido"),
                     (script("status"), "estado_derivado"),
                     ("worktree/pr_watch.py", "pedidos_vivos_por_linea"),
@@ -219,16 +217,10 @@ class MotorLectorUnicoTest(unittest.TestCase):
             for sufijo in (".blocked", ".discarded", ".claim"):
                 self.assertNotIn(sufijo, cuerpo, f"{ruta}:{nombre} lee {sufijo}")
         # Ningún lector nuevo de flujo puede aparecer fuera de la lista de dueños.
-        exentos = {"worktree/transition.py", "lanzar.py", "messaging/mailbox.py",
-                   "wake_nucleo.py", "archivar.py", "worktree/close.py",
-                   "observe/observe.py", "observe/panel.py", "observe/pulse.py", "observe/dream.py", "observe/observe_devs.py"}
-        for modulo in sorted(RAIZ.glob("*.py")) + sorted((RAIZ / "dw").glob("*.py")):
-            rel = str(modulo.relative_to(RAIZ))
-            if rel in exentos:
-                continue
+        for modulo in sorted(RAIZ.glob("*.py")):  # los dueños viven en paquetes
             texto = modulo.read_text(encoding="utf-8")
             for sufijo in (".blocked", ".discarded", ".claim"):
-                self.assertNotIn(sufijo, texto, f"{rel} lee {sufijo}")
+                self.assertNotIn(sufijo, texto, f"{modulo.name} lee {sufijo}")
 
     def test_grep_sin_status_de_recibo_fuera_del_lector(self):
         lectores = (("messaging/launch_queue.py", "pedido_abierto"), (script("wake_nucleo"), "estado_pedido"),

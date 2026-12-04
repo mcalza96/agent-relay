@@ -60,37 +60,19 @@ def proyectar(subcomando: str, carga: dict, binario) -> dict:
     return recibo
 
 
-def _leer_json(ruta) -> dict | None:
-    try:
-        with open(str(ruta), encoding="utf-8") as f:
-            datos = json.load(f)
-    except (OSError, ValueError):
-        return None
-    return datos if isinstance(datos, dict) else None
-
-
-# RUST-25B (LECTURA-POR-PUENTE): `request show` en un unitario lee el recibo
-# que escribió `request transition`, sin `subprocess`. Misma resolución que el
-# puente real: el `.delivery` vivo y, si no, el archivado; `None` sin recibo.
-# Sin lógica de negocio: el contenido sale del archivo tal cual.
+# RUST-25B: `request show` como el puente: el `.delivery` vivo y, si no, el archivado.
 def _mostrar(carga: dict) -> dict | None:
     from worktree.state import LANZAR_DIR
-    root, pid = carga.get("inbox"), carga.get("id")
-    if not root or not pid:
-        return None
-    vivo = _leer_json(os.path.join(str(root), LANZAR_DIR, f"{pid}.delivery"))
-    if vivo is not None:
-        return vivo
-    base = os.path.join(str(root), LANZAR_DIR, "archivo")
-    candidatos = []
-    for dirpath, _, filenames in os.walk(base):
-        if f"{pid}.delivery" in filenames:
-            candidatos.append(os.path.join(dirpath, f"{pid}.delivery"))
-    for ruta in sorted(candidatos):
-        datos = _leer_json(ruta)
-        if datos is not None:
+    base, nombre = os.path.join(str(carga.get("inbox") or ""), LANZAR_DIR), f"{carga.get('id')}.delivery"
+    for ruta in [os.path.join(base, nombre)] + sorted(
+            os.path.join(d, nombre) for d, _, fs in os.walk(os.path.join(base, "archivo")) if nombre in fs):
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                datos = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(datos, dict):
             return datos
-    return None
 
 
 # RUST-30 (TESTS-CARGA): `relay inbox send|ack` escriben `inbox/<pm>.md`. En
