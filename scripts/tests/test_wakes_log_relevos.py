@@ -26,6 +26,8 @@ import messaging.identity as identity  # noqa: E402
 import messaging.launch_queue as launch_queue  # noqa: E402
 import wakeup.sessions as pm_sessions  # noqa: E402
 import core.roles as roles  # noqa: E402
+from integracion import integracion  # RUST-30 R10: the 50k-log send goes through the outbox bridge (G-2728)
+from worktree_fixture import lento  # RUST-30 R10: frontera T3 reads integration via @lento (same as R8/R9)
 
 NOW = datetime.datetime(2026, 11, 29, 12, 0).astimezone()
 MOD = puerto.cargar(ADAPTERS, "opencode")
@@ -125,6 +127,8 @@ class WakesLogRelevosTest(unittest.TestCase):
         self.assertEqual(len(out), 2000)
 
     # -- criterio 3 ------------------------------------------------------
+    @lento('usa el binario relay real vía el puente outbox (RUST-30)')
+    @integracion
     def test_send_dev_con_log_de_50k_termina_y_id_monotono(self):
         self.escribir([woke(n) for n in range(50000)] + [relevo("v-viva")])
 

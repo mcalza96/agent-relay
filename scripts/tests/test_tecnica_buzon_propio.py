@@ -39,6 +39,8 @@ import core.roles as roles  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
 from worktree import approvals as aprobaciones; from worktree import register as registro  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # RUST-30 R10: registrar-pr sends via the outbox bridge (G-2728)
+from worktree_fixture import lento  # RUST-30 R10: frontera T3 reads integration via @lento (same as R8/R9)
 
 HEAD = "a" * 40
 DOS_BUZONES = '[roles.po]\nbuzon = "A"\n[roles.tecnica]\nbuzon = "B"\n'
@@ -122,6 +124,8 @@ class RegistrarPrTest(Temporal):
     def avisar(self):
         return registro._avisar_pr_al_po(str(self.root), self.entrada, self.datos)
 
+    @lento('usa el binario relay real vía el puente outbox (RUST-30)')
+    @integracion
     def test_sin_ui_encargo_solo_a_la_firma_tecnica(self):
         # Candado 4: una fila en B, cero en A; el PO solo ve estado consultable.
         self.avisar()
@@ -134,6 +138,8 @@ class RegistrarPrTest(Temporal):
         self.assertEqual(ruteo.modo_de("estado"), "consultable")
         self.assertTrue((self.gestion / ".sesiones" / "estado-avisos.jsonl").is_file())
 
+    @lento('usa el binario relay real vía el puente outbox (RUST-30)')
+    @integracion
     def test_con_ui_encargo_a_po_y_tecnica(self):
         self.config_project()  # sin `ui = false`: se asume UI (fail closed)
         self.avisar()
