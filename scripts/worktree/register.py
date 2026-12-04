@@ -10,7 +10,7 @@ from core import receipt_contract as _contrato
 from worktree.freeze import _congelado
 from worktree.pr_boundary import _archivos_y_borra, _exigir_frontera, _frontera_en  # re-export: el módulo de cierre lo importa de aquí
 from gate.runner import _previa_fusion, _rojo_sin_fix, _traer_revision
-from gate import candados
+from gate import lock_scan as candados
 from gate.red import sin_rojo_vigente
 from worktree.lines import line_requests
 from worktree.state import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _seccion, es_de_adapter, git, line, receipt, recibos as leer_recibos

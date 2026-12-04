@@ -55,7 +55,7 @@ import messaging.routing as ruteo  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
 from core.paths import queue_dir  # noqa: E402 (COLA-RUTA-EN-CORE)
-import gate.candados as candados  # noqa: E402 (RUST-41 R7: escaneo de candados)
+import gate.lock_scan as candados  # noqa: E402 (RUST-41 R7: escaneo de candados)
 
 FORM_TOPE_MIN = 5
 # Hogar real en core.sweep_primitives; barrido y wake_loop comparten ESTE mismo objeto.

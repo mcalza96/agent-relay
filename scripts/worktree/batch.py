@@ -114,7 +114,7 @@ def borra_asserts(project: str, base: str, sha: str) -> bool:
                               capture_output=True, text=True, timeout=30).stdout
     except (OSError, subprocess.SubprocessError):
         return False
-    import gate.candados as candados
+    import gate.lock_scan as candados
     return bool(candados.hallados_en_diff(diff, sha, project))
 
 

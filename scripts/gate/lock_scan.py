@@ -1,6 +1,6 @@
-"""Candados: asserts que un diff borra u omite, escaneados por `relay gate` (RUST-41).
+"""Lock scan: asserts a diff deletes or skips, scanned by `relay gate` (RUST-41).
 
-Separado de `gate/boundary.py` (R5): la frontera mide capas y topes; esto lee diffs.
+Split from `gate/boundary.py` (R5): boundary measures layers and caps; this reads diffs.
 """
 from __future__ import annotations
 

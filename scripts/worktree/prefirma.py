@@ -14,7 +14,7 @@ import re
 import subprocess
 
 import gate.boundary as frontera
-import gate.candados as candados
+import gate.lock_scan as candados
 from core.layout import MODULES
 from core.receipt_contract import es_test
 from worktree.state import git

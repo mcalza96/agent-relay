@@ -111,6 +111,7 @@ MODULES: dict[str, tuple[str, str]] = {
     "drenaje_fondo": ("gate", "drain"),
     "trinquete": ("gate", "ratchet"),
     "frontera": ("gate", "boundary"),
+    "candados": ("gate", "lock_scan"),  # RUST-41 R7: escaneo de candados fuera de boundary (R5)
     # wakeup (2) — el paquete se llama wakeup/ (DUDA 2b)
     "despertar": ("wakeup", "wake"),
     "despertar_nucleo": ("wakeup", "wake_core"),

@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import gate.candados as candados  # noqa: E402
+import gate.lock_scan as candados  # noqa: E402
 from worktree import approvals as aprobaciones  # noqa: E402
 from worktree import register as dw_registro  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
