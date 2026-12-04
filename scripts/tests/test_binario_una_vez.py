@@ -23,6 +23,7 @@ from tests import binario_relay as helper
 
 MENSAJE = "sin binario relay: corre `cargo build --release` (RUST-00)"
 ADAPTER = Path(__file__).resolve().parents[2] / "adapters" / "gate" / "python_unittest.py"
+CANDADO_GLOBAL = True  # walks the tree (crates), so the incremental gate always runs it
 
 
 class BinarioUnaVezTest(unittest.TestCase):
@@ -165,48 +166,48 @@ class BinarioUnaVezTest(unittest.TestCase):
 
 
 class BinarioFrescoTest(unittest.TestCase):
-    """BINARIO-FRESCO criterio 1: un binario viejo se reconstruye, no se reutiliza.
+    """BINARIO-FRESCO criterion 1: a stale binary is rebuilt, not reused.
 
-    Dobles en memoria, sin cargo real: el build falso deja un binario fresco en
-    la caché y `asegurar` lo copia al árbol. Sin el fix, `asegurar` devuelve el
-    viejo por existir y nunca compila (falla); con él, recompila (pasa). El
-    criterio 2 (fresco gana, R4 intacto) lo cubre
-    `test_con_binario_presente_no_hace_es_mas_alla_de_is_file`.
+    In-memory doubles, no real cargo: the fake build leaves a fresh binary in
+    the cache and `asegurar` copies it into the tree. Without the fix,
+    `asegurar` returns the stale one by existence and never compiles (fails);
+    with it, it recompiles (passes). Criterion 2 (fresh wins, R4 intact) is
+    covered by `test_con_binario_presente_no_hace_es_mas_alla_de_is_file`.
     """
 
-    def test_viejo_se_reconstruye(self):
-        with tempfile.TemporaryDirectory(prefix="binario-fresco-") as temporal:
-            raiz = Path(temporal)
-            viejo = raiz / "relay"
-            viejo.write_bytes(b"relay viejo")
-            antes = min(f.stat().st_mtime
-                        for f in (helper.REPO / "crates").rglob("*")
-                        if f.is_file()) - 1
-            os.utime(viejo, (antes, antes))
-            destino = raiz / "cache"
+    def test_stale_is_rebuilt(self):
+        with tempfile.TemporaryDirectory(prefix="binary-fresh-") as tmp:
+            root = Path(tmp)
+            stale = root / "relay"
+            stale.write_bytes(b"stale relay")
+            earlier = min(f.stat().st_mtime
+                          for f in (helper.REPO / "crates").rglob("*")
+                          if f.is_file()) - 1
+            os.utime(stale, (earlier, earlier))
+            dest = root / "cache"
 
-            def falso_cargo(*args, **kwargs):
-                salida = destino / "debug" / "relay"
-                salida.parent.mkdir(parents=True, exist_ok=True)
-                salida.write_bytes(b"relay fresco")
+            def fake_build(*args, **kwargs):
+                output = dest / "debug" / "relay"
+                output.parent.mkdir(parents=True, exist_ok=True)
+                output.write_bytes(b"fresh relay")
 
-            with mock.patch.object(helper, "BINARIO", viejo), \
+            with mock.patch.object(helper, "BINARIO", stale), \
                  mock.patch.object(helper.build_cache, "entorno",
-                                   return_value={helper.build_cache.ENV: str(destino)}), \
+                                   return_value={helper.build_cache.ENV: str(dest)}), \
                  mock.patch.object(helper.subprocess, "run",
-                                   side_effect=falso_cargo) as cargo:
-                self.assertEqual(helper.asegurar_binario(), viejo)
+                                   side_effect=fake_build) as cargo:
+                self.assertEqual(helper.asegurar_binario(), stale)
             cargo.assert_called_once()
-            self.assertEqual(viejo.read_bytes(), b"relay fresco")
+            self.assertEqual(stale.read_bytes(), b"fresh relay")
 
-    def test_fresco_no_recompila(self):
-        with tempfile.TemporaryDirectory(prefix="binario-fresco-") as temporal:
-            fresco = Path(temporal) / "relay"
-            fresco.write_bytes(b"relay fresco")
-            with mock.patch.object(helper, "BINARIO", fresco), \
+    def test_fresh_does_not_rebuild(self):
+        with tempfile.TemporaryDirectory(prefix="binary-fresh-") as tmp:
+            fresh = Path(tmp) / "relay"
+            fresh.write_bytes(b"fresh relay")
+            with mock.patch.object(helper, "BINARIO", fresh), \
                  mock.patch.object(helper.subprocess, "run",
                                    side_effect=AssertionError("cargo")) as cargo:
-                self.assertEqual(helper.asegurar_binario(), fresco)
+                self.assertEqual(helper.asegurar_binario(), fresh)
             cargo.assert_not_called()
 
 
