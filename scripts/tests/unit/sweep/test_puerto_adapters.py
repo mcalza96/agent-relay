@@ -324,6 +324,23 @@ class ClaudePuertoTest(unittest.TestCase):
         self.assertEqual(self.h.lanzar(pedido), "ses-dev")
         self.assertEqual(self.observados, ["ses-dev"])
 
+    def test_lanzar_pasa_el_modelo_del_pedido(self):
+        vistos = []
+
+        def ejecutar(cmd, texto, directorio, al_ver, leer):
+            vistos.append(list(cmd))
+            al_ver(leer('{"session_id": "ses-dev"}'))
+            return "", "", 0
+
+        base = {"buzon": "PM-cc", "rol": "dev", "ticket": "T-9", "padre": None,
+                "titulo": "dev T-9", "directorio": "/tmp/wt-9", "prompt": "haz T-9",
+                "binario": "/fake/claude", "ejecutar": ejecutar,
+                "al_observar": self.observados.append}
+        self.h.lanzar(dict(base, modelo="claude-sonnet-5-5"))
+        self.h.lanzar(base)
+        self.assertEqual(vistos[0][vistos[0].index("--model") + 1], "claude-sonnet-5-5")
+        self.assertNotIn("--model", vistos[1])
+
     def test_instalar_guard_sigue_pendiente(self):
         self.assertNotIn(puerto.GUARD, self.h.capacidades)
         with self.assertRaises(puerto.NoSoportado):

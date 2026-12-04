@@ -572,6 +572,8 @@ class Claude(puerto.Harness):
         puerto.exigir(self._capacidades, puerto.LANZAR, "lanzar")
         binario = pedido.get("binario") or self._bin_cli()
         cmd = [binario, "--bg", "-n", pedido["titulo"]]
+        if pedido.get("modelo"):  # `modelo_claude` del proyecto (DEV-CLAUDE-MODELO)
+            cmd += ["--model", pedido["modelo"]]
         return puerto.lanzar_proceso(pedido, cmd, _session_id)
 
     def _instalar_hook(self, repo: str, marca: str, comando: str) -> str:
