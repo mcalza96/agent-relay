@@ -81,8 +81,9 @@ class LanzarSinGuardTest(unittest.TestCase):
                                     db_path=self.db)
         self.assertEqual(sid, "ses_guard_ok")
 
-    def test_claude_sin_guard_tambien_se_rechaza(self):
-        self.enqueue(self.root, "PM-calidad", "CAL-99", self._prompt(), harness="claude")
+    def test_codex_sin_guard_tambien_se_rechaza(self):
+        # DEV-CLAUDE-GUARD: claude ya lleva el guard por --settings; codex sigue sin él.
+        self.enqueue(self.root, "PM-calidad", "CAL-99", self._prompt(), harness="codex")
         runner = mock.Mock(return_value=("", "", 0))
         self.assertIsNone(lanzar.try_launch_one(self.root, runner=runner, db_path=self.db))
         runner.assert_not_called()
@@ -90,7 +91,7 @@ class LanzarSinGuardTest(unittest.TestCase):
         with open(ruta, encoding="utf-8") as f:
             pedido = json.load(f)
         self.assertEqual(pedido["status"], "blocked")
-        self.assertIn("GUARD-PUERTO", pedido["error"])
+        self.assertIn("GUARD-CODEX", pedido["error"])
         self.assertNotIn("directory", pedido)
 
     def test_sin_variable_ni_opcion_para_saltar_el_rechazo(self):
