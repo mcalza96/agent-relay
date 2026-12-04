@@ -1,21 +1,10 @@
 """Python-to-Rust bridge: ask the `relay` binary for a subcommand (RUST-00)."""
 from __future__ import annotations
 import json
-import sys
 from pathlib import Path
 from subprocess import DEVNULL, run as _ejecutar
 
 from core import installation
-
-# RUST-IDIOMA: legacy Spanish commands still resolve through this single
-# chokepoint. They warn on stderr and are removed in RUST-94.
-LEGACY_SUBCOMMANDS = {
-    "pedido transicionar": "request transition",
-    "pedido ver": "request show",
-    "log importar": "log import",
-    "log verificar": "log verify",
-    "config mostrar": "config show",
-}
 
 
 def _serializable(valor):
@@ -53,11 +42,6 @@ def _binario() -> Path | None:
 
 def llamar(subcomando: str, payload: dict) -> dict:
     """Run `subcomando` with `payload` as JSON and return the JSON output."""
-    canonical = LEGACY_SUBCOMMANDS.get(subcomando)
-    if canonical is not None:
-        print(f"relay: '{subcomando}' is deprecated; use '{canonical}'",
-              file=sys.stderr)
-        subcomando = canonical
     binario = _binario()
     if binario is None:
         raise RuntimeError("sin binario relay: corre `cargo build --release` (RUST-00)")

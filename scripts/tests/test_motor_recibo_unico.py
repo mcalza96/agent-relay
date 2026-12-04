@@ -183,7 +183,7 @@ class MotorReciboUnicoTest(unittest.TestCase):
             escritores.extend(_escritor_de_recibo(py))
         self.assertEqual(escritores, [], "\n".join(escritores))
         fuente = (RAIZ / "worktree/transition.py").read_text(encoding="utf-8")
-        self.assertIn('rust_puente.llamar("pedido transicionar", cuerpo)', fuente)
+        self.assertIn('rust_puente.llamar("request transition", cuerpo)', fuente)
 
 
 if __name__ == "__main__":

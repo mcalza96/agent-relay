@@ -1,4 +1,4 @@
-//! Paridad con Python: `relay config mostrar --json` es el dict de hoy.
+//! Paridad con Python: `relay config show --json` es el dict de hoy.
 //!
 //! La esperada (`config_esperada.json`) es el snapshot capturado con (sin
 //! parcial heredado: la fixture no trae `umbrales.json`, igual que el repo):

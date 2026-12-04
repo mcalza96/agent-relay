@@ -1,4 +1,4 @@
-//! `relay pedido transicionar --payload-json` (RUST-22): modo puente.
+//! `relay request transition --payload-json` (RUST-22): modo puente.
 //!
 //! Recibe el recibo legado completo que arma `worktree/transition.py` y lo
 //! proyecta con `relay-log`. La firma del subcomando no cambia: el modo plano
@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 fn uso() -> i32 {
     eprintln!(
-        "uso: relay pedido transicionar --payload-json \
+        "uso: relay request transition --payload-json \
          {{\"id\":ID,\"datos\":{{...}},\"inbox\":DIR,\"origen\":CLAVE}}"
     );
     2
@@ -28,7 +28,7 @@ pub fn transicionar(args: &[String]) -> i32 {
     let payload: Value = match serde_json::from_str(crudo) {
         Ok(valor) => valor,
         Err(e) => {
-            eprintln!("relay pedido transicionar: --payload-json no es JSON ({e})");
+            eprintln!("relay request transition: --payload-json no es JSON ({e})");
             return 1;
         }
     };
@@ -38,7 +38,7 @@ pub fn transicionar(args: &[String]) -> i32 {
     let id = match PedidoId::nuevo(id_texto) {
         Ok(id) => id,
         Err(e) => {
-            eprintln!("relay pedido transicionar: id invalido ({e})");
+            eprintln!("relay request transition: id invalido ({e})");
             return 1;
         }
     };
@@ -47,7 +47,7 @@ pub fn transicionar(args: &[String]) -> i32 {
     let mut base = match relay_log::conectar(&relay_log::ruta_db(&raiz)) {
         Ok(base) => base,
         Err(e) => {
-            eprintln!("relay pedido transicionar: sin base ({e})");
+            eprintln!("relay request transition: sin base ({e})");
             return 1;
         }
     };
@@ -85,12 +85,12 @@ pub fn transicionar(args: &[String]) -> i32 {
                 0
             }
             Err(e) => {
-                eprintln!("relay pedido transicionar: no serializa ({e})");
+                eprintln!("relay request transition: no serializa ({e})");
                 1
             }
         },
         Err(e) => {
-            eprintln!("relay pedido transicionar: {e}");
+            eprintln!("relay request transition: {e}");
             1
         }
     }

@@ -1,18 +1,18 @@
-//! `relay config mostrar --json` (RUST-12): foto JSON de la config vigente.
+//! `relay config show --json` (RUST-12): foto JSON de la config vigente.
 //!
 //! Igual al dict de `contrato.leer` con `[topes]` en valores efectivos
 //! (defaults + declarado, aviso y caída al default ante lo inválido).
 
 use std::path::PathBuf;
 
-/// `relay config mostrar [--json] [proyecto]`: 0 si imprime, 1 si falla.
+/// `relay config show [--json] [proyecto]`: 0 si imprime, 1 si falla.
 pub fn mostrar(args: &[String]) -> i32 {
     let mut proyecto: Option<&str> = None;
     for arg in args {
         if arg == "--json" {
             continue;
         } else if arg.starts_with('-') || proyecto.is_some() {
-            eprintln!("uso: relay config mostrar [--json] [proyecto]");
+            eprintln!("uso: relay config show [--json] [proyecto]");
             return 2;
         } else {
             proyecto = Some(arg);
@@ -23,7 +23,7 @@ pub fn mostrar(args: &[String]) -> i32 {
         None => match std::env::current_dir() {
             Ok(dir) => dir,
             Err(e) => {
-                eprintln!("relay config mostrar: sin cwd ({e})");
+                eprintln!("relay config show: sin cwd ({e})");
                 return 1;
             }
         },
@@ -31,14 +31,14 @@ pub fn mostrar(args: &[String]) -> i32 {
     let config = match relay_config::leer(&base) {
         Ok(config) => config,
         Err(e) => {
-            eprintln!("relay config mostrar: {e}");
+            eprintln!("relay config show: {e}");
             return 1;
         }
     };
     match config.a_json() {
         Ok(texto) => println!("{texto}"),
         Err(e) => {
-            eprintln!("relay config mostrar: {e}");
+            eprintln!("relay config show: {e}");
             return 1;
         }
     }
