@@ -15,8 +15,8 @@ pub mod ruteo;
 
 pub use autorizacion::{Decision, Denegado, Marca, Tipo};
 pub use dueno::{clase_dueno, es_pregunta, etiqueta_dueno};
-pub use identidad::{Resolucion, desde_sesion};
-pub use resuelto::{Evidencia, referencia_de};
+pub use identidad::{desde_sesion, Resolucion};
+pub use resuelto::{referencia_de, Evidencia};
 pub use ruteo::{Clase, Modo};
 
 /// Library errors (`anyhow` only lives in `relay-cli`).

@@ -29,7 +29,7 @@ pub enum Referencia {
 /// The first consultable reference in the text, or `None` (fail-open).
 #[must_use]
 pub fn referencia_de(texto: Option<&str>) -> Option<Referencia> {
-    let texto = texto.unwrap_or("") ;
+    let texto = texto.unwrap_or("");
     if texto.is_empty() {
         return None;
     }
@@ -87,7 +87,11 @@ fn referencia_corta(texto: &str) -> Option<Referencia> {
             if num > 0 && !repo.is_empty() {
                 let antes = texto[..i].chars().next_back();
                 if antes.is_none_or(|c| !c.is_alphanumeric() && c != '_' && c != '-') {
-                    return Some(Referencia::Pr { repo, num, sha: None });
+                    return Some(Referencia::Pr {
+                        repo,
+                        num,
+                        sha: None,
+                    });
                 }
             }
         }
@@ -120,10 +124,22 @@ fn minusculas(texto: &str) -> String {
 fn ticket(texto: &str) -> Option<String> {
     let mut resto = texto;
     while let Some(pos) = resto.find('-') {
-        let izq: String = resto[..pos].chars().rev().take_while(|c| c.is_ascii_alphanumeric()).collect::<String>().chars().rev().collect();
-        let der: String = resto[pos + 1..].chars().take_while(char::is_ascii_digit).collect();
+        let izq: String = resto[..pos]
+            .chars()
+            .rev()
+            .take_while(|c| c.is_ascii_alphanumeric())
+            .collect::<String>()
+            .chars()
+            .rev()
+            .collect();
+        let der: String = resto[pos + 1..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
         if izq.len() >= 2
-            && izq.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+            && izq
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
             && izq.chars().next().is_some_and(|c| c.is_ascii_uppercase())
             && !der.is_empty()
         {
@@ -233,11 +249,7 @@ pub struct Par {
 ///
 /// `consultar` maps a reference to its resolution evidence; `en_curso`
 /// maps it to in-progress evidence. Both fail-open to `None` on doubt.
-pub fn revisar<F, G>(
-    pares: &[Par],
-    consultar: F,
-    en_curso: G,
-) -> (Vec<Par>, Vec<(Par, Evidencia)>)
+pub fn revisar<F, G>(pares: &[Par], consultar: F, en_curso: G) -> (Vec<Par>, Vec<(Par, Evidencia)>)
 where
     F: Fn(Option<&Referencia>) -> Option<Evidencia>,
     G: Fn(Option<&Referencia>) -> Option<Evidencia>,
@@ -301,9 +313,7 @@ mod pruebas {
         ];
         let (vigentes, resueltos) = revisar(
             &pares,
-            |referencia| {
-                referencia.map(|_| Evidencia("PR repo#7 merged".to_string()))
-            },
+            |referencia| referencia.map(|_| Evidencia("PR repo#7 merged".to_string())),
             |_| None,
         );
         assert_eq!(vigentes.len(), 1);
@@ -313,9 +323,6 @@ mod pruebas {
     #[test]
     fn curso_solo_clave_estructurada() {
         assert_eq!(clave_en_curso(None), None);
-        assert_eq!(
-            clave_en_curso(referencia_de(Some("hola")).as_ref()),
-            None
-        );
+        assert_eq!(clave_en_curso(referencia_de(Some("hola")).as_ref()), None);
     }
 }

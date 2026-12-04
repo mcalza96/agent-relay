@@ -221,7 +221,8 @@ pub fn validar(
     if tipo == Tipo::Tope && pide_tope_prohibido(motivo) {
         return Err(Denegado::nuevo(
             "--pide tope no autoriza subir el tope de frontera.txt; \
-             pide mover la lógica a un módulo nuevo o agregar el archivo a Files".to_string(),
+             pide mover la lógica a un módulo nuevo o agregar el archivo a Files"
+                .to_string(),
         ));
     }
     Ok((tipo, ticket.to_string(), motivo.to_string()))
@@ -293,7 +294,10 @@ fn citas(texto: &str) -> Vec<String> {
     let mut fuera = Vec::new();
     let mut resto = texto;
     while let Some(desde) = resto.find("M-") {
-        let digitos: String = resto[desde + 2..].chars().take_while(char::is_ascii_digit).collect();
+        let digitos: String = resto[desde + 2..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
         if !digitos.is_empty() {
             fuera.push(format!("M-{digitos}"));
         }

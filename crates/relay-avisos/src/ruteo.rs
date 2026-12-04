@@ -199,7 +199,10 @@ mod pruebas {
 
     #[test]
     fn marca_final_y_modo() {
-        assert_eq!(clase_de("hola {clase:tecnico}"), Some("tecnico".to_string()));
+        assert_eq!(
+            clase_de("hola {clase:tecnico}"),
+            Some("tecnico".to_string())
+        );
         assert_eq!(clase_de("sin marca"), None);
         assert_eq!(clase_de("x {clase:otra}"), None);
         assert_eq!(modo_de("resultado").expect("known"), Modo::Silencioso);

@@ -103,11 +103,7 @@ pub enum Resolucion {
 /// filtered to managed mailboxes by the caller. The first claim with a live
 /// registry entry wins; an entry being created never counts.
 #[must_use]
-pub fn desde_sesion(
-    sesion: &str,
-    reclamos: &[String],
-    registro: &Registro,
-) -> Resolucion {
+pub fn desde_sesion(sesion: &str, reclamos: &[String], registro: &Registro) -> Resolucion {
     let sesion = sesion.trim();
     if sesion.is_empty() {
         return Resolucion::Ajena;
@@ -201,7 +197,9 @@ pub fn destinatario_de(prompt: &str) -> Option<String> {
         return None;
     }
     let mut resto = quita_prefijo_insensible(recorte, "eres")?;
-    resto = resto.strip_prefix(|c: char| c.is_whitespace()).map(str::trim_start)?;
+    resto = resto
+        .strip_prefix(|c: char| c.is_whitespace())
+        .map(str::trim_start)?;
     resto = quita_prefijo_insensible(resto, "el ")
         .or_else(|| quita_prefijo_insensible(resto, "la "))
         .unwrap_or(resto);
@@ -321,7 +319,10 @@ mod pruebas {
         // ANCLA-RELAY-PUENTE: a live resolution carries mailbox and session.
         let res = desde_sesion("ses_1", &[], &registro(&[("PM-x", "ses_1", false)]));
         assert!(matches!(res, Resolucion::Vigente { .. }));
-        assert_eq!(desde_sesion("", &["PM-x".to_string()], &reg), Resolucion::Ajena);
+        assert_eq!(
+            desde_sesion("", &["PM-x".to_string()], &reg),
+            Resolucion::Ajena
+        );
     }
 
     #[test]
@@ -333,7 +334,10 @@ mod pruebas {
 
     #[test]
     fn destinatario_del_primer_prompt() {
-        assert_eq!(destinatario_de("TO: PM-x haz esto"), Some("PM-x".to_string()));
+        assert_eq!(
+            destinatario_de("TO: PM-x haz esto"),
+            Some("PM-x".to_string())
+        );
         assert_eq!(destinatario_de("Eres PM-ui"), Some("PM-ui".to_string()));
         assert_eq!(destinatario_de("hola"), None);
     }

@@ -115,10 +115,7 @@ fn pregunta_fuera(texto: &str) -> bool {
 /// DECISION-ASISTENTE-CIERRA: the `[decisión-dueño]` the assistant writes to a
 /// PM carries the decision already made; it never stays pending.
 #[must_use]
-pub fn exige(
-    etiqueta: Option<EtiquetaDueno>,
-    escribe_asistente: bool,
-) -> Option<EtiquetaDueno> {
+pub fn exige(etiqueta: Option<EtiquetaDueno>, escribe_asistente: bool) -> Option<EtiquetaDueno> {
     match etiqueta {
         Some(EtiquetaDueno::Decision) if escribe_asistente => None,
         otra => otra,
@@ -166,9 +163,7 @@ pub fn exigente(
             }
             !ctx.cerrados_mencionados
         }
-        Some(EtiquetaDueno::Decision) => {
-            ctx.remitente_es_pm && exige(etiqueta, false).is_some()
-        }
+        Some(EtiquetaDueno::Decision) => ctx.remitente_es_pm && exige(etiqueta, false).is_some(),
         None => {
             let recorte = texto.trim_start().to_lowercase();
             let es_encargo = recorte.starts_with("[encargo]")
@@ -218,7 +213,10 @@ mod pruebas {
     #[test]
     fn etiqueta_solo_el_prefijo() {
         assert_eq!(etiqueta_dueno("[bloqueo] x"), Some(EtiquetaDueno::Bloqueo));
-        assert_eq!(etiqueta_dueno("[decisión-dueño] x"), Some(EtiquetaDueno::Decision));
+        assert_eq!(
+            etiqueta_dueno("[decisión-dueño] x"),
+            Some(EtiquetaDueno::Decision)
+        );
         assert_eq!(etiqueta_dueno("cita [bloqueo] x"), None);
         assert_eq!(clase_dueno(None), "encargo");
     }

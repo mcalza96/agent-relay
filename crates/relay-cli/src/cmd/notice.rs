@@ -6,7 +6,7 @@
 //! reads stay in the Python bridges.
 
 use relay_avisos::{autorizacion, dueno, identidad, resuelto, ruteo};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 fn usage() -> i32 {
     eprintln!(
@@ -23,7 +23,13 @@ fn text(value: Option<&Value>) -> Option<String> {
 fn strings(value: Option<&Value>) -> Vec<String> {
     value
         .and_then(Value::as_array)
-        .map(|items| items.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -60,18 +66,16 @@ pub fn run(args: &[String]) -> i32 {
         "ruteo.tabla" => {
             let rows: Vec<Value> = ruteo::Clase::todas()
                 .iter()
-                .map(|c| {
-                    json!({"clase": c.nombre(), "rol": c.rol(), "modo": c.modo().nombre()})
-                })
+                .map(|c| json!({"clase": c.nombre(), "rol": c.rol(), "modo": c.modo().nombre()}))
                 .collect();
             answer(json!({"filas": rows}))
         }
         "ruteo.validar" => {
             let clase = text(payload.get("clase")).unwrap_or_default();
             match ruteo::validar_clase(&clase) {
-                Ok(c) => answer(
-                    json!({"clase": c.nombre(), "rol": c.rol(), "modo": c.modo().nombre()}),
-                ),
+                Ok(c) => {
+                    answer(json!({"clase": c.nombre(), "rol": c.rol(), "modo": c.modo().nombre()}))
+                }
                 Err(e) => answer(json!({"error": e.to_string()})),
             }
         }
@@ -129,12 +133,12 @@ pub fn run(args: &[String]) -> i32 {
             }
         }
         "autorizacion.cita" => {
-            let filas: Vec<(String, String, String, String)> =
-                match serde_json::from_value(payload.get("filas").cloned().unwrap_or(Value::Null))
-                {
-                    Ok(filas) => filas,
-                    Err(e) => return fail(format!("filas: {e}")),
-                };
+            let filas: Vec<(String, String, String, String)> = match serde_json::from_value(
+                payload.get("filas").cloned().unwrap_or(Value::Null),
+            ) {
+                Ok(filas) => filas,
+                Err(e) => return fail(format!("filas: {e}")),
+            };
             let tipo = text(payload.get("tipo")).unwrap_or_default();
             let Ok(tipo) = tipo.parse::<autorizacion::Tipo>() else {
                 return fail(format!("unknown authorization type: {tipo}"));
@@ -161,10 +165,20 @@ pub fn run(args: &[String]) -> i32 {
             };
             let mut entradas = std::collections::HashMap::new();
             for (buzon, entrada) in mapa {
-                entradas.insert(buzon, identidad::Entrada {
-                    id: entrada.get("id").and_then(Value::as_str).unwrap_or("").to_string(),
-                    creando: entrada.get("creating").and_then(Value::as_bool).unwrap_or(false),
-                });
+                entradas.insert(
+                    buzon,
+                    identidad::Entrada {
+                        id: entrada
+                            .get("id")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                        creando: entrada
+                            .get("creating")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false),
+                    },
+                );
             }
             let registro = identidad::Registro::desde_mapa(entradas);
             match identidad::desde_sesion(&sesion, &reclamos, &registro) {
@@ -190,7 +204,10 @@ pub fn run(args: &[String]) -> i32 {
             answer(json!({"etiqueta": dueno::etiqueta_dueno(&texto).map(|e| e.clase())}))
         }
         "dueno.clase" => {
-            let etiqueta = match text(payload.get("etiqueta")).map(|e| e.to_lowercase()).as_deref() {
+            let etiqueta = match text(payload.get("etiqueta"))
+                .map(|e| e.to_lowercase())
+                .as_deref()
+            {
                 Some("decisión") | Some("decision") => Some(dueno::EtiquetaDueno::Decision),
                 Some("bloqueo") => Some(dueno::EtiquetaDueno::Bloqueo),
                 _ => None,
@@ -202,7 +219,10 @@ pub fn run(args: &[String]) -> i32 {
             answer(json!({"pregunta": dueno::es_pregunta(texto.as_deref())}))
         }
         "dueno.exige" => {
-            let etiqueta = match text(payload.get("etiqueta")).map(|e| e.to_lowercase()).as_deref() {
+            let etiqueta = match text(payload.get("etiqueta"))
+                .map(|e| e.to_lowercase())
+                .as_deref()
+            {
                 Some("decisión") | Some("decision") => Some(dueno::EtiquetaDueno::Decision),
                 Some("bloqueo") => Some(dueno::EtiquetaDueno::Bloqueo),
                 _ => None,
@@ -214,7 +234,10 @@ pub fn run(args: &[String]) -> i32 {
             answer(json!({"etiqueta": dueno::exige(etiqueta, escribe).map(|e| e.clase())}))
         }
         "dueno.exigente" => {
-            let etiqueta = match text(payload.get("etiqueta")).map(|e| e.to_lowercase()).as_deref() {
+            let etiqueta = match text(payload.get("etiqueta"))
+                .map(|e| e.to_lowercase())
+                .as_deref()
+            {
                 Some("decisión") | Some("decision") => Some(dueno::EtiquetaDueno::Decision),
                 Some("bloqueo") => Some(dueno::EtiquetaDueno::Bloqueo),
                 _ => None,
@@ -223,7 +246,10 @@ pub fn run(args: &[String]) -> i32 {
             let texto = text(payload.get("texto")).unwrap_or_default();
             let ctx = payload.get("ctx").cloned().unwrap_or(Value::Null);
             let buzon_po = text(ctx.get("buzon_po")).unwrap_or_else(|| "PO".to_string());
-            let asistente = ctx.get("asistente").and_then(Value::as_str).map(str::to_string);
+            let asistente = ctx
+                .get("asistente")
+                .and_then(Value::as_str)
+                .map(str::to_string);
             let flag = |clave: &str| ctx.get(clave).and_then(Value::as_bool).unwrap_or(false);
             let ctx = dueno::ContextoExigencia {
                 asistente: asistente.as_deref(),
@@ -240,12 +266,12 @@ pub fn run(args: &[String]) -> i32 {
         "dueno.instruccion" => {
             let asistente = text(payload.get("asistente")).unwrap_or_default();
             let pm = text(payload.get("pm")).unwrap_or_default();
-            let noleidos: Vec<(String, String)> =
-                match serde_json::from_value(payload.get("noleidos").cloned().unwrap_or(Value::Null))
-                {
-                    Ok(noleidos) => noleidos,
-                    Err(e) => return fail(format!("noleidos: {e}")),
-                };
+            let noleidos: Vec<(String, String)> = match serde_json::from_value(
+                payload.get("noleidos").cloned().unwrap_or(Value::Null),
+            ) {
+                Ok(noleidos) => noleidos,
+                Err(e) => return fail(format!("noleidos: {e}")),
+            };
             answer(json!({"texto": dueno::instruccion(&asistente, &pm, &noleidos)}))
         }
         "dueno.es_al_dueno" => {
@@ -272,15 +298,15 @@ pub fn run(args: &[String]) -> i32 {
             let num = payload.get("num").and_then(Value::as_u64).unwrap_or(0);
             let sha = text(payload.get("sha"));
             let estado = text(payload.get("estado")).unwrap_or_default();
-            answer(json!({"evidencia": resuelto::evidencia_pr(&repo, num, sha.as_deref(), &estado)
-                .map(|e| e.0)}))
+            answer(
+                json!({"evidencia": resuelto::evidencia_pr(&repo, num, sha.as_deref(), &estado)
+                .map(|e| e.0)}),
+            )
         }
         "resuelto.evidencia_ticket" => {
             let ticket = text(payload.get("ticket")).unwrap_or_default();
             let estado = text(payload.get("estado")).unwrap_or_default();
-            answer(
-                json!({"evidencia": resuelto::evidencia_ticket(&ticket, &estado).map(|e| e.0)}),
-            )
+            answer(json!({"evidencia": resuelto::evidencia_ticket(&ticket, &estado).map(|e| e.0)}))
         }
         "resuelto.clave_curso" => {
             let referencia = referencia_de(&payload);
@@ -298,31 +324,28 @@ pub fn run(args: &[String]) -> i32 {
                 Ok(posteriores) => posteriores,
                 Err(e) => return fail(format!("posteriores: {e}")),
             };
-            let mids: Vec<(String, String)> = match serde_json::from_value(
-                payload.get("mids").cloned().unwrap_or(Value::Null),
-            ) {
-                Ok(mids) => mids,
-                Err(e) => return fail(format!("mids: {e}")),
-            };
+            let mids: Vec<(String, String)> =
+                match serde_json::from_value(payload.get("mids").cloned().unwrap_or(Value::Null)) {
+                    Ok(mids) => mids,
+                    Err(e) => return fail(format!("mids: {e}")),
+                };
             let devoluciones: Vec<(String, String, bool)> = match serde_json::from_value(
                 payload.get("devoluciones").cloned().unwrap_or(Value::Null),
             ) {
                 Ok(devoluciones) => devoluciones,
                 Err(e) => return fail(format!("devoluciones: {e}")),
             };
-            answer(
-                json!({"evidencia": resuelto::hecho_en_curso(
+            answer(json!({"evidencia": resuelto::hecho_en_curso(
                     referencia.as_ref(), &posteriores, &mids, &devoluciones,
-                ).map(|e| e.0)}),
-            )
+                ).map(|e| e.0)}))
         }
         "resuelto.revisar" => {
-            let pares: Vec<resuelto::Par> =
-                match serde_json::from_value(payload.get("pares").cloned().unwrap_or(Value::Null))
-                {
-                    Ok(pares) => pares,
-                    Err(e) => return fail(format!("pares: {e}")),
-                };
+            let pares: Vec<resuelto::Par> = match serde_json::from_value(
+                payload.get("pares").cloned().unwrap_or(Value::Null),
+            ) {
+                Ok(pares) => pares,
+                Err(e) => return fail(format!("pares: {e}")),
+            };
             let consultas: std::collections::HashMap<String, Option<String>> =
                 match serde_json::from_value(
                     payload.get("consultas").cloned().unwrap_or(Value::Null),
@@ -331,7 +354,8 @@ pub fn run(args: &[String]) -> i32 {
                     Err(e) => return fail(format!("consultas: {e}")),
                 };
             let cursos: std::collections::HashMap<String, Option<String>> =
-                match serde_json::from_value(payload.get("cursos").cloned().unwrap_or(Value::Null)) {
+                match serde_json::from_value(payload.get("cursos").cloned().unwrap_or(Value::Null))
+                {
                     Ok(cursos) => cursos,
                     Err(e) => return fail(format!("cursos: {e}")),
                 };
@@ -339,18 +363,24 @@ pub fn run(args: &[String]) -> i32 {
                 &pares,
                 |referencia| {
                     let clave = clave_json(referencia);
-                    consultas.get(&clave).cloned().flatten().map(resuelto::Evidencia)
+                    consultas
+                        .get(&clave)
+                        .cloned()
+                        .flatten()
+                        .map(resuelto::Evidencia)
                 },
                 |referencia| {
                     let clave = clave_json(referencia);
-                    cursos.get(&clave).cloned().flatten().map(resuelto::Evidencia)
+                    cursos
+                        .get(&clave)
+                        .cloned()
+                        .flatten()
+                        .map(resuelto::Evidencia)
                 },
             );
             let vigentes: Vec<String> = vigentes.iter().map(|p| p.id.clone()).collect();
-            let resueltos: std::collections::HashMap<String, String> = resueltos
-                .into_iter()
-                .map(|(p, e)| (p.id, e.0))
-                .collect();
+            let resueltos: std::collections::HashMap<String, String> =
+                resueltos.into_iter().map(|(p, e)| (p.id, e.0)).collect();
             answer(json!({"vigentes": vigentes, "resueltos": resueltos}))
         }
         _ => fail(format!("unknown op: {op}")),
@@ -361,16 +391,24 @@ fn referencia_de(payload: &Value) -> Option<resuelto::Referencia> {
     let referencia = payload.get("referencia")?;
     if let Some(pr) = referencia.get("pr") {
         return Some(resuelto::Referencia::Pr {
-            repo: pr.get("repo").and_then(Value::as_str).unwrap_or("").to_string(),
+            repo: pr
+                .get("repo")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
             num: pr.get("num").and_then(Value::as_u64).unwrap_or(0),
             sha: pr.get("sha").and_then(Value::as_str).map(str::to_string),
         });
     }
     if let Some(sha) = referencia.get("sha").and_then(Value::as_str) {
-        return Some(resuelto::Referencia::Sha { sha: sha.to_string() });
+        return Some(resuelto::Referencia::Sha {
+            sha: sha.to_string(),
+        });
     }
     if let Some(ticket) = referencia.get("ticket").and_then(Value::as_str) {
-        return Some(resuelto::Referencia::Ticket { ticket: ticket.to_string() });
+        return Some(resuelto::Referencia::Ticket {
+            ticket: ticket.to_string(),
+        });
     }
     None
 }
