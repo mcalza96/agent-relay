@@ -40,8 +40,9 @@ DIR_ENV = "AGENT_RELAY_DIR"
 REGISTRO = "proyectos.toml"
 ESTADO = "fondo-estado.json"
 
-# El job único por máquina: reconcilia una vez al cargar (RunAtLoad), sin
-# intervalo; lo demás lo dispara su evento (FONDO-A-EVENTOS parte 6).
+# El job único por máquina: reconcilia al cargar (RunAtLoad) y se relanza al
+# salir (KeepAlive), sin intervalo; lo demás lo dispara su evento
+# (FONDO-A-EVENTOS parte 6).
 ETIQUETA_FONDO = "cl.jitdata.relay.fondo"
 
 # Vueltas del fondo sin barrer un proyecto registrado antes de salir en
@@ -389,6 +390,8 @@ def texto_plist_fondo(python: str | None = None, relay_py: str | None = None,
 \t\t<string>--fondo</string>
 \t</array>
 \t<key>RunAtLoad</key>
+\t<true/>
+\t<key>KeepAlive</key>
 \t<true/>
 \t<key>StandardErrorPath</key>
 \t<string>{casa}/Library/Logs/relay-fondo.log</string>
