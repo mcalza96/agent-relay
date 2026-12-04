@@ -193,10 +193,14 @@ class PanelMaquina:
         g = {"corriendo": c, "tope": tope, "encolados": e, "mas_antiguo_min": max(edades) if edades else None,
              "alerta": bool(e and c < tope), "ciego": any(x["ciego"] for x in gs) or not gs}
         maquina["gates"], self.detalles = g, detalles
+        mes = [d["tokens"].get("mes") or {} for d in detalles]
         self.ultima = {"esquema": 1, "t": self.t, "maquina": maquina, "gates": g,
                        "relojes": (detalles[0]["foto"]["relojes"] if detalles else []),
                        "proyectos": [_resumen(d, tope) for d in detalles],
                        "roles": [_roles(d) for d in detalles],
+                       "mes": {"parcial": any(m.get("parcial") for m in mes),
+                               "anterior": {"parcial": any(
+                                   (m.get("anterior") or {}).get("parcial") for m in mes)}},
                        "lineas": {"hoy": [f for d in detalles for f in d["lineas"]["hoy"]]},
                        "costo": {"cpu_ms": cpu, "bytes": self.contador.bytes - bytes_antes, "refresco": self.n,
                                  "cada_s": self.cada, "arranque_ms": self.arranque_ms, "rss_mb": _rss_mb()}}
@@ -230,7 +234,8 @@ def _roles(detalle: dict) -> dict:
     modelos = sorted(set(uno["modelos"]) | set(hoy["modelos"]))
     return {"nombre": detalle["nombre"], "sesiones": {"1h": uno["sesiones"], "hoy": hoy["sesiones"]},
             "modelos": [{"modelo": m, "1h": uno["modelos"].get(m, 0), "hoy": hoy["modelos"].get(m, 0)} for m in modelos],
-            "filas": (detalle.get("tokens") or {}).get("roles", [])}
+            "filas": (detalle.get("tokens") or {}).get("roles", []),
+            "mes": (detalle.get("tokens") or {}).get("mes", {})}
 
 
 # --- Formato (funciones puras de la foto y del ancho) ---
@@ -661,9 +666,11 @@ def _bloque_roles(foto: dict, ancho: int, modo=None, seleccion=0,
                   abierta=None) -> list[str]:
     """ROLES en 3 filas por proyecto; ↑↓ elige, Enter abre/contrae el detalle."""
     suma = lambda fs, v: sum(f[v]["tokens"] or 0 for f in fs if not f.get("ciego"))
-    usd = lambda fs: _usd(sum(f["hoy"]["costo_usd"] for f in fs) if fs and all(f["hoy"].get("costo_usd") is not None for f in fs) else None)
+    usd = lambda fs, v: _usd(sum(f[v]["costo_usd"] for f in fs)
+        if fs and all(f.get(v, {}).get("costo_usd") is not None for f in fs) else None)
+    mes = foto.get("mes") or {}
     lineas = ["", estilo.pintar("ROLES  ↑↓ elige · Enter expande", color=estilo.ACENTO, negrita=True, modo=modo)]
-    cols = (("rol", 11, "<"), ("detalle", 22, "<"), ("1h", 7, ">"), ("hoy", 7, ">"), ("barra", 7, "<"), ("caché %", 8, ">"), ("USD hoy", 8, ">"))
+    cols = (("rol", 11, "<"), ("detalle", 22, "<"), ("1h", 7, ">"), ("hoy", 7, ">"), ("barra", 7, "<"), ("caché %", 8, ">"), ("USD hoy", 8, ">"), ("USD mes", 8, ">"))
     i = len(foto.get("proyectos", []))   # un solo cursor: proyectos y luego roles
     for proyecto in foto.get("roles", []):
         lineas.append(estilo.pintar(proyecto["nombre"], color=estilo.ACENTO, negrita=True, modo=modo))
@@ -684,15 +691,28 @@ def _bloque_roles(foto: dict, ancho: int, modo=None, seleccion=0,
                 "1h": "ciego" if ciego else _n(suma(detalle_filas, "1h")), "hoy": "ciego" if ciego else _n(suma(detalle_filas, "hoy")),
                 "barra": barra,
                 "caché %": "ciego" if ciego else _pct_token(next((f["hoy"]["cache_pct"] for f in detalle_filas if not f.get("ciego")), None)),
-                "USD hoy": usd(detalle_filas), })
+                "USD hoy": usd(detalle_filas, "hoy"), "USD mes": usd(detalle_filas, "mes"), })
             if i == abierta:
                 for f in detalle_filas:
                     tabla_filas.append({"rol": "  " + _nombre(f.get("buzon") or f["rol"], ancho - 2),
                         "detalle": f"{f.get('harness') or '—'} · {f.get('modelo') or '—'}",
                         "1h": _n(f["1h"]["tokens"]), "hoy": _n(f["hoy"]["tokens"]),
-                        "caché %": _pct_token(f["hoy"]["cache_pct"]), "USD hoy": usd([f])})
+                        "caché %": _pct_token(f["hoy"]["cache_pct"]),
+                        "USD hoy": usd([f], "hoy"), "USD mes": usd([f], "mes")})
             i += 1
+        ciegos = sum((f.get("mes") or {}).get("ciego_tokens", 0) or 0 for f in filas)
+        tabla_filas.append({"rol": "TOTAL",
+            "detalle": f"{ciegos} tokens ciegos" if ciegos else "",
+            "1h": "ciego" if not filas else _n(suma(filas, "1h")),
+            "hoy": "ciego" if not filas else _n(suma(filas, "hoy")),
+            "USD hoy": usd(filas, "hoy"),
+            "USD mes": usd(filas, "mes") + (" (parcial)" if mes.get("parcial") else "")})
         lineas += [_cortar(x, ancho, modo=modo) for x in estilo.tabla(cols, tabla_filas, ancho, separador=" ", modo=modo)]
+        if mes.get("anterior"):
+            anterior = usd(filas, "anterior")
+            if mes["anterior"].get("parcial"):
+                anterior += " (parcial)"
+            lineas.append(_cortar(f"  USD mes anterior {anterior}", ancho, modo=modo))
     return lineas
 
 def render_global(foto: dict, ancho: int = 120, modo=None, *, seleccion=0,

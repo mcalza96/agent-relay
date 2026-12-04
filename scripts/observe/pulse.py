@@ -240,6 +240,11 @@ def _costo(resumen: dict, tarifa) -> float | None:
         return None
     return round(sum(resumen[c] * tarifa[c] for c in claves) / 1_000_000, 6)
 
+def _inicios_mes(ahora):
+    # Primer instante del mes actual y del anterior, en la zona de `ahora`.
+    i = ahora.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    return i.timestamp(), (i - datetime.timedelta(days=1)).replace(day=1).timestamp()
+
 def _tokens_de_fila(tok) -> tuple | None:
     if not isinstance(tok, dict): return None
     vals = [tok.get(c) for c in ("entrada", "cache", "salida")]
@@ -294,17 +299,19 @@ class Pulso:
         # Un día extra de historia: la cobertura debe ver el primer dato real
         # del registro (puede ser de ayer), no solo lo que cae en la ventana.
         desde = min(self.un_hora_ts, self.hoy_ts) - 86400
+        self.inicio_mes_ts, self.inicio_anterior_ts = _inicios_mes(self.ahora)
+        # PANEL-USD-MES: los MISMOS cursores de métricas y tokens leen desde el
+        # mes anterior para sumar el mes; no hay lector ni productor nuevo.
+        historia = min(desde, self.inicio_anterior_ts)
         self.series = {f: _Serie() for f in self.FUENTES}
         # PULSO-RELOJES: filas crudas ya leídas por el cursor de costo-fondo
         # (sin abrir nada nuevo) para la tabla de relojes.
         self._costo_eventos: list[tuple[float, dict]] = []
-        self.cursores = {f: registros.Cursor(gestion, f, desde=desde, abrir=abrir)
-                         for f in self.FUENTES}
+        self.cursores = {f: registros.Cursor(gestion, f, desde=(historia if f == "metricas" else desde), abrir=abrir) for f in self.FUENTES}
         # Fuente propia de tokens: va fuera de `FUENTES` para no cambiar la
         # forma de `foto()` (los consumidores actuales fijan su esquema).
-        self.cursor_tokens = registros.Cursor(gestion, "tokens", desde=desde,
-                                              abrir=abrir)
-        self._tokens_eventos: list[tuple[float, dict]] = []
+        self.cursor_tokens = registros.Cursor(gestion, "tokens", desde=historia, abrir=abrir)
+        self._tokens_eventos, self._tokens_mes_eventos = [], []
         # Modelo de cada sesión PM, ya leído de `metricas` en esta misma pasada:
         # `tokens.jsonl` no lo trae y el panel no abre el puerto (sin 2.º lector).
         self._modelos_pm: dict[str, str] = {}
@@ -646,7 +653,9 @@ class Pulso:
             if sellos:
                 actual = self._tokens_cobertura["desde"]
                 self._tokens_cobertura["desde"] = min(sellos) if actual is None else min(actual, min(sellos))
-        self._tokens_eventos.extend((ev["t"], ev) for ev in lec_tokens.eventos if ev["t"] is not None)
+        nuevos = [(ev["t"], ev) for ev in lec_tokens.eventos if ev["t"] is not None]
+        self._tokens_mes_eventos.extend(nuevos)
+        self._tokens_eventos.extend((t, e) for t, e in nuevos if min(self.un_hora_ts, self.hoy_ts) - 86400 <= t <= self.ahora_ts)
         lec_ap = self.cursor_aprobaciones.leer()
         self._aprobaciones.extend((ev["t"], ev) for ev in lec_ap.eventos if ev["t"] is not None)
         self._derivar(memo)
@@ -672,61 +681,53 @@ class Pulso:
 
     def tokens(self) -> dict:
         """Tokens de devs (metricas) y de PO/PM (tokens.jsonl), sin abrir archivos."""
-        devs: dict = {}
-        roles: dict = {}
-        for ventana, desde in (("1h", self.un_hora_ts), ("hoy", self.hoy_ts)):
-            sesiones = self.series["metricas"].vals(
-                "token_sesion", desde, self.ahora_ts)
-            devs[ventana] = _resumen_tokens([f[1:4] for f in sesiones])
-            devs[ventana]["por_modelo"] = {}
-            for fila in sesiones:
-                modelo = str(fila[0]) if fila[0] else "—"
-                devs[ventana]["por_modelo"].setdefault(modelo, []).append(fila[1:4])
-                clave = ("dev", modelo, None, fila[5])
-                roles.setdefault(clave, {"1h": [], "hoy": []})[ventana].append(fila[1:4])
-            for t, ev in self._tokens_eventos:
-                if not desde <= t <= self.ahora_ts:
+        devs, roles, V = {}, {}, ("1h", "hoy", "mes", "anterior")
+        # Mes y mes anterior usan LAS MISMAS muestras y la MISMA tarifa que «hoy».
+        for v, desde, hasta in (("1h", self.un_hora_ts, self.ahora_ts),
+                                ("hoy", self.hoy_ts, self.ahora_ts),
+                                ("mes", self.inicio_mes_ts, self.ahora_ts),
+                                ("anterior", self.inicio_anterior_ts, self.inicio_mes_ts)):
+            ses = self.series["metricas"].vals("token_sesion", desde, hasta)
+            if v in ("1h", "hoy"):
+                devs[v] = _resumen_tokens([f[1:4] for f in ses])
+                devs[v]["por_modelo"] = {}
+            for f in ses:
+                m = str(f[0]) if f[0] else "—"
+                if v in ("1h", "hoy"):
+                    devs[v]["por_modelo"].setdefault(m, []).append(f[1:4])
+                roles.setdefault(("dev", m, None, f[5]), {x: [] for x in V})[v].append(f[1:4])
+            evs = self._tokens_eventos if v in ("1h", "hoy") else self._tokens_mes_eventos
+            for t, ev in evs:
+                if not desde <= t <= hasta:
                     continue
-                rol = ev.get("rol") or "pm"
-                modelo = ev.get("modelo")
+                rol, modelo = ev.get("rol") or "pm", ev.get("modelo")
                 if not modelo and str(rol).startswith("pm"):
                     sid = ev.get("sesion")
                     modelo = self._modelos_pm.get(sid) if isinstance(sid, str) else None
                 clave = (rol, modelo, ev.get("buzon"), ev.get("harness"))
-                roles.setdefault(clave, {"1h": [], "hoy": []})[ventana].append(
-                    observa_devs.tokens_en_ventana(
-                        ev, desde, self.ahora_ts, self.ahora.tzinfo))
-        for modelo, vals in devs["hoy"]["por_modelo"].items():
-            if modelo in devs["1h"]["por_modelo"]:
-                continue
-            devs["1h"]["por_modelo"][modelo] = []
-        for clave, ventanas in devs["1h"]["por_modelo"].items():
-            devs["1h"]["por_modelo"][clave] = _resumen_tokens(ventanas)
-        for clave, ventanas in devs["hoy"]["por_modelo"].items():
-            devs["hoy"]["por_modelo"][clave] = _resumen_tokens(ventanas)
+                roles.setdefault(clave, {x: [] for x in V})[v].append(observa_devs.tokens_en_ventana(ev, desde, hasta, self.ahora.tzinfo))
+        for m in devs["hoy"]["por_modelo"]:
+            devs["1h"]["por_modelo"].setdefault(m, [])
+        for v in ("1h", "hoy"):
+            devs[v]["por_modelo"] = {m: _resumen_tokens(x) for m, x in devs[v]["por_modelo"].items()}
         filas = []
-        for (rol, modelo, buzon, harness), ventanas in sorted(
-                roles.items(), key=lambda par: (str(par[0][0]), str(par[0][2]))):
-            u, h = _resumen_tokens(ventanas["1h"]), _resumen_tokens(ventanas["hoy"])
+        for (rol, modelo, buzon, harness), vs in sorted(roles.items(), key=lambda p: (str(p[0][0]), str(p[0][2]))):
+            u, h, m, a = (_resumen_tokens(vs[x]) for x in V)
             tarifa = _tarifa(self.precios, modelo)
-            filas.append({"rol": rol, "buzon": buzon, "harness": harness,
-                "modelo": modelo, "n": h["n"] or u["n"],
-                "1h": {"tokens": u["total"], "cache_pct": u["cache_pct"],
-                       "costo_usd": _costo(u, tarifa)},
-                "hoy": {"tokens": h["total"], "cache_pct": h["cache_pct"],
-                        "costo_usd": _costo(h, tarifa)},
+            c = lambda r: (r["total"] or 0) if tarifa is None else 0  # sin modelo/precio: CIEGO
+            filas.append({"rol": rol, "buzon": buzon, "harness": harness, "modelo": modelo,
+                "n": h["n"] or u["n"],
+                "1h": {"tokens": u["total"], "cache_pct": u["cache_pct"], "costo_usd": _costo(u, tarifa)},
+                "hoy": {"tokens": h["total"], "cache_pct": h["cache_pct"], "costo_usd": _costo(h, tarifa)},
+                "mes": {"tokens": m["total"], "cache_pct": m["cache_pct"], "costo_usd": _costo(m, tarifa), "ciego_tokens": c(m)},
+                "anterior": {"tokens": a["total"], "costo_usd": _costo(a, tarifa), "ciego_tokens": c(a)},
                 "ciego": u["total"] is None and h["total"] is None})
         cob = self._tokens_cobertura
-        return {
-            "devs": devs,
-            "roles": filas,
-            "cobertura": {
-                "tokens": {
-                    "ciego": bool(cob["ausente"] or cob["desde"] is None),
-                    "registro": "tokens",
-                },
-            },
-        }
+        desde = cob["desde"]
+        return {"devs": devs, "roles": filas,
+                "mes": {"parcial": desde is None or desde > self.inicio_mes_ts,
+                        "anterior": {"parcial": desde is None or desde > self.inicio_anterior_ts}},
+                "cobertura": {"tokens": {"ciego": bool(cob["ausente"] or desde is None), "registro": "tokens"}}}
     def lineas(self) -> dict:
         """LÍNEAS por PM: lanz, relanz, merges y tokens, sobre lo ya drenado."""
         ahora, lanz, pms = self.ahora_ts, {}, set()
