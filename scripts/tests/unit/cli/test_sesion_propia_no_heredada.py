@@ -66,6 +66,14 @@ class SesionPropiaNoHeredadaTest(unittest.TestCase):
                 mock.patch.object(puerto, "sesion_actual", return_value=None):
             self.assertIsNone(relay.sesion_turno())
 
+    def _hash_registrado(self):
+        # Sin el fix, el registro rechaza la sesión: es un rojo de aserción,
+        # no un error de carga (registrar-pr exige rojo legítimo sin el fix).
+        try:
+            return relay.exigir_registro(str(self.repo))
+        except relay.RechazoRegistro as rechazo:
+            self.fail(f"registro rechazado: {rechazo}")
+
     def test_dos_sesiones_con_mismo_env_resuelven_su_propia(self):
         for ses, buzon in (("ses_a_dev", "PM-a"), ("ses_b_gate", "PM-b")):
             archivo_sesiones.registrar(str(self.gestion), rol="dev",
@@ -73,10 +81,10 @@ class SesionPropiaNoHeredadaTest(unittest.TestCase):
         with self._heredado():
             with mock.patch.object(puerto, "sesion_actual",
                                    return_value=("opencode", "ses_a_dev")):
-                self.assertEqual(relay.exigir_registro(str(self.repo)), self.hash)
+                self.assertEqual(self._hash_registrado(), self.hash)
             with mock.patch.object(puerto, "sesion_actual",
                                    return_value=("opencode", "ses_b_gate")):
-                self.assertEqual(relay.exigir_registro(str(self.repo)), self.hash)
+                self.assertEqual(self._hash_registrado(), self.hash)
 
     def test_la_sesion_declarada_no_se_hereda_en_los_hijos(self):
         sucio = {"AGENT_RELAY_SESION": COMUN,
