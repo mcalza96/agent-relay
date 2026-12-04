@@ -22,7 +22,7 @@ import re
 import unicodedata
 
 
-SUBCOMANDOS = frozenset({"request transition", "inbox send", "inbox ack", "notice"})
+SUBCOMANDOS = frozenset({"request transition", "inbox send", "inbox ack", "notice", "gate_cola"})
 
 
 def proyectar(subcomando: str, carga: dict, binario) -> dict:
@@ -42,6 +42,8 @@ def proyectar(subcomando: str, carga: dict, binario) -> dict:
         return _inbox_send(carga)
     if subcomando == "inbox ack":
         return _inbox_ack(carga)
+    if subcomando == "gate_cola":
+        return _gate_cola(carga)
     datos = dict(carga.get("datos") or {})
     ruta = datos.get("_ruta")
     if not ruta:
@@ -56,6 +58,162 @@ def proyectar(subcomando: str, carga: dict, binario) -> dict:
         f.write(texto)
     os.replace(tmp, str(ruta))
     return recibo
+
+
+# RUST-42 (M-6513): `gate_cola` decisions live in the binary; unit tests
+# answer them here with the same pure rules (no processes, no git), mirroring
+# the Python the binary replaced (parity snapshots in
+# `crates/relay-gate/tests/paridad/`). Integration tests use the real binary.
+_INFRA_MOTIVOS = ("sin-conteo", "sin-resultados", "error", "tope", "conteo-ambiguo")
+
+
+def _gate_cola(carga: dict) -> dict:
+    """Pure projection of the `gate_cola` ops the bridges call in unit tests."""
+    op = carga.get("op")
+    if op == "suite.is_complete":
+        return {"completa": _suite_completa(carga.get("argv") or [],
+                                            carga.get("comando", ""),
+                                            carga.get("inventario") or [])}
+    if op == "suite.claim_turn":
+        completa = _suite_completa(carga.get("argv") or [], carga.get("comando", ""),
+                                   carga.get("inventario") or [])
+        if not completa:
+            return {"turno": None}
+        return {"turno": "heredado" if carga.get("marca") else "manual"}
+    if op == "drenar.is_fondo":
+        resto = list(carga.get("resto") or [])
+        return {"fondo": _es_fondo([carga.get("argv0")] + resto)}
+    if op == "cola.verdict_of":
+        return _veredicto_de(carga.get("fila") or {}, carga.get("inicio_ts") or 0.0)
+    if op == "drenar.child_head":
+        viejo, actual, ajena = carga.get("importada"), carga.get("instalada"), carga.get("ajena")
+        if viejo is None:
+            return {"sha": actual}
+        if actual is None or actual == viejo:
+            return {"sha": viejo}
+        return {"sha": actual if ajena else viejo}
+    if op == "drenar.should_relay":
+        vieja, actual, ajena = carga.get("vieja"), carga.get("actual"), carga.get("ajena")
+        return {"relevar": not (None in (vieja, actual) or actual == vieja or ajena)}
+    if op == "evidencia.real_red":
+        return {"roja": _rojo_real(carga.get("fila") or {})}
+    if op == "evidencia.has_evidence":
+        filas, verdes = carga.get("filas") or [], carga.get("verdes") or []
+        arbol = carga.get("arbol")
+        return {"tiene": any(f.get("tree") == arbol and bool(v)
+                             and f.get("modo", "completa") == "completa"
+                             for f, v in zip(filas, verdes))}
+    if op == "evidencia.current_green":
+        return {"fila": _verde_vigente(carga.get("filas") or [], carga.get("verdes") or [],
+                                       carga.get("arbol"), carga.get("nivel") or "seleccion")}
+    if op == "evidencia.failures_in":
+        return {"fallos": _fallos_en(carga.get("filas") or [], carga.get("verdes") or [],
+                                      carga.get("arbol"))}
+    if op == "evidencia.classify":
+        fila, en_main = carga.get("fila"), set(carga.get("fallos_main") or [])
+        base_roja = (fila is not None and bool(en_main)
+                     and set(map(str, fila.get("fallos") or [])) <= en_main)
+        return {"base_roja": base_roja, "avisar_dueno": base_roja}
+    if op == "evidencia.for_book":
+        return {"avisos": _para_libro(carga.get("avisos"), int(carga.get("tope") or 0))}
+    if op == "evidencia.book_row":
+        return {"fila": _fila_para_libro(dict(carga.get("fila") or {}),
+                                          int(carga.get("tope") or 0))}
+    raise RuntimeError(f"gate_cola op {op!r} has no unit double: mark the test @integracion")
+
+
+def _suite_completa(argv, comando, inventario) -> bool:
+    """True when the invocation shows no bounded selection (fail-closed)."""
+    import fnmatch
+    a = list(argv)[1:]
+    if "-k" in a or not (any(r in a for r in ("discover", "unittest", "afectados", "pytest"))
+                         or "pytest" in str(comando or (argv[0] if argv else ""))):
+        return False
+    m = list(inventario)
+    p = "discover" in a and "-p" in a and a.index("-p") + 1 < len(a)
+    n = (sum(fnmatch.fnmatch(x, a[a.index("-p") + 1]) for x in m) if p
+         else sum(x.endswith(".py") or "::" in x or "." in x and "/" not in x for x in a))
+    return n * 2 >= len(m) if p else (not n or n * 2 >= len(m))
+
+
+def _es_fondo(argv) -> bool:
+    """True only for the background job argv; never reads harness variables."""
+    argv = list(argv)
+    if not argv or "--fondo" not in argv[1:]:
+        return False
+    import os
+    if os.path.basename(argv[0] or "") == "barrido.py":
+        return True
+    return (os.path.basename(argv[0] or "") == "relay.py"
+            and len(argv) > 1 and argv[1] == "barrido")
+
+
+def _veredicto_de(fila: dict, inicio_ts: float) -> dict:
+    """(estado, detalle) when the verdict belongs to this run (ts >= inicio)."""
+    v = fila.get("veredicto")
+    try:
+        if isinstance(v, dict) and float(v.get("ts", 0)) >= (inicio_ts or 0):
+            return {"estado": v["estado"], "detalle": v.get("detalle", "")}
+    except (ValueError, TypeError, KeyError):
+        pass
+    return {"none": True}
+
+
+def _rojo_real(fila: dict) -> bool:
+    """Real red on the single result: JUnit count plus named failures."""
+    return (fila.get("resultado") == "rojo" and fila.get("modo") != "cache"
+            and isinstance(fila.get("tests"), dict) and bool(fila.get("fallos"))
+            and not any(m in str(fila.get("motivo") or "") for m in _INFRA_MOTIVOS))
+
+
+def _verde_vigente(filas: list, verdes: list, arbol, nivel: str = "seleccion"):
+    """The standing green row of the tree, or None; selection green does not
+    clear a previous real red."""
+    ok, rojo = None, False
+    for f, v in zip(filas, verdes):
+        if f.get("tree") != arbol:
+            continue
+        if v:
+            if f.get("modo") != "incremental":
+                ok, rojo = f, False
+            elif nivel == "seleccion" and not rojo:
+                ok = f
+        elif _rojo_real(f):
+            ok, rojo = None, True
+    return ok
+
+
+def _fallos_en(filas: list, verdes: list, arbol) -> list:
+    """Failing tests on `arbol`; [] with a standing green or no real red."""
+    if _verde_vigente(filas, verdes, arbol):
+        return []
+    return next((list(map(str, f["fallos"])) for f, v in zip(filas, verdes)
+                 if f.get("tree") == arbol and _rojo_real(f)), [])
+
+
+def _para_libro(avisos, tope: int):
+    """Notices as written in the `gates.jsonl` row (time notices capped)."""
+    if not avisos:
+        return avisos
+    tiempo = [a for a in avisos if isinstance(a, str) and " ms en " in a and ": mediana " in a]
+    if len(tiempo) <= tope:
+        return avisos
+    resto = [a for a in avisos if a not in tiempo]
+    return resto + tiempo[:tope] + [
+        f"{len(tiempo) - tope} avisos de tiempo más ({len(tiempo)} en total; "
+        "detalle en frontera.avisos_tiempo)"]
+
+
+def _fila_para_libro(fila: dict, tope: int) -> dict:
+    """The row as written in `gates.jsonl`: bounded notices, counted junit."""
+    out = dict(fila)
+    if isinstance(out.get("avisos"), list):
+        out["avisos_n"] = len(out["avisos"])
+        out["avisos"] = _para_libro(out["avisos"], tope)
+    junit = out.get("junit")
+    if isinstance(junit, dict) and any(isinstance(v, list) for v in junit.values()):
+        out["junit"] = {k: v for k, v in junit.items() if not isinstance(v, list)}
+    return out
 
 
 # RUST-30 (TESTS-CARGA): `relay inbox send|ack` escriben `inbox/<pm>.md`. En

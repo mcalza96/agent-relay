@@ -1,0 +1,388 @@
+#![forbid(unsafe_code)]
+//! Merge queue as a projection: one attempt per entry, relocated by fusion.
+//!
+//! The queue is a view over the JSONL rows the drainer owns. Every state
+//! decision is pure over [`Entrada`] so the Python bridge, the native CLI
+//! and the property tests share one implementation. I4 (RUST-42): a merge
+//! entry always has a run in course, a turn in line or a wait with reason;
+//! [`invariante_i4`] checks it and the proptest in `tests/cola.rs` holds it
+//! over any enqueue/finish/relocate sequence.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::carriles;
+use crate::Error;
+
+/// States with pending or running work; anything else is terminal.
+pub const VIVOS: &[&str] = &["encolado", "corriendo"];
+/// A merged entry replaced by a newer delivery.
+pub const REEMPLAZADO: &str = "reemplazado";
+/// The only queue types, in claim priority order.
+pub const TIPOS: &[&str] = &["merge", "entrega"];
+/// Row left by a child that died without a verdict: infrastructure failure.
+pub const SIN_VEREDICTO: &str = "sin veredicto";
+/// Cap of waited tests recorded on a wait (ROJO-ATRIBUIDO).
+pub const TOPE_ESPERA_TESTS: usize = 3;
+
+/// A queue row. Known keys are typed; the rest survives in [`Entrada::resto`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Entrada {
+    /// `G-<seq>`.
+    #[serde(default)]
+    pub id: String,
+    /// Monotonic per file.
+    #[serde(default)]
+    pub seq: u64,
+    /// Project path (absolute).
+    #[serde(default)]
+    pub proyecto: String,
+    /// The sha under gate.
+    #[serde(default)]
+    pub sha: String,
+    /// PR head (merges).
+    #[serde(default)]
+    pub head: Option<String>,
+    /// Forge PR number (merges).
+    #[serde(default)]
+    pub pr: Option<u64>,
+    /// `merge` or `entrega`.
+    #[serde(default)]
+    pub tipo: String,
+    /// Gate stage (`merge`, `entrega`, …).
+    #[serde(default)]
+    pub etapa: Option<String>,
+    /// `bug` sorts before `mejora`.
+    #[serde(default)]
+    pub clase: Option<String>,
+    /// Request ticket.
+    #[serde(default)]
+    pub ticket: Option<String>,
+    /// Who queued it.
+    #[serde(default)]
+    pub quien: Option<String>,
+    /// `encolado`, `corriendo`, `espera` or a terminal state.
+    #[serde(default)]
+    pub estado: String,
+    /// Enqueue time, epoch seconds.
+    #[serde(default)]
+    pub encolado_ts: f64,
+    /// Consecutive failures of this logical run.
+    #[serde(default)]
+    pub reintentos: u64,
+    /// Main sha the wait hangs on (ROJO-ATRIBUIDO).
+    #[serde(default)]
+    pub espera_main_sha: Option<String>,
+    /// Main tests already red (capped).
+    #[serde(default)]
+    pub espera_tests: Vec<String>,
+    /// Verdict left by the child running this attempt.
+    #[serde(default)]
+    pub veredicto: Option<VerdictoFila>,
+    /// Everything else (root, request_id, motivo, detalle, …) untouched.
+    #[serde(flatten)]
+    pub resto: Map<String, Value>,
+}
+
+/// Verdict of the running attempt, written by the child.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VerdictoFila {
+    /// `ok`, `rojo`, `error`, …
+    #[serde(default)]
+    pub estado: String,
+    /// Human detail.
+    #[serde(default)]
+    pub detalle: String,
+    /// Epoch seconds when the child wrote it.
+    #[serde(default)]
+    pub ts: f64,
+}
+
+/// A new entry to enqueue (times come from the caller, never the clock).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Nuevo {
+    /// Project path.
+    #[serde(default)]
+    pub proyecto: String,
+    /// Nombre corto (basename) for display rows.
+    #[serde(default)]
+    pub nombre: String,
+    /// The sha under gate.
+    #[serde(default)]
+    pub sha: String,
+    /// `merge` or `entrega`.
+    #[serde(default)]
+    pub tipo: String,
+    /// PR head (merges).
+    #[serde(default)]
+    pub head: Option<String>,
+    /// PR number (merges).
+    #[serde(default)]
+    pub pr: Option<u64>,
+    /// Ticket, clase, quien, etapa and gate_base.
+    #[serde(default)]
+    pub ticket: Option<String>,
+    /// Clase (`mejora`, `bug`).
+    #[serde(default)]
+    pub clase: Option<String>,
+    /// Who queued it.
+    #[serde(default)]
+    pub quien: Option<String>,
+    /// Stage.
+    #[serde(default)]
+    pub etapa: Option<String>,
+    /// Extra row keys (root, request_id, origen, …).
+    #[serde(default)]
+    pub extra: Map<String, Value>,
+    /// Enqueue time, epoch seconds.
+    #[serde(default)]
+    pub ahora_ts: f64,
+    /// Enqueue time, ISO display.
+    #[serde(default)]
+    pub ahora_iso: String,
+}
+
+/// Outcome of [`encolar`]: the row plus the replaced delivery, if any.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Encolado {
+    /// Index of the live row in the updated queue.
+    pub indice: usize,
+    /// The displaced delivery row (`REEMPLAZADO`), to kill if running.
+    pub reemplazo: Option<Entrada>,
+}
+
+/// Live-duplicate key of `encolar` (`approvals.mismo_pedido`).
+fn mismo_pedido(p: &Entrada, nuevo: &Nuevo) -> bool {
+    if nuevo.tipo != "merge" {
+        return p.sha == nuevo.sha && p.etapa.as_deref() == nuevo.etapa.as_deref();
+    }
+    // The full project path rides in `resto["project"]` (`proyecto` is the
+    // display basename); either matches the incoming project.
+    let proyecto_vivo = p
+        .resto
+        .get("project")
+        .and_then(Value::as_str)
+        .unwrap_or(p.proyecto.as_str());
+    if p.tipo != "merge" || proyecto_vivo != nuevo.proyecto || p.pr != nuevo.pr {
+        return false;
+    }
+    if p.etapa.as_deref() != nuevo.etapa.as_deref() {
+        return false;
+    }
+    match (fila_head(p), nuevo.head.as_deref()) {
+        (Some(vivo), Some(nuevo_head)) if vivo != nuevo_head => return false,
+        _ => {}
+    }
+    // One gate without OK must not swallow a request that brings it.
+    for campo in ["candados_ok", "sin_rojo"] {
+        let viejo = p.resto.get(campo).is_some_and(es_verdad);
+        let trae = nuevo.extra.get(campo).is_some_and(es_verdad);
+        if trae && !viejo {
+            return false;
+        }
+    }
+    true
+}
+
+fn fila_head(p: &Entrada) -> Option<&str> {
+    p.head.as_deref().or_else(|| {
+        p.resto
+            .get("head")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+    })
+}
+
+fn es_verdad(v: &Value) -> bool {
+    match v {
+        Value::Bool(b) => *b,
+        Value::Null => false,
+        Value::Number(n) => n.as_u64().is_some_and(|u| u != 0),
+        Value::String(s) => !s.is_empty(),
+        _ => true,
+    }
+}
+
+/// Enqueue and return; a live `(sha, etapa)` returns the existing row.
+///
+/// A newer `entrega` for the same ticket takes the place of a live one
+/// (`REEMPLAZADO`); a running one reports its owner so the caller kills it.
+pub fn encolar(pedidos: &mut Vec<Entrada>, nuevo: Nuevo) -> Result<Encolado, Error> {
+    if !TIPOS.contains(&nuevo.tipo.as_str()) {
+        return Err(Error::Payload(format!(
+            "tipo de gate desconocido: '{}'",
+            nuevo.tipo
+        )));
+    }
+    for (indice, p) in pedidos.iter().enumerate() {
+        if !VIVOS.contains(&p.estado.as_str()) {
+            continue;
+        }
+        if nuevo.tipo == "merge"
+            && nuevo.pr.is_some()
+            && p.pr == nuevo.pr
+            && p.resto.get("cierre-pendiente").is_some_and(es_verdad)
+            && (nuevo.ticket.is_none() || p.ticket == nuevo.ticket)
+        {
+            return Ok(Encolado {
+                indice,
+                reemplazo: None,
+            });
+        }
+        if mismo_pedido(p, &nuevo) {
+            return Ok(Encolado {
+                indice,
+                reemplazo: None,
+            });
+        }
+    }
+    let seq = pedidos.iter().map(|p| p.seq).max().unwrap_or(0) + 1;
+    if nuevo.tipo == "entrega" && nuevo.ticket.is_some() {
+        let vieja = pedidos.iter().position(|p| {
+            p.ticket == nuevo.ticket && p.tipo == "entrega" && VIVOS.contains(&p.estado.as_str())
+        });
+        if let Some(j) = vieja {
+            let habia_dueno = pedidos[j]
+                .resto
+                .get("dueno")
+                .and_then(Value::as_i64)
+                .is_some();
+            pedidos[j].estado = REEMPLAZADO.to_string();
+            pedidos[j].resto.insert(
+                "reemplazado_por".to_string(),
+                Value::String(format!("G-{seq}")),
+            );
+            let mut fila = nueva_fila(seq, &nuevo);
+            if habia_dueno {
+                fila.resto
+                    .insert("matar_dueno".to_string(), Value::Bool(true));
+            }
+            pedidos.push(fila);
+            let indice = pedidos.len() - 1;
+            return Ok(Encolado {
+                indice,
+                reemplazo: Some(pedidos[j].clone()),
+            });
+        }
+    }
+    pedidos.push(nueva_fila(seq, &nuevo));
+    Ok(Encolado {
+        indice: pedidos.len() - 1,
+        reemplazo: None,
+    })
+}
+
+fn nueva_fila(seq: u64, nuevo: &Nuevo) -> Entrada {
+    let mut resto = nuevo.extra.clone();
+    resto.remove("root");
+    let mut fila = Entrada {
+        id: format!("G-{seq}"),
+        seq,
+        proyecto: nuevo.nombre.clone(),
+        sha: nuevo.sha.clone(),
+        head: nuevo.head.clone(),
+        pr: nuevo.pr,
+        tipo: nuevo.tipo.clone(),
+        etapa: nuevo.etapa.clone(),
+        clase: nuevo.clase.clone(),
+        ticket: nuevo.ticket.clone(),
+        quien: nuevo.quien.clone(),
+        estado: "encolado".to_string(),
+        encolado_ts: nuevo.ahora_ts,
+        reintentos: 0,
+        espera_main_sha: None,
+        espera_tests: Vec::new(),
+        veredicto: None,
+        resto: Map::new(),
+    };
+    fila.resto
+        .insert("project".to_string(), Value::String(nuevo.proyecto.clone()));
+    for (k, v) in nuevo.extra.clone() {
+        if k != "project" {
+            fila.resto.insert(k, v);
+        }
+    }
+    let _ = resto;
+    fila
+}
+
+/// Default claim order: merge first, bug first, enqueued, sequence.
+#[must_use]
+pub fn orden_por_defecto(pedidos: &[Entrada]) -> Vec<String> {
+    let mut encolados: Vec<&Entrada> = pedidos.iter().filter(|p| p.estado == "encolado").collect();
+    encolados.sort_by(|a, b| {
+        (
+            orden_tipo(&a.tipo),
+            orden_clase(a.clase.as_deref()),
+            a.encolado_ts,
+            a.seq,
+        )
+            .partial_cmp(&(
+                orden_tipo(&b.tipo),
+                orden_clase(b.clase.as_deref()),
+                b.encolado_ts,
+                b.seq,
+            ))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    encolados.iter().map(|p| p.id.clone()).collect()
+}
+
+fn orden_tipo(tipo: &str) -> u8 {
+    if tipo == "merge" {
+        0
+    } else {
+        1
+    }
+}
+
+fn orden_clase(clase: Option<&str>) -> u8 {
+    if clase == Some("bug") {
+        0
+    } else {
+        1
+    }
+}
+
+/// The first queued entry by priority takes `corriendo` (atomic here).
+pub fn reclamar(
+    pedidos: &mut [Entrada],
+    orden: &[String],
+    concurrencia: usize,
+    carril: usize,
+) -> Option<usize> {
+    let vistas: Vec<carriles::Pedido> = pedidos
+        .iter()
+        .map(|p| carriles::Pedido {
+            id: p.id.clone(),
+            estado: p.estado.clone(),
+            clase: p.tipo.clone(),
+            seq: p.seq,
+        })
+        .collect();
+    let elegido = carriles::reclamable(&vistas, concurrencia, carril, orden)?;
+    pedidos
+        .iter()
+        .position(|p| p.id == elegido)
+        .filter(|&i| pedidos[i].estado == "encolado")
+        .inspect(|&i| {
+            pedidos[i].estado = "corriendo".to_string();
+        })
+}
+
+/// `(estado, detalle)` of the row when the verdict belongs to THIS run.
+#[must_use]
+pub fn veredicto_de(fila: &Entrada, inicio_ts: f64) -> Option<(String, String)> {
+    let v = fila.veredicto.as_ref()?;
+    if v.ts >= inicio_ts {
+        Some((v.estado.clone(), v.detalle.clone()))
+    } else {
+        None
+    }
+}
+
+// Terminal states live in [`cola_estado`](crate::cola_estado) so this file
+// stays under 400 lines; they are re-exported here for the old path.
+pub use crate::cola_estado::{
+    anotar_veredicto, esperar, invariante_i4, retirar, reubicar, terminar,
+};

@@ -1,0 +1,165 @@
+#![forbid(unsafe_code)]
+//! Terminal states of the merge queue (I4 by construction).
+//!
+//! Split from [`cola`](crate::cola): enqueue and claim live there, the
+//! terminal half (finish, wait, withdraw, relocate, verdict, invariant)
+//! lives here. Both stay under 400 lines (RUST-42).
+
+use serde_json::Value;
+
+use crate::cola::{
+    veredicto_de, Entrada, VerdictoFila, REEMPLAZADO, SIN_VEREDICTO, TOPE_ESPERA_TESTS, VIVOS,
+};
+
+/// Mark the terminal state; I4: a reason-less merge waits instead of dying.
+pub fn terminar(
+    pedidos: &mut [Entrada],
+    id: &str,
+    estado: &str,
+    detalle: Option<String>,
+    inicio_ts: f64,
+) -> Option<usize> {
+    let i = pedidos.iter().position(|p| p.id == id)?;
+    if pedidos[i].estado == REEMPLAZADO {
+        return Some(i);
+    }
+    let (mut estado, mut detalle) = (estado.to_string(), detalle);
+    if let Some((v_estado, v_detalle)) = veredicto_de(&pedidos[i], inicio_ts) {
+        estado = v_estado;
+        detalle = Some(v_detalle);
+    } else if estado == "error" && detalle.as_deref().unwrap_or("").contains(SIN_VEREDICTO) {
+        estado = "interrumpido".to_string();
+    }
+    if pedidos[i].tipo == "merge"
+        && es_terminal(&estado)
+        && detalle.as_deref().unwrap_or("").is_empty()
+        && !tiene_motivo(&pedidos[i])
+    {
+        // I4 by construction: a merge never dies silently.
+        return esperar(pedidos, id, "", vec!["sin-veredicto".to_string()]);
+    }
+    pedidos[i].estado = estado;
+    if let Some(d) = detalle {
+        pedidos[i]
+            .resto
+            .insert("detalle".to_string(), Value::String(d));
+    } else {
+        pedidos[i].resto.remove("detalle");
+    }
+    Some(i)
+}
+
+fn es_terminal(estado: &str) -> bool {
+    !VIVOS.contains(&estado) && estado != "espera"
+}
+
+fn tiene_motivo(p: &Entrada) -> bool {
+    p.resto.get("motivo").is_some_and(|v| match v {
+        Value::String(s) => !s.is_empty(),
+        Value::Null => false,
+        _ => true,
+    })
+}
+
+/// ROJO-ATRIBUIDO: the merge in red for main waits; it is not returned.
+pub fn esperar(
+    pedidos: &mut [Entrada],
+    id: &str,
+    main_sha: &str,
+    tests: Vec<String>,
+) -> Option<usize> {
+    let i = pedidos.iter().position(|p| p.id == id)?;
+    pedidos[i].estado = "espera".to_string();
+    pedidos[i].espera_main_sha = if main_sha.is_empty() {
+        None
+    } else {
+        Some(main_sha.to_string())
+    };
+    pedidos[i].espera_tests = tests.into_iter().take(TOPE_ESPERA_TESTS).collect();
+    Some(i)
+}
+
+/// Take the live rows of the request out of the queue (`descartar` hook).
+#[allow(clippy::ptr_arg)] // needs `Vec::retain`: the queue owns the rows.
+pub fn retirar(pedidos: &mut Vec<Entrada>, root: Option<&str>, request_id: &str) -> Vec<String> {
+    let ids: Vec<String> = pedidos
+        .iter()
+        .filter(|p| {
+            VIVOS.contains(&p.estado.as_str())
+                && p.resto.get("root").and_then(Value::as_str) == root
+                && (p.resto.get("request_id").and_then(Value::as_str) == Some(request_id)
+                    || p.resto
+                        .get("origen")
+                        .and_then(|o| o.get("request_id"))
+                        .and_then(Value::as_str)
+                        == Some(request_id))
+        })
+        .map(|p| p.id.clone())
+        .collect();
+    pedidos.retain(|p| !ids.contains(&p.id));
+    ids
+}
+
+/// Relocate by fusion: new head and base, back to the line, no rejection.
+pub fn reubicar(
+    pedidos: &mut [Entrada],
+    id: &str,
+    nuevo_head: &str,
+    nueva_base: &str,
+) -> Option<usize> {
+    let i = pedidos.iter().position(|p| p.id == id)?;
+    if pedidos[i].tipo != "merge" {
+        return None;
+    }
+    pedidos[i].head = Some(nuevo_head.to_string());
+    pedidos[i]
+        .resto
+        .insert("head".to_string(), Value::String(nuevo_head.to_string()));
+    pedidos[i]
+        .resto
+        .insert("base".to_string(), Value::String(nueva_base.to_string()));
+    pedidos[i].estado = "encolado".to_string();
+    pedidos[i].veredicto = None;
+    Some(i)
+}
+
+/// The child of THIS run leaves its verdict on the row (REGISTRO-MINIMO).
+pub fn anotar_veredicto(
+    pedidos: &mut [Entrada],
+    id: &str,
+    estado: &str,
+    detalle: &str,
+    ts: f64,
+) -> Option<usize> {
+    let i = pedidos.iter().position(|p| p.id == id)?;
+    pedidos[i].veredicto = Some(VerdictoFila {
+        estado: estado.to_string(),
+        detalle: detalle.to_string(),
+        ts,
+    });
+    Some(i)
+}
+
+/// I4: every merge entry has a run in course, a turn in line or a wait
+/// with reason; terminal merges always carry detail or motive.
+#[must_use]
+pub fn invariante_i4(pedidos: &[Entrada]) -> bool {
+    pedidos.iter().all(|p| {
+        if p.tipo != "merge" {
+            return true;
+        }
+        match p.estado.as_str() {
+            "corriendo" | "encolado" => true,
+            "espera" => {
+                p.espera_main_sha.as_deref().is_some_and(|s| !s.is_empty()) || tiene_motivo(p)
+            }
+            _ => {
+                p.resto
+                    .get("detalle")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.is_empty())
+                    || tiene_motivo(p)
+            }
+        }
+    })
+}

@@ -15,6 +15,10 @@ mod config;
 mod enrutador;
 #[path = "cmd/gate.rs"]
 mod gate;
+#[path = "cmd/gate_cola.rs"]
+mod gate_cola;
+#[path = "cmd/gate_cola_git.rs"]
+mod gate_cola_git;
 #[path = "cmd/inbox.rs"]
 mod inbox;
 #[path = "cmd/log.rs"]
@@ -168,6 +172,13 @@ fn main() {
             let args = remaining(&matches, subcommand);
             if args.iter().any(|a| a == "--payload-json") {
                 std::process::exit(notice::run(&args));
+            }
+        }
+        // RUST-42: `gate_cola --payload-json` enables bridge mode (same signature).
+        "gate_cola" => {
+            let args = remaining(&matches, subcommand);
+            if args.iter().any(|a| a == "--payload-json") {
+                std::process::exit(gate_cola::ejecutar(&args));
             }
         }
         // RUST-12: `config show` is native; the rest of `config` stays in

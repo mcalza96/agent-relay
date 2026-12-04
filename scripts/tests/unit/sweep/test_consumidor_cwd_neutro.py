@@ -22,7 +22,7 @@ from unittest import mock
 
 import sweep.sweep as barrido  # noqa: E402
 import core.consumer as consumidor  # noqa: E402
-import gate.drain as drenaje_fondo  # noqa: E402
+import gate.queue as drenaje_fondo  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
 import core.config as gestion  # noqa: E402
 import harness  # noqa: E402

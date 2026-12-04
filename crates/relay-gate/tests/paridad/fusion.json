@@ -1,0 +1,12 @@
+{
+ "mensaje": "Merge pull request #7 from due/rama-x\n\nHaz esto",
+ "mensaje_sin_dueno": "Merge pull request #8 from origin/pr-8",
+ "misma_igual": true,
+ "misma_distinta_base": false,
+ "fusion_padres_ok": [
+  "8dd20d2b9fe8a25461e2015acc8f52bfa472b506",
+  "e89570549a4218e9ba00b1c6af43aa6af32aa772"
+ ],
+ "fusion_choca": "el PR #2 atrasa origin/main con conflictos de texto: no se t",
+ "cadena_repo_malo": "ValueError"
+}
