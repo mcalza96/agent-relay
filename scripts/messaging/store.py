@@ -427,11 +427,8 @@ def escribir_estado(path, datos: dict) -> dict:
     if os.sep + LANZAR_DIR + os.sep in texto:
         root = texto.split(os.sep + LANZAR_DIR + os.sep, 1)[0]
         return _proyectar(root, texto, datos)
-    tmp = texto + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({k: v for k, v in datos.items() if not k.startswith("_")},
-                  f, ensure_ascii=False)
-    os.replace(tmp, texto)
+    import messaging.mailbox as inbox  # lazy: one JSON writer for non-receipts
+    inbox.write_request(texto, datos)
     return datos
 
 
@@ -457,12 +454,13 @@ def proyectar_recibo(root: str, pid: str, a: str | None = None, **datos):
     cambio = datos.pop("_cambio", "el recibo cambió durante la transición; reintenta")
     esperado = datos.pop("_esperado", None)
     commit = datos.pop("_commit", None)  # ENTREGA-DESDE-SIN-ENTREGA: validates, never persists
-    datos.pop("_path", None)  # test doubles only; production always projects the receipt
+    ruta_dada = datos.pop("_path", None)  # the command's resolved receipt (and test doubles)
     quitar = datos.pop("_quitar", ())
     if "status" in datos:
         raise ValueError("proyectar_recibo: the state goes in `a`, not in the data")
     with launch_lock_unico(root):
-        ruta = os.path.join(root, LANZAR_DIR, pid + ".delivery")
+        from worktree.state import receipt  # lazy, as `git` below: one path rule (`_id`)
+        ruta = str(ruta_dada or receipt(root, pid))
         try:
             with open(ruta, encoding="utf-8") as f:
                 vigente = json.load(f)
@@ -482,6 +480,8 @@ def proyectar_recibo(root: str, pid: str, a: str | None = None, **datos):
             # old `except ValueError` guards rely on that refusal.
             de = vigente.get("status") or "lanzado"
             raise ValueError(f"transición {de} → {a} no permitida")
+        if a == "closed" and not vigente.get("verified") and datos.get("sin_merge") is not True:
+            raise ValueError("pasar a closed sin retiro verificado no está permitido")
         if a == "en_gate" and vigente.get("status") == "sin_entrega":
             # The receipt fallen to `sin_entrega` returns to the gate only
             # with the worktree HEAD (same proof as `deliver`); looked up

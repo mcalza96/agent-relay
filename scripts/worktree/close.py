@@ -33,7 +33,7 @@ from messaging.store import escribir_estado, proyectar_recibo, abrir_estado, cre
 
 
 def _transicionar(root, pedido, a=None, **datos):
-    return proyectar_recibo(root, pedido, a, **datos)
+    return proyectar_recibo(root, pedido, a, _path=receipt(root, pedido), **datos)
 
 
 def _en_main(project: str, commit: str) -> bool:

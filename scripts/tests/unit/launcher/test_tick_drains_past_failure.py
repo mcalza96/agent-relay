@@ -49,7 +49,7 @@ class TickDrenaTest(unittest.TestCase):
             mock.patch.object(lanzar.abrir_pr, "reusar_rama", return_value=None),
             mock.patch.object(lanzar, "_reap_failed"),
             mock.patch.object(lanzar, "_notify_launch_error"),
-            mock.patch.object(lanzar, "transicionar"),
+            mock.patch.object(lanzar, "proyectar_recibo"),
             mock.patch.object(lanzar.reservas, "_reconciliar_reservas", return_value=None),
             mock.patch.object(lanzar.nucleo, "lane", return_value=""),
             mock.patch.object(lanzar.gestion, "modelo", return_value=None),

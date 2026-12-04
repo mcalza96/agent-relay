@@ -12,12 +12,7 @@ from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[2]
 
-BORRADOS = (
-    "worktree/transition.py",
-    "tests/unit/worktree/test_transicion_unica.py",
-    "tests/test_motor_recibo_unico.py",
-    "tests/unit/worktree/test_recibos_vigentes.py",
-)
+BORRADOS = ("worktree/transition.py",)
 
 
 class PuenteRecibosTest(unittest.TestCase):
