@@ -38,21 +38,21 @@ fn sufijo(nombre: &str, id: &str) -> String {
 
 fn esperado(status: &str) -> Option<Estado> {
     Some(match status {
-        "encolado" => Estado::Encolado,
+        "pending" | "encolado" => Estado::Encolado,
         "bloqueado" | "blocked" => Estado::Detenido,
-        "lanzado" => Estado::Trabajando,
-        "en_gate" | "delivered" => Estado::Entregado,
+        "lanzado" | "launching" | "uncertain" => Estado::Trabajando,
+        "en_gate" | "delivered" | "entregado" => Estado::Entregado,
         "verified" => Estado::EnRevision,
         "registrado" => Estado::PrAbierta {
             pr: None,
             head: None,
         },
         "firmado" => Estado::Firmada { head: None },
-        "mergeado" => Estado::Mergeado,
+        "integrado" | "mergeado" => Estado::Mergeado,
         "superseded" => Estado::Devuelto,
-        "sin_entrega" => Estado::Caido,
-        "closed" => Estado::Cerrado,
-        "descartado" | "discarded" => Estado::Descartado,
+        "sin_entrega" | "excepcion" => Estado::Caido,
+        "cerrado" | "closed" => Estado::Cerrado,
+        "descartado" | "discarded" | "dropped" => Estado::Descartado,
         _ => return None,
     })
 }
@@ -118,21 +118,29 @@ fn cubre_todos_los_status_y_sufijos() {
     }
     assert!(recibos >= 16, "un recibo por valor, hay {recibos}");
     for exigido in [
+        "pending",
         "encolado",
         "bloqueado",
         "blocked",
         "lanzado",
+        "launching",
+        "uncertain",
         "en_gate",
         "delivered",
+        "entregado",
         "verified",
         "registrado",
         "firmado",
+        "integrado",
         "mergeado",
         "superseded",
         "sin_entrega",
+        "excepcion",
+        "cerrado",
         "closed",
         "descartado",
         "discarded",
+        "dropped",
     ] {
         assert!(
             vistos_status.contains(exigido),
@@ -153,7 +161,7 @@ fn cubre_todos_los_status_y_sufijos() {
 #[test]
 fn desconocido_da_error_y_no_default() {
     assert!(matches!(
-        Estado::desde_legacy("uncertain", ".json.blocked"),
+        Estado::desde_legacy("inexistente", ".json.blocked"),
         Err(Desconocido::Status(_))
     ));
     assert!(matches!(
