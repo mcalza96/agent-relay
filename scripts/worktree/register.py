@@ -12,7 +12,7 @@ from worktree.pr_boundary import _exigir_frontera, _frontera_en  # re-export: el
 from gate.runner import _previa_fusion, _rojo_sin_fix, _traer_revision
 from gate.red import sin_rojo_vigente
 from worktree.lines import line_requests
-from worktree.state import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _seccion, es_de_adapter, git, line, receipt, recibos as leer_recibos
+from worktree.state import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _ruta_ticket, _seccion, es_de_adapter, git, line, receipt, recibos as leer_recibos
 from worktree.transition import transicionar
 from core.records import pedidos_de_pr  # CORTE-CAPAS-MAILBOX: capa 0
 from gate.locks import borrados_de_pr, encargo_candados, parte_candados  # R5: nombres públicos del módulo dueño
@@ -287,6 +287,56 @@ def _cambia_matriz_harness(project: str, base: str, head: str) -> bool:
     return any(es_de_adapter(r) for r in cambios)
 
 
+_TABLA_LEGADO = Path(__file__).with_name("tabla_legado_destino.json")
+
+
+def _tabla_borra_python() -> dict:
+    """Tabla «legado → destino» como dato (PLAN §2.2), no como código.
+
+    El mismo JSON lo consumirá `relay-pedido` (RUST-60/68) sin retraducirlo.
+    """
+    return json.loads(_TABLA_LEGADO.read_text(encoding="utf-8"))
+
+
+def _puente_declarado(entry: dict) -> bool:
+    """`queda como puente: <motivo>` en el ticket exime del borrado en esa PR."""
+    ruta = _ruta_ticket(entry)
+    if ruta is None:
+        return False
+    try:
+        texto = ruta.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return bool(re.search(r"(?mi)^\s*[-*]?\s*queda como puente:\s*\S", texto))
+
+
+def _exigir_borra_python(entry: dict, project: str, main: str, head: str,
+                         archivos: list[str], tabla: dict | None = None) -> None:
+    """BORRA-PYTHON: tocar un legado obliga a borrar su Python y sus tests.
+
+    Mismo chokepoint que frontera y rojo-sin-fix. Solo mira filas sin
+    `excepcion` (ticket dueño vivo) ni `quedan` (adapters/JS/sh). El mensaje
+    nombra las rutas exactas que faltan borrar, o la declaración de puente.
+    """
+    tabla = _tabla_borra_python() if tabla is None else tabla
+    tocados = set(archivos)
+    filas = [f for f in tabla.get("filas", [])
+             if not f.get("excepcion") and not f.get("quedan")
+             and (f["legado"] in tocados
+                  or any(a.startswith(f["legado"].rstrip("/") + "/") for a in tocados))]
+    if not filas or _puente_declarado(entry):
+        return
+    borrados = {l for l in git(project, "diff", "--diff-filter=D", "--name-only",
+                               "--no-renames", f"{main}...{head}").splitlines() if l.strip()}
+    faltan = [p for f in filas for p in f.get("borrar", []) if p not in borrados]
+    if faltan:
+        raise ValueError(
+            f"registrar-pr no registra: toca el legado "
+            f"{', '.join(sorted(f['legado'] for f in filas))} sin borrar su Python; "
+            f"borra en esta PR {', '.join(dict.fromkeys(faltan))} "
+            f"o declara `queda como puente: <motivo>` en el ticket; no se corre el gate")
+
+
 def arbol_a_registrar(project: str, main: str, head: str, al_dia: bool | None = None) -> str | None:
     """Árbol que probará el merge: el del head si está al día; si no, el de su fusión con main.
 
@@ -386,6 +436,9 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
         data = json.loads(path.read_text())
     # FRONTERA-UNICA: rechaza antes del gate, diciendo regla, archivo y capa destino.
     _exigir_frontera(entry["project"], main, observado["pr_head"], candados_ok)
+    # BORRA-PYTHON: mismo chokepoint; dato de la tabla, no lógica en el gate.
+    _exigir_borra_python(entry, entry["project"], main, observado["pr_head"],
+                         observado["archivos_diff"])
     al_dia = _ancestor(entry["project"], main, observado["pr_head"])
     if not al_dia:
         limpia, _, archivos = _previa_fusion(entry["project"], main, observado["pr_head"])
