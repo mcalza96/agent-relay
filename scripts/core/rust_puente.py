@@ -61,15 +61,19 @@ def _binario() -> Path | None:
     return next((c for c in candidatos if c.is_file()), None)
 
 
-def llamar(subcomando: str, payload: dict) -> dict:
-    """Run `subcomando` with `payload` as JSON and return the JSON output."""
+def llamar(subcomando: str, payload: dict, timeout: float = 60) -> dict:
+    """Run `subcomando` with `payload` as JSON and return the JSON output.
+
+    `timeout` bounds the bridge call; an op that runs a child with its own cap
+    (`correr.ejecutar`) passes a larger one, or every gate over 60 s errors.
+    """
     binario = _binario()
     if binario is None:
         raise RuntimeError("sin binario relay: corre `cargo build --release` (RUST-00)")
     entrada = json.dumps(_serializable(payload))
     try:
         argv = [str(binario), *subcomando.split(), "--payload-json", entrada]
-        proc = _ejecutar(argv, timeout=60)
+        proc = _ejecutar(argv, timeout=timeout)
     except OSError as exc:
         raise RuntimeError(f"could not run {binario}: {exc}") from exc
     try:
