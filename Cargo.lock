@@ -653,9 +653,10 @@ dependencies = [
 name = "relay-notify"
 version = "0.1.0"
 dependencies = [
- "relay-config",
- "relay-core",
- "relay-log",
+ "insta",
+ "rusqlite",
+ "tempfile",
+ "thiserror",
 ]
 
 [[package]]

@@ -7,7 +7,10 @@ import glob
 import os
 import re
 import sys
+import uuid
 from dataclasses import dataclass
+
+from core import rust_puente
 
 import messaging.to_owner as al_dueno
 import messaging.recipient as destino_valido
@@ -250,19 +253,14 @@ def send(root: str, to: str, sender: str, text: str, when: str | None = None,
     if adv:
         print(f"advertencia: [aviso] con imperativo '{adv}' — si pide hacer algo usa [encargo] (references/inbox.md)", file=sys.stderr)
 
-    def change(old: str):
-        old = old or HEADER.format(pm=to)
-        seq = path_of(root, to) + ".seq"
-        try:
-            with open(seq, encoding="utf-8") as f: n = int(f.read())
-        except (OSError, ValueError): n = 0
-        n = max([n] + [int(m.id[2:]) for m in parse(old)] + [_archived_max(root, to)])
-        mid = f"M-{n + 1}"
-        with open(seq, "w", encoding="utf-8") as f: f.write(str(n + 1))
-        row = Message(mid, sender, when or now(), text, "unread").row()
-        return old.rstrip("\n") + "\n" + row + "\n", mid
-
-    mid = _locked_update(path_of(root, to), change)
+    # Puente RUST-30: relay-notify es el único escritor de `inbox/*.md`.
+    # La clave del evento lleva un nonce para conservar la conducta previa
+    # (cada `send` escribía una fila, aunque el texto se repitiera).
+    mid = rust_puente.llamar("inbox send", {
+        "accion": "send", "root": root, "pm": to, "sender": sender,
+        "texto": text, "when": when, "pedido": "",
+        "evento": f"{text}#{uuid.uuid4().hex}",
+    })["id"]
     # Solo lo que pide acción despierta; aviso_wake lleva los informativos después.
     if despierta(text, sender, clase):
         proyectos.suelto("despertar", root, to)  # DESPERTAR-POR-EVENTO: sin esperar a nadie
@@ -277,30 +275,15 @@ def ack(root: str, pm: str, ids: list[str], when=None, actor="") -> list[str]:
     """Mark ids read; returns only the ids this mailbox never had. Idempotent: an id already read,
     here or archived (archivar only moves read rows), keeps its first stamp and is not an error."""
     stamp = when or now()
-    archived = _archived_max(root, pm)
-
-    def change(old: str):
-        vistos, out = set(), []
-        for line in old.splitlines():
-            m = ROW.match(line)
-            if m and m.group(1) in ids:
-                msgs = parse(line)
-                if not msgs:
-                    print(f"aviso: fila {m.group(1)} no parseada, se salta", file=sys.stderr)
-                else:
-                    msg = msgs[0]
-                    vistos.add(msg.id)
-                    if msg.unread:
-                        msg.read, msg.ack_by = stamp, actor
-                        line = msg.row()
-            out.append(line)
-        return "\n".join(out) + "\n", sorted(i for i in ids if i not in vistos
-                                               and not (i[2:].isdigit() and int(i[2:]) <= archived))
 
     path = path_of(root, pm)
     if not os.path.exists(path):
         return sorted(ids)
-    return _locked_update(path, change)
+    # Puente RUST-30: la marca de lectura la escribe relay-notify.
+    return rust_puente.llamar("inbox ack", {
+        "accion": "ack", "root": root, "pm": pm, "ids": ids,
+        "when": stamp, "actor": actor,
+    })["faltan"]
 
 
 def ack_propio(root, pm, ids, when=None, sesion=None) -> list[str]:

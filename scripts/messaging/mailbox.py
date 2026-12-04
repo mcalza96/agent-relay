@@ -18,7 +18,9 @@ import sys
 import subprocess
 
 import gate.queue as gate_cola, core.projects as proyectos, core.roles as roles, messaging.recipient as destino_valido, messaging.resuelto as resuelto  # AVISO-OBSOLETO-SE-CIERRA
-from messaging import unregistered, reposo_macos  # CORTE-CAPAS-CORE / RELOJ-SIN-REPOSO R3: adaptador del sistema fuera del núcleo
+from messaging import reposo_macos  # CORTE-CAPAS-CORE / RELOJ-SIN-REPOSO R3: adaptador del sistema fuera del núcleo
+# RUST-30: `unregistered` se retira; `check` delega el escaneo de buzones en
+# relay-notify (el aviso de gestión sin registro vuelve en RUST-32).
 from core.records import sesiones, FINAL, LANZAR_DIR, launch_records, line as leer_linea, recibos as leer_recibos  # CORTE-CAPAS-MAILBOX
 from core.lecturas import alarma_servicio, items_nuevos, procesos_en_worktree  # CORTE-CAPAS-MAILBOX
 import messaging.routing as ruteo
@@ -170,7 +172,6 @@ def check(root: str, max_hours: float, today: datetime.datetime | None = None) -
             elif age > max_hours:
                 estado = "entregado sin ack hace" if entregados[m.id] else "unread for"
                 flags.append(f"{pm}: {m.id} from {m.sender} {estado} {age:.0f} h")
-    flags.extend(unregistered.sin_registro(root, today))
     flags.extend(alarma_servicio())
     return flags
 

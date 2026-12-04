@@ -1,0 +1,12 @@
+---
+source: crates/relay-notify/tests/buzon.rs
+expression: "std::fs::read_to_string(buz.ruta()).expect(\"archivo\")"
+---
+# Inbox of PM-rust
+
+Messages to PM-rust. Read the unread ones, act, then `inbox.py ack`. Never edit other rows.
+
+| Id | From | Sent | Message | Read |
+|---|---|---|---|---|
+| M-1 | dev-A | 2026-12-04 10:00 +0000 | [encargo] haz la cosa | 2026-12-04 10:00 +0000 | PM-rust |
+| M-2 | dev-B | 2026-12-04 10:00 +0000 | [aviso] listo el informe | unread |

@@ -1,0 +1,6 @@
+---
+source: crates/relay-notify/tests/buzon.rs
+expression: "check(root, 4.0, \"2026-12-04 12:00 +0000\").expect(\"check\").join(\"\\n\")"
+---
+PM-rust: M-1 repeats
+PM-rust: M-2 has an unreadable date 'no-es-fecha'
