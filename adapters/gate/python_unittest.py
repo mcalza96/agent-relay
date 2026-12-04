@@ -557,6 +557,21 @@ def _nombre_test(ruta: str, prefijo: str) -> str:
     return rel[:-3].replace("/", ".") if rel.endswith(".py") else rel.replace("/", ".")
 
 
+# GATE-SELECCION-PUENTE: en un test unitario el puente no lanza el binario
+# (doble común de scripts/tests, PUENTE-DOBLE-UNITARIOS + TESTS-CARGA), así que
+# un diff en `crates/` solo puede romper un test marcado de integración que
+# alcanza el binario (`rust_puente`, `binario_relay`). Sin lista de crates:
+# todo crate cuenta igual, y la marca la pone el propio test. Antes, cualquier
+# diff Rust marcaba a todo alcanzador de `rust_puente` (~4.500 tests).
+_ALCANZAN_BINARIO = frozenset({"rust_puente", "binario_relay"})
+_MARCA_INTEGRACION_RE = re.compile(r"^\s*@(?:integracion|salta_en_rapido)\b", re.MULTILINE)
+
+
+def _marcado_integracion(texto: str | None) -> bool:
+    """El test lleva la marca @integracion (scripts/tests/integracion.py)."""
+    return bool(texto) and bool(_MARCA_INTEGRACION_RE.search(texto))
+
+
 def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tuple:
     """(módulos | None, motivo), nombres con puntos; nunca escala a la completa."""
     cambiados = [l for l in _git(project, "diff", "--name-only", "--no-renames", base, head).splitlines()
@@ -615,9 +630,11 @@ def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tupl
     # rutas; aquí el hueco son imports/subprocess a través de un intermediario.
     elegidos |= {n for r, n in nombres.items() if _alcanza_de(importa[r], grafo, anclas)}
     if any(c.startswith("crates/") for c in cambiados):
-        # RUST-22: un diff Rust rompe tests Python por `rust_puente.llamar`.
+        # RUST-22, acotado por GATE-SELECCION-PUENTE: solo el test de
+        # integración ejecuta el binario; el unitario usa el doble.
         elegidos |= {n for r, n in nombres.items()
-                     if _alcanza_de(importa[r], grafo, {"rust_puente"})}
+                     if _marcado_integracion(blobs.get(r))
+                     and _alcanza_de(importa[r], grafo, _ALCANZAN_BINARIO)}
     # GATE-SELECTOR-SUBCARPETA: un test bajo subcarpeta no está en `alcanzados`
     # (su nombre punteado no es su stem), así que se siembra por su nombre
     # punteado. Un cambio de producción no agrega nada aquí: el resto de la
