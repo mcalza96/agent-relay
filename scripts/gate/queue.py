@@ -129,7 +129,7 @@ def encolar(project: str, *, sha: str, tipo: str, ticket: str | None = None,
     despertar(gest)
     if (tipo == "entrega" and carga.get("root") and carga.get("request_id")
             and nucleo.receipt(carga["root"], carga["request_id"]).exists()):
-        transicionar(carga["root"], carga["request_id"], "en_gate")
+        transicionar(carga["root"], carga["request_id"], "en_gate", _commit=sha)
     return pedido
 
 
