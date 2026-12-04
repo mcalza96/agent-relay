@@ -162,6 +162,37 @@ def _sumar_presupuestos(lineas) -> list:
     return salida
 
 
+def _perfil_trabajos(lineas_worker: list, casos_por_worker: list) -> dict:
+    """Tiempo por worker y por módulo, construido en memoria por el padre.
+
+    `lineas_worker` son las `[paralelo] worker N: ...` que hoy solo viven en
+    `worker-N.log`; `casos_por_worker` es `[(indice, [(classname, segundos)])]`
+    leído del JUnit parcial de cada worker. Devuelve la estructura que
+    `runner.py` registra en `gates.jsonl` al lado de `fases` (que es por fase).
+    """
+    patron = re.compile(r"^\[paralelo\] worker (\d+): ([0-9.]+) s, "
+                        r"suma de duraciones ([0-9.]+) s, (\d+) trabajos$")
+    workers = {}
+    for linea in lineas_worker:
+        hallado = patron.match(str(linea).strip())
+        if not hallado:
+            continue
+        indice, segundos, duracion, trabajos = hallado.groups()
+        workers[indice] = {"s": float(segundos), "dur_s": float(duracion),
+                           "trabajos": int(trabajos)}
+    modulos = {}
+    for indice, casos in casos_por_worker:
+        for clase, segundos in casos:
+            clase = str(clase)
+            modulo = clase.rsplit(".", 1)[0] if "." in clase else clase
+            actual = modulos.setdefault(modulo, {"s": 0.0, "worker": indice, "casos": 0})
+            actual["s"] += float(segundos or 0)
+            actual["casos"] += 1
+    for actual in modulos.values():
+        actual["s"] = round(actual["s"], 3)
+    return {"workers": workers, "modulos": modulos}
+
+
 def _cola_registro(registro: Path, limite: int = 40) -> str:
     """La cola del `worker-N.log`: el rojo la necesita aunque el temporal se borre."""
     try:
@@ -512,7 +543,7 @@ def correr(resto: list, junit: str, n: int) -> int:
     print(f"[paralelo] {n} intérpretes, {len(casos)} casos, {len(unidades)} trabajos")
 
     lineas_presupuesto, lineas_worker, metricas = [], [], {}
-    partiales = []
+    partiales, casos_por_worker = [], []
     trabajos = []
     # Base corta: el TMPDIR heredado recortaría el aviso de 300 caracteres.
     base_corta = tempfile.mkdtemp(prefix="dw-w-", dir="/tmp")
@@ -553,6 +584,9 @@ def correr(resto: list, junit: str, n: int) -> int:
                     raise AssertionError(f"worker {indice} falló ({codigo}); ver {registro}\n"
                                          f"{_cola_registro(registro)}")
                 partiales.append(str(salida))
+                casos_por_worker.append((indice, [
+                    (caso.get("classname", ""), caso.get("time", 0))
+                    for caso in ET.parse(str(salida)).getroot().iter("testcase")]))
                 texto = registro.read_text(encoding="utf-8", errors="replace")
                 for linea in texto.splitlines():
                     if linea.startswith("[presupuesto-"):
@@ -574,8 +608,13 @@ def correr(resto: list, junit: str, n: int) -> int:
         print(linea)
     for clave in sorted(metricas):
         print(f"[metrica] {clave}={metricas[clave]:g}")
+    # SUITE-PERFIL: el perfil viaja plegado en esta línea [paralelo] que ya
+    # existe, no en un bloque nuevo: GATE-LOG-CON-TRAZA exige que toda línea
+    # del gate empiece con [paralelo] o [presupuesto-.
+    perfil = json.dumps(_perfil_trabajos(lineas_worker, casos_por_worker),
+                        sort_keys=True, separators=(",", ":"))
     print(f"[paralelo] junit unido: {total} casos, {fallos} fallos, {errores} errores "
-          f"en {time.monotonic() - inicio:.3f} s")
+          f"en {time.monotonic() - inicio:.3f} s perfil={perfil}")
     if fallos + errores:
         _imprimir_trazas(junit)
     for linea in _sumar_presupuestos(lineas_presupuesto):

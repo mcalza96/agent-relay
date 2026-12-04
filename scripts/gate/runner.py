@@ -57,6 +57,37 @@ def verde(fila: dict) -> bool:
             and not _cruza_completa_pre_fix(fila))
 
 
+def _perfil_de_salida(salida: str) -> dict | None:
+    """Único lector del perfil que el runner paralelo pliega en su línea [paralelo].
+
+    El tiempo por worker vive solo en `worker-N.log` y el por módulo en el
+    JUnit; con esto ambos viajan en la fila de `gates.jsonl`, al lado de
+    `fases` (que mide por comando de fase). `python_parallel.correr()` lo
+    agrega a `[paralelo] junit unido:` para no abrir un bloque nuevo en stdout
+    (GATE-LOG-CON-TRAZA). Sin Processes: solo parsea texto.
+    """
+    marca = " perfil="
+    for linea in (salida or "").splitlines():
+        if not linea.startswith("[paralelo] junit unido:") or marca not in linea:
+            continue
+        try:
+            dato = json.loads(linea.rsplit(marca, 1)[1])
+        except (ValueError, TypeError):
+            continue
+        if (isinstance(dato, dict) and isinstance(dato.get("workers"), dict)
+                and isinstance(dato.get("modulos"), dict)):
+            return dato
+    return None
+
+
+def _registrar_perfil(fila: dict, salida: str) -> None:
+    """Agrega el perfil a la fila del gate si la corrida lo emitió."""
+    perfil = _perfil_de_salida(salida)
+    if perfil:
+        fila["workers"] = perfil["workers"]
+        fila["modulos"] = perfil["modulos"]
+
+
 def _declara_resultados(project: str) -> bool:
     """¿El proyecto declara `junit`? Lo dice el contrato, no un parser propio."""
     from core import receipt_contract as contrato
@@ -531,6 +562,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
                 if resumen["flaky"]:
                     fila["flaky"] = resumen["flaky"]
             fila["avisos"] = avisos
+        _registrar_perfil(fila, salida)
         _guardar_log(project, fila, salida)
         _registrar_gate(project, fila)
     _verdes(project, tree, marcar=verde(fila))
@@ -752,6 +784,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
                 if resumen.get("nombres"):
                     fila["fallos"] = resumen["nombres"]
             fila["avisos"] = avisos
+        _registrar_perfil(fila, salida)
         _guardar_log(project, fila, salida)
         _registrar_gate(project, fila)
     # Sin marcar el verde: esa caché se reserva a la suite completa (ver `gate()`).
