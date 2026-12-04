@@ -174,3 +174,37 @@ fn con_marca_no_hay_bucle() {
         "el subcomando llega:\n{log}"
     );
 }
+
+/// Candado de la regresión de RUST-30 (#1070): `relay inbox` capturaba todo
+/// `inbox` y `pending`, `hook`, `lanzar`, ... morían con el uso nativo. Cada
+/// acción de `mailbox.py` llega a Python salvo las que Rust implementa; la
+/// lista sale del `mailbox.py` real, así una acción nueva queda cubierta sola.
+#[test]
+fn inbox_solo_intercepta_lo_que_implementa() {
+    let mailbox =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/messaging/mailbox.py");
+    let fuente = fs::read_to_string(&mailbox).expect("mailbox.py existe");
+    let acciones: Vec<&str> = fuente
+        .split("add_parser(\"")
+        .skip(1)
+        .filter_map(|resto| resto.split('"').next())
+        .collect();
+    assert!(
+        acciones.contains(&"hook"),
+        "no se leyeron las acciones: {acciones:?}"
+    );
+    let mut nativas = Vec::new();
+    for accion in &acciones {
+        let falso = Falso::nuevo();
+        let (_, log) = falso.corre(&["inbox", accion], None, "0");
+        if !log.contains(&format!("argv[1]=inbox\nargv[2]={accion}\n")) {
+            nativas.push(*accion);
+        }
+    }
+    nativas.sort();
+    assert_eq!(
+        nativas,
+        ["ack", "check", "read", "send"],
+        "Rust solo puede quedarse con las acciones que implementa"
+    );
+}

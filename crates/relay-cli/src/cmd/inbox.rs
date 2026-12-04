@@ -265,6 +265,20 @@ fn bridge_mode(args: &Args) -> i32 {
     }
 }
 
+/// Acciones nativas (RUST-30). El resto de `relay inbox` (`pending`, `hook`,
+/// `lanzar`, `registrar`, `relevada`) sigue en Python: `main` lo enruta allá.
+const NATIVOS: &[&str] = &["send", "leer", "read", "ack", "check"];
+
+/// ¿Atiende Rust este `relay inbox ...`? Modo puente o una acción de `NATIVOS`.
+pub fn es_nativo(args: &[String]) -> bool {
+    let args = parse_args(args);
+    args.flags.contains_key("--payload-json")
+        || args
+            .pos
+            .first()
+            .is_some_and(|accion| NATIVOS.contains(&accion.as_str()))
+}
+
 /// Native subcommand entry point.
 pub fn run(args: &[String]) -> i32 {
     let mut args = parse_args(args);
