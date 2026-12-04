@@ -599,13 +599,6 @@ dependencies = [
 [[package]]
 name = "relay-gate"
 version = "0.1.0"
-dependencies = [
- "relay-config",
- "relay-core",
- "relay-git",
- "relay-log",
- "relay-reglas",
-]
 
 [[package]]
 name = "relay-git"

@@ -20,7 +20,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from core import receipt_contract as contrato
-from gate import comando_rojo as _construccion
+from gate import comando as _construccion
 import core.config as gestion
 
 
@@ -34,8 +34,8 @@ def comando_rojo(proyecto, rutas):
     """(comando, extra_env, tests) del rojo acotado; un solo punto de decisión.
 
     CORTE-CAPAS-CORE R3: la construcción con literales de lenguaje vive en el
-    módulo hermano de `gate`, fuera del núcleo; aquí solo se delega. El contrato
-    sigue decidiendo el `rojo` y los patrones; el gate, la descubierta.
+    módulo hermano `gate/comando`, fuera del núcleo; aquí solo se delega. El
+    contrato sigue decidiendo el `rojo` y los patrones; el gate, la descubierta.
     """
     return _construccion.construir(proyecto, rutas, contrato, gestion, _puerta())
 

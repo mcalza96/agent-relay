@@ -21,7 +21,7 @@ from integracion import salta_en_rapido
 from worktree_fixture import lento  # noqa: E402
 
 HERE = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
-import gate.ratchet as trinquete  # noqa: E402
+import gate.ratchet_bridge as trinquete  # noqa: E402
 from gate import runner as dw_gate  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 

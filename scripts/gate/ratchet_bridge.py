@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ratchet for a red trunk: tolerate only the known failures, and let that list only shrink.
+"""Puente del trinquete (RUST-40 R2, sin binario): tolerate only the known failures, and let that list only shrink.
 
     trinquete.py list  <list> <parent-list>   exit 1 if <list> names a test <parent-list> did not
     trinquete.py suite <log> <list>           exit 1 if a test fails that is not in <list>, if a

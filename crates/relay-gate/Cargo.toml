@@ -4,9 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-[dependencies]
-relay-config = { path = "../relay-config" }
-relay-core = { path = "../relay-core" }
-relay-git = { path = "../relay-git" }
-relay-log = { path = "../relay-log" }
-relay-reglas = { path = "../relay-reglas" }
+# RUST-12 (M-79): no `unwrap` or `expect` outside tests.
+[lints]
+workspace = true

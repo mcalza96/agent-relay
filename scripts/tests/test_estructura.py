@@ -56,7 +56,8 @@ INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    ("core", "worktree_marker"), ("core", "adapters_dir"),  # CORTE-CAPAS-CORE
                    ("messaging", "unregistered"),  # CORTE-CAPAS-CORE
                    ("messaging", "reposo_macos"),  # RELOJ-SIN-REPOSO R3: adaptador, fuera del núcleo
-                   ("gate", "comando_rojo"),  # CORTE-CAPAS-CORE R3: fuera del núcleo
+                   ("gate", "ratchet_bridge"),  # RUST-40 R2: trinquete sin binario
+                   ("gate", "comando"),  # RUST-40 R3: argv del rojo, fuera del núcleo
                    # ESTRUCTURA-CORTE-INBOX: particiones de messaging/mailbox.py
                    ("messaging", "store"), ("messaging", "identity"),
                    ("messaging", "launch_queue"), ("messaging", "watch"),

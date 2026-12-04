@@ -116,7 +116,7 @@ class RegistroTest(unittest.TestCase):
 
     def test_trinquete_no_exige_registro(self):
         """El gate corre `relay trinquete` en un worktree temporal sin sesión."""
-        import gate.ratchet as trinquete
+        import gate.ratchet_bridge as trinquete
         self.assertIs(trinquete.SIN_REGISTRO, True)
 
     def test_fondo_y_reconciliar_no_exigen_registro(self):
