@@ -2,10 +2,21 @@
 from __future__ import annotations
 import json
 from pathlib import Path
-from subprocess import DEVNULL, run as _ejecutar
+from subprocess import DEVNULL, CompletedProcess, PIPE, Popen
 
 from core import installation
 
+# A doble aimed at another module patches `subprocess.Popen` on the shared
+# module object. Bind the real class here so those doubles never intercept the
+# bridge (the test guard still sees it: it wraps `Popen.__init__`).
+_POPEN = Popen
+
+
+def _ejecutar(argv, *, timeout):
+    """Run the bridge binary with the captured Popen, returning a CompletedProcess."""
+    with _POPEN(argv, stdout=PIPE, stderr=PIPE, stdin=DEVNULL, text=True) as proc:
+        salida, errores = proc.communicate(timeout=timeout)
+    return CompletedProcess(argv, proc.returncode, salida, errores)
 
 def _serializable(valor):
     """Turn paths into `str` before `json.dumps` (RUST-22 R4): bridge payloads
@@ -48,11 +59,7 @@ def llamar(subcomando: str, payload: dict) -> dict:
     entrada = json.dumps(_serializable(payload))
     try:
         argv = [str(binario), *subcomando.split(), "--payload-json", entrada]
-        # Captured at import time: doubles for `gh`/`git` patch the module's
-        # `subprocess.run` and must not intercept the bridge (R4).
-        proc = _ejecutar(argv,
-                         capture_output=True, text=True,
-                         stdin=DEVNULL, timeout=60, check=False)
+        proc = _ejecutar(argv, timeout=60)
     except OSError as exc:
         raise RuntimeError(f"could not run {binario}: {exc}") from exc
     try:
