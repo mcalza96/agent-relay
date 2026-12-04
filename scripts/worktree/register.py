@@ -8,7 +8,7 @@ import re
 import sys
 from core import receipt_contract as _contrato
 from worktree.freeze import _congelado
-from worktree.pr_boundary import _exigir_borra_python, _exigir_frontera, _frontera_en  # re-export: el módulo de cierre lo importa de aquí
+from worktree.pr_boundary import _exigir_frontera, _frontera_en  # re-export: el módulo de cierre lo importa de aquí
 from gate.runner import _previa_fusion, _rojo_sin_fix, _traer_revision
 from gate.red import sin_rojo_vigente
 from worktree.lines import line_requests
@@ -384,9 +384,9 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
     if (estado_ok or "").strip():  # ESTADO-SIN-RETROCESO: ack firmado
         status.registrar_ack(root, request_id, "estado_ok", estado_ok)
         data = json.loads(path.read_text())
-    # FRONTERA-UNICA + BORRA-PYTHON: mismo chokepoint, antes del gate. En una
-    # sola línea porque R5 congela el tope de código de este archivo (449).
-    _exigir_frontera(entry["project"], main, observado["pr_head"], candados_ok); _exigir_borra_python(entry, entry["project"], main, observado["pr_head"], observado["archivos_diff"])
+    # FRONTERA-UNICA + BORRA-PYTHON: mismo chokepoint, antes del gate. El dato
+    # de la tabla se aplica dentro de `_exigir_frontera` con `entry`.
+    _exigir_frontera(entry["project"], main, observado["pr_head"], candados_ok, entry)
     al_dia = _ancestor(entry["project"], main, observado["pr_head"])
     if not al_dia:
         limpia, _, archivos = _previa_fusion(entry["project"], main, observado["pr_head"])
