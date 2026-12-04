@@ -69,7 +69,7 @@ class MotorAvanzarTest(unittest.TestCase):
                 patch("worktree.engine_integrate._espera", return_value=False):
             self.assertTrue(self.motor.avanzar(self.root))
         integra.assert_called_once_with(self.root, PID, "")
-        self.assertEqual(self._leer()["linea_integrada"], "b" * 40)
+        self.assertEqual(self._leer().get("linea_integrada"), "b" * 40)
 
     def test_apagado_no_hace_nada(self):
         self._recibo()
