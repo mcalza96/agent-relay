@@ -15,6 +15,8 @@ mod config;
 mod enrutador;
 #[path = "cmd/gate.rs"]
 mod gate;
+#[path = "cmd/inbox.rs"]
+mod inbox;
 #[path = "cmd/log.rs"]
 mod log;
 #[path = "cmd/payload.rs"]
@@ -55,7 +57,25 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
-    for name in enrutador::COMANDOS.iter().chain(enrutador::PROPIOS) {
+    toplevel = toplevel.subcommand(
+        Command::new("inbox")
+            .about("buzones (nativo, RUST-30): send|leer|ack|check")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // RUST-30: `inbox` ya tiene rama nativa; no se registra dos veces.
+    for name in enrutador::COMANDOS
+        .iter()
+        .chain(enrutador::PROPIOS)
+        .filter(|&&name| name != "inbox")
+    {
         toplevel = toplevel.subcommand(
             Command::new(*name)
                 .about(format!(
@@ -133,6 +153,16 @@ fn main() {
             let args = remaining(&matches, subcommand);
             if args.first().is_some_and(|a| a == "show") {
                 std::process::exit(config::mostrar(&args[1..]));
+            }
+        }
+        // RUST-30: `inbox send|leer|ack|check` es nativo y es el único escritor
+        // de `inbox/*.md`. El modo `--payload-json` atiende a los puentes Python.
+        // Other actions (`lanzar`, `hook`, `pending`, `registrar`, `relevada`)
+        // still live in Python and fall through to the router.
+        "inbox" => {
+            let args = remaining(&matches, subcommand);
+            if inbox::is_native(&args) {
+                std::process::exit(inbox::run(&args));
             }
         }
         _ => {}

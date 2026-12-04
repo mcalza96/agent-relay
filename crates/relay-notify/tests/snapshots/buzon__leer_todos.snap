@@ -1,0 +1,9 @@
+---
+source: crates/relay-notify/tests/buzon.rs
+expression: "redactado(buz.leer(true).expect(\"leer todos\"))"
+---
+M-1 · from dev-A · 2026-12-04 10:00 +0000
+  [encargo] haz la cosa
+M-2 · from dev-B · 2026-12-04 10:00 +0000
+  [aviso] listo el informe
+After acting on them: inbox.py ack <ROOT> PM-rust M-1 M-2

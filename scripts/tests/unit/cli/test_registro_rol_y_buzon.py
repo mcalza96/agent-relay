@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 import core.session_archive as archivo_sesiones  # noqa: E402
+import harness as puerto  # noqa: E402 -- el escenario es sin ancestro: la identidad la da el env
 import cli.relay as relay  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
@@ -41,6 +42,12 @@ class RegistroRolYBuzonTest(unittest.TestCase):
         parche = mock.patch.dict(os.environ, entorno, clear=False)
         parche.start()
         self.addCleanup(parche.stop)
+        # Sin ancestro harness en este escenario: la identidad propia la
+        # declara el env (puertos sin reloj); el ancestro manda si existe.
+        sin_harness = mock.patch.object(puerto, "sesion_actual",
+                                        return_value=None)
+        sin_harness.start()
+        self.addCleanup(sin_harness.stop)
 
     def registrar(self, rol):
         salida, error = io.StringIO(), io.StringIO()

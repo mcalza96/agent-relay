@@ -763,7 +763,7 @@ def sesion_actual(dir_adapters=None):
     return None
 
 
-IDENTIDAD_RELAY = ("AGENT_RELAY_BUZON", "PM_LINE")
+IDENTIDAD_RELAY = ("AGENT_RELAY_BUZON", "PM_LINE", "AGENT_RELAY_SESION")
 
 
 def entorno_sin_sesiones(propio=None, env=None, dir_adapters=None) -> dict:
@@ -772,9 +772,11 @@ def entorno_sin_sesiones(propio=None, env=None, dir_adapters=None) -> dict:
     El núcleo no nombra variables: se las pregunta a cada adapter. Un adapter
     que no carga se registra y sigue. Con `propio=None` las quita todas.
     IDENTIDAD-NO-SE-HEREDA: la identidad del relay (IDENTIDAD_RELAY) se quita
-    siempre: un hijo (servicio, dev, drenador) nunca hereda el buzón de quien
-    lo lanzó (2026-11-29: el servicio reiniciado desde el PO dejó a cada PM
-    como PO).
+    siempre: un hijo (servicio, dev, drenador) nunca hereda el buzón ni la
+    sesión declarada de quien lo lanzó (2026-11-29: el servicio reiniciado
+    desde el PO dejó a cada PM como PO; M-2934: dos sesiones con la misma
+    `AGENT_RELAY_SESION` heredada se rechazaban con el mismo hash). Quien
+    declara su sesión la fija por llamada (plugin, tests), no por herencia.
     """
     if dir_adapters is None: dir_adapters = _dir_adapters()
     if env is None: env = os.environ

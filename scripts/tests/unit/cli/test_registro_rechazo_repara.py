@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 import core.session_archive as archivo_sesiones  # noqa: E402
+import harness as puerto  # noqa: E402 -- el escenario es sin ancestro: la identidad la da el env
 import messaging.mailbox as inbox  # noqa: E402
 import cli.relay as relay  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
@@ -47,6 +48,12 @@ class RegistroRechazoReparaTest(unittest.TestCase):
         }, clear=False)
         entorno.start()
         self.addCleanup(entorno.stop)
+        # Sin ancestro harness en este escenario: la identidad propia la
+        # declara el env (puertos sin reloj); el ancestro manda si existe.
+        sin_harness = mock.patch.object(puerto, "sesion_actual",
+                                        return_value=None)
+        sin_harness.start()
+        self.addCleanup(sin_harness.stop)
         self.modulo = mock.Mock()
         self.llamados = []
         self.modulo.main.side_effect = lambda argv: self.llamados.append(argv) or 0

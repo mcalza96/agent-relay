@@ -206,11 +206,17 @@ def estado(git, skill: str) -> dict:
         raise NoVerificable("sin fetch previo de origin/main")
     head = git(skill, "rev-parse", "HEAD")
     rama = git(skill, "rev-parse", "--abbrev-ref", "HEAD")
+    try:
+        # La rama esperada (main local), no la del invocador: quien verifica
+        # desde un worktree en rama dev/… no mide su propia rama (M-2934).
+        esperado = git(skill, "rev-parse", refmain.LOCAL)
+    except Exception:
+        esperado = None
     limpio = not git(skill, "status", "--porcelain")
     atras = int(git(skill, "rev-list", "--count", head + ".." + remoto))
     adelante = int(git(skill, "rev-list", "--count", remoto + ".." + head))
     return {"head": head, "remoto": remoto, "rama": rama, "limpio": limpio,
-            "atras": atras, "adelante": adelante}
+            "atras": atras, "adelante": adelante, "esperado": esperado}
 
 
 def _compilar(skill: str) -> Path | None:
@@ -624,6 +630,14 @@ def verificar(git=None, skill: str | None = None, enviar=None, buzones=None,
                                     sha=foto["head"])
             return None
         n = foto["atras"]
+        if foto["rama"] != RAMA_ESPERADA and foto.get("esperado") == foto["remoto"]:
+            # La skill está en origin/main y quien invoca lo hace desde un
+            # checkout en otra rama (worktree dev/…): la rama del invocador
+            # no es la de la skill, así que no hay atraso que avisar (M-2934,
+            # falso «skill atrasada»). No se toca el checkout ajeno.
+            if salida is not None:
+                salida["resultado"] = "al día"
+            return None
         if foto["rama"] != RAMA_ESPERADA:
             rama = foto["rama"] if foto["rama"] != "HEAD" else "detached HEAD"
             causa = "otra rama %s" % rama

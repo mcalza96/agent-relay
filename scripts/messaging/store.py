@@ -7,7 +7,10 @@ import glob
 import os
 import re
 import sys
+import uuid
 from dataclasses import dataclass
+
+from core import rust_puente
 
 import messaging.to_owner as al_dueno
 import messaging.recipient as destino_valido
@@ -230,6 +233,9 @@ def _locked_update(path: str, change) -> str:
 
 def send(root: str, to: str, sender: str, text: str, when: str | None = None,
          clase: str | None = None) -> str:
+    # Keep the orphan-root guard that _locked_update used to apply: the Rust
+    # writer creates the folder, so validation has to happen before the bridge.
+    ensure_mailbox(root)
     # RUTEO-POR-CLASE: un emisor de sistema sin clase no tiene destino declarado.
     clase = clase or ruteo.clase_de(text)
     if sender in SISTEMA and clase is None:
@@ -250,19 +256,17 @@ def send(root: str, to: str, sender: str, text: str, when: str | None = None,
     if adv:
         print(f"advertencia: [aviso] con imperativo '{adv}' — si pide hacer algo usa [encargo] (references/inbox.md)", file=sys.stderr)
 
-    def change(old: str):
-        old = old or HEADER.format(pm=to)
-        seq = path_of(root, to) + ".seq"
-        try:
-            with open(seq, encoding="utf-8") as f: n = int(f.read())
-        except (OSError, ValueError): n = 0
-        n = max([n] + [int(m.id[2:]) for m in parse(old)] + [_archived_max(root, to)])
-        mid = f"M-{n + 1}"
-        with open(seq, "w", encoding="utf-8") as f: f.write(str(n + 1))
-        row = Message(mid, sender, when or now(), text, "unread").row()
-        return old.rstrip("\n") + "\n" + row + "\n", mid
-
-    mid = _locked_update(path_of(root, to), change)
+    # RUST-30 bridge: relay-notify is the only writer of `inbox/*.md`.
+    # The event key carries a nonce to preserve the old behaviour: every
+    # `send` wrote a row, even when the text was repeated.
+    # PO-ALIAS: base wrote through path_of, which resolves the PO role to
+    # its occupant; the bridge must receive the resolved mailbox, not the role.
+    pm = roles.po(root) if to == roles.PO_POR_DEFECTO else to
+    mid = rust_puente.llamar("inbox send", {
+        "accion": "send", "root": root, "pm": pm, "sender": sender,
+        "texto": text, "when": when or now(), "pedido": "",
+        "evento": f"{text}#{uuid.uuid4().hex}",
+    })["id"]
     # Solo lo que pide acción despierta; aviso_wake lleva los informativos después.
     if despierta(text, sender, clase):
         proyectos.suelto("despertar", root, to)  # DESPERTAR-POR-EVENTO: sin esperar a nadie
@@ -277,30 +281,31 @@ def ack(root: str, pm: str, ids: list[str], when=None, actor="") -> list[str]:
     """Mark ids read; returns only the ids this mailbox never had. Idempotent: an id already read,
     here or archived (archivar only moves read rows), keeps its first stamp and is not an error."""
     stamp = when or now()
-    archived = _archived_max(root, pm)
-
-    def change(old: str):
-        vistos, out = set(), []
-        for line in old.splitlines():
-            m = ROW.match(line)
-            if m and m.group(1) in ids:
-                msgs = parse(line)
-                if not msgs:
-                    print(f"aviso: fila {m.group(1)} no parseada, se salta", file=sys.stderr)
-                else:
-                    msg = msgs[0]
-                    vistos.add(msg.id)
-                    if msg.unread:
-                        msg.read, msg.ack_by = stamp, actor
-                        line = msg.row()
-            out.append(line)
-        return "\n".join(out) + "\n", sorted(i for i in ids if i not in vistos
-                                               and not (i[2:].isdigit() and int(i[2:]) <= archived))
 
     path = path_of(root, pm)
     if not os.path.exists(path):
         return sorted(ids)
-    return _locked_update(path, change)
+    # The Rust writer skips unparsable rows; keep the warning and the
+    # "reported as missing" contract of Python's ack, without writing here.
+    marcables, vistos, saltados = [], set(), set()
+    with open(path, encoding="utf-8") as f:
+        for linea in f:
+            m = ROW.match(linea)
+            if not m or m.group(1) not in ids:
+                continue
+            if parse(linea):
+                vistos.add(m.group(1))
+                marcables.append(m.group(1))
+            else:
+                print(f"aviso: fila {m.group(1)} no parseada, se salta", file=sys.stderr)
+                saltados.add(m.group(1))
+    marcables += [i for i in ids if i not in vistos and i not in saltados]
+    # RUST-30 bridge: relay-notify writes the read marks.
+    faltan = set(rust_puente.llamar("inbox ack", {
+        "accion": "ack", "root": root, "pm": pm, "ids": marcables,
+        "when": stamp, "actor": actor,
+    })["faltan"])
+    return sorted(faltan | (saltados - vistos))
 
 
 def ack_propio(root, pm, ids, when=None, sesion=None) -> list[str]:
