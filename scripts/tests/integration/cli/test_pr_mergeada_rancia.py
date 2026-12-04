@@ -164,7 +164,7 @@ class MergearPrMergeadaTest(DevWorktreeFixture, unittest.TestCase):
         data = json.loads(path.read_text())
         data["pr_head"] = sha2
         data.pop("rojo", None)
-        inbox_module = sys.modules["inbox"]
+        inbox_module = inbox
         inbox_module.write_request(str(path), data)
         self.git_fixture("push", "-q", "origin", e["branch"])
         self.git_fixture("fetch", "-q", "origin", e["branch"])
@@ -200,7 +200,7 @@ class MergearPrMergeadaTest(DevWorktreeFixture, unittest.TestCase):
         path = dw_nucleo.receipt(str(self.root), e["id"])
         data = json.loads(path.read_text())
         data.pop("rojo", None)
-        inbox_module = sys.modules["inbox"]
+        inbox_module = inbox
         inbox_module.write_request(str(path), data)
 
         def gh_extra(*args):

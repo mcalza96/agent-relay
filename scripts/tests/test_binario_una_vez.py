@@ -136,6 +136,33 @@ class BinarioUnaVezTest(unittest.TestCase):
             self.assertIn("check", correr.call_args.kwargs)
             self.assertIn("timeout", correr.call_args.kwargs)
 
+    def test_afectados_encuentra_el_helper_desde_un_modulo_anidado(self):
+        """`afectados` pasa scripts/tests/unit/x/test_y.py: el helper está arriba."""
+        especificacion = importlib.util.spec_from_file_location(
+            "python_unittest_gate_afectados", ADAPTER)
+        adapter = importlib.util.module_from_spec(especificacion)
+        sys.modules[especificacion.name] = adapter
+        especificacion.loader.exec_module(adapter)
+        with tempfile.TemporaryDirectory(prefix="binario-afectados-") as temporal:
+            paquete = Path(temporal) / "tests"
+            anidado = paquete / "unit" / "x"
+            anidado.mkdir(parents=True)
+            (paquete / "binario_relay.py").write_text("# helper\n", encoding="utf-8")
+            for carpeta in (paquete, paquete / "unit", anidado):
+                (carpeta / "__init__.py").write_text("", encoding="utf-8")
+            modulo = anidado / "test_y.py"
+            modulo.write_text("", encoding="utf-8")
+            suelto = Path(temporal) / "suelto"
+            suelto.mkdir()
+            (suelto / "test_z.py").write_text("", encoding="utf-8")
+            with mock.patch.object(adapter.subprocess, "run") as correr:
+                adapter._asegurar_binario([str(suelto / "test_z.py")])
+                correr.assert_not_called()
+                adapter._asegurar_binario([str(modulo)])
+            self.assertEqual(correr.call_count, 1)
+            self.assertEqual(correr.call_args.args[0],
+                             [sys.executable, str(paquete / "binario_relay.py")])
+
 
 if __name__ == "__main__":
     unittest.main()

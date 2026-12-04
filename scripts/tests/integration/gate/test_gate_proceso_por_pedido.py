@@ -50,7 +50,7 @@ class Base(unittest.TestCase):
         config_local(self.project).write_text(
             f'gestion = "{self.gest}"\n', encoding="utf-8")
         self._despierta = mock.patch.object(
-            gate_cola, "_despertar", side_effect=lambda g: None)
+            gate_cola, "despertar", side_effect=lambda g: None)
         self._despierta_mock = self._despierta.start()
         self.addCleanup(self._despierta.stop)
 
@@ -84,10 +84,10 @@ class ProcesoPorPedidoTest(Base):
 import sys
 sys.path.insert(0, {str(SCRIPTS)!r})
 import gestion
-from dw import origen
+from worktree import origin as origen
 origen._origen_registrado = lambda *a, **k: (True, "")
 gestion.raiz_gestion = lambda p: {self.gest!r}
-import gate_cola
+from gate import queue as gate_cola
 
 def falso(pedido):
     import subprocess

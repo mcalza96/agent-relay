@@ -339,7 +339,7 @@ class RegistroAntesDelGateTest(unittest.TestCase):
         registro = _fuente("scripts/worktree/register.py")
         cierre = _fuente("scripts/worktree/close.py")
         # registrar-pr trae el helper del merge: una sola compuerta, no dos.
-        self.assertIn("cierre import _exigir_capacidades_harness", registro)
+        self.assertIn("from worktree.close import _exigir_capacidades_harness", registro)
         self.assertIn("def _exigir_capacidades_harness", cierre)
         self.assertIn("harness.exigir_capacidades_nuevas", cierre)
 

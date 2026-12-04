@@ -104,7 +104,7 @@ TABLA = {
                   "descartado": None, "closed": "sin_merge"},
     "verified": {"verified": None, "closed": "retiro", "descartado": None},
     "superseded": {"descartado": None, "closed": "sin_merge"},
-    "sin_entrega": {"superseded": None},
+    "sin_entrega": {"superseded": None, "en_gate": "commit_worktree"},
     "closed": {},
     "descartado": {},
 }
@@ -112,7 +112,8 @@ TABLA = {
 _TERMINALES = ("closed", "descartado")
 
 
-def _validar(de: str | None, a: str | None, vigente: dict, datos: dict) -> None:
+def _validar(de: str | None, a: str | None, vigente: dict, datos: dict,
+             *, commit: str | None = None) -> None:
     if "status" in datos:
         raise ValueError("transicionar: el estado se pasa en `a`, no en los datos")
     if a is None:
@@ -129,6 +130,18 @@ def _validar(de: str | None, a: str | None, vigente: dict, datos: dict) -> None:
         raise ValueError("pasar a closed sin retiro verificado no está permitido")
     if condicion == "sin_merge" and datos.get("sin_merge") is not True:
         raise ValueError("pasar a closed sin retiro verificado no está permitido")
+    if condicion == "commit_worktree":
+        # ENTREGA-DESDE-SIN-ENTREGA: el recibo caído a `sin_entrega` vuelve al
+        # gate solo si el commit es el HEAD del worktree del pedido (la misma
+        # comprobación de `deliver`). `_commit` es privado: no se persiste.
+        from worktree.state import git
+        directorio = vigente.get("directory")
+        try:
+            head = git(directorio, "rev-parse", "HEAD") if directorio else None
+        except ValueError:
+            head = None
+        if not commit or head != commit:
+            raise ValueError("pasar a en_gate desde sin_entrega exige el commit del worktree del pedido")
 
 
 def transicionar(root: str, id: str, a: str | None = None, **datos):
@@ -142,6 +155,7 @@ def transicionar(root: str, id: str, a: str | None = None, **datos):
     import messaging.mailbox as inbox  # perezoso: inbox importa dw.lineas
 
     esperado = datos.pop("_esperado", None)
+    commit = datos.pop("_commit", None)  # ENTREGA-DESDE-SIN-ENTREGA: valida, no escribe
     cambio = datos.pop("_cambio", "el recibo cambió durante la transición; reintenta")
     quitar = datos.pop("_quitar", ())
     path = datos.pop("_path", None) or receipt(root, id)
@@ -161,7 +175,7 @@ def transicionar(root: str, id: str, a: str | None = None, **datos):
         if esperado is not None and vigente != esperado:
             raise ValueError(cambio)
         vigente.setdefault("id", id)
-        _validar(vigente.get("status"), a, vigente, datos)
+        _validar(vigente.get("status"), a, vigente, datos, commit=commit)
         if a is not None:
             vigente["status"] = a
         for clave in quitar:
