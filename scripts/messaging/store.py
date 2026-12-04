@@ -443,18 +443,16 @@ def _leer_delivery(root: str, pid: str) -> dict | None:
 
 
 def mostrar_recibo(root: str, pid: str) -> dict | None:
-    """Single reader via bridge; the `.delivery` file wins."""
+    """Single reader: `relay request show`; the `.delivery` file wins there too."""
     if not pid:
         return None
     try:
         datos = rust_puente.llamar("request show", {"id": pid, "inbox": str(root)})
-    except RuntimeError:
+    except RuntimeError:  # a tree without binary (estado-sin-retroceso) reads the file
         if rust_puente._binario() is not None:
             raise
-        return _leer_delivery(root, pid)
-    if not isinstance(datos, dict):
-        return None
-    return _leer_delivery(root, pid)
+        datos = _leer_delivery(root, pid)
+    return datos if isinstance(datos, dict) else None
 
 
 def escribir_estado(path, datos: dict) -> dict:

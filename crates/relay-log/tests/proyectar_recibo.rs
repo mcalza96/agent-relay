@@ -325,9 +325,9 @@ fn mostrar_repliega_al_archivado() {
     );
 }
 
-/// RUST-25B: la base manda sobre un archivo divergente (escritura ajena).
+/// RUST-25B: the `.delivery` file wins over a lagging DB row.
 #[test]
-fn mostrar_prefiere_la_base() {
+fn mostrar_prefiere_el_archivo() {
     let (_temporal, raiz, base) = proyecto("delivered", COMMIT, "origen-show-2");
     valor(std::fs::write(
         raiz.join(".lanzar").join(format!("{ID}.delivery")),
@@ -337,7 +337,7 @@ fn mostrar_prefiere_la_base() {
     let recibo = opcion(valor(mostrar_recibo(&base, &raiz, &id)));
     assert_eq!(
         recibo.get("status").and_then(Value::as_str),
-        Some("delivered"),
+        Some("encolado"),
         "{recibo:?}"
     );
 }

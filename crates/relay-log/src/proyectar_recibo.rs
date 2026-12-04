@@ -207,15 +207,18 @@ pub fn proyectar_recibo(
 
 /// Lee un recibo por el camino real (`recibos`), con repliegue al archivo.
 ///
-/// La base manda: si el puente proyectó el pedido, sale su `datos`. Sin fila,
-/// la vista de compatibilidad cubre lo que nunca se proyectó (legado directo,
-/// fixtures): el `.delivery` vivo y, si no, el archivado. Sin nada, `None`.
+/// The `.delivery` file wins (live, then archived): queue stages and direct
+/// updates write it without a projection, so the DB row can lag. Without a
+/// file, the projected `datos`. Without either, `None`.
 /// Solo lectura: no escribe ni la base ni los archivos.
 pub fn mostrar_recibo(
     base: &Connection,
     raiz: &Path,
     id: &PedidoId,
 ) -> Result<Option<Value>, Error> {
+    if let Some(valor) = leer_archivo(raiz, id) {
+        return Ok(Some(valor));
+    }
     let fila: Option<String> = base
         .query_row(
             "SELECT datos FROM recibos WHERE id = ?1",
@@ -223,14 +226,11 @@ pub fn mostrar_recibo(
             |fila| fila.get(0),
         )
         .optional()?;
-    if let Some(texto) = fila {
-        return serde_json::from_str(&texto)
-            .map(Some)
-            .map_err(|e| Error::Json {
-                motivo: e.to_string(),
-            });
-    }
-    Ok(leer_archivo(raiz, id))
+    fila.map(|texto| serde_json::from_str(&texto))
+        .transpose()
+        .map_err(|e| Error::Json {
+            motivo: e.to_string(),
+        })
 }
 
 fn leer_json(ruta: &Path) -> Option<Value> {
