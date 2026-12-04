@@ -572,17 +572,21 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
 def _env_gate(project: str, tip: str, gate_base: str | None = None) -> dict:
     """GATE_BASE/GATE_HEAD del comando declarado: un solo punto para entrega y regate.
 
-    Salen de los argumentos y del árbol, nunca del ambiente: el hijo de un gate
+    Salen del árbol y del head, nunca del ambiente: el hijo de un gate
     hereda los GATE_* del padre, y un gate anidado (un test) los tomaría por
-    suyos (GATE-BASE-AMBIENTAL).
+    suyos (GATE-BASE-AMBIENTAL). GATE-SELECCION-BASE: la base de selección es
+    `merge-base(origin/main, head)`, no la del pedido: integrar main no agranda
+    la selección. R2: si el árbol que corre el gate no trae la ref de main, la
+    base sale del propio head (el main que integró como segundo padre), antes
+    que de la base del pedido: la regla nueva rige también en el temporal.
     """
-    base = gate_base
-    if not base:
+    for origen in (refmain.REF, f"{tip}^2"):
         try:
-            base = git(project, "merge-base", refmain.REF, tip)
+            return {"GATE_BASE": git(project, "merge-base", origen, tip),
+                    "GATE_HEAD": tip}
         except ValueError:
-            base = None
-    return {**({"GATE_BASE": base} if base else {}),
+            continue
+    return {**({"GATE_BASE": gate_base} if gate_base else {}),
             "GATE_HEAD": tip}
 
 
