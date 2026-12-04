@@ -1,6 +1,7 @@
 """Puente Python→Rust: pide un subcomando al binario `relay` (RUST-00)."""
 from __future__ import annotations
 import json
+import subprocess as _subproceso
 from pathlib import Path
 from subprocess import DEVNULL, run as _ejecutar
 
@@ -39,11 +40,70 @@ def _binario() -> Path | None:
     return next((c for c in candidatos if c.is_file()), None)
 
 
+def _repo() -> Path:
+    return Path(__file__).resolve().parent.parent.parent
+
+
+def _obsoleto(binario: Path) -> bool:
+    """True si algún `crates/*.rs` es más nuevo que el binario (M-2915)."""
+    try:
+        sello = binario.stat().st_mtime_ns
+    except OSError:
+        return False
+    base = _repo() / "crates"
+    if not base.is_dir():
+        return False
+    for fuente in base.rglob("*.rs"):
+        try:
+            if fuente.stat().st_mtime_ns > sello:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _recompilar(binario: Path) -> None:
+    """Reconstruye el binario del repo con cargo (M-2915).
+
+    Solo el `target/` del repo se puede reconstruir aquí: un binario de la
+    skill instalada no corresponde a estos `crates/` y se rechaza como viejo.
+    Si `cargo` no se puede lanzar (el guardia `[protocolo-tests]` lo bloquea
+    en unitarios) o falla, también se rechaza: `transition` ya convierte el
+    `RuntimeError` en `ValueError` por su vía `except` existente.
+    """
+    repo = _repo()
+    try:
+        destino = binario.resolve()
+        destino.relative_to(repo.resolve())
+    except (OSError, ValueError):
+        raise RuntimeError(
+            f"binario relay obsoleto: {binario} es anterior a crates/*.rs "
+            "(M-2915)"
+        ) from None
+    release = "release" in destino.parts
+    orden = ["cargo", "build", "-p", "relay-cli"] + (["--release"] if release else [])
+    try:
+        _subproceso.run(orden, cwd=repo, capture_output=True, text=True,
+                        check=True, timeout=1200)
+    except Exception as exc:
+        raise RuntimeError(
+            f"binario relay obsoleto: {binario} es anterior a crates/*.rs "
+            f"y no se pudo recompilar (M-2915): {exc}"
+        ) from exc
+    if _obsoleto(binario):
+        raise RuntimeError(
+            f"binario relay obsoleto: {binario} sigue anterior a crates/*.rs "
+            "tras recompilar (M-2915)"
+        )
+
+
 def llamar(subcomando: str, payload: dict) -> dict:
     """Pide `subcomando` al binario con `payload` JSON; devuelve el JSON saliente."""
     binario = _binario()
     if binario is None:
         raise RuntimeError("sin binario relay: corre `cargo build --release` (RUST-00)")
+    if _obsoleto(binario):
+        _recompilar(binario)
     entrada = json.dumps(_serializable(payload))
     try:
         argv = [str(binario), *subcomando.split(), "--payload-json", entrada]
