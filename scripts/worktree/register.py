@@ -386,7 +386,7 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
         data = json.loads(path.read_text())
     # FRONTERA-UNICA + BORRA-PYTHON: mismo chokepoint, antes del gate. El dato
     # de la tabla se aplica dentro de `_exigir_frontera` con `entry`.
-    _exigir_frontera(entry["project"], main, observado["pr_head"], candados_ok, entry)
+    _exigir_frontera(entry["project"], main, observado["pr_head"], candados_ok, entry, observado["archivos_diff"])
     al_dia = _ancestor(entry["project"], main, observado["pr_head"])
     if not al_dia:
         limpia, _, archivos = _previa_fusion(entry["project"], main, observado["pr_head"])

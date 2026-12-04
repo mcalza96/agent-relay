@@ -9,7 +9,7 @@ class BorraPythonPresenteTest(unittest.TestCase):
         self.assertTrue(datos["filas"])
         fuente = (REPO / "scripts/worktree/register.py").read_text()
         self.assertIn("_exigir_frontera(entry[\"project\"], main", fuente)
-        self.assertIn("candados_ok, entry)", fuente)
+        self.assertIn("candados_ok, entry, observado[\"archivos_diff\"])", fuente)
         modulo = (REPO / "scripts/worktree/pr_boundary.py").read_text()
         self.assertIn("def _exigir_borra_python", modulo)
 if __name__ == "__main__":
