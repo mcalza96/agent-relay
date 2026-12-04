@@ -1,44 +1,32 @@
-"""BUILD-COMPARTIDO: una sola caché de compilación por repositorio.
+"""BUILD-POR-ARBOL: dónde compila Rust cada árbol (antes BUILD-COMPARTIDO, #1034).
 
-Cada worktree (dev, gate temporal, tmp) tenía su propio `target/` y, al tocar
-Rust, recompilaba todas las dependencias desde cero (~500 s de CPU por suite
-de merge; 03-12: la mediana de mergear pasó de 217 s a 503 s con los mismos
-tests). Aquí vive el único punto que decide dónde compila un árbol: todos los
-worktrees de un mismo repositorio comparten el directorio, cargo serializa el
-acceso con su propio candado y solo recompila lo que cambió. Las dependencias
-de registro se reutilizan; los crates del workspace llevan la ruta del árbol en
-su hash y no se pisan entre sí.
+Cada árbol (checkout, worktree de dev, temporal del gate) compila en su propio
+`<árbol>/target`. BUILD-COMPARTIDO ponía un solo CARGO_TARGET_DIR por repositorio
+y eso es incorrecto con cargo: un crate del workspace tiene el mismo hash en
+todos los árboles (cargo hashea su ruta relativa a la raíz del workspace), y su
+dep-info guarda las rutas absolutas del árbol que lo compiló. Otro árbol veía ese
+artefacto «fresco» (mira las fechas de los archivos del primer árbol) y probaba
+el código ajeno: el 03-12 el merge de #1050 salió rojo en relay-core::legacy con
+main verde (el test usa env!(CARGO_MANIFEST_DIR) del árbol que compiló).
+El costo que justificaba compartir ya no existe: desde GATE-CPU-DOBLE (#1040) el
+gate compila una vez por árbol, y el workspace entero compila en frío en ~9 s
+(46 s de CPU).
 
 Agnóstico al harness: el gate lo pone en el entorno del hijo y el alta del
 worktree lo deja escrito en `.cargo/config.toml`, así que cualquier `cargo` que
-corra dentro del árbol (un dev en opencode, claude o codex) lo respeta sin
-depender de cada agente. Un `CARGO_TARGET_DIR` ya fijado por el usuario gana.
+corra dentro del árbol lo respeta. Un `CARGO_TARGET_DIR` ya fijado por el usuario gana.
 """
 from __future__ import annotations
 
 import os
-import subprocess
 from pathlib import Path
 
 ENV = "CARGO_TARGET_DIR"
-_RAIZ = Path("~/.cache/agent-relay").expanduser()
-
-
-def _repo_comun(arbol: str | os.PathLike) -> Path:
-    """La raíz del checkout principal: la comparten todos sus worktrees."""
-    try:
-        comun = subprocess.run(
-            ["git", "-C", str(arbol), "rev-parse", "--path-format=absolute",
-             "--git-common-dir"], capture_output=True, text=True, check=True,
-            timeout=30).stdout.strip()
-        return Path(comun).resolve().parent
-    except (OSError, subprocess.SubprocessError):
-        return Path(arbol).resolve()
 
 
 def dir_target(arbol: str | os.PathLike) -> Path:
-    """`~/.cache/agent-relay/<repo>/cargo-target`, igual para todos sus worktrees."""
-    return _RAIZ / _repo_comun(arbol).name / "cargo-target"
+    """`<árbol>/target`: nunca compartido entre árboles (ver docstring del módulo)."""
+    return Path(arbol).resolve() / "target"
 
 
 def entorno(arbol: str | os.PathLike) -> dict[str, str]:
@@ -49,7 +37,7 @@ def entorno(arbol: str | os.PathLike) -> dict[str, str]:
 
 
 def fijar_en_worktree(arbol: str | os.PathLike) -> Path | None:
-    """Escribe `.cargo/config.toml` con el target compartido si el árbol es Rust.
+    """Escribe `.cargo/config.toml` con el target propio del árbol si es Rust.
 
     No toca un `.cargo/config.toml` versionado ni uno que ya exista: el del
     proyecto manda. Devuelve la ruta escrita, o None si no correspondía.
@@ -67,7 +55,7 @@ def fijar_en_worktree(arbol: str | os.PathLike) -> Path | None:
 
 
 def entorno_para_arbol(repo, arbol) -> dict:
-    """`entorno(repo)` solo si el árbol que se prueba ya sabe usar la caché.
+    """`entorno(arbol)` solo si el árbol que se prueba ya trae este módulo.
 
     BUILD-LEGADO (03-12): una entrega con base anterior a BUILD-COMPARTIDO trae
     el `binario_relay` viejo, que busca `target/debug/relay` en su propio árbol;
@@ -76,4 +64,4 @@ def entorno_para_arbol(repo, arbol) -> dict:
     """
     if not (Path(arbol) / "scripts" / "core" / "build_cache.py").exists():
         return {}
-    return entorno(repo)
+    return entorno(arbol)

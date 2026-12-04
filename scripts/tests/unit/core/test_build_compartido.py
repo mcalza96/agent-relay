@@ -1,13 +1,12 @@
-"""BUILD-COMPARTIDO: una caché de compilación por repositorio.
+"""BUILD-POR-ARBOL (antes BUILD-COMPARTIDO): cada árbol compila en su propio target.
 
 Rojo sin el fix: `core.build_cache` no existía y el gate no pasaba
 CARGO_TARGET_DIR a su temporal (cada suite recompilaba todas las dependencias).
-Unitario: `git rev-parse` va con un doble (frontera T1/T3); el caso del guard
+Unitario (sin git ni cargo); el caso del guard
 copia-repo vive en `integration/core/test_guard.py`.
 Ejecutar: `cd scripts && python3 -m unittest tests.unit.core.test_build_compartido`.
 """
 import os
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -19,34 +18,34 @@ SCRIPTS = Path(__file__).resolve().parents[3]
 REPO = SCRIPTS.parent
 
 
-def _git_comun(raiz_comun):
-    """Doble de `git rev-parse --git-common-dir`: todo árbol apunta a `raiz_comun/.git`."""
-    def correr(argv, **_):
-        return subprocess.CompletedProcess(argv, 0, stdout=f"{raiz_comun}/.git\n", stderr="")
-    return correr
-
-
 class DirTargetTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.repo = self.tmp / "mi-repo"
         self.wt = self.tmp / "otra-carpeta" / "wt"
         self.wt.mkdir(parents=True)
-        parche = mock.patch.object(build_cache.subprocess, "run", _git_comun(self.repo))
-        parche.start()
-        self.addCleanup(parche.stop)
         entorno = mock.patch.dict(os.environ, {}, clear=False)
         entorno.start()
         self.addCleanup(entorno.stop)
         os.environ.pop("CARGO_TARGET_DIR", None)
 
-    def test_repo_y_worktree_comparten_el_mismo_target(self):
-        self.assertEqual(build_cache.dir_target(self.repo), build_cache.dir_target(self.wt))
-        self.assertEqual(build_cache.dir_target(self.wt).parent.name, "mi-repo")
+    def test_cada_arbol_compila_en_su_propio_target(self):
+        # BUILD-POR-ARBOL: un target compartido hacía que cargo diera por fresco
+        # el crate del workspace compilado por OTRO árbol (mismo hash, dep-info
+        # con rutas del otro árbol) y el gate probaba código ajeno (#1050).
+        self.assertNotEqual(build_cache.dir_target(self.repo), build_cache.dir_target(self.wt))
+        self.assertEqual(build_cache.dir_target(self.wt), self.wt.resolve() / "target")
+        self.assertEqual(build_cache.entorno_para_arbol(self.repo, self._con_modulo(self.wt)),
+                         {"CARGO_TARGET_DIR": str(self.wt.resolve() / "target")})
+
+    def _con_modulo(self, arbol):
+        (arbol / "scripts/core").mkdir(parents=True, exist_ok=True)
+        (arbol / "scripts/core/build_cache.py").write_text("")
+        return arbol
 
     def test_el_valor_del_usuario_gana(self):
         self.assertEqual(build_cache.entorno(self.wt)["CARGO_TARGET_DIR"],
-                         str(build_cache.dir_target(self.repo)))
+                         str(build_cache.dir_target(self.wt)))
         os.environ["CARGO_TARGET_DIR"] = "/propio"
         self.assertEqual(build_cache.entorno(self.wt), {"CARGO_TARGET_DIR": "/propio"})
 
@@ -61,7 +60,7 @@ class DirTargetTest(unittest.TestCase):
         self.assertIsNone(build_cache.fijar_en_worktree(self.wt))  # sin Cargo.toml
         (self.wt / "Cargo.toml").write_text("[workspace]\n")
         config = build_cache.fijar_en_worktree(self.wt)
-        self.assertIn(f'target-dir = "{build_cache.dir_target(self.repo)}"',
+        self.assertIn(f'target-dir = "{build_cache.dir_target(self.wt)}"',
                       config.read_text())
         config.write_text("# del proyecto\n")
         self.assertIsNone(build_cache.fijar_en_worktree(self.wt))
