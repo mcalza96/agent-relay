@@ -492,16 +492,16 @@ def _instalar_registrador() -> None:
     id_gate = (argv[3] if len(argv) >= 4 and argv[1] == "ejecutar"
                and argv[3].startswith("G-") else None)
     from worktree import origin as origen
-    original = origen._registrar_gate
-    if getattr(original, "_medido", False): return
+    actual = origen._registrar_gate  # CANDADO5-ORDEN: se decora el original, nunca otra capa
+    original = getattr(actual, "_original", actual)
 
     def _escribir_fila(project: str, fila: dict) -> None:
         if id_gate: fila["gate_id"] = id_gate
         _con_recursos(fila, *_MEDICION)
         original(project, fila)
-    _escribir_fila._medido = True
+    _escribir_fila._medido, _escribir_fila._original = True, original
     for nombre, modulo in list(sys.modules.items()):
-        if getattr(modulo, "_registrar_gate", None) is original:
+        if getattr(modulo, "_registrar_gate", None) in (actual, original):
             modulo._registrar_gate = _escribir_fila
 
 
