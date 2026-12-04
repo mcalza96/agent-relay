@@ -65,6 +65,9 @@ rojo = "python3 adapters/gate/python_unittest.py rojo {tests}"
 tests_glob = "scripts/tests/test_*.py,scripts/tests/**/test_*.py"
 # Solo rutas que existen en este repo.
 compartidos = ["scripts/tests/__init__.py", "scripts/tests/integracion.py"]
+# DEV-CLAUDE-MODELO (dueño 2026-12-04): devs lanzados con `--harness claude`
+# (Rust y reintentos) corren en Sonnet; el adapter lo pasa como `--model`.
+modelo_claude = "claude-sonnet-5-5"
 
 # Umbrales del proyecto. El default de cada clave vive en umbrales.POR_DEFECTO;
 # un valor inválido avisa por stderr y cae al default. PULSO-RELOJES lista los

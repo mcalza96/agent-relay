@@ -42,12 +42,13 @@ codex = _cargar("harness_codex_guard_puerto",
 class ConfigClaudeTest(unittest.TestCase):
     """El hook se instala, pero la matriz no se finge verificada."""
 
-    def test_sin_reglas_sigue_no_soportado(self):
+    def test_sin_reglas_instala_el_guard(self):
+        # DEV-CLAUDE-GUARD: verificado; el dev lo lleva por --settings.
         with tempfile.TemporaryDirectory() as repo:
             h = claude.crear(repo)
-            self.assertNotIn(puerto.GUARD, h.capacidades)
-            with self.assertRaises(puerto.NoSoportado):
-                h.instalar_guard(repo)
+            self.assertIn(puerto.GUARD, h.capacidades)
+            ruta = h.instalar_guard(repo)
+            self.assertIn("guard-puerto", Path(ruta).read_text(encoding="utf-8"))
 
     def test_lista_completa_instala_un_solo_hook_compartido(self):
         with tempfile.TemporaryDirectory() as repo:
@@ -106,9 +107,8 @@ class DeclaracionCodexTest(unittest.TestCase):
         # API real (F2): `CAPACIDADES` es el frozenset de verificadas
         # (pertenencia); el dict de estados es `MATRIZ`. GUARD no se promueve:
         # no entra en las verificadas y su estado conserva el ticket literal.
-        self.assertNotIn(puerto.GUARD, claude.CAPACIDADES)
-        self.assertEqual(claude.MATRIZ[puerto.GUARD],
-                         {"estado": "pendiente", "ticket": "GUARD-PUERTO"})
+        self.assertIn(puerto.GUARD, claude.CAPACIDADES)  # DEV-CLAUDE-GUARD
+        self.assertEqual(claude.MATRIZ[puerto.GUARD]["estado"], "verificado")
         self.assertNotIn(puerto.GUARD, codex.CAPACIDADES)
         self.assertEqual(codex.MATRIZ[puerto.GUARD],
                          {"estado": "pendiente", "ticket": "GUARD-CODEX"})

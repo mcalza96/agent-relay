@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../
 import harness as puerto  # noqa: E402
 
 MATRIZ = puerto.matriz(
-    {puerto.GUARD: "GUARD-PUERTO", puerto.ENTORNO: "HARNESS-MATRIZ-F2",
+    {puerto.ENTORNO: "HARNESS-MATRIZ-F2",
      puerto.PERMISOS_RESUME: "HARNESS-MATRIZ-F2", puerto.MODELO_POR_ROL: "HARNESS-MATRIZ-F2",
      puerto.CUOTA: "HARNESS-MATRIZ-F2", puerto.ANCLA_COMPACTACION: "HARNESS-MATRIZ-F2"},
     "claude 2.1.330: stop/agents --json/rm/--bg; scripts/tests/unit/sweep/test_puerto_adapters.py::ClaudePuertoTest (dobles)")
@@ -52,10 +52,11 @@ def _wake():
     return _WAKE
 
 
-# GUARD-PUERTO: reglas en adapters/lib/shell_guard.js; GUARD sigue pendiente.
+# GUARD-PUERTO: reglas en adapters/lib/shell_guard.js; el dev las lleva por `--settings`.
 # La traducción del payload y las entradas del hook viven en hook.js de este adapter.
 _MARCA_HOOK_STATUS = "status-solo-statuspy"
 _MARCA_HOOK_GUARD = "guard-puerto"
+_MATCHER = "Edit|Write|MultiEdit|Bash"
 _HOOK_URI = json.dumps(Path(os.path.normpath(os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "hook.js"))).as_uri())
 
@@ -571,7 +572,11 @@ class Claude(puerto.Harness):
     def lanzar(self, pedido: dict) -> str:
         puerto.exigir(self._capacidades, puerto.LANZAR, "lanzar")
         binario = pedido.get("binario") or self._bin_cli()
-        cmd = [binario, "--bg", "-n", pedido["titulo"]]
+        hook = {"type": "command", "command": _comando_hook(_MARCA_HOOK_GUARD, "guard", "reglas compartidas")}
+        cmd = [binario, "--bg", "-n", pedido["titulo"], "--settings", json.dumps(  # DEV-CLAUDE-GUARD
+            {"hooks": {"PreToolUse": [{"matcher": _MATCHER, "hooks": [hook]}]}})]
+        if pedido.get("modelo"):  # `modelo_claude` del proyecto (DEV-CLAUDE-MODELO)
+            cmd += ["--model", pedido["modelo"]]
         return puerto.lanzar_proceso(pedido, cmd, _session_id)
 
     def _instalar_hook(self, repo: str, marca: str, comando: str) -> str:
@@ -594,7 +599,7 @@ class Claude(puerto.Harness):
         if not isinstance(entradas, list):
             entradas = hooks["PreToolUse"] = []
         if not any(marca in json.dumps(e) for e in entradas):
-            entradas.append({"matcher": "Edit|Write|MultiEdit|Bash",
+            entradas.append({"matcher": _MATCHER,
                              "hooks": [{"type": "command", "command": comando}]})
         with open(ruta, "w", encoding="utf-8") as f:
             json.dump(datos, f, indent=2, ensure_ascii=False)
@@ -605,10 +610,7 @@ class Claude(puerto.Harness):
         """Instala STATUS con su marca, o el guard completo con la de GUARD."""
         if reglas == [_MARCA_HOOK_STATUS]:
             entrada, detalle, marca = "estado", _MARCA_HOOK_STATUS, _MARCA_HOOK_STATUS
-        elif reglas is None:
-            puerto.exigir(self._capacidades, puerto.GUARD, "instalar_guard")
-            entrada, detalle, marca = "guard", "reglas compartidas", _MARCA_HOOK_GUARD
-        elif reglas == [_MARCA_HOOK_GUARD]:
+        elif reglas in (None, [_MARCA_HOOK_GUARD]):
             entrada, detalle, marca = "guard", "reglas compartidas", _MARCA_HOOK_GUARD
         else:
             raise ValueError(f"reglas desconocidas para el guard de claude: {reglas!r}")
