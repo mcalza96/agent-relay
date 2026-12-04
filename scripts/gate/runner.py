@@ -50,9 +50,9 @@ MAIN = refmain.REF  # destino de una entrega sin línea (GATE-ENTREGA-EN-LINEA)
 _ETAPA_MERGEAR = "mergear"
 
 
-def _llamar(carga: dict) -> dict:
+def _llamar(carga: dict, timeout: float = 60) -> dict:
     from core import rust_puente
-    return rust_puente.llamar("gate", carga)
+    return rust_puente.llamar("gate", carga, timeout=timeout)
 
 
 def verde(fila: dict) -> bool:
@@ -402,7 +402,7 @@ def _correr_con_tope(args: list, cwd: str, env: dict | None, tope: int) -> tuple
                       "entorno": {}, "permitir": [],
                       "extra": dict(env or {}),
                       "tmpdir": (env or {}).get("TMPDIR") or _temporal.gettempdir(),
-                      "tope_s": tope})
+                      "tope_s": tope}, timeout=tope + 60)
     if salida.get("expiro"):
         cola = "\n".join((salida.get("salida") or "").splitlines()[-20:])
         raise TopeExcedido(f"gate excedio el tope de {tope} s; probable test colgado"
