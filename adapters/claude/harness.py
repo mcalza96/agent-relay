@@ -133,14 +133,13 @@ def conectar_ancla(repo: str, comando: str, escribir=None) -> bool:
     return True
 
 
-def _session_id(linea: str) -> str | None:
-    """Saca el sid de una linea del stream de `claude --bg` (o del doble)."""
+def _session_id(linea: str) -> str | None:  # sid de una línea JSON del CLI (o del doble)
     try:
         e = json.loads(linea)
     except ValueError:
         return None
-    return next((e[k] for k in ("session_id", "sessionId", "sessionID")
-                 if isinstance(e.get(k), str) and e[k]), None) if isinstance(e, dict) else None
+    return next((e[k] for k in ("session_id", "sessionId", "sessionID") if isinstance(e.get(k), str) and e[k]),
+                None) if isinstance(e, dict) else None
 
 
 def _iso(ts, divisor=1) -> str:
@@ -366,18 +365,15 @@ class Claude(puerto.Harness):
             raise RuntimeError(str(salida).strip())
         return r
 
-    def _agentes(self) -> list:
-        """`claude agents --json`: estado real de sesiones interactivas y bg."""
+    def _agentes(self) -> list:  # `claude agents --json`: sesiones interactivas y bg
         try:
             datos = json.loads(getattr(self._cli(["agents", "--json"]), "stdout", "") or "[]")
         except ValueError:
             return []
         return datos if isinstance(datos, list) else []
 
-    def _id_corto(self, sid: str) -> str:
-        """El id que `stop`/`rm` entienden (8 chars) desde el sessionId completo."""
-        return next((a["id"] for a in self._agentes()
-                     if a.get("sessionId") == sid and a.get("id")), sid)
+    def _id_corto(self, sid: str) -> str:  # el id de `stop`/`rm` (8 chars) desde el sessionId
+        return next((a["id"] for a in self._agentes() if a.get("sessionId") == sid and a.get("id")), sid)
 
     def _viva(self, sid: str) -> str:
         """Transcript de una sesion CLI viva; si no, SesionMuerta."""
@@ -388,8 +384,7 @@ class Claude(puerto.Harness):
             raise puerto.SesionMuerta(f"sesion muerta {sid!r}")
         return path
 
-    def _registrados(self) -> dict:
-        """{sid: buzon} registrados para este harness."""
+    def _registrados(self) -> dict:  # {sid: buzon} registrados para este harness
         out = {}
         for buzon, entry in self._ctx["registro"].registry(self._root).items():
             if not isinstance(entry, dict) or entry.get("harness", "opencode") != "claude":
@@ -434,13 +429,14 @@ class Claude(puerto.Harness):
 
     def estado(self, sid: str) -> dict:
         puerto.exigir(self._capacidades, puerto.BASICA, "estado")
-        if sid not in self._registrados():
+        path, pm = self._transcript(sid), sid in self._registrados()
+        if path is None and not pm:  # un dev no se registra: basta su transcript (DEV-CLAUDE-SID)
             raise KeyError(f"sesion desconocida {sid!r}")
-        path = self._transcript(sid)
         if path is None:
             return {"estado": "muerta", "desde": ""}
-        desde = _iso(os.path.getmtime(path)) if os.path.exists(path) else ""
-        out = {"estado": "ocupada" if self._ocupada(sid) else "inactiva", "desde": desde}
+        ocupada = self._ocupada(sid) if pm else next((a.get("status") or a.get("state") for a in self._agentes()
+                                                      if a.get("sessionId") == sid), None) not in (None, "idle", "done", "stopped")
+        out = {"estado": "ocupada" if ocupada else "inactiva", "desde": _iso(os.path.getmtime(path)) if os.path.exists(path) else ""}
         return out if not _wake()._es_de_app(sid, path) else {**out, "despertable": False}
 
     def enviar(self, sid: str, texto: str) -> bool:
@@ -574,10 +570,14 @@ class Claude(puerto.Harness):
         binario = pedido.get("binario") or self._bin_cli()
         hook = {"type": "command", "command": _comando_hook(_MARCA_HOOK_GUARD, "guard", "reglas compartidas")}
         cmd = [binario, "--bg", "-n", pedido["titulo"], "--settings", json.dumps(  # DEV-CLAUDE-GUARD
-            {"hooks": {"PreToolUse": [{"matcher": _MATCHER, "hooks": [hook]}]}})]
+            {"env": {"AGENT_RELAY_BUZON": pedido["buzon"]},  # su buzón, no el del settings.local del repo
+             "hooks": {"PreToolUse": [{"matcher": _MATCHER, "hooks": [hook]}]}})]
         if pedido.get("modelo"):  # `modelo_claude` del proyecto (DEV-CLAUDE-MODELO)
             cmd += ["--model", pedido["modelo"]]
-        return puerto.lanzar_proceso(pedido, cmd, _session_id)
+        def leer(l):  # DEV-CLAUDE-SID: `claude --bg` imprime `claude logs <id corto>`, no JSON
+            c = l.split("claude logs ")[1].split()[0] if "claude logs " in l else None
+            return _session_id(l) or next((a.get("sessionId") for a in self._agentes() if c and a.get("id") == c), None)
+        return puerto.lanzar_proceso(pedido, cmd, leer)
 
     def _instalar_hook(self, repo: str, marca: str, comando: str) -> str:
         """Escribe un PreToolUse en `.claude/settings.json`, sin tocar ajenos."""
