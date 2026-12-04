@@ -501,3 +501,22 @@ fn cubre_tope_fraccionado_expira() {
     assert!(corrida.expiro);
     assert!(inicio.elapsed() < std::time::Duration::from_secs(5));
 }
+
+// M-6490: a removed assert with a multi-byte char (`·`) right before a byte the
+// scanner probes used to panic slicing the `str` mid-char (rc=101 in costos #383).
+#[test]
+fn candados_multibyte_no_panic() {
+    let diff = "diff --git a/scripts/tests/test_x.py b/scripts/tests/test_x.py\n\
+                --- a/scripts/tests/test_x.py\n\
+                +++ b/scripts/tests/test_x.py\n\
+                @@ -1 +1 @@\n\
+                -        expect(page.getByText('OT 81 · Motor listo para cotizar')).toBeVisible()\n\
+                -    titulo = 'ñ·é'\n";
+    let pruebas: BTreeSet<String> = ["scripts/tests/test_x.py".to_string()].into();
+    let hallados = candados::borrados_en_diff(diff, "abc", &pruebas);
+    assert_eq!(hallados.len(), 1);
+    assert_eq!(
+        hallados[0].linea,
+        "expect(page.getByText('OT 81 · Motor listo para cotizar')).toBeVisible()"
+    );
+}
