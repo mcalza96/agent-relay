@@ -1,10 +1,14 @@
 [package]
-name = "relay-tablero"
+name = "relay-engine"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
+relay-notify = { path = "../relay-notify" }
 relay-config = { path = "../relay-config" }
 relay-core = { path = "../relay-core" }
+relay-gate = { path = "../relay-gate" }
+relay-git = { path = "../relay-git" }
+relay-harness = { path = "../relay-harness" }
 relay-log = { path = "../relay-log" }

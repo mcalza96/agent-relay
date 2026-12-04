@@ -1,20 +1,20 @@
-//! `relay log importar [--seco] [--inbox DIR]` (RUST-21).
+//! `relay log import [--seco] [--inbox DIR]` (RUST-21).
 //!
-//! Trae los recibos, firmas y libro del gate al registro de eventos.
-//! `--seco` solo informa: no crea ni escribe la base.
+//! Brings receipts, signatures and the gate book into the event log.
+//! `--seco` only reports: it creates and writes no database.
 
 use relay_core::entorno::{Entorno, Sistema};
 use std::path::PathBuf;
 
-fn uso() -> i32 {
-    eprintln!("uso: relay log importar [--seco] [--inbox DIR]");
+fn usage() -> i32 {
+    eprintln!("usage: relay log import [--seco] [--inbox DIR]");
     2
 }
 
-fn tomar(args: &[String], bandera: &str) -> Option<String> {
+fn take(args: &[String], flag: &str) -> Option<String> {
     let mut i = 0;
     while i + 1 < args.len() {
-        if args[i] == bandera {
+        if args[i] == flag {
             return Some(args[i + 1].clone());
         }
         i += 1;
@@ -22,8 +22,8 @@ fn tomar(args: &[String], bandera: &str) -> Option<String> {
     None
 }
 
-fn raiz(args: &[String]) -> PathBuf {
-    if let Some(dir) = tomar(args, "--inbox") {
+fn root(args: &[String]) -> PathBuf {
+    if let Some(dir) = take(args, "--inbox") {
         return PathBuf::from(dir);
     }
     let sistema = Sistema;
@@ -33,23 +33,23 @@ fn raiz(args: &[String]) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// `0` si importa (o informa en seco), `1` si falla, `2` si mal uso.
-pub fn ejecutar(args: &[String]) -> i32 {
-    if args.first().map(String::as_str) == Some("verificar") {
-        return crate::log_verificar::ejecutar(&args[1..]);
+/// `0` on import (or dry run), `1` on failure, `2` on misuse.
+pub fn run(args: &[String]) -> i32 {
+    if args.first().map(String::as_str) == Some("verify") {
+        return crate::verify::run(&args[1..]);
     }
-    if args.first().map(String::as_str) != Some("importar") {
-        return uso();
+    if args.first().map(String::as_str) != Some("import") {
+        return usage();
     }
-    let raiz = raiz(args);
+    let root = root(args);
     let resultado = if args.iter().any(|a| a == "--seco") {
-        relay_log::importar_seco(&raiz)
+        relay_log::importar_seco(&root)
     } else {
-        let ruta = relay_log::ruta_db(&raiz);
+        let ruta = relay_log::ruta_db(&root);
         match relay_log::conectar(&ruta) {
-            Ok(mut base) => relay_log::importar(&mut base, &raiz),
+            Ok(mut base) => relay_log::importar(&mut base, &root),
             Err(e) => {
-                eprintln!("relay log importar: sin base ({e})");
+                eprintln!("relay log import: no database ({e})");
                 return 1;
             }
         }
@@ -60,7 +60,7 @@ pub fn ejecutar(args: &[String]) -> i32 {
             0
         }
         Err(e) => {
-            eprintln!("relay log importar: {e}");
+            eprintln!("relay log import: {e}");
             1
         }
     }

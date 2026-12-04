@@ -534,7 +534,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
-name = "relay-avisos"
+name = "relay-board"
 version = "0.1.0"
 dependencies = [
  "relay-config",
@@ -548,19 +548,19 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
- "relay-avisos",
+ "relay-board",
  "relay-config",
  "relay-core",
  "relay-dist",
+ "relay-engine",
  "relay-gate",
  "relay-git",
  "relay-harness",
  "relay-log",
- "relay-motor",
+ "relay-notify",
  "relay-observe",
- "relay-pedido",
- "relay-reglas",
- "relay-tablero",
+ "relay-request",
+ "relay-rules",
  "serde_json",
 ]
 
@@ -597,6 +597,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "relay-engine"
+version = "0.1.0"
+dependencies = [
+ "relay-config",
+ "relay-core",
+ "relay-gate",
+ "relay-git",
+ "relay-harness",
+ "relay-log",
+ "relay-notify",
+]
+
+[[package]]
 name = "relay-gate"
 version = "0.1.0"
 dependencies = [
@@ -604,7 +617,7 @@ dependencies = [
  "relay-core",
  "relay-git",
  "relay-log",
- "relay-reglas",
+ "relay-rules",
 ]
 
 [[package]]
@@ -618,9 +631,9 @@ dependencies = [
 name = "relay-harness"
 version = "0.1.0"
 dependencies = [
- "relay-avisos",
  "relay-config",
  "relay-core",
+ "relay-notify",
 ]
 
 [[package]]
@@ -637,15 +650,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "relay-motor"
+name = "relay-notify"
 version = "0.1.0"
 dependencies = [
- "relay-avisos",
  "relay-config",
  "relay-core",
- "relay-gate",
- "relay-git",
- "relay-harness",
  "relay-log",
 ]
 
@@ -659,32 +668,23 @@ dependencies = [
 ]
 
 [[package]]
-name = "relay-pedido"
+name = "relay-request"
 version = "0.1.0"
 dependencies = [
- "relay-avisos",
  "relay-core",
  "relay-gate",
  "relay-git",
  "relay-log",
- "relay-reglas",
+ "relay-notify",
+ "relay-rules",
 ]
 
 [[package]]
-name = "relay-reglas"
+name = "relay-rules"
 version = "0.1.0"
 dependencies = [
  "relay-core",
  "relay-git",
-]
-
-[[package]]
-name = "relay-tablero"
-version = "0.1.0"
-dependencies = [
- "relay-config",
- "relay-core",
- "relay-log",
 ]
 
 [[package]]

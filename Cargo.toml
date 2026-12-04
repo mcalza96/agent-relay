@@ -4,20 +4,20 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/relay-avisos",
+    "crates/relay-board",
     "crates/relay-cli",
     "crates/relay-config",
     "crates/relay-core",
     "crates/relay-dist",
+    "crates/relay-engine",
     "crates/relay-gate",
     "crates/relay-git",
     "crates/relay-harness",
     "crates/relay-log",
-    "crates/relay-motor",
+    "crates/relay-notify",
     "crates/relay-observe",
-    "crates/relay-pedido",
-    "crates/relay-reglas",
-    "crates/relay-tablero",
+    "crates/relay-request",
+    "crates/relay-rules",
 ]
 
 [workspace.package]
