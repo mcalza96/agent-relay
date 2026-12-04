@@ -16,6 +16,8 @@ from unittest.mock import patch
 from gate import runner as dw_gate  # noqa: E402
 from gate import failures as fallos  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 VERDE = ('<?xml version="1.0"?><testsuite tests="3" failures="0" errors="0" skipped="0">'
          '<testcase classname="a" name="uno" time="0.1"/>'
@@ -30,6 +32,8 @@ VACIO = ('<?xml version="1.0"?><testsuite tests="0" failures="0" errors="0" '
 CONTEO = {"corridos": 3, "fallidos": 0, "errores": 0, "saltados": 0}
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class ResultadoUnicoTest(unittest.TestCase):
     def setUp(self):
         temporal = tempfile.TemporaryDirectory()

@@ -13,11 +13,15 @@ from pathlib import Path
 from unittest.mock import patch
 
 from core import receipt_contract as contrato; from gate import failures as dw_fallos; from gate import runner as dw_gate; from worktree import state as dw_nucleo  # noqa: E402
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 BASE = "a" * 40
 HEAD = "b" * 40
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class JuntoConErroresTest(unittest.TestCase):
     """El veredicto JUnit-mile: los errores se clasifican todos, con el doble."""
 

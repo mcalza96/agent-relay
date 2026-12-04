@@ -23,6 +23,8 @@ import python_unittest as adaptador  # noqa: E402
 from gate import failures as fallos  # noqa: E402
 from gate import runner as dw_gate  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 ADAPTER = RAIZ.parent / "adapters" / "gate" / "python_unittest.py"
 
@@ -61,6 +63,8 @@ CONTEO_MEZCLADO = {"corridos": 2, "fallidos": 1, "errores": 0, "saltados": 0}
 CONTEO_UN_ROJO = {"corridos": 1, "fallidos": 1, "errores": 0, "saltados": 0}
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class AdapterFielTest(unittest.TestCase):
     def _modulo(self, nombre, fuente):
         temporal = tempfile.TemporaryDirectory()
@@ -131,6 +135,8 @@ class Reloj(datetime):
         return cls.fromisoformat(next(cls.cola))
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class CorridasFielTest(unittest.TestCase):
     def setUp(self):
         temporal = tempfile.TemporaryDirectory()

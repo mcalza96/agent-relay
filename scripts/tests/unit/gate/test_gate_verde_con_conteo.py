@@ -18,6 +18,8 @@ from gate import runner as dw_gate  # noqa: E402
 from core import receipt_contract as contrato  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 SHA = "a" * 40
 TREE = "t" * 40
@@ -95,6 +97,8 @@ class Fixture(unittest.TestCase):
         return mensaje, (filas[-1] if filas else None)
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class PredicadoTest(Fixture):
     def test_verde_rechaza_completa_sin_conteo_y_acepta_sin_capacidad(self):
         self.assertTrue(dw_gate.verde({"resultado": "ok", "sha": SHA,
@@ -144,6 +148,8 @@ class ContratoTest(Fixture):
         self.assertEqual(self._filas(), [])
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class ReutilizacionTest(Fixture):
     def test_fila_historica_no_se_reutiliza_por_arbol(self):
         (self.gitdir / "scrum-gate-verde").write_text(TREE + "\n")

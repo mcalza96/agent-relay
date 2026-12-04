@@ -21,6 +21,8 @@ SCRIPTS = Path(__file__).resolve().parents[3]
 import gate.queue as gate_cola  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 
 def _lanes(test):
@@ -42,6 +44,8 @@ def _pedido(id_, tipo, estado, seq):
     return {"id": id_, "tipo": tipo, "estado": estado, "seq": seq}
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class ReglaCuposTest(unittest.TestCase):
     def test_criterio1_entrega_entra_con_merge_y_segundo_merge_no(self):
         lanes = _lanes(self)
@@ -74,6 +78,8 @@ class ReglaCuposTest(unittest.TestCase):
         self.assertIsNone(lanes.reclamable(pedidos, concurrencia=2, carril=1))
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class DrenadorCarrilTest(unittest.TestCase):
     """El cupo extra existe de verdad en el pool, no solo en la regla pura."""
 

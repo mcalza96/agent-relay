@@ -22,6 +22,8 @@ from worktree import evidence as evidencia  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
 import observe.pulse as pulso  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 TREE = "a" * 40
 OLD = "b" * 40
@@ -42,6 +44,8 @@ JUNIT_ECO = ('<?xml version="1.0"?><testsuite name="eco_falso" tests="2">'
              '<failure message="fallo"/></testcase>\n</testsuite>\n')
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class NoRepiteTest(unittest.TestCase):
     def setUp(self):
         temporal = tempfile.TemporaryDirectory()

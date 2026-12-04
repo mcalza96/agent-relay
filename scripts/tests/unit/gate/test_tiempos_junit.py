@@ -19,6 +19,8 @@ HERE = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 import gate.boundary as frontera  # noqa: E402
 from gate import failures as fallos  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 
 def junit(segundos, nombre="caso lento", archivo="pantallas.test.tsx"):
@@ -29,6 +31,8 @@ def junit(segundos, nombre="caso lento", archivo="pantallas.test.tsx"):
             f'time="{segundos}"/></testsuite>')
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class TiemposJUnitTest(unittest.TestCase):
     def setUp(self):
         temporal = tempfile.TemporaryDirectory()

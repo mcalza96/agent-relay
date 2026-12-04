@@ -19,6 +19,8 @@ from unittest.mock import patch
 from gate import runner as dw_gate  # noqa: E402
 from gate import failures as fallos  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 # Corresponde al extracto literal del log de la PR 364 (2164/18/9, skipped=1).
 JUNIT_PR364 = ('<?xml version="1.0"?><testsuite tests="2164" failures="18" errors="9" '
@@ -43,6 +45,8 @@ SALIDA_ANIDADA = ("Ran 2164 tests in 277.855s\n\nOK (skipped=1)\n"
                   "Ran 1 test in 0.001s\n\nOK\n")
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class GateOkConFallosTest(unittest.TestCase):
     def setUp(self):
         temporal = tempfile.TemporaryDirectory()

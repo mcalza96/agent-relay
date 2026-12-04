@@ -24,6 +24,8 @@ from unittest import mock
 import gate.queue as gate_cola  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
 from unit.gate.test_gate_cola import ColaBase  # noqa: E402
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 
 class CosechaTest(ColaBase):
@@ -54,6 +56,8 @@ class CosechaTest(ColaBase):
                          ["encolado", "interrumpido"])
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class VeredictoTardioTest(ColaBase):
     """VEREDICTO-PERDIDO: el veredicto puede llegar a la fila después de que el
     drenador leyera (G-1652/G-1650). El doble del hijo escribe el veredicto y
@@ -91,6 +95,8 @@ class VeredictoTardioTest(ColaBase):
         self.assertEqual(hechos[0], (gid, "interrumpido"), hechos)
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class SkillCambiaTest(ColaBase):
     def test_skill_nueva_cosecha_los_dos_en_curso(self):
         for i in range(3):

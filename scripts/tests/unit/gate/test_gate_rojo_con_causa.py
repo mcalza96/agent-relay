@@ -19,6 +19,8 @@ from unittest.mock import patch
 from gate import runner as dw_gate  # noqa: E402
 from gate import failures as fallos  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 AMBIGUO = ('<?xml version="1.0"?><testsuites>'
            '<testsuite tests="5" failures="0" errors="0"><testcase name="a"/></testsuite>'
@@ -41,6 +43,8 @@ def nombre_log(fila):
     return datetime.fromisoformat(fila["inicio"]).strftime("%Y%m%d%H%M%S")
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class GateRojoConCausaTest(unittest.TestCase):
     def setUp(self):
         temporal = tempfile.TemporaryDirectory()

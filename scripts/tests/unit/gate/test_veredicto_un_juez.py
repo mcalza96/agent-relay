@@ -19,6 +19,8 @@ from pathlib import Path
 from core import receipt_contract as contrato  # noqa: E402
 from gate import failures as fallos  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 VITEST = ('<?xml version="1.0"?><testsuites name="vitest tests" tests="4" failures="2" errors="0">'
           '<testsuite name="a.test.ts" tests="2" failures="1" errors="0">'
@@ -29,6 +31,8 @@ VITEST = ('<?xml version="1.0"?><testsuites name="vitest tests" tests="4" failur
           '<testcase classname="b.test.ts" name="otro"/></testsuite></testsuites>')
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class VeredictoUnJuezTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

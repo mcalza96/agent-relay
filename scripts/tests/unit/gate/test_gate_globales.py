@@ -21,6 +21,8 @@ from gate import runner as dw_gate  # noqa: E402
 from gate import failures as fallos  # noqa: E402
 import tests  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 # Candado global: recorre todos los test_*.py; el gate incremental lo corre siempre.
 CANDADO_GLOBAL = True
@@ -86,6 +88,8 @@ class SeleccionTest(unittest.TestCase):
         self.assertEqual(modulos, ["test_a", "test_global"])  # ni test_otro ni la marca comentada
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class FilaTest(unittest.TestCase):
     """La fila completa y la incremental traen `modo` y `tests` de la corrida principal."""
 

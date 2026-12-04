@@ -24,8 +24,9 @@ import gate.queue as gate_cola  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
 from gate import runner as dw_gate  # noqa: E402
-from worktree_fixture import reloj_simulado  # noqa: E402
+from worktree_fixture import lento, reloj_simulado  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
 
 
 def _proyecto(base: Path):
@@ -61,6 +62,8 @@ class ColaBase(unittest.TestCase):
         return gate_cola.encolar(self.project, sha=sha, tipo=tipo, **kw)
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class PrioridadTest(ColaBase):
     def test_merge_antes_que_entrega(self):
         ids = {}
@@ -90,6 +93,8 @@ class PrioridadTest(ColaBase):
             self.encolo("e" * 40, "inexistente")
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class AvanzarTest(ColaBase):
     def test_uno_a_la_vez_con_concurrencia_1(self):
         with mock.patch.object(umbrales, "gate_concurrencia_efectiva", return_value=1):
@@ -212,6 +217,8 @@ class HuerfanosTest(ColaBase):
         self.assertEqual(gate_cola._leer(self.gest)[0]["estado"], "corriendo")
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class DrenarTest(ColaBase):
     def test_drenador_ocupado_no_reclama_ni_lanza(self):
         """Antes: con dueno vivo `asegurar` no lanzaba otro worker."""

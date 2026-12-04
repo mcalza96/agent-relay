@@ -15,6 +15,8 @@ from unittest.mock import patch
 from gate import runner as dw_gate  # noqa: E402
 from gate import failures as fallos  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 FALLOS = ["test_a.A > test_uno", "test_a.A > test_dos", "test_a.A > test_tres"]
 SALIDA_ROJA = ("..F.FE.\nFAIL: test_uno (test_a.A.test_uno)\nFAIL: test_dos (test_a.A.test_dos)\nERROR: test_tres (test_a.A.test_tres)\nRan 2079 tests in 3.210s\n\nFAILED (failures=2, errors=1)\n")
@@ -36,6 +38,8 @@ def junit(rojo=True, cuatro=False):
             f'{casos}</testsuite>')
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class RojoIncrementalMudoTest(unittest.TestCase):
     def setUp(self):
         temporal = tempfile.TemporaryDirectory()

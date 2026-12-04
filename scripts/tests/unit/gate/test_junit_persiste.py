@@ -20,6 +20,8 @@ from unittest.mock import patch
 
 from gate import failures as fallos  # noqa: E402
 from gate import runner as dw_gate  # noqa: E402
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 NOMBRES = [
     "mod_uno.Caso > test_rompe_uno",
@@ -59,6 +61,8 @@ class Reloj(datetime):
         return cls.fromisoformat(next(cls.cola))
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class JunitPersisteTest(unittest.TestCase):
     def setUp(self):
         temporal = tempfile.TemporaryDirectory()

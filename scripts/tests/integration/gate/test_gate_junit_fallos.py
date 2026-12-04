@@ -39,6 +39,8 @@ SALIDA_ROJO = (" FAIL  a.test.ts > caso uno\n"
 SALIDA_VERDE = "Ran 2 tests in 0.010s\n\nOK\n"
 
 
+@lento('repo temporal + binario real: el lector del gate corre de verdad sobre fixtures JUnit')
+@salta_en_rapido
 class GateJUnitFallosTest(unittest.TestCase):
     def setUp(self):
         temporal = tempfile.TemporaryDirectory()

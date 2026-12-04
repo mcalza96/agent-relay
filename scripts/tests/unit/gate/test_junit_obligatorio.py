@@ -11,6 +11,8 @@ from unittest.mock import patch
 
 from gate import runner as dw_gate  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 SHA = "a" * 40
 TREE = "t" * 40
@@ -18,6 +20,8 @@ RESUMEN = {"tests": 1, "fallos": 0, "fallidos": 0, "errores": 0, "saltados": 0,
            "nombres": [], "flaky": 0, "lentos": []}
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class JunitObligatorioTest(unittest.TestCase):
     def setUp(self):
         temporal = tempfile.TemporaryDirectory()

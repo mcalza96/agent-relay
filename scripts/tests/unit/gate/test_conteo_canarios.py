@@ -19,6 +19,8 @@ from unittest.mock import patch
 from gate import runner as dw_gate  # noqa: E402
 from gate import failures as fallos  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 G414 = ("............\nRan 2225 tests in 281.128s\n\nOK (skipped=1)\n"
         "F\n======================================================================\n"
@@ -37,6 +39,8 @@ POR_ARCHIVO = ('<?xml version="1.0"?><testsuites tests="4" failures="1" errors="
                '<testcase name="d"><failure/></testcase></testsuite></testsuites>')
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class ConteoCanariosTest(unittest.TestCase):
     def setUp(self):
         temporal = tempfile.TemporaryDirectory()
