@@ -13,7 +13,7 @@ import unittest
 from unittest import mock
 
 import messaging.mailbox as inbox  # noqa: E402
-import messaging.identity as identity  # noqa: E402
+import messaging.launch_queue as launch_queue  # noqa: E402
 import messaging.store as store  # noqa: E402
 
 T0 = "2026-10-30 00:40 -0300"
@@ -141,7 +141,7 @@ PUERTO_FALSO = types.SimpleNamespace(crear=lambda root: PuertoFalso(root))
 
 def patch_puerto(caso, db=None):
     """El núcleo descubre el adapter falso por datos, igual que en producción."""
-    parche = mock.patch.object(identity, "_puertos", return_value=[PUERTO_FALSO])
+    parche = mock.patch.object(launch_queue, "_puertos", return_value=[PUERTO_FALSO])
     parche.start()
     caso.addCleanup(parche.stop)
     if db is not None:

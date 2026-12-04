@@ -301,7 +301,7 @@ def ack(root: str, pm: str, ids: list[str], when=None, actor="") -> list[str]:
 
 def ack_propio(root, pm, ids, when=None, sesion=None) -> list[str]:
     """M-1838: fail-closed con buzon_propio (env o sesión del registro), sin otra identidad."""
-    from messaging.identity import buzon_propio, plain  # diferido: identidad lee este módulo
+    from messaging.mailbox import buzon_propio, plain  # diferido: mailbox importa este módulo
     propio = buzon_propio(root, sesion=sesion)
     if not propio or plain(propio) != plain(pm):
         raise ValueError(f"ack del buzón {pm} rechazado para el actor {propio or sesion or 'sin identidad'}: no es su dueño")

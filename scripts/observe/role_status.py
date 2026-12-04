@@ -155,15 +155,30 @@ def lineas_decisiones(root: str, today: datetime.datetime | None = None) -> list
 def lineas_autorizaciones(root: str, gestion: str, rol: str,
                           today: datetime.datetime | None = None) -> list[str]:
     """Autorizaciones abiertas con su M-NNN; se van al responder con la cita."""
-    import messaging.authorization as autorizacion  # diferido: solo lectura de buzones
+    from core import rust_puente
+    from core import roles as roles_mod
     today = today or datetime.datetime.now().astimezone()
+    todas = [(buzon, mensaje) for buzon in inbox.mailboxes(root)
+             for mensaje in inbox.messages(root, buzon)]
     salida = []
-    for buzon, mensaje, meta in autorizacion.pendientes(root, base=gestion):
+    for buzon, mensaje in todas:
+        marca = rust_puente.llamar(
+            "notice", {"op": "autorizacion.parse", "texto": mensaje.text or ""}).get("marca")
+        if not marca:
+            continue
+        autorizados = set(roles_mod.roles_con_autoriza(f"autoriza:{marca['tipo']}", gestion or root))
+        citado = re.compile(r"\b" + re.escape(mensaje.id) + r"\b")
+        respondida = any(
+            not (otro_buzon == buzon and otro.id == mensaje.id)
+            and otro.sender in autorizados and citado.search(otro.text or "")
+            for otro_buzon, otro in todas)
+        if respondida:
+            continue
         minutos = inbox._minutos(mensaje.sent, today)
         cuando = f"{minutos:.0f} min" if minutos is not None else "?"
-        salida.append(f"autorizacion: {meta['tipo']} {mensaje.id} {cuando} "
-                      f"ticket={meta['ticket']} head={meta['head']} "
-                      f"PM={meta['pm']} en {buzon}")
+        salida.append(f"autorizacion: {marca['tipo']} {mensaje.id} {cuando} "
+                      f"ticket={marca['ticket']} head={marca['head']} "
+                      f"PM={marca['pm']} en {buzon}")
     return salida
 
 

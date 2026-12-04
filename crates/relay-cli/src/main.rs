@@ -19,6 +19,8 @@ mod gate;
 mod inbox;
 #[path = "cmd/log.rs"]
 mod log;
+#[path = "cmd/notice.rs"]
+mod notice;
 #[path = "cmd/payload.rs"]
 mod payload;
 #[path = "cmd/request.rs"]
@@ -60,6 +62,20 @@ fn cli() -> Command {
     toplevel = toplevel.subcommand(
         Command::new("inbox")
             .about("buzones (nativo, RUST-30): send|leer|ack|check")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // RUST-31: `notice` is native bridge mode only (no Python command).
+    toplevel = toplevel.subcommand(
+        Command::new("notice")
+            .about("routing/authorization/identity decisions (native, RUST-31): --payload-json")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -149,6 +165,13 @@ fn main() {
             let args = remaining(&matches, subcommand);
             if args.iter().any(|a| a == "--payload-json") {
                 std::process::exit(gate::ejecutar(&args));
+            }
+        }
+        // RUST-31: `notice --payload-json` enables bridge mode (same signature).
+        "notice" => {
+            let args = remaining(&matches, subcommand);
+            if args.iter().any(|a| a == "--payload-json") {
+                std::process::exit(notice::run(&args));
             }
         }
         // RUST-12: `config show` is native; the rest of `config` stays in

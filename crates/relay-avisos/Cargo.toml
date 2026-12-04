@@ -1,0 +1,21 @@
+[package]
+name = "relay-avisos"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# RUST-31: routing, authorization, identity and owner routing as typed
+# capacity clients. `anyhow` only lives in `relay-cli`.
+[lints]
+workspace = true
+
+[dependencies]
+relay-core = { path = "../relay-core" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true

@@ -574,10 +574,10 @@ class Claude(puerto.Harness):
              "hooks": {"PreToolUse": [{"matcher": _MATCHER, "hooks": [hook]}]}})]
         if pedido.get("modelo"):  # `modelo_claude` del proyecto (DEV-CLAUDE-MODELO)
             cmd += ["--model", pedido["modelo"]]
-        def leer(l):  # DEV-CLAUDE-SID: `claude --bg` imprime `claude logs <id corto>`, no JSON
+        def _leer(l):  # DEV-CLAUDE-SID: `claude --bg` imprime `claude logs <id corto>`, no JSON
             c = l.split("claude logs ")[1].split()[0] if "claude logs " in l else None
             return _session_id(l) or next((a.get("sessionId") for a in self._agentes() if c and a.get("id") == c), None)
-        return puerto.lanzar_proceso(pedido, cmd, leer)
+        return puerto.lanzar_proceso(pedido, cmd, _leer)
 
     def _instalar_hook(self, repo: str, marca: str, comando: str) -> str:
         """Escribe un PreToolUse en `.claude/settings.json`, sin tocar ajenos."""

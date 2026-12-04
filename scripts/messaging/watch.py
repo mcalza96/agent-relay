@@ -17,8 +17,7 @@ from core.lecturas import items_nuevos, procesos_en_worktree  # CORTE-CAPAS-MAIL
 from core.records import FINAL, sesiones  # CORTE-CAPAS-MAILBOX
 from worktree import lines as lineas_mod
 from worktree.lines import quieto_en_linea
-from messaging import identity, launch_queue, opportunities, store
-from messaging.identity import estado_puerto, sesiones_puerto, turno_puerto, ms_de
+from messaging import launch_queue, opportunities, store
 from messaging.launch_queue import devs_procesados, status_recibo, write_request
 from messaging.opportunities import corte_arranque, decisiones_pendientes, edad_fila
 from messaging.store import BLOQUEO_RE, Message, messages, estado_celda as estado_de_fila
@@ -42,12 +41,12 @@ def _dev_buzon_vivo(root: str, buzon: str) -> bool:
         pass
     terminales = FINAL | {"finished", "verified"}  # legados sin recibo real
     procesados = launch_queue.devs_procesados(root)
-    sesiones = identity.sesiones_puerto(root)
+    sesiones = launch_queue.sesiones_puerto(root)
     for pedido in core_records.launch_records(root):
         sid = pedido.get("session")
         if not sid or sid in procesados or pedido.get("status") in terminales:
             continue
-        if identity.estado_puerto(root, sid) != "ocupada":
+        if launch_queue.estado_puerto(root, sid) != "ocupada":
             continue
         s = next((s for s in sesiones if s.get("id") == sid), {})
         destino = s.get("buzon")
@@ -104,7 +103,7 @@ def _ultima_actividad(root: str, sid: str | None):
     """Última actividad del puerto en ms desde época, o None sin datos."""
     if not sid:
         return None
-    return ms_de(identity.turno_puerto(root, sid).get("cuando"))
+    return launch_queue.ms_de(launch_queue.turno_puerto(root, sid).get("cuando"))
 
 
 def _conteo_wakes(root: str, pm: str, ids: list[str],
@@ -358,7 +357,7 @@ def _devs_corriendo(root: str, db=None) -> dict:
     for e in registros:
         sid = e.get("session")
         directorio = e.get("directory")
-        if sid and (identity.estado_puerto(root, sid) == "ocupada"
+        if sid and (launch_queue.estado_puerto(root, sid) == "ocupada"
                     or (directorio and os.path.isdir(directorio)
                         and lecturas.procesos_en_worktree(directorio))):
             corriendo.setdefault(e.get("pm") or "?", []).append(e.get("ticket") or "?")
