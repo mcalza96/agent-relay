@@ -6,7 +6,7 @@ sustituye por esta proyección Python, que escribe el recibo en `_ruta` sin
 unitarios). Solo lo marcado `@integracion` usa el binario real; producción
 no pasa por aquí.
 
-Paridad con `relay pedido transicionar --payload-json` (RUST-22): el recibo
+Paridad con `relay request transition --payload-json` (RUST-22): el recibo
 es `datos` sin las claves `_`, con `id` y `status`, escrito atómico en
 `_ruta`. Sin binario utilizable falla igual que el puente real (RUST-22 R3):
 `transition` lo convierte en `ValueError`.
@@ -17,7 +17,7 @@ import json
 import os
 
 
-SUBCOMANDOS = frozenset({"pedido transicionar", "inbox send", "inbox ack"})
+SUBCOMANDOS = frozenset({"request transition", "inbox send", "inbox ack"})
 
 
 def proyectar(subcomando: str, carga: dict, binario) -> dict:
@@ -38,7 +38,7 @@ def proyectar(subcomando: str, carga: dict, binario) -> dict:
     datos = dict(carga.get("datos") or {})
     ruta = datos.get("_ruta")
     if not ruta:
-        raise RuntimeError("pedido transicionar sin _ruta (puente-doble)")
+        raise RuntimeError("request transition sin _ruta (puente-doble)")
     recibo = {k: v for k, v in datos.items() if not k.startswith("_")}
     recibo["id"] = carga["id"]
     if "status" not in recibo:

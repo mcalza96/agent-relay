@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Puente a `relay pedido transicionar`: el registro es el único escritor.
+"""Puente a `relay request transition`: el registro es el único escritor.
 
 Mantiene la firma pública de RUST-21B. Los recibos los proyecta `relay-log`
 (escritura atómica y evento `recibo.escrito`); sin binario utilizable falla
@@ -59,7 +59,7 @@ def _escribir(path, vigente: dict, *, root=None, id=None) -> dict:
         "origen": "worktree.transition",
     }
     try:
-        rust_puente.llamar("pedido transicionar", cuerpo)
+        rust_puente.llamar("request transition", cuerpo)
     except RuntimeError as exc:
         raise ValueError(f"la proyección de {id} falló: {exc}") from exc
     return vigente

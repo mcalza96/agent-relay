@@ -181,7 +181,7 @@ impl ProyectoConfig {
         crate::roles::vigentes(&self.por_defecto, &self.roles)
     }
 
-    /// La config como JSON: lo que imprime `relay config mostrar --json`.
+    /// La config como JSON: lo que imprime `relay config show --json`.
     pub fn a_json(&self) -> Result<String, Error> {
         serde_json::to_string_pretty(self).map_err(|e| Error::Json {
             motivo: e.to_string(),

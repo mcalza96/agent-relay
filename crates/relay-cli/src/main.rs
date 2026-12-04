@@ -3,9 +3,8 @@
 //! `relay --help` lists the commands of today; `relay <cmd> [...]` routes to
 //! `scripts/cli/relay.py` with the argv intact. See [`enrutador`].
 //!
-//! RUST-IDIOMA: the native surface is English. The Spanish commands below are
-//! read-only aliases: they resolve to the same native command and warn on
-//! stderr. They are removed in RUST-94.
+//! RUST-IDIOMA (RUST-44): the native surface is English only. The legacy
+//! Spanish aliases were removed; every caller uses the English names.
 #![forbid(unsafe_code)]
 
 use anyhow::Context;
@@ -22,15 +21,6 @@ mod payload;
 mod request;
 #[path = "cmd/verify.rs"]
 mod verify;
-
-/// Legacy Spanish top-level command -> English native command.
-const ALIAS_TOP: &[(&str, &str)] = &[("pedido", "request")];
-/// Legacy Spanish `request` subcommands -> English native subcommands.
-const ALIAS_REQUEST: &[(&str, &str)] = &[("transicionar", "transition"), ("ver", "show")];
-/// Legacy Spanish `log` subcommands -> English native subcommands.
-const ALIAS_LOG: &[(&str, &str)] = &[("importar", "import"), ("verificar", "verify")];
-/// Legacy Spanish `config` subcommand -> English native subcommand.
-const ALIAS_CONFIG: &[(&str, &str)] = &[("mostrar", "show")];
 
 fn cli() -> Command {
     let mut toplevel = Command::new("relay")
@@ -53,19 +43,6 @@ fn cli() -> Command {
     toplevel = toplevel.subcommand(
         Command::new("request")
             .about("request state (native, RUST-20): transition | show")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    toplevel = toplevel.subcommand(
-        Command::new("pedido")
-            .about("deprecated alias of 'request' (read-only)")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -104,31 +81,6 @@ fn remaining(matches: &clap::ArgMatches, subcommand: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn deprecation_notice(legacy: &str, canonical: &str) {
-    eprintln!("relay: '{legacy}' is deprecated; use '{canonical}'");
-}
-
-/// Resolves a legacy alias in place, warning once on stderr.
-fn resolve_alias(args: &mut [String], table: &[(&str, &str)]) {
-    let Some(first) = args.first() else {
-        return;
-    };
-    if let Some((_, canonical)) = table.iter().find(|(old, _)| *old == first.as_str()) {
-        deprecation_notice(first.as_str(), canonical);
-        args[0] = (*canonical).to_string();
-    }
-}
-
-fn canonical_top(subcommand: &str) -> &str {
-    match ALIAS_TOP.iter().find(|(old, _)| *old == subcommand) {
-        Some((_, canonical)) => {
-            deprecation_notice(subcommand, canonical);
-            canonical
-        }
-        None => subcommand,
-    }
-}
-
 fn main() {
     let matches = match cli().try_get_matches_from(std::env::args()) {
         Ok(m) => m,
@@ -138,7 +90,7 @@ fn main() {
         eprintln!("relay: missing subcommand (see `relay --help`)");
         std::process::exit(2);
     };
-    let canonical = canonical_top(subcommand);
+    let canonical = subcommand;
     if enrutador::es_migrado(canonical) {
         eprintln!("relay: {canonical} is marked as migrated but has no native command");
         std::process::exit(1);
@@ -147,14 +99,12 @@ fn main() {
     match canonical {
         // RUST-21: `log import [--seco]` is native; any other `log ...` is misuse.
         "log" => {
-            let mut args = remaining(&matches, subcommand);
-            resolve_alias(&mut args, ALIAS_LOG);
+            let args = remaining(&matches, subcommand);
             std::process::exit(log::run(&args));
         }
         // RUST-20: `request transition|show` is native.
         "request" => {
-            let mut args = remaining(&matches, subcommand);
-            resolve_alias(&mut args, ALIAS_REQUEST);
+            let args = remaining(&matches, subcommand);
             // RUST-22: `--payload-json` enables bridge mode (same signature).
             if args.iter().any(|a| a == "--payload-json") {
                 std::process::exit(payload::transicionar(&args));
@@ -171,8 +121,7 @@ fn main() {
         // RUST-12: `config show` is native; the rest of `config` stays in
         // Python until its ticket.
         "config" => {
-            let mut args = remaining(&matches, subcommand);
-            resolve_alias(&mut args, ALIAS_CONFIG);
+            let args = remaining(&matches, subcommand);
             if args.first().is_some_and(|a| a == "show") {
                 std::process::exit(config::mostrar(&args[1..]));
             }

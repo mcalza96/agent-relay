@@ -72,12 +72,20 @@ class CliBaseline(unittest.TestCase):
                              "ningún comando de la línea base puede desaparecer")
 
     def test_native_cli_declares_english_subcommands(self):
-        """RUST-IDIOMA: the native CLI exposes English names, with legacy aliases."""
+        """RUST-IDIOMA (RUST-44): the native CLI exposes English names only."""
         source = (RAIZ / "crates/relay-cli/src/main.rs").read_text(encoding="utf-8")
-        for name in ("request", "transition", "show", "import", "verify"):
+        for name in ("request", "transition", "show"):
             with self.subTest(name=name):
                 self.assertIn(f'"{name}"', source, name)
-        self.assertIn('("pedido", "request")', source)
+        # RUST-44: `log import|verify` vive en `cmd/log.rs` (los literales
+        # `"import"`/`"verify"` salieron de `main.rs` con la tabla ALIAS_LOG).
+        log = (RAIZ / "crates/relay-cli/src/cmd/log.rs").read_text(encoding="utf-8")
+        for name in ("import", "verify"):
+            with self.subTest(name=name):
+                self.assertIn(f'"{name}"', log, name)
+        for legacy in ("pedido", "transicionar", "importar", "verificar", "mostrar"):
+            with self.subTest(legacy=legacy):
+                self.assertNotIn(f'"{legacy}"', source, legacy)
 
     def test_codigos_de_help_no_cambian(self):
         for comando, esperado in sorted(self.linea.items()):

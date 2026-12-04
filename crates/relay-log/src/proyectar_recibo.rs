@@ -205,7 +205,7 @@ pub fn proyectar_recibo(
     Ok(Value::Object(recibo))
 }
 
-/// Lo que informa `relay log verificar`.
+/// Lo que informa `relay log verify`.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Informe {
     pub revisados: usize,

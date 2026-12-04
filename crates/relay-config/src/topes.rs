@@ -259,7 +259,7 @@ impl<'de> Deserialize<'de> for Topes {
 
 impl Serialize for Topes {
     /// Emite entero cuando el valor es entero: `tomllib` distingue `30` de
-    /// `30.0` y la paridad con el dict Python lo exige (`mostrar --json`).
+    /// `30.0` y la paridad con el dict Python lo exige (`show --json`).
     fn serialize<S>(&self, salida: S) -> Result<S::Ok, S::Error>
     where
         S: serde::Serializer,
