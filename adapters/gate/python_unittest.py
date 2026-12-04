@@ -245,11 +245,31 @@ def _asegurar_binario(resto: list) -> None:
     traen el helper (no compilan nada). El helper usa `build_cache.entorno`
     y un flock: si el binario ya está en el árbol, no hace nada.
     """
-    directorio = _directorio_tests(resto)
-    helper = os.path.join(directorio, "binario_relay.py") if directorio else ""
-    if helper and os.path.isfile(helper):
+    helper = _helper_binario(_directorio_tests(resto))
+    if helper:
         subprocess.run([sys.executable, helper], cwd=os.getcwd(),
                        check=True, timeout=1200)
+
+
+def _helper_binario(directorio: str) -> str:
+    """`binario_relay.py` del paquete de tests, subiendo desde `directorio`.
+
+    `afectados` pasa rutas de módulos anidados (scripts/tests/unit/x/test_y.py):
+    el helper vive en la raíz del paquete, no junto al módulo. Se sube mientras
+    haya `__init__.py`: el paquete termina donde termina la cadena de `__init__`.
+    """
+    if not directorio:
+        return ""
+    actual = directorio
+    while True:
+        helper = os.path.join(actual, "binario_relay.py")
+        if os.path.isfile(helper):
+            return helper
+        padre = os.path.dirname(os.path.abspath(actual))
+        if (not os.path.isfile(os.path.join(actual, "__init__.py"))
+                or padre == os.path.abspath(actual)):
+            return ""
+        actual = padre
 
 
 def _correr_paralelo(resto: list, junit: str, n: int) -> int:
