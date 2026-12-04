@@ -1,9 +1,11 @@
-"""BORRA-PYTHON: registrar-pr rechaza tocar un legado sin borrarlo ni declararlo.
+"""BORRA-PYTHON: registrar-pr rechaza tocar un legado de epic-rust sin borrarlo
+ni declararlo; el ticket de otra épica pasa sin borrar ni declarar (M-175).
 
-Dobles: reales son `register._exigir_borra_python` y `register.register_pr`
-hasta el rojo-sin-fix; falsos son `git`, `_pr_registration`, `_traer_revision`,
-`_ancestor`, `_exigir_frontera` y la tabla (inyectada, para no depender del
-inventario vivo). Sin suite, sin datos reales.
+Dobles: reales son `register._exigir_borra_python`, `_es_epic_rust` y
+`register.register_pr` hasta el rojo-sin-fix; falsos son `git`,
+`_pr_registration`, `_traer_revision`, `_ancestor`, `_exigir_frontera` y la
+tabla (inyectada, para no depender del inventario vivo). Sin suite, sin datos
+reales.
 """
 import contextlib
 import json
@@ -40,7 +42,7 @@ class BorraOPuenteTest(unittest.TestCase):
         self.gestion = str(base / "gestion")
         self.root = str(base / "gestion" / "inbox")
         os.makedirs(os.path.join(self.root, ".lanzar"))
-        os.makedirs(os.path.join(self.gestion, "epic-x", "tickets"))
+        os.makedirs(os.path.join(self.gestion, "epic-rust", "tickets"))
         self.project = str(base / "proj")
         os.makedirs(self.project)
         config_local(self.project).write_text('gestion = "../gestion"\n')
@@ -49,7 +51,7 @@ class BorraOPuenteTest(unittest.TestCase):
         self.deleted = []
 
     def ticket(self, texto):
-        Path(self.gestion, "epic-x", "tickets", "T-BORRA.md").write_text(
+        Path(self.gestion, "epic-rust", "tickets", "T-BORRA.md").write_text(
             "# T-BORRA\n" + texto, encoding="utf-8")
 
     def entry(self):
@@ -122,6 +124,22 @@ class BorraOPuenteTest(unittest.TestCase):
 
     def test_con_puente_declarado_en_el_ticket_pasa(self):
         self.ticket("\n- queda como puente: puente hasta RUST-X\n")
+        with self.assertRaisesRegex(ValueError, "paso-el-chequeo"):
+            self.registrar()
+
+    def test_de_otra_epica_toca_legado_y_pasa(self):
+        # Ruta del ticket fuera de epic-rust: no corre el chequeo.
+        Path(self.gestion, "epic-rust", "tickets", "T-BORRA.md").unlink()
+        ajena = Path(self.gestion, "epic-x", "tickets")
+        ajena.mkdir(parents=True)
+        (ajena / "T-BORRA.md").write_text("# T-BORRA\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "paso-el-chequeo"):
+            self.registrar()
+        # Sin ruta, una fila en otra épica tampoco enciende el chequeo.
+        (ajena / "T-BORRA.md").unlink()
+        Path(self.gestion, "epic-x", "STATUS.md").write_text(
+            "| Ticket | Estado | PM | Nota |\n|---|---|---|---|\n"
+            "| T-BORRA | pending | PM-test | |\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "paso-el-chequeo"):
             self.registrar()
 

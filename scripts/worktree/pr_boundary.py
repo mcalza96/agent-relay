@@ -48,13 +48,33 @@ def _puente_declarado(entry: dict) -> bool:
     return bool(re.search(r"(?mi)^\s*[-*]?\s*queda como puente:\s*\S", texto))
 
 
+def _es_epic_rust(entry: dict) -> bool:
+    """M-175: el chequeo BORRA-PYTHON corre solo si el ticket es de epic-rust.
+
+    Manda la ruta del ticket; si no existe, se mira la fila en epic-*/STATUS.md.
+    """
+    ruta = _ruta_ticket(entry)
+    if ruta is not None:
+        return ruta.parent.parent.name == "epic-rust"
+    import board.status as status
+    ticket = entry.get("ticket") or entry["id"].split("--")[0]
+    gestion = entry.get("gestion")
+    if not gestion:
+        return False
+    return any(Path(f).parent.name == "epic-rust"
+               for f, _i, _cs in status._filas(gestion, ticket))
+
+
 def _exigir_borra_python(entry: dict, project: str, main: str, head: str,
                          archivos: list[str], tabla: dict | None = None) -> None:
     """BORRA-PYTHON: tocar un legado obliga a borrar su Python y sus tests.
 
-    Solo mira filas sin `excepcion` (ticket dueño vivo) ni `quedan`
-    (adapters/JS/sh). El mensaje nombra las rutas exactas que faltan borrar.
+    Solo corre para tickets de epic-rust (M-175). Solo mira filas sin
+    `excepcion` (ticket dueño vivo) ni `quedan` (adapters/JS/sh). El mensaje
+    nombra las rutas exactas que faltan borrar.
     """
+    if not _es_epic_rust(entry):
+        return
     tabla = _tabla_borra_python() if tabla is None else tabla
     tocados = set(archivos)
     filas = [f for f in tabla.get("filas", [])
