@@ -36,14 +36,7 @@ def _puertos() -> list:
     global _PUERTOS
     if _PUERTOS is None:
         import harness as puerto
-        base = puerto._dir_adapters()
-        cargados = []
-        for nombre in puerto.registrados(base):
-            try:
-                cargados.append(puerto.cargar(base, nombre))
-            except Exception:
-                continue
-        _PUERTOS = cargados
+        _PUERTOS = puerto.puertos()
     return list(_PUERTOS)
 
 
