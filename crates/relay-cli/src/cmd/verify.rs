@@ -1,15 +1,15 @@
-//! `relay log verificar` (RUST-22): informa escrituras ajenas de la cola.
+//! `relay log verify` (RUST-22): reports writes made outside the event log.
 //!
-//! El check registra su propio `check.tick` y lo consume como marca de agua:
-//! `verificar` no depende de que el fondo dé una vuelta (M-26/M-95).
+//! The check records its own `check.tick` and consumes it as a watermark:
+//! `verify` does not depend on the background sweep having run (M-26/M-95).
 
 use relay_core::entorno::{Entorno, Reloj, Sistema};
 use std::path::PathBuf;
 
-fn tomar(args: &[String], bandera: &str) -> Option<String> {
+fn take(args: &[String], flag: &str) -> Option<String> {
     let mut i = 0;
     while i + 1 < args.len() {
-        if args[i] == bandera {
+        if args[i] == flag {
             return Some(args[i + 1].clone());
         }
         i += 1;
@@ -17,8 +17,8 @@ fn tomar(args: &[String], bandera: &str) -> Option<String> {
     None
 }
 
-fn raiz(args: &[String]) -> PathBuf {
-    if let Some(dir) = tomar(args, "--inbox") {
+fn root(args: &[String]) -> PathBuf {
+    if let Some(dir) = take(args, "--inbox") {
         return PathBuf::from(dir);
     }
     let sistema = Sistema;
@@ -28,23 +28,23 @@ fn raiz(args: &[String]) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// `0` si informa (aunque haya ajenas), `1` si falla, `2` si mal uso.
-pub fn ejecutar(args: &[String]) -> i32 {
+/// `0` on report (even with foreign writes), `1` on failure, `2` on misuse.
+pub fn run(args: &[String]) -> i32 {
     if !args.is_empty() && args.iter().any(|a| a == "--help") {
-        eprintln!("uso: relay log verificar [--inbox DIR] [--actor NOMBRE] [--estricto]");
+        eprintln!("usage: relay log verify [--inbox DIR] [--actor NAME] [--strict]");
         return 2;
     }
-    let raiz = raiz(args);
-    let mut base = match relay_log::conectar(&relay_log::ruta_db(&raiz)) {
+    let root = root(args);
+    let mut base = match relay_log::conectar(&relay_log::ruta_db(&root)) {
         Ok(base) => base,
         Err(e) => {
-            eprintln!("relay log verificar: sin base ({e})");
+            eprintln!("relay log verify: no database ({e})");
             return 1;
         }
     };
     let sistema = Sistema;
     let instante = sistema.ahora();
-    let actor = tomar(args, "--actor")
+    let actor = take(args, "--actor")
         .or_else(|| sistema.var("RELAY_ACTOR"))
         .unwrap_or_else(|| "relay-check".to_string());
     let siguiente: i64 = base
@@ -52,14 +52,14 @@ pub fn ejecutar(args: &[String]) -> i32 {
             fila.get(0)
         })
         .unwrap_or(1);
-    let origen = format!("check.tick/{}/{}", instante.as_str(), siguiente);
+    let origin = format!("check.tick/{}/{}", instante.as_str(), siguiente);
     if let Err(e) =
-        relay_log::registrar_latido(&mut base, "check", &actor, instante.as_str(), &origen)
+        relay_log::registrar_latido(&mut base, "check", &actor, instante.as_str(), &origin)
     {
-        eprintln!("relay log verificar: no pude registrar el latido ({e})");
+        eprintln!("relay log verify: cannot record the tick ({e})");
         return 1;
     }
-    match relay_log::verificar(&base, &raiz) {
+    match relay_log::verificar(&base, &root) {
         Ok(informe) => {
             print!("{}", informe.a_texto());
             if args.iter().any(|a| a == "--estricto") && !informe.ajenas.is_empty() {
@@ -69,7 +69,7 @@ pub fn ejecutar(args: &[String]) -> i32 {
             }
         }
         Err(e) => {
-            eprintln!("relay log verificar: {e}");
+            eprintln!("relay log verify: {e}");
             1
         }
     }

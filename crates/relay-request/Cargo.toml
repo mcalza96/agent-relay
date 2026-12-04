@@ -1,13 +1,13 @@
 [package]
-name = "relay-pedido"
+name = "relay-request"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-relay-avisos = { path = "../relay-avisos" }
+relay-notify = { path = "../relay-notify" }
 relay-core = { path = "../relay-core" }
 relay-gate = { path = "../relay-gate" }
 relay-git = { path = "../relay-git" }
 relay-log = { path = "../relay-log" }
-relay-reglas = { path = "../relay-reglas" }
+relay-rules = { path = "../relay-rules" }

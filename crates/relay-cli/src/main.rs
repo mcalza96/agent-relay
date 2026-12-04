@@ -1,7 +1,11 @@
-//! Binario `relay` (RUST-00): enrutador a Python de lo no migrado.
+//! `relay` binary (RUST-00): router to Python for what is not migrated.
 //!
-//! `relay --help` lista los subcomandos de hoy. `relay <cmd> [...]` enruta a
-//! `scripts/cli/relay.py` con el argv intacto. Ver [`enrutador`].
+//! `relay --help` lists the commands of today; `relay <cmd> [...]` routes to
+//! `scripts/cli/relay.py` with the argv intact. See [`enrutador`].
+//!
+//! RUST-IDIOMA: the native surface is English. The Spanish commands below are
+//! read-only aliases: they resolve to the same native command and warn on
+//! stderr. They are removed in RUST-94.
 #![forbid(unsafe_code)]
 
 use anyhow::Context;
@@ -12,21 +16,43 @@ mod config;
 mod enrutador;
 #[path = "cmd/log.rs"]
 mod log;
-#[path = "cmd/log_verificar.rs"]
-mod log_verificar;
-#[path = "cmd/pedido.rs"]
-mod pedido;
-#[path = "cmd/pedido_plano.rs"]
-mod pedido_plano;
+#[path = "cmd/payload.rs"]
+mod payload;
+#[path = "cmd/request.rs"]
+mod request;
+#[path = "cmd/verify.rs"]
+mod verify;
+
+/// Legacy Spanish top-level command -> English native command.
+const ALIAS_TOP: &[(&str, &str)] = &[("pedido", "request")];
+/// Legacy Spanish `request` subcommands -> English native subcommands.
+const ALIAS_REQUEST: &[(&str, &str)] = &[("transicionar", "transition"), ("ver", "show")];
+/// Legacy Spanish `log` subcommands -> English native subcommands.
+const ALIAS_LOG: &[(&str, &str)] = &[("importar", "import"), ("verificar", "verify")];
+/// Legacy Spanish `config` subcommand -> English native subcommand.
+const ALIAS_CONFIG: &[(&str, &str)] = &[("mostrar", "show")];
 
 fn cli() -> Command {
     let mut toplevel = Command::new("relay")
         .version(env!("CARGO_PKG_VERSION"))
-        .about("Entrada única: lo migrado en nativo, el resto se enruta a Python")
+        .about("Single entry point: native where migrated, routed to Python otherwise")
         .arg_required_else_help(true);
     toplevel = toplevel.subcommand(
         Command::new("log")
-            .about("registro de eventos (nativo): importar [--seco] | verificar")
+            .about("event log (native): import [--seco] | verify")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    toplevel = toplevel.subcommand(
+        Command::new("request")
+            .about("request state (native, RUST-20): transition | show")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -39,7 +65,7 @@ fn cli() -> Command {
     );
     toplevel = toplevel.subcommand(
         Command::new("pedido")
-            .about("registro de eventos (nativo, RUST-20): transicionar|ver")
+            .about("deprecated alias of 'request' (read-only)")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -50,10 +76,12 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
-    for nombre in enrutador::COMANDOS.iter().chain(enrutador::PROPIOS) {
+    for name in enrutador::COMANDOS.iter().chain(enrutador::PROPIOS) {
         toplevel = toplevel.subcommand(
-            Command::new(*nombre)
-                .about(format!("enruta a Python (sin migrar): scripts/{nombre}.py"))
+            Command::new(*name)
+                .about(format!(
+                    "routes to Python (not migrated): scripts/{name}.py"
+                ))
                 .disable_help_flag(true)
                 .disable_version_flag(true)
                 .arg(
@@ -68,58 +96,93 @@ fn cli() -> Command {
     toplevel
 }
 
-fn resto(cotejo: &clap::ArgMatches, subcomando: &str) -> Vec<String> {
-    cotejo
-        .subcommand_matches(subcomando)
+fn remaining(matches: &clap::ArgMatches, subcommand: &str) -> Vec<String> {
+    matches
+        .subcommand_matches(subcommand)
         .and_then(|m| m.get_many::<String>("resto"))
         .map(|v| v.cloned().collect())
         .unwrap_or_default()
 }
 
+fn deprecation_notice(legacy: &str, canonical: &str) {
+    eprintln!("relay: '{legacy}' is deprecated; use '{canonical}'");
+}
+
+/// Resolves a legacy alias in place, warning once on stderr.
+fn resolve_alias(args: &mut [String], table: &[(&str, &str)]) {
+    let Some(first) = args.first() else {
+        return;
+    };
+    if let Some((_, canonical)) = table.iter().find(|(old, _)| *old == first.as_str()) {
+        deprecation_notice(first.as_str(), canonical);
+        args[0] = (*canonical).to_string();
+    }
+}
+
+fn canonical_top(subcommand: &str) -> &str {
+    match ALIAS_TOP.iter().find(|(old, _)| *old == subcommand) {
+        Some((_, canonical)) => {
+            deprecation_notice(subcommand, canonical);
+            canonical
+        }
+        None => subcommand,
+    }
+}
+
 fn main() {
-    let cotejo = match cli().try_get_matches_from(std::env::args()) {
+    let matches = match cli().try_get_matches_from(std::env::args()) {
         Ok(m) => m,
         Err(e) => e.exit(),
     };
-    let Some((subcomando, _)) = cotejo.subcommand() else {
-        eprintln!("relay: falta subcomando (ver `relay --help`)");
+    let Some((subcommand, _)) = matches.subcommand() else {
+        eprintln!("relay: missing subcommand (see `relay --help`)");
         std::process::exit(2);
     };
-    if enrutador::es_migrado(subcomando) {
-        eprintln!("relay: {subcomando} figura como migrado pero no tiene nativo");
+    let canonical = canonical_top(subcommand);
+    if enrutador::es_migrado(canonical) {
+        eprintln!("relay: {canonical} is marked as migrated but has no native command");
         std::process::exit(1);
     }
-    // RUST-21: `log importar [--seco]` es nativo; otro `log ...` es mal uso.
-    if subcomando == "log" {
-        std::process::exit(log::ejecutar(&resto(&cotejo, subcomando)));
-    }
-    // RUST-20: `pedido transicionar|ver` es nativo; otro `pedido ...` es mal uso.
-    if subcomando == "pedido" {
-        let args = resto(&cotejo, subcomando);
-        // RUST-22: `--payload-json` activa el modo puente (misma firma).
-        if args.iter().any(|a| a == "--payload-json") {
-            std::process::exit(pedido_plano::transicionar(&args));
+
+    match canonical {
+        // RUST-21: `log import [--seco]` is native; any other `log ...` is misuse.
+        "log" => {
+            let mut args = remaining(&matches, subcommand);
+            resolve_alias(&mut args, ALIAS_LOG);
+            std::process::exit(log::run(&args));
         }
-        match args.first().map(String::as_str) {
-            Some("transicionar") => std::process::exit(pedido::transicionar(&args[1..])),
-            Some("ver") => std::process::exit(pedido::ver(&args[1..])),
-            _ => {
-                eprintln!("uso: relay pedido <transicionar|ver> ...");
-                std::process::exit(2);
+        // RUST-20: `request transition|show` is native.
+        "request" => {
+            let mut args = remaining(&matches, subcommand);
+            resolve_alias(&mut args, ALIAS_REQUEST);
+            // RUST-22: `--payload-json` enables bridge mode (same signature).
+            if args.iter().any(|a| a == "--payload-json") {
+                std::process::exit(payload::transicionar(&args));
+            }
+            match args.first().map(String::as_str) {
+                Some("transition") => std::process::exit(request::transition(&args[1..])),
+                Some("show") => std::process::exit(request::show(&args[1..])),
+                _ => {
+                    eprintln!("usage: relay request <transition|show> ...");
+                    std::process::exit(2);
+                }
             }
         }
-    }
-    // RUST-12: `config mostrar` es nativo; el resto de `config` (migrar y
-    // demás) sigue en Python hasta su ticket.
-    if subcomando == "config" {
-        let args = resto(&cotejo, subcomando);
-        if args.first().is_some_and(|a| a == "mostrar") {
-            std::process::exit(config::mostrar(&args[1..]));
+        // RUST-12: `config show` is native; the rest of `config` stays in
+        // Python until its ticket.
+        "config" => {
+            let mut args = remaining(&matches, subcommand);
+            resolve_alias(&mut args, ALIAS_CONFIG);
+            if args.first().is_some_and(|a| a == "show") {
+                std::process::exit(config::mostrar(&args[1..]));
+            }
         }
+        _ => {}
     }
-    let args = resto(&cotejo, subcomando);
-    let mut cmd = enrutador::comando(subcomando, &args)
-        .with_context(|| format!("no encontré scripts/cli/relay.py desde {subcomando}"))
+
+    let args = remaining(&matches, subcommand);
+    let mut cmd = enrutador::comando(subcommand, &args)
+        .with_context(|| format!("could not find scripts/cli/relay.py from {subcommand}"))
         .unwrap_or_else(|e| {
             eprintln!("relay: {e:?}");
             std::process::exit(1);
@@ -128,15 +191,15 @@ fn main() {
     {
         use std::os::unix::process::CommandExt;
         let e = cmd.exec();
-        eprintln!("relay: no pude enrutar a Python: {e}");
+        eprintln!("relay: could not route to Python: {e}");
         std::process::exit(1);
     }
     #[cfg(not(unix))]
     {
         match cmd.status() {
-            Ok(estado) => std::process::exit(estado.code().unwrap_or(1)),
+            Ok(status) => std::process::exit(status.code().unwrap_or(1)),
             Err(e) => {
-                eprintln!("relay: no pude enrutar a Python: {e}");
+                eprintln!("relay: could not route to Python: {e}");
                 std::process::exit(1);
             }
         }

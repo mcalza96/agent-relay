@@ -71,6 +71,14 @@ class CliBaseline(unittest.TestCase):
         self.assertLessEqual(set(self.linea) - {"install"}, comandos,
                              "ningún comando de la línea base puede desaparecer")
 
+    def test_native_cli_declares_english_subcommands(self):
+        """RUST-IDIOMA: the native CLI exposes English names, with legacy aliases."""
+        source = (RAIZ / "crates/relay-cli/src/main.rs").read_text(encoding="utf-8")
+        for name in ("request", "transition", "show", "import", "verify"):
+            with self.subTest(name=name):
+                self.assertIn(f'"{name}"', source, name)
+        self.assertIn('("pedido", "request")', source)
+
     def test_codigos_de_help_no_cambian(self):
         for comando, esperado in sorted(self.linea.items()):
             with self.subTest(comando=comando):
