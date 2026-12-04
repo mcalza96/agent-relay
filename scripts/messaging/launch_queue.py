@@ -14,8 +14,8 @@ from core.records import (FINAL, LANZAR_DIR, launch_records,
                           line as leer_linea, recibos as leer_recibos)  # CORTE-CAPAS-MAILBOX
 from core import records as core_records
 from worktree.freeze import exigir_descongelado
-from worktree.transition import (launch_lock_unico as launch_lock, escribir_estado,
-                                 crear_dir_estado, borrar_estado)  # RUST-21B: único escritor
+from messaging.store import (launch_lock_unico as launch_lock, escribir_estado,
+                                 crear_dir_estado, borrar_estado)  # RUST-25: único escritor
 import board.launchable as lanzables
 from board.launchable import _linea_ticket, _deps_fila, exigir_sesion_pm
 from messaging import identity
@@ -129,11 +129,11 @@ def _bloqueados_de(root: str, ticket: str) -> list[str]:
 def _superseder_bloqueado(root: str, pid: str, nuevo: str) -> None:
     """Pasa un `.blocked` a terminal con el único escritor de recibos del motor.
 
-    `transicionar` toma el mismo `launch_lock` (no es anidable): los ids ya se
+    `proyectar_recibo` toma el mismo `launch_lock` (no es anidable): los ids ya se
     decidieron bajo el candado de `lanzar` y se marcan apenas se suelta, sin
     introducir un segundo escritor de `status`.
     """
-    from worktree import transition as motor
+    from messaging import store as tienda
     from worktree.state import receipt
 
     ruta_recibo = receipt(root, pid)
@@ -146,17 +146,17 @@ def _superseder_bloqueado(root: str, pid: str, nuevo: str) -> None:
     if actual in FINAL:
         # BLOQUEO-RANCIO: el recibo ya es terminal (p. ej. superseded por otra
         # vía), no hay nada que superseder; se retira el `.blocked` sin
-        # transicionar en vez de chocar con `superseded → superseded`.
+        # proyectar en vez de chocar con `superseded → superseded`.
         try:
             borrar_estado(os.path.join(queue_dir(root), f"{pid}.json.blocked"))
         except OSError:
             pass
         return
     if actual == "en_gate":
-        motor.transicionar(root, pid, "sin_entrega")  # puente de TABLA hacia superseded
+        tienda.proyectar_recibo(root, pid, "sin_entrega")  # sin tabla: el puente persiste; el rastro en dos pasos se conserva
     elif actual is None:
-        motor.transicionar(root, pid, "encolado")  # materializa el vuelo sin recibo
-    motor.transicionar(root, pid, "superseded", superseded_by=nuevo)
+        tienda.proyectar_recibo(root, pid, "encolado")  # materializa el vuelo sin recibo
+    tienda.proyectar_recibo(root, pid, "superseded", superseded_by=nuevo)
 
 
 def _review_pending(root: str, entry: dict, db_path: str | None = None) -> bool:
@@ -265,6 +265,6 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
     # SUPERSEDE-AL-ENTREGAR: el relanzamiento no toca la entrega anterior ni
     # le abre recibo propio; lo materializa entregar.
     if not retry:
-        from worktree.transition import transicionar
-        transicionar(root, uniq, "encolado", **{k: v for k, v in data.items() if k not in ("id", "status")})
+        from messaging.store import proyectar_recibo
+        proyectar_recibo(root, uniq, "encolado", **{k: v for k, v in data.items() if k not in ("id", "status")})
     return uniq

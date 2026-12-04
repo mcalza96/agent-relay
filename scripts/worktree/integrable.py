@@ -4,14 +4,14 @@ por razones que no son de git.
 Una condición nueva se agrega en `exigir` y en ningún otro lugar: `integrate` la
 llama una sola vez, después de comprobar el estado del recibo. `retener` y
 `soltar` son los únicos escritores del campo `retenido`, y pasan por
-`transicionar` (TABLA sin cambios, recibo siempre `delivered`).
+`proyectar_recibo` (bridge projection, receipt always `delivered`).
 """
 from __future__ import annotations
 
 from pathlib import Path
 
 from gate import runner as _gate
-from worktree.transition import transicionar
+from messaging.store import proyectar_recibo
 
 
 def exigir(root: str, entry: dict, data: dict) -> None:
@@ -35,12 +35,12 @@ def exigir(root: str, entry: dict, data: dict) -> None:
 
 def retener(root: str, id: str, motivo: str) -> dict:
     """Deja el motivo en el recibo sin cambiar su estado."""
-    return transicionar(root, id, None, retenido=motivo)
+    return proyectar_recibo(root, id, None, retenido=motivo)
 
 
 def soltar(root: str, id: str) -> dict:
     """Quita el motivo y despierta al consumidor del motor, si existe."""
-    recibo = transicionar(root, id, None, _quitar=("retenido",))
+    recibo = proyectar_recibo(root, id, None, _quitar=("retenido",))
     try:
         import worktree.engine as motor  # noqa: F401 — solo comprueba que el consumidor existe
     except ImportError:

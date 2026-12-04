@@ -15,7 +15,7 @@ from worktree import early_rules as _tempranas
 from worktree import lines as _lineas
 from worktree.pr_boundary import _conciliar_frontera
 from worktree.state import CAMPOS_MARKER, DECISIONES, FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _location, _main_fresco, _reporte, _retirar_worktree, _seccion, _validar_blobs, clase_del_pedido, git, line, metadata, receipt, refmain
-from worktree.transition import transicionar
+from messaging.store import proyectar_recibo
 
 def _blob(project: str, base: str, relative: str) -> str:
     """Contenido de una entrada en el commit base; el lote se lee aquí, dentro de la costura."""
@@ -324,7 +324,7 @@ def _superseder_entregas_anteriores(root: str, entry: dict, request_id: str) -> 
         if _estado.vivo(_estado.estado(root, prev)):
             from worktree import close as _cierre
             _cierre._detener(root, prev)
-        transicionar(root, pid, "superseded", superseded_by=request_id)
+        proyectar_recibo(root, pid, "superseded", superseded_by=request_id)
 
 
 def retirar_no_finales(root: str, ticket: str, motivo: str, db_path: str) -> dict:
@@ -354,7 +354,7 @@ def completar(root: str, request_id: str, sha: str) -> dict:
     # TRANSICION-UNICA: el único escritor toma el candado, relee y valida.
     campos = {k: v for k, v in data.items() if k != "id"}
     foto = json.loads(r.read_text()) if (r := receipt(root, request_id)).exists() else None  # se completa el de lanzar
-    vigente = transicionar(root, request_id, "delivered", _esperado=foto, **campos)
+    vigente = proyectar_recibo(root, request_id, "delivered", _esperado=foto, **campos)
     _superseder_entregas_anteriores(root, entry, request_id)
     return vigente
 

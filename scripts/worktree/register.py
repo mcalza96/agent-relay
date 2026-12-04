@@ -13,7 +13,7 @@ from gate.runner import _previa_fusion, _rojo_sin_fix, _traer_revision
 from gate.red import sin_rojo_vigente
 from worktree.lines import line_requests
 from worktree.state import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _seccion, es_de_adapter, git, line, receipt, recibos as leer_recibos
-from worktree.transition import transicionar
+from messaging.store import proyectar_recibo
 from core.records import pedidos_de_pr  # CORTE-CAPAS-MAILBOX: capa 0
 from gate.locks import borrados_de_pr, encargo_candados, parte_candados  # R5: nombres públicos del módulo dueño
 
@@ -469,7 +469,7 @@ def completar(root: str, request_id: str, *, pr: int, observado: dict, data: dic
         cambios["rojo"] = {"base": base, "head": observado["pr_head"]}
     cambios["preview_current"] = bool(vigente.get("preview") and vigente["preview"].get("sha") == observado["pr_head"])
     cambios["cupo_despliegues"] = cupo
-    vigente = transicionar(root, request_id, _esperado=vigente, **cambios)
+    vigente = proyectar_recibo(root, request_id, _esperado=vigente, **cambios)
     texto = despliegue.aviso(vigente["cupo_despliegues"])
     if texto:
         print(texto, file=sys.stderr)

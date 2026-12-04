@@ -84,7 +84,7 @@ def revisar(root: str, id: str, veredicto: str, motivo: str = "",
     mismo si el PO firmó antes o después de este comando.
     """
     from worktree.state import receipt
-    from worktree.transition import transicionar
+    from messaging.store import proyectar_recibo
 
     if veredicto not in _VEREDICTOS:
         raise ValueError(f"veredicto «{veredicto}» desconocido; usa: {', '.join(_VEREDICTOS)}")
@@ -104,7 +104,7 @@ def revisar(root: str, id: str, veredicto: str, motivo: str = "",
     fecha = datetime.now(timezone.utc).isoformat(timespec="seconds")
     revision = {"veredicto": veredicto, "commit": commit, "por": buzon,
                 "motivo": motivo, "fecha": fecha}
-    actual = transicionar(root, id, revision=revision)
+    actual = proyectar_recibo(root, id, revision=revision)
     ticket = entry.get("ticket") or recibo.get("ticket")
     if veredicto == "devuelve":
         if not ticket:

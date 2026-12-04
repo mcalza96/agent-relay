@@ -1,7 +1,7 @@
 """UNA-PR-POR-PEDIDO-RETRY: un retry de un retry reusa la rama y la PR.
 
 Todo con dobles: no hay red, no hay git real nuevo y no hay harness. Se usan las
-primitivas reales (`transicionar`, `_record_session`, `rama_de_pr`, `reusar_rama`)
+primitivas reales (`proyectar_recibo`, `_record_session`, `rama_de_pr`, `reusar_rama`)
 sobre recibos de una gestión temporal; solo se dobla `motor.despertar` para que
 ninguna transición despierte al fondo.
 
@@ -27,7 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import messaging.mailbox as inbox  # noqa: E402
 import worktree.engine as motor  # noqa: E402
-from worktree import open_pr as abrir_pr; from worktree import state as nucleo; from worktree import transition as transicion  # noqa: E402
+from worktree import open_pr as abrir_pr; from worktree import state as nucleo; from messaging import store as tienda  # noqa: E402
 
 TICKET = "UNA-PR-POR-PEDIDO-RETRY"
 PM = "PM-ejecutable"
@@ -64,7 +64,7 @@ class UnaPrPorPedidoRetryTest(unittest.TestCase):
             "linea": None, "harness": "opencode", "auto": False,
             "_path": str(Path(self.root) / ".lanzar" / (pid + ".json.claim")),
         }
-        # Sin archivo de cola: `transicionar` no materializa un estado migado
+        # Sin archivo de cola: `proyectar_recibo` no materializa un estado migado
         # desde el claim, que es lo que haría fallar `None → lanzado`.
         return entrada
 
@@ -80,21 +80,21 @@ class UnaPrPorPedidoRetryTest(unittest.TestCase):
         """Lo que `inbox.lanzar` escribe al encolar (sin `--retry`)."""
         datos = {k: entrada[k] for k in self._launch().CAMPOS_REGISTRO
                  if k in entrada and k not in ("id", "rama_pr", "pr_retry")}
-        transicion.transicionar(self.root, pid, "encolado", **datos)
+        tienda.proyectar_recibo(self.root, pid, "encolado", **datos)
 
     def _vuelo(self, pid):
         """Doble de la migración: el pedido en vuelo se materializa con SOLO
         `status=encolado` (sin ticket ni pm), como el claim del que nace el
         retry. `_record_session` es quien debe completar los datos."""
-        transicion.transicionar(self.root, pid, "encolado")
+        tienda.proyectar_recibo(self.root, pid, "encolado")
 
     def _entregado(self, pid, head):
-        transicion.transicionar(self.root, pid, "delivered", commit=head,
+        tienda.proyectar_recibo(self.root, pid, "delivered", commit=head,
                                 pr=PR, pr_branch=RAMA, pr_head=head,
                                 pr_repo="owner/app", pr_title=TICKET)
 
     def _supersede(self, anterior, posterior):
-        transicion.transicionar(self.root, anterior, "superseded",
+        tienda.proyectar_recibo(self.root, anterior, "superseded",
                                 superseded_by=posterior)
 
     def test_modulo_de_produccion_es_el_que_prueba(self):
@@ -106,7 +106,7 @@ class UnaPrPorPedidoRetryTest(unittest.TestCase):
     def test_recibo_lanzado_con_retry_nace_con_ticket_y_pm(self):
         # `--retry` no crea recibo `encolado`: nace aquí, con los datos del pedido.
         self._encolado(R1, self._entry(R1, retry=False))
-        transicion.transicionar(self.root, R1, "lanzado")
+        tienda.proyectar_recibo(self.root, R1, "lanzado")
         self._entregado(R1, HEAD0)
         entrada = self._entry(R2, retry=True)
         self._vuelo(R2)  # recibo sin datos, tal como nace el retry
@@ -142,7 +142,7 @@ class UnaPrPorPedidoRetryTest(unittest.TestCase):
     def test_r1_r2_r3_reutilizan_la_misma_rama_y_pr(self):
         # R1: entrega original con PR registrada.
         self._encolado(R1, self._entry(R1, retry=False))
-        transicion.transicionar(self.root, R1, "lanzado")
+        tienda.proyectar_recibo(self.root, R1, "lanzado")
         self._entregado(R1, HEAD0)
         self.assertEqual(abrir_pr.rama_de_pr(self.root, TICKET), (RAMA, PR))
 

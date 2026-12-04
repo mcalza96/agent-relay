@@ -82,7 +82,6 @@ MODULES: dict[str, tuple[str, str]] = {
     "dw.lineas": ("worktree", "lines"),
     "dw.aprobaciones": ("worktree", "approvals"),
     "dw.cierre": ("worktree", "close"),
-    "dw.transicion": ("worktree", "transition"),
     "dw.rojo_base": ("worktree", "base_red"),
     "dw.congela": ("worktree", "freeze"),
     "dw.origen": ("worktree", "origin"),

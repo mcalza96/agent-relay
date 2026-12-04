@@ -2,7 +2,7 @@
 
 Candado de regresión: `ALIAS_TOP`/`ALIAS_REQUEST`/`ALIAS_LOG`/`ALIAS_CONFIG`
 se retiraron de `relay-cli` y la tabla `LEGACY_SUBCOMMANDS` de `rust_puente`;
-el único llamador productivo (`worktree.transition`) y el doble de tests usan
+el único llamador productivo (`messaging.store`) y el doble de tests usan
 `request transition`. Si un alias vuelve, estos `assertNotIn`/`assertIn` fallan
 con aserción, no con excepción.
 """
@@ -46,7 +46,7 @@ class SinAliasEspanolTest(unittest.TestCase):
 
     def test_llamador_productivo_en_ingles(self):
         """El único `llamar` productivo usa el nombre inglés."""
-        fuente = (REPO / "scripts/worktree/transition.py").read_text(encoding="utf-8")
+        fuente = (REPO / "scripts/messaging/store.py").read_text(encoding="utf-8")
         self.assertIn('llamar("request transition"', fuente)
         for legacy in LEGADOS:
             with self.subTest(legacy=legacy):

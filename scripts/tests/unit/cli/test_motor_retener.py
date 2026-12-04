@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 AQUI = Path(__file__).resolve().parents[2]
 
-from worktree import lines as lineas; from worktree import state as nucleo; from worktree import transition as transicion  # noqa: E402
+from worktree import lines as lineas; from worktree import state as nucleo; from messaging import store as tienda  # noqa: E402
 import cli.dev_worktree as dev_worktree  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 
@@ -83,7 +83,7 @@ class MotorRetenerTest(unittest.TestCase):
         self.assertEqual(self.leer()["linea_integrada"], "b" * 40)
         self.assertNotIn("retenido", self.leer())
 
-    def test_retener_pasa_por_transicionar(self):
+    def test_retener_pasa_por_proyectar(self):
         from worktree import integrable as integrable  # módulo nuevo: se importa aquí para que la base falle aquí
         with self.assertRaisesRegex(ValueError, "falta una entrega con commit"):
             integrable.retener(self.root, PID, "motivo")
@@ -91,7 +91,7 @@ class MotorRetenerTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "el recibo está en «closed»"):
             integrable.retener(self.root, PID, "motivo")
         self.recibo()
-        with patch.object(integrable, "transicionar", side_effect=transicion.transicionar) as escribir:
+        with patch.object(integrable, "proyectar_recibo", side_effect=tienda.proyectar_recibo) as escribir:
             integrable.retener(self.root, PID, "motivo")
         escribir.assert_called_once_with(self.root, PID, None, retenido="motivo")
         self.assertEqual(self.leer()["retenido"], "motivo")

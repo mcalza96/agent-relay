@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import messaging.mailbox as inbox  # noqa: E402
-from worktree import open_pr as abrir_pr; from worktree import lines as lineas; from worktree import state as nucleo; from worktree import register as registro; from worktree import transition as transicion  # noqa: E402
+from worktree import open_pr as abrir_pr; from worktree import lines as lineas; from worktree import state as nucleo; from worktree import register as registro; from messaging import store as tienda  # noqa: E402
 
 SCRIPTS = Path(__file__).resolve().parents[3]
 SHA = "a" * 40
@@ -59,7 +59,7 @@ class MotorAvanzarTest(unittest.TestCase):
 
     def _integrar_doble(self):
         def integra(root, rid, db):
-            transicion.transicionar(root, rid, linea_integrada="b" * 40)
+            tienda.proyectar_recibo(root, rid, linea_integrada="b" * 40)
         return patch.object(lineas, "integrate", side_effect=integra)
 
     def test_entregado_se_integra_solo(self):
@@ -145,7 +145,7 @@ class MotorAvanzarTest(unittest.TestCase):
             self.assertFalse(self.motor.avanzar(self.root))
         integra.assert_not_called()
 
-    def test_transicionar_despierta_al_motor(self):
+    def test_proyectar_despierta_al_motor(self):
         self._recibo(status="delivered")
         fuera = []
 
@@ -155,7 +155,7 @@ class MotorAvanzarTest(unittest.TestCase):
             raise RuntimeError("el aviso falla")
 
         self.despierta.side_effect = despierta
-        transicion.transicionar(self.root, PID, "delivered", pr=5)
+        tienda.proyectar_recibo(self.root, PID, "delivered", pr=5)
         self.assertEqual(fuera, [self.root])
         self.assertEqual(self.despierta.call_count, 1)
         self.assertEqual(self._leer()["pr"], 5)
@@ -164,12 +164,12 @@ class MotorAvanzarTest(unittest.TestCase):
         self.p_despierta.stop()
         self._recibo()
         with patch("worktree.engine.proyectos.suelto") as suelto:
-            transicion.transicionar(self.root, PID, "delivered", pr=1)
+            tienda.proyectar_recibo(self.root, PID, "delivered", pr=1)
             suelto.assert_not_called()
             self.motor.despertar(self.root)
             suelto.assert_not_called()
             self._enciende()
-            transicion.transicionar(self.root, PID, "delivered", pr=2)
+            tienda.proyectar_recibo(self.root, PID, "delivered", pr=2)
             suelto.assert_called_once_with("motor", self.root)
             suelto.reset_mock()
             self.motor.despertar(self.root)  # sin proyecto: lo resuelve por los recibos

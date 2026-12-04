@@ -49,9 +49,10 @@ from messaging.identity import (  # noqa: E402
 from messaging.launch_queue import (  # noqa: E402
     pending, age_hours, _infer_expected, write_request, devs_procesados,
     status_recibo, pedido_abierto, _review_pending, read_dev_prompt, lanzar)
-# RUST-21B: el único escritor de la cola se reexporta aquí para que `board/`
-# no abra una arista nueva de capa (la de mailbox → transition ya existe).
-from worktree.transition import (  # noqa: E402
+# RUST-25: the queue primitives live in `messaging.store`; `inbox`
+# only re-exports them so `board/` opens no new layer edge (the edge
+# already existed for the retired `worktree.transition` module).
+from messaging.store import (  # noqa: E402
     abrir_estado, crear_dir_estado, mover_estado, borrar_estado)
 from messaging.opportunities import (  # noqa: E402
     OPO_TERMINAL, _linea_activa, linea_activa, _lineas_abiertas, _pms_libres, _minutos,
@@ -71,7 +72,7 @@ from board.launchable import (_archivos_ticket, _deps_fila, _entregas_abiertas,
                        _lanzables_y_oportunidades_datos, _linea_ticket,
                        exigir_sesion_pm, lanzables)  # noqa: E402
 from worktree.freeze import exigir_descongelado  # noqa: E402
-from worktree.transition import launch_lock_unico as launch_lock  # noqa: E402,E501
+from messaging.store import launch_lock_unico as launch_lock  # noqa: E402,E501
 from worktree.lines import quieto_en_linea  # noqa: E402
 
 # M-2381: `inbox` es la fachada; los llamadores ajenos usan este puerto público

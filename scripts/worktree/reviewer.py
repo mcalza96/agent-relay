@@ -246,13 +246,13 @@ def _escribir_prompt(root: str, id_pedido: str, texto: str) -> str:
 
 def _encolar(root: str, id_pedido: str, data: dict) -> str | None:
     """Escritura única de la cola: un pedido por id, sin sobrescribir el anterior."""
-    from worktree.transition import escribir_estado, transicionar
+    from messaging.store import escribir_estado, proyectar_recibo
 
     path = os.path.join(qdir_of(root), id_pedido + ".json")
     if os.path.exists(path):
         return None  # un veredicto por (pedido, sha, tipo)
     escribir_estado(path, data)
-    transicionar(root, id_pedido, "encolado", **{k: v for k, v in data.items() if k != "id"})
+    proyectar_recibo(root, id_pedido, "encolado", **{k: v for k, v in data.items() if k != "id"})
     return id_pedido
 
 

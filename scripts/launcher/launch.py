@@ -42,8 +42,8 @@ import wakeup.wake_loop as wake_nucleo  # noqa: E402
 import launcher.deadline_tick as tick_plazo  # noqa: E402
 from launcher import reservas  # noqa: E402  (LANZADOR-SIN-INCIERTO: política de reservas)
 from launcher.deadline_tick import _json_acotado  # noqa: E402,F401  (lo usa el adapter vía núcleo)
-from worktree.transition import (transicionar, escribir_estado, abrir_estado,  # noqa: E402
-                                 crear_dir_estado, mover_estado, borrar_estado)  # RUST-21B: único escritor
+from messaging.store import (proyectar_recibo, escribir_estado, abrir_estado,  # noqa: E402
+                                 crear_dir_estado, mover_estado, borrar_estado)  # RUST-25: único escritor
 from worktree import open_pr as abrir_pr  # noqa: E402  # RETRY-MISMA-PR: rama de la PR en el lanzamiento
 from worktree import state as nucleo; from worktree import delivery as entrega  # CORTE-CAPAS-ENTRADAS: primitivas antes en dev_worktree; ídem: prepare
 from worktree import reviewer  # REVISOR-UNA-VUELTA: worktree de solo lectura en el head exacto
@@ -221,7 +221,7 @@ def _record_session(root: str, entry: dict, sid: str) -> str:
     # UNA-PR-POR-PEDIDO-RETRY: el retry nace aquí sin `encolado`; sin los campos,
     # `rama_de_pr` no lo ve vivo tras el `superseded` y abre PR nueva. `id` va aparte.
     campos = {k: entry[k] for k in CAMPOS_REGISTRO if k in entry and k != "id"}
-    transicionar(root, entry["id"], "lanzado", **campos)  # tomar el pedido
+    proyectar_recibo(root, entry["id"], "lanzado", **campos)  # tomar el pedido
     return sid
 
 
@@ -323,7 +323,7 @@ def try_launch_one(root: str, binario: str | None = None, runner=None, db_path: 
             escribir_estado(entry["_path"], entry)
             mover_estado(entry["_path"], claimed, atomico=False)
             entry["_path"] = claimed
-    for pedido, cambio in cambios: transicionar(root, pedido["id"], cambio)
+    for pedido, cambio in cambios: proyectar_recibo(root, pedido["id"], cambio)
     if entry is None: return None
     _reap_failed(root, db_path)
     sid = _launch_entry(root, entry, binario, runner, db_path)
@@ -607,7 +607,7 @@ def _reap_failed(root: str, db_path: str | None = None) -> None:
                           "_is_session_failed", None)
         err = fallida(sid, db_path) if fallida is not None else None
         if err:
-            try: transicionar(root, e["id"], "sin_entrega")
+            try: proyectar_recibo(root, e["id"], "sin_entrega")
             except (ValueError, KeyError): pass  # ya entregó o no tiene recibo
             ruteo.enviar(root, "resultado", "lanzador", f"[bloqueo] {e.get('ticket')} dev {sid} murió sin reportar: {err}", pm=e.get("pm"), ticket=e.get("ticket"))
             seen.add(sid)
