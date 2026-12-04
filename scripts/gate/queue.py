@@ -532,7 +532,9 @@ def _correr_hijo(gestion: str, pedido: dict) -> tuple:
     # sys.path y no encuentra `core` (incidente 2026-12-01 tras la #977).
     script = str(Path(ruta) / _paths.ruta_vieja("relay").relative_to(_paths.REPO)) if ruta else str(_paths.ruta_vieja("relay"))
     base = os.path.join(_sesiones(gestion), "gate-logs"); os.makedirs(base, exist_ok=True)
-    log = os.path.join(base, f"{(pedido.get('sha') or 'sin-sha')[:12]}-{datetime.fromtimestamp(pedido.get('inicio_ts') or time.time()).strftime('%Y%m%d%H%M%S')}.log")
+    # GATE-STDERR-HIJO: el reintento corre el mismo pedido lógico: el .log se nombra
+    # por la raíz de la cadena (reencolado_de o id) y el 2.o stderr se anexa, sin duplicar.
+    log = os.path.join(base, f"{(pedido.get('sha') or 'sin-sha')[:12]}-{pedido.get('reencolado_de') or pedido.get('id')}.log")
     with usar, open(log, "a", encoding="utf-8") as err:  # stderr directo al log; la instantánea no se poda mientras corre el hijo
         proc = subprocess.Popen([sys.executable, script, "gate_cola", "ejecutar", gestion, pedido["id"]],
                                 start_new_session=True, cwd=gestion, stderr=err)  # sesión matable sin tocar el drenador; cwd neutro, no el del dev
