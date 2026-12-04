@@ -158,6 +158,11 @@ def linea(fila: dict, ahora=None) -> str:
 # La cadencia la impone la marca con `kick_intervalo_s` (sin número nuevo);
 # esta capa solo decide si toca y anuncia el episodio parado. `revisar_alarma`
 # hace la dedup por episodio y emite el `[al-dueño]` cuando toca.
+# AVISOS-SIN-RUIDO: `sweep.sweep` registra aquí su `check_y_archivar` al cargarse
+# (inyección inversa: messaging no puede importar sweep, capa superior). Así el
+# evento y el barrido comparten la única vía de check sin arista nueva.
+
+_CHECK = None
 
 
 def marca_check(root: str) -> str:
@@ -223,7 +228,7 @@ def reloj(root: str, repo: str | None = None, *, checar=None, ahora=None) -> lis
         proyectos.suelto("skill_al_dia", root)
     except Exception:
         pass
-    return (checar or hacer_check)(repo, root)
+    return (checar or _CHECK or hacer_check)(repo, root)
 
 
 def _marca_alarma(cl: str, desde: float) -> str:
