@@ -919,7 +919,7 @@ def _firmado(root: str, pr, lector=None) -> bool:
                and f.get("por") in ("po", "tecnica") for f in filas)
 
 
-def estado(root: str, pedido, *, recibo=None, puerto=None, pedidos=None,
+def estado_recibo(root: str, pedido, *, recibo=None, puerto=None, pedidos=None,
            db_path=None, desconocidos=None, lector=None) -> str:
     """Uno de `ESTADOS`. El recibo manda; sin memo rige el camino de hoy (puente)."""
     from worktree import state as nucleo  # perezoso: el núcleo no importa este módulo al cargar

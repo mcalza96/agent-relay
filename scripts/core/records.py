@@ -851,7 +851,7 @@ def estado_pedido(entry: dict, root: str, db_path: str | None = None, puerto=Non
         return lector.estados[clave]
     recibo = os.path.join(root, LANZAR_DIR, pid + ".delivery") if pid else ""
     sin_observacion = []
-    maquina = motor.estado(root, entry, recibo=recibo, puerto=puerto,
+    maquina = motor.estado_recibo(root, entry, recibo=recibo, puerto=puerto,
                            pedidos=pedidos, db_path=db_path,
                            desconocidos=sin_observacion, lector=lector)
     vida = ("desconocido" if sin_observacion
@@ -1022,7 +1022,7 @@ def pedidos_vivos_por_linea(root: str, *, predicado=None, lector=None) -> dict[s
         nombre = entry.get("linea")
         if not nombre:
             continue
-        maquina = motor.estado(root, entry, lector=lector)
+        maquina = motor.estado_recibo(root, entry, lector=lector)
         if maquina in motor.TERMINALES:
             continue
         if maquina in motor.CON_RECIBO or decide(entry):

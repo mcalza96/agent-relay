@@ -150,9 +150,9 @@ class MotorReciboUnicoTest(unittest.TestCase):
         tienda.proyectar_recibo(str(self.root), pid, "bloqueado")
         cola = self.root / ".lanzar" / (pid + ".json")
         cola.write_text(json.dumps({"id": pid, "ticket": "T-1", "status": "encolado"}))
-        self.assertEqual(estado.estado(str(self.root), self.entrada(pid)), "bloqueado")
+        self.assertEqual(estado.estado_recibo(str(self.root), self.entrada(pid)), "bloqueado")
         cola.unlink()
-        self.assertEqual(estado.estado(str(self.root), self.entrada(pid)), "bloqueado")
+        self.assertEqual(estado.estado_recibo(str(self.root), self.entrada(pid)), "bloqueado")
 
 if __name__ == "__main__":
     unittest.main()

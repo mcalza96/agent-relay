@@ -321,7 +321,7 @@ def _superseder_entregas_anteriores(root: str, entry: dict, request_id: str) -> 
         if data.get("status") in FINAL:
             continue
         from messaging import store as _estado  # un dev vivo se detiene como `descartar --detener`
-        if _estado.vivo(_estado.estado(root, prev)):
+        if _estado.vivo(_estado.estado_recibo(root, prev)):
             from worktree import close as _cierre
             _cierre._detener(root, prev)
         proyectar_recibo(root, pid, "superseded", superseded_by=request_id)

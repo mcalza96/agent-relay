@@ -693,7 +693,7 @@ def _evaluar_con_indice(gestion: str, indice, lector=None):
             continue
         # El motor decide: terminales y con PR (PR-SIN-LINEA-ABIERTA-YA-NO-FRENA)
         # no bloquean; el resto de pedidos abiertos sí.
-        maquina = motor.estado(root, entry, lector=memo)
+        maquina = motor.estado_recibo(root, entry, lector=memo)
         if maquina in motor.TERMINALES | motor.CON_PR or not motor.abierto(maquina):
             continue
         otro = entry.get("ticket")

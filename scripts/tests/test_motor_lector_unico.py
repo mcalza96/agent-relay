@@ -182,13 +182,13 @@ class MotorLectorUnicoTest(unittest.TestCase):
         for nombre, esperado in ESTADOS_ESPERADOS.items():
             with self.subTest(estado=esperado):
                 self.assertEqual(
-                    motor.estado(self.g["root"], self.g["ids"][nombre],
+                    motor.estado_recibo(self.g["root"], self.g["ids"][nombre],
                                  puerto=self.g["puerto"]), esperado)
 
     def test_los_cinco_lectores_preguntan_al_unico(self):
         root, gestion = self.g["root"], self.g["gestion"]
         entrada = next(e for e in self.g["entradas"] if e["ticket"] == "T-LANZADO")
-        with mock.patch.object(motor, "estado", return_value="lanzado"):
+        with mock.patch.object(motor, "estado_recibo", return_value="lanzado"):
             self.assertEqual(inbox.pedido_abierto(root, "T-LANZADO"), IDS[2])
             self.assertEqual(wake_nucleo.estado_pedido(entrada, root), "vivo")
             self.assertEqual(status.estado_derivado("T-LANZADO", gestion), "in progress")
@@ -198,7 +198,7 @@ class MotorLectorUnicoTest(unittest.TestCase):
             # Con pedido vivo la fila deriva `in progress` y sale de lanzables.
             self.assertNotIn("T-LANZADO", dict((f["ticket"], f["motivo"]) for f in
                                                lanzables.lanzables(gestion)))
-        with mock.patch.object(motor, "estado", return_value="cerrado"):
+        with mock.patch.object(motor, "estado_recibo", return_value="cerrado"):
             self.assertIsNone(inbox.pedido_abierto(root, "T-LANZADO"))
             self.assertEqual(wake_nucleo.estado_pedido(entrada, root), "terminal")
             self.assertEqual(status.estado_derivado("T-LANZADO", gestion), "pending")

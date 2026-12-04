@@ -26,7 +26,7 @@ class MemoTerminalesTest(unittest.TestCase):
         """Dobla la máquina del motor; devuelve el mock que cuenta los cálculos."""
         from messaging import store as motor
         self.enterContext(mock.patch.object(motor, "vivo", return_value=vida == "vivo"))
-        return mock.patch.object(motor, "estado", return_value="x")
+        return mock.patch.object(motor, "estado_recibo", return_value="x")
 
     def test_terminal_no_se_recalcula_hasta_que_cambia_un_archivo(self):
         records.MEMO_TERMINALES = {}

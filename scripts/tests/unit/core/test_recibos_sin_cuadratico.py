@@ -94,16 +94,16 @@ class IndiceBaratoTest(Base):
     def test_recibo_reescrito_en_su_lugar_se_ve_en_la_segunda_llamada(self):
         self.recibo("p-uno", "lanzado")  # escritura en su lugar, sin os.replace
         entrada = {"id": "p-uno", "ticket": "T"}
-        self.assertEqual(motor.estado(str(self.root), entrada), "lanzado")
+        self.assertEqual(motor.estado_recibo(str(self.root), entrada), "lanzado")
         self.recibo("p-uno", "delivered")  # cambia el mtime del recibo vivo
-        self.assertEqual(motor.estado(str(self.root), entrada), "entregado")
+        self.assertEqual(motor.estado_recibo(str(self.root), entrada), "entregado")
 
     def test_recibo_reescrito_con_replace_se_ve_en_la_segunda_llamada(self):
         self.recibo("p-dos", "lanzado", reemplazar=True)
         entrada = {"id": "p-dos", "ticket": "T"}
-        self.assertEqual(motor.estado(str(self.root), entrada), "lanzado")
+        self.assertEqual(motor.estado_recibo(str(self.root), entrada), "lanzado")
         self.recibo("p-dos", "delivered", reemplazar=True)
-        self.assertEqual(motor.estado(str(self.root), entrada), "entregado")
+        self.assertEqual(motor.estado_recibo(str(self.root), entrada), "entregado")
 
     def test_recibo_que_pasa_al_archivo_cambia_la_firma(self):
         ruta = self.recibo("p-tres", "lanzado")

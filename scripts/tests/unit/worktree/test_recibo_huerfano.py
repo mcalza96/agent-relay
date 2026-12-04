@@ -103,7 +103,7 @@ class ReciboHuerfanoTest(unittest.TestCase):
         self.assertEqual(viejo["motivo"], f"recibo huérfano: pedido {NUEVO}")
         self.assertEqual(self._leer(NUEVO)["status"], "encolado")
         self.assertTrue(os.path.exists(self._ruta(VIEJO)))  # nada se borra de disco
-        self.assertEqual(estado.estado(self.root, {"id": VIEJO}), "superseded")
+        self.assertEqual(estado.estado_recibo(self.root, {"id": VIEJO}), "superseded")
 
     def test_con_commit_no_se_toca(self):
         datos = self._leer(VIEJO)

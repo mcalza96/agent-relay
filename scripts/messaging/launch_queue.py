@@ -155,13 +155,13 @@ def pedido_abierto(root: str, ticket: str, *, retry: bool = False,
                 continue
             if datos.get("ticket") == ticket:
                 pid = datos.get("id") or os.path.basename(p).split(".json")[0]
-                if motor.abierto(motor.estado(root, datos), retry=retry):
+                if motor.abierto(motor.estado_recibo(root, datos), retry=retry):
                     return pid
     for e in registros if registros is not None else core_records.launch_records(root):
         if e.get("ticket") != ticket:
             continue
         pid = e.get("id")
-        if motor.abierto(motor.estado(root, e), retry=retry):
+        if motor.abierto(motor.estado_recibo(root, e), retry=retry):
             return pid
     return None
 

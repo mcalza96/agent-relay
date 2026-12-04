@@ -73,7 +73,7 @@ class RetryBloqueadoTest(unittest.TestCase):
         self.assertEqual(self.encolados(), [f"{nuevo}.json"])
         self.assertEqual((self.recibo()["status"], self.recibo().get("superseded_by")),
                          ("superseded", nuevo))
-        self.assertEqual(dw_estado.estado(str(self.root), {"id": BLOQ}), "superseded")
+        self.assertEqual(dw_estado.estado_recibo(str(self.root), {"id": BLOQ}), "superseded")
 
     def test_sin_retry_sigue_rechazando_y_no_toca_el_recibo(self):
         self.bloqueado()
