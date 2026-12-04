@@ -19,6 +19,14 @@ import unittest
 
 RAPIDO = os.environ.get("SCRUM_GATE_RAPIDO") == "1"
 
+# Plazo para que un proceso hijo real (python, CLI falso) arranque y deje su
+# señal. Es el tope de una espera por evento: una corrida sana vuelve apenas
+# llega la señal, así que el tope solo pesa cuando el test ya va a fallar.
+# Con la suite en paralelo y la máquina cargada (load 50-75 en 10 núcleos,
+# 2026-12-04), arrancar Python tardó más de 2-3 s y tumbó gates sin relación
+# con el diff (G-2715, G-2723, G-2724). No bajarlo a unos pocos segundos.
+PLAZO_ARRANQUE_HIJO = 30
+
 _saltar = unittest.skipIf(RAPIDO, "gate rápido: test de integración (usa git, node o CLI reales)")
 
 

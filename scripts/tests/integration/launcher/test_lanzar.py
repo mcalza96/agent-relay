@@ -9,7 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
-from integracion import salta_en_rapido
+from integracion import PLAZO_ARRANQUE_HIJO, salta_en_rapido
 from pathlib import Path
 from unittest import mock
 
@@ -420,8 +420,8 @@ class LanzarTest(unittest.TestCase):
                 self.root, binario=str(binary))))
             worker.start()
             try:
-                self.assertTrue(recorded.wait(3), "el ID debe registrarse mientras el proceso sigue vivo")
-                worker.join(5)  # vuelve sin esperar al CLI: el turno queda suelto
+                self.assertTrue(recorded.wait(PLAZO_ARRANQUE_HIJO), "el ID debe registrarse mientras el proceso sigue vivo")
+                worker.join(PLAZO_ARRANQUE_HIJO)  # vuelve sin esperar al CLI: el turno queda suelto
                 self.assertFalse(worker.is_alive(), "el turno debe soltarse al sessionID")
                 self.assertEqual(results, ["ses_stream"])
                 self.assertEqual(inbox.launch_records(self.root)[0]["session"], "ses_stream")
