@@ -303,27 +303,27 @@ def _clave(test) -> str:
 
 
 def fallan_en_base(project: str, base: str, tests: list) -> set | None:
-    """Corre `tests` juntos sobre `base` y devuelve los que fallan ahí (nombres normalizados).
+    """Rojos que también fallan sobre `base`, para cualquier fase del gate.
 
-    Una sola corrida acotada con la plantilla `rojo` (nunca la suite). None si
-    no hay comando, no hay resultados o el runner falló de forma rara.
+    GATE-BASE-CARGO: la fila completa une todos los JUnit (cargo igual que
+    Python); reusa la fila del árbol o corre el gate una vez. None sin fila.
     """
-    seleccion = sorted({re.sub(r"\s*\(.*\)\s*$", "", _nombre(t)) for t in tests or [] if str(t).strip()})
-    if not seleccion:
+    if not [t for t in tests or [] if str(t).strip()]:
         return None
     try:
-        plantilla = _contrato.rojo(project)
-        if not plantilla or "{tests}" not in plantilla:
+        arbol = git(project, "rev-parse", f"{_commit(project, base)}^{{tree}}")
+        filas = [f for f in _filas_gate(project) if f.get("tree") == arbol
+                 and f.get("modo") == "completa" and isinstance(f.get("fallos"), list)]
+        if not filas:
+            try:
+                gate(project, _commit(project, base), etapa=_ETAPA_MERGEAR, gate_base=base)
+            except ValueError:
+                pass
+            filas = [f for f in _filas_gate(project) if f.get("tree") == arbol
+                     and f.get("modo") == "completa" and isinstance(f.get("fallos"), list)]
+        if not filas:
             return None
-        comando = plantilla.replace(
-            "{tests}", " ".join(shlex.quote(t) for t in selectores(project, seleccion)))
-        codigo, _salida, politica = _tres(_correr_en_temporal(
-            project, _commit(project, base), comando,
-            despues=lambda temporal: _resumen_junit(project, temporal)))
-        resumen = politica[0] if politica else None
-        if resumen is None or not resumen.get("tests") or codigo not in (0, 1):
-            return None
-        return {_clave(n) for n in resumen.get("nombres") or []}
+        return {_clave(n) for f in filas for n in f["fallos"]}
     except Exception:
         return None
 
