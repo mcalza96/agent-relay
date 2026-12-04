@@ -164,5 +164,51 @@ class BinarioUnaVezTest(unittest.TestCase):
                              [sys.executable, str(paquete / "binario_relay.py")])
 
 
+class BinarioFrescoTest(unittest.TestCase):
+    """BINARIO-FRESCO criterio 1: un binario viejo se reconstruye, no se reutiliza.
+
+    Dobles en memoria, sin cargo real: el build falso deja un binario fresco en
+    la caché y `asegurar` lo copia al árbol. Sin el fix, `asegurar` devuelve el
+    viejo por existir y nunca compila (falla); con él, recompila (pasa). El
+    criterio 2 (fresco gana, R4 intacto) lo cubre
+    `test_con_binario_presente_no_hace_es_mas_alla_de_is_file`.
+    """
+
+    def test_viejo_se_reconstruye(self):
+        with tempfile.TemporaryDirectory(prefix="binario-fresco-") as temporal:
+            raiz = Path(temporal)
+            viejo = raiz / "relay"
+            viejo.write_bytes(b"relay viejo")
+            antes = min(f.stat().st_mtime
+                        for f in (helper.REPO / "crates").rglob("*")
+                        if f.is_file()) - 1
+            os.utime(viejo, (antes, antes))
+            destino = raiz / "cache"
+
+            def falso_cargo(*args, **kwargs):
+                salida = destino / "debug" / "relay"
+                salida.parent.mkdir(parents=True, exist_ok=True)
+                salida.write_bytes(b"relay fresco")
+
+            with mock.patch.object(helper, "BINARIO", viejo), \
+                 mock.patch.object(helper.build_cache, "entorno",
+                                   return_value={helper.build_cache.ENV: str(destino)}), \
+                 mock.patch.object(helper.subprocess, "run",
+                                   side_effect=falso_cargo) as cargo:
+                self.assertEqual(helper.asegurar_binario(), viejo)
+            cargo.assert_called_once()
+            self.assertEqual(viejo.read_bytes(), b"relay fresco")
+
+    def test_fresco_no_recompila(self):
+        with tempfile.TemporaryDirectory(prefix="binario-fresco-") as temporal:
+            fresco = Path(temporal) / "relay"
+            fresco.write_bytes(b"relay fresco")
+            with mock.patch.object(helper, "BINARIO", fresco), \
+                 mock.patch.object(helper.subprocess, "run",
+                                   side_effect=AssertionError("cargo")) as cargo:
+                self.assertEqual(helper.asegurar_binario(), fresco)
+            cargo.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

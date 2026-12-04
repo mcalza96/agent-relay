@@ -1,20 +1,11 @@
 #!/usr/bin/env python3
 """Binario del puente: compilación explícita UNA vez por árbol, verificación aparte.
 
-RUST-22 R3 puso `asegurar_binario()` en el import de `scripts/tests/__init__.py`,
-y los 4 workers del `python_parallel` importan el paquete en su bootstrap:
-4 `cargo build` a la vez sobre el mismo `target/`. Aquí se separan las dos
-operaciones (GATE-CPU-DOBLE):
-
-- `verificar_binario()` es lo único que hace el import: `is_file`, sin cargo.
-- `asegurar_binario()` es el paso explícito del gate, ANTES de repartir workers.
-  Es idempotente por árbol: si el binario ya está, no hace nada; si falta,
-  compila en la caché compartida y copia al `target/` de este árbol bajo un
-  candado de archivo. `CARGO_TARGET_DIR` compartido lo decide `build_cache`.
-
-Se puede invocar como script (`python3 scripts/tests/binario_relay.py`) desde
-el adapter del gate: no importa el paquete `tests`, cuyo `__init__` reclama el
-turno de la suite.
+`asegurar_binario()` es el paso explícito del gate, ANTES de repartir workers:
+si el binario falta o es más viejo que `crates/`, compila y lo deja fresco; si
+ya está fresco, no hace nada (BINARIO-FRESCO: un `target/` viejo ya no gana por
+existir). `verificar_binario()` es lo único que hace el import: `is_file`, sin
+cargo. Se invoca como script desde el adapter del gate.
 """
 import fcntl
 import os
@@ -24,8 +15,6 @@ import sys
 from pathlib import Path
 
 if __package__ in (None, ""):
-    # Paso explícito del gate: `__file__` está bajo scripts/tests/, el paquete
-    # `core` vive un nivel arriba y Python no lo pone en sys.path como script.
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from core import build_cache
@@ -42,16 +31,26 @@ def verificar_binario() -> Path:
     return BINARIO
 
 
+def _fresco(ruta: Path) -> bool:
+    """El build de `ruta` sigue vigente: más nuevo que todo `crates/`."""
+    try:
+        mtime = ruta.stat().st_mtime
+        return all(f.stat().st_mtime <= mtime
+                   for f in (REPO / "crates").rglob("*") if f.is_file())
+    except OSError:
+        return True
+
+
 def asegurar_binario() -> Path:
-    """Deja `BINARIO` listo para este árbol; compila solo si no está."""
-    if BINARIO.is_file():
+    """Deja `BINARIO` listo para este árbol; compila si falta o está viejo."""
+    if BINARIO.is_file() and _fresco(BINARIO):
         return BINARIO
     entorno = build_cache.entorno(REPO)
     compartido = Path(entorno[build_cache.ENV])
     compartido.mkdir(parents=True, exist_ok=True)
     with open(compartido / ".relay-arbol.lock", "w") as candado:
-        fcntl.flock(candado, fcntl.LOCK_EX)  # un solo árbol compila/copia a la vez
-        if BINARIO.is_file():
+        fcntl.flock(candado, fcntl.LOCK_EX)
+        if BINARIO.is_file() and _fresco(BINARIO):
             return BINARIO
         subprocess.run(["cargo", "build", "-p", "relay-cli"], cwd=REPO,
                        env={**os.environ, **entorno},
