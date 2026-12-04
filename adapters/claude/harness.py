@@ -384,8 +384,7 @@ class Claude(puerto.Harness):
             raise puerto.SesionMuerta(f"sesion muerta {sid!r}")
         return path
 
-    def _registrados(self) -> dict:
-        """{sid: buzon} registrados para este harness."""
+    def _registrados(self) -> dict:  # {sid: buzon} registrados para este harness
         out = {}
         for buzon, entry in self._ctx["registro"].registry(self._root).items():
             if not isinstance(entry, dict) or entry.get("harness", "opencode") != "claude":
@@ -430,13 +429,14 @@ class Claude(puerto.Harness):
 
     def estado(self, sid: str) -> dict:
         puerto.exigir(self._capacidades, puerto.BASICA, "estado")
-        if sid not in self._registrados():
+        path, pm = self._transcript(sid), sid in self._registrados()
+        if path is None and not pm:  # un dev no se registra: basta su transcript (DEV-CLAUDE-SID)
             raise KeyError(f"sesion desconocida {sid!r}")
-        path = self._transcript(sid)
         if path is None:
             return {"estado": "muerta", "desde": ""}
-        desde = _iso(os.path.getmtime(path)) if os.path.exists(path) else ""
-        out = {"estado": "ocupada" if self._ocupada(sid) else "inactiva", "desde": desde}
+        ocupada = self._ocupada(sid) if pm else next((a.get("status") or a.get("state") for a in self._agentes()
+                                                      if a.get("sessionId") == sid), None) not in (None, "idle", "done", "stopped")
+        out = {"estado": "ocupada" if ocupada else "inactiva", "desde": _iso(os.path.getmtime(path)) if os.path.exists(path) else ""}
         return out if not _wake()._es_de_app(sid, path) else {**out, "despertable": False}
 
     def enviar(self, sid: str, texto: str) -> bool:

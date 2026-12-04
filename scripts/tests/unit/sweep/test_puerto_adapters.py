@@ -324,6 +324,18 @@ class ClaudePuertoTest(unittest.TestCase):
         self.assertEqual(self.h.lanzar(pedido), "ses-dev")
         self.assertEqual(self.observados, ["ses-dev"])
 
+    def test_estado_de_un_dev_sale_de_claude_agents(self):
+        # DEV-CLAUDE-SID: el dev no está en el registro de PMs; descartar/cerrar exigen su estado.
+        dev = "99999999-2222-3333-4444-555555555555"
+        with open(os.path.join(self.proj, dev + ".jsonl"), "w", encoding="utf-8") as f:
+            f.write("{}\n")
+        self.agentes = [{"id": "dd99", "sessionId": dev, "kind": "background", "status": "busy"}]
+        self.assertEqual(self.h.estado(dev)["estado"], "ocupada")
+        self.agentes = []  # detenido: ya no aparece en `claude agents`
+        self.assertEqual(self.h.estado(dev)["estado"], "inactiva")
+        with self.assertRaises(KeyError):
+            self.h.estado("sin-transcript")
+
     def test_lanzar_resuelve_el_id_corto_del_cli(self):
         # DEV-CLAUDE-SID: `claude --bg` imprime `claude logs <id corto>`, no JSON.
         self.agentes = [{"id": self.ID_CORTO, "sessionId": self.SID, "kind": "background"}]
