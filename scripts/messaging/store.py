@@ -448,10 +448,8 @@ def mostrar_recibo(root: str, pid: str) -> dict | None:
         return None
     try:
         datos = rust_puente.llamar("request show", {"id": pid, "inbox": str(root)})
-    except RuntimeError:  # a tree without binary (estado-sin-retroceso) reads the file
-        if rust_puente._binario() is not None:
-            raise
-        datos = _leer_delivery(root, pid)
+    except RuntimeError:  # no binary, or an installed one older than `request show`
+        datos = _leer_delivery(root, pid)  # same answer: the file wins in the bridge too
     return datos if isinstance(datos, dict) else None
 
 
