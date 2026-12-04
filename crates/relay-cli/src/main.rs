@@ -13,6 +13,8 @@ use clap::{Arg, ArgAction, Command};
 #[path = "cmd/config.rs"]
 mod config;
 mod enrutador;
+#[path = "cmd/gate.rs"]
+mod gate;
 #[path = "cmd/inbox.rs"]
 mod inbox;
 #[path = "cmd/log.rs"]
@@ -136,6 +138,13 @@ fn main() {
                     eprintln!("usage: relay request <transition|show> ...");
                     std::process::exit(2);
                 }
+            }
+        }
+        // RUST-41: `gate --payload-json` enables bridge mode (same signature).
+        "gate" => {
+            let args = remaining(&matches, subcommand);
+            if args.iter().any(|a| a == "--payload-json") {
+                std::process::exit(gate::ejecutar(&args));
             }
         }
         // RUST-12: `config show` is native; the rest of `config` stays in

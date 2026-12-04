@@ -17,8 +17,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from gate import runner as dw_gate  # noqa: E402
-from gate import failures as fallos  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 # Corresponde al extracto literal del log de la PR 364 (2164/18/9, skipped=1).
 JUNIT_PR364 = ('<?xml version="1.0"?><testsuite tests="2164" failures="18" errors="9" '
@@ -43,6 +45,8 @@ SALIDA_ANIDADA = ("Ran 2164 tests in 277.855s\n\nOK (skipped=1)\n"
                   "Ran 1 test in 0.001s\n\nOK\n")
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class GateOkConFallosTest(unittest.TestCase):
     def setUp(self):
         temporal = tempfile.TemporaryDirectory()
@@ -64,7 +68,7 @@ class GateOkConFallosTest(unittest.TestCase):
 
     def politica(self, xml):
         (self.scratch / "reports" / "junit.xml").write_text(xml, encoding="utf-8")
-        return fallos._leer_junit(str(self.scratch), "reports/junit.xml", str(self.proyecto))
+        return frontera._leer_junit(str(self.scratch), "reports/junit.xml", str(self.proyecto))
 
     def _git(self, proyecto, *args):
         a = list(args)
@@ -134,11 +138,11 @@ class GateOkConFallosTest(unittest.TestCase):
 
     def test_conteo_toma_la_principal_del_log_de_la_pr364(self):
         resumen, _ = self.politica(JUNIT_PR364)
-        self.assertEqual(fallos.conteo(resumen), CONTEO_PR364)
-        self.assertTrue(dw_gate._conteo_con_fallos(fallos.conteo(resumen)))
+        self.assertEqual(frontera.conteo(resumen), CONTEO_PR364)
+        self.assertTrue(dw_gate._conteo_con_fallos(frontera.conteo(resumen)))
         verde, _ = self.politica(JUNIT_ANIDADA)
-        self.assertEqual(fallos.conteo(verde), CONTEO_VERDE)
-        self.assertFalse(dw_gate._conteo_con_fallos(fallos.conteo(verde)))
+        self.assertEqual(frontera.conteo(verde), CONTEO_VERDE)
+        self.assertFalse(dw_gate._conteo_con_fallos(frontera.conteo(verde)))
 
 
 if __name__ == "__main__":

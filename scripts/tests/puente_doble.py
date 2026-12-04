@@ -1,15 +1,18 @@
-"""Doble común del puente Rust para tests unitarios (M-2918).
+"""Common double of the Rust bridge for unit tests.
 
-En los tests unitarios el puente no lanza el binario real: `llamar` se
-sustituye por esta proyección Python, que escribe el recibo en `_ruta` sin
-`subprocess` (el guardia `[protocolo-tests]` rechaza procesos reales en
-unitarios). Solo lo marcado `@integracion` usa el binario real; producción
-no pasa por aquí.
+In unit tests the bridge never spawns the real binary: `llamar` is
+replaced by this pure-Python projection, which writes the receipt at `_ruta`
+without `subprocess` (the `[protocolo-tests]` guard rejects real processes in
+unit tests). Only code marked `@integracion` uses the real binary; production
+never goes through here.
 
-Paridad con `relay request transition --payload-json` (RUST-22): el recibo
-es `datos` sin las claves `_`, con `id` y `status`, escrito atómico en
-`_ruta`. Sin binario utilizable falla igual que el puente real (RUST-22 R3):
-`transition` lo convierte en `ValueError`.
+Parity with `relay request transition --payload-json`: the receipt is
+`datos` without the `_` keys, plus `id` and `status`, written atomically to
+`_ruta`. Without a usable binary it fails like the real bridge
+(same message as `rust_puente`). This double carries NO business logic:
+`request transition` only persists the receipt, and the `inbox` ops only
+append mailbox rows. Anything that decides (gate verdicts, locks, JUnit
+parsing) runs in the real binary, never here.
 """
 from __future__ import annotations
 
@@ -28,7 +31,7 @@ def proyectar(subcomando: str, carga: dict, binario) -> dict:
     `release` presente (M-2918) o ausente da el mismo resultado.
     """
     if subcomando not in SUBCOMANDOS:
-        raise RuntimeError(f"{subcomando} no va por el doble unitario")
+        raise RuntimeError(f"{subcomando} has no unit double: mark the test @integracion")
     if binario is None:
         raise RuntimeError("sin binario relay: corre `cargo build --release` (RUST-00)")
     if subcomando == "inbox send":

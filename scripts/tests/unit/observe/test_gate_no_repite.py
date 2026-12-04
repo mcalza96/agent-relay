@@ -16,12 +16,14 @@ from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parents[2]
 SCRIPTS = HERE.parent
-from gate import failures as fallos  # noqa: E402
 from gate import runner as dw_gate  # noqa: E402
-from worktree import evidence as evidencia; from gate import rerun as dw_repite  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
+from worktree import evidence as evidencia  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
 import observe.pulse as pulso  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 TREE = "a" * 40
 OLD = "b" * 40
@@ -42,6 +44,8 @@ JUNIT_ECO = ('<?xml version="1.0"?><testsuite name="eco_falso" tests="2">'
              '<failure message="fallo"/></testcase>\n</testsuite>\n')
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class NoRepiteTest(unittest.TestCase):
     def setUp(self):
         temporal = tempfile.TemporaryDirectory()
@@ -81,7 +85,7 @@ class NoRepiteTest(unittest.TestCase):
         return fila
 
     def politica(self):
-        return fallos._leer_junit(str(self.scratch), "resultados.xml", str(self.proyecto))
+        return frontera._leer_junit(str(self.scratch), "resultados.xml", str(self.proyecto))
 
     def _git(self, project, *args):
         if args[:1] == ("rev-parse",):
@@ -175,7 +179,7 @@ class NoRepiteTest(unittest.TestCase):
                   "tipo": "registro", "observado": {"pr_head": HEAD}}
         with patch("worktree.pr_watch.pull_identity", return_value={"pr_head": ACTUAL}), \
              patch.object(dw_gate, "git", side_effect=self._git):
-            with self.assertRaises(dw_repite.HeadMovido):
+            with self.assertRaises(dw_gate.HeadMovido):
                 dw_gate.verificar_head(pedido, actual=ACTUAL)
         fila = self.filas()[-1]
         self.assertEqual((fila["resultado"], fila["etapa"]), ("reemplazado", "reemplazado"))

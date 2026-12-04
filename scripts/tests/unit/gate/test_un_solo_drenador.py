@@ -24,6 +24,8 @@ from unittest import mock
 import gate.queue as gate_cola  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 
 def _proyecto(base: Path):
@@ -57,6 +59,8 @@ class DrenadorBase(unittest.TestCase):
                                  etapa="entrega")
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class UnSoloDrenadorTest(DrenadorBase):
     def test_segundo_avanzar_sale_sin_reclamar_con_el_primero_drenando(self):
         """Rojo sin el fix: dos drenadores corren 4 suites a la vez."""

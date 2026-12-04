@@ -120,6 +120,8 @@ class EstructuraSalidaPorHiloTest(unittest.TestCase):
                          f"redirect_stdout global alrededor de _correr_en_temporal: {envueltos}")
 
 
+@lento('repo temporal + binario real: verde() evalua filas cruzadas de verdad')
+@integracion
 class VerdeCrucePreFixTest(unittest.TestCase):
     """R4: verde() no reutiliza una completa SIN `salida_por_hilo` que se cruza.
 

@@ -20,6 +20,7 @@ from gate import runner as dw_gate  # noqa: E402
 from worktree import register as dw_registro  # noqa: E402
 import cli.dev_worktree as dev_worktree  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
+import gate.boundary as frontera  # noqa: E402 (RUST-41 R6: cupo/carril por el binario; aquí se dobla el seam)
 import messaging.mailbox as inbox  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
 import worktree_fixture  # noqa: E402
@@ -56,9 +57,16 @@ class Base(unittest.TestCase):
         (self.root / ".lanzar" / "log").write_text(
             json.dumps(self.entry) + "\n", encoding="utf-8")
         self._receipt(preview=None)
-        for parche in (patch.object(gate_cola, "_despertar", lambda g: None),
+        for parche in (patch.object(gate_cola, "despertar", lambda g: None),
+                       patch.object(gate_cola, "_despertar", lambda g: None),
                        patch.object(gate_cola, "_correr_hijo",
-                                    side_effect=lambda g, p: gate_cola._ejecutar(p))):
+                                    side_effect=lambda g, p: gate_cola._ejecutar(p)),
+                       patch.object(frontera, "cupo_carril", return_value=1),
+                       patch.object(frontera, "reclamo_carril",
+                                    side_effect=lambda pedidos, conc, carril, clave=None: next(
+                                        iter(sorted((p for p in pedidos
+                                                     if p.get("estado") == "encolado"),
+                                                    key=clave or (lambda p: p.get("seq", 0)))), None))):
             parche.start()
             self.addCleanup(parche.stop)
 

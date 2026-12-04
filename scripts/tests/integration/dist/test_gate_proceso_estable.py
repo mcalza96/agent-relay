@@ -346,7 +346,7 @@ class FailOpenTest(unittest.TestCase):
              mock.patch.object(gate_cola, "_HEAD_SKILL_IMPORT", None), \
              mock.patch.object(install, "skill_dir",
                                return_value=Path(gest) / "no-git"), \
-             mock.patch.object(gate_cola.subprocess, "Popen") as popen:
+             mock.patch.object(gate_cola, "Popen") as popen:
             popen.return_value.pid = 4242
             popen.return_value.wait.return_value = 0
             gate_cola._correr_hijo(gest, {"id": "G-1"})

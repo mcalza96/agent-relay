@@ -16,11 +16,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 _AQUI = Path(__file__).resolve().parent
-from integracion import salta_en_rapido  # noqa: E402
+from integracion import integracion, salta_en_rapido  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
-import gate.locks as candados  # noqa: E402
-from core import receipt_contract as contrato; from gate import runner as dw_gate  # noqa: E402
+from core import receipt_contract as contrato; from core import rust_puente; from gate import runner as dw_gate  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 FIXTURA = _AQUI.parents[1] / "fixtures" / "eco_falso"
@@ -114,6 +113,8 @@ class RojoPorContratoTest(unittest.TestCase):
         self.assertEqual(self.filas[-1]["resultado"], "rojo")
 
 
+@integracion
+@lento('candado.escanear por el binario real, sin doble para ops gate')
 class ContratoUnicoTest(unittest.TestCase):
     def test_rojo_no_nombra_lenguaje(self):
         fuente = (_AQUI.parents[2] / "gate/red.py").read_text(encoding="utf-8")
@@ -125,7 +126,11 @@ class ContratoUnicoTest(unittest.TestCase):
                                                 encoding="utf-8")
             diff = ("diff --git a/FooTests.cs b/FooTests.cs\n"
                     "-        expect(f()).toBe(2)\n")
-            self.assertEqual(candados._borrados_en_diff(diff, "abc", tmp),
+            pruebas = contrato.pruebas_en_diff(diff, tmp)
+            hallados = rust_puente.llamar("gate", {"op": "candado.escanear", "diff": diff,
+                                                  "referencia": "abc", "pruebas": pruebas,
+                                                  "solo": "borrados"})["hallados"]
+            self.assertEqual([(h["referencia"], h["ruta"], h["linea"]) for h in hallados],
                              [("abc", "FooTests.cs", "expect(f()).toBe(2)")])
             self.assertTrue(contrato.es_test(tmp, "FooTests.cs"))
             self.assertFalse(contrato.es_test(tmp, "BarUtils.cs"))

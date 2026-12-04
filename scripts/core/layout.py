@@ -105,14 +105,12 @@ MODULES: dict[str, tuple[str, str]] = {
     # gate (2)
     "dw.gate": ("gate", "runner"),
     "dw.rojo": ("gate", "red"),
-    "dw.repite": ("gate", "rerun"),
-    "dw.fallos": ("gate", "failures"),
     "dw.gate_estado": ("gate", "gate_status"),
     "gate_cola": ("gate", "queue"),
     "drenaje_fondo": ("gate", "drain"),
-    "candados": ("gate", "locks"),
     "trinquete": ("gate", "ratchet"),
     "frontera": ("gate", "boundary"),
+    "candados": ("gate", "lock_scan"),  # RUST-41 R7: escaneo de candados fuera de boundary (R5)
     # wakeup (2) — el paquete se llama wakeup/ (DUDA 2b)
     "despertar": ("wakeup", "wake"),
     "despertar_nucleo": ("wakeup", "wake_core"),

@@ -58,10 +58,13 @@ EXCEPCIONES_SLEEP = {
 }
 
 EXCEPCIONES_HISTORIAL = {
-    # (archivo, caso): motivo.
-    ("test_focus_despertar.py", "test_diff_no_borra_aserciones"):
-        ("caso fijado: verifica `candados.removed_net` contra el historial "
-         "real a propósito (base HEAD^..HEAD de RAIZ); marcado @integracion."),
+    # (archivo, caso): motivo. Vacío desde RUST-41 R6: el caso fijado de
+    # `test_focus_despertar` (`test_diff_no_borra_aserciones`) se recableó a
+    # `relay gate` (`git diff` vía repo_fixture + `candado.escanear`, ya no el
+    # canal `removed_net sobre RAIZ` que disparaba el detector); sigue
+    # marcado @integracion, que es la vía general que lo ampara. La entrada
+    # se retira porque `test_excepciones_en_uso` exige que no haya
+    # excepciones sin uso.
 }
 
 EXCEPCIONES_RELOJ = {

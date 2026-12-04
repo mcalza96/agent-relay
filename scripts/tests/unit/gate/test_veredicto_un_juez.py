@@ -17,8 +17,11 @@ import unittest
 from pathlib import Path
 
 from core import receipt_contract as contrato  # noqa: E402
-from gate import failures as fallos  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 VITEST = ('<?xml version="1.0"?><testsuites name="vitest tests" tests="4" failures="2" errors="0">'
           '<testsuite name="a.test.ts" tests="2" failures="1" errors="0">'
@@ -29,6 +32,8 @@ VITEST = ('<?xml version="1.0"?><testsuites name="vitest tests" tests="4" failur
           '<testcase classname="b.test.ts" name="otro"/></testsuite></testsuites>')
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class VeredictoUnJuezTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -48,23 +53,23 @@ class VeredictoUnJuezTest(unittest.TestCase):
         self.contrato('fallos_conocidos = "conocidos.txt"\n')
 
     def leer(self):
-        return fallos._leer_junit(str(self.arbol), ".gate/junit.xml", str(self.proyecto))
+        return frontera._leer_junit(str(self.arbol), ".gate/junit.xml", str(self.proyecto))
 
     def test_vitest_por_archivo_cuenta_sus_casos(self):
         self.contrato()
         resumen, avisos = self.leer()
-        self.assertEqual(fallos.conteo(resumen), {"corridos": 4, "fallidos": 2, "errores": 0, "saltados": 0})
+        self.assertEqual(frontera.conteo(resumen), {"corridos": 4, "fallidos": 2, "errores": 0, "saltados": 0})
 
     def test_fallo_conocido_no_cuenta_y_el_nuevo_si(self):
         self.lista("a.test.ts > grupo > conocido")
         resumen, _ = self.leer()
-        self.assertEqual(fallos.conteo(resumen)["fallidos"], 1)
-        self.assertEqual(fallos._fallos(resumen), ["b.test.ts > nuevo"])
+        self.assertEqual(frontera.conteo(resumen)["fallidos"], 1)
+        self.assertEqual(frontera._fallos(resumen), ["b.test.ts > nuevo"])
 
     def test_todos_conocidos_deja_conteo_sin_fallos(self):
         self.lista("a.test.ts > grupo > conocido", "b.test.ts > nuevo")
         resumen, avisos = self.leer()
-        self.assertEqual(fallos.conteo(resumen)["fallidos"], 0)
+        self.assertEqual(frontera.conteo(resumen)["fallidos"], 0)
         self.assertFalse(any("ya pasan" in a for a in avisos))
 
     def test_conocido_que_ya_pasa_avisa(self):

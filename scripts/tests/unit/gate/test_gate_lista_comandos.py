@@ -15,6 +15,8 @@ from unittest.mock import patch
 from gate import runner as gate  # noqa: E402
 
 import importlib.util as _ilu  # noqa: E402
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 # Bajo `unit/` no se toca `sys.path` (test_reglas_tests): el adapter se carga
 # por ruta, igual que en `test_candados_en_entrega.py`.
 _ADAPTER_RUTA = Path(__file__).resolve().parents[3].parent / "adapters" / "gate" / "python_unittest.py"
@@ -54,6 +56,8 @@ def _junit(tests, fallidos=0, errores=0, nombres=()):
     return ET.tostring(raiz, encoding="unicode")
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class GateListaComandosTest(unittest.TestCase):
     """El veredicto de la lista sale de los JUnit unidos, no de uno solo."""
 

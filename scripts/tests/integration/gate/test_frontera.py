@@ -453,7 +453,7 @@ class FixtureTrinqueteTest(unittest.TestCase):
 
             # Una sola fuente de tiempos y conteo: el JUnit, leído por el lector
             # único. Este assert se conserva del caso original.
-            from gate import failures as fallos
+            import gate.boundary as fallos
             scratch = Path(tmp) / "scratch"
             (scratch / "reports").mkdir(parents=True, exist_ok=True)
             (scratch / "reports" / "junit.xml").write_text(

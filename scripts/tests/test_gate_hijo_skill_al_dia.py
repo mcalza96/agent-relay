@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """GATE-HIJO-SKILL-AL-DIA: el hijo corre la skill vigente al reclamar.
 
-Siete candados unitarios, sin procesos ni git: dobles de
+Siete candados de integración, sin git: dobles de
 `_head_skill_instalada`, `install.cambio_ajeno`, `skill_al_dia.instantanea`
-(espía), `gate_cola.subprocess.Popen` (hijo falso con `wait()` = 0) y
-`_veredicto_hijo`. Base `ColaBase` de `test_gate_cola`. Rojos sobre
+(espía), `gate_cola.Popen` (hijo falso con `wait()` = 0, acotado al módulo
+para no romper el puente) y `_veredicto_hijo`. El cupo de carril lo sirve
+el relay real. Base `ColaBase` de `test_gate_cola`. Rojos sobre
 46dbd593238f1238ee7ac1bf1bd9ff39d9e223f2, verdes con el fix.
 """
 import ast
@@ -26,6 +27,8 @@ from core import installation  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
 import sweep.skill_sync as skill_al_dia  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
 from unit.gate.test_gate_cola import ColaBase  # noqa: E402
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 A, B = "a" * 40, "b" * 40
 _CORRER_HIJO = gate_cola._correr_hijo  # ColaBase lo dobla: guardo el real
@@ -44,6 +47,8 @@ class _Hijo:
         return 0
 
 
+@integracion
+@lento('drenar corre la cola real: el cupo de carril lo sirve el relay de verdad')
 class HijoSkillTest(ColaBase):
     def _instalada(self, cabeza):
         return mock.patch.object(gate_cola, "_head_skill_instalada",
@@ -56,7 +61,10 @@ class HijoSkillTest(ColaBase):
         return mock.patch.object(skill_al_dia, "instantanea", side_effect=instantanea)
 
     def _popen(self, al_esperar=None):
-        return mock.patch.object(gate_cola.subprocess, "Popen",
+        # Alcance al módulo: el fake global de `subprocess.Popen` rompía el
+        # puente (`rust_puente` usa `with Popen(...)`, G-2755). `gate_cola`
+        # trae su propio `Popen` (`from subprocess import Popen`).
+        return mock.patch.object(gate_cola, "Popen",
                                  side_effect=lambda *a, **kw: _Hijo(al_esperar))
 
     def _real(self):

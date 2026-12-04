@@ -24,6 +24,8 @@ import gate.drain as drenaje_fondo  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 DEV_ARGV = [str(SCRIPTS / "gate/queue.py"), "avanzar", "<gestion>"]
 FONDO_ARGV = [str(SCRIPTS / "relay.py"), "barrido", "--fondo"]
@@ -99,6 +101,8 @@ class SoloFondoTest(DrenarSoloFondoBase):
         self.assertFalse(drenaje_fondo.es_fondo([]))
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class UnSoloDrenadorTest(DrenarSoloFondoBase):
     def test_dos_drenadores_del_fondo_el_segundo_no_toca_la_cola(self):
         """Con el lock, el segundo dueño del fondo sale sin reclamar."""

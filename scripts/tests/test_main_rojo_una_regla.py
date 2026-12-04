@@ -1,6 +1,7 @@
 """MAIN-ROJO-UNA-REGLA · con main rojo y sin evidencia, la PR ajena espera y la del arreglo entra.
 
-Libro y git con dobles: ni suite, ni procesos. La regla vive en `worktree/evidence.py` y lee el libro.
+Libro y git con dobles: ni suite, ni git real. El veredicto de cada fila
+(`gate.verde`) lo sirve `relay gate` de verdad: integración con el binario.
 """
 import sys
 import tempfile
@@ -10,6 +11,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 import core.config as gestion  # noqa: E402
 import core.roles as roles  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
@@ -33,6 +36,8 @@ def git_doble(_project, *args):
     return MAIN_TREE if args[-1].endswith("^{tree}") else MAIN_SHA
 
 
+@integracion
+@lento('el veredicto de cada fila lo sirve el binario real (`relay gate`)')
 class MainRojoTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

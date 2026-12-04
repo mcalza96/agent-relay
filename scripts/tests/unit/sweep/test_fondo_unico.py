@@ -20,6 +20,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import sweep.sweep as barrido  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
+import gate.boundary as frontera  # noqa: E402 (RUST-41 R6: cupo/carril por el binario; aquí se dobla el seam)
 import core.projects as proyectos  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
 from worktree_fixture import reloj_simulado  # noqa: E402
@@ -266,15 +267,31 @@ class DrenajeGateFondoTest(unittest.TestCase):
             self.repos.append(repo)
             self.gestiones.append(ges)
         # La suite corre en un hijo; en el unitario se dobla el lanzador y se
-        # desactiva el drenaje desacoplado que dispara `encolar`.
+        # desactiva el drenaje desacoplado que dispara `encolar` (`despertar`
+        # es el nombre que usa `encolar`; `_despertar` es el alias vecino).
+        # RUST-41 R6: el cupo lo sirve `relay gate`; aquí se dobla el seam con
+        # el primero encolado, sin procesos (la regla vive en Rust `carril.rs`).
+        def _primero(pedidos, conc, carril, clave=None):
+            ordenados = sorted((p for p in pedidos if p.get("estado") == "encolado"),
+                               key=clave or (lambda p: p.get("seq", 0)))
+            return ordenados[0] if ordenados else None
         self._hijo = mock.patch.object(
             gate_cola, "_correr_hijo",
             side_effect=lambda g, p: gate_cola._ejecutar(p))
         self._hijo.start()
         self.addCleanup(self._hijo.stop)
-        self._despierta = mock.patch.object(gate_cola, "_despertar", lambda g: None)
+        self._despierta = mock.patch.object(gate_cola, "despertar", lambda g: None)
         self._despierta.start()
         self.addCleanup(self._despierta.stop)
+        self._despierta2 = mock.patch.object(gate_cola, "_despertar", lambda g: None)
+        self._despierta2.start()
+        self.addCleanup(self._despierta2.stop)
+        self._cupo = mock.patch.object(frontera, "cupo_carril", return_value=1)
+        self._cupo.start()
+        self.addCleanup(self._cupo.stop)
+        self._carril = mock.patch.object(frontera, "reclamo_carril", side_effect=_primero)
+        self._carril.start()
+        self.addCleanup(self._carril.stop)
 
     def tearDown(self):
         for k, v in self._viejos.items():

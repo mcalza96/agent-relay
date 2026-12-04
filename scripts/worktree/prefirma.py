@@ -13,11 +13,14 @@ import os
 import re
 import subprocess
 
-import gate.locks as candados
 import gate.boundary as frontera
+import gate.lock_scan as candados
 from core.layout import MODULES
 from core.receipt_contract import es_test
 from worktree.state import git
+
+ASSERTION = re.compile(r"\b(assert\w*|expect)\s*[.(]|\.should\b|\bassert\s")
+
 
 # El quinto y el sexto chequeo solo muerden archivos con deuda/tope R5 (o que
 # quedan a menos de este margen del tope del núcleo).
@@ -248,8 +251,8 @@ def _candados_modificados(archivos: dict, project: str) -> list[str]:
         if not es_test(project, ruta):
             continue
         for viejas, nuevas in datos["hunks"]:
-            modificadas = [l.strip() for l in nuevas if candados.ASSERTION.search(l)]
-            borradas = [l for l in viejas if candados.ASSERTION.search(l)]
+            modificadas = [l.strip() for l in nuevas if ASSERTION.search(l)]
+            borradas = [l for l in viejas if ASSERTION.search(l)]
             for linea in modificadas[:len(borradas)]:
                 avisos.append(f"{ruta}: {linea}")
     return list(dict.fromkeys(avisos))
@@ -272,7 +275,7 @@ def chequear(project: str, base: str, head: str, *, commits=()) -> dict:
         return vacio
     archivos = _diff(project, base, head)
     commits = list(commits) or [head]
-    borrados = candados.removed(project, commits)
+    borrados = candados.borrados_por_shas(project, commits)
 
     fusion = subprocess.run(
         ["git", "-C", project, "merge-tree", "--write-tree", "--no-messages",
@@ -299,7 +302,7 @@ def chequear(project: str, base: str, head: str, *, commits=()) -> dict:
 
     avisos = []
     if borrados:
-        avisos.append(f"asserts borrados: {candados.summary(borrados)}")
+        avisos.append(f"asserts borrados: {candados._resumen(borrados)}")
         avisos.extend(f"{sha[:12]} {ruta}: {linea}" for sha, ruta, linea in borrados)
     avisos.extend(f"prefirma: candado modificado: {h}" for h in modificados)
 

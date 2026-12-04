@@ -18,9 +18,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 from gate import runner as dw_gate  # noqa: E402
-from gate import failures as fallos  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
 import tests  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 # Candado global: recorre todos los test_*.py; el gate incremental lo corre siempre.
 CANDADO_GLOBAL = True
@@ -86,6 +88,8 @@ class SeleccionTest(unittest.TestCase):
         self.assertEqual(modulos, ["test_a", "test_global"])  # ni test_otro ni la marca comentada
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class FilaTest(unittest.TestCase):
     """La fila completa y la incremental traen `modo` y `tests` de la corrida principal."""
 
@@ -108,7 +112,7 @@ class FilaTest(unittest.TestCase):
 
     def politica(self, xml):
         (self.scratch / "reports" / "junit.xml").write_text(xml, encoding="utf-8")
-        return fallos._leer_junit(str(self.scratch), "reports/junit.xml", str(self.project))
+        return frontera._leer_junit(str(self.scratch), "reports/junit.xml", str(self.project))
 
     JUNIT_ROJO = ('<?xml version="1.0"?><testsuite tests="12" failures="1" errors="1" '
                   'skipped="1"></testsuite>')
@@ -159,7 +163,7 @@ class FilaTest(unittest.TestCase):
     def test_ok_con_saltados_y_junit_ausente(self):
         resumen, _ = self.politica(
             '<?xml version="1.0"?><testsuite tests="3" failures="0" errors="0" skipped="2"></testsuite>')
-        self.assertEqual(fallos.conteo(resumen), {"corridos": 3, "fallidos": 0,
+        self.assertEqual(frontera.conteo(resumen), {"corridos": 3, "fallidos": 0,
                                                  "errores": 0, "saltados": 2})
         fila = self.correr(lambda: dw_gate.gate(self.project, self.sha),
                            _verificar_gate={"return_value": (

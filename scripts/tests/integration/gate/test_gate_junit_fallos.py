@@ -23,6 +23,7 @@ from worktree_fixture import lento  # noqa: E402
 HERE = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 import gate.ratchet as trinquete  # noqa: E402
 from gate import runner as dw_gate  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 FIXTURAS = Path(HERE) / "fixtures"
@@ -39,6 +40,8 @@ SALIDA_ROJO = (" FAIL  a.test.ts > caso uno\n"
 SALIDA_VERDE = "Ran 2 tests in 0.010s\n\nOK\n"
 
 
+@lento('repo temporal + binario real: el lector del gate corre de verdad sobre fixtures JUnit')
+@salta_en_rapido
 class GateJUnitFallosTest(unittest.TestCase):
     def setUp(self):
         temporal = tempfile.TemporaryDirectory()
@@ -74,7 +77,7 @@ class GateJUnitFallosTest(unittest.TestCase):
         temporal = self.base / ("lectura-" + fixture.stem)
         (temporal / "reports").mkdir(parents=True, exist_ok=True)
         shutil.copyfile(fixture, temporal / "reports" / "junit.xml")
-        return dw_gate._leer_junit(str(temporal), "reports/junit.xml", str(self.proyecto))
+        return frontera._leer_junit(str(temporal), "reports/junit.xml", str(self.proyecto))
 
     @contextlib.contextmanager
     def _dobles(self, codigo, salida, politica):

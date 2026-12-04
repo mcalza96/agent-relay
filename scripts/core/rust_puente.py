@@ -33,9 +33,18 @@ def _serializable(valor):
 
 
 def _binario() -> Path | None:
-    """The `relay` binary next to the repo or in the installed skill."""
+    """The `relay` binary next to the repo or in the installed skill.
+
+    RUST-41 R4: the checkout's own build wins over the installed skill.
+    Otherwise a ticket that adds bridge ops is untestable wherever a skill
+    is installed: the installed binary (built from `main`, without the new
+    arm) shadows the branch build and every bridge call falls through to
+    Python. When running from the installed skill itself this is a no-op
+    (`repo` IS the skill dir, so its candidates are the same files).
+    """
     repo = Path(__file__).resolve().parent.parent.parent
-    candidatos = [repo / "target" / "release" / "relay"]
+    candidatos = [repo / "target" / "release" / "relay",
+                  repo / "target" / "debug" / "relay"]
     try:
         # Same route as the rest of the repo: SCRUM_SKILL is an override, not
         # the only path.
@@ -47,7 +56,8 @@ def _binario() -> Path | None:
                        skill / "target" / "release" / "relay"]
     # Development and tests: `cargo build` leaves the binary here (RUST-02).
     # R3: bridges only write through this binary; without it, `llamar` fails.
-    candidatos.append(repo / "target" / "debug" / "relay")
+    # (The repo `debug` candidate already heads the list above, next to
+    # `release`: the checkout tests its own build first.)
     return next((c for c in candidatos if c.is_file()), None)
 
 

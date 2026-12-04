@@ -11,6 +11,8 @@
   un solo punto de scripts/dw (reemplazo del candado 2).
 
 Unitarios con dobles: ni un proceso real (git, el gate y Popen son dobles).
+Excepción: `test_incremental_no_marca_el_verde_del_arbol` es integración (el
+incremental cuenta el JUnit por el binario real).
 """
 import ast
 import contextlib
@@ -28,6 +30,8 @@ import _junit_falso  # noqa: E402
 from worktree import delivery as dw_entrega  # noqa: E402
 from gate import runner as dw_gate  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 CANDADO_GLOBAL = True  # AST de scripts/dw
 
@@ -147,6 +151,8 @@ class SeleccionTest(unittest.TestCase):
                               side_effect=AssertionError("sin selección no hay tests")):
                 self.assertEqual(dw_gate._gate_entrega(project, "a" * 40, None), "a" * 40)
 
+    @integracion
+    @lento('el incremental cuenta el JUnit por el binario real')
     def test_incremental_no_marca_el_verde_del_arbol(self):
         # El verde por árbol se reserva a la suite completa: si el incremental
         # lo marcara, el registro reutilizaría el verde sin correr completa.

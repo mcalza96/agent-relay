@@ -19,6 +19,8 @@ import core.config as gestion  # noqa: E402
 from worktree import delivery as dw_entrega  # noqa: E402
 from gate import runner as dw_gate  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 A = "tests.test_a > TestA::test_a"
 B = "tests.test_b > TestB::test_b"
@@ -86,6 +88,8 @@ class EntregaBase(unittest.TestCase):
             yield {"gate": gate, "completar": completar}
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class PreviaTest(EntregaBase):
     def test_verde_da_recibo_y_prueba_el_commit_del_dev_tal_cual(self):
         with self.parches() as dobles:

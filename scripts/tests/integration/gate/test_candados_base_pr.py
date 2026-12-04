@@ -19,13 +19,29 @@ import unittest
 from pathlib import Path
 
 from gate import runner as dw_gate  # noqa: E402
-import gate.locks as candados  # noqa: E402
+from core import receipt_contract as contrato  # noqa: E402
+from core import rust_puente  # noqa: E402
 from integracion import salta_en_rapido  # noqa: E402
 import repo_base as repo_fixture  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
 TEST = "test('a', () => {\n  assert.ok(x > 0, 'positivo');\n  expect(y).toBe(1);\n});\n"
 VIEJA = "expect(y).toBe(1);"
+
+
+def _escaneo(repo, base, head):
+    """(ruta, linea) del diff neto base..head: git + contrato + `relay gate`.
+
+    Reemplazo del `locks.removed_net` borrado (RUST-41 R6): el mismo camino
+    real que el chokepoint (`register.borrados_de_pr`), sin módulo Python.
+    """
+    diff = repo_fixture.ejecutar(repo, "diff", "--unified=3", base, head, "--")
+    pruebas = contrato.pruebas_en_diff(diff, repo)
+    if not pruebas:
+        return []
+    hallados = rust_puente.llamar("gate", {"op": "candado.escanear", "diff": diff,
+                                           "referencia": head, "pruebas": pruebas})["hallados"]
+    return [(h["ruta"], h["linea"]) for h in hallados]
 
 
 def commit(repo, files, msg):
@@ -98,12 +114,11 @@ class CandadosBasePrTest(unittest.TestCase):
                               "merge", "-q", "-m", "sync con main", "main")
         head = repo_fixture.ejecutar(repo, "rev-parse", "HEAD")
         g = base  # lo que recibía `_candados_borrados` (el camino de mergear)
-        vieja = candados.removed_net(repo, g, head)
-        self.assertEqual([(p, linea) for _, p, linea in vieja],
-                         [("lib/a.test.ts", VIEJA)])
+        vieja = _escaneo(repo, g, head)
+        self.assertEqual(vieja, [("lib/a.test.ts", VIEJA)])
         mb = repo_fixture.ejecutar(repo, "merge-base", main1, head)
         self.assertEqual(mb, main1)
-        self.assertEqual(candados.removed_net(repo, mb, head), [])
+        self.assertEqual(_escaneo(repo, mb, head), [])
 
     def test_sincronizada_con_reescritura_de_main_no_rechaza(self):
         repo, _ = repo_nuevo(self)

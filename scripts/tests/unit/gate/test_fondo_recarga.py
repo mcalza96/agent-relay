@@ -25,11 +25,15 @@ import gate.queue as gate_cola  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 HEAD_A = "a" * 40
 HEAD_B = "b" * 40
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class FondoRecargaTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
