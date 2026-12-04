@@ -174,3 +174,27 @@ fn con_marca_no_hay_bucle() {
         "el subcomando llega:\n{log}"
     );
 }
+
+#[test]
+fn inbox_actions_not_native_reach_python() {
+    // RUST-30 routed every `inbox` action to the native code, which only knows
+    // send|leer|ack|check: `inbox lanzar` and `inbox hook` died with usage.
+    for action in ["lanzar", "hook", "pending", "registrar", "relevada"] {
+        let falso = Falso::nuevo();
+        let (codigo, log) = falso.corre(&["inbox", action, "/raiz", "--pm", "PM-x"], None, "5");
+        assert_eq!(
+            codigo, 5,
+            "`inbox {action}` exits with Python's code:\n{log}"
+        );
+        for (i, esperado) in ["inbox", action, "/raiz", "--pm", "PM-x"]
+            .iter()
+            .enumerate()
+        {
+            assert!(
+                log.contains(&format!("argv[{}]={esperado}", i + 1)),
+                "`inbox {action}` argv[{}] intact:\n{log}",
+                i + 1
+            );
+        }
+    }
+}
