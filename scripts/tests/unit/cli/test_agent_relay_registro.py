@@ -16,6 +16,7 @@ _TESTS = Path(__file__).resolve().parents[2]
 _SCRIPTS = _TESTS.parent
 
 import core.session_archive as archivo_sesiones  # noqa: E402
+import harness as puerto  # noqa: E402 -- el escenario es sin ancestro: la identidad la da el env
 import cli.relay as relay  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
@@ -44,6 +45,12 @@ class RegistroTest(unittest.TestCase):
         parche = mock.patch.dict(os.environ, entorno, clear=False)
         parche.start()
         self.addCleanup(parche.stop)
+        # Sin ancestro harness en este escenario: la identidad propia la
+        # declara el env (puertos sin reloj); el ancestro manda si existe.
+        sin_harness = mock.patch.object(puerto, "sesion_actual",
+                                        return_value=None)
+        sin_harness.start()
+        self.addCleanup(sin_harness.stop)
         self.addCleanup(self.tmp.cleanup)
 
     def registrar(self, rol="po", **kwargs):

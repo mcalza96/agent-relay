@@ -295,14 +295,24 @@ def exigir_hash(project, declarado=None) -> str:
 def sesion_turno():
     """(harness, id) de quien corre el turno, o None si no hay sesión.
 
-    `AGENT_RELAY_SESION` manda (la usan los tests y los puertos sin reloj);
-    si no está, se pregunta al puerto una sola vez.
+    La identidad propia la confirma el ancestro (`harness.sesion_actual`):
+    manda sobre cualquier valor heredado del entorno del servicio que lanzó
+    este proceso. `AGENT_RELAY_SESION` solo vale como declaración explícita
+    del invocador (la usan los tests y los puertos sin reloj, que la fijan
+    por llamada); un valor común heredado nunca acredita identidad. Sin
+    identidad propia, None (fail-closed).
     """
+    import harness
+    try:
+        actual = harness.sesion_actual()
+    except Exception:
+        actual = None
+    if actual is not None:
+        return actual
     declarada = os.environ.get("AGENT_RELAY_SESION", "").strip()
     if declarada:
         return (None, declarada)
-    import harness
-    return harness.sesion_actual()
+    return None
 
 
 class RechazoRegistro(ValueError):
