@@ -561,7 +561,12 @@ def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tupl
     """(módulos | None, motivo), nombres con puntos; nunca escala a la completa."""
     cambiados = [l for l in _git(project, "diff", "--name-only", "--no-renames", base, head).splitlines()
                  if l.strip()]
-    anclas = {Path(c).stem for c in cambiados}
+    # ACOTADA-ANCLAS: solo los .py tocados nombran módulos. El stem de un
+    # no-Python (crates/.../main.rs → `main`) colisionaba con un .py intacto
+    # (core/main.py) y elegía a todos sus importadores sin que nada de lo que
+    # cargan hubiera cambiado (RUST-IDIOMA 1ff61d96: 597/631). Los crates
+    # entran por la regla del puente (RUST-22), no por el stem.
+    anclas = {Path(c).stem for c in cambiados if c.endswith(".py")}
     try:
         pys = [l for l in _git(project, "ls-tree", "-r", "--name-only", head).splitlines()
                if l.strip().endswith(".py")]
@@ -572,9 +577,25 @@ def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tupl
     if falta := next((r for r in siempre if r not in pys), None):
         return None, f"gate_siempre: ruta inexistente {falta}"
     importa = {ruta: _dependencias_de(texto) for ruta, texto in blobs.items()}
+    # ACOTADA: sin unión por stem. Varios .py con el mismo stem en paquetes
+    # distintos (core/thresholds.py y observe/dream_parts/thresholds.py;
+    # worktree/state.py y dream_parts/state.py; los harness.py; cada
+    # __init__.py) fundían sus imports en un solo nodo: todo test que
+    # importaba el homónimo inocente (mailbox.py importa core.thresholds,
+    # que nunca alcanza pulse) heredaba las vías del homónimo acoplado
+    # (dream_parts/thresholds.py importa observe.pulse) y la entrega corría
+    # el 98 % (PANEL-USD-MES eb6e73fa: 620/630). Solo se atraviesan stems
+    # que nombran un único archivo: el import nombra ese archivo sin
+    # ambigüedad. El match directo (el test nombra lo tocado) sigue del lado
+    # del recall.
+    por_stem: dict = {}
+    for ruta in importa:
+        por_stem.setdefault(Path(ruta).stem, []).append(ruta)
+    unicos = {stem for stem, rutas in por_stem.items() if len(rutas) == 1}
     grafo = {}
     for ruta, imps in importa.items():
-        grafo.setdefault(Path(ruta).stem, set()).update(imps)
+        if Path(ruta).stem in unicos:
+            grafo.setdefault(Path(ruta).stem, set()).update(imps)
     globales = _stems_globales(project, head, blobs=blobs, pys=pys)
     prefijo = "" if dirdesc in (".", "./") else dirdesc.rstrip("/") + "/"
 
