@@ -210,5 +210,46 @@ class CandadosTest(Base):
         self.assertIn("M-2", out)
 
 
+    # 13
+    def test_13_despertar_envia_por_el_puente_outbox(self):
+        # RUST-30 (M-201): el llamador del despertar envía por relay-avisos:
+        # el ID sale del outbox, el evento lleva nonce y el ack viaja con actor.
+        from core import rust_puente
+        llamadas = []
+
+        def falso_llamar(subcomando, payload):
+            llamadas.append(payload)
+            if payload.get("accion") == "send":
+                return {"id": "M-1"}
+            if payload.get("accion") == "ack":
+                return {"faltan": []}
+            raise AssertionError(f"subcomando inesperado: {subcomando}")
+
+        with mock.patch.object(rust_puente, "llamar", side_effect=falso_llamar):
+            mid = self.send("[encargo] M-1 haz X", "PM-x")
+        self.assertEqual(mid, "M-1")
+        envios = [p for p in llamadas if p.get("accion") == "send"]
+        self.assertEqual(len(envios), 1,
+                         f"el despertar no envía por el puente outbox: {llamadas}")
+        self.assertEqual(
+            (envios[0]["pm"], envios[0]["sender"], envios[0]["texto"]),
+            ("PM-x", "PM-y", "[encargo] M-1 haz X"))
+        self.assertIn("evento", envios[0])
+        self.assertTrue(envios[0]["evento"].startswith("[encargo] M-1 haz X#"),
+                        envios[0]["evento"])
+        self.suelto.assert_called_once_with("despertar", self.root, "PM-x")
+        with open(os.path.join(self.root, "PM-x.md"), "w", encoding="utf-8") as f:
+            f.write(inbox.HEADER.format(pm="PM-x"))
+            f.write("| M-1 | PM-y | 2026-10-30 00:40 -0300 | [encargo] M-1 haz X | unread |\n")
+        with mock.patch.object(rust_puente, "llamar", side_effect=falso_llamar):
+            faltan = inbox.ack(self.root, "PM-x", ["M-1"],
+                               when="2026-10-30 06:40 -0300", actor="buzon=PM-x")
+        self.assertEqual(faltan, [])
+        acks = [p for p in llamadas if p.get("accion") == "ack"]
+        self.assertEqual(len(acks), 1,
+                         f"el ack no viaja por el puente outbox: {llamadas}")
+        self.assertEqual((acks[0]["ids"], acks[0]["actor"]), (["M-1"], "buzon=PM-x"))
+
+
 if __name__ == "__main__":
     unittest.main()
