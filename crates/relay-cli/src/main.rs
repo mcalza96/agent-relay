@@ -13,9 +13,9 @@ use clap::{Arg, ArgAction, Command};
 
 #[path = "cmd/config.rs"]
 mod config;
+mod enrutador;
 #[path = "cmd/inbox.rs"]
 mod inbox;
-mod enrutador;
 #[path = "cmd/log.rs"]
 mod log;
 #[path = "cmd/payload.rs"]
@@ -200,7 +200,7 @@ fn main() {
         // RUST-30: `inbox send|leer|ack|check` es nativo y es el único escritor
         // de `inbox/*.md`. El modo `--payload-json` atiende a los puentes Python.
         "inbox" => {
-            std::process::exit(inbox::ejecutar(&remaining(&matches, subcommand)));
+            std::process::exit(inbox::run(&remaining(&matches, subcommand)));
         }
         _ => {}
     }

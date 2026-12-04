@@ -19,8 +19,8 @@ import subprocess
 
 import gate.queue as gate_cola, core.projects as proyectos, core.roles as roles, messaging.recipient as destino_valido, messaging.resuelto as resuelto  # AVISO-OBSOLETO-SE-CIERRA
 from messaging import reposo_macos  # CORTE-CAPAS-CORE / RELOJ-SIN-REPOSO R3: adaptador del sistema fuera del núcleo
-# RUST-30: `unregistered` se retira; `check` delega el escaneo de buzones en
-# relay-notify (el aviso de gestión sin registro vuelve en RUST-32).
+# RUST-30: `unregistered` is gone; `check` delegates mailbox scanning to
+# relay-notify (the unregistered-management notice returns in RUST-32).
 from core.records import sesiones, FINAL, LANZAR_DIR, launch_records, line as leer_linea, recibos as leer_recibos  # CORTE-CAPAS-MAILBOX
 from core.lecturas import alarma_servicio, items_nuevos, procesos_en_worktree  # CORTE-CAPAS-MAILBOX
 import messaging.routing as ruteo

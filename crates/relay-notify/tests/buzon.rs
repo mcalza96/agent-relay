@@ -1,65 +1,89 @@
-//! Criterios de RUST-30 sobre fixtures: paridad con Python, ID monotono y
-//! dedup por clave. Nada toca datos reales; todo corre en `tempdir`.
+//! RUST-30 criteria on fixtures: parity with Python, monotonic IDs and
+//! dedup by key. Nothing touches real data; everything runs in a `tempdir`.
 #![allow(clippy::expect_used)]
 
-use relay_notify::{check, numero, Buzon, Envio};
+use relay_notify::format::normalize;
+use relay_notify::{check, number, Mailbox, SendRequest};
 use std::collections::HashSet;
 use std::env;
 use std::path::Path;
 use std::process::Command;
 
-const CUANDO: &str = "2026-12-04 10:00 +0000";
+const WHEN: &str = "2026-12-04 10:00 +0000";
 
-fn temporal(nombre: &str) -> tempfile::TempDir {
+fn tempdir(name: &str) -> tempfile::TempDir {
     tempfile::Builder::new()
-        .prefix(nombre)
+        .prefix(name)
         .tempdir()
-        .expect("tempdir de prueba")
+        .expect("test tempdir")
 }
 
-fn enviar(buzon: &Buzon, sender: &str, texto: &str, pedido: &str) -> String {
-    buzon
-        .send(&Envio {
+fn send_message(mailbox: &Mailbox, sender: &str, text: &str, ticket: &str) -> String {
+    mailbox
+        .send(&SendRequest {
             sender,
-            texto,
-            when: CUANDO,
-            pedido,
-            evento: None,
+            text,
+            when: WHEN,
+            ticket,
+            event: None,
         })
-        .expect("envio")
+        .expect("send request")
         .id
 }
 
-/// Captura de `messaging.store.send/read/ack` sobre el buzón fixture.
+/// Capture of `messaging.store.send/read/ack` on the fixture mailbox.
 #[test]
-fn paridad_send_leer_ack() {
-    let dir = temporal("avisos-paridad-");
+fn parity_send_read_ack() {
+    let dir = tempdir("avisos-paridad-");
     let root = dir.path();
-    let buz = Buzon::nuevo(root, "PM-rust").expect("buzon");
+    let mailbox = Mailbox::new(root, "PM-rust").expect("mailbox");
 
-    assert_eq!(enviar(&buz, "dev-A", "[encargo] haz la cosa", "T1"), "M-1");
-    assert_eq!(enviar(&buz, "dev-B", "[aviso] listo el informe", "T2"), "M-2");
-    insta::assert_snapshot!("archivo_tras_send", std::fs::read_to_string(buz.ruta()).expect("archivo"));
+    assert_eq!(
+        send_message(&mailbox, "dev-A", "[encargo] haz la cosa", "T1"),
+        "M-1"
+    );
+    assert_eq!(
+        send_message(&mailbox, "dev-B", "[aviso] listo el informe", "T2"),
+        "M-2"
+    );
+    insta::assert_snapshot!(
+        "archivo_tras_send",
+        std::fs::read_to_string(mailbox.path()).expect("file")
+    );
 
-    let redactado = |texto: String| texto.replace(&root.display().to_string(), "<ROOT>");
-    insta::assert_snapshot!("leer_no_leidos", redactado(buz.leer(false).expect("leer")));
-    insta::assert_snapshot!("leer_todos", redactado(buz.leer(true).expect("leer todos")));
+    let redacted = |text: String| text.replace(&root.display().to_string(), "<ROOT>");
+    insta::assert_snapshot!(
+        "leer_no_leidos",
+        redacted(mailbox.read(false).expect("read"))
+    );
+    insta::assert_snapshot!(
+        "leer_todos",
+        redacted(mailbox.read(true).expect("read all"))
+    );
 
     let id1 = vec!["M-1".to_string()];
-    assert!(buz.ack(&id1, CUANDO, "PM-rust").expect("ack").is_empty());
-    insta::assert_snapshot!("archivo_tras_ack", std::fs::read_to_string(buz.ruta()).expect("archivo"));
-    insta::assert_snapshot!("leer_tras_ack", redactado(buz.leer(false).expect("leer")));
+    assert!(mailbox.ack(&id1, WHEN, "PM-rust").expect("ack").is_empty());
+    insta::assert_snapshot!(
+        "archivo_tras_ack",
+        std::fs::read_to_string(mailbox.path()).expect("file")
+    );
+    insta::assert_snapshot!(
+        "leer_tras_ack",
+        redacted(mailbox.read(false).expect("read"))
+    );
     assert_eq!(
-        buz.ack(&["M-404".to_string()], CUANDO, "PM-rust").expect("ack"),
+        mailbox
+            .ack(&["M-404".to_string()], WHEN, "PM-rust")
+            .expect("ack"),
         vec!["M-404".to_string()]
     );
 }
 
-/// Captura de `messaging.mailbox.check` sobre un buzón con duplicado, fecha
-/// ilegible y un aviso viejo.
+/// Capture of `messaging.mailbox.check` on a mailbox with a duplicate, an
+/// unreadable date and an old notice.
 #[test]
-fn paridad_check() {
-    let dir = temporal("avisos-check-");
+fn parity_check() {
+    let dir = tempdir("avisos-check-");
     let root = dir.path();
     std::fs::write(
         root.join("PM-rust.md"),
@@ -72,76 +96,149 @@ fn paridad_check() {
     .expect("fixture");
     insta::assert_snapshot!(
         "check_cuatro_horas",
-        check(root, 4.0, "2026-12-04 12:00 +0000").expect("check").join("\n")
+        check(root, 4.0, "2026-12-04 12:00 +0000")
+            .expect("check")
+            .join("\n")
     );
     insta::assert_snapshot!(
         "check_una_hora",
-        check(root, 1.0, "2026-12-04 12:00 +0000").expect("check").join("\n")
+        check(root, 1.0, "2026-12-04 12:00 +0000")
+            .expect("check")
+            .join("\n")
     );
 }
 
 #[test]
-fn reenvio_misma_clave_deja_una_fila() {
-    let dir = temporal("avisos-dedup-");
-    let buz = Buzon::nuevo(dir.path(), "PM-rust").expect("buzon");
-    let envio = Envio {
+fn resend_same_key_keeps_one_row() {
+    let dir = tempdir("avisos-dedup-");
+    let mailbox = Mailbox::new(dir.path(), "PM-rust").expect("mailbox");
+    let request = SendRequest {
         sender: "dev-A",
-        texto: "[aviso] informe listo",
-        when: CUANDO,
-        pedido: "RUST-30",
-        evento: None,
+        text: "[aviso] informe listo",
+        when: WHEN,
+        ticket: "RUST-30",
+        event: None,
     };
-    let primero = buz.send(&envio).expect("primer envio");
-    let segundo = buz.send(&envio).expect("reenvio");
-    assert!(!primero.duplicado && segundo.duplicado);
-    assert_eq!(primero.id, segundo.id);
-    assert_eq!(buz.mensajes().expect("mensajes").len(), 1);
-    let otro = Envio {
+    let first = mailbox.send(&request).expect("first send");
+    let second = mailbox.send(&request).expect("resend");
+    assert!(!first.duplicated && second.duplicated);
+    assert_eq!(first.id, second.id);
+    assert_eq!(mailbox.messages().expect("messages").len(), 1);
+    let other = SendRequest {
         sender: "dev-A",
-        texto: "[aviso] otro informe",
-        ..envio
+        text: "[aviso] other informe",
+        ..request
     };
-    assert_ne!(buz.send(&otro).expect("otro").id, primero.id);
-    assert_eq!(buz.mensajes().expect("mensajes").len(), 2);
+    assert_ne!(mailbox.send(&other).expect("other").id, first.id);
+    assert_eq!(mailbox.messages().expect("messages").len(), 2);
 }
 
-/// Proceso worker: lo lanza `mil_envios_cuatro_procesos` cuatro veces.
+/// Regression: each mailbox keeps its own M-NNN sequence, as Python did.
 #[test]
-fn worker_envios() {
-    let Ok(root) = env::var("RELAY_AVISOS_WORKER_ROOT") else {
+fn ids_are_per_mailbox() {
+    let dir = tempdir("avisos-per-mailbox-");
+    let root = dir.path();
+    let a = Mailbox::new(root, "PM-a").expect("mailbox a");
+    let b = Mailbox::new(root, "PM-b").expect("mailbox b");
+    assert_eq!(send_message(&a, "dev-A", "[aviso] first a", "T1"), "M-1");
+    assert_eq!(send_message(&b, "dev-A", "[aviso] first b", "T2"), "M-1");
+    assert_eq!(send_message(&b, "dev-A", "[aviso] second b", "T3"), "M-2");
+}
+
+/// Regression: a row with the actor stamp is parseable, acked and preserved.
+#[test]
+fn stamped_rows_survive_parse_and_ack() {
+    let dir = tempdir("avisos-stamped-");
+    let root = dir.path();
+    std::fs::write(
+        root.join("PM-rust.md"),
+        "# Inbox of PM-rust\n\n| Id | From | Sent | Message | Read |\n|---|---|---|---|---|\n\
+         | M-1 | dev-A | 2026-12-04 10:00 +0000 | [aviso] stamped | unread | actor=PM-rust |\n",
+    )
+    .expect("fixture");
+    let mailbox = Mailbox::new(root, "PM-rust").expect("mailbox");
+    assert!(mailbox
+        .ack(&["M-1".to_string()], WHEN, "actor=PM-rust")
+        .expect("ack")
+        .is_empty());
+    let messages = mailbox.messages().expect("messages");
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].ack_by, "actor=PM-rust");
+    assert!(!messages[0].unread());
+}
+
+/// Regression: an already-escaped pipe must not be escaped a second time.
+#[test]
+fn escaped_pipes_are_not_double_escaped() {
+    let raw = "[aviso] a | b";
+    let once = normalize(raw);
+    assert_eq!(once, "[aviso] a \\| b");
+    assert_eq!(normalize(&once), once);
+    let dir = tempdir("avisos-pipes-");
+    let mailbox = Mailbox::new(dir.path(), "PM-rust").expect("mailbox");
+    send_message(&mailbox, "dev-A", &once, "T1");
+    let file = std::fs::read_to_string(mailbox.path()).expect("file");
+    assert!(file.contains(&format!("| {once} |")), "{file}");
+}
+
+/// Regression: `PM-rust-2` is a different mailbox, not a prefix of `PM-rust`.
+#[test]
+fn archived_suffix_names_an_exact_mailbox() {
+    let dir = tempdir("avisos-archived-");
+    let root = dir.path();
+    let archived = root.join("archivo");
+    std::fs::create_dir(&archived).expect("archivo");
+    std::fs::write(
+        archived.join("PM-rust-2-2026-10.md"),
+        "| M-50 | dev-A | 2026-12-04 10:00 +0000 | [aviso] old | 2026-12-04 10:00 +0000 |\n",
+    )
+    .expect("fixture");
+    let a = Mailbox::new(root, "PM-rust").expect("mailbox a");
+    let b = Mailbox::new(root, "PM-rust-2").expect("mailbox b");
+    assert_eq!(send_message(&a, "dev-A", "[aviso] first a", "T1"), "M-1");
+    assert_eq!(send_message(&b, "dev-A", "[aviso] first b", "T2"), "M-51");
+}
+
+/// Worker process: launched four times by `thousand_sends_four_processes`.
+#[test]
+fn worker_sends() {
+    let Ok(root) = env::var("RELAY_MAILBOX_WORKER_ROOT") else {
         return;
     };
-    let n: usize = env::var("RELAY_AVISOS_WORKER_N")
+    let n: usize = env::var("RELAY_MAILBOX_WORKER_N")
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(0);
-    let prefijo = env::var("RELAY_AVISOS_WORKER_PRE").unwrap_or_default();
-    let buz = Buzon::nuevo(Path::new(&root), "PM-rust").expect("buzon del worker");
+    let prefix = env::var("RELAY_MAILBOX_WORKER_PRE").unwrap_or_default();
+    let mailbox = Mailbox::new(Path::new(&root), "PM-rust").expect("worker mailbox");
     for i in 0..n {
-        let texto = format!("[aviso] {prefijo}-{i}");
-        enviar(&buz, "dev-A", &texto, "RUST-30");
+        let text = format!("[aviso] {prefix}-{i}");
+        send_message(&mailbox, "dev-A", &text, "RUST-30");
     }
 }
 
 #[test]
-fn mil_envios_cuatro_procesos() {
-    let dir = temporal("avisos-concurrencia-");
+fn thousand_sends_four_processes() {
+    let dir = tempdir("avisos-concurrencia-");
     let root = dir.path().to_string_lossy().to_string();
-    for proceso in 0..4 {
-        let estado = Command::new(env::current_exe().expect("binario de tests"))
-            .args(["--exact", "worker_envios", "--nocapture"])
-            .env("RELAY_AVISOS_WORKER_ROOT", &root)
-            .env("RELAY_AVISOS_WORKER_PRE", format!("p{proceso}"))
-            .env("RELAY_AVISOS_WORKER_N", "250")
+    for process in 0..4 {
+        let status = Command::new(env::current_exe().expect("test binary"))
+            .args(["--exact", "worker_sends", "--nocapture"])
+            .env("RELAY_MAILBOX_WORKER_ROOT", &root)
+            .env("RELAY_MAILBOX_WORKER_PRE", format!("p{process}"))
+            .env("RELAY_MAILBOX_WORKER_N", "250")
             .status()
             .expect("worker");
-        assert!(estado.success(), "el worker {proceso} falló");
+        assert!(status.success(), "worker {process} failed");
     }
-    let buz = Buzon::nuevo(dir.path(), "PM-rust").expect("buzon");
-    let mensajes = buz.mensajes().expect("mensajes");
-    assert_eq!(mensajes.len(), 1000);
-    let numeros: Vec<i64> = mensajes.iter().filter_map(|m| numero(&m.id)).collect();
-    assert_eq!(numeros.len(), 1000);
-    assert_eq!(numeros.iter().copied().collect::<HashSet<_>>().len(), 1000);
-    assert!(numeros.windows(2).all(|par| par[0] < par[1]), "IDs no crecientes");
+    let mailbox = Mailbox::new(dir.path(), "PM-rust").expect("mailbox");
+    let messages = mailbox.messages().expect("messages");
+    assert_eq!(messages.len(), 1000);
+    let numbers: Vec<i64> = messages.iter().filter_map(|m| number(&m.id)).collect();
+    assert_eq!(numbers.len(), 1000);
+    assert_eq!(numbers.iter().copied().collect::<HashSet<_>>().len(), 1000);
+    assert!(
+        numbers.windows(2).all(|pair| pair[0] < pair[1]),
+        "IDs not increasing"
+    );
 }

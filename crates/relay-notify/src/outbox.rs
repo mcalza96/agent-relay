@@ -1,9 +1,9 @@
-//! Outbox idempotente: el único origen de los IDs `M-NNN` (RUST-30).
+//! Idempotent outbox: the only source of `M-NNN` IDs (RUST-30).
 //!
-//! Una tabla SQLite con `AUTOINCREMENT` da IDs distintos y crecientes incluso
-//! con cuatro procesos escribiendo: `busy_timeout` hace que se turnen y la
-//! clave `UNIQUE` convierte un reenvío en un no-op. El escritor del `.md` es
-//! `Buzon`, que toma el candado de archivo antes de reservar el ID.
+//! A SQLite `AUTOINCREMENT` table gives distinct, increasing IDs even with
+//! four concurrent writers: `busy_timeout` makes them take turns and the
+//! `UNIQUE` key turns a resend into a no-op. The `.md` writer is `Mailbox`,
+//! which takes the file lock before reserving an ID.
 
 use std::path::{Path, PathBuf};
 
@@ -11,104 +11,106 @@ use rusqlite::{Connection, OptionalExtension};
 
 use crate::Error;
 
-/// Clave de dedup: `(pedido, evento, destinatario)`.
+/// Key de dedup: `(ticket, event, recipient)`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Clave {
-    pub pedido: String,
-    pub evento: String,
-    pub destinatario: String,
+pub struct Key {
+    pub ticket: String,
+    pub event: String,
+    pub recipient: String,
 }
 
-impl Clave {
-    /// Texto canónico, con separador que no aparece en los IDs de pedido.
+impl Key {
+    /// Canonical text, with a separator absent from ticket IDs.
     #[must_use]
-    pub fn texto(&self) -> String {
+    pub fn text(&self) -> String {
         format!(
             "{}\u{1f}{}\u{1f}{}",
-            self.pedido, self.evento, self.destinatario
+            self.ticket, self.event, self.recipient
         )
     }
 }
 
-/// Resultado de reservar un ID: `nuevo == false` significa reenvío idempotente.
+/// Result of reserving an ID: `is_new == false` means an idempotent resend.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Reserva {
+pub struct Reservation {
     pub id: i64,
-    pub nuevo: bool,
+    pub is_new: bool,
 }
 
-/// El outbox bajo `<raiz>/.relay/avisos.db`.
+/// One outbox per mailbox: `<root>/.relay/<pm>.avisos.db`.
+///
+/// Python numbers messages per mailbox, so a shared sequence would give `M-2`
+/// to the first message of a second mailbox. A file per `pm` keeps the
+/// AUTOINCREMENT and the dedup key while reproducing that numbering.
 pub struct Outbox {
-    base: Connection,
+    db: Connection,
 }
 
 impl Outbox {
-    /// Abre (o crea) el outbox en modo WAL.
-    pub fn abrir(raiz: &Path) -> Result<Self, Error> {
-        let ruta: PathBuf = raiz.join(".relay").join("avisos.db");
-        if let Some(padre) = ruta.parent() {
-            std::fs::create_dir_all(padre).map_err(|e| Error::Io {
-                ruta: padre.display().to_string(),
-                motivo: e.to_string(),
+    /// Opens (or creates) the outbox in WAL mode.
+    pub fn open(root: &Path, pm: &str) -> Result<Self, Error> {
+        let path: PathBuf = root.join(".relay").join(format!("{pm}.avisos.db"));
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| Error::Io {
+                path: parent.display().to_string(),
+                reason: e.to_string(),
             })?;
         }
-        let base = Connection::open(&ruta)?;
-        base.execute_batch(
+        let db = Connection::open(&path)?;
+        db.execute_batch(
             "PRAGMA journal_mode=WAL;
              PRAGMA busy_timeout=5000;
              CREATE TABLE IF NOT EXISTS outbox(
                id INTEGER PRIMARY KEY AUTOINCREMENT,
-               clave TEXT NOT NULL UNIQUE,
-               pedido TEXT NOT NULL,
-               evento TEXT NOT NULL,
-               destinatario TEXT NOT NULL
+               key TEXT NOT NULL UNIQUE,
+               ticket TEXT NOT NULL,
+               event TEXT NOT NULL,
+               recipient TEXT NOT NULL
              );",
         )?;
-        Ok(Self { base })
+        Ok(Self { db })
     }
 
-    /// Ajusta el autoincrement para que el próximo ID supere `minimo`.
+    /// Raise the AUTOINCREMENT counter so the next ID exceeds `minimum`.
     ///
-    /// Necesario cuando el buzón ya traía filas (o un archivo archivado) y el
-    /// outbox es nuevo: el ID no puede repetir el de una fila existente.
-    pub fn asegurar_minimo(&self, minimo: i64) -> Result<(), Error> {
-        self.base.execute(
+    /// Needed when the mailbox already had rows (or an archived file) and the
+    /// outbox is new: an ID must not repeat an existing row's ID.
+    pub fn ensure_min(&self, minimum: i64) -> Result<(), Error> {
+        self.db.execute(
             "INSERT INTO sqlite_sequence(name, seq)
              SELECT 'outbox', ?1 WHERE NOT EXISTS
                (SELECT 1 FROM sqlite_sequence WHERE name='outbox');",
-            [minimo],
+            [minimum],
         )?;
-        self.base.execute(
+        self.db.execute(
             "UPDATE sqlite_sequence SET seq = MAX(seq, ?1) WHERE name='outbox';",
-            [minimo],
+            [minimum],
         )?;
         Ok(())
     }
 
-    /// Reserva el ID de un envío. Un reenvío con la misma clave devuelve el ID
-    /// original y `nuevo = false`; el llamador no escribe entonces otra fila.
-    pub fn reservar(&self, clave: &Clave) -> Result<Reserva, Error> {
-        let texto = clave.texto();
-        let cambiados = self.base.execute(
-            "INSERT OR IGNORE INTO outbox(clave, pedido, evento, destinatario)
+    /// Reserve the ID of a send. A resend with the same key returns the original
+    /// ID with `is_new = false`; the caller then writes no new row.
+    pub fn reserve(&self, key: &Key) -> Result<Reservation, Error> {
+        let text = key.text();
+        let changed = self.db.execute(
+            "INSERT OR IGNORE INTO outbox(key, ticket, event, recipient)
              VALUES (?1, ?2, ?3, ?4);",
-            rusqlite::params![texto, clave.pedido, clave.evento, clave.destinatario],
+            rusqlite::params![text, key.ticket, key.event, key.recipient],
         )?;
-        if cambiados == 1 {
-            return Ok(Reserva {
-                id: self.base.last_insert_rowid(),
-                nuevo: true,
+        if changed == 1 {
+            return Ok(Reservation {
+                id: self.db.last_insert_rowid(),
+                is_new: true,
             });
         }
         let id = self
-            .base
-            .query_row(
-                "SELECT id FROM outbox WHERE clave=?1;",
-                [&texto],
-                |fila| fila.get::<_, i64>(0),
-            )
+            .db
+            .query_row("SELECT id FROM outbox WHERE key=?1;", [&text], |row| {
+                row.get::<_, i64>(0)
+            })
             .optional()?
-            .ok_or_else(|| Error::SinId(clave.texto()))?;
-        Ok(Reserva { id, nuevo: false })
+            .ok_or_else(|| Error::MissingId(key.text()))?;
+        Ok(Reservation { id, is_new: false })
     }
 }

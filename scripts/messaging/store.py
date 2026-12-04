@@ -233,6 +233,9 @@ def _locked_update(path: str, change) -> str:
 
 def send(root: str, to: str, sender: str, text: str, when: str | None = None,
          clase: str | None = None) -> str:
+    # Keep the orphan-root guard that _locked_update used to apply: the Rust
+    # writer creates the folder, so validation has to happen before the bridge.
+    ensure_mailbox(root)
     # RUTEO-POR-CLASE: un emisor de sistema sin clase no tiene destino declarado.
     clase = clase or ruteo.clase_de(text)
     if sender in SISTEMA and clase is None:
@@ -253,12 +256,12 @@ def send(root: str, to: str, sender: str, text: str, when: str | None = None,
     if adv:
         print(f"advertencia: [aviso] con imperativo '{adv}' — si pide hacer algo usa [encargo] (references/inbox.md)", file=sys.stderr)
 
-    # Puente RUST-30: relay-notify es el único escritor de `inbox/*.md`.
-    # La clave del evento lleva un nonce para conservar la conducta previa
-    # (cada `send` escribía una fila, aunque el texto se repitiera).
+    # RUST-30 bridge: relay-notify is the only writer of `inbox/*.md`.
+    # The event key carries a nonce to preserve the old behaviour: every
+    # `send` wrote a row, even when the text was repeated.
     mid = rust_puente.llamar("inbox send", {
         "accion": "send", "root": root, "pm": to, "sender": sender,
-        "texto": text, "when": when, "pedido": "",
+        "texto": text, "when": when or now(), "pedido": "",
         "evento": f"{text}#{uuid.uuid4().hex}",
     })["id"]
     # Solo lo que pide acción despierta; aviso_wake lleva los informativos después.
@@ -279,11 +282,27 @@ def ack(root: str, pm: str, ids: list[str], when=None, actor="") -> list[str]:
     path = path_of(root, pm)
     if not os.path.exists(path):
         return sorted(ids)
-    # Puente RUST-30: la marca de lectura la escribe relay-notify.
-    return rust_puente.llamar("inbox ack", {
-        "accion": "ack", "root": root, "pm": pm, "ids": ids,
+    # The Rust writer skips unparsable rows; keep the warning and the
+    # "reported as missing" contract of Python's ack, without writing here.
+    marcables, vistos, saltados = [], set(), set()
+    with open(path, encoding="utf-8") as f:
+        for linea in f:
+            m = ROW.match(linea)
+            if not m or m.group(1) not in ids:
+                continue
+            if parse(linea):
+                vistos.add(m.group(1))
+                marcables.append(m.group(1))
+            else:
+                print(f"aviso: fila {m.group(1)} no parseada, se salta", file=sys.stderr)
+                saltados.add(m.group(1))
+    marcables += [i for i in ids if i not in vistos and i not in saltados]
+    # RUST-30 bridge: relay-notify writes the read marks.
+    faltan = set(rust_puente.llamar("inbox ack", {
+        "accion": "ack", "root": root, "pm": pm, "ids": marcables,
         "when": stamp, "actor": actor,
-    })["faltan"]
+    })["faltan"])
+    return sorted(faltan | (saltados - vistos))
 
 
 def ack_propio(root, pm, ids, when=None, sesion=None) -> list[str]:
