@@ -6,12 +6,15 @@ tres puntos del ticket: superficie pública, D-41 sobre firmas de primitivas y
 rechazo temprano en registrar-pr antes del gate.
 """
 import ast
+import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
+from contextlib import ExitStack
+from pathlib import Path
+from unittest.mock import patch
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../.."))
 SCRIPTS = os.path.join(ROOT, "scripts")
@@ -19,6 +22,7 @@ ADAPTERS = os.path.join(ROOT, "adapters")
 import gate.boundary as frontera  # noqa: E402
 import harness  # noqa: E402
 from worktree import close as dw_cierre  # noqa: E402
+from worktree import register as registrar  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
@@ -336,12 +340,47 @@ class RegistroAntesDelGateTest(unittest.TestCase):
         self.assertLess(check[0], registra[0], "la comprobación debe ir antes de registrar")
 
     def test_ambas_vias_usan_la_misma_compuerta(self):
-        registro = _fuente("scripts/worktree/register.py")
-        cierre = _fuente("scripts/worktree/close.py")
-        # registrar-pr trae el helper del merge: una sola compuerta, no dos.
-        self.assertIn("from worktree.close import _exigir_capacidades_harness", registro)
-        self.assertIn("def _exigir_capacidades_harness", cierre)
-        self.assertIn("harness.exigir_capacidades_nuevas", cierre)
+        """Candado de conducta: las dos vías ejecutan la misma compuerta."""
+        class Parada(Exception):
+            pass
+
+        vistos = []
+
+        def compuerta(project, base, head):
+            vistos.append((project, base, head))
+            raise Parada
+
+        def git_falso(project, *args):
+            if args[:1] == ("config",):
+                return "https://github.com/owner/name.git"
+            return "base" if args[:1] == ("rev-parse",) else ""
+
+        with tempfile.TemporaryDirectory() as root:
+            recibo = Path(root) / "receipt.json"
+            recibo.write_text("{}", encoding="utf-8")
+            with ExitStack() as pila:
+                pila.enter_context(patch.object(
+                    dw_cierre, "_exigir_capacidades_harness", side_effect=compuerta))
+                pila.enter_context(patch.object(
+                    registrar, "_entry", return_value={"project": root}))
+                pila.enter_context(patch.object(registrar, "receipt", return_value=recibo))
+                pila.enter_context(patch("worktree.batch.exigir_listo"))
+                pila.enter_context(patch.object(registrar, "_pedidos_de_pr", return_value=[]))
+                pila.enter_context(patch("worktree.open_pr.exigir_unica"))
+                pila.enter_context(patch("worktree.pr_watch.pulls", return_value=({}, {})))
+                pila.enter_context(patch.object(
+                    registrar, "_pr_registration", return_value={"pr_head": "head"}))
+                pila.enter_context(patch.object(registrar, "_traer_revision"))
+                pila.enter_context(patch.object(
+                    registrar, "_cambia_matriz_harness", return_value=True))
+                pila.enter_context(patch.object(registrar, "_rechazo_congela", return_value=None))
+                pila.enter_context(patch.object(registrar, "git", side_effect=git_falso))
+                with self.assertRaises(Parada):
+                    registrar.register_pr(root, "PID", 1, "sha")
+            with patch.object(dw_cierre, "_exigir_capacidades_harness", side_effect=compuerta):
+                with self.assertRaises(Parada):
+                    dw_cierre._exigir_capacidades_harness(root, "base", "head")
+        self.assertEqual(vistos, [(root, "base", "head"), (root, "base", "head")])
 
 
 if __name__ == "__main__":

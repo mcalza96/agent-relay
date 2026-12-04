@@ -15,7 +15,6 @@ Rework3: la lógica vive en `dw/pr_mergeada.py` (módulo propio sin deuda R5;
 import datetime
 import json
 import os
-import sys
 import tempfile
 import time
 import unittest
@@ -78,6 +77,27 @@ class AvisoPrMergeadaTest(unittest.TestCase):
             with patch.object(dw_pr_mergeada, "_vista_pr",
                               side_effect=AssertionError("no debe consultar")):
                 self.assertIsNone(dw_pr_mergeada._propuesta_mergeada("inbox", "PID-1", datos, "T-1", {}))
+
+    def test_cierra_sin_alias_inbox_en_sys_modules(self):
+        """Candado: el cierre no depende de que otro worker haya importado `inbox`."""
+        import subprocess
+        import sys
+        raiz = Path(__file__).resolve().parents[4]
+        codigo = (
+            "import sys, unittest\n"
+            "import integration.cli.test_pr_mergeada_rancia as m\n"
+            "sys.modules.pop('inbox', None)\n"
+            "nombres = ('test_mergeada_sin_rojo_y_worktree_en_pr_head_cierra_y_retira',\n"
+            "           'test_abierta_sin_rojo_rechaza_igual_que_antes')\n"
+            "suite = unittest.TestSuite(m.MergearPrMergeadaTest(n) for n in nombres)\n"
+            "r = unittest.TextTestRunner(verbosity=0).run(suite)\n"
+            "sys.exit(0 if r.wasSuccessful() else 1)\n"
+        )
+        entorno = dict(os.environ, PYTHONPATH=os.pathsep.join(
+            str(raiz / ruta) for ruta in ("scripts", "scripts/tests", "adapters/gate")))
+        proc = subprocess.run([sys.executable, "-c", codigo], capture_output=True,
+                              text=True, env=entorno)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
 
 @salta_en_rapido
@@ -164,8 +184,7 @@ class MergearPrMergeadaTest(DevWorktreeFixture, unittest.TestCase):
         data = json.loads(path.read_text())
         data["pr_head"] = sha2
         data.pop("rojo", None)
-        inbox_module = inbox
-        inbox_module.write_request(str(path), data)
+        inbox.write_request(str(path), data)
         self.git_fixture("push", "-q", "origin", e["branch"])
         self.git_fixture("fetch", "-q", "origin", e["branch"])
         self.git_fixture("merge", "-q", "--ff-only", e["branch"])
@@ -192,7 +211,7 @@ class MergearPrMergeadaTest(DevWorktreeFixture, unittest.TestCase):
         # Sin suites en el atajo: las corridas del gate quedan en registrar-pr.
         despues = log.read_text().split() if log.exists() else []
         self.assertEqual(despues, antes)
-        avisos = inbox_module.messages(str(self.root), "PM-test")
+        avisos = inbox.messages(str(self.root), "PM-test")
         self.assertTrue(any("integrado: PR #1 mergeado" in a.text for a in avisos))
 
     def test_abierta_sin_rojo_rechaza_igual_que_antes(self):
@@ -200,8 +219,7 @@ class MergearPrMergeadaTest(DevWorktreeFixture, unittest.TestCase):
         path = dw_nucleo.receipt(str(self.root), e["id"])
         data = json.loads(path.read_text())
         data.pop("rojo", None)
-        inbox_module = inbox
-        inbox_module.write_request(str(path), data)
+        inbox.write_request(str(path), data)
 
         def gh_extra(*args):
             if args[:2] == ("pr", "merge"):
