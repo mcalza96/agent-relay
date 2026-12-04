@@ -9,5 +9,7 @@ class BorraPythonPresenteTest(unittest.TestCase):
         self.assertTrue(datos["filas"])
         fuente = (REPO / "scripts/worktree/register.py").read_text()
         self.assertIn("_exigir_borra_python(entry, entry[\"project\"]", fuente)
+        modulo = (REPO / "scripts/worktree/borra_python.py").read_text()
+        self.assertIn("def _exigir_borra_python", modulo)
 if __name__ == "__main__":
     unittest.main()

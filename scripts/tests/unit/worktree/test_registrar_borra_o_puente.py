@@ -14,6 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from worktree import borra_python as borra  # noqa: E402
 from worktree import register as registro  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
@@ -92,7 +93,8 @@ class BorraOPuenteTest(unittest.TestCase):
             mock.patch.object(registro, "_traer_revision", return_value=None),
             mock.patch.object(registro, "git", side_effect=self.git_falso),
             mock.patch.object(registro, "_exigir_frontera", return_value=None),
-            mock.patch.object(registro, "_tabla_borra_python", return_value=TABLA),
+            mock.patch.object(borra, "_tabla_borra_python", return_value=TABLA),
+            mock.patch.object(borra, "git", side_effect=self.git_falso),
             mock.patch.object(registro, "_ancestor", return_value=True),
             mock.patch.object(pr_watch, "_gh", side_effect=lambda repo, *a: "owner/app\n"
                               if a[:2] == ("repo", "view") else json.dumps([[]])),
