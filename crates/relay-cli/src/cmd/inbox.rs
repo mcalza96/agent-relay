@@ -3,8 +3,8 @@
 //! Same flags as `inbox.py`, plus `--payload-json` for the Python bridge.
 //! The clock is injected via `RELAY_INBOX_CUANDO` (tests) or `relay-core::Sistema`.
 
-use relay_notify::mailbox::{check, mailboxes, Mailbox, SendRequest};
 use relay_core::entorno::{Entorno, Reloj, Sistema};
+use relay_notify::mailbox::{check, mailboxes, Mailbox, SendRequest};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;

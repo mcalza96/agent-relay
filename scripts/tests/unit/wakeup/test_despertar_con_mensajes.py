@@ -212,7 +212,7 @@ class CandadosTest(Base):
 
     # 13
     def test_13_despertar_envia_por_el_puente_outbox(self):
-        # RUST-30 (M-201): el llamador del despertar envía por relay-avisos:
+        # RUST-30 (M-201): el llamador del despertar envía por relay-notify:
         # el ID sale del outbox, el evento lleva nonce y el ack viaja con actor.
         from core import rust_puente
         llamadas = []
