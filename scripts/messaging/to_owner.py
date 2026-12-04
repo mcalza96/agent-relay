@@ -23,7 +23,18 @@ AL_DUENO_RE = re.compile(r"\[al-due[ñn]o\]", re.IGNORECASE)
 # AVISOS-VIEJOS: cita de PR en el cuerpo («PR N» o «pr:…#N»).
 PR_CITA_RE = re.compile(r"\bPR\s*#?\s*(\d+)\b|\bpr:[^\s]*?#(\d+)\b", re.IGNORECASE)
 # OBLIGACION-ABIERTA: pregunta en [encargo]/[decisión] del asistente a un PM.
+# PREGUNTA_RE es solo el token (`?` suelto o «dime cuál»); el único predicado es
+# `es_pregunta`: enmascara código/comillas y el `??` de git status antes de buscar.
 PREGUNTA_RE = re.compile(r"\?|dime cu[aá]l", re.IGNORECASE)
+_CODIGO_RE = re.compile(
+    r"```.*?```|`[^`\n]*`|\"[^\"\n]*\"|'[^'\n]*'|“[^”\n]*”|«[^»\n]*»", re.DOTALL)
+_GIT_STATUS_RE = re.compile(r"\?\?")
+
+
+def es_pregunta(texto: str | None) -> bool:
+    """Único predicado de pregunta: el `?` fuera de código/comillas sí cuenta."""
+    sin_codigo = _CODIGO_RE.sub(" ", texto or "")
+    return bool(PREGUNTA_RE.search(_GIT_STATUS_RE.sub(" ", sin_codigo)))
 
 _MERGEADAS_CACHE: dict = {}
 
@@ -81,7 +92,7 @@ def exigente(m, root: str, pm: str, mergeadas: set[int],
         # buzón del PO sin '?' no pide nada (cubre los ya enviados). El de un
         # dev a su PM y los de sistema no cambian.
         if (pm == roles.po(root) and roles.es_pm(m.sender, root)
-                and not PREGUNTA_RE.search(m.text or "")):
+                and not es_pregunta(m.text)):
             return False
         return not any(t in (m.text or "") for t in cerrados)
     if et == "decision":  # enmienda 1 (#802): `exige` es la única fuente
@@ -89,7 +100,7 @@ def exigente(m, root: str, pm: str, mergeadas: set[int],
                 and m.sender != roles.po(root))
     return bool(re.match(r"\s*\[(encargo|decisi[oó]n)\](?:\s|$)", m.text or "", re.I)
                 and roles.es_pm(pm, root) and m.sender == asistente(root)
-                and PREGUNTA_RE.search(m.text or ""))
+                and es_pregunta(m.text))
 
 
 def clase_de(m) -> str:

@@ -246,7 +246,7 @@ def reclasificar_entrada(root: str, to: str, sender: str, texto: str) -> str:
         return texto
     if not re.match(r"^\[bloqueo\]", texto or "", re.I):
         return texto
-    if al_dueno.PREGUNTA_RE.search(texto or ""):
+    if al_dueno.es_pregunta(texto):
         return texto
     print("bloqueo sin pregunta: enviado como [aviso]; "
           "termina con ¿…? si necesitas respuesta", file=sys.stderr)
