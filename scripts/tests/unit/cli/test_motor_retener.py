@@ -8,7 +8,6 @@ y `soltar` despierta al consumidor del motor si el módulo existe.
 import contextlib
 import inspect
 import json
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -116,10 +115,18 @@ class MotorRetenerTest(unittest.TestCase):
                         codigo.index("integrable.exigir("))
 
     def test_soltar_sin_modulo_motor_no_despierta(self):
-        from worktree import integrable as integrable  # módulo nuevo: se importa aquí para que la base falle aquí
+        """Candado determinista: el motor ausente se dobla en la importación, no en `sys.modules`."""
+        from worktree import integrable as integrable
         self.recibo(retenido="motivo")
         self.suelto.reset_mock()
-        with patch.dict(sys.modules, {"worktree.engine": None}):
+        importar = __import__
+
+        def sin_motor(nombre, *args, **kwargs):
+            if nombre == "worktree.engine":
+                raise ImportError("motor ausente (doble del test)")
+            return importar(nombre, *args, **kwargs)
+
+        with patch("builtins.__import__", side_effect=sin_motor):
             integrable.soltar(self.root, PID)
         self.assertNotIn("retenido", self.leer())
         self.suelto.assert_not_called()
