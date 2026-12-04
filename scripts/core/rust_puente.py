@@ -55,9 +55,6 @@ def _binario() -> Path | None:
         candidatos += [skill / "bin" / "relay",
                        skill / "target" / "release" / "relay"]
     # Development and tests: `cargo build` leaves the binary here (RUST-02).
-    # R3: bridges only write through this binary; without it, `llamar` fails.
-    # (The repo `debug` candidate already heads the list above, next to
-    # `release`: the checkout tests its own build first.)
     return next((c for c in candidatos if c.is_file()), None)
 
 
