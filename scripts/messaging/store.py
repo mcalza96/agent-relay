@@ -259,8 +259,11 @@ def send(root: str, to: str, sender: str, text: str, when: str | None = None,
     # RUST-30 bridge: relay-notify is the only writer of `inbox/*.md`.
     # The event key carries a nonce to preserve the old behaviour: every
     # `send` wrote a row, even when the text was repeated.
+    # PO-ALIAS: base wrote through path_of, which resolves the "PO" role to
+    # its occupant; the bridge must receive the resolved mailbox, not "PO".
+    pm = roles.po(root) if to == roles.PO_POR_DEFECTO else to
     mid = rust_puente.llamar("inbox send", {
-        "accion": "send", "root": root, "pm": to, "sender": sender,
+        "accion": "send", "root": root, "pm": pm, "sender": sender,
         "texto": text, "when": when or now(), "pedido": "",
         "evento": f"{text}#{uuid.uuid4().hex}",
     })["id"]
