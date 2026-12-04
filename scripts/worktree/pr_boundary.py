@@ -53,6 +53,8 @@ def _es_epic_rust(entry: dict) -> bool:
 
     Manda la ruta del ticket; si no existe, se mira la fila en epic-*/STATUS.md.
     """
+    if not (entry.get("ticket") or entry.get("id")):
+        return False
     ruta = _ruta_ticket(entry)
     if ruta is not None:
         return ruta.parent.parent.name == "epic-rust"

@@ -26,6 +26,7 @@ from worktree import state as nucleo  # noqa: E402
 BASE = "a" * 40
 HEAD = "b" * 40
 MAIN = "c" * 40
+PEDIDO = "T-BORRA--PM-test--001"
 LEGADO = "scripts/ejemplo/legado.py"
 TEST_LEGADO = "scripts/tests/unit/ejemplo/test_legado.py"
 TABLA = {"version": 1, "filas": [{
@@ -61,7 +62,7 @@ class BorraOPuenteTest(unittest.TestCase):
                 "session": "ses_borra", "ticket": "T-BORRA", "pm": "PM-test"}
 
     def recibo(self, entry):
-        inbox.write_request(str(nucleo.receipt(self.root, entry["id"])),
+        inbox.write_request(str(nucleo.receipt(self.root, entry.get("id") or PEDIDO)),
                             dict(entry, status="delivered", commit=HEAD))
 
     def git_falso(self, project, *args):
@@ -79,13 +80,13 @@ class BorraOPuenteTest(unittest.TestCase):
             return "\n".join(self.touched)
         raise AssertionError(f"git inesperado: {args}")
 
-    def registrar(self):
-        with self.parches():
-            return registro.register_pr(self.root, "T-BORRA--PM-test--001", 5, HEAD)
+    def registrar(self, entry=None):
+        with self.parches(entry):
+            return registro.register_pr(self.root, PEDIDO, 5, HEAD)
 
     @contextlib.contextmanager
-    def parches(self):
-        entry = self.entry()
+    def parches(self, entry=None):
+        entry = self.entry() if entry is None else entry
         self.recibo(entry)
         parches = [
             mock.patch.object(registro, "_entry", return_value=entry),
@@ -142,6 +143,16 @@ class BorraOPuenteTest(unittest.TestCase):
             "| T-BORRA | pending | PM-test | |\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "paso-el-chequeo"):
             self.registrar()
+
+    def test_entry_minimo_sin_ticket_ni_id_toca_legado_y_pasa(self):
+        # El doble del test de equilibrio: `_entry` con solo `project`. Sin
+        # ticket ni id no hay épica que exigir: ni KeyError ni borrado forzado.
+        minimo = {"project": self.project}
+        self.assertIsNone(frontera_pr._exigir_borra_python(
+            minimo, self.project, MAIN, HEAD, self.touched, tabla=TABLA))
+        # Y en register_pr el flujo sigue hasta la compuerta D-41.
+        with self.assertRaisesRegex(ValueError, "paso-el-chequeo"):
+            self.registrar(minimo)
 
 
 if __name__ == "__main__":
