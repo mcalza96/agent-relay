@@ -892,12 +892,12 @@ def _derivar_en(codigo: str, gr: str, root: str, tickets: list[str]) -> dict[str
 def registrar_ack(root: str, request_id: str, clave: str, motivo: str) -> None:
     """Deja `clave` y su firma en el recibo, con el chokepoint de los candados."""
     from worktree.approvals import _sesion_firma
-    from worktree.transition import transicionar
+    from messaging.store import proyectar_recibo
     firma = _sesion_firma(root)
     cambios = {clave: motivo.strip()}
     if firma is not None:
         cambios[clave + "_firma"] = dict(zip(("buzon", "harness", "sesion"), firma))
-    transicionar(root, request_id, **cambios)
+    proyectar_recibo(root, request_id, **cambios)
 
 
 def _nota_revision(r: dict) -> str:

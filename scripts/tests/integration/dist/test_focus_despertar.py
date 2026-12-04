@@ -17,13 +17,15 @@ HERE = Path(__file__).resolve().parents[2]
 SCRIPTS = HERE.parent
 RAIZ = SCRIPTS.parent
 
-import gate.locks as candados  # noqa: E402
+from core import receipt_contract as contrato  # noqa: E402
+from core import rust_puente  # noqa: E402
 import wakeup.wake as despertar  # noqa: E402
 import harness as puerto  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 from dist import install  # noqa: E402
 import wakeup.sessions as pm_sessions  # noqa: E402
 from integracion import integracion  # noqa: E402
+import repo_base as repo_fixture  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
 ADAPTERS = RAIZ / "adapters"
@@ -207,13 +209,19 @@ class FocusDespertarTest(unittest.TestCase):
         self.assertNotIn("AGENT_RELAY_BUZON", comando)
 
     @integracion
-    @lento("candados.removed_net lee dos commits reales del repo")
+    @lento("relay gate escanea el diff de dos commits reales del repo")
     def test_diff_no_borra_aserciones(self):
         # Fijado al commit FOCUS-DESPERTAR R2 contra su padre (dueño 2026-11-23,
         # opción (a)): con HEAD^..HEAD el veredicto dependía del último commit del
         # repo, no de este ticket, y dejó main en rojo tras la PR 253.
-        self.assertEqual(candados.removed_net(str(RAIZ), "b40af400256fba3c42be8369f8170fb96d0304a1",
-                                              "220282509ad974b39f0030ddda93bbfe3a0bc9b4"), [])
+        base, head = ("b40af400256fba3c42be8369f8170fb96d0304a1",
+                      "220282509ad974b39f0030ddda93bbfe3a0bc9b4")
+        diff = repo_fixture.ejecutar(str(RAIZ), "diff", "--unified=3", base, head, "--")
+        pruebas = contrato.pruebas_en_diff(diff, str(RAIZ))
+        hallados = (rust_puente.llamar("gate", {"op": "candado.escanear", "diff": diff,
+                                                "referencia": head, "pruebas": pruebas})["hallados"]
+                    if pruebas else [])
+        self.assertEqual(hallados, [])
 
 
 if __name__ == "__main__":

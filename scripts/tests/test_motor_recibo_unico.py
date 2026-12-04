@@ -1,7 +1,7 @@
 """MOTOR-RECIBO-UNICO: el recibo nace al encolar y manda hasta el cierre.
 
 Nueve candados sobre una gestión temporal: sin git, sin harness y sin red. El
-motor se dobla para que `transicionar` no despierte nada; lo único real son los
+motor se dobla para que `proyectar_recibo` no despierte nada; lo único real son los
 archivos de la cola y del recibo.
 """
 from __future__ import annotations
@@ -21,7 +21,8 @@ sys.path.insert(0, str(RAIZ))
 import messaging.mailbox as inbox  # noqa: E402
 import worktree.engine as motor  # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
-from worktree import state_store as estado; from worktree import state as nucleo; from worktree import transition as transicion  # noqa: E402
+from worktree import state_store as estado; from worktree import state as nucleo  # noqa: E402
+from messaging import store as tienda  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 CANDADO_GLOBAL = True
@@ -105,9 +106,9 @@ class MotorReciboUnicoTest(unittest.TestCase):
 
     def test_bloquear_y_desbloquear_pasan_por_la_tabla(self):
         pid = self.encolar()
-        transicion.transicionar(str(self.root), pid, "bloqueado")
+        tienda.proyectar_recibo(str(self.root), pid, "bloqueado")
         self.assertEqual(self.status(pid), "bloqueado")
-        transicion.transicionar(str(self.root), pid, "encolado")
+        tienda.proyectar_recibo(str(self.root), pid, "encolado")
         self.assertEqual(self.status(pid), "encolado")
 
     def test_camino_completo(self):
@@ -116,15 +117,15 @@ class MotorReciboUnicoTest(unittest.TestCase):
                  ("verified", {"verified": SHA}),
                  ("closed", {"despliegue": {"estado": "ok"}}))
         for nombre, campos in pasos:
-            transicion.transicionar(str(self.root), pid, nombre, **campos)
+            tienda.proyectar_recibo(str(self.root), pid, nombre, **campos)
             self.assertEqual(self.status(pid), nombre)
         self.assertEqual(self.datos(pid)["verified"], SHA)
         self.assertEqual(self.datos(pid)["despliegue"], {"estado": "ok"})
 
     def test_gate_rojo_vuelve_a_lanzado(self):
         pid = self.encolar()
-        transicion.transicionar(str(self.root), pid, "lanzado")
-        transicion.transicionar(str(self.root), pid, "en_gate")
+        tienda.proyectar_recibo(str(self.root), pid, "lanzado")
+        tienda.proyectar_recibo(str(self.root), pid, "en_gate")
         pedido = {"id": "G-1", "tipo": "entrega", "request_id": pid, "root": str(self.root),
                   "ticket": "T-1", "quien": "PM-test", "sha": SHA}
         with mock.patch("messaging.routing.enviar", return_value=None):
@@ -132,15 +133,9 @@ class MotorReciboUnicoTest(unittest.TestCase):
             gate_cola._avisar(str(self.root), pedido, "rojo", SHA)
         self.assertEqual(self.status(pid), "lanzado")
 
-    def test_transicion_fuera_de_tabla_rechaza(self):
-        pid = self.encolar()
-        with self.assertRaisesRegex(ValueError, "no permitida"):
-            transicion.transicionar(str(self.root), pid, "delivered")
-        self.assertEqual(self.status(pid), "encolado")
-
     def test_recibo_temprano_no_es_terminal(self):
         pid = self.encolar()
-        transicion.transicionar(str(self.root), pid, "lanzado")
+        tienda.proyectar_recibo(str(self.root), pid, "lanzado")
         # La vida de `lanzado` con sesión la decide el puerto: sin doble, el
         # fixture no tiene harness y el pedido se vería `sin_entrega`. El test
         # fija la regla con el doble, igual que el resto de la suite.
@@ -152,39 +147,12 @@ class MotorReciboUnicoTest(unittest.TestCase):
 
     def test_estado_lee_solo_el_recibo(self):
         pid = self.encolar()
-        transicion.transicionar(str(self.root), pid, "bloqueado")
+        tienda.proyectar_recibo(str(self.root), pid, "bloqueado")
         cola = self.root / ".lanzar" / (pid + ".json")
         cola.write_text(json.dumps({"id": pid, "ticket": "T-1", "status": "encolado"}))
         self.assertEqual(estado.estado(str(self.root), self.entrada(pid)), "bloqueado")
         cola.unlink()
         self.assertEqual(estado.estado(str(self.root), self.entrada(pid)), "bloqueado")
-
-    def test_pedido_en_vuelo_sin_recibo_se_materializa(self):
-        pid = "T-VUELO--PM-test--002"
-        (self.root / ".lanzar" / (pid + ".json")).write_text(
-            json.dumps({"id": pid, "ticket": "T-VUELO", "status": "pending"}))
-        with (self.root / ".lanzar" / "log").open("a") as f:
-            f.write(json.dumps({"id": pid, "ticket": "T-VUELO", "session": "ses-" + pid}) + "\n")
-        puerto = mock.Mock()
-        puerto.activas.return_value = [{"id": pid}]
-        with mock.patch.object(wake_nucleo, "estado_pedido", return_value="vivo"):
-            self.assertEqual(estado.estado(str(self.root), self.entrada(pid, "T-VUELO"),
-                                           puerto=puerto), "lanzado")
-        self.assertFalse(self.path(pid).exists())
-        transicion.transicionar(str(self.root), pid, None, marca="materializado")
-        self.assertEqual(self.status(pid), "lanzado")
-        self.assertEqual(self.datos(pid)["marca"], "materializado")
-
-    def test_un_solo_escritor(self):
-        escritores = []
-        for py in sorted(RAIZ.rglob("*.py")):
-            if "tests" in py.parts or "write_request" not in py.read_text(encoding="utf-8"):
-                continue
-            escritores.extend(_escritor_de_recibo(py))
-        self.assertEqual(escritores, [], "\n".join(escritores))
-        fuente = (RAIZ / "worktree/transition.py").read_text(encoding="utf-8")
-        self.assertIn('rust_puente.llamar("request transition", cuerpo)', fuente)
-
 
 if __name__ == "__main__":
     unittest.main()

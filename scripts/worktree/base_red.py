@@ -36,7 +36,7 @@ def entregar_heredando(root: str, request_id: str, project: str, base: str | Non
     if heredados is None:
         return None
     _entrega.completar(root, request_id, sha)
-    return _entrega.transicionar(root, request_id, rojo_base={"tests": heredados, "base": base})
+    return _entrega.proyectar_recibo(root, request_id, rojo_base={"tests": heredados, "base": base})
 
 
 def veredicto_rojo(root: str, request_id: str, project: str, sha: str, exc: ValueError) -> tuple:

@@ -17,8 +17,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from gate import runner as dw_gate  # noqa: E402
-from gate import failures as fallos  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 AMBIGUO = ('<?xml version="1.0"?><testsuites>'
            '<testsuite tests="5" failures="0" errors="0"><testcase name="a"/></testsuite>'
@@ -41,6 +43,8 @@ def nombre_log(fila):
     return datetime.fromisoformat(fila["inicio"]).strftime("%Y%m%d%H%M%S")
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class GateRojoConCausaTest(unittest.TestCase):
     def setUp(self):
         temporal = tempfile.TemporaryDirectory()
@@ -62,7 +66,7 @@ class GateRojoConCausaTest(unittest.TestCase):
 
     def conjunto(self, xml, nombre):
         (self.scratch / "reports" / nombre).write_text(xml, encoding="utf-8")
-        return fallos._leer_junit(str(self.scratch), f"reports/{nombre}", str(self.proyecto))
+        return frontera._leer_junit(str(self.scratch), f"reports/{nombre}", str(self.proyecto))
 
     def _git_doble(self, *args):
         if args and args[-1].endswith("^{tree}"):
@@ -87,7 +91,7 @@ class GateRojoConCausaTest(unittest.TestCase):
 
     def test_suites_empatadas_cuentan_sus_casos(self):
         resumen, _ = self.conjunto(AMBIGUO, "amb.xml")
-        self.assertEqual(fallos.conteo(resumen), {"corridos": 2, "fallidos": 1,
+        self.assertEqual(frontera.conteo(resumen), {"corridos": 2, "fallidos": 1,
                                                  "errores": 0, "saltados": 0})
 
     def test_doble_ambiguo_deja_motivo_y_log_en_fila(self):
@@ -101,9 +105,9 @@ class GateRojoConCausaTest(unittest.TestCase):
 
     def test_principal_ok_no_nombra_fallos_anidados(self):
         resumen, _ = self.conjunto(PRINCIPAL_OK, "ok.xml")
-        self.assertEqual(fallos.conteo(resumen), {"corridos": 1070, "fallidos": 0,
+        self.assertEqual(frontera.conteo(resumen), {"corridos": 1070, "fallidos": 0,
                                                  "errores": 0, "saltados": 1})
-        self.assertIsNone(fallos._fallos(resumen))
+        self.assertIsNone(frontera._fallos(resumen))
 
     def test_cero_cero_con_failed_no_finge_verde(self):
         fila = self._corre_rojo(SALIDA_OK_ANIDADA, PRINCIPAL_OK, "ok.xml")
@@ -117,9 +121,9 @@ class GateRojoConCausaTest(unittest.TestCase):
 
     def test_principal_roja_nombra_y_cuenta(self):
         resumen, _ = self.conjunto(PRINCIPAL_ROJA, "roja.xml")
-        self.assertEqual(fallos.conteo(resumen), {"corridos": 12, "fallidos": 1,
+        self.assertEqual(frontera.conteo(resumen), {"corridos": 12, "fallidos": 1,
                                                  "errores": 0, "saltados": 0})
-        self.assertEqual(fallos._fallos(resumen), FALLOS)
+        self.assertEqual(frontera._fallos(resumen), FALLOS)
 
     def test_rojo_guarda_log_completo_con_ran_principal(self):
         cuerpo = "".join(f"linea {i} de relleno para pasar las 200\n" for i in range(300))

@@ -19,6 +19,8 @@ import gate.queue as gate_cola  # noqa: E402
 import core.config as modulo_gestion  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 HEADS = {1: "h1", 2: "h2", 3: "h3"}
 VISTAS = {n: {"state": "OPEN", "headRefOid": h} for n, h in HEADS.items()}
@@ -187,6 +189,8 @@ class CadenaEstructuraTest(unittest.TestCase):
                                  f"{evento} dentro del candado")
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class ColaTresMergesTest(unittest.TestCase):
     """Integración: tres merges por la cola real, con las suites solapadas.
 

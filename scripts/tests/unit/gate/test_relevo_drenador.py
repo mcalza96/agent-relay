@@ -30,6 +30,8 @@ import gate.drain as drenaje_fondo  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
 from unit.gate.test_gate_cola import ColaBase  # noqa: E402
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 
 def _libre(candado):
@@ -41,6 +43,8 @@ def _libre(candado):
         return False
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class RelevoTest(ColaBase):
     def test_skill_nueva_suelta_el_candado_lanza_uno_y_cosecha(self):
         for i in range(3):
@@ -82,6 +86,8 @@ class RelevoTest(ColaBase):
         asegura.assert_not_called()
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class HuerfanoConDrenadorVivoTest(ColaBase):
     def test_reclamar_marca_al_drenador(self):
         self.encolo("1" * 40, "entrega")

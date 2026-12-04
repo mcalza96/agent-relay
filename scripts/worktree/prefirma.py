@@ -13,11 +13,14 @@ import os
 import re
 import subprocess
 
-import gate.locks as candados
 import gate.boundary as frontera
+import gate.lock_scan as candados
 from core.layout import MODULES
 from core.receipt_contract import es_test
 from worktree.state import git
+
+ASSERTION = re.compile(r"\b(assert\w*|expect)\s*[.(]|\.should\b|\bassert\s")
+
 
 # El quinto y el sexto chequeo solo muerden archivos con deuda/tope R5 (o que
 # quedan a menos de este margen del tope del núcleo).
@@ -248,8 +251,8 @@ def _candados_modificados(archivos: dict, project: str) -> list[str]:
         if not es_test(project, ruta):
             continue
         for viejas, nuevas in datos["hunks"]:
-            modificadas = [l.strip() for l in nuevas if candados.ASSERTION.search(l)]
-            borradas = [l for l in viejas if candados.ASSERTION.search(l)]
+            modificadas = [l.strip() for l in nuevas if ASSERTION.search(l)]
+            borradas = [l for l in viejas if ASSERTION.search(l)]
             for linea in modificadas[:len(borradas)]:
                 avisos.append(f"{ruta}: {linea}")
     return list(dict.fromkeys(avisos))
@@ -272,7 +275,7 @@ def chequear(project: str, base: str, head: str, *, commits=()) -> dict:
         return vacio
     archivos = _diff(project, base, head)
     commits = list(commits) or [head]
-    borrados = candados.removed(project, commits)
+    borrados = candados.borrados_por_shas(project, commits)
 
     fusion = subprocess.run(
         ["git", "-C", project, "merge-tree", "--write-tree", "--no-messages",
@@ -299,7 +302,7 @@ def chequear(project: str, base: str, head: str, *, commits=()) -> dict:
 
     avisos = []
     if borrados:
-        avisos.append(f"asserts borrados: {candados.summary(borrados)}")
+        avisos.append(f"asserts borrados: {candados._resumen(borrados)}")
         avisos.extend(f"{sha[:12]} {ruta}: {linea}" for sha, ruta, linea in borrados)
     avisos.extend(f"prefirma: candado modificado: {h}" for h in modificados)
 
@@ -320,7 +323,7 @@ def aplicar(root: str, entry: dict, data: dict) -> tuple[dict | None, object]:
     """M-92236/M-92237: el hook completo de `registrar-pr`, fuera de `register.py`.
 
     Corre `prefirma_de_pr`, escribe detalles y avisos en el recibo **solo** a
-    través de `transicionar` (MOTOR-RECIBO-UNICO, M-5935), devuelve la PR al PM
+    through `proyectar_recibo` (MOTOR-RECIBO-UNICO, M-5935), returns the PR to the PM
     con el hallazgo literal si hay devoluciones y entrega una función que
     envuelve el cuerpo con la marca compacta (M-92207), sumando su margen antes
     de armarlo. Sin devolución, el resultado es el dict de `chequear`; con
@@ -328,14 +331,14 @@ def aplicar(root: str, entry: dict, data: dict) -> tuple[dict | None, object]:
     """
     from worktree import approvals as aprobaciones
     from worktree.state import receipt
-    from worktree.transition import transicionar
+    from messaging.store import proyectar_recibo
     import messaging.routing as ruteo
 
     resultado = aprobaciones.prefirma_de_pr(root, entry, data)
     registro = {"detalles": list(resultado.get("detalles", [])),
                 "avisos": list(resultado.get("avisos", []))}
     if (registro["detalles"] or registro["avisos"]) and receipt(root, entry["id"]).is_file():
-        transicionar(root, entry["id"], None, prefirma=registro)
+        proyectar_recibo(root, entry["id"], None, prefirma=registro)
     if resultado["devoluciones"]:
         ruteo.devolucion_prefirma(root, entry, data, resultado)
         return None, None

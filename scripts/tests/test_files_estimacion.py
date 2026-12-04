@@ -21,7 +21,8 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, HERE)
-import gate.locks as candados  # noqa: E402
+from core import receipt_contract as contrato  # noqa: E402
+from core import rust_puente  # noqa: E402
 import board.launchable as lanzables  # noqa: E402
 import core.projects as proyectos  # noqa: E402
 from worktree import delivery as dw_entrega  # noqa: E402
@@ -173,12 +174,26 @@ class SkipsCandadosTest(unittest.TestCase):
             return self._git("rev-parse", "HEAD")
         return None
 
+    def _neto(self, base, head):
+        """Diff neto base..head por el camino real (RUST-41 R6): git + `relay gate`.
+
+        Reemplazo del `locks.removed_net` borrado.
+        """
+        diff = subprocess.run(["git", "-C", self.repo, "diff", "--unified=3", base, head, "--"],
+                              capture_output=True, text=True, timeout=30).stdout
+        pruebas = contrato.pruebas_en_diff(diff, self.repo)
+        if not pruebas:
+            return []
+        hallados = rust_puente.llamar("gate", {"op": "candado.escanear", "diff": diff,
+                                               "referencia": head, "pruebas": pruebas})["hallados"]
+        return [(h["referencia"], h["ruta"], h["linea"]) for h in hallados]
+
     def test_skip_en_test_existente_es_candado(self):
         head = self._escribir("scripts/tests/test_viejo.py",
                               self.viejo.replace("    def test_a",
                                                  "    @unittest.skip(\"ajeno\")\n    def test_a"),
                               "saltar test ajeno")
-        encontrados = candados.removed_net(self.repo, self.base, head)
+        encontrados = self._neto(self.base, head)
         self.assertTrue(any("skip" in linea for _, _, linea in encontrados), encontrados)
 
     def test_test_nuevo_con_skip_no_es_candado(self):
@@ -186,7 +201,7 @@ class SkipsCandadosTest(unittest.TestCase):
                               "@unittest.skip(\"nuevo\")\nclass N(unittest.TestCase):\n"
                               "    def test_b(self):\n        self.assertTrue(True)\n",
                               "agrega test saltado")
-        self.assertEqual(candados.removed_net(self.repo, self.base, head), [])
+        self.assertEqual(self._neto(self.base, head), [])
 
 
 class TextosSinStopTest(unittest.TestCase):

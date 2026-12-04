@@ -18,7 +18,7 @@ HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parents[2]
 import python_unittest as adaptador  # noqa: E402
 from gate import runner as dw_gate  # noqa: E402
-from gate.failures import _leer_junit_xml  # noqa: E402
+from gate.boundary import _leer_junit_xml  # noqa: E402
 from gate.queue import MENSAJE_SUITE_MANUAL  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402

@@ -6,6 +6,7 @@ nigún caso toca el checkout real ni `~/.scrum-worktrees`. Los conteos son
 literales: recibos, worktrees, ramas `dev/*` y entradas `locked`.
 """
 import json
+import os
 import shutil
 import time
 import unittest
@@ -23,7 +24,6 @@ import wakeup.wake_loop as wake_nucleo
 from worktree import close as dw_cierre
 from worktree import delivery as dw_entrega
 from worktree import state as dw_nucleo
-from worktree import transition as dw_transicion
 try:
     from worktree.close import retirar_no_finales  # símbolo que agrega el PR
 except ImportError:
@@ -174,18 +174,36 @@ class SupersederTest(RestosFixture, unittest.TestCase):
 
 class TransicionTest(unittest.TestCase):
     def test_aristas_nuevas_y_rechazo_de_terminales(self):
-        permitidas = ("lanzado", "encolado", "bloqueado", "sin_entrega")
-        for sit in permitidas:
-            with self.subTest(sit=sit):
-                try:
-                    resultado = dw_transicion._validar(sit, "superseded", {}, {})
-                except ValueError as e:
-                    self.fail(f"arista {sit} → superseded no permitida: la agrega el PR ({e})")
-                self.assertIsNone(resultado, f"arista {sit} → superseded debe ser None")
-        for sit in ("closed", "descartado"):
-            with self.subTest(sit=sit):
-                with self.assertRaisesRegex(ValueError, "no permitida"):
-                    dw_transicion._validar(sit, "superseded", {}, {})
+        # RUST-25: no TABLA; open receipts project, terminal ones refuse.
+        # Same strictness for these pairs, through the real projection.
+        import tempfile
+        from messaging import store as tienda
+        with tempfile.TemporaryDirectory() as tmp:
+            root = str(Path(tmp) / "inbox")
+            os.makedirs(os.path.join(root, ".lanzar"))
+            for sit in ("lanzado", "encolado", "bloqueado", "sin_entrega"):
+                with self.subTest(sit=sit):
+                    rid = f"T-9--PM-test--{sit}"
+                    (Path(root) / ".lanzar" / (rid + ".delivery")).write_text(
+                        json.dumps({"id": rid, "status": sit}), encoding="utf-8")
+                    tienda.proyectar_recibo(root, rid, "superseded", superseded_by="T-9--PM-test--Z")
+                    self.assertEqual(
+                        json.loads((Path(root) / ".lanzar" / (rid + ".delivery")).read_text(encoding="utf-8"))["status"],
+                        "superseded", f"arista {sit} → superseded no permitida: la agrega el PR")
+            for sit in ("closed", "descartado"):
+                with self.subTest(sit=sit):
+                    rid = f"T-9--PM-test--{sit}"
+                    (Path(root) / ".lanzar" / (rid + ".delivery")).write_text(
+                        json.dumps({"id": rid, "status": sit}), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "solo se actualizan recibos abiertos"):
+                        tienda.proyectar_recibo(root, rid, "superseded", superseded_by="T-9--PM-test--Z")
+            for sit in ("closed", "descartado"):
+                with self.subTest(sit=sit):
+                    rid = f"T-8--PM-test--{sit}"
+                    (Path(root) / ".lanzar" / (rid + ".delivery")).write_text(
+                        json.dumps({"id": rid, "status": sit}), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "solo se actualizan"):
+                        tienda.proyectar_recibo(root, rid, "superseded", superseded_by="T-8--PM-test--Z")
 
 
 @integracion

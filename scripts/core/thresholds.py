@@ -351,7 +351,7 @@ def gate_concurrencia_efectiva() -> int:
 # GATE-CARRIL-ENTREGA (dueño 2026-11-30, «haz ambas palancas»): cupo extra
 # para entregas que no esperan detrás de un merge. Fuera de POR_DEFECTO por el
 # mismo candado que gate_concurrencia. 0 apaga el carril; inválido o ausente,
-# default 1 con aviso (fail-closed). Lo consume gate/lanes.
+# default 1 con aviso (fail-closed). Lo sirve `relay gate` (`carril.cupo`).
 gate_carril_entrega = 1
 
 

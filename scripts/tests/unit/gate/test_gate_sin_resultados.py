@@ -16,6 +16,8 @@ import gate.queue as gate_cola  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
 from gate import runner as dw_gate  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 
 CAUSA = "gate sin resultados: JUnit declarado ausente, inválido o vacío"
@@ -65,6 +67,8 @@ class SinResultadosBase(unittest.TestCase):
         return vistas
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class InterrumpidoTest(SinResultadosBase):
     def _hijo_real(self, gestion, pedido):
         gate_cola.main(["ejecutar", gestion, pedido["id"]])
@@ -126,7 +130,7 @@ class InterrumpidoTest(SinResultadosBase):
 
     def test_junit_con_fallos_sigue_rojo(self):
         filas = []
-        resumen = {"tests": 2, "fallidos": 1, "errores": 0, "saltados": 0,
+        resumen = {"tests": 2, "fallos": 1, "fallidos": 1, "errores": 0, "saltados": 0,
                    "flaky": 0, "nombres": ["mod.Clase > test_x"]}
 
         def _git(*args):

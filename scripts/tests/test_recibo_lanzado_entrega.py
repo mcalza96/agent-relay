@@ -17,7 +17,7 @@ RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ))
 
 import worktree.engine as motor  # noqa: E402
-from worktree import delivery as entrega; from worktree import state as nucleo; from worktree import transition as transicion  # noqa: E402
+from worktree import delivery as entrega; from worktree import state as nucleo; from messaging import store as tienda  # noqa: E402
 
 CANDADO_GLOBAL = True
 SHA = "a" * 40
@@ -42,8 +42,8 @@ class ReciboLanzadoEntregaTest(unittest.TestCase):
         self.addCleanup(mock.patch.stopall)
         mock.patch.object(motor, "despertar").start()
         self.pid = "R-1"
-        transicion.transicionar(self.root, self.pid, "encolado", project=self.project, ticket="T-1")
-        transicion.transicionar(self.root, self.pid, "lanzado", session="ses-1", extra="del-lanzamiento")
+        tienda.proyectar_recibo(self.root, self.pid, "encolado", project=self.project, ticket="T-1")
+        tienda.proyectar_recibo(self.root, self.pid, "lanzado", session="ses-1", extra="del-lanzamiento")
         self.entry = {"id": self.pid, "project": self.project, "branch": "dev/T-1", "base": "0" * 40,
                       "gestion": str(self.gestion), "directory": str(base / "wt"), "session": "ses-1"}
 

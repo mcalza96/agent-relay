@@ -296,7 +296,7 @@ class EstadoSinRetrocesoTest(unittest.TestCase):
     def test_estado_ok_queda_en_el_recibo_con_firma(self):
         path = dw_nucleo.receipt(self.root, self.pedido["request_id"])
         datos = {"id": self.pedido["request_id"], "status": "delivered"}
-        from worktree.transition import escribir_estado
+        from messaging.store import escribir_estado
         escribir_estado(str(path), datos)
         with mock.patch.object(dw_aprobaciones, "_sesion_firma",
                                return_value=("PM-x", "claude", "ses-1")):

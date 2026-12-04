@@ -11,7 +11,7 @@ import re
 
 import worktree.pr_watch as pr_watch
 
-from worktree import lines as lineas; from worktree import state as nucleo; from worktree import transition as transicion
+from worktree import lines as lineas; from worktree import state as nucleo; from messaging import store as tienda
 
 _NUMERO = re.compile(r"/pull/(\d+)\s*$")
 
@@ -229,6 +229,6 @@ def asegurar(root: str, nombre: str) -> tuple[int, str]:
     if not es_linea:
         # RETRY-PR-UNICA: anotar apenas se conoce la PR, antes de `register_pr`.
         # No usar `pr`: `motor_registrar.aplica` lo lee como «ya registrado».
-        transicion.transicionar(root, nombre, None,
+        tienda.proyectar_recibo(root, nombre, None,
                                 pr_abierta=resultado[0], pr_abierta_rama=branch)
     return resultado

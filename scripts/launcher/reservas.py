@@ -57,9 +57,9 @@ def _incierto(root: str, entry: dict, nucleo) -> None:
               "reserva retenida, requiere reconciliación")
     if entry.get("error") == motivo:
         return
-    from worktree import transition as transicion  # RUST-22: único escritor de la cola
+    from messaging import store as tienda  # RUST-25: único escritor de la cola
     entry.update(status="uncertain", error=motivo)
-    transicion.escribir_estado(entry["_path"], entry)
+    tienda.escribir_estado(entry["_path"], entry)
     nucleo._notify_launch_error(
         root, entry,
         f"inicio incierto en fase {fase} tras caída; reserva retenida, "
@@ -70,14 +70,14 @@ def _devolver(root: str, entry: dict, nucleo) -> None:
     """Volver a la cola bajo el candado que ya tiene el llamador."""
     fase = _fase(entry)
     intentos = int(entry.get("intentos") or 0) + 1
-    from worktree import transition as transicion  # RUST-22: único escritor de la cola
+    from messaging import store as tienda  # RUST-25: único escritor de la cola
     for clave in ("launcher_pid", "fase", "cli_desde"):
         entry.pop(clave, None)
     entry.update(status="pending", intentos=intentos, error=None,
                  title=_titulo(entry))
-    transicion.escribir_estado(entry["_path"], entry)
+    tienda.escribir_estado(entry["_path"], entry)
     destino = entry["_path"].removesuffix(".claim")
-    transicion.mover_estado(entry["_path"], destino, atomico=False)
+    tienda.mover_estado(entry["_path"], destino, atomico=False)
     entry["_path"] = destino
     ruteo.enviar(
         root, "resultado", "lanzador",

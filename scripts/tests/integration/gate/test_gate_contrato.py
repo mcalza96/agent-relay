@@ -39,7 +39,7 @@ CASOS = {
 }
 NUCLEO = (
     "scripts/gate/runner.py", "scripts/gate/red.py", "scripts/worktree/close.py",
-    "scripts/worktree/register.py", "scripts/worktree/delivery.py", "scripts/gate/failures.py",
+    "scripts/worktree/register.py", "scripts/worktree/delivery.py",
     "scripts/core/phases.py", "scripts/gate/queue.py",
 )
 TOKEN = re.compile(r"unittest|pytest|PYTHONPATH|python3|\.py\b|node_modules|_FailedTest|No module named")

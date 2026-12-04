@@ -502,7 +502,7 @@ def retirar_huerfanos(root: str, *, registros=None, lector=None, puerto=None,
     retirados para que el memo del refresco descarte su foto anterior.
     """
     from core.records import pedido_mas_nuevo, sesion_viva
-    from worktree import transition as transicion  # perezoso: el único escritor de recibos
+    from messaging.store import proyectar_recibo  # perezoso: este módulo es el otro lector del recibo
 
     memo = _para(lector, root)
     registros = registros if registros is not None else (
@@ -530,8 +530,8 @@ def retirar_huerfanos(root: str, *, registros=None, lector=None, puerto=None,
         motivo = f"recibo huérfano: pedido {nuevo}"
         if datos.get("status") == "en_gate":
             # TABLA no permite en_gate → superseded: `sin_entrega` es el puente.
-            transicion.transicionar(root, pid, "sin_entrega", motivo=motivo)
-        transicion.transicionar(root, pid, "superseded", superseded_by=nuevo, motivo=motivo)
+            proyectar_recibo(root, pid, "sin_entrega", motivo=motivo)
+        proyectar_recibo(root, pid, "superseded", superseded_by=nuevo, motivo=motivo)
         retirados.append(pid)
     return retirados
 

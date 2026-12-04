@@ -78,7 +78,7 @@ class CwdNeutroTest(unittest.TestCase):
             vistos.append(kw)
             return _Hijo(4242)
 
-        with mock.patch.object(gate_cola.subprocess, "Popen", side_effect=popen), \
+        with mock.patch.object(gate_cola, "Popen", side_effect=popen), \
              mock.patch.object(skill_al_dia, "instantanea",
                                return_value=(None, None, contextlib.nullcontext())), \
              mock.patch.object(gate_cola, "_veredicto_hijo", return_value=("verde", "ok")):

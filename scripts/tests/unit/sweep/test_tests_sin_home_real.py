@@ -100,11 +100,11 @@ class HomeTemporalRespetadoTest(unittest.TestCase):
 class SinTemporalesTest(unittest.TestCase):
     def test_las_clases_con_tmp_no_dejan_directorios(self):
         from integration.cli import test_buzon_huerfano
-        from integration.gate import test_candados_base_pr
+        from unit.gate import test_candados_en_entrega
         from unit.core import test_focus
         from unit.worktree import test_idle_puerto
 
-        clases = (test_candados_base_pr.CandadosBasePrTest,
+        clases = (test_candados_en_entrega.CandadosEnEntregaTest,
                   test_focus.ClaimTest,
                   test_buzon_huerfano.BuzonHuerfanoTest,
                   test_buzon_huerfano.GestionEnRepoHermanoTest,

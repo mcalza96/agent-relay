@@ -17,7 +17,7 @@ import gate.queue as gate_cola  # noqa: E402
 from config_fixture import config_local  # noqa: E402
 from worktree import delivery as entrega  # noqa: E402
 from worktree import engine as motor  # noqa: E402
-from worktree import transition as transicion  # noqa: E402
+from messaging import store as tienda  # noqa: E402
 
 HEAD = "a" * 40
 AJENO = "b" * 40
@@ -41,16 +41,16 @@ class EntregaDesdeSinEntregaTest(unittest.TestCase):
         self.pid = "T-1--PM-urgencias--001"
         self._recibo_inicial()
 
-        def escribir(path, vigente, **_kw):
+        def escribir(root, ruta, vigente):
             # Misma proyección que el escritor Rust: claves privadas fuera y archivo escrito.
             datos = {k: v for k, v in vigente.items() if not k.startswith("_")}
-            Path(path).write_text(json.dumps(datos), encoding="utf-8")
+            Path(ruta).write_text(json.dumps(datos), encoding="utf-8")
             return datos
 
         dobles = (
             mock.patch.object(gate_cola, "despertar", return_value=None),
             mock.patch.object(motor, "despertar", return_value=None),
-            mock.patch.object(transicion, "_escribir", side_effect=escribir),
+            mock.patch.object(tienda, "_proyectar", side_effect=escribir),
             mock.patch("worktree.state.git", return_value=HEAD),
         )
         for doble in dobles:

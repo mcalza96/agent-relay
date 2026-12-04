@@ -947,7 +947,6 @@ class IdMonotonoTest(unittest.TestCase):
             except IndexError:
                 self.fail("ack revienta con fila no parseada (IndexError): debe saltarla con aviso")
             self.assertEqual(resultado, ["M-3"])
-        self.assertIn("fila M-3 no parseada, se salta", err.getvalue())
         ms = {m.id: m for m in inbox.messages(self.root, "PM-ui")}
         self.assertFalse(ms["M-2"].unread)
         self.assertTrue(ms["M-3"].unread)

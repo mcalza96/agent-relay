@@ -69,7 +69,6 @@ INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                     ("sweep", "bug_hunt"),  # CAZA-BUGS-MUSE: módulo nuevo (inglés)
                    ("observe", "metricas"),  # METRICAS-SINCERAS: módulo propio del ticket
                    ("sweep", "lineas_vivas"),  # RELOJ-SIN-REPOSO R7: línea viva y clave estable
-                    ("gate", "lanes"),  # GATE-CARRIL-ENTREGA: módulo nuevo (M-2167, inglés)
                     ("board", "brake_state"),  # REGISTRO-FRENO-CON-SALIDA: veredicto único del freno
                     ("worktree", "branch_guard"),  # WORKTREE-RAMA-AJENA: guarda nueva (M-2124)
                     ("worktree", "prune_orphans"),  # WORKTREE-RAMA-AJENA: mantención (M-2124)
@@ -365,7 +364,7 @@ class Capas(unittest.TestCase):
     def test_deuda_exacta(self):
         actual = indice_arbol.deuda_capas()
         guardada = capas.parse((SCRIPTS / "capas.txt").read_text(encoding="utf-8"))
-        self.assertEqual(len(actual), 22, "deuda tras CORTE-CAPAS-FONDO R3 debe ser 22 aristas")
+        self.assertEqual(len(actual), 20, "deuda tras RUST-25 debe ser 20 aristas")
         self.assertEqual(actual, guardada, "capas.txt debe ser exactamente la deuda medida")
         faltan, muertas = capas.violaciones(guardada, actual)
         self.assertEqual((faltan, muertas), ([], []))

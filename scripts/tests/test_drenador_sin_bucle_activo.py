@@ -18,6 +18,8 @@ import gate.drain as drenaje_fondo  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
 from unit.gate.test_gate_cola import ColaBase  # noqa: E402
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 MIN = drenaje_fondo.PLAZO_MIN_S
@@ -93,6 +95,8 @@ class PrimitivaTest(unittest.TestCase):
             self.assertNotIn("1.0", texto)
 
 
+@integracion
+@lento('drenar corre la cola real: el cupo de carril lo sirve el relay de verdad')
 class DrenarTest(ColaBase):
     def setUp(self):
         super().setUp()

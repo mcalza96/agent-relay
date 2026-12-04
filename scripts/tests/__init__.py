@@ -288,12 +288,12 @@ import core.rust_puente as _puente
 _real_llamar = _puente.llamar
 
 
-def _llamar_con_doble(subcomando, carga):
+def _llamar_con_doble(subcomando, carga, **opciones):
     from .puente_doble import SUBCOMANDOS as _doblados, proyectar as _proyectar
     if _actual["id"] is not None and not _actual["integracion"] \
             and subcomando in _doblados:
         return _proyectar(subcomando, carga, _puente._binario())
-    return _real_llamar(subcomando, carga)
+    return _real_llamar(subcomando, carga, **opciones)
 
 
 if getattr(_puente.llamar, "_doble_unitarios", False) is not True:

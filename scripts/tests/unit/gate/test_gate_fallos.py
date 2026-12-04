@@ -14,8 +14,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from gate import runner as dw_gate  # noqa: E402
-from gate import failures as fallos  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 FALLOS = "test_mod.TestCase > test_rompe"
 
@@ -42,6 +44,8 @@ def junit(fallidos=1, tests=12, nombre="test_rompe"):
             f'tests="{tests}" failures="{fallidos}" errors="0" skipped="0">{caso}</testsuite>')
 
 
+@lento('puente gate al binario real: cada op corre el relay de verdad')
+@integracion
 class GateFallosTest(unittest.TestCase):
     def setUp(self):
         temporal = tempfile.TemporaryDirectory()
@@ -65,7 +69,7 @@ class GateFallosTest(unittest.TestCase):
 
     def politica(self, xml):
         (self.scratch / "reports" / "junit.xml").write_text(xml, encoding="utf-8")
-        return fallos._leer_junit(str(self.scratch), "reports/junit.xml", str(self.proyecto))
+        return frontera._leer_junit(str(self.scratch), "reports/junit.xml", str(self.proyecto))
 
     def _git_doble(self, *args):
         if args and args[-1].endswith("^{tree}"):

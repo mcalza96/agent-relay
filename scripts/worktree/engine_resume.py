@@ -21,7 +21,7 @@ import messaging.routing as ruteo
 import core.thresholds as umbrales
 from core import turn
 from core.records import epoch
-from worktree.transition import transicionar
+from messaging.store import proyectar_recibo
 
 ORDEN = 30
 REGLA = "resume"
@@ -80,7 +80,7 @@ def avanzar(root: str, entry: dict, data: dict) -> None:
 
     if espera.get("regla") == REGLA:
         de = espera["de"]
-        transicionar(root, pid, None, _quitar=("espera",), resume_enviado=de)
+        proyectar_recibo(root, pid, None, _quitar=("espera",), resume_enviado=de)
         data.pop("espera", None)
         data["resume_enviado"] = de
         texto = (f"[encargo] {ticket}: {pid} esperaba {de} (cerrado); "
@@ -92,7 +92,7 @@ def avanzar(root: str, entry: dict, data: dict) -> None:
     deps = _deps(entry)
     de = deps[0] if deps else None
     tipo = "ticket" if de else "sin-causa"
-    transicionar(root, pid, None, espera={"regla": REGLA, "tipo": tipo, "de": de,
+    proyectar_recibo(root, pid, None, espera={"regla": REGLA, "tipo": tipo, "de": de,
                                           "desde": ahora, "commit": None})
     if tipo == "sin-causa":
         motivo = "pedido detenido sin commit ni dependencia abierta"

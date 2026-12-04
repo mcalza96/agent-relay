@@ -1,4 +1,9 @@
-"""Gate de verificación (candado, rojo-sin-fix, selección incremental)."""
+"""Gate de verificación (candado, rojo-sin-fix, selección incremental).
+
+Puente (RUST-41): la misma API pública; las decisiones puras viven en
+`relay gate --payload-json` (`veredicto.*`, `junit.unir`, `correr.ejecutar`,
+`repite.revisar`). La orquestación (fases, temporales, libro, caché) sigue aquí.
+"""
 from __future__ import annotations
 
 from core import main as refmain, paths as _paths
@@ -10,20 +15,17 @@ import os
 import re
 import shlex
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
 import time
 from worktree.state import _ancestor, _commit, _estado, git
 from worktree.origin import _registrar_gate  # re-export: los módulos de cierre y registro lo importan de aquí
-from gate.failures import conteo, _fallos, _leer_junit  # único lector del JUnit, en el módulo de fallos
 from gate.red import (_correr_rojo_sin_fix, _cruza_completa_pre_fix, _m_p_compartidos,  # re-export: los tests usan dw_gate.*
                    _responde_cache_rojo, _soltar_candado_rojo, _tomar_candado_rojo,
                    _cachear_rojo, _ruta_cache_rojo)
 from core.phases import correr_fases  # PERF-29 M-634: antes en el módulo de cierre
 from core import receipt_contract as _contrato  # GATE-NUCLEO: nombres del ecosistema
-from gate.rerun import HeadMovido, verificar_head  # GATE-NO-REPITE
 
 
 ENTORNO_SUITE = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE")
@@ -48,13 +50,19 @@ MAIN = refmain.REF  # destino de una entrega sin línea (GATE-ENTREGA-EN-LINEA)
 _ETAPA_MERGEAR = "mergear"
 
 
+def _llamar(carga: dict, timeout: float = 60) -> dict:
+    from core import rust_puente
+    return rust_puente.llamar("gate", carga, timeout=timeout)
+
+
 def verde(fila: dict) -> bool:
     """Único predicado de verde: sin resultados declarados, el conteo del JUnit manda."""
-    return (fila.get("resultado") in ("ok", "ok-incremental") and bool(fila.get("sha"))
-            and not ("resultados" not in (fila.get("sin") or [])
-                     and fila.get("modo", "completa") == "completa"
-                     and "tests" in fila and fila["tests"] is None)
-            and not _cruza_completa_pre_fix(fila))
+    return bool(_llamar({"op": "veredicto.verde", "resultado": fila.get("resultado"),
+                         "sha": fila.get("sha"), "sin": fila.get("sin") or [],
+                         "modo": fila.get("modo", "completa"),
+                         "tiene_tests": "tests" in fila,
+                         "tests_nulo": fila.get("tests") is None,
+                         "cruza": _cruza_completa_pre_fix(fila)})["verde"])
 
 
 def _perfil_de_salida(salida: str) -> dict | None:
@@ -108,6 +116,12 @@ def _exigir_junit(project: str) -> None:
         raise ValueError(SIN_JUNIT)
 
 
+def _leer_junits(temporal: str, relativos: list, project: str) -> tuple:
+    """Une los JUnit de `junit=[...]`; el lector vive en `gate.boundary` (RUST-41)."""
+    import gate.boundary as frontera
+    return frontera._leer_junits(temporal, relativos, project)
+
+
 def _junits(project: str) -> list:
     """JUnits declarados (`junit = "..."` o `junit = [...]`), normalizados a lista.
 
@@ -128,44 +142,6 @@ def _junits(project: str) -> list:
                 or ".." in visto.split("/")):
             raise ValueError(f"junit debe ser relativo dentro del árbol del gate: {visto!r}")
     return list(valor)
-
-
-def _mezclar_junit(primero: dict | None, segundo: dict) -> dict:
-    """Une dos resúmenes del JUnit: suma conteos y concatena nombres."""
-    if primero is None:
-        return {**segundo, "nombres": list(segundo.get("nombres") or []),
-                "conocidos": list(segundo.get("conocidos") or []),
-                "errores_mensajes": list(segundo.get("errores_mensajes") or []),
-                "lentos": list(segundo.get("lentos") or [])}
-    lentos = sorted((primero.get("lentos") or []) + (segundo.get("lentos") or []),
-                    key=lambda d: -d.get("segundos", 0))[:10]
-    return {**primero,
-            **{k: (primero.get(k) or 0) + (segundo.get(k) or 0)
-               for k in ("tests", "fallos", "fallidos", "errores", "saltados", "flaky")},
-            "nombres": list(primero.get("nombres") or []) + list(segundo.get("nombres") or []),
-            "conocidos": list(primero.get("conocidos") or []) + list(segundo.get("conocidos") or []),
-            "errores_mensajes": (list(primero.get("errores_mensajes") or [])
-                                 + list(segundo.get("errores_mensajes") or [])),
-            "lentos": lentos}
-
-
-def _leer_junits(temporal: str, relativos: list, project: str) -> tuple:
-    """(resumen unido, avisos) de cada JUnit declarado. Nunca lanza.
-
-    Sin ningún archivo no hay veredicto (None, como `_leer_junit` con uno
-    solo); un JUnit ausente suma su aviso pero no tapa los que sí se
-    generaron: la fase que no corrió (p. ej. Rust sin crates tocados, o la
-    que sigue a un rojo) no invalida el conteo de la que sí corrió.
-    """
-    unido, avisos = None, []
-    for relativo in relativos:
-        resumen, propios = _leer_junit(temporal, relativo, project)
-        avisos.extend(propios)
-        if resumen is not None:
-            unido = _mezclar_junit(unido, resumen)
-    if unido is None:
-        return None, avisos or ["junit declarado y no generado"]
-    return unido, avisos
 
 
 def _filas_gate(project: str) -> list:
@@ -198,7 +174,7 @@ def _guardar_log(project: str, fila: dict, salida: str) -> None:
 
     GATE-JUNIT-PERSISTE: en rojo/tope con fallos conocidos deja además
     `<mismo-nombre>.fallos.txt` (un nombre por línea, formato de
-    `fallos-conocidos.txt`) tomado de la fila ya parseada (`failures._fallos`),
+    `fallos-conocidos.txt`) tomado de la fila ya parseada (`_fallos`),
     sin re-parsear el XML; la fila roja lo cita en `fallos_txt` además del log.
     En verde (y demás no-rojos) no se deja rastro: se retira el resto del mismo
     nombre si lo hubiera y la fila no cita nada.
@@ -241,9 +217,9 @@ class GateRojo(ValueError):
 
 
 def _detalle_rechazo(codigo: int, fallos: list | None, incremental: bool) -> str:
-    nombre = "gate incremental rechazado" if incremental else "gate rechazado"
-    detalle = f"{nombre} ({codigo}); se conserva el worktree"
-    return detalle + ("; tests fallidos: " + ", ".join(str(f) for f in fallos[:3]) if fallos else "")
+    return str(_llamar({"op": "veredicto.detalle", "codigo": codigo,
+                        "fallos": list(fallos or []),
+                        "incremental": incremental})["detalle"])
 
 
 def tests_del_detalle(detalle: str | None) -> list[str]:
@@ -416,34 +392,24 @@ def _tope_gate(project: str) -> int:
 def _correr_con_tope(args: list, cwd: str, env: dict | None, tope: int) -> tuple:
     """Corre `args` con tope en segundos; devuelve (código, salida combinada).
 
-    Pasado el tope mata el process group completo (start_new_session + killpg, sin
-    huérfanos) y lanza TopeExcedido con la cola del log, para que el gate quede rojo."""
-    proc = subprocess.Popen(args, cwd=cwd, env=env, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, text=True, errors="replace",
-                            start_new_session=True)
-    try:
-        salida, _ = proc.communicate(timeout=tope)
-    except subprocess.TimeoutExpired:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
-        try:
-            salida, _ = proc.communicate(timeout=5)
-        except subprocess.TimeoutExpired:
-            # Un hijo en sesión propia (setsid) hereda el stdout y killpg no lo
-            # alcanza: esperar el EOF colgaría el gate. Se descarta la parcial,
-            # se cosecha el sh ya muerto (poll no bloquea) y se cierra el pipe.
-            salida = ""
-            proc.poll()
-            try:
-                proc.stdout.close()
-            except OSError:
-                pass
-        cola = "\n".join((salida or "").splitlines()[-20:])
+    Pasado el tope el hijo muere y se lanza TopeExcedido con la cola del log,
+    para que el gate quede rojo. Misma firma y mismo `env` ya filtrado que
+    antes: el `TMPDIR` por corrida sigue viajando en el prefijo del shell que
+    arma `_correr_en_temporal`, no en este dict.
+    """
+    import tempfile as _temporal
+    salida = _llamar({"op": "correr.ejecutar", "argv": list(args), "cwd": cwd,
+                      "entorno": {}, "permitir": [],
+                      "extra": dict(env or {}),
+                      "tmpdir": (env or {}).get("TMPDIR") or _temporal.gettempdir(),
+                      "tope_s": tope}, timeout=tope + 60)
+    if salida.get("expiro"):
+        cola = "\n".join((salida.get("salida") or "").splitlines()[-20:])
         raise TopeExcedido(f"gate excedio el tope de {tope} s; probable test colgado"
                            + (f"\n{cola}" if cola else ""))
-    return proc.returncode, salida or ""
+    codigo = salida.get("codigo")
+    # El hijo muerto por señal no deja código (null): nunca es éxito.
+    return (codigo if codigo is not None else 1), salida.get("salida") or ""
 
 
 def _verdes(project: str, tree: str, marcar: bool = False, *, git=None) -> bool:
@@ -520,6 +486,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
                         carga_1m=_carga_1m(), modo="completa", tests=None)
             _registrar_gate(project, fila)
         return tip  # mismo árbol ya verde: no se recompila
+    import gate.boundary as frontera  # lector único del JUnit (RUST-41 R6)
     try:
         carga = round(os.getloadavg()[0], 2)
     except OSError:
@@ -536,7 +503,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
         if salida:
             sys.stdout.write(salida)
         resumen, avisos = politica if politica else (None, [])
-        tests = conteo(resumen)
+        tests = frontera.conteo(resumen)
         fila["tests"] = tests
         if resumen is None or resumen["tests"] == 0:
             # Sin resultados no es verde: infraestructura, nunca pase vacuo.
@@ -545,7 +512,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
             raise ValueError("gate sin resultados: JUnit declarado ausente, inválido o vacío")
         if codigo or _conteo_con_fallos(tests):
             resultado = "rojo"
-            fallos = _fallos(resumen)
+            fallos = frontera._fallos(resumen)
             raise GateRojo(_detalle_rechazo(codigo, fallos, incremental=False), fallos)
         resultado = "ok"
         fallos = []
@@ -635,7 +602,9 @@ def _conteo_con_fallos(conteo: dict | None) -> bool:
     principal trae fallidos o errores. Los `FAILED` de fixtures anidados no
     cuentan (los resuelve el conteo de la principal).
     """
-    return bool(conteo and (conteo["fallidos"] or conteo["errores"]))
+    return bool(_llamar({"op": "veredicto.conteo",
+                         "fallidos": (conteo or {}).get("fallidos") or 0,
+                         "errores": (conteo or {}).get("errores") or 0})["con_fallos"])
 
 
 # GATE-FAIL-FAST (enmienda 2): la selección vive en el adapter del contrato,
@@ -754,6 +723,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
         "duracion_s": 0, "salida_por_hilo": True,
         "resultado": resultado, "fallos": fallos, "carga_1m": carga,
         "modo": "incremental"}
+    import gate.boundary as frontera  # lector único del JUnit (RUST-41 R6)
     relativos = _junits(project)
     try:
         codigo, salida, politica = _tres(_correr_en_temporal(
@@ -762,7 +732,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
         if salida:
             sys.stdout.write(salida)
         resumen, avisos = politica if politica else (None, [])
-        tests = conteo(resumen)
+        tests = frontera.conteo(resumen)
         fila["tests"] = tests
         if resumen is None or resumen["tests"] == 0:
             resultado = "rojo"
@@ -770,7 +740,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
             raise ValueError("gate incremental sin resultados: JUnit declarado ausente, inválido o vacío")
         if _conteo_con_fallos(tests) or codigo:
             resultado = "rojo"
-            fallos = _fallos(resumen)
+            fallos = frontera._fallos(resumen)
             raise GateRojo(_detalle_rechazo(codigo, fallos, incremental=True), fallos)
         resultado = "ok-incremental"
         fallos = []
@@ -840,6 +810,7 @@ def _politica_tests(project: str, temporal: str):
     inválida (absoluta o con `..`) lanza ValueError y el gate queda rojo.
     Con `junit = [...]` une los JUnit de cada fase (RUST-02).
     """
+    import gate.boundary as frontera  # lector único del JUnit (RUST-41 R6)
     relativos = _junits(project)
     if not relativos:
         # Capacidad no declarada: `fila["sin"]` lo dice; sin aviso de ruido.
@@ -857,6 +828,7 @@ def _tres(resultado) -> tuple:
 
 def _resumen_junit(project: str, temporal: str) -> tuple:
     """(resumen unido, avisos) sin imprimir: para corridas acotadas y de fusión."""
+    import gate.boundary as frontera  # lector único del JUnit (RUST-41 R6)
     relativos = _junits(project)
     return _leer_junits(temporal, relativos, project) if relativos else (None, [])
 
@@ -1032,6 +1004,38 @@ def _previa_fusion(project: str, main: str, head: str) -> tuple:
                      "no se mergeó")
 
 
+class HeadMovido(Exception):
+    """El head registrado de la PR cambió durante el gate."""
+
+
+def verificar_head(pedido: dict, *, actual: str | None = None) -> None:
+    """Si el PR ya no está en el head registrado, deja fila `reemplazado` y corta.
+
+    `registrado` es el sha gateado del pedido; `actual`, el observado en esta
+    fase o el que se pasa tras la suite (sin consultar de nuevo). Solo aplica al
+    registro. El cupo lo libera el `con_turno` del llamador; la fila no es rojo
+    ni cuenta como devolución en pulso (`etapa: reemplazado` no es entrega).
+    La decisión pura vive en `relay gate --payload-json` (`repite.revisar`);
+    el `tree`, la fila y el corte siguen aquí.
+    """
+    registrado = pedido.get("sha") or (pedido.get("observado") or {}).get("pr_head")
+    actual = actual or (pedido.get("observado") or {}).get("pr_head")
+    pr = pedido.get("pr")
+    if pr is None or not registrado or not actual or actual == registrado:
+        return
+    fila_datos = _llamar({"op": "repite.revisar", "registrado": registrado,
+                          "actual": actual, "pr": pr,
+                          "tree": git(pedido["project"], "rev-parse", f"{registrado}^{{tree}}")})["fila"]
+    if fila_datos is None:
+        return
+    fila = {"inicio": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "proyecto": os.path.basename(os.path.abspath(pedido["project"])),
+            "ticket": pedido.get("ticket"), "pr": pr, **fila_datos}
+    _registrar_gate(pedido["project"], fila)
+    raise HeadMovido(f"el head del PR #{pr} cambió durante el gate "
+                     f"({registrado[:12]} → {actual[:12]}); no se registra")
+
+
 def _tests_del_pr(project: str, base: str, head: str) -> list:
     """Rutas de test que el PR agrega o modifica y existen en el head.
 
@@ -1114,14 +1118,27 @@ def _candados_borrados(project: str, head: str, candados_ok: str | None = None) 
 
     La base la calcula esta función (tres puntos contra origin/main): lo que
     trae la sincronización no cuenta. Sin motivo y con borrados, rechaza.
+    El escaneo puro lo sirve `relay gate` (`candado.escanear`,
+    `candado.resumir`); la base y el diff siguen aquí.
     """
-    import gate.locks as candados
     motivo = (candados_ok or "").strip()
     main = git(project, "rev-parse", refmain.REF)
     base = git(project, "merge-base", main, _commit(project, head))
-    borrados = candados.removed_net(project, base, _commit(project, head))
+    try:
+        diff = git(project, "diff", "--unified=3", base, _commit(project, head), "--")
+    except Exception:
+        diff = ""
+    pruebas = _contrato.pruebas_en_diff(diff, project)
+    hallados = (_llamar({"op": "candado.escanear", "diff": diff,
+                         "referencia": _commit(project, head),
+                         "pruebas": pruebas})["hallados"] if pruebas else [])
+    borrados = [(h["referencia"], h["ruta"], h["linea"]) for h in hallados]
     if borrados and not motivo:
-        raise ValueError(f"candados: el PR borra {candados.summary(borrados)} sin justificación. "
+        texto = _llamar({"op": "candado.resumir",
+                         "hallados": [{"referencia": ref, "ruta": ruta, "linea": linea}
+                                      for ref, ruta, linea in borrados],
+                         "archivos": 3})["texto"]
+        raise ValueError(f"candados: el PR borra {texto} sin justificación. "
                          'Si la baja es intencional (refactor, limpieza, cambio de comportamiento), '
                          'repite con --candados-ok "<motivo>" y el motivo queda en el recibo')
     return motivo or None

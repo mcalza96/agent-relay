@@ -29,6 +29,8 @@ from unit.gate.test_gate_cola import ColaBase  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
 
+@integracion
+@lento('drenar sirve cupo y carril por el binario real, con relevo de skill')
 class DrenarSigueTest(ColaBase):
     def test_cambio_ajeno_reclama_el_tercero(self):
         for i in range(3):

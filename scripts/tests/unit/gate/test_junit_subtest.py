@@ -15,7 +15,8 @@ from xml.etree import ElementTree
 
 SCRIPTS = Path(__file__).resolve().parents[3]
 import python_unittest  # noqa: E402
-from gate import failures as dw_fallos  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
+import gate.boundary as frontera  # noqa: E402
 
 ADAPTER = SCRIPTS.parent / "adapters" / "gate" / "python_unittest.py"
 
@@ -63,7 +64,7 @@ class JunitSubTestTest(unittest.TestCase):
              contextlib.redirect_stdout(io.StringIO()):
             codigo = python_unittest._main()
         self.addCleanup(sys.modules.pop, nombre, None)
-        resumen, aviso = dw_fallos._leer_junit_xml(str(junit))
+        resumen, aviso = frontera._leer_junit_xml(str(junit))
         self.assertIsNone(aviso, aviso)
         return codigo, list(ElementTree.parse(junit).iter("testcase")), resumen
 
@@ -73,7 +74,7 @@ class JunitSubTestTest(unittest.TestCase):
         fallos = [c for c in casos if c.find("failure") is not None]
         self.assertEqual(len(fallos), 1, [c.get("name") for c in casos])
         self.assertIn("modo='malo'", fallos[0].get("name", ""))
-        self.assertEqual(dw_fallos.conteo(resumen),
+        self.assertEqual(frontera.conteo(resumen),
                          {"corridos": 2, "fallidos": 1, "errores": 0, "saltados": 0})
         self.assertEqual(resumen["nombres"],
                          [f"{fallos[0].get('classname')} > {fallos[0].get('name')}"])
@@ -84,14 +85,14 @@ class JunitSubTestTest(unittest.TestCase):
         errores = [c for c in casos if c.find("error") is not None]
         self.assertEqual(len(errores), 1, [c.get("name") for c in casos])
         self.assertIn("modo='boom'", errores[0].get("name", ""))
-        self.assertEqual(dw_fallos.conteo(resumen),
+        self.assertEqual(frontera.conteo(resumen),
                          {"corridos": 1, "fallidos": 0, "errores": 1, "saltados": 0})
 
     def test_subtest_que_pasa_no_agrega_casos(self):
         codigo, casos, resumen = self._correr("test_jsub_pasa", FUENTE_PASA)
         self.assertEqual(codigo, 0)
         self.assertEqual([c.get("name") for c in casos], ["test_sub_pasa"])
-        self.assertEqual(dw_fallos.conteo(resumen),
+        self.assertEqual(frontera.conteo(resumen),
                          {"corridos": 1, "fallidos": 0, "errores": 0, "saltados": 0})
 
 
