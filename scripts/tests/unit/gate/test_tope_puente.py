@@ -4,13 +4,10 @@
 puente la llamaba con 60 s fijos y todo gate más largo terminaba en `error`
 (G-2767, 2026-12-04)."""
 import json
-import sys
 import unittest
 from types import SimpleNamespace
 from pathlib import Path
 from unittest import mock
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from core import rust_puente  # noqa: E402
 from gate import runner  # noqa: E402
