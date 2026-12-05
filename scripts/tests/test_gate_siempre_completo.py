@@ -43,7 +43,6 @@ FUERA_DE_LISTA = frozenset({
     "scripts/tests/unit/worktree/test_transicion_unica.py",
     "scripts/tests/unit/worktree/test_tecnica_directa.py",
     "scripts/tests/integration/gate/test_suite_paralela.py",
-    "scripts/tests/integration/gate/test_tope_al_mergear.py",
     "scripts/tests/integration/launcher/test_carga_maquina.py",
     "scripts/tests/test_gate_worker_log.py",
     "scripts/tests/test_merge_precheck_fuera_de_fila.py",

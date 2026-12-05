@@ -1,0 +1,587 @@
+{
+ "archivos": {
+  "scripts/nucleo/a.py": {
+   "added": [],
+   "hunks": [
+    [
+     [
+      "Y = 2",
+      "Z = 3",
+      "W = 4"
+     ],
+     []
+    ]
+   ],
+   "removed": [
+    "Y = 2",
+    "Z = 3",
+    "W = 4"
+   ]
+  },
+  "scripts/nucleo/b.py": {
+   "added": [],
+   "hunks": [
+    [
+     [
+      "Q = 1"
+     ],
+     []
+    ]
+   ],
+   "removed": [
+    "Q = 1"
+   ]
+  },
+  "scripts/suelto.py": {
+   "added": [
+    "w = 4"
+   ],
+   "hunks": [
+    [
+     [],
+     [
+      "w = 4"
+     ]
+    ]
+   ],
+   "removed": []
+  },
+  "scripts/tests/test_c.py": {
+   "added": [
+    "def test_c():",
+    "    assert True"
+   ],
+   "hunks": [
+    [
+     [],
+     [
+      "def test_c():",
+      "    assert True"
+     ]
+    ]
+   ],
+   "removed": []
+  }
+ },
+ "base": "0d0ef45b4091aa4ffa8f91b61a617ea8ddaef2db",
+ "borrados": [],
+ "chequear": {
+  "avisos": [],
+  "detalles": [
+   "merge-tree: limpio",
+   "candados: 0 asserts borrados",
+   "privados: 0 accesos nuevos entre módulos",
+   "frontera: 0 filas nuevas",
+   "compactación: 0 funciones compactadas",
+   "documentación: 0 archivos con borrado para caber",
+   "candado modificado: 0 asserts cambiados"
+  ],
+  "devoluciones": [],
+  "ok": true
+ },
+ "conflictos": [],
+ "deuda_r5": {},
+ "deuda_txt": "",
+ "diff": "diff --git a/scripts/nucleo/a.py b/scripts/nucleo/a.py\nindex c469b24..9676680 100644\n--- a/scripts/nucleo/a.py\n+++ b/scripts/nucleo/a.py\n@@ -1,4 +1 @@\n X = 1\n-Y = 2\n-Z = 3\n-W = 4\ndiff --git a/scripts/nucleo/b.py b/scripts/nucleo/b.py\ndeleted file mode 100644\nindex f7625ba..0000000\n--- a/scripts/nucleo/b.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-Q = 1\ndiff --git a/scripts/suelto.py b/scripts/suelto.py\nnew file mode 100644\nindex 0000000..6e912b5\n--- /dev/null\n+++ b/scripts/suelto.py\n@@ -0,0 +1 @@\n+w = 4\ndiff --git a/scripts/tests/test_c.py b/scripts/tests/test_c.py\nnew file mode 100644\nindex 0000000..7787e1a\n--- /dev/null\n+++ b/scripts/tests/test_c.py\n@@ -0,0 +1,2 @@\n+def test_c():\n+    assert True",
+ "head": "751e0f907171e6facda5965b8c267ebffd88b0e5",
+ "locks": {
+  "base": "0d0ef45b4091aa4ffa8f91b61a617ea8ddaef2db",
+  "borrados": [],
+  "motivo": "",
+  "resumen": "0 assert borrados en "
+ },
+ "ls_files": [
+  "nucleo/a.py",
+  "suelto.py",
+  "tests/test_a.py",
+  "tests/test_c.py"
+ ],
+ "modulos": {
+  "al_dueno": [
+   "messaging",
+   "to_owner"
+  ],
+  "archivar": [
+   "board",
+   "archive"
+  ],
+  "archivar_foco": [
+   "board",
+   "focus_mantener"
+  ],
+  "archivo_sesiones": [
+   "core",
+   "session_archive"
+  ],
+  "auditoria": [
+   "observe",
+   "audit"
+  ],
+  "barrido": [
+   "sweep",
+   "sweep"
+  ],
+  "barrido_maquina": [
+   "sweep",
+   "machine_sweep"
+  ],
+  "batch": [
+   "worktree",
+   "batch"
+  ],
+  "build": [
+   "dist",
+   "build"
+  ],
+  "build_cache": [
+   "core",
+   "build_cache"
+  ],
+  "candados": [
+   "gate",
+   "lock_scan"
+  ],
+  "carga": [
+   "launcher",
+   "load"
+  ],
+  "check_report": [
+   "observe",
+   "check_report"
+  ],
+  "cierra_trailer": [
+   "board",
+   "closes_trailer"
+  ],
+  "cierre_auto": [
+   "board",
+   "auto_close"
+  ],
+  "cierre_pr": [
+   "board",
+   "pr_close"
+  ],
+  "cola_tickets": [
+   "board",
+   "ticket_queue"
+  ],
+  "comparar_harness": [
+   "observe",
+   "compare_harness"
+  ],
+  "consumidor": [
+   "core",
+   "consumer"
+  ],
+  "costo_fondo": [
+   "launcher",
+   "background_cost"
+  ],
+  "despertar": [
+   "wakeup",
+   "wake"
+  ],
+  "despertar_nucleo": [
+   "wakeup",
+   "wake_core"
+  ],
+  "despliegue": [
+   "worktree",
+   "deploy"
+  ],
+  "destino_valido": [
+   "messaging",
+   "recipient"
+  ],
+  "dev_worktree": [
+   "cli",
+   "dev_worktree"
+  ],
+  "dream": [
+   "observe",
+   "dream"
+  ],
+  "drenador_dev": [
+   "launcher",
+   "dev_drainer"
+  ],
+  "dw.abrir_pr": [
+   "worktree",
+   "open_pr"
+  ],
+  "dw.aprobaciones": [
+   "worktree",
+   "approvals"
+  ],
+  "dw.cierre": [
+   "worktree",
+   "close"
+  ],
+  "dw.congela": [
+   "worktree",
+   "freeze"
+  ],
+  "dw.contrato": [
+   "core",
+   "receipt_contract"
+  ],
+  "dw.entrega": [
+   "worktree",
+   "delivery"
+  ],
+  "dw.fases": [
+   "core",
+   "phases"
+  ],
+  "dw.frontera_pr": [
+   "worktree",
+   "pr_boundary"
+  ],
+  "dw.gate": [
+   "gate",
+   "runner"
+  ],
+  "dw.gate_estado": [
+   "gate",
+   "gate_status"
+  ],
+  "dw.integrable": [
+   "worktree",
+   "integrable"
+  ],
+  "dw.lineas": [
+   "worktree",
+   "lines"
+  ],
+  "dw.merge_previo": [
+   "worktree",
+   "merge_precheck"
+  ],
+  "dw.motor_integrar": [
+   "worktree",
+   "engine_integrate"
+  ],
+  "dw.motor_reconciliar": [
+   "worktree",
+   "engine_reconcile"
+  ],
+  "dw.motor_registrar": [
+   "worktree",
+   "engine_register"
+  ],
+  "dw.motor_resume": [
+   "worktree",
+   "engine_resume"
+  ],
+  "dw.nucleo": [
+   "worktree",
+   "state"
+  ],
+  "dw.origen": [
+   "worktree",
+   "origin"
+  ],
+  "dw.pr_mergeada": [
+   "worktree",
+   "merged_pr"
+  ],
+  "dw.preview": [
+   "worktree",
+   "preview"
+  ],
+  "dw.registro": [
+   "worktree",
+   "register"
+  ],
+  "dw.revision": [
+   "worktree",
+   "review"
+  ],
+  "dw.rojo": [
+   "gate",
+   "red"
+  ],
+  "dw.rojo_base": [
+   "worktree",
+   "base_red"
+  ],
+  "estado": [
+   "observe",
+   "role_status"
+  ],
+  "estado_avisos": [
+   "messaging",
+   "state_notices"
+  ],
+  "estilo": [
+   "observe",
+   "style"
+  ],
+  "firmas": [
+   "core",
+   "signatures"
+  ],
+  "foco_juez": [
+   "sweep",
+   "foco"
+  ],
+  "focus": [
+   "board",
+   "focus"
+  ],
+  "frontera": [
+   "gate",
+   "boundary"
+  ],
+  "gate_cola": [
+   "gate",
+   "queue"
+  ],
+  "gestion": [
+   "core",
+   "config"
+  ],
+  "harness": [
+   "harness",
+   "__init__"
+  ],
+  "harness_evidencia": [
+   "harness",
+   "evidence"
+  ],
+  "inbox": [
+   "messaging",
+   "mailbox"
+  ],
+  "install": [
+   "dist",
+   "install"
+  ],
+  "lanzables": [
+   "board",
+   "launchable"
+  ],
+  "lanzar": [
+   "launcher",
+   "launch"
+  ],
+  "log_fondo_rota": [
+   "sweep",
+   "log_rotate"
+  ],
+  "medir": [
+   "observe",
+   "measure"
+  ],
+  "mejora": [
+   "observe",
+   "improve"
+  ],
+  "motor": [
+   "worktree",
+   "engine"
+  ],
+  "muestreo_tokens": [
+   "wakeup",
+   "token_samples"
+  ],
+  "observa": [
+   "observe",
+   "observe"
+  ],
+  "observa_devs": [
+   "observe",
+   "observe_devs"
+  ],
+  "panel": [
+   "observe",
+   "panel"
+  ],
+  "patrones": [
+   "observe",
+   "patrones"
+  ],
+  "pendientes": [
+   "board",
+   "pending"
+  ],
+  "pid_vivo": [
+   "core",
+   "pid"
+  ],
+  "pm_sessions": [
+   "wakeup",
+   "sessions"
+  ],
+  "pr_watch": [
+   "worktree",
+   "pr_watch"
+  ],
+  "preview_process": [
+   "worktree",
+   "preview_process"
+  ],
+  "procesos": [
+   "harness",
+   "processes"
+  ],
+  "proyectos": [
+   "core",
+   "projects"
+  ],
+  "publicar": [
+   "dist",
+   "publish"
+  ],
+  "pulso": [
+   "observe",
+   "pulse"
+  ],
+  "pulso_roles": [
+   "observe",
+   "pulse_roles"
+  ],
+  "refresh_bg": [
+   "observe",
+   "refresh_bg"
+  ],
+  "registros": [
+   "core",
+   "records"
+  ],
+  "relay": [
+   "cli",
+   "relay"
+  ],
+  "reviewer": [
+   "worktree",
+   "reviewer"
+  ],
+  "roles": [
+   "core",
+   "roles"
+  ],
+  "ruteo": [
+   "messaging",
+   "routing"
+  ],
+  "servicio_fresco": [
+   "wakeup",
+   "fresh_service"
+  ],
+  "skill_al_dia": [
+   "sweep",
+   "skill_sync"
+  ],
+  "stale_worktrees": [
+   "sweep",
+   "stale_worktrees"
+  ],
+  "status": [
+   "board",
+   "status"
+  ],
+  "tablero_dream": [
+   "observe",
+   "dream_board"
+  ],
+  "teclado": [
+   "observe",
+   "keys"
+  ],
+  "tick_plazo": [
+   "launcher",
+   "deadline_tick"
+  ],
+  "trinquete": [
+   "gate",
+   "ratchet"
+  ],
+  "umbrales": [
+   "core",
+   "thresholds"
+  ],
+  "update": [
+   "dist",
+   "update"
+  ],
+  "vigilar": [
+   "sweep",
+   "watch"
+  ],
+  "wake": [
+   "cli",
+   "wake"
+  ],
+  "wake_nucleo": [
+   "wakeup",
+   "wake_loop"
+  ]
+ },
+ "name_status": [
+  "M\tscripts/nucleo/a.py",
+  "D\tscripts/nucleo/b.py",
+  "A\tscripts/suelto.py",
+  "A\tscripts/tests/test_c.py"
+ ],
+ "neto": -3,
+ "nucleo": [
+  "/var/folders/hh/n6ph22_16z76lctqg01rp6780000gn/T/reglas-f5-t2ozda43/scripts/nucleo/a.py",
+  "/var/folders/hh/n6ph22_16z76lctqg01rp6780000gn/T/reglas-f5-t2ozda43/scripts/suelto.py"
+ ],
+ "numstat": [
+  "0\t3\tscripts/nucleo/a.py",
+  "0\t1\tscripts/nucleo/b.py",
+  "1\t0\tscripts/suelto.py",
+  "2\t0\tscripts/tests/test_c.py"
+ ],
+ "red": {
+  "archivos": [
+   "scripts/nucleo/a.py",
+   "scripts/nucleo/b.py",
+   "scripts/suelto.py",
+   "scripts/tests/test_c.py"
+  ],
+  "en_head": [
+   ".agent-relay/proyecto.toml",
+   "scripts/nucleo/a.py",
+   "scripts/suelto.py",
+   "scripts/tests/test_a.py",
+   "scripts/tests/test_c.py"
+  ],
+  "es_test": {
+   "scripts/nucleo/a.py": false,
+   "scripts/nucleo/b.py": false,
+   "scripts/suelto.py": false,
+   "scripts/tests/test_c.py": true
+  },
+  "globs": "scripts/tests/*.py",
+  "solo_prosa": false,
+  "tests_del_pr": [
+   "scripts/tests/test_c.py"
+  ],
+  "tiene_tests_glob": true
+ },
+ "renames_git": {},
+ "renames_sintetico": {
+  "scripts/worktree/viejo.py": "scripts/worktree/nuevo.py"
+ },
+ "textos": {
+  "scripts/nucleo/a.py": {
+   "base": "X = 1\nY = 2\nZ = 3\nW = 4",
+   "head": "X = 1"
+  },
+  "scripts/nucleo/b.py": {
+   "base": "Q = 1",
+   "head": null
+  },
+  "scripts/suelto.py": {
+   "base": null,
+   "head": "w = 4"
+  },
+  "scripts/tests/test_c.py": {
+   "base": null,
+   "head": "def test_c():\n    assert True"
+  }
+ }
+}

@@ -59,17 +59,14 @@ def _es_epic_rust(entry: dict) -> bool:
 
 
 def _neto_python(project: str, main: str, head: str) -> int:
-    """Líneas netas de Python de código (fuera de `tests/`) que trae la PR."""
-    neto = 0
-    for linea in git(project, "diff", "--numstat", "--no-renames",
-                     f"{main}...{head}").splitlines():
-        partes = linea.split("\t")
-        if len(partes) != 3 or not partes[2].endswith(".py") or "-" in partes[:2]:
-            continue
-        if "tests" in Path(partes[2]).parts:
-            continue
-        neto += int(partes[0]) - int(partes[1])
-    return neto
+    """Líneas netas de Python de código (fuera de `tests/`) que trae la PR.
+
+    Puente fino (RUST-43): el `diff --numstat` se recoge aquí; la suma vive
+    en `relay rules` (`files.neto`).
+    """
+    from core import rust_puente
+    numstat = git(project, "diff", "--numstat", "--no-renames", f"{main}...{head}")
+    return int(rust_puente.llamar("rules", {"op": "files.neto", "numstat": numstat})["neto"])
 
 
 def _exigir_neto_python(entry: dict, project: str, main: str, head: str) -> None:
@@ -190,42 +187,16 @@ def _frontera_en(project: str, head: str, base: str) -> tuple[str, set, dict, li
     if not head_txt:
         raise ValueError(f"frontera: el head borró {_FRONTERA}; el mecanismo no se puede borrar")
     # Renames del diff, solo `R<NNN>`: las copias `C` no cuentan (el original
-    # sigue existiendo y su fila nueva es deuda nueva). La normalización la
-    # hace el `frontera` importado, no la regla del head: una PR atrasada sin
-    # esta función se mide igual. `crece` sigue sin cambiar de firma.
-    renames = {}
+    # sigue existiendo y su fila nueva es deuda nueva). La composición la hace
+    # el binario (`relay rules files.renames`); el `frontera` importado sigue
+    # sin cambiar de firma. Puente fino (RUST-43): el diff se recoge aquí.
+    from core import layout, rust_puente
     diff = git(project, "diff", "-M", "--name-status", base_comun, _commit(project, head))
-    for linea in diff.splitlines():
-        partes = linea.split("\t")
-        if len(partes) == 3 and partes[0][:1] == "R" and partes[0][1:].isdigit():
-            renames[partes[1]] = partes[2]
-    renames.update({v: n for v, n in renames_de_movidos(diff).items() if v not in renames})
+    tabla = {v: list(k) for v, k in layout.MODULES.items()}
+    renames = rust_puente.llamar("rules", {"op": "files.renames", "name_status": diff,
+                                           "movidos_status": diff, "tabla": tabla})["renames"]
     return head_txt, violaciones, deuda, regla.crece(
         frontera.renombrar_deuda(base_txt, renames), head_txt)
-
-
-def renames_de_movidos(diff: str, tabla=None) -> dict[str, str]:
-    """FRONTERA-MOVIDOS: `{vieja: nueva}` de los módulos movidos con puente.
-
-    Un MOVER deja un puente en la ruta vieja, así que git no ve un rename: el
-    archivo viejo sigue y el nuevo se agrega. Si `--name-status` agrega la ruta
-    nueva que `layout.MODULES` declara y la vieja sigue en el árbol, la deuda
-    de la vieja es la misma fila con otra ruta, no una entrada nueva.
-    """
-    from core import layout
-    tabla = layout.MODULES if tabla is None else tabla
-    agregados, presentes = set(), set()
-    for linea in diff.splitlines():
-        partes = linea.split("\t")
-        if len(partes) == 2:
-            (agregados if partes[0] == "A" else presentes).add(partes[1])
-    out = {}
-    for viejo, (paquete, nuevo) in tabla.items():
-        vieja = "scripts/" + viejo.replace(".", "/") + ".py"
-        nueva = f"scripts/{paquete}/{'__init__' if nuevo == '__init__' else nuevo}.py"
-        if nueva in agregados and vieja in presentes:
-            out[vieja] = nueva
-    return out
 
 
 def _estado_frontera(project: str, base: str, head: str):
