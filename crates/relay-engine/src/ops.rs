@@ -313,8 +313,14 @@ pub(crate) fn validar_op(payload: &Value) -> Value {
 /// still apply. Anything else conserves: the sweep never touches it.
 pub(crate) fn barrido_op(payload: &Value) -> Value {
     let estado = payload.get("estado").and_then(Value::as_str).unwrap_or("");
-    let terminal = payload.get("terminal").and_then(Value::as_bool).unwrap_or(false);
-    let integrada = payload.get("integrada").and_then(Value::as_bool).unwrap_or(false);
+    let terminal = payload
+        .get("terminal")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let integrada = payload
+        .get("integrada")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let accion = if !terminal {
         "keep"
     } else if estado == "delivered" && integrada {
@@ -362,7 +368,10 @@ mod tests_tabla {
 
     fn barrido(estado: &str, terminal: bool, integrada: bool) -> String {
         barrido_op(&json!({"estado": estado, "terminal": terminal, "integrada": integrada}))
-            .get("accion").and_then(Value::as_str).unwrap_or("").to_string()
+            .get("accion")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
     }
 
     #[test]
