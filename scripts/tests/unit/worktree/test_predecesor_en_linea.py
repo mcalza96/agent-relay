@@ -15,6 +15,8 @@ HERE = os.path.dirname(__file__)
 import messaging.mailbox as inbox  # noqa: E402
 from messaging import mailbox as opportunities  # noqa: E402 -- RUST-32: readers live in the mailbox facade
 from worktree import delivery as dw_entrega  # noqa: E402
+from worktree import state as dw_nucleo  # noqa: E402 -- git por el helper del núcleo (regla T1)
+import worktree_fixture  # noqa: E402 -- repo real del fixture, no git directo
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
             "|---|---|---|---|---|---|---|\n")
@@ -105,35 +107,24 @@ class PredecesorEnLineaTest(unittest.TestCase):
 
     def test_5_linea_cerrada_sigue_rechazando(self):
         self.cadena()
-        # Línea cerrada de verdad: repo git con `pm/x` ya dentro de
-        # `origin/main` (RUST-52 decide en el binario con git real; el doble
-        # de `_linea_en_main` no cruza el puente).
+        # Línea cerrada de verdad: repo del fixture con `pm/x` en origin/main
+        # (RUST-52 decide en el binario con git real; el doble de
+        # `_linea_en_main` no cruza el puente). Repo por el fixture, git por el
+        # helper del núcleo (regla T1: nada de subprocess en el test).
         repo = os.path.join(self.tmp.name, "proj")
-        os.makedirs(repo)
-        self._git(repo, "init", "-q", "-b", "main")
-        self._git(repo, "config", "user.email", "t@local")
-        self._git(repo, "config", "user.name", "t")
-        with open(os.path.join(repo, "f.txt"), "w") as f:
-            f.write("base\n")
-        self._git(repo, "add", "-A")
-        self._git(repo, "commit", "-qm", "base")
-        self._git(repo, "update-ref", "refs/remotes/origin/main", "main")
-        self._git(repo, "checkout", "-qb", "pm/x")
+        worktree_fixture.init_desde_plantilla(repo)
+        self.addCleanup(worktree_fixture.cleanup, repo)
+        dw_nucleo.git(repo, "branch", "pm/x")
         os.makedirs(os.path.join(self.root, ".lineas"), exist_ok=True)
         with open(os.path.join(self.root, ".lineas", "x.json"), "w",
                   encoding="utf-8") as f:
+            # `base` falso a propósito: si fuera el head, la línea se leería
+            # como recién abierta; cerrada = head ya dentro de origin/main.
             json.dump({"linea": "x", "pm": "PM-x", "project": repo,
                        "branch": "pm/x", "base": "b" * 40}, f)
         self.recibo("PRED", "x", integrada=True)
         with self.assertRaisesRegex(ValueError, "predecesor abierto PRED"):
             dw_entrega._exigir_predecesores_cerrados(self.gestion, self.entry("SUC", "x"))
-
-    @staticmethod
-    def _git(repo, *args):
-        import subprocess
-        salida = subprocess.run(["git", "-C", repo, *args],
-                                capture_output=True, text=True)
-        assert salida.returncode == 0, salida.stderr
 
     # --- candados actuales de `_exigir_predecesores_cerrados` siguen verdes ---
 

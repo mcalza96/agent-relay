@@ -138,6 +138,8 @@ class EstadoDerivadoTest(unittest.TestCase):
         raise AssertionError(f"sin fila de {ticket}")
 
     @integracion
+    @worktree_fixture.lento("binario `relay lanzables` real + git real"
+                            " (en_main no cruza los dobles de Python)")
     def test_rojo_sin_fix_entrega_en_main_y_fila_in_progress_sale_closed_sin_escribir(self):
         sha = self.commit("entrega T-1")
         self.push()
@@ -153,6 +155,8 @@ class EstadoDerivadoTest(unittest.TestCase):
         self.assertNotIn("closed", antes)
 
     @integracion
+    @worktree_fixture.lento("binario `relay lanzables` real + git real"
+                            " (en_main no cruza los dobles de Python)")
     def test_partes_declaradas_la_siguiente_es_lanzable_sin_editar_la_fila(self):
         self._repo_real()
         sha = self.commit("entrega p1")
@@ -178,6 +182,8 @@ class EstadoDerivadoTest(unittest.TestCase):
         self.assertEqual(status.estado_derivado("T-3", self.gestion), "in progress")
 
     @integracion
+    @worktree_fixture.lento("binario `relay lanzables` real + git real"
+                            " (en_main no cruza los dobles de Python)")
     def test_fila_in_progress_sin_vida_ni_entrega_no_retiene_archivos(self):
         self.tablero(fila("T-4", "in progress"), fila("T-5", "in progress"))
         self.ticket("T-4", "# T-4\n\n## Files\n\n- `scripts/a.py`\n")
@@ -254,6 +260,8 @@ class EstadoDerivadoTest(unittest.TestCase):
         self.assertEqual(status.estado_derivado("T-11", self.gestion), "in progress")
 
     @integracion
+    @worktree_fixture.lento("binario `relay lanzables` real + git real"
+                            " (en_main no cruza los dobles de Python)")
     def test_recibo_descartado_despues_de_entrega_en_main_no_la_desplaza(self):
         sha = self.commit("entrega cerrada en main")
         self.push()

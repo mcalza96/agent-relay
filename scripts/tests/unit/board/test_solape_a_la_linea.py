@@ -15,6 +15,7 @@ HERE = os.path.dirname(__file__)
 import messaging.mailbox as inbox  # noqa: E402
 import board.launchable as lanzables  # noqa: E402
 from tests.integracion import integracion  # RUST-52: `lanzables` es el binario real
+import worktree_fixture  # noqa: E402
 
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
@@ -92,6 +93,8 @@ class SolapeALaLineaTest(unittest.TestCase):
 
     # --- 1: rojo sin el fix, verde con él ---
 
+    @worktree_fixture.lento("binario `relay lanzables` real"
+                            " + diffs de git por línea")
     def test_integrado_en_una_linea_se_encola_en_ella_con_su_dueno(self):
         self.escenario_una_linea(integrada=True, linea_t2="a")
         t2 = self.por_ticket()["T2"]
@@ -108,6 +111,8 @@ class SolapeALaLineaTest(unittest.TestCase):
 
     # --- 3: dos líneas abiertas siguen bloqueando y nombran las líneas ---
 
+    @worktree_fixture.lento("binario `relay lanzables` real"
+                            " + diffs de git por línea")
     def test_dos_lineas_abiertas_sigue_bloqueado_y_nombra_las_lineas(self):
         self.filas([self.fila("T1", "pm/a"), self.fila("T3", "pm/b"),
                     self.fila("T2", "pm/b")])
@@ -146,6 +151,8 @@ class SolapeALaLineaTest(unittest.TestCase):
 
     # --- 6: el caso «espera» es el mismo caso integrado después ---
 
+    @worktree_fixture.lento("binario `relay lanzables` real"
+                            " + diffs de git por línea")
     def test_integrar_desbloquea_en_la_misma_funcion(self):
         self.escenario_una_linea(integrada=False, linea_t2="a")
         self.assertEqual(self.por_ticket()["T2"]["motivo"],
