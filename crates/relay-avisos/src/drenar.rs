@@ -50,8 +50,8 @@ fn fases(base: &Connection) -> Result<HashMap<String, (Fase, String)>, Error> {
     let mut mapa = HashMap::new();
     for fila in filas {
         let (id, datos) = fila?;
-        let pedido: Pedido = serde_json::from_str(&datos)
-            .map_err(|e| Error::Drenaje(e.to_string()))?;
+        let pedido: Pedido =
+            serde_json::from_str(&datos).map_err(|e| Error::Drenaje(e.to_string()))?;
         mapa.insert(id, (pedido.estado().fase(), pedido.rama().to_string()));
     }
     Ok(mapa)
@@ -168,7 +168,15 @@ pub fn pasar(base: &Connection, raiz: &Path, ahora: i64) -> Result<Reporte, Erro
             aviso.pedido, aviso.tipo, aviso.destinatario
         );
         let antes = reporte.lineas.len();
-        enviar(raiz, &buzon, &texto, &cuando, &aviso.pedido, &aviso.clave, &mut reporte)?;
+        enviar(
+            raiz,
+            &buzon,
+            &texto,
+            &cuando,
+            &aviso.pedido,
+            &aviso.clave,
+            &mut reporte,
+        )?;
         if reporte.lineas.len() > antes {
             reporte.entregados += 1;
         }

@@ -192,14 +192,20 @@ fn cadena_revision_entrega_un_mensaje_por_clave() {
     assert_eq!(antes.entregados, 2, "pm + po, got {antes:?}");
     assert_eq!(antes.escalados, 0, "nothing due yet, got {antes:?}");
     let durante = mundo.pasa(T0 + 30 * 60);
-    assert_eq!(durante.entregados, 0, "resend delivers nothing, got {durante:?}");
+    assert_eq!(
+        durante.entregados, 0,
+        "resend delivers nothing, got {durante:?}"
+    );
     // The review obligation lapsed (the order left EnRevision); the signature
     // obligation is due and escalates exactly once.
     assert_eq!(durante.escalados, 1, "only po/firma, got {durante:?}");
     assert_eq!(durante.omitidas, 1, "pm/revision lapsed, got {durante:?}");
     let despues = mundo.pasa(T0 + 30 * 60 + 1);
     assert_eq!(despues.entregados, 0);
-    assert_eq!(despues.escalados, 0, "escalation does not repeat, got {despues:?}");
+    assert_eq!(
+        despues.escalados, 0,
+        "escalation does not repeat, got {despues:?}"
+    );
     for (clave, n) in mundo.mensajes_por_clave() {
         assert_eq!(n, 1, "clave {clave} delivered {n} times");
     }

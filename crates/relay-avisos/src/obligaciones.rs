@@ -211,10 +211,7 @@ mod pruebas {
             "PM-rust"
         );
         assert_eq!(buzon_para("po", "dev/whatever"), "PO");
-        assert_eq!(
-            buzon_para("pm-urgencias", "dev/whatever"),
-            "PM-urgencias"
-        );
+        assert_eq!(buzon_para("pm-urgencias", "dev/whatever"), "PM-urgencias");
         assert_eq!(buzon_para("pm", "dev/sem"), "PO");
     }
 }
