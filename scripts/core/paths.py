@@ -38,6 +38,10 @@ def queue_dir(root: str) -> str:
     return os.path.join(root, QUEUE_DIRNAME)
 
 
+def eventos_db(root: str) -> str:  # RUST-67: the path `relay-log::ruta_db` uses
+    return os.path.join(root, ".relay", "eventos.db")
+
+
 def skill_dir() -> Path:
     """Carpeta de la skill instalada: `SCRUM_SKILL` o la canónica de siempre."""
     env = os.environ.get("SCRUM_SKILL", "").strip()

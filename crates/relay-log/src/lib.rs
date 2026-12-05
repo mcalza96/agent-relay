@@ -13,6 +13,7 @@
 //! consume ese evento.
 #![forbid(unsafe_code)]
 
+pub mod consultas;
 pub mod esquema;
 pub mod importar;
 pub mod importar_chain;
@@ -21,6 +22,7 @@ pub mod proyeccion;
 pub mod proyectar_recibo;
 pub mod registrar;
 
+pub use consultas::{pedidos_de_pr, por_linea, vivos};
 pub use esquema::{conectar, ruta_db};
 pub use importar::{importar, importar_seco, Informe, SinMapear};
 pub use proyeccion::{guardar, leer, sembrar};
