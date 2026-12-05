@@ -33,6 +33,19 @@ def _vista_pr(project: str, number: int) -> dict:
                                    "--json", "state,mergeCommit,headRefOid,headRefName,headRepositoryOwner,title"))
 
 
+def _veredicto_mergeada(vista, heads: set) -> bool:
+    """Veredicto en el binario (RUST-63, puente): MERGED + head conocido + oid.
+
+    Misma exigencia que el `if` que reemplaza; el `fetch` y el ancestro
+    siguen aquí: son mecánica del llamador, no decisión (precedente
+    `worktree/origin.py`: la sonda y el `git` no cruzan el puente).
+    """
+    from core import rust_puente
+    respuesta = rust_puente.llamar("motor", {"op": "pr.mergeada", "vista": vista,
+                                             "cabezas": sorted(heads)})
+    return bool(respuesta.get("mergeada"))
+
+
 def ya_mergeada(project: str, number: int, heads) -> str | None:
     """Oid del merge si la PR ya entró a main con un head conocido; si no, None.
 
@@ -49,7 +62,7 @@ def ya_mergeada(project: str, number: int, heads) -> str | None:
         return None
     try:
         vista = _vista_pr(project, number)
-        if vista.get("state") != "MERGED" or vista.get("headRefOid") not in heads:
+        if not _veredicto_mergeada(vista, heads):
             return None
         git(project, "fetch", "origin", refmain.NOMBRE)
         main = git(project, "rev-parse", refmain.REF)

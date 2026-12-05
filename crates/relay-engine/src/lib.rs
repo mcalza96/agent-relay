@@ -13,6 +13,7 @@ pub mod daemon;
 pub mod instalacion;
 pub mod ops;
 pub mod plazos;
+pub mod pr_vigia;
 pub mod puente;
 pub mod reposo_macos;
 pub mod supervisor;
