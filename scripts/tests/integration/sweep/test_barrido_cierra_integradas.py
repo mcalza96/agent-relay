@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from integracion import salta_en_rapido
+from worktree_fixture import lento
 import dw_fixture as fixtures
 import sweep.stale_worktrees as sw
 import wakeup.wake_loop as wake_nucleo
@@ -17,6 +18,7 @@ from worktree import state as dw_nucleo
 
 
 @salta_en_rapido
+@lento('real git worktrees and branches: the sweep removes them')
 class BarridoCierraIntegradasTest(fixtures.DevWorktreeFixture,
                                   fixtures.DevWorktreeHelpers, unittest.TestCase):
     def _pedido(self, request, integrar=False, superada=False):
