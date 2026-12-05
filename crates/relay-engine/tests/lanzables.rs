@@ -81,6 +81,7 @@ fn paridad_con_el_snapshot_python() {
         ahora_epoch: None,
         memo_dir: &memo,
         registros_linea: None,
+        estados: None,
     };
     let filas = evaluar(&relay_engine::proyeccion::leer(&entrada, &DiffsFijos));
     let esperado = leer_esperado();
@@ -315,6 +316,7 @@ fn partes_pendientes_siguen_candidatas_con_entrega_en_main() {
         ahora_epoch: None,
         memo_dir: &memo,
         registros_linea: None,
+        estados: None,
     };
     let filas = evaluar(&relay_engine::proyeccion::leer(&entrada, &DiffsTodoEnMain));
     let por_ticket: BTreeMap<&str, _> =

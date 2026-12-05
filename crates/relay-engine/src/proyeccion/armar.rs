@@ -15,7 +15,7 @@ use super::recibos::{es_terminal, estados_cola, estados_registro, leer_cola, lee
 use super::rutas::repo_de;
 use super::status::{celda, estado_escrito, filas_status, tickets_de_status};
 use super::tickets::{archivos_ticket, datos_ticket, derivacion, es_final,
-    linea_integrada, siguiente_parte, Derivacion};
+    es_sin_entrega, linea_integrada, siguiente_parte, ticket_de_pedido, Derivacion};
 use super::lineas::{buzones_gestionados, leer_sesiones};
 
 /// What the gather needs: the gestion, the optional machine registry, the
@@ -36,6 +36,11 @@ pub struct Entrada<'a> {
     /// `registros por línea` already resolved by the caller (the bridge reads
     /// them through the single reader); `None` reads `proyecto.toml` here.
     pub registros_linea: Option<BTreeSet<String>>,
+    /// Request liveness (pid → `store.estado_recibo`) resolved by the caller
+    /// through the single reader; `None` keeps the file-visible subset.
+    /// The binary never recomputes liveness from sessions on its own: the
+    /// caller owns the port and its doubles, like `cola.pedido_abierto`.
+    pub estados: Option<BTreeMap<String, String>>,
 }
 
 /// Reads the whole projection for [`crate::lanzables::evaluar`].
@@ -110,7 +115,7 @@ pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
     }
     let cola = leer_cola(&root);
     let registros = leer_registro(&root);
-    let estados = estados_cola(&root, &cola, &registros, &recibos);
+    let estados = estados_cola(&root, &cola, &registros, &recibos, entrada.estados.as_ref());
     let vivos = pedidos_vivos(&registros, &estados);
     let mut solape: BTreeMap<String, BTreeMap<String, BTreeSet<String>>> = BTreeMap::new();
     for (linea, pedidos) in &vivos {
@@ -200,6 +205,12 @@ pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
         {
             continue;
         }
+        // A live request without a delivery grafts the row to `in progress`
+        // (`estado_derivado`'s `vivos` loop over `_filas_status`): the ticket
+        // stays out of the list even when its row still reads `pending`.
+        if en_vuelo(&estados.1, &recibos, ticket) {
+            continue;
+        }
         let (archivos, linea_declarada) = datos_ticket(gestion, &repo, ticket);
         let depende = celda(celdas, 2).to_string();
         let celdas_texto = celdas.join(" ");
@@ -272,4 +283,38 @@ pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
         cupo,
         alertas,
     }
+}
+
+/// A live request without a delivery for `ticket` (`estado_derivado`'s
+/// `vivos` loop): the row grafts to `in progress` and the ticket leaves the
+/// list, like in main. Only caller-resolved states exclude here; the
+/// file-visible subset never invents liveness on its own.
+fn en_vuelo(
+    registros: &[crate::cola_lanzar::EntradaCola],
+    recibos: &BTreeMap<String, serde_json::Value>,
+    ticket: &str,
+) -> bool {
+    let entregas = entregas_ids(recibos, ticket);
+    registros.iter().any(|e| {
+        e.ticket.as_deref() == Some(ticket)
+            && !entregas.contains(e.id.as_str())
+            && crate::cola_lanzar::VIVOS.contains(&e.estado.as_str())
+    })
+}
+
+/// Ids with a delivery for `ticket` (receipt ticket or id-prefix match),
+/// except the no-delivery ones (`records.SIN_ENTREGA`, like `entregas_de`).
+fn entregas_ids<'a>(
+    recibos: &'a BTreeMap<String, serde_json::Value>,
+    ticket: &str,
+) -> BTreeSet<&'a str> {
+    recibos
+        .iter()
+        .filter(|(pid, d)| {
+            !es_sin_entrega(d.get("status").and_then(|v| v.as_str()).unwrap_or(""))
+                && (d.get("ticket").and_then(|v| v.as_str()) == Some(ticket)
+                    || ticket_de_pedido(pid).as_deref() == Some(ticket))
+        })
+        .map(|(pid, _)| pid.as_str())
+        .collect()
 }

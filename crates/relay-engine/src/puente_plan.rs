@@ -17,6 +17,7 @@ use serde_json::{json, Value};
 pub fn plan_lanzables(payload: &Value) -> Result<Value, String> {
     let (gestion, casa, memo, ahora_min, ahora_epoch) = insumos_de(payload)?;
     let registros_linea = registros_de(payload);
+    let estados = estados_de(payload);
     let entrada = crate::proyeccion::Entrada {
         gestion: &gestion,
         casa: casa.as_deref(),
@@ -24,6 +25,7 @@ pub fn plan_lanzables(payload: &Value) -> Result<Value, String> {
         ahora_epoch,
         memo_dir: &memo,
         registros_linea,
+        estados,
     };
     let filas = crate::lanzables::evaluar(&crate::proyeccion::leer(
         &entrada,
@@ -58,6 +60,7 @@ pub fn cola_pedido_abierto(payload: &Value) -> Result<Value, String> {
 pub fn plan_sin_cupo(payload: &Value) -> Result<Value, String> {
     let (gestion, casa, memo, ahora_min, ahora_epoch) = insumos_de(payload)?;
     let registros_linea = registros_de(payload);
+    let estados = estados_de(payload);
     let entrada = crate::proyeccion::Entrada {
         gestion: &gestion,
         casa: casa.as_deref(),
@@ -65,6 +68,7 @@ pub fn plan_sin_cupo(payload: &Value) -> Result<Value, String> {
         ahora_epoch,
         memo_dir: &memo,
         registros_linea,
+        estados,
     };
     let filas = crate::lanzables::evaluar_sin_cupo(&crate::proyeccion::leer(
         &entrada,
@@ -120,6 +124,16 @@ fn registros_de(payload: &Value) -> Option<std::collections::BTreeSet<String>> {
                 .map(str::to_string)
                 .collect()
         })
+}
+
+/// Request liveness (pid → `store.estado_recibo`) resolved by the caller
+/// through the single reader; `None` keeps the file-visible subset.
+fn estados_de(payload: &Value) -> Option<std::collections::BTreeMap<String, String>> {
+    payload.get("estados").and_then(Value::as_object).map(|m| {
+        m.iter()
+            .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+            .collect()
+    })
 }
 
 /// Row cell `i` (`""` past the end), like `board.status.celda`.

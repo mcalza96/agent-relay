@@ -9,8 +9,8 @@ condición `espera:`/`hora:` evaluada aquí.
 
 Contrato con el binario (subcomando `lanzables`, nativo en
 `crates/relay-cli/src/cmd/lanzables.rs`; todos implementados):
-- plan.lanzables {gestion, casa, memo_dir, ahora_min, ahora_epoch, registros_linea} -> {filas}
-- plan.sin_cupo {gestion, casa, memo_dir, ahora_min, ahora_epoch, registros_linea} -> {filas}
+- plan.lanzables {gestion, casa, memo_dir, ahora_min, ahora_epoch, registros_linea, estados} -> {filas}
+- plan.sin_cupo {gestion, casa, memo_dir, ahora_min, ahora_epoch, registros_linea, estados} -> {filas}
 - plan.oportunidades {filas, root, lineas, entry, gestion} -> {por_ticket, cerrados}
 - plan.deps_fila {celdas, ticket} -> {deps}
 - plan.dependencias {gestion, ticket} -> {abiertas}
@@ -45,7 +45,8 @@ import time
 from core import rust_puente as _puente
 from core import receipt_contract
 from core.records import (MAX_GLOBAL, REGISTRO_SESIONES,  # noqa: F401 -- reexportados
-                          pedidos_vivos_por_linea, puede_lanzar)  # (los tests los parchan aquí)
+                          launch_records, pedidos_vivos_por_linea,
+                          puede_lanzar)  # (los tests los parchan aquí)
 
 _SUBCOMANDO = "lanzables"
 
@@ -81,7 +82,8 @@ def _base(gestion: str) -> dict:
     """Entradas del gather que el borde resuelve (reloj, memo, registro, clave)."""
     minutos, epoch = _reloj()
     carga: dict = {"gestion": str(gestion), "memo_dir": _memo_demanda(),
-                   "registros_linea": sorted(_registros_por_linea(gestion))}
+                   "registros_linea": sorted(_registros_por_linea(gestion)),
+                   "estados": _estados_pedido(gestion)}
     casa = _casa()
     if casa is not None:
         carga["casa"] = casa
@@ -107,6 +109,34 @@ def _registros_por_linea(gestion: str) -> set[str]:
     """
     repo = _repo_de(gestion)
     return receipt_contract.registros_por_linea(repo) if repo else set()
+
+
+def _estados_pedido(gestion: str) -> dict[str, str]:
+    """Vida de cada pedido del log, resuelta aquí (`motor.estado_recibo`).
+
+    El binario no ve los dobles de `estado_recibo` ni resuelve el puerto por
+    su cuenta: la vida entra como dato, igual que `pedido_abierto` ya
+    resuelve sus estados antes de llamar a `cola.pedido_abierto`. Sin puerto
+    observable el lector único es fail-closed, como siempre.
+    """
+    from messaging import store as motor  # perezoso: el motor comparte el lector único
+    root = os.path.join(str(gestion), "inbox")
+    try:
+        registros = launch_records(root)
+    except (OSError, ValueError):
+        return {}
+    estados = {}
+    for entry in registros:
+        if not isinstance(entry, dict):
+            continue
+        pid = entry.get("id")
+        if not pid:
+            continue
+        try:
+            estados[pid] = motor.estado_recibo(root, entry)
+        except Exception:  # noqa: BLE001 -- sin vida legible no se inventa bloqueo
+            continue
+    return estados
 
 
 def lanzables(gestion: str, *, avisar: bool = False, lector=None) -> list[dict]:

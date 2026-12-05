@@ -147,7 +147,7 @@ fn vivos_cuenta(raiz: &Path) -> u64 {
     let cola = leer_cola(raiz);
     let registros = leer_registro(raiz);
     let recibos = leer_recibos(raiz);
-    let estados = estados_cola(raiz, &cola, &registros, &recibos);
+    let estados = estados_cola(raiz, &cola, &registros, &recibos, None);
     let por_id: BTreeMap<&str, &str> = estados
         .1
         .iter()

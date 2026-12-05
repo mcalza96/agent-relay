@@ -243,11 +243,17 @@ fn devs_procesados(root: &Path) -> BTreeSet<String> {
 }
 
 /// Queue entries and log records with their resolved states, in scan order.
+///
+/// `resueltos` (pid → `store.estado_recibo`, resolved by the caller through
+/// the single reader) wins for log records: the binary never recomputes
+/// liveness from sessions on its own. Without it the file-visible subset
+/// below applies (native CLI, fail-closed: no receipt means queued).
 pub(crate) fn estados_cola(
     root: &Path,
     cola: &[(String, PathBuf, serde_json::Value)],
     registros: &[serde_json::Value],
     recibos: &BTreeMap<String, serde_json::Value>,
+    resueltos: Option<&BTreeMap<String, String>>,
 ) -> (Vec<EntradaCola>, Vec<EntradaCola>) {
     let ids_log: BTreeSet<String> = registros
         .iter()
@@ -273,6 +279,14 @@ pub(crate) fn estados_cola(
     let mut regs = Vec::new();
     for e in registros {
         let id = e.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        if let Some(resuelto) = resueltos.and_then(|m| m.get(&id)) {
+            regs.push(EntradaCola {
+                id,
+                ticket: e.get("ticket").and_then(|v| v.as_str()).map(str::to_string),
+                estado: resuelto.clone(),
+            });
+            continue;
+        }
         let estado = match recibos.get(&id) {
             Some(r) => estado_de_recibo(r),
             // Sin recibo rige el estado del registro (`estado_recibo`, lado

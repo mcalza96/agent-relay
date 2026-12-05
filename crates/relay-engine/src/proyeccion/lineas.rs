@@ -58,8 +58,14 @@ pub fn leer_lineas<D: Diffs>(root: &Path, diffs: &D) -> Vec<LineaAbierta> {
 }
 
 /// `_linea_en_main is None ⇒ activa`: merged head retires the line.
+///
+/// A project that cannot be observed declares no retired branches: that is
+/// doubt and fail-closes to active, like Python (and like missing git).
 fn linea_activa<D: Diffs>(proyecto: &str, rama: &str, base: Option<&str>, diffs: &D) -> bool {
     if proyecto.is_empty() || rama.is_empty() {
+        return true;
+    }
+    if !std::path::Path::new(proyecto).is_dir() {
         return true;
     }
     let Some(head) = diffs.revision(proyecto, rama) else {

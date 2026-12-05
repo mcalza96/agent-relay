@@ -29,6 +29,9 @@ pub const TERMINALES: &[&str] = &["cerrado", "sin_entrega", "descartado", "super
 /// Legacy reader states, still open.
 pub const LEGADO: &[&str] = &["vivo", "desconocido"];
 
+/// Motor states that keep a request alive for derivation (`records.VIVOS`
+/// plus the legacy readers, like `core.records.vivo`).
+pub const VIVOS: &[&str] = &["lanzado", "en_gate", "vivo", "desconocido"];
 /// Default machine quota (`core.thresholds.cupo_maquina`).
 pub const CUPO_MAQUINA: u64 = 12;
 
