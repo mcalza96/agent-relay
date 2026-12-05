@@ -17,7 +17,7 @@ class TopePuenteTest(unittest.TestCase):
     def test_correr_con_tope_pasa_el_tope_al_puente(self):
         vistos = []
 
-        def ejecutar(argv, *, timeout):
+        def ejecutar(argv, *, timeout, env=None):
             vistos.append(timeout)
             return SimpleNamespace(returncode=0, stdout=json.dumps({"codigo": 0, "salida": "ok"}), stderr="")
 
@@ -30,7 +30,7 @@ class TopePuenteTest(unittest.TestCase):
     def test_otras_llamadas_siguen_con_60(self):
         vistos = []
 
-        def ejecutar(argv, *, timeout):
+        def ejecutar(argv, *, timeout, env=None):
             vistos.append(timeout)
             return SimpleNamespace(returncode=0, stdout="{}", stderr="")
 
