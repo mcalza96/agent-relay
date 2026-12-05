@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Lectura JSON acotada del tick (FRONTERA-CERO-RECIBOS) y alias del arriendo.
+"""Bounded JSON read of the tick (RUST-50 bridge) and the lease alias.
 
-El plazo duro vive en `consumidor`; aquí solo queda lo que lee el núcleo y el
-adapter más los alias de la firma histórica de TICK-PLAZO, sin lógica propia.
+The hard deadline lives in `relay motor` now: `deadline_tick` only marshals
+(the lease path, the thresholds) and delegates the decisions. Same API.
 """
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import json
 import os
 
 import core.consumer as consumidor
+from core import rust_puente as _puente
 from core.paths import queue_dir  # COLA-RUTA-EN-CORE: la ruta de la cola es capa 0
 
 # El arriendo va junto al candado de lanzamientos en la cola; el mismo path que
@@ -34,7 +35,7 @@ def _tick_json_max_bytes() -> int:
 def adquirir_tick(root: str, *, avisar, tomar_flock=None, ahora: float | None = None,
                   yo: int | None = None, plazo_s: float | None = None,
                   es_vivo=None, matar=None):
-    """Alias fino: el arriendo lo decide `consumidor.adquirir_plazo`."""
+    """Alias fino: el arriendo lo decide `consumidor.adquirir_plazo` (motor)."""
     def aviso(motivo):
         avisar("otro tick en curso" if motivo == "ocupado" else motivo)
 
@@ -69,12 +70,14 @@ def renovar_arriendo(root: str, arriendo: list, *, yo: int | None = None,
 
 def _json_acotado(texto):
     """Parsea JSON solo si el texto cabe en el tope; si no, None sin parsear."""
-    if not isinstance(texto, (str, bytes)) or len(texto) > _tick_json_max_bytes():
-        return None
-    try:
-        return json.loads(texto)
-    except (ValueError, TypeError):
-        return None
+    if isinstance(texto, bytes):
+        try:
+            texto = texto.decode("utf-8")
+        except ValueError:
+            return None
+    return _puente.llamar(
+        "motor", {"op": "json.acotado", "texto": texto,
+                  "tope": _tick_json_max_bytes()})["valor"]
 
 
 def _leer_log_acotado(path: str) -> list[dict]:
@@ -82,9 +85,8 @@ def _leer_log_acotado(path: str) -> list[dict]:
 
     Solo importan las sesiones recientes (el centinela de avisos deduplica por
     sid), así que recortar por la cola no pierde nada operativo y sí acota el
-    bucle de `json.loads` que alimentaba el incidente. La primera línea del
-    trozo puede venir partida: se descarta; una línea mayor que el tope se
-    salta entera, no se parsea.
+    bucle de `json.loads` que alimentaba el incidente. La lectura del archivo
+    queda aquí; el parseo acotado lo decide el motor.
     """
     tope = _tick_json_max_bytes()
     try:
@@ -95,14 +97,9 @@ def _leer_log_acotado(path: str) -> list[dict]:
             crudo = f.read()
     except OSError:
         return []
-    lineas = crudo.splitlines()
-    if tam > tope and lineas:
-        lineas = lineas[1:]
-    out = []
-    for linea in lineas:
-        if not linea.strip() or len(linea) > tope:
-            continue
-        datos = _json_acotado(linea)
-        if isinstance(datos, dict):
-            out.append(datos)
-    return out
+    try:
+        texto = crudo.decode("utf-8", "replace")
+    except Exception:
+        return []
+    return _puente.llamar(
+        "motor", {"op": "json.cola", "texto": texto, "tope": tope})["filas"]

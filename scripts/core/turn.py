@@ -1,8 +1,7 @@
-"""Primitivas del turno y del relay en capa 0 (ESTRUCTURA-CORTE-CAPAS-ENTRADAS).
+"""Primitivas del turno y del relay en capa 0 (RUST-50 bridge).
 
-Todo lo que antes pedía `relay` desde una capa menor baja aquí: resolución del
-ejecutable, descubrimiento de módulos y composición del ancla. `cli/relay.py`
-reexporta los MISMOS objetos: no hay segunda definición ni copia.
+La composición del argv vive en `relay motor` ahora (`argv.relay`): este
+módulo solo resuelve rutas y entorno localmente y delega la forma. Misma API.
 """
 from __future__ import annotations
 
@@ -17,6 +16,7 @@ from pathlib import Path
 from core import main as refmain
 from core import paths as _paths
 from core import roles
+from core import rust_puente as _puente
 from core.bridge import destino_de, es_puente
 from core.consumer import _pyz_relay as _pyz, _ruta_relay as ruta, invoca_relay as invoca
 from core.layout import MODULES
@@ -39,12 +39,22 @@ def resuelve(proyecto=None) -> list:
 
 def cita(modulo: str, *args: str) -> str:
     """`invoca()` citado para shell (textos que lee un agente)."""
-    return shlex.join(invoca(modulo, *args))
+    local = invoca(modulo, *args)
+    if local is None:  # sin relay instalable: misma falla que antes
+        return shlex.join(local)
+    argv = _puente.llamar(
+        "motor", {"op": "argv.relay", "ruta": local[1],
+                  "modulo": modulo, "args": list(args)})["argv"]
+    return shlex.join(argv or local)
 
 
 def cita_para(proyecto, modulo: str, *args: str) -> str:
     """`resuelve()` citado para shell (textos que lee un agente)."""
-    return shlex.join([*resuelve(proyecto), modulo, *args])
+    base = resuelve(proyecto)
+    argv = _puente.llamar(
+        "motor", {"op": "argv.relay", "ruta": base[1],
+                  "modulo": modulo, "args": list(args)})["argv"]
+    return shlex.join(argv or [*base, modulo, *args])
 
 
 # --- descubrimiento de módulos (antes en cli/relay.py) ----------------------

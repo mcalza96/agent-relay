@@ -1,35 +1,21 @@
-"""RELOJ-SIN-REPOSO (R3/R5): adaptador de macOS para la fuente de reposo.
+"""macOS sleep source (RUST-50 bridge): parsing in `relay motor`.
 
-Fuera del núcleo: aquí viven el formato de `pmset -g log` y el proceso.
-`core/reposo.py` solo recibe pares `(inicio, fin)` en epoch y no sabe que
-existe macOS. `instalar()` publica la fuente en `reposo.FUENTE` y abre una
-pasada nueva: el registro se consulta UNA vez por pasada (memo), aunque lo
-pidan varios relojes del mismo `check` o barrido.
-
-R5: antes de correr `pmset` se lee `sysctl -n kern.waketime` (instantáneo).
-Si el waketime no cambió desde la lectura guardada, se reusan los intervalos
-de `<gestion>/.sesiones/reposo.json` y no se lanza `pmset`. Solo cuando hubo
-despertar se corre `pmset` y se guardan las últimas 48 h, nada más antiguo.
-Si falla `sysctl` o el archivo, se comporta como antes: `pmset` (o reloj de
-pared si eso también falla).
+Outside the core stay the format glue and the process: `subprocess` and
+`time` remain module attributes (tests double them), the memo and the cache
+path stay here, and only the log parsing and the window trim delegate.
 """
 from __future__ import annotations
 
-import datetime
 import json
 import os
-import re
 import subprocess
 import time
 
 import core.thresholds as umbrales
 
 from core import reposo
+from core import rust_puente as _puente
 
-_LINEA = re.compile(
-    r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) ([+-]\d{4})\s+(Sleep|Wake|DarkWake)\b(.*)$")
-_SECS = re.compile(r"\b(\d+) secs\b")
-_WAKETIME = re.compile(r"\bsec\s*=\s*(\d+)")
 _CACHE_NOMBRE = "reposo.json"
 
 _MEMO = None  # None = pasada sin leer; instalar() lo reinicia
@@ -37,37 +23,9 @@ _RUTA_CACHE = None  # <gestion>/.sesiones/reposo.json; la fija instalar()
 
 
 def intervalos_de_log(texto: str) -> list[tuple[float, float]]:
-    """Pares epoch sleep→despertar de un log fijo de `pmset -g log`.
-
-    La línea `Sleep ... N secs` ya trae su duración; si no la trae, se cierra
-    con el `Wake`/`DarkWake` siguiente. Los `DarkWake` breves no se cuentan
-    como reposo: solo cortan el tramo que estaba abierto.
-    """
-    pares = []
-    abierto = None
-    for linea in texto.splitlines():
-        hallazgo = _LINEA.match(linea)
-        if not hallazgo:
-            continue
-        fecha, zona, evento, resto = hallazgo.groups()
-        momento = datetime.datetime.strptime(
-            f"{fecha} {zona}", "%Y-%m-%d %H:%M:%S %z").timestamp()
-        if evento == "Sleep":
-            duracion = _SECS.search(resto)
-            if duracion:
-                if abierto is not None and momento > abierto:
-                    pares.append((abierto, momento))
-                fin = momento + int(duracion.group(1))
-                if fin > momento:
-                    pares.append((momento, fin))
-                abierto = None
-            elif abierto is None:
-                abierto = momento
-        elif abierto is not None:
-            if momento > abierto:
-                pares.append((abierto, momento))
-            abierto = None
-    return pares
+    """Pares epoch sleep→despertar de un log fijo de `pmset -g log`."""
+    return [tuple(par) for par in _puente.llamar(
+        "motor", {"op": "reposo.parse", "texto": texto})["pares"]]
 
 
 def _waketime():
@@ -78,8 +36,18 @@ def _waketime():
             stderr=subprocess.DEVNULL, text=True, check=False, timeout=30)
         if salida.returncode != 0:
             return None
-        hallazgo = _WAKETIME.search(salida.stdout or "")
-        return hallazgo.group(1) if hallazgo else None
+        texto = salida.stdout or ""
+        inicio = next((i for i in range(len(texto) - 2)
+                       if texto[i:i + 3] == "sec"
+                       and (i == 0 or not (texto[i - 1].isalnum() or texto[i - 1] == "_"))),
+                      None)
+        if inicio is None:
+            return None
+        tras_igual = texto[inicio + 3:].partition("=")[2]
+        numero = "".join(
+            ch for ch in tras_igual.lstrip(" \t")[:64].split(",")[0].split("}")[0]
+            if ch.isdigit())
+        return numero or None
     except Exception:
         return None
 
@@ -128,8 +96,7 @@ def leer() -> list[tuple[float, float]]:
 
     `sysctl` decide. Con el mismo waketime se reusa el JSON; con otro (o sin
     `sysctl`/archivo) se corre `pmset` y se refresca el JSON con las últimas
-    48 h. El recorte usa la misma primitiva que `core.reposo` usa para cada
-    ventana, así que no hay una segunda regla de límites.
+    48 h. El recorte lo decide el motor con la misma primitiva que el núcleo.
     """
     actual = _waketime()
     guardado = _leer_cache() if actual is not None else None
@@ -138,8 +105,11 @@ def leer() -> list[tuple[float, float]]:
         return guardado.get("intervalos") or []
     pares = _leer_pmset()
     fin = time.time()
-    recientes = reposo.intervalos(
-        fin - umbrales.reposo_cache_s, fin, lambda _a, _b: pares)
+    recientes = _puente.llamar(
+        "motor", {"op": "reloj.intervalos",
+                  "desde": fin - umbrales.reposo_cache_s, "hasta": fin,
+                  "pares": [list(par) for par in pares]})["pares"]
+    recientes = [tuple(par) for par in recientes]
     if actual is not None:
         _guardar_cache(actual, recientes)
     return recientes

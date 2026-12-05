@@ -1,8 +1,9 @@
-"""El evento despierta a su consumidor aunque llegue mientras trabaja.
+"""Event wakes its consumer even while the consumer works (RUST-50 bridge).
 
-El arriendo (plazo duro) vive aquí y hoy solo lo usa el lanzador: un dueño vivo
-y colgado se releva en el siguiente `asegurar`. El drenador y el despertador no
-tienen plazo (su turno puede durar más que cualquier reloj).
+The hard lease lives in `relay motor` now: `plazos` decides, this module
+only marshals (reads the lease file, resolves liveness, kills, writes).
+Same public API; launch orchestration (`asegurar`, `correr`) is unchanged
+and flows through the motor-owned decisions.
 """
 from __future__ import annotations
 import contextlib, fcntl, json, os, subprocess, sys, tempfile, time, zipfile
@@ -12,6 +13,7 @@ from pathlib import Path
 from core.pid import pid_vivo
 from core import paths as _paths
 from core import receipt_contract as _contrato
+from core import rust_puente as _puente
 from core.paths import DEV_MARKER
 
 TOPE, NO_CORRI = 3, object()
@@ -24,6 +26,11 @@ _TICK_LOG_TRIM_BYTES = 256 * 1024
 # Ganchos best-effort al asegurar: el puerto de arriba inscribe aquí su
 # `retomar_pendientes` al cargar, en vez de importarlo esta capa.
 _ASEGURAR: list = []
+
+
+def _motor(op: str, carga: dict) -> dict:
+    """Lease decisions live in `relay motor`; effects stay here."""
+    return _puente.llamar("motor", {"op": op, **carga})
 
 
 def al_asegurar(fn):
@@ -83,7 +90,7 @@ def _raiz_validada(raiz):
         return None
     import core.config as gestion
     try:
-        gestion.buzon(abs_raiz)  # valida; el argv conserva el nombre que entregó el llamador
+        gestion.buzon(abs_raiz)  # valida; el argv conserva su nombre
         return abs_raiz
     except ValueError:
         return None
@@ -205,17 +212,23 @@ def _matar(pid):
 
 
 def _relevo(raiz, nombre, *, ahora, es_vivo, matar, ruta_candado=None, plazo_ruta=None):
-    """(decisión, causa, arriendo): None respeta flock; False vigente; True relevo."""
-    actual = _leer_plazo(plazo_ruta or ruta_plazo(raiz, nombre, ruta_candado))
+    """(decisión, causa, arriendo): None respeta flock; False vigente; True relevo.
+
+    La decisión vive en `relay motor`; aquí solo se resuelve la vida del
+    dueño y se corta al vencido, como antes.
+    """
+    path = plazo_ruta or ruta_plazo(raiz, nombre, ruta_candado)
+    actual = _leer_plazo(path)
     if actual is None:
         return None, None, None
-    vencido = ahora >= actual["fin"]
-    vivo = es_vivo(actual["pid"])
-    if not vencido and vivo:
+    vivo = bool(es_vivo(actual["pid"]))
+    decision = _motor("plazo.decidir", {"arriendo": {"pid": actual["pid"], "fin": actual["fin"]},
+                                          "ahora": ahora, "vivo": vivo})
+    if decision["decision"] == "vigente":
         return False, None, actual
     if vivo and actual["pid"] != os.getpid():
         matar(actual["pid"])
-    return True, "plazo vencido" if vencido else "dueño muerto", actual
+    return True, decision["causa"], actual
 
 
 def adquirir_plazo(nombre, raiz, *, avisar, tomar_flock=None, ahora=None, yo=None,
@@ -259,7 +272,12 @@ def renovar_plazo(nombre, raiz, yo, fin, *, plazo_s, ahora=None,
     if actual is None or actual.get("pid") != yo or actual.get("fin") != fin:
         return None
     ahora = time.time() if ahora is None else ahora
-    nuevo = ahora + plazo_s
+    nuevo = _motor("plazo.renovar",
+                     {"arriendo": {"pid": actual["pid"], "fin": actual["fin"]},
+                      "yo": yo, "fin": fin, "ahora": ahora,
+                      "plazo_s": plazo_s})["nuevo"]
+    if nuevo is None:
+        return None
     with contextlib.suppress(OSError):
         _escribir_plazo(path, yo, actual.get("inicio", ahora), nuevo)
     return nuevo
@@ -345,19 +363,19 @@ def asegurar(nombre, raiz, argv, *, log=None, env=None, popen=None, ruta_candado
         _linea(log, f"relevo g={g} ({causa})")
     with contextlib.suppress(OSError):
         (popen or subprocess.Popen)(argv, stdin=subprocess.DEVNULL,
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                    start_new_session=True, env=env, cwd=raiz)  # CWD-NEUTRO: nunca el del llamador
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                     start_new_session=True, env=env, cwd=raiz)  # CWD-NEUTRO: nunca el del llamador
         _linea(log, f"lanza g={g}")
 
 
 def correr(nombre, raiz, trabajar, *, relanzar, tope=TOPE, ruta_candado=None, log=None, soltar=None, ocupado=None, plazo_s=None, pendiente=None, soltar_plazo=None):
     """Trabaja bajo el flock, SUELTA y recién después relee la generación; falla con rastro.
 
-    Con `plazo_s` toma además el arriendo común: un dueño colgado se releva en
-    el siguiente `asegurar`, que lo mata y libera su flock. Sin plazo siguen
-    igual el lanzador, el gate y el despertador. Quien traiga su arriendo (el
-    tick) entrega `soltar_plazo`: la primitiva lo suelta con el flock, antes de
-    relanzar, para que el evento propio no rebote en `ocupado`.
+    Con `plazo_s` toma además el arriendo del motor: un dueño colgado se
+    releva en el siguiente `asegurar`, que lo mata y libera su flock. Sin
+    plazo siguen igual el lanzador, el gate y el despertador. Quien trae su
+    arriendo (el tick) entrega `soltar_plazo`: la primitiva lo suelta con el
+    flock, antes de relanzar, para que el evento propio no rebote en `ocupado`.
 
     `pendiente()` declara trabajo que quedó sin intentar. Sin avance, eso basta
     para volver a asegurarse (con tope de vueltas vacías); con evento nuevo,
@@ -473,11 +491,3 @@ def invoca_consumidor(modulo: str, *args: str) -> list | None:
     if not destino.is_file() or worktree_de_dev(destino) is not None:
         return None
     return ["python3", str(destino), modulo, *args]
-
-
-# ESTRUCTURA-CORTE-CAPAS-FONDO R3 (M-2281): aquí NO hay registro por import.
-# En R2 las acciones del fondo se inscribían en huecos globales al cargar el
-# módulo alto; si no se importaba, `invocar` devolvía `None` en silencio y la
-# dependencia quedaba oculta. Se quitaron los diez huecos: cada acción la llama
-# su capa directamente (y la arista, si subsiste, está en `capas.txt`). En core
-# solo quedan primitivas sin estado (`iso_a_ms`, `CANDIDATAS_REAP`, formatos).

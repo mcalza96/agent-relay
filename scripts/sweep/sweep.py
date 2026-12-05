@@ -4,6 +4,12 @@
 No despierta buzones: el despertar lo lanza `inbox.send` en su propio proceso
 (DESPERTAR-POR-EVENTO, `despertar.esperar_y_despertar`). El adapter solo aporta
 sus pasos propios (reap, pty).
+
+RUST-50: las decisiones del fondo (arriendos en `core.consumer`, arriendo del
+tick en `launcher.deadline_tick`, reloj sin reposo en `core.reposo` y
+`messaging.reposo_macos`, formato de avisos en `core.sweep_primitives`)
+viven en `relay motor`; este barrido las llama por los puentes y convive con
+el daemon hasta que RUST-53A lo retire de launchd.
 """
 from __future__ import annotations
 

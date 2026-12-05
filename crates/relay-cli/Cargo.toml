@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
+tokio.workspace = true
 serde_json.workspace = true
 relay-notify = { path = "../relay-notify" }
 relay-config = { path = "../relay-config" }
