@@ -1,0 +1,66 @@
+{
+ "despierta": [
+  "/var/folders/hh/n6ph22_16z76lctqg01rp6780000gn/T/tmpbvktddlz/gestion",
+  "/var/folders/hh/n6ph22_16z76lctqg01rp6780000gn/T/tmpbvktddlz/gestion",
+  "/var/folders/hh/n6ph22_16z76lctqg01rp6780000gn/T/tmpbvktddlz/gestion",
+  "/var/folders/hh/n6ph22_16z76lctqg01rp6780000gn/T/tmpbvktddlz/gestion"
+ ],
+ "tipo_desconocido": "tipo de gate desconocido: 'raro'",
+ "reclama_primero_id": "G-2",
+ "reclama_primero_tipo": "merge",
+ "reclama_segundo_id": "G-3",
+ "reclama_tercero_nulo": true,
+ "terminar_ok": "ok",
+ "terminar_sin_veredicto": "interrumpido",
+ "veredicto_viejo_nulo": true,
+ "retirar_sin_coincidir": [],
+ "dedup_devuelve_existente": true,
+ "reemplazo_nuevo_id_distinto": true,
+ "fila": [
+  {
+   "id": "G-1",
+   "seq": 1,
+   "tipo": "entrega",
+   "estado": "reemplazado",
+   "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "etapa": "entrega",
+   "clase": "mejora",
+   "ticket": "T-1",
+   "reintentos": 0,
+   "reemplazado_por": "G-3"
+  },
+  {
+   "id": "G-2",
+   "seq": 2,
+   "tipo": "merge",
+   "estado": "interrumpido",
+   "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "pr": 7,
+   "etapa": "merge",
+   "clase": "mejora",
+   "reintentos": 0,
+   "detalle": "hijo 1: sin veredicto"
+  },
+  {
+   "id": "G-3",
+   "seq": 3,
+   "tipo": "entrega",
+   "estado": "espera",
+   "sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+   "etapa": "entrega",
+   "clase": "mejora",
+   "ticket": "T-1",
+   "reintentos": 0,
+   "espera_main_sha": "ffffffffffffffffffffffffffffffffffffffff",
+   "espera_tests": [
+    "t1",
+    "t2",
+    "t3"
+   ],
+   "veredicto": {
+    "estado": "ok",
+    "detalle": ""
+   }
+  }
+ ]
+}

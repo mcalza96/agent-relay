@@ -1,0 +1,162 @@
+#![forbid(unsafe_code)]
+//! Typed runs of the `git` CLI: tree ids and merge bases (D4).
+//!
+//! [`Git`] is the injected seam: production runs the CLI ([`GitCli`]),
+//! tests use [`FalsoGit`] or the fixture repos in
+//! `relay_core::testkit::git`. No `std::env` here.
+
+use relay_core::ids::{ArbolId, Sha};
+use std::collections::HashMap;
+use std::path::Path;
+use std::process::Command;
+
+use crate::Error;
+
+/// How git is invoked, injectable for tests.
+pub trait Git {
+    /// Run `git -C <repo> <args>`; stdout stripped on rc 0.
+    fn correr(&self, repo: &Path, args: &[&str]) -> Result<String, Error>;
+}
+
+/// The real CLI.
+pub struct GitCli;
+
+impl Git for GitCli {
+    fn correr(&self, repo: &Path, args: &[&str]) -> Result<String, Error> {
+        let salida = Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(args)
+            .output()
+            .map_err(|e| Error::Git {
+                args: args.join(" "),
+                detalle: e.to_string(),
+            })?;
+        if !salida.status.success() {
+            return Err(Error::Git {
+                args: args.join(" "),
+                detalle: String::from_utf8_lossy(&salida.stderr).trim().to_string(),
+            });
+        }
+        Ok(String::from_utf8_lossy(&salida.stdout).trim().to_string())
+    }
+}
+
+/// Scripted double for unit tests: `respuestas` keys are `"a b c"` joins.
+///
+/// Unknown commands fail closed, like a broken repo.
+#[derive(Default)]
+pub struct FalsoGit {
+    /// Command text to stdout (or `Err` text on failure).
+    pub respuestas: HashMap<String, Result<String, String>>,
+}
+
+impl FalsoGit {
+    /// One scripted answer.
+    pub fn con(mut self, args: &str, salida: Result<&str, &str>) -> Self {
+        self.respuestas.insert(
+            args.to_string(),
+            salida.map(str::to_string).map_err(str::to_string),
+        );
+        self
+    }
+}
+
+impl Git for FalsoGit {
+    fn correr(&self, _repo: &Path, args: &[&str]) -> Result<String, Error> {
+        let clave = args.join(" ");
+        match self.respuestas.get(&clave) {
+            Some(Ok(salida)) => Ok(salida.clone()),
+            Some(Err(detalle)) => Err(Error::Git {
+                args: clave,
+                detalle: detalle.clone(),
+            }),
+            None => Err(Error::Git {
+                args: clave,
+                detalle: "sin respuesta del doble".to_string(),
+            }),
+        }
+    }
+}
+
+/// Tree of `rev` (`rev-parse <rev>^{tree}`).
+pub fn arbol_de(git: &impl Git, repo: &Path, rev: &str) -> Result<ArbolId, Error> {
+    let arbol = git.correr(repo, &["rev-parse", &format!("{rev}^{{tree}}")])?;
+    ArbolId::nuevo(primera_linea(&arbol)).map_err(Error::Id)
+}
+
+/// Merge base of `a` and `b` (`merge-base`).
+pub fn base(git: &impl Git, repo: &Path, a: &str, b: &str) -> Result<Sha, Error> {
+    let sha = git.correr(repo, &["merge-base", a, b])?;
+    Sha::nuevo(primera_linea(&sha)).map_err(Error::Id)
+}
+
+/// Tree of the `main`+`head` fusion without touching index or worktree.
+///
+/// `Err(Conflicto)` when the fusion has text conflicts (rc 1 of the
+/// temporary `merge-tree`); any other failure is `Err(Git)`.
+pub fn arbol_fusion(git: &impl Git, repo: &Path, main: &str, head: &str) -> Result<ArbolId, Error> {
+    match git.correr(
+        repo,
+        &["merge-tree", "--write-tree", "--no-messages", main, head],
+    ) {
+        Ok(salida) => ArbolId::nuevo(primera_linea(&salida)).map_err(Error::Id),
+        Err(Error::Git { detalle, .. }) if conflicto(&detalle) => Err(Error::Conflicto {
+            main: main.to_string(),
+            head: head.to_string(),
+        }),
+        Err(e) => Err(e),
+    }
+}
+
+/// First line: `merge-tree` and friends may print one line per result.
+#[must_use]
+pub fn primera_linea(salida: &str) -> &str {
+    salida.lines().next().unwrap_or("")
+}
+
+/// The temporary `merge-tree` reports conflicts on stdout, not via rc alone.
+fn conflicto(detalle: &str) -> bool {
+    detalle.is_empty() || detalle.contains("conflict") || detalle.contains("error: ")
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn repo() -> PathBuf {
+        PathBuf::from("/tmp/no-existe-rust-42")
+    }
+
+    #[test]
+    fn arbol_toma_la_primera_linea() {
+        let git = FalsoGit::default().con("rev-parse a^{tree}", Ok("a1234567\nextra"));
+        let arbol = arbol_de(&git, &repo(), "a");
+        assert!(matches!(&arbol, Ok(a) if a.as_str() == "a1234567"));
+    }
+
+    #[test]
+    fn arbol_invalido_es_error_de_id() {
+        let git = FalsoGit::default().con("rev-parse a^{tree}", Ok("no-es-hex!!"));
+        assert!(matches!(arbol_de(&git, &repo(), "a"), Err(Error::Id(_))));
+    }
+
+    #[test]
+    fn sin_respuesta_falla_cerrado() {
+        let git = FalsoGit::default();
+        assert!(matches!(
+            arbol_de(&git, &repo(), "a"),
+            Err(Error::Git { .. })
+        ));
+    }
+
+    #[test]
+    fn fusion_sin_salida_es_conflicto() {
+        let git = FalsoGit::default().con("merge-tree --write-tree --no-messages m h", Err(""));
+        assert!(matches!(
+            arbol_fusion(&git, &repo(), "m", "h"),
+            Err(Error::Conflicto { .. })
+        ));
+    }
+}

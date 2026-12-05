@@ -57,6 +57,7 @@ INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    ("messaging", "unregistered"),  # CORTE-CAPAS-CORE
                    ("messaging", "reposo_macos"),  # RELOJ-SIN-REPOSO R3: adaptador, fuera del núcleo
                    ("gate", "comando_rojo"),  # CORTE-CAPAS-CORE R3: fuera del núcleo
+                   ("gate", "queue_exec"),  # RUST-42 (M-6513): recibe `ejecutar`/`_avisar` de queue.py, movidos sin cambios
                    # ESTRUCTURA-CORTE-INBOX: particiones de messaging/mailbox.py
                    ("messaging", "store"), ("messaging", "identity"),
                    ("messaging", "launch_queue"), ("messaging", "watch"),
@@ -85,6 +86,7 @@ INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    # aristas nuevas en capas.txt (la deuda solo puede bajar).
                    ("worktree", "evidence"),
                    ("gate", "merge_row"),
+                   ("gate", "drain"),  # RUST-42 R3: `despertar` vuelve a su puerta (asegurar solo en proyectos+drain)
                    ("gate", "warm_worktree")})  # GATE-TIBIO R2 (M-2803): renombre de gate/tibio.py
 
 
@@ -461,7 +463,6 @@ class Capas(unittest.TestCase):
         cortadas = (
             ("launcher/background_cost", "cli/wake"),
             ("wakeup/wake", "cli/relay"),
-            ("gate/drain", "dist/install"),
             ("worktree/close", "dist/install"),
             ("worktree/delivery", "dist/install"),
             ("worktree/lines", "cli/relay"),

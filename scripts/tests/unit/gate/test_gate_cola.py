@@ -50,7 +50,7 @@ class ColaBase(unittest.TestCase):
             side_effect=lambda g, p: gate_cola._ejecutar(p))
         self._hijo.start()
         self.addCleanup(self._hijo.stop)
-        self._despierta = mock.patch.object(gate_cola, "despertar", lambda g: None, create=True)
+        self._despierta = mock.patch.object(gate_cola, "despertar", lambda *a, **k: None, create=True)
         self._despierta.start()
         self.addCleanup(self._despierta.stop)
 
@@ -278,6 +278,8 @@ class CheckColaTest(ColaBase):
         enviar.assert_not_called()
 
 
+@lento('puente gate_cola al binario real: suite.is_complete reclama por el relay')
+@integracion
 class TurnoSuiteTest(ColaBase):
     """SUITE-UNA-VEZ (dueño M-121/M-122): la suite completa la corre solo el
     gate, una vez por arbol. No hay modo manual: el drenador corre un gate a la vez

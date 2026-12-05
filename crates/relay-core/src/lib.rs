@@ -15,6 +15,8 @@ pub mod transicion;
 pub use avisos_tabla::{avisos_de, destinatarios, TABLA};
 pub use capacidad::{Alcance, Capacidad, Rol};
 pub use efecto::Efecto;
+/// Single common double (`relay-core::testkit`, RUST-42 adds `git`).
+pub use entorno::testkit;
 pub use entorno::{Entorno, Reloj, Sistema};
 pub use estado::{Estado, Fase, Intento, Pedido};
 pub use evento::{Actor, Evento, Instante};

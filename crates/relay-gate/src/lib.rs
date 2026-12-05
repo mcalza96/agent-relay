@@ -8,6 +8,10 @@
 pub mod book;
 pub mod candados;
 pub mod carriles;
+pub mod cola;
+pub mod cola_estado;
+pub mod drenar;
+pub mod evidencia;
 pub mod junit;
 pub mod resumen;
 pub mod runner;

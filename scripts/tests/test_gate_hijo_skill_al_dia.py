@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import core.consumer as consumidor  # noqa: E402
-import gate.drain as drenaje_fondo  # noqa: E402
+import gate.queue as drenaje_fondo  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
 import harness  # noqa: E402
 from dist import install  # noqa: E402

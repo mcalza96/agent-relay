@@ -1,15 +1,15 @@
-"""MAIN-EVIDENCIA · ¿todo commit de origin/main entró con una completa verde sobre su árbol?
+"""MAIN-EVIDENCIA · ¿todo commit de origin/main entró con una completa verde sobre su árbol? (RUST-42, puente).
 
-Solo lectura. Recorre `git log --first-parent <ref>` y cruza el árbol (`%T`) de cada
-commit con el libro del gate, leído por `gate._filas_gate` (único lector). Evidencia es
-una fila verde del juez único (`gate.verde`, que ya descuenta el trinquete) de nivel
-completa y con ese mismo `tree`. Una selección no cuenta.
+Misma API que antes; cada decisión pura llama al binario
+(`relay gate_cola --payload-json`, op `evidencia.*`). El libro, el git y los
+avisos se quedan aquí: son lectura y mecánica del llamador, no decisión.
 """
 from __future__ import annotations
 
 from core import main as refmain
 import os
 
+from core import rust_puente
 from gate import runner as gate; from worktree import state as nucleo
 
 # Motivos de infraestructura: nunca son un rojo real. `sin-conteo` ya no se escribe,
@@ -18,33 +18,27 @@ INFRA = ("sin-conteo", "sin-resultados", "error", "tope", "conteo-ambiguo")
 AVISADO = "main-rojo-avisado"  # una línea: el SHA de main ya avisado al dueño
 
 
+def _verdes(filas: list) -> list:
+    """Veredicto vigente por fila con el juez único (ya nativo): el pliegue no re-juzga."""
+    return [bool(gate.verde(f)) for f in filas]
+
+
 def rojo_real(fila: dict) -> bool:
     """Rojo real sobre el resultado único: conteo del JUnit y fallos nombrados."""
-    return (fila.get("resultado") == "rojo" and fila.get("modo") != "cache"
-            and isinstance(fila.get("tests"), dict) and bool(fila.get("fallos"))
-            and not any(m in str(fila.get("motivo") or "") for m in INFRA))
+    return bool(rust_puente.llamar("gate_cola", {"op": "evidencia.real_red", "fila": fila})["roja"])
 
 
 def tiene_evidencia(filas: list, arbol: str) -> bool:
-    return any(f.get("tree") == arbol and gate.verde(f) and f.get("modo", "completa") == "completa"
-               for f in filas)
+    return bool(rust_puente.llamar("gate_cola", {"op": "evidencia.has_evidence", "filas": filas,
+                                                 "verdes": _verdes(filas), "arbol": arbol})["tiene"])
 
 
 def verde_vigente(filas: list, arbol: str, nivel: str = "seleccion") -> dict | None:
     """La fila verde vigente del árbol (el último veredicto real es verde) o None;
     un verde de selección no vale para `completa`."""
-    ok, rojo = None, False
-    for f in filas:
-        if f.get("tree") != arbol:
-            continue
-        if gate.verde(f):
-            if f.get("modo") != "incremental":
-                ok, rojo = f, False
-            elif nivel == "seleccion" and not rojo:  # una selección no limpia un rojo anterior
-                ok = f
-        elif rojo_real(f):
-            ok, rojo = None, True
-    return ok
+    return rust_puente.llamar("gate_cola", {"op": "evidencia.current_green", "filas": filas,
+                                            "verdes": _verdes(filas), "arbol": arbol,
+                                            "nivel": nivel})["fila"]
 
 
 def evidencia_verde(project: str, arbol: str, nivel: str = "seleccion") -> dict | None:
@@ -55,10 +49,8 @@ def evidencia_verde(project: str, arbol: str, nivel: str = "seleccion") -> dict 
 def fallos_en(project: str, arbol: str) -> list:
     """Tests que fallan en `arbol` según el libro; [] si tiene verde vigente o no hay rojo real."""
     filas = gate._filas_gate(project)
-    if verde_vigente(filas, arbol):
-        return []
-    return next((list(map(str, f["fallos"])) for f in reversed(filas)
-                 if f.get("tree") == arbol and rojo_real(f)), [])
+    return list(rust_puente.llamar("gate_cola", {"op": "evidencia.failures_in", "filas": filas,
+                                                 "verdes": _verdes(filas), "arbol": arbol})["fallos"])
 
 
 def fallos_de_main(project: str) -> list:
@@ -79,11 +71,14 @@ def clasificar(estado: str, pedido: dict) -> str:
         shas = {pedido.get("sha"), pedido.get("head")} - {None}
         fila = next((f for f in reversed(gate._filas_gate(project))
                      if rojo_real(f) and (f.get("sha") in shas or f.get("sha_dev") in shas)), None)
-        en_main = set(fallos_de_main(project))
-        if fila is None or not en_main or not set(map(str, fila["fallos"])) <= en_main:
-            return estado
-        _avisar_dueno(project, sorted(en_main))
-        return "rojo-base"
+        en_main = sorted(set(fallos_de_main(project)))
+        salida = rust_puente.llamar("gate_cola", {"op": "evidencia.classify", "estado": estado,
+                                                  "fila": fila, "fallos_main": en_main})
+        if salida.get("base_roja"):
+            if salida.get("avisar_dueno"):
+                _avisar_dueno(project, en_main)
+            return "rojo-base"
+        return estado
     except Exception:
         return estado
 
@@ -119,7 +114,14 @@ def sin_evidencia(project: str, filas: list, ref: str = refmain.REMOTO, desde: s
         orden.insert(2, "--since=" + (desde + " 00:00" if len(desde) == 10 else desde))
     salida = nucleo.git(project, *orden)
     commits = [l.split("\t", 2) for l in salida.splitlines() if l]
-    return [tuple(c) for c in commits if not tiene_evidencia(filas, c[1])]
+    verdes = _verdes(filas)
+    faltan = []
+    for sha, arbol, asunto in commits:
+        tiene = rust_puente.llamar("gate_cola", {"op": "evidencia.has_evidence", "filas": filas,
+                                                 "verdes": verdes, "arbol": arbol})["tiene"]
+        if not tiene:
+            faltan.append((sha, arbol, asunto))
+    return faltan
 
 
 def main(argv: list[str], project: str = ".", ref: str = refmain.REMOTO) -> int:

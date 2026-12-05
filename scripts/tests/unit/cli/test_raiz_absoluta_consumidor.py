@@ -28,7 +28,7 @@ from unittest import mock
 
 import core.consumer as consumidor  # noqa: E402
 from core.paths import script  # noqa: E402 -- nombre real del módulo movido
-import gate.drain as drenaje_fondo  # noqa: E402
+import gate.queue as drenaje_fondo  # noqa: E402
 import core.config as gestion  # noqa: E402
 import harness  # noqa: E402
 import worktree.engine as motor  # noqa: E402

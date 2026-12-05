@@ -659,6 +659,7 @@ version = "0.1.0"
 dependencies = [
  "fs4",
  "nix",
+ "proptest",
  "quick-xml",
  "relay-config",
  "relay-core",
@@ -676,6 +677,9 @@ name = "relay-git"
 version = "0.1.0"
 dependencies = [
  "relay-core",
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]

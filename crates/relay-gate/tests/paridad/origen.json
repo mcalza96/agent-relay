@@ -1,0 +1,75 @@
+{
+ "k": 20,
+ "tope_bytes": 65536,
+ "para_libro_recorta": [
+  "flaky: 1",
+  "test_m.C.test_0: mediana 10 ms en 5 corridas sobre 10 ms",
+  "test_m.C.test_1: mediana 11 ms en 5 corridas sobre 10 ms",
+  "test_m.C.test_2: mediana 12 ms en 5 corridas sobre 10 ms",
+  "test_m.C.test_3: mediana 13 ms en 5 corridas sobre 10 ms",
+  "test_m.C.test_4: mediana 14 ms en 5 corridas sobre 10 ms",
+  "test_m.C.test_5: mediana 15 ms en 5 corridas sobre 10 ms",
+  "test_m.C.test_6: mediana 16 ms en 5 corridas sobre 10 ms",
+  "test_m.C.test_7: mediana 17 ms en 5 corridas sobre 10 ms",
+  "test_m.C.test_8: mediana 18 ms en 5 corridas sobre 10 ms",
+  "test_m.C.test_9: mediana 19 ms en 5 corridas sobre 10 ms",
+  "test_m.C.test_10: mediana 110 ms en 5 corridas sobre 10 ms",
+  "test_m.C.test_11: mediana 111 ms en 5 corridas sobre 10 ms",
+  "test_m.C.test_12: mediana 112 ms en 5 corridas sobre 10 ms",
+  "test_m.C.test_13: mediana 113 ms en 5 corridas sobre 10 ms",
+  "test_m.C.test_14: mediana 114 ms en 5 corridas sobre 10 ms",
+  "test_m.C.test_15: mediana 115 ms en 5 corridas sobre 10 ms",
+  "test_m.C.test_16: mediana 116 ms en 5 corridas sobre 10 ms",
+  "test_m.C.test_17: mediana 117 ms en 5 corridas sobre 10 ms",
+  "test_m.C.test_18: mediana 118 ms en 5 corridas sobre 10 ms",
+  "test_m.C.test_19: mediana 119 ms en 5 corridas sobre 10 ms",
+  "5 avisos de tiempo más (25 en total; detalle en frontera.avisos_tiempo)"
+ ],
+ "para_libro_cortos_intactos": [
+  "a",
+  "test_m.C.test_0: mediana 10 ms en 5 corridas sobre 10 ms"
+ ],
+ "para_libro_vacio": [],
+ "para_libro_none": null,
+ "fila_para_libro": {
+  "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "modo": "completa",
+  "resultado": "rojo",
+  "fallos": [
+   "t1",
+   "t2",
+   "t3"
+  ],
+  "avisos": [
+   "test_m.C.test_0: mediana 10 ms en 5 corridas sobre 10 ms",
+   "test_m.C.test_1: mediana 11 ms en 5 corridas sobre 10 ms",
+   "test_m.C.test_2: mediana 12 ms en 5 corridas sobre 10 ms",
+   "test_m.C.test_3: mediana 13 ms en 5 corridas sobre 10 ms",
+   "test_m.C.test_4: mediana 14 ms en 5 corridas sobre 10 ms",
+   "test_m.C.test_5: mediana 15 ms en 5 corridas sobre 10 ms",
+   "test_m.C.test_6: mediana 16 ms en 5 corridas sobre 10 ms",
+   "test_m.C.test_7: mediana 17 ms en 5 corridas sobre 10 ms",
+   "test_m.C.test_8: mediana 18 ms en 5 corridas sobre 10 ms",
+   "test_m.C.test_9: mediana 19 ms en 5 corridas sobre 10 ms",
+   "test_m.C.test_10: mediana 110 ms en 5 corridas sobre 10 ms",
+   "test_m.C.test_11: mediana 111 ms en 5 corridas sobre 10 ms",
+   "test_m.C.test_12: mediana 112 ms en 5 corridas sobre 10 ms",
+   "test_m.C.test_13: mediana 113 ms en 5 corridas sobre 10 ms",
+   "test_m.C.test_14: mediana 114 ms en 5 corridas sobre 10 ms",
+   "test_m.C.test_15: mediana 115 ms en 5 corridas sobre 10 ms",
+   "test_m.C.test_16: mediana 116 ms en 5 corridas sobre 10 ms",
+   "test_m.C.test_17: mediana 117 ms en 5 corridas sobre 10 ms",
+   "test_m.C.test_18: mediana 118 ms en 5 corridas sobre 10 ms",
+   "test_m.C.test_19: mediana 119 ms en 5 corridas sobre 10 ms",
+   "3 avisos de tiempo más (23 en total; detalle en frontera.avisos_tiempo)"
+  ],
+  "junit": {
+   "tests": 10,
+   "fallidos": 3
+  },
+  "avisos_n": 23
+ },
+ "fila_sin_listas_intacta": {
+  "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+ }
+}

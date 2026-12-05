@@ -1,0 +1,42 @@
+{
+ "es_fondo": [
+  true,
+  true,
+  false,
+  false,
+  false
+ ],
+ "rechazar_fondo": true,
+ "rechazar_dev": false,
+ "mensaje_solo_fondo": "[drenar] la cola la drena solo el fondo: el job de launchd `relay.py barrido --fondo`. Un dev se encola y listo; no corre avanzar ni drenar desde su sesión (sus gates hijos mueren al cerrarla).",
+ "espera_secuencia": [
+  [
+   "hijo",
+   0.05
+  ],
+  [
+   "cola",
+   0.05
+  ],
+  [
+   "cola",
+   0.05
+  ],
+  [
+   "cola",
+   0.05
+  ],
+  [
+   "cola",
+   0.05
+  ]
+ ],
+ "plazo_min_s": 0.05,
+ "cabeza_igual": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+ "cabeza_cambio_propio": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+ "relevo_cambio_propio": true,
+ "cabeza_cambio_ajeno": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+ "relevo_cambio_ajeno": false,
+ "relevo_ajeno_no_cierra": true,
+ "cabeza_sin_foto": "cccccccccccccccccccccccccccccccccccccccc"
+}

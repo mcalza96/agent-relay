@@ -104,7 +104,6 @@ MODULES: dict[str, tuple[str, str]] = {
     "dw.rojo": ("gate", "red"),
     "dw.gate_estado": ("gate", "gate_status"),
     "gate_cola": ("gate", "queue"),
-    "drenaje_fondo": ("gate", "drain"),
     "trinquete": ("gate", "ratchet"),
     "frontera": ("gate", "boundary"),
     "candados": ("gate", "lock_scan"),  # RUST-41 R7: escaneo de candados fuera de boundary (R5)

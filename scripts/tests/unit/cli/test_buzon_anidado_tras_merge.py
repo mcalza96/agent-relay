@@ -110,7 +110,7 @@ class BuzonAnidadoTest(Base):
                 os.chdir(cwd)
                 try:
                     with mock.patch("sweep.sweep.muestrear", return_value=None), \
-                         mock.patch("gate.drain.relevar", return_value=False), \
+                         mock.patch("gate.queue.relevar", return_value=False), \
                          mock.patch.object(gate_cola, "_reintentar", return_value=None), \
                          mock.patch.object(frontera, "cupo_carril", return_value=1), \
                          mock.patch.object(frontera, "reclamo_carril", side_effect=_primero), \
