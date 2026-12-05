@@ -1268,12 +1268,11 @@ def _cupo_puede(carga: dict) -> dict:
     demanda = set(a for a in demanda if isinstance(a, str)) \
         if isinstance(demanda, list) else set()
     disco = carga.get("disco_libre_gb")
-    disco = disco if isinstance(disco, (int, float)) and not isinstance(disco, bool) \
-        else float("inf")
+    disco = disco if type(disco) in (int, float) else float("inf")
     piso = carga.get("disco_min_gb")
-    piso = piso if isinstance(piso, (int, float)) and not isinstance(piso, bool) else 20
+    piso = piso if type(piso) in (int, float) else 20
     if disco < piso:
-        return {"puede": False, "razon": f"free disk {_corto(disco)} GB < {_corto(piso)} GB"}
+        return {"puede": False, "razon": f"free disk {disco:g} GB < {piso:g} GB"}
     if bool(carga.get("memoria_baja")):
         return {"puede": False, "razon": "low memory"}
     total = sum(conteo.values())
@@ -1291,24 +1290,14 @@ def _cupo_puede(carga: dict) -> dict:
     return {"puede": True, "razon": None}
 
 
-def _corto(valor) -> str:
-    return f"{valor:g}" if isinstance(valor, float) else str(valor)
-
-
 def _corto_nombre(ruta: str) -> str:
-    base = ruta.rsplit("/", 1)[-1]
-    return base[:-len("-gestion")] if base.endswith("-gestion") else base
+    return ruta.rsplit("/", 1)[-1].removesuffix("-gestion")
 
 
 def _contar_relay(carga: dict) -> int:
-    n = 0
-    for comando in carga.get("comandos") or []:
-        if not isinstance(comando, str):
-            continue
-        if any(t.endswith("relay.py") or _base_de(t) == "relay"
-               for t in comando.split()):
-            n += 1
-    return n
+    return sum(isinstance(c, str) and any(t.endswith("relay.py") or _base_de(t) == "relay"
+                                          for t in c.split())
+               for c in carga.get("comandos") or [])
 
 
 def _adoptar_filtrar(carga: dict) -> list:

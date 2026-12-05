@@ -128,25 +128,16 @@ class PuenteDobleTest(unittest.TestCase):
     @salta_en_rapido
     @worktree_fixture.lento('spawns the real relay binary to compare with the double')
     def test_cupo_y_contar_iguales_en_doble_y_binario(self):
-        # GUARDA-RECURSOS: same input, same answer on both sides of the
-        # bridge (the double projects without processes; the binary decides).
+        # GUARDA-RECURSOS: same input, same answer on both sides of the bridge.
         from tests.puente_doble import proyectar
         binario = rust_puente._binario()
         self.assertTrue(binario and binario.is_file(), "needs a built relay binary")
-        base = {"tope": 12, "conteo": {"a-gestion": 6, "b-gestion": 1},
-                "yo": "a-gestion", "demanda": ["b-gestion"],
-                "disco_min_gb": 20.0}
-        cargas = [
-            {"op": "cupo.puede_lanzar", **base,
-             "disco_libre_gb": 100.0, "memoria_baja": False},
-            {"op": "cupo.puede_lanzar", **base,
-             "disco_libre_gb": 12.0, "memoria_baja": False},
-            {"op": "cupo.puede_lanzar", **base,
-             "disco_libre_gb": 100.0, "memoria_baja": True},
-            {"op": "procesos.contar_relay", "comandos": [
-                "python3 /opt/relay/relay.py inbox send",
-                "/opt/relay/bin/relay motor tick", "claude --resume"]},
-        ]
+        base = {"op": "cupo.puede_lanzar", "tope": 12, "conteo": {"a-gestion": 6, "b-gestion": 1},
+                "yo": "a-gestion", "demanda": ["b-gestion"], "disco_min_gb": 20.0}
+        cargas = [{**base, "disco_libre_gb": d, "memoria_baja": m}
+                  for d, m in ((100.0, False), (12.0, False), (100.0, True))]
+        cargas.append({"op": "procesos.contar_relay", "comandos": ["python3 /opt/relay/relay.py inbox send",
+            "/opt/relay/bin/relay motor tick", "claude --resume"]})
         falso = Path("/no/existe/relay-falso")
         for carga in cargas:
             self.assertEqual(proyectar("motor", dict(carga), falso),
