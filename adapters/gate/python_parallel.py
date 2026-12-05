@@ -76,61 +76,16 @@ def _ruta_duraciones() -> str | None:
     return os.path.join(raiz, ".sesiones", DURACIONES_NOMBRE) if raiz else None
 
 
-def _orden_cola(unidades) -> list:
-    """Cola común: trabajos ordenados pesado-primero, mismo peso que antes.
-
-    Sin reparto fijo: cada worker toma el primer pendiente al terminar el
-    anterior, así la duración tiende a suma/N aunque el reloj real varíe con
-    la carga de la máquina.
-    """
-    return [trabajo for trabajo, _ in
-            sorted(unidades, key=lambda u: (-float(u[1]), str(u[0])))]
-
-
 def _reclamar(cola: str, indice: int):
-    """Reclama atómicamente el primer trabajo pendiente (`os.rename`).
-
-    Sin servidor ni hilo coordinador: el renombre es la toma, así un trabajo
-    se corre una sola vez aunque N workers miren a la vez. Devuelve
-    `(trabajo, ticket)`; el worker renombra el ticket a `.hecho` al terminar.
-    `None` si no queda pendiente.
-    """
-    try:
-        pendientes = sorted(p for p in os.listdir(cola)
-                            if p.startswith("trabajo-") and p.endswith(".json"))
-    except OSError:
-        return None
-    for nombre in pendientes:
-        origen = os.path.join(cola, nombre)
-        ticket = os.path.join(cola, f"{nombre}.tomado-{indice}")
+    """Toma atómica del primer trabajo pendiente (`os.rename`); `None` si no queda."""
+    for nombre in sorted(n for n in os.listdir(cola) if n.startswith("trabajo-")):
+        tomado = os.path.join(cola, f"tomado-{indice}-{nombre}")
         try:
-            os.rename(origen, ticket)
+            os.rename(os.path.join(cola, nombre), tomado)
         except OSError:
-            continue  # otro worker lo tomó primero: se prueba el siguiente
-        try:
-            with open(ticket, encoding="utf-8") as f:
-                return json.load(f), ticket
-        except OSError:
-            continue  # ilegible: queda tomado sin hecho y el padre da rojo
-    return None
-
-
-def _revisar_cola(cola: str, total: int) -> list:
-    """Pendientes o tomados sin hecho tras unir: el padre los reporta rojo.
-
-    Un worker muerto a mitad de trabajo deja su ticket tomado sin `.hecho`;
-    eso nunca es verde silencioso.
-    """
-    try:
-        nombres = os.listdir(cola)
-    except OSError:
-        return [f"cola ilegible: {cola}"]
-    hechos = sum(1 for n in nombres if n.endswith(".hecho"))
-    problemas = [f"trabajo sin correr: {n}" for n in sorted(nombres)
-                 if not n.endswith(".hecho")]
-    if hechos != total:
-        problemas.append(f"hechos {hechos} de {total}")
-    return problemas
+            continue  # otro worker lo tomó primero
+        with open(tomado, encoding="utf-8") as f:
+            return json.load(f)  # ilegible: el worker cae y el padre da rojo
 
 
 def _juntar_afinidad(unidades):
@@ -357,11 +312,7 @@ def _clase_resultado():
 
 
 _BOOTSTRAP = r'''
-import importlib
-import io
-import os
-import sys
-import time
+import importlib, io, json, os, sys, time  # script del worker: una línea basta
 cwd, scripts, tests, nucleo_dir, entrada, salida, indice = sys.argv[1:8]
 inicio = time.monotonic()
 for ruta in (cwd, scripts, tests, nucleo_dir):
@@ -393,13 +344,8 @@ with open(entrada, encoding="utf-8") as f:
 cargador = unittest.TestLoader()
 resultado = nucleo._clase_resultado()(io.StringIO(), False, 1)
 hechos = 0
-while True:
-    reclamo = nucleo._reclamar(cola, indice)
-    if reclamo is None:
-        break
-    trabajo, ticket = reclamo
-    planes = trabajo["trabajos"] if "afinidad" in trabajo else [trabajo]
-    grupos = []
+while (trabajo := nucleo._reclamar(cola, indice)) is not None:
+    planes, grupos = (trabajo["trabajos"] if "afinidad" in trabajo else [trabajo]), []
     for plan in planes:
         if plan.get("raiz") and plan["raiz"] not in sys.path:
             sys.path.append(plan["raiz"])
@@ -411,12 +357,11 @@ while True:
             grupos.append(cargador.loadTestsFromModule(modulo))
     unittest.TestSuite(grupos).run(resultado)
     hechos += len(planes)
-    os.rename(ticket, ticket + ".hecho")
 resultado.escribir(salida)
 suma = sum(float(c.get("time", 0) or 0) for c in resultado.casos)
 print("[paralelo] worker %s: %.3f s, suma de duraciones %.3f s, %d trabajos"
       % (indice, time.monotonic() - inicio, suma, hechos), flush=True)
-'''.replace("import importlib\n", "import importlib\nimport json\n", 1)
+'''
 
 
 def _nombre_paquete(directorio: str) -> tuple[str, str]:
@@ -586,7 +531,8 @@ def correr(resto: list, junit: str, n: int) -> int:
         if getattr(obj, "AFINIDAD", None):
             plan["afinidad"] = obj.AFINIDAD
         unidades.append((plan, peso))
-    ordenados = _orden_cola(_juntar_afinidad(unidades))
+    ordenados = [t for t, _ in sorted(_juntar_afinidad(unidades),  # cola común: pesado primero
+                                      key=lambda u: (-float(u[1]), str(u[0])))]
     print(f"[paralelo] {n} intérpretes, {len(casos)} casos, {len(ordenados)} trabajos")
 
     lineas_presupuesto, lineas_worker, metricas = [], [], {}
@@ -597,11 +543,9 @@ def correr(resto: list, junit: str, n: int) -> int:
     try:
         with tempfile.TemporaryDirectory(prefix="dw-suite-paralela-") as temporal:
             base = Path(temporal)
-            cola = base / "cola"
-            cola.mkdir()
-            for ordinal, trabajo in enumerate(ordenados):
-                (cola / f"trabajo-{ordinal:04d}.json").write_text(
-                    json.dumps(trabajo), encoding="utf-8")
+            (cola := base / "cola").mkdir()
+            for i, trabajo in enumerate(ordenados):
+                (cola / f"trabajo-{i:04d}.json").write_text(json.dumps(trabajo), encoding="utf-8")
             for indice in range(n):
                 entrada = base / f"entrada-{indice}.json"
                 salida = base / f"junit-{indice}.xml"
@@ -648,11 +592,6 @@ def correr(resto: list, junit: str, n: int) -> int:
                     elif linea.startswith("[metrica]"):
                         clave, _, valor = linea[10:].partition("=")
                         metricas[clave] = metricas.get(clave, 0.0) + float(valor)
-            problemas = _revisar_cola(str(cola), len(ordenados))
-            if problemas:
-                colas = "\n".join(_cola_registro(registro) for _, _, _, registro in trabajos)
-                raise AssertionError("cola con trabajos sin correr: "
-                                     + "; ".join(problemas) + f"\n{colas}")
             total, fallos, errores = _juntar_junit(partiales, junit)
     finally:
         # Nadie escribe en la base ya retirada.

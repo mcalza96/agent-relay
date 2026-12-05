@@ -131,21 +131,15 @@ def _arbol_anidado(prueba) -> Path:
 
 
 def _argv_worker(prueba, resto, tests):
-    """Captura el argv, el JSON de entrada y los trabajos de la cola sin lanzar workers."""
+    """Captura el argv, el JSON de entrada y la cola común sin lanzar workers."""
     visto = {"argv": None, "entradas": []}
 
     class Worker:
         def __init__(self, argv, **kwargs):
             visto["argv"] = argv
-            entrada = json.loads(Path(argv[7]).read_text(encoding="utf-8"))
-            visto["entradas"].append(entrada)
-            # La cola común vive en archivos (`cola/trabajo-*.json`), no en la
-            # entrada del worker: se fotografía aquí porque el temporal se
-            # borra al salir `correr` en rojo (el doble devuelve 1).
-            if "cola" in entrada and "trabajos" not in visto:
-                cola = Path(entrada["cola"])
-                visto["trabajos"] = [json.loads(p.read_text(encoding="utf-8"))
-                                     for p in sorted(cola.glob("trabajo-*.json"))]
+            visto["entradas"].append(json.loads(Path(argv[7]).read_text(encoding="utf-8")))
+            visto.setdefault("trabajos", [json.loads(p.read_text(encoding="utf-8")) for p in sorted(
+                Path(visto["entradas"][-1]["cola"]).glob("trabajo-*.json"))])  # cola común
 
         def poll(self):
             return 0
@@ -191,8 +185,7 @@ class RutasAnidadasTest(unittest.TestCase):
         argv = visto["argv"]
         self.assertEqual(Path(argv[5]).resolve(), self.tests.resolve(), argv)
         self.assertEqual(Path(argv[4]).resolve(), self.tests.parent.resolve(), argv)
-        trabajos = visto["trabajos"]  # la cola común: un archivo por trabajo,
-        # no el reparto fijo por worker que la entrada traía antes
+        trabajos = visto["trabajos"]
         self.assertEqual(len(trabajos), 2, trabajos)
         raices = set()
         for trabajo in trabajos:
