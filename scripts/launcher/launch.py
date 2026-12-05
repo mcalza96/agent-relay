@@ -41,7 +41,6 @@ import core.roles as roles, messaging.routing as ruteo  # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
 import launcher.deadline_tick as tick_plazo  # noqa: E402
 from launcher import reservas  # noqa: E402  (LANZADOR-SIN-INCIERTO: política de reservas)
-from launcher.deadline_tick import _json_acotado  # noqa: E402,F401  (lo usa el adapter vía núcleo)
 from messaging.store import (proyectar_recibo, escribir_estado, abrir_estado,  # noqa: E402
                                  crear_dir_estado, mover_estado, borrar_estado)  # RUST-25: único escritor
 from worktree import open_pr as abrir_pr  # noqa: E402  # RETRY-MISMA-PR: rama de la PR en el lanzamiento
@@ -66,11 +65,6 @@ def propio(project: str | None = None) -> str:
         raise ValueError("harness por defecto del rol dev no declarado en la config del proyecto")
     return nombre
 
-# LANZAR-PARALELO (dueño M-1610, PO M-1612): tick.log sin rotación llegó a
-# 1.025.714 líneas / 61 MB ("no es líder" a cientos por minuto). N = 2000:
-# el plugin corre 1 tick cada 60 s (inbox.js), así que 2000 líneas ≈ 33 h de
-# historia, suficiente para depurar el incidente de ayer; aun con líneas de
-# 500 B el archivo no pasa de ~1 MB.
 # TICK_LOG_MAX_LINES y `_TICK_LOG_TRIM_BYTES` viven en `core.consumer` junto
 # con el recorte; este módulo los reexporta para los tests y los dobles.
 
@@ -625,8 +619,6 @@ def _reap_failed(root: str, db_path: str | None = None) -> None:
 
 TICK_LOG = "tick.log"
 
-# LANZAR-AUTO: apagado de emergencia del lanzamiento automático. Con este
-# archivo presente no se encola nada automático (el manual sigue igual).
 AUTO_OFF = ".lanzar-auto-off"
 
 
@@ -729,7 +721,8 @@ def lanzar_auto(root: str, project: str | None = None, db_path: str | None = Non
         return []
     try:
         candidatos = lanzables.lanzables(gestion_dir, avisar=True)
-    except Exception:
+    except Exception as exc:  # broken planner warns the PO once per error, never silently
+        ruteo.warn_broken_planner(root, exc)
         return []
     total, _ = wake_nucleo.vivos_en(root, db_path=db_path)
     # Sin cupo ni siquiera se lee STATUS: el conteo ya está hecho y `lanzables()`
@@ -797,8 +790,7 @@ def _try_flock(path: str):
 
 def _tick_skip(root: str, motivo: str) -> None:
     """El tick no se encola: anota el motivo en el log e informa por stdout."""
-    linea = (f"{datetime.datetime.now().astimezone().isoformat(timespec='seconds')}"
-             f" tick omitido: {motivo}")
+    linea = (f"{datetime.datetime.now().astimezone().isoformat(timespec='seconds')} tick omitido: {motivo}")
     try:
         crear_dir_estado(qdir_of(root))
         p = os.path.join(qdir_of(root), TICK_LOG)
@@ -810,8 +802,7 @@ def _tick_skip(root: str, motivo: str) -> None:
     print(linea)
 
 
-# Firma del último aviso de «cupo lleno». Vive en disco, no en memoria: el
-# tick corre en un proceso nuevo cada minuto y debe reconocer su propia línea.
+# Firma del último aviso de «cupo lleno». Vive en disco, no en memoria.
 CUPO_LLENO_ESTADO = ".cupo-lleno"
 
 
@@ -838,9 +829,6 @@ def _tick_cupo_lleno(root: str, conteo: int, desconocidos: int) -> None:
             f.write(firma)
     except OSError:
         pass
-
-
-
 
 
 def tick(root: str, project: str | None = None) -> str | None:
@@ -884,9 +872,8 @@ def tick(root: str, project: str | None = None) -> str | None:
         return consumidor.correr(
             "lanzar", root, trabajar,
             relanzar=lambda: proyectos.suelto("lanzar", root),
-            ruta_candado=os.path.join(qdir_of(root), TICK_LOCK), log=os.path.join(qdir_of(root), TICK_LOG),
-            ocupado="otro tick en curso", soltar=guard.close if guard is not None else None,
-            soltar_plazo=soltar_arriendo)
+            ruta_candado=os.path.join(qdir_of(root), TICK_LOCK), log=os.path.join(qdir_of(root), TICK_LOG), ocupado="otro tick en curso",
+            soltar=guard.close if guard is not None else None, soltar_plazo=soltar_arriendo)
     finally:
         soltar_arriendo()  # red de seguridad: `correr` ya lo hizo antes de relanzar
         if guard is not None: guard.close()

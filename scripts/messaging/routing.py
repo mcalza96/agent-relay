@@ -400,6 +400,18 @@ def hecho_merge(pr: int, head: str, desenlace: str) -> dict:
     return {"hecho": "merge", "objeto": f"PR {pr}", "head": f"{head} · {desenlace}"}
 
 
+def warn_broken_planner(root: str, cause: Exception | str) -> str | None:
+    """Broken planner warns the PO once per error; the queue stays unchanged."""
+    primera = (str(cause).strip().splitlines() or ["sin causa"])[0]
+    clave = {"hecho": "lanzador", "objeto": "lanzables", "head": primera}
+    if hecho_enviado(root, clave["hecho"], clave["objeto"], clave["head"]):
+        return None
+    try:
+        return enviar(root, "bloqueo", "lanzador", f"[bloqueo] lanzador: sin lista de lanzables: {primera}", **clave)
+    except Exception:
+        return None
+
+
 def marca_prefirma(resultado: dict) -> str | None:
     """M-92207: la ÚNICA marca que cabe en el buzón; detalles y avisos van al recibo.
 
