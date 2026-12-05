@@ -10,6 +10,7 @@ CANDADO_GLOBAL = True
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -49,13 +50,13 @@ def _casos_de_junit(ruta):
 
 
 class RepartoTest(unittest.TestCase):
-    def test_lpt_balancea_y_es_determinista(self):
+    def test_cola_ordena_pesado_primero_y_es_determinista(self):
         unidades = [("a", 9.0), ("b", 7.0), ("c", 5.0), ("d", 3.0), ("e", 1.0)]
-        grupos = nucleo._repartir_lpt(unidades, 3)
-        self.assertEqual(grupos, nucleo._repartir_lpt(unidades, 3))
-        self.assertEqual(sorted(x for g in grupos for x in g), ["a", "b", "c", "d", "e"])
-        cargas = [sum(dict(unidades)[x] for x in g) for g in grupos]
-        self.assertLess(max(cargas) - min(cargas), 6.0)
+        orden = nucleo._orden_cola(unidades)
+        self.assertEqual(orden, nucleo._orden_cola(unidades))
+        self.assertEqual(sorted(orden), ["a", "b", "c", "d", "e"])
+        pesos = dict(unidades)
+        self.assertEqual(orden, sorted(orden, key=lambda x: -pesos[x]))
 
     def test_el_modulo_gigante_se_ofrece_por_clase(self):
         casos = [_CasoA("caso_uno"), _CasoB("caso_dos")]
@@ -262,6 +263,68 @@ class SuiteParalelaEnGateTest(unittest.TestCase):
             proc = self._correr(2, junit, tests, "test_mod_exige")
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             self.assertEqual(len(_casos_de_junit(junit)), 1)
+
+
+@integracion
+class ColaComunEnGateTest(unittest.TestCase):
+    """Criterio 2: 3 lentos y 12 rápidos con 2 workers sobre un árbol real.
+
+    La cola común reparte al terminar cada trabajo: ningún caso se pierde ni
+    se repite, ambos workers trabajan y la horquilla baja del tope de 15 s.
+    """
+
+    def _arbol(self, base):
+        tests = Path(base) / "tests"
+        tests.mkdir()
+        (tests / "__init__.py").write_text("", encoding="utf-8")
+        for i in range(3):
+            (tests / f"test_lento_{i}.py").write_text(
+                "import time\nimport unittest\n\n"
+                f"class Lento{i}(unittest.TestCase):\n"
+                "    def test_lento(self):\n"
+                "        time.sleep(1.0)\n"
+                "        self.assertTrue(True)\n", encoding="utf-8")
+        for i in range(4):
+            cuerpo = ["import unittest", "", f"class Rapido{i}(unittest.TestCase):"]
+            for j in range(3):
+                cuerpo += [f"    def test_rapido_{j}(self):",
+                           "        self.assertTrue(True)"]
+            (tests / f"test_rapido_{i}.py").write_text(
+                "\n".join(cuerpo) + "\n", encoding="utf-8")
+        return tests
+
+    def _correr(self, workers, junit, tests):
+        return subprocess.run(
+            [sys.executable, str(ADAPTER), "correr", "--junit", str(junit),
+             "--workers", str(workers), "--", "discover", "-s", str(tests)],
+            cwd=str(RAIZ), capture_output=True, text=True, timeout=180)
+
+    @lento("cola común sobre un árbol real: 3 lentos y 12 rápidos con 2 workers")
+    def test_tres_lentos_y_rapidos_sin_perder_ni_repetir(self):
+        with tempfile.TemporaryDirectory(prefix="cola-comun-") as temporal:
+            base = Path(temporal)
+            tests = self._arbol(base)
+            junit1, junit2 = base / "uno.xml", base / "dos.xml"
+            serie = self._correr(1, junit1, tests)
+            paralelo = self._correr(2, junit2, tests)
+            self.assertEqual(serie.returncode, 0, serie.stdout + serie.stderr)
+            self.assertEqual(paralelo.returncode, 0, paralelo.stdout + paralelo.stderr)
+            ids = lambda ruta: sorted((c[0], c[1]) for c in _casos_de_junit(ruta))
+            self.assertEqual(len(ids(junit1)), 15)
+            self.assertEqual(ids(junit1), ids(junit2))
+            tiempos, trabajos, lineas = [], [], [l for l in paralelo.stdout.splitlines()
+                                                if l.startswith("[paralelo] worker ")]
+            self.assertEqual(len(lineas), 2)
+            for linea in lineas:
+                hallado = re.match(r"^\[paralelo\] worker \d+: ([0-9.]+) s, "
+                                   r"suma de duraciones [0-9.]+ s, (\d+) trabajos$",
+                                   linea)
+                self.assertIsNotNone(hallado, linea)
+                tiempos.append(float(hallado.group(1)))
+                trabajos.append(int(hallado.group(2)))
+            self.assertTrue(all(t > 0 for t in trabajos), lineas)
+            self.assertEqual(sum(trabajos), 7)
+            self.assertLess(max(tiempos) - min(tiempos), 15.0)
 
 
 if __name__ == "__main__":
