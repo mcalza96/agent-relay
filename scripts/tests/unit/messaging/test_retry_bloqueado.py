@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 import messaging.mailbox as inbox  # noqa: E402 -- puente de messaging.launch_queue
-from worktree import state_store as dw_estado  # noqa: E402
+from messaging import store as dw_estado  # noqa: E402
 from worktree.state import receipt  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
@@ -73,7 +73,7 @@ class RetryBloqueadoTest(unittest.TestCase):
         self.assertEqual(self.encolados(), [f"{nuevo}.json"])
         self.assertEqual((self.recibo()["status"], self.recibo().get("superseded_by")),
                          ("superseded", nuevo))
-        self.assertEqual(dw_estado.estado(str(self.root), {"id": BLOQ}), "superseded")
+        self.assertEqual(dw_estado.estado_recibo(str(self.root), {"id": BLOQ}), "superseded")
 
     def test_sin_retry_sigue_rechazando_y_no_toca_el_recibo(self):
         self.bloqueado()

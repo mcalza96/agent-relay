@@ -608,7 +608,7 @@ def _iter_sin_cupo(gestion: str, lector=None):
     `_integrados_en_linea` y a `siguiente_parte`. Con `lector` ninguna fuente
     se abre dos veces; sin él se abre un memo para esta pasada.
     """
-    from worktree import state_store as motor  # perezoso: el memo vive en el motor
+    from messaging import store as motor  # perezoso: el memo vive en el motor
     from board.status import con_indice_recibos  # perezoso: status importa cierre_auto
 
     memo = lector if lector is not None else motor.MemoLectura(gestion)
@@ -630,7 +630,7 @@ def _evaluar_con_indice(gestion: str, indice, lector=None):
     memo = lector  # lo pasa quien ya abrió el memo del refresco
     root = os.path.join(gestion, "inbox")
     registros = indice.lanzamientos  # una sola lectura del log para toda la pasada
-    from worktree import state_store as motor  # perezoso: el motor decide la vida del pedido
+    from messaging import store as motor  # perezoso: el motor decide la vida del pedido
     # RECIBO-HUERFANO-SE-RETIRA: esta lista es de lectura; el retiro vive en el
     # barrido (`sweep._barrer`), que lo llama una vez por pasada, antes que aquí.
     with con_indice_recibos(indice):
@@ -693,7 +693,7 @@ def _evaluar_con_indice(gestion: str, indice, lector=None):
             continue
         # El motor decide: terminales y con PR (PR-SIN-LINEA-ABIERTA-YA-NO-FRENA)
         # no bloquean; el resto de pedidos abiertos sí.
-        maquina = motor.estado(root, entry, lector=memo)
+        maquina = motor.estado_recibo(root, entry, lector=memo)
         if maquina in motor.TERMINALES | motor.CON_PR or not motor.abierto(maquina):
             continue
         otro = entry.get("ticket")
@@ -783,7 +783,7 @@ def lanzables(gestion: str, *, avisar: bool = False, lector=None) -> list[dict]:
     Con `lector` (o sin él: se abre un memo para esta pasada) cada fuente se lee
     una vez, incluido el conteo del cupo.
     """
-    from worktree import state_store as motor  # perezoso: el memo vive en el motor
+    from messaging import store as motor  # perezoso: el memo vive en el motor
     memo = lector if lector is not None else motor.MemoLectura(gestion)
     # Una sola evaluación por refresco: la nuestra. La demanda de las demás
     # gestiones la escribió el barrido en su pasada; no se evalúan en vivo.

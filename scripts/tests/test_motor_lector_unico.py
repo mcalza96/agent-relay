@@ -23,7 +23,7 @@ RAIZ = HERE.parent
 sys.path.insert(0, str(RAIZ))
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
-from worktree import state_store as motor  # noqa: E402
+from messaging import store as motor  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import board.launchable as lanzables  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
@@ -182,13 +182,13 @@ class MotorLectorUnicoTest(unittest.TestCase):
         for nombre, esperado in ESTADOS_ESPERADOS.items():
             with self.subTest(estado=esperado):
                 self.assertEqual(
-                    motor.estado(self.g["root"], self.g["ids"][nombre],
+                    motor.estado_recibo(self.g["root"], self.g["ids"][nombre],
                                  puerto=self.g["puerto"]), esperado)
 
     def test_los_cinco_lectores_preguntan_al_unico(self):
         root, gestion = self.g["root"], self.g["gestion"]
         entrada = next(e for e in self.g["entradas"] if e["ticket"] == "T-LANZADO")
-        with mock.patch.object(motor, "estado", return_value="lanzado"):
+        with mock.patch.object(motor, "estado_recibo", return_value="lanzado"):
             self.assertEqual(inbox.pedido_abierto(root, "T-LANZADO"), IDS[2])
             self.assertEqual(wake_nucleo.estado_pedido(entrada, root), "vivo")
             self.assertEqual(status.estado_derivado("T-LANZADO", gestion), "in progress")
@@ -198,7 +198,7 @@ class MotorLectorUnicoTest(unittest.TestCase):
             # Con pedido vivo la fila deriva `in progress` y sale de lanzables.
             self.assertNotIn("T-LANZADO", dict((f["ticket"], f["motivo"]) for f in
                                                lanzables.lanzables(gestion)))
-        with mock.patch.object(motor, "estado", return_value="cerrado"):
+        with mock.patch.object(motor, "estado_recibo", return_value="cerrado"):
             self.assertIsNone(inbox.pedido_abierto(root, "T-LANZADO"))
             self.assertEqual(wake_nucleo.estado_pedido(entrada, root), "terminal")
             self.assertEqual(status.estado_derivado("T-LANZADO", gestion), "pending")
@@ -207,8 +207,6 @@ class MotorLectorUnicoTest(unittest.TestCase):
                                    lanzables.lanzables(gestion)).get("T-LANZADO"))
 
     def test_grep_sin_sufijos_fuera_del_lector(self):
-        # `inbox.py` queda exento en su parte de cola (punto 5 del ticket): el
-        # writer sigue nombrando los sufijos; el estado ya lo pide al motor.
         lectores = ((script("wake_nucleo"), "estado_pedido"),
                     (script("status"), "estado_derivado"),
                     ("worktree/pr_watch.py", "pedidos_vivos_por_linea"),
@@ -219,16 +217,10 @@ class MotorLectorUnicoTest(unittest.TestCase):
             for sufijo in (".blocked", ".discarded", ".claim"):
                 self.assertNotIn(sufijo, cuerpo, f"{ruta}:{nombre} lee {sufijo}")
         # Ningún lector nuevo de flujo puede aparecer fuera de la lista de dueños.
-        exentos = {"worktree/state_store.py", "worktree/transition.py", "lanzar.py", "messaging/mailbox.py",
-                   "wake_nucleo.py", "archivar.py", "worktree/close.py",
-                   "observe/observe.py", "observe/panel.py", "observe/pulse.py", "observe/dream.py", "observe/observe_devs.py"}
-        for modulo in sorted(RAIZ.glob("*.py")) + sorted((RAIZ / "dw").glob("*.py")):
-            rel = str(modulo.relative_to(RAIZ))
-            if rel in exentos:
-                continue
+        for modulo in sorted(RAIZ.glob("*.py")):  # los dueños viven en paquetes
             texto = modulo.read_text(encoding="utf-8")
             for sufijo in (".blocked", ".discarded", ".claim"):
-                self.assertNotIn(sufijo, texto, f"{rel} lee {sufijo}")
+                self.assertNotIn(sufijo, texto, f"{modulo.name} lee {sufijo}")
 
     def test_grep_sin_status_de_recibo_fuera_del_lector(self):
         lectores = (("messaging/launch_queue.py", "pedido_abierto"), (script("wake_nucleo"), "estado_pedido"),

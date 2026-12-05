@@ -8,10 +8,12 @@ import glob
 import json
 import os
 import re
+import subprocess
 import sys
 import threading
 import uuid
 from dataclasses import dataclass
+from pathlib import Path
 
 from core import rust_puente
 
@@ -20,7 +22,8 @@ import messaging.recipient as destino_valido
 import core.projects as proyectos
 import core.roles as roles
 import messaging.routing as ruteo
-from core.records import LANZAR_DIR, sesiones  # CORTE-CAPAS-MAILBOX
+from core.records import (FINAL, LANZAR_DIR, SIN_ENTREGA, VIVOS, _LEGADO,
+                           launch_records, sesiones, vivo)  # CORTE-CAPAS-MAILBOX: capa 0
 
 try:
     import core.config as gestion  # type: ignore
@@ -216,7 +219,7 @@ def gestion_de(root: str) -> str | None:
     return None
 
 
-def estado(celdas: list[str]) -> str:
+def estado_celda(celdas: list[str]) -> str:
     """La celda State de una fila de STATUS (misma lectura para todos los lectores)."""
     return celdas[3].strip() if len(celdas) > 3 else ""
 
@@ -389,12 +392,7 @@ def borrar_estado(path, *, falta_ok=False):
 
 
 def _cuerpo_recibo(root: str, ruta: str, vigente: dict) -> dict:
-    """Bridge payload for a receipt path: merged receipt plus routing keys.
-
-    The id comes from the file name and the suffix from its ending, as the
-    retired writer did; `_ruta` tells the test double where to project and
-    `_sufijo` tells the binary which legacy suffix this projection keeps.
-    """
+    """Bridge payload for a receipt path."""
     nombre = os.path.basename(ruta)
     pid = nombre.split(".json")[0].split(".delivery")[0]
     carga = {k: v for k, v in vigente.items() if not k.startswith("_")}
@@ -415,14 +413,48 @@ def _proyectar(root: str, ruta: str, vigente: dict) -> dict:
         raise ValueError(f"projection of {cuerpo['id']} failed: {exc}") from exc
 
 
-def escribir_estado(path, datos: dict) -> dict:
-    """Single point for queue writes outside `proyectar_recibo`.
+def _ruta_delivery(root: str, pid: str) -> str | None:
+    """Live `.delivery`, else archived; None without receipt."""
+    base = os.path.join(str(root), LANZAR_DIR)
+    viva = os.path.join(base, f"{pid}.delivery")
+    if os.path.isfile(viva):
+        return viva
+    archivo = os.path.join(base, "archivo")
+    candidatos = []
+    try:
+        for dirpath, _, filenames in os.walk(archivo):
+            if f"{pid}.delivery" in filenames:
+                candidatos.append(os.path.join(dirpath, f"{pid}.delivery"))
+    except OSError:
+        pass
+    return sorted(candidatos)[0] if candidatos else None
 
-    Receipt paths (under the queue dir) go through the bridge like any other
-    receipt; anything else (lines, cursors) keeps the plain JSON writer. It
-    never takes `launch_lock`: receipt writers hold it or go through
-    `proyectar_recibo`.
-    """
+
+def _leer_delivery(root: str, pid: str) -> dict | None:
+    ruta = _ruta_delivery(root, pid)
+    if ruta is None:
+        return None
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            datos = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return datos if isinstance(datos, dict) else None
+
+
+def mostrar_recibo(root: str, pid: str) -> dict | None:
+    """Single reader: `relay request show`; the `.delivery` file wins there too."""
+    if not pid:
+        return None
+    try:
+        datos = rust_puente.llamar("request show", {"id": pid, "inbox": str(root)})
+    except RuntimeError:  # no binary, or an installed one older than `request show`
+        datos = _leer_delivery(root, pid)  # same answer: the file wins in the bridge too
+    return datos if isinstance(datos, dict) else None
+
+
+def escribir_estado(path, datos: dict) -> dict:
+    """Queue writes: receipt paths go through the bridge, others stay JSON."""
     texto = str(path)
     if os.sep + LANZAR_DIR + os.sep in texto:
         root = texto.split(os.sep + LANZAR_DIR + os.sep, 1)[0]
@@ -433,34 +465,21 @@ def escribir_estado(path, datos: dict) -> dict:
 
 
 def proyectar_recibo(root: str, pid: str, a: str | None = None, **datos):
-    """Merge `datos` into the receipt and forward it to the bridge.
-
-    Retired vs `worktree.transition.transicionar`: it still takes
-    `launch_lock`, as before, so concurrent writers serialize and nested
-    takes still fail; no `TABLA` check (legality is enforced by
-    `relay-core::transicion` + `registrar`, and unknown legacy statuses
-    still fail inside `proyectar_recibo`); the `_esperado` stale-photo
-    compare stays, the payload bridge has no CAS; no flight-seed
-    (queue-only entries materialize through `lanzar`). `_commit` is the
-    freshness proof for `sin_entrega → en_gate` (commit must be the
-    worktree HEAD, as `deliver` checks); `_quitar` still drops keys.
-    Terminal receipts (`closed`, `descartado`) still refuse writes with
-    `ValueError`, and the two move-back actions (`sin_entrega`, `lanzado`)
-    still refuse any source the retired table did not list — so the old
-    `except ValueError` guards keep working.
-    A data-only projection without any receipt still fails closed, as
-    `transicionar` did (`falta una entrega con commit`).
-    """
+    """Merge `datos` into the receipt and forward it to the bridge."""
     cambio = datos.pop("_cambio", "el recibo cambió durante la transición; reintenta")
     esperado = datos.pop("_esperado", None)
-    commit = datos.pop("_commit", None)  # ENTREGA-DESDE-SIN-ENTREGA: validates, never persists
-    ruta_dada = datos.pop("_path", None)  # the command's resolved receipt (and test doubles)
+    commit = datos.pop("_commit", None)
+    ruta_dada = datos.pop("_path", None)
     quitar = datos.pop("_quitar", ())
     if "status" in datos:
         raise ValueError("proyectar_recibo: the state goes in `a`, not in the data")
     with launch_lock_unico(root):
         from worktree.state import receipt  # lazy, as `git` below: one path rule (`_id`)
         ruta = str(ruta_dada or receipt(root, pid))
+        # The CAS photo (`_esperado`) comes from the file everywhere
+        # (register, deliver), so the re-read must too: the bridge only
+        # sees projected receipts (DB + `.delivery`), while queue-stage
+        # receipts and direct file updates would spuriously mismatch.
         try:
             with open(ruta, encoding="utf-8") as f:
                 vigente = json.load(f)
@@ -507,4 +526,522 @@ def proyectar_recibo(root: str, pid: str, a: str | None = None, **datos):
     except Exception:
         pass
     return recibo
+
+
+# Single reader via bridge; derivation stays next to the writer.
+ESTADOS = (
+    "encolado", "bloqueado", "lanzado", "en_gate", "entregado", "integrado",
+    "registrado", "firmado", "mergeado", "cerrado", "sin_entrega", "descartado",
+    "superseded", "excepcion",
+)
+
+# Con recibo ya entregado; vivo solo si el dev corre o su gate espera.
+CON_RECIBO = frozenset({"entregado", "integrado", "registrado", "firmado", "mergeado",
+                        "cerrado", "descartado", "superseded", "excepcion"})
+ABIERTOS = VIVOS | frozenset({"encolado", "bloqueado"})
+TERMINALES = frozenset({"cerrado", "sin_entrega", "descartado", "superseded"})
+RETIRABLES = frozenset({"encolado", "lanzado", "en_gate"})
+CON_PR = frozenset({"registrado", "firmado", "mergeado"})
+
+_SUFIJOS_COLA = (".json", ".json.claim", ".json.blocked", ".json.discarded")
+
+def _clave(ruta: str) -> str:
+    try:
+        return os.path.realpath(ruta or "")
+    except (OSError, ValueError):
+        return os.path.normpath(ruta or "")
+
+
+class MemoLectura:
+    """One refresh: receipts, queue, gate, signatures, lines, quota."""
+
+    def __init__(self, gestion: str):
+        self.gestion, self.root = gestion, os.path.join(gestion, "inbox")
+        self._recibos: dict = {}
+        self._por_ticket: dict = {}
+        self._por_ruta: dict = {}
+        self._lanzamientos: dict = {}
+        self._procesados: dict = {}
+        self._firmas: dict = {}
+        self._cola: dict = {}
+        self._pedidos: dict = {}
+        self._pedidos_error: dict = {}
+        self._gate: dict = {}
+        self._lotes: dict = {}
+        self._veredictos: dict = {}
+        self._lineas: dict = {}
+        self._filas: dict = {}
+        self._indices: dict = {}
+        self.vivos: dict = {}  # conteo del cupo ya hecho en esta pasada
+        self.estados: dict = {}  # vida ya derivada en esta pasada, por pedido
+
+    def recibos(self, root: str) -> dict:
+        clave = _clave(root)
+        if clave not in self._recibos:
+            self._recibos[clave] = _recibos_de(clave)
+        return self._recibos[clave]
+
+    def refrescar_recibos(self, root: str) -> None:
+        self._recibos.pop(_clave(root), None)
+
+    def por_ticket(self, root: str) -> dict:
+        clave = _clave(root)
+        if clave not in self._por_ticket:
+            indice = {}
+            for pid, (datos, path) in self.recibos(clave).items():
+                ticket = datos.get("ticket")
+                if ticket:
+                    indice.setdefault(ticket, (datos, path))
+            self._por_ticket[clave] = indice
+        return self._por_ticket[clave]
+
+    def por_ruta(self, root: str) -> dict:
+        clave = _clave(root)
+        if clave not in self._por_ruta:
+            self._por_ruta[clave] = {
+                os.path.basename(path): datos
+                for datos, path in self.recibos(clave).values()}
+        return self._por_ruta[clave]
+
+    def procesados(self, root: str) -> set:
+        clave = _clave(root)
+        if clave not in self._procesados:
+            try:
+                import messaging.mailbox as inbox  # perezoso: inbox importa este módulo
+                self._procesados[clave] = inbox.devs_procesados(clave)
+            except Exception:
+                self._procesados[clave] = set()
+        return self._procesados[clave]
+
+    def modulo_lanzar(self):
+        if not hasattr(self, "_lanzar"):
+            from worktree import state as nucleo  # perezoso: el núcleo no importa este módulo al cargar
+            self._lanzar = nucleo.lanzar_modulo()
+        return self._lanzar
+
+    def lanzamientos(self, root: str) -> list:
+        clave = _clave(root)
+        if clave not in self._lanzamientos:
+            self._lanzamientos[clave] = launch_records(clave)
+        return self._lanzamientos[clave]
+
+    def pedidos(self, gestion: str, estricto: bool = False) -> list:
+        clave = _clave(gestion)
+        if clave not in self._pedidos:
+            try:
+                import gate.queue as gate_cola  # perezoso: la cola no se abre fuera del refresco
+                self._pedidos[clave] = gate_cola._leer(clave)
+            except Exception as exc:
+                self._pedidos[clave] = []
+                self._pedidos_error[clave] = exc
+        if estricto and clave in self._pedidos_error:
+            raise self._pedidos_error[clave]
+        return self._pedidos[clave]
+
+    def cola(self, root: str) -> dict:
+        ck = _clave(root)
+        if ck not in self._cola:
+            base, index = os.path.join(ck, LANZAR_DIR), {}
+            for sufijo in _SUFIJOS_COLA:
+                estado = ("descartado" if sufijo.endswith(".discarded")
+                          else "bloqueado" if sufijo.endswith(".blocked") else "encolado")
+                for path in sorted(glob.glob(os.path.join(base, "*" + sufijo))):
+                    try:
+                        datos = json.loads(Path(path).read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        continue
+                    if not isinstance(datos, dict):
+                        continue
+                    nombre = os.path.basename(path).split(".json")[0]
+                    for pid in (datos.get("id"), nombre):
+                        if pid:
+                            index.setdefault(pid, estado)
+                    ticket = datos.get("ticket")
+                    if ticket:
+                        index.setdefault("ticket:" + str(ticket), estado)
+            self._cola[ck] = index
+        return self._cola[ck]
+
+    def en_cola(self, root: str, pid, ticket) -> str | None:
+        index = self.cola(root)
+        if pid:
+            return index.get(pid)
+        return index.get("ticket:" + str(ticket)) if ticket else None
+
+    def en_gate_idx(self, gestion: str, pedidos=None) -> set:
+        ck = _clave(gestion)
+        if ck not in self._gate:
+            try:
+                import gate.queue as gate_cola  # perezoso: la cola no se abre fuera del refresco
+                vivos = gate_cola.VIVOS
+            except Exception:
+                vivos = ("encolado", "corriendo")
+            index = set()
+            for p in (self.pedidos(gestion) if pedidos is None else pedidos):
+                if (isinstance(p, dict) and p.get("tipo") == "entrega"
+                        and p.get("estado") in vivos):
+                    for k in (p.get("request_id"), p.get("ticket")):
+                        if k:
+                            index.add(str(k))
+            self._gate[ck] = index
+        return self._gate[ck]
+
+    def firmas(self, gestion: str) -> list:
+        ck = _clave(gestion)
+        if ck not in self._firmas:
+            ruta = Path(ck) / ".sesiones" / "aprobaciones.jsonl"
+            try:
+                self._firmas[ck] = [
+                    f for f in (json.loads(l) for l in
+                                ruta.read_text(encoding="utf-8").splitlines())
+                    if isinstance(f, dict)]
+            except (OSError, UnicodeError, ValueError):
+                self._firmas[ck] = []
+        return self._firmas[ck]
+
+    def _lote(self, project: str):
+        ck = _clave(project)
+        if ck not in self._lotes:
+            lote = None
+            try:
+                if not project:  # sin repo no hay barrido: manda el doble
+                    raise OSError("sin proyecto")
+                from core import main as refmain  # perezoso: main es la única ref leída
+                sha = refmain.sha(ck)
+                done = subprocess.run(
+                    ["git", "-C", ck, "for-each-ref",
+                     "--format=%(refname:short) %(objectname)", "refs/heads/"],
+                    capture_output=True, text=True)
+                if done.returncode:  # git no leyó el repo: no es un barrido vacío
+                    raise OSError(done.stderr or "for-each-ref falló")
+                ramas = {}
+                for linea in done.stdout.splitlines():
+                    rama, _, head = linea.partition(" ")
+                    if rama and head:
+                        ramas[rama] = head
+                done = subprocess.run(
+                    ["git", "-C", ck, "for-each-ref", "--format=%(refname:short)",
+                     "--merged=" + refmain.REF, "refs/heads/"],
+                    capture_output=True, text=True)
+                if done.returncode:  # sin merged fiable tampoco hay veredicto propio
+                    raise OSError(done.stderr or "for-each-ref falló")
+                mergeadas = set(done.stdout.split())
+                lote = (ramas, mergeadas, sha)
+            except Exception:
+                lote = None
+            self._lotes[ck] = lote
+        return self._lotes[ck]
+
+    def veredicto(self, project: str, branch: str, base: str | None):
+        if not branch:
+            return None
+        clave = (_clave(project), branch, base)
+        if clave not in self._veredictos:
+            lote = self._lote(project)
+            if lote is None:
+                import messaging.mailbox as inbox  # perezoso: el doble de los tests vive aquí
+                self._veredictos[clave] = inbox._linea_en_main(project, branch, base)
+            else:
+                ramas, mergeadas, sha = lote
+                head = ramas.get(branch)
+                if head is None:
+                    self._veredictos[clave] = ""  # rama retirada: no está activa
+                elif base and head == base:
+                    self._veredictos[clave] = None  # recién abierta: activa sin commits
+                else:
+                    self._veredictos[clave] = sha if sha and branch in mergeadas else None
+        return self._veredictos[clave]
+
+    def lineas(self, root: str) -> list:
+        ck = _clave(root)
+        if ck not in self._lineas:
+            salida = []
+            for path in sorted(glob.glob(os.path.join(ck, ".lineas", "*.json"))):
+                try:
+                    datos = json.loads(Path(path).read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if (isinstance(datos, dict) and datos.get("branch")
+                        and self.veredicto(datos.get("project") or "",
+                                           datos.get("branch") or "",
+                                           datos.get("base")) is None):
+                    salida.append(datos)
+            self._lineas[ck] = salida
+        return self._lineas[ck]
+
+    def indice(self, gestion: str):
+        ck = _clave(gestion)
+        if ck not in self._indices:
+            from worktree.state import IndiceRecibos  # perezoso: el núcleo no importa este módulo al cargar
+            self._indices[ck] = IndiceRecibos(os.path.join(ck, "inbox"))
+        return self._indices[ck]
+
+    def filas_status(self, gestion: str) -> list:
+        ck = _clave(gestion)
+        if ck not in self._filas:
+            import messaging.mailbox as inbox  # perezoso: inbox importa este módulo
+            from board.status import con_indice_recibos  # perezoso: status importa el motor de entrega
+            with con_indice_recibos(self.indice(gestion)):
+                self._filas[ck] = inbox._filas_status(ck, lector=self)
+        return self._filas[ck]
+
+
+_recibos_por_firma: dict = {}
+
+
+def _rutas_recibos(root: str) -> list:
+    base = Path(root) / LANZAR_DIR
+    try:
+        rutas = list(base.glob("*.delivery"))
+    except OSError:
+        rutas = []
+    try:
+        rutas += list((base / "archivo").rglob("*.delivery"))
+    except OSError:
+        pass
+    return sorted(set(rutas))
+
+
+def _recibos_de(root: str) -> dict:
+    """Cheap snapshot by signature; content comes from the bridge."""
+    from core import lecturas as _indice  # perezoso: la firma vive con el índice
+    ck, sello = os.path.realpath(root), _indice.firma_recibos(root)
+    anterior = _recibos_por_firma.get(ck)
+    if anterior is None or anterior[0] != sello:
+        recibos = {}
+        for path in _rutas_recibos(root):
+            datos = mostrar_recibo(root, path.stem)
+            if not isinstance(datos, dict):
+                continue
+            recibos[datos.get("id") or path.stem] = (datos, str(path))
+        anterior = _recibos_por_firma[ck] = (sello, recibos)
+    return anterior[1]
+
+
+def _entrada(root: str, pedido, lector=None) -> dict:
+    if isinstance(pedido, dict):
+        return pedido
+    pid = str(pedido)
+    registros = lector.lanzamientos(root) if lector is not None else launch_records(root)
+    return next((e for e in registros if e.get("id") == pid), {"id": pid})
+
+
+def _en_cola(root: str, pid, ticket, lector=None) -> str | None:
+    if lector is not None:
+        return lector.en_cola(root, pid, ticket)
+    base = os.path.join(root, LANZAR_DIR)
+    for sufijo in _SUFIJOS_COLA:
+        estado = ("descartado" if sufijo.endswith(".discarded")
+                  else "bloqueado" if sufijo.endswith(".blocked") else "encolado")
+        for path in sorted(glob.glob(os.path.join(base, "*" + sufijo))):
+            try:
+                datos = json.loads(Path(path).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(datos, dict):
+                continue
+            nombre = os.path.basename(path).split(".json")[0]
+            if (pid and (datos.get("id") == pid or nombre == pid)) or \
+                    (not pid and ticket and datos.get("ticket") == ticket):
+                return estado
+    return None
+
+
+def _recibo(root: str, pid, ticket, ruta=None, lector=None) -> dict | None:
+    if not pid and not ticket:
+        return None
+    objetivo = os.path.basename(str(ruta)) if ruta else None
+    if lector is not None:
+        if pid:
+            found = lector.recibos(root).get(pid)
+            if found:
+                return found[0]
+            if objetivo:
+                return lector.por_ruta(root).get(objetivo)
+            return None
+        return lector.por_ticket(root).get(ticket, (None,))[0] if ticket else None
+    if pid:
+        datos = mostrar_recibo(root, pid)
+        if datos is None:
+            # Legado con id interno distinto del archivo: la foto lo indexa igual.
+            datos = _recibos_de(root).get(pid, (None,))[0]
+        if datos is not None:
+            return datos
+        if not objetivo:
+            return None
+        return next((d for d, p in _recibos_de(root).values()
+                     if os.path.basename(p) == objetivo), None)
+    if ticket:
+        return next((datos for datos, _ in _recibos_de(root).values()
+                     if datos.get("ticket") == ticket), None)
+    return None
+
+
+def _en_gate(root: str, pid, ticket, pedidos, lector=None) -> bool:
+    if not pid and not ticket:
+        return False
+    try:
+        import gate.queue as gate_cola  # perezoso: la cola no se abre en el camino recibido
+    except Exception:
+        return False
+    gestion = os.path.dirname(os.path.abspath(root))
+    if pedidos is None:
+        if lector is not None:
+            return str(pid or ticket) in lector.en_gate_idx(gestion)
+        try:
+            pedidos = gate_cola._leer(gestion)
+        except Exception:
+            return False
+    if lector is not None:
+        return str(pid or ticket) in lector.en_gate_idx(gestion, pedidos)
+    return any(p.get("tipo") == "entrega"
+               and ((pid and p.get("request_id") == pid)
+                    or (not pid and ticket and p.get("ticket") == ticket))
+               and p.get("estado") in gate_cola.VIVOS
+               for p in pedidos if isinstance(p, dict))
+
+
+def _firmado(root: str, pr, lector=None) -> bool:
+    if pr is None:
+        return False
+    gestion = os.path.dirname(os.path.abspath(root))
+    if lector is not None:
+        filas = lector.firmas(gestion)
+    else:
+        ruta = Path(gestion) / ".sesiones" / "aprobaciones.jsonl"
+        try:
+            filas = [json.loads(l) for l in ruta.read_text(encoding="utf-8").splitlines()]
+        except (OSError, UnicodeError, ValueError):
+            return False
+    return any(isinstance(f, dict) and f.get("pr") == pr
+               and f.get("por") in ("po", "tecnica") for f in filas)
+
+
+def estado_recibo(root: str, pedido, *, recibo=None, puerto=None, pedidos=None,
+           db_path=None, desconocidos=None, lector=None) -> str:
+    """Uno de `ESTADOS`. El recibo manda; sin memo rige el camino de hoy (puente)."""
+    from worktree import state as nucleo  # perezoso: el núcleo no importa este módulo al cargar
+    entry = _entrada(root, pedido, lector)
+    pid, ticket, sit, sid = (entry.get("id"), entry.get("ticket"),
+                             entry.get("status"), entry.get("session"))
+    datos = _recibo(root, pid, ticket, recibo, lector)
+    # `lanzado` con sesión no dice si el dev sigue vivo: lo decide el puerto (abajo).
+    if datos is not None and not (sid and datos.get("status") == "lanzado"):
+        sit = datos.get("status")
+        # MOTOR-RECIBO-UNICO: nace encolado y cubre hasta cerrado, sin sufijos.
+        if sit in ("encolado", "bloqueado", "lanzado", "en_gate", "sin_entrega"):
+            return sit
+        if sit == "closed":
+            return "cerrado"
+        if sit in SIN_ENTREGA:
+            return "superseded" if sit == "superseded" else "descartado"
+        if datos.get("excepcion"):
+            return "excepcion"
+        if datos.get("merged_at"):
+            return "mergeado"
+        pr = datos.get("pr")
+        if _firmado(root, pr, lector):
+            return "firmado"
+        if datos.get("linea_integrada"):
+            return "integrado"
+        return "registrado" if pr else "entregado"
+
+    # Sin recibo materializado, el sufijo de la cola dice el estado. Esta
+    # lectura se retira en RUST-94, cuando migre su último lector (PLAN §6.2).
+    en_cola = _en_cola(root, pid, ticket, lector) if datos is None else None
+    if en_cola:
+        if en_cola == "encolado" and any(e.get("id") == pid
+                                         for e in launch_records(root)):
+            return "lanzado"  # el registro de lanzamiento manda sobre el sufijo
+        return en_cola
+
+    if sit not in FINAL and _en_gate(root, pid, ticket, pedidos, lector):
+        return "en_gate"
+
+    if sit in SIN_ENTREGA:
+        return "superseded" if sit == "superseded" else "descartado"
+    if sit == "closed":
+        return "cerrado"
+    if not pid:
+        if desconocidos is not None:
+            desconocidos.append(pid or "")
+        return "lanzado"  # fail-closed para el cupo; sin id no hay observación
+
+    if _procesado(root, sid, lector):
+        return "sin_entrega"
+    try:
+        if puerto is None:
+            modulos = (lector.modulo_lanzar() if lector is not None
+                       else nucleo.lanzar_modulo())  # perezoso: lanzar importa wake_nucleo
+            puerto = modulos._puerto(entry, root, db_path=db_path)
+        corriendo = bool(puerto.activas(root, [entry]))
+    except Exception:
+        if desconocidos is not None:
+            desconocidos.append(pid)
+        return "lanzado"  # fail-closed: sin puerto no se inventa vida ni muerte
+    # SESION-NACE-MUERTA: único punto de decisión. `pedido_abierto` y `estado_pedido`
+    # heredan de aquí, sin preguntarle al predicado por su cuenta.
+    if corriendo and nucleo.nacio_muerta(root, entry):
+        return "sin_entrega"
+    return "lanzado" if corriendo else "sin_entrega"
+
+
+def retirar_huerfanos(root: str, *, registros=None, lector=None, puerto=None,
+                      db_path: str | None = None) -> list[str]:
+    """Retira a `superseded` los recibos huérfanos: en vuelo, sin commit, con
+    pedido más nuevo y sin sesión viva. Devuelve los ids retirados."""
+
+    from core.records import pedido_mas_nuevo, sesion_viva  # perezoso: este módulo lo importa capa 0 al cargar
+    from worktree import state as nucleo  # perezoso: el núcleo no importa este módulo al cargar
+
+    registros = registros if registros is not None else (
+        lector.lanzamientos(root) if lector is not None else launch_records(root))
+    por_id = {e.get("id"): e for e in registros if isinstance(e, dict) and e.get("id")}
+    recibos = lector.recibos(root) if lector is not None else _recibos_de(root)
+    retirados = []
+    for pid, (datos, _path) in sorted(recibos.items()):
+        if datos.get("status") not in RETIRABLES or datos.get("commit"):
+            continue
+        nuevo = pedido_mas_nuevo(root, datos.get("ticket"), pid, registros=registros)
+        if nuevo is None:
+            continue
+        entry = dict(por_id.get(pid, {}))
+        entry.setdefault("session", datos.get("session"))
+        observable = puerto
+        if observable is None and entry.get("session"):
+            try:  # vía pública del lanzador: sin acceso a nombres privados ajenos
+                observable = nucleo.lanzar_modulo().puerto_de_sesion(
+                    entry, root, db_path=db_path)
+            except Exception:
+                continue  # sin puerto no se inventa muerte
+        if sesion_viva(entry, root, puerto=observable):
+            continue
+        motivo = f"recibo huérfano: pedido {nuevo}"
+        if datos.get("status") == "en_gate":
+            # TABLA no permite en_gate → superseded: `sin_entrega` es el puente.
+            proyectar_recibo(root, pid, "sin_entrega", motivo=motivo)
+        proyectar_recibo(root, pid, "superseded", superseded_by=nuevo, motivo=motivo)
+        retirados.append(pid)
+    return retirados
+
+
+def _procesado(root: str, sid: str | None, lector=None) -> bool:
+    """El reap ya procesó la sesión: terminal, igual que siempre."""
+    if not sid:
+        return False
+    if lector is not None:
+        return sid in lector.procesados(root)
+    try:
+        import messaging.mailbox as inbox  # perezoso: inbox importa status, que importa el motor de entrega
+        return sid in inbox.devs_procesados(root)
+    except Exception:
+        return False
+
+
+def abierto(estado: str, *, retry: bool = False) -> bool:
+    """¿El pedido sigue abierto? `--retry` ignora un recibo no final, como siempre."""
+    if estado in TERMINALES:
+        return False
+    return (estado in ABIERTOS or estado in _LEGADO
+            or (not retry and estado in CON_RECIBO))
 

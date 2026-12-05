@@ -336,8 +336,8 @@ class IndiceRecibos:
         self.lanzamientos = launch_records(root)
         por_id = {e.get("id"): e for e in self.lanzamientos}
         self.por_ticket: dict[str, list[tuple[str, dict, dict]]] = {}
-        from worktree import state_store  # perezoso: el índice y el motor comparten una sola lectura
-        for pid, (datos, _path) in state_store._recibos_de(root).items():
+        from messaging import store as puente  # perezoso: el puente lee por relay-log
+        for pid, (datos, _path) in puente._recibos_de(root).items():
             if datos.get("status") in SIN_ENTREGA:
                 continue
             triple = (pid, datos, por_id.get(pid) or {})

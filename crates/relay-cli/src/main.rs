@@ -148,8 +148,12 @@ fn main() {
         "request" => {
             let args = remaining(&matches, subcommand);
             // RUST-22: `--payload-json` enables bridge mode (same signature).
+            // RUST-25B: `show` reads through the same bridge (`request show`).
             if args.iter().any(|a| a == "--payload-json") {
-                std::process::exit(payload::transicionar(&args));
+                match args.first().map(String::as_str) {
+                    Some("show") => std::process::exit(payload::mostrar(&args)),
+                    _ => std::process::exit(payload::transicionar(&args)),
+                }
             }
             match args.first().map(String::as_str) {
                 Some("transition") => std::process::exit(request::transition(&args[1..])),

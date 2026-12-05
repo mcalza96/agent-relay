@@ -15,7 +15,7 @@ import core.thresholds as umbrales
 from core import main as refmain, reposo
 from core.lecturas import items_nuevos
 from messaging import store
-from messaging.store import FMT, SISTEMA, Message, mailboxes, messages, estado
+from messaging.store import FMT, SISTEMA, Message, mailboxes, messages, estado_celda as estado
 
 
 # --- PO-PROACTIVO: `check` avisa al PO cuando cambia (reusa recibos, lineas, vigilancia) ---

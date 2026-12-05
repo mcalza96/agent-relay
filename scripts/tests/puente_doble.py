@@ -22,7 +22,7 @@ import re
 import unicodedata
 
 
-SUBCOMANDOS = frozenset({"request transition", "inbox send", "inbox ack", "notice", "gate_cola"})
+SUBCOMANDOS = frozenset({"request transition", "request show", "inbox send", "inbox ack", "notice", "gate_cola"})
 
 
 def proyectar(subcomando: str, carga: dict, binario) -> dict:
@@ -44,6 +44,8 @@ def proyectar(subcomando: str, carga: dict, binario) -> dict:
         return _inbox_ack(carga)
     if subcomando == "gate_cola":
         return _gate_cola(carga)
+    if subcomando == "request show":
+        return _mostrar(carga)
     datos = dict(carga.get("datos") or {})
     ruta = datos.get("_ruta")
     if not ruta:
@@ -214,6 +216,20 @@ def _fila_para_libro(fila: dict, tope: int) -> dict:
     if isinstance(junit, dict) and any(isinstance(v, list) for v in junit.values()):
         out["junit"] = {k: v for k, v in junit.items() if not isinstance(v, list)}
     return out
+
+# RUST-25B: `request show` como el puente: el `.delivery` vivo y, si no, el archivado.
+def _mostrar(carga: dict) -> dict | None:
+    from worktree.state import LANZAR_DIR
+    base, nombre = os.path.join(str(carga.get("inbox") or ""), LANZAR_DIR), f"{carga.get('id')}.delivery"
+    for ruta in [os.path.join(base, nombre)] + sorted(
+            os.path.join(d, nombre) for d, _, fs in os.walk(os.path.join(base, "archivo")) if nombre in fs):
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                datos = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(datos, dict):
+            return datos
 
 
 # RUST-30 (TESTS-CARGA): `relay inbox send|ack` escriben `inbox/<pm>.md`. En

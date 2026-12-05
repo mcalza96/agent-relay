@@ -756,7 +756,7 @@ def memoria(gestion: str, nombre: str) -> Memoria:
 # --- CORTE-CAPAS-BOARD: lecturas puras que subían de board/ a worktree/gate ---
 # Una sola definición; los módulos de arriba reexportan (identidad conservada).
 
-# Vida estricta del motor (antes `worktree.state_store.vivo`).
+# Vida estricta del motor (antes en `worktree.state_store`).
 VIVOS = frozenset({"lanzado", "en_gate"})
 _LEGADO = frozenset({"vivo", "desconocido"})
 
@@ -838,7 +838,7 @@ def _firma_pedido(root: str, pid: str) -> tuple:
 def estado_pedido(entry: dict, root: str, db_path: str | None = None, puerto=None,
                   pedidos=None, lector=None) -> str:
     """Vida del pedido: `vivo`, `terminal` o `desconocido`."""
-    from worktree import state_store as motor  # perezoso: el motor comparte el lector único
+    from messaging import store as motor  # perezoso: el motor comparte el lector único
     pid = entry.get("id")
     clave = (os.path.realpath(root), pid, entry.get("ticket"))
     memo = MEMO_TERMINALES if pid and puerto is None and db_path is None else None
@@ -851,7 +851,7 @@ def estado_pedido(entry: dict, root: str, db_path: str | None = None, puerto=Non
         return lector.estados[clave]
     recibo = os.path.join(root, LANZAR_DIR, pid + ".delivery") if pid else ""
     sin_observacion = []
-    maquina = motor.estado(root, entry, recibo=recibo, puerto=puerto,
+    maquina = motor.estado_recibo(root, entry, recibo=recibo, puerto=puerto,
                            pedidos=pedidos, db_path=db_path,
                            desconocidos=sin_observacion, lector=lector)
     vida = ("desconocido" if sin_observacion
@@ -1015,14 +1015,14 @@ def pedidos_vivos_por_linea(root: str, *, predicado=None, lector=None) -> dict[s
     `predicado` es el criterio de vida que inyecta el llamador; por defecto rige
     el mismo `vivo_para(estado_pedido(...), cupo=True)` de siempre.
     """
-    from worktree import state_store as motor  # perezoso: el motor y el índice comparten lectura
+    from messaging import store as motor  # perezoso: el motor y el índice comparten lectura
     decide = predicado or (lambda entry: vivo_para(estado_pedido(entry, root, lector=lector), cupo=True))
     por_linea: dict[str, list[dict]] = {}
     for entry in launch_records(root):
         nombre = entry.get("linea")
         if not nombre:
             continue
-        maquina = motor.estado(root, entry, lector=lector)
+        maquina = motor.estado_recibo(root, entry, lector=lector)
         if maquina in motor.TERMINALES:
             continue
         if maquina in motor.CON_RECIBO or decide(entry):

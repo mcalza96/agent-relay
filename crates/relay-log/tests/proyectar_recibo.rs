@@ -1,7 +1,7 @@
 //! RUST-22: la proyección del recibo y la detección de escrituras ajenas.
 
 use relay_core::ids::PedidoId;
-use relay_log::{conectar, proyectar_recibo, registrar_latido, ruta_db, verificar};
+use relay_log::{conectar, mostrar_recibo, proyectar_recibo, registrar_latido, ruta_db, verificar};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fmt::Debug;
@@ -250,4 +250,94 @@ fn check_tick_marca_el_verificado() {
     let informe = valor(verificar(&base, &raiz));
     assert!(informe.eventos_desde_tick >= 1, "{informe:?}");
     assert!(informe.revisados == 1, "{informe:?}");
+}
+
+/// RUST-25B: `request show` lee lo proyectado por el camino real (`recibos`).
+#[test]
+fn mostrar_devuelve_lo_proyectado() {
+    let (_temporal, raiz, base) = proyecto("delivered", COMMIT, "origen-show-1");
+    let id = valor(PedidoId::nuevo(ID));
+    let recibo = opcion(valor(mostrar_recibo(&base, &raiz, &id)));
+    assert_eq!(
+        recibo.get("status").and_then(Value::as_str),
+        Some("delivered"),
+        "{recibo:?}"
+    );
+    assert_eq!(
+        recibo.get("id").and_then(Value::as_str),
+        Some(ID),
+        "{recibo:?}"
+    );
+}
+
+/// RUST-25B: sin fila, el archivo vivo cubre lo nunca proyectado.
+#[test]
+fn mostrar_repliega_al_archivo_vivo() {
+    let temporal = valor(tempdir());
+    let raiz = temporal.path().to_path_buf();
+    let base = valor(conectar(&ruta_db(&raiz)));
+    let id = valor(PedidoId::nuevo(ID));
+    assert!(
+        valor(mostrar_recibo(&base, &raiz, &id)).is_none(),
+        "sin nada no hay recibo"
+    );
+    valor(std::fs::create_dir_all(raiz.join(".lanzar")));
+    valor(std::fs::write(
+        raiz.join(".lanzar").join(format!("{ID}.delivery")),
+        serde_json::to_string(&datos("encolado", "")).unwrap_or_default(),
+    ));
+    let recibo = opcion(valor(mostrar_recibo(&base, &raiz, &id)));
+    assert_eq!(
+        recibo.get("status").and_then(Value::as_str),
+        Some("encolado"),
+        "{recibo:?}"
+    );
+}
+
+/// RUST-25B: sin fila ni archivo, el puente responde vacío, no error.
+#[test]
+fn mostrar_desconocido_da_none() {
+    let temporal = valor(tempdir());
+    let raiz = temporal.path().to_path_buf();
+    let base = valor(conectar(&ruta_db(&raiz)));
+    let id = valor(PedidoId::nuevo("NADIE--PM-test--999"));
+    assert!(valor(mostrar_recibo(&base, &raiz, &id)).is_none());
+}
+
+/// RUST-25B: el repliegue también cubre el archivado.
+#[test]
+fn mostrar_repliega_al_archivado() {
+    let temporal = valor(tempdir());
+    let raiz = temporal.path().to_path_buf();
+    let base = valor(conectar(&ruta_db(&raiz)));
+    let id = valor(PedidoId::nuevo(ID));
+    let dir = raiz.join(".lanzar").join("archivo").join("2026-11");
+    valor(std::fs::create_dir_all(&dir));
+    valor(std::fs::write(
+        dir.join(format!("{ID}.delivery")),
+        serde_json::to_string(&datos("closed", "")).unwrap_or_default(),
+    ));
+    let recibo = opcion(valor(mostrar_recibo(&base, &raiz, &id)));
+    assert_eq!(
+        recibo.get("status").and_then(Value::as_str),
+        Some("closed"),
+        "{recibo:?}"
+    );
+}
+
+/// RUST-25B: the `.delivery` file wins over a lagging DB row.
+#[test]
+fn mostrar_prefiere_el_archivo() {
+    let (_temporal, raiz, base) = proyecto("delivered", COMMIT, "origen-show-2");
+    valor(std::fs::write(
+        raiz.join(".lanzar").join(format!("{ID}.delivery")),
+        serde_json::to_string(&datos("encolado", "")).unwrap_or_default(),
+    ));
+    let id = valor(PedidoId::nuevo(ID));
+    let recibo = opcion(valor(mostrar_recibo(&base, &raiz, &id)));
+    assert_eq!(
+        recibo.get("status").and_then(Value::as_str),
+        Some("encolado"),
+        "{recibo:?}"
+    );
 }

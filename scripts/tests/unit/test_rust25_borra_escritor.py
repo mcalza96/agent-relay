@@ -1,18 +1,14 @@
-"""RUST-25-BORRA-ESCRITOR-PY (R2): el puente absorbio al escritor, sin logica vendida.
+"""RUST-25 y RUST-25B: el puente absorbió escritor y lector de recibos.
 
-Candado de regresion: `worktree/transition.py` y sus tests dedicados ya no
-existen; la proyeccion vive en `messaging.store.proyectar_recibo` (puente
-`relay request transition` via `rust_puente`) con las primitivas de la cola y
-sin TABLA. `worktree/state_store.py` sigue vivo como lector ([bloqueo] R2: el
-puente no tiene `request show`). Todo con asercion sobre el resultado esperado:
-en main falla el `assert`, no el import.
+`relay request transition|show` vía `messaging.store`; sin TABLA. En main falla
+el `assert`, no el import.
 """
 import unittest
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[2]
 
-BORRADOS = ("worktree/transition.py",)
+BORRADOS = ("worktree/transition.py", "worktree/state_store.py")
 
 
 class PuenteRecibosTest(unittest.TestCase):
@@ -27,25 +23,18 @@ class PuenteRecibosTest(unittest.TestCase):
                        "crear_dir_estado", "mover_estado", "borrar_estado"):
             self.assertTrue(callable(getattr(puente, nombre, None)),
                             f"{nombre} falta en messaging.store")
-        self.assertFalse(hasattr(puente, "TABLA"), "TABLA sigue en store")
-        self.assertFalse(hasattr(puente, "transicionar"),
-                         "transicionar sigue en store")
 
     def test_store_proyecta_por_el_puente(self):
         fuente = (SCRIPTS / "messaging" / "store.py").read_text(encoding="utf-8")
         self.assertIn('llamar("request transition"', fuente)
+        self.assertIn('llamar("request show"', fuente)
 
     def test_estado_sin_escritor(self):
+        import messaging.store as puente
         import worktree.state as estado
-        self.assertFalse(hasattr(estado, "TABLA"), "TABLA sigue en state")
-        self.assertFalse(hasattr(estado, "transicionar"),
-                         "transicionar sigue en state")
-
-    def test_lector_sigue_vivo(self):
-        # [bloqueo] R2: los lectores no tienen camino en el puente (`request
-        # show` no existe), asi que `state_store.py` queda como lector.
-        self.assertTrue((SCRIPTS / "worktree" / "state_store.py").is_file(),
-                        "state_store.py falta: los lectores quedan sin modulo")
+        for modulo in (puente, estado):
+            for nombre in ("TABLA", "transicionar"):
+                self.assertFalse(hasattr(modulo, nombre), f"{nombre} sigue en {modulo.__name__}")
 
     def test_ningun_test_lee_un_borrado_como_dato(self):
         # G-2756: ningun test vivo puede leer como dato un archivo que este

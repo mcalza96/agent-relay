@@ -740,7 +740,7 @@ def _barrer(repo: str, root: str, *, ahora=None, tabla=None, leer=None, send=Non
     registros = pm_sessions.registry(root)
     # RECIBO-HUERFANO-SE-RETIRA: el retiro es del barrido, no de las lecturas
     # (`lanzables`, panel, `check`). Una sola vez por pasada, antes de evaluarlas.
-    from worktree import state_store as motor_recibos
+    from messaging import store as motor_recibos
     try:
         motor_recibos.retirar_huerfanos(root)
     except (Exception, SystemExit):
