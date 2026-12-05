@@ -16,6 +16,8 @@ import os
 import sys
 import tempfile
 import unittest
+import worktree_fixture  # noqa: E402  # RUST-52
+from integracion import integracion  # noqa: E402  # RUST-52
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import observe.observe_devs as observa_devs  # noqa: E402
@@ -95,6 +97,8 @@ class HuecoMedianocheTest(Base):
         self.assertEqual(filas[0].get("hasta"), AHORA.isoformat(timespec="seconds"))
         self.assertEqual(self.filas()[0]["tokens"]["cache"], DELTA)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_tokens_y_lineas_atribuyen_a_hoy_solo_la_parte_del_dia(self):
         self.sesiones()
         self.muestras(INI_29.timestamp(), TOTALES_INI)
@@ -115,6 +119,8 @@ class HuecoMedianocheTest(Base):
 class SinHuecoTest(Base):
     """Criterio 2: la cadencia normal y un hueco del mismo día no cambian."""
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_muestra_a_los_11_min_no_lleva_hueco_y_cuenta_entera(self):
         self.sesiones()
         self.muestras(AHORA.timestamp() - 11 * 60, TOTALES_INI)
@@ -125,6 +131,8 @@ class SinHuecoTest(Base):
         self.assertNotIn("hueco", filas[0])
         self.assertEqual(self.rol(self.foto())["hoy"]["tokens"], DELTA)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_hueco_dentro_del_mismo_dia_cuenta_el_delta_entero(self):
         self.sesiones()
         self.muestras(AHORA.timestamp() - 3 * 3600, TOTALES_INI)

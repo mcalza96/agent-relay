@@ -17,6 +17,8 @@ import os
 import sys
 import tempfile
 import unittest
+import worktree_fixture  # noqa: E402  # RUST-52
+from integracion import integracion  # noqa: E402  # RUST-52
 from pathlib import Path
 from unittest import mock
 
@@ -65,6 +67,8 @@ class CargaEnFondoTest(unittest.TestCase):
         foto = panel.Panel(self.gestion, ahora=AHORA).refresco()
         return panel._ahora(foto)[0]
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_fila_de_hace_cinco_horas_sale_como_historia_y_la_carga_es_la_real(self):
         self.escribe_fila_vieja(5 * 3600)
         texto = self.texto_ahora()
@@ -77,6 +81,8 @@ class CargaEnFondoTest(unittest.TestCase):
         self.assertEqual(fila["hora"], "14:56")
         self.assertFalse(fila["es_actual"])
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_sin_registro_la_carga_es_la_real(self):
         texto = self.texto_ahora()
         self.assertIn("carga 6,7", texto)                # medido al pintar

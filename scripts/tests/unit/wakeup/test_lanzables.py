@@ -12,6 +12,8 @@ import os
 import sys
 import tempfile
 import unittest
+import worktree_fixture  # noqa: E402  # RUST-52
+from integracion import integracion  # noqa: E402  # RUST-52
 from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -89,12 +91,16 @@ class LanzablesTest(unittest.TestCase):
 
     # --- candados SOLAPE-POR-LINEA (rojo antes del fix, verde después) ---
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_fila_in_progress_sin_linea_ni_pedido_no_frena(self):
         self.status_filas([self.fila("QQ-A"), self.fila("QQ-B", state="in progress")])
         for t in ("QQ-A", "QQ-B"):
             self.ticket(t, ["scripts/a.py"])
         self.assertIsNone(self.motivos()["QQ-A"])
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_linea_abierta_con_trabajo_sin_integrar_frena_aunque_fila_pending(self):
         self.status_filas([self.fila("QQ-A"), self.fila("QQ-B")])
         for t in ("QQ-A", "QQ-B"):
@@ -104,6 +110,8 @@ class LanzablesTest(unittest.TestCase):
         self.delivery("ped-b")  # entrega sin integrar, sin PR
         self.assertEqual(self.motivos()["QQ-A"], "espera a QQ-B en la línea l-b")
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_pr_sin_linea_abierta_ya_no_frena(self):
         self.status_filas([self.fila("QQ-9", state="closed"), self.fila("QQ-1")])
         self.ticket("QQ-9", ["scripts/x.py"])
@@ -112,6 +120,8 @@ class LanzablesTest(unittest.TestCase):
         self.delivery("ped-1", pr=77)
         self.assertIsNone(self.motivos()["QQ-1"])
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_linea_cerrada_no_frena(self):
         self.status_filas([self.fila("QQ-A"), self.fila("QQ-B")])
         for t in ("QQ-A", "QQ-B"):
@@ -119,12 +129,21 @@ class LanzablesTest(unittest.TestCase):
         self.linea("l-b")
         self.lanzamiento("ped-b", ticket="QQ-B", linea="l-b")
         self.delivery("ped-b", pr=77, integrada=True)
-        # El head ya está en main lo dice git, no un campo del registro.
-        with patch.object(inbox, "_linea_en_main", return_value="a" * 40):
-            self.assertIsNone(self.motivos()["QQ-A"])
+        # El head ya está en main lo dice git, no un campo del registro (RUST-52:
+        # el binario lo pregunta a un repo real; el parche de Python ya no llega).
+        repo = os.path.join(self.tmp.name, "repo")
+        os.makedirs(repo)
+        worktree_fixture.init_desde_plantilla(repo)  # origin/main = main local
+        self.addCleanup(worktree_fixture.cleanup, repo)
+        with open(os.path.join(self.root, ".lineas", "l-b.json"), "w", encoding="utf-8") as f:
+            # La rama de la línea apunta a main: su head ya está integrado.
+            json.dump({"linea": "l-b", "pm": "PM-a", "branch": "main", "project": repo}, f)
+        self.assertIsNone(self.motivos()["QQ-A"])
 
     # --- resto de razones: igual que antes, 1:1 ---
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_dependencia_abierta_bloquea_y_cierra_desbloquea(self):
         self.status_filas([self.fila("QQ-A"), self.fila("QQ-B", dep="depende: QQ-A")])
         self.ticket("QQ-A", ["scripts/a.py"])
@@ -139,6 +158,8 @@ class LanzablesTest(unittest.TestCase):
                            self.fila("QQ-B", dep="depende: QQ-A")])
         self.assertIsNone({r["ticket"]: r for r in inbox.lanzables(self.gestion)}["QQ-B"]["motivo"])
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_marcas_y_congelamiento_bloquean_con_su_motivo(self):
         self.status_filas([
             self.fila("QQ-1", state="pending (NO lanzar hasta OK dueño)"),
@@ -153,6 +174,8 @@ class LanzablesTest(unittest.TestCase):
         self.assertEqual(motivos["QQ-1"], "marca «NO lanzar»")
         self.assertIn("congela", motivos["QQ-2"])
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_sin_archivos_declarados_bloquea(self):
         self.status_filas([self.fila("QQ-1")])
         self.ticket("QQ-1", [])
