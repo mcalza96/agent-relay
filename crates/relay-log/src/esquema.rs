@@ -50,6 +50,15 @@ CREATE TABLE IF NOT EXISTS recibos(
   ts TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_eventos_pedido ON eventos(pedido);
+-- RUST-67: las consultas leen la proyeccion sin barrerla. Cada indice cubre
+-- una consulta (`EXPLAIN QUERY PLAN` en `tests/consultas.rs`): igualdad de
+-- sufijo mas expresion para no tocar mas de O(resultado) filas.
+CREATE INDEX IF NOT EXISTS idx_recibos_pr
+  ON recibos(sufijo, json_extract(datos, '$.pr'), json_extract(datos, '$.status'));
+CREATE INDEX IF NOT EXISTS idx_recibos_estado
+  ON recibos(sufijo, json_extract(datos, '$.status'));
+CREATE INDEX IF NOT EXISTS idx_recibos_linea
+  ON recibos(sufijo, json_extract(datos, '$.linea'), json_extract(datos, '$.status'));
 ";
 
 /// `<raiz de inbox>/.relay/eventos.db`.

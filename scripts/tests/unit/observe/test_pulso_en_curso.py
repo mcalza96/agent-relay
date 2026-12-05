@@ -12,6 +12,8 @@ import os
 import sys
 import tempfile
 import unittest
+import worktree_fixture  # noqa: E402  # RUST-52
+from integracion import integracion  # noqa: E402  # RUST-52
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import observe.style as estilo       # noqa: E402
@@ -141,6 +143,8 @@ class EtapasTest(Base):
         self.buzon("PM-tests", [(20, "unread"), (1, "leido")])
         self.buzon("PM-calidad", [(45, "leido")])
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_una_fila_por_etapa_en_orden_de_urgencia(self):
         self._todas()
         filas = self.foto()["ahora"]["en_curso"]
@@ -157,6 +161,8 @@ class EtapasTest(Base):
             self.assertEqual(set(f), {"ticket", "pr", "pm", "etapa",
                                       "minutos", "nota"})
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_pr_con_ultimo_registro_en_error_es_devuelta_con_detalle(self):
         self.log([{"id": "p-1", "ts": self.iso(200), "pm": "tests",
                    "ticket": "PR-424"}])
@@ -174,6 +180,8 @@ class EtapasTest(Base):
         self.assertEqual(filas[0]["pr"], 424)
         self.assertEqual(filas[0]["minutos"], 85.0)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_dos_fotos_sin_cambios_abren_cero_archivos(self):
         self.log([{"id": "p-1", "ts": self.iso(5), "pm": "tests", "ticket": "T"}])
         self.entrega("p-1")
@@ -187,6 +195,8 @@ class EtapasTest(Base):
         estado.refresco(AHORA + datetime.timedelta(seconds=1))
         self.assertEqual(len(abrir.rutas), antes, abrir.rutas[antes:])
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_pedido_sin_sello_dice_guion_en_hace(self):
         self.log([{"id": "p-1", "pm": "tests", "ticket": "SIN-SELLO"}])
         self.entrega("p-1")
@@ -199,6 +209,8 @@ class EtapasTest(Base):
 
 
 class VistaTest(Base):
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_marcas_sin_umbral_nuevo(self):
         self.log([
             {"id": "p-1", "ts": self.iso(10), "pm": "tests", "ticket": "DEVUELTA"},
@@ -227,6 +239,8 @@ class VistaTest(Base):
         self.assertNotIn("✖", revision)
         self.assertNotIn("▲", revision)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_en_curso_sustituye_a_atascos_con_filas_marcadas(self):
         self.buzon("PM-tests", [(20, "unread"), (1, "leido")])
         filas = self.foto()["ahora"]["en_curso"]
@@ -236,6 +250,8 @@ class VistaTest(Base):
         self.assertNotIn("sin atascos", texto)
         self.assertIn("PM-tests", texto)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_ocioso_se_muestra_como_hecho_sin_semáforo(self):
         self.escribir("gate-cola", [
             {"id": "G-1", "tipo": "entrega", "ticket": "COLA",
@@ -246,6 +262,8 @@ class VistaTest(Base):
         self.assertNotIn("✖", linea)
         self.assertNotIn("▲", linea)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_ninguna_linea_pasa_del_ancho_con_en_curso(self):
         self.buzon("PM-tests", [(20, "unread"), (1, "leido")])
         for ancho in (60, 80, 120):
@@ -253,6 +271,8 @@ class VistaTest(Base):
             self.assertTrue(all(estilo.ancho_visible(x) <= ancho
                                 for x in texto.splitlines()), ancho)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_json_nuevo_campo_bajo_esquema_1(self):
         self.buzon("PM-tests", [(20, "unread"), (1, "leido")])
         salida = io.StringIO()

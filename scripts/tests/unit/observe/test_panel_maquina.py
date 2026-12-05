@@ -16,6 +16,8 @@ import shutil
 import sys
 import tempfile
 import unittest
+import worktree_fixture  # noqa: E402  # RUST-52
+from integracion import integracion  # noqa: E402  # RUST-52
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import observe.panel as panel       # noqa: E402
@@ -106,6 +108,8 @@ class BaseMaquina(Base):
 
 
 class MaquinaTest(BaseMaquina):
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_dos_gestiones_muestran_los_proyectos_y_la_memoria_mas_nueva(self):
         """Rojo sin el fix: hoy `relay panel` exige una gestión."""
         self.fixtures()
@@ -124,6 +128,8 @@ class MaquinaTest(BaseMaquina):
         self.assertIn("atascos", texto)
         self.assertIn("PRs en espera", texto)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_prs_en_espera_cuenta_recibos_delivered_con_pr(self):
         """Rojo con la vieja aproximación (`entregas − merges`): sin gates,
         daba 0/CIEGO aunque hubiera PRs registradas sin integrar."""
@@ -142,6 +148,8 @@ class MaquinaTest(BaseMaquina):
         foto = panel.PanelMaquina(casa=self.casa, ahora=AHORA).refresco()
         self.assertEqual(foto["proyectos"][0]["prs_espera"], 2)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_maquina_sale_del_medidor_aunque_el_registro_este_vencido(self):
         """Rojo sin el fix: con la última fila de carga de hace 60 min, MAQUINA
         decía CIEGO aunque el panel pudiera medir la máquina (dueño 2026-11-26)."""
@@ -159,6 +167,8 @@ class MaquinaTest(BaseMaquina):
         self.assertIn("motor 95% 200 MB", texto)
         self.assertIn("sobre 8 CPU", texto)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_carga_sin_productor_dice_ciego(self):
         self.dos()  # dos gestiones vacías y un medidor que no logra medir
         medir = panel.carga.maquina
@@ -173,6 +183,8 @@ class MaquinaTest(BaseMaquina):
         estado = panel.PanelMaquina(casa=self.casa, ahora=AHORA)
         self.assertFalse(estado.refresco()["maquina"]["cubierto"])
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_campo_sin_muestreo_dice_ciego_y_no_inventa_cero(self):
         self.fixtures()
         self.una()
@@ -183,6 +195,8 @@ class MaquinaTest(BaseMaquina):
         self.assertIn("top CIEGO:carga", texto)
         self.assertNotIn("mem libre 0", texto)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_json_una_linea_por_refresco_con_esquema_y_costo(self):
         self.fixtures()
         self.dos()
@@ -201,6 +215,8 @@ class MaquinaTest(BaseMaquina):
             self.assertIn("cpu_ms", foto["costo"])
             self.assertIn("bytes", foto["costo"])
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_sin_tty_no_emite_escapes_y_render_es_puro(self):
         self.fixtures()
         self.dos()
@@ -216,6 +232,8 @@ class MaquinaTest(BaseMaquina):
 
 
 class SinCambiosTest(BaseMaquina):
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_una_gestion_el_texto_no_cambia(self):
         self.fixtures()
         self.una()
@@ -224,6 +242,8 @@ class SinCambiosTest(BaseMaquina):
         sin_cpu = re.sub(r"[\d,]+(?:\.\d+)? ms CPU", "— ms CPU", texto).rstrip()
         self.assertEqual(sin_cpu, UNA_GESTION)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_refresco_de_maquina_no_cuesta_el_doble_que_un_proyecto(self):
         """Conteo determinista de lecturas, no milisegundos de CPU.
 
@@ -253,6 +273,8 @@ class SinCambiosTest(BaseMaquina):
                         f"dos gestiones {abrir_dos.aperturas} aperturas vs "
                         f"proyecto {abrir_proyecto.aperturas} aperturas")
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_diez_refrescos_dejan_el_arbol_byte_a_byte(self):
         self.fixtures()
         self.dos()
@@ -277,6 +299,8 @@ class SinCambiosTest(BaseMaquina):
 
 
 class PulsoTest(BaseMaquina):
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_ultima_carga_expone_la_fila_completa(self):
         self.fixtures()
         self.fila_carga(self.gestion, 3, 100.0)
@@ -298,6 +322,8 @@ class PulsoTest(BaseMaquina):
         self.assertEqual(fila["devs"], 2)
         self.assertEqual(fila["suites"], 1)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_sin_carga_dice_ciego(self):
         estado = pulso.Pulso(self.gestion, ahora=AHORA)
         estado.foto()

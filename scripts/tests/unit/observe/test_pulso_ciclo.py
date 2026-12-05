@@ -12,6 +12,8 @@ import os
 import sys
 import tempfile
 import unittest
+import worktree_fixture  # noqa: E402  # RUST-52
+from integracion import integracion  # noqa: E402  # RUST-52
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import observe.style as estilo       # noqa: E402
@@ -83,6 +85,8 @@ class CicloTest(Base):
              "resultado": "ok", "pr": pr, "ticket": ticket}
             for pr, ticket, _, _, _, merge in datos])
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_cada_p50_es_el_valor_exacto(self):
         self.ciclo_conocido()
         hoy = self.foto()["ciclo"]["hoy"]
@@ -94,6 +98,8 @@ class CicloTest(Base):
         self.assertEqual(set(hoy), {"n", "lanzar_entrega", "entrega_aprobada",
                                     "aprobada_main", "total"})
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_merge_sin_aprobacion_baja_el_n_y_no_entra_como_cero(self):
         self.ciclo_conocido(con_aprobacion=False)
         hoy = self.foto()["ciclo"]["hoy"]
@@ -103,6 +109,8 @@ class CicloTest(Base):
             self.assertGreater(hoy[tramo]["p50"], 0)
         self.assertEqual(hoy["total"], {"p50": 4500, "n": 3})
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_merges_por_hora_y_ventanas_sin_1h(self):
         self.ciclo_conocido()
         ciclo = self.foto()["ciclo"]
@@ -113,6 +121,8 @@ class CicloTest(Base):
         self.assertEqual(sum(por_hora), 3)
         self.assertEqual(por_hora[9], 3)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_sin_merges_el_p50_es_guion_y_el_n_cero(self):
         ciclo = self.foto()["ciclo"]
         self.assertEqual(ciclo["hoy"]["n"], 0)
@@ -127,6 +137,8 @@ class AyerTest(Base):
         super().setUp()
         self.ahora = AHORA_10
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_ayer_cuenta_solo_hasta_las_10_de_ayer(self):
         # 09:00 de ayer = 1500 min atrás; 11:00 de ayer = 1380 min atrás.
         self.escribir("gates", [
@@ -162,6 +174,8 @@ class AyerTest(Base):
 class VistaTest(Base):
     """Los campos nuevos van en el JSON de la vista; `pulso.foto()` no cambia."""
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_json_nuevos_campos_bajo_esquema_1(self):
         self.escribir("gates", [
             {"inicio": self.iso(1500), "etapa": "mergear-total",
@@ -178,12 +192,16 @@ class VistaTest(Base):
         self.assertEqual(set(foto["ayer_a_esta_hora"]),
                          {"desde", "hasta", "merges", "entregas", "rojos", "espera"})
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_pulso_foto_conserva_su_esquema(self):
         base = pulso.foto(self.gestion, ahora=AHORA)
         self.assertNotIn("ciclo", base)
         self.assertNotIn("ayer_a_esta_hora", base)
         self.assertEqual(set(base), {"esquema", "t", "ventanas", "ahora", "cobertura"})
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_columna_ayer_sin_1h_y_gate_conserva_1h(self):
         self.log([{"id": "p-1", "ts": self.iso(480), "pm": "tests",
                    "ticket": "CICLO-11"}])

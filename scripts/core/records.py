@@ -21,7 +21,7 @@ import core.thresholds as umbrales
 from pathlib import Path
 from typing import NamedTuple
 
-from core.paths import QUEUE_DIRNAME
+from core.paths import QUEUE_DIRNAME, eventos_db as _ruta_eventos_db
 
 # CORTE-CAPAS-BOARD R8: la ventana de duraciones y los congelamientos viven en
 # core.lecturas (capa 0). Se reexportan con el mismo nombre: una sola definición,
@@ -204,7 +204,14 @@ def sesiones(root: str) -> dict:
 
 
 def pedidos_de_pr(root: str, pr: int) -> list:
-    """Ids de las entregas `delivered` que registran la PR `pr` (capa 0)."""
+    """Ids de las entregas `delivered` de la PR `pr`: SQL de `relay log` (RUST-67); sin base, los archivos."""
+    try:
+        from core import rust_puente as _puente  # perezoso: el puente es cliente, no capa 0
+        if os.path.isfile(_ruta_eventos_db(root)):
+            return list(_puente.llamar("log", {"op": "consultas.pedidos_de_pr",
+                                               "inbox": root, "pr": pr})["ids"])
+    except Exception:
+        pass
     return [d.get("id") for _, d, _ in recibos(root)
             if d.get("pr") == pr and d.get("status") == "delivered"]
 

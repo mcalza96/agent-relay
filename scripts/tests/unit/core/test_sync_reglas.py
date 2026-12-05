@@ -7,10 +7,9 @@ emitidos por los dos JS con parseo estático (nunca ejecuta JS: solo `re` y
 un escáner de paréntesis propio) y falla si difieren del catálogo en
 cualquier dirección.
 """
-import os
-import re
-import sys
-import unittest
+import os, re, sys, unittest
+
+CANDADO_GLOBAL = True  # main went red twice on 12-05: a guard rule merged without its catalog entry
 
 HERE = os.path.dirname(__file__)
 import core.signatures as firmas

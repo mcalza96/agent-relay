@@ -73,7 +73,7 @@ def main(argv: list[str] | None = None) -> int:
             parser.add_argument("--commit" if action == "entregar" else "--integrado", required=action == "entregar")
             if action == "entregar":
                 parser.add_argument("--regate", metavar="MOTIVO", default=None,
-                                    help="fuerza correr la suite aunque haya rojo cacheado; el motivo queda en la fila")
+                                    help="fuerza correr la suite aunque haya rojo cacheado; el motivo queda en la fila"); parser.add_argument("--revisar", action="store_true", help="every delivery rule at once; no gate, no receipt")
             if action == "cerrar":
                 parser.add_argument("--sincronizar", action="store_true")
                 parser.add_argument("--sin-merge", action="store_true",
@@ -177,7 +177,7 @@ def main(argv: list[str] | None = None) -> int:
     each = lambda fn: [fn(d["id"]) for d in _lineas.line_requests(args.root, args.linea) if d.get("linea_integrada")]
     try:
         if args.action == "entregar":
-            result = _entrega.deliver(args.root, args.pedido, args.commit, os.getcwd(), regate=args.regate)
+            result = _entrega.deliver(args.root, args.pedido, args.commit, os.getcwd(), regate=args.regate, revisar=args.revisar)
         elif args.action == "aprobar":
             result = _aprobaciones.aprobar(args.root, args.pr, args.sha, args.nota,
                                                  args.candados_ok, sin_preview=args.sin_preview)

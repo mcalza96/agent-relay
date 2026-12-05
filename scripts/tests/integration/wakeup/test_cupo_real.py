@@ -41,6 +41,8 @@ def _raiz(release=True):
     return os.path.normpath(os.path.join(SCRIPTS, "..")) if release else SCRIPTS
 
 
+@integracion
+@lento('lanzables va al binario real (el gather no tiene doble unitario)')
 class CupoRealTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

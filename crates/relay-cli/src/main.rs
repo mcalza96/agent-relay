@@ -23,6 +23,8 @@ mod gate_cola;
 mod gate_cola_git;
 #[path = "cmd/inbox.rs"]
 mod inbox;
+#[path = "cmd/lanzables.rs"]
+mod lanzables;
 #[path = "cmd/log.rs"]
 mod log;
 #[path = "cmd/motor.rs"]
@@ -33,6 +35,8 @@ mod notice;
 mod payload;
 #[path = "cmd/request.rs"]
 mod request;
+#[path = "cmd/request_register.rs"]
+mod request_register;
 #[path = "cmd/rules.rs"]
 mod rules;
 #[path = "cmd/verify.rs"]
@@ -116,6 +120,21 @@ fn cli() -> Command {
     toplevel = toplevel.subcommand(
         Command::new("motor")
             .about("deadline daemon (native, RUST-50): [run] tick | instalar --seco")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // RUST-52: `lanzables` is the native launch query (gather + evaluate);
+    // `lanzar` stays routed to Python until RUST-53A owns the tick loop.
+    toplevel = toplevel.subcommand(
+        Command::new("lanzables")
+            .about("launchables (native, RUST-52): --json [--gestion DIR]")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -216,6 +235,10 @@ fn main() {
         // RUST-20: `request transition|show` is native.
         "request" => {
             let args = remaining(&matches, subcommand);
+            // RUST-62: `register-pr --payload-json` is bridge mode already here.
+            if args.first().is_some_and(|a| a == "register-pr") {
+                std::process::exit(request_register::ejecutar(&args[1..]));
+            }
             // RUST-22: `--payload-json` enables bridge mode (same signature).
             // RUST-25B: `show` reads through the same bridge (`request show`).
             if args.iter().any(|a| a == "--payload-json") {
@@ -226,9 +249,10 @@ fn main() {
             }
             match args.first().map(String::as_str) {
                 Some("transition") => std::process::exit(request::transition(&args[1..])),
+                Some("register-pr") => std::process::exit(request_register::ejecutar(&args[1..])),
                 Some("show") => std::process::exit(request::show(&args[1..])),
                 _ => {
-                    eprintln!("usage: relay request <transition|show> ...");
+                    eprintln!("usage: relay request <transition|register-pr|show> ...");
                     std::process::exit(2);
                 }
             }
@@ -273,6 +297,12 @@ fn main() {
         "avisos" => {
             let args = remaining(&matches, subcommand);
             std::process::exit(avisos::run(&args));
+        }
+        // RUST-52: `lanzables --json` is native; `--payload-json` serves
+        // the Python bridges. `lanzar` stays routed to Python (RUST-53A).
+        "lanzables" => {
+            let args = remaining(&matches, subcommand);
+            std::process::exit(lanzables::run(&args));
         }
         // RUST-50: `motor` is native (daemon, tick, install preview).
         // The Python background keeps running until RUST-53A retires it;

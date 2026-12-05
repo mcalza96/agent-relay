@@ -19,6 +19,8 @@ import observe.panel as panel        # noqa: E402
 import worktree.pr_watch as pr_watch     # noqa: E402
 import observe.pulse as pulso        # noqa: E402
 import core.records as registros    # noqa: E402
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402  # RUST-52: launchable readers go to the binary
 
 AHORA = datetime.datetime(2026, 11, 30, 16, 0, 0,
                           tzinfo=datetime.timezone(datetime.timedelta(hours=-3)))
@@ -82,6 +84,8 @@ class Base(unittest.TestCase):
         return estado.lineas()["hoy"]
 
 
+@integracion
+@lento("real `relay lanzables` binary: launchable readers have no unit double")
 class CostoTest(Base):
     def test_un_refresco_no_evalua_lanzables(self):
         with mock.patch.object(lanzables, "lanzables", return_value=[]) as evaluar:
@@ -98,6 +102,8 @@ class CostoTest(Base):
         self.assertEqual(con_gh.call_count, 0, con_gh.call_args_list)
 
 
+@integracion
+@lento("real `relay lanzables` binary: launchable readers have no unit double")
 class DatosTest(Base):
     def test_desp_es_el_sello_mas_reciente_del_buzon(self):
         filas = {f["pm"]: f for f in self.lineas()}
@@ -115,6 +121,8 @@ class DatosTest(Base):
         self.assertNotIn("T-PEND", texto, texto)
 
 
+@integracion
+@lento("real `relay lanzables` binary: launchable readers have no unit double")
 class VistaTest(Base):
     def _foto(self):
         return self.refresco()

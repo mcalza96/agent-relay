@@ -30,6 +30,8 @@ import worktree.pr_watch as pr_watch  # noqa: E402
 import board.status as status  # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402  # RUST-52: launchable readers go to the binary
 
 NOMBRES = ("ENCOLADO", "BLOQUEADO", "LANZADO", "ENGATE", "ENTREGADO", "INTEGRADO",
            "REGISTRADO", "FIRMADO", "MERGEADO", "CERRADO", "SINENTREGA",
@@ -173,6 +175,8 @@ def _cuerpo(ruta, nombre):
                  and n.name == nombre), None)
 
 
+@integracion
+@lento("real `relay lanzables` binary: launchable readers have no unit double")
 class MotorLectorUnicoTest(unittest.TestCase):
     def setUp(self):
         self.g = construir(self)

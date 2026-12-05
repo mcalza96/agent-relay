@@ -17,6 +17,8 @@ import os
 import sys
 import tempfile
 import unittest
+import worktree_fixture  # noqa: E402  # RUST-52
+from integracion import integracion  # noqa: E402  # RUST-52
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import observe.panel as panel       # noqa: E402
@@ -86,6 +88,8 @@ class CostoTest(Base):
         self.assertIsNone(vacio["cache"])
         self.assertIsNone(vacio["salida"])
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_tarifas_rojo_sin_fix_0381_y_26(self):
         """Rojo sin el fix: no existía `costo_usd` bajo `roles`."""
         self.config(TARIFAS)
@@ -99,6 +103,8 @@ class CostoTest(Base):
         self.assertEqual(filas[("dev", "hy4-flash-free")]["hoy"]["costo_usd"], 0.381)
         self.assertEqual(filas[("po", "claude-opus-5-5")]["hoy"]["costo_usd"], 26)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_sin_tarifa_o_sin_modelo_es_none_y_ciego(self):
         self.eventos([
             self.fila("pm", "modelo-sin-tarifa", "PM-x"),
@@ -112,6 +118,8 @@ class CostoTest(Base):
         self.assertIn("CIEGO", texto)
         self.assertNotIn("$0", texto)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_grupo_con_fila_ciego_suma_ciego(self):
         self.config(TARIFAS)
         self.eventos([
@@ -127,6 +135,8 @@ class CostoTest(Base):
         self.assertIn("CIEGO", fila_pm)
         self.assertNotIn("$0", fila_pm)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_json_nuevo_campo_bajo_esquema_1(self):
         self.config(TARIFAS)
         self.eventos([self.fila("dev", "hy4-flash-free", None)])

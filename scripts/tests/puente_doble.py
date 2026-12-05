@@ -19,11 +19,12 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 import unicodedata
 
 
 SUBCOMANDOS = frozenset({"request transition", "request show", "inbox send", "inbox ack", "notice", "gate_cola",
-                         "motor", "rules"})
+                         "motor", "rules", "request register-pr", "lanzables"})
 
 
 def proyectar(subcomando: str, carga: dict, binario) -> dict:
@@ -37,6 +38,8 @@ def proyectar(subcomando: str, carga: dict, binario) -> dict:
         raise RuntimeError(f"{subcomando} has no unit double: mark the test @integracion")
     if subcomando == "notice":
         return _notice(carga)
+    if subcomando == "lanzables":
+        return _lanzables(carga)
     if binario is None:
         raise RuntimeError("sin binario relay: corre `cargo build --release` (RUST-00)")
     if subcomando == "motor":
@@ -51,6 +54,8 @@ def proyectar(subcomando: str, carga: dict, binario) -> dict:
         return _mostrar(carga)
     if subcomando == "rules":
         return _rules(carga)
+    if subcomando == "request register-pr":
+        return _register_pr(carga)
     datos = dict(carga.get("datos") or {})
     ruta = datos.get("_ruta")
     if not ruta:
@@ -1568,3 +1573,501 @@ def _rules(carga: dict) -> dict:
                              "y el motivo queda en el recibo"}
         return {"veredicto": "con_motivo", "motivo": motivo}
     raise RuntimeError(f"rules op without unit double: {op} (mark the test @integracion)")
+
+
+# RUST-62 (PUENTE-DOBLE-REGISTER-PR): projection of the `relay request
+# register-pr` ops the live Python bridges call in unit tests. Mirrors the
+# ported decision core op by op (same wire names, same pure answers); the real
+# binary stays the source of truth (behavioral parity in
+# `crates/relay-request/tests/register_pr.rs`). Anything that gathers (git,
+# gh, receipts, launch log, line state) lives in the Python bridges, never
+# here: this only decides over the given payload.
+_FINAL_PR = frozenset({"descartado", "superseded", "dropped", "closed"})
+_SIN_ENTREGA_PR = frozenset({"descartado", "superseded", "dropped"})
+_ILEGIBLE_PR = "<ilegible>"
+_MOTIVO_SHA_REVISADO = "el SHA revisado no corresponde al head real del PR"
+_REGLA_REINTENTABLE = "registrar"
+
+
+def _ticket_lite(recibo: dict, por_id: dict):
+    if recibo.get("ticket"):
+        return recibo["ticket"]
+    return por_id.get(recibo.get("id"))
+
+
+def _rama_de_recibos(recibos: list, por_id: dict, ticket):
+    for datos in recibos or []:
+        if _ticket_lite(datos, por_id) != ticket or datos.get("estado") in _FINAL_PR:
+            continue
+        pr = datos.get("pr") or datos.get("pr_abierta")
+        rama = (datos.get("pr_rama") or datos.get("pr_abierta_rama")
+                or datos.get("rama"))
+        if pr and rama:
+            return rama, pr
+    return None
+
+
+def _ajenas_de(carga: dict) -> list:
+    lanzamientos = {e["id"]: e for e in (carga.get("lanzamientos") or [])
+                    if e.get("id")}
+    por_id = {pid: e["ticket"] for pid, e in lanzamientos.items()
+              if e.get("ticket")}
+    pid = carga.get("pid")
+    por_recibo = {d.get("id"): d for d in (carga.get("recibos") or [])
+                  if d.get("id")}
+    propios = por_recibo.get(pid, {})
+    ticket = propios.get("ticket") or por_id.get(pid) or pid
+    propia_rama = lanzamientos.get(pid, {}).get("rama") or propios.get("rama")
+    malos = set(carga.get("ilegibles") or [])
+    por_rama = {}
+    for otro, e in lanzamientos.items():
+        rama = e.get("rama")
+        if otro == pid or not rama:
+            continue
+        et = e.get("ticket")
+        if et == ticket or (et or por_id.get(otro)) == ticket:
+            estado = por_recibo.get(otro, {}).get("estado")
+            por_rama[rama] = (otro, _ILEGIBLE_PR if otro in malos else estado)
+    for otro, d in por_recibo.items():
+        rama = d.get("rama")
+        if (otro != pid and otro not in lanzamientos and rama
+                and d.get("ticket") == ticket):
+            por_rama[rama] = (otro, d.get("estado"))
+    encontradas = []
+    for pr in (carga.get("pulls") or []):
+        rama, cabeza = pr.get("rama"), pr.get("cabeza")
+        if propia_rama and rama == propia_rama:  # la propia PR nunca es ajena
+            continue
+        pedido, estado = por_rama.get(rama, (None, None))
+        if pedido is None and cabeza != carga.get("sha"):
+            continue
+        encontradas.append({"numero": pr["numero"], "rama": rama,
+                            "pedido": pedido, "estado": estado})
+    return encontradas
+
+
+def _exigir_pr(carga: dict) -> dict:
+    ticket, sha, propia = carga.get("ticket"), carga.get("sha"), carga.get("propia")
+    cierres = []
+    for a in (carga.get("ajenas") or []):
+        pr, pedido, estado = a["numero"], a.get("pedido"), a.get("estado")
+        if propia is not None and pr == propia:
+            continue
+        if estado == _ILEGIBLE_PR:
+            return {"error":
+                    f"no se pudo leer el estado del pedido {pedido} del ticket {ticket}; "
+                    "no se cierra ni se abre otra PR"}
+        if pedido is not None and estado in _SIN_ENTREGA_PR:
+            cierres.append({"pr": pr, "pedido": pedido})
+            continue
+        if pedido is not None:
+            return {"error":
+                    f"el ticket {ticket} ya tiene la PR #{pr} abierta por el pedido {pedido}, "
+                    "que sigue vivo; descarta uno de los dos pedidos; no se abre otra PR"}
+        return {"error":
+                f"la PR #{pr} ya tiene la cabeza {sha}; ciérrala o registra esa; "
+                "no se abre otra PR"}
+    return {"cierres": cierres}
+
+
+def _motivo_espera_pr(carga: dict) -> dict:
+    if carga.get("estado") != "delivered" or carga.get("pr"):
+        return {"ninguno": True}
+    linea = carga.get("linea")
+    if not linea:
+        return {"ninguno": True}  # PR por pedido: `aplica` siempre da verdadero
+    pendientes = int(carga.get("pendientes_sin_este") or 0)
+    if pendientes:
+        n = pendientes
+        return {"motivo": f"línea {linea} con {n} pedido{'s' if n > 1 else ''} sin integrar",
+                "pm": False}
+    if carga.get("linea_pr") is not None and not carga.get("linea_corrige"):
+        return {"ninguno": True}  # la línea está congelada por su PR
+    if not carga.get("linea_existe"):
+        return {"motivo": f"pedido huérfano: línea {linea} sin registro", "pm": True}
+    if carga.get("linea_estado") in ("closed", "discarded"):
+        return {"motivo": f"línea {linea} cerrada sin PR", "pm": True}
+    if not carga.get("integrada"):
+        return {"motivo": f"pedido {carga.get('pid')} sin integrar en la línea {linea}",
+                "pm": False}
+    return {"ninguno": True}
+
+
+def _register_pr(carga: dict) -> dict:
+    op = (carga or {}).get("op", "")
+    if op == "es_reintentable":
+        regla, motivo = carga.get("regla"), carga.get("motivo")
+        return {"reintentable": bool(regla == _REGLA_REINTENTABLE
+                                    and isinstance(motivo, str)
+                                    and motivo.startswith(_MOTIVO_SHA_REVISADO))}
+    if op == "ticket_de":
+        if carga.get("recibo_ticket"):
+            return {"ticket": carga["recibo_ticket"]}
+        return {"ticket": (carga.get("por_id") or {}).get(carga.get("pid"))}
+    if op == "rama_de_pr":
+        hallada = _rama_de_recibos(carga.get("recibos"), carga.get("por_id") or {},
+                                   carga.get("ticket"))
+        if hallada is None:
+            return {"ninguna": True}
+        rama, pr = hallada
+        return {"rama": rama, "pr": pr}
+    if op == "reusar_rama":
+        if carga.get("linea") or not carga.get("retry"):
+            return {"ninguno": True}
+        hallada = _rama_de_recibos(carga.get("recibos"), carga.get("por_id") or {},
+                                   carga.get("ticket"))
+        if hallada is None:
+            return {"ninguno": True}
+        rama, pr = hallada
+        return {"rama_pr": rama, "branch": rama, "pr_retry": pr}
+    if op == "ajenas":
+        return {"ajenas": _ajenas_de(carga)}
+    if op == "exigir":
+        return _exigir_pr(carga)
+    if op == "motivo_espera":
+        return _motivo_espera_pr(carga)
+    raise RuntimeError(f"register-pr op without unit double: {op} (mark the test @integracion)")
+
+
+# RUST-52 (PUENTE-DOBLE-LANZABLES): projection of the `relay lanzables`
+# bridge ops. Pure file reads answer here with the same rules as the binary
+# (no subprocess, no git): deps, headers, prompts, sessions, lanes, demand.
+# The gathers that touch git (`plan.lanzables`, `plan.sin_cupo`,
+# `plan.oportunidades`, `plan.entregas_abiertas`, `plan.diff_linea`,
+# `plan.diff_pedido`) have no unit double: evaluating rows end to end runs
+# the real binary under `@integracion`. `cola.pedido_abierto` decides purely
+# over the payload rows with the same open sets as `cola_lanzar`
+# (fail-closed like the binary on unknown ops). Anything that resolves
+# states or clocks lives in the callers, never here.
+_ABIERTOS = frozenset({"lanzado", "en_gate", "encolado", "bloqueado"})
+_CON_RECIBO = frozenset({"entregado", "integrado", "registrado", "firmado",
+                         "mergeado", "cerrado", "descartado", "superseded",
+                         "excepcion"})
+_TERMINALES = frozenset({"cerrado", "sin_entrega", "descartado", "superseded"})
+_LEGADO = frozenset({"vivo", "desconocido"})
+
+_DEP_RE = re.compile(r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\b")
+_DEP_CAMPO_RE = re.compile(r"\bdepende\s*:\s*(.+)", re.IGNORECASE)
+_LINEA_DECLARADA_RE = re.compile(r"\*\*Línea:\*\*\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
+_TO_RE = re.compile(r"^TO:[ \t]+\S", re.IGNORECASE)
+_PROMPT_DEV_RE = re.compile(r"^##\s+Prompt\s+dev\s*$", re.IGNORECASE)
+
+
+def _abierto(estado: str, retry: bool) -> bool:
+    """Whether a request in `estado` still blocks its ticket (fail-closed)."""
+    if estado in _TERMINALES:
+        return False
+    return (estado in _ABIERTOS or estado in _LEGADO
+            or (not retry and estado in _CON_RECIBO))
+
+
+def _pedido_abierto(cola: list, registros: list, ticket: str, retry: bool):
+    """Id of the first open request for `ticket`, queue files first."""
+    for entrada in list(cola) + list(registros):
+        if not isinstance(entrada, dict):
+            continue
+        if entrada.get("ticket") == ticket and _abierto(entrada.get("estado") or "", retry):
+            return entrada.get("id")
+    return None
+
+
+def _lanzables(carga: dict) -> dict:
+    """Pure projection of the `relay lanzables` ops (same answers as the binary)."""
+    op = (carga or {}).get("op", "")
+    if op == "plan.entregas_abiertas":
+        return {"abiertas": _doble_entregas_abiertas(str(carga.get("root") or ""))}
+    if op in ("plan.lanzables", "plan.sin_cupo", "plan.oportunidades",
+              "plan.diff_linea", "plan.diff_pedido"):
+        raise RuntimeError(f"lanzables op {op!r} has no unit double: mark the test @integracion")
+    if op == "plan.deps_fila":
+        return {"deps": _doble_deps(list(carga.get("celdas") or []),
+                                    str(carga.get("ticket") or ""))}
+    if op == "plan.dependencias":
+        return {"abiertas": _doble_dependencias(str(carga.get("gestion") or ""),
+                                               str(carga.get("ticket") or ""))}
+    if op in ("plan.datos_ticket", "plan.archivos", "plan.linea"):
+        encontrado, archivos, linea = _doble_datos(str(carga.get("gestion") or ""),
+                                                   str(carga.get("ticket") or ""),
+                                                   carga.get("casa"))
+        if op == "plan.datos_ticket":
+            return {"encontrado": encontrado, "archivos": sorted(archivos), "linea": linea}
+        if op == "plan.archivos":
+            return {"encontrado": encontrado, "archivos": sorted(archivos)}
+        return {"linea": linea}
+    if op == "plan.ruta_relativa":
+        return {"ruta": _doble_relativa(str(carga.get("gestion") or ""),
+                                        str(carga.get("ruta") or ""),
+                                        carga.get("repo"), carga.get("casa"))}
+    if op == "plan.prompt_dev":
+        return {"prompt": _doble_prompt(str(carga.get("gestion") or ""),
+                                        str(carga.get("ticket") or ""))}
+    if op == "plan.sesion_pm":
+        return {"exigir": _doble_sesion(str(carga.get("root") or ""),
+                                        str(carga.get("pm") or ""))}
+    if op == "plan.pm_de_lane":
+        return {"pm": _doble_lane(str(carga.get("lane") or ""),
+                                  [str(p) for p in (carga.get("pms") or [])])}
+    if op == "plan.demanda":
+        return {"demanda": _doble_demanda(carga)}
+    if op == "cola.pedido_abierto":
+        cola = [e for e in (carga.get("cola") or []) if isinstance(e, dict)]
+        registros = [e for e in (carga.get("registros") or []) if isinstance(e, dict)]
+        ticket = carga.get("ticket") or ""
+        ticket = ticket if isinstance(ticket, str) else ""
+        return {"id": _pedido_abierto(cola, registros, ticket, bool(carga.get("retry")))}
+    raise RuntimeError(f"lanzables: op desconocida ({op})")
+
+
+def _doble_sin_campos(texto: str) -> str:
+    """`depende:` reads deps only: `espera:`/`al-cumplirse:` never leak in."""
+    partes = []
+    for segmento in texto.split(";"):
+        t = segmento.strip()
+        bajo = t.lower()
+        es_campo = False
+        for nombre in ("espera", "al-cumplirse"):
+            if bajo.startswith(nombre):
+                resto = t[len(nombre):].strip()
+                if resto.startswith(":"):
+                    es_campo = True
+        if not es_campo:
+            partes.append(segmento)
+    return ";".join(partes)
+
+
+def _doble_deps(celdas: list, ticket: str) -> list[str]:
+    """Raw deps of one row (same rules as `_deps_fila`, no subprocess)."""
+    texto = _doble_sin_campos(str(celdas[2]) if len(celdas) > 2 else "")
+    m = _DEP_CAMPO_RE.search(texto)
+    if m:
+        deps = []
+        for parte in re.split(r"[,;]", m.group(1)):
+            tok = re.match(r"\s*([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*)\b", parte)
+            if tok and tok.group(1) != ticket:
+                deps.append(tok.group(1))
+        return sorted(set(deps))
+    return sorted({d for d in _DEP_RE.findall(texto) if d != ticket})
+
+
+def _doble_filas(gestion: str) -> dict[str, list[list[str]]]:
+    """Board rows by ticket (`filas_status`, no subprocess)."""
+    from messaging.mailbox import filas_status
+    por_ticket: dict[str, list[list[str]]] = {}
+    for _epic, ticket, celdas in filas_status(gestion):
+        por_ticket.setdefault(ticket, []).append(celdas)
+    return por_ticket
+
+
+def _doble_estado(celdas: list[str]) -> str:
+    """Written state of a row (`closed (auto: …)` → `closed`): `_estado` takes the whole row."""
+    import messaging.mailbox as inbox
+    return inbox._estado(celdas)
+
+
+def _doble_cerrados(gestion: str) -> tuple[dict[str, list[list[str]]], set[str]]:
+    """Tickets closed for launching (rows + archive, no subprocess)."""
+    from board.archive import tickets_de_status
+    por_ticket = _doble_filas(gestion)
+
+    def cerrada(celdas: list[str]) -> bool:
+        e = _doble_estado(celdas)
+        return e.startswith("closed")
+
+    cerrados = {t for t, cs in por_ticket.items() if all(cerrada(c) for c in cs)}
+    cerrados |= set(tickets_de_status(gestion)[0]) - set(por_ticket)
+    return por_ticket, cerrados
+
+
+def _doble_entregas_abiertas(root: str) -> list:
+    """`[id, ruta, recibo, pm, ticket]` per non-final receipt (same rules as the binary).
+
+    Without git a line counts as active, like the binary on a project it cannot observe.
+    """
+    import glob as _glob
+    import json as _json
+    from core.records import FINAL, launch_records, recibos
+    registros = {e.get("id"): e for e in launch_records(root)}
+    duenas: dict[str, str] = {}
+    for ruta in sorted(_glob.glob(os.path.join(root, ".lineas", "*.json"))):
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                datos = _json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(datos, dict) and datos.get("linea") and datos.get("pm"):
+            duenas[datos["linea"]] = datos["pm"]
+    abiertas = []
+    for pid, datos, ruta in recibos(root):
+        if datos.get("status") in FINAL:
+            continue
+        entry = registros.get(datos.get("id", pid)) or {}
+        abiertas.append([pid, str(ruta), datos,
+                         entry.get("pm") or duenas.get(datos.get("linea")), entry.get("ticket")])
+    return abiertas
+
+
+def _doble_dependencias(gestion: str, ticket: str) -> list[str]:
+    """Still-open deps of a ticket (same rules as `dependencias_abiertas`)."""
+    por_ticket, cerrados = _doble_cerrados(gestion)
+    vivas = [c for c in por_ticket.get(ticket, [])
+             if _doble_estado(c).startswith(("open", "pending"))]
+    if not vivas:
+        return []
+    return [d for d in _doble_deps(vivas[0], ticket) if d not in cerrados]
+
+
+def _doble_ticket(gestion: str, ticket: str) -> str | None:
+    """Ticket file (`epic-*/tickets/<T>.md`), first sorted match."""
+    import glob as _glob
+    rutas = sorted(_glob.glob(os.path.join(gestion, "epic-*", "tickets", ticket + ".md")))
+    return rutas[0] if rutas else None
+
+
+def _doble_datos(gestion: str, ticket: str, casa) -> tuple[bool, set[str], str | None]:
+    """(found, Files, `**Línea:**`) in one read (same rules as `_datos_ticket`)."""
+    ruta = _doble_ticket(gestion, ticket)
+    if ruta is None:
+        return False, set(), None
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            texto = f.read()
+    except OSError:
+        return False, set(), None
+    repo = _doble_repo(gestion, casa)
+    dentro, archivos, declarada = False, set(), None
+    for linea in texto.splitlines():
+        if declarada is None:
+            m = _LINEA_DECLARADA_RE.search(linea)
+            if m:
+                declarada = m.group(1)
+        if re.match(r"##\s+", linea):
+            dentro = bool(re.match(r"##\s+Files\b", linea))
+            continue
+        if not dentro:
+            continue
+        primero = re.match(r"\s*[-*]\s+`([^`\s]+)`", linea)
+        for m in re.findall(r"`([^`]+)`", linea):
+            if "/" in m or (primero and m == primero.group(1)):
+                archivos.add(_doble_relativa_con_repo(m.strip(), repo))
+    return True, archivos, declarada
+
+
+def _doble_repo(gestion: str, casa) -> str:
+    """Repo registered for this gestion, or '' (same rules as `_repo_de`)."""
+    import core.projects as proyectos
+    if not casa:
+        return ""
+    g = os.path.realpath(gestion)
+    try:
+        regs = proyectos.leer(str(casa))
+    except Exception:  # noqa: BLE001 -- sin registro no hay repo
+        return ""
+    vals = regs.values() if isinstance(regs, dict) else regs
+    for e in vals:
+        if isinstance(e, dict) and os.path.realpath(e.get("gestion", "")) == g:
+            return e.get("repo", "")
+    return ""
+
+
+def _doble_relativa_con_repo(ruta: str, repo: str) -> str:
+    """Relative to the repo (same rules as `ruta_relativa`)."""
+    from core import receipt_contract
+    limpia = receipt_contract.ruta_normal(ruta)
+    if not os.path.isabs(limpia):
+        return limpia
+    if repo:
+        try:
+            rel = os.path.relpath(os.path.realpath(limpia), os.path.realpath(repo))
+            if rel != ".." and not rel.startswith("../"):
+                return receipt_contract.ruta_normal(rel)
+        except (OSError, ValueError):
+            pass
+    return limpia.lstrip("/")
+
+
+def _doble_relativa(gestion: str, ruta: str, repo, casa) -> str:
+    """Files and diffs share the repo root (same rules as `_ruta_relativa`)."""
+    if not isinstance(repo, str) or not repo:
+        repo = _doble_repo(gestion, casa)
+    return _doble_relativa_con_repo(str(ruta), repo)
+
+
+def _doble_prompt(gestion: str, ticket: str) -> str | None:
+    """`## Prompt dev` body (same rules as `prompt_dev`, no subprocess)."""
+    ruta = _doble_ticket(gestion, ticket)
+    if ruta is None:
+        return None
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            lineas = f.read().splitlines()
+    except OSError:
+        return None
+    dentro, cuerpo = False, []
+    for linea in lineas:
+        if _PROMPT_DEV_RE.match(linea.strip()):
+            dentro = True
+            continue
+        if dentro and re.match(r"^##\s+", linea.strip()):
+            break
+        if dentro:
+            cuerpo.append(linea)
+    while cuerpo and not cuerpo[0].strip():
+        cuerpo.pop(0)
+    while cuerpo and not cuerpo[-1].strip():
+        cuerpo.pop()
+    if not cuerpo or not _TO_RE.match(cuerpo[0].strip()):
+        return None
+    if not any(linea.strip() for linea in cuerpo[1:]):
+        return None
+    return "\n".join(cuerpo) + "\n"
+
+
+def _doble_sesion(root: str, pm: str) -> bool:
+    """Whether this PM still needs its session (same rules, no subprocess)."""
+    try:
+        with open(os.path.join(root, ".pm-sessions.json"), encoding="utf-8") as f:
+            registradas = json.load(f)
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        raise
+    return bool(registradas) and pm not in registradas
+
+
+def _doble_lane(lane: str, pms: list[str]) -> str | None:
+    """Owning mailbox of a lane cell (same rules as `_pm_de_lane`)."""
+    token = re.split(r"[\s(]", (lane or "").strip(), maxsplit=1)[0]
+    m = re.match(r"(?i)pm[/-](.+)", token)
+    candidatos = [f"PM-{m.group(1)}"] if m else [token]
+    bajos = {p.lower(): p for p in pms}
+    for cand in candidatos:
+        if cand.lower() in bajos:
+            return bajos[cand.lower()]
+    return None
+
+
+def _doble_demanda(carga: dict) -> bool:
+    """Another gestion's sweep demand (same fail-closed rules, no subprocess)."""
+    import hashlib as _hash
+    import tempfile as _tmp
+    import core.projects as proyectos
+    gestion = str(carga.get("gestion") or "")
+    ahora = carga.get("ahora")
+    ahora = float(ahora) if isinstance(ahora, (int, float)) else time.time()
+    turno = carga.get("turno")
+    turno = int(turno) if isinstance(turno, int) else proyectos.turno_actual()
+    memo_dir = carga.get("memo_dir") or os.path.join(_tmp.gettempdir(),
+                                                     "agent-relay-demanda-memo")
+    digesto = _hash.sha256(os.path.realpath(gestion).encode()).hexdigest()
+    try:
+        with open(os.path.join(memo_dir, digesto[:24] + ".json"), encoding="utf-8") as f:
+            dato = json.load(f)
+    except (OSError, ValueError):
+        return True
+    if (dato.get("gestion") != os.path.realpath(gestion)
+            or not isinstance(dato.get("ts"), (int, float))
+            or not isinstance(dato.get("turno"), int)):
+        return True
+    if ahora - dato["ts"] > 120 or turno - dato["turno"] > 1:
+        return True
+    return bool(dato.get("demanda"))

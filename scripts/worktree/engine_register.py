@@ -211,27 +211,25 @@ def _pendientes(root: str, linea: str) -> list[str]:
 
 
 def motivo_espera(root: str, entry: dict, data: dict) -> tuple[str, bool] | None:
-    """Por qué no se registra hoy; el bool dice si necesita decisión del PM."""
-    if data.get("status") != "delivered" or data.get("pr"):
-        return None
+    """Por qué no se registra hoy (decide `relay request register-pr`); el bool: decisión del PM."""
+    from core import rust_puente
     linea = entry.get("linea")
-    if not linea:
-        return None  # PR por pedido: `aplica` siempre da verdadero
-    pendientes = [pid for pid in _pendientes(root, linea) if pid != data["id"]]
-    if pendientes:
-        n = len(pendientes)
-        return f"línea {linea} con {n} pedido{'s' if n > 1 else ''} sin integrar", False
-    if lineas._pr_de_linea(root, linea) is not None and not lineas._corrige_devuelto(entry):
-        return None  # la línea está congelada por su PR: `integrar` reanuda solo
+    pendientes = [pid for pid in _pendientes(root, linea) if pid != data["id"]] if linea else []
     try:
-        ln = nucleo.line(root, linea)
+        ln = nucleo.line(root, linea) if linea else None
     except ValueError:
-        return f"pedido huérfano: línea {linea} sin registro", True
-    if ln.get("status") in ("closed", "discarded"):
-        return f"línea {linea} cerrada sin PR", True
-    if not data.get("linea_integrada"):
-        return f"pedido {data['id']} sin integrar en la línea {linea}", False
-    return None
+        ln = None
+    existe = ln is not None or not linea
+    salida = rust_puente.llamar("request register-pr", {"op": "motivo_espera",
+        "estado": data.get("status"), "pr": data.get("pr"), "linea": linea,
+        "pid": data.get("id"), "pendientes_sin_este": len(pendientes),
+        "linea_pr": lineas._pr_de_linea(root, linea) if linea else None,
+        "linea_corrige": bool(linea and lineas._corrige_devuelto(entry)),
+        "linea_existe": existe, "linea_estado": (ln or {}).get("status"),
+        "integrada": bool(data.get("linea_integrada"))})
+    if salida.get("ninguno"):
+        return None
+    return salida["motivo"], bool(salida.get("pm"))
 
 
 def aplica(root: str, entry: dict, data: dict) -> bool:

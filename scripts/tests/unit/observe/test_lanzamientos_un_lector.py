@@ -12,6 +12,9 @@ import os
 import sys
 import tempfile
 import unittest
+
+from integracion import integracion  # noqa: E402  # RUST-52
+import worktree_fixture  # noqa: E402  # RUST-52
 from pathlib import Path
 from unittest import mock
 
@@ -67,6 +70,8 @@ class UnLectorTest(unittest.TestCase):
         self.assertEqual(inbox.launch_records(self.root), self.registros)
         self.assertEqual(nucleo.launch_records(self.gestion), self.registros)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_reap_tick_y_check_ven_los_mismos_registros_sin_levantar(self):
         # reap: el sid → pm del log, con la rota en medio.
         por_sid = {e.get("session"): e.get("pm") for e in inbox.launch_records(self.root)}

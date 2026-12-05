@@ -9,6 +9,8 @@ import inspect
 import os
 import sys
 import unittest
+import worktree_fixture  # noqa: E402  # RUST-52
+from integracion import integracion  # noqa: E402  # RUST-52
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import observe.style as estilo       # noqa: E402
@@ -139,6 +141,8 @@ class CompactoTest(unittest.TestCase):
         self.assertEqual(texto.count("CIEGO:carga"), 4)
         self.assertTrue(all(estilo.ancho_visible(x) <= 80 for x in lineas))
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_suites_del_proyecto_es_la_cola_no_el_evento_de_carga(self):
         """Enmienda 2 (M-1540): 3 `corriendo` y 0 procesos de suite dan 3."""
         import datetime

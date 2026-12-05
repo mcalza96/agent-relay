@@ -9,6 +9,9 @@ import json
 import os
 import tempfile
 import unittest
+
+from integracion import integracion  # noqa: E402  # RUST-52
+import worktree_fixture  # noqa: E402  # RUST-52
 from unittest import mock
 
 import sweep.sweep as barrido  # noqa: E402
@@ -126,6 +129,8 @@ class ReciboHuerfanoTest(unittest.TestCase):
         self.assertEqual(self._leer(VIEJO)["status"], "en_gate")
         self.assertNotIn("motivo", self._leer(VIEJO))
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_lanzables_es_solo_lectura_y_no_retira(self):
         antes = (self._leer(VIEJO), self._leer(NUEVO))
         with mock.patch.object(estado, "retirar_huerfanos",
@@ -142,6 +147,8 @@ class ReciboHuerfanoTest(unittest.TestCase):
         self.assertEqual(espiar.call_args.args, (self.root,))
         self.assertEqual(self._leer(VIEJO)["status"], "superseded")
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_lanzables_ya_no_cuenta_el_recibo_retirado_como_vivo(self):
         self.assertEqual(inbox.pedido_abierto(self.root, TICKET), VIEJO)
         self._pasada_barrido()  # el retiro ocurre en la pasada del barrido

@@ -11,6 +11,8 @@ import os
 import re
 import sys
 import unittest
+import worktree_fixture  # noqa: E402  # RUST-52
+from integracion import integracion  # noqa: E402  # RUST-52
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -124,6 +126,8 @@ class SalidaTest(Base):
         foto["ventanas"]["hoy"]["fondo"]["ticks_omitidos"]["total"] = None
         return foto
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_sin_tty_y_con_no_color_no_hay_escapes(self):
         self.fixtures()
         sin_tty = io.StringIO()
@@ -138,6 +142,8 @@ class SalidaTest(Base):
         self.assertEqual(rc, 0)
         self.assertNotIn("\x1b", con_no_color.getvalue())
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_json_no_lleva_escapes(self):
         self.fixtures()
         salida = io.StringIO()
@@ -148,6 +154,8 @@ class SalidaTest(Base):
         self.assertEqual(rc, 0)
         self.assertNotIn("\x1b", salida.getvalue())
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_plano_identico_quitados_escapes_en_60_80_120(self):
         self.fixtures()
         foto = self.foto()
@@ -160,6 +168,8 @@ class SalidaTest(Base):
             self.assertNotIn("\x1b", texto, ancho)
             self.assertEqual(estilo.quitar_escapes(teñido), texto, ancho)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_ancho_80_sin_lineas_largas_y_numeros_enteros(self):
         foto = self.foto_con_ciego()
         for modo in (estilo.Modo(color=False, unicode=True),
@@ -172,6 +182,8 @@ class SalidaTest(Base):
             self.assertNotIn("558CIEGO", plano)
             self.assertIn("558  ciego", plano)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_cp1252_todo_el_texto_se_puede_codificar(self):
         self.fixtures()
         foto = self.foto()
@@ -184,6 +196,8 @@ class SalidaTest(Base):
         pestanas = panel._barra_pestanas(["Global", "proy"], 0, 80, modo)
         pestanas.encode("cp1252")
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_ciego_es_atenuado_nunca_rojo(self):
         texto = panel.render(self.foto_con_ciego(), 120,
                              modo=estilo.Modo(color=True, unicode=True))
@@ -192,6 +206,8 @@ class SalidaTest(Base):
         self.assertIn("2", hallado.group(1).split(";"))
         self.assertNotIn(str(estilo.ROJO), hallado.group(1).split(";"))
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_marcas_de_semforo_viven_en_el_texto_plano(self):
         self.fixtures()
         foto = self.foto()
