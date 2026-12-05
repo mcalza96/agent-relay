@@ -10,6 +10,7 @@ pub mod evento;
 pub mod ids;
 pub mod invariantes;
 pub mod legacy;
+pub mod reloj;
 pub mod transicion;
 
 pub use avisos_tabla::{avisos_de, destinatarios, TABLA};

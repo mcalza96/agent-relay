@@ -1,2 +1,14 @@
-//! Daemon: consume eventos y avanza pedidos (epic-rust, `MODULOS.md` §2.5).
+//! Daemon `relay motor`: deadlines with a sleep-discounted monotonic clock.
+//!
+//! Ports the Python background (`consumer` leases, `deadline_tick`, the
+//! sleep clock behind `trait Reloj`, self-update) into one tokio
+//! `current_thread` process under launchd. Each responsibility has a single
+//! owner from RUST-50 on: this crate decides, the Python modules bridge.
 #![forbid(unsafe_code)]
+
+pub mod autoexec;
+pub mod daemon;
+pub mod instalacion;
+pub mod plazos;
+pub mod puente;
+pub mod reposo_macos;

@@ -1,14 +1,13 @@
-"""RELOJ-SIN-REPOSO: el reloj común que descuenta el reposo de la máquina.
+"""Sleep-discounted clock (RUST-50 bridge): decisions in `relay motor`.
 
-El registro del sistema operativo lo entrega un puerto inyectable en `FUENTE`:
-un callable `(desde, hasta)` que devuelve pares `(inicio, fin)` en epoch segundos.
-El núcleo no consulta ningún sistema ni conoce su formato: sin fuente, o si la
-fuente falla, el resultado es el reloj de pared de siempre. Cada llamador puede
-pasar también su propia fuente con el argumento `fuente` (candados y puertos).
+The operating-system source stays an injectable callable in `FUENTE`.
+Only the window clipping moved to the motor; every caller keeps its shape.
 """
 from __future__ import annotations
 
 import datetime
+
+from core import rust_puente as _puente
 
 FUENTE = None  # el puerto (harness o sistema) la instala; None = reloj de pared
 
@@ -18,6 +17,18 @@ def _epoch(momento):
     if isinstance(momento, datetime.datetime):
         return momento.timestamp()
     return float(momento)
+
+
+def _pares_carga(leidos):
+    """Validates source pairs locally; the motor only clips clean numbers."""
+    limpios = []
+    for par in leidos or ():
+        try:
+            ini, fin = _epoch(par[0]), _epoch(par[1])
+        except (IndexError, TypeError, ValueError):
+            continue
+        limpios.append([ini, fin])
+    return limpios
 
 
 def intervalos(desde, hasta, fuente=None):
@@ -30,28 +41,37 @@ def intervalos(desde, hasta, fuente=None):
         leidos = proveedor(a, b) or ()
     except Exception:
         return []
-    recortados = []
-    for par in leidos:
-        try:
-            ini, fin = _epoch(par[0]), _epoch(par[1])
-        except (IndexError, TypeError, ValueError):
-            continue
-        if fin > ini and fin > a and ini < b:
-            recortados.append((max(ini, a), min(fin, b)))
-    return recortados
+    return [tuple(par) for par in _puente.llamar(
+        "motor", {"op": "reloj.intervalos", "desde": a, "hasta": b,
+                  "pares": _pares_carga(leidos)})["pares"]]
 
 
 def minutos_despierto(desde, hasta, fuente=None) -> float:
     """Minutos con la máquina despierta entre `desde` y `hasta`."""
+    proveedor = fuente if fuente is not None else FUENTE
     a, b = _epoch(desde), _epoch(hasta)
-    reposo = sum(fin - ini for ini, fin in intervalos(a, b, fuente))
-    return max(0.0, (b - a - reposo) / 60.0)
+    try:
+        leidos = proveedor(a, b) or () if proveedor is not None else ()
+    except Exception:
+        return max(0.0, (b - a) / 60.0)
+    return float(_puente.llamar(
+        "motor", {"op": "reloj.minutos", "desde": a, "hasta": b,
+                  "pares": _pares_carga(leidos)})["minutos"])
 
 
 def despertar_entre(desde, hasta, fuente=None):
     """Fin del último reposo de la ventana, o None si no hubo despertar."""
-    finales = [fin for _ini, fin in intervalos(desde, hasta, fuente)]
-    return max(finales) if finales else None
+    proveedor = fuente if fuente is not None else FUENTE
+    if proveedor is None:
+        return None
+    a, b = _epoch(desde), _epoch(hasta)
+    try:
+        leidos = proveedor(a, b) or ()
+    except Exception:
+        return None
+    return _puente.llamar(
+        "motor", {"op": "reloj.despertar", "desde": a, "hasta": b,
+                  "pares": _pares_carga(leidos)})["despertar"]
 
 
 def pasada_muda(estado, hoy, fuente=None, ventana_s=86400) -> bool:
