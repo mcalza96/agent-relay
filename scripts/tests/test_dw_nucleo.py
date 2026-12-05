@@ -39,7 +39,7 @@ class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         self.assertFalse((self.base/'gate.log').exists())
 
     def test_verde_retira_solo_despues_de_integrar_y_verificar_sha(self):
-        e, sha=self.prefijo_registrado();self.integrate(e)
+        e, sha=self.prefijo_integrado()
         result=self.close(e)
         self.assertEqual(result['status'],'closed')
         self.assertEqual(result['verified'],sha)
@@ -52,7 +52,7 @@ class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
 
     def test_cierre_registra_integrado_sin_desplegar_por_cupo(self):
         # Candado 2026-11-10: Vercel rechazó #84/#85/#81 por cupo y el cierre no lo vio.
-        e, sha=self.prefijo_registrado();self.integrate(e)
+        e, sha=self.prefijo_integrado()
         self.statuses=[{'context':'Vercel','state':'failure',
                         'description':'Deployment rate limited — retry in 24 hours.'}]
         result=self.close(e)
@@ -62,7 +62,7 @@ class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         self.assertEqual(guardado['despliegue']['estado'],'bloqueado_cupo')
 
     def test_runtime_desconocido_o_timestamps_iguales_no_autorizan_retiro(self):
-        e, sha=self.prefijo_registrado();self.integrate(e)
+        e, sha=self.prefijo_integrado()
         # R4 (M-1043): sesión borrada SIN recibo `delivered`; la regla global no aplica.
         recibo=dw_nucleo.receipt(str(self.root),e['id'])
         datos=json.loads(recibo.read_text())
@@ -76,7 +76,7 @@ class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         self.assertFalse((self.base/'gate.log').exists())
 
     def test_sesion_borrada_por_el_reap_no_bloquea_el_cierre(self):
-        e, sha=self.prefijo_registrado();self.integrate(e)
+        e, sha=self.prefijo_integrado()
         self.harness_estado.estados.pop(e['session'])
         (self.root/'.lanzar'/'.aviso-dev').write_text(e['session']+'\n')
         self.close(e)
@@ -102,8 +102,7 @@ class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
     @worktree_fixture.lento('git real: integra en el bare y comprueba los dos refs')
     def test_integrate_deja_el_main_local_atrasado_y_cierra_desde_origin(self):
         """MAIN-UNA-FUENTE: si el fixture igualara los dos refs, este test no vería nada."""
-        e, sha = self.prefijo_registrado()
-        self.integrate(e)
+        e, sha = self.prefijo_integrado()
         local = self.main_local()
         remoto = self.main_remoto()
         self.assertNotEqual(local, remoto)
@@ -125,7 +124,7 @@ class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         self.assertTrue(Path(e['directory']).exists())
 
     def test_preview_que_no_termina_conserva_entrega(self):
-        e, sha=self.prefijo_registrado();self.integrate(e)
+        e, sha=self.prefijo_integrado()
         path=dw_nucleo.receipt(str(self.root),e['id']);data=json.loads(path.read_text())
         data['preview']={'pid':123,'port':3106,'cwd':e['directory'],'started':'original','sha':sha}
         path.write_text(json.dumps(data))
@@ -200,8 +199,7 @@ class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
     def test_registrar_pr_head_atrasado_limpio_se_registra_tal_cual(self):
         # SYNC-SOLO-CONFLICTO (reemplaza el rechazo del punto 4): main avanzó
         # sin conflicto → el pedido suelto se registra con su head, sin reubicar.
-        e, sha = self.prefijo_entregado()
-        self.register_pr(e, sha)
+        e, sha = self.prefijo_con_pr()
         (self.project / 'ajeno.txt').write_text('ajeno\n')
         self.git('add', 'ajeno.txt')
         self.git('commit', '-qm', 'main avanza')
@@ -246,7 +244,7 @@ class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
             wake_nucleo.terminar_procesos_worktree(str(self.base))
 
     def test_preview_con_commit_unico_no_se_retira(self):
-        e, sha=self.prefijo_registrado();self.integrate(e)
+        e, sha=self.prefijo_integrado()
         extra=self.base/'preview';self.git('worktree','add','--detach',str(extra),sha)
         (extra/'unico.txt').write_text('no integrado')
         self.git('add','unico.txt',repo=extra);self.git('commit','-qm','Preview único',repo=extra)
@@ -261,7 +259,7 @@ class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         self.assertTrue(Path(e['directory']).exists())
 
     def test_recibo_closed_reverifica_preview(self):
-        e, sha=self.prefijo_registrado();self.integrate(e)
+        e, sha=self.prefijo_integrado()
         self.close(e)
         path=dw_nucleo.receipt(str(self.root),e['id']);data=json.loads(path.read_text())
         data['preview']={'pid':123};path.write_text(json.dumps(data))

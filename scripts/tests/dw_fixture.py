@@ -1,3 +1,4 @@
+import copy
 import errno
 import json
 import os
@@ -17,7 +18,6 @@ from worktree import close as dw_cierre; from worktree import delivery as dw_ent
 import _junit_falso  # JUnit mínimo de los gates falsos (JUNIT-OBLIGATORIO)
 import gate.queue as gate_cola  # noqa: E402
 import cli.dev_worktree as dw
-import gate.queue as gate_cola
 from dist import install  # noqa: E402
 import messaging.mailbox as inbox
 import harness
@@ -138,7 +138,6 @@ def _congelar_prefijo(clave, base, entry, sha, extra):
     snap = Path(temp.name).resolve() / 'base'
     repo_base.clonar(snap, origen=base)
     _FIXTURE_TEMPS.append(temp)
-    import copy
     _PLANTILLAS[clave] = (snap, copy.deepcopy(entry),
                           sha, copy.deepcopy(extra or {}))
 
@@ -221,6 +220,9 @@ class DevWorktreeFixture:
         # ningún test de merge cree .consumidores/ ni imprima «raíz inválida».
         self.barrido_mock = patch.object(dw_cierre, '_barrido_tras_merge')
         self.barrido = _parchear(self, self.barrido_mock)
+        # SIN-LSOF: _limpiar_worktree barría huérfanos con lsof en cada retiro
+        # (0,22 s); los fakes mueren por stop/Popen y el huérfano usa wake directo.
+        _parchear(self, patch.object(dw_nucleo, '_limpiar_worktree', lambda directory: None))
         # ENTREGA-SUITE: entregar corre el gate sobre el commit; en tests se dobla
         # (ningún test que entrega lanza la suite; test_entrega_suite lo configura).
         self.entrega_gate_mock = patch.object(dw_entrega, '_gate')
@@ -402,13 +404,6 @@ class DevWorktreeFixture:
         worktree_fixture.integrar_en_remoto(self.project, self.git('rev-parse','HEAD'),
                                             main_local=base)
 
-    def evict_gate_cache(self):
-        # GATE-CACHE: registrar-pr ya dejó el árbol verde en la caché (scrum-gate-verde) y
-        # cerrar lo reutiliza sin re-correr. Para probar que cerrar corre el gate ante un
-        # árbol no cacheado (caché local, no viaja con el repo), se evicta aquí.
-        comunes = self.git('rev-parse','--path-format=absolute','--git-common-dir')
-        (Path(comunes)/'scrum-gate-verde').unlink(missing_ok=True)
-
     def prefijo(self, clave, construir):
         """Restaura la plantilla `clave` o la construye la primera vez.
 
@@ -419,7 +414,6 @@ class DevWorktreeFixture:
         y los atributos `pr_*`. Devuelve copias: mutarlas no contamina la
         plantilla. Lo que afirma cada test no cambia, solo cómo arma el estado.
         """
-        import copy
         if clave not in _PLANTILLAS:
             entry, sha, extra = construir(self)
             _congelar_prefijo(clave, self.base, entry, sha, extra)
@@ -458,6 +452,24 @@ class DevWorktreeFixture:
             dw_preview.register_preview(str(caso.root), e['id'], 1, None, None, None, None)
             return e, sha, {'pr': (1, sha, e['branch'])}
         e, sha, _ = self.prefijo('registrado', construir)
+        return e, sha
+
+    def prefijo_integrado(self):
+        """T-1 registrado e integrado en main; se construye una vez por proceso."""
+        def construir(caso):
+            e, sha = caso.prefijo_registrado()
+            caso.integrate(e)
+            return e, sha, {'pr': (1, sha, e['branch'])}
+        e, sha, _ = self.prefijo('integrado', construir)
+        return e, sha
+
+    def prefijo_con_pr(self):
+        """T-1 entregado y registrado (sin revisar_ok ni preview); una vez por proceso."""
+        def construir(caso):
+            e, sha = caso.prefijo_entregado()
+            caso.register_pr(e, sha)
+            return e, sha, {'pr': (1, sha, e['branch'])}
+        e, sha, _ = self.prefijo('con-pr', construir)
         return e, sha
 
     def prefijo_linea(self, name='repost', text='entrega', request=None, integrar=True):

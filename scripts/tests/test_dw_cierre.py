@@ -12,7 +12,7 @@ class DevWorktreeCierreTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         # M-154: cerrar ya no corre el gate (sin suites aunque la marca roja
         # exista); la sesión no observada como idle y el worktree sucio siguen
         # bloqueando el retiro.
-        e, sha=self.prefijo_registrado();self.integrate(e)
+        e, sha=self.prefijo_integrado()
         (self.base/'gate-red').touch()  # marca roja: el cierre ya no la mira
         # R4 (M-1043): el bloqueo por sesión ocupada se prueba con el HEAD del
         # worktree movido del commit entregado, donde la regla global no aplica.
@@ -37,7 +37,7 @@ class DevWorktreeCierreTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         # M-154 (caso dream-f8): main avanzó tras el merge; cerrar con el SHA
         # integrado (ancestro de main que contiene el merge, no el tip exacto)
         # cierra sin correr suites y sin rechazar.
-        e, sha=self.prefijo_registrado();self.integrate(e)
+        e, sha=self.prefijo_integrado()
         viejo=worktree_fixture.main_remoto(self.project)
         (self.project/'ajeno.txt').write_text('avance posterior\n')
         self.git('add','ajeno.txt');self.git('commit','-qm','Avance posterior en main')
@@ -57,8 +57,7 @@ class DevWorktreeCierreTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         # M-154: un SHA de main anterior al merge no contiene la entrega y se
         # rechaza con validación barata, antes de tocar nada.
         previo = self.git('rev-parse', 'main')
-        e, sha = self.prefijo_registrado()
-        self.integrate(e)
+        e, sha = self.prefijo_integrado()
         with patch.object(dw_cierre, 'gate',
                           side_effect=AssertionError('cerrar no corre el gate')) as gate:
             with self.assertRaisesRegex(ValueError,'no está integrado'):
@@ -110,8 +109,7 @@ class DevWorktreeCierreTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
     def test_merge_pr_no_llama_a_gate_ni_rojo(self):
         # SUITE-AL-MERGEAR + FILA-MERGE-ARBOL-EXACTO: la fase de merge corre la completa una vez
         # sobre la fusión F (no el head) y empuja ese mismo F; sin rojo.
-        e, sha = self.prefijo_entregado()
-        self.register_pr(e, sha)
+        e, sha = self.prefijo_con_pr()
         self.git('push', '-q', 'origin', e['branch'])
         self.pr_sha = sha
         antes = self.main_remoto()
@@ -363,7 +361,6 @@ class SoloLecturaTest(SoloLecturaMixin, unittest.TestCase):
     """`cerrar --sin-merge`: la Lane sale de STATUS.md; sin fila única o con otra Lane, falla y no toca nada."""
     setUp, tearDown = DevWorktreeFixture.setUp, DevWorktreeFixture.tearDown
     gh, git, launch, commit = DevWorktreeFixture.gh, DevWorktreeFixture.git, DevWorktreeFixture.launch, DevWorktreeFixture.commit
-    prefijo, prefijo_linea = DevWorktreeFixture.prefijo, DevWorktreeFixture.prefijo_linea
 
     def test_retira_worktree_y_rama_sin_merge_y_es_idempotente(self):
         self.status('solo lectura')
