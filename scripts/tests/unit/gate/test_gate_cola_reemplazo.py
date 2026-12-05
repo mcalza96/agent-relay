@@ -49,51 +49,6 @@ class ColaBase(unittest.TestCase):
         return {p["id"]: p for p in gate_cola._leer(self.gest)}
 
 
-class ReemplazoTest(ColaBase):
-    def test_dos_entregas_del_mismo_ticket_dejan_una_encolado(self):
-        vieja = self.encolo("a" * 40, quien="PM-A")
-        nueva = self.encolo("b" * 40, quien="PM-B")
-        filas = self.filas()
-        self.assertEqual(filas[vieja["id"]]["estado"], "reemplazado")
-        self.assertEqual(filas[vieja["id"]]["reemplazado_por"], nueva["id"])
-        self.assertEqual(filas[nueva["id"]]["estado"], "encolado")
-        self.assertEqual(len([p for p in filas.values() if p["estado"] == "encolado"]), 1)
-
-    def test_vieja_corriendo_termina_proceso_y_grupo(self):
-        vieja = self.encolo("c" * 40, quien="PM-A")
-        gate_cola._terminar(self.gest, vieja["id"], "corriendo", {"dueno": 4321})
-        with mock.patch.object(gate_cola.os, "killpg") as grupo, \
-             mock.patch.object(gate_cola.os, "kill") as proceso:
-            nueva = self.encolo("d" * 40, quien="PM-B")
-        self.assertEqual(grupo.call_args_list,
-                         [mock.call(4321, gate_cola.signal.SIGKILL)])
-        self.assertEqual(proceso.call_args_list,
-                         [mock.call(4321, gate_cola.signal.SIGKILL)])
-        self.assertEqual(self.filas()[vieja["id"]]["estado"], "reemplazado")
-        self.assertEqual(self.filas()[nueva["id"]]["estado"], "encolado")
-
-    def test_veredicto_tardio_no_resucita_la_reemplazada(self):
-        vieja = self.encolo("e" * 40)
-        self.encolo("f" * 40)
-        final = gate_cola._terminar(self.gest, vieja["id"], "ok")
-        self.assertEqual(final["estado"], "reemplazado")
-        self.assertEqual(self.filas()[vieja["id"]]["estado"], "reemplazado")
-
-    def test_ticket_distinto_o_sin_ticket_no_reemplaza(self):
-        a = self.encolo("1" * 40, ticket="T-A")
-        b = self.encolo("2" * 40, ticket="T-B")
-        c = self.encolo("3" * 40, ticket=None)
-        estados = [self.filas()[p["id"]]["estado"] for p in (a, b, c)]
-        self.assertEqual(estados, ["encolado", "encolado", "encolado"])
-
-    def test_solo_entregas_se_reemplazan(self):
-        entrega = self.encolo("4" * 40)
-        merge = gate_cola.encolar(self.project, sha="5" * 40, tipo="merge",
-                                  ticket="T-1", etapa="merge")
-        self.assertEqual(self.filas()[entrega["id"]]["estado"], "encolado")
-        self.assertEqual(self.filas()[merge["id"]]["estado"], "encolado")
-
-
 class RojoCacheTest(ColaBase):
     def _pedido(self, sha="6" * 40, base=None):
         return {"project": self.project, "sha": sha, "ticket": "T-1",

@@ -102,6 +102,14 @@ def _gate_cola(carga: dict) -> dict:
     if op == "drenar.should_relay":
         vieja, actual, ajena = carga.get("vieja"), carga.get("actual"), carga.get("ajena")
         return {"relevar": not (None in (vieja, actual) or actual == vieja or ajena)}
+    if op == "cola.enqueue":
+        return _cola_enqueue(list(carga.get("rows") or []), dict(carga.get("nuevo") or {}))
+    if op == "cola.withdraw":
+        return _cola_withdraw(list(carga.get("rows") or []), carga.get("root"),
+                              carga.get("request_id"))
+    if op == "cola.wait":
+        return _cola_wait(list(carga.get("rows") or []), carga.get("id"),
+                          carga.get("main_sha") or "", list(carga.get("tests") or []))
     if op == "evidencia.real_red":
         return {"roja": _rojo_real(carga.get("fila") or {})}
     if op == "evidencia.has_evidence":
@@ -153,6 +161,107 @@ def _es_fondo(argv) -> bool:
         return True
     return (os.path.basename(argv[0] or "") == "relay.py"
             and len(argv) > 1 and argv[1] == "barrido")
+
+
+_TIPOS_COLA = ("merge", "entrega")
+_VIVOS_COLA = ("encolado", "corriendo")
+
+
+def _es_verdad(valor) -> bool:
+    """Truth like the native `es_verdad`: empty text is false, the rest counts."""
+    if valor is None or valor is False:
+        return False
+    if isinstance(valor, (int, float)):
+        return valor != 0
+    if isinstance(valor, str):
+        return valor != ""
+    return True
+
+
+def _mismo_pedido_cola(p: dict, nuevo: dict) -> bool:
+    """Live-duplicate key of `cola.enqueue`, mirroring the native rule."""
+    if nuevo.get("tipo") != "merge":
+        return p.get("sha") == nuevo.get("sha") and p.get("etapa") == nuevo.get("etapa")
+    if (p.get("tipo") != "merge" or (p.get("project") or p.get("proyecto"))
+            != nuevo.get("proyecto") or p.get("pr") != nuevo.get("pr")
+            or p.get("etapa") != nuevo.get("etapa")):
+        return False
+    vivo, otro = p.get("head") or None, nuevo.get("head")
+    if vivo == "":
+        vivo = None
+    if otro == "":
+        otro = None
+    if vivo is not None and otro is not None and vivo != otro:
+        return False
+    extra = nuevo.get("extra") or {}
+    return all(_es_verdad(p.get(campo)) or not _es_verdad(extra.get(campo))
+               for campo in ("candados_ok", "sin_rojo"))
+
+
+def _nueva_fila_cola(seq: int, nuevo: dict) -> dict:
+    """The enqueued row, same keys the native `nueva_fila` writes."""
+    fila = {"id": f"G-{seq}", "seq": seq, "proyecto": nuevo.get("nombre"),
+            "project": nuevo.get("proyecto"), "sha": nuevo.get("sha"),
+            "head": nuevo.get("head"), "pr": nuevo.get("pr"), "tipo": nuevo.get("tipo"),
+            "etapa": nuevo.get("etapa"), "clase": nuevo.get("clase"),
+            "ticket": nuevo.get("ticket"), "quien": nuevo.get("quien"),
+            "estado": "encolado", "encolado_ts": nuevo.get("ahora_ts"),
+            "reintentos": 0, "espera_main_sha": None, "espera_tests": [],
+            "veredicto": None}
+    for k, v in (nuevo.get("extra") or {}).items():
+        if k != "project":
+            fila[k] = v
+    return fila
+
+
+def _cola_enqueue(pedidos: list, nuevo: dict) -> dict:
+    """Pure `cola.enqueue`: dedup, ticket replacement, sequence."""
+    tipo = nuevo.get("tipo")
+    if tipo not in _TIPOS_COLA:
+        return {"error": "Payload", "mensaje": f"tipo de gate desconocido: {tipo!r}"}
+    for i, p in enumerate(pedidos):
+        # A merge of the same PR with a pending close returns the existing
+        # row whatever its state: the close, not a second gate, owns it.
+        if (tipo == "merge" and nuevo.get("pr") is not None
+                and p.get("pr") == nuevo.get("pr") and _es_verdad(p.get("cierre-pendiente"))
+                and (nuevo.get("ticket") is None or p.get("ticket") == nuevo.get("ticket"))):
+            return {"indice": i, "reemplazo": None, "rows": pedidos}
+        if p.get("estado") not in _VIVOS_COLA:
+            continue
+        if _mismo_pedido_cola(p, nuevo):
+            return {"indice": i, "reemplazo": None, "rows": pedidos}
+    seq = max([p.get("seq", 0) for p in pedidos] + [0]) + 1
+    reemplazo = None
+    if tipo == "entrega" and nuevo.get("ticket"):
+        for p in pedidos:
+            if (p.get("ticket") == nuevo.get("ticket") and p.get("tipo") == "entrega"
+                    and p.get("estado") in _VIVOS_COLA):
+                p["estado"] = "reemplazado"
+                p["reemplazado_por"] = f"G-{seq}"
+                reemplazo = dict(p)
+                break
+    pedidos.append(_nueva_fila_cola(seq, nuevo))
+    return {"indice": len(pedidos) - 1, "reemplazo": reemplazo, "rows": pedidos}
+
+
+def _cola_withdraw(pedidos: list, root, request_id: str) -> dict:
+    """Pure `cola.withdraw`: live rows of the request out."""
+    ids = [p["id"] for p in pedidos
+           if p.get("estado") in _VIVOS_COLA and p.get("root") == root
+           and (p.get("request_id") == request_id
+                or (p.get("origen") or {}).get("request_id") == request_id)]
+    return {"ids": ids, "rows": [p for p in pedidos if p["id"] not in ids]}
+
+
+def _cola_wait(pedidos: list, pedido_id: str, main_sha: str, tests: list) -> dict:
+    """Pure `cola.wait`: the merge waits on main, capped test list."""
+    for i, p in enumerate(pedidos):
+        if p.get("id") == pedido_id:
+            p["estado"] = "espera"
+            p["espera_main_sha"] = main_sha or None
+            p["espera_tests"] = list(tests or [])[:3]
+            return {"indice": i, "rows": pedidos}
+    return {"indice": None, "rows": pedidos}
 
 
 def _veredicto_de(fila: dict, inicio_ts: float) -> dict:

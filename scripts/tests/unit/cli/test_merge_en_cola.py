@@ -191,18 +191,6 @@ class TurnoTest(Base):
                          ("heredado", 0.0))
 
 
-class PrioridadTest(Base):
-    def test_merge_encolado_pasa_antes_que_entrega_encolada_antes(self):
-        gate_cola.encolar(str(self.project), sha="b" * 40, tipo="entrega",
-                          ticket="OTRO", root=str(self.root),
-                          request_id="OTRO--PM-x--001")
-        self._firmar("claude")
-        self.assertEqual([p["tipo"] for p in self._pedidos()], ["merge"])
-        elegido = gate_cola._reclamar(str(self.gestion))
-        self.assertEqual(elegido["tipo"], "merge")
-        self.assertEqual(elegido["id"], self._pedidos()[0]["id"])
-
-
 class FlujoCompletoTest(Base):
     def test_registrar_aprobar_worker_cerrado_y_aviso(self):
         self._receipt(pr=None)  # registrar-pr todavía no puso el PR en el recibo

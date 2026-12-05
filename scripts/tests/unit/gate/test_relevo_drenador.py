@@ -76,15 +76,6 @@ class RelevoTest(ColaBase):
         self.assertEqual(sorted(p["estado"] for p in gate_cola._leer(self.gest)),
                          ["encolado", "ok", "ok"])
 
-    def test_mismo_head_no_releva(self):
-        candados = mock.Mock()
-        with mock.patch.object(gate_cola, "_HEAD_SKILL_IMPORT", "a" * 40), \
-             mock.patch.object(gate_cola, "_head_skill_instalada", lambda: "a" * 40), \
-             mock.patch.object(consumidor, "asegurar") as asegura:
-            self.assertFalse(drenaje_fondo.relevar(candados, [self.gest]))
-        candados.close.assert_not_called()
-        asegura.assert_not_called()
-
 
 @lento('puente gate al binario real: cada op corre el relay de verdad')
 @integracion

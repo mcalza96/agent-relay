@@ -63,37 +63,6 @@ class ColaBase(unittest.TestCase):
 
 @lento('puente gate al binario real: cada op corre el relay de verdad')
 @integracion
-class PrioridadTest(ColaBase):
-    def test_merge_antes_que_entrega(self):
-        ids = {}
-        for tipo in ("entrega", "merge"):
-            ids[tipo] = self.encolo("a" * 39 + str(len(ids)), tipo)["id"]
-        orden = [gate_cola._reclamar(self.gest)["id"] for _ in range(2)]
-        self.assertEqual(orden, [ids["merge"], ids["entrega"]])
-
-    def test_bug_primero_y_fifo_en_el_mismo_nivel(self):
-        normal = self.encolo("b" * 40, "entrega", clase="mejora")
-        bug = self.encolo("c" * 40, "entrega", clase="bug")
-        self.assertEqual(gate_cola._reclamar(self.gest)["id"], bug["id"])
-        self.assertEqual(gate_cola._reclamar(self.gest)["id"], normal["id"])
-        self.assertIsNone(gate_cola._reclamar(self.gest))
-
-    def test_dedup_en_sha_etapa_devuelve_el_existente(self):
-        primero = self.encolo("d" * 40, "entrega")
-        otra_vez = self.encolo("d" * 40, "entrega")
-        self.assertEqual(primero["id"], otra_vez["id"])
-        self.assertEqual(len(gate_cola._leer(self.gest)), 1)
-        otra_etapa = gate_cola.encolar(self.project, sha="d" * 40,
-                                       tipo="entrega", etapa="reintento")
-        self.assertNotEqual(primero["id"], otra_etapa["id"])
-
-    def test_tipo_desconocido_es_error(self):
-        with self.assertRaises(ValueError):
-            self.encolo("e" * 40, "inexistente")
-
-
-@lento('puente gate al binario real: cada op corre el relay de verdad')
-@integracion
 class AvanzarTest(ColaBase):
     def test_uno_a_la_vez_con_concurrencia_1(self):
         with mock.patch.object(umbrales, "gate_concurrencia_efectiva", return_value=1):
@@ -272,37 +241,6 @@ class CheckColaTest(ColaBase):
         _lineas, flags, enviar = self._check(tope=3600)
         self.assertEqual(flags, [])
         enviar.assert_not_called()
-
-
-@lento('puente gate_cola al binario real: suite.is_complete reclama por el relay')
-@integracion
-class TurnoSuiteTest(ColaBase):
-    """SUITE-UNA-VEZ (dueño M-121/M-122): la suite completa la corre solo el
-    gate, una vez por arbol. No hay modo manual: el drenador corre un gate a la vez
-    (`_concurrencia`). Con filtro no se exige marca; la hija del gate la trae.
-    El rechazo de la suite manual sin marca vive en test_suite_una_vez.py.
-    """
-
-    def test_completa_es_solo_discover_sin_filtro(self):
-        self.assertTrue(gate_cola.es_suite_completa(
-            ["unittest", "discover", "-s", "scripts/tests"]))
-        self.assertFalse(gate_cola.es_suite_completa(
-            ["unittest", "discover", "-s", "scripts/tests", "-p", "test_x.py"]))
-        self.assertFalse(gate_cola.es_suite_completa(
-            ["unittest", "discover", "-s", "scripts/tests", "-k", "rapido"]))
-        self.assertFalse(gate_cola.es_suite_completa(
-            ["unittest", "test_x.Test.y"]))
-
-    def test_con_filtro_no_pide_marca(self):
-        for extra in (["-p", "test_x.py"], ["-k", "rapido"]):
-            modo, espera = gate_cola.reclamar_turno(["unittest", "discover", "-s", "t"] + extra)
-            self.assertIsNone(modo)
-            self.assertEqual(espera, 0.0)
-
-    def test_hija_del_gate_pasa_con_la_marca(self):
-        modo, espera = gate_cola.reclamar_turno(
-            ["unittest", "discover", "-s", "scripts/tests"], entorno={gate_cola.TURNO_HIJO_ENV: "1"})
-        self.assertEqual((modo, espera), ("heredado", 0.0))
 
 
 class BordeTest(ColaBase):

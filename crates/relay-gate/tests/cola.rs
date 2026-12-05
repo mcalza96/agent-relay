@@ -37,7 +37,7 @@ fn nuevo(sha: &str, tipo: &str, pr: Option<u64>, ticket: Option<&str>) -> Nuevo 
     Nuevo {
         proyecto: "/p/app".to_string(),
         nombre: "app".to_string(),
-        sha: sha.to_string(),
+        sha: Some(sha.to_string()),
         tipo: tipo.to_string(),
         head: pr.map(|n| format!("head-{n}")),
         pr,
@@ -681,7 +681,34 @@ fn fila_de_merge_con_sha_nulo_se_lee() {
         "id": "G-1", "seq": 1, "sha": null, "head": null, "tipo": "merge",
         "estado": "corriendo", "gate_base": null
     }))
-    .expect("null sha reads as empty");
-    assert_eq!(fila.sha, "");
+    .expect("null sha reads as null");
+    assert_eq!(fila.sha, None);
     assert_eq!(fila.estado, "corriendo");
+}
+
+#[test]
+fn nuevo_con_sha_nulo_encola_fila_con_sha_nulo() {
+    // G-2814: the manual merge arrives with `sha: null` (no fusion yet);
+    // the payload reads and the written row keeps `sha: null`, as Python did.
+    let carga = serde_json::json!({
+        "proyecto": "/p/app", "nombre": "app", "sha": null, "tipo": "merge",
+        "head": null, "pr": 7, "ticket": null, "etapa": "merge",
+        "ahora_ts": 1_700_000_000.0, "ahora_iso": "2024-01-01T00:00:00+00:00"
+    });
+    let mut pedidos = Vec::new();
+    let primero: Encolado = cola::encolar(
+        &mut pedidos,
+        serde_json::from_value(carga.clone()).expect("sha null se lee"),
+    )
+    .expect("encolar valido");
+    assert_eq!(primero.indice, 0);
+    let fila = serde_json::to_value(&pedidos[0]).expect("la fila serializa");
+    assert_eq!(fila["sha"], Value::Null);
+    let segundo: Encolado = cola::encolar(
+        &mut pedidos,
+        serde_json::from_value(carga).expect("sha null se lee"),
+    )
+    .expect("encolar valido");
+    assert_eq!(segundo.indice, primero.indice);
+    assert_eq!(pedidos.len(), 1);
 }

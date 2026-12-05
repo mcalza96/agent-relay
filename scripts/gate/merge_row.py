@@ -85,18 +85,6 @@ def traer_main(project: str) -> str:
     return salida["main"]
 
 
-def _de_origin(project: str) -> str:
-    return rust_puente.llamar("gate_cola", {"op": "origin.owner", "project": project})["dueno"]
-
-
-def mensaje_fusion(project: str, number: int, vista: dict) -> str:
-    """Conserva la forma que deja GitHub: «Merge pull request #N from <owner>/<rama>»."""
-    dueno = ((vista.get("headRepositoryOwner") or {}).get("login")) or _de_origin(project)
-    salida = rust_puente.llamar("gate_cola", {"op": "fusion.message", "dueno": dueno,
-                                              "numero": number, "vista": _vista(vista)})
-    return salida["mensaje"]
-
-
 def fusion(project: str, main: str, head: str, number: int, vista: dict) -> str:
     """F: la fusión de `main` y `head` con el mensaje de GitHub. Conflicto → `Conflicto`."""
     _contrato.asegurar_driver_registros(project)
