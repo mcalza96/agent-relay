@@ -11,11 +11,11 @@ import time
 import unittest
 from integracion import integracion, salta_en_rapido
 from unittest.mock import patch
-import core.rust_puente as puente
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from worktree import close as dw_cierre; from worktree import delivery as dw_entrega; from gate import runner as dw_gate; from worktree import lines as dw_lineas; from worktree import state as dw_nucleo; from worktree import preview as dw_preview; from worktree import register as dw_registro
+import core.rust_puente as puente  # noqa: E402  (after the path setup)
 import _junit_falso  # JUnit mínimo de los gates falsos (JUNIT-OBLIGATORIO)
 import gate.queue as gate_cola  # noqa: E402
 import cli.dev_worktree as dw
