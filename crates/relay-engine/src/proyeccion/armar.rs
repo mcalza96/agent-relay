@@ -9,14 +9,18 @@ use crate::lanzables::{resolver_espera, Proyeccion};
 
 use super::cupo::{alertas_margen, cupo_de, registros_por_linea};
 use super::diffs::Diffs;
+use super::lineas::{buzones_gestionados, leer_sesiones};
 use super::lineas::{diff_linea, diff_pedido, leer_lineas};
-use super::recibos::{es_terminal, estados_cola, estados_registro, leer_cola, leer_recibos,
-    leer_registro, pedido_para_ticket, pedidos_vivos, prs_mergeadas, recibos_por_ticket};
+use super::recibos::{
+    es_terminal, estados_cola, estados_registro, leer_cola, leer_recibos, leer_registro,
+    pedido_para_ticket, pedidos_vivos, prs_mergeadas, recibos_por_ticket,
+};
 use super::rutas::repo_de;
 use super::status::{celda, estado_escrito, filas_status, tickets_de_status};
-use super::tickets::{archivos_ticket, datos_ticket, derivacion, es_final,
-    es_sin_entrega, linea_integrada, siguiente_parte, ticket_de_pedido, Derivacion};
-use super::lineas::{buzones_gestionados, leer_sesiones};
+use super::tickets::{
+    archivos_ticket, datos_ticket, derivacion, es_final, es_sin_entrega, linea_integrada,
+    siguiente_parte, ticket_de_pedido, Derivacion,
+};
 
 /// What the gather needs: the gestion, the optional machine registry, the
 /// clock in local minutes, and the demand-memo directory (all resolved by the
@@ -51,7 +55,10 @@ pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
     let filas = filas_status(gestion);
     let mut por_ticket: BTreeMap<String, Vec<Vec<String>>> = BTreeMap::new();
     for (_, ticket, celdas) in &filas {
-        por_ticket.entry(ticket.clone()).or_default().push(celdas.clone());
+        por_ticket
+            .entry(ticket.clone())
+            .or_default()
+            .push(celdas.clone());
     }
     let mut cerrados = BTreeSet::new();
     let mut dropped = BTreeSet::new();
@@ -139,14 +146,25 @@ pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
             }
         }
     }
-    for linea in lineas.iter().filter(|l| l.activa && duenos.contains_key(&l.nombre)) {
+    for linea in lineas
+        .iter()
+        .filter(|l| l.activa && duenos.contains_key(&l.nombre))
+    {
         for a in diff_linea(linea, diffs) {
-            solape.entry(a).or_default().entry(linea.nombre.clone()).or_default();
+            solape
+                .entry(a)
+                .or_default()
+                .entry(linea.nombre.clone())
+                .or_default();
         }
     }
     let mut sin_linea: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for (i, entry) in registros.iter().enumerate() {
-        if entry.get("linea").and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty()) {
+        if entry
+            .get("linea")
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| !s.is_empty())
+        {
             continue;
         }
         let maquina = estados_registro(&estados, i);
@@ -171,7 +189,10 @@ pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
     let merges = prs_mergeadas(&recibos);
     let decisiones = crate::contexto::decisiones_tomadas(gestion);
     let repo = repo_de(gestion, entrada.casa);
-    let registros_linea = entrada.registros_linea.clone().unwrap_or_else(|| registros_por_linea(&repo));
+    let registros_linea = entrada
+        .registros_linea
+        .clone()
+        .unwrap_or_else(|| registros_por_linea(&repo));
     let reglas = crate::contexto::congelamientos(gestion);
     let mut deriv: BTreeMap<String, Derivacion> = BTreeMap::new();
     for ticket in por_ticket.keys() {
@@ -181,8 +202,7 @@ pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
         }
         deriv.insert(ticket.clone(), d);
     }
-    let conocidos: BTreeSet<String> =
-        por_ticket.keys().cloned().collect::<BTreeSet<_>>();
+    let conocidos: BTreeSet<String> = por_ticket.keys().cloned().collect::<BTreeSet<_>>();
     let conocidos: BTreeSet<String> = conocidos.union(&cerrados).cloned().collect();
     let repo_topes = crate::contexto::topes_r5(&repo);
     let cupo = cupo_de(entrada, &vivos, &registros, &estados, &root);
@@ -202,8 +222,7 @@ pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
         }) else {
             continue;
         };
-        if deriv.get(ticket).copied().unwrap_or(Derivacion::Abierta) != Derivacion::Abierta
-        {
+        if deriv.get(ticket).copied().unwrap_or(Derivacion::Abierta) != Derivacion::Abierta {
             continue;
         }
         // A live request without a delivery grafts the row to `in progress`
@@ -238,19 +257,13 @@ pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
         for a in tocados.iter().filter(|a| solape.contains_key(*a)) {
             let mut por_linea = BTreeMap::new();
             for (linea, tickets) in &solape[a] {
-                por_linea.insert(
-                    linea.clone(),
-                    tickets.iter().cloned().collect::<Vec<_>>(),
-                );
+                por_linea.insert(linea.clone(), tickets.iter().cloned().collect::<Vec<_>>());
             }
             solape_t.insert(a.clone(), por_linea);
         }
         let mut sin_linea_t: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for a in tocados.iter().filter(|a| sin_linea.contains_key(*a)) {
-            sin_linea_t.insert(
-                a.clone(),
-                sin_linea[a].iter().cloned().collect::<Vec<_>>(),
-            );
+            sin_linea_t.insert(a.clone(), sin_linea[a].iter().cloned().collect::<Vec<_>>());
         }
         candidatos.push(crate::lanzables::Candidato {
             ticket: ticket.clone(),
@@ -270,7 +283,10 @@ pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
     }
     let mut alertas: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for c in &candidatos {
-        alertas.insert(c.ticket.clone(), alertas_margen(&repo, &repo_topes, &c.archivos));
+        alertas.insert(
+            c.ticket.clone(),
+            alertas_margen(&repo, &repo_topes, &c.archivos),
+        );
     }
     Proyeccion {
         candidatos,

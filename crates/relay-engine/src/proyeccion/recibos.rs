@@ -86,16 +86,13 @@ pub(crate) fn recibos_con_ruta(root: &Path) -> Vec<(String, PathBuf, serde_json:
             Some(v) => v,
             None => continue,
         };
-        let id = datos
-            .get("id")
-            .and_then(|v| v.as_str())
-            .map_or_else(
-                || {
-                    ruta.file_stem()
-                        .map_or(String::new(), |n| n.to_string_lossy().into_owned())
-                },
-                str::to_string,
-            );
+        let id = datos.get("id").and_then(|v| v.as_str()).map_or_else(
+            || {
+                ruta.file_stem()
+                    .map_or(String::new(), |n| n.to_string_lossy().into_owned())
+            },
+            str::to_string,
+        );
         out.push((id, ruta, datos));
     }
     out
@@ -153,13 +150,10 @@ fn estado_de_entrada(
     ids_log: &BTreeSet<String>,
     procesados: &BTreeSet<String>,
 ) -> String {
-    let pid = datos
-        .get("id")
-        .and_then(|v| v.as_str())
-        .map_or_else(
-            || nombre.split(".json").next().unwrap_or(nombre).to_string(),
-            str::to_string,
-        );
+    let pid = datos.get("id").and_then(|v| v.as_str()).map_or_else(
+        || nombre.split(".json").next().unwrap_or(nombre).to_string(),
+        str::to_string,
+    );
     let ticket = datos.get("ticket").and_then(|v| v.as_str()).unwrap_or("");
     if let Some(recibo) = recibos.get(&pid) {
         if !(datos.get("session").and_then(|v| v.as_str()).is_some()
@@ -237,7 +231,11 @@ fn estado_de_recibo(recibo: &serde_json::Value) -> String {
 /// Sessions the reap already processed (`.aviso-dev`, one id per line).
 fn devs_procesados(root: &Path) -> BTreeSet<String> {
     match std::fs::read_to_string(root.join(".lanzar").join(".aviso-dev")) {
-        Ok(t) => t.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect(),
+        Ok(t) => t
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect(),
         Err(_) => BTreeSet::new(),
     }
 }
@@ -262,23 +260,27 @@ pub(crate) fn estados_cola(
     let procesados = devs_procesados(root);
     let mut entradas = Vec::new();
     for (nombre, _, datos) in cola {
-        let pid = datos
-            .get("id")
-            .and_then(|v| v.as_str())
-            .map_or_else(
-                || nombre.split(".json").next().unwrap_or(nombre).to_string(),
-                str::to_string,
-            );
+        let pid = datos.get("id").and_then(|v| v.as_str()).map_or_else(
+            || nombre.split(".json").next().unwrap_or(nombre).to_string(),
+            str::to_string,
+        );
         let estado = estado_de_entrada(nombre, datos, recibos, &ids_log, &procesados);
         entradas.push(EntradaCola {
             id: pid,
-            ticket: datos.get("ticket").and_then(|v| v.as_str()).map(str::to_string),
+            ticket: datos
+                .get("ticket")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
             estado,
         });
     }
     let mut regs = Vec::new();
     for e in registros {
-        let id = e.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let id = e
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
         if let Some(resuelto) = resueltos.and_then(|m| m.get(&id)) {
             regs.push(EntradaCola {
                 id,
@@ -297,8 +299,12 @@ pub(crate) fn estados_cola(
                 if sit == "closed" {
                     "cerrado".to_string()
                 } else if es_sin_entrega(sit) {
-                    (if sit == "superseded" { "superseded" } else { "descartado" })
-                        .to_string()
+                    (if sit == "superseded" {
+                        "superseded"
+                    } else {
+                        "descartado"
+                    })
+                    .to_string()
                 } else if e
                     .get("session")
                     .and_then(|v| v.as_str())
@@ -341,7 +347,10 @@ pub(crate) fn pedidos_vivos(
             continue;
         }
         if crate::cola_lanzar::abierto(estado, false) {
-            por_linea.entry(linea.to_string()).or_default().push(e.clone());
+            por_linea
+                .entry(linea.to_string())
+                .or_default()
+                .push(e.clone());
         }
     }
     por_linea
@@ -369,13 +378,10 @@ pub(crate) fn pedido_para_ticket(
         if datos.get("ticket").and_then(|v| v.as_str()) != Some(ticket) {
             continue;
         }
-        let pid = datos
-            .get("id")
-            .and_then(|v| v.as_str())
-            .map_or_else(
-                || nombre.split(".json").next().unwrap_or(nombre).to_string(),
-                str::to_string,
-            );
+        let pid = datos.get("id").and_then(|v| v.as_str()).map_or_else(
+            || nombre.split(".json").next().unwrap_or(nombre).to_string(),
+            str::to_string,
+        );
         let estado = estados
             .0
             .iter()

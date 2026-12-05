@@ -49,9 +49,10 @@ pub fn congelamientos(gestion: &Path) -> Vec<Congelamiento> {
         exentos.extend(campo_multivalor(&texto, "congela-para"));
         exentos.extend(campo_multivalor(&texto, "congela-dueño"));
         exentos.extend(campo_multivalor(&texto, "congela-dueno"));
-        let decision = ruta
-            .file_name()
-            .map_or_else(|| "decisión".to_string(), |n| n.to_string_lossy().into_owned());
+        let decision = ruta.file_name().map_or_else(
+            || "decisión".to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
         out.push(Congelamiento {
             decision,
             globs,
@@ -252,7 +253,10 @@ pub fn proyectos_registrados(casa: Option<&Path>) -> Vec<(String, String)> {
         }
         if dentro && !t.starts_with('#') && t.contains('=') {
             let (clave, valor) = t.split_once('=').unwrap_or(("", ""));
-            let valor = valor.trim().trim_matches(|c| c == '"' || c == '\'').to_string();
+            let valor = valor
+                .trim()
+                .trim_matches(|c| c == '"' || c == '\'')
+                .to_string();
             match clave.trim() {
                 "repo" => repo = Some(valor),
                 "gestion" => gestion = Some(valor),
@@ -290,12 +294,7 @@ pub fn turno_actual(casa: Option<&Path>) -> i64 {
 /// `memo_dir` is the system temp dir's `agent-relay-demanda-memo` (resolved
 /// by the caller: env access lives outside the libraries). `ahora` is epoch
 /// seconds from the caller's clock; `None` (unknown age) means demand.
-pub fn demanda_de_barrido(
-    memo_dir: &Path,
-    gestion: &str,
-    turno: i64,
-    ahora: Option<f64>,
-) -> bool {
+pub fn demanda_de_barrido(memo_dir: &Path, gestion: &str, turno: i64, ahora: Option<f64>) -> bool {
     use sha2::{Digest, Sha256};
     // `_ruta_demanda_memo`: sha256 of the resolved gestion, first 24 hex.
     let real = crate::proyeccion::rutas::realpath(Path::new(gestion));
@@ -330,7 +329,9 @@ pub fn demanda_de_barrido(
     if turno - turno_memo > 1 {
         return true;
     }
-    dato.get("demanda").and_then(serde_json::Value::as_bool).unwrap_or(true)
+    dato.get("demanda")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(true)
 }
 
 /// Short gestion name for the fair-share motive (`-gestion` suffix trimmed).
@@ -338,7 +339,10 @@ pub fn demanda_de_barrido(
 pub fn nombre_proyecto(gestion_real: &str) -> String {
     let base = gestion_real.trim_end_matches('/');
     let nombre = base.rsplit('/').next().unwrap_or(base);
-    nombre.strip_suffix("-gestion").unwrap_or(nombre).to_string()
+    nombre
+        .strip_suffix("-gestion")
+        .unwrap_or(nombre)
+        .to_string()
 }
 
 /// `frontera.txt` R5 tops: route → top, from the repo root.
@@ -354,11 +358,10 @@ pub fn topes_r5(repo: &Path) -> BTreeMap<String, u64> {
             continue;
         }
         let mut partes = t.split_whitespace();
-        let (regla, ruta_det, _ticket) =
-            match (partes.next(), partes.next(), partes.next()) {
-                (Some(a), Some(b), Some(c)) => (a, b, c),
-                _ => continue,
-            };
+        let (regla, ruta_det, _ticket) = match (partes.next(), partes.next(), partes.next()) {
+            (Some(a), Some(b), Some(c)) => (a, b, c),
+            _ => continue,
+        };
         if regla != "R5" {
             continue;
         }

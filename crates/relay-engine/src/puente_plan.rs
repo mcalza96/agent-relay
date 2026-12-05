@@ -274,9 +274,12 @@ pub fn plan_oportunidades(payload: &Value) -> Result<Value, String> {
                     .flatten()
             });
         if let Some(gestion) = gestion_archivo {
-            let (archivados, _) =
-                crate::proyeccion::tickets_de_status(&gestion);
-            cerrados.extend(archivados.into_iter().filter(|t| !por_ticket.contains_key(t)));
+            let (archivados, _) = crate::proyeccion::tickets_de_status(&gestion);
+            cerrados.extend(
+                archivados
+                    .into_iter()
+                    .filter(|t| !por_ticket.contains_key(t)),
+            );
         }
     }
     Ok(json!({
@@ -311,7 +314,11 @@ pub fn plan_dependencias(payload: &Value) -> Result<Value, String> {
         .map(|(t, _)| t.clone())
         .collect();
     let (archivados, _) = crate::proyeccion::tickets_de_status(gestion_p);
-    cerrados.extend(archivados.into_iter().filter(|t| !por_ticket.contains_key(t)));
+    cerrados.extend(
+        archivados
+            .into_iter()
+            .filter(|t| !por_ticket.contains_key(t)),
+    );
     let vacias: Vec<Vec<String>> = Vec::new();
     let vivas = por_ticket.get(ticket).unwrap_or(&vacias);
     let Some(primera) = vivas.iter().find(|c| es(c, &["open", "pending"])) else {

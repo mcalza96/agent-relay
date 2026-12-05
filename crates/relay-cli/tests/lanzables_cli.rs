@@ -23,10 +23,7 @@ fn copiar(recurso: &Path, destino: &Path) {
             .collect();
         entradas.sort();
         for entrada in entradas {
-            copiar(
-                &entrada,
-                &destino.join(entrada.file_name().unwrap()),
-            );
+            copiar(&entrada, &destino.join(entrada.file_name().unwrap()));
         }
     } else {
         std::fs::copy(recurso, destino).unwrap();
@@ -77,15 +74,28 @@ fn lanzables_json_trae_los_tickets_y_motivos() {
     );
     let respuesta: serde_json::Value =
         serde_json::from_slice(&salida.stdout).expect("el stdout es JSON");
-    let filas = respuesta.get("filas").and_then(|v| v.as_array()).expect("trae filas");
+    let filas = respuesta
+        .get("filas")
+        .and_then(|v| v.as_array())
+        .expect("trae filas");
     let por_ticket: std::collections::BTreeMap<&str, &serde_json::Value> = filas
         .iter()
         .map(|f| (f.get("ticket").and_then(|v| v.as_str()).unwrap(), f))
         .collect();
     for fila in &esperado() {
         let ticket = fila.get("ticket").and_then(|v| v.as_str()).unwrap();
-        let got = por_ticket.get(ticket).unwrap_or_else(|| panic!("falta {ticket}"));
-        for clave in ["motivo", "pm", "files", "linea", "avisar", "cumplidas", "alertas"] {
+        let got = por_ticket
+            .get(ticket)
+            .unwrap_or_else(|| panic!("falta {ticket}"));
+        for clave in [
+            "motivo",
+            "pm",
+            "files",
+            "linea",
+            "avisar",
+            "cumplidas",
+            "alertas",
+        ] {
             assert_eq!(got.get(clave), fila.get(clave), "{clave} de {ticket}");
         }
     }

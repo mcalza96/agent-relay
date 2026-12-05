@@ -43,7 +43,10 @@ pub fn leer_lineas<D: Diffs>(root: &Path, diffs: &D) -> Vec<LineaAbierta> {
         if nombre.is_empty() {
             continue;
         }
-        let base = datos.get("base").and_then(|v| v.as_str()).map(str::to_string);
+        let base = datos
+            .get("base")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
         let activa = linea_activa(proyecto, rama, base.as_deref(), diffs);
         lineas.push(LineaAbierta {
             nombre: nombre.to_string(),
@@ -145,7 +148,9 @@ pub(crate) fn diff_pedido<D: Diffs>(entry: &serde_json::Value, diffs: &D) -> Vec
             entry.get("base").and_then(|v| v.as_str()),
             entry.get("branch").and_then(|v| v.as_str()),
         ) {
-            let punta = diffs.revision(repo, rama).unwrap_or_else(|| rama.to_string());
+            let punta = diffs
+                .revision(repo, rama)
+                .unwrap_or_else(|| rama.to_string());
             for n in diffs.nombres(repo, &format!("{base}...{punta}")) {
                 archivos.push(ruta_relativa(&n, Path::new(repo)));
             }

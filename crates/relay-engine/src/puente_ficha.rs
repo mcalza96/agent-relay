@@ -141,7 +141,9 @@ fn es_prompt_dev(recortada: &str) -> bool {
         _ => return false,
     };
     let mut partes = t.split_whitespace();
-    partes.next().is_some_and(|a| a.eq_ignore_ascii_case("prompt"))
+    partes
+        .next()
+        .is_some_and(|a| a.eq_ignore_ascii_case("prompt"))
         && partes.next().is_some_and(|b| b.eq_ignore_ascii_case("dev"))
         && partes.next().is_none()
 }
@@ -171,18 +173,15 @@ pub fn plan_sesion_pm(payload: &Value) -> Result<Value, String> {
         .and_then(Value::as_str)
         .ok_or_else(|| "plan.sesion_pm: la carga trae {\"root\": DIR}".to_string())?;
     let pm = payload.get("pm").and_then(Value::as_str).unwrap_or("");
-    let texto = match std::fs::read_to_string(
-        std::path::Path::new(root).join(".pm-sessions.json"),
-    ) {
+    let texto = match std::fs::read_to_string(std::path::Path::new(root).join(".pm-sessions.json"))
+    {
         Ok(t) => t,
         Err(_) => return Ok(json!({"exigir": false})),
     };
-    let sesiones: Value = serde_json::from_str(&texto)
-        .map_err(|e| format!("plan.sesion_pm: sesiones ({e})"))?;
+    let sesiones: Value =
+        serde_json::from_str(&texto).map_err(|e| format!("plan.sesion_pm: sesiones ({e})"))?;
     let registradas = sesiones.as_object().map(|m| m.len()).unwrap_or(0);
-    let tiene = sesiones
-        .as_object()
-        .is_some_and(|m| m.contains_key(pm));
+    let tiene = sesiones.as_object().is_some_and(|m| m.contains_key(pm));
     Ok(json!({"exigir": registradas > 0 && !tiene}))
 }
 
@@ -213,9 +212,11 @@ pub fn plan_diff_linea(payload: &Value) -> Result<Value, String> {
     let diffs = crate::proyeccion::CliDiffs;
     let repo_p = std::path::Path::new(repo);
     let mut archivos = std::collections::BTreeSet::new();
-    for nombre in
-        <crate::proyeccion::CliDiffs as crate::proyeccion::Diffs>::nombres(&diffs, repo, &format!("origin/main...{rama}"))
-    {
+    for nombre in <crate::proyeccion::CliDiffs as crate::proyeccion::Diffs>::nombres(
+        &diffs,
+        repo,
+        &format!("origin/main...{rama}"),
+    ) {
         archivos.insert(crate::proyeccion::ruta_relativa(&nombre, repo_p));
     }
     Ok(json!({"archivos": archivos.into_iter().collect::<Vec<_>>()}))
@@ -293,7 +294,9 @@ pub fn plan_entregas_abiertas(payload: &Value) -> Result<Value, String> {
     }
     let mut abiertas = Vec::new();
     for (pid, ruta, datos) in crate::proyeccion::recibos::recibos_con_ruta(root_p) {
-        if crate::proyeccion::tickets::es_final(datos.get("status").and_then(|v| v.as_str()).unwrap_or("")) {
+        if crate::proyeccion::tickets::es_final(
+            datos.get("status").and_then(|v| v.as_str()).unwrap_or(""),
+        ) {
             continue;
         }
         let clave = datos
@@ -311,14 +314,11 @@ pub fn plan_entregas_abiertas(payload: &Value) -> Result<Value, String> {
                     .and_then(Value::as_str)
                     .and_then(|n| duenas.get(n).cloned())
             });
-        let ticket = entry.get("ticket").and_then(Value::as_str).map(str::to_string);
-        abiertas.push(json!([
-            pid,
-            ruta.to_string_lossy(),
-            datos,
-            pm,
-            ticket,
-        ]));
+        let ticket = entry
+            .get("ticket")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        abiertas.push(json!([pid, ruta.to_string_lossy(), datos, pm, ticket,]));
     }
     Ok(json!({"abiertas": abiertas}))
 }

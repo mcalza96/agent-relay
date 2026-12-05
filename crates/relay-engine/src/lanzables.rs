@@ -13,6 +13,6 @@ pub mod evaluar;
 pub mod motivo;
 
 pub use deps::{deps_crudos, deps_fila, pm_de_lane, sin_campos, sin_lanzar};
-pub use espera::{Espera, EstadoEspera, espera, glob_match, minutos_de_instante, resolver_espera};
-pub use evaluar::{Candidato, Cupo, Fila, Proyeccion, evaluar, evaluar_sin_cupo};
+pub use espera::{espera, glob_match, minutos_de_instante, resolver_espera, Espera, EstadoEspera};
+pub use evaluar::{evaluar, evaluar_sin_cupo, Candidato, Cupo, Fila, Proyeccion};
 pub use motivo::Motivo;

@@ -17,9 +17,7 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 fn uso() -> i32 {
-    eprintln!(
-        "uso: relay lanzables --json [--gestion DIR] [--casa DIR] [--memo-dir DIR]"
-    );
+    eprintln!("uso: relay lanzables --json [--gestion DIR] [--casa DIR] [--memo-dir DIR]");
     2
 }
 
@@ -128,12 +126,10 @@ pub fn run(args: &[String]) -> i32 {
     while i < args.len() {
         match args[i].as_str() {
             "--json" => i += 1,
-            "--gestion" | "--casa" | "--memo-dir" => {
-                match args.get(i + 1) {
-                    Some(valor) if !valor.starts_with('-') => i += 2,
-                    _ => return uso(),
-                }
-            }
+            "--gestion" | "--casa" | "--memo-dir" => match args.get(i + 1) {
+                Some(valor) if !valor.starts_with('-') => i += 2,
+                _ => return uso(),
+            },
             _ => return uso(),
         }
     }

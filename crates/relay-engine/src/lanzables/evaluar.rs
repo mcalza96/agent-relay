@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::deps::{deps_fila, pm_de_lane, sin_lanzar};
-use super::espera::{Espera, espera};
+use super::espera::{espera, Espera};
 use super::motivo::Motivo;
 
 /// One candidate row: an `open`/`pending` board row with resolved inputs.
@@ -212,12 +212,10 @@ fn evaluar_uno(proyeccion: &Proyeccion, c: &Candidato) -> Fila {
                     });
                     motivo = Some(Motivo::SolapeLineas { lineas: nombres });
                 } else if let Some((nombre, tickets)) = por_linea.into_iter().next() {
-                    let integrados = nombre.as_deref().map_or_else(
-                        BTreeSet::new,
-                        |n| proyeccion.integrados.get(n).cloned().unwrap_or_default(),
-                    );
-                    let espera: Vec<String> =
-                        tickets.difference(&integrados).cloned().collect();
+                    let integrados = nombre.as_deref().map_or_else(BTreeSet::new, |n| {
+                        proyeccion.integrados.get(n).cloned().unwrap_or_default()
+                    });
+                    let espera: Vec<String> = tickets.difference(&integrados).cloned().collect();
                     if let Some(primero) = espera.iter().min().cloned() {
                         motivo = Some(Motivo::EsperaEnLinea {
                             ticket: primero,
@@ -252,11 +250,7 @@ fn evaluar_uno(proyeccion: &Proyeccion, c: &Candidato) -> Fila {
         } else {
             None
         },
-        cumplidas: if lanzable {
-            cumplidas
-        } else {
-            Vec::new()
-        },
+        cumplidas: if lanzable { cumplidas } else { Vec::new() },
         alertas: proyeccion
             .alertas
             .get(&c.ticket)

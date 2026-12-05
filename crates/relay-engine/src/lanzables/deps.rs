@@ -81,7 +81,8 @@ pub fn deps_crudos(depende: &str, ticket: &str) -> Vec<String> {
 
 /// Open dependencies of a row: the explicit `depende:` field wins, otherwise
 /// the historic prose scan (`DEP_RE`). Closed tickets are filtered out.
-pub fn deps_fila(depende: &str, ticket: &str, cerradas: &BTreeSet<String>) -> Vec<String> {    let texto = sin_campos(depende);
+pub fn deps_fila(depende: &str, ticket: &str, cerradas: &BTreeSet<String>) -> Vec<String> {
+    let texto = sin_campos(depende);
     let mut deps: Vec<String> = Vec::new();
     if let Some(campo) = campo_depende(&texto) {
         for parte in campo.split([',', ';']) {
@@ -110,7 +111,9 @@ fn campo_depende(texto: &str) -> Option<String> {
     let mut i = 0;
     while i + 7 <= bytes.len() {
         if bytes[i..].len() >= 7
-            && texto[i..].get(..7).is_some_and(|s| s.eq_ignore_ascii_case("depende"))
+            && texto[i..]
+                .get(..7)
+                .is_some_and(|s| s.eq_ignore_ascii_case("depende"))
         {
             let antes = i > 0 && {
                 let c = texto[..i].chars().next_back().unwrap_or(' ');
@@ -157,7 +160,9 @@ fn id_al_inicio(parte: &str) -> Option<String> {
         }
         let mut k = j + 1;
         let mut len = 0;
-        while k < bytes.len() && ((bytes[k] as char).is_ascii_uppercase() || (bytes[k] as char).is_ascii_digit()) {
+        while k < bytes.len()
+            && ((bytes[k] as char).is_ascii_uppercase() || (bytes[k] as char).is_ascii_digit())
+        {
             k += 1;
             len += 1;
         }

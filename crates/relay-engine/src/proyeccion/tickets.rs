@@ -23,11 +23,7 @@ pub(crate) fn ruta_ticket(gestion: &Path, ticket: &str) -> Option<PathBuf> {
 }
 
 /// `(files, **Línea:**)` of a ticket header, like `_datos_ticket`.
-pub fn datos_ticket(
-    gestion: &Path,
-    repo: &Path,
-    ticket: &str,
-) -> (Vec<String>, Option<String>) {
+pub fn datos_ticket(gestion: &Path, repo: &Path, ticket: &str) -> (Vec<String>, Option<String>) {
     let Some(ruta) = ruta_ticket(gestion, ticket) else {
         return (Vec::new(), None);
     };
@@ -80,11 +76,7 @@ pub(crate) fn linea_integrada(datos: &serde_json::Value) -> bool {
 }
 
 /// Ticket `## Files` (`_archivos_ticket`); relativized against the registered repo.
-pub(crate) fn archivos_ticket(
-    gestion: &Path,
-    casa: Option<&Path>,
-    ticket: &str,
-) -> Vec<String> {
+pub(crate) fn archivos_ticket(gestion: &Path, casa: Option<&Path>, ticket: &str) -> Vec<String> {
     let repo = repo_de(gestion, casa);
     datos_ticket(gestion, &repo, ticket).0
 }
@@ -107,8 +99,12 @@ fn linea_declarada(linea: &str) -> Option<String> {
 }
 
 /// Backtick item opening a list line (`.gitignore` counts: no `/` needed).
-fn primero_item(linea: &str) -> Option<String> {    let t = linea.trim_start();
-    let t = t.strip_prefix('-').or_else(|| t.strip_prefix('*'))?.trim_start();
+fn primero_item(linea: &str) -> Option<String> {
+    let t = linea.trim_start();
+    let t = t
+        .strip_prefix('-')
+        .or_else(|| t.strip_prefix('*'))?
+        .trim_start();
     if !t.starts_with('`') {
         return None;
     }
@@ -158,7 +154,6 @@ pub(crate) enum Derivacion {
     Excluida,
 }
 
-
 /// Derived terminal state for an open-written row (closed/reported/progress).
 ///
 /// A non-terminal receipt excludes the row (in progress, like Python); a
@@ -192,9 +187,10 @@ pub(crate) fn derivacion<D: Diffs>(
         }
         return Derivacion::Abierta;
     }
-    if entregas.iter().any(|e| {
-        !es_final(e.get("status").and_then(|v| v.as_str()).unwrap_or(""))
-    }) {
+    if entregas
+        .iter()
+        .any(|e| !es_final(e.get("status").and_then(|v| v.as_str()).unwrap_or("")))
+    {
         return Derivacion::Excluida;
     }
     Derivacion::Abierta
@@ -252,10 +248,7 @@ pub(crate) fn siguiente_parte<D: Diffs>(
     if i >= declaradas.len() {
         return None;
     }
-    let anterior = entregas.is_empty()
-        || entregas
-            .last()
-            .is_some_and(|e| en_main_recibo(e, diffs));
+    let anterior = entregas.is_empty() || entregas.last().is_some_and(|e| en_main_recibo(e, diffs));
     Some((declaradas[i].0.clone(), anterior, declaradas[i].1.clone()))
 }
 

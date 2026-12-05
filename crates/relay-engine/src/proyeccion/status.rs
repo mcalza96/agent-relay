@@ -46,7 +46,10 @@ fn es_fila(linea: &str) -> bool {
 /// Split a STATUS row on unescaped pipes (`CELDA`), like `board.status`.
 pub fn celdas_de(linea: &str) -> Vec<String> {
     let t = linea.trim();
-    let dentro = t.strip_prefix('|').and_then(|s| s.strip_suffix('|')).unwrap_or(t);
+    let dentro = t
+        .strip_prefix('|')
+        .and_then(|s| s.strip_suffix('|'))
+        .unwrap_or(t);
     let mut celdas = Vec::new();
     let mut actual = String::new();
     let mut chars = dentro.chars().peekable();

@@ -78,7 +78,10 @@ impl Diffs for CliDiffs {
 
     fn en_main(&self, repo: &str, sha: &str) -> bool {
         relay_git::GitCli
-            .correr(Path::new(repo), &["merge-base", "--is-ancestor", sha, "origin/main"])
+            .correr(
+                Path::new(repo),
+                &["merge-base", "--is-ancestor", sha, "origin/main"],
+            )
             .is_ok()
     }
 

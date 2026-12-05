@@ -140,7 +140,6 @@ pub fn atender(payload: &Value) -> Result<Value, String> {
     }
 }
 
-
 /// Parses JSON only when it fits the cap; `None` without parsing.
 fn acotado(texto: &str, tope: usize) -> Option<Value> {
     if texto.len() > tope {
