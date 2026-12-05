@@ -22,7 +22,8 @@ import re
 import unicodedata
 
 
-SUBCOMANDOS = frozenset({"request transition", "request show", "inbox send", "inbox ack", "notice", "gate_cola", "motor"})
+SUBCOMANDOS = frozenset({"request transition", "request show", "inbox send", "inbox ack", "notice", "gate_cola",
+                         "motor", "rules"})
 
 
 def proyectar(subcomando: str, carga: dict, binario) -> dict:
@@ -48,6 +49,8 @@ def proyectar(subcomando: str, carga: dict, binario) -> dict:
         return _gate_cola(carga)
     if subcomando == "request show":
         return _mostrar(carga)
+    if subcomando == "rules":
+        return _rules(carga)
     datos = dict(carga.get("datos") or {})
     ruta = datos.get("_ruta")
     if not ruta:
@@ -1071,3 +1074,120 @@ def _motor(carga: dict) -> dict:
         args = [a for a in (carga.get("args") or []) if isinstance(a, str)]
         return {"argv": ["python3", ruta, modulo] + args}
     raise RuntimeError(f"motor: op desconocida ({op})")
+
+
+# RUST-43 (PUENTE-DOBLE-RULES): projection of the `relay rules` ops the live
+# Python bridges call in unit tests. Mirrors `relay-rules` op by op (same wire
+# names, same pure answers); the real binary stays the source of truth.
+# Anything that gathers (git, thresholds, lock scan) lives in the Python
+# bridges, never here: this only decides over the given payload.
+# `presign.chequear` and `files.nucleo` have no unit double: the former is
+# covered by `@integracion` tests with the real binary, the latter needs git.
+def _rules(carga: dict) -> dict:
+    import fnmatch as _fnmatch
+
+    op = (carga or {}).get("op", "")
+    if op == "files.neto":
+        neto = 0
+        for linea in (carga.get("numstat") or "").splitlines():
+            partes = linea.split("\t")
+            if len(partes) != 3 or not partes[2].endswith(".py"):
+                continue
+            if "-" in partes[0] or "-" in partes[1]:
+                continue
+            if "tests" in partes[2].split("/"):
+                continue
+            try:
+                neto += int(partes[0]) - int(partes[1])
+            except ValueError:
+                continue
+        return {"neto": neto}
+    if op == "files.renames":
+        base = {}
+        for linea in (carga.get("name_status") or "").splitlines():
+            partes = linea.split("\t")
+            if (len(partes) == 3 and partes[0][:1] == "R"
+                    and partes[0][1:].isdigit()):
+                base[partes[1]] = partes[2]
+        agregados, presentes = set(), set()
+        for linea in (carga.get("movidos_status") or "").splitlines():
+            partes = linea.split("\t")
+            if len(partes) == 2:
+                (agregados if partes[0] == "A" else presentes).add(partes[1])
+        tabla = carga.get("tabla") or {}
+        for viejo, destino in tabla.items():
+            paquete, nuevo = destino[0], destino[1]
+            vieja = "scripts/" + viejo.replace(".", "/") + ".py"
+            nueva = f"scripts/{paquete}/{'__init__' if nuevo == '__init__' else nuevo}.py"
+            if nueva in agregados and vieja in presentes and vieja not in base:
+                base[vieja] = nueva
+        return {"renames": base}
+    if op == "diff.parsear":
+        archivos: dict = {}
+        actual = None
+        for linea in (carga.get("diff") or "").splitlines():
+            if linea.startswith("diff --git "):
+                resto = linea[len("diff --git "):]
+                i = resto.find(" a/")
+                tras = resto[i + 3:] if i >= 0 else resto
+                j = tras.find(" b/")
+                actual = tras[:j] if j >= 0 else tras
+                archivos.setdefault(actual, {"added": [], "removed": [], "hunks": []})
+            elif actual is not None and linea.startswith("+") and not linea.startswith("+++"):
+                archivos[actual]["added"].append(linea[1:])
+            elif actual is not None and linea.startswith("-") and not linea.startswith("---"):
+                archivos[actual]["removed"].append(linea[1:])
+        return {"archivos": archivos}
+    if op == "red.solo_prosa":
+        cambiados = list(carga.get("cambiados") or [])
+        return {"solo_prosa": bool(cambiados) and all(p.endswith(".md") for p in cambiados)}
+    if op == "red.es_test":
+        globs = [g.strip() for g in (carga.get("globs") or "").split(",") if g.strip()]
+        return {"es_test": any(_fnmatch.fnmatchcase(carga.get("ruta") or "", g) for g in globs)}
+    if op == "red.pruebas_en_diff":
+        globs = [g.strip() for g in (carga.get("globs") or "").split(",") if g.strip()]
+        rutas = []
+        for linea in (carga.get("diff") or "").splitlines():
+            if not linea.startswith("diff --git "):
+                continue
+            resto = linea[len("diff --git "):]
+            i = resto.find(" a/")
+            tras = resto[i + 3:] if i >= 0 else resto
+            j = tras.find(" b/")
+            ruta = tras[:j] if j >= 0 else tras
+            if ruta not in rutas and any(_fnmatch.fnmatchcase(ruta, g) for g in globs):
+                rutas.append(ruta)
+        return {"rutas": rutas}
+    if op == "red.tests_del_pr":
+        globs = [g.strip() for g in (carga.get("globs") or "").split(",") if g.strip()]
+        en_head = set(carga.get("en_head") or [])
+        soporte = lambda p: p.rsplit("/", 1)[-1].startswith(("__init__.", "conftest."))
+        candidatos = sorted({p for p in (carga.get("cambiados") or [])
+                             if any(_fnmatch.fnmatchcase(p, g) for g in globs)
+                             and not soporte(p)})
+        return {"tests": [p for p in candidatos if p in en_head]}
+    if op == "red.ruta_solo_tests":
+        globs = [g.strip() for g in (carga.get("globs") or "").split(",") if g.strip()]
+        cambiados = list(carga.get("cambiados") or [])
+        ok = (bool(carga.get("hay_tests_glob")) and bool(cambiados)
+              and all(any(_fnmatch.fnmatchcase(p, g) for g in globs) for p in cambiados))
+        return {"solo_tests": ok}
+    if op == "deuda.topes":
+        import gate.boundary as frontera
+        topes = [[ruta, int(detalle)]
+                 for (regla, ruta, detalle) in frontera.parse_deuda(carga.get("deuda_txt") or "")
+                 if regla == "R5" and str(detalle).isdigit()]
+        return {"topes": topes}
+    if op == "locks.veredicto":
+        if not carga.get("hay_borrados"):
+            return {"veredicto": "verde"}
+        motivo = (carga.get("motivo") or "").strip()
+        if not motivo:
+            resumen = carga.get("resumen") or ""
+            return {"veredicto": "rechazo",
+                    "texto": f"candados: el PR borra {resumen} sin justificación. "
+                             "Si la baja es intencional (refactor, limpieza, cambio de "
+                             "comportamiento), repite con --candados-ok \"<motivo>\" "
+                             "y el motivo queda en el recibo"}
+        return {"veredicto": "con_motivo", "motivo": motivo}
+    raise RuntimeError(f"rules op without unit double: {op} (mark the test @integracion)")

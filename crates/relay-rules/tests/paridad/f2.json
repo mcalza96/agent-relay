@@ -1,0 +1,738 @@
+{
+ "archivos": {
+  "scripts/frontera.txt": {
+   "added": [
+    "R1 scripts/nueva/capa.py # M-1",
+    "R5 scripts/grande.py:40 # M-1"
+   ],
+   "hunks": [
+    [
+     [],
+     [
+      "R1 scripts/nueva/capa.py # M-1",
+      "R5 scripts/grande.py:40 # M-1"
+     ]
+    ]
+   ],
+   "removed": []
+  },
+  "scripts/grande.py": {
+   "added": [
+    "def f1(): return 1",
+    "    x = 2; return x"
+   ],
+   "hunks": [
+    [
+     [
+      "def f1():",
+      "    x = 1",
+      "    return x",
+      "",
+      "",
+      "    x = 2",
+      "    return x",
+      "",
+      ""
+     ],
+     [
+      "def f1(): return 1",
+      "    x = 2; return x"
+     ]
+    ],
+    [
+     [
+      "# nota uno",
+      "# nota dos",
+      "# nota tres",
+      "# nota cuatro",
+      "# nota cinco",
+      "# nota seis",
+      "# nota siete",
+      "# nota ocho",
+      "# nota nueve",
+      "# nota diez",
+      "# nota once",
+      "# nota doce",
+      "# nota trece",
+      "# nota catorce",
+      "# nota quince"
+     ],
+     []
+    ]
+   ],
+   "removed": [
+    "def f1():",
+    "    x = 1",
+    "    return x",
+    "",
+    "",
+    "    x = 2",
+    "    return x",
+    "",
+    "",
+    "# nota uno",
+    "# nota dos",
+    "# nota tres",
+    "# nota cuatro",
+    "# nota cinco",
+    "# nota seis",
+    "# nota siete",
+    "# nota ocho",
+    "# nota nueve",
+    "# nota diez",
+    "# nota once",
+    "# nota doce",
+    "# nota trece",
+    "# nota catorce",
+    "# nota quince"
+   ]
+  },
+  "scripts/nucleo/priv.py": {
+   "added": [
+    "import archivar as a",
+    "",
+    "",
+    "VALOR = a._secreto(1)"
+   ],
+   "hunks": [
+    [
+     [],
+     [
+      "import archivar as a",
+      "",
+      "",
+      "VALOR = a._secreto(1)"
+     ]
+    ]
+   ],
+   "removed": []
+  },
+  "scripts/nucleo/priv2.py": {
+   "added": [
+    "from archivar import _otro",
+    "",
+    "",
+    "VALOR = _otro(2)"
+   ],
+   "hunks": [
+    [
+     [],
+     [
+      "from archivar import _otro",
+      "",
+      "",
+      "VALOR = _otro(2)"
+     ]
+    ]
+   ],
+   "removed": []
+  },
+  "scripts/tests/test_a.py": {
+   "added": [
+    "    assert 1 == 2"
+   ],
+   "hunks": [
+    [
+     [
+      "    assert 1 == 1"
+     ],
+     [
+      "    assert 1 == 2"
+     ]
+    ]
+   ],
+   "removed": [
+    "    assert 1 == 1"
+   ]
+  },
+  "scripts/worktree/x.py": {
+   "added": [
+    "import gate.runner as g",
+    "",
+    "",
+    "VALOR = g._oculto(1)"
+   ],
+   "hunks": [
+    [
+     [],
+     [
+      "import gate.runner as g",
+      "",
+      "",
+      "VALOR = g._oculto(1)"
+     ]
+    ]
+   ],
+   "removed": []
+  },
+  "scripts/worktree/x2.py": {
+   "added": [
+    "from gate.runner import _oculto",
+    "",
+    "",
+    "VALOR = _oculto(2)"
+   ],
+   "hunks": [
+    [
+     [],
+     [
+      "from gate.runner import _oculto",
+      "",
+      "",
+      "VALOR = _oculto(2)"
+     ]
+    ]
+   ],
+   "removed": []
+  }
+ },
+ "base": "707ba2449cca1703527cfbaee1071695e89e6aae",
+ "borrados": [
+  [
+   "f4ec37e0b9a31c2b6b8944ffaec866339fc646a7",
+   "scripts/tests/test_a.py",
+   "assert 1 == 1"
+  ]
+ ],
+ "chequear": {
+  "avisos": [
+   "asserts borrados: 1 assert borrados en scripts/tests/test_a.py",
+   "f4ec37e0b9a3 scripts/tests/test_a.py: assert 1 == 1",
+   "prefirma: candado modificado: scripts/tests/test_a.py: assert 1 == 2"
+  ],
+  "detalles": [
+   "merge-tree: limpio",
+   "candados: 1 asserts borrados",
+   "privados: 2 accesos nuevos entre módulos",
+   "frontera: 2 filas nuevas",
+   "compactación: 1 funciones compactadas",
+   "documentación: 1 archivos con borrado para caber",
+   "candado modificado: 1 asserts cambiados"
+  ],
+  "devoluciones": [
+   "accesos privados nuevos entre módulos: scripts/nucleo/priv.py: a._secreto (módulo archivar ajeno); scripts/nucleo/priv2.py: from archivar import _otro (módulo archivar ajeno)",
+   "filas nuevas en capas/frontera: scripts/frontera.txt: +R1 scripts/nueva/capa.py # M-1; scripts/frontera.txt: +R5 scripts/grande.py:40 # M-1",
+   "compactación: scripts/grande.py :: f2: 2 sentencias por línea (en main: 1)",
+   "documentación: scripts/grande.py: 15 líneas de documentación borradas para caber; mueve el código nuevo a un módulo propio"
+  ],
+  "ok": false
+ },
+ "conflictos": [],
+ "deuda_r5": {
+  "scripts/grande.py": 40
+ },
+ "deuda_txt": "R1 scripts/nueva/capa.py # M-1\nR5 scripts/grande.py:40 # M-1",
+ "diff": "diff --git a/scripts/frontera.txt b/scripts/frontera.txt\nindex e69de29..ce351b2 100644\n--- a/scripts/frontera.txt\n+++ b/scripts/frontera.txt\n@@ -0,0 +1,2 @@\n+R1 scripts/nueva/capa.py # M-1\n+R5 scripts/grande.py:40 # M-1\ndiff --git a/scripts/grande.py b/scripts/grande.py\nindex 64ecfc9..adbb962 100644\n--- a/scripts/grande.py\n+++ b/scripts/grande.py\n@@ -1,16 +1,9 @@\n \"\"\"Modulo grande.\"\"\"\n \n \n-def f1():\n-    x = 1\n-    return x\n-\n-\n+def f1(): return 1\n def f2():\n-    x = 2\n-    return x\n-\n-\n+    x = 2; return x\n def f3():\n     x = 3\n     return x\n@@ -41,18 +34,3 @@ def f8():\n     return x\n \n \n-# nota uno\n-# nota dos\n-# nota tres\n-# nota cuatro\n-# nota cinco\n-# nota seis\n-# nota siete\n-# nota ocho\n-# nota nueve\n-# nota diez\n-# nota once\n-# nota doce\n-# nota trece\n-# nota catorce\n-# nota quince\ndiff --git a/scripts/nucleo/priv.py b/scripts/nucleo/priv.py\nnew file mode 100644\nindex 0000000..e7d8513\n--- /dev/null\n+++ b/scripts/nucleo/priv.py\n@@ -0,0 +1,4 @@\n+import archivar as a\n+\n+\n+VALOR = a._secreto(1)\ndiff --git a/scripts/nucleo/priv2.py b/scripts/nucleo/priv2.py\nnew file mode 100644\nindex 0000000..91a9c12\n--- /dev/null\n+++ b/scripts/nucleo/priv2.py\n@@ -0,0 +1,4 @@\n+from archivar import _otro\n+\n+\n+VALOR = _otro(2)\ndiff --git a/scripts/tests/test_a.py b/scripts/tests/test_a.py\nindex 33110c7..d030145 100644\n--- a/scripts/tests/test_a.py\n+++ b/scripts/tests/test_a.py\n@@ -1,2 +1,2 @@\n def test_a():\n-    assert 1 == 1\n+    assert 1 == 2\ndiff --git a/scripts/worktree/x.py b/scripts/worktree/x.py\nnew file mode 100644\nindex 0000000..6919ced\n--- /dev/null\n+++ b/scripts/worktree/x.py\n@@ -0,0 +1,4 @@\n+import gate.runner as g\n+\n+\n+VALOR = g._oculto(1)\ndiff --git a/scripts/worktree/x2.py b/scripts/worktree/x2.py\nnew file mode 100644\nindex 0000000..65b4e9a\n--- /dev/null\n+++ b/scripts/worktree/x2.py\n@@ -0,0 +1,4 @@\n+from gate.runner import _oculto\n+\n+\n+VALOR = _oculto(2)",
+ "head": "f4ec37e0b9a31c2b6b8944ffaec866339fc646a7",
+ "locks": {
+  "base": "707ba2449cca1703527cfbaee1071695e89e6aae",
+  "borrados": [
+   [
+    "f4ec37e0b9a31c2b6b8944ffaec866339fc646a7",
+    "scripts/tests/test_a.py",
+    "assert 1 == 1"
+   ]
+  ],
+  "motivo": "",
+  "resumen": "1 assert borrados en scripts/tests/test_a.py"
+ },
+ "modulos": {
+  "al_dueno": [
+   "messaging",
+   "to_owner"
+  ],
+  "archivar": [
+   "board",
+   "archive"
+  ],
+  "archivar_foco": [
+   "board",
+   "focus_mantener"
+  ],
+  "archivo_sesiones": [
+   "core",
+   "session_archive"
+  ],
+  "auditoria": [
+   "observe",
+   "audit"
+  ],
+  "barrido": [
+   "sweep",
+   "sweep"
+  ],
+  "barrido_maquina": [
+   "sweep",
+   "machine_sweep"
+  ],
+  "batch": [
+   "worktree",
+   "batch"
+  ],
+  "build": [
+   "dist",
+   "build"
+  ],
+  "build_cache": [
+   "core",
+   "build_cache"
+  ],
+  "candados": [
+   "gate",
+   "lock_scan"
+  ],
+  "carga": [
+   "launcher",
+   "load"
+  ],
+  "check_report": [
+   "observe",
+   "check_report"
+  ],
+  "cierra_trailer": [
+   "board",
+   "closes_trailer"
+  ],
+  "cierre_auto": [
+   "board",
+   "auto_close"
+  ],
+  "cierre_pr": [
+   "board",
+   "pr_close"
+  ],
+  "cola_tickets": [
+   "board",
+   "ticket_queue"
+  ],
+  "comparar_harness": [
+   "observe",
+   "compare_harness"
+  ],
+  "consumidor": [
+   "core",
+   "consumer"
+  ],
+  "costo_fondo": [
+   "launcher",
+   "background_cost"
+  ],
+  "despertar": [
+   "wakeup",
+   "wake"
+  ],
+  "despertar_nucleo": [
+   "wakeup",
+   "wake_core"
+  ],
+  "despliegue": [
+   "worktree",
+   "deploy"
+  ],
+  "destino_valido": [
+   "messaging",
+   "recipient"
+  ],
+  "dev_worktree": [
+   "cli",
+   "dev_worktree"
+  ],
+  "dream": [
+   "observe",
+   "dream"
+  ],
+  "drenador_dev": [
+   "launcher",
+   "dev_drainer"
+  ],
+  "dw.abrir_pr": [
+   "worktree",
+   "open_pr"
+  ],
+  "dw.aprobaciones": [
+   "worktree",
+   "approvals"
+  ],
+  "dw.cierre": [
+   "worktree",
+   "close"
+  ],
+  "dw.congela": [
+   "worktree",
+   "freeze"
+  ],
+  "dw.contrato": [
+   "core",
+   "receipt_contract"
+  ],
+  "dw.entrega": [
+   "worktree",
+   "delivery"
+  ],
+  "dw.fases": [
+   "core",
+   "phases"
+  ],
+  "dw.frontera_pr": [
+   "worktree",
+   "pr_boundary"
+  ],
+  "dw.gate": [
+   "gate",
+   "runner"
+  ],
+  "dw.gate_estado": [
+   "gate",
+   "gate_status"
+  ],
+  "dw.integrable": [
+   "worktree",
+   "integrable"
+  ],
+  "dw.lineas": [
+   "worktree",
+   "lines"
+  ],
+  "dw.merge_previo": [
+   "worktree",
+   "merge_precheck"
+  ],
+  "dw.motor_integrar": [
+   "worktree",
+   "engine_integrate"
+  ],
+  "dw.motor_reconciliar": [
+   "worktree",
+   "engine_reconcile"
+  ],
+  "dw.motor_registrar": [
+   "worktree",
+   "engine_register"
+  ],
+  "dw.motor_resume": [
+   "worktree",
+   "engine_resume"
+  ],
+  "dw.nucleo": [
+   "worktree",
+   "state"
+  ],
+  "dw.origen": [
+   "worktree",
+   "origin"
+  ],
+  "dw.pr_mergeada": [
+   "worktree",
+   "merged_pr"
+  ],
+  "dw.preview": [
+   "worktree",
+   "preview"
+  ],
+  "dw.registro": [
+   "worktree",
+   "register"
+  ],
+  "dw.revision": [
+   "worktree",
+   "review"
+  ],
+  "dw.rojo": [
+   "gate",
+   "red"
+  ],
+  "dw.rojo_base": [
+   "worktree",
+   "base_red"
+  ],
+  "estado": [
+   "observe",
+   "role_status"
+  ],
+  "estado_avisos": [
+   "messaging",
+   "state_notices"
+  ],
+  "estilo": [
+   "observe",
+   "style"
+  ],
+  "firmas": [
+   "core",
+   "signatures"
+  ],
+  "foco_juez": [
+   "sweep",
+   "foco"
+  ],
+  "focus": [
+   "board",
+   "focus"
+  ],
+  "frontera": [
+   "gate",
+   "boundary"
+  ],
+  "gate_cola": [
+   "gate",
+   "queue"
+  ],
+  "gestion": [
+   "core",
+   "config"
+  ],
+  "harness": [
+   "harness",
+   "__init__"
+  ],
+  "harness_evidencia": [
+   "harness",
+   "evidence"
+  ],
+  "inbox": [
+   "messaging",
+   "mailbox"
+  ],
+  "install": [
+   "dist",
+   "install"
+  ],
+  "lanzables": [
+   "board",
+   "launchable"
+  ],
+  "lanzar": [
+   "launcher",
+   "launch"
+  ],
+  "log_fondo_rota": [
+   "sweep",
+   "log_rotate"
+  ],
+  "medir": [
+   "observe",
+   "measure"
+  ],
+  "mejora": [
+   "observe",
+   "improve"
+  ],
+  "motor": [
+   "worktree",
+   "engine"
+  ],
+  "muestreo_tokens": [
+   "wakeup",
+   "token_samples"
+  ],
+  "observa": [
+   "observe",
+   "observe"
+  ],
+  "observa_devs": [
+   "observe",
+   "observe_devs"
+  ],
+  "panel": [
+   "observe",
+   "panel"
+  ],
+  "patrones": [
+   "observe",
+   "patrones"
+  ],
+  "pendientes": [
+   "board",
+   "pending"
+  ],
+  "pid_vivo": [
+   "core",
+   "pid"
+  ],
+  "pm_sessions": [
+   "wakeup",
+   "sessions"
+  ],
+  "pr_watch": [
+   "worktree",
+   "pr_watch"
+  ],
+  "preview_process": [
+   "worktree",
+   "preview_process"
+  ],
+  "procesos": [
+   "harness",
+   "processes"
+  ],
+  "proyectos": [
+   "core",
+   "projects"
+  ],
+  "publicar": [
+   "dist",
+   "publish"
+  ],
+  "pulso": [
+   "observe",
+   "pulse"
+  ],
+  "pulso_roles": [
+   "observe",
+   "pulse_roles"
+  ],
+  "refresh_bg": [
+   "observe",
+   "refresh_bg"
+  ],
+  "registros": [
+   "core",
+   "records"
+  ],
+  "relay": [
+   "cli",
+   "relay"
+  ],
+  "reviewer": [
+   "worktree",
+   "reviewer"
+  ],
+  "roles": [
+   "core",
+   "roles"
+  ],
+  "ruteo": [
+   "messaging",
+   "routing"
+  ],
+  "servicio_fresco": [
+   "wakeup",
+   "fresh_service"
+  ],
+  "skill_al_dia": [
+   "sweep",
+   "skill_sync"
+  ],
+  "stale_worktrees": [
+   "sweep",
+   "stale_worktrees"
+  ],
+  "status": [
+   "board",
+   "status"
+  ],
+  "tablero_dream": [
+   "observe",
+   "dream_board"
+  ],
+  "teclado": [
+   "observe",
+   "keys"
+  ],
+  "tick_plazo": [
+   "launcher",
+   "deadline_tick"
+  ],
+  "trinquete": [
+   "gate",
+   "ratchet"
+  ],
+  "umbrales": [
+   "core",
+   "thresholds"
+  ],
+  "update": [
+   "dist",
+   "update"
+  ],
+  "vigilar": [
+   "sweep",
+   "watch"
+  ],
+  "wake": [
+   "cli",
+   "wake"
+  ],
+  "wake_nucleo": [
+   "wakeup",
+   "wake_loop"
+  ]
+ },
+ "neto": -6,
+ "numstat": [
+  "2\t0\tscripts/frontera.txt",
+  "2\t24\tscripts/grande.py",
+  "4\t0\tscripts/nucleo/priv.py",
+  "4\t0\tscripts/nucleo/priv2.py",
+  "1\t1\tscripts/tests/test_a.py",
+  "4\t0\tscripts/worktree/x.py",
+  "4\t0\tscripts/worktree/x2.py"
+ ],
+ "red": {
+  "archivos": [
+   "scripts/frontera.txt",
+   "scripts/grande.py",
+   "scripts/nucleo/priv.py",
+   "scripts/nucleo/priv2.py",
+   "scripts/tests/test_a.py",
+   "scripts/worktree/x.py",
+   "scripts/worktree/x2.py"
+  ],
+  "en_head": [
+   ".agent-relay/proyecto.toml",
+   "scripts/frontera.txt",
+   "scripts/gate/runner.py",
+   "scripts/grande.py",
+   "scripts/nucleo/priv.py",
+   "scripts/nucleo/priv2.py",
+   "scripts/tests/test_a.py",
+   "scripts/worktree/x.py",
+   "scripts/worktree/x2.py"
+  ],
+  "es_test": {
+   "scripts/frontera.txt": false,
+   "scripts/grande.py": false,
+   "scripts/nucleo/priv.py": false,
+   "scripts/nucleo/priv2.py": false,
+   "scripts/tests/test_a.py": true,
+   "scripts/worktree/x.py": false,
+   "scripts/worktree/x2.py": false
+  },
+  "globs": "scripts/tests/*.py",
+  "solo_prosa": false,
+  "tests_del_pr": [
+   "scripts/tests/test_a.py"
+  ],
+  "tiene_tests_glob": true
+ },
+ "textos": {
+  "scripts/frontera.txt": {
+   "base": "",
+   "head": "R1 scripts/nueva/capa.py # M-1\nR5 scripts/grande.py:40 # M-1"
+  },
+  "scripts/grande.py": {
+   "base": "\"\"\"Modulo grande.\"\"\"\n\n\ndef f1():\n    x = 1\n    return x\n\n\ndef f2():\n    x = 2\n    return x\n\n\ndef f3():\n    x = 3\n    return x\n\n\ndef f4():\n    x = 4\n    return x\n\n\ndef f5():\n    x = 5\n    return x\n\n\ndef f6():\n    x = 6\n    return x\n\n\ndef f7():\n    x = 7\n    return x\n\n\ndef f8():\n    x = 8\n    return x\n\n\n# nota uno\n# nota dos\n# nota tres\n# nota cuatro\n# nota cinco\n# nota seis\n# nota siete\n# nota ocho\n# nota nueve\n# nota diez\n# nota once\n# nota doce\n# nota trece\n# nota catorce\n# nota quince",
+   "head": "\"\"\"Modulo grande.\"\"\"\n\n\ndef f1(): return 1\ndef f2():\n    x = 2; return x\ndef f3():\n    x = 3\n    return x\n\n\ndef f4():\n    x = 4\n    return x\n\n\ndef f5():\n    x = 5\n    return x\n\n\ndef f6():\n    x = 6\n    return x\n\n\ndef f7():\n    x = 7\n    return x\n\n\ndef f8():\n    x = 8\n    return x"
+  },
+  "scripts/nucleo/priv.py": {
+   "base": null,
+   "head": "import archivar as a\n\n\nVALOR = a._secreto(1)"
+  },
+  "scripts/nucleo/priv2.py": {
+   "base": null,
+   "head": "from archivar import _otro\n\n\nVALOR = _otro(2)"
+  },
+  "scripts/tests/test_a.py": {
+   "base": "def test_a():\n    assert 1 == 1",
+   "head": "def test_a():\n    assert 1 == 2"
+  },
+  "scripts/worktree/x.py": {
+   "base": null,
+   "head": "import gate.runner as g\n\n\nVALOR = g._oculto(1)"
+  },
+  "scripts/worktree/x2.py": {
+   "base": null,
+   "head": "from gate.runner import _oculto\n\n\nVALOR = _oculto(2)"
+  }
+ }
+}

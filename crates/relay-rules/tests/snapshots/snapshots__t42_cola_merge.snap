@@ -1,0 +1,40 @@
+---
+source: crates/relay-rules/tests/snapshots.rs
+assertion_line: 50
+expression: "resumen(\"RUST-42-COLA-MERGE.md\")"
+---
+id=RUST-42-COLA-MERGE clase=mejora depende=RUST-41-RUNNER
+archivos(32):
+- crates/relay-gate/src/cola.rs
+- crates/relay-gate/src/drenar.rs
+- crates/relay-gate/src/evidencia.rs
+- crates/relay-git/src/lib.rs
+- crates/relay-git/src/arbol.rs
+- crates/relay-git/src/fusion.rs
+- crates/relay-core/src/testkit/git.rs
+- crates/relay-gate/tests/cola.rs
+- crates/relay-cli/src/cmd/gate_cola.rs
+- scripts/worktree/evidence.py
+- scripts/gate/merge_row.py
+- scripts/gate/queue.py
+- scripts/gate/queue_exec.py
+- scripts/launcher/dev_drainer.py
+- scripts/gate/drain.py
+- scripts/worktree/origin.py
+- scripts/tests/integration/gate/test_rojo_sin_fix_aislado.py
+- scripts/tests/integration/gate/test_suite_una_vez.py
+- scripts/tests/integration/worktree/test_gate_origen.py
+- scripts/tests/test_check_despierta_encolados.py
+- scripts/tests/test_drenador_sin_bucle_activo.py
+- scripts/tests/test_libro_gate_indexado.py
+- scripts/tests/test_libro_sin_avisos_globales.py
+- scripts/tests/test_main_rojo_una_regla.py
+- scripts/tests/test_suite_completa_recursiva.py
+- scripts/tests/unit/gate/test_drenar_solo_fondo.py
+- scripts/tests/unit/gate/test_fondo_recarga.py
+- scripts/tests/unit/gate/test_gate_carril_entrega.py
+- scripts/tests/unit/gate/test_gate_concurrencia_config.py
+- scripts/tests/unit/gate/test_gate_sin_resultados.py
+- scripts/tests/unit/gate/test_suite_sin_hijos_sueltos.py
+- scripts/tests/unit/gate/test_un_solo_drenador.py
+es_bug=false

@@ -1,0 +1,33 @@
+---
+source: crates/relay-rules/tests/snapshots.rs
+assertion_line: 51
+expression: "resumen(\"RUST-43-REGLAS.md\")"
+---
+id=RUST-43-REGLAS clase=mejora depende=RUST-42-COLA-MERGE
+archivos(25):
+- crates/relay-reglas/src/lib.rs
+- crates/relay-reglas/src/ticket.rs
+- crates/relay-reglas/src/files.rs
+- crates/relay-reglas/src/candados.rs
+- crates/relay-reglas/src/rojo_sin_fix.rs
+- crates/relay-reglas/src/prefirma.rs
+- crates/relay-reglas/tests/snapshots.rs
+- crates/relay-reglas/tests/fixtures/tickets/
+- scripts/gate/boundary.py
+- scripts/worktree/early_rules.py
+- scripts/worktree/merge_precheck.py
+- scripts/worktree/pr_boundary.py
+- scripts/worktree/prefirma.py
+- scripts/gate/failures.py
+- scripts/tests/arbol_real.py
+- scripts/tests/integration/gate/test_frontera_base_comun.py
+- scripts/tests/integration/gate/test_frontera_mismo_arbol.py
+- scripts/tests/integration/gate/test_tope_al_mergear.py
+- scripts/tests/test_cola_minima.py
+- scripts/tests/test_frontera_movidos.py
+- scripts/tests/test_regla_arbol_puente.py
+- scripts/tests/unit/gate/test_frontera_cero_capa.py
+- scripts/tests/unit/gate/test_gate_nucleo.py
+- scripts/tests/unit/gate/test_refactor_no_crece.py
+- scripts/tests/unit/gate/test_tiempos_junit.py
+es_bug=false

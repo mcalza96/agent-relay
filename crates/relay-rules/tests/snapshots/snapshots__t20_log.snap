@@ -1,0 +1,15 @@
+---
+source: crates/relay-rules/tests/snapshots.rs
+assertion_line: 44
+expression: "resumen(\"RUST-20-LOG.md\")"
+---
+id=RUST-20-LOG clase=mejora depende=RUST-11-CORE-TABLA, RUST-12-CONFIG
+archivos(7):
+- crates/relay-log/src/lib.rs
+- crates/relay-log/src/esquema.rs
+- crates/relay-log/src/registrar.rs
+- crates/relay-log/src/proyeccion.rs
+- crates/relay-log/tests/concurrencia.rs
+- crates/relay-cli/src/cmd/pedido.rs
+- scripts/tests/test_rust20_log_presente.py
+es_bug=false

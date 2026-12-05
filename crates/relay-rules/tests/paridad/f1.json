@@ -1,0 +1,532 @@
+{
+ "archivos": {
+  "scripts/tests/test_a.py": {
+   "added": [
+    "",
+    "",
+    "def test_b():",
+    "    assert 1 + 1 == 2"
+   ],
+   "hunks": [
+    [
+     [],
+     [
+      "",
+      "",
+      "def test_b():",
+      "    assert 1 + 1 == 2"
+     ]
+    ]
+   ],
+   "removed": []
+  },
+  "scripts/worktree/nuevo.py": {
+   "added": [
+    "VALOR = 1",
+    "",
+    "",
+    "def doblar(n):",
+    "    return n * 2"
+   ],
+   "hunks": [
+    [
+     [],
+     [
+      "VALOR = 1",
+      "",
+      "",
+      "def doblar(n):",
+      "    return n * 2"
+     ]
+    ]
+   ],
+   "removed": []
+  }
+ },
+ "base": "4494e8ba90c2344060ac392a7553254b8b44b3cb",
+ "borrados": [],
+ "chequear": {
+  "avisos": [],
+  "detalles": [
+   "merge-tree: limpio",
+   "candados: 0 asserts borrados",
+   "privados: 0 accesos nuevos entre módulos",
+   "frontera: 0 filas nuevas",
+   "compactación: 0 funciones compactadas",
+   "documentación: 0 archivos con borrado para caber",
+   "candado modificado: 0 asserts cambiados"
+  ],
+  "devoluciones": [],
+  "ok": true
+ },
+ "conflictos": [],
+ "deuda_r5": {},
+ "deuda_txt": "",
+ "diff": "diff --git a/scripts/tests/test_a.py b/scripts/tests/test_a.py\nindex c8e9553..3733231 100644\n--- a/scripts/tests/test_a.py\n+++ b/scripts/tests/test_a.py\n@@ -1,2 +1,6 @@\n def test_a():\n     assert True\n+\n+\n+def test_b():\n+    assert 1 + 1 == 2\ndiff --git a/scripts/worktree/nuevo.py b/scripts/worktree/nuevo.py\nnew file mode 100644\nindex 0000000..19a9317\n--- /dev/null\n+++ b/scripts/worktree/nuevo.py\n@@ -0,0 +1,5 @@\n+VALOR = 1\n+\n+\n+def doblar(n):\n+    return n * 2",
+ "head": "97b2b72f43c1df7b851336e34cbc4430841498b6",
+ "locks": {
+  "base": "4494e8ba90c2344060ac392a7553254b8b44b3cb",
+  "borrados": [],
+  "motivo": "",
+  "resumen": "0 assert borrados en "
+ },
+ "modulos": {
+  "al_dueno": [
+   "messaging",
+   "to_owner"
+  ],
+  "archivar": [
+   "board",
+   "archive"
+  ],
+  "archivar_foco": [
+   "board",
+   "focus_mantener"
+  ],
+  "archivo_sesiones": [
+   "core",
+   "session_archive"
+  ],
+  "auditoria": [
+   "observe",
+   "audit"
+  ],
+  "barrido": [
+   "sweep",
+   "sweep"
+  ],
+  "barrido_maquina": [
+   "sweep",
+   "machine_sweep"
+  ],
+  "batch": [
+   "worktree",
+   "batch"
+  ],
+  "build": [
+   "dist",
+   "build"
+  ],
+  "build_cache": [
+   "core",
+   "build_cache"
+  ],
+  "candados": [
+   "gate",
+   "lock_scan"
+  ],
+  "carga": [
+   "launcher",
+   "load"
+  ],
+  "check_report": [
+   "observe",
+   "check_report"
+  ],
+  "cierra_trailer": [
+   "board",
+   "closes_trailer"
+  ],
+  "cierre_auto": [
+   "board",
+   "auto_close"
+  ],
+  "cierre_pr": [
+   "board",
+   "pr_close"
+  ],
+  "cola_tickets": [
+   "board",
+   "ticket_queue"
+  ],
+  "comparar_harness": [
+   "observe",
+   "compare_harness"
+  ],
+  "consumidor": [
+   "core",
+   "consumer"
+  ],
+  "costo_fondo": [
+   "launcher",
+   "background_cost"
+  ],
+  "despertar": [
+   "wakeup",
+   "wake"
+  ],
+  "despertar_nucleo": [
+   "wakeup",
+   "wake_core"
+  ],
+  "despliegue": [
+   "worktree",
+   "deploy"
+  ],
+  "destino_valido": [
+   "messaging",
+   "recipient"
+  ],
+  "dev_worktree": [
+   "cli",
+   "dev_worktree"
+  ],
+  "dream": [
+   "observe",
+   "dream"
+  ],
+  "drenador_dev": [
+   "launcher",
+   "dev_drainer"
+  ],
+  "dw.abrir_pr": [
+   "worktree",
+   "open_pr"
+  ],
+  "dw.aprobaciones": [
+   "worktree",
+   "approvals"
+  ],
+  "dw.cierre": [
+   "worktree",
+   "close"
+  ],
+  "dw.congela": [
+   "worktree",
+   "freeze"
+  ],
+  "dw.contrato": [
+   "core",
+   "receipt_contract"
+  ],
+  "dw.entrega": [
+   "worktree",
+   "delivery"
+  ],
+  "dw.fases": [
+   "core",
+   "phases"
+  ],
+  "dw.frontera_pr": [
+   "worktree",
+   "pr_boundary"
+  ],
+  "dw.gate": [
+   "gate",
+   "runner"
+  ],
+  "dw.gate_estado": [
+   "gate",
+   "gate_status"
+  ],
+  "dw.integrable": [
+   "worktree",
+   "integrable"
+  ],
+  "dw.lineas": [
+   "worktree",
+   "lines"
+  ],
+  "dw.merge_previo": [
+   "worktree",
+   "merge_precheck"
+  ],
+  "dw.motor_integrar": [
+   "worktree",
+   "engine_integrate"
+  ],
+  "dw.motor_reconciliar": [
+   "worktree",
+   "engine_reconcile"
+  ],
+  "dw.motor_registrar": [
+   "worktree",
+   "engine_register"
+  ],
+  "dw.motor_resume": [
+   "worktree",
+   "engine_resume"
+  ],
+  "dw.nucleo": [
+   "worktree",
+   "state"
+  ],
+  "dw.origen": [
+   "worktree",
+   "origin"
+  ],
+  "dw.pr_mergeada": [
+   "worktree",
+   "merged_pr"
+  ],
+  "dw.preview": [
+   "worktree",
+   "preview"
+  ],
+  "dw.registro": [
+   "worktree",
+   "register"
+  ],
+  "dw.revision": [
+   "worktree",
+   "review"
+  ],
+  "dw.rojo": [
+   "gate",
+   "red"
+  ],
+  "dw.rojo_base": [
+   "worktree",
+   "base_red"
+  ],
+  "estado": [
+   "observe",
+   "role_status"
+  ],
+  "estado_avisos": [
+   "messaging",
+   "state_notices"
+  ],
+  "estilo": [
+   "observe",
+   "style"
+  ],
+  "firmas": [
+   "core",
+   "signatures"
+  ],
+  "foco_juez": [
+   "sweep",
+   "foco"
+  ],
+  "focus": [
+   "board",
+   "focus"
+  ],
+  "frontera": [
+   "gate",
+   "boundary"
+  ],
+  "gate_cola": [
+   "gate",
+   "queue"
+  ],
+  "gestion": [
+   "core",
+   "config"
+  ],
+  "harness": [
+   "harness",
+   "__init__"
+  ],
+  "harness_evidencia": [
+   "harness",
+   "evidence"
+  ],
+  "inbox": [
+   "messaging",
+   "mailbox"
+  ],
+  "install": [
+   "dist",
+   "install"
+  ],
+  "lanzables": [
+   "board",
+   "launchable"
+  ],
+  "lanzar": [
+   "launcher",
+   "launch"
+  ],
+  "log_fondo_rota": [
+   "sweep",
+   "log_rotate"
+  ],
+  "medir": [
+   "observe",
+   "measure"
+  ],
+  "mejora": [
+   "observe",
+   "improve"
+  ],
+  "motor": [
+   "worktree",
+   "engine"
+  ],
+  "muestreo_tokens": [
+   "wakeup",
+   "token_samples"
+  ],
+  "observa": [
+   "observe",
+   "observe"
+  ],
+  "observa_devs": [
+   "observe",
+   "observe_devs"
+  ],
+  "panel": [
+   "observe",
+   "panel"
+  ],
+  "patrones": [
+   "observe",
+   "patrones"
+  ],
+  "pendientes": [
+   "board",
+   "pending"
+  ],
+  "pid_vivo": [
+   "core",
+   "pid"
+  ],
+  "pm_sessions": [
+   "wakeup",
+   "sessions"
+  ],
+  "pr_watch": [
+   "worktree",
+   "pr_watch"
+  ],
+  "preview_process": [
+   "worktree",
+   "preview_process"
+  ],
+  "procesos": [
+   "harness",
+   "processes"
+  ],
+  "proyectos": [
+   "core",
+   "projects"
+  ],
+  "publicar": [
+   "dist",
+   "publish"
+  ],
+  "pulso": [
+   "observe",
+   "pulse"
+  ],
+  "pulso_roles": [
+   "observe",
+   "pulse_roles"
+  ],
+  "refresh_bg": [
+   "observe",
+   "refresh_bg"
+  ],
+  "registros": [
+   "core",
+   "records"
+  ],
+  "relay": [
+   "cli",
+   "relay"
+  ],
+  "reviewer": [
+   "worktree",
+   "reviewer"
+  ],
+  "roles": [
+   "core",
+   "roles"
+  ],
+  "ruteo": [
+   "messaging",
+   "routing"
+  ],
+  "servicio_fresco": [
+   "wakeup",
+   "fresh_service"
+  ],
+  "skill_al_dia": [
+   "sweep",
+   "skill_sync"
+  ],
+  "stale_worktrees": [
+   "sweep",
+   "stale_worktrees"
+  ],
+  "status": [
+   "board",
+   "status"
+  ],
+  "tablero_dream": [
+   "observe",
+   "dream_board"
+  ],
+  "teclado": [
+   "observe",
+   "keys"
+  ],
+  "tick_plazo": [
+   "launcher",
+   "deadline_tick"
+  ],
+  "trinquete": [
+   "gate",
+   "ratchet"
+  ],
+  "umbrales": [
+   "core",
+   "thresholds"
+  ],
+  "update": [
+   "dist",
+   "update"
+  ],
+  "vigilar": [
+   "sweep",
+   "watch"
+  ],
+  "wake": [
+   "cli",
+   "wake"
+  ],
+  "wake_nucleo": [
+   "wakeup",
+   "wake_loop"
+  ]
+ },
+ "neto": 5,
+ "numstat": [
+  "4\t0\tscripts/tests/test_a.py",
+  "5\t0\tscripts/worktree/nuevo.py"
+ ],
+ "red": {
+  "archivos": [
+   "scripts/tests/test_a.py",
+   "scripts/worktree/nuevo.py"
+  ],
+  "en_head": [
+   ".agent-relay/proyecto.toml",
+   "scripts/nucleo/a.py",
+   "scripts/tests/test_a.py",
+   "scripts/worktree/nuevo.py"
+  ],
+  "es_test": {
+   "scripts/tests/test_a.py": true,
+   "scripts/worktree/nuevo.py": false
+  },
+  "globs": "scripts/tests/*.py",
+  "solo_prosa": false,
+  "tests_del_pr": [
+   "scripts/tests/test_a.py"
+  ],
+  "tiene_tests_glob": true
+ },
+ "textos": {
+  "scripts/tests/test_a.py": {
+   "base": "def test_a():\n    assert True",
+   "head": "def test_a():\n    assert True\n\n\ndef test_b():\n    assert 1 + 1 == 2"
+  },
+  "scripts/worktree/nuevo.py": {
+   "base": null,
+   "head": "VALOR = 1\n\n\ndef doblar(n):\n    return n * 2"
+  }
+ }
+}
