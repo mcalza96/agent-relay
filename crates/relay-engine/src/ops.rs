@@ -306,9 +306,33 @@ pub(crate) fn validar_op(payload: &Value) -> Value {
     }
 }
 
+/// `worktree.barrido`: what the background sweep does with a dev worktree.
+///
+/// Pure decision: the caller gathers receipt status, dev liveness and main
+/// ancestry, then executes through `worktree.close`, so its safety checks
+/// still apply. Anything else conserves: the sweep never touches it.
+pub(crate) fn barrido_op(payload: &Value) -> Value {
+    let estado = payload.get("estado").and_then(Value::as_str).unwrap_or("");
+    let terminal = payload.get("terminal").and_then(Value::as_bool).unwrap_or(false);
+    let integrada = payload.get("integrada").and_then(Value::as_bool).unwrap_or(false);
+    let accion = if !terminal {
+        "keep"
+    } else if estado == "delivered" && integrada {
+        "close"
+    } else if estado == "superseded" {
+        "discard"
+    } else if estado == "closed" || estado == "descartado" || estado == "dropped" {
+        "remove"
+    } else {
+        "keep"
+    };
+    json!({"accion": accion})
+}
+
 #[cfg(test)]
 mod tests_tabla {
-    use super::{contar_relay, parsear_tabla};
+    use super::{barrido_op, contar_relay, parsear_tabla};
+    use serde_json::{json, Value};
 
     #[test]
     fn keeps_commands_with_arguments() {
@@ -334,5 +358,22 @@ mod tests_tabla {
         ];
         assert_eq!(contar_relay(&comandos), 4);
         assert_eq!(contar_relay(&["launchd", "claude"]), 0);
+    }
+
+    fn barrido(estado: &str, terminal: bool, integrada: bool) -> String {
+        barrido_op(&json!({"estado": estado, "terminal": terminal, "integrada": integrada}))
+            .get("accion").and_then(Value::as_str).unwrap_or("").to_string()
+    }
+
+    #[test]
+    fn barrido_routes_terminal_deliveries() {
+        assert_eq!(barrido("delivered", true, true), "close");
+        assert_eq!(barrido("delivered", true, false), "keep");
+        assert_eq!(barrido("delivered", false, true), "keep");
+        assert_eq!(barrido("superseded", true, false), "discard");
+        assert_eq!(barrido("superseded", false, true), "keep");
+        assert_eq!(barrido("closed", true, true), "remove");
+        assert_eq!(barrido("ilegible", true, true), "keep");
+        assert_eq!(barrido("", true, true), "keep");
     }
 }

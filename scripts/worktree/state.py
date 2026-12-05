@@ -418,7 +418,8 @@ def _manual(root: str, request_id: str) -> dict | None:
 
 
 def _clean(directory: str) -> None:
-    sucios = git(directory, "status", "--porcelain", "--untracked-files=all")
+    # BUILD-CACHE: target/ rebuilds cold, never a delivery; `_retirar_worktree` removes it.
+    sucios = git(directory, "status", "--porcelain", "--untracked-files=all", ":!target/")
     if sucios:
         lista = ", ".join(linea[3:].strip() for linea in sucios.splitlines())
         raise ValueError("el worktree tiene cambios sin commit o archivos sin seguimiento: " + lista)
@@ -811,6 +812,9 @@ def _limpiar_worktree(directory: str) -> None:
 def _retirar_worktree(project: str, directory: str, forzado: bool = False) -> None:
     """Retira el worktree si existe; forzado borra aunque no esté integrado."""
     _limpiar_worktree(directory)
+    from core import build_cache
+    objetivo = build_cache.dir_target(directory)
+    if objetivo.is_dir(): shutil.rmtree(objetivo, ignore_errors=True)
     if not Path(directory).exists():
         return
     if forzado:
