@@ -36,7 +36,7 @@ import messaging.mailbox as inbox  # noqa: E402
 import launcher.dev_drainer as drenador_dev  # noqa: E402
 import wakeup.sessions as pm_sessions  # noqa: E402
 import core.projects as proyectos  # noqa: E402
-from core import turn  # noqa: E402
+from core import turn, hash_tree, session_archive as archivo_sesiones  # noqa: E402
 import core.roles as roles, messaging.routing as ruteo  # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
 import launcher.deadline_tick as tick_plazo  # noqa: E402
@@ -231,6 +231,8 @@ def _record_session_locked(root: str, entry: dict, sid: str) -> None:
     if not prior:
         record = {k: entry[k] for k in CAMPOS_REGISTRO if k in entry} | dict(ts=datetime.datetime.now().astimezone().isoformat(), session=sid, harness=entry.get("harness") or _dev_config(entry.get("project") or root)[0])
         _append_log(root, record)
+        if actual := hash_tree.hash_archivos(entry.get("directory") or entry.get("project") or root):  # the dev cannot register itself
+            archivo_sesiones.registrar(os.path.dirname(os.path.abspath(root)), rol=entry.get("rol") or "dev", hash=actual, buzon=entry.get("buzon"), harness=record["harness"], sesion=sid)
     borrar_estado(entry["_path"], falta_ok=True)
 
 
