@@ -27,10 +27,6 @@ copies of the main tree's. Without --reap nothing is removed; the PM removes wha
 - A postgres an agent started under --pg-root (opencode's temp dir) with no client connected and
   no WAL written for --older-than hours is stopped with `pg_ctl stop -m fast`. Its data stays.
 
-Why: measurement tickets once kept a worktree per ticket and nobody removed it
-at close: 30 worktrees and 8 postgres held about 15 GB, and DoD 9 alone
-depended on every agent remembering.
-
 Exit code: 0 if no worktree is REMOVABLE (always 0 with --reap), 1 if some is, 2 on usage errors.
 """
 from __future__ import annotations
@@ -141,17 +137,16 @@ def conserve(repo: str, path: str) -> str:
 def _barrido_cierre(repo: str, meta: dict, path: str, dry: bool,
                     busy: set[str], older: float, now: float) -> str | None:
     """Sweep line for a dev worktree: the engine decides, `worktree.close` acts."""
-    from core import rust_puente
-    from worktree import close as cierre
+    from core import rust_puente; from worktree import close as cierre
     import messaging.mailbox as inbox, wakeup.wake_loop as wake_nucleo
     root = os.path.join(meta["gestion"], "inbox") if meta.get("gestion") else ""
     ilegibles: list = []
     data = {rid: d for rid, d, _ in dev_worktree.recibos(root, ilegibles)}.get(meta.get("id"), {}) if root else {}
     entry = next((e for e in inbox.launch_records(root) if e.get("id") == meta.get("id")), None) if root else None
-    if entry is None: return f"kept {path}: entrega aislada pendiente de cierre verificado"
-    terminal = wake_nucleo.estado_pedido(entry, root) == "terminal"
+    terminal = entry is not None and wake_nucleo.estado_pedido(entry, root) == "terminal"
     if not data and meta.get("id") not in {os.path.basename(p)[:-len(".delivery")] for p in ilegibles}: return None if terminal else f"kept {path}: entrega aislada pendiente de cierre verificado"
     estado, commit = data.get("status", "sin_recibo"), data.get("commit", "")
+    terminal = terminal or (entry is None and estado in dev_worktree.FINAL)  # a final receipt ends the pedido
     if any(p == (real := os.path.realpath(path)) or p.startswith(real + os.sep) for p in busy): return f"kept {path}: in use"
     integrada = (estado == "delivered" and terminal and bool(commit) and
                  git(repo, "merge-base", "--is-ancestor", commit, refmain.REMOTO).returncode == 0)
@@ -164,7 +159,6 @@ def _barrido_cierre(repo: str, meta: dict, path: str, dry: bool,
             return f"closed {path}: delivered worktree integrated in origin/main"
         if accion in ("discard", "remove") or (estado == "sin_entrega" and terminal):
             if dry or (now - last_activity(path)) / 3600 < older: return None
-            # No-refresh probe like `_clean`: plain `status` renews the index (G-2843).
             sucio = bool(checked_git(path, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all", ":!target/").stdout.strip())
             saved = f" saved as {conserve(repo, path)}" if sucio else ""
             if accion == "discard" and data.get("commit"):

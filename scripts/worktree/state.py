@@ -418,7 +418,6 @@ def _manual(root: str, request_id: str) -> dict | None:
 
 
 def _clean(directory: str) -> None:
-    # BUILD-CACHE: target/ rebuilds cold, never a delivery; `_retirar_worktree` removes it.
     sucios = git(directory, "status", "--porcelain", "--untracked-files=all", ":!target/")
     if sucios:
         lista = ", ".join(linea[3:].strip() for linea in sucios.splitlines())
