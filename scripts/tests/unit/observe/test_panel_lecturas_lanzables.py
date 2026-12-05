@@ -28,6 +28,7 @@ import gate.queue as gate_cola  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import board.launchable as lanzables  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
+import worktree_fixture  # noqa: E402 -- @lento: los tests llegan al binario real
 import core.projects as proyectos  # noqa: E402
 from messaging import store as motor  # noqa: E402
 
@@ -37,6 +38,7 @@ AHORA = datetime.datetime(2026, 11, 30, 12, 0, 0,
                           tzinfo=datetime.timezone(datetime.timedelta(hours=-3)))
 
 
+@worktree_fixture.lento("binario `relay lanzables` real (una pasada por gestión)")
 class LecturasLanzablesTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

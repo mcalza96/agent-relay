@@ -46,10 +46,12 @@ def _recibos_anteriores(ticket: str, root: str, indice=None):
     return salida
 
 
-from tests.integracion import integracion  # RUST-52: `lanzables` es el binario real
+from tests.integracion import integracion
+import worktree_fixture  # noqa: E402  # RUST-52: `lanzables` es el binario real
 
 
 @integracion
+@worktree_fixture.lento("binario `relay lanzables` real (30 tickets, 40 recibos)")
 class RecibosUnaPasadaTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

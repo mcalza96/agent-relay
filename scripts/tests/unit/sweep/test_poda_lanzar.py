@@ -47,10 +47,12 @@ def _stamp(dias: float) -> str:
     return (NOW - datetime.timedelta(days=dias)).strftime(inbox.FMT)
 
 
-from tests.integracion import integracion  # RUST-52: `lanzables` es el binario real
+from tests.integracion import integracion
+import worktree_fixture  # noqa: E402  # RUST-52: `lanzables` es el binario real
 
 
 @integracion
+@worktree_fixture.lento("binario `relay lanzables` real (puerto caído: el binario relee todo)")
 class PodaLanzarTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

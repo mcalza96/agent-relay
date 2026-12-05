@@ -25,6 +25,7 @@ CABECERA = "| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
 
 
 @integracion
+@worktree_fixture.lento("binario `relay lanzables` real + diffs de git por línea")
 class SolapeALaLineaTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

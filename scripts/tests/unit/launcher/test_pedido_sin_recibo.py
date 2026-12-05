@@ -24,10 +24,12 @@ CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n
             "|---|---|---|---|---|---|---|\n")
 
 
-from tests.integracion import integracion  # RUST-52: `lanzables` es el binario real
+from tests.integracion import integracion
+import worktree_fixture  # noqa: E402  # RUST-52: `lanzables` es el binario real
 
 
 @integracion
+@worktree_fixture.lento("binario `relay lanzables` real (solape con/sin recibo)")
 class PedidoSinReciboTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
