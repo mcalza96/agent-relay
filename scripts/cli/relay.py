@@ -59,12 +59,12 @@ if _ERROR_PYTHON is not None:
     sys.stderr.write("relay: " + _ERROR_PYTHON + "\n")
     sys.exit(2)
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # RELAY-PY-PATH: scripts/ before core, not via PYTHONPATH
 from core import paths as _paths  # noqa: E402 -- rutas del paquete movido
 from core import config as config_nucleo  # noqa: E402 -- bajo la puerta _revisa_python (D-RUST-3)
 from core import hash_tree  # noqa: E402 -- bajo la puerta _revisa_python (D-RUST-3)
 ARCHIVOS_GENERADOS = hash_tree.ARCHIVOS_GENERADOS  # noqa: E402 -- idem
 from core import records as lanzamientos  # noqa: E402 -- nombre canónico del buzón
-sys.path.insert(0, str(_paths.SCRIPTS))
 from dist.install import install as instalar
 from core import receipt_contract as contrato
 import core.session_archive as archivo_sesiones

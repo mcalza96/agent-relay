@@ -9,12 +9,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 from core import rust_puente  # noqa: E402
 
 
 @integracion
 class PuenteStdinTest(unittest.TestCase):
+    @lento('runs the real relay binary with a 16 MB payload')
     def test_payload_mayor_que_argv_llega_por_stdin(self):
         if rust_puente._binario() is None:
             self.skipTest("sin binario relay")
