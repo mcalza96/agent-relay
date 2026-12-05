@@ -3,15 +3,12 @@
 On 2026-12-04 `entregar` died with E2BIG: `evidencia.current_green` passed the
 gate ledger (4216 rows, 13.7 MB) as one argv string. Red without the fix.
 """
-import sys
 import unittest
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from integracion import integracion  # noqa: E402
-from worktree_fixture import lento  # noqa: E402
+from integracion import integracion
+from worktree_fixture import lento
 
-from core import rust_puente  # noqa: E402
+from core import rust_puente
 
 
 @integracion
