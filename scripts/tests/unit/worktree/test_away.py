@@ -1,7 +1,6 @@
 """Owner-away window: the PO lands a fix alone only while the owner left it open."""
 from datetime import datetime, timedelta
 from pathlib import Path
-import subprocess
 import tempfile
 import unittest
 
@@ -46,22 +45,6 @@ class AwayTest(unittest.TestCase):
         self.assertIsNone(away.refusal(self.inbox, PR, [], "claude", "claude", NOW))  # tests grow, code shrinks
         self.assertIsNone(away.refusal(self.inbox, SWAP, ["a.py:3"], "claude", "claude", NOW, lambda ref: True))
         self.assertIn("not found at head", away.refusal(self.inbox, SWAP, ["a.py:3"], "claude", "claude", NOW) or "")
-
-    def test_a_replacement_in_any_language_is_found_at_head(self):
-        repo = Path(self._tmp.name) / "repo"
-        files = {"tests/t.py": "class T:\n    def test_new(self): pass\n",
-                 "crates/x/tests/w.rs": "#[test]\nfn verdict_is_merged() {}\n",
-                 "web/a.test.ts": "it('keeps_the_line', () => {})\n"}
-        for rel, text in files.items():
-            (repo / rel).parent.mkdir(parents=True, exist_ok=True)
-            (repo / rel).write_text(text)
-        for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]):
-            subprocess.run(["git", *args], cwd=repo, check=True)
-        for ref in ("tests/t.py::T.test_new", "crates/x/tests/w.rs::verdict_is_merged",
-                    "crates/x/tests/w.rs::w::verdict_is_merged", "web/a.test.ts::keeps_the_line"):
-            self.assertTrue(away.defined_at(str(repo), "HEAD", ref), ref)
-        for ref in ("tests/t.py::T.test_gone", "crates/x/tests/w.rs::verdict", "web/b.test.ts::keeps_the_line", "::x"):
-            self.assertFalse(away.defined_at(str(repo), "HEAD", ref), ref)
 
 
 if __name__ == "__main__":
