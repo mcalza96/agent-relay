@@ -11,7 +11,6 @@ use std::path::Path;
 use relay_core::reloj as reloj_nucleo;
 
 use crate::plazos::{adquirir, decidir, renovar, Arriendo, Causa, Decision};
-use crate::pr_vigia;
 use crate::reposo_macos;
 
 /// Reads an optional lease from the payload.
@@ -122,6 +121,7 @@ pub fn atender(payload: &Value) -> Result<Value, String> {
             let (salida, refrescar) = reposo_macos::seleccionar(actual, guardado, pares, ahora);
             Ok(json!({"pares": salida, "refrescar": refrescar}))
         }
+        "pr.watch_merged" => crate::merged_watch::op_watch_merged(payload),
         "json.acotado" => {
             let texto = payload.get("texto").and_then(Value::as_str).unwrap_or("");
             let tope = payload.get("tope").and_then(Value::as_u64).unwrap_or(0) as usize;
@@ -133,84 +133,12 @@ pub fn atender(payload: &Value) -> Result<Value, String> {
             Ok(json!({"filas": cola(texto, tope)}))
         }
         "aviso.linea" => Ok(json!({"texto": linea_aviso(payload)})),
-        "pr.mergeada" => Ok(op_mergeada(payload)),
-        "pr.lista_mergeadas" => op_lista_mergeadas(payload),
-        "pr.identidad" => crate::pr_sondeo::op_identidad(payload),
-        "pr.abiertas" => crate::pr_sondeo::op_abiertas(payload),
-        "pr.cierres" => crate::pr_sondeo::op_cierres(payload),
-        "pr.vigilar" => crate::pr_sondeo::op_vigilar(payload),
         "argv.relay" => Ok(json!({"argv": argv_relay(payload)})),
         op if op.starts_with("plan.") || op.starts_with("cola.") => {
             crate::puente_plan::atender_plan(op, payload)
         }
         _ => crate::supervisor::ops(op, payload),
     }
-}
-
-/// Veredicto de PR mergeada para los puentes Python (`merged_pr.ya_mergeada`).
-///
-/// La vista llega tal como la trae `gh pr view` (`state`, `headRefOid`,
-/// `mergeCommit.oid`) y las cabezas como lista de shas; la decisión es la
-/// misma que la del vigía ([`pr_vigia::veredicto`]), fail-closed. El `fetch`
-/// y el ancestro siguen en el llamador Python, como la sonda en `origin.py`.
-fn op_mergeada(payload: &Value) -> Value {
-    let vista = payload.get("vista");
-    let cabezas: Vec<relay_core::ids::Sha> = payload
-        .get("cabezas")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(Value::as_str)
-                .filter_map(|s| relay_core::ids::Sha::nuevo(s.to_string()).ok())
-                .collect()
-        })
-        .unwrap_or_default();
-    let veredicto = vista
-        .and_then(pr_vigia::VistaPr::de_json)
-        .and_then(|v| pr_vigia::veredicto(&v, &cabezas));
-    match veredicto {
-        Some(sha) => json!({"mergeada": true, "oid": sha.as_str(), "motivo": ""}),
-        None => json!({"mergeada": false, "oid": Value::Null, "motivo": motivo_no_mergeada(vista)}),
-    }
-}
-
-/// Porqué no hay merge: la misma duda que ve el vigía, en palabras.
-fn motivo_no_mergeada(vista: Option<&Value>) -> String {
-    let Some(v) = vista.and_then(pr_vigia::VistaPr::de_json) else {
-        return "vista ilegible".to_string();
-    };
-    if v.estado != pr_vigia::EstadoPr::Mergeada {
-        return "no mergeada".to_string();
-    }
-    if relay_core::ids::Sha::nuevo(v.cabeza.clone()).is_err() {
-        return "head ilegible".to_string();
-    }
-    match v
-        .fusion
-        .clone()
-        .and_then(|f| relay_core::ids::Sha::nuevo(f).ok())
-    {
-        Some(_) => "head desconocido".to_string(),
-        None => "sin oid de merge".to_string(),
-    }
-}
-
-/// Validación de `gh pr list --state merged` para `pr_watch.merged_prs`.
-///
-/// La respuesta llega ya parseada; cada entrada debe ser un objeto (la misma
-/// exigencia del Python de hoy). Devuelve la lista intacta: el cierre por
-/// título (`board/pr_close.py`) lee `number`, `title` y `mergeCommit.oid`.
-fn op_lista_mergeadas(payload: &Value) -> Result<Value, String> {
-    let respuesta = payload
-        .get("respuesta")
-        .ok_or_else(|| "pr.lista_mergeadas: la carga trae {\"respuesta\": [...]}".to_string())?;
-    let lista = respuesta
-        .as_array()
-        .ok_or_else(|| "pr.lista_mergeadas: respuesta no es lista".to_string())?;
-    if lista.iter().any(|p| !p.is_object()) {
-        return Err("pr.lista_mergeadas: entrada no es objeto".to_string());
-    }
-    Ok(json!({"prs": lista}))
 }
 
 /// Parses JSON only when it fits the cap; `None` without parsing.

@@ -40,21 +40,20 @@ def ya_mergeada(project: str, number: int, heads) -> str | None:
     conocidos y el head ancestro de `origin/main`. Cualquier duda (sin red,
     proyecto ausente, sin heads, fetch caído) devuelve None (fail-closed).
 
-    Usa los bindings de `cierre` (import diferido: `cierre` importa este módulo),
-    los mismos que usaba el atajo cuando vivía allí: la suite los parcha ahí.
+    RUST-63: the verdict is the binary's (`pr.watch_merged`), one query per PR.
     """
     heads = {h for h in heads if isinstance(h, str) and h}
     if not heads:
         return None
     try:
         from core import rust_puente
-        r = rust_puente.llamar("motor", {"op": "pr.vigilar", "repo": project,
-            "base": refmain.NOMBRE, "turno": 0, "estado": "",
-            "vigilados": [{"pedido": "vigilado", "pr": number, "cabezas": sorted(heads)}]})
-        mergeados = r.get("mergeados") or []
-        if not mergeados:
+        r = rust_puente.llamar("motor", {"op": "pr.watch_merged", "repo": project,
+            "base": refmain.NOMBRE, "tick": 0, "state": "",
+            "watched": [{"request": "watched", "pr": number, "heads": sorted(heads)}]})
+        merged = r.get("merged") or []
+        if not merged:
             return None
-        return mergeados[0].get("sha")
+        return merged[0].get("sha")
     except Exception:
         return None
 

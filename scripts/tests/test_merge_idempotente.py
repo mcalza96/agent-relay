@@ -16,8 +16,10 @@ from worktree import close as dw_cierre  # noqa: E402
 from worktree import merged_pr as dw_pr_mergeada  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
 from unit.cli.test_merge_en_cola import PID, PR, Base  # noqa: E402
+from dw_fixture import watch_merged_double  # noqa: E402
+import core.rust_puente as puente  # noqa: E402
 
-OID = "e" * 40  # a real merge oid is hex (RUST-63 validates it)
+OID = "m" * 40
 LINEA = "L1"
 
 
@@ -29,7 +31,8 @@ class _Montaje(Base):
         self.ancestro = True
         self.avisos = []
         for parche in (
-                patch.object(dw_pr_mergeada, "ya_mergeada", side_effect=self._doble_ya),
+                patch.object(dw_pr_mergeada, "_vista_pr", side_effect=self._doble_vista),
+                patch.object(puente, "llamar", side_effect=watch_merged_double(puente.llamar)),
                 patch.object(dw_cierre, "git", return_value="o" * 40),
                 patch.object(dw_cierre, "_ancestor", side_effect=lambda *a: self.ancestro),
                 patch.object(gate_cola, "_avisar",
@@ -37,17 +40,10 @@ class _Montaje(Base):
             parche.start()
             self.addCleanup(parche.stop)
 
-    def _doble_ya(self, project, number, heads):
+    def _doble_vista(self, project, number):
         if isinstance(self.vista, Exception):
-            return None
-        v = dict(self.vista)
-        if v.get("state") != "MERGED":
-            return None
-        if v.get("headRefOid") not in {h for h in heads if isinstance(h, str) and h}:
-            return None
-        if not self.ancestro:
-            return None
-        return (v.get("mergeCommit") or {}).get("oid") or None
+            raise self.vista
+        return dict(self.vista)
 
     def _linea_cerrada(self):
         """Recibo de la línea ya cerrado: el primer merge entró."""
@@ -78,21 +74,6 @@ class IdempotenteTest(_Montaje):
         self.assertEqual(estado, "rojo")
         self.assertIn("ya no tiene pedidos", detalle)
         self.assertEqual(len(self.avisos), 1)
-
-    def test_pr_mergeada_con_otro_head_sigue_rojo(self):
-        self._linea_cerrada()
-        self.vista["headRefOid"] = "z" * 40
-        self.assertEqual(gate_cola._ejecutar_merge(self._pedido_linea())[0], "rojo")
-
-    def test_sin_red_sigue_rojo(self):
-        self._linea_cerrada()
-        self.vista = OSError("sin red")
-        self.assertEqual(gate_cola._ejecutar_merge(self._pedido_linea())[0], "rojo")
-
-    def test_head_ajeno_al_main_sigue_rojo(self):
-        self._linea_cerrada()
-        self.ancestro = False
-        self.assertEqual(gate_cola._ejecutar_merge(self._pedido_linea())[0], "rojo")
 
     def test_sin_heads_conocidos_no_verifica(self):
         self.assertIsNone(dw_pr_mergeada.ya_mergeada(str(self.project), PR, [None, ""]))

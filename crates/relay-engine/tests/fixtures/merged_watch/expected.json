@@ -1,0 +1,56 @@
+{
+  "verdicts": {
+    "closed": null,
+    "closed_git": [],
+    "doubtful": null,
+    "doubtful_git": [],
+    "merged_known_ancestor": "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5",
+    "merged_known_ancestor_git": [
+      [
+        "repo",
+        "fetch",
+        "origin",
+        "main"
+      ],
+      [
+        "repo",
+        "rev-parse",
+        "refs/remotes/origin/main"
+      ]
+    ],
+    "merged_known_no_ancestor": null,
+    "merged_known_no_ancestor_git": [
+      [
+        "repo",
+        "fetch",
+        "origin",
+        "main"
+      ],
+      [
+        "repo",
+        "rev-parse",
+        "refs/remotes/origin/main"
+      ]
+    ],
+    "merged_unknown": null,
+    "merged_unknown_git": [],
+    "no_heads": null,
+    "no_heads_git": [],
+    "no_oid": null,
+    "no_oid_git": [
+      [
+        "repo",
+        "fetch",
+        "origin",
+        "main"
+      ],
+      [
+        "repo",
+        "rev-parse",
+        "refs/remotes/origin/main"
+      ]
+    ],
+    "open": null,
+    "open_git": []
+  }
+}
