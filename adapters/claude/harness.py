@@ -576,7 +576,7 @@ class Claude(puerto.Harness):
             cmd += ["--model", pedido["modelo"]]
         def _leer(l):  # DEV-CLAUDE-SID: `claude --bg` imprime `claude logs <id corto>`, no JSON
             c = l.split("claude logs ")[1].split()[0] if "claude logs " in l else None
-            return _session_id(l) or next((a.get("sessionId") for a in self._agentes() if c and a.get("id") == c), None)
+            return _session_id(l) or (next((a.get("sessionId") for a in self._agentes() if a.get("id") == c), None) if c else None)
         return puerto.lanzar_proceso(pedido, cmd, _leer)
 
     def _instalar_hook(self, repo: str, marca: str, comando: str) -> str:
@@ -611,6 +611,7 @@ class Claude(puerto.Harness):
         if reglas == [_MARCA_HOOK_STATUS]:
             entrada, detalle, marca = "estado", _MARCA_HOOK_STATUS, _MARCA_HOOK_STATUS
         elif reglas in (None, [_MARCA_HOOK_GUARD]):
+            puerto.exigir(self._capacidades, puerto.GUARD, "instalar_guard")
             entrada, detalle, marca = "guard", "reglas compartidas", _MARCA_HOOK_GUARD
         else:
             raise ValueError(f"reglas desconocidas para el guard de claude: {reglas!r}")

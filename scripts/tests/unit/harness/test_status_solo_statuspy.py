@@ -124,12 +124,14 @@ class ReglaCompartidaTest(unittest.TestCase):
 
 
 class HookClaudeTest(unittest.TestCase):
-    def test_instalar_guard_sigue_pendiente_sin_la_regla(self):
+    def test_instalar_guard_sin_la_regla_instala_el_guard_completo(self):
+        # DEV-CLAUDE-GUARD: claude declara GUARD; sin GUARD declarado, NoSoportado.
         with tempfile.TemporaryDirectory() as repo:
             h = claude.crear(repo)
-            self.assertNotIn(puerto.GUARD, h.capacidades)
+            self.assertIn(puerto.GUARD, h.capacidades)
+            self.assertIn("guard", Path(h.instalar_guard(repo)).read_text())
             with self.assertRaises(puerto.NoSoportado):
-                h.instalar_guard(repo)
+                claude.crear(repo, capacidades={puerto.BASICA}).instalar_guard(repo)
 
     def test_instalar_guard_con_la_regla_instala_el_hook(self):
         with tempfile.TemporaryDirectory() as repo:
