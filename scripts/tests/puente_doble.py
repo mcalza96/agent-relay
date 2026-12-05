@@ -1599,8 +1599,10 @@ def _pedido_abierto(cola: list, registros: list, ticket: str, retry: bool):
 def _lanzables(carga: dict) -> dict:
     """Pure projection of the `relay lanzables` ops (same answers as the binary)."""
     op = (carga or {}).get("op", "")
+    if op == "plan.entregas_abiertas":
+        return {"abiertas": _doble_entregas_abiertas(str(carga.get("root") or ""))}
     if op in ("plan.lanzables", "plan.sin_cupo", "plan.oportunidades",
-              "plan.entregas_abiertas", "plan.diff_linea", "plan.diff_pedido"):
+              "plan.diff_linea", "plan.diff_pedido"):
         raise RuntimeError(f"lanzables op {op!r} has no unit double: mark the test @integracion")
     if op == "plan.deps_fila":
         return {"deps": _doble_deps(list(carga.get("celdas") or []),
@@ -1699,6 +1701,34 @@ def _doble_cerrados(gestion: str) -> tuple[dict[str, list[list[str]]], set[str]]
     cerrados = {t for t, cs in por_ticket.items() if all(cerrada(c) for c in cs)}
     cerrados |= set(tickets_de_status(gestion)[0]) - set(por_ticket)
     return por_ticket, cerrados
+
+
+def _doble_entregas_abiertas(root: str) -> list:
+    """`[id, ruta, recibo, pm, ticket]` per non-final receipt (same rules as the binary).
+
+    Without git a line counts as active, like the binary on a project it cannot observe.
+    """
+    import glob as _glob
+    import json as _json
+    from core.records import FINAL, launch_records, recibos
+    registros = {e.get("id"): e for e in launch_records(root)}
+    duenas: dict[str, str] = {}
+    for ruta in sorted(_glob.glob(os.path.join(root, ".lineas", "*.json"))):
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                datos = _json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(datos, dict) and datos.get("linea") and datos.get("pm"):
+            duenas[datos["linea"]] = datos["pm"]
+    abiertas = []
+    for pid, datos, ruta in recibos(root):
+        if datos.get("status") in FINAL:
+            continue
+        entry = registros.get(datos.get("id", pid)) or {}
+        abiertas.append([pid, str(ruta), datos,
+                         entry.get("pm") or duenas.get(datos.get("linea")), entry.get("ticket")])
+    return abiertas
 
 
 def _doble_dependencias(gestion: str, ticket: str) -> list[str]:

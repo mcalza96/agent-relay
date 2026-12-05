@@ -9,7 +9,6 @@ en `test_cupo_ocioso.py`; el resto de razones de bloqueo se conserva igual.
 import datetime
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -133,14 +132,12 @@ class LanzablesTest(unittest.TestCase):
         # El head ya está en main lo dice git, no un campo del registro (RUST-52:
         # el binario lo pregunta a un repo real; el parche de Python ya no llega).
         repo = os.path.join(self.tmp.name, "repo")
-        for args in (["init", "-q", "-b", "main", repo],
-                     ["-C", repo, "-c", "user.email=t@t", "-c", "user.name=t",
-                      "commit", "-q", "--allow-empty", "-m", "base"],
-                     ["-C", repo, "branch", "pm/l-b"],
-                     ["-C", repo, "update-ref", "refs/remotes/origin/main", "main"]):
-            subprocess.run(["git", *args], check=True, capture_output=True)
+        os.makedirs(repo)
+        worktree_fixture.init_desde_plantilla(repo)  # origin/main = main local
+        self.addCleanup(worktree_fixture.cleanup, repo)
         with open(os.path.join(self.root, ".lineas", "l-b.json"), "w", encoding="utf-8") as f:
-            json.dump({"linea": "l-b", "pm": "PM-a", "branch": "pm/l-b", "project": repo}, f)
+            # La rama de la línea apunta a main: su head ya está integrado.
+            json.dump({"linea": "l-b", "pm": "PM-a", "branch": "main", "project": repo}, f)
         self.assertIsNone(self.motivos()["QQ-A"])
 
     # --- resto de razones: igual que antes, 1:1 ---

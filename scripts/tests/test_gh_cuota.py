@@ -92,8 +92,8 @@ class PrListUnaVezTest(unittest.TestCase):
              patch.object(cierra_trailer, "repo_de", return_value="/repo/falso"), \
              patch.object(cierra_trailer, "leer", return_value=set()):
             filas = lanzables.lanzables(str(self.gestion))
-        self.assertEqual(len(self.llamadas), 1, self.llamadas)
-        self.assertEqual(self.llamadas[0][:2], ("pr", "list"))
+        # RUST-52: the native planner reads PRs from the receipts; no `gh` call at all.
+        self.assertEqual(self.llamadas, [])
         self.assertEqual(len(filas), self.FILAS)
 
 
