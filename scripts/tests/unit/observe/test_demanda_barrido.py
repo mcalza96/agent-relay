@@ -11,6 +11,7 @@ import os
 import tempfile
 from integracion import integracion  # noqa: E402  # RUST-52: launchable planning runs in the binary
 import unittest
+import worktree_fixture  # noqa: E402  # RUST-52
 from unittest import mock
 
 import tests  # noqa: F401 — aísla el candado global y el turno de suite
@@ -23,6 +24,7 @@ AHORA = 1_700_000_000.0
 
 
 @integracion
+@worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
 class DemandaBarridoTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

@@ -18,6 +18,7 @@ import os
 import sys
 from integracion import integracion  # noqa: E402  # RUST-52: launchable planning runs in the binary
 import unittest
+import worktree_fixture  # noqa: E402  # RUST-52
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -28,6 +29,7 @@ REGISTRO = os.path.join(HERE, "../../..", "worktree/register.py")
 
 
 @integracion
+@worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
 class RegistroNoJuzgaFilesTest(unittest.TestCase):
     def test_registro_no_importa_el_lector_de_files(self):
         arbol = ast.parse(open(REGISTRO, encoding="utf-8").read())
