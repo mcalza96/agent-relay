@@ -743,8 +743,12 @@ dependencies = [
 name = "relay-rules"
 version = "0.1.0"
 dependencies = [
+ "insta",
  "relay-core",
  "relay-git",
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]

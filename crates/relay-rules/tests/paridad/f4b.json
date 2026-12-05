@@ -1,0 +1,522 @@
+{
+ "archivos": {
+  "docs/nota.md": {
+   "added": [
+    "",
+    "Más prosa."
+   ],
+   "hunks": [
+    [
+     [],
+     [
+      "",
+      "Más prosa."
+     ]
+    ]
+   ],
+   "removed": []
+  },
+  "scripts/tests/test_solo.py": {
+   "added": [
+    "def test_solo():",
+    "    assert True"
+   ],
+   "hunks": [
+    [
+     [],
+     [
+      "def test_solo():",
+      "    assert True"
+     ]
+    ]
+   ],
+   "removed": []
+  }
+ },
+ "base": "0c7a668df7b047b2aaf7a80682cc9ee6bdd6d644",
+ "borrados": [],
+ "chequear": {
+  "avisos": [],
+  "detalles": [
+   "merge-tree: limpio",
+   "candados: 0 asserts borrados",
+   "privados: 0 accesos nuevos entre módulos",
+   "frontera: 0 filas nuevas",
+   "compactación: 0 funciones compactadas",
+   "documentación: 0 archivos con borrado para caber",
+   "candado modificado: 0 asserts cambiados"
+  ],
+  "devoluciones": [],
+  "ok": true
+ },
+ "conflictos": [],
+ "deuda_r5": {},
+ "deuda_txt": "",
+ "diff": "diff --git a/docs/nota.md b/docs/nota.md\nindex 44b2fd3..de676d1 100644\n--- a/docs/nota.md\n+++ b/docs/nota.md\n@@ -1 +1,3 @@\n # Nota\n+\n+Más prosa.\ndiff --git a/scripts/tests/test_solo.py b/scripts/tests/test_solo.py\nnew file mode 100644\nindex 0000000..bf0470f\n--- /dev/null\n+++ b/scripts/tests/test_solo.py\n@@ -0,0 +1,2 @@\n+def test_solo():\n+    assert True",
+ "head": "f098db41845894e6a608519b0563f19f7d1eebe8",
+ "locks": {
+  "base": "0c7a668df7b047b2aaf7a80682cc9ee6bdd6d644",
+  "borrados": [],
+  "motivo": "",
+  "resumen": "0 assert borrados en "
+ },
+ "modulos": {
+  "al_dueno": [
+   "messaging",
+   "to_owner"
+  ],
+  "archivar": [
+   "board",
+   "archive"
+  ],
+  "archivar_foco": [
+   "board",
+   "focus_mantener"
+  ],
+  "archivo_sesiones": [
+   "core",
+   "session_archive"
+  ],
+  "auditoria": [
+   "observe",
+   "audit"
+  ],
+  "barrido": [
+   "sweep",
+   "sweep"
+  ],
+  "barrido_maquina": [
+   "sweep",
+   "machine_sweep"
+  ],
+  "batch": [
+   "worktree",
+   "batch"
+  ],
+  "build": [
+   "dist",
+   "build"
+  ],
+  "build_cache": [
+   "core",
+   "build_cache"
+  ],
+  "candados": [
+   "gate",
+   "lock_scan"
+  ],
+  "carga": [
+   "launcher",
+   "load"
+  ],
+  "check_report": [
+   "observe",
+   "check_report"
+  ],
+  "cierra_trailer": [
+   "board",
+   "closes_trailer"
+  ],
+  "cierre_auto": [
+   "board",
+   "auto_close"
+  ],
+  "cierre_pr": [
+   "board",
+   "pr_close"
+  ],
+  "cola_tickets": [
+   "board",
+   "ticket_queue"
+  ],
+  "comparar_harness": [
+   "observe",
+   "compare_harness"
+  ],
+  "consumidor": [
+   "core",
+   "consumer"
+  ],
+  "costo_fondo": [
+   "launcher",
+   "background_cost"
+  ],
+  "despertar": [
+   "wakeup",
+   "wake"
+  ],
+  "despertar_nucleo": [
+   "wakeup",
+   "wake_core"
+  ],
+  "despliegue": [
+   "worktree",
+   "deploy"
+  ],
+  "destino_valido": [
+   "messaging",
+   "recipient"
+  ],
+  "dev_worktree": [
+   "cli",
+   "dev_worktree"
+  ],
+  "dream": [
+   "observe",
+   "dream"
+  ],
+  "drenador_dev": [
+   "launcher",
+   "dev_drainer"
+  ],
+  "dw.abrir_pr": [
+   "worktree",
+   "open_pr"
+  ],
+  "dw.aprobaciones": [
+   "worktree",
+   "approvals"
+  ],
+  "dw.cierre": [
+   "worktree",
+   "close"
+  ],
+  "dw.congela": [
+   "worktree",
+   "freeze"
+  ],
+  "dw.contrato": [
+   "core",
+   "receipt_contract"
+  ],
+  "dw.entrega": [
+   "worktree",
+   "delivery"
+  ],
+  "dw.fases": [
+   "core",
+   "phases"
+  ],
+  "dw.frontera_pr": [
+   "worktree",
+   "pr_boundary"
+  ],
+  "dw.gate": [
+   "gate",
+   "runner"
+  ],
+  "dw.gate_estado": [
+   "gate",
+   "gate_status"
+  ],
+  "dw.integrable": [
+   "worktree",
+   "integrable"
+  ],
+  "dw.lineas": [
+   "worktree",
+   "lines"
+  ],
+  "dw.merge_previo": [
+   "worktree",
+   "merge_precheck"
+  ],
+  "dw.motor_integrar": [
+   "worktree",
+   "engine_integrate"
+  ],
+  "dw.motor_reconciliar": [
+   "worktree",
+   "engine_reconcile"
+  ],
+  "dw.motor_registrar": [
+   "worktree",
+   "engine_register"
+  ],
+  "dw.motor_resume": [
+   "worktree",
+   "engine_resume"
+  ],
+  "dw.nucleo": [
+   "worktree",
+   "state"
+  ],
+  "dw.origen": [
+   "worktree",
+   "origin"
+  ],
+  "dw.pr_mergeada": [
+   "worktree",
+   "merged_pr"
+  ],
+  "dw.preview": [
+   "worktree",
+   "preview"
+  ],
+  "dw.registro": [
+   "worktree",
+   "register"
+  ],
+  "dw.revision": [
+   "worktree",
+   "review"
+  ],
+  "dw.rojo": [
+   "gate",
+   "red"
+  ],
+  "dw.rojo_base": [
+   "worktree",
+   "base_red"
+  ],
+  "estado": [
+   "observe",
+   "role_status"
+  ],
+  "estado_avisos": [
+   "messaging",
+   "state_notices"
+  ],
+  "estilo": [
+   "observe",
+   "style"
+  ],
+  "firmas": [
+   "core",
+   "signatures"
+  ],
+  "foco_juez": [
+   "sweep",
+   "foco"
+  ],
+  "focus": [
+   "board",
+   "focus"
+  ],
+  "frontera": [
+   "gate",
+   "boundary"
+  ],
+  "gate_cola": [
+   "gate",
+   "queue"
+  ],
+  "gestion": [
+   "core",
+   "config"
+  ],
+  "harness": [
+   "harness",
+   "__init__"
+  ],
+  "harness_evidencia": [
+   "harness",
+   "evidence"
+  ],
+  "inbox": [
+   "messaging",
+   "mailbox"
+  ],
+  "install": [
+   "dist",
+   "install"
+  ],
+  "lanzables": [
+   "board",
+   "launchable"
+  ],
+  "lanzar": [
+   "launcher",
+   "launch"
+  ],
+  "log_fondo_rota": [
+   "sweep",
+   "log_rotate"
+  ],
+  "medir": [
+   "observe",
+   "measure"
+  ],
+  "mejora": [
+   "observe",
+   "improve"
+  ],
+  "motor": [
+   "worktree",
+   "engine"
+  ],
+  "muestreo_tokens": [
+   "wakeup",
+   "token_samples"
+  ],
+  "observa": [
+   "observe",
+   "observe"
+  ],
+  "observa_devs": [
+   "observe",
+   "observe_devs"
+  ],
+  "panel": [
+   "observe",
+   "panel"
+  ],
+  "patrones": [
+   "observe",
+   "patrones"
+  ],
+  "pendientes": [
+   "board",
+   "pending"
+  ],
+  "pid_vivo": [
+   "core",
+   "pid"
+  ],
+  "pm_sessions": [
+   "wakeup",
+   "sessions"
+  ],
+  "pr_watch": [
+   "worktree",
+   "pr_watch"
+  ],
+  "preview_process": [
+   "worktree",
+   "preview_process"
+  ],
+  "procesos": [
+   "harness",
+   "processes"
+  ],
+  "proyectos": [
+   "core",
+   "projects"
+  ],
+  "publicar": [
+   "dist",
+   "publish"
+  ],
+  "pulso": [
+   "observe",
+   "pulse"
+  ],
+  "pulso_roles": [
+   "observe",
+   "pulse_roles"
+  ],
+  "refresh_bg": [
+   "observe",
+   "refresh_bg"
+  ],
+  "registros": [
+   "core",
+   "records"
+  ],
+  "relay": [
+   "cli",
+   "relay"
+  ],
+  "reviewer": [
+   "worktree",
+   "reviewer"
+  ],
+  "roles": [
+   "core",
+   "roles"
+  ],
+  "ruteo": [
+   "messaging",
+   "routing"
+  ],
+  "servicio_fresco": [
+   "wakeup",
+   "fresh_service"
+  ],
+  "skill_al_dia": [
+   "sweep",
+   "skill_sync"
+  ],
+  "stale_worktrees": [
+   "sweep",
+   "stale_worktrees"
+  ],
+  "status": [
+   "board",
+   "status"
+  ],
+  "tablero_dream": [
+   "observe",
+   "dream_board"
+  ],
+  "teclado": [
+   "observe",
+   "keys"
+  ],
+  "tick_plazo": [
+   "launcher",
+   "deadline_tick"
+  ],
+  "trinquete": [
+   "gate",
+   "ratchet"
+  ],
+  "umbrales": [
+   "core",
+   "thresholds"
+  ],
+  "update": [
+   "dist",
+   "update"
+  ],
+  "vigilar": [
+   "sweep",
+   "watch"
+  ],
+  "wake": [
+   "cli",
+   "wake"
+  ],
+  "wake_nucleo": [
+   "wakeup",
+   "wake_loop"
+  ]
+ },
+ "neto": 0,
+ "numstat": [
+  "2\t0\tdocs/nota.md",
+  "2\t0\tscripts/tests/test_solo.py"
+ ],
+ "red": {
+  "archivos": [
+   "docs/nota.md",
+   "scripts/tests/test_solo.py"
+  ],
+  "en_head": [
+   ".agent-relay/proyecto.toml",
+   "docs/nota.md",
+   "scripts/nucleo/a.py",
+   "scripts/tests/test_solo.py"
+  ],
+  "es_test": {
+   "docs/nota.md": false,
+   "scripts/tests/test_solo.py": true
+  },
+  "globs": "scripts/tests/*.py",
+  "solo_prosa": false,
+  "tests_del_pr": [
+   "scripts/tests/test_solo.py"
+  ],
+  "tiene_tests_glob": true
+ },
+ "textos": {
+  "docs/nota.md": {
+   "base": "# Nota",
+   "head": "# Nota\n\nMás prosa."
+  },
+  "scripts/tests/test_solo.py": {
+   "base": null,
+   "head": "def test_solo():\n    assert True"
+  }
+ }
+}

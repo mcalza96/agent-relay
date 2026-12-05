@@ -1085,13 +1085,17 @@ def archivos_nucleo(scripts=SCRIPTS):
     TOPE-AL-MERGEAR: `git ls-files`, no el walk del disco. El walk veia
     cualquier .py no versionado que un test dejara en `scripts/` durante la
     suite y el veredicto dejaba de ser funcion del arbol (mismo tree, rojo
-    y verde en corridas seguidas). Sin git (o si falla), cae al walk de
-    antes para no romper corridas fuera de un repo.
+    y verde en corridas seguidas). Puente fino (RUST-43): el `ls-files` con
+    `-C scripts` y el filtro viven en `relay rules` (`files.nucleo`); sin
+    binario o sin git, cae al walk de antes para no romper corridas fuera
+    de un repo.
     """
-    versionados = _versionados(scripts)
-    if versionados is not None:
-        repo = os.path.dirname(os.path.abspath(scripts))
-        return [os.path.join(repo, rel) for rel in versionados]
+    try:
+        from core import rust_puente
+        return rust_puente.llamar("rules", {"op": "files.nucleo",
+                                            "scripts": str(scripts)})["nucleo"]
+    except Exception:
+        pass
     out = []
     for raiz, dirs, ficheros in os.walk(scripts):
         dirs[:] = sorted(d for d in dirs
@@ -1100,26 +1104,6 @@ def archivos_nucleo(scripts=SCRIPTS):
             if fn.endswith(".py"):
                 out.append(os.path.join(raiz, fn))
     return out
-
-
-def _versionados(scripts):
-    """Rutas `scripts/...` versionadas con .py fuera de tests/, o None sin git."""
-    try:
-        proc = subprocess.run(["git", "-C", scripts, "ls-files"],
-                              capture_output=True, text=True, timeout=60)
-    except (OSError, ValueError):
-        return None
-    if proc.returncode:
-        return None
-    rels = []
-    for linea in proc.stdout.splitlines():
-        linea = linea.strip()
-        if not linea.endswith(".py"):
-            continue
-        if linea == "tests" or linea.startswith("tests/"):
-            continue
-        rels.append("scripts/" + linea)
-    return sorted(rels)
 
 
 def main(argv=None) -> int:

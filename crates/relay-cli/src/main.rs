@@ -31,6 +31,8 @@ mod notice;
 mod payload;
 #[path = "cmd/request.rs"]
 mod request;
+#[path = "cmd/rules.rs"]
+mod rules;
 #[path = "cmd/verify.rs"]
 mod verify;
 
@@ -97,6 +99,20 @@ fn cli() -> Command {
     toplevel = toplevel.subcommand(
         Command::new("avisos")
             .about("notices from transitions (native, RUST-32): pasar")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // RUST-43: `rules` is native bridge mode only (no Python command).
+    toplevel = toplevel.subcommand(
+        Command::new("rules")
+            .about("process rules over gathered inputs (native, RUST-43): --payload-json")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -218,6 +234,13 @@ fn main() {
             let args = remaining(&matches, subcommand);
             if args.iter().any(|a| a == "--payload-json") {
                 std::process::exit(gate_cola::ejecutar(&args));
+            }
+        }
+        // RUST-43: `rules --payload-json` enables bridge mode (same signature).
+        "rules" => {
+            let args = remaining(&matches, subcommand);
+            if args.iter().any(|a| a == "--payload-json") {
+                std::process::exit(rules::ejecutar(&args));
             }
         }
         // RUST-12: `config show` is native; the rest of `config` stays in

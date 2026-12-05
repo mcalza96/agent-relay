@@ -1,0 +1,44 @@
+---
+source: crates/relay-rules/tests/snapshots.rs
+expression: "resumen(\"RUST-41-RUNNER.md\")"
+---
+id=RUST-41-RUNNER clase=mejora depende=-
+archivos(37):
+- crates/relay-gate/src/runner.rs
+- crates/relay-gate/src/verdict.rs
+- crates/relay-gate/src/book.rs
+- crates/relay-gate/src/junit.rs
+- crates/relay-gate/src/candados.rs
+- crates/relay-gate/src/carriles.rs
+- crates/relay-gate/tests/runner.rs
+- scripts/gate/lanes.py
+- scripts/gate/locks.py
+- scripts/gate/runner.py
+- scripts/gate/rerun.py
+- scripts/tests/integration/gate/test_candados.py
+- scripts/tests/integration/gate/test_candados_base_pr.py
+- scripts/tests/integration/gate/test_gate_fases.py
+- scripts/tests/integration/gate/test_gate_junit_fallos.py
+- scripts/tests/integration/gate/test_gate_salida_por_hilo.py
+- scripts/tests/integration/gate/test_rojo_sin_fix_init.py
+- scripts/tests/integration/gate/test_sync_solo_conflicto.py
+- scripts/tests/unit/gate/test_conteo_canarios.py
+- scripts/tests/unit/gate/test_gate_fallos.py
+- scripts/tests/unit/gate/test_gate_log_fiel.py
+- scripts/tests/unit/gate/test_gate_ok_con_fallos.py
+- scripts/tests/unit/gate/test_gate_rojo_con_causa.py
+- scripts/tests/unit/gate/test_junit_obligatorio.py
+- scripts/tests/unit/gate/test_rojo_carga_legitima.py
+- scripts/tests/unit/gate/test_rojo_import_nombre.py
+- scripts/tests/unit/gate/test_rojo_incremental_mudo.py
+- /Users/mcalzadilla/agent-relay/scripts/gate/lock_scan.py
+- /Users/mcalzadilla/agent-relay/scripts/core/layout.py
+- /Users/mcalzadilla/agent-relay/scripts/gate/boundary.py
+- /Users/mcalzadilla/agent-relay/scripts/sweep/watch.py
+- /Users/mcalzadilla/agent-relay/scripts/worktree/batch.py
+- /Users/mcalzadilla/agent-relay/scripts/worktree/prefirma.py
+- /Users/mcalzadilla/agent-relay/scripts/worktree/register.py
+- /Users/mcalzadilla/agent-relay/scripts/tests/unit/worktree/test_firma_con_candados_ok.py
+- /Users/mcalzadilla/agent-relay/scripts/tests/unit/sweep/test_consumidor_cwd_neutro.py
+- /Users/mcalzadilla/agent-relay/scripts/tests/integration/dist/test_gate_proceso_estable.py
+es_bug=false

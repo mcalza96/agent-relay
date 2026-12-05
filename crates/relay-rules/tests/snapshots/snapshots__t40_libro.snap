@@ -1,0 +1,22 @@
+---
+source: crates/relay-rules/tests/snapshots.rs
+expression: "resumen(\"RUST-40-VEREDICTO-LIBRO.md\")"
+---
+id=RUST-40-VEREDICTO-LIBRO clase=mejora depende=-
+archivos(15):
+- crates/relay-gate/src/lib.rs
+- crates/relay-gate/src/veredicto.rs
+- crates/relay-gate/src/libro.rs
+- crates/relay-gate/src/fallos.rs
+- crates/relay-gate/src/ratchet.rs
+- crates/relay-gate/tests/veredicto.rs
+- crates/relay-gate/tests/semillas_c.rs
+- scripts/gate/failures.py
+- scripts/gate/gate_status.py
+- scripts/gate/red.py
+- scripts/gate/rerun.py
+- scripts/gate/comando_rojo.py
+- scripts/gate/ratchet.py
+- scripts/tests/integration/gate/test_trinquete.py
+- scripts/tests/unit/gate/test_junit_subtest.py
+es_bug=false

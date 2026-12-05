@@ -1,0 +1,23 @@
+---
+source: crates/relay-rules/tests/snapshots.rs
+assertion_line: 43
+expression: "resumen(\"RUST-12-CONFIG.md\")"
+---
+id=RUST-12-CONFIG clase=mejora depende=RUST-10-CORE-TIPOS
+archivos(15):
+- Cargo.toml
+- deny.toml
+- .agent-relay/proyecto.toml
+- crates/relay-core/Cargo.toml
+- crates/relay-config/Cargo.toml
+- crates/relay-config/src/lib.rs
+- crates/relay-config/src/proyecto.rs
+- crates/relay-config/src/topes.rs
+- crates/relay-config/src/roles.rs
+- crates/relay-config/src/registro.rs
+- crates/relay-config/tests/paridad.rs
+- schemas/relay-config.v1.json
+- crates/relay-config/tests/esquema.rs
+- crates/relay-cli/src/cmd/config.rs
+- scripts/tests/test_rust12_config_presente.py
+es_bug=false
