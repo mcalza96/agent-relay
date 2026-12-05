@@ -6,6 +6,7 @@ quieta, decisiones a mano respetadas, punto único (AST) y sin red.
 import ast
 import json
 import os
+import subprocess
 import sys
 import tempfile
 
@@ -20,6 +21,7 @@ import board.launchable as lanzables  # noqa: E402
 import board.status as status  # noqa: E402
 import worktree_fixture  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
+from tests.integracion import integracion  # RUST-52: `lanzables` es el binario real
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
             "|---|---|---|---|---|---|---|\n")
@@ -42,10 +44,14 @@ class EstadoDerivadoTest(unittest.TestCase):
         env = patch.dict(os.environ, {"SCRUM_GESTION": self.gestion})
         env.start()
         self.addCleanup(env.stop)
-        # dobles de git y de commit: sin red, sin subprocesos reales
+        # Dobles de git y de commit: sin red, sin subprocesos reales. Solo el
+        # test de partes usa git de verdad (vía `_repo_real`): RUST-52 decide
+        # `en_main` en el binario y el doble de Python no cruza el puente.
         self.proj = os.path.join(self.tmp.name, "proj")
         os.makedirs(os.path.join(self.proj, ".git"))  # marcador de repo para el doble de git
+        self._run_real = subprocess.run  # se guarda antes del doble de abajo
         self.en_main, self.contador, self.ultimo = set(), 0, None
+        self.git_real = False
         self.n_recibos = 0
         git = patch.object(status.subprocess, "run", side_effect=self._git)
         git.start()
@@ -58,13 +64,46 @@ class EstadoDerivadoTest(unittest.TestCase):
         self.assertNotIn("fetch", args)  # nunca fetch: sin red (merge-tree de RECIBO-CERRADO-DERIVA falla aquí)
         return type("R", (), {"returncode": 0 if args[-2] in self.en_main else 1})()
 
+    def _repo_real(self):
+        """Repo git de verdad para el test de partes (`@integracion`).
+
+        El binario decide `en_main` con git real; `origin/main` se finge con
+        un ref local, sin red. Solo lo llama el test marcado: los unitarios
+        no lanzan procesos (protocolo de `tests/__init__.py`).
+        """
+        self.git_real = True
+        self._git_real("init", "-q", "-b", "main")
+        self._git_real("config", "user.email", "t@local")
+        self._git_real("config", "user.name", "t")
+        with open(os.path.join(self.proj, "base.txt"), "w", encoding="utf-8") as f:
+            f.write("base\n")
+        self._git_real("add", "-A")
+        self._git_real("commit", "-qm", "base")
+        self._git_real("update-ref", "refs/remotes/origin/main", "main")
+
+    def _git_real(self, *args):
+        salida = self._run_real(["git", "-C", self.proj, *args],
+                                capture_output=True, text=True)
+        assert salida.returncode == 0, salida.stderr
+        return salida.stdout.strip()
+
     def commit(self, texto):
         self.contador += 1
-        self.ultimo = f"{self.contador:040x}"
+        if not self.git_real:
+            self.ultimo = f"{self.contador:040x}"
+            return self.ultimo
+        with open(os.path.join(self.proj, f"f{self.contador}.txt"), "w",
+                  encoding="utf-8") as f:
+            f.write(texto + "\n")
+        self._git_real("add", "-A")
+        self._git_real("commit", "-qm", texto)
+        self.ultimo = self._git_real("rev-parse", "HEAD")
         return self.ultimo
 
     def push(self):
         self.en_main.add(self.ultimo)
+        if self.git_real:
+            self._git_real("update-ref", "refs/remotes/origin/main", self.ultimo)
 
     def tablero(self, *filas):
         with open(os.path.join(self.gestion, "epic-x", "STATUS.md"), "w",
@@ -98,6 +137,7 @@ class EstadoDerivadoTest(unittest.TestCase):
                     return celdas[3]
         raise AssertionError(f"sin fila de {ticket}")
 
+    @integracion
     def test_rojo_sin_fix_entrega_en_main_y_fila_in_progress_sale_closed_sin_escribir(self):
         sha = self.commit("entrega T-1")
         self.push()
@@ -112,7 +152,9 @@ class EstadoDerivadoTest(unittest.TestCase):
         self.assertEqual(self.celda("T-1"), antes)
         self.assertNotIn("closed", antes)
 
+    @integracion
     def test_partes_declaradas_la_siguiente_es_lanzable_sin_editar_la_fila(self):
+        self._repo_real()
         sha = self.commit("entrega p1")
         self.push()
         self.tablero(fila("T-2", "pending"), fila("OTRO-CERRADO", "closed"))
@@ -135,6 +177,7 @@ class EstadoDerivadoTest(unittest.TestCase):
         self.assertEqual(status.siguiente_parte("T-3", self.gestion), ("p2", False, []))
         self.assertEqual(status.estado_derivado("T-3", self.gestion), "in progress")
 
+    @integracion
     def test_fila_in_progress_sin_vida_ni_entrega_no_retiene_archivos(self):
         self.tablero(fila("T-4", "in progress"), fila("T-5", "in progress"))
         self.ticket("T-4", "# T-4\n\n## Files\n\n- `scripts/a.py`\n")
@@ -210,6 +253,7 @@ class EstadoDerivadoTest(unittest.TestCase):
         self.assertEqual(status.estado_derivado("T-10", self.gestion), "reported")
         self.assertEqual(status.estado_derivado("T-11", self.gestion), "in progress")
 
+    @integracion
     def test_recibo_descartado_despues_de_entrega_en_main_no_la_desplaza(self):
         sha = self.commit("entrega cerrada en main")
         self.push()

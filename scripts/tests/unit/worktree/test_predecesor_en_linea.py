@@ -20,6 +20,10 @@ CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n
             "|---|---|---|---|---|---|---|\n")
 
 
+from tests.integracion import integracion  # RUST-52: `lanzables` es el binario real
+
+
+@integracion
 class PredecesorEnLineaTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -101,17 +105,35 @@ class PredecesorEnLineaTest(unittest.TestCase):
 
     def test_5_linea_cerrada_sigue_rechazando(self):
         self.cadena()
-        self.linea("x")
+        # Línea cerrada de verdad: repo git con `pm/x` ya dentro de
+        # `origin/main` (RUST-52 decide en el binario con git real; el doble
+        # de `_linea_en_main` no cruza el puente).
+        repo = os.path.join(self.tmp.name, "proj")
+        os.makedirs(repo)
+        self._git(repo, "init", "-q", "-b", "main")
+        self._git(repo, "config", "user.email", "t@local")
+        self._git(repo, "config", "user.name", "t")
+        with open(os.path.join(repo, "f.txt"), "w") as f:
+            f.write("base\n")
+        self._git(repo, "add", "-A")
+        self._git(repo, "commit", "-qm", "base")
+        self._git(repo, "update-ref", "refs/remotes/origin/main", "main")
+        self._git(repo, "checkout", "-qb", "pm/x")
+        os.makedirs(os.path.join(self.root, ".lineas"), exist_ok=True)
+        with open(os.path.join(self.root, ".lineas", "x.json"), "w",
+                  encoding="utf-8") as f:
+            json.dump({"linea": "x", "pm": "PM-x", "project": repo,
+                       "branch": "pm/x", "base": "b" * 40}, f)
         self.recibo("PRED", "x", integrada=True)
-        # Sin campo `status`: «cerrada» = head en main, lo decide el doble de
-        # `_linea_en_main` (los unitarios no pueden lanzar git real).
-        cabeza = "a" * 40
-        # Tras R6 `_linea_activa` resuelve el predicado en `opportunities`
-        # (módulo dueño), no en la fachada: el mismo head debe morder en los dos.
-        with mock.patch.object(opportunities, "_linea_en_main", return_value=cabeza), \
-             mock.patch.object(inbox, "_linea_en_main", return_value=cabeza), \
-             self.assertRaisesRegex(ValueError, "predecesor abierto PRED"):
+        with self.assertRaisesRegex(ValueError, "predecesor abierto PRED"):
             dw_entrega._exigir_predecesores_cerrados(self.gestion, self.entry("SUC", "x"))
+
+    @staticmethod
+    def _git(repo, *args):
+        import subprocess
+        salida = subprocess.run(["git", "-C", repo, *args],
+                                capture_output=True, text=True)
+        assert salida.returncode == 0, salida.stderr
 
     # --- candados actuales de `_exigir_predecesores_cerrados` siguen verdes ---
 

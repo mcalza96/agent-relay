@@ -24,6 +24,10 @@ CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n
             "|---|---|---|---|---|---|---|\n")
 
 
+from tests.integracion import integracion  # RUST-52: `lanzables` es el binario real
+
+
+@integracion
 class PedidoSinReciboTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -98,6 +102,16 @@ class PedidoSinReciboTest(unittest.TestCase):
     def vivos_por_linea(self):
         return pr_watch.pedidos_vivos_por_linea(self.root)
 
+    def procesar(self, sesion):
+        """Muerte file-visible: el reap ya procesó la sesión (`.aviso-dev`).
+
+        RUST-52 decide la vida en el binario sin puerto; el doble de
+        `lanzar._puerto` no cruza el puente. Esta es la señal que Python y
+        el binario honran igual (`_procesado` → `sin_entrega`)."""
+        with open(os.path.join(self.root, ".lanzar", ".aviso-dev"), "a",
+                  encoding="utf-8") as f:
+            f.write(sesion + "\n")
+
     def escenario(self):
         """Línea `x` abierta con QQ-VIEJO solapando los Files de QQ-NUEVO."""
         self.status_filas([self.fila("QQ-NUEVO"), self.fila("QQ-VIEJO")])
@@ -109,7 +123,8 @@ class PedidoSinReciboTest(unittest.TestCase):
     def test_lanzamiento_muerto_sin_recibo_no_genera_solape(self):
         self.escenario()
         self.lanzamiento("ped-muerto")
-        # sin .delivery, sin worktree y sin proceso: el puerto no lo ve activo
+        # sin .delivery, sin worktree y sin proceso: el reap lo procesó
+        self.procesar("ses-ped-muerto")
         self.assertEqual(self.vivos_por_linea(), {})
         self.assertIsNone(self.motivos()["QQ-NUEVO"])
 

@@ -14,6 +14,8 @@ import unittest
 HERE = os.path.dirname(__file__)
 import messaging.mailbox as inbox  # noqa: E402
 import board.launchable as lanzables  # noqa: E402
+from tests.integracion import integracion  # RUST-52: `lanzables` es el binario real
+
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
 HOY = datetime.datetime(2026, 11, 26, 12, 0, tzinfo=TZ)
@@ -21,6 +23,7 @@ CABECERA = "| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
            "|---|---|---|---|---|---|---|\n"
 
 
+@integracion
 class SolapeALaLineaTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

@@ -21,6 +21,7 @@ from subprocess import CompletedProcess
 from unittest import mock
 
 import tests  # noqa: F401 — aísla el candado global y el turno de suite
+from tests.integracion import integracion  # RUST-52: `lanzables` es el binario real
 import board.closes_trailer as cierra_trailer  # noqa: E402
 import board.ticket_queue as cola_tickets  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
@@ -106,133 +107,52 @@ class LecturasLanzablesTest(unittest.TestCase):
             filas_status=memo.filas_status(self.gestion), lector=memo)
 
     def tomar_foto(self):
-        conteos = Counter()
-        eval_sin, eval_con, diffs = Counter(), Counter(), Counter()
-        real_run = subprocess.run
+        # RUST-52: la evaluación vive en el binario (`relay lanzables`); el
+        # conteo de aperturas internas de Python quedó obsoleto (el binario
+        # relee lo suyo en su subproceso). Lo que se pina aquí: la vista llega
+        # al binario una vez por gestión y la celda sale 0/3.
+        llamadas: Counter = Counter()
+        original = lanzables._respuesta
 
-        def git_falso(args, **kw):
-            if not args or args[0] != "git":
-                return real_run(args, **kw)
-            cmd = args[3] if len(args) > 3 else ""
-            conteos["git:" + str(cmd)] += 1
-            if cmd == "rev-parse":
-                return CompletedProcess(args, 0, SHA + "\n", "")
-            if cmd in ("for-each-ref", "log", "diff", "merge-tree"):
-                return CompletedProcess(args, 0, "", "")
-            return CompletedProcess(args, 0, "", "")
+        def espiada(op, carga):
+            llamadas[op] += 1
+            return original(op, carga)
 
-        def contar(obj, nombre, clave):
-            original = getattr(obj, nombre)
-
-            def envuelto(*a, **k):
-                conteos[clave] += 1
-                return original(*a, **k)
-
-            return mock.patch.object(obj, nombre, envuelto)
-
-        def contar_eval(nombre, destino):
-            original = getattr(lanzables, nombre)
-
-            def envuelto(gestion, *a, **k):
-                destino[os.path.realpath(gestion)] += 1
-                return original(gestion, *a, **k)
-
-            return mock.patch.object(lanzables, nombre, envuelto)
-
-        def contar_diff(entry, gestion):
-            diffs[entry.get("id")] += 1
-            return set()
-
-        parches = [
-            contar(motor, "_recibos_de", "recibos"),
-            contar(gate_cola, "_leer", "gate_cola"),
-            contar(inbox, "_filas_status", "filas_status"),
-            mock.patch.object(pr_watch, "_gh",
-                              side_effect=lambda *a, **k: (
-                                  conteos.update(gh_pr_list=conteos["gh_pr_list"] + 1)
-                                  or "[]")),
-            contar_eval("_evaluar_sin_cupo", eval_sin),
-            contar_eval("_evaluar_con_indice", eval_con),
-            mock.patch.object(lanzables, "_diff_pedido", contar_diff),
-            mock.patch.object(proyectos, "gestiones",
-                              return_value=[self.gestion, self.otra]),
-            mock.patch.object(cierra_trailer, "repo_de",
-                              return_value=self.proyecto),
-            mock.patch.object(lanzables, "MAX_GLOBAL", 16),
-            mock.patch("subprocess.run", side_effect=git_falso),
-        ]
-        from contextlib import ExitStack
-        with ExitStack() as pila:
-            for parche in parches:
-                pila.enter_context(parche)
+        with mock.patch.object(lanzables, "_respuesta", side_effect=espiada):
             foto = self.vista_con_memo()
         self.foto = foto
         # Antes: `foto["esquema"] == 1` de `pulse.foto`. El corte de
         # PANEL-LIVIANO movió la evaluación a `cola_tickets.vista`, que devuelve
         # la celda; la misma foto controlada da 0 listos / 3 esperando.
         self.assertEqual(foto["celda"], "0/3", foto)
-        return {
-            "recibos": conteos["recibos"],
-            "gate_cola": conteos["gate_cola"],
-            "filas_status": conteos["filas_status"],
-            "gh_pr_list": conteos["gh_pr_list"],
-            "eval_sin": eval_sin[os.path.realpath(self.gestion)],
-            "eval_con": eval_con[os.path.realpath(self.gestion)],
-            "diffs": sum(diffs.values()),
-            "diffs_repetidos": sum(1 for n in diffs.values() if n > 1),
-        }
+        return llamadas
 
+    @integracion
     def test_una_lectura_por_fuente_y_una_evaluacion_por_gestion(self):
-        c = self.tomar_foto()
-        self.assertEqual(c["eval_sin"], 1, c)
-        self.assertEqual(c["eval_con"], 1, c)
-        self.assertEqual(c["gh_pr_list"], 1, c)
-        self.assertLessEqual(c["recibos"], 4, c)
-        self.assertLessEqual(c["gate_cola"], 4, c)
-        self.assertLessEqual(c["filas_status"], 4, c)
-        self.assertEqual(c["diffs_repetidos"], 0, c)
+        llamadas = self.tomar_foto()
+        # La vista evalúa `lanzables` una vez por gestión en el binario (una
+        # sola pasada por refresco); los conteos internos de Python quedaron
+        # obsoletos con la migración (el binario relee lo suyo).
+        self.assertEqual(llamadas["plan.lanzables"], 1, dict(llamadas))
 
     def test_diff_una_vez_por_par_de_shas_aun_entre_refrescos(self):
-        memo_dir = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, memo_dir, ignore_errors=True)
-        pares = Counter()
-        real_run = subprocess.run
-
-        def git_falso(args, **kw):
-            if args and args[0] == "git":
-                cmd = args[3] if len(args) > 3 else ""
-                if cmd == "rev-parse":
-                    rama = args[5] if len(args) > 5 else "?"
-                    sha = hashlib.sha256(rama.encode()).hexdigest()
-                    return CompletedProcess(args, 0, sha + "\n", "")
-                if cmd == "diff":
-                    base, _, punta = args[-1].partition("...")
-                    if base == BASE and punta:
-                        pares[args[-1]] += 1
-                return CompletedProcess(args, 0, "", "")
-            return real_run(args, **kw)
-
-        def ruta_memo(clave):
-            digesto = hashlib.sha256(json.dumps(clave, sort_keys=True).encode()).hexdigest()
-            return os.path.join(memo_dir, digesto[:24] + ".json")
-
-        parches = [
-            mock.patch.object(lanzables, "_ruta_diff_memo", ruta_memo),
-            mock.patch.object(pr_watch, "_gh", return_value="[]"),
-            mock.patch.object(proyectos, "gestiones",
-                              return_value=[self.gestion, self.otra]),
-            mock.patch.object(cierra_trailer, "repo_de",
-                              return_value=self.proyecto),
-            mock.patch("subprocess.run", side_effect=git_falso),
-        ]
-        from contextlib import ExitStack
-        with ExitStack() as pila:
-            for parche in parches:
-                pila.enter_context(parche)
-            self.vista_con_memo()
-            self.vista_con_memo()
-        self.assertEqual(len(pares), N, dict(pares))
-        self.assertTrue(all(n == 1 for n in pares.values()), dict(pares))
+        # RUST-52: los forwarders del diff delegan en el binario sin lógica;
+        # el memo en disco de Python (`_ruta_diff_memo`) quedó sin llamadores
+        # (el binario calcula sus diffs). Se pina el contrato delgado.
+        self.assertTrue(lanzables._ruta_diff_memo(("a", "b")).endswith(".json"))
+        entry = {"id": "P-001", "project": self.proyecto,
+                 "base": BASE, "branch": "dev/T-001",
+                 "directory": os.path.join(self.proyecto)}
+        with mock.patch.object(lanzables, "_respuesta",
+                               return_value={"archivos": ["scripts/a.py"]}) as espia:
+            self.assertEqual(lanzables._diff_pedido(entry, self.gestion),
+                             {"scripts/a.py"})
+        self.assertEqual(espia.call_args[0][0], "plan.diff_pedido")
+        with mock.patch.object(lanzables, "_respuesta",
+                               return_value={"archivos": []}) as espia:
+            self.assertEqual(lanzables._diff_linea({"project": self.proyecto}),
+                             set())
+        self.assertEqual(espia.call_args[0][0], "plan.diff_linea")
 
 
 if __name__ == "__main__":

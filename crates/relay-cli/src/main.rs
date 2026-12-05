@@ -23,6 +23,8 @@ mod gate_cola;
 mod gate_cola_git;
 #[path = "cmd/inbox.rs"]
 mod inbox;
+#[path = "cmd/lanzables.rs"]
+mod lanzables;
 #[path = "cmd/log.rs"]
 mod log;
 #[path = "cmd/motor.rs"]
@@ -116,6 +118,21 @@ fn cli() -> Command {
     toplevel = toplevel.subcommand(
         Command::new("motor")
             .about("deadline daemon (native, RUST-50): [run] tick | instalar --seco")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // RUST-52: `lanzables` is the native launch query (gather + evaluate);
+    // `lanzar` stays routed to Python until RUST-53A owns the tick loop.
+    toplevel = toplevel.subcommand(
+        Command::new("lanzables")
+            .about("launchables (native, RUST-52): --json [--gestion DIR]")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -273,6 +290,12 @@ fn main() {
         "avisos" => {
             let args = remaining(&matches, subcommand);
             std::process::exit(avisos::run(&args));
+        }
+        // RUST-52: `lanzables --json` is native; `--payload-json` serves
+        // the Python bridges. `lanzar` stays routed to Python (RUST-53A).
+        "lanzables" => {
+            let args = remaining(&matches, subcommand);
+            std::process::exit(lanzables::run(&args));
         }
         // RUST-50: `motor` is native (daemon, tick, install preview).
         // The Python background keeps running until RUST-53A retires it;

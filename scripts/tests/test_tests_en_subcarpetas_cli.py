@@ -27,7 +27,7 @@ class Movidos(unittest.TestCase):
             "test_frontera_cero_nucleo", "test_frontera_cero_opencode",
             "test_frontera_ok_registro", "test_gate_dos_niveles",
             "test_gate_estado_una_linea", "test_gate_tope", "test_gestion",
-            "test_hitos_declarados", "test_identidad_por_registro",
+            "test_identidad_por_registro",
             "test_lanzar_msg_estado", "test_linea_descartar", "test_merge_en_cola",
             "test_motor_candados_al_integrar", "test_motor_pr_por_pedido",
             "test_motor_retener", "test_motor_revisar", "test_nucleo_sin_harness",

@@ -9,10 +9,13 @@ import tempfile
 import unittest
 
 import board.launchable as lanzables  # noqa: E402
+from tests.integracion import integracion  # RUST-52: `lanzables` es el binario real
+
 
 CAB = "| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n|---|---|---|---|---|---|---|\n"
 
 
+@integracion
 class ArchivadosCerradosTest(unittest.TestCase):
     def test_un_ticket_archivado_cuenta_como_cerrado_y_la_fila_viva_gana(self):
         with tempfile.TemporaryDirectory() as g:

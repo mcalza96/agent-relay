@@ -38,6 +38,10 @@ CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n
 FILAS = 30
 
 
+from tests.integracion import integracion  # RUST-52: `lanzables` es el binario real
+
+
+@integracion
 class EstadoUnaDerivacionTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

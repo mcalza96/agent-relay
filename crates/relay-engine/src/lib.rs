@@ -8,11 +8,17 @@
 
 pub mod adoptar;
 pub mod autoexec;
+pub mod cola_lanzar;
+pub mod contexto;
 pub mod cupo;
 pub mod daemon;
 pub mod instalacion;
+pub mod lanzables;
 pub mod ops;
 pub mod plazos;
+pub mod proyeccion;
 pub mod puente;
+pub mod puente_ficha;
+pub mod puente_plan;
 pub mod reposo_macos;
 pub mod supervisor;
