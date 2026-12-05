@@ -73,6 +73,7 @@ fn red_without_attribution_degrades_and_never_persists_it() {
         tree: tree(),
         verdict,
         origin: Origin::Run,
+        recorded_at: 0,
     });
     assert_eq!(row.attribution, None);
     assert_eq!(row.result, "error");
@@ -88,6 +89,7 @@ fn red_with_attribution_round_trips_through_the_book() {
         tree: tree(),
         verdict,
         origin,
+        recorded_at: 0,
     });
     let rows = book.project();
     assert_eq!(rows.len(), 1);
