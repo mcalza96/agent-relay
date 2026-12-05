@@ -2,7 +2,7 @@
 
 `relay away on <inbox> --until HH:MM` opens it (owner only: the guard blocks
 every agent session), `off` closes it, `status` prints it, and
-`relay away merge <inbox> --pr N` lands a `claude/*` PR without the owner
+`relay away merge <inbox> --pr N` lands a `<po>/*` PR without the owner
 only while the window is open and every check passes. Fail-closed: each
 refusal names the first condition that failed. Agnostic of harness and model.
 """
@@ -57,8 +57,8 @@ def refusal(inbox, pr: dict, removed: list, mailbox: str, po: str | None,
         return "away window closed: the owner merges"
     if not po or mailbox != po:
         return f"only the PO ({po or 'no PO'}) merges while away; this session is {mailbox or 'no mailbox'}"
-    if not (pr.get("headRefName") or "").startswith("claude/"):
-        return "branch is not claude/*"
+    if not (pr.get("headRefName") or "").startswith(f"{po}/"):
+        return f"branch is not {po}/*"
     line = NET.search(body := pr.get("body") or "")
     code, tests = (_net(line.group(1)), _net(line.group(2))) if line else (None, None)
     if code is None or tests is None:
