@@ -307,7 +307,8 @@ pub fn ejecutar(args: &[String]) -> i32 {
             let tope = payload.get("tope").and_then(Value::as_u64).unwrap_or(0) as usize;
             responder(json!({"fila": evidencia::fila_para_libro(&fila, tope)}))
         }
-        "fusion.message" | "fusion.same" | "fusion.temporal" | "fusion.build" | "fusion.bring_main" | "fusion.push" | "origin.owner" => {
+        "fusion.message" | "fusion.same" | "fusion.temporal" | "fusion.build"
+        | "fusion.bring_main" | "fusion.push" | "origin.owner" => {
             super::gate_cola_git::despachar(op, &payload)
         }
         _ => {

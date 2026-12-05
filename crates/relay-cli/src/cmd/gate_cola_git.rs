@@ -53,7 +53,9 @@ pub fn despachar(op: &str, payload: &Value) -> i32 {
             let a = texto(payload.get("a")).unwrap_or_default();
             let b = texto(payload.get("b")).unwrap_or_default();
             let main = texto(payload.get("main"));
-            responder(json!({"misma": relay_git::misma_fusion(&git, &repo, &a, &b, main.as_deref())}))
+            responder(
+                json!({"misma": relay_git::misma_fusion(&git, &repo, &a, &b, main.as_deref())}),
+            )
         }
         "fusion.temporal" => {
             let (git, repo) = git_repo(payload);
@@ -82,7 +84,10 @@ pub fn despachar(op: &str, payload: &Value) -> i32 {
         }
         "fusion.bring_main" => {
             let (git, repo) = git_repo(payload);
-            git_ok(relay_git::traer_main(&git, &repo), |main| json!({"main": main}))
+            git_ok(
+                relay_git::traer_main(&git, &repo),
+                |main| json!({"main": main}),
+            )
         }
         "fusion.push" => {
             let (git, repo) = git_repo(payload);
