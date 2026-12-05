@@ -279,27 +279,21 @@ def _clave(test) -> str:
 
 
 def fallan_en_base(project: str, base: str, tests: list) -> set | None:
-    """Rojos que también fallan sobre `base`, para cualquier fase del gate.
-
-    GATE-BASE-CARGO: la fila completa une todos los JUnit (cargo igual que
-    Python); reusa la fila del árbol o corre el gate una vez. None sin fila.
-    """
+    """Rojos que también fallan sobre `base`: la fila completa del árbol (cargo y Python), si no
+    solo `tests` (GATE-BASE-SELECCION: la completa duplicaba el merge) y, sin conclusión, el gate."""
     if not [t for t in tests or [] if str(t).strip()]:
         return None
     try:
         arbol = git(project, "rev-parse", f"{_commit(project, base)}^{{tree}}")
-        filas = [f for f in _filas_gate(project) if f.get("tree") == arbol
-                 and f.get("modo") == "completa" and isinstance(f.get("fallos"), list)]
+        de_base = lambda: [f for f in _filas_gate(project) if f.get("tree") == arbol  # noqa: E731
+                           and f.get("modo") == "completa" and isinstance(f.get("fallos"), list)]
+        if not (filas := de_base()) and (rojos := _rojos_en(project, base, list(tests))[0]) is not None:
+            return rojos
         if not filas:
-            try:
+            with contextlib.suppress(ValueError):
                 gate(project, _commit(project, base), etapa=_ETAPA_MERGEAR, gate_base=base)
-            except ValueError:
-                pass
-            filas = [f for f in _filas_gate(project) if f.get("tree") == arbol
-                     and f.get("modo") == "completa" and isinstance(f.get("fallos"), list)]
-        if not filas:
-            return None
-        return {_clave(n) for f in filas for n in f["fallos"]}
+            filas = de_base()
+        return {_clave(n) for f in filas for n in f["fallos"]} if filas else None
     except Exception:
         return None
 
@@ -351,10 +345,18 @@ def atribuir_rojo(project: str, base: str, tests: list[str]) -> tuple[str, str]:
     seleccion = [str(t).strip() for t in (tests or [])[:3] if str(t).strip()]
     if not seleccion:
         return "no-concluyente", "sin tests en el aviso"
+    rojos, motivo = _rojos_en(project, base, seleccion)  # el ERROR del mismo test también es rojo de base
+    if rojos is None:
+        return "no-concluyente", motivo
+    return ("main-rojo", ", ".join(sorted(rojos)[:3])) if rojos else ("pr-rojo", "")
+
+
+def _rojos_en(project: str, base: str, seleccion: list) -> tuple:
+    """(rojos sobre `base` | None si no concluye, motivo): solo `seleccion`, plantilla `rojo`."""
     try:
         plantilla = _contrato.rojo(project)
         if not plantilla or "{tests}" not in plantilla:
-            return "no-concluyente", "sin comando rojo declarado"
+            return None, "sin comando rojo declarado"
         comando = plantilla.replace(
             "{tests}", " ".join(shlex.quote(t) for t in selectores(project, seleccion)))
         codigo, _salida, politica = _tres(_correr_en_temporal(
@@ -362,18 +364,15 @@ def atribuir_rojo(project: str, base: str, tests: list[str]) -> tuple[str, str]:
             despues=lambda temporal: _resumen_junit(project, temporal)))
         resumen = politica[0] if politica else None
         if resumen is None or not resumen.get("tests"):
-            return "no-concluyente", "la corrida no dejó resultados"
-        corrio = {_clave(t) for t in seleccion} & {_clave(n) for n in resumen.get("nombres") or []}
-        if (resumen.get("errores") and not corrio) or codigo not in (0, 1):  # ERROR ajeno al test (p. ej. no cargó)
-            return "no-concluyente", f"el runner de atribución falló (código {codigo})"
-        if resumen.get("fallidos") or resumen.get("errores"):  # el ERROR del mismo test también es rojo de base
-            nombres = list(map(str, resumen.get("nombres") or seleccion))[:3]
-            return "main-rojo", ", ".join(nombres)
-        if codigo == 0:
-            return "pr-rojo", ""
-        return "no-concluyente", f"código {codigo} sin fallos declarados"
+            return None, "la corrida no dejó resultados"
+        nombres = {_clave(n) for n in resumen.get("nombres") or []}
+        if (resumen.get("errores") and not {_clave(t) for t in seleccion} & nombres) or codigo not in (0, 1):
+            return None, f"el runner de atribución falló (código {codigo})"  # ERROR ajeno al test
+        if resumen.get("fallidos") or resumen.get("errores"):
+            return nombres or {_clave(t) for t in seleccion}, ""
+        return (set(), "") if codigo == 0 else (None, f"código {codigo} sin fallos declarados")
     except Exception as exc:
-        return "no-concluyente", str(exc).strip().splitlines()[0] or type(exc).__name__
+        return None, str(exc).strip().splitlines()[0] or type(exc).__name__
 
 
 class TopeExcedido(ValueError):
