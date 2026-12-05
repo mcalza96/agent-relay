@@ -375,14 +375,12 @@ class Claude(puerto.Harness):
     def _id_corto(self, sid: str) -> str:  # el id de `stop`/`rm` (8 chars) desde el sessionId
         return next((a["id"] for a in self._agentes() if a.get("sessionId") == sid and a.get("id")), sid)
 
-    def _viva(self, sid: str) -> str:
-        """Transcript de una sesion CLI viva; si no, SesionMuerta."""
-        if sid not in self._registrados():
-            raise puerto.SesionMuerta(f"sesion muerta {sid!r}")
-        path = self._transcript(sid)
-        if path is None or _wake()._es_de_app(sid, path):
-            raise puerto.SesionMuerta(f"sesion muerta {sid!r}")
-        return path
+    def _viva(self, sid: str) -> dict:
+        """`estado` of a PM or dev session; a dev is not in the PM registry (DEV-CLAUDE-SID)."""
+        try:
+            return self.estado(sid)
+        except KeyError:
+            raise puerto.SesionMuerta(f"sesion muerta {sid!r}") from None
 
     def _registrados(self) -> dict:  # {sid: buzon} registrados para este harness
         out = {}
@@ -529,8 +527,7 @@ class Claude(puerto.Harness):
 
     def interrumpir(self, sid: str) -> bool:
         puerto.exigir(self._capacidades, puerto.INTERRUMPIR, "interrumpir")
-        self._viva(sid)
-        if not self._ocupada(sid):
+        if self._viva(sid)["estado"] != "ocupada":
             return False
         self._cli(["stop", self._id_corto(sid)])
         return True

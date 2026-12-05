@@ -331,6 +331,8 @@ class ClaudePuertoTest(unittest.TestCase):
             f.write("{}\n")
         self.agentes = [{"id": "dd99", "sessionId": dev, "kind": "background", "status": "busy"}]
         self.assertEqual(self.h.estado(dev)["estado"], "ocupada")
+        self.assertTrue(self.h.interrumpir(dev))  # descartar --detener on a claude dev
+        self.assertIn(["/fake/claude", "stop", "dd99"], self.avisos)
         self.agentes = []  # detenido: ya no aparece en `claude agents`
         self.assertEqual(self.h.estado(dev)["estado"], "inactiva")
         with self.assertRaises(KeyError):

@@ -81,10 +81,13 @@ class PersisteRamaTest(unittest.TestCase):
         self.assertEqual(registro.get("rama_pr"), RAMA)
         self.assertEqual(registro.get("pr_retry"), PR)
 
-    def test_los_campos_declarados_incluyen_rama_pr_y_pr_retry(self):
-        campos = getattr(launch, "CAMPOS_REGISTRO", ())
-        for campo in ("rama_pr", "pr_retry"):
-            self.assertIn(campo, campos, campo)
+    def test_el_lanzador_registra_la_sesion_del_dev(self):
+        from core import hash_tree, session_archive
+        (agent_relay := self.project / "wt" / ".agent-relay").mkdir(parents=True)
+        [(agent_relay / nombre).write_text(nombre, encoding="utf-8") for nombre in hash_tree.ARCHIVOS_GENERADOS]
+        self._registro()
+        filas = [(f.get("rol"), f.get("hash")) for f in session_archive.registrados(str(self.gestion)) if f.get("sesion") == "ses_retry"]
+        self.assertEqual(filas, [("dev", hash_tree.hash_archivos(agent_relay.parent))])
 
 
 if __name__ == "__main__":
