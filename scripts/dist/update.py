@@ -30,10 +30,10 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # RELAY-PY-PATH: scripts/ before core, not via PYTHONPATH
 from core import paths as _paths  # rutas del paquete movido
 from core import receipt_contract
 
-sys.path.insert(0, str(_paths.SCRIPTS))
 import cli.relay as relay  # noqa: E402 -- exige python3 >= mínimo antes de actualizar
 
 RELEASES = "mcalza96/agent-relay-releases"
