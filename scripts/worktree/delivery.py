@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from pathlib import Path
 from worktree import branch_guard
-import fnmatch
 import json
+import os
 import re
 import sys
 from gate import runner as _gate
@@ -14,7 +14,7 @@ from worktree import batch as _lote  # LOTE-CHICOS: la decisión al entregar viv
 from worktree import early_rules as _tempranas
 from worktree import lines as _lineas
 from worktree.pr_boundary import _conciliar_frontera
-from worktree.state import CAMPOS_MARKER, DECISIONES, FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _location, _main_fresco, _reporte, _retirar_worktree, _seccion, _validar_blobs, clase_del_pedido, git, line, metadata, receipt, refmain
+from worktree.state import CAMPOS_MARKER, FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _location, _main_fresco, _retirar_worktree, _validar_blobs, clase_del_pedido, git, line, metadata, receipt
 from messaging.store import proyectar_recibo
 
 def _blob(project: str, base: str, relative: str) -> str:
@@ -219,52 +219,15 @@ def prepare(root: str, entry: dict) -> dict:
 
 
 # 2026-11-13: de 31 devoluciones, varias fueron de forma (reporte copiado, sin SHA, base vieja);
-# entregar lo comprueba una vez para todos.
-def _cambiados(entry: dict, sha: str) -> list:
-    # Tres puntos = merge-base(origin/main, sha)..sha; sin él, base del pedido.
-    try: return git(entry["project"], "diff", "--name-only", f"{refmain.REMOTO}...{sha}").splitlines()
-    except ValueError: return git(entry["project"], "diff", "--name-only", entry["base"], sha).splitlines()
-
-
-def _sin_copias_de_gestion(entry: dict, sha: str) -> None:
-    gestion = Path(entry["gestion"]).resolve()
-    if gestion == Path(entry["project"]).resolve():
-        return
-    blob = lambda *a: git(entry["project"], *a)  # COPIA-POR-HASH (M-4220): copia = misma ruta y mismo contenido
-    copias = [p for p in _cambiados(entry, sha) if (gestion / p).is_file() and blob("ls-tree", "--object-only", sha, "--", p) == blob("hash-object", str(gestion / p))]
-    if copias:
-        raise ValueError("la rama trae copias de archivos de gestión: " + ", ".join(copias[:5]) +
-                         ". Los reportes y capturas viven solo en gestión; sácalos de la rama con git rm.")
-
-
-def _reporte_cita(entry: dict, sha: str) -> None:
-    reporte = _reporte(entry)
-    if reporte is None:
-        return
-    if not reporte.is_file(): raise ValueError(f"falta el reporte {reporte}: escríbelo con el SHA {sha[:8]} antes de entregar")
-    texto = reporte.read_text(encoding="utf-8", errors="replace")
-    if sha[:8] not in texto:
-        raise ValueError(f"el reporte {reporte} no cita el SHA entregado {sha[:8]}")
-    if _seccion(reporte, DECISIONES) is None:
-        raise ValueError(f"el reporte {reporte} no trae `## {DECISIONES}`: lista lo que decidiste sin que "
-                         "el ticket lo pidiera (dependencias, compatibilidad, alcance) o escribe «Ninguna».")
-
-
-def _files_vs_decisiones(entry: dict, sha: str, root: str) -> None:
-    """FILES-ESTIMACION: fuera de Files solo pasa lo nombrado en `## Decisiones fuera del ticket`."""
-    ticket = _ticket_de_entry(entry)
-    if not ticket:
-        return
-    gestion = entry.get("gestion") or str(Path(root).resolve().parent)
-    from board.launchable import _archivos_ticket, _ruta_relativa
-    declarados = {_ruta_relativa(gestion, a) for a in _archivos_ticket(gestion, ticket)[1]}
-    if not declarados:
-        return  # sin estimación declarada no hay lista con qué comparar
-    texto = _seccion(_reporte(entry), DECISIONES) or ""
-    nombrados = {_ruta_relativa(gestion, m.group(1) or m.group(2)) for m in re.finditer(r"`([^`]+)`|([^\s,;:]+/[^\s,;:]+)", texto)}
-    faltan = sorted(p for p in {_ruta_relativa(gestion, p) for p in _cambiados(entry, sha)} - nombrados if not any(fnmatch.fnmatchcase(p, d) for d in declarados))
-    if faltan:
-        raise ValueError(f"el diff trae rutas fuera de Files sin nombrar en `## {DECISIONES}`: " + ", ".join(faltan))
+# entregar lo comprueba una vez para todos. RUST-60: copies, report and Files vs decisions are the binary's.
+def _content_rules(entry: dict, sha: str, root: str) -> None:
+    from core import rust_puente
+    answer = rust_puente.llamar("motor", {
+        "op": "request.check_delivery", "project": entry["project"], "base": entry["base"], "sha": sha,
+        "gestion": entry.get("gestion") or str(Path(root).resolve().parent),
+        "ticket": _ticket_de_entry(entry), "casa": os.environ.get("AGENT_RELAY_DIR") or None})
+    if answer.get("errors"):
+        raise ValueError("\n".join(answer["errors"]))
 
 
 def pedido_vivo(root: str, request_id: str) -> dict:
@@ -284,8 +247,7 @@ def _validar_entrega(root: str, request_id: str, commit: str, cwd: str) -> tuple
         raise ValueError("el commit entregado debe ser el HEAD nuevo del worktree")
     git(entry["project"], "merge-base", "--is-ancestor", entry["base"], sha)
     errores = []  # ENTREGAR-REVISAR: every rule at once; FRONTERA-EN-ENTREGAR only reconciles, growth is registrar-pr's
-    for regla in (lambda: _clean(entry["directory"]), lambda: _sin_copias_de_gestion(entry, sha), lambda: _reporte_cita(entry, sha),
-                  lambda: _files_vs_decisiones(entry, sha, root), lambda: _conciliar_frontera(entry["project"], entry["base"], sha, quien=entry.get("pm"))):
+    for regla in (lambda: _clean(entry["directory"]), lambda: _content_rules(entry, sha, root), lambda: _conciliar_frontera(entry["project"], entry["base"], sha, quien=entry.get("pm"))):
         try: regla()
         except ValueError as exc: errores.append(str(exc))
     if errores: raise ValueError("\n".join(errores))

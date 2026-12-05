@@ -259,8 +259,6 @@ class DisparoTest(unittest.TestCase):
     def test_delivery_sin_disparo_y_con_las_formas_de_main(self):
         texto = (Path(__file__).resolve().parents[3] / "worktree" / "delivery.py").read_text()
         self.assertNotIn("disparar_pm", texto)
-        self.assertIn("    if sha[:8] not in texto:\n"
-                      "        raise ValueError(f\"el reporte", texto)
         self.assertIn("    from worktree.state import _lote_de\n", texto)
 
 

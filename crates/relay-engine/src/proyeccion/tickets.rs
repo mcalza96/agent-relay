@@ -9,7 +9,7 @@ use super::diffs::Diffs;
 use super::rutas::{glob_simple, repo_de, ruta_relativa};
 
 /// Ticket file (`epic-*/tickets/<T>.md`), sorted first match, if any.
-pub fn ruta_ticket(gestion: &Path, ticket: &str) -> Option<PathBuf> {
+pub(crate) fn ruta_ticket(gestion: &Path, ticket: &str) -> Option<PathBuf> {
     let patron = gestion.join("epic-*");
     let mut rutas: Vec<PathBuf> = Vec::new();
     for epica in glob_simple(&patron).unwrap_or_default() {
