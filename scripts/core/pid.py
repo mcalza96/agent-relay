@@ -1,30 +1,38 @@
-"""Prueba de vida de PIDs con una sola regla: un zombie NO está vivo (PID-ZOMBIE).
+"""Liveness of PIDs: a zombie is NOT alive (PID-ZOMBIE).
 
-`os.kill(pid, 0)` tiene éxito con un zombie (sigue en la tabla hasta que su
-padre lo recoge) y retenía cupos/candados de entregas terminadas 11-17 min.
-`ps -o stat= -p <pid>` empieza con `Z`: medido en Darwin 2026-11-23 con un
-hijo de `os.fork()` + `os._exit(0)` sin `wait` (kill 0 → 0, ps → `Z`).
-EPERM cuenta como vivo; sin `ps` se asume vivo (fail-safe).
+RUST-51 bridge: the kill + `ps` syscalls stay here (effects); the rule
+lives in `relay motor` (`pid.clasificar`). `ps` state starting with `Z`
+reads as dead, EPERM as alive, no `ps` output as alive. Same API.
 """
 import os
 import subprocess
 
+from core import rust_puente as _puente
 
-def pid_vivo(pid: int) -> bool:
-    """False si no existe o es zombie; EPERM cuenta como vivo."""
-    if pid == os.getpid():
-        return True
-    if not isinstance(pid, int) or pid <= 0:
-        return False
+
+def _evidencia(pid: int):
+    """`(kill, estado)`: the evidence the motor decides over, nothing more."""
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
-        return False
+        return "ausente", None
     except PermissionError:
-        return True
+        return "permiso", None
     try:
         estado = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)],
                                 capture_output=True, text=True, timeout=5).stdout.strip()
     except (OSError, subprocess.SubprocessError):
-        return True  # sin ps no declaramos muerto a nadie
-    return not estado.startswith("Z")
+        return "ok", None
+    return "ok", estado
+
+
+def pid_vivo(pid: int) -> bool:
+    """False if missing or zombie; EPERM counts as alive."""
+    if pid == os.getpid():
+        return True
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    kill, estado = _evidencia(pid)
+    return bool(_puente.llamar(
+        "motor", {"op": "pid.clasificar", "pid": pid, "kill": kill, "estado": estado},
+    )["viva"])

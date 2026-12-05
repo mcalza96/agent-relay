@@ -133,7 +133,7 @@ pub fn atender(payload: &Value) -> Result<Value, String> {
         }
         "aviso.linea" => Ok(json!({"texto": linea_aviso(payload)})),
         "argv.relay" => Ok(json!({"argv": argv_relay(payload)})),
-        _ => Err(format!("motor: op desconocida ({op})")),
+        _ => crate::supervisor::ops(op, payload),
     }
 }
 

@@ -1073,7 +1073,236 @@ def _motor(carga: dict) -> dict:
             return {"argv": None}
         args = [a for a in (carga.get("args") or []) if isinstance(a, str)]
         return {"argv": ["python3", ruta, modulo] + args}
+    if op == "pid.clasificar":
+        return {"viva": _pid_viva(carga)}
+    if op == "procesos.parsear_tabla":
+        return {"tabla": _tabla_de(carga.get("texto") if isinstance(carga.get("texto"), str) else "")}
+    if op == "procesos.script_en":
+        return {"dentro": _script_en(carga)}
+    if op == "procesos.por_ejecutable":
+        return {"pid": _por_ejecutable(carga)}
+    if op == "procesos.base":
+        return {"base": _base_de(carga.get("comando") if isinstance(carga.get("comando"), str) else "")}
+    if op == "reserva.titulo":
+        return {"titulo": _reserva_titulo(carga)}
+    if op == "reserva.vencida":
+        return {"vencida": _reserva_vencida(carga)}
+    if op == "reserva.accion":
+        return {"accion": _reserva_accion(carga)}
+    if op == "reserva.motivo_incierto":
+        return {"motivo": _reserva_motivo(carga)}
+    if op == "worktree.gitdir_de":
+        return {"sufijo": _gitdir_de(carga)}
+    if op == "worktree.validar":
+        return _worktree_validar(carga)
+    if op == "cupo.puede_lanzar":
+        return _cupo_puede(carga)
+    if op == "adoptar.filtrar":
+        return {"adoptadas": _adoptar_filtrar(carga)}
     raise RuntimeError(f"motor: op desconocida ({op})")
+
+
+# RUST-51 (PUENTE-DOBLE-SUPERVISOR): projection of the supervisor/quota/adopt
+# ops the live Python bridges call in unit tests. Mirrors `relay-engine`
+# (`supervisor.rs`, `cupo.rs`, `adoptar.rs`) op by op (same wire names, same
+# pure answers); the real binary stays the source of truth. Anything that
+# touches disk or processes (kill, `ps`, pid files, the mtime) lives in the
+# Python bridges, never here: this only decides over the given payload.
+def _pid_viva(carga: dict) -> bool:
+    pid = carga.get("pid")
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return False
+    kill = carga.get("kill")
+    if kill == "ausente":
+        return False
+    if kill == "permiso":
+        return True
+    estado = carga.get("estado")
+    return not (isinstance(estado, str) and estado.startswith("Z"))
+
+
+def _tabla_de(texto: str) -> dict:
+    tabla = {}
+    for linea in texto.splitlines():
+        partes = linea.split(None, 2)
+        if len(partes) != 3:
+            continue
+        try:
+            pid, ppid = int(partes[0]), int(partes[1])
+        except ValueError:
+            continue
+        tabla[str(pid)] = [ppid, partes[2]]
+    return tabla
+
+
+def _base_de(comando: str) -> str:
+    trozos = (comando or "").split()
+    if not trozos:
+        return ""
+    base = trozos[0].replace("\\", "/").rsplit("/", 1)[-1].lower()
+    return base[:-4] if base.endswith(".exe") else base
+
+
+def _script_en(carga: dict) -> bool:
+    comando = carga.get("comando")
+    top = carga.get("top")
+    if not isinstance(comando, str) or not isinstance(top, str):
+        return False
+    trozos = comando.split()
+    if not trozos or not top:
+        return False
+    candidatos = [trozos[0]]
+    for trozo in trozos[1:]:
+        if not trozo.startswith("-"):
+            candidatos.append(trozo)
+            break
+    reales = carga.get("reales")
+    reales = dict(reales) if isinstance(reales, dict) else {}
+    import os as _os
+    for trozo in candidatos:
+        if not trozo.startswith("/"):
+            continue
+        real = reales.get(trozo, trozo)
+        if not isinstance(real, str):
+            continue
+        if real == top or real.startswith(top + _os.sep):
+            return True
+    return False
+
+
+def _por_ejecutable(carga: dict) -> int | None:
+    propios = frozenset(a for a in (carga.get("ejecutables") or []) if isinstance(a, str))
+    tabla = carga.get("tabla")
+    if isinstance(tabla, list):
+        tabla = _tabla_de("\n".join(l for l in tabla if isinstance(l, str)))
+    if not isinstance(tabla, dict) or not propios:
+        return None
+    yo = carga.get("yo")
+    if isinstance(yo, bool) or not isinstance(yo, int) or yo <= 1:
+        return None
+    pid, vistos = yo, set()
+    while isinstance(pid, int) and not isinstance(pid, bool) and pid > 1 and pid not in vistos:
+        vistos.add(pid)
+        try:
+            entrada = tabla.get(str(pid))
+        except AttributeError:
+            return None
+        if not isinstance(entrada, (list, tuple)) or len(entrada) != 2:
+            return None
+        ppid, comando = entrada
+        if _base_de(comando if isinstance(comando, str) else "") in propios:
+            return pid
+        if isinstance(ppid, bool) or not isinstance(ppid, int) or ppid <= 1 or ppid == pid:
+            return None
+        pid = ppid
+    return None
+
+
+def _reserva_titulo(carga: dict) -> str:
+    base = f"dev {carga.get('ticket')} [{carga.get('id')}]"
+    intentos = carga.get("intentos")
+    intentos = intentos if isinstance(intentos, int) and not isinstance(intentos, bool) else 0
+    return f"{base} #{intentos}" if intentos >= 1 else base
+
+
+def _reserva_vencida(carga: dict) -> bool:
+    def numero(valor):
+        return valor if isinstance(valor, (int, float)) and not isinstance(valor, bool) else None
+    ahora, limite = numero(carga.get("ahora")), numero(carga.get("limite"))
+    ahora = ahora if ahora is not None else 0.0
+    limite = limite if limite is not None else 0.0
+    inicio = numero(carga.get("cli_desde"))
+    if inicio is not None:
+        return ahora - inicio >= limite
+    if carga.get("fase") in ("reservado", "preparado"):
+        return True
+    mtime = numero(carga.get("mtime"))
+    return False if mtime is None else ahora - mtime >= limite
+
+
+def _reserva_accion(carga: dict) -> str:
+    seguro = bool(carga.get("seguro"))
+    intentos = carga.get("intentos")
+    intentos = intentos if isinstance(intentos, int) and not isinstance(intentos, bool) else 0
+    maximos = carga.get("maximos")
+    maximos = maximos if isinstance(maximos, int) and not isinstance(maximos, bool) else 0
+    if not seguro or intentos >= maximos or not bool(carga.get("vencida")):
+        return "retener"
+    return "devolver"
+
+
+def _reserva_motivo(carga: dict) -> str:
+    fase = carga.get("fase")
+    fase = fase if isinstance(fase, str) and fase else "desconocida"
+    return (f"el lanzador terminó en fase {fase} sin sesión; "
+            "reserva retenida, requiere reconciliación")
+
+
+def _gitdir_de(carga: dict) -> str | None:
+    texto = carga.get("texto")
+    if not isinstance(texto, str) or not texto.startswith("gitdir: "):
+        return None
+    return texto[8:]
+
+
+def _worktree_validar(carga: dict) -> dict:
+    directory = carga.get("directory")
+    datos = carga.get("datos")
+    valida = isinstance(datos, dict) and datos.get("directory") == directory
+    if valida:
+        return {"valida": True, "error": None}
+    return {"valida": False, "error": "metadata de worktree inconsistente"}
+
+
+def _cupo_puede(carga: dict) -> dict:
+    tope = carga.get("tope")
+    tope = tope if isinstance(tope, int) and not isinstance(tope, bool) else 0
+    conteo = carga.get("conteo")
+    conteo = {k: v for k, v in conteo.items() if isinstance(v, int)} \
+        if isinstance(conteo, dict) else {}
+    yo = carga.get("yo")
+    yo = yo if isinstance(yo, str) else ""
+    demanda = carga.get("demanda")
+    demanda = set(a for a in demanda if isinstance(a, str)) \
+        if isinstance(demanda, list) else set()
+    total = sum(conteo.values())
+    if total >= tope:
+        return {"puede": False, "razon": f"sin cupo de máquina ({total}/{tope})"}
+    proyectos = max(len(conteo), 1)
+    parte = tope / proyectos
+    propios = conteo.get(yo, 0)
+    if propios < parte:
+        return {"puede": True, "razon": None}
+    for otra, vivos in conteo.items():
+        if otra != yo and vivos < parte and otra in demanda:
+            return {"puede": False,
+                    "razon": f"parte justa llena ({propios:g}/{parte:g}) y {otra} espera"}
+    return {"puede": True, "razon": None}
+
+
+def _adoptar_filtrar(carga: dict) -> list:
+    candidatos = carga.get("candidatos")
+    candidatos = [c for c in candidatos if isinstance(c, dict)] \
+        if isinstance(candidatos, list) else []
+    vivos = carga.get("vivos")
+    vivos = {str(k): bool(v) for k, v in vivos.items()} \
+        if isinstance(vivos, dict) else {}
+    conocidos = carga.get("conocidos")
+    conocidos = set(a for a in conocidos if isinstance(a, str)) \
+        if isinstance(conocidos, list) else set()
+    adoptadas = []
+    for candidato in candidatos:
+        sesion = candidato.get("sesion")
+        pid = candidato.get("pid")
+        if not isinstance(sesion, str) or not sesion:
+            continue
+        if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+            continue
+        if sesion in conocidos or sesion in adoptadas:
+            continue
+        if vivos.get(str(pid)):
+            adoptadas.append(sesion)
+    return adoptadas
 
 
 # RUST-43 (PUENTE-DOBLE-RULES): projection of the `relay rules` ops the live
