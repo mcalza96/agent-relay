@@ -17,6 +17,9 @@ use crate::plazos::{Accion, Arriendo, Plazo, Plazos};
 /// Default silence before warning the PO, in minutes.
 pub const SIN_LATIDO_MIN: u64 = 30;
 
+/// Live `relay` processes over this count open one storm alarm per episode.
+pub const RELAY_PROCESOS_ALARMA: usize = 200;
+
 /// Where the alarm goes. The live sink sends through the same mailbox
 /// path as `relay inbox send`, so dedup keys make it fire once.
 pub trait Avisar {
@@ -59,6 +62,10 @@ pub struct Tick<'a> {
     pub fuente: &'a dyn FuenteReposo,
     /// Alarm sink.
     pub avisos: &'a mut dyn Avisar,
+    /// Live `relay` processes seen by the caller (one bounded `ps`).
+    pub relay_procesos: usize,
+    /// Storm alarm threshold (config `relay_procesos_alarma`).
+    pub relay_umbral: usize,
 }
 
 /// Mailbox root of a gestion (`<gestion>/inbox`).
@@ -105,6 +112,26 @@ fn alarma_abierta(estado: &Path) -> bool {
 fn marcar_alarma(estado: &Path, abierta: bool) {
     guardar_json(
         &estado.join("alarma.json"),
+        &serde_json::json!({"avisada": abierta}).to_string(),
+    );
+}
+
+/// Machine-wide storm latch: one alarm per episode, not one per tick.
+fn tormenta_path(casa: &Path) -> PathBuf {
+    casa.join(DIR_ESTADO).join("tormenta.json")
+}
+
+fn tormenta_abierta(casa: &Path) -> bool {
+    let texto = std::fs::read_to_string(tormenta_path(casa)).unwrap_or_default();
+    serde_json::from_str::<serde_json::Value>(&texto)
+        .ok()
+        .and_then(|v| v.get("avisada")?.as_bool())
+        .unwrap_or(false)
+}
+
+fn marcar_tormenta(casa: &Path, abierta: bool) {
+    guardar_json(
+        &tormenta_path(casa),
         &serde_json::json!({"avisada": abierta}).to_string(),
     );
 }
@@ -191,10 +218,44 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         drenar,
         fuente,
         avisos,
+        relay_procesos,
+        relay_umbral,
     } = cfg;
     let mut reporte = ReporteTick::default();
     let registro = leer_registro(&casa.join("proyectos.toml")).unwrap_or_default();
     let cuando = instante_de(ahora);
+    let validas: Vec<_> = registro
+        .lista()
+        .into_iter()
+        .filter(|entrada| {
+            Path::new(&entrada.repo).is_dir() && !registro.pausada(&entrada.gestion)
+        })
+        .collect();
+    // Process storm: one alarm per episode over the live `relay` processes,
+    // addressed to the first project; the latch clears silently below it.
+    if relay_procesos > relay_umbral {
+        if !tormenta_abierta(casa) {
+            if let Some(primera) = validas.first() {
+                let po = po_de(&primera.repo);
+                let raiz = raiz_inbox(&primera.gestion);
+                let ticket = format!("motor-{}", nombre_proyecto(&primera.repo));
+                avisos.avisar(
+                    &raiz,
+                    &po,
+                    &ticket,
+                    Some("motor-procesos"),
+                    &format!(
+                        "[aviso] process storm: {relay_procesos} relay processes over {relay_umbral}"
+                    ),
+                    &cuando,
+                );
+                marcar_tormenta(casa, true);
+                reporte.alarmas += 1;
+            }
+        }
+    } else if tormenta_abierta(casa) {
+        marcar_tormenta(casa, false);
+    }
     // Last tick of the machine, for the sleep discount.
     let ultimo_path = casa.join(DIR_ESTADO).join("ultimo.json");
     let ultimo: f64 = std::fs::read_to_string(&ultimo_path)
@@ -204,10 +265,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         .unwrap_or(ahora);
     let mut plazos = Plazos::cargar(&casa.join(DIR_ESTADO).join("plazos.json"));
     plazos.descontar_reposo(ultimo, ahora, fuente);
-    for entrada in registro.lista() {
-        if !Path::new(&entrada.repo).is_dir() || registro.pausada(&entrada.gestion) {
-            continue;
-        }
+    for entrada in &validas {
         let nombre = nombre_proyecto(&entrada.repo);
         reporte.proyectos.push(nombre.clone());
         let estado = dir_estado(&entrada.gestion);

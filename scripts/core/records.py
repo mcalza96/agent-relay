@@ -907,11 +907,6 @@ def pedido_mas_nuevo(root: str, ticket: str, id_actual: str, *, registros=None,
     return max(nuevos)[1] if nuevos else None
 
 
-def _nombre_proyecto(gestion: str) -> str:
-    """Nombre corto de la gestión para el motivo."""
-    return os.path.basename(os.path.realpath(gestion)).removesuffix("-gestion")
-
-
 def vivos_en(root: str, *, estado_pedido=None, vivo_para=None,
              db_path: str | None = None, puerto=None, lector=None) -> tuple[int, list[dict]]:
     """Vivos de un buzón con el predicado de hoy, más las reservas sin sesión."""
@@ -968,8 +963,8 @@ def vivos_en(root: str, *, estado_pedido=None, vivo_para=None,
 
 def puede_lanzar(gestion: str, *, tope=None, vivos_en=None, tiene_demanda=None,
                  gestiones=None, vivos_local=None, db_path: str | None = None,
-                 puerto=None, lector=None) -> tuple[bool, str | None]:
-    """`(puede, motivo)`: tope de máquina y parte justa por proyecto."""
+                 puerto=None, lector=None, recursos=None) -> tuple[bool, str | None]:
+    """Counts here, decides in Rust; `recursos` overrides the probe."""
     contar = vivos_en or globals()["vivos_en"]
     demanda = tiene_demanda if tiene_demanda is not None else (lambda g: True)
     tope = umbrales.cupo_maquina if tope is None else tope
@@ -983,28 +978,20 @@ def puede_lanzar(gestion: str, *, tope=None, vivos_en=None, tiene_demanda=None,
     yo = os.path.realpath(gestion)
     if yo not in gestiones:
         gestiones = [yo]
-    parte = tope / len(gestiones)
-    extra = {}
-    if lector is not None:  # el memo del refresco; los dobles no lo declararon
-        extra["lector"] = lector
+    kw = {"lector": lector} if lector is not None else {}
     conteo = {g: contar(os.path.join(g, "inbox"), db_path=db_path, puerto=puerto,
-                        **extra)[0]
+                        **kw)[0]
               for g in gestiones}
     if vivos_local is not None:
         conteo[yo] = vivos_local
-    total = sum(conteo.values())
-    if total >= tope:
-        return False, f"sin cupo de máquina ({total}/{tope})"
-    propios = conteo[yo]
-    if propios < parte:
-        return True, None
-    for otra in gestiones:
-        if otra == yo:
-            continue
-        if conteo[otra] < parte and demanda(otra):
-            return False, (f"parte justa llena ({propios:g}/{parte:g}) y "
-                           f"{_nombre_proyecto(otra)} espera")
-    return True, None
+    carga = {"op": "cupo.puede_lanzar", "tope": tope, "conteo": conteo, "yo": yo,
+             "demanda": [g for g in gestiones if g != yo and demanda(g)],
+             "disco_min_gb": umbrales.POR_DEFECTO["gate_disco_min_gb"]}
+    if recursos is not None:
+        carga["disco_libre_gb"], carga["memoria_baja"] = recursos
+    from core import rust_puente as _puente  # lazy: bridge client, not layer 0
+    r = _puente.llamar("motor", carga)
+    return bool(r.get("puede")), r.get("razon")
 
 
 # Pedidos vivos por línea (antes `worktree/pr_watch.py`): una sola unión

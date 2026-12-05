@@ -65,6 +65,16 @@ impl Casa {
     }
 
     fn pasar(&self, ahora: f64, avisos: &mut Graba) -> ReporteTick {
+        self.pasar_con(ahora, avisos, 0, relay_engine::daemon::RELAY_PROCESOS_ALARMA)
+    }
+
+    fn pasar_con(
+        &self,
+        ahora: f64,
+        avisos: &mut Graba,
+        relay_procesos: usize,
+        relay_umbral: usize,
+    ) -> ReporteTick {
         let fuente: Vec<(f64, f64)> = Vec::new();
         tick(Tick {
             casa: &self.casa,
@@ -73,6 +83,8 @@ impl Casa {
             drenar: false,
             fuente: &fuente,
             avisos,
+            relay_procesos,
+            relay_umbral,
         })
     }
 }
@@ -170,4 +182,23 @@ fn instalar_imprime_un_plist_para_toda_la_maquina() {
 fn instante_formato() {
     assert_eq!(instante_de(0.0), "1970-01-01T00:00:00Z");
     assert_eq!(instante_de(1796083200.0), "2026-12-01T00:00:00Z");
+}
+
+/// GUARDA-RECURSOS: a relay process storm alarms once per episode, not per tick.
+#[test]
+fn alarma_tormenta_un_solo_aviso_por_episodio() {
+    let casa = Casa::nueva(1);
+    let mut graba = Graba::default();
+    // 201 live relay processes: a single storm alarm.
+    casa.pasar_con(0.0, &mut graba, 201, 200);
+    assert_eq!(graba.avisos.len(), 1);
+    assert_eq!(graba.avisos[0].1, "motor-procesos");
+    // Second tick of the same episode: no new alarm.
+    casa.pasar_con(60.0, &mut graba, 205, 200);
+    assert_eq!(graba.avisos.len(), 1, "one episode, one alarm");
+    // Storm over clears the latch; the next storm alarms again.
+    casa.pasar_con(120.0, &mut graba, 3, 200);
+    casa.pasar_con(180.0, &mut graba, 201, 200);
+    assert_eq!(graba.avisos.len(), 2);
+    assert_eq!(graba.avisos[1].1, "motor-procesos");
 }

@@ -1097,6 +1097,8 @@ def _motor(carga: dict) -> dict:
         return _worktree_validar(carga)
     if op == "cupo.puede_lanzar":
         return _cupo_puede(carga)
+    if op == "procesos.contar_relay":
+        return {"n": _contar_relay(carga)}
     if op == "adoptar.filtrar":
         return {"adoptadas": _adoptar_filtrar(carga)}
     raise RuntimeError(f"motor: op desconocida ({op})")
@@ -1265,6 +1267,15 @@ def _cupo_puede(carga: dict) -> dict:
     demanda = carga.get("demanda")
     demanda = set(a for a in demanda if isinstance(a, str)) \
         if isinstance(demanda, list) else set()
+    disco = carga.get("disco_libre_gb")
+    disco = disco if isinstance(disco, (int, float)) and not isinstance(disco, bool) \
+        else float("inf")
+    piso = carga.get("disco_min_gb")
+    piso = piso if isinstance(piso, (int, float)) and not isinstance(piso, bool) else 20
+    if disco < piso:
+        return {"puede": False, "razon": f"free disk {_corto(disco)} GB < {_corto(piso)} GB"}
+    if bool(carga.get("memoria_baja")):
+        return {"puede": False, "razon": "low memory"}
     total = sum(conteo.values())
     if total >= tope:
         return {"puede": False, "razon": f"sin cupo de máquina ({total}/{tope})"}
@@ -1276,8 +1287,28 @@ def _cupo_puede(carga: dict) -> dict:
     for otra, vivos in conteo.items():
         if otra != yo and vivos < parte and otra in demanda:
             return {"puede": False,
-                    "razon": f"parte justa llena ({propios:g}/{parte:g}) y {otra} espera"}
+                    "razon": f"parte justa llena ({propios:g}/{parte:g}) y {_corto_nombre(otra)} espera"}
     return {"puede": True, "razon": None}
+
+
+def _corto(valor) -> str:
+    return f"{valor:g}" if isinstance(valor, float) else str(valor)
+
+
+def _corto_nombre(ruta: str) -> str:
+    base = ruta.rsplit("/", 1)[-1]
+    return base[:-len("-gestion")] if base.endswith("-gestion") else base
+
+
+def _contar_relay(carga: dict) -> int:
+    n = 0
+    for comando in carga.get("comandos") or []:
+        if not isinstance(comando, str):
+            continue
+        if any(t.endswith("relay.py") or _base_de(t) == "relay"
+               for t in comando.split()):
+            n += 1
+    return n
 
 
 def _adoptar_filtrar(carga: dict) -> list:

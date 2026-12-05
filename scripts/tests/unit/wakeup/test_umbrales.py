@@ -111,6 +111,10 @@ ESPERADOS = {
     # PULSO-RELOJES (enmienda 19:4x): los relojes viven en POR_DEFECTO.
     "barrido_intervalo_s": 120,
     "kick_intervalo_s": 300,
+    # GUARDA-RECURSOS: piso de GB libres para lanzar y tope de procesos relay
+    # para la alarma; el dueño fijó ambos 2026-12-05.
+    "gate_disco_min_gb": 20,
+    "relay_procesos_alarma": 200,
 }
 
 

@@ -500,7 +500,7 @@ def cuota_hasta(root: str, harness: str, ahora=None):
 # CUPO-MAQUINA: el tope dejó de ser un literal del núcleo; vive en umbrales.
 # MAX_GLOBAL queda como alias de compatibilidad para los consumidores y tests
 # que aún lo leen: la decisión la toma `puede_lanzar`, no esta constante.
-from core.records import (MAX_GLOBAL, _nombre_proyecto,  # CORTE-CAPAS-BOARD: capa 0
+from core.records import (MAX_GLOBAL,  # CORTE-CAPAS-BOARD: capa 0
                           estado_pedido as _estado_pedido_base,
                           vivo_para as _vivo_para_base)
 
@@ -537,7 +537,7 @@ def _rechazo_entrega_en_cola(root: str, candidate: dict, gestion: str | None = N
             "espera a que termine antes de relanzar")
 
 
-# `estado_pedido`, `vivo_para`, `_nombre_proyecto` y `vivos_en` se reexportan
+# `estado_pedido`, `vivo_para` y `vivos_en` se reexportan
 # desde core.records (CORTE-CAPAS-BOARD): una sola definición; los dobles de
 # los tests siguen parcheando ESTOS nombres del módulo.
 from core.records import vivos_en as _vivos_en_base
@@ -566,7 +566,7 @@ def _tiene_demanda(gestion: str) -> bool:
 
 def puede_lanzar(gestion: str, *, tope=None, estado_pedido=None, vivo_para=None,
                  tiene_demanda=None, gestiones=None, vivos_local=None,
-                 db_path=None, puerto=None, lector=None) -> tuple[bool, str | None]:
+                 db_path=None, puerto=None, lector=None, recursos=None) -> tuple[bool, str | None]:
     """`(puede, motivo)`: delega en la primitiva de capa 0, inyectando el cupo."""
     from core.records import puede_lanzar as _puede_lanzar
     extra = {}
@@ -578,7 +578,7 @@ def puede_lanzar(gestion: str, *, tope=None, estado_pedido=None, vivo_para=None,
                                              vivo_para=vivo_para, **kw),
         tiene_demanda=tiene_demanda if tiene_demanda is not None else _tiene_demanda,
         gestiones=gestiones, vivos_local=vivos_local, db_path=db_path, puerto=puerto,
-        **extra)
+        recursos=recursos, **extra)
 
 
 def devs_sin_entregar(root: str, harness: str) -> list[dict]:

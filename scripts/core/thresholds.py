@@ -256,6 +256,7 @@ POR_DEFECTO: dict[str, float] = _Umbrales({
     # a los literales que reemplazan.
     "barrido_intervalo_s": 120,
     "kick_intervalo_s": 300,
+    "gate_disco_min_gb": 20, "relay_procesos_alarma": 200,  # GUARDA-RECURSOS floors
 })
 
 # PULSO-RELOJES (enmienda 19:4x): un solo registro. No es un dict nuevo: son
