@@ -1209,6 +1209,8 @@ def _motor(carga: dict) -> dict:
         return {"sufijo": _gitdir_de(carga)}
     if op == "worktree.validar":
         return _worktree_validar(carga)
+    if op == "worktree.barrido":
+        return _worktree_barrido(carga)
     if op == "cupo.puede_lanzar":
         return _cupo_puede(carga)
     if op == "procesos.contar_relay":
@@ -1368,6 +1370,23 @@ def _worktree_validar(carga: dict) -> dict:
     if valida:
         return {"valida": True, "error": None}
     return {"valida": False, "error": "metadata de worktree inconsistente"}
+
+
+def _worktree_barrido(carga: dict) -> dict:
+    estado = carga.get("estado") or ""
+    terminal = carga.get("terminal") is True
+    integrada = carga.get("integrada") is True
+    if not terminal:
+        accion = "keep"
+    elif estado == "delivered" and integrada:
+        accion = "close"
+    elif estado == "superseded":
+        accion = "discard"
+    elif estado in ("closed", "descartado", "dropped"):
+        accion = "remove"
+    else:
+        accion = "keep"
+    return {"accion": accion}
 
 
 def _cupo_puede(carga: dict) -> dict:
