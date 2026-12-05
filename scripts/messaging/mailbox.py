@@ -38,7 +38,7 @@ from messaging.store import (  # noqa: E402
     despierta, aviso_no_respuesta, now, path_of, parse, messages, mailboxes,
     _aviso_imperativo, ARCHIVED, _archived_max, mailbox_arg, ensure_mailbox,
     pause, named_mailbox, _locked_update, send, ack, ack_propio,
-    _linea_mensaje, read, gestion_de as _gestion_de, estado as _estado)
+    _linea_mensaje, read, gestion_de as _gestion_de, estado_celda as _estado)
 from messaging.launch_queue import (  # noqa: E402
     pending, age_hours, _infer_expected, write_request, devs_procesados,
     status_recibo, pedido_abierto, _review_pending, read_dev_prompt, lanzar,

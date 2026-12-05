@@ -17,6 +17,64 @@ fn uso() -> i32 {
     2
 }
 
+/// `relay request show --payload-json {"id":ID,"inbox":DIR}`: un recibo por el puente.
+///
+/// Misma superficie que `request transition`: el llamador pide y el puente
+/// lee por el camino real (`relay-log`), sin lógica. Sin fila ni archivo,
+/// `null` con salida 0; sin base, error.
+pub fn mostrar(args: &[String]) -> i32 {
+    let Some(indice) = args.iter().position(|a| a == "--payload-json") else {
+        eprintln!("uso: relay request show --payload-json {{\"id\":ID,\"inbox\":DIR}}");
+        return 2;
+    };
+    let Some(crudo) = args.get(indice + 1) else {
+        eprintln!("uso: relay request show --payload-json {{\"id\":ID,\"inbox\":DIR}}");
+        return 2;
+    };
+    let payload: Value = match serde_json::from_str(crudo) {
+        Ok(valor) => valor,
+        Err(e) => {
+            eprintln!("relay request show: --payload-json no es JSON ({e})");
+            return 1;
+        }
+    };
+    let Some(id_texto) = payload.get("id").and_then(Value::as_str) else {
+        eprintln!("uso: relay request show --payload-json {{\"id\":ID,\"inbox\":DIR}}");
+        return 2;
+    };
+    let id = match PedidoId::nuevo(id_texto) {
+        Ok(id) => id,
+        Err(e) => {
+            eprintln!("relay request show: id invalido ({e})");
+            return 1;
+        }
+    };
+    let raiz = PathBuf::from(payload.get("inbox").and_then(Value::as_str).unwrap_or("."));
+    let base = match relay_log::conectar(&relay_log::ruta_db(&raiz)) {
+        Ok(base) => base,
+        Err(e) => {
+            eprintln!("relay request show: sin base ({e})");
+            return 1;
+        }
+    };
+    match relay_log::mostrar_recibo(&base, &raiz, &id) {
+        Ok(recibo) => match serde_json::to_string(&recibo) {
+            Ok(texto) => {
+                println!("{texto}");
+                0
+            }
+            Err(e) => {
+                eprintln!("relay request show: no serializa ({e})");
+                1
+            }
+        },
+        Err(e) => {
+            eprintln!("relay request show: {e}");
+            1
+        }
+    }
+}
+
 /// Proyecta el recibo del puente y devuelve el dict vigente por stdout.
 pub fn transicionar(args: &[String]) -> i32 {
     let Some(indice) = args.iter().position(|a| a == "--payload-json") else {

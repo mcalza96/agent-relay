@@ -1,2 +1,47 @@
-//! Operaciones git tipadas (epic-rust, `MODULOS.md` §2.2).
+//! Typed git operations over the `git` CLI (D4).
+//!
+//! Parity with `scripts/gate/merge_row.py` is direct on purpose: the
+//! Python port under test shells out the same way. No gix/git2 here.
 #![forbid(unsafe_code)]
+
+pub mod arbol;
+pub mod fusion;
+
+pub use arbol::{arbol_de, arbol_fusion, base, Git, GitCli};
+pub use fusion::{
+    confirmar_estado, empujar, fusion, fusion_temporal, mensaje_fusion, misma_fusion, traer_main,
+    VistaPr,
+};
+
+/// What can fail in this library (`thiserror`, no `anyhow`).
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// The `git` CLI failed or its output did not parse.
+    #[error("git {args}: {detalle}")]
+    Git {
+        /// Arguments as passed after `git -C <repo>`.
+        args: String,
+        /// Stderr (trimmed) or the parse problem.
+        detalle: String,
+    },
+    /// The merge of `head` onto `main` has text conflicts: nothing was touched.
+    #[error("conflicto al fusionar {head} sobre {main}")]
+    Conflicto {
+        /// Base that was read.
+        main: String,
+        /// PR head that was tried.
+        head: String,
+    },
+    /// The push was rejected because main moved underneath: rebuild the chain.
+    #[error("main avanzo mientras se probaba {fusion}")]
+    MainAvanzo {
+        /// The tested fusion that could not be pushed.
+        fusion: String,
+    },
+    /// Invalid id (newtypes from `relay-core`).
+    #[error("id: {0}")]
+    Id(#[from] relay_core::ids::ErrorId),
+    /// A bridge payload value has an unexpected type.
+    #[error("payload: {0}")]
+    Payload(String),
+}

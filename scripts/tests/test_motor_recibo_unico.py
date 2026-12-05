@@ -21,7 +21,7 @@ sys.path.insert(0, str(RAIZ))
 import messaging.mailbox as inbox  # noqa: E402
 import worktree.engine as motor  # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
-from worktree import state_store as estado; from worktree import state as nucleo  # noqa: E402
+from messaging import store as estado; from worktree import state as nucleo  # noqa: E402
 from messaging import store as tienda  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
@@ -150,9 +150,9 @@ class MotorReciboUnicoTest(unittest.TestCase):
         tienda.proyectar_recibo(str(self.root), pid, "bloqueado")
         cola = self.root / ".lanzar" / (pid + ".json")
         cola.write_text(json.dumps({"id": pid, "ticket": "T-1", "status": "encolado"}))
-        self.assertEqual(estado.estado(str(self.root), self.entrada(pid)), "bloqueado")
+        self.assertEqual(estado.estado_recibo(str(self.root), self.entrada(pid)), "bloqueado")
         cola.unlink()
-        self.assertEqual(estado.estado(str(self.root), self.entrada(pid)), "bloqueado")
+        self.assertEqual(estado.estado_recibo(str(self.root), self.entrada(pid)), "bloqueado")
 
 if __name__ == "__main__":
     unittest.main()

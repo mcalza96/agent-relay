@@ -8,15 +8,27 @@ import concurrent.futures, core.paths as _paths
 from core.records import GATE_VIVOS as VIVOS, gate_leer as _leer, gate_orden as _orden  # CORTE-CAPAS-BOARD: capa 0
 import contextlib
 import fcntl
-import fnmatch
 import core.config as _g
 from worktree import evidence as evidencia
 from gate import gate_status as gate_estado
 from worktree import state as nucleo
 from messaging.store import proyectar_recibo
 from core import installation
+from core import rust_puente
 import json
-import gate.drain as drenaje_fondo, messaging.routing as ruteo, sweep.skill_sync as skill_al_dia  # R3 (M-2281): acción directa; arista en capas.txt
+import messaging.routing as ruteo, sweep.skill_sync as skill_al_dia  # R3 (M-2281): acción directa; arista en capas.txt
+from gate.queue_exec import (  # M-6513: ejecución y avisos viven en queue_exec
+    _avisar,
+    _argv_drenar,
+    _ejecutar,
+    _ejecutar_entrega,
+    _ejecutar_merge,
+    continuar_merge,
+    ejecutar_merge,
+    es_fondo,
+    rechazar,
+)
+_despertar = None  # se fija tras definir `despertar` (candado: tests vecinos)
 from gate import boundary as frontera
 from subprocess import Popen
 from core import sweep_primitives as _fondo  # CORTE-CAPAS-FONDO R3: huerfano() es primitiva baja
@@ -142,9 +154,26 @@ def _matar(pid):
             fn(pid, signal.SIGKILL)
 
 
-def despertar(gestion: str) -> None:
-    """DRENADOR-POR-EVENTO: encolar asegura ya el drenador (misma primitiva)."""
-    drenaje_fondo.despertar(gestion)
+def despertar(gestion: str, popen=None) -> None:
+    """DRENADOR-POR-EVENTO: el evento de `encolar` y del relevo, una sola primitiva."""
+    _despertar_drenador(gestion, popen)
+
+
+def _despertar_drenador(gestion: str, popen=None) -> None:
+    """Implementación real del despertar: vive en `gate.drain` (puerta única
+    a `consumidor.asegurar`, con `core.projects`).
+
+    `ColaBase` mockea `gate.queue.despertar` para silenciar los despertares de
+    `encolar` en los tests de cola; el relevo llama aquí directo para que ese
+    mock no lo silencie (en base eran atributos de módulos distintos).
+    """
+    from gate import drain as _drenaje
+    _drenaje.despertar(gestion, popen)
+
+
+if _despertar is None:
+    def _despertar(gestion: str, *a, **k) -> None:  # candado: tests vecinos; delega dinámico para que el mock de `despertar` aplique
+        despertar(gestion, *a, **k)
 
 
 def _reclamar(gestion: str) -> dict | None:
@@ -296,17 +325,21 @@ MENSAJE_SUITE_MANUAL = (
 
 def es_suite_completa(argv, directorio=None) -> bool:
     """True si la invocación no demuestra una selección acotada (fail-closed)."""
-    a = list(argv)[1:]
-    if "-k" in a or not (any(r in a for r in ("discover", "unit" + "test", "afectados", "py" + "test")) or "py" + "test" in str(argv[0])): return False
     m = [f for _r, _d, fs in os.walk(directorio or os.path.join(str(_paths.SCRIPTS), "tests")) for f in fs if f.startswith("test_") and f.endswith("." + "py")]
-    p = "discover" in a and "-p" in a and a.index("-p") + 1 < len(a)
-    n = sum(fnmatch.fnmatch(x, a[a.index("-p") + 1]) for x in m) if p else sum(x.endswith("." + "py") or "::" in x or "." in x and "/" not in x for x in a)
-    return n * 2 >= len(m) if p else (not n or n * 2 >= len(m))
+    return bool(rust_puente.llamar("gate_cola", {"op": "suite.is_complete", "argv": list(argv),
+                                                  "comando": str(list(argv)[0] if argv else ""),
+                                                  "inventario": m})["completa"])
 
 
 def reclamar_turno(argv, entorno=None):
     if not es_suite_completa(argv): return None, 0.0
-    if (os.environ if entorno is None else entorno).get(TURNO_HIJO_ENV): return "heredado", 0.0
+    marca = TURNO_HIJO_ENV in (os.environ if entorno is None else entorno)
+    m = [f for _r, _d, fs in os.walk(os.path.join(str(_paths.SCRIPTS), "tests")) for f in fs if f.startswith("test_") and f.endswith("." + "py")]
+    turno = rust_puente.llamar("gate_cola", {"op": "suite.claim_turn", "argv": list(argv),
+                                              "comando": str(list(argv)[0] if argv else ""),
+                                              "inventario": m, "marca": bool(marca)})["turno"]
+    if turno is None: return None, 0.0
+    if turno == "heredado": return "heredado", 0.0
     raise SystemExit(MENSAJE_SUITE_MANUAL)
 
 
@@ -316,127 +349,6 @@ def reclamar_turno_con_salida(argv):
         sys.stderr.write(str(salida.code) + "\n"); os._exit(1)  # discovery traga SystemExit
 
 
-def _avisar(root: str, pedido: dict, estado: str, sha: str,
-            causa: str = "") -> str | None:
-    """Un aviso por hecho y la vuelta al dev si el gate de entrega salió rojo."""
-    if estado == "interrumpido" and _aprobaciones.sin_resultados(pedido, causa):
-        return _aprobaciones.alarma_infra_interrumpida(root, pedido, causa)
-    if estado != "ok" and pedido.get("tipo") == "entrega" and pedido.get("request_id"):
-        try: proyectar_recibo(root, pedido["request_id"], "lanzado")
-        except ValueError: pass  # recibo ajeno o ya materializado: no es este gate
-    if estado == "rojo-base": return None  # MAIN-ROJO-UNA-REGLA: espera el arreglo; el dueño ya recibió su aviso único
-    if pedido.get("tipo") == "merge" and estado != "ok":
-        from worktree import approvals as aprobaciones
-        try: return aprobaciones.alarma_merge_rojo(
-            root, pedido, estado, causa or pedido.get("detalle"))
-        except Exception as exc: print(f"aviso: merge {pedido['id']}: {exc}", file=sys.stderr)
-    import messaging.mailbox as inbox
-    import core.roles as roles
-    etiqueta = "[aviso]" if estado == "ok" and pedido.get("tipo") == "merge" else "[encargo]"
-    avisado = dict(pedido)
-    if estado not in VIVOS: avisado["estado"] = estado  # drenar avisa con la foto de `corriendo`
-    avisado["sha"] = sha
-    if causa and not (avisado.get("detalle") or avisado.get("motivo")): avisado["detalle"] = causa
-    integra = gate_estado.motor_integra(avisado) if pedido.get("tipo") == "entrega" and estado == "ok" else False  # M-2441: una sola consulta, la misma del sufijo
-    texto = f"{etiqueta} {linea_estado(root, avisado, integra=integra)}"
-    destinos = [pedido.get("quien"), roles.po(root) if pedido.get("tipo") == "merge" else None]
-    destinos = list(dict.fromkeys(d for d in destinos if d))
-    resultado = None; clave = ruteo.hecho_merge(pedido["pr"], pedido["head"], "ok") if pedido.get("tipo") == "merge" and estado == "ok" and pedido.get("head") else None
-    for buzon in destinos:
-        try:
-            clase = "estado" if pedido.get("tipo") == "merge" and buzon == roles.po(root) else "tecnico" if pedido.get("tipo") == "entrega" and estado == "ok" and not integra else "resultado" if pedido.get("tipo") == "entrega" or estado == "ok" else "tecnico"
-            resultado = ruteo.enviar(root, clase, "gate-cola", texto, pm=pedido.get("quien") if clase != "estado" else None, ticket=pedido.get("id"), pr=pedido.get("pr"), **(clave if clase != "estado" and clave else dict(objeto=pedido.get("ticket") or pedido.get("id"), head=pedido.get("sha")))) or resultado
-        except Exception as exc:
-            print(f"aviso: no se pudo avisar a {buzon} del gate {pedido['id']}: {exc}", file=sys.stderr)
-    return resultado
-
-
-def _ejecutar_entrega(pedido: dict) -> tuple:
-    """Previa de la entrega: la selección sobre el commit del dev; verde da recibo, rojo nombra los tests."""
-    from gate import runner as dw_gate
-    from worktree import base_red, delivery as dw_entrega
-    project, sha = pedido["project"], pedido["sha"]
-    destino = dw_gate._destino_entrega(pedido["root"], dw_entrega.pedido_vivo(pedido["root"], pedido["request_id"]))  # GATE-PEDIDO-VIVO
-    try:
-        dw_gate._gate_entrega(project, sha, destino, ticket=pedido.get("ticket"), pr=pedido.get("pr"),
-                              gate_base=pedido.get("gate_base"), clase=pedido.get("clase") or "mejora",
-                              espera=pedido.get("espera_s", 0.0), sha_dev=sha)
-    except dw_gate.TopeExcedido as exc:
-        return "tope", str(exc)
-    except ValueError as exc:
-        if _aprobaciones.sin_resultados(None, str(exc)):
-            return "interrumpido", f"{_aprobaciones.SIN_RESULTADOS}: {str(exc).strip()}"
-        return base_red.veredicto_rojo(pedido["root"], pedido["request_id"], project, sha, exc)  # ENTREGA-ROJO-DE-BASE
-    dw_entrega.completar(pedido["root"], pedido["request_id"], sha)
-    return "ok", ""
-
-
-def continuar_merge(pedido: dict) -> dict:
-    """Completa en el worker un merge cuyo regate se encolo (GATE-COLA punto 4).
-
-    Re-resuelve el estado fresco (linea o pedido) y sigue el mismo camino con
-    `_pedido`: el regate corre en linea con el turno de la cola, y el cierre +
-    aviso ocurren aqui, en el mismo punto. El `.merge.lock` de mergear
-    serializa con los merges en vivo (TECNICA-DIRECTA).
-    """
-    from worktree import close as dw_cierre
-    from worktree import merged_pr as pr_mergeada
-    from worktree.batch import linea_del_pedido
-    from worktree.register import _pedidos_de_pr
-    root = pedido["root"]
-    origen = pedido.get("origen") or {}
-    pedido["base"] = dw_cierre.turno_fila(pedido)  # fuera de .merge.lock: F de adelante
-    comun = dict(db_path=pedido["db_path"], candados_ok=pedido.get("candados_ok"),
-                 head=pedido.get("head"), merge_auto=pedido.get("merge_auto", False),
-                 _pedido=pedido)
-    if "linea" in origen:
-        pedidos = [i for i in _pedidos_de_pr(root, pedido["pr"])
-                   if linea_del_pedido(root, i) == origen["linea"]]
-        if not pedidos:
-            if ya := pr_mergeada.constancia_pedido(root, pedido): return {"constancia": ya}
-            raise ValueError(f"la línea {origen['linea']} ya no tiene pedidos para el PR #{pedido['pr']}; no se mergeó")
-        return dw_cierre._mergear_linea(root, origen["linea"], pedidos, pedido["pr"], **comun)
-    if "request_id" in origen:
-        return dw_cierre.mergear(root, origen["request_id"], origen.get("pr"), **comun)
-    raise ValueError("el pedido de merge no trae origen; no se puede completar")
-
-
-def ejecutar_merge(pedido: dict) -> tuple:
-    """Merge encolado: cierra y avisa desde el worker; PR y firmas quedan."""
-    from gate import runner as dw_gate
-    try:
-        res = continuar_merge(pedido)
-    except (dw_gate.TopeExcedido, ValueError) as exc:
-        detalle = str(exc).strip().splitlines()[0] or "error"
-        if _aprobaciones.sin_resultados(None, str(exc)):
-            return "interrumpido", f"{_aprobaciones.SIN_RESULTADOS}: {detalle}"  # reintenta antes de avisar
-        estado = "tope" if isinstance(exc, dw_gate.TopeExcedido) else "rojo"
-        pedido.update(estado=estado, detalle=detalle, _avisado=True)
-        _avisar(pedido["root"], pedido, estado, pedido.get("head") or pedido.get("sha") or "", detalle)
-    else:
-        if isinstance(res, dict) and res.get("cierre-pendiente") and pedido.get("root"): nucleo.cerrar_pendiente_fila(os.path.dirname(pedido["root"]), pedido["id"], res["cierre-pendiente"])
-        return "ok", (f"{nucleo.CIERRE_PENDIENTE} {res['cierre-pendiente']['motivo']}" if isinstance(res, dict) and res.get("cierre-pendiente") else res.get("constancia", "") if isinstance(res, dict) else "")
-    return estado, detalle
-
-
-_ejecutar_merge, _despertar = ejecutar_merge, despertar  # candado: tests vecinos usan los nombres viejos
-
-
-def _ejecutar(pedido: dict) -> tuple:
-    """Corre un pedido reclamado; devuelve (estado, detalle). Nunca lanza."""
-    from gate import runner as dw_gate
-    tipo = pedido.get("tipo")
-    try:
-        dw_gate.verificar_head(pedido)  # antes de cada fase; el cupo se libera al volver
-        if tipo == "entrega":
-            return _ejecutar_entrega(pedido)
-        if tipo == "merge":
-            return ejecutar_merge(pedido)
-        return "error", f"tipo de gate desconocido: {tipo!r}"
-    except dw_gate.HeadMovido as exc:
-        return "reemplazado", str(exc)
-    except Exception as exc:
-        return "error", str(exc).strip().splitlines()[0] if str(exc).strip() else "error"
 
 
 # COSTO-RECURSOS Parte 2: la mide el hijo, un pedido por proceso. Sin
@@ -490,7 +402,7 @@ def _instalar_registrador() -> None:
 
 
 # FONDO-RECARGA (R2): la foto del import sirve al relevo; el sha del hijo lo
-# decide `drenaje_fondo.head_hijo`, sin execv ni recarga a mitad de un gate.
+# decide el binario (`drenar.child_head`), sin execv ni recarga a mitad de un gate.
 def _head_skill_instalada() -> str | None:
     """HEAD de la skill instalada desde `.git/HEAD`, sin lanzar git."""
     try:
@@ -511,7 +423,7 @@ _HEAD_SKILL_IMPORT = _head_skill_instalada()
 
 def _correr_hijo(gestion: str, pedido: dict) -> tuple:
     """Lanza `ejecutar <gestion> <id>` y cosecha (estado, detalle); nunca corre la suite."""
-    ruta, motivo, usar = skill_al_dia.instantanea(drenaje_fondo.head_hijo())
+    ruta, motivo, usar = skill_al_dia.instantanea(head_hijo())
     # Por la entrada única: este módulo ejecutado como archivo deja `scripts/gate` en
     # sys.path y no encuentra `core` (incidente 2026-12-01 tras la #977).
     script = str(Path(ruta) / _paths.ruta_vieja("relay").relative_to(_paths.REPO)) if ruta else str(_paths.ruta_vieja("relay"))
@@ -529,9 +441,10 @@ def _correr_hijo(gestion: str, pedido: dict) -> tuple:
 
 def _veredicto_de(fila: dict, inicio_ts: float | None) -> tuple | None:
     """(estado, detalle) de la fila si el veredicto es de ESTA corrida (ts ≥ inicio)."""
-    v = fila.get("veredicto")
-    try: return (v["estado"], v.get("detalle", "")) if isinstance(v, dict) and float(v.get("ts", 0)) >= (inicio_ts or 0) else None
-    except (ValueError, TypeError, KeyError): return None
+    salida = rust_puente.llamar("gate_cola", {"op": "cola.verdict_of", "fila": fila,
+                                               "inicio_ts": inicio_ts or 0.0})
+    if salida.get("none"): return None
+    return salida["estado"], salida.get("detalle", "")
 
 
 def _veredicto_hijo(gestion: str, pedido: dict) -> tuple | None:
@@ -563,6 +476,72 @@ def _ejecutar_hijo(gestion: str, pedido_id: str) -> None:
         _escribir(gestion, pedidos)
 
 
+# GATE-HIJO-SKILL-AL-DIA (RUST-42): una sola regla para el relevo y el sha del hijo.
+# La decisión vive en el binario (`drenar.child_head`, `drenar.should_relay`); aquí solo la foto.
+def _vigente() -> tuple[str | None, str | None, bool]:
+    """(viejo, actual, ajeno): foto del import, HEAD instalado y si el diff es ajeno.
+
+    `cambio_ajeno` solo se consulta si ambos HEAD existen y difieren: sin git
+    cuando no hay nada que comparar. Sin memo: el drenador carga módulos después.
+    """
+    from core import installation
+    viejo, actual = _HEAD_SKILL_IMPORT, _head_skill_instalada()
+    ajeno = bool(viejo and actual and viejo != actual and installation.cambio_ajeno(viejo, actual))
+    return viejo, actual, ajeno
+
+
+def head_hijo() -> str | None:
+    """Sha con que corre el hijo: la skill vigente al reclamar (GATE-HIJO-SKILL-AL-DIA)."""
+    viejo, actual, ajeno = _vigente()
+    return rust_puente.llamar("gate_cola", {"op": "drenar.child_head", "importada": viejo,
+                                             "instalada": actual, "ajena": ajeno})["sha"]
+
+
+# RELEVO-DRENADOR: con skill nueva el viejo suelta y asegura; sigue cosechando.
+def relevar(candados, gestiones, popen=None) -> bool:
+    """True si la skill cambió en algo cargado: suelta el candado y asegura."""
+    viejo, actual, ajeno = _vigente()
+    if not rust_puente.llamar("gate_cola", {"op": "drenar.should_relay", "vieja": viejo,
+                                             "actual": actual, "ajena": ajeno})["relevar"]:
+        return False  # GATE-COSECHA, COSECHA-SIN-HUECO
+    candados.close()
+    _despertar_drenador(gestiones[0], popen)
+    return True
+
+
+# DRENADOR-SIN-BUCLE-ACTIVO: el drenador espera un evento, no relee la cola cada vuelta.
+PLAZO_MIN_S = 0.05
+
+
+def firmas(rutas) -> dict:
+    """(inodo, tamaño, mtime_ns) por ruta, con `stat`: no abre ni parsea."""
+    def una(ruta):
+        try:
+            st = os.stat(ruta)
+        except OSError:
+            return None
+        return (st.st_ino, st.st_size, st.st_mtime_ns)
+    return {r: una(r) for r in rutas}
+
+
+def esperar(futuros, rutas, estado, *, wait=concurrent.futures.wait):
+    """Espera un evento con al menos un hijo vivo: (`hijo`|`cola`|`plazo`, listos).
+
+    El plazo parte en PLAZO_MIN_S, se duplica en cada `plazo` seguido hasta
+    `umbrales.drenador_espera_max_s` y vuelve al mínimo con `hijo` o `cola`.
+    `estado` (dict del llamador) guarda plazo, tope y las firmas vistas.
+    """
+    import core.thresholds as umbrales
+    tope = estado["tope"] = float(umbrales.drenador_espera_max_s)
+    plazo = estado.setdefault("plazo", PLAZO_MIN_S)
+    listos, _ = wait(futuros, plazo, concurrent.futures.FIRST_COMPLETED)
+    vistas = firmas(rutas)
+    evento = "hijo" if listos else "cola" if vistas != estado.get("firmas") else "plazo"
+    estado["firmas"] = vistas
+    estado["plazo"] = min(plazo * 2, tope) if evento == "plazo" else PLAZO_MIN_S
+    return evento, listos
+
+
 def _vigia(gestion, intervalo, parar, muestrear=None):  # delega en core.recibos_indice
     import sweep.sweep as barrido  # R3 (M-2281): acción directa; arista en capas.txt
     from core.recibos_indice import vigia
@@ -571,7 +550,6 @@ def _vigia(gestion, intervalo, parar, muestrear=None):  # delega en core.recibos
 
 def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
     """Drena en continuo: un hijo por pedido, sin barrera entre pedidos."""
-    from gate.drain import esperar, firmas, rechazar, relevar
     if not rechazar(fondo):
         return []
     import core.consumer as consumidor
@@ -643,7 +621,6 @@ def main(argv: list[str] | None = None) -> int:
     if len(argv) == 3 and argv[0] == "ejecutar": _ejecutar_hijo(argv[1], argv[2]); return 0
     if argv[:1] == ["estado"]:
         return gate_estado._cmd_estado(argv[1:])  # solo lectura: no pasa por el fondo
-    from gate.drain import es_fondo, rechazar
     if argv[:1] == ["drenar"]:
         import core.projects as proyectos
         for pid, estado in drenar(proyectos.gestiones()):

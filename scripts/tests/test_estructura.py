@@ -57,6 +57,7 @@ INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    ("messaging", "unregistered"),  # CORTE-CAPAS-CORE
                    ("messaging", "reposo_macos"),  # RELOJ-SIN-REPOSO R3: adaptador, fuera del núcleo
                    ("gate", "comando_rojo"),  # CORTE-CAPAS-CORE R3: fuera del núcleo
+                   ("gate", "queue_exec"),  # RUST-42 (M-6513): recibe `ejecutar`/`_avisar` de queue.py, movidos sin cambios
                    # ESTRUCTURA-CORTE-INBOX: particiones de messaging/mailbox.py
                    ("messaging", "store"), ("messaging", "identity"),
                    ("messaging", "launch_queue"),
@@ -81,8 +82,9 @@ INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    # entran en la tabla: `core.records` y `board.launchable`
                    # los llaman de forma perezosa y declararlos crearía dos
                    # aristas nuevas en capas.txt (la deuda solo puede bajar).
-                   ("worktree", "state_store"), ("worktree", "evidence"),
+                   ("worktree", "evidence"),
                    ("gate", "merge_row"),
+                   ("gate", "drain"),  # RUST-42 R3: `despertar` vuelve a su puerta (asegurar solo en proyectos+drain)
                    ("gate", "warm_worktree")})  # GATE-TIBIO R2 (M-2803): renombre de gate/tibio.py
 
 
@@ -459,7 +461,6 @@ class Capas(unittest.TestCase):
         cortadas = (
             ("launcher/background_cost", "cli/wake"),
             ("wakeup/wake", "cli/relay"),
-            ("gate/drain", "dist/install"),
             ("worktree/close", "dist/install"),
             ("worktree/delivery", "dist/install"),
             ("worktree/lines", "cli/relay"),
@@ -648,7 +649,7 @@ class CorteBoardComportamiento(unittest.TestCase):
 
     def test_identidad_de_las_primitivas_en_core(self):
         import board.archive as archivar
-        import worktree.state_store as motor
+        import messaging.store as motor
         import gate.boundary as frontera
         import gate.boundary as boundary
         import gate.queue as gate_cola

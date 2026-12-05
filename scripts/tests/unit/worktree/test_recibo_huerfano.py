@@ -14,7 +14,8 @@ from unittest import mock
 import sweep.sweep as barrido  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import board.launchable as lanzables  # noqa: E402
-from worktree import state_store as estado  # noqa: E402
+from messaging import store as estado  # noqa: E402
+from worktree import state as nucleo  # noqa: E402
 
 CAB = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
        "|---|---|---|---|---|---|---|\n")
@@ -76,7 +77,7 @@ class ReciboHuerfanoTest(unittest.TestCase):
 
     def _pasada_barrido(self, espiar=None):
         """Una pasada real de `_barrer`, sin etapas ajenas al retiro."""
-        lanzar = estado.nucleo.lanzar_modulo()
+        lanzar = nucleo.lanzar_modulo()
         parches = [
             mock.patch.object(barrido, "_sincronizar_skill", return_value=[]),
             mock.patch.object(barrido, "verificar_harnesses", return_value=[]),
@@ -101,7 +102,7 @@ class ReciboHuerfanoTest(unittest.TestCase):
         self.assertEqual(viejo["motivo"], f"recibo huérfano: pedido {NUEVO}")
         self.assertEqual(self._leer(NUEVO)["status"], "encolado")
         self.assertTrue(os.path.exists(self._ruta(VIEJO)))  # nada se borra de disco
-        self.assertEqual(estado.estado(self.root, {"id": VIEJO}), "superseded")
+        self.assertEqual(estado.estado_recibo(self.root, {"id": VIEJO}), "superseded")
 
     def test_con_commit_no_se_toca(self):
         datos = self._leer(VIEJO)

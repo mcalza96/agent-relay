@@ -57,7 +57,6 @@ pub const COMANDOS: &[&str] = &[
     "despliegue",
     "dev_worktree",
     "dream",
-    "drenaje_fondo",
     "estado",
     "focus",
     "frontera",

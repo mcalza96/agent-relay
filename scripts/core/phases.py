@@ -1,8 +1,7 @@
 """Fases de un comando de gate (PERF-29 M-634: extraídas del módulo de cierre).
 
-GATE-FAIL-FAST (punto 12): `fases_comando` se borra. Un `gate` de texto es una
-sola fase; un `gate` declarado como lista es una fase por elemento, cronometrada
-y con corte en el primer rojo. El parser de shell ya no vive aquí.
+GATE-FAIL-FAST: un `gate` de texto es una sola fase; uno declarado como lista es
+una fase por elemento, cronometrada y con corte en el primer rojo, que se nombra.
 """
 from __future__ import annotations
 
@@ -25,6 +24,7 @@ def correr_fases(comando, correr, fases: dict | None) -> tuple:
         if fases is not None:
             fases[paso if len(paso) <= 80 else paso[:77] + "..."] = round(time.perf_counter() - t0, 2)
         salida += parcial
-        if codigo:
+        if codigo:  # GATE-FASE-ROJA: el aviso nombra la fase que cortó
+            salida += f"\n[fase-roja] {paso[:120]}\n"
             break
     return codigo, salida

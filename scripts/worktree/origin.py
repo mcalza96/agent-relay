@@ -1,22 +1,14 @@
 #!/usr/bin/env python3
-"""Origen del registro oficial del gate (GATE-ORIGEN).
+"""Origen del registro oficial del gate (GATE-ORIGEN, RUST-42, puente).
 
-Dice si un `project` es el repo del proyecto registrado y es el único punto
-que escribe `gates.jsonl` (`_registrar_gate`): deja de escribir solo ante
-evidencia positiva de clon ajeno (el `--git-common-dir` de `project` no
-coincide con el del proyecto de la gestión; un worktree comparte el del
-repo, un clon ajeno trae el suyo). Sin evidencia (sin buzón, `project` no
-resuelve a un repo git, o el buzón no conoce proyectos) se escribe como
-siempre (best-effort). Desde un clon ajeno el gate igual corre como
-diagnóstico pero no deja fila, y lo dice por stderr nombrando el motivo.
-`gate.py` lo re-exporta para cierre y registro.
+Misma API que antes; el recorte de la fila vive en el binario
+(`relay gate_cola --payload-json`, ops `evidencia.for_book` y
+`evidencia.book_row`). La sonda de origen y el append siguen aquí: son
+lectura y mecánica del llamador, no decisión.
 
-El `git` que se usa es el de los flujos del gate (`dw.gate.git`, resuelto
-pereyoso para romper el ciclo): todos los dobles de la suite lo parchan ahí.
-
-REGISTRO-MINIMO: el libro lleva la fila liviana (`fila_para_libro`: conteos, `fallos` y
-avisos acotados); ya no hay archivo de detalle aparte. El escritor único es el chokepoint:
-`gate.py` sigue armando la fila completa.
+REGISTRO-MINIMO: el libro lleva la fila liviana; ya no hay archivo de
+detalle aparte. El escritor único es el chokepoint: `gate.py` sigue
+armando la fila completa.
 """
 from __future__ import annotations
 
@@ -26,6 +18,7 @@ from pathlib import Path
 
 from worktree.state import _proyectos_del_buzon, git
 import core.thresholds as umbrales
+from core import rust_puente
 
 
 # LIBRO-GATE-INDEXADO: un solo tope (el K del ticket) para los avisos de tiempo de la fila.
@@ -36,19 +29,14 @@ def para_libro(avisos: list | None) -> list | None:
     """Avisos tal como van a la fila de `gates.jsonl` (LIBRO-SIN-AVISOS-GLOBALES).
 
     Los avisos de tiempo de `frontera` juzgan el historial global, no la
-    corrida: cada fila copiaba la misma lista de ~530 tests (108 de 111 MB
-    del libro). La fila guarda los primeros y un resumen; el detalle vive en
-    el JSONL de duraciones y `frontera.avisos_tiempo` lo recalcula.
+    corrida: cada fila copiaba la misma lista de ~530 tests. La fila guarda
+    los primeros y un resumen; el detalle vive en el JSONL de duraciones y
+    `frontera.avisos_tiempo` lo recalcula.
     """
     if not avisos:
         return avisos
-    tiempo = [a for a in avisos if isinstance(a, str) and " ms en " in a and ": mediana " in a]
-    if len(tiempo) <= LIBRO_AVISOS_TIEMPO:
-        return avisos
-    resto = [a for a in avisos if a not in tiempo]
-    return resto + tiempo[:LIBRO_AVISOS_TIEMPO] + [
-        f"{len(tiempo) - LIBRO_AVISOS_TIEMPO} avisos de tiempo más ({len(tiempo)} en total; "
-        "detalle en frontera.avisos_tiempo)"]
+    return rust_puente.llamar("gate_cola", {"op": "evidencia.for_book", "avisos": list(avisos),
+                                             "tope": int(LIBRO_AVISOS_TIEMPO)})["avisos"]
 
 
 TOPE_FILA_BYTES = 64 * 1024
@@ -57,20 +45,10 @@ TOPE_FILA_BYTES = 64 * 1024
 def fila_para_libro(fila: dict) -> dict:
     """La fila tal como se escribe en `gates.jsonl`: única puerta de tamaño del libro.
 
-    LIBRO-SIN-AVISOS-GLOBALES + LIBRO-GATE-INDEXADO. Del libro solo se leen
-    conteos y `fallos`; el detalle completo vive en el log del gate. Sin mutar la fila del llamador:
-    - `avisos`: acotados por `para_libro`; `avisos_n` guarda la cantidad real.
-    - `junit`: sin las listas (`nombres` duplica `fallos`; `errores_mensajes`,
-      `lentos`, etc. se descartan); quedan los contadores.
+    LIBRO-SIN-AVISOS-GLOBALES + LIBRO-GATE-INDEXADO. Sin mutar la fila del llamador.
     """
-    out = dict(fila)
-    if isinstance(out.get("avisos"), list):
-        out["avisos_n"] = len(out["avisos"])
-        out["avisos"] = para_libro(out["avisos"])
-    junit = out.get("junit")
-    if isinstance(junit, dict) and any(isinstance(v, list) for v in junit.values()):
-        out["junit"] = {k: v for k, v in junit.items() if not isinstance(v, list)}
-    return out
+    return dict(rust_puente.llamar("gate_cola", {"op": "evidencia.book_row", "fila": dict(fila),
+                                                 "tope": int(LIBRO_AVISOS_TIEMPO)})["fila"])
 
 
 def _origen_registrado(project: str, gestion_dir: str, *, git=None) -> tuple:
@@ -79,13 +57,7 @@ def _origen_registrado(project: str, gestion_dir: str, *, git=None) -> tuple:
     Solo hay evidencia positiva de origen ajeno cuando `project` resuelve a
     un repo git Y la gestión conoce proyectos que resuelven a otro repo: ese
     caso no escribe (el gate igual corre como diagnóstico). Todo lo demás es
-    best-effort y conserva el comportamiento de hoy: sin buzón
-    (`<gestion>/inbox` no existe) no hay registro contra el que comparar; si
-    `project` ni siquiera es un repo git, o el buzón no conoce ningún
-    proyecto, no hay con qué contrastar y se escribe. El protocolo de tests
-    (dobles con proyectos temporales no-git y gestiones temporales sin
-    lanzamientos) exige esa compatibilidad: 15 candados preexistentes escriben
-    en esas condiciones. `motivo` nombra por qué no (para el aviso).
+    best-effort y conserva el comportamiento de hoy.
     """
     git = git or globals()["git"]  # el llamador puede pasar su `git` (tests con dobles)
     try:
@@ -157,4 +129,3 @@ def _registrar_gate(project: str, fila: dict) -> None:
     except Exception as exc:
         print(f"aviso: no se pudo registrar el gate en {_puerta.GATES}: {exc}",
               file=sys.stderr)
-

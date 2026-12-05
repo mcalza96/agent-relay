@@ -67,6 +67,19 @@ class PuenteDobleTest(unittest.TestCase):
                 tienda.proyectar_recibo(str(self.root), "T-1--PM-test--001",
                                         "encolado", ticket="T-1")
 
+    def test_gate_cola_por_el_doble_sin_binario_real(self):
+        # RUST-42: las decisiones de cola/evidencia responden en unitarios
+        # sin procesos; integración usa el binario real.
+        falso = Path("/no/existe/relay-falso")
+        with mock.patch.object(rust_puente, "_binario", return_value=falso):
+            self.assertTrue(rust_puente.llamar("gate_cola", {
+                "op": "drenar.is_fondo", "argv0": "barrido.py",
+                "resto": ["--fondo"]})["fondo"])
+            self.assertEqual(rust_puente.llamar("gate_cola", {
+                "op": "evidencia.for_book", "avisos": ["a"], "tope": 20})["avisos"], ["a"])
+            self.assertEqual(rust_puente.llamar("gate_cola", {
+                "op": "cola.verdict_of", "fila": {}, "inicio_ts": 0.0}), {"none": True})
+
     def test_inbox_send_y_ack_por_el_doble_sin_binario_real(self):
         # RUST-30 (TESTS-CARGA): con el puente de buzones, cada send/ack de un
         # unitario lanzaría el binario. El doble escribe la fila y la marca

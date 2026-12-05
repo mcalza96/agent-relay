@@ -254,7 +254,11 @@ pub fn ejecutar(args: &[String]) -> i32 {
                 .get("incremental")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            responder(json!({"detalle": verdict::detalle_rechazo(codigo, &fallos, incremental)}))
+            let salida = texto(payload.get("salida")).unwrap_or_default();
+            let fase = verdict::fase_roja(&salida);
+            responder(
+                json!({"detalle": verdict::detalle_rechazo(codigo, &fallos, incremental, fase)}),
+            )
         }
         "libro.leer" => {
             let ruta = match texto(payload.get("ruta")) {

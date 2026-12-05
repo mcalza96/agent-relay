@@ -1,4 +1,4 @@
-"""SELECTOR-TRANSITIVO: la selección sigue imports transitivos test → … → cambiado.
+"""GATE-ENTREGA-ACOTADA: la entrega elige importadores directos, no la cadena transitiva.
 
 Patrón `SeleccionTest` de test_gate_globales.py: `git` doble, árbol en memoria,
 sin red ni procesos. Complementa SELECCION-LEE-FUENTES (rutas literales): aquí
@@ -55,10 +55,10 @@ class SeleccionTest(unittest.TestCase):
         self.assertIsNone(motivo)
         return modulos
 
-    def test_cadena_test_intermedio_cambiado_entra(self):
+    def test_solo_el_importador_directo_entra(self):
         modulos = self.seleccion("scripts/mod_cambiado.py")
-        self.assertIn("test_cadena", modulos)
-        self.assertIn("test_directo", modulos)  # solo agrega: el directo sigue entrando
+        self.assertNotIn("test_cadena", modulos)  # test → intermedio → cambiado: lo cubre el merge
+        self.assertIn("test_directo", modulos)
 
     def test_test_sin_cadena_no_entra(self):
         modulos = self.seleccion("scripts/mod_cambiado.py")

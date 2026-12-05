@@ -92,9 +92,25 @@ pub fn cuenta_con_fallos(fallidos: usize, errores: usize) -> bool {
     fallidos > 0 || errores > 0
 }
 
-/// Rejection detail: at most three failing tests (bounded cost).
+/// The phase that stopped the gate, from the runner's `[fase-roja]` marker.
 #[must_use]
-pub fn detalle_rechazo(codigo: i32, fallos: &[String], incremental: bool) -> String {
+pub fn fase_roja(salida: &str) -> Option<&str> {
+    salida
+        .lines()
+        .rev()
+        .find_map(|l| l.strip_prefix("[fase-roja] "))
+        .map(str::trim)
+}
+
+/// Rejection detail: at most three failing tests (bounded cost); with no
+/// failing test, the phase that stopped the gate (GATE-FASE-ROJA).
+#[must_use]
+pub fn detalle_rechazo(
+    codigo: i32,
+    fallos: &[String],
+    incremental: bool,
+    fase: Option<&str>,
+) -> String {
     let nombre = if incremental {
         "gate incremental rechazado"
     } else {
@@ -102,7 +118,10 @@ pub fn detalle_rechazo(codigo: i32, fallos: &[String], incremental: bool) -> Str
     };
     let detalle = format!("{nombre} ({codigo}); se conserva el worktree");
     if fallos.is_empty() {
-        detalle
+        match fase {
+            Some(f) => format!("{detalle}; fase roja: {f}"),
+            None => detalle,
+        }
     } else {
         format!(
             "{detalle}; tests fallidos: {}",

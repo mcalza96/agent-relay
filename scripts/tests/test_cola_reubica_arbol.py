@@ -1,6 +1,6 @@
 """COLA-REUBICA-ARBOL: la firma vale para un head con el mismo árbol fusionado con main.
 
-- Criterio 1 y 5: unitarios con doble de `fila_merge._git`, sin subprocess.
+- Criterio 1 (RUST-42): en el binario (`relay-git`, tests `misma_fusion_*`).
 - Criterios 2, 3 y 4: e2e `@integracion` con repo plantilla por clase y copia
   por test, como en `test_firma_delta`. El git real vive en ayudantes de la
   clase, no en los métodos de test (sin deuda T1 nueva en `frontera.txt`).
@@ -13,7 +13,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -26,13 +25,6 @@ from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 CANDADO_GLOBAL = True
 PR = 7
 HEREDADA = "heredada de {} (mismo árbol fusionado)"
-
-SHA_A = "a" * 40
-SHA_B = "b" * 40
-MAL_SH = "no-es-un-sha"
-MAIN = "d" * 40
-ARBOL = "e" * 40
-OTRO_ARBOL = "f" * 40
 
 CODIGO_BASE = "def uno():\n    return 1\n\ndef dos():\n    return 10\n"
 CODIGO_PR = "def uno():\n    return 1\n\ndef dos():\n    return 20\n"
@@ -51,50 +43,13 @@ def git_repo(repo: Path, *args: str) -> str:
 
 
 class MismaFusionUnit(unittest.TestCase):
-    """Criterio 1: el doble de `_git` sustituye a git (sin subprocess)."""
+    """Criterio 1 (RUST-42): la fusión vive en el binario (`relay-git`).
 
-    @staticmethod
-    def _proc(code: int, salida: str = "", error: str = "") -> subprocess.CompletedProcess:
-        return subprocess.CompletedProcess([], code, salida, error)
-
-    def test_iguales_true_sin_llamar_a_git(self):
-        with mock.patch.object(fila_merge, "_git",
-                               side_effect=AssertionError("git no debía llamarse")) as doble:
-            self.assertTrue(fila_merge.misma_fusion("proyecto", SHA_A, SHA_A))
-        doble.assert_not_called()
-
-    def test_mismo_arbol_y_codigo_cero_true(self):
-        respuestas = [self._proc(0, MAIN + "\n"),
-                      self._proc(0, ARBOL + "\n"),
-                      self._proc(0, ARBOL + "\n")]
-        with mock.patch.object(fila_merge, "_git", side_effect=respuestas) as doble:
-            self.assertTrue(fila_merge.misma_fusion("proyecto", SHA_A, SHA_B))
-        self.assertEqual(doble.call_count, 3)
-
-    def test_arboles_distintos_false(self):
-        respuestas = [self._proc(0, MAIN + "\n"),
-                      self._proc(0, ARBOL + "\n"),
-                      self._proc(0, OTRO_ARBOL + "\n")]
-        with mock.patch.object(fila_merge, "_git", side_effect=respuestas):
-            self.assertFalse(fila_merge.misma_fusion("proyecto", SHA_A, SHA_B))
-
-    def test_merge_tree_conflicto_code_1_false(self):
-        respuestas = [self._proc(0, MAIN + "\n"),
-                      self._proc(0, ARBOL + "\n"),
-                      self._proc(1, "", "conflictos de texto")]
-        with mock.patch.object(fila_merge, "_git", side_effect=respuestas):
-            self.assertFalse(fila_merge.misma_fusion("proyecto", SHA_A, SHA_B))
-
-    def test_git_que_falla_false(self):
-        with mock.patch.object(fila_merge, "_git", side_effect=OSError("git roto")):
-            self.assertFalse(fila_merge.misma_fusion("proyecto", SHA_A, SHA_B))
-
-    def test_sha_invalido_false(self):
-        respuestas = [self._proc(0, MAIN + "\n"),
-                      self._proc(128, "", "bad revision"),
-                      self._proc(128, "", "bad revision")]
-        with mock.patch.object(fila_merge, "_git", side_effect=respuestas):
-            self.assertFalse(fila_merge.misma_fusion("proyecto", MAL_SH, SHA_B))
+    El doble de `_git` murió con el Python que lo llamaba; el reemplazo son
+    los tests de Rust `misma_fusion_*` en `crates/relay-git/src/fusion.rs`
+    (mismo árbol → true, árboles distintos → false, git roto → false
+    fail-closed). Solo queda el candado sin git de esta clase.
+    """
 
     def test_aprobaciones_ya_no_tiene_patch_id(self):
         self.assertFalse(hasattr(aprobaciones, "_patch_id"))

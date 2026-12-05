@@ -1,0 +1,674 @@
+//! RUST-42 criteria: queue proptest (I4), fixture repos, parity with Python.
+//!
+//! Replaces (mapping `borrado → reemplazo`, PO M-6513):
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+//! - `test_suite_una_vez.py` → `suite_guard_*`
+//! - `test_suite_completa_recursiva.py` → `suite_guard_inventario_*`
+//! - `test_suite_sin_hijos_sueltos.py` → `fondo_no_lanza_nada`
+//! - `test_drenar_solo_fondo.py` → `solo_fondo_*`
+//! - `test_fondo_recarga.py` → `cabeza_hijo_*`
+//! - `test_drenador_sin_bucle_activo.py` → `espera_*`
+//! - `test_un_solo_drenador.py` → `un_solo_drenador_*`
+//! - `test_gate_concurrencia_config.py` → `concurrencia_*`
+//! - `test_gate_carril_entrega.py` → `reclamar_*`
+//!
+//! Kept on purpose (PO: a test exercising logic still in Python stays):
+//! `test_gate_origen`, `test_libro_gate_indexado`,
+//! `test_libro_sin_avisos_globales`, `test_main_rojo_una_regla`,
+//! `test_rojo_sin_fix_aislado`, `test_gate_sin_resultados`,
+//! `test_check_despierta_encolados` (bridge mechanics + approvals/routing).
+
+use proptest::prelude::*;
+use relay_core::testkit::git as gemelas;
+use relay_gate::cola::{
+    self, invariante_i4, orden_por_defecto, Encolado, Entrada, Nuevo, SIN_VEREDICTO,
+};
+use relay_gate::drenar::{self, FONDO_ARGV, MENSAJE_SOLO_FONDO, MENSAJE_SUITE_MANUAL};
+use relay_gate::evidencia;
+use relay_git::{fusion, mensaje_fusion, misma_fusion, GitCli};
+use serde_json::{Map, Value};
+use std::collections::HashMap;
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+fn nuevo(sha: &str, tipo: &str, pr: Option<u64>, ticket: Option<&str>) -> Nuevo {
+    Nuevo {
+        proyecto: "/p/app".to_string(),
+        nombre: "app".to_string(),
+        sha: sha.to_string(),
+        tipo: tipo.to_string(),
+        head: pr.map(|n| format!("head-{n}")),
+        pr,
+        ticket: ticket.map(str::to_string),
+        clase: Some("mejora".to_string()),
+        quien: Some("PM-x".to_string()),
+        etapa: Some(tipo.to_string()),
+        extra: Map::new(),
+        ahora_ts: 1_700_000_000.0,
+        ahora_iso: "2024-01-01T00:00:00+00:00".to_string(),
+    }
+}
+
+fn encolar_fila(pedidos: &mut Vec<Entrada>, sha: &str, tipo: &str) -> Encolado {
+    cola::encolar(pedidos, nuevo(sha, tipo, None, None)).expect("encolar valido")
+}
+
+// ---------------------------------------------------------------------------
+// Proptest: I4 holds over any enqueue/finish/relocate sequence
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+enum Op {
+    Encolar { sha: u8, merge: bool, pr: u64 },
+    Reclamar,
+    Terminar { cual: usize, estado: u8 },
+    Esperar { cual: usize },
+    Reubicar { cual: usize },
+    Retirar,
+}
+
+fn estrategia_op() -> impl Strategy<Value = Op> {
+    prop_oneof![
+        (0..4u8, any::<bool>(), 0..3u64).prop_map(|(sha, merge, pr)| Op::Encolar {
+            sha,
+            merge,
+            pr
+        }),
+        Just(Op::Reclamar),
+        (0..4usize, 0..4u8).prop_map(|(cual, estado)| Op::Terminar { cual, estado }),
+        (0..4usize).prop_map(|cual| Op::Esperar { cual }),
+        (0..4usize).prop_map(|cual| Op::Reubicar { cual }),
+        Just(Op::Retirar),
+    ]
+}
+
+fn aplica(pedidos: &mut Vec<Entrada>, op: &Op) {
+    match op {
+        Op::Encolar { sha, merge, pr } => {
+            let tipo = if *merge { "merge" } else { "entrega" };
+            let mut n = nuevo(&format!("{:040}", sha), tipo, None, None);
+            if *merge {
+                n.pr = Some(pr + 1);
+                n.head = Some(format!("h{sha}-{}", pr + 1));
+                n.etapa = Some("merge".to_string());
+            }
+            let _ = cola::encolar(pedidos, n);
+        }
+        Op::Reclamar => {
+            let orden = orden_por_defecto(pedidos);
+            let _ = cola::reclamar(pedidos, &orden, 1, 1);
+        }
+        Op::Terminar { cual, estado } => {
+            if pedidos.is_empty() {
+                return;
+            }
+            let i = cual % pedidos.len();
+            let id = pedidos[i].id.clone();
+            let ts = pedidos[i].encolado_ts;
+            let e = match estado % 4 {
+                0 => "ok",
+                1 => "error",
+                2 => "rojo",
+                _ => "interrumpido",
+            };
+            let detalle = if e == "error" && estado % 2 == 0 {
+                Some(format!("hijo 1: {SIN_VEREDICTO}"))
+            } else {
+                Some("detalle".to_string())
+            };
+            let _ = cola::terminar(pedidos, &id, e, detalle, ts);
+        }
+        Op::Esperar { cual } => {
+            if pedidos.is_empty() {
+                return;
+            }
+            let i = cual % pedidos.len();
+            let id = pedidos[i].id.clone();
+            let _ = cola::esperar(pedidos, &id, &"f".repeat(40), vec!["t".to_string()]);
+        }
+        Op::Reubicar { cual } => {
+            if pedidos.is_empty() {
+                return;
+            }
+            let i = cual % pedidos.len();
+            let id = pedidos[i].id.clone();
+            let _ = cola::reubicar(pedidos, &id, "nuevo-head", "nueva-base");
+        }
+        Op::Retirar => {
+            let _ = cola::retirar(pedidos, None, "REQ-x");
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+    #[test]
+    fn i4_siempre_una_corrida_o_una_espera_con_motivo(ops in proptest::collection::vec(estrategia_op(), 0..24)) {
+        let mut pedidos = Vec::new();
+        prop_assert!(invariante_i4(&pedidos));
+        for op in &ops {
+            aplica(&mut pedidos, op);
+            prop_assert!(invariante_i4(&pedidos), "I4 roto tras {op:?}: {pedidos:?}");
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Parity with the Python captured BEFORE deleting it (`tests/paridad/`)
+// ---------------------------------------------------------------------------
+
+fn paridad(nombre: &str) -> Value {
+    let texto = match nombre {
+        "cola" => include_str!("paridad/cola.json"),
+        "drenar" => include_str!("paridad/drenar.json"),
+        "origen" => include_str!("paridad/origen.json"),
+        "fusion" => include_str!("paridad/fusion.json"),
+        "suite" => include_str!("paridad/suite.json"),
+        _ => panic!("sin paridad"),
+    };
+    serde_json::from_str(texto).expect("paridad valida")
+}
+
+#[test]
+fn paridad_encolar_dedup_y_reemplazo() {
+    let p = paridad("cola");
+    assert_eq!(p["dedup_devuelve_existente"], true);
+    assert_eq!(p["reemplazo_nuevo_id_distinto"], true);
+    assert_eq!(p["tipo_desconocido"], "tipo de gate desconocido: 'raro'");
+    assert_eq!(p["reclama_primero_tipo"], "merge");
+    assert_eq!(p["reclama_tercero_nulo"], true);
+    assert_eq!(p["terminar_sin_veredicto"], "interrumpido");
+    assert_eq!(p["veredicto_viejo_nulo"], true);
+    assert_eq!(p["retirar_sin_coincidir"], Value::Array(vec![]));
+    // Replay: same ops, fixed clock, same outcomes.
+    let mut pedidos = Vec::new();
+    let e1 = cola::encolar(
+        &mut pedidos,
+        nuevo(&"a".repeat(40), "entrega", None, Some("T-1")),
+    )
+    .unwrap();
+    let e2 = cola::encolar(&mut pedidos, nuevo(&"b".repeat(40), "merge", Some(7), None)).unwrap();
+    let rep = cola::encolar(
+        &mut pedidos,
+        nuevo(&"a".repeat(40), "entrega", None, Some("T-1")),
+    )
+    .unwrap();
+    assert_eq!(rep.indice, e1.indice);
+    assert!(cola::encolar(&mut pedidos, nuevo(&"d".repeat(40), "raro", None, None)).is_err());
+    let primero = {
+        let orden = orden_por_defecto(&pedidos);
+        cola::reclamar(&mut pedidos, &orden, 1, 0)
+    };
+    assert_eq!(primero, Some(e2.indice));
+    assert_eq!(pedidos[primero.unwrap()].tipo, "merge");
+    let id2 = pedidos[e2.indice].id.clone();
+    let fin = cola::terminar(&mut pedidos, &id2, "ok", Some("verde".into()), 0.0);
+    assert_eq!(pedidos[fin.unwrap()].estado, "ok");
+}
+
+#[test]
+fn paridad_drenar_fondo_y_relevo() {
+    let p = paridad("drenar");
+    assert_eq!(
+        p["es_fondo"],
+        Value::Array(vec![
+            true.into(),
+            true.into(),
+            false.into(),
+            false.into(),
+            false.into()
+        ])
+    );
+    assert_eq!(p["rechazar_fondo"], true);
+    assert_eq!(p["rechazar_dev"], false);
+    assert_eq!(
+        p["mensaje_solo_fondo"],
+        Value::String(MENSAJE_SOLO_FONDO.to_string())
+    );
+    assert_eq!(p["plazo_min_s"], 0.05);
+    assert!(drenar::es_fondo("barrido.py", &["--fondo".to_string()]));
+    assert!(drenar::es_fondo(
+        "relay.py",
+        &["barrido".to_string(), FONDO_ARGV.to_string()]
+    ));
+    assert!(!drenar::es_fondo(
+        "relay.py",
+        &[
+            "gate_cola".to_string(),
+            "drenar".to_string(),
+            "0".to_string()
+        ]
+    ));
+    assert!(drenar::rechazar(true) && !drenar::rechazar(false));
+    // Backoff sequence matches the capture exactly.
+    let mut espera = drenar::espera_nueva();
+    let vacias: HashMap<String, drenar::Firma> = HashMap::new();
+    let mut firma_n = 0u64;
+    let mut vistas_c = || {
+        firma_n += 1;
+        HashMap::from([(
+            "c".to_string(),
+            drenar::Firma {
+                inodo: 1,
+                tamano: firma_n,
+                mtime_ns: 1,
+            },
+        )])
+    };
+    let pasos = [
+        drenar::esperar_evento(&mut espera, true, vacias.clone(), 0.2),
+        drenar::esperar_evento(&mut espera, false, vistas_c(), 0.2),
+        drenar::esperar_evento(&mut espera, false, vistas_c(), 0.2),
+        drenar::esperar_evento(&mut espera, false, vistas_c(), 0.2),
+        drenar::esperar_evento(&mut espera, false, vistas_c(), 0.2),
+    ];
+    let nombres: Vec<&str> = pasos
+        .iter()
+        .map(|e| match e {
+            drenar::Evento::Hijo => "hijo",
+            drenar::Evento::Cola => "cola",
+            drenar::Evento::Plazo => "plazo",
+        })
+        .collect();
+    let registrados: Vec<(String, f64)> = p["espera_secuencia"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|par| {
+            (
+                par[0].as_str().unwrap().to_string(),
+                par[1].as_f64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        nombres,
+        registrados
+            .iter()
+            .map(|par| par.0.as_str())
+            .collect::<Vec<_>>()
+    );
+    assert!(registrados.iter().all(|par| par.1 == 0.05));
+    assert_eq!(espera.plazo, 0.05);
+    // Skill reload rule matches the capture.
+    assert_eq!(p["cabeza_igual"], "a".repeat(40));
+    assert_eq!(p["cabeza_cambio_propio"], "a".repeat(40));
+    assert_eq!(p["cabeza_cambio_ajeno"], "b".repeat(40));
+    assert_eq!(p["cabeza_sin_foto"], "c".repeat(40));
+    assert_eq!(p["relevo_cambio_propio"], true);
+    assert_eq!(p["relevo_cambio_ajeno"], false);
+    assert_eq!(p["relevo_ajeno_no_cierra"], true);
+    assert_eq!(
+        drenar::cabeza_hijo(Some("a"), Some("b"), true).as_deref(),
+        Some("b")
+    );
+    assert!(drenar::debe_relevar(Some("a"), Some("b"), false));
+    assert!(!drenar::debe_relevar(Some("a"), Some("b"), true));
+}
+
+#[test]
+fn paridad_origen_recorta_sin_mutar() {
+    let p = paridad("origen");
+    let k: usize = p["k"].as_u64().unwrap() as usize;
+    assert_eq!(p["tope_bytes"], 65536);
+    let recorte: Vec<String> = serde_json::from_value(p["para_libro_recorta"].clone()).unwrap();
+    assert_eq!(recorte.len(), 1 + k + 1);
+    assert_eq!(recorte[0], "flaky: 1");
+    assert!(recorte.last().unwrap().contains("avisos de tiempo más"));
+    let directa = evidencia::para_libro(
+        Some(
+            (0..35)
+                .map(|i| format!("m.C.t{i}: mediana {i} ms en 5 sobre 10 ms"))
+                .collect(),
+        ),
+        30,
+    );
+    assert_eq!(directa.unwrap().len(), 31);
+    assert!(evidencia::para_libro(Some(vec![]), k).unwrap().is_empty());
+    assert!(evidencia::para_libro(None, k).is_none());
+    let fila = evidencia::fila_para_libro(&p["fila_para_libro"], k);
+    // Fixpoint except the count: both languages recompute `avisos_n`
+    // from the row at hand, so a second pass recounts the trimmed list.
+    let mut esperada = p["fila_para_libro"].clone();
+    esperada["avisos_n"] = fila["avisos_n"].clone();
+    assert_eq!(fila, esperada);
+    assert_eq!(
+        fila["avisos_n"],
+        p["fila_para_libro"]["avisos"].as_array().unwrap().len() as u64
+    );
+    // Fresh full row: count kept, lists trimmed.
+    let fresca = serde_json::json!({
+        "sha": "a".repeat(40),
+        "avisos": (0..k + 3).map(|i| format!("m.C.t{i}: mediana {i} ms en 5 sobre 10 ms")).collect::<Vec<_>>(),
+        "junit": {"tests": 10, "fallidos": 3, "nombres": ["a"], "lentos": []},
+    });
+    let recortada = evidencia::fila_para_libro(&fresca, k);
+    assert_eq!(recortada["avisos_n"], k as u64 + 3);
+    assert_eq!(recortada["avisos"].as_array().unwrap().len(), k + 1);
+    assert!(recortada["junit"].get("nombres").is_none());
+    assert_eq!(recortada["junit"]["tests"], 10);
+    let intacta = evidencia::fila_para_libro(&p["fila_sin_listas_intacta"], k);
+    assert_eq!(intacta["sha"], "b".repeat(40));
+}
+
+#[test]
+fn paridad_fusion_mensaje_y_solape() {
+    let p = paridad("fusion");
+    assert_eq!(
+        p["mensaje"],
+        "Merge pull request #7 from due/rama-x\n\nHaz esto"
+    );
+    assert_eq!(
+        p["mensaje_sin_dueno"],
+        "Merge pull request #8 from origin/pr-8"
+    );
+    assert_eq!(
+        mensaje_fusion(
+            "origin",
+            7,
+            &relay_git::VistaPr {
+                dueno: Some("due".to_string()),
+                rama: Some("rama-x".to_string()),
+                titulo: Some("Haz esto".to_string()),
+            }
+        ),
+        "Merge pull request #7 from due/rama-x\n\nHaz esto"
+    );
+    assert_eq!(p["misma_igual"], true);
+    assert_eq!(p["misma_distinta_base"], false);
+    assert!(p["fusion_choca"]
+        .as_str()
+        .is_some_and(|s| s.starts_with("el PR #2 atrasa")));
+    assert_eq!(p["cadena_repo_malo"], "ValueError");
+    assert_eq!(p["fusion_padres_ok"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn paridad_suite_guard_rechaza_la_completa() {
+    let p = paridad("suite");
+    let inventario: Vec<String> = serde_json::from_value(p["inventario"].clone()).unwrap();
+    assert!(inventario.len() > 100);
+    let argv = |s: &str| s.split(' ').map(str::to_string).collect::<Vec<_>>();
+    assert!(drenar::es_suite_completa(
+        &argv("relay discover -s tests"),
+        "relay",
+        &inventario
+    ));
+    assert!(!drenar::es_suite_completa(
+        &argv("relay discover -s tests -k TestX"),
+        "relay",
+        &inventario
+    ));
+    assert!(!drenar::es_suite_completa(
+        &argv("pytest tests/test_gate_cola.py -k foo"),
+        "pytest",
+        &inventario
+    ));
+    assert_eq!(
+        drenar::es_suite_completa(&argv("pytest -p no:cacheprovider"), "pytest", &inventario),
+        p["-p no:cacheprovider"].as_bool().unwrap()
+    );
+    assert_eq!(
+        drenar::es_suite_completa(&argv("pytest tests/ -x"), "pytest", &inventario),
+        p["tests/ -x"].as_bool().unwrap()
+    );
+    assert!(!drenar::es_suite_completa(
+        &argv("relay gate_cola avanzar g"),
+        "relay",
+        &inventario
+    ));
+    assert!(
+        drenar::reclamar_turno(&argv("relay discover -s tests"), "relay", &inventario, true)
+            == Some("heredado")
+    );
+    assert!(drenar::reclamar_turno(
+        &argv("pytest tests/test_gate_cola.py"),
+        "pytest",
+        &inventario,
+        false
+    )
+    .is_none());
+    assert!(MENSAJE_SUITE_MANUAL.starts_with(&p["mensaje"].as_str().unwrap()[..40]));
+}
+
+// ---------------------------------------------------------------------------
+// Named replacements for the deleted Python tests
+// ---------------------------------------------------------------------------
+
+#[test]
+fn suite_guard_con_filtro_corre_sin_marca() {
+    let inventario = vec!["test_gate_cola.py".to_string(), "test_otro.py".to_string()];
+    let argv = [
+        "relay".to_string(),
+        "discover".to_string(),
+        "-s".to_string(),
+        "tests".to_string(),
+        "-k".to_string(),
+        "TestX".to_string(),
+    ];
+    assert!(!drenar::es_suite_completa(&argv, "relay", &inventario));
+    assert!(drenar::reclamar_turno(&argv, "relay", &inventario, false).is_none());
+}
+
+#[test]
+fn suite_guard_inventario_acotado_no_es_completa() {
+    // `test_suite_completa_recursiva`: a narrow selection is not the suite.
+    let inventario = (0..10)
+        .map(|i| format!("test_mod{i}.py"))
+        .collect::<Vec<_>>();
+    let argv = [
+        "pytest".to_string(),
+        "test_mod1.py".to_string(),
+        "-k".to_string(),
+        "x".to_string(),
+    ];
+    assert!(!drenar::es_suite_completa(&argv, "pytest", &inventario));
+    let ancha = [
+        "pytest".to_string(),
+        "test_mod1.py".to_string(),
+        "test_mod2.py".to_string(),
+        "test_mod3.py".to_string(),
+        "test_mod4.py".to_string(),
+        "test_mod5.py".to_string(),
+        "test_mod6.py".to_string(),
+    ];
+    assert!(drenar::es_suite_completa(&ancha, "pytest", &inventario));
+}
+
+fn fondo_argv(argv0: &str, resto: &[&str]) -> Vec<String> {
+    let mut v = vec![argv0.to_string()];
+    v.extend(resto.iter().map(ToString::to_string));
+    v
+}
+
+#[test]
+fn solo_fondo_rechaza_al_dev() {
+    // `test_drenar_solo_fondo`: the dev queues; only the fondo drains.
+    assert!(drenar::es_fondo(
+        "barrido.py",
+        &fondo_argv("barrido.py", &["--fondo"])[1..]
+    ));
+    assert!(!drenar::es_fondo(
+        "relay.py",
+        &fondo_argv("relay.py", &["gate_cola", "drenar"])[1..]
+    ));
+    assert!(drenar::rechazar(true));
+    assert!(!drenar::rechazar(false));
+    assert!(MENSAJE_SOLO_FONDO.contains("solo el fondo"));
+}
+
+#[test]
+fn fondo_no_lanza_nada() {
+    // `test_suite_sin_hijos_sueltos`: the guard decides, it never spawns.
+    assert!(!drenar::es_fondo(
+        "python3",
+        &fondo_argv("python3", &["-m", "unittest"])[1..]
+    ));
+    assert!(!drenar::es_fondo(
+        "relay.py",
+        &fondo_argv("relay.py", &["barrido"])[1..]
+    ));
+    assert!(drenar::es_fondo(
+        "relay.py",
+        &fondo_argv("relay.py", &["barrido", "--fondo"])[1..]
+    ));
+}
+
+#[test]
+fn cabeza_hijo_elige_instalada_con_cambio_ajeno() {
+    // `test_fondo_recarga`: the child runs the vintage it was claimed with.
+    assert_eq!(
+        drenar::cabeza_hijo(Some("a"), Some("b"), false).as_deref(),
+        Some("a")
+    );
+    assert_eq!(
+        drenar::cabeza_hijo(None, Some("b"), false).as_deref(),
+        Some("b")
+    );
+    assert_eq!(drenar::cabeza_hijo(None, None, false), None);
+}
+
+#[test]
+fn espera_eventos_con_retraso() {
+    // `test_drenador_sin_bucle_activo`: the drainer waits, it never polls.
+    let mut espera = drenar::espera_nueva();
+    assert_eq!(espera.plazo, drenar::PLAZO_MIN_S);
+    let vacias: HashMap<String, drenar::Firma> = HashMap::new();
+    assert_eq!(
+        drenar::esperar_evento(&mut espera, false, vacias.clone(), 0.5),
+        drenar::Evento::Plazo
+    );
+    assert!(espera.plazo > drenar::PLAZO_MIN_S);
+    assert_eq!(
+        drenar::esperar_evento(&mut espera, true, vacias, 0.5),
+        drenar::Evento::Hijo
+    );
+    assert_eq!(espera.plazo, drenar::PLAZO_MIN_S);
+}
+
+#[test]
+fn concurrencia_minimo_uno() {
+    // `test_gate_concurrencia_config`: invalid quota fails closed to 1.
+    assert_eq!(drenar::normaliza_concurrencia(Some(3), 1), 3);
+    assert_eq!(drenar::normaliza_concurrencia(Some(0), 5), 1);
+    assert_eq!(drenar::normaliza_concurrencia(None, 2), 2);
+}
+
+#[test]
+fn reclamar_merge_antes_que_entrega() {
+    // `test_gate_carril_entrega`: merges claim first, deliveries take the lane.
+    let mut pedidos = Vec::new();
+    encolar_fila(&mut pedidos, &"e".repeat(40), "entrega");
+    encolar_fila(&mut pedidos, &"m".repeat(40), "merge");
+    let orden = orden_por_defecto(&pedidos);
+    assert_eq!(cola::reclamar(&mut pedidos, &orden, 1, 0), Some(1));
+    assert_eq!(pedidos[1].estado, "corriendo");
+    assert_eq!(cola::reclamar(&mut pedidos, &orden, 1, 0), None);
+}
+
+#[test]
+fn terminar_sin_veredicto_interrumpe() {
+    // `test_gate_sin_resultados`: a dead child never counts as a verdict.
+    let mut pedidos = Vec::new();
+    encolar_fila(&mut pedidos, &"a".repeat(40), "merge");
+    let orden = orden_por_defecto(&pedidos);
+    let i = cola::reclamar(&mut pedidos, &orden, 1, 1).unwrap();
+    let id = pedidos[i].id.clone();
+    let ts = pedidos[i].encolado_ts;
+    let detalle = format!("hijo 1: {SIN_VEREDICTO}");
+    let fin = cola::terminar(&mut pedidos, &id, "error", Some(detalle), ts).unwrap();
+    assert_eq!(pedidos[fin].estado, "interrumpido");
+    assert!(invariante_i4(&pedidos));
+}
+
+#[test]
+fn un_solo_drenador_gana_el_candado() {
+    // `test_un_solo_drenador`: one process drains the queue per gestion.
+    // `flock` owners are processes on macOS, so the rival holder must be
+    // another process: a child locks, we lose, it dies, we win.
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().expect("tempdir");
+    let candado = dir.path().join("gate-drenador.lock");
+    std::fs::write(&candado, b"").expect("candado");
+    let mut hijo = Command::new("python3")
+        .arg("-c")
+        .arg(
+            "import fcntl,sys,time; f=open(sys.argv[1],'a+'); \
+             fcntl.flock(f,fcntl.LOCK_EX); time.sleep(30)",
+        )
+        .arg(&candado)
+        .spawn()
+        .expect("hijo con candado");
+    let limite = Instant::now() + Duration::from_secs(10);
+    while tomar_drenador(&candado).is_some() {
+        assert!(Instant::now() < limite, "el hijo nunca tomo el candado");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(tomar_drenador(&candado).is_none());
+    hijo.kill().ok();
+    hijo.wait().ok();
+    let limite = Instant::now() + Duration::from_secs(10);
+    while tomar_drenador(&candado).is_none() {
+        assert!(Instant::now() < limite, "el candado no se libero");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn fixture_atrasada_sin_solape_se_integra_sin_sync() {
+    // Criterion 2a: a lagging PR with no overlap integrates without sync.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (_bare, clon) = gemelas::con_remoto(dir.path(), "cola").expect("remoto");
+    gemelas::rama(&clon, "pr1").expect("rama");
+    let head = gemelas::cometer(&clon, "f.txt", "pr1\n", "PR 1").expect("commit");
+    gemelas::ir(&clon, "main").expect("vuelta");
+    let git = GitCli;
+    let main = gemelas::commit(&clon, "main").expect("main");
+    let vista = relay_git::VistaPr::default();
+    let sha = fusion(&git, &clon, &main, &head, 1, &vista).expect("fusion");
+    // The proven fusion differs from both parents and fuses their trees.
+    assert!(misma_fusion(&git, &clon, sha.as_str(), sha.as_str(), None));
+}
+
+#[test]
+fn fixture_conflicto_queda_en_espera_con_motivo() {
+    // Criterion 2b: with conflict the entry waits with reason (I4 holds).
+    let dir = tempfile::tempdir().expect("tempdir");
+    let repo = dir.path().join("pelea");
+    let _ = gemelas::init(&repo, "f.txt", "base\n").expect("init");
+    let main = gemelas::arbol(&repo, "HEAD").expect("arbol");
+    gemelas::rama(&repo, "pr").expect("rama");
+    let head = gemelas::cometer(&repo, "f.txt", "pr\n", "PR").expect("head");
+    gemelas::ir(&repo, "main").expect("vuelta");
+    let _ = gemelas::cometer(&repo, "f.txt", "main\n", "main").expect("main");
+    let git = GitCli;
+    let vista = relay_git::VistaPr::default();
+    let intento = fusion(&git, &repo, &main, &head, 1, &vista);
+    assert!(matches!(intento, Err(relay_git::Error::Conflicto { .. })));
+    let mut pedidos = Vec::new();
+    encolar_fila(&mut pedidos, &"c".repeat(40), "merge");
+    let orden = orden_por_defecto(&pedidos);
+    let i = cola::reclamar(&mut pedidos, &orden, 1, 1).unwrap();
+    let id = pedidos[i].id.clone();
+    let fin = cola::esperar(&mut pedidos, &id, &main, vec!["t".to_string()]).unwrap();
+    assert_eq!(pedidos[fin].estado, "espera");
+    assert_eq!(pedidos[fin].espera_main_sha.as_deref(), Some(main.as_str()));
+    assert!(invariante_i4(&pedidos));
+    assert!(
+        !misma_fusion(&git, &repo, &main, &head, None)
+            || misma_fusion(&git, &repo, &main, &main, None)
+    );
+}
+
+/// Non-blocking drainer lock: the second owner loses (UN-SOLO-DRENADOR).
+fn tomar_drenador(candado: &std::path::Path) -> Option<std::fs::File> {
+    let archivo = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(candado)
+        .ok()?;
+    fs4::FileExt::try_lock(&archivo).ok().map(|()| archivo)
+}
