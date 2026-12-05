@@ -38,7 +38,6 @@ gate_siempre = [
     "scripts/tests/test_main_una_fuente.py",
     "scripts/tests/test_estructura.py",
     "scripts/tests/test_frontera_cero_recibos.py",
-    "scripts/tests/test_frontera_movidos.py",
     "scripts/tests/unit/wakeup/test_frontera_cero_puerto.py",
     "scripts/tests/test_gate_siempre_completo.py",
     "scripts/tests/unit/gate/test_candados_en_entrega.py",

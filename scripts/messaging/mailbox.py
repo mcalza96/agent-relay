@@ -692,15 +692,6 @@ def _despertar_falla(ultimo: str | None) -> bool:
     return p[4:6] == ["wake", "failed"] or p[4:5] in (["skipped:"], ["busy:"])
 
 
-def _min_desde(enviado: str, today: datetime.datetime) -> float:
-    """Minutes since the `YYYY-MM-DD HH:MM -0300` stamp of a message; 0 when unreadable."""
-    try:
-        t = datetime.datetime.strptime(enviado.strip(), "%Y-%m-%d %H:%M %z")
-    except ValueError:
-        return 0.0
-    return reposo.minutos_despierto(t, today)
-
-
 devs_corriendo = _devs_corriendo  # pública: `sweep` la llama sin nombre privado
 
 

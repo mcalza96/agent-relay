@@ -53,6 +53,33 @@ impl Reloj for Sistema {
     }
 }
 
+/// A supervised child process: a live handle with an owner, never a bare pid.
+///
+/// The engine spawns every dev session as a child in its own process group;
+/// dropping or stopping it kills the whole group. Pid files on disk only
+/// serve to adopt sessions on restart (see `relay-engine::adoptar`).
+/// Unit tests use [`testkit::FalsoProceso`]: a scheduled fake `sleep` with
+/// no process behind it, driven by the fake clock.
+pub trait Proceso {
+    /// Operating-system pid, for pid-file adoption only.
+    fn pid(&self) -> u32;
+    /// Still running. A zombie counts as finished: the owner reaps it.
+    fn viva(&self) -> bool;
+    /// Kills the whole process group; a noop when already finished.
+    fn matar(&mut self);
+    /// Advances the liveness clock of the handle; the live child ignores it,
+    /// the double moves its fake `sleep` forward. The engine tick calls it.
+    fn fijar_ahora(&mut self, _ahora: f64) {}
+}
+
+/// Spawns supervised children. The live engine wires `tokio::process` here
+/// (RUST-54/55); the quota and adoption already run on this trait.
+pub trait Criador {
+    /// The child handle this spawner owns.
+    type Hijo: Proceso;
+    /// Spawns `programa` as a supervised child of the engine.
+    fn lanzar(&mut self, programa: &str, args: &[&str]) -> Result<Self::Hijo, String>;
+}
 /// Doble comun para tests: un solo reloj y entorno falsos en todo el crate.
 pub mod testkit {
     use super::{Entorno, Reloj};
@@ -88,6 +115,98 @@ pub mod testkit {
     impl Entorno for FalsoEntorno {
         fn var(&self, nombre: &str) -> Option<String> {
             self.vars.get(nombre).cloned()
+        }
+    }
+
+    use super::{Criador, Proceso};
+
+    /// Fake supervised child: a scheduled `sleep` with no process behind it.
+    ///
+    /// Liveness is a deadline over the fake clock: the test advances `ahora`
+    /// past `fin` and the child reads as finished, exactly like a `sleep`
+    /// that ran out. `matar` finishes it at once. Never spawns, never sleeps.
+    pub struct FalsoProceso {
+        pid: u32,
+        /// Epoch seconds when the fake sleep ends.
+        pub fin: f64,
+        /// The test's now; advance it instead of sleeping.
+        pub ahora: f64,
+        matado: bool,
+    }
+
+    impl FalsoProceso {
+        /// A child that runs until killed.
+        pub fn nuevo(pid: u32) -> Self {
+            Self {
+                pid,
+                fin: f64::INFINITY,
+                ahora: 0.0,
+                matado: false,
+            }
+        }
+
+        /// A fake `sleep` ending at `fin` (epoch seconds of the fake clock).
+        pub fn dormido(pid: u32, fin: f64) -> Self {
+            Self {
+                pid,
+                fin,
+                ahora: 0.0,
+                matado: false,
+            }
+        }
+
+        /// Advances the fake clock; past `fin` the child reads as finished.
+        pub fn avanzar(&mut self, ahora: f64) {
+            self.ahora = ahora;
+        }
+    }
+
+    impl Proceso for FalsoProceso {
+        fn pid(&self) -> u32 {
+            self.pid
+        }
+
+        fn viva(&self) -> bool {
+            !self.matado && self.ahora < self.fin
+        }
+
+        fn matar(&mut self) {
+            self.matado = true;
+        }
+
+        fn fijar_ahora(&mut self, ahora: f64) {
+            self.ahora = ahora;
+        }
+    }
+
+    /// Fake spawner: hands out `FalsoProceso` handles, counts launches.
+    ///
+    /// Adopting on restart must not launch (criterion 1): the count proves it.
+    #[derive(Default)]
+    pub struct FalsoCriador {
+        siguiente: u32,
+        /// How many children were spawned so far.
+        pub lanzados: u32,
+    }
+
+    impl FalsoCriador {
+        /// Spawner yielding pids from `desde`.
+        pub fn nuevo(desde: u32) -> Self {
+            Self {
+                siguiente: desde,
+                lanzados: 0,
+            }
+        }
+    }
+
+    impl Criador for FalsoCriador {
+        type Hijo = FalsoProceso;
+
+        fn lanzar(&mut self, _programa: &str, _args: &[&str]) -> Result<FalsoProceso, String> {
+            self.lanzados += 1;
+            let hijo = FalsoProceso::nuevo(self.siguiente);
+            self.siguiente += 1;
+            Ok(hijo)
         }
     }
 

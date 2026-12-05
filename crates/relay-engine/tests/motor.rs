@@ -1,0 +1,173 @@
+//! RUST-50 daemon pass: one tick serves every project, the silent alarm
+//! fires once plus once on recovery, and a single plist covers the machine.
+//!
+//! Criteria 3-5 run here with a simulated clock over tempdir registries.
+
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use relay_engine::daemon::{tick, Avisar, ReporteTick, Tick};
+use relay_engine::instalacion::{instante_de, plist, proyectos_de};
+use std::path::{Path, PathBuf};
+
+/// Recorded alarms: `(ticket, event, text)`.
+#[derive(Default)]
+struct Graba {
+    avisos: Vec<(String, String, String)>,
+}
+
+impl Avisar for Graba {
+    fn avisar(
+        &mut self,
+        _raiz: &Path,
+        _po: &str,
+        ticket: &str,
+        evento: Option<&str>,
+        texto: &str,
+        _cuando: &str,
+    ) {
+        self.avisos.push((
+            ticket.to_string(),
+            evento.unwrap_or("").to_string(),
+            texto.to_string(),
+        ));
+    }
+}
+
+struct Casa {
+    dir: tempfile::TempDir,
+    casa: PathBuf,
+}
+
+impl Casa {
+    /// Registry with `n` projects (`repo{i}`, `gestion{i}`), all on disk.
+    fn nueva(n: usize) -> Self {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let casa = dir.path().join("casa");
+        let mut toml = String::new();
+        for i in 0..n {
+            let repo = dir.path().join(format!("repo{i}"));
+            let gestion = dir.path().join(format!("gestion{i}"));
+            std::fs::create_dir_all(&repo).expect("repo");
+            std::fs::create_dir_all(gestion.join("inbox")).expect("inbox");
+            toml.push_str(&format!(
+                "[[proyecto]]\nrepo = \"{}\"\ngestion = \"{}\"\n",
+                repo.display(),
+                gestion.display(),
+            ));
+        }
+        std::fs::create_dir_all(&casa).expect("casa");
+        std::fs::write(casa.join("proyectos.toml"), toml).expect("registro");
+        Self { dir, casa }
+    }
+
+    fn gestion(&self, i: usize) -> PathBuf {
+        self.dir.path().join(format!("gestion{i}"))
+    }
+
+    fn pasar(&self, ahora: f64, avisos: &mut Graba) -> ReporteTick {
+        let fuente: Vec<(f64, f64)> = Vec::new();
+        tick(Tick {
+            casa: &self.casa,
+            ahora,
+            sin_latido_min: relay_engine::daemon::SIN_LATIDO_MIN,
+            drenar: false,
+            fuente: &fuente,
+            avisos,
+        })
+    }
+}
+
+#[test]
+fn tick_atiende_todos_los_proyectos() {
+    let casa = Casa::nueva(2);
+    let mut graba = Graba::default();
+    let reporte = casa.pasar(1000.0, &mut graba);
+    assert_eq!(reporte.proyectos.len(), 2);
+    assert_eq!(reporte.latidos, 2);
+    for i in 0..2 {
+        let latido = std::fs::read_to_string(
+            casa.gestion(i)
+                .join(".sesiones")
+                .join("motor")
+                .join("latido.json"),
+        )
+        .expect("latido");
+        assert!(
+            latido.contains("1000"),
+            "heartbeat carries the tick: {latido}"
+        );
+    }
+}
+
+#[test]
+fn alarma_silencio_una_vez_y_otra_al_volver() {
+    let casa = Casa::nueva(1);
+    let mut graba = Graba::default();
+    // The daemon ticks every minute while alive: heartbeat stays fresh.
+    casa.pasar(0.0, &mut graba);
+    assert!(graba.avisos.is_empty());
+    // Restart after 31 silent minutes: a single silence alarm.
+    casa.pasar(31.0 * 60.0, &mut graba);
+    assert_eq!(graba.avisos.len(), 1);
+    assert_eq!(graba.avisos[0].1, "motor-sin-latido");
+    // The next pass already sees the fresh heartbeat: a single recovery.
+    casa.pasar(31.0 * 60.0, &mut graba);
+    assert_eq!(graba.avisos.len(), 2);
+    assert_eq!(graba.avisos[1].1, "motor-latido");
+    // Steady state is silent.
+    casa.pasar(31.0 * 60.0, &mut graba);
+    assert_eq!(graba.avisos.len(), 2);
+}
+
+#[test]
+fn plazo_vence_y_escala_una_vez_entre_reinicios() {
+    let casa = Casa::nueva(1);
+    let dir = casa.gestion(0).join(".sesiones").join(".consumidores");
+    std::fs::create_dir_all(&dir).expect("consumidores");
+    // Dead owner, expired lease: warn once and escalate once.
+    std::fs::write(
+        dir.join("tick.plazo"),
+        serde_json::json!({"pid": 2_000_000_000, "inicio": 0.0, "fin": 100.0}).to_string(),
+    )
+    .expect("arriendo");
+    let mut graba = Graba::default();
+    let reporte = casa.pasar(200.0, &mut graba);
+    assert!(reporte
+        .acciones
+        .iter()
+        .any(|(_, a)| matches!(a, relay_engine::plazos::Accion::Vence(_))));
+    assert!(reporte
+        .acciones
+        .iter()
+        .any(|(_, a)| matches!(a, relay_engine::plazos::Accion::Escala(_))));
+    assert_eq!(graba.avisos.len(), 2);
+    // A restarted daemon reloads the persisted memory: no second fire.
+    let mut otra = Graba::default();
+    let reporte = casa.pasar(300.0, &mut otra);
+    assert!(reporte.acciones.is_empty());
+    assert!(otra.avisos.is_empty());
+}
+
+#[test]
+fn instalar_imprime_un_plist_para_toda_la_maquina() {
+    let casa = Casa::nueva(2);
+    let proyectos = proyectos_de(&casa.casa);
+    assert_eq!(proyectos.len(), 2);
+    let texto = plist(
+        "/opt/relay/bin/relay",
+        &casa.casa.to_string_lossy(),
+        "/usr/bin:/bin",
+    );
+    // A single installation: one label, one machine registry.
+    assert_eq!(texto.matches("<key>Label</key>").count(), 1);
+    assert!(texto.contains("<string>cl.jitdata.relay.motor</string>"));
+    assert!(texto.contains("<string>motor</string>"));
+    assert!(texto.contains(&casa.casa.to_string_lossy() as &str));
+    assert!(texto.contains("<key>KeepAlive</key>"));
+}
+
+#[test]
+fn instante_formato() {
+    assert_eq!(instante_de(0.0), "1970-01-01T00:00:00Z");
+    assert_eq!(instante_de(1796083200.0), "2026-12-01T00:00:00Z");
+}

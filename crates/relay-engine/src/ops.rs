@@ -1,0 +1,277 @@
+//! JSON plumbing of the `motor` bridge ops (RUST-51).
+//!
+//! Split out of [`crate::supervisor`] by the 400-line cap: every decision
+//! here is a pure function over the payload, mirrored op by op in the unit
+//! double (`scripts/tests/puente_doble.py`). The effects (kill, `ps`, pid
+//! files, the mtime) stay in the Python bridges.
+#![forbid(unsafe_code)]
+
+use std::collections::{HashMap, HashSet};
+
+use serde_json::{json, Value};
+
+/// `pid.clasificar`: the PID-ZOMBIE rule over gathered evidence.
+///
+/// A zombie stays in the table (kill 0 succeeds) but held no quota or lock:
+/// `ps` state starting with `Z` reads as dead. `EPERM` counts as alive, and
+/// without `ps` output nobody is declared dead (fail-safe). Mirrors
+/// `core/pid.py::pid_vivo`; the bridge gathers `(kill, estado)` with the
+/// syscalls, the decision lives here.
+pub(crate) fn clasificar_op(payload: &Value) -> Value {
+    let pid = payload.get("pid").and_then(Value::as_u64).unwrap_or(0);
+    if pid == 0 {
+        return json!({"viva": false});
+    }
+    let kill = payload.get("kill").and_then(Value::as_str).unwrap_or("ok");
+    if kill == "ausente" {
+        return json!({"viva": false});
+    }
+    if kill == "permiso" {
+        return json!({"viva": true});
+    }
+    let estado = payload.get("estado").and_then(Value::as_str).unwrap_or("");
+    json!({"viva": !estado.starts_with('Z')})
+}
+
+/// `procesos.parsear_tabla`: `{pid: (ppid, comando)}` from `ps` output.
+///
+/// One entry per line with three fields; anything else is skipped, like
+/// `procesos.py::_tabla_procesos`. Pids travel as strings (JSON keys).
+pub(crate) fn parsear_tabla_op(payload: &Value) -> Value {
+    let texto = payload.get("texto").and_then(Value::as_str).unwrap_or("");
+    json!({"tabla": parsear_tabla(texto)})
+}
+
+pub(crate) fn parsear_tabla(texto: &str) -> HashMap<String, (i64, String)> {
+    let mut tabla = HashMap::new();
+    for linea in texto.lines() {
+        let partes: Vec<&str> = linea.split_whitespace().collect();
+        if partes.len() != 3 {
+            continue;
+        }
+        let (Ok(pid), Ok(ppid)) = (partes[0].parse::<i64>(), partes[1].parse::<i64>()) else {
+            continue;
+        };
+        tabla.insert(pid.to_string(), (ppid, partes[2].to_string()));
+    }
+    tabla
+}
+
+/// `procesos.script_en`: does the command run code inside `top`?
+///
+/// Only the first token or the first non-option token after it counts: a
+/// worktree showing up as a later argument is not running code. `reales`
+/// maps each candidate token to its resolved path (the bridge resolves with
+/// the filesystem; the double with the same call, no subprocess); the match
+/// against `top` lives here, like `procesos.py::script_en`.
+pub(crate) fn script_en_op(payload: &Value) -> Value {
+    let comando = payload.get("comando").and_then(Value::as_str).unwrap_or("");
+    let top = payload.get("top").and_then(Value::as_str).unwrap_or("");
+    let reales: HashMap<String, String> = payload
+        .get("reales")
+        .and_then(Value::as_object)
+        .map(|m| {
+            m.iter()
+                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+                .collect()
+        })
+        .unwrap_or_default();
+    json!({"dentro": script_en(comando, top, &reales)})
+}
+
+pub(crate) fn script_en(comando: &str, top: &str, reales: &HashMap<String, String>) -> bool {
+    let trozos: Vec<&str> = comando.split_whitespace().collect();
+    if trozos.is_empty() || top.is_empty() {
+        return false;
+    }
+    let mut candidatos = vec![trozos[0]];
+    for trozo in &trozos[1..] {
+        if !trozo.starts_with('-') {
+            candidatos.push(trozo);
+            break;
+        }
+    }
+    for trozo in candidatos {
+        if !trozo.starts_with('/') {
+            continue;
+        }
+        let real = reales.get(trozo).map(String::as_str).unwrap_or(trozo);
+        if real == top || real.starts_with(&format!("{top}/")) {
+            return true;
+        }
+    }
+    false
+}
+
+/// `procesos.por_ejecutable`: the pid running the caller, up the ancestors.
+///
+/// Walks from `yo` while the pid is unseen and above 1; a malformed entry
+/// or a broken chain reads as absent (fail-closed), like
+/// `procesos.py::proceso_por_ejecutable`. `tabla` is either the parsed map
+/// or raw `ps` lines, which are parsed first.
+pub(crate) fn por_ejecutable_op(payload: &Value) -> Value {
+    let ejecutables: HashSet<String> = payload
+        .get("ejecutables")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(|e| e.to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    let tabla_valor = payload.get("tabla").cloned().unwrap_or(Value::Null);
+    let tabla: HashMap<String, (i64, String)> = match &tabla_valor {
+        Value::Array(lineas) => {
+            let texto: Vec<&str> = lineas.iter().filter_map(Value::as_str).collect();
+            parsear_tabla(&texto.join("\n"))
+        }
+        Value::Object(mapa) => mapa
+            .iter()
+            .filter_map(|(pid, entrada)| {
+                let par = entrada.as_array()?;
+                Some((
+                    pid.clone(),
+                    (par.first()?.as_i64()?, par.get(1)?.as_str()?.to_string()),
+                ))
+            })
+            .collect(),
+        _ => HashMap::new(),
+    };
+    let yo = payload.get("yo").and_then(Value::as_i64).unwrap_or(0);
+    json!({"pid": por_ejecutable(&ejecutables, &tabla, yo)})
+}
+
+pub(crate) fn por_ejecutable(
+    ejecutables: &HashSet<String>,
+    tabla: &HashMap<String, (i64, String)>,
+    yo: i64,
+) -> Option<i64> {
+    if ejecutables.is_empty() || yo <= 1 {
+        return None;
+    }
+    let mut pid = yo;
+    let mut vistos = HashSet::new();
+    loop {
+        if pid <= 1 || !vistos.insert(pid) {
+            return None;
+        }
+        let (ppid, comando) = tabla.get(&pid.to_string())?;
+        if ejecutables.contains(&base_de(comando)) {
+            return Some(pid);
+        }
+        if *ppid <= 1 || *ppid == pid {
+            return None;
+        }
+        pid = *ppid;
+    }
+}
+
+/// `procesos.base`: executable base of the command, lowercased, no `.exe`.
+pub(crate) fn base_op(payload: &Value) -> Value {
+    let comando = payload.get("comando").and_then(Value::as_str).unwrap_or("");
+    json!({"base": base_de(comando)})
+}
+
+pub(crate) fn base_de(comando: &str) -> String {
+    let primero = comando.split_whitespace().next().unwrap_or("");
+    let base = primero
+        .replace('\\', "/")
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+        .to_lowercase();
+    base.strip_suffix(".exe").unwrap_or(&base).to_string()
+}
+
+/// `reserva.titulo`: one title per attempt, so a late session never clashes.
+pub(crate) fn titulo_op(payload: &Value) -> Value {
+    let ticket = payload.get("ticket").and_then(Value::as_str).unwrap_or("");
+    let id = payload.get("id").and_then(Value::as_str).unwrap_or("");
+    let intentos = payload.get("intentos").and_then(Value::as_i64).unwrap_or(0);
+    let base = format!("dev {ticket} [{id}]");
+    let titulo = if intentos >= 1 {
+        format!("{base} #{intentos}")
+    } else {
+        base
+    };
+    json!({"titulo": titulo})
+}
+
+/// `reserva.vencida`: past the CLI margin (or the mtime, for phaseless
+/// claims)? Mirrors `launcher/reservas.py::_vencio`; the bridge passes the
+/// file mtime, a null mtime (unreadable file) never expires.
+pub(crate) fn vencida_op(payload: &Value) -> Value {
+    let limite = payload.get("limite").and_then(Value::as_f64).unwrap_or(0.0);
+    let ahora = payload.get("ahora").and_then(Value::as_f64).unwrap_or(0.0);
+    if let Some(inicio) = payload.get("cli_desde").and_then(Value::as_f64) {
+        return json!({"vencida": ahora - inicio >= limite});
+    }
+    let fase = payload.get("fase").and_then(Value::as_str).unwrap_or("");
+    if fase == "reservado" || fase == "preparado" {
+        return json!({"vencida": true});
+    }
+    match payload.get("mtime").and_then(Value::as_f64) {
+        Some(mtime) => json!({"vencida": ahora - mtime >= limite}),
+        None => json!({"vencida": false}),
+    }
+}
+
+/// `reserva.accion`: return the claim to the queue or hold it uncertain?
+/// Only a sure, retryable, expired reservation without a session goes back.
+pub(crate) fn accion_op(payload: &Value) -> Value {
+    let seguro = payload
+        .get("seguro")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let intentos = payload.get("intentos").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let maximos = payload.get("maximos").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let vencida = payload
+        .get("vencida")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let accion = if !seguro || intentos >= maximos || !vencida {
+        "retener"
+    } else {
+        "devolver"
+    };
+    json!({"accion": accion})
+}
+
+/// `reserva.motivo_incierto`: the single notice held with an uncertain claim.
+pub(crate) fn motivo_incierto_op(payload: &Value) -> Value {
+    let fase = payload
+        .get("fase")
+        .and_then(Value::as_str)
+        .unwrap_or("desconocida");
+    let fase = if fase.is_empty() { "desconocida" } else { fase };
+    json!({"motivo": format!(
+        "el lanzador terminó en fase {fase} sin sesión; reserva retenida, requiere reconciliación"
+    )})
+}
+
+/// `worktree.gitdir_de`: the pointer suffix of a `.git` file, if it is one.
+pub(crate) fn gitdir_de_op(payload: &Value) -> Value {
+    let texto = payload.get("texto").and_then(Value::as_str).unwrap_or("");
+    let sufijo = texto.strip_prefix("gitdir: ").map(str::to_string);
+    json!({"sufijo": sufijo})
+}
+
+/// `worktree.validar`: the marker belongs to this directory, or it is refused.
+pub(crate) fn validar_op(payload: &Value) -> Value {
+    let directory = payload
+        .get("directory")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let datos = payload.get("datos").cloned().unwrap_or(Value::Null);
+    let valido = datos
+        .get("directory")
+        .and_then(Value::as_str)
+        .is_some_and(|d| d == directory)
+        && datos.is_object();
+    if valido {
+        json!({"valida": true, "error": Value::Null})
+    } else {
+        json!({"valida": false, "error": "metadata de worktree inconsistente"})
+    }
+}

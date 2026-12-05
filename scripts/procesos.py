@@ -1,40 +1,33 @@
-"""Arbol de procesos del puerto (IDENTIDAD-POR-ANCESTRO).
+"""Port process tree (IDENTIDAD-POR-ANCESTRO).
 
-Sin dependencias del resto del puerto: `harness.py` reexporta estas tres
-funciones para no crecer (esta en su tope de 1000 lineas). `correr` y
-`tabla` son dobles para los candados; ninguna funcion nombra un harness.
+RUST-51 bridge: the `ps` calls stay here (effects), every rule lives in
+`relay motor` (`procesos.*` ops). Same API. No function names a harness.
 """
 import os
 import subprocess
 
+from core import rust_puente as _puente
+
 
 def _tabla_procesos(correr=None):
-    """{pid: (ppid, comando)} con `ps`; `correr` es doble para los candados."""
+    """{pid: (ppid, comando)} from `ps`; `correr` is a double for the locks."""
     if correr is None:
         r = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,command="],
                            capture_output=True, text=True)
         lineas = (r.stdout or "").splitlines()
     else:
         lineas = correr()
-    tabla = {}
-    for ln in lineas or []:
-        partes = ln.split(None, 2)
-        if len(partes) != 3:
-            continue
-        try:
-            pid, ppid = int(partes[0]), int(partes[1])
-        except ValueError:
-            continue
-        tabla[pid] = (ppid, partes[2])
-    return tabla
+    texto = "\n".join(lineas or [])
+    cruda = _puente.llamar("motor", {"op": "procesos.parsear_tabla", "texto": texto})["tabla"]
+    return {int(pid): (ppid_cmd[0], ppid_cmd[1]) for pid, ppid_cmd in cruda.items()}
 
 
 def script_en(comando, top) -> bool:
-    """¿El script del comando corre código dentro de `top`?
+    """Does the command run code inside `top`?
 
-    Solo cuentan el primer token o el primer token no opción que le sigue: un
-    worktree que aparece como argumento posterior (por ejemplo un `entregar`)
-    no significa que ese código esté corriendo.
+    Only the first token or the first non-option token after it counts: a
+    worktree showing up as a later argument (for example an `entregar`)
+    does not mean that code is running.
     """
     trozos = (comando or "").split()
     if not trozos:
@@ -45,17 +38,15 @@ def script_en(comando, top) -> bool:
             candidatos.append(trozo)
             break
     raiz = os.path.realpath(top) if top else ""
-    for trozo in candidatos:
-        if not os.path.isabs(trozo):
-            continue
-        real = os.path.realpath(trozo)
-        if real == raiz or real.startswith(raiz + os.sep):
-            return True
-    return False
+    reales = {t: os.path.realpath(t) for t in candidatos if os.path.isabs(t)}
+    return bool(_puente.llamar(
+        "motor", {"op": "procesos.script_en", "comando": comando,
+                  "top": raiz, "reales": reales},
+    )["dentro"])
 
 
 def identidad(pid, *, correr=None):
-    """`ps -p PID -o lstart=,command=` con LC_ALL=C; None si el pid no está."""
+    """`ps -p PID -o lstart=,command=` with LC_ALL=C; None when pid is gone."""
     ejecutar = subprocess.run if correr is None else correr
     try:
         r = ejecutar(["ps", "-p", str(pid), "-o", "lstart=,command="],
@@ -70,20 +61,14 @@ def identidad(pid, *, correr=None):
 
 
 def _base_ejecutable(comando):
-    """Base del ejecutable del comando (sin ruta, caja ni `.exe`), en minusculas."""
-    trozos = (comando or "").split()
-    if not trozos:
-        return ""
-    base = trozos[0].replace("\\", "/").rsplit("/", 1)[-1].lower()
-    if base.endswith(".exe"):
-        base = base[:-4]
-    return base
+    """Base of the command executable (no path, case or `.exe`), lowercase."""
+    return _puente.llamar("motor", {"op": "procesos.base", "comando": comando or ""})["base"]
 
 
 def proceso_por_ejecutable(ejecutables, tabla=None, yo=None, correr=None):
-    """Pid del ejecutable que corre al llamador, o None; sube por los ancestros.
-    `tabla` y `yo` son dobles para candados; con `ps` roto falla cerrado. El
-    puerto no nombra ejecutables: los recibe como dato.
+    """Pid of the executable running the caller, or None; climbs ancestors.
+    `tabla` and `yo` are doubles for locks; with broken `ps` it fails closed.
+    The port names no executables: it takes them as data.
     """
     propios = frozenset(ejecutables or ())
     if yo is None:
@@ -93,24 +78,14 @@ def proceso_por_ejecutable(ejecutables, tabla=None, yo=None, correr=None):
             tabla = _tabla_procesos(correr=correr)
         except Exception:
             return None
-    elif isinstance(tabla, (list, tuple)):
-        tabla = _tabla_procesos(correr=lambda: tabla)
-    pid = yo
-    vistos = set()
-    while isinstance(pid, int) and not isinstance(pid, bool) and pid > 1 \
-            and pid not in vistos:
-        vistos.add(pid)
+    if isinstance(tabla, (list, tuple)):
+        vista = list(tabla)
+    else:
         try:
-            entrada = tabla.get(pid)
-        except AttributeError:
+            vista = {str(pid): list(entrada) for pid, entrada in tabla.items()}
+        except (AttributeError, TypeError, ValueError):
             return None
-        if not isinstance(entrada, (list, tuple)) or len(entrada) != 2:
-            return None
-        ppid, comando = entrada
-        if _base_ejecutable(comando) in propios:
-            return pid
-        if isinstance(ppid, bool) or not isinstance(ppid, int) \
-                or ppid <= 1 or ppid == pid:
-            return None
-        pid = ppid
-    return None
+    return _puente.llamar(
+        "motor", {"op": "procesos.por_ejecutable", "ejecutables": sorted(propios),
+                  "tabla": vista, "yo": yo},
+    )["pid"]

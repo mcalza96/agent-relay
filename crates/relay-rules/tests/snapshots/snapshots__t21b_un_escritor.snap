@@ -1,0 +1,22 @@
+---
+source: crates/relay-rules/tests/snapshots.rs
+assertion_line: 45
+expression: "resumen(\"RUST-21B-UN-ESCRITOR-PY.md\")"
+---
+id=RUST-21B-UN-ESCRITOR-PY clase=mejora depende=RUST-21-IMPORTADOR
+archivos(14):
+- scripts/tests/unit/worktree/test_un_escritor_lanzar.py
+- scripts/launcher/launch.py
+- scripts/wakeup/wake_loop.py
+- scripts/board/launchable.py
+- scripts/wakeup/wake.py
+- scripts/messaging/launch_queue.py
+- scripts/sweep/bug_hunt.py
+- scripts/board/archive.py
+- scripts/worktree/close.py
+- scripts/harness_evidencia.py
+- scripts/worktree/state.py
+- scripts/messaging/mailbox.py
+- scripts/core/lecturas.py
+- scripts/worktree/transition.py
+es_bug=false

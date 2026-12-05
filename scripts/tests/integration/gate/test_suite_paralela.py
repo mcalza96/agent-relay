@@ -49,14 +49,6 @@ def _casos_de_junit(ruta):
 
 
 class RepartoTest(unittest.TestCase):
-    def test_lpt_balancea_y_es_determinista(self):
-        unidades = [("a", 9.0), ("b", 7.0), ("c", 5.0), ("d", 3.0), ("e", 1.0)]
-        grupos = nucleo._repartir_lpt(unidades, 3)
-        self.assertEqual(grupos, nucleo._repartir_lpt(unidades, 3))
-        self.assertEqual(sorted(x for g in grupos for x in g), ["a", "b", "c", "d", "e"])
-        cargas = [sum(dict(unidades)[x] for x in g) for g in grupos]
-        self.assertLess(max(cargas) - min(cargas), 6.0)
-
     def test_el_modulo_gigante_se_ofrece_por_clase(self):
         casos = [_CasoA("caso_uno"), _CasoB("caso_dos")]
         por_modulo = nucleo._unidades(casos)

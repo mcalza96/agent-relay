@@ -1,0 +1,11 @@
+---
+source: crates/relay-rules/tests/snapshots.rs
+expression: "resumen(\"RUST-24-BORRA-PYTHON.md\")"
+---
+id=RUST-24-BORRA-PYTHON clase=bug depende=-
+archivos(4):
+- scripts/worktree/tabla_legado_destino.json
+- scripts/worktree/register.py
+- scripts/tests/unit/worktree/test_registrar_borra_o_puente.py
+- scripts/tests/test_rust24_borra_python.py
+es_bug=true

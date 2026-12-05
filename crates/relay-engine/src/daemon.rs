@@ -1,0 +1,310 @@
+//! Motor tick (RUST-50): one pass over every registered project.
+//!
+//! Each tick writes a heartbeat per project, warns the PO of a project
+//! silent for more than N minutes (once, plus once on recovery), drains
+//! the notice outbox and watches lease deadlines with the sleep-discounted
+//! clock. The clock (`ahora`), the sleep source and the alarm sink are
+//! injected: tests run the whole pass simulated.
+
+use std::path::{Path, PathBuf};
+
+use relay_config::{leer_registro, roles};
+use relay_core::reloj::FuenteReposo;
+
+use crate::instalacion::{instante_de, DIR_ESTADO};
+use crate::plazos::{Accion, Arriendo, Plazo, Plazos};
+
+/// Default silence before warning the PO, in minutes.
+pub const SIN_LATIDO_MIN: u64 = 30;
+
+/// Where the alarm goes. The live sink sends through the same mailbox
+/// path as `relay inbox send`, so dedup keys make it fire once.
+pub trait Avisar {
+    /// Warns `po` (a mailbox name) with a labeled notice.
+    fn avisar(
+        &mut self,
+        raiz_inbox: &Path,
+        po: &str,
+        ticket: &str,
+        evento: Option<&str>,
+        texto: &str,
+        cuando: &str,
+    );
+}
+
+/// Tick report: what one pass did, per project.
+#[derive(Debug, Default)]
+pub struct ReporteTick {
+    /// Repos touched, sorted.
+    pub proyectos: Vec<String>,
+    /// Heartbeats written.
+    pub latidos: u32,
+    /// Alarms delivered (silence plus recovery).
+    pub alarmas: u32,
+    /// Deadline actions, `(lease id, action)`.
+    pub acciones: Vec<(String, Accion)>,
+}
+
+/// Tick knobs.
+pub struct Tick<'a> {
+    /// `~/.agent-relay` (or `AGENT_RELAY_DIR`, resolved by the caller).
+    pub casa: &'a Path,
+    /// Simulated or real now, epoch seconds.
+    pub ahora: f64,
+    /// Silence minutes when the project sets none.
+    pub sin_latido_min: u64,
+    /// Drain the notice outbox when its database exists.
+    pub drenar: bool,
+    /// Sleep source of the pass.
+    pub fuente: &'a dyn FuenteReposo,
+    /// Alarm sink.
+    pub avisos: &'a mut dyn Avisar,
+}
+
+/// Mailbox root of a gestion (`<gestion>/inbox`).
+fn raiz_inbox(gestion: &str) -> PathBuf {
+    Path::new(gestion).join("inbox")
+}
+
+/// Motor state dir of a gestion (`<gestion>/.sesiones/motor`).
+fn dir_estado(gestion: &str) -> PathBuf {
+    Path::new(gestion).join(".sesiones").join(DIR_ESTADO)
+}
+
+/// Atomic best-effort JSON write; a failure never stops the tick.
+fn guardar_json(camino: &Path, texto: &str) {
+    if let Some(padre) = camino.parent() {
+        if std::fs::create_dir_all(padre).is_err() {
+            return;
+        }
+    }
+    let tmp = camino.with_extension("tmp");
+    if std::fs::write(&tmp, texto).is_ok() {
+        let _ = std::fs::rename(&tmp, camino);
+    }
+}
+
+/// Last heartbeat epoch, or 0 without one.
+fn ultimo_latido(estado: &Path) -> f64 {
+    let texto = std::fs::read_to_string(estado.join("latido.json")).unwrap_or_default();
+    serde_json::from_str::<serde_json::Value>(&texto)
+        .ok()
+        .and_then(|v| v.get("ts")?.as_f64())
+        .unwrap_or(0.0)
+}
+
+/// Whether the silence alarm is open.
+fn alarma_abierta(estado: &Path) -> bool {
+    let texto = std::fs::read_to_string(estado.join("alarma.json")).unwrap_or_default();
+    serde_json::from_str::<serde_json::Value>(&texto)
+        .ok()
+        .and_then(|v| v.get("avisada")?.as_bool())
+        .unwrap_or(false)
+}
+
+fn marcar_alarma(estado: &Path, abierta: bool) {
+    guardar_json(
+        &estado.join("alarma.json"),
+        &serde_json::json!({"avisada": abierta}).to_string(),
+    );
+}
+
+/// Silence minutes of the project (`.agent-relay/motor.toml`), or default.
+fn latido_min(repo: &str, defecto: u64) -> u64 {
+    let texto = std::fs::read_to_string(Path::new(repo).join(".agent-relay").join("motor.toml"))
+        .unwrap_or_default();
+    toml::from_str::<toml::Value>(&texto)
+        .ok()
+        .and_then(|v| v.get("sin_latido_min")?.as_integer())
+        .and_then(|n| u64::try_from(n).ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(defecto)
+}
+
+/// PO mailbox of the project, or the default PO.
+fn po_de(repo: &str) -> String {
+    relay_config::leer(Path::new(repo))
+        .map(|cfg| cfg.roles_vigentes())
+        .ok()
+        .and_then(|roles_cfg| roles::buzon_de_rol(&roles_cfg, "PO").map(str::to_string))
+        .unwrap_or_else(|| roles::PO_POR_DEFECTO.to_string())
+}
+
+/// Short project name for alarm keys.
+fn nombre_proyecto(repo: &str) -> String {
+    Path::new(repo)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("proyecto")
+        .to_string()
+}
+
+/// Lease files watched: `<sesiones>/.consumidores/*.plazo` plus
+/// `<inbox>/.lanzar/*.plazo` (the tick lease).
+fn arriendos_de(gestion: &str) -> Vec<Plazo> {
+    let mut vistos = Vec::new();
+    let dirs = [
+        Path::new(gestion).join(".sesiones").join(".consumidores"),
+        raiz_inbox(gestion).join(".lanzar"),
+    ];
+    for dir in dirs {
+        let Ok(entradas) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entrada in entradas.flatten() {
+            let camino = entrada.path();
+            if camino.extension().and_then(|e| e.to_str()) != Some("plazo") {
+                continue;
+            }
+            if let Some(arriendo) = Arriendo::leer(&camino) {
+                vistos.push(Plazo {
+                    id: camino.to_string_lossy().into_owned(),
+                    fin_base: arriendo.fin,
+                    dueno: Some(arriendo.pid),
+                });
+            }
+        }
+    }
+    vistos
+}
+
+/// Whether a pid is alive (`kill(pid, 0)` semantics).
+fn vivo(pid: i32) -> bool {
+    use nix::sys::signal::kill;
+    use nix::unistd::Pid;
+    kill(Pid::from_raw(pid), None).is_ok()
+}
+
+/// Cuts an expired live owner, best-effort.
+fn cortar(pid: i32) {
+    use nix::sys::signal::{kill, Signal};
+    use nix::unistd::Pid;
+    let _ = kill(Pid::from_raw(pid), Signal::SIGTERM);
+}
+
+/// One pass over every registered project.
+pub fn tick(cfg: Tick<'_>) -> ReporteTick {
+    let Tick {
+        casa,
+        ahora,
+        sin_latido_min,
+        drenar,
+        fuente,
+        avisos,
+    } = cfg;
+    let mut reporte = ReporteTick::default();
+    let registro = leer_registro(&casa.join("proyectos.toml")).unwrap_or_default();
+    let cuando = instante_de(ahora);
+    // Last tick of the machine, for the sleep discount.
+    let ultimo_path = casa.join(DIR_ESTADO).join("ultimo.json");
+    let ultimo: f64 = std::fs::read_to_string(&ultimo_path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.get("ts")?.as_f64())
+        .unwrap_or(ahora);
+    let mut plazos = Plazos::cargar(&casa.join(DIR_ESTADO).join("plazos.json"));
+    plazos.descontar_reposo(ultimo, ahora, fuente);
+    for entrada in registro.lista() {
+        if !Path::new(&entrada.repo).is_dir() || registro.pausada(&entrada.gestion) {
+            continue;
+        }
+        let nombre = nombre_proyecto(&entrada.repo);
+        reporte.proyectos.push(nombre.clone());
+        let estado = dir_estado(&entrada.gestion);
+        let po = po_de(&entrada.repo);
+        let raiz = raiz_inbox(&entrada.gestion);
+        let ticket = format!("motor-{nombre}");
+        // 1-2. Silent-machine alarm first (over the *previous* heartbeat),
+        // then the heartbeat of this pass.
+        let previo = ultimo_latido(&estado);
+        let min = latido_min(&entrada.repo, sin_latido_min);
+        let callado = ahora - previo > min as f64 * 60.0;
+        if callado {
+            if !alarma_abierta(&estado) {
+                avisos.avisar(
+                    &raiz,
+                    &po,
+                    &ticket,
+                    Some("motor-sin-latido"),
+                    &format!("[aviso] revisa el motor: {nombre} lleva mas de {min} min sin latido"),
+                    &cuando,
+                );
+                marcar_alarma(&estado, true);
+                reporte.alarmas += 1;
+            }
+        } else if alarma_abierta(&estado) {
+            avisos.avisar(
+                &raiz,
+                &po,
+                &ticket,
+                Some("motor-latido"),
+                &format!("[aviso] retoma el motor: {nombre} volvio a latir"),
+                &cuando,
+            );
+            marcar_alarma(&estado, false);
+            reporte.alarmas += 1;
+        }
+        // 1. Heartbeat of the project, after the silence check above.
+        guardar_json(
+            &estado.join("latido.json"),
+            &serde_json::json!({"ts": ahora}).to_string(),
+        );
+        reporte.latidos += 1;
+        // 3. Outbox drain, best-effort: a missing database is not an error.
+        if drenar {
+            let ruta = relay_log::ruta_db(&raiz);
+            if ruta.is_file() {
+                if let Ok(base) = relay_log::conectar(&ruta) {
+                    let _ = relay_avisos::drenar::pasar(&base, &raiz, ahora as i64);
+                }
+            }
+        }
+        // 4. Sleep-discounted deadlines: warn once, cut once.
+        plazos.registrar(arriendos_de(&entrada.gestion));
+        for accion in plazos.tick(ahora) {
+            match &accion {
+                Accion::Vence(id) => {
+                    avisos.avisar(
+                        &raiz,
+                        &po,
+                        &ticket,
+                        Some("motor-plazo"),
+                        &format!("[aviso] revisa el motor: el plazo {id} vencio"),
+                        &cuando,
+                    );
+                    reporte.alarmas += 1;
+                }
+                Accion::Escala(id) => {
+                    if let Some(dueno) = plazos_dueno(id) {
+                        if vivo(dueno) {
+                            cortar(dueno);
+                        }
+                    }
+                    avisos.avisar(
+                        &raiz,
+                        &po,
+                        &ticket,
+                        Some("motor-escala"),
+                        &format!("[aviso] revisa el motor: el plazo {id} se relevo"),
+                        &cuando,
+                    );
+                    reporte.alarmas += 1;
+                }
+            }
+            let id = match &accion {
+                Accion::Vence(id) | Accion::Escala(id) => id.clone(),
+            };
+            reporte.acciones.push((id, accion));
+        }
+    }
+    let _ = plazos.guardar(&casa.join(DIR_ESTADO).join("plazos.json"));
+    guardar_json(&ultimo_path, &serde_json::json!({"ts": ahora}).to_string());
+    reporte.proyectos.sort();
+    reporte.proyectos.dedup();
+    reporte
+}
+
+/// Owner pid re-read from the lease file at escalation time.
+fn plazos_dueno(id: &str) -> Option<i32> {
+    Arriendo::leer(Path::new(id)).map(|a| a.pid)
+}

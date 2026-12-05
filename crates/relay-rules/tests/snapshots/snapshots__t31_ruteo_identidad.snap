@@ -1,0 +1,24 @@
+---
+source: crates/relay-rules/tests/snapshots.rs
+assertion_line: 47
+expression: "resumen(\"RUST-31-RUTEO-IDENTIDAD.md\")"
+---
+id=RUST-31-RUTEO-IDENTIDAD clase=mejora depende=RUST-30-BUZON-OUTBOX
+archivos(16):
+- crates/relay-avisos/src/ruteo.rs
+- crates/relay-avisos/src/autorizacion.rs
+- crates/relay-avisos/src/identidad.rs
+- crates/relay-avisos/src/dueno.rs
+- crates/relay-avisos/tests/autorizacion.rs
+- scripts/messaging/authorization.py
+- scripts/messaging/identity.py
+- scripts/messaging/resuelto.py
+- scripts/messaging/routing.py
+- scripts/messaging/to_owner.py
+- scripts/messaging/in_progress.py
+- scripts/tests/integration/messaging/test_descartado_no_bloquea.py
+- scripts/tests/test_decision_asistente_cierra.py
+- scripts/tests/test_ruteo.py
+- scripts/tests/unit/messaging/test_aviso_obsoleto.py
+- scripts/tests/unit/messaging/test_avisos_sistema_sin_despertar.py
+es_bug=false

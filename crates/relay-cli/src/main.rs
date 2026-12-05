@@ -25,12 +25,16 @@ mod gate_cola_git;
 mod inbox;
 #[path = "cmd/log.rs"]
 mod log;
+#[path = "cmd/motor.rs"]
+mod motor;
 #[path = "cmd/notice.rs"]
 mod notice;
 #[path = "cmd/payload.rs"]
 mod payload;
 #[path = "cmd/request.rs"]
 mod request;
+#[path = "cmd/rules.rs"]
+mod rules;
 #[path = "cmd/verify.rs"]
 mod verify;
 
@@ -107,11 +111,41 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
+    // RUST-50: `motor` is the sleep-discounted deadline daemon (native);
+    // `tick` runs one pass, `instalar --seco` prints the single plist.
+    toplevel = toplevel.subcommand(
+        Command::new("motor")
+            .about("deadline daemon (native, RUST-50): [run] tick | instalar --seco")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // RUST-43: `rules` is native bridge mode only (no Python command).
+    toplevel = toplevel.subcommand(
+        Command::new("rules")
+            .about("process rules over gathered inputs (native, RUST-43): --payload-json")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
     // RUST-30: `inbox` ya tiene rama nativa; no se registra dos veces.
+    // RUST-50: igual para `motor`.
     for name in enrutador::COMANDOS
         .iter()
         .chain(enrutador::PROPIOS)
-        .filter(|&&name| name != "inbox")
+        .filter(|&&name| name != "inbox" && name != "motor")
     {
         toplevel = toplevel.subcommand(
             Command::new(*name)
@@ -220,6 +254,13 @@ fn main() {
                 std::process::exit(gate_cola::ejecutar(&args));
             }
         }
+        // RUST-43: `rules --payload-json` enables bridge mode (same signature).
+        "rules" => {
+            let args = remaining(&matches, subcommand);
+            if args.iter().any(|a| a == "--payload-json") {
+                std::process::exit(rules::ejecutar(&args));
+            }
+        }
         // RUST-12: `config show` is native; the rest of `config` stays in
         // Python until its ticket.
         "config" => {
@@ -232,6 +273,13 @@ fn main() {
         "avisos" => {
             let args = remaining(&matches, subcommand);
             std::process::exit(avisos::run(&args));
+        }
+        // RUST-50: `motor` is native (daemon, tick, install preview).
+        // The Python background keeps running until RUST-53A retires it;
+        // both daemons own disjoint data.
+        "motor" => {
+            let args = remaining(&matches, subcommand);
+            std::process::exit(motor::run(&args));
         }
         // RUST-30: `inbox send|leer|ack|check` es nativo y es el único escritor
         // de `inbox/*.md`. El modo `--payload-json` atiende a los puentes Python.

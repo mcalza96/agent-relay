@@ -1,0 +1,92 @@
+{
+ "fondo.iso_none": null,
+ "fondo.iso_roto": null,
+ "fondo.iso_z": 1796083200000,
+ "fondo.ruta_vigia": true,
+ "macos.duraciones": [
+  120,
+  600
+ ],
+ "macos.pares_n": 2,
+ "macos.vacio": [],
+ "plazo.adquirir_avisos": [],
+ "plazo.adquirir_fin": 1060.0,
+ "plazo.borrar_ok": true,
+ "plazo.dueno_muerto": [
+  true,
+  "plazo vencido"
+ ],
+ "plazo.dueno_muerto_no_mata": [
+  111
+ ],
+ "plazo.renovar": 1070.0,
+ "plazo.renovar_ajeno": null,
+ "plazo.sin_archivo": [
+  null,
+  null,
+  null
+ ],
+ "plazo.vencido_vivo": [
+  true,
+  "plazo vencido"
+ ],
+ "plazo.vencido_vivo_mata": [
+  111
+ ],
+ "plazo.vigente": [
+  false,
+  null
+ ],
+ "plazo.vigente_no_mata": [],
+ "reposo.despertar": 1000.0,
+ "reposo.intervalos": [
+  [
+   100.0,
+   160.0
+  ],
+  [
+   300.0,
+   330.0
+  ],
+  [
+   900.0,
+   1000.0
+  ]
+ ],
+ "reposo.intervalos_fuente_rota": [],
+ "reposo.intervalos_recorte": [
+  [
+   120.0,
+   160.0
+  ],
+  [
+   300.0,
+   320.0
+  ]
+ ],
+ "reposo.minutos": 13.5,
+ "reposo.minutos_sin_fuente": 10.0,
+ "reposo.pasada_muda_1": true,
+ "reposo.pasada_muda_2": false,
+ "reposo.pasada_muda_estado": {
+  "reposo": {
+   "visto": 330.0
+  }
+ },
+ "reposo.pasada_muda_sin_reposo": false,
+ "tick.cola": [
+  {
+   "sid": "s1"
+  },
+  {
+   "sid": "s2",
+   "x": 1
+  }
+ ],
+ "tick.json_grande": null,
+ "tick.json_ok": {
+  "a": 1
+ },
+ "tick.json_roto": null,
+ "tick.plazo_nombre": "lanzar.plazo"
+}

@@ -1,0 +1,50 @@
+---
+source: crates/relay-rules/tests/snapshots.rs
+assertion_line: 52
+expression: "resumen(\"RUST-IDIOMA.md\")"
+---
+id=RUST-IDIOMA clase=mejora depende=RUST-22-CORTE-ESCRITOR
+archivos(42):
+- Cargo.toml
+- crates/relay-*/Cargo.toml
+- crates/relay-cli/src/main.rs
+- crates/relay-cli/src/cmd/*.rs
+- scripts/core/rust_puente.py
+- scripts/tests/test_rust_idioma_presente.py
+- scripts/tests/unit/test_idioma_ingles.py
+- Cargo.lock
+- crates/relay-avisos/Cargo.toml
+- crates/relay-avisos/src/lib.rs
+- crates/relay-board/Cargo.toml
+- crates/relay-board/src/lib.rs
+- crates/relay-cli/Cargo.toml
+- crates/relay-cli/src/cmd/config.rs
+- crates/relay-cli/src/cmd/log.rs
+- crates/relay-cli/src/cmd/log_verificar.rs
+- crates/relay-cli/src/cmd/log_verify.rs
+- crates/relay-cli/src/cmd/pedido.rs
+- crates/relay-cli/src/cmd/pedido_plano.rs
+- crates/relay-cli/src/cmd/request.rs
+- crates/relay-cli/src/cmd/request_payload.rs
+- crates/relay-cli/tests/enrutador.rs
+- crates/relay-engine/Cargo.toml
+- crates/relay-engine/src/lib.rs
+- crates/relay-gate/Cargo.toml
+- crates/relay-harness/Cargo.toml
+- crates/relay-motor/Cargo.toml
+- crates/relay-motor/src/lib.rs
+- crates/relay-notify/Cargo.toml
+- crates/relay-notify/src/lib.rs
+- crates/relay-pedido/Cargo.toml
+- crates/relay-pedido/src/lib.rs
+- crates/relay-reglas/Cargo.toml
+- crates/relay-reglas/src/lib.rs
+- crates/relay-request/Cargo.toml
+- crates/relay-request/src/lib.rs
+- crates/relay-rules/Cargo.toml
+- crates/relay-rules/src/lib.rs
+- crates/relay-tablero/Cargo.toml
+- crates/relay-tablero/src/lib.rs
+- scripts/tests/integration/cli/test_cli_baseline.py
+- .agent-relay/proyecto.toml
+es_bug=false
