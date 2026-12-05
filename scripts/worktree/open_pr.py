@@ -3,11 +3,7 @@
 Empuja la rama, reutiliza la PR abierta si ya existe y, si no, la crea. No firma,
 no mergea y no cambia la base: solo deja la PR lista para que el motor la
 registre por pedido o, si el ticket declaró línea, con `via_linea=True`.
-
-Puente fino (RUST-62): las decisiones puras (`rama_de_pr`, `reusar_rama`,
-`ticket_de`, `otras_del_ticket`, `exigir_unica`) viven en `relay request
-register-pr`; el `git`/`gh` se recoge aquí. `asegurar` empuja y crea, así que
-sigue en Python.
+RUST-62: the pure decisions live in `relay request register-pr`; git/gh stay here.
 """
 from __future__ import annotations
 
@@ -22,16 +18,14 @@ from worktree import lines as lineas; from worktree import state as nucleo; from
 _NUMERO = re.compile(r"/pull/(\d+)\s*$")
 
 
-def _decidir(op: str, payload: dict):
-    """Una decisión del binario; el rechazo llega como `ValueError` literal."""
+def _decidir(op: str, payload: dict):  # a binary decision; its rejection is a ValueError
     salida = rust_puente.llamar("request register-pr", {"op": op, **payload})
     if isinstance(salida, dict) and salida.get("error"):
         raise ValueError(salida["error"])
     return salida
 
 
-def _recibo_lite(datos: dict) -> dict:
-    """Vista mínima del recibo para el binario (RUST-62, sin reloj ni red)."""
+def _recibo_lite(datos: dict) -> dict:  # the receipt fields the binary reads
     return {"id": datos.get("id"), "ticket": datos.get("ticket"), "rama": datos.get("branch"),
             "estado": datos.get("status"), "pr": datos.get("pr"),
             "pr_rama": datos.get("pr_branch") or datos.get("pr_abierta_rama"),
@@ -109,8 +103,7 @@ def otras_del_ticket(root: str, request_id: str, sha: str, pulls: list[dict]):
 
     Un pedido lanzado sin recibo cuenta como vivo (estado None); un recibo que
     no se puede leer se marca `_ILEGIBLE`. La lista de `pulls` ya viene de
-    `_de_la_rama`: aquí no se vuelve a consultar GitHub. La decisión vive en
-    el binario; aquí solo se recoge.
+    `_de_la_rama`: aquí no se vuelve a consultar GitHub.
     """
     import messaging.mailbox as inbox  # como en entrega._superseder_entregas_anteriores
     lanzamientos = [e for e in inbox.launch_records(root) if e.get("id")]
@@ -137,12 +130,7 @@ def otras_del_ticket(root: str, request_id: str, sha: str, pulls: list[dict]):
 
 def exigir_unica(root: str, request_id: str, sha: str, pulls: list[dict],
                  *, propia: int | None = None) -> None:
-    """Retira la PR del intento vencido; con pedido vivo o duda, rechaza sin crear.
-
-    La decisión vive en el binario (primero decide todo, después cierra: con
-    dos ajenas y un rechazo, la primera ya no queda cerrada a medias como
-    antes; el próximo registro la cierra igual). El `gh close` sigue aquí.
-    """
+    """Retira la PR del intento vencido; con pedido vivo o duda, rechaza sin crear (decide todo antes de cerrar)."""
     import messaging.mailbox as inbox  # mismo lector que `otras_del_ticket`, sin `_entry` ni red
     lanz = {e.get("id"): e for e in inbox.launch_records(root) if e.get("id")}
     propios = next((d for pid, d, _ in nucleo.recibos(root) if pid == request_id), {})
@@ -190,7 +178,6 @@ def reusar_rama(root: str, entry: dict) -> dict:
 
     Primitiva común: la llama el lanzador antes de `prepare` y `asegurar` antes
     de empujar, así pedido y PR apuntan a la misma rama sin parchear al PM.
-    La decisión vive en el binario; aquí solo se recoge y se aplica.
     """
     salida = _decidir("reusar_rama", {
         "retry": bool(entry.get("retry")), "linea": entry.get("linea"),

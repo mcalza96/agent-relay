@@ -211,11 +211,7 @@ def _pendientes(root: str, linea: str) -> list[str]:
 
 
 def motivo_espera(root: str, entry: dict, data: dict) -> tuple[str, bool] | None:
-    """Por qué no se registra hoy; el bool dice si necesita decisión del PM.
-
-    Puente fino (RUST-62): la decisión vive en `relay request register-pr`;
-    aquí solo se recoge lo que el binario no puede leer (línea, pendientes).
-    """
+    """Por qué no se registra hoy (decide `relay request register-pr`); el bool: decisión del PM."""
     from core import rust_puente
     linea = entry.get("linea")
     pendientes = [pid for pid in _pendientes(root, linea) if pid != data["id"]] if linea else []
