@@ -103,6 +103,26 @@ class PuenteDobleTest(unittest.TestCase):
         estados = {m.id: m.unread for m in inbox.messages(root, "PM-test")}
         self.assertEqual(estados, {"M-1": False, "M-2": True})
 
+    def test_motor_por_el_doble_sin_binario_real(self):
+        # RUST-50 (PUENTE-DOBLE-MOTOR): los puentes del motor
+        # (`core.reposo`, `core.consumer`, `launcher.deadline_tick`,
+        # `core.turn`, `messaging.reposo_macos`,
+        # `core.sweep_primitives`) deciden en `relay motor`. En unitarios
+        # el doble proyecta las mismas respuestas puras sin procesos.
+        falso = Path("/no/existe/relay-falso")
+        with mock.patch.object(rust_puente, "_binario", return_value=falso):
+            self.assertEqual(rust_puente.llamar("motor", {
+                "op": "reloj.minutos", "desde": 0.0, "hasta": 3600.0,
+                "pares": []})["minutos"], 60.0)
+            self.assertEqual(rust_puente.llamar("motor", {
+                "op": "plazo.renovar", "arriendo": {"pid": 7, "fin": 110.0},
+                "yo": 7, "fin": 110.0, "ahora": 105.0,
+                "plazo_s": 10.0})["nuevo"], 115.0)
+            self.assertEqual(rust_puente.llamar("motor", {
+                "op": "argv.relay", "ruta": "/r/relay.py", "modulo": "inbox",
+                "args": ["send"]})["argv"],
+                ["python3", "/r/relay.py", "inbox", "send"])
+
 
 if __name__ == "__main__":
     unittest.main()

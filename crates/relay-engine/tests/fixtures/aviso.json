@@ -1,0 +1,32 @@
+{
+ "corto": "PR #42 aaaaaaaaaaaa T1--x PM PM-uno gate rojo 100/3/1 firma PM-uno alc ver reporte /r/rep.txt https://github.com/org/repo/pull/42 tok",
+ "filas": [
+  {
+   "junit": {
+    "errores": 0,
+    "fallidos": 0,
+    "tests": 10
+   },
+   "pr": 7,
+   "proyecto": "otro",
+   "resultado": "ok",
+   "sha": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "pr": 42,
+   "proyecto": "proj",
+   "resultado": "rojo",
+   "tests": {
+    "errores": 1,
+    "fallidos": 3,
+    "tests": 100
+   }
+  }
+ ],
+ "largo": "PR #42 aaaaaaaaaaaa T1--x PM PM-uno gate rojo 100/3/1 firma PM-uno+PM-dos candados-ok firma ya alcance-largo ver reporte /r/reporte-con-nombre-muy-largo-para-forzar-recorte.txt https://github.com/org/repo/pull/42 decisiones: cambia el alcance del pedido sin pasar por el ticket atrasada 3 dias tok",
+ "mirar": "PR listo para revisi\u00f3n: PR #42 aaaaaaaaaaaa T1--x PM PM-uno gate rojo 100/3/1 firma PM-uno alc ver reporte /r/rep.txt https://github.com/org/repo/pull/42 Decisiones fuera del ticket: fuera de ticket Qu\u00e9 mirar con sesi\u00f3n: la decision X tok",
+ "recorte": "PR #42 aaaaaaaaaaaa T1--x PM PM-uno gate rojo 100/3/1 firma PM-uno+PM-dos+PM-tres candados-ok firma ya ver reporte reporte-con-nombre-muy-largo-para-forzar-recorte.txt https://github.com/org/repo/pull/42 atrasada 12 dias tok",
+ "sin_fila": "PR #9 bbbbbbbbbbbb T1--x PM PM-uno gate sin fila firma PM-uno alc ver reporte /r/rep.txt https://github.com/org/repo/pull/9 tok",
+ "tope": 300
+}

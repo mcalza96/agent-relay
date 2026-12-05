@@ -22,7 +22,8 @@ import re
 import unicodedata
 
 
-SUBCOMANDOS = frozenset({"request transition", "request show", "inbox send", "inbox ack", "notice", "gate_cola", "rules"})
+SUBCOMANDOS = frozenset({"request transition", "request show", "inbox send", "inbox ack", "notice", "gate_cola",
+                         "motor", "rules"})
 
 
 def proyectar(subcomando: str, carga: dict, binario) -> dict:
@@ -38,6 +39,8 @@ def proyectar(subcomando: str, carga: dict, binario) -> dict:
         return _notice(carga)
     if binario is None:
         raise RuntimeError("sin binario relay: corre `cargo build --release` (RUST-00)")
+    if subcomando == "motor":
+        return _motor(carga)
     if subcomando == "inbox send":
         return _inbox_send(carga)
     if subcomando == "inbox ack":
@@ -704,6 +707,373 @@ def _referencia_de_carga(referencia):
     if referencia.get("ticket"):
         return {"ticket": referencia["ticket"]}
     return None
+
+
+# RUST-50 (PUENTE-DOBLE-MOTOR): projection of the `relay motor` bridge ops
+# with live Python callers (`core.reposo`, `core.consumer`,
+# `launcher.deadline_tick`, `core.turn`, `messaging.reposo_macos`,
+# `core.sweep_primitives`). Every op is pure over the payload (window
+# clipping, lease decisions, log parsing, notice line shape); effects stay
+# in the Python callers. Mirrors `crates/relay-engine/src/puente.rs` op by
+# op, so a unitario asserts the same answers the binary gives, without
+# spawning it (protocolo-tests). Anything the double does not know fails
+# closed like the binary (`op desconocida`).
+_VENTANA_CACHE_S = 48.0 * 3600.0
+
+
+def _pares(payload):
+    """`[[ini, fin], …]` of the payload; shapeless pairs are dropped."""
+    fuera = []
+    for par in payload.get("pares") or ():
+        try:
+            ini, fin = float(par[0]), float(par[1])
+        except (IndexError, TypeError, ValueError):
+            continue
+        fuera.append((ini, fin))
+    return fuera
+
+
+def _recortar(pares, desde, hasta):
+    """Sleep clipped to the window; `[]` with no data."""
+    return [(max(ini, desde), min(fin, hasta)) for ini, fin in pares
+            if fin > ini and fin > desde and ini < hasta]
+
+
+def _numero(valor):
+    """JSON `u64` or 0; bools are never counts."""
+    return valor if isinstance(valor, int) and not isinstance(valor, bool) and valor >= 0 else 0
+
+
+def _texto(valor):
+    return valor if isinstance(valor, str) else ""
+
+
+def _epoch(fecha: str, hora: str, zona: str):
+    """`YYYY-MM-DD HH:MM:SS ±ZZZZ` to epoch seconds; None on bad shape."""
+    import datetime as _dt
+    try:
+        if len(fecha) != 10 or len(hora) != 8 or len(zona) != 5:
+            return None
+        if fecha[4] != "-" or zona[0] not in ("+", "-"):
+            return None
+        base = _dt.datetime(int(fecha[0:4]), int(fecha[5:7]), int(fecha[8:10]),
+                            int(hora[0:2]), int(hora[3:5]), int(hora[6:8]),
+                            tzinfo=_dt.timezone.utc).timestamp()
+        signo = 1 if zona[0] == "+" else -1
+        return base - signo * (int(zona[1:3]) * 3600 + int(zona[3:5]) * 60)
+    except (ValueError, OverflowError):
+        return None
+
+
+def _pelar(token: str) -> str:
+    """Trim non-alphanumeric ends, like the binary's `trim_matches`."""
+    i, j = 0, len(token)
+    while i < j and not token[i].isalnum():
+        i += 1
+    while j > i and not token[j - 1].isalnum():
+        j -= 1
+    return token[i:j]
+
+
+def _duracion(resto: str):
+    """Trailing `N secs` of a Sleep line; None without it."""
+    previo = None
+    for token in resto.split():
+        if _pelar(token) == "secs" and previo is not None:
+            i, j = 0, len(previo)
+            _digito = lambda c: c.isascii() and c.isdigit()
+            while i < j and not _digito(previo[i]):
+                i += 1
+            while j > i and not _digito(previo[j - 1]):
+                j -= 1
+            crudo = previo[i:j]
+            if crudo and all(c.isascii() and c.isdigit() for c in crudo):
+                return float(crudo)
+            return None
+        previo = token
+    return None
+
+
+def _parse_log(texto: str):
+    """Epoch pairs of a fixed `pmset -g log` text (same rules as the binary)."""
+    pares, abierto = [], None
+    for linea in (texto or "").split("\n"):
+        partes = linea.split(" ", 3)
+        if len(partes) != 4:
+            continue
+        fecha, hora, zona, cola = partes
+        if len(fecha) != 10 or len(hora) != 8 or len(zona) != 5:
+            continue
+        evento = cola.split(" ", 1)
+        if len(evento) != 2:
+            continue
+        nombre, resto = evento
+        if nombre not in ("Sleep", "Wake", "DarkWake"):
+            continue
+        if len(fecha) < 5 or fecha[4] != "-":
+            continue
+        momento = _epoch(fecha, hora, zona)
+        if momento is None:
+            continue
+        if nombre == "Sleep":
+            secs = _duracion(resto)
+            if secs is not None:
+                if abierto is not None and momento > abierto:
+                    pares.append([abierto, momento])
+                fin = momento + secs
+                if fin > momento:
+                    pares.append([momento, fin])
+                abierto = None
+            elif abierto is None:
+                abierto = momento
+        elif abierto is not None:
+            if momento > abierto:
+                pares.append([abierto, momento])
+            abierto = None
+    return pares
+
+
+def _resumen_gate(payload, entrada, datos):
+    """`gate <resultado> <corridos>/<fallidos>/<errores>` of the head row."""
+    filas = payload.get("filas") or []
+    if not isinstance(filas, list):
+        filas = []
+    proyecto = _texto(entrada.get("project"))
+    nombre = proyecto.rsplit("/", 1)[-1]
+    pr, head = _numero(datos.get("pr")), _texto(datos.get("pr_head"))
+    fila = None
+    for candidata in reversed(filas):
+        if not isinstance(candidata, dict):
+            continue
+        sha = candidata.get("sha")
+        hv = sha if isinstance(sha, str) else candidata.get("head")
+        hv = hv if isinstance(hv, str) else None
+        pruebas = candidata.get("junit")
+        if pruebas is None:
+            pruebas = candidata.get("tests")
+        if (candidata.get("proyecto") == nombre and candidata.get("pr") == pr
+                and hv == head and isinstance(pruebas, dict)):
+            fila = candidata
+            break
+    if fila is None:
+        return "gate sin fila"
+    pruebas = fila.get("junit")
+    if pruebas is None:
+        pruebas = fila.get("tests")
+    if isinstance(pruebas, dict):
+        primero = pruebas.get("tests")
+        if primero is None:
+            primero = pruebas.get("corridos")
+        return (f"gate {_texto(fila.get('resultado'))} "
+                f"{_numero(primero)}/{_numero(pruebas.get('fallidos'))}"
+                f"/{_numero(pruebas.get('errores'))}")
+    return f"gate {_texto(fila.get('resultado'))} 0/0/0"
+
+
+def _linea_aviso(payload):
+    """One-line notice body; same truncation ladder as the binary."""
+    import os as _os
+    TOPE = 300
+    margen = payload.get("margen") or 0
+    tope = TOPE - (margen if isinstance(margen, int) and not isinstance(margen, bool) else 0)
+    entrada = payload.get("entrada")
+    entrada = entrada if isinstance(entrada, dict) else {}
+    datos = payload.get("datos")
+    datos = datos if isinstance(datos, dict) else {}
+    firmas = [f for f in (payload.get("firmas") or []) if isinstance(f, str)]
+    pr = _numero(datos.get("pr"))
+    url = f"https://github.com/{_texto(datos.get('pr_repo'))}/pull/{pr}"
+    cabeza = _texto(datos.get("pr_head"))
+    cabeza12, cabeza7 = cabeza[:12], cabeza[:7]
+    billete = _texto(entrada.get("ticket")) or (_texto(entrada.get("id")).split("--")[0])
+    pm = _texto(entrada.get("pm")) or "?"
+    partes = [f"PR #{pr}", cabeza12, billete, f"PM {pm}",
+              _resumen_gate(payload, entrada, datos),
+              f"firma {'+'.join(firmas)}"]
+    candados = _texto(payload.get("candados"))
+    if candados:
+        partes.append(candados)
+    alcance = _texto(payload.get("alcance"))
+    # El puente real serializa la carga a JSON antes de enviarla (`_serializable`):
+    # las rutas llegan como texto. El doble recibe la carga cruda, así que una
+    # `Path` se lee igual aquí, en un solo punto.
+    reporte = payload.get("reporte")
+    reporte = _os.fspath(reporte) if isinstance(reporte, _os.PathLike) else reporte
+    reporte = reporte if isinstance(reporte, str) else ""
+    corto = _os.path.basename(reporte) or ("?" if not reporte else reporte)
+    largo = reporte or "?"
+    mirar = _texto(payload.get("mirar"))
+    decisiones = payload.get("decisiones")
+    decisiones = decisiones if isinstance(decisiones, str) else None
+    atrasada = payload.get("atrasada")
+    atrasada = atrasada if isinstance(atrasada, str) else None
+    testigo = _texto(payload.get("token"))
+    partes.append(alcance)
+    partes.append(f"ver reporte {largo}")
+    partes.append(url)
+    if decisiones is not None:
+        partes.append(f"{'Decisiones fuera del ticket' if mirar else 'decisiones'}: {decisiones}")
+    if atrasada:
+        partes.append(atrasada)
+    if mirar:
+        partes.insert(0, "PR listo para revisión:")
+        partes.append(f"Qué mirar con sesión: {mirar}")
+        raiz = payload.get("root")
+        raiz = _os.fspath(raiz) if isinstance(raiz, _os.PathLike) else raiz
+        raiz = raiz if isinstance(raiz, str) else ""
+        if raiz:
+            partes.append(f"Preview: python3 {_texto(payload.get('barrido'))} preview {raiz} --pr {pr}")
+        partes.append(testigo)
+        return " ".join(partes)
+    partes.append(testigo)
+    cuerpo = " ".join(partes)
+    if len(cuerpo) > tope:
+        cuerpo = cuerpo.replace(f" {alcance}", "", 1)
+    if len(cuerpo) > tope:
+        cuerpo = cuerpo.replace(largo, corto, 1)
+    if len(cuerpo) > tope and decisiones is not None:
+        cuerpo = cuerpo.replace(f" decisiones: {decisiones}", "", 1)
+    if len(cuerpo) > tope:
+        cuerpo = cuerpo.replace(cabeza12, cabeza7, 1)
+    if len(cuerpo) > tope:
+        if candados:
+            cola = f"{candados} {url} {testigo}"
+            if len(cola) > tope:
+                cola = f"{candados} {testigo}"
+            cabecera = cuerpo.split(f" {candados} ", 1)[0]
+            cuerpo = cabecera[:max(0, tope - len(cola) - 1)].rstrip() + " " + cola
+        else:
+            cola = f"{url} {testigo}"
+            cuerpo = cuerpo[:max(0, tope - len(cola) - 1)].rstrip() + " " + cola
+    return cuerpo[:tope]
+
+
+def _cola(texto, tope):
+    """Last log entries, reading at most the tail of `tope` bytes."""
+    import json as _json
+    crudo = (texto or "").encode("utf-8")
+    if len(crudo) > tope:
+        corte = len(crudo) - tope
+        pos = crudo.find(b"\n", corte)
+        crudo = crudo[pos + 1:] if pos >= 0 else b""
+    filas = []
+    for linea in crudo.decode("utf-8", "replace").split("\n"):
+        linea = linea.strip()
+        if not linea or len(linea.encode("utf-8")) > tope:
+            continue
+        try:
+            valor = _json.loads(linea)
+        except ValueError:
+            continue
+        if isinstance(valor, dict):
+            filas.append(valor)
+    return filas
+
+
+def _arriendo_de(carga):
+    """Lease of the payload; None on missing or shapeless content."""
+    mapa = carga.get("arriendo")
+    if not isinstance(mapa, dict):
+        return None
+    pid, fin = mapa.get("pid"), mapa.get("fin")
+    if not isinstance(pid, int) or isinstance(pid, bool):
+        return None
+    if not isinstance(fin, (int, float)) or isinstance(fin, bool):
+        return None
+    return {"pid": pid, "fin": float(fin)}
+
+
+def _motor(carga: dict) -> dict:
+    """Pure projection of the `relay motor` ops (same answers as the binary)."""
+    import json as _json
+    op = (carga or {}).get("op", "")
+    flotar = lambda v: float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0
+    if op == "reloj.minutos":
+        desde, hasta = flotar(carga.get("desde")), flotar(carga.get("hasta"))
+        dormido = sum(fin - ini for ini, fin in _recortar(_pares(carga), desde, hasta))
+        return {"minutos": max(0.0, (hasta - desde - dormido) / 60.0)}
+    if op == "reloj.intervalos":
+        desde, hasta = flotar(carga.get("desde")), flotar(carga.get("hasta"))
+        return {"pares": [list(par) for par in _recortar(_pares(carga), desde, hasta)]}
+    if op == "reloj.despertar":
+        desde, hasta = flotar(carga.get("desde")), flotar(carga.get("hasta"))
+        fines = [fin for _, fin in _recortar(_pares(carga), desde, hasta)]
+        return {"despertar": max(fines) if fines else None}
+    if op == "plazo.decidir":
+        arriendo = _arriendo_de(carga)
+        if arriendo is None:
+            return {"decision": "sin", "causa": None}
+        ahora, vivo = flotar(carga.get("ahora")), bool(carga.get("vivo"))
+        vencido = ahora >= arriendo["fin"]
+        if not vencido and vivo:
+            return {"decision": "vigente", "causa": None}
+        return {"decision": "relevo",
+                "causa": "plazo vencido" if vencido else "dueño muerto"}
+    if op == "plazo.adquirir":
+        decision = _motor({"op": "plazo.decidir", "arriendo": carga.get("arriendo"),
+                           "ahora": carga.get("ahora"), "vivo": carga.get("vivo")})
+        if decision["decision"] == "vigente":
+            return {"fin": None}
+        return {"fin": flotar(carga.get("ahora")) + flotar(carga.get("plazo_s"))}
+    if op == "plazo.renovar":
+        actual = _arriendo_de(carga)
+        yo = carga.get("yo")
+        yo = yo if isinstance(yo, int) and not isinstance(yo, bool) else 0
+        if actual is None or actual["pid"] != yo or actual["fin"] != flotar(carga.get("fin")):
+            return {"nuevo": None}
+        return {"nuevo": flotar(carga.get("ahora")) + flotar(carga.get("plazo_s"))}
+    if op == "reposo.parse":
+        texto = carga.get("texto")
+        return {"pares": _parse_log(texto if isinstance(texto, str) else "")}
+    if op == "reposo.seleccionar":
+        ahora = flotar(carga.get("ahora"))
+        pares = _pares(carga)
+        guardado = carga.get("guardado")
+        actual = carga.get("waketime")
+        actual = actual if isinstance(actual, str) else None
+        if actual is not None and isinstance(guardado, dict):
+            intervalos = guardado.get("intervalos")
+            if isinstance(guardado.get("waketime"), str) and isinstance(intervalos, list):
+                limpios = []
+                for par in intervalos:
+                    try:
+                        limpios.append([float(par[0]), float(par[1])])
+                    except (IndexError, TypeError, ValueError):
+                        continue
+                if guardado["waketime"] == actual:
+                    return {"pares": limpios, "refrescar": False}
+        recientes = _recortar([(float(a), float(b)) for a, b in pares],
+                              ahora - _VENTANA_CACHE_S, ahora)
+        return {"pares": [list(par) for par in recientes], "refrescar": True}
+    if op == "json.acotado":
+        texto = carga.get("texto")
+        texto = texto if isinstance(texto, str) else ""
+        tope = carga.get("tope")
+        tope = tope if isinstance(tope, int) and not isinstance(tope, bool) else 0
+        if len(texto.encode("utf-8")) > tope:
+            return {"valor": None}
+        try:
+            return {"valor": _json.loads(texto)}
+        except ValueError:
+            return {"valor": None}
+    if op == "json.cola":
+        texto = carga.get("texto")
+        tope = carga.get("tope")
+        tope = tope if isinstance(tope, int) and not isinstance(tope, bool) else 0
+        return {"filas": _cola(texto if isinstance(texto, str) else "", tope)}
+    if op == "aviso.linea":
+        return {"texto": _linea_aviso(carga)}
+    if op == "argv.relay":
+        if bool(carga.get("negado")):
+            return {"argv": None}
+        ruta, modulo = carga.get("ruta"), carga.get("modulo")
+        import os as _os
+        ruta = _os.fspath(ruta) if isinstance(ruta, _os.PathLike) else ruta
+        if not isinstance(ruta, str) or not isinstance(modulo, str):
+            return {"argv": None}
+        args = [a for a in (carga.get("args") or []) if isinstance(a, str)]
+        return {"argv": ["python3", ruta, modulo] + args}
+    raise RuntimeError(f"motor: op desconocida ({op})")
 
 
 # RUST-43 (PUENTE-DOBLE-RULES): projection of the `relay rules` ops the live
