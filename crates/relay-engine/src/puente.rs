@@ -133,9 +133,13 @@ pub fn atender(payload: &Value) -> Result<Value, String> {
         }
         "aviso.linea" => Ok(json!({"texto": linea_aviso(payload)})),
         "argv.relay" => Ok(json!({"argv": argv_relay(payload)})),
+        op if op.starts_with("plan.") || op.starts_with("cola.") => {
+            crate::puente_plan::atender_plan(op, payload)
+        }
         _ => crate::supervisor::ops(op, payload),
     }
 }
+
 
 /// Parses JSON only when it fits the cap; `None` without parsing.
 fn acotado(texto: &str, tope: usize) -> Option<Value> {

@@ -26,6 +26,10 @@ from unit.observe.test_panel import AHORA  # noqa: E402
 PLANO = estilo.Modo(color=False, unicode=True)
 
 
+from tests.integracion import integracion
+import worktree_fixture  # noqa: E402  # RUST-52: `pulse` llega al binario vía lanzables
+
+
 class RegistroVacio:
     def lista(self, casa):
         return []
@@ -85,6 +89,8 @@ class PuertoFalso:
         return {"estado": self.estados[sid]}
 
 
+@integracion
+@worktree_fixture.lento("binario `relay lanzables` real vía `pulse`")
 class PoPmsTest(unittest.TestCase):
     def test_1_columna_po_pms_por_proyecto(self):
         a = sesiones(activos=3, registrados=5, alerta=False)

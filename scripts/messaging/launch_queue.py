@@ -9,6 +9,7 @@ import re
 import subprocess
 
 import core.projects as proyectos
+from core import rust_puente
 from core.paths import queue_dir  # COLA-RUTA-EN-CORE
 from core.records import (FINAL, LANZAR_DIR, launch_records,
                           line as leer_linea, recibos as leer_recibos)  # CORTE-CAPAS-MAILBOX
@@ -133,19 +134,21 @@ def status_recibo(root: str, pedido_id: str) -> str | None:
 
 def pedido_abierto(root: str, ticket: str, *, retry: bool = False,
                    registros: list[dict] | None = None) -> str | None:
-    """Id del primer pedido abierto de `ticket` (chokepoint); lo decide el motor.
+    """Id del primer pedido abierto de `ticket` (puente a `relay lanzables`).
 
-    La cola sigue siendo del writer de `inbox`; el estado de cada candidato lo
-    deriva `messaging.store`, igual que los otros lectores. `--retry` ignora un recibo
-    no final y un `.json.blocked` (el predecesor ya se quitó), pero un `.json` o
-    `.json.claim` vivo sigue frenando. `registros` es la lectura ya hecha del log.
+    Lo decide el binario (`cola.pedido_abierto`, puro sobre entradas con el
+    estado ya resuelto); aquí solo se juntan esas entradas, se llama y se
+    deserializa la salida (patrón `messaging/mailbox.py::_notice`). `--retry`
+    pre-filtra los `.json.blocked`, pero un `.json` o `.json.claim` vivo sigue
+    frenando. `registros` es la lectura ya hecha del log.
     """
-    from messaging import store as motor  # perezoso: el puente no importa inbox al cargar
+    from messaging import store as motor  # perezoso: el estado lo deriva el motor
     qdir = queue_dir(root)
-    # RETRY-BLOQUEADO: el sufijo se filtra antes de derivar; el motor no necesita
-    # una rama nueva en `estado`/`abierto` para distinguir por qué se reintentó.
+    # RETRY-BLOQUEADO: el sufijo se filtra antes de decidir; el binario no
+    # necesita una rama nueva para distinguir por qué se reintentó.
     patrones = ("*.json", "*.json.claim") if retry else (
         "*.json", "*.json.claim", "*.json.blocked")
+    cola = []
     for patron in patrones:
         for p in sorted(glob.glob(os.path.join(qdir, patron))):
             try:
@@ -154,16 +157,19 @@ def pedido_abierto(root: str, ticket: str, *, retry: bool = False,
             except (OSError, ValueError):
                 continue
             if datos.get("ticket") == ticket:
-                pid = datos.get("id") or os.path.basename(p).split(".json")[0]
-                if motor.abierto(motor.estado_recibo(root, datos), retry=retry):
-                    return pid
-    for e in registros if registros is not None else core_records.launch_records(root):
-        if e.get("ticket") != ticket:
-            continue
-        pid = e.get("id")
-        if motor.abierto(motor.estado_recibo(root, e), retry=retry):
-            return pid
-    return None
+                cola.append({"id": datos.get("id") or os.path.basename(p).split(".json")[0],
+                             "ticket": ticket,
+                             "estado": motor.estado_recibo(root, datos)})
+    resueltos = [{"id": e.get("id"), "ticket": ticket,
+                  "estado": motor.estado_recibo(root, e)}
+                 for e in (registros if registros is not None
+                           else core_records.launch_records(root))
+                 if e.get("ticket") == ticket]
+    return rust_puente.llamar(
+        "lanzables",
+        {"op": "cola.pedido_abierto", "cola": cola, "registros": resueltos,
+         "ticket": ticket, "retry": bool(retry)},
+    ).get("id")
 
 
 def _bloqueados_de(root: str, ticket: str) -> list[str]:

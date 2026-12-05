@@ -34,6 +34,8 @@ import core.records as registros    # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 import core.thresholds as umbrales     # noqa: E402
 from unit.observe.test_panel import AbridorContado  # noqa: E402
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402  # RUST-52: launchable readers go to the binary
 
 AHORA = datetime.datetime(2026, 11, 27, 16, 0, 0,
                           tzinfo=datetime.timezone(datetime.timedelta(hours=-3)))
@@ -118,6 +120,8 @@ class RegistroTest(unittest.TestCase):
         self.assertEqual(hallados, [])
 
 
+@integracion
+@lento("real `relay lanzables` binary: launchable readers have no unit double")
 class TablaTest(Base):
     """Candados 2, 3 y 4: atraso, sin corridas y sin lecturas nuevas."""
 
@@ -163,6 +167,8 @@ class TablaTest(Base):
         self.sin_tabla()
 
 
+@integracion
+@lento("real `relay lanzables` binary: launchable readers have no unit double")
 class TopeTest(Base):
     """Candado 5: CPU relativa y duplicación del intervalo siguiente."""
 

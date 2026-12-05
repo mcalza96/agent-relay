@@ -1,0 +1,384 @@
+//! Launch queue, log records and delivery receipts with their states.
+
+#![forbid(unsafe_code)]
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use crate::cola_lanzar::EntradaCola;
+
+use super::tickets::es_sin_entrega;
+
+/// Raw queue entries: `*.json`, `*.json.claim`, `*.json.blocked`, `*.json.discarded`.
+pub fn leer_cola(root: &Path) -> Vec<(String, PathBuf, serde_json::Value)> {
+    let mut out = Vec::new();
+    let dir = root.join(".lanzar");
+    let entradas = match std::fs::read_dir(&dir) {
+        Ok(rd) => rd,
+        Err(_) => return out,
+    };
+    for entrada in entradas.filter_map(|e| e.ok()) {
+        let nombre = entrada.file_name().to_string_lossy().into_owned();
+        if !nombre.ends_with(".json")
+            && !nombre.ends_with(".json.claim")
+            && !nombre.ends_with(".json.blocked")
+            && !nombre.ends_with(".json.discarded")
+        {
+            continue;
+        }
+        let datos: serde_json::Value = match std::fs::read_to_string(entrada.path())
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+        {
+            Some(serde_json::Value::Object(_)) => {
+                serde_json::from_str(&std::fs::read_to_string(entrada.path()).unwrap_or_default())
+                    .unwrap_or(serde_json::Value::Null)
+            }
+            _ => continue,
+        };
+        if !matches!(datos, serde_json::Value::Object(_)) {
+            continue;
+        }
+        out.push((nombre, entrada.path(), datos));
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// Launch log records (`inbox/.lanzar/log`, one JSON per line).
+pub fn leer_registro(root: &Path) -> Vec<serde_json::Value> {
+    let mut out = Vec::new();
+    let texto = match std::fs::read_to_string(root.join(".lanzar").join("log")) {
+        Ok(t) => t,
+        Err(_) => return out,
+    };
+    for linea in texto.lines() {
+        if linea.trim().is_empty() {
+            continue;
+        }
+        if let Ok(serde_json::Value::Object(_)) = serde_json::from_str::<serde_json::Value>(linea) {
+            out.push(serde_json::from_str(linea).unwrap_or(serde_json::Value::Null));
+        }
+    }
+    out
+}
+
+/// Receipts by id: live `*.delivery` plus `archivo/**`.
+pub fn leer_recibos(root: &Path) -> BTreeMap<String, serde_json::Value> {
+    let mut out = BTreeMap::new();
+    for (id, _, datos) in recibos_con_ruta(root) {
+        out.insert(id, datos);
+    }
+    out
+}
+
+/// Receipts with their file: `(id, path, data)`, sorted by path.
+///
+/// Same walk as [`leer_recibos`] (`_rutas_recibos` in `store.py`); the id
+/// falls back to the file stem when the receipt carries none.
+pub(crate) fn recibos_con_ruta(root: &Path) -> Vec<(String, PathBuf, serde_json::Value)> {
+    let mut out = Vec::new();
+    for ruta in rutas_recibos(root) {
+        let datos: serde_json::Value = match std::fs::read_to_string(&ruta)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+        {
+            Some(v) => v,
+            None => continue,
+        };
+        let id = datos
+            .get("id")
+            .and_then(|v| v.as_str())
+            .map_or_else(
+                || {
+                    ruta.file_stem()
+                        .map_or(String::new(), |n| n.to_string_lossy().into_owned())
+                },
+                str::to_string,
+            );
+        out.push((id, ruta, datos));
+    }
+    out
+}
+
+/// Live `*.delivery` plus `archivo/**`, sorted and deduplicated.
+fn rutas_recibos(root: &Path) -> Vec<PathBuf> {
+    let dir = root.join(".lanzar");
+    let mut rutas = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        for e in rd.filter_map(|e| e.ok()) {
+            if e.file_name().to_string_lossy().ends_with(".delivery") {
+                rutas.push(e.path());
+            }
+        }
+    }
+    let mut pila = vec![dir.join("archivo")];
+    while let Some(d) = pila.pop() {
+        if let Ok(rd) = std::fs::read_dir(&d) {
+            for e in rd.filter_map(|e| e.ok()) {
+                let p = e.path();
+                if p.is_dir() {
+                    pila.push(p);
+                } else if p.extension().is_some_and(|x| x == "delivery") {
+                    rutas.push(p);
+                }
+            }
+        }
+    }
+    rutas.sort();
+    rutas.dedup();
+    rutas
+}
+
+pub(crate) fn recibos_por_ticket(
+    recibos: &BTreeMap<String, serde_json::Value>,
+) -> BTreeMap<String, &serde_json::Value> {
+    let mut por_ticket = BTreeMap::new();
+    for (id, datos) in recibos {
+        if let Some(ticket) = datos.get("ticket").and_then(|v| v.as_str()) {
+            por_ticket.entry(ticket.to_string()).or_insert_with(|| {
+                let _ = id;
+                datos
+            });
+        }
+    }
+    por_ticket
+}
+
+/// File-visible motor state of a queue entry (Python's no-port path, exact).
+fn estado_de_entrada(
+    nombre: &str,
+    datos: &serde_json::Value,
+    recibos: &BTreeMap<String, serde_json::Value>,
+    ids_log: &BTreeSet<String>,
+    procesados: &BTreeSet<String>,
+) -> String {
+    let pid = datos
+        .get("id")
+        .and_then(|v| v.as_str())
+        .map_or_else(
+            || nombre.split(".json").next().unwrap_or(nombre).to_string(),
+            str::to_string,
+        );
+    let ticket = datos.get("ticket").and_then(|v| v.as_str()).unwrap_or("");
+    if let Some(recibo) = recibos.get(&pid) {
+        if !(datos.get("session").and_then(|v| v.as_str()).is_some()
+            && recibo.get("status").and_then(|v| v.as_str()) == Some("lanzado"))
+        {
+            return estado_de_recibo(recibo);
+        }
+    }
+    let base = format!("{pid}.json");
+    let sufijo = nombre.strip_prefix(&base).unwrap_or("");
+    match sufijo {
+        "" | ".claim" => {
+            if sufijo.is_empty() && ids_log.contains(&pid) {
+                return "lanzado".to_string();
+            }
+            "encolado".to_string()
+        }
+        ".blocked" => "bloqueado".to_string(),
+        ".discarded" => "descartado".to_string(),
+        _ => {
+            let sit = datos.get("status").and_then(|v| v.as_str()).unwrap_or("");
+            if ["sin_entrega", "superseded"].contains(&sit) {
+                return "descartado".to_string();
+            }
+            if sit == "closed" {
+                return "cerrado".to_string();
+            }
+            let sid = datos.get("session").and_then(|v| v.as_str()).unwrap_or("");
+            if procesados.contains(sid) && !sid.is_empty() {
+                return "sin_entrega".to_string();
+            }
+            let _ = ticket;
+            "lanzado".to_string()
+        }
+    }
+}
+
+/// Motor state from a receipt (no harness: `lanzado` stays open, fail-closed).
+fn estado_de_recibo(recibo: &serde_json::Value) -> String {
+    let sit = recibo.get("status").and_then(|v| v.as_str()).unwrap_or("");
+    match sit {
+        "encolado" | "bloqueado" | "lanzado" | "en_gate" => return sit.to_string(),
+        "closed" => return "cerrado".to_string(),
+        "superseded" => return "superseded".to_string(),
+        "descartado" | "dropped" => return "descartado".to_string(),
+        _ => {}
+    }
+    if recibo.get("excepcion").is_some() {
+        return "excepcion".to_string();
+    }
+    if recibo.get("merged_at").is_some() {
+        return "mergeado".to_string();
+    }
+    if let Some(pr) = recibo.get("pr").and_then(serde_json::Value::as_u64) {
+        let _ = pr;
+        if recibo
+            .get("firmado")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+        {
+            return "firmado".to_string();
+        }
+        if recibo
+            .get("linea_integrada")
+            .and_then(|v| v.as_bool().or_else(|| v.as_str().map(|s| !s.is_empty())))
+            .unwrap_or(false)
+        {
+            return "integrado".to_string();
+        }
+        return "registrado".to_string();
+    }
+    "entregado".to_string()
+}
+
+/// Sessions the reap already processed (`.aviso-dev`, one id per line).
+fn devs_procesados(root: &Path) -> BTreeSet<String> {
+    match std::fs::read_to_string(root.join(".lanzar").join(".aviso-dev")) {
+        Ok(t) => t.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect(),
+        Err(_) => BTreeSet::new(),
+    }
+}
+
+/// Queue entries and log records with their resolved states, in scan order.
+pub(crate) fn estados_cola(
+    root: &Path,
+    cola: &[(String, PathBuf, serde_json::Value)],
+    registros: &[serde_json::Value],
+    recibos: &BTreeMap<String, serde_json::Value>,
+) -> (Vec<EntradaCola>, Vec<EntradaCola>) {
+    let ids_log: BTreeSet<String> = registros
+        .iter()
+        .filter_map(|e| e.get("id").and_then(|v| v.as_str()).map(str::to_string))
+        .collect();
+    let procesados = devs_procesados(root);
+    let mut entradas = Vec::new();
+    for (nombre, _, datos) in cola {
+        let pid = datos
+            .get("id")
+            .and_then(|v| v.as_str())
+            .map_or_else(
+                || nombre.split(".json").next().unwrap_or(nombre).to_string(),
+                str::to_string,
+            );
+        let estado = estado_de_entrada(nombre, datos, recibos, &ids_log, &procesados);
+        entradas.push(EntradaCola {
+            id: pid,
+            ticket: datos.get("ticket").and_then(|v| v.as_str()).map(str::to_string),
+            estado,
+        });
+    }
+    let mut regs = Vec::new();
+    for e in registros {
+        let id = e.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let estado = match recibos.get(&id) {
+            Some(r) => estado_de_recibo(r),
+            // Sin recibo rige el estado del registro (`estado_recibo`, lado
+            // file-visible): terminal escrito gana, procesado por el reap es
+            // `sin_entrega`, lo demás queda encolado (fail-closed, sin puerto).
+            None => {
+                let sit = e.get("status").and_then(|v| v.as_str()).unwrap_or("");
+                if sit == "closed" {
+                    "cerrado".to_string()
+                } else if es_sin_entrega(sit) {
+                    (if sit == "superseded" { "superseded" } else { "descartado" })
+                        .to_string()
+                } else if e
+                    .get("session")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|s| procesados.contains(s))
+                {
+                    "sin_entrega".to_string()
+                } else {
+                    "encolado".to_string()
+                }
+            }
+        };
+        regs.push(EntradaCola {
+            id,
+            ticket: e.get("ticket").and_then(|v| v.as_str()).map(str::to_string),
+            estado,
+        });
+    }
+    (entradas, regs)
+}
+
+/// Open requests per open line (the `pedidos_vivos_por_linea` union, file side).
+pub(crate) fn pedidos_vivos(
+    registros: &[serde_json::Value],
+    estados: &(Vec<EntradaCola>, Vec<EntradaCola>),
+) -> BTreeMap<String, Vec<serde_json::Value>> {
+    let por_id: BTreeMap<&str, &str> = estados
+        .1
+        .iter()
+        .map(|e| (e.id.as_str(), e.estado.as_str()))
+        .collect();
+    let mut por_linea: BTreeMap<String, Vec<serde_json::Value>> = BTreeMap::new();
+    for e in registros {
+        let linea = e.get("linea").and_then(|v| v.as_str()).unwrap_or("");
+        if linea.is_empty() {
+            continue;
+        }
+        let id = e.get("id").and_then(|v| v.as_str()).unwrap_or("");
+        let estado = por_id.get(id).copied().unwrap_or("encolado");
+        if crate::cola_lanzar::TERMINALES.contains(&estado) {
+            continue;
+        }
+        if crate::cola_lanzar::abierto(estado, false) {
+            por_linea.entry(linea.to_string()).or_default().push(e.clone());
+        }
+    }
+    por_linea
+}
+
+pub(crate) fn es_terminal(estado: &str) -> bool {
+    crate::cola_lanzar::TERMINALES.contains(&estado)
+}
+
+pub(crate) fn estados_registro(estados: &(Vec<EntradaCola>, Vec<EntradaCola>), i: usize) -> &str {
+    estados.1.get(i).map_or("encolado", |e| e.estado.as_str())
+}
+
+/// First open request for a ticket over queue files then the log.
+pub(crate) fn pedido_para_ticket(
+    cola: &[(String, PathBuf, serde_json::Value)],
+    estados: &(Vec<EntradaCola>, Vec<EntradaCola>),
+    ticket: &str,
+) -> Option<String> {
+    let patrones = [".json", ".json.claim", ".json.blocked"];
+    for (nombre, _, datos) in cola {
+        if !patrones.iter().any(|p| nombre.ends_with(p)) {
+            continue;
+        }
+        if datos.get("ticket").and_then(|v| v.as_str()) != Some(ticket) {
+            continue;
+        }
+        let pid = datos
+            .get("id")
+            .and_then(|v| v.as_str())
+            .map_or_else(
+                || nombre.split(".json").next().unwrap_or(nombre).to_string(),
+                str::to_string,
+            );
+        let estado = estados
+            .0
+            .iter()
+            .find(|e| e.id == pid)
+            .map_or("encolado", |e| e.estado.as_str());
+        if crate::cola_lanzar::abierto(estado, false) {
+            return Some(pid);
+        }
+    }
+    crate::cola_lanzar::pedido_abierto(&[], &estados.1, ticket, false)
+}
+
+/// Merged PR numbers from closed receipts.
+pub(crate) fn prs_mergeadas(recibos: &BTreeMap<String, serde_json::Value>) -> BTreeSet<u64> {
+    recibos
+        .values()
+        .filter(|d| d.get("status").and_then(|v| v.as_str()) == Some("closed"))
+        .filter_map(|d| d.get("pr").and_then(serde_json::Value::as_u64))
+        .collect()
+}

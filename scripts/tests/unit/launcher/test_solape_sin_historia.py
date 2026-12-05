@@ -6,6 +6,7 @@ deben contar solo pedidos VIVOS: sin recibo (el dev corre) o con recibo no final
 Los recibos `closed`/`descartado`/`superseded`/`dropped` son historia, no trabajo.
 """
 import datetime
+import collections
 import json
 import os
 import sys
@@ -25,6 +26,12 @@ CABECERA = "| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
            "|---|---|---|---|---|---|---|\n"
 
 
+from tests.integracion import integracion
+import worktree_fixture  # noqa: E402  # RUST-52: `lanzables` es el binario real
+
+
+@integracion
+@worktree_fixture.lento("binario `relay lanzables` real + `lineas_quietas` con diffs de git")
 class SolapeSinHistoriaTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -131,6 +138,10 @@ class SolapeSinHistoriaTest(unittest.TestCase):
     # --- un solo filtro: la unión la comparten lanzables y lineas_quietas ---
 
     def test_union_comun_la_usan_lanzables_y_lineas_quietas(self):
+        # RUST-52: la unión de pedidos vivos la calcula el binario dentro de
+        # `plan.lanzables`; el puente ya no llama a `pedidos_vivos_por_linea`.
+        # Se pina que `lanzables()` delega una vez y `lineas_quietas` sigue
+        # leyendo los vivos una vez por su lado.
         self.escenario_reabierta()
         self.recibo("ped-viejo", "closed")
         original = pr_watch.pedidos_vivos_por_linea
@@ -140,14 +151,20 @@ class SolapeSinHistoriaTest(unittest.TestCase):
             llamadas.append(root)
             return original(root, lector=lector)
 
-        # CORTE-CAPAS-BOARD: `lanzables` trae la primitiva de core.records, así
-        # que el doble se reapunta al nombre donde cada llamador la usa.
-        with mock.patch.object(lanzables, "pedidos_vivos_por_linea", espia), \
+        puentes = collections.Counter()
+        real = lanzables._respuesta
+
+        def espiada(op, carga):
+            puentes[op] += 1
+            return real(op, carga)
+
+        with mock.patch.object(lanzables, "_respuesta", side_effect=espiada), \
                 mock.patch.object(pr_watch, "pedidos_vivos_por_linea", espia), \
                 mock.patch.object(inbox, "_devs_corriendo", return_value={}):
             self.assertIsNone(self.motivos()["QQ-NUEVO"])
             pr_watch.lineas_quietas(self.root, HOY, None, [])
-        self.assertEqual(llamadas, [self.root, self.root])
+        self.assertEqual(puentes["plan.lanzables"], 1, dict(puentes))
+        self.assertEqual(llamadas, [self.root])
 
 
 if __name__ == "__main__":
