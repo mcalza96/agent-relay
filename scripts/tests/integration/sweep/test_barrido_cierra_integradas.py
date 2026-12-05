@@ -47,7 +47,11 @@ class BarridoCierraIntegradasTest(fixtures.DevWorktreeFixture,
         objetivo = Path(e["directory"]) / "target" / "debug"
         objetivo.mkdir(parents=True)
         (objetivo / "app").write_text("x" * 64)
-        self.assertEqual(self.close(e)["status"], "closed")
+        try:
+            cerrado = self.close(e)
+        except ValueError as exc:  # without the fix target/ blocks the close
+            self.fail(f"close rejected the build cache: {exc}")
+        self.assertEqual(cerrado["status"], "closed")
         self.assertFalse(objetivo.exists())
         self.assertFalse(Path(e["directory"]).exists())
 
