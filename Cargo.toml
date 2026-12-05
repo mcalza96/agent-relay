@@ -17,6 +17,7 @@ members = [
     "crates/relay-log",
     "crates/relay-notify",
     "crates/relay-observe",
+    "crates/relay-pedido",
     "crates/relay-request",
     "crates/relay-rules",
 ]

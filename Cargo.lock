@@ -798,6 +798,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "relay-pedido"
+version = "0.1.0"
+dependencies = [
+ "relay-engine",
+ "relay-git",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "relay-request"
 version = "0.1.0"
 dependencies = [
