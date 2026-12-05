@@ -109,10 +109,7 @@ def encolar(project: str, *, sha: str, tipo: str, ticket: str | None = None,
             pr: int | None = None, clase: str = "mejora",
             quien: str | None = None, etapa: str | None = None,
             gate_base: str | None = None, **carga) -> dict:
-    """Encola y vuelve; (sha, etapa) vivo devuelve el existente; el ticket manda.
-
-    La decisión (dedup, reemplazo, seq) vive en el binario (`cola.enqueue`).
-    """
+    """Encola y vuelve; la decisión (dedup, reemplazo, seq) vive en el binario (`cola.enqueue`)."""
     if carga.get("root"): abs_root = _g.buzon(carga["root"]); carga["root"] = carga["root"] if os.path.isabs(carga["root"]) else abs_root
     if tipo not in TIPOS:
         raise ValueError(f"tipo de gate desconocido: {tipo!r}")
@@ -130,10 +127,8 @@ def encolar(project: str, *, sha: str, tipo: str, ticket: str | None = None,
             raise ValueError(salida.get("mensaje") or salida)
         pedidos = salida["rows"]
         if (reemplazo := salida.get("reemplazo")) is not None:
-            for p in pedidos:
-                if p.get("id") == reemplazo.get("id"):
-                    p.update(estado=REEMPLAZADO, fin=ahora_iso)
-                    break
+            if (fila := next((p for p in pedidos if p.get("id") == reemplazo.get("id")), None)) is not None:
+                fila.update(estado=REEMPLAZADO, fin=ahora_iso)
             _matar(reemplazo.get("dueno"))
         _escribir(gest, pedidos)
         pedido = dict(pedidos[salida["indice"]])
@@ -204,11 +199,7 @@ def _terminar(gestion: str, pedido_id: str, estado: str,
 
 
 def retirar_pedido(gestion: str, root: str, request_id: str) -> list:
-    """Saca de la cola las entradas vivas del pedido (enganche de `descartar`).
-
-    La selección vive en el binario (`cola.withdraw`); aquí solo el archivo y
-    matar a los dueños en curso.
-    """
+    """Saca las entradas vivas del pedido; la selección vive en el binario (`cola.withdraw`)."""
     with _bloqueo(gestion):
         pedidos = _leer(gestion)
         salida = rust_puente.llamar("gate_cola", {"op": "cola.withdraw", "rows": pedidos,
@@ -232,10 +223,7 @@ def actualizar(gestion, fn):
 
 
 def poner_en_espera(gestion, pedido_id, main_sha, tests):
-    """ROJO-ATRIBUIDO: el merge rojo por main espera; no se devuelve ni se reclama.
-
-    La marca vive en el binario (`cola.wait`); aquí solo el archivo y el `fin`.
-    """
+    """ROJO-ATRIBUIDO: el merge rojo espera; la marca vive en el binario (`cola.wait`)."""
     ahora_iso = _ahora_iso()
     with _bloqueo(gestion):
         salida = rust_puente.llamar("gate_cola", {"op": "cola.wait", "rows": _leer(gestion),
@@ -243,12 +231,11 @@ def poner_en_espera(gestion, pedido_id, main_sha, tests):
                                                   "tests": list(tests or [])})
         if "error" in salida:
             raise ValueError(salida.get("mensaje") or salida)
-        for p in salida["rows"]:
-            if p.get("id") == pedido_id:
-                p["fin"] = ahora_iso
-                _escribir(gestion, salida["rows"])
-                despertar(gestion)
-                break
+        fila = next((p for p in salida["rows"] if p.get("id") == pedido_id), None)
+        if fila is not None:
+            fila["fin"] = ahora_iso
+            _escribir(gestion, salida["rows"])
+            despertar(gestion)
 
 
 linea_estado = gate_estado.linea_estado  # GATE-ESTADO-UNA-LINEA: el formateador vive en dw.gate_estado
