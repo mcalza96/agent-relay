@@ -35,6 +35,8 @@ mod notice;
 mod payload;
 #[path = "cmd/request.rs"]
 mod request;
+#[path = "cmd/request_register.rs"]
+mod request_register;
 #[path = "cmd/rules.rs"]
 mod rules;
 #[path = "cmd/verify.rs"]
@@ -233,6 +235,10 @@ fn main() {
         // RUST-20: `request transition|show` is native.
         "request" => {
             let args = remaining(&matches, subcommand);
+            // RUST-62: `register-pr --payload-json` is bridge mode already here.
+            if args.first().is_some_and(|a| a == "register-pr") {
+                std::process::exit(request_register::ejecutar(&args[1..]));
+            }
             // RUST-22: `--payload-json` enables bridge mode (same signature).
             // RUST-25B: `show` reads through the same bridge (`request show`).
             if args.iter().any(|a| a == "--payload-json") {
@@ -243,9 +249,10 @@ fn main() {
             }
             match args.first().map(String::as_str) {
                 Some("transition") => std::process::exit(request::transition(&args[1..])),
+                Some("register-pr") => std::process::exit(request_register::ejecutar(&args[1..])),
                 Some("show") => std::process::exit(request::show(&args[1..])),
                 _ => {
-                    eprintln!("usage: relay request <transition|show> ...");
+                    eprintln!("usage: relay request <transition|register-pr|show> ...");
                     std::process::exit(2);
                 }
             }

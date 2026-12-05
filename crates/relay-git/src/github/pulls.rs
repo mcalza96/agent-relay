@@ -1,0 +1,348 @@
+#![forbid(unsafe_code)]
+//! Observed PR identity: the `pull_identity` / `_pulls` checks over
+//! already gathered inputs, plus the orchestrators that gather them
+//! through [`relay_core::GitHub`].
+
+use relay_core::ids::{NumeroPr, Sha};
+use relay_core::GitHub;
+use serde_json::Value;
+
+use super::{es_repositorio, es_sha40, texto};
+use crate::Error;
+
+/// The observed identity of a PR (port of `pull_identity`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullIdentity {
+    /// PR number.
+    pub numero: u64,
+    /// `owner/name` of the forge remote.
+    pub repo: String,
+    /// Head branch.
+    pub rama: String,
+    /// Exact head sha.
+    pub head: Sha,
+    /// PR title.
+    pub titulo: String,
+}
+
+/// An open PR against `main`, as listed by the forge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullResumida {
+    /// PR number.
+    pub numero: u64,
+    /// Head branch.
+    pub rama: String,
+    /// Exact head sha.
+    pub head: Sha,
+}
+/// The checks of `pull_identity`, over already gathered inputs.
+///
+/// `origen` is the `origin` remote name, `forja` what the forge reports,
+/// `crudo` the raw `gh api repos/<name>/pulls/<n>` body. Git and `gh` stay
+/// caller-side (RUST-43 pattern): this only validates.
+pub fn validar_identidad(
+    numero: u64,
+    origen: &str,
+    forja: &str,
+    crudo: &str,
+    require_open: bool,
+) -> Result<PullIdentity, Error> {
+    let numero = NumeroPr::nuevo(numero).map_err(Error::Id)?;
+    if !es_repositorio(forja) || forja.to_lowercase() != origen.to_lowercase() {
+        return Err(Error::Forja {
+            args: "repo view".to_string(),
+            detalle: "GitHub devolvió un repositorio distinto de origin".to_string(),
+        });
+    }
+    let pr: Value = serde_json::from_str(crudo).map_err(|_| Error::Forja {
+        args: format!("api repos/{forja}/pulls/{}", numero.get()),
+        detalle: "respuesta de PR inválida".to_string(),
+    })?;
+    if !pr.is_object() {
+        return Err(Error::Forja {
+            args: format!("api repos/{forja}/pulls/{}", numero.get()),
+            detalle: "respuesta de PR inválida".to_string(),
+        });
+    }
+    if require_open
+        && (texto(pr.get("state")) != Some("open")
+            || pr
+                .get("merged")
+                .is_some_and(|m| m.as_bool().unwrap_or(false)))
+    {
+        return Err(Error::Forja {
+            args: format!("api repos/{forja}/pulls/{}", numero.get()),
+            detalle: "el PR ya no está abierto para revisión".to_string(),
+        });
+    }
+    let base = pr.get("base").filter(|b| b.is_object());
+    let head = pr.get("head").filter(|h| h.is_object());
+    let (Some(base), Some(head)) = (base, head) else {
+        return Err(Error::Forja {
+            args: format!("api repos/{forja}/pulls/{}", numero.get()),
+            detalle: "PR sin base/head verificable".to_string(),
+        });
+    };
+    if !base.get("repo").is_some_and(|r| r.is_object())
+        || !head.get("repo").is_some_and(|r| r.is_object())
+    {
+        return Err(Error::Forja {
+            args: format!("api repos/{forja}/pulls/{}", numero.get()),
+            detalle: "PR sin repositorio verificable".to_string(),
+        });
+    }
+    let url = texto(pr.get("html_url")).unwrap_or("");
+    let (esquema, resto) = url.split_once("://").unwrap_or(("", ""));
+    let (anfitrion, ruta) = resto.split_once('/').unwrap_or(("", ""));
+    let head_sha = texto(head.get("sha")).unwrap_or("");
+    let head_ref = texto(head.get("ref")).unwrap_or("");
+    let base_repo = texto(base.get("repo").and_then(|r| r.get("full_name"))).unwrap_or("");
+    let head_repo = texto(head.get("repo").and_then(|r| r.get("full_name"))).unwrap_or("");
+    let valido = pr
+        .get("number")
+        .is_some_and(|n| n.as_u64() == Some(numero.get()))
+        && texto(base.get("ref")) == Some("main")
+        && base_repo == forja
+        && head_repo == forja
+        && !head_ref.is_empty()
+        && es_sha40(head_sha)
+        && esquema == "https"
+        && !anfitrion.is_empty()
+        && ruta.trim_end_matches('/') == format!("{forja}/pull/{}", numero.get());
+    if !valido {
+        return Err(Error::Forja {
+            args: format!("api repos/{forja}/pulls/{}", numero.get()),
+            detalle: "PR no corresponde al número/repositorio/main o carece de head verificable"
+                .to_string(),
+        });
+    }
+    let titulo = texto(pr.get("title")).unwrap_or("").trim().to_string();
+    if titulo.is_empty() {
+        return Err(Error::Forja {
+            args: format!("api repos/{forja}/pulls/{}", numero.get()),
+            detalle: "PR sin título verificable".to_string(),
+        });
+    }
+    let head = Sha::nuevo(head_sha).map_err(Error::Id)?;
+    Ok(PullIdentity {
+        numero: numero.get(),
+        repo: forja.to_string(),
+        rama: head_ref.to_string(),
+        head,
+        titulo,
+    })
+}
+
+/// The `_pulls` listing filter, over one already fetched page.
+pub fn filtrar_abiertas(forja: &str, pagina: &Value) -> Result<Vec<PullResumida>, Error> {
+    let lista = pagina.as_array().ok_or_else(|| Error::Forja {
+        args: "api pulls".to_string(),
+        detalle: "respuesta de PRs paginada inválida".to_string(),
+    })?;
+    let mut encontradas = Vec::new();
+    for pr in lista {
+        if !pr.is_object() {
+            return Err(Error::Forja {
+                args: "api pulls".to_string(),
+                detalle: "PR sin objeto de datos".to_string(),
+            });
+        }
+        if texto(pr.get("state")) == Some("closed")
+            || pr
+                .get("draft")
+                .is_some_and(|d| d.as_bool().unwrap_or(false))
+        {
+            continue;
+        }
+        if texto(pr.get("base").and_then(|b| b.get("ref"))) != Some("main") {
+            continue;
+        }
+        let numero = pr.get("number").and_then(Value::as_u64).unwrap_or(0);
+        let head = pr.get("head").filter(|h| h.is_object());
+        let url = texto(pr.get("html_url")).unwrap_or("");
+        let head_sha = head.and_then(|h| texto(h.get("sha"))).unwrap_or("");
+        let base_repo = texto(
+            pr.get("base")
+                .and_then(|b| b.get("repo"))
+                .and_then(|r| r.get("full_name")),
+        )
+        .unwrap_or("");
+        let (esquema, resto) = url.split_once("://").unwrap_or(("", ""));
+        let (anfitrion, ruta) = resto.split_once('/').unwrap_or(("", ""));
+        let valido = texto(pr.get("state")) == Some("open")
+            && pr.get("draft").is_some_and(|d| d.as_bool() == Some(false))
+            && numero >= 1
+            && pr.get("title").is_some_and(|t| t.is_string())
+            && !url.is_empty()
+            && es_sha40(head_sha)
+            && base_repo == forja
+            && esquema == "https"
+            && !anfitrion.is_empty()
+            && ruta.trim_end_matches('/') == format!("{forja}/pull/{numero}");
+        if !valido {
+            return Err(Error::Forja {
+                args: "api pulls".to_string(),
+                detalle: "PR sin identidad, estado o repositorio verificable".to_string(),
+            });
+        }
+        let rama = texto(head.and_then(|h| h.get("ref"))).unwrap_or("");
+        encontradas.push(PullResumida {
+            numero,
+            rama: rama.to_string(),
+            head: Sha::nuevo(head_sha).map_err(Error::Id)?,
+        });
+    }
+    Ok(encontradas)
+}
+
+/// Observed identity of PR `numero` against `main` (port of `pull_identity`).
+pub fn identidad(
+    gh: &impl GitHub,
+    repo: &str,
+    numero: u64,
+    require_open: bool,
+) -> Result<PullIdentity, Error> {
+    let origen = gh.repo_visto(repo).map_err(|detalle| Error::Forja {
+        args: "config --get remote.origin.url".to_string(),
+        detalle,
+    })?;
+    let forja = gh.nombre_forja(repo).map_err(|detalle| Error::Forja {
+        args: "repo view".to_string(),
+        detalle,
+    })?;
+    if !es_repositorio(&forja) || forja.to_lowercase() != origen.to_lowercase() {
+        return Err(Error::Forja {
+            args: "repo view".to_string(),
+            detalle: "GitHub devolvió un repositorio distinto de origin".to_string(),
+        });
+    }
+    let crudo = gh
+        .api(repo, &format!("repos/{forja}/pulls/{numero}"))
+        .map_err(|detalle| Error::Forja {
+            args: format!("api repos/{forja}/pulls/{numero}"),
+            detalle,
+        })?;
+    validar_identidad(numero, &origen, &forja, &crudo, require_open)
+}
+
+/// Open PRs against `main` (port of `pulls`).
+pub fn abiertas(gh: &impl GitHub, repo: &str) -> Result<(String, Vec<PullResumida>), Error> {
+    let origen = gh.repo_visto(repo).map_err(|detalle| Error::Forja {
+        args: "config --get remote.origin.url".to_string(),
+        detalle,
+    })?;
+    let forja = gh.nombre_forja(repo).map_err(|detalle| Error::Forja {
+        args: "repo view".to_string(),
+        detalle,
+    })?;
+    if !es_repositorio(&forja) || forja.to_lowercase() != origen.to_lowercase() {
+        return Err(Error::Forja {
+            args: "repo view".to_string(),
+            detalle: "GitHub devolvió un repositorio distinto de origin o sin identidad válida"
+                .to_string(),
+        });
+    }
+    let crudo = gh
+        .api(
+            repo,
+            &format!("repos/{forja}/pulls?state=open&base=main&per_page=100"),
+        )
+        .map_err(|detalle| Error::Forja {
+            args: "api pulls".to_string(),
+            detalle,
+        })?;
+    let paginas: Value = serde_json::from_str(&crudo).map_err(|_| Error::Forja {
+        args: "api pulls".to_string(),
+        detalle: "respuesta de PRs paginada inválida".to_string(),
+    })?;
+    let lista = paginas.as_array().ok_or_else(|| Error::Forja {
+        args: "api pulls".to_string(),
+        detalle: "respuesta de PRs paginada inválida".to_string(),
+    })?;
+    let mut todas = Vec::new();
+    for pagina in lista {
+        if !pagina.is_array() {
+            return Err(Error::Forja {
+                args: "api pulls".to_string(),
+                detalle: "respuesta de PRs paginada inválida".to_string(),
+            });
+        }
+        todas.extend(filtrar_abiertas(&forja, pagina)?);
+    }
+    Ok((forja, todas))
+}
+
+/// Opens the PR (`crear`, same URL parsing as the Python port).
+pub fn crear(
+    gh: &mut impl GitHub,
+    repo: &str,
+    base: &str,
+    rama: &str,
+    titulo: &str,
+    cuerpo: &str,
+) -> Result<u64, Error> {
+    gh.crear_pr(repo, base, rama, titulo, cuerpo)
+        .map_err(|detalle| Error::Forja {
+            args: format!("pr create --base {base} --head {rama}"),
+            detalle,
+        })
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+    use relay_core::testkit::github::FalsoGitHub;
+
+    fn identidad_cruda(numero: u64, rama: &str, sha: &str) -> String {
+        format!(
+            "{{\"number\":{numero},\"state\":\"open\",\"draft\":false,\"title\":\"T-1\",\
+             \"html_url\":\"https://github.com/owner/app/pull/{numero}\",\
+             \"base\":{{\"ref\":\"main\",\"repo\":{{\"full_name\":\"owner/app\"}}}},\
+             \"head\":{{\"ref\":\"{rama}\",\"sha\":\"{sha}\",\"repo\":{{\"full_name\":\"owner/app\"}}}}}}"
+        )
+    }
+
+    fn doble(numero: u64, rama: &str, sha: &str) -> FalsoGitHub {
+        FalsoGitHub::default()
+            .con("repo visto", Ok("owner/app"))
+            .con("repo view", Ok("owner/app"))
+            .con(
+                &format!("api repos/owner/app/pulls/{numero}"),
+                Ok(&identidad_cruda(numero, rama, sha)),
+            )
+    }
+
+    #[test]
+    fn identidad_observa_la_pr_abierta() {
+        let gh = doble(7, "dev/x", &"a".repeat(40));
+        let Ok(id) = identidad(&gh, "/repo", 7, true) else {
+            panic!("el doble entrega identidad");
+        };
+        assert_eq!((id.numero, id.rama.as_str()), (7, "dev/x"));
+        assert_eq!(id.head.as_str(), "a".repeat(40));
+    }
+
+    #[test]
+    fn forja_distinta_de_origin_falla_cerrado() {
+        let gh = FalsoGitHub::default()
+            .con("repo visto", Ok("owner/app"))
+            .con("repo view", Ok("otra/app"));
+        assert!(matches!(
+            identidad(&gh, "/repo", 7, false),
+            Err(Error::Forja { .. })
+        ));
+    }
+
+    #[test]
+    fn cerrada_con_require_open_se_rechaza() {
+        let crudo = identidad_cruda(7, "dev/x", &"a".repeat(40)).replace("\"open\"", "\"closed\"");
+        let gh = FalsoGitHub::default()
+            .con("repo visto", Ok("owner/app"))
+            .con("repo view", Ok("owner/app"))
+            .con("api repos/owner/app/pulls/7", Ok(&crudo));
+        let Err(err) = identidad(&gh, "/repo", 7, true) else {
+            panic!("la cerrada se rechaza");
+        };
+        assert!(err.to_string().contains("ya no está abierto"));
+    }
+}
