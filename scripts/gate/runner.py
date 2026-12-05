@@ -216,8 +216,8 @@ class GateRojo(ValueError):
         self.fallos = list(fallos or [])
 
 
-def _detalle_rechazo(codigo: int, fallos: list | None, incremental: bool) -> str:
-    return str(_llamar({"op": "veredicto.detalle", "codigo": codigo,
+def _detalle_rechazo(codigo: int, fallos: list | None, incremental: bool, salida: str = "") -> str:
+    return str(_llamar({"op": "veredicto.detalle", "codigo": codigo, "salida": salida[-4000:],
                         "fallos": list(fallos or []),
                         "incremental": incremental})["detalle"])
 
@@ -513,7 +513,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
         if codigo or _conteo_con_fallos(tests):
             resultado = "rojo"
             fallos = frontera._fallos(resumen)
-            raise GateRojo(_detalle_rechazo(codigo, fallos, incremental=False), fallos)
+            raise GateRojo(_detalle_rechazo(codigo, fallos, incremental=False, salida=salida), fallos)
         resultado = "ok"
         fallos = []
     finally:
@@ -741,7 +741,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
         if _conteo_con_fallos(tests) or codigo:
             resultado = "rojo"
             fallos = frontera._fallos(resumen)
-            raise GateRojo(_detalle_rechazo(codigo, fallos, incremental=True), fallos)
+            raise GateRojo(_detalle_rechazo(codigo, fallos, incremental=True, salida=salida), fallos)
         resultado = "ok-incremental"
         fallos = []
     except TopeExcedido:
