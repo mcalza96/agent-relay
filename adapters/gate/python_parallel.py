@@ -627,11 +627,10 @@ def main(argv=None) -> int:
     parser.add_argument("--workers", default="3")
     parser.add_argument("resto", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
-    if not args.junit:
-        print("suite_paralela: falta --junit", file=sys.stderr)
-        return 2
+    if not args.junit: return print("suite_paralela: falta --junit", file=sys.stderr) or 2
     resto = args.resto[1:] if args.resto and args.resto[0] == "--" else args.resto
-    return correr(resto, args.junit, max(1, int(args.workers)))
+    alta = not os.environ.get("GATE_COLA_TURNO_HIJO") and os.getloadavg()[0] > (os.cpu_count() or 1)  # DEV-DOS-WORKERS-CARGA (owner 12-05): a dev under load runs 2; the gate keeps GATE-N-FIJO
+    return correr(resto, args.junit, max(1, min(int(args.workers), 2) if alta else int(args.workers)))
 
 
 if __name__ == "__main__":
