@@ -294,10 +294,21 @@ class ColaComunEnGateTest(unittest.TestCase):
         return tests
 
     def _correr(self, workers, junit, tests):
+        # El gate corre dentro de un worker y hereda DW_PARALELO_ACTIVO y la
+        # marca en PATH; `python_unittest` resuelve entonces --workers a 1 y
+        # la corrida hija sale en serie, sin líneas `[paralelo] worker`.
+        # El hijo de esta prueba sí debe arrancar los N intérpretes: se le
+        # quitan las marcas de anidamiento (igual que
+        # `test_gate_log_con_traza.GateLogConTrazaTest._correr`).
+        entorno = dict(os.environ)
+        entorno.pop("DW_PARALELO_ACTIVO", None)
+        entorno["PATH"] = os.pathsep.join(
+            parte for parte in entorno.get("PATH", "").split(os.pathsep)
+            if parte and parte != nucleo._MARCA_PARALELO)
         return subprocess.run(
             [sys.executable, str(ADAPTER), "correr", "--junit", str(junit),
              "--workers", str(workers), "--", "discover", "-s", str(tests)],
-            cwd=str(RAIZ), capture_output=True, text=True, timeout=180)
+            cwd=str(RAIZ), capture_output=True, text=True, timeout=180, env=entorno)
 
     @lento("cola común sobre un árbol real: 3 lentos y 12 rápidos con 2 workers")
     def test_tres_lentos_y_rapidos_sin_perder_ni_repetir(self):
