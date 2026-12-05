@@ -139,7 +139,7 @@ def _argv_worker(prueba, resto, tests):
             visto["argv"] = argv
             visto["entradas"].append(json.loads(Path(argv[7]).read_text(encoding="utf-8")))
             visto.setdefault("trabajos", [json.loads(p.read_text(encoding="utf-8")) for p in sorted(
-                Path(visto["entradas"][-1]["cola"]).glob("trabajo-*.json"))])  # cola común
+                Path(visto["entradas"][-1].get("cola", "-")).glob("trabajo-*.json"))])  # cola común
 
         def poll(self):
             return 0
