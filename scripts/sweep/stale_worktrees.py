@@ -19,7 +19,8 @@ copies of the main tree's. Without --reap nothing is removed; the PM removes wha
 - A worktree goes when nothing runs in it and git saw no activity in it (commit, add, checkout)
   for --older-than hours. A younger one stays, because its dev may come back to it between runs.
 - A dev worktree with metadata goes through `worktree.close` for a terminal
-  delivery with a dead dev; anything else stays «kept» with its real status.
+  delivery with a dead dev; final and expired `sin_entrega` leftovers go through
+  the shared `retirar_restos` chokepoint after the same age gate; the rest stays kept.
 - Before a DIRTY or AHEAD one goes, its whole state (commits, tracked changes and untracked files,
   never ignored ones) is saved as branch `conserva/wt-<name>`, without touching any index.
   `git worktree add <dir> conserva/wt-<name>` brings it back. MISSING ones are pruned.
@@ -137,34 +138,41 @@ def conserve(repo: str, path: str) -> str:
     return f"{branch} {commit[:8]}"
 
 
-def _barrido_cierre(repo: str, meta: dict, path: str, dry: bool) -> str | None:
+def _barrido_cierre(repo: str, meta: dict, path: str, dry: bool,
+                    busy: set[str], older: float, now: float) -> str | None:
     """Sweep line for a dev worktree: the engine decides, `worktree.close` acts."""
     from core import rust_puente
-    from worktree import close as cierre, state as _nucleo
+    from worktree import close as cierre
     import messaging.mailbox as inbox, wakeup.wake_loop as wake_nucleo
     root = os.path.join(meta["gestion"], "inbox") if meta.get("gestion") else ""
     ilegibles: list = []
-    data = {rid: d for rid, d, _ in _nucleo.recibos(root, ilegibles)}.get(meta.get("id"), {}) if root else {}
+    data = {rid: d for rid, d, _ in dev_worktree.recibos(root, ilegibles)}.get(meta.get("id"), {}) if root else {}
     entry = next((e for e in inbox.launch_records(root) if e.get("id") == meta.get("id")), None) if root else None
     if entry is None: return f"kept {path}: entrega aislada pendiente de cierre verificado"
     terminal = wake_nucleo.estado_pedido(entry, root) == "terminal"
     if not data and meta.get("id") not in {os.path.basename(p)[:-len(".delivery")] for p in ilegibles}: return None if terminal else f"kept {path}: entrega aislada pendiente de cierre verificado"
     estado, commit = data.get("status", "sin_recibo"), data.get("commit", "")
+    if any(p == (real := os.path.realpath(path)) or p.startswith(real + os.sep) for p in busy): return f"kept {path}: in use"
     integrada = (estado == "delivered" and terminal and bool(commit) and
                  git(repo, "merge-base", "--is-ancestor", commit, refmain.REMOTO).returncode == 0)
     try:
-        carga = {"op": "worktree.barrido", "estado": estado, "terminal": terminal, "integrada": integrada}
-        accion = rust_puente.llamar("motor", carga)["accion"]
+        accion = rust_puente.llamar("motor", {"op": "worktree.barrido", "estado": estado,
+                                    "terminal": terminal, "integrada": integrada})["accion"]
         if dry and accion != "keep": return f"would {accion} {path}: {estado} receipt"
         if accion == "close":
             cierre.close(root, meta.get("id"), commit, "")
             return f"closed {path}: delivered worktree integrated in origin/main"
-        if accion == "discard":
-            try: _nucleo._clean(path)
-            except ValueError: return None
-            cierre.descartar(root, meta.get("id"), "superseded", "")
-            return f"discarded {path}: superseded delivery"
-        if accion == "remove": return None
+        if accion in ("discard", "remove") or (estado == "sin_entrega" and terminal):
+            if dry or (now - last_activity(path)) / 3600 < older: return None
+            # No-refresh probe like `_clean`: plain `status` renews the index (G-2843).
+            sucio = bool(checked_git(path, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all", ":!target/").stdout.strip())
+            saved = f" saved as {conserve(repo, path)}" if sucio else ""
+            if accion == "discard" and data.get("commit"):
+                cierre.descartar(root, meta.get("id"), "superseded", "")
+                return f"discarded {path}: superseded delivery{saved}"
+            ref = git(repo, "rev-parse", f"refs/heads/{meta.get('branch')}^{{commit}}")
+            cierre.retirar_restos(repo, meta, ref.stdout.strip() if ref.returncode == 0 else None)
+            return f"removed {path} ({'dirty' if sucio else 'removable'}){saved}; rama y candado retirados"
     except Exception as exc:
         return f"kept {path}: closure pending: {exc}"
     return f"kept {path}: entrega {estado} sin integrar"
@@ -176,7 +184,7 @@ def reap(repo: str, base: str, busy: set[str], older: float, now: float | None =
     done = []
     for path in worktrees(repo):
         meta = dev_worktree.metadata(path)
-        linea = _barrido_cierre(repo, meta, path, dry) if meta is not None else None
+        linea = _barrido_cierre(repo, meta, path, dry, busy, older, now) if meta is not None else None
         if linea is not None:
             done.append(linea)
             continue

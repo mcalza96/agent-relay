@@ -813,8 +813,7 @@ def _retirar_worktree(project: str, directory: str, forzado: bool = False) -> No
     """Retira el worktree si existe; forzado borra aunque no esté integrado."""
     _limpiar_worktree(directory)
     from core import build_cache
-    objetivo = build_cache.dir_target(directory)
-    if objetivo.is_dir(): shutil.rmtree(objetivo, ignore_errors=True)
+    shutil.rmtree(build_cache.dir_target(directory), ignore_errors=True)
     if not Path(directory).exists():
         return
     if forzado:

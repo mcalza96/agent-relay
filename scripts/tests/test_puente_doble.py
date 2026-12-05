@@ -148,10 +148,8 @@ class PuenteDobleTest(unittest.TestCase):
 
     def test_motor_barrido_por_el_doble_sin_binario_real(self):
         falso = Path("/no/existe/relay-falso")
-        casos = [(("delivered", True, True), "close"),
-                 (("delivered", True, False), "keep"),
-                 (("superseded", True, False), "discard"),
-                 (("closed", True, True), "remove")]
+        casos = [(("delivered", True, True), "close"), (("delivered", True, False), "keep"),
+                 (("superseded", True, False), "discard"), (("closed", True, True), "remove")]
         with mock.patch.object(rust_puente, "_binario", return_value=falso):
             for (estado, terminal, integrada), accion in casos:
                 self.assertEqual(rust_puente.llamar("motor", {
