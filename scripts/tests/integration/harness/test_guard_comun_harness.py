@@ -27,6 +27,7 @@ g.default.guard();
 """
 
 MERGE = "gh pr merge 42 --match-head-commit 4b16a57d"
+FORZAR = "AGENT_RELAY_SESION=s1 python3 relay.py skill_al_dia /g/inbox --forzar"
 
 
 def _entorno(root, buz=None):
@@ -67,28 +68,27 @@ class _Temporal(unittest.TestCase):
 class MergeDirectoPoTest(_Temporal):
     """El merge directo solo pasa desde el PO y con --match-head-commit."""
 
-    def test_po_con_match_head_commit_pasa_y_deja_registro(self):
-        salida = self._bash(MERGE, "PO")
-        self.assertEqual(salida.returncode, 0, salida.stderr)
-        self.assertNotIn("bloqueado:", salida.stderr)
+    CASOS = [
+        (MERGE, "PO", "merge-directo-po"),
+        ("gh pr merge 42", "PO", None),
+        (MERGE, "PM-ejecutable", None),
+        (MERGE, "dev-GUARD-COMUN-HARNESS", None),
+        (FORZAR, "PO", "skill-forzar-po"),
+        (FORZAR, "PM-ejecutable", None),
+    ]
+
+    def test_solo_el_po_integra_a_main(self):
         log = self.root / "inbox" / ".bloqueos.log"
-        lineas = log.read_text(encoding="utf-8") if log.exists() else ""
-        self.assertIn(" merge-directo-po\n", lineas)
-
-    def test_se_bloquea_sin_match_head_commit(self):
-        salida = self._bash("gh pr merge 42", "PO")
-        self.assertEqual(salida.returncode, 2, salida.stderr)
-        self.assertIn("bloqueado: integrar-a-main", salida.stderr)
-
-    def test_se_bloquea_desde_pm(self):
-        salida = self._bash(MERGE, "PM-ejecutable")
-        self.assertEqual(salida.returncode, 2, salida.stderr)
-        self.assertIn("bloqueado: integrar-a-main", salida.stderr)
-
-    def test_se_bloquea_desde_dev(self):
-        salida = self._bash(MERGE, "dev-GUARD-COMUN-HARNESS")
-        self.assertEqual(salida.returncode, 2, salida.stderr)
-        self.assertIn("bloqueado: integrar-a-main", salida.stderr)
+        for cmd, buz, registro in self.CASOS:
+            with self.subTest(cmd=cmd, buz=buz):
+                salida = self._bash(cmd, buz)
+                if registro is None:
+                    self.assertEqual(salida.returncode, 2, salida.stderr)
+                    self.assertIn("bloqueado: integrar-a-main", salida.stderr)
+                    continue
+                self.assertEqual(salida.returncode, 0, salida.stderr)
+                self.assertNotIn("bloqueado:", salida.stderr)
+                self.assertIn(f" {registro}\n", log.read_text(encoding="utf-8"))
 
 
 @integracion

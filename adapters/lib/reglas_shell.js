@@ -171,7 +171,7 @@ const pushesMain = (args) => args.filter(word => !word.startsWith("-")).slice(1)
   .some(spec => ["main", "refs/heads/main"].includes(spec.replace(/^\+/, "").split(":").pop()));
 
 // D3: `--forzar` instala main sin gate, igual que `gh pr merge`: solo la hace
-// el dueño o claude, nunca un agente.
+// el dueño o claude (la sesión del PO), nunca otro agente.
 const esSkillForzar = (words) => {
   const prog = (words[0] || "").split("/").pop();
   if (/^relay(\.pyz?)?$/.test(prog)) return words[1] === "skill_al_dia";
@@ -191,7 +191,14 @@ const mergeConMatch = palabras => {
   return args.some(a => a.startsWith("--match-head-commit=") && a.length > "--match-head-commit=".length);
 };
 
-export function isGitBlocked(cmd, cwd, isShared, isApp = () => false, permitirMergePo = false) {
+export const esSkillForzarCmd = cmd => shellSegments(cmd.split("<<")[0]).some(palabras => {
+  const words = palabras.slice();
+  while (/^\w+=/.test(words[0] || "")) words.shift();
+  return esSkillForzar(words) && words.includes("--forzar");
+});
+
+// `sesionPo`: el adapter ya resolvió que la sesión es el PO (dato, no regla).
+export function isGitBlocked(cmd, cwd, isShared, isApp = () => false, sesionPo = false) {
   let dir = cwd;
   for (const palabras of shellSegments(cmd.split("<<")[0])) {
     const words = palabras.slice();
@@ -201,10 +208,13 @@ export function isGitBlocked(cmd, cwd, isShared, isApp = () => false, permitirMe
       continue;
     }
     while (/^\w+=/.test(words[0] || "")) words.shift();
-    if (esSkillForzar(words) && words.includes("--forzar"))
-      return { blocked: true, regla: "integrar-a-main", detalle: "relay skill_al_dia --forzar" };
+    if (esSkillForzar(words) && words.includes("--forzar")) {
+      if (!sesionPo)
+        return { blocked: true, regla: "integrar-a-main", detalle: "relay skill_al_dia --forzar" };
+      continue;
+    }
     if (words[0] === "gh" && words[1] === "pr" && words[2] === "merge") {
-      if (!permitirMergePo || !mergeConMatch(words.slice(3)))
+      if (!sesionPo || !mergeConMatch(words.slice(3)))
         return { blocked: true, regla: "integrar-a-main", detalle: "gh pr merge" };
       continue;
     }
@@ -413,9 +423,12 @@ export function enforceGit(root, event, projectDir) {
   const repoDe = dir => { try { return gitPaths(dir)[1]; } catch { return null; } };
   const repoProyecto = repoDe(projectDir);
   const esApp = dir => { const repo = repoDe(dir); return repo !== null && repo === repoProyecto; };
-  const puede = esSesionPo(root) && esMergeDirectoPo(command);
-  const gitRes = isGitBlocked(command, projectDir, esSharedGit, esApp, puede);
-  if (puede && !gitRes.blocked) logBloqueo(root, sessionID, command, "merge-directo-po");
+  const esPo = esSesionPo(root);
+  const gitRes = isGitBlocked(command, projectDir, esSharedGit, esApp, esPo);
+  if (esPo && !gitRes.blocked && esMergeDirectoPo(command))
+    logBloqueo(root, sessionID, command, "merge-directo-po");
+  if (esPo && !gitRes.blocked && esSkillForzarCmd(command))
+    logBloqueo(root, sessionID, command, "skill-forzar-po");
   if (!gitRes.blocked) return;
   logBloqueo(root, sessionID, command, gitRes.regla, gitRes.detalle);
   if (gitRes.regla === "integrar-a-main") {
