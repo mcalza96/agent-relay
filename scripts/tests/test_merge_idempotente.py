@@ -17,7 +17,7 @@ from worktree import merged_pr as dw_pr_mergeada  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
 from unit.cli.test_merge_en_cola import PID, PR, Base  # noqa: E402
 
-OID = "m" * 40
+OID = "e" * 40  # a real merge oid is hex (RUST-63 validates it)
 LINEA = "L1"
 
 

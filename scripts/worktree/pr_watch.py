@@ -83,20 +83,12 @@ def merged_prs(repo: str, limite: int = 200) -> list[dict]:
     return _validar_lista(datos)
 
 
-def _validar_lista(datos) -> list[dict]:
-    """Validación en el binario (RUST-63, puente): lista de objetos o ValueError.
-
-    La sonda (`gh`) sigue aquí; la decisión cruza el puente. La respuesta
-    vuelve intacta: el cierre por título (`board/pr_close.py`) lee `number`,
-    `title` y `mergeCommit.oid` del dict original.
-    """
+def _validar_lista(datos) -> list[dict]:  # RUST-63: validated in the binary
     from core import rust_puente
     try:
-        respuesta = rust_puente.llamar("motor", {"op": "pr.lista_mergeadas",
-                                                 "respuesta": datos})
+        prs = rust_puente.llamar("motor", {"op": "pr.lista_mergeadas", "respuesta": datos}).get("prs")
     except Exception as exc:
         raise ValueError(f'lista de PRs mergeadas inválida: {exc}') from exc
-    prs = respuesta.get("prs")
     if not isinstance(prs, list):
         raise ValueError('lista de PRs mergeadas inválida')
     return prs

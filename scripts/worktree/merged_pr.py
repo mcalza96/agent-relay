@@ -33,17 +33,10 @@ def _vista_pr(project: str, number: int) -> dict:
                                    "--json", "state,mergeCommit,headRefOid,headRefName,headRepositoryOwner,title"))
 
 
-def _veredicto_mergeada(vista, heads: set) -> bool:
-    """Veredicto en el binario (RUST-63, puente): MERGED + head conocido + oid.
-
-    Misma exigencia que el `if` que reemplaza; el `fetch` y el ancestro
-    siguen aquí: son mecánica del llamador, no decisión (precedente
-    `worktree/origin.py`: la sonda y el `git` no cruzan el puente).
-    """
+def _veredicto_mergeada(vista, heads: set) -> bool:  # RUST-63: the verdict lives in the binary
     from core import rust_puente
-    respuesta = rust_puente.llamar("motor", {"op": "pr.mergeada", "vista": vista,
-                                             "cabezas": sorted(heads)})
-    return bool(respuesta.get("mergeada"))
+    carga = {"op": "pr.mergeada", "vista": vista, "cabezas": sorted(heads)}
+    return bool(rust_puente.llamar("motor", carga).get("mergeada"))
 
 
 def ya_mergeada(project: str, number: int, heads) -> str | None:
