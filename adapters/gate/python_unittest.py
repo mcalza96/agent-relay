@@ -626,9 +626,8 @@ def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tupl
              if r.startswith(prefijo) and Path(r).name.startswith("test")}
     nombres = {r: _nombre_test(r, prefijo) for r in tests}
     elegidos = {nombre for r, nombre in nombres.items() if nombre in alcanzados}
-    # SELECTOR-TRANSITIVO: SELECCION-LEE-FUENTES descartó cerrar su grafo de
-    # rutas; aquí el hueco son imports/subprocess a través de un intermediario.
-    elegidos |= {n for r, n in nombres.items() if _alcanza_de(importa[r], grafo, anclas)}
+    # GATE-ENTREGA-ACOTADA: solo importadores directos; la cadena transitiva
+    # elegía 595/634 módulos (RUST-42 R2). La completa la corre `mergear`.
     if any(c.startswith("crates/") for c in cambiados):
         # RUST-22, acotado por GATE-SELECCION-PUENTE: solo el test de
         # integración ejecuta el binario; el unitario usa el doble.
