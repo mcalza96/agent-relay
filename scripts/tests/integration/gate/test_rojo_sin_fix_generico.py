@@ -28,8 +28,11 @@ _espec = importlib.util.spec_from_file_location("gestion", script("gestion"))
 gestion = importlib.util.module_from_spec(_espec)
 _espec.loader.exec_module(gestion)
 
+import python_unittest as adaptador  # noqa: E402 -- el gate lo corre con adapters/gate en el path
+
 from core import receipt_contract as contrato  # noqa: E402
 from gate import runner as dw_gate  # noqa: E402
+import gate.boundary as frontera  # noqa: E402 -- conteo se dobla: el pin hermético no corre el puente
 from gate import red as comandos_rojo  # noqa: E402  CORTE-CAPAS-CORE: casa nueva
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
@@ -73,6 +76,20 @@ class SinClaveTest(unittest.TestCase):
                              ("python3 -m unittest test_x",
                               {"PYTHONPATH": "scripts/tests"},
                               ["test_x"]))
+
+    def test_incremental_y_rojo_no_heredan_pythonpath(self):
+        vistos = {}
+        def espia(p, t, c, **kw):
+            vistos["extra"] = kw.get("extra_env")
+            return 0, "", None
+        with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, {"PYTHONPATH": "/falso"}), \
+                patch.object(dw_gate, "_exigir_junit", lambda p: None), patch.object(dw_gate, "_commit", lambda p, t: t), \
+                patch.object(dw_gate, "git", lambda p, *a: "a"), patch.object(dw_gate, "_comando_incremental", lambda c, m: (["u"], "scripts/tests")), \
+                patch.object(dw_gate, "_correr_en_temporal", side_effect=espia), patch.object(adaptador, "_junit_de_config", return_value="j.xml"), patch.object(adaptador, "_correr", return_value=0), patch.object(frontera, "conteo", lambda r: {}):
+            with self.assertRaises(ValueError):
+                dw_gate._gate_incremental(td, "t", ["m"], base="b")
+            adaptador._rojo(["t.py"]); self.assertEqual(os.environ["PYTHONPATH"], os.getcwd())
+        self.assertEqual(vistos["extra"], {"PYTHONPATH": "scripts/tests"})
 
 
 @salta_en_rapido
