@@ -46,10 +46,16 @@ pub(crate) fn parsear_tabla(texto: &str) -> HashMap<String, (i64, String)> {
     let mut tabla = HashMap::new();
     for linea in texto.lines() {
         // `split(None, 2)` like the double: the command keeps its arguments.
-        let Some((pid, resto)) = linea.trim_start().split_once(char::is_whitespace) else { continue };
-        let Some((ppid, comando)) = resto.trim_start().split_once(char::is_whitespace) else { continue };
+        let Some((pid, resto)) = linea.trim_start().split_once(char::is_whitespace) else {
+            continue;
+        };
+        let Some((ppid, comando)) = resto.trim_start().split_once(char::is_whitespace) else {
+            continue;
+        };
         let comando = comando.trim_start();
-        let (Ok(pid), Ok(ppid), false) = (pid.parse::<i64>(), ppid.parse::<i64>(), comando.is_empty()) else {
+        let (Ok(pid), Ok(ppid), false) =
+            (pid.parse::<i64>(), ppid.parse::<i64>(), comando.is_empty())
+        else {
             continue;
         };
         tabla.insert(pid.to_string(), (ppid, comando.to_string()));
@@ -184,6 +190,30 @@ pub(crate) fn base_de(comando: &str) -> String {
     base.strip_suffix(".exe").unwrap_or(&base).to_string()
 }
 
+/// `procesos.contar_relay`: how many command lines run `relay`.
+///
+/// A line counts when any whitespace-separated token is the `relay` binary
+/// or a `relay.py` script, like the storm the daemon watches for. Pure over
+/// the payload so the unit double answers the same.
+pub(crate) fn contar_relay_op(payload: &Value) -> Value {
+    let comandos: Vec<&str> = payload
+        .get("comandos")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    json!({"n": contar_relay(&comandos)})
+}
+
+pub fn contar_relay(comandos: &[&str]) -> usize {
+    comandos.iter().filter(|c| es_relay(c)).count()
+}
+
+fn es_relay(comando: &str) -> bool {
+    comando
+        .split_whitespace()
+        .any(|token| token.ends_with("relay.py") || base_de(token) == "relay")
+}
+
 /// `reserva.titulo`: one title per attempt, so a late session never clashes.
 pub(crate) fn titulo_op(payload: &Value) -> Value {
     let ticket = payload.get("ticket").and_then(Value::as_str).unwrap_or("");
@@ -278,13 +308,31 @@ pub(crate) fn validar_op(payload: &Value) -> Value {
 
 #[cfg(test)]
 mod tests_tabla {
-    use super::parsear_tabla;
+    use super::{contar_relay, parsear_tabla};
 
     #[test]
     fn keeps_commands_with_arguments() {
-        let tabla = parsear_tabla("    1     0 /sbin/launchd\n 7897  6506 claude --resume\n 9  1 a  b");
-        assert_eq!(tabla.get("7897"), Some(&(6506, "claude --resume".to_string())));
+        let tabla =
+            parsear_tabla("    1     0 /sbin/launchd\n 7897  6506 claude --resume\n 9  1 a  b");
+        assert_eq!(
+            tabla.get("7897"),
+            Some(&(6506, "claude --resume".to_string()))
+        );
         assert_eq!(tabla.get("1"), Some(&(0, "/sbin/launchd".to_string())));
         assert_eq!(tabla.get("9"), Some(&(1, "a  b".to_string())));
+    }
+
+    #[test]
+    fn counts_relay_binary_and_script() {
+        let comandos = [
+            "/sbin/launchd",
+            "python3 /opt/relay/relay.py inbox send",
+            "/opt/relay/bin/relay motor tick",
+            "relay --version",
+            "python3 relay.py",
+            "claude --resume",
+        ];
+        assert_eq!(contar_relay(&comandos), 4);
+        assert_eq!(contar_relay(&["launchd", "claude"]), 0);
     }
 }

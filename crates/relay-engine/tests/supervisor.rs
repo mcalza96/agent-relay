@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use relay_core::testkit::FalsoProceso;
 use relay_engine::adoptar::{filtrar, leer_candidatos};
-use relay_engine::cupo::{puede_lanzar, Cupo};
+use relay_engine::cupo::{puede_lanzar, Cupo, Recursos};
 use relay_engine::supervisor::Supervisor;
 
 fn dir_pids(nombres: &[(&str, &str)]) -> tempfile::TempDir {
@@ -127,21 +127,66 @@ fn cupo_lleno_rechaza() {
 /// it yields; over it with no demand it still launches.
 #[test]
 fn parte_justa_por_proyecto() {
+    let sanos = Recursos::default();
     let tope = 4;
     let conteo = HashMap::from([("a".to_string(), 1), ("b".to_string(), 0)]);
-    let (puede, razon) = puede_lanzar(tope, &conteo, "a", &|_| false);
+    let (puede, razon) = puede_lanzar(tope, &conteo, "a", &|_| false, &sanos, 20.0);
     assert!(puede, "bajo la parte lanza: {razon:?}");
 
     let lleno = HashMap::from([("a".to_string(), 2), ("b".to_string(), 2)]);
-    let (puede, razon) = puede_lanzar(tope, &lleno, "a", &|_| true);
+    let (puede, razon) = puede_lanzar(tope, &lleno, "a", &|_| true, &sanos, 20.0);
     assert!(!puede, "la máquina llena no lanza");
     assert!(razon.unwrap_or_default().contains("sin cupo"));
 
     let desigual = HashMap::from([("a".to_string(), 2), ("b".to_string(), 0)]);
-    let (puede, razon) = puede_lanzar(tope, &desigual, "a", &|o| o == "b");
+    let (puede, razon) = puede_lanzar(tope, &desigual, "a", &|o| o == "b", &sanos, 20.0);
     assert!(!puede, "sobre la parte con demanda espera");
     assert!(razon.unwrap_or_default().contains("parte justa"));
 
-    let (puede, _) = puede_lanzar(tope, &desigual, "a", &|_| false);
+    let (puede, _) = puede_lanzar(tope, &desigual, "a", &|_| false, &sanos, 20.0);
     assert!(puede, "sobre la parte sin demanda lanza");
+}
+
+/// GUARDA-RECURSOS: low disk refuses before the quota, naming both amounts.
+#[test]
+fn recursos_disco_bajo_rechaza() {
+    use relay_engine::cupo::Recursos;
+    let conteo = HashMap::from([("a".to_string(), 0)]);
+    let bajos = Recursos {
+        disco_libre_gb: 12.0,
+        memoria_baja: false,
+    };
+    let (puede, razon) = puede_lanzar(4, &conteo, "a", &|_| false, &bajos, 20.0);
+    assert!(!puede, "no disk means no launch");
+    assert_eq!(razon.as_deref(), Some("free disk 12 GB < 20 GB"));
+}
+
+/// GUARDA-RECURSOS: low memory refuses even with disk and quota to spare.
+#[test]
+fn recursos_memoria_baja_rechaza() {
+    use relay_engine::cupo::Recursos;
+    let conteo = HashMap::from([("a".to_string(), 0)]);
+    let corta = Recursos {
+        disco_libre_gb: 100.0,
+        memoria_baja: true,
+    };
+    let (puede, razon) = puede_lanzar(4, &conteo, "a", &|_| false, &corta, 20.0);
+    assert!(!puede, "no memory means no launch");
+    assert!(
+        razon.unwrap_or_default().contains("low memory"),
+        "the reason names the memory"
+    );
+}
+
+/// GUARDA-RECURSOS: with disk and memory fine the quota decides as before.
+#[test]
+fn recursos_sanos_mantienen_el_cupo() {
+    use relay_engine::cupo::Recursos;
+    let conteo = HashMap::from([("a".to_string(), 1), ("b".to_string(), 0)]);
+    let sanos = Recursos {
+        disco_libre_gb: 100.0,
+        memoria_baja: false,
+    };
+    let (puede, razon) = puede_lanzar(4, &conteo, "a", &|_| false, &sanos, 20.0);
+    assert!(puede, "healthy resources launch: {razon:?}");
 }

@@ -111,6 +111,8 @@ ESPERADOS = {
     # PULSO-RELOJES (enmienda 19:4x): los relojes viven en POR_DEFECTO.
     "barrido_intervalo_s": 120,
     "kick_intervalo_s": 300,
+    "gate_disco_min_gb": 20,
+    "relay_procesos_alarma": 200,
 }
 
 

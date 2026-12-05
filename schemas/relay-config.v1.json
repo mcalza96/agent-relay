@@ -239,6 +239,7 @@
             "dp_tope_reenvios": 5,
             "dp_turno_sin_tokens_s": 300,
             "frontera_lineas": 0,
+            "gate_disco_min_gb": 20,
             "gate_p90_s": 0,
             "gate_tope_s": 900,
             "gracia_cierre_min": 30,
@@ -258,6 +259,7 @@
             "pt_test_max_s": 10,
             "recent_ms": 1800000,
             "reglas_entrega_s": 120,
+            "relay_procesos_alarma": 200,
             "stale_s": 43200,
             "ticket_p90_s": 0,
             "ventana_wake_s": 300,
@@ -466,6 +468,10 @@
           "format": "double",
           "type": "number"
         },
+        "gate_disco_min_gb": {
+          "format": "double",
+          "type": "number"
+        },
         "gate_p90_s": {
           "format": "double",
           "type": "number"
@@ -542,6 +548,10 @@
           "format": "double",
           "type": "number"
         },
+        "relay_procesos_alarma": {
+          "format": "double",
+          "type": "number"
+        },
         "stale_s": {
           "format": "double",
           "type": "number"
@@ -614,7 +624,9 @@
         "pm_vivo_min",
         "vigia_lento_s",
         "barrido_intervalo_s",
-        "kick_intervalo_s"
+        "kick_intervalo_s",
+        "gate_disco_min_gb",
+        "relay_procesos_alarma"
       ],
       "type": "object"
     },

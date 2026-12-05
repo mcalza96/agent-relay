@@ -18,6 +18,8 @@ from unittest import mock
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ))
 
+from integracion import salta_en_rapido  # noqa: E402 -- top-level tests may touch sys.path
+import worktree_fixture  # noqa: E402 -- slow-test marker for the real binary
 import messaging.mailbox as inbox  # noqa: E402
 import worktree.engine as motor  # noqa: E402
 from worktree import state as nucleo  # noqa: E402
@@ -122,6 +124,27 @@ class PuenteDobleTest(unittest.TestCase):
                 "op": "argv.relay", "ruta": "/r/relay.py", "modulo": "inbox",
                 "args": ["send"]})["argv"],
                 ["python3", "/r/relay.py", "inbox", "send"])
+
+    @salta_en_rapido
+    @worktree_fixture.lento('spawns the real relay binary to compare with the double')
+    def test_cupo_y_contar_iguales_en_doble_y_binario(self):
+        # GUARDA-RECURSOS: same input, same answer on both sides of the bridge.
+        from tests.puente_doble import proyectar
+        binario = rust_puente._binario()
+        self.assertTrue(binario and binario.is_file(), "needs a built relay binary")
+        base = {"op": "cupo.puede_lanzar", "tope": 12, "conteo": {"a-gestion": 6, "b-gestion": 1},
+                "yo": "a-gestion", "demanda": ["b-gestion"], "disco_min_gb": 20.0}
+        cargas = [{**base, "disco_libre_gb": d, "memoria_baja": m}
+                  for d, m in ((100.0, False), (12.0, False), (100.0, True))]
+        cargas.append({"op": "procesos.contar_relay", "comandos": ["python3 /opt/relay/relay.py inbox send",
+            "/opt/relay/bin/relay motor tick", "claude --resume"]})
+        falso = Path("/no/existe/relay-falso")
+        for carga in cargas:
+            try:  # an unknown op on a side is a failure of this contract, not a load error
+                pares = proyectar("motor", dict(carga), falso), rust_puente.llamar("motor", dict(carga))
+            except RuntimeError as falta:
+                self.fail(f"{carga['op']}: {falta}")
+            self.assertEqual(*pares, f"difiere en {carga['op']}")
 
 
 if __name__ == "__main__":

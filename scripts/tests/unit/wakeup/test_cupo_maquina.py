@@ -1,48 +1,52 @@
-"""Candados CUPO-MAQUINA (dueño 2026-11-24): un tope por máquina, repartido.
-
-- Dos gestiones con 8 vivos cada una y cupo_maquina = 12: hoy las dos pueden
-  lanzar (se cuenta por gestión); con el reparto, ninguna (16/12).
-- Tres proyectos, tope 12: A con 4 vivos y demanda presta el cupo cuando B
-  está lleno y C no tiene nada; en cuanto C tiene un lanzable, el cupo va a C.
-- A con 6 vivos (préstamo) y C con demanda no lanza más; el préstamo no mata
-  ni pausa a ningún dev vivo (la decisión es solo lectura).
-- Sin registro: N = 1 y el tope es cupo_maquina (conducta de hoy).
-
-Todo con dobles: `estado_pedido` se inyecta (como en los tests del cupo de hoy),
-las gestiones y la demanda se pasan al núcleo; ningún proceso real.
-"""
+"""Machine-quota wiring (CUPO-MAQUINA, owner 2026-11-24): one case table."""
 import ast
 import json
 import os
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-SCRIPTS = os.path.join(HERE, "..")
-
 import core.thresholds as umbrales  # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
-from core.paths import script  # noqa: E402 -- fuente real del módulo movido
+from core.paths import script  # noqa: E402 -- real source of the moved module
 
-NOMBRES = ("agent", "portafolio", "costos")
+NOMBRES, SANOS = ("agent", "portafolio", "costos"), (100.0, False)
+
+# (case, vivos, demanda, steps): "D" via decidir, "P" direct, "V" adds vivos
+# mid-case, "F" snapshots logs (read-only check at end). motivo None ->
+# assertIsNone, ("in", s) -> assertIn, else assertEqual.
+CASOS = [
+    ("dos_gestiones_ocho_no_lanzan", {"agent": 8, "costos": 8}, {"agent": True, "costos": True}, [
+        ("D", "agent", {"proyectos": ("agent", "costos")}, False, "sin cupo de máquina (16/12)"),
+        ("D", "costos", {"proyectos": ("agent", "costos")}, False, "sin cupo de máquina (16/12)")]),
+    ("presta_vacio", {"agent": 4, "portafolio": 4}, {"agent": True}, [("D", "agent", {}, True, None)]),
+    ("cupo_va_a_c_con_demanda", {"agent": 4, "portafolio": 4}, {"agent": True, "costos": True}, [
+        ("D", "agent", {}, False, "parte justa llena (4/4) y costos espera"),
+        ("D", "costos", {}, True, None)]),
+    ("prestamo_no_mata_devs", {"agent": 6}, {"agent": True, "costos": True}, [
+        ("F",), ("D", "agent", {}, False, "parte justa llena (6/4) y costos espera")]),
+    ("sin_registro_tope_maquina", {"agent": 11}, {}, [
+        ("P", {"tope": 12, "gestiones": []}, True, None), ("V", "agent", 1),
+        ("P", {"tope": 12, "gestiones": []}, False, "sin cupo de máquina (12/12)")]),
+    ("reutiliza_conteo_lanzador", {}, {}, [
+        ("P", {"tope": 12, "gestiones": [], "vivos_local": 12}, False, "sin cupo de máquina (12/12)")]),
+    ("disco_bajo_rechaza", {}, {}, [("D", "agent", {"recursos": (12.0, False)}, False, "free disk 12 GB < 20 GB")]),
+    ("memoria_baja_rechaza", {}, {}, [("D", "agent", {"recursos": (100.0, True)}, False, ("in", "low memory"))]),
+    ("sanos_lanzan", {}, {}, [("D", "agent", {"recursos": SANOS}, True, None)]),
+]
 
 
 class CupoMaquinaTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.gestiones = {}
-        self.estados = {}
-        self.demanda = {}
+        self.gestiones, self.estados, self.demanda = {}, {}, {}
         for nombre in NOMBRES:
             gestion = os.path.join(self.tmp.name, nombre + "-gestion")
             os.makedirs(os.path.join(gestion, "inbox", ".lanzar"))
             self.gestiones[nombre] = gestion
-        parche = mock.patch.object(wake_nucleo, "estado_pedido",
-                                   side_effect=self._estado)
+        parche = mock.patch.object(wake_nucleo, "estado_pedido", side_effect=self._estado)
         parche.start()
         self.addCleanup(parche.stop)
 
@@ -50,8 +54,7 @@ class CupoMaquinaTest(unittest.TestCase):
         return self.estados.get(entry.get("session"), "terminal")
 
     def _demanda_de(self, gestion):
-        nombre = os.path.basename(os.path.realpath(gestion)).split("-")[0]
-        return self.demanda.get(nombre, False)
+        return self.demanda.get(os.path.basename(os.path.realpath(gestion)).split("-")[0], False)
 
     def vivos(self, nombre, cantidad):
         log = os.path.join(self.gestiones[nombre], "inbox", ".lanzar", "log")
@@ -59,121 +62,72 @@ class CupoMaquinaTest(unittest.TestCase):
             for i in range(cantidad):
                 sid = f"{nombre}-{i}"
                 self.estados[sid] = "vivo"
-                f.write(json.dumps({"id": sid, "session": sid,
-                                    "ticket": "T-" + sid}) + "\n")
+                f.write(json.dumps({"id": sid, "session": sid, "ticket": "T-" + sid}) + "\n")
 
-    def decidir(self, nombre, tope=12, proyectos=None):
-        proyectos = proyectos or NOMBRES
-        return wake_nucleo.puede_lanzar(
-            self.gestiones[nombre], tope=tope,
-            gestiones=[self.gestiones[p] for p in proyectos],
-            tiene_demanda=self._demanda_de)
+    def decidir(self, nombre, tope=12, proyectos=None, recursos=SANOS):
+        return wake_nucleo.puede_lanzar(self.gestiones[nombre], tope=tope, recursos=recursos,
+            gestiones=[self.gestiones[p] for p in proyectos or NOMBRES], tiene_demanda=self._demanda_de)
 
     def snapshot_logs(self):
-        return {g: sorted(p.name for p in
-                          Path(os.path.join(r, "inbox", ".lanzar")).iterdir())
+        return {g: sorted(p.name for p in Path(os.path.join(r, "inbox", ".lanzar")).iterdir())
                 for g, r in self.gestiones.items()}
 
-    def test_dos_gestiones_de_ocho_no_lanzan_over_el_tope_global(self):
-        self.vivos("agent", 8)
-        self.vivos("costos", 8)
-        self.demanda = {"agent": True, "costos": True}
-        for nombre in ("agent", "costos"):
-            puede, motivo = self.decidir(nombre, proyectos=("agent", "costos"))
-            self.assertFalse(puede)
-            self.assertEqual(motivo, "sin cupo de máquina (16/12)")
-
-    def test_presta_cuando_el_otro_esta_lleno_y_tercero_no_tiene_nada(self):
-        self.vivos("agent", 4)
-        self.vivos("portafolio", 4)
-        self.demanda = {"agent": True}  # costos no tiene trabajo lanzable
-        puede, motivo = self.decidir("agent")
-        self.assertTrue(puede)
-        self.assertIsNone(motivo)
-
-    def test_con_demanda_de_c_el_siguiente_cupo_va_a_c(self):
-        self.vivos("agent", 4)
-        self.vivos("portafolio", 4)
-        self.demanda = {"agent": True, "costos": True}
-        puede, motivo = self.decidir("agent")
-        self.assertFalse(puede)
-        self.assertEqual(motivo, "parte justa llena (4/4) y costos espera")
-        puede, motivo = self.decidir("costos")
-        self.assertTrue(puede)
-        self.assertIsNone(motivo)
-
-    def test_no_mata_devs_al_devolver_un_prestamo(self):
-        self.vivos("agent", 6)
-        self.demanda = {"agent": True, "costos": True}
-        antes = self.snapshot_logs()
-        puede, motivo = self.decidir("agent")
-        self.assertFalse(puede)
-        self.assertEqual(motivo, "parte justa llena (6/4) y costos espera")
-        self.assertEqual(self.snapshot_logs(), antes)
-
-    def test_sin_registro_n_1_y_el_tope_es_el_de_la_maquina(self):
-        self.vivos("agent", 11)
-        args = dict(tope=12, gestiones=[])
-        puede, motivo = wake_nucleo.puede_lanzar(
-            self.gestiones["agent"], **args)
-        self.assertTrue(puede)
-        self.assertIsNone(motivo)
-        self.vivos("agent", 1)
-        puede, motivo = wake_nucleo.puede_lanzar(
-            self.gestiones["agent"], **args)
-        self.assertFalse(puede)
-        self.assertEqual(motivo, "sin cupo de máquina (12/12)")
-
-    def test_reutiliza_el_conteo_que_ya_hizo_el_lanzador(self):
-        puede, motivo = wake_nucleo.puede_lanzar(
-            self.gestiones["agent"], tope=12, gestiones=[], vivos_local=12)
-        self.assertFalse(puede)
-        self.assertEqual(motivo, "sin cupo de máquina (12/12)")
-
-    def test_tope_y_alias_viven_en_umbrales(self):
+    def test_casos(self):
+        for nombre, vivos, demanda, pasos in CASOS:
+            self.setUp()  # fresh fixture per subTest (old tests had one setUp each)
+            with self.subTest(nombre):
+                self.demanda = dict(demanda)
+                for n, c in vivos.items(): self.vivos(n, c)
+                foto = None
+                for paso in pasos:
+                    op = paso[0]
+                    if op == "V": self.vivos(paso[1], paso[2])
+                    elif op == "F": foto = self.snapshot_logs()
+                    else:
+                        if op == "D":
+                            puede, motivo = self.decidir(paso[1], **paso[2])
+                        else:
+                            puede, motivo = wake_nucleo.puede_lanzar(
+                                self.gestiones["agent"], **{"recursos": SANOS, **paso[1]})
+                        (self.assertTrue if paso[-2] else self.assertFalse)(puede)
+                        ref = paso[-1]
+                        if ref is None: self.assertIsNone(motivo)
+                        elif isinstance(ref, tuple): self.assertIn(ref[1], motivo or "")
+                        else: self.assertEqual(motivo, ref)
+                if foto is not None: self.assertEqual(self.snapshot_logs(), foto)
         self.assertEqual(umbrales.cupo_maquina, 12)
         self.assertEqual(wake_nucleo.MAX_GLOBAL, umbrales.cupo_maquina)
 
     def test_lanzables_y_lanzar_consumen_puede_lanzar(self):
-        raiz = Path(SCRIPTS).resolve()
+        raiz = Path(__file__).resolve().parents[3]
         for nombre in (script("lanzables"), script("lanzar")):
             arbol = ast.parse((raiz / nombre).read_text(encoding="utf-8"))
-            llamadas = [n for n in ast.walk(arbol)
-                        if isinstance(n, ast.Call)
-                        and ((isinstance(n.func, ast.Attribute)
-                              and n.func.attr == "puede_lanzar")
-                             or (isinstance(n.func, ast.Name)
-                                 and n.func.id == "puede_lanzar"))]
-            self.assertTrue(llamadas, f"{nombre} no consume puede_lanzar")
+            self.assertTrue([n for n in ast.walk(arbol) if isinstance(n, ast.Call)
+                             and getattr(n.func, "attr", "") + getattr(n.func, "id", "") == "puede_lanzar"],
+                            f"{nombre} no consume puede_lanzar")
 
     def test_lanzables_muestra_la_parte_llena_y_traduce_el_tope(self):
         import board.launchable as lanzables
-        gestion = self.gestiones["agent"]
-        with open(os.path.join(gestion, "epic-Q-STATUS.md"), "w",
-                  encoding="utf-8") as f:
-            f.write("no status")
-        os.makedirs(os.path.join(gestion, "epic-Q", "tickets"), exist_ok=True)
-        with open(os.path.join(gestion, "epic-Q", "STATUS.md"), "w",
-                  encoding="utf-8") as f:
-            f.write("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
-                    "|---|---|---|---|---|---|---|\n"
-                    "| QQ-1 algo | pm/a | - | pending 2026-11-24 | - | - | 2026-11-24 |\n")
-        with open(os.path.join(gestion, "epic-Q", "tickets", "QQ-1.md"), "w",
-                  encoding="utf-8") as f:
-            f.write("# QQ-1\n\n## Files\n- `scripts/a.py`\n")
-        with open(os.path.join(gestion, "inbox", ".pm-sessions.json"), "w",
-                  encoding="utf-8") as f:
-            json.dump({"PM-a": {"id": "ses-A", "harness": "opencode"}}, f)
+        g = self.gestiones["agent"]
+        for ruta, texto in (
+                ("epic-Q-STATUS.md", "no status"),
+                ("epic-Q/STATUS.md", "| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
+                 "|---|---|---|---|---|---|---|\n"
+                 "| QQ-1 algo | pm/a | - | pending 2026-11-24 | - | - | 2026-11-24 |\n"),
+                ("epic-Q/tickets/QQ-1.md", "# QQ-1\n\n## Files\n- `scripts/a.py`\n"),
+                ("inbox/.pm-sessions.json", json.dumps({"PM-a": {"id": "ses-A", "harness": "opencode"}}))):
+            ruta = os.path.join(g, ruta)
+            os.makedirs(os.path.dirname(ruta), exist_ok=True)
+            with open(ruta, "w", encoding="utf-8") as f:
+                f.write(texto)
         # CORTE-CAPAS-BOARD: `lanzables` trae el cupo de core.records; el doble
         # se reapunta al nombre que usa el llamador, no al módulo de origen.
-        with mock.patch.object(lanzables, "puede_lanzar",
-                               return_value=(False, "parte justa llena (4/4) y costos espera")):
-            fila = lanzables.lanzables(gestion)[0]
-        self.assertEqual(fila["motivo"], "parte justa llena (4/4) y costos espera")
-        with mock.patch.object(lanzables, "puede_lanzar",
-                               return_value=(False, "sin cupo de máquina (12/12)")):
-            fila = lanzables.lanzables(gestion)[0]
-        self.assertEqual(fila["motivo"], "sin cupo")
+        for razon, muestra in (("parte justa llena (4/4) y costos espera",
+                                "parte justa llena (4/4) y costos espera"),
+                               ("sin cupo de máquina (12/12)", "sin cupo")):
+            with mock.patch.object(lanzables, "puede_lanzar", return_value=(False, razon)):
+                fila = lanzables.lanzables(g)[0]
+            self.assertEqual(fila["motivo"], muestra)
 
 
 if __name__ == "__main__":

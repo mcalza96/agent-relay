@@ -1206,6 +1206,8 @@ def _motor(carga: dict) -> dict:
         return _worktree_validar(carga)
     if op == "cupo.puede_lanzar":
         return _cupo_puede(carga)
+    if op == "procesos.contar_relay":
+        return {"n": _contar_relay(carga)}
     if op == "adoptar.filtrar":
         return {"adoptadas": _adoptar_filtrar(carga)}
     raise RuntimeError(f"motor: op desconocida ({op})")
@@ -1374,6 +1376,14 @@ def _cupo_puede(carga: dict) -> dict:
     demanda = carga.get("demanda")
     demanda = set(a for a in demanda if isinstance(a, str)) \
         if isinstance(demanda, list) else set()
+    disco = carga.get("disco_libre_gb")
+    disco = disco if type(disco) in (int, float) else float("inf")
+    piso = carga.get("disco_min_gb")
+    piso = piso if type(piso) in (int, float) else 20
+    if disco < piso:
+        return {"puede": False, "razon": f"free disk {disco:g} GB < {piso:g} GB"}
+    if bool(carga.get("memoria_baja")):
+        return {"puede": False, "razon": "low memory"}
     total = sum(conteo.values())
     if total >= tope:
         return {"puede": False, "razon": f"sin cupo de máquina ({total}/{tope})"}
@@ -1385,8 +1395,18 @@ def _cupo_puede(carga: dict) -> dict:
     for otra, vivos in conteo.items():
         if otra != yo and vivos < parte and otra in demanda:
             return {"puede": False,
-                    "razon": f"parte justa llena ({propios:g}/{parte:g}) y {otra} espera"}
+                    "razon": f"parte justa llena ({propios:g}/{parte:g}) y {_corto_nombre(otra)} espera"}
     return {"puede": True, "razon": None}
+
+
+def _corto_nombre(ruta: str) -> str:
+    return ruta.rsplit("/", 1)[-1].removesuffix("-gestion")
+
+
+def _contar_relay(carga: dict) -> int:
+    return sum(isinstance(c, str) and any(t.endswith("relay.py") or _base_de(t) == "relay"
+                                          for t in c.split())
+               for c in carga.get("comandos") or [])
 
 
 def _adoptar_filtrar(carga: dict) -> list:

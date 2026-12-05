@@ -162,6 +162,7 @@ pub fn ops(op: &str, payload: &Value) -> Result<Value, String> {
         "procesos.script_en" => Ok(crate::ops::script_en_op(payload)),
         "procesos.por_ejecutable" => Ok(crate::ops::por_ejecutable_op(payload)),
         "procesos.base" => Ok(crate::ops::base_op(payload)),
+        "procesos.contar_relay" => Ok(crate::ops::contar_relay_op(payload)),
         "reserva.titulo" => Ok(crate::ops::titulo_op(payload)),
         "reserva.vencida" => Ok(crate::ops::vencida_op(payload)),
         "reserva.accion" => Ok(crate::ops::accion_op(payload)),

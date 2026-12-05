@@ -66,6 +66,8 @@ pub struct Topes {
     pub vigia_lento_s: f64,
     pub barrido_intervalo_s: f64,
     pub kick_intervalo_s: f64,
+    pub gate_disco_min_gb: f64,
+    pub relay_procesos_alarma: f64,
 }
 
 impl Default for Topes {
@@ -119,6 +121,8 @@ impl Default for Topes {
             vigia_lento_s: 2.0,
             barrido_intervalo_s: 120.0,
             kick_intervalo_s: 300.0,
+            gate_disco_min_gb: 20.0,
+            relay_procesos_alarma: 200.0,
         }
     }
 }
@@ -172,6 +176,8 @@ pub const CLAVES: &[&str] = &[
     "vigia_lento_s",
     "barrido_intervalo_s",
     "kick_intervalo_s",
+    "gate_disco_min_gb",
+    "relay_procesos_alarma",
 ];
 
 /// Número no negativo desde un valor TOML, o el motivo para el aviso.
@@ -250,6 +256,8 @@ impl<'de> Deserialize<'de> for Topes {
         tope!(mapa, salida, vigia_lento_s);
         tope!(mapa, salida, barrido_intervalo_s);
         tope!(mapa, salida, kick_intervalo_s);
+        tope!(mapa, salida, gate_disco_min_gb);
+        tope!(mapa, salida, relay_procesos_alarma);
         if let Some(clave) = mapa.keys().next() {
             return Err(D::Error::custom(format!("umbral desconocido {clave:?}")));
         }
@@ -265,7 +273,7 @@ impl Serialize for Topes {
         S: serde::Serializer,
     {
         use serde::ser::SerializeStruct as _;
-        let mut estado = salida.serialize_struct("Topes", 47)?;
+        let mut estado = salida.serialize_struct("Topes", 49)?;
         macro_rules! campo {
             ($f:ident) => {{
                 let v = self.$f;
@@ -323,6 +331,8 @@ impl Serialize for Topes {
         campo!(vigia_lento_s);
         campo!(barrido_intervalo_s);
         campo!(kick_intervalo_s);
+        campo!(gate_disco_min_gb);
+        campo!(relay_procesos_alarma);
         estado.end()
     }
 }

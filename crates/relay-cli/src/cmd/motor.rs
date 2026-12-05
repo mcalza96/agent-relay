@@ -80,6 +80,7 @@ pub fn run(args: &[String]) -> i32 {
             let ahora = epoch_ahora();
             let fuente = fuente_paso(&casa);
             let mut buzon = Buzon;
+            let (relay_procesos, relay_umbral) = recursos_paso(&casa);
             let reporte = daemon::tick(Tick {
                 casa: &casa,
                 ahora,
@@ -87,6 +88,8 @@ pub fn run(args: &[String]) -> i32 {
                 drenar: true,
                 fuente: &fuente,
                 avisos: &mut buzon,
+                relay_procesos,
+                relay_umbral,
             });
             println!(
                 "tick: {} proyectos, {} latidos, {} alarmas",
@@ -225,6 +228,33 @@ fn pmset() -> Option<String> {
     Some(String::from_utf8_lossy(&salida.stdout).into_owned())
 }
 
+/// Storm inputs of the pass: live `relay` processes plus the alarm floor.
+///
+/// One bounded `ps`; the floor comes from the first registered project's
+/// config, defaulting to [`daemon::RELAY_PROCESOS_ALARMA`].
+fn recursos_paso(casa: &Path) -> (usize, usize) {
+    let comandos: Vec<String> = std::process::Command::new("ps")
+        .args(["-ax", "-o", "command="])
+        .output()
+        .ok()
+        .map(|salida| {
+            String::from_utf8_lossy(&salida.stdout)
+                .lines()
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let lineas: Vec<&str> = comandos.iter().map(String::as_str).collect();
+    let n = relay_engine::ops::contar_relay(&lineas);
+    let umbral = relay_engine::instalacion::proyectos_de(casa)
+        .into_iter()
+        .find_map(|entrada| entrada.get("repo").cloned())
+        .and_then(|repo| relay_config::leer(Path::new(&repo)).ok())
+        .map(|cfg| cfg.topes.relay_procesos_alarma as usize)
+        .unwrap_or(daemon::RELAY_PROCESOS_ALARMA);
+    (n, umbral)
+}
+
 /// Memoized sleep of the pass.
 struct FuentePaso {
     pares: Vec<(f64, f64)>,
@@ -273,6 +303,7 @@ fn correr(casa: &Path, cada: u64) -> i32 {
             let ahora = epoch_ahora();
             let fuente = fuente_paso(casa);
             let mut buzon = Buzon;
+            let (relay_procesos, relay_umbral) = recursos_paso(casa);
             let reporte = daemon::tick(Tick {
                 casa,
                 ahora,
@@ -280,6 +311,8 @@ fn correr(casa: &Path, cada: u64) -> i32 {
                 drenar: true,
                 fuente: &fuente,
                 avisos: &mut buzon,
+                relay_procesos,
+                relay_umbral,
             });
             println!(
                 "motor: {} proyectos, {} alarmas",
