@@ -20,17 +20,23 @@ pub const MOTIVO_SHA_REVISADO: &str = "el SHA revisado no corresponde al head re
 /// `register.REGLA_REINTENTABLE`.
 pub const REGLA_REINTENTABLE: &str = "registrar";
 
+/// A JSON `null` reads as an empty string: one receipt in flight (no branch yet)
+/// must not void the whole receipt list.
+fn nulo_vacio<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
+}
+
 /// Minimal receipt view: what the retry decisions read.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Recibo {
     /// Request id.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nulo_vacio")]
     pub id: String,
     /// Ticket, when the receipt carries it.
     #[serde(default)]
     pub ticket: Option<String>,
     /// Branch of the attempt.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nulo_vacio")]
     pub rama: String,
     /// Receipt status.
     #[serde(default)]
