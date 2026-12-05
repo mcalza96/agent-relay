@@ -352,11 +352,11 @@ class RechazoRegistro(ValueError):
 
 def _muerta(inbox, fila) -> bool:
     """True only if the row's own harness reports the session dead (unknown counts as alive)."""
-    if not fila.get("harness") or not fila.get("sesion"):
+    if not fila.get(_CLAVE_HARNESS) or not fila.get("sesion"):
         return False
     try:
         import harness as puerto
-        estado = puerto.cargar(puerto._dir_adapters(), fila["harness"]).crear(inbox).estado(fila["sesion"])
+        estado = puerto.cargar(puerto._dir_adapters(), fila[_CLAVE_HARNESS]).crear(inbox).estado(fila["sesion"])
     except Exception:
         return False
     return isinstance(estado, dict) and estado.get("estado") == "muerta"
