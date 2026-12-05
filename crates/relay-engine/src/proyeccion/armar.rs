@@ -33,6 +33,9 @@ pub struct Entrada<'a> {
     pub ahora_epoch: Option<f64>,
     /// `agent-relay-demanda-memo` dir for other gestiones' demand.
     pub memo_dir: &'a Path,
+    /// `registros por línea` already resolved by the caller (the bridge reads
+    /// them through the single reader); `None` reads `proyecto.toml` here.
+    pub registros_linea: Option<BTreeSet<String>>,
 }
 
 /// Reads the whole projection for [`crate::lanzables::evaluar`].
@@ -162,7 +165,7 @@ pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
     let merges = prs_mergeadas(&recibos);
     let decisiones = crate::contexto::decisiones_tomadas(gestion);
     let repo = repo_de(gestion, entrada.casa);
-    let registros_linea = registros_por_linea(&repo);
+    let registros_linea = entrada.registros_linea.clone().unwrap_or_else(|| registros_por_linea(&repo));
     let reglas = crate::contexto::congelamientos(gestion);
     let mut deriv: BTreeMap<String, Derivacion> = BTreeMap::new();
     for ticket in por_ticket.keys() {

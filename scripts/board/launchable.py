@@ -9,8 +9,8 @@ condición `espera:`/`hora:` evaluada aquí.
 
 Contrato con el binario (subcomando `lanzables`, nativo en
 `crates/relay-cli/src/cmd/lanzables.rs`; todos implementados):
-- plan.lanzables {gestion, casa, memo_dir, ahora_min, ahora_epoch} -> {filas}
-- plan.sin_cupo {gestion, casa, memo_dir, ahora_min, ahora_epoch} -> {filas}
+- plan.lanzables {gestion, casa, memo_dir, ahora_min, ahora_epoch, registros_linea} -> {filas}
+- plan.sin_cupo {gestion, casa, memo_dir, ahora_min, ahora_epoch, registros_linea} -> {filas}
 - plan.oportunidades {filas, root, lineas, entry, gestion} -> {por_ticket, cerrados}
 - plan.deps_fila {celdas, ticket} -> {deps}
 - plan.dependencias {gestion, ticket} -> {abiertas}
@@ -43,6 +43,7 @@ import tempfile
 import time
 
 from core import rust_puente as _puente
+from core import receipt_contract
 from core.records import (MAX_GLOBAL, REGISTRO_SESIONES,  # noqa: F401 -- reexportados
                           pedidos_vivos_por_linea, puede_lanzar)  # (los tests los parchan aquí)
 
@@ -77,9 +78,10 @@ def _memo_demanda() -> str:
 
 
 def _base(gestion: str) -> dict:
-    """Entradas del gather que el borde resuelve (reloj, memo, registro)."""
+    """Entradas del gather que el borde resuelve (reloj, memo, registro, clave)."""
     minutos, epoch = _reloj()
-    carga: dict = {"gestion": str(gestion), "memo_dir": _memo_demanda()}
+    carga: dict = {"gestion": str(gestion), "memo_dir": _memo_demanda(),
+                   "registros_linea": sorted(_registros_por_linea(gestion))}
     casa = _casa()
     if casa is not None:
         carga["casa"] = casa
@@ -87,6 +89,24 @@ def _base(gestion: str) -> dict:
         carga["ahora_min"] = minutos
     carga["ahora_epoch"] = epoch
     return carga
+
+
+def _repo_de(gestion: str) -> str:
+    """Repo registrado para esta gestión, o '' si no aplica."""
+    import core.projects as proyectos  # perezoso: el registro lo usa el fondo
+    g = os.path.realpath(gestion)
+    return next((e["repo"] for e in proyectos.leer().values()
+                 if os.path.realpath(e.get("gestion", "")) == g), "")
+
+
+def _registros_por_linea(gestion: str) -> set[str]:
+    """REGISTROS-POR-LINEA: Files que no bloquean choque ni congelamiento.
+
+    La clave la lee el lector único (`receipt_contract`); el binario solo
+    recibe la lista ya resuelta en la carga.
+    """
+    repo = _repo_de(gestion)
+    return receipt_contract.registros_por_linea(repo) if repo else set()
 
 
 def lanzables(gestion: str, *, avisar: bool = False, lector=None) -> list[dict]:

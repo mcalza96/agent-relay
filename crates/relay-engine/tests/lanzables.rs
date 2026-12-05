@@ -80,6 +80,7 @@ fn paridad_con_el_snapshot_python() {
         ahora_min: None,
         ahora_epoch: None,
         memo_dir: &memo,
+        registros_linea: None,
     };
     let filas = evaluar(&relay_engine::proyeccion::leer(&entrada, &DiffsFijos));
     let esperado = leer_esperado();
@@ -189,6 +190,8 @@ fn motivo_espera_pendiente() {
 
 #[test]
 fn motivo_sin_cupo_cierra_las_lanzables() {
+    // `lanzables()` en Python: todo motivo de cupo que empieza con `sin cupo`
+    // se publica exactamente como `sin cupo`; el texto de parte justa sobrevive.
     let bloqueado = {
         let mut c = candidato("T-0");
         c.archivos = Vec::new();
@@ -204,15 +207,24 @@ fn motivo_sin_cupo_cierra_las_lanzables() {
     });
     let por_ticket: BTreeMap<&str, _> =
         filas.iter().map(|f| (f.ticket.as_str(), f)).collect();
-    assert_eq!(
-        por_ticket["T-1"].motivo.as_deref(),
-        Some("sin cupo de máquina (12/12)")
-    );
+    assert_eq!(por_ticket["T-1"].motivo.as_deref(), Some("sin cupo"));
     assert_eq!(por_ticket["T-1"].avisar, None);
     assert!(por_ticket["T-1"].cumplidas.is_empty());
     assert_eq!(
         por_ticket["T-0"].motivo.as_deref(),
         Some("sin archivos declarados")
+    );
+    let filas = evaluar(&Proyeccion {
+        candidatos: vec![candidato("T-1")],
+        cupo: Cupo {
+            puede: false,
+            motivo: Some("parte justa llena (6/6) y repo-b espera".to_string()),
+        },
+        ..proyeccion(Vec::new())
+    });
+    assert_eq!(
+        filas[0].motivo.as_deref(),
+        Some("parte justa llena (6/6) y repo-b espera")
     );
 }
 
@@ -302,6 +314,7 @@ fn partes_pendientes_siguen_candidatas_con_entrega_en_main() {
         ahora_min: None,
         ahora_epoch: None,
         memo_dir: &memo,
+        registros_linea: None,
     };
     let filas = evaluar(&relay_engine::proyeccion::leer(&entrada, &DiffsTodoEnMain));
     let por_ticket: BTreeMap<&str, _> =

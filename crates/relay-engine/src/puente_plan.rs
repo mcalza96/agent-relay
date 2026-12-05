@@ -16,12 +16,14 @@ use serde_json::{json, Value};
 /// Without `ahora_epoch` the demand memo reads as stale (demand, fail-closed).
 pub fn plan_lanzables(payload: &Value) -> Result<Value, String> {
     let (gestion, casa, memo, ahora_min, ahora_epoch) = insumos_de(payload)?;
+    let registros_linea = registros_de(payload);
     let entrada = crate::proyeccion::Entrada {
         gestion: &gestion,
         casa: casa.as_deref(),
         ahora_min,
         ahora_epoch,
         memo_dir: &memo,
+        registros_linea,
     };
     let filas = crate::lanzables::evaluar(&crate::proyeccion::leer(
         &entrada,
@@ -55,12 +57,14 @@ pub fn cola_pedido_abierto(payload: &Value) -> Result<Value, String> {
 /// the unfiltered list (`any` stops at the first launchable).
 pub fn plan_sin_cupo(payload: &Value) -> Result<Value, String> {
     let (gestion, casa, memo, ahora_min, ahora_epoch) = insumos_de(payload)?;
+    let registros_linea = registros_de(payload);
     let entrada = crate::proyeccion::Entrada {
         gestion: &gestion,
         casa: casa.as_deref(),
         ahora_min,
         ahora_epoch,
         memo_dir: &memo,
+        registros_linea,
     };
     let filas = crate::lanzables::evaluar_sin_cupo(&crate::proyeccion::leer(
         &entrada,
@@ -102,6 +106,20 @@ fn insumos_de(payload: &Value) -> Result<Insumos, String> {
         .map(|n| n as u32);
     let ahora_epoch = payload.get("ahora_epoch").and_then(Value::as_f64);
     Ok((gestion, casa, memo, ahora_min, ahora_epoch))
+}
+
+/// `registros por línea` resolved by the caller (the bridge reads the key
+/// through the single reader); `None` lets the gather read `proyecto.toml`.
+fn registros_de(payload: &Value) -> Option<std::collections::BTreeSet<String>> {
+    payload
+        .get("registros_linea")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
 }
 
 /// Row cell `i` (`""` past the end), like `board.status.celda`.

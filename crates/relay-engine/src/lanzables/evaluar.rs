@@ -100,12 +100,19 @@ pub struct Fila {
 ///
 /// The order of checks mirrors `board/launchable.py::_evaluar_con_indice`:
 /// «NO lanzar», open request, lane owner, previous part, deps, `espera:`,
-/// freeze, clash, files. The quota applies last, over the launchable rows.
+/// freeze, clash, files. The quota applies last, over the launchable rows;
+/// any quota reason starting with `sin cupo` reads exactly `sin cupo`
+/// (the fair-share text survives intact), like `lanzables()` in Python.
 #[must_use]
 pub fn evaluar(proyeccion: &Proyeccion) -> Vec<Fila> {
     let mut filas = evaluar_sin_cupo(proyeccion);
     if !proyeccion.cupo.puede {
         if let Some(texto) = proyeccion.cupo.motivo.clone() {
+            let texto = if texto.starts_with("sin cupo") {
+                "sin cupo".to_string()
+            } else {
+                texto
+            };
             for fila in &mut filas {
                 if fila.motivo.is_none() {
                     fila.motivo = Some(texto.clone());
