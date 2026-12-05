@@ -9,7 +9,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use relay_engine::lanzables::{
-    Candidato, Cupo, Espera, EstadoEspera, Proyeccion, deps_fila, evaluar,
+    deps_fila, evaluar, Candidato, Cupo, Espera, EstadoEspera, Proyeccion,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -90,8 +90,18 @@ fn paridad_con_el_snapshot_python() {
         filas.iter().map(|f| (f.ticket.as_str(), f)).collect();
     for fila in &esperado {
         let ticket = fila.get("ticket").and_then(|v| v.as_str()).unwrap();
-        let got = por_ticket.get(ticket).unwrap_or_else(|| panic!("falta {ticket}"));
-        for clave in ["motivo", "pm", "files", "linea", "avisar", "cumplidas", "alertas"] {
+        let got = por_ticket
+            .get(ticket)
+            .unwrap_or_else(|| panic!("falta {ticket}"));
+        for clave in [
+            "motivo",
+            "pm",
+            "files",
+            "linea",
+            "avisar",
+            "cumplidas",
+            "alertas",
+        ] {
             assert_eq!(
                 serde_json::to_value(got).unwrap().get(clave),
                 fila.get(clave),
@@ -173,7 +183,10 @@ fn motivo_congelado_copia_el_texto() {
     let texto = "la decisión M-1 congela `src/*.py` y T-1 toca `src/a.py`";
     let mut c = candidato("T-1");
     c.congelado = Some(texto.to_string());
-    assert_eq!(motivo_de(&proyeccion(vec![c]), "T-1").as_deref(), Some(texto));
+    assert_eq!(
+        motivo_de(&proyeccion(vec![c]), "T-1").as_deref(),
+        Some(texto)
+    );
 }
 
 #[test]
@@ -206,8 +219,7 @@ fn motivo_sin_cupo_cierra_las_lanzables() {
         },
         ..proyeccion(Vec::new())
     });
-    let por_ticket: BTreeMap<&str, _> =
-        filas.iter().map(|f| (f.ticket.as_str(), f)).collect();
+    let por_ticket: BTreeMap<&str, _> = filas.iter().map(|f| (f.ticket.as_str(), f)).collect();
     assert_eq!(por_ticket["T-1"].motivo.as_deref(), Some("sin cupo"));
     assert_eq!(por_ticket["T-1"].avisar, None);
     assert!(por_ticket["T-1"].cumplidas.is_empty());
@@ -319,8 +331,7 @@ fn partes_pendientes_siguen_candidatas_con_entrega_en_main() {
         estados: None,
     };
     let filas = evaluar(&relay_engine::proyeccion::leer(&entrada, &DiffsTodoEnMain));
-    let por_ticket: BTreeMap<&str, _> =
-        filas.iter().map(|f| (f.ticket.as_str(), f)).collect();
+    let por_ticket: BTreeMap<&str, _> = filas.iter().map(|f| (f.ticket.as_str(), f)).collect();
     let fila = por_ticket.get("T-2").unwrap_or_else(|| panic!("falta T-2"));
     assert_eq!(fila.motivo, None);
 }
@@ -328,8 +339,7 @@ fn partes_pendientes_siguen_candidatas_con_entrega_en_main() {
 /// 500 tickets evaluate in under 50 ms (same budget as the sweep pass).
 #[test]
 fn quinientos_tickets_en_menos_de_50ms() {
-    let candidatos: Vec<Candidato> =
-        (0..500).map(|i| candidato(&format!("T-{i}"))).collect();
+    let candidatos: Vec<Candidato> = (0..500).map(|i| candidato(&format!("T-{i}"))).collect();
     let inicio = std::time::Instant::now();
     let filas = evaluar(&proyeccion(candidatos));
     assert_eq!(filas.len(), 500);
@@ -337,5 +347,78 @@ fn quinientos_tickets_en_menos_de_50ms() {
         inicio.elapsed() < std::time::Duration::from_millis(50),
         "presupuesto: {:?}",
         inicio.elapsed()
+    );
+}
+
+// RUST-52 replacements for the Python launchable tests whose private helpers moved here.
+fn una_espera(
+    depende: &str,
+    verdes: &[&str],
+    ahora_min: Option<u32>,
+) -> (Vec<Espera>, Option<String>) {
+    let vacio = BTreeSet::new();
+    let verdes: BTreeSet<String> = verdes.iter().map(|s| (*s).to_string()).collect();
+    relay_engine::lanzables::resolver_espera(
+        depende,
+        &vacio,
+        &vacio,
+        &BTreeSet::new(),
+        &vacio,
+        &verdes,
+        ahora_min,
+    )
+}
+
+#[test]
+fn hora_pendiente_antes_y_cumplida_desde_la_hora() {
+    assert_eq!(
+        una_espera("espera: hora:09:30", &[], Some(9 * 60 + 29)).0[0].estado,
+        EstadoEspera::Pendiente
+    );
+    assert_eq!(
+        una_espera("espera: hora:09:30", &[], Some(9 * 60 + 30)).0[0].estado,
+        EstadoEspera::Cumplida
+    );
+    assert_eq!(
+        una_espera("espera: hora:09:30", &[], None).0[0].estado,
+        EstadoEspera::Pendiente
+    );
+}
+
+#[test]
+fn linea_verde_se_cumple_con_evidencia_de_la_linea() {
+    assert_eq!(
+        una_espera("espera: linea-verde:rust", &[], None).0[0].estado,
+        EstadoEspera::Pendiente
+    );
+    assert_eq!(
+        una_espera("espera: linea-verde:rust", &["rust"], None).0[0].estado,
+        EstadoEspera::Cumplida
+    );
+}
+
+#[test]
+fn al_cumplirse_avisar_conserva_un_solo_separador() {
+    let (_, aviso) = una_espera(
+        "espera: decision:M-9; al-cumplirse: avisar:claude",
+        &[],
+        None,
+    );
+    assert_eq!(aviso.as_deref(), Some("avisar:claude"));
+}
+
+#[test]
+fn diff_de_dos_lineas_abiertas_bloquea_por_solape() {
+    let mut c = candidato("T-1");
+    c.solape.insert(
+        "src/a.py".to_string(),
+        BTreeMap::from([
+            ("a".to_string(), vec!["T-X".to_string()]),
+            ("b".to_string(), vec!["T-Y".to_string()]),
+        ]),
+    );
+    assert_eq!(
+        motivo_de(&proyeccion(vec![c]), "T-1").as_deref(),
+        Some("solapa en líneas abiertas a, b")
     );
 }

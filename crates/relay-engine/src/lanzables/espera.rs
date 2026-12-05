@@ -46,7 +46,9 @@ fn campos_hitos(depende: &str) -> (Vec<String>, Option<String>) {
     for (nombre, largo) in [("espera", 6), ("al-cumplirse", 12)] {
         let mut k = 0;
         while k + largo <= depende.len() {
-            if depende[k..].get(..largo).is_some_and(|s| s.eq_ignore_ascii_case(nombre))
+            if depende[k..]
+                .get(..largo)
+                .is_some_and(|s| s.eq_ignore_ascii_case(nombre))
                 && ancla_campo(depende, k)
             {
                 let bytes = depende.as_bytes();
@@ -126,7 +128,7 @@ fn aviso_de(valor: Option<&str>) -> Option<String> {
             .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
             .collect();
         if !nombre.is_empty() {
-            return Some(format!("{}:{nombre}", &valor[..7]));
+            return Some(format!("{}{nombre}", &valor[..7]));
         }
     }
     None
@@ -190,9 +192,7 @@ fn estado_cond(
         }
         let afectados: BTreeSet<&String> =
             conocidos.iter().filter(|t| glob_match(valor, t)).collect();
-        return if !afectados.is_empty()
-            && afectados.iter().all(|t| cerrados.contains(*t))
-        {
+        return if !afectados.is_empty() && afectados.iter().all(|t| cerrados.contains(*t)) {
             EstadoEspera::Cumplida
         } else {
             EstadoEspera::Pendiente
@@ -254,7 +254,11 @@ pub fn glob_match(patron: &str, texto: &str) -> bool {
                 i += 1;
             }
         }
-        if coincide != negado { Some(i) } else { None }
+        if coincide != negado {
+            Some(i)
+        } else {
+            None
+        }
     }
     fn rec(p: &[u8], t: &[u8]) -> bool {
         if p.is_empty() {
