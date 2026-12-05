@@ -62,19 +62,19 @@ pub fn congelamientos(gestion: &Path) -> Vec<Congelamiento> {
     out
 }
 
-/// The rest of `t` after an ASCII `prefijo` (case-insensitive), or `None`.
+/// The rest of `t` after an ASCII `prefix` (case-insensitive), or `None`.
 /// `get` keeps a line that opens with a multi-byte char (`ñ`, `→`) from panicking.
-fn sin_prefijo<'a>(t: &'a str, prefijo: &str) -> Option<&'a str> {
-    t.get(..prefijo.len())
-        .filter(|p| p.eq_ignore_ascii_case(prefijo))
-        .and_then(|_| t.get(prefijo.len()..))
+fn strip_prefix_ci<'a>(t: &'a str, prefix: &str) -> Option<&'a str> {
+    t.get(..prefix.len())
+        .filter(|p| p.eq_ignore_ascii_case(prefix))
+        .and_then(|_| t.get(prefix.len()..))
 }
 
 /// A freeze state counts when it opens with `vigente` or `temporal`.
 fn estado_vigente(texto: &str) -> bool {
     for linea in texto.lines() {
         let t = linea.trim();
-        if let Some(valor) = sin_prefijo(t, "estado:") {
+        if let Some(valor) = strip_prefix_ci(t, "estado:") {
             let valor = valor.trim().to_lowercase();
             return valor.starts_with("vigente") || valor.starts_with("temporal");
         }
@@ -87,7 +87,7 @@ fn campo_multivalor(texto: &str, nombre: &str) -> Vec<String> {
     let mut valores = Vec::new();
     for linea in texto.lines() {
         let t = linea.trim();
-        if let Some(resto) = sin_prefijo(t, nombre)
+        if let Some(resto) = strip_prefix_ci(t, nombre)
             .filter(|r| !r.is_empty())
             .and_then(|r| r.trim_start().strip_prefix(':'))
         {
