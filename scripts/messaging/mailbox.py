@@ -44,6 +44,9 @@ from messaging.launch_queue import (  # noqa: E402
     status_recibo, pedido_abierto, _review_pending, read_dev_prompt, lanzar,
     sesiones_puerto, sesiones_puerto as _sesiones_puerto,
     turno_puerto, estado_puerto, estado_puerto as _estado_puerto, ms_de)
+import messaging.launch_queue as launch_queue  # noqa: E402 -- seam: tests patch module attrs
+import core.records as core_records  # noqa: E402 -- seam: tests patch launch_records
+from core import lecturas as lecturas_mod  # noqa: E402 -- seam: tests patch procesos_en_worktree
 from core import rust_puente  # noqa: E402
 
 
@@ -634,13 +637,13 @@ def _dev_buzon_vivo(root: str, buzon: str) -> bool:
     except OSError:
         pass
     terminales = FINAL | {"finished", "verified"}  # legados sin recibo real
-    procesados = devs_procesados(root)
-    sesiones = sesiones_puerto(root)
-    for pedido in launch_records(root):
+    procesados = launch_queue.devs_procesados(root)
+    sesiones = launch_queue.sesiones_puerto(root)
+    for pedido in core_records.launch_records(root):
         sid = pedido.get("session")
         if not sid or sid in procesados or pedido.get("status") in terminales:
             continue
-        if estado_puerto(root, sid) != "ocupada":
+        if launch_queue.estado_puerto(root, sid) != "ocupada":
             continue
         s = next((s for s in sesiones if s.get("id") == sid), {})
         destino = s.get("buzon")
@@ -648,7 +651,7 @@ def _dev_buzon_vivo(root: str, buzon: str) -> bool:
             destino = f"dev-{pedido['ticket']}"
         if destino != buzon:
             continue
-        if pedido.get("id") and status_recibo(root, pedido["id"]) in terminales:
+        if pedido.get("id") and launch_queue.status_recibo(root, pedido["id"]) in terminales:
             continue
         return True
     return False
@@ -661,17 +664,41 @@ def _devs_corriendo(root: str, db=None) -> dict:
     """
     corriendo: dict = {}
     try:
-        registros = launch_records(root)
+        registros = core_records.launch_records(root)
     except Exception:
         return corriendo
     for e in registros:
         sid = e.get("session")
         directorio = e.get("directory")
-        if sid and (estado_puerto(root, sid) == "ocupada"
+        if sid and (launch_queue.estado_puerto(root, sid) == "ocupada"
                     or (directorio and os.path.isdir(directorio)
-                        and procesos_en_worktree(directorio))):
+                        and lecturas_mod.procesos_en_worktree(directorio))):
             corriendo.setdefault(e.get("pm") or "?", []).append(e.get("ticket") or "?")
     return corriendo
+
+
+def _pms_libres(root: str, db) -> list[str]:
+    """PMs that can launch: no per-PM cap (CUPO-REAL); only MAX_GLOBAL.
+
+    Neither an open PR nor a running dev occupies: the line freezes, not the work.
+    """
+    return sorted(pm for pm in mailboxes(root)
+                  if pm != roles.po(root) and roles.es_buzon_gestionado(pm))
+
+
+def _despertar_falla(ultimo: str | None) -> bool:
+    """The last `.wakes.log` line for the mailbox is a wake that did not deliver."""
+    p = (ultimo or "").split()
+    return p[4:6] == ["wake", "failed"] or p[4:5] in (["skipped:"], ["busy:"])
+
+
+def _min_desde(enviado: str, today: datetime.datetime) -> float:
+    """Minutes since the `YYYY-MM-DD HH:MM -0300` stamp of a message; 0 when unreadable."""
+    try:
+        t = datetime.datetime.strptime(enviado.strip(), "%Y-%m-%d %H:%M %z")
+    except ValueError:
+        return 0.0
+    return reposo.minutos_despierto(t, today)
 
 
 devs_corriendo = _devs_corriendo  # pública: `sweep` la llama sin nombre privado
@@ -724,11 +751,46 @@ def _pasar_avisos(root: str) -> tuple[list[str], list[str]]:
     return lineas, []
 
 
+def _guardar_estado(root: str, estado: dict) -> None:
+    """Persist the check state; best-effort, never breaks the diagnostic."""
+    try:
+        launch_queue.write_request(os.path.join(root, ESTADO_CHECK), estado)
+    except Exception:
+        pass
+
+
 def diagnostico(root: str, today: datetime.datetime | None = None,
                 db_path: str | None = None) -> tuple[list[str], list[str]]:
-    """RUST-32: notices drain from the transition log now. Returns one pass of
-    `relay avisos pasar` as (lines, flags); the polling diagnostic is gone."""
-    return _pasar_avisos(root)
+    """RUST-32: notices drain from the transition log now, plus due obligation
+    escalation (blocking pending) until the motor owns mailbox obligations."""
+    today = today or datetime.datetime.now().astimezone()
+    lineas, flags = _pasar_avisos(root)
+    try:
+        import messaging.resuelto as resuelto
+        estado = _cargar_estado(root)
+        corte = _corte_arranque(estado, today)
+        memo: dict = {}
+        pendientes, _ = resuelto.revisar(root, _decisiones_pendientes(root, corte), memo=memo)
+        asis = al_dueno.asistente(root)
+        le, fe = al_dueno.escala(root, pendientes, today, asis, memo=memo)
+        lineas.extend(le)
+        flags.extend(fe)
+        la, fa = al_dueno.alarma(root, corte, today, asis, memo=memo)
+        lineas.extend(la)
+        flags.extend(fa)
+        try:
+            import board.launchable as _lanzables_mod
+            gestion = _gestion_de(root)
+            if gestion:
+                for _item in _lanzables_mod.lanzables(gestion):
+                    if _item.get("motivo") is None:
+                        lineas.append(f"lanzable: {_item['ticket']} ({', '.join(_item.get('files', []))})")
+        except Exception:
+            pass
+        _guardar_estado(root, estado)
+    except Exception:
+        pass
+    return lineas, flags
 
 
 def check(root: str, max_hours: float, today: datetime.datetime | None = None) -> list[str]:

@@ -661,6 +661,10 @@ def check_y_archivar(repo: str, root: str) -> list[str]:
         pass
     try:
         lineas, _ = inbox.diagnostico(root)
+    except (Exception, SystemExit) as exc:
+        print(f"inbox check: {exc}", file=sys.stderr)
+        lineas = []
+    try:
         salidas = list(lineas) + list(archivar.archive(repo, tables=True))
         try:
             open(os.path.join(root, BARRIDO_MARCA), "w").close()

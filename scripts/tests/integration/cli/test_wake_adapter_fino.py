@@ -456,8 +456,8 @@ class BarridoAgnosticoTest(unittest.TestCase):
                                   crear=lambda _r: object())),
             mock.patch.object(barrido.vigilar, "ciclo",
                               side_effect=lambda h, root, **kw: self.ciclos.append(root)),
-            mock.patch.object(inbox, "main",
-                              side_effect=lambda argv: self.checks.append(argv) or 0),
+            mock.patch.object(inbox, "diagnostico",
+                              side_effect=lambda *a, **k: self.checks.append(a[0] if a else k.get("root")) or ([], [])),
             mock.patch.object(barrido.archivar, "archive",
                               return_value=["PM-c: 1 filas leídas a inbox/archivo/"]),
             mock.patch.object(barrido, "_sincronizar_skill", return_value=[]),
@@ -474,7 +474,7 @@ class BarridoAgnosticoTest(unittest.TestCase):
     def test_vigila_y_archiva_sin_opencode(self):
         salidas = self.barrer()
         self.assertEqual(len(self.ciclos), 2)  # una vigilancia por harness
-        self.assertEqual(self.checks, [["check", self.root, "--sin-barrido"]])
+        self.assertEqual(self.checks, [self.root])
         self.assertIn("PM-c: 1 filas leídas a inbox/archivo/", salidas)
         with open(wake_nucleo.log_path(self.root), encoding="utf-8") as f:
             self.assertIn("archivo", f.read())

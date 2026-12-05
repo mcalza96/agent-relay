@@ -463,8 +463,18 @@ def enviar(root: str, clase: str, remitente: str, texto: str, *,
     """
     validar_clase(clase)
     if modo_de(clase) == "consultable":
-        # RUST-32: state notices retired; consultable classes produce no
-        # mailbox message and no wake. Transition effects own notices now.
+        # RUST-32: state notices retired from the mailbox; consultable
+        # classes keep only the JSONL constancy for the PO hook.
+        import json as _json
+        import os as _os
+        base = _os.path.abspath(root)
+        destino = _os.path.join(_os.path.dirname(base), ".sesiones", "estado-avisos.jsonl")
+        try:
+            _os.makedirs(_os.path.dirname(destino), exist_ok=True)
+            with open(destino, "a", encoding="utf-8") as _f:
+                _f.write(_json.dumps({"texto": texto, "ticket": ticket, "pr": pr}) + "\n")
+        except OSError:
+            pass
         return None
     destinos = _destinos(root, clase, ticket=ticket, pr=pr, pm=pm)
     sin_destino = not destinos

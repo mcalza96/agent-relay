@@ -84,7 +84,6 @@ class ReciboHuerfanoTest(unittest.TestCase):
             mock.patch.object(barrido, "_avisar_restos", return_value=[]),
             mock.patch.object(barrido, "_commitear_pendiente", return_value=[]),
             mock.patch.object(barrido, "check_y_archivar", return_value=[]),
-            mock.patch.object(barrido.estado_avisos, "revisar_alarma", return_value=[]),
             mock.patch.object(lanzar, "puerto_de_sesion", return_value=Puerto([])),
         ]
         if espiar is not None:
