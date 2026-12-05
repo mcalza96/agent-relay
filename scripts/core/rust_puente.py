@@ -12,10 +12,10 @@ from core import installation
 _POPEN = Popen
 
 
-def _ejecutar(argv, *, timeout):
+def _ejecutar(argv, *, timeout, entrada=None):
     """Run the bridge binary with the captured Popen, returning a CompletedProcess."""
-    with _POPEN(argv, stdout=PIPE, stderr=PIPE, stdin=DEVNULL, text=True) as proc:
-        salida, errores = proc.communicate(timeout=timeout)
+    with _POPEN(argv, stdout=PIPE, stderr=PIPE, stdin=DEVNULL if entrada is None else PIPE, text=True) as proc:
+        salida, errores = proc.communicate(input=entrada, timeout=timeout)
     return CompletedProcess(argv, proc.returncode, salida, errores)
 
 def _serializable(valor):
@@ -69,8 +69,10 @@ def llamar(subcomando: str, payload: dict, timeout: float = 60) -> dict:
         raise RuntimeError("sin binario relay: corre `cargo build --release` (RUST-00)")
     entrada = json.dumps(_serializable(payload))
     try:
-        argv = [str(binario), *subcomando.split(), "--payload-json", entrada]
-        proc = _ejecutar(argv, timeout=timeout)
+        # PUENTE-STDIN: a payload over 64 KB (the gate ledger is 13 MB) goes by stdin, not argv (E2BIG).
+        grande = len(entrada) > 65536
+        argv = [str(binario), *subcomando.split(), "--payload-json", "-" if grande else entrada]
+        proc = _ejecutar(argv, timeout=timeout, **({"entrada": entrada} if grande else {}))
     except OSError as exc:
         raise RuntimeError(f"could not run {binario}: {exc}") from exc
     try:
