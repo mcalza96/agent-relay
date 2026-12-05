@@ -111,8 +111,9 @@ fn campo_depende(texto: &str) -> Option<String> {
     let mut i = 0;
     while i + 7 <= bytes.len() {
         if bytes[i..].len() >= 7
-            && texto[i..]
-                .get(..7)
+            && texto
+                .get(i..)
+                .and_then(|r| r.get(..7))
                 .is_some_and(|s| s.eq_ignore_ascii_case("depende"))
         {
             let antes = i > 0 && {

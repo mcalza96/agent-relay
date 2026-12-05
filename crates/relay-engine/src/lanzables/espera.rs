@@ -46,8 +46,9 @@ fn campos_hitos(depende: &str) -> (Vec<String>, Option<String>) {
     for (nombre, largo) in [("espera", 6), ("al-cumplirse", 12)] {
         let mut k = 0;
         while k + largo <= depende.len() {
-            if depende[k..]
-                .get(..largo)
+            if depende
+                .get(k..)
+                .and_then(|r| r.get(..largo))
                 .is_some_and(|s| s.eq_ignore_ascii_case(nombre))
                 && ancla_campo(depende, k)
             {
