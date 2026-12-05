@@ -23,9 +23,9 @@ class AdmisionCargaTest(unittest.TestCase):
             self.assertFalse(gate_cola._carga_alta())  # core.config.en_suite() is True here
 
     def test_claim_under_load_asks_for_one_gate_and_no_lane(self):
-        vistos = []
+        vistos, cola = [], [dict(id="G-1", tipo="merge", seq=1), dict(id="G-2", tipo="entrega", seq=2)]
         def reclamo(pedidos, conc, carril, clave):
-            vistos.append((conc, carril))
+            vistos.append((conc, carril, [p["id"] for p in sorted(cola, key=clave)]))
             return None
         for alta in (True, False):
             with mock.patch.object(gate_cola, "_carga_alta", return_value=alta), \
@@ -35,7 +35,7 @@ class AdmisionCargaTest(unittest.TestCase):
                  mock.patch.object(gate_cola, "_leer", return_value=[]), \
                  mock.patch.object(gate_cola, "_bloqueo", mock.MagicMock()):
                 self.assertIsNone(gate_cola._reclamar("/x/gestion"))
-        self.assertEqual(vistos, [(1, 0), (4, 1)])
+        self.assertEqual(vistos, [(1, 0, ["G-2", "G-1"]), (4, 1, ["G-1", "G-2"])])  # loaded: entrega first
 
 
 if __name__ == "__main__":

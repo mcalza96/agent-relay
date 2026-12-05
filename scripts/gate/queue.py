@@ -170,8 +170,8 @@ def _reclamar(gestion: str) -> dict | None:
     """El primer encolado por prioridad pasa a corriendo (atomico)."""
     with _bloqueo(gestion):
         pedidos = _leer(gestion)
-        alta = _carga_alta()  # cupos: `relay gate` (carril.*); GATE-ADMISION-CARGA: loaded, one gate and no extra lane
-        elegido = frontera.reclamo_carril(pedidos, 1 if alta else _concurrencia(), 0 if alta else frontera.cupo_carril(), _orden)
+        alta = _carga_alta()  # cupos: `relay gate` (carril.*); GATE-ADMISION-CARGA: loaded, one gate, no extra lane, entregas first
+        elegido = frontera.reclamo_carril(pedidos, 1 if alta else _concurrencia(), 0 if alta else frontera.cupo_carril(), (lambda p: (1 - _orden(p)[0],) + _orden(p)[1:]) if alta else _orden)
         if elegido is None: return None
         elegido.update(estado="corriendo", drenador=os.getpid())  # RELEVO-DRENADOR
         _escribir(gestion, pedidos)
