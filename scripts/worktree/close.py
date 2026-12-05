@@ -376,7 +376,7 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
 
 
 def _actualizar_skill_instalada(root: str, pm: str | None, ticket: str | None = None,
-                               pr: int | None = None) -> str | None:
+                               pr: int | None = None, forzar: bool = False) -> str | None:
     """Trae la skill instalada al día tras el merge por el punto único (SKILL-SIGUE-MAIN).
 
     Delega en `skill_al_dia.sincronizar()` (fetch + `verificar()`): el mismo
@@ -386,7 +386,7 @@ def _actualizar_skill_instalada(root: str, pm: str | None, ticket: str | None = 
     """
     from core import installation
     import sweep.skill_sync as skill_al_dia  # R3 (M-2281): acción directa; arista en capas.txt
-    if skill_al_dia.sincronizar(raiz_buzon=root) is not None:
+    if skill_al_dia.sincronizar(raiz_buzon=root, forzar=forzar) is not None:
         return None
     try:
         return git(str(installation.skill_dir()), "rev-parse", "HEAD")

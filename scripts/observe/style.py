@@ -124,11 +124,6 @@ def cortar(texto: str, ancho: int, *, modo=None) -> str:
     return rstrip_visible("".join(salida))
 
 
-def rellenar(texto: str, ancho: int, *, modo=None) -> str:
-    """Rellena a la derecha hasta `ancho` columnas visibles."""
-    return texto + " " * max(0, ancho - ancho_visible(texto))
-
-
 def rstrip_visible(texto: str) -> str:
     """Quita espacios finales sin dejar escapes colgando tras el RESET."""
     if texto.endswith(RESET):

@@ -77,6 +77,11 @@ class MergeDirectoPoTest(_Temporal):
         (FORZAR, "PM-ejecutable", None),
     ]
 
+    def test_noche_on_se_bloquea_incluso_al_po(self):
+        salida = self._bash("relay noche on /g/inbox --hasta 07:40", "PO")
+        self.assertEqual(salida.returncode, 2, salida.stderr)
+        self.assertIn("bloqueado: noche-solo-dueno", salida.stderr)
+
     def test_solo_el_po_integra_a_main(self):
         log = self.root / "inbox" / ".bloqueos.log"
         for cmd, buz, registro in self.CASOS:

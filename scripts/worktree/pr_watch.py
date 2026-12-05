@@ -329,16 +329,6 @@ def _pulls_de_entrega(repo: str, name: str, delivery: dict) -> list[dict]:
     return validados
 
 
-def _merge_sha(repo: str, pr: dict) -> str:
-    """SHA del merge en main que `cerrar --integrado` necesita."""
-    sha = pr.get('merge_commit_sha')
-    if isinstance(sha, str) and SHA.fullmatch(sha):
-        return sha
-    main = subprocess.run(['git', '-C', repo, 'rev-parse', '--verify', refmain.REF],
-                          capture_output=True, text=True)
-    return main.stdout.strip() if main.returncode == 0 else '<SHA-origin-main-actual>'
-
-
 def _cerrar_por_chokepoint(root: Path, data: dict, pr: dict, sha: str) -> tuple[bool, str]:
     """Delega en dw.cierre.close: retira worktree/rama y persiste el estado."""
     from worktree import close as cierre
