@@ -97,21 +97,6 @@ class SeleccionBaseTest(unittest.TestCase):
         resumen, avisos = self.frontera._leer_junit_xml(str(destino / "junit.xml"))
         return 0, "", (resumen, avisos)
 
-    def test_head_que_integra_main_selecciona_solo_el_modulo_del_pedido(self):
-        with patch.object(self.gate, "_seleccion", Adaptador), \
-             patch.object(self.gate, "git", side_effect=self._git), \
-             patch.object(self.gate, "_commit", side_effect=lambda _p, s: s), \
-             patch.object(self.gate, "_verdes", return_value=False), \
-             patch.object(self.gate, "_registrar_gate", side_effect=lambda _p, f: self.filas.append(f)), \
-             patch.object(self.gate, "_correr_en_temporal", side_effect=self._correr):
-            self.gate._gate_entrega(str(self.proyecto), HEAD, BASE_PEDIDO,
-                                    gate_base=BASE_PEDIDO, ticket="T", sha_dev=HEAD)
-        self.assertEqual(self.consultas, [("refs/remotes/origin/main", HEAD)])
-        self.assertEqual(self.env["GATE_BASE"], MAIN_INTEGRADO)
-        self.assertEqual(self.modulos, [MODULO_PEDIDO])
-        self.assertEqual(self.filas[-1]["resultado"], "ok-incremental")
-
-
 class BaseSinMainLocalTest(unittest.TestCase):
     """R2 (G-2668): con la ref de main ausente, la base nueva sigue rigiendo.
 

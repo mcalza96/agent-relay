@@ -84,13 +84,6 @@ class JunitObligatorioTest(unittest.TestCase):
         self.assertIn(".agent-relay/proyecto.toml", mensaje)
         self.assertEqual(self.filas, [])
 
-    def test_sin_junit_la_incremental_es_error_y_dice_que_declarar(self):
-        mensaje = self._lee(dw_gate._gate_incremental, str(self.project), SHA,
-                            ["test_algo"], SHA)
-        self.assertIsNotNone(mensaje)
-        self.assertIn("junit = ", mensaje)
-        self.assertEqual(self.filas, [])
-
     def test_con_junit_la_completa_sigue_dando_veredicto(self):
         self.config(junit=True)
         self.assertIsNone(self._lee(dw_gate.gate, str(self.project), SHA))

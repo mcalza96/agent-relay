@@ -52,6 +52,13 @@
       "additionalProperties": false,
       "description": "Config del proyecto: cada clave de hoy, estricta (M-56).\n\n`ruta` no se serializa (Python la devuelve aparte en `config()`); `topes`\ntrae valores efectivos (defaults + declarado, aviso y caída al default\nante lo inválido, igual que `thresholds.leer`).",
       "properties": {
+        "app": {
+          "description": "Legacy `.scrum.toml`: the app checkout path.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "asistente_dueno": {
           "type": [
             "string",
@@ -63,6 +70,16 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "estado": {
+          "description": "`[estado]`: dependencies, caches and keys of the gate tree."
+        },
+        "fallos_conocidos": {
+          "description": "Known-failures list, relative inside the gate tree.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "gate": {
           "anyOf": [
@@ -107,10 +124,14 @@
           ]
         },
         "junit": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StrOLista"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "lineas": {
           "additionalProperties": {
@@ -137,6 +158,13 @@
           },
           "type": "array"
         },
+        "modelo_claude": {
+          "description": "Model the claude adapter passes as `--model` (DEV-CLAUDE-MODELO).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "motor": {
           "type": [
             "boolean",
@@ -150,10 +178,8 @@
           "type": "object"
         },
         "precios": {
-          "additionalProperties": {
-            "format": "double",
-            "type": "number"
-          },
+          "additionalProperties": true,
+          "description": "Per-model prices: a number or a table (`entrada`/`salida`/…).",
           "type": "object"
         },
         "preview_env": {

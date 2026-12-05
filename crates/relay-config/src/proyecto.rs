@@ -87,7 +87,12 @@ pub struct ProyectoConfig {
     pub gate_reglas: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gate_siempre: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "texto_o_lista"
+    )]
+    #[schemars(with = "Option<StrOLista>")]
     pub junit: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub compartidos: Vec<String>,
@@ -120,7 +125,8 @@ pub struct ProyectoConfig {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub regla: Vec<Regla>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub precios: HashMap<String, f64>,
+    /// Per-model prices: a number or a table (`entrada`/`salida`/…).
+    pub precios: HashMap<String, serde_json::Value>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub gate_sin: HashMap<String, serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -131,6 +137,18 @@ pub struct ProyectoConfig {
     pub asistente_dueno: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub preview_env: Vec<String>,
+    /// Model the claude adapter passes as `--model` (DEV-CLAUDE-MODELO).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modelo_claude: Option<String>,
+    /// Legacy `.scrum.toml`: the app checkout path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
+    /// `[estado]`: dependencies, caches and keys of the gate tree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estado: Option<serde_json::Value>,
+    /// Known-failures list, relative inside the gate tree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallos_conocidos: Option<String>,
 }
 
 impl Default for ProyectoConfig {
@@ -164,6 +182,10 @@ impl Default for ProyectoConfig {
             relay: None,
             asistente_dueno: None,
             preview_env: Vec::new(),
+            modelo_claude: None,
+            app: None,
+            estado: None,
+            fallos_conocidos: None,
         }
     }
 }
@@ -187,6 +209,15 @@ impl ProyectoConfig {
             motivo: e.to_string(),
         })
     }
+}
+
+/// `junit` accepts a single path or a list, like Python (`contrato.junit`).
+fn texto_o_lista<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    Ok(match <Option<StrOLista> as Deserialize>::deserialize(d)? {
+        None => Vec::new(),
+        Some(StrOLista::Texto(t)) => vec![t],
+        Some(StrOLista::Lista(l)) => l,
+    })
 }
 
 /// `nuevo` manda por clave; donde ambos son tablas, fusiona en profundidad.

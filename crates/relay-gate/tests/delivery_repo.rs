@@ -1,0 +1,183 @@
+//! `deliver` over a real temporary repo (GATE-DELIVER-NATIVE).
+//!
+//! Replaces the Python unit tests of `_gate_incremental`/`_gate_entrega`
+//! that drove fake git and fake runs: verdict per JUnit, fail-fast phases,
+//! no results, missing `junit`, missing `gate_entrega`, GATE_BASE/GATE_HEAD.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use relay_gate::delivery::{book_path, deliver, Outcome, Request, NO_JUNIT};
+use relay_git::arbol::GitCli;
+use serde_json::Value;
+use std::path::Path;
+use std::process::Command;
+
+const PASS: &str = r#"<testsuite tests="2" failures="0" errors="0"><testcase classname="m" name="a"/><testcase classname="m" name="b"/></testsuite>"#;
+const FAIL: &str = r#"<testsuite tests="1" failures="1" errors="0"><testcase classname="m" name="roto"><failure message="x"/></testcase></testsuite>"#;
+const EMPTY: &str = r#"<testsuite tests="0" failures="0" errors="0"></testsuite>"#;
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// Repo with `config` as `.agent-relay/proyecto.toml` and the JUnit fixtures.
+fn repo(config: &str) -> (tempfile::TempDir, tempfile::TempDir, String) {
+    let project = tempfile::tempdir().unwrap();
+    let gestion = tempfile::tempdir().unwrap();
+    let p = project.path();
+    git(p, &["init", "-q", "-b", "main"]);
+    git(p, &["config", "user.email", "t@t"]);
+    git(p, &["config", "user.name", "t"]);
+    std::fs::create_dir_all(p.join(".agent-relay")).unwrap();
+    std::fs::create_dir_all(p.join("fx")).unwrap();
+    std::fs::write(p.join(".agent-relay/proyecto.toml"), config).unwrap();
+    std::fs::write(p.join("fx/pass.xml"), PASS).unwrap();
+    std::fs::write(p.join("fx/fail.xml"), FAIL).unwrap();
+    std::fs::write(p.join("fx/empty.xml"), EMPTY).unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "base"]);
+    let head = git(p, &["rev-parse", "HEAD"]);
+    (project, gestion, head)
+}
+
+fn run(project: &Path, gestion: &Path, head: &str) -> relay_gate::delivery::Report {
+    let req = Request {
+        project: project.to_path_buf(),
+        gestion: gestion.to_path_buf(),
+        head: head.to_string(),
+        class: "mejora".to_string(),
+        sha_dev: Some(head.to_string()),
+        ..Request::default()
+    };
+    deliver(&req, &GitCli, project).unwrap()
+}
+
+fn book(gestion: &Path) -> Vec<Value> {
+    std::fs::read_to_string(book_path(gestion))
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+#[test]
+fn two_green_junits_merge_into_one_green_row() {
+    let (p, g, head) = repo(
+        "gate_entrega = [\"mkdir -p r && cp fx/pass.xml r/a.xml\", \"cp fx/pass.xml r/b.xml\"]\n\
+         junit = [\"r/a.xml\", \"r/b.xml\"]\n",
+    );
+    let report = run(p.path(), g.path(), &head);
+    assert_eq!(report.outcome, Outcome::Ok);
+    let rows = book(g.path());
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["resultado"], "ok-incremental");
+    assert_eq!(rows[0]["tests"]["corridos"], 4);
+    assert_eq!(rows[0]["etapa"], "entrega");
+    assert!(rows[0].get("log").is_none(), "a green row cites no log");
+}
+
+#[test]
+fn a_failing_junit_is_red_names_the_test_and_cites_log_and_failures() {
+    let (p, g, head) =
+        repo("gate_entrega = \"mkdir -p r && cp fx/fail.xml r/a.xml\"\njunit = \"r/a.xml\"\n");
+    let report = run(p.path(), g.path(), &head);
+    let Outcome::Red { failures, detail } = report.outcome else {
+        panic!("expected red: {:?}", report.outcome);
+    };
+    assert_eq!(failures, vec!["m > roto"]);
+    assert!(detail.contains("m > roto"), "{detail}");
+    let row = &book(g.path())[0];
+    assert_eq!(row["resultado"], "rojo");
+    let listed = std::fs::read_to_string(row["fallos_txt"].as_str().unwrap()).unwrap();
+    assert_eq!(listed, "m > roto\n");
+}
+
+#[test]
+fn a_red_first_phase_skips_the_second_and_names_it() {
+    let (p, g, head) = repo(
+        "gate_entrega = [\"mkdir -p r && cp fx/fail.xml r/a.xml && exit 1\", \"cp fx/pass.xml r/b.xml\"]\n\
+         junit = [\"r/a.xml\", \"r/b.xml\"]\n",
+    );
+    let report = run(p.path(), g.path(), &head);
+    assert!(matches!(report.outcome, Outcome::Red { .. }));
+    assert!(report.output.contains("[fase-roja] mkdir -p r"));
+    assert_eq!(
+        book(g.path())[0]["tests"]["corridos"],
+        1,
+        "the second phase never ran"
+    );
+}
+
+#[test]
+fn no_junit_written_or_an_empty_one_is_no_results_not_red() {
+    for command in ["true", "mkdir -p r && cp fx/empty.xml r/a.xml"] {
+        let (p, g, head) = repo(&format!(
+            "gate_entrega = \"{command}\"\njunit = \"r/a.xml\"\n"
+        ));
+        let report = run(p.path(), g.path(), &head);
+        assert!(
+            matches!(report.outcome, Outcome::NoResults { .. }),
+            "{command}"
+        );
+        assert_eq!(book(g.path())[0]["motivo"], "sin-resultados");
+    }
+}
+
+#[test]
+fn a_declared_command_without_junit_is_an_error_and_says_what_to_declare() {
+    let (p, g, head) = repo("gate_entrega = \"true\"\n");
+    let req = Request {
+        project: p.path().to_path_buf(),
+        gestion: g.path().to_path_buf(),
+        head,
+        ..Request::default()
+    };
+    let err = deliver(&req, &GitCli, p.path()).unwrap_err().to_string();
+    assert!(err.contains(NO_JUNIT), "{err}");
+    assert!(
+        !book_path(g.path()).exists(),
+        "a configuration error records nothing"
+    );
+}
+
+#[test]
+fn without_gate_entrega_nothing_runs_and_the_row_says_so() {
+    let (p, g, head) = repo("gate = \"exit 1\"\n");
+    let report = run(p.path(), g.path(), &head);
+    assert_eq!(report.outcome, Outcome::Ok);
+    let row = &book(g.path())[0];
+    assert_eq!(row["motivo"], "sin gate_entrega");
+    assert_eq!(row["resultado"], "ok");
+}
+
+#[test]
+fn gate_base_and_head_reach_the_command() {
+    let (p, g, head) = repo(
+        "gate_entrega = \"mkdir -p r && cp fx/pass.xml r/a.xml && echo base=$GATE_BASE head=$GATE_HEAD\"\n\
+         junit = \"r/a.xml\"\n",
+    );
+    let req = Request {
+        project: p.path().to_path_buf(),
+        gestion: g.path().to_path_buf(),
+        head: head.clone(),
+        gate_base: Some("b4se".to_string()),
+        ..Request::default()
+    };
+    let report = deliver(&req, &GitCli, p.path()).unwrap();
+    assert!(
+        report.output.contains(&format!("head={head}")),
+        "{}",
+        report.output
+    );
+    assert!(report.output.contains("base=b4se"), "{}", report.output);
+}

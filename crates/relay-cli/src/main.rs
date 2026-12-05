@@ -21,6 +21,8 @@ mod gate;
 mod gate_cola;
 #[path = "cmd/gate_cola_git.rs"]
 mod gate_cola_git;
+#[path = "cmd/gate_deliver.rs"]
+mod gate_deliver;
 #[path = "cmd/inbox.rs"]
 mod inbox;
 #[path = "cmd/lanzables.rs"]
@@ -262,6 +264,9 @@ fn main() {
             let args = remaining(&matches, subcommand);
             if args.iter().any(|a| a == "--payload-json") {
                 std::process::exit(gate::ejecutar(&args));
+            }
+            if args.first().map(String::as_str) == Some("deliver") {
+                std::process::exit(gate_deliver::ejecutar(&args[1..]));
             }
         }
         // RUST-31: `notice --payload-json` enables bridge mode (same signature).
