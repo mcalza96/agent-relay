@@ -10,8 +10,7 @@ from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 @salta_en_rapido
 class DevWorktreePreviewTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.TestCase):
     def test_preparar_preview_valida_recibo_head_directorio_y_puerto(self):
-        e, sha = self.prefijo_entregado()
-        self.register_pr(e, sha)
+        e, sha = self.prefijo_con_pr()
         path = dw_nucleo.receipt(str(self.root), e['id'])
         before = path.read_bytes()
         with patch("worktree.preview_process.listeners", return_value=set()):
@@ -30,8 +29,7 @@ class DevWorktreePreviewTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Te
         self.assertEqual(path.read_bytes(), before)
 
     def test_preparar_preview_reutiliza_proceso_registrado_sin_abrir_otro_puerto(self):
-        e, sha = self.prefijo_entregado()
-        self.register_pr(e, sha)
+        e, sha = self.prefijo_con_pr()
         path = dw_nucleo.receipt(str(self.root), e['id'])
         data = json.loads(path.read_text())
         data['preview'] = {'pid': 12799, 'cwd': e['directory'], 'port': 3148, 'sha': sha}
@@ -149,8 +147,7 @@ class DevWorktreePreviewTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Te
         import time
         import types
         from unittest.mock import MagicMock
-        e, sha = self.prefijo_entregado()
-        self.register_pr(e, sha)
+        e, sha = self.prefijo_con_pr()
         PID_FALSO, PUERTO_FALSO = 999999, 3199
         class ProcesoFalso:
             """Doble de Popen: existe al instante y nunca termina solo."""
@@ -208,8 +205,7 @@ class DevWorktreePreviewTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Te
                 dw_preview.preview(str(self.root), None, 9)
 
     def test_registrar_preview_rechaza_un_listener_publico(self):
-        e, sha = self.prefijo_entregado()
-        self.register_pr(e, sha)
+        e, sha = self.prefijo_con_pr()
         observed = {'pid': 12799, 'cwd': e['directory']}
         with patch("worktree.preview_process.identity", return_value=observed), patch(
             "worktree.preview_process.listeners", return_value={12799}
@@ -218,8 +214,7 @@ class DevWorktreePreviewTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Te
                 dw_preview.register_preview(str(self.root), e['id'], 1, 12799, 3148, e['directory'], sha)
 
     def test_registrar_preview_reutiliza_inicio_legacy_sin_sobrescribir_otros_campos(self):
-        e, sha = self.prefijo_entregado()
-        self.register_pr(e, sha)
+        e, sha = self.prefijo_con_pr()
         legacy = {'pid': 1234, 'started': 'sáb.  7 nov 23:42:58 2026', 'cwd': e['directory'], 'port': 3106, 'sha': sha}
         path = dw_nucleo.receipt(str(self.root), e['id']); data = json.loads(path.read_text())
         data['preview'] = legacy; path.write_text(json.dumps(data))

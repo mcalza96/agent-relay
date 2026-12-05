@@ -203,7 +203,7 @@ class GateDescartarTest(DevWorktreeFixture, unittest.TestCase):
     def test_gate_declarado_rojo_ya_no_bloquea_el_cierre(self):
         # M-154: cerrar no corre suites; el gate declarado (aunque esté rojo)
         # ya corrió en registrar-pr y no se re-corre al cerrar.
-        e, sha = self.prefijo_registrado(); self.integrate(e)
+        e, sha = self.prefijo_integrado()
         self.con_gate('exit 3')
         with patch.dict(os.environ, {'VERIFICAR_COMMIT_LOCK_DIR': str(self.base/'candado')}):
             result = self.close(e)
@@ -214,7 +214,7 @@ class GateDescartarTest(DevWorktreeFixture, unittest.TestCase):
 
     def test_cerrar_no_exige_gate_ni_script(self):
         # M-154: cerrar no corre suites; cierra aunque el gate ya no exista.
-        e, sha = self.prefijo_registrado(); self.integrate(e)
+        e, sha = self.prefijo_integrado()
         (self.project/'scripts/verificar-commit.sh').unlink()
         result = self.close(e)
         self.assertEqual(result['status'], 'closed')
@@ -241,13 +241,13 @@ class GateDescartarTest(DevWorktreeFixture, unittest.TestCase):
         self.assertTrue(Path(e['directory']).exists())
 
     def test_descartar_integrada_pide_cerrar(self):
-        e, sha = self.prefijo_registrado(); self.integrate(e)
+        e, sha = self.prefijo_integrado()
         with self.assertRaisesRegex(ValueError, 'usa cerrar'):
             dw_cierre.descartar(str(self.root), e['id'], 'ya entró', str(self.database))
         self.assertTrue(Path(e['directory']).exists())
 
     def test_descartar_retira_entrega_superada_aunque_su_commit_este_en_main(self):
-        e, sha = self.prefijo_registrado(); self.integrate(e)
+        e, sha = self.prefijo_integrado()
         path = dw_nucleo.receipt(str(self.root), e['id'])
         path.write_text(json.dumps(dict(json.loads(path.read_text()), status='superseded', superseded_by='T-1--PM-test--002')))
         with self.assertRaisesRegex(ValueError, 'superada por T-1--PM-test--002.*descartar'):

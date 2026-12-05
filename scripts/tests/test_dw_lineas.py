@@ -62,8 +62,7 @@ class DevWorktreeLineasTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
 
     def test_registrar_pr_por_pedido_con_linea_rechaza_y_deriva_a_linea(self):
         """Candado línea obligatoria: el PR de un pedido con línea se registra por línea, no por pedido."""
-        _, e, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001', integrar=False)
-        dw_lineas.integrate(str(self.root), e['id'], str(self.database))
+        _, e, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001')
         head = self.git('rev-parse', 'pm/repost')
         path = dw_nucleo.receipt(str(self.root), e['id']); before = path.read_bytes()
         with self.assertRaisesRegex(ValueError, r'registrar-pr .* --linea repost --pr 1 --sha'):
@@ -90,8 +89,7 @@ class DevWorktreeLineasTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
                 dw_lineas.integrate(str(self.root), e2['id'], str(self.database))
 
     def test_squash_de_la_linea_no_cierra_en_falso(self):
-        _, e, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001', integrar=False)
-        dw_lineas.integrate(str(self.root), e['id'], str(self.database))
+        _, e, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001')
         self.git('merge', '-q', '--squash', 'pm/repost'); self.git('commit', '-qm', 'squash')
         with self.assertRaisesRegex(ValueError, 'merge commit'):
             dw_lineas.close_line(str(self.root), 'repost', self.git('rev-parse', 'main'), str(self.database))
@@ -118,8 +116,7 @@ class DevWorktreeLineasTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
 
     def test_line_requests_descartado_no_bloquea_cierre(self):
         """D-319: un recibo descartado con linea_integrada no cuenta como pendiente y no bloquea busy ni close_line."""
-        ln, e1, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001', integrar=False)
-        dw_lineas.integrate(str(self.root), e1['id'], str(self.database))
+        ln, e1, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001')
         e2 = self.launch('T-2--PM-test--002', linea='repost')
         sha2 = self.commit(e2, 'descartado')
         dw_entrega.deliver(str(self.root), e2['id'], sha2, e2['directory'])
@@ -146,8 +143,7 @@ class DevWorktreeLineasTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
     def test_close_line_acepta_sha_ancestro_sin_suites(self):
         # M-154 (caso dream-f8): cerrar --linea X --sincronizar con un SHA
         # ancestro de main que contiene el merge cierra sin correr suites.
-        _, e1, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001', integrar=False)
-        dw_lineas.integrate(str(self.root), e1['id'], str(self.database))
+        _, e1, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001')
         self.register_pr(e1, self.git('rev-parse', 'pm/repost'), branch='pm/repost', linea=True)
         dw_preview.register_preview(str(self.root), e1['id'], 1, None, None, None, None)
         self.git('checkout', 'main')
