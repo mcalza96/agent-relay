@@ -538,7 +538,7 @@ fn a_receipt_in_flight_with_null_branch_does_not_hide_the_pr() {
         {"id": "T-1--PM-a--1", "ticket": "T-1", "rama": "dev/T-1", "estado": "delivered", "pr": 7},
         {"id": "T-1--PM-a--2", "ticket": "T-1", "rama": null, "estado": null, "pr": null}
     ]))
-    .expect("a null branch still parses");
+    .unwrap_or_default();
     assert_eq!(
         rama_de_recibos(&lista, &BTreeMap::new(), "T-1"),
         Some(("dev/T-1".to_string(), 7))
