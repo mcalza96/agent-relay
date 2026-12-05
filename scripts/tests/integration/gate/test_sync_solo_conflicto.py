@@ -7,7 +7,6 @@ el merge-base (`base...head`): con dos puntos, un test que entró a main y el PR
 no tiene aparecería como «modificado por el PR» y el rojo lo correría.
 """
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path

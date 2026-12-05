@@ -3,7 +3,6 @@ deja crecer la lista y rechaza una suite que no terminó. Y el pre-push rechaza 
 compila con cambios sin commit del árbol compartido."""
 import os
 import subprocess
-import sys
 import tempfile
 import unittest
 from integracion import salta_en_rapido

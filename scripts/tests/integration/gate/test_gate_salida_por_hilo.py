@@ -15,7 +15,6 @@ import io
 import json
 import subprocess
 from datetime import datetime, timedelta
-import sys
 import tempfile
 import threading
 import unittest

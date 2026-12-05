@@ -15,7 +15,6 @@ esos dos siguen siendo integración, como antes.
 import ast
 import os
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
