@@ -29,7 +29,7 @@ class _Montaje(Base):
         self.ancestro = True
         self.avisos = []
         for parche in (
-                patch.object(dw_pr_mergeada, "_vista_pr", side_effect=self._doble_vista),
+                patch.object(dw_pr_mergeada, "ya_mergeada", side_effect=self._doble_ya),
                 patch.object(dw_cierre, "git", return_value="o" * 40),
                 patch.object(dw_cierre, "_ancestor", side_effect=lambda *a: self.ancestro),
                 patch.object(gate_cola, "_avisar",
@@ -37,10 +37,17 @@ class _Montaje(Base):
             parche.start()
             self.addCleanup(parche.stop)
 
-    def _doble_vista(self, project, number):
+    def _doble_ya(self, project, number, heads):
         if isinstance(self.vista, Exception):
-            raise self.vista
-        return dict(self.vista)
+            return None
+        v = dict(self.vista)
+        if v.get("state") != "MERGED":
+            return None
+        if v.get("headRefOid") not in {h for h in heads if isinstance(h, str) and h}:
+            return None
+        if not self.ancestro:
+            return None
+        return (v.get("mergeCommit") or {}).get("oid") or None
 
     def _linea_cerrada(self):
         """Recibo de la línea ya cerrado: el primer merge entró."""

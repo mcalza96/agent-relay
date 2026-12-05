@@ -135,6 +135,10 @@ pub fn atender(payload: &Value) -> Result<Value, String> {
         "aviso.linea" => Ok(json!({"texto": linea_aviso(payload)})),
         "pr.mergeada" => Ok(op_mergeada(payload)),
         "pr.lista_mergeadas" => op_lista_mergeadas(payload),
+        "pr.identidad" => crate::pr_sondeo::op_identidad(payload),
+        "pr.abiertas" => crate::pr_sondeo::op_abiertas(payload),
+        "pr.cierres" => crate::pr_sondeo::op_cierres(payload),
+        "pr.vigilar" => crate::pr_sondeo::op_vigilar(payload),
         "argv.relay" => Ok(json!({"argv": argv_relay(payload)})),
         op if op.starts_with("plan.") || op.starts_with("cola.") => {
             crate::puente_plan::atender_plan(op, payload)

@@ -150,7 +150,8 @@ class MotorRegistrarTest(unittest.TestCase):
         self.github = [self._pr_abierta(23)]
         self._recibo(linea_integrada=HEAD)  # sin `pr` en el recibo: solo existe en GitHub
         with patch.object(abrir_pr, "git", side_effect=self._git), \
-                patch.object(pr_watch, "_gh", side_effect=self._gh):
+                patch.object(pr_watch, "_pulls", return_value=("owner/app", list(self.github))), \
+                patch.object(pr_watch, "pulls", return_value=("owner/app", list(self.github))):
             self.assertEqual(abrir_pr.asegurar(self.root, "n"), (23, HEAD))
             self.assertEqual(abrir_pr.asegurar(self.root, "n"), (23, HEAD))
         datos = self._leer()

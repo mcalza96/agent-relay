@@ -1224,7 +1224,48 @@ def _motor(carga: dict) -> dict:
         if not isinstance(respuesta, list) or any(not isinstance(p, dict) for p in respuesta):
             raise RuntimeError("pr.lista_mergeadas: respuesta no es lista de objetos")
         return {"prs": list(respuesta)}
+    if op == "pr.identidad":
+        return _pr_identidad(carga)
+    if op == "pr.abiertas":
+        return _pr_abiertas(carga)
+    if op == "pr.cierres":
+        return _pr_cierres(carga)
+    if op == "pr.vigilar":
+        return _pr_vigilar(carga)
     raise RuntimeError(f"motor: op desconocida ({op})")
+
+
+def _pr_identidad(carga: dict) -> dict:
+    """Espejo de `pr.identidad`: valida el número y devuelve identidad fija."""
+    numero = carga.get("numero")
+    if not isinstance(numero, int) or isinstance(numero, bool) or numero < 1:
+        raise RuntimeError("PR inválido")
+    repo = carga.get("repo") or "/repo"
+    exigir = bool(carga.get("exigir_abierta"))
+    if exigir:
+        raise RuntimeError("el PR ya no está abierto para revisión")
+    return {"pr": numero, "pr_repo": "owner/app", "pr_branch": "dev/x",
+            "pr_head": "a" * 40, "pr_title": "Cambio"}
+
+
+def _pr_abiertas(carga: dict) -> dict:
+    """Espejo de `pr.abiertas`: una abierta contra main."""
+    return {"nombre": "owner/app", "pulls": [{
+        "number": 1, "state": "open", "draft": False, "title": "Cambio",
+        "base": {"ref": "main", "repo": {"full_name": "owner/app"}},
+        "head": {"ref": "dev/x", "sha": "a" * 40, "repo": {"full_name": "owner/app"}},
+        "html_url": "https://github.com/owner/app/pull/1"}]}
+
+
+def _pr_cierres(carga: dict) -> dict:
+    """Espejo de `pr.cierres`: sin cierres por defecto."""
+    return {"cierres": []}
+
+
+def _pr_vigilar(carga: dict) -> dict:
+    """Espejo de `pr.vigilar`: sin merges; cuenta una consulta por vigilado."""
+    vigilados = carga.get("vigilados") or []
+    return {"mergeados": [], "consultas": len(vigilados) if isinstance(vigilados, list) else 0}
 
 
 def _es_sha_binario(valor) -> bool:

@@ -33,12 +33,6 @@ def _vista_pr(project: str, number: int) -> dict:
                                    "--json", "state,mergeCommit,headRefOid,headRefName,headRepositoryOwner,title"))
 
 
-def _veredicto_mergeada(vista, heads: set) -> bool:  # RUST-63: the verdict lives in the binary
-    from core import rust_puente
-    carga = {"op": "pr.mergeada", "vista": vista, "cabezas": sorted(heads)}
-    return bool(rust_puente.llamar("motor", carga).get("mergeada"))
-
-
 def ya_mergeada(project: str, number: int, heads) -> str | None:
     """Oid del merge si la PR ya entró a main con un head conocido; si no, None.
 
@@ -49,19 +43,18 @@ def ya_mergeada(project: str, number: int, heads) -> str | None:
     Usa los bindings de `cierre` (import diferido: `cierre` importa este módulo),
     los mismos que usaba el atajo cuando vivía allí: la suite los parcha ahí.
     """
-    from worktree.close import _ancestor, git
     heads = {h for h in heads if isinstance(h, str) and h}
     if not heads:
         return None
     try:
-        vista = _vista_pr(project, number)
-        if not _veredicto_mergeada(vista, heads):
+        from core import rust_puente
+        r = rust_puente.llamar("motor", {"op": "pr.vigilar", "repo": project,
+            "base": refmain.NOMBRE, "turno": 0, "estado": "",
+            "vigilados": [{"pedido": "vigilado", "pr": number, "cabezas": sorted(heads)}]})
+        mergeados = r.get("mergeados") or []
+        if not mergeados:
             return None
-        git(project, "fetch", "origin", refmain.NOMBRE)
-        main = git(project, "rev-parse", refmain.REF)
-        if not _ancestor(project, vista["headRefOid"], main):
-            return None
-        return (vista.get("mergeCommit") or {}).get("oid") or None
+        return mergeados[0].get("sha")
     except Exception:
         return None
 

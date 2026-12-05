@@ -53,15 +53,7 @@ class RelevoPrSinDescarteTest(unittest.TestCase):
         self.cerrada['merged_at'] = None
 
     def _gh_con_abiertas(self, abiertas):
-        def gh(repo, *args):
-            if args == ('repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'):
-                return 'owner/app\n'
-            if args[:3] == ('api', '--paginate', '--slurp'):
-                self.assertEqual(args[3],
-                                 'repos/owner/app/pulls?state=open&base=main&per_page=100')
-                return json.dumps([abiertas])
-            raise AssertionError(f'gh inesperado: {args!r}')
-        return mock.patch.object(pr_watch, '_gh', side_effect=gh)
+        return mock.patch.object(pr_watch, '_pulls', return_value=('owner/app', list(abiertas)))
 
     @staticmethod
     def _descartar_falso(root, request, motivo, database):

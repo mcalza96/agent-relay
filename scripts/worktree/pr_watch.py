@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
-from urllib.parse import quote, urlsplit
+from urllib.parse import urlsplit
 
 import core.config as gestion
 import core.roles as roles
@@ -193,73 +193,36 @@ def comentar(repo: str, number: int, texto: str) -> str:
 
 def pull_identity(repo: str, number: int, *, require_open: bool = False) -> dict:
     """Identidad observada del PR contra main en el repositorio de origin."""
-    if not isinstance(number, int) or isinstance(number, bool) or number < 1:
-        raise ValueError('PR inválido')
-    origin = subprocess.run(['git', '-C', repo, 'config', '--get', 'remote.origin.url'],
-                            capture_output=True, text=True)
-    if origin.returncode:
-        raise ValueError('no se pudo verificar origin')
-    expected = _origin_name(origin.stdout.strip())
-    name = _gh(repo, 'repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner').strip()
-    if not REPOSITORY.fullmatch(name) or name.lower() != expected.lower():
-        raise ValueError('GitHub devolvió un repositorio distinto de origin')
-    pr = json.loads(_gh(repo, 'api', f'repos/{name}/pulls/{number}'))
-    if not isinstance(pr, dict):
-        raise ValueError('respuesta de PR inválida')
-    if require_open and (pr.get('state') != 'open' or pr.get('merged') is True):
-        raise ValueError('el PR ya no está abierto para revisión')
-    base, head = pr.get('base') or {}, pr.get('head') or {}
-    if any(not isinstance(value, dict) for value in (base, head)):
-        raise ValueError('PR sin base/head verificable')
-    if any(not isinstance(value.get('repo'), dict) for value in (base, head)):
-        raise ValueError('PR sin repositorio verificable')
-    url = urlsplit(pr.get('html_url') or '')
-    if (pr.get('number') != number or not isinstance(pr.get('number'), int)
-            or isinstance(pr.get('number'), bool)
-            or base.get('ref') != refmain.NOMBRE or (base.get('repo') or {}).get('full_name') != name
-            or (head.get('repo') or {}).get('full_name') != name
-            or not isinstance(head.get('ref'), str) or not head['ref']
-            or not isinstance(head.get('sha'), str) or not SHA.fullmatch(head['sha'])
-            or url.scheme != 'https' or not url.netloc
-            or url.path.rstrip('/') != f'/{name}/pull/{number}'):
-        raise ValueError('PR no corresponde al número/repositorio/main o carece de head verificable')
-    titulo = pr.get('title')
-    if not isinstance(titulo, str) or not titulo.strip():
-        raise ValueError('PR sin título verificable')
-    return dict(pr=number, pr_repo=name, pr_branch=head['ref'], pr_head=head['sha'],
-                pr_title=titulo)
+    from core import rust_puente
+    try:
+        r = rust_puente.llamar("motor", {"op": "pr.identidad", "repo": repo, "numero": number, "exigir_abierta": require_open})
+    except Exception as exc:
+        _alzar_forja(exc)
+    return dict(pr=r["pr"], pr_repo=r["pr_repo"], pr_branch=r["pr_branch"], pr_head=r["pr_head"], pr_title=r["pr_title"])
+
+
+def _alzar_forja(exc: Exception) -> None:
+    """Espera ante cuota agotada, ValueError ante el resto (mismo mensaje)."""
+    from worktree.state import Espera
+    msg = str(exc)
+    if "transitorio" in msg.lower() or "rate limit" in msg.lower():
+        linea = msg.strip().splitlines()[0] if msg.strip() else ""
+        raise Espera(f"gh: {linea}", tipo="transitorio", de=linea)
+    detalle = msg.split("relay motor: ", 1)[-1] if "relay motor: " in msg else msg
+    detalle = detalle.split(": ", 1)[-1] if detalle.startswith("motor: ") else detalle
+    raise ValueError(detalle)
 
 
 def _pulls(repo: str, expected: str) -> tuple[str, list[dict]]:
-    name = _gh(repo, 'repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner').strip()
-    if not REPOSITORY.fullmatch(name) or name.lower() != expected.lower():
+    from core import rust_puente
+    try:
+        r = rust_puente.llamar("motor", {"op": "pr.abiertas", "repo": repo})
+    except Exception as exc:
+        _alzar_forja(exc)
+    nombre = r["nombre"]
+    if not REPOSITORY.fullmatch(nombre) or nombre.lower() != expected.lower():
         raise ValueError('GitHub devolvió un repositorio distinto de origin o sin identidad válida')
-    pages = json.loads(_gh(repo, 'api', '--paginate', '--slurp',
-                          f'repos/{name}/pulls?state=open&base=main&per_page=100'))
-    if not isinstance(pages, list) or any(not isinstance(page, list) for page in pages):
-        raise ValueError('respuesta de PRs paginada inválida')
-    found = []
-    for page in pages:
-        for pr in page:
-            if not isinstance(pr, dict):
-                raise ValueError('PR sin objeto de datos')
-            if pr.get('state') == 'closed' or pr.get('draft') is True:
-                continue
-            base = pr.get('base') or {}
-            if base.get('ref') != refmain.NOMBRE:
-                continue
-            number, head, url = pr.get('number'), pr.get('head') or {}, pr.get('html_url')
-            if (pr.get('state') != 'open' or pr.get('draft') is not False
-                    or not isinstance(number, int) or isinstance(number, bool) or number < 1
-                    or not isinstance(pr.get('title'), str) or not isinstance(url, str)
-                    or not isinstance(head.get('sha'), str) or not SHA.fullmatch(head['sha'])
-                    or (base.get('repo') or {}).get('full_name') != name):
-                raise ValueError('PR sin identidad, estado o repositorio verificable')
-            parsed = urlsplit(url)
-            if parsed.scheme != 'https' or not parsed.netloc or parsed.path.rstrip('/') != f'/{name}/pull/{number}':
-                raise ValueError('URL del PR no corresponde al repositorio y número')
-            found.append(pr)
-    return name, found
+    return nombre, list(r["pulls"])
 
 
 _pulls_real = _pulls  # los dobles parchean `_pulls`; aquí queda la original
@@ -300,42 +263,14 @@ def _aviso_pr_ya_emitido(root: Path, token: str) -> bool:
 
 def _pulls_de_entrega(repo: str, name: str, delivery: dict) -> list[dict]:
     """PR registrado (o rama de la entrega histórica), validado; UNA consulta."""
-    number = delivery.get('pr')
-    branch = delivery.get('branch')
-    # Se valida contra la rama registrada en el recibo, no contra el prefijo:
-    # valen tanto las ramas nuevas (dev/<pedido>) como las anteriores al
-    # 2026-11-11; ambas se resuelven igual.
-    if not isinstance(branch, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._/-]*', branch):
-        raise ValueError('entrega sin rama administrada')
-    if number is not None:
-        if not isinstance(number, int) or isinstance(number, bool) or number < 1:
-            raise ValueError('número de PR inválido en entrega')
-        candidates = [json.loads(_gh(repo, 'api', f'repos/{name}/pulls/{number}'))]
-    else:
-        head = quote(f"{name.split('/')[0]}:{branch}", safe='')
-        pages = json.loads(_gh(repo, 'api', '--paginate', '--slurp',
-                              f'repos/{name}/pulls?state=closed&head={head}&base=main&per_page=100'))
-        if not isinstance(pages, list) or any(not isinstance(page, list) for page in pages):
-            raise ValueError('respuesta de cierres paginada inválida')
-        candidates = [pr for page in pages for pr in page]
-    validados = []
-    for pr in candidates:
-        if not isinstance(pr, dict):
-            raise ValueError('cierre sin objeto PR')
-        base, head = pr.get('base') or {}, pr.get('head') or {}
-        num = pr.get('number')
-        if (not isinstance(num, int) or isinstance(num, bool) or num < 1
-                or (number is not None and num != number)
-                or base.get('ref') != refmain.NOMBRE or (base.get('repo') or {}).get('full_name') != name
-                or head.get('ref') != delivery.get('pr_branch', branch)):
-            raise ValueError('PR de cierre no corresponde a la entrega/repositorio')
-        url = urlsplit(pr.get('html_url') or '')
-        if url.scheme != 'https' or not url.netloc or url.path.rstrip('/') != f'/{name}/pull/{num}':
-            raise ValueError('URL inválida del PR de cierre')
-        validados.append(pr)
-    if len(validados) > 1:
-        raise ValueError('más de un PR de cierre para la misma entrega; requiere revisión')
-    return validados
+    from core import rust_puente
+    try:
+        r = rust_puente.llamar("motor", {"op": "pr.cierres", "repo": repo, "nombre": name,
+            "entrega": {"pr": delivery.get("pr"), "branch": delivery.get("branch"),
+                        "pr_branch": delivery.get("pr_branch")}})
+    except Exception as exc:
+        _alzar_forja(exc)
+    return list(r["cierres"])
 
 
 def _cerrar_por_chokepoint(root: Path, data: dict, pr: dict, sha: str) -> tuple[bool, str]:

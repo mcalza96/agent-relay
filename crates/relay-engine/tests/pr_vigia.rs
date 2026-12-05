@@ -555,3 +555,65 @@ fn git_real_fetch_y_ancestro_sin_red() {
     let salida = vigia.tick(1, &vigilados, &mut forja, &git, "main");
     assert!(salida.mergeados.is_empty());
 }
+
+// RUST-63 (reemplaza `scripts/tests/test_gh_cuota.py`): el sondeo vive tras
+// el binario con presupuesto + backoff; Python solo puentea.
+#[test]
+fn sondeo_identidad_rechaza_numero_invalido() {
+    let salida = relay_engine::puente::atender(
+        &serde_json::json!({"op": "pr.identidad", "repo": "/no-existe", "numero": 0}),
+    );
+    assert!(salida.is_err());
+    assert!(salida.unwrap_err().contains("PR inválido"));
+}
+
+#[test]
+fn sondeo_cierres_rechaza_rama_ilegible() {
+    let salida = relay_engine::puente::atender(
+        &serde_json::json!({"op": "pr.cierres", "repo": "/no-existe", "nombre": "o/r", "entrega": {"branch": ""}}),
+    );
+    assert!(salida.is_err());
+}
+
+#[test]
+fn sondeo_vigilar_vacio_no_consulta() {
+    let salida = relay_engine::puente::atender(
+        &serde_json::json!({"op": "pr.vigilar", "repo": "/no-existe", "vigilados": []}),
+    )
+    .expect("vigilar vacío");
+    assert_eq!(salida.get("consultas"), Some(&serde_json::Value::from(0)));
+    assert_eq!(
+        salida.get("mergeados"),
+        Some(&serde_json::Value::Array(vec![]))
+    );
+}
+
+#[test]
+fn sondeo_vista_api_mapea_merged_y_abierta() {
+    let mergeada = serde_json::json!({"state": "closed", "merged": true, "head": {"sha": CABEZA}, "merge_commit_sha": FUSION});
+    let vista = relay_engine::pr_sondeo::vista_de_api(&mergeada).expect("vista");
+    assert_eq!(vista.estado, EstadoPr::Mergeada);
+    assert_eq!(vista.cabeza, CABEZA);
+    let abierta = serde_json::json!({"state": "open", "merged": false, "head": {"sha": CABEZA}});
+    let vista = relay_engine::pr_sondeo::vista_de_api(&abierta).expect("vista");
+    assert_eq!(vista.estado, EstadoPr::Abierta);
+}
+
+#[test]
+fn sondeo_paginas_acepta_unica_y_slurp() {
+    let una = r#"[{"number": 1}]"#;
+    assert_eq!(
+        relay_engine::pr_sondeo::paginas(una)
+            .expect("páginas")
+            .len(),
+        1
+    );
+    let slurp = r#"[[{"number": 1}], [{"number": 2}]]"#;
+    assert_eq!(
+        relay_engine::pr_sondeo::paginas(slurp)
+            .expect("páginas")
+            .len(),
+        2
+    );
+    assert!(relay_engine::pr_sondeo::paginas(r#"{"no": "lista"}"#).is_err());
+}
