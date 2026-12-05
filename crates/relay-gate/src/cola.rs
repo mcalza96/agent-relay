@@ -25,20 +25,26 @@ pub const SIN_VEREDICTO: &str = "sin veredicto";
 /// Cap of waited tests recorded on a wait (ROJO-ATRIBUIDO).
 pub const TOPE_ESPERA_TESTS: usize = 3;
 
+/// A row written by Python may carry `null` where the type wants text
+/// (a merge row has no `sha` until its fusion exists): read it as empty.
+fn nulo_vacio<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
+}
+
 /// A queue row. Known keys are typed; the rest survives in [`Entrada::resto`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Entrada {
     /// `G-<seq>`.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nulo_vacio")]
     pub id: String,
     /// Monotonic per file.
     #[serde(default)]
     pub seq: u64,
     /// Project path (absolute).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nulo_vacio")]
     pub proyecto: String,
     /// The sha under gate.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nulo_vacio")]
     pub sha: String,
     /// PR head (merges).
     #[serde(default)]
@@ -47,7 +53,7 @@ pub struct Entrada {
     #[serde(default)]
     pub pr: Option<u64>,
     /// `merge` or `entrega`.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nulo_vacio")]
     pub tipo: String,
     /// Gate stage (`merge`, `entrega`, …).
     #[serde(default)]
@@ -62,7 +68,7 @@ pub struct Entrada {
     #[serde(default)]
     pub quien: Option<String>,
     /// `encolado`, `corriendo`, `espera` or a terminal state.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nulo_vacio")]
     pub estado: String,
     /// Enqueue time, epoch seconds.
     #[serde(default)]
