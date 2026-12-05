@@ -126,7 +126,7 @@ MODULES: dict[str, tuple[str, str]] = {
     "stale_worktrees": ("sweep", "stale_worktrees"),
     "archivo_sesiones": ("core", "session_archive"),  # CORTE-CAPAS-FONDO R3: primitiva baja (solo archivos de sesión)
     "skill_al_dia": ("sweep", "skill_sync"),
-    "noche": ("worktree", "night"),  # MERGE-URGENTE-NOCHE: ventana del dueño y merge urgente del PO
+    "away": ("worktree", "away"),  # MERGE-URGENTE-NOCHE: owner-away window and the PO's urgent merge
     "log_fondo_rota": ("sweep", "log_rotate"),
     "foco_juez": ("sweep", "foco"),  # FOCO-COHERENTE R2: el juez del ancla en el barrido
     # observe (3)
