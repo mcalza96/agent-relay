@@ -291,14 +291,20 @@ fn cubre_detalle_rojo_acotado() {
             "d".to_string(),
         ],
         false,
+        Some("cargo fmt --check"),
     );
     assert_eq!(
         detalle,
         "gate rechazado (1); se conserva el worktree; tests fallidos: a, b, c"
     );
     assert_eq!(
-        verdict::detalle_rechazo(2, &[], true),
+        verdict::detalle_rechazo(2, &[], true, None),
         "gate incremental rechazado (2); se conserva el worktree"
+    );
+    let salida = "4638 tests ok\n[fase-roja] cargo fmt --check\nDiff in x.rs\n";
+    assert_eq!(
+        verdict::detalle_rechazo(1, &[], true, verdict::fase_roja(salida)),
+        "gate incremental rechazado (1); se conserva el worktree; fase roja: cargo fmt --check"
     );
 }
 
