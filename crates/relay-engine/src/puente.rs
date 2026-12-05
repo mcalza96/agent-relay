@@ -121,6 +121,7 @@ pub fn atender(payload: &Value) -> Result<Value, String> {
             let (salida, refrescar) = reposo_macos::seleccionar(actual, guardado, pares, ahora);
             Ok(json!({"pares": salida, "refrescar": refrescar}))
         }
+        "sweep.leftover_lines" => crate::leftover_lines::op_leftover_lines(payload),
         "json.acotado" => {
             let texto = payload.get("texto").and_then(Value::as_str).unwrap_or("");
             let tope = payload.get("tope").and_then(Value::as_u64).unwrap_or(0) as usize;
