@@ -283,13 +283,12 @@ def _validar_entrega(root: str, request_id: str, commit: str, cwd: str) -> tuple
     if git(entry["directory"], "rev-parse", "HEAD") != sha or sha == entry["base"]:
         raise ValueError("el commit entregado debe ser el HEAD nuevo del worktree")
     git(entry["project"], "merge-base", "--is-ancestor", entry["base"], sha)
-    _clean(entry["directory"])
-    _sin_copias_de_gestion(entry, sha)
-    _reporte_cita(entry, sha)
-    _files_vs_decisiones(entry, sha, root)
-    # FRONTERA-EN-ENTREGAR: solo conciliar (violación sin deuda, entrada muerta)
-    # sobre el commit y su base; crecer se mide en registrar-pr, no aquí.
-    _conciliar_frontera(entry["project"], entry["base"], sha, quien=entry.get("pm"))
+    errores = []  # ENTREGAR-REVISAR: every rule at once; FRONTERA-EN-ENTREGAR only reconciles, growth is registrar-pr's
+    for regla in (lambda: _clean(entry["directory"]), lambda: _sin_copias_de_gestion(entry, sha), lambda: _reporte_cita(entry, sha),
+                  lambda: _files_vs_decisiones(entry, sha, root), lambda: _conciliar_frontera(entry["project"], entry["base"], sha, quien=entry.get("pm"))):
+        try: regla()
+        except ValueError as exc: errores.append(str(exc))
+    if errores: raise ValueError("\n".join(errores))
     return entry, sha
 
 
@@ -359,14 +358,13 @@ def completar(root: str, request_id: str, sha: str) -> dict:
     return vigente
 
 
-def deliver(root: str, request_id: str, commit: str, cwd: str, *, regate: str | None = None) -> dict:
+def deliver(root: str, request_id: str, commit: str, cwd: str, *, regate: str | None = None, revisar=False) -> dict:
     import gate.queue as gate_cola
     # ENTREGA-DOS-NIVELES + VEREDICTO-POR-ARBOL: con veredicto vigente del árbol no se encola.
     entry, sha = _validar_entrega(root, request_id, commit, cwd)
-    old = _recibo_previo(root, request_id, sha)
-    if old is not None:
-        return old  # reentrega idempotente: sin gate
-    _tempranas.exigir(entry, sha)
+    _tempranas.exigir(entry, sha)  # prefirma + gate_reglas, also under --revisar
+    if revisar or (old := _recibo_previo(root, request_id, sha)) is not None:  # --revisar: no gate, no receipt
+        return {"id": request_id, "sha": sha, "status": "listo-para-entregar"} if revisar else old  # reentrega idempotente: sin gate
     tree = git(entry["project"], "rev-parse", f"{sha}^{{tree}}")
     v = None if regate else _evidencia.evidencia_verde(entry["project"], tree)
     marca = not regate and _gate._verdes(entry["project"], tree)
