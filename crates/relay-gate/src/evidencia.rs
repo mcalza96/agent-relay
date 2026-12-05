@@ -26,16 +26,16 @@ pub const TOPE_FILA_BYTES: usize = 64 * 1024;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct FilaJuez {
     /// Book result (`ok`, `rojo`, …).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::nulo::texto")]
     pub resultado: String,
     /// `completa`, `seleccion` or `incremental`.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::nulo::texto")]
     pub modo: String,
     /// Tree the suite ran on.
-    #[serde(default, rename = "tree")]
+    #[serde(default, rename = "tree", deserialize_with = "crate::nulo::texto")]
     pub arbol: String,
     /// Commit under gate.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::nulo::texto")]
     pub sha: String,
     /// Dev commit variant.
     #[serde(default)]
@@ -44,7 +44,7 @@ pub struct FilaJuez {
     #[serde(default)]
     pub tests: Option<HashMap<String, Value>>,
     /// Named failures.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::nulo::lista")]
     pub fallos: Vec<String>,
     /// Free motive (`sin-resultados: …`).
     #[serde(default)]

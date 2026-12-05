@@ -13,6 +13,7 @@ pub mod cola_estado;
 pub mod drenar;
 pub mod evidencia;
 pub mod junit;
+mod nulo;
 pub mod resumen;
 pub mod runner;
 pub mod verdict;
