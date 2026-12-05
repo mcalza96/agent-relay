@@ -556,20 +556,20 @@ def sesiones_archivadas(raiz_gestion: str) -> set[str]:
 
 def registrar(raiz_gestion: str, *, rol: str, hash: str, buzon=None,
               harness=None, sesion=None) -> dict:
-    """Alta/actualización por (sesión, rol normalizado): reemplaza la fila previa.
+    """Upsert by (session, normalized role): a dev never keeps the PO mailbox.
 
-    Re-registrar con el hash vigente es la única forma de levantar el rechazo
-    tras una regeneración; la capitalización del rol no crea una fila nueva.
-    Un dev nunca guarda el buzón del proceso que lo lanzó (`AGENT_RELAY_BUZON`
-    del portavoz/PO): el suyo, si existe, se resuelve en el registro de
-    lanzamiento, no aquí. Escritura atómica con fsync: nunca medio registro.
+    Re-registering with the current hash lifts the rejection; atomic fsync write.
     """
     rol = rol_normalizado(rol)
+    previas = registrados(raiz_gestion)
     if es_dev(rol):
+        po = next((f.get("buzon") for f in previas if rol_normalizado(f.get("rol")) == "po"), None)
+        if buzon is not None and buzon == po:
+            raise ValueError("a dev never registers with the PO mailbox (%r)" % (po,))
         buzon = None
     fila = {"rol": rol, "hash": str(hash), "buzon": buzon,
             "harness": harness, "sesion": sesion}
-    otras = [f for f in registrados(raiz_gestion)
+    otras = [f for f in previas
              if not (f.get("sesion") == sesion and rol_normalizado(f.get("rol")) == rol)]
     destino = ruta_registro(raiz_gestion)
     os.makedirs(os.path.dirname(destino), exist_ok=True)
