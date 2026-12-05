@@ -133,11 +133,29 @@ fn cli() -> Command {
 }
 
 fn remaining(matches: &clap::ArgMatches, subcommand: &str) -> Vec<String> {
-    matches
+    let args: Vec<String> = matches
         .subcommand_matches(subcommand)
         .and_then(|m| m.get_many::<String>("resto"))
         .map(|v| v.cloned().collect())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    payload_de_stdin(args, std::io::stdin().lock())
+}
+
+/// PUENTE-STDIN: `--payload-json -` reads the payload from stdin, so a bridge
+/// call carrying the gate ledger (13 MB) does not hit the argv limit (E2BIG).
+fn payload_de_stdin(mut args: Vec<String>, mut entrada: impl std::io::Read) -> Vec<String> {
+    let valor = args
+        .iter()
+        .position(|a| a == "--payload-json")
+        .map(|i| i + 1)
+        .filter(|&i| args.get(i).is_some_and(|v| v == "-"));
+    if let Some(i) = valor {
+        let mut texto = String::new();
+        if entrada.read_to_string(&mut texto).is_ok() {
+            args[i] = texto;
+        }
+    }
+    args
 }
 
 fn main() {
@@ -251,5 +269,26 @@ fn main() {
                 std::process::exit(1);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests_payload_stdin {
+    use super::payload_de_stdin;
+
+    fn v(xs: &[&str]) -> Vec<String> {
+        xs.iter().map(|x| (*x).to_string()).collect()
+    }
+
+    #[test]
+    fn dash_reads_the_payload_from_stdin() {
+        let args = payload_de_stdin(v(&["--payload-json", "-"]), &b"{\"op\":\"x\"}"[..]);
+        assert_eq!(args, v(&["--payload-json", "{\"op\":\"x\"}"]));
+    }
+
+    #[test]
+    fn inline_payload_is_left_alone() {
+        let args = payload_de_stdin(v(&["--payload-json", "{}"]), &b"ignored"[..]);
+        assert_eq!(args, v(&["--payload-json", "{}"]));
     }
 }
