@@ -672,3 +672,16 @@ fn tomar_drenador(candado: &std::path::Path) -> Option<std::fs::File> {
         .ok()?;
     fs4::FileExt::try_lock(&archivo).ok().map(|()| archivo)
 }
+
+#[test]
+fn fila_de_merge_con_sha_nulo_se_lee() {
+    // G-2796: a merge row has `sha: null` until its fusion exists; the
+    // orphan reclaim must read it, not fail the whole queue.
+    let fila: Entrada = serde_json::from_value(serde_json::json!({
+        "id": "G-1", "seq": 1, "sha": null, "head": null, "tipo": "merge",
+        "estado": "corriendo", "gate_base": null
+    }))
+    .expect("null sha reads as empty");
+    assert_eq!(fila.sha, "");
+    assert_eq!(fila.estado, "corriendo");
+}
