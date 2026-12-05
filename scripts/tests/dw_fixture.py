@@ -15,6 +15,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from worktree import close as dw_cierre; from worktree import delivery as dw_entrega; from gate import runner as dw_gate; from worktree import lines as dw_lineas; from worktree import state as dw_nucleo; from worktree import preview as dw_preview; from worktree import register as dw_registro
+import core.rust_puente as puente  # noqa: E402  (after the path setup)
 import _junit_falso  # JUnit mínimo de los gates falsos (JUNIT-OBLIGATORIO)
 import gate.queue as gate_cola  # noqa: E402
 import cli.dev_worktree as dw
@@ -185,6 +186,29 @@ def _parchear(caso, parche):
     return doble
 
 
+def watch_merged_double(real):
+    """RUST-63: `pr.watch_merged` answered over the case's fake `pr view` with the
+    binary's verdict: MERGED, a watched head, an oid, the head on origin/main."""
+    def bridge(subcommand, payload, **options):
+        if not (isinstance(payload, dict) and payload.get("op") == "pr.watch_merged"):
+            return real(subcommand, payload, **options)
+        from worktree import merged_pr
+        from worktree.close import _ancestor, git
+        repo, merged = payload["repo"], []
+        for item in payload["watched"]:
+            try:
+                view = merged_pr._vista_pr(repo, item["pr"])
+                head, oid = view.get("headRefOid"), (view.get("mergeCommit") or {}).get("oid")
+                if view.get("state") == "MERGED" and head in item["heads"] and oid:
+                    git(repo, "fetch", "origin", "main")
+                    if _ancestor(repo, head, git(repo, "rev-parse", "refs/remotes/origin/main")):
+                        merged.append({"request": item["request"], "pr": item["pr"], "sha": oid})
+            except (ValueError, OSError, subprocess.CalledProcessError):
+                pass
+        return {"merged": merged, "queries": len(payload["watched"])}
+    return bridge
+
+
 class DevWorktreeFixture:
     """Fixture compartido sin metodos test: las clases TestCase lo mezclan.
 
@@ -203,6 +227,7 @@ class DevWorktreeFixture:
         self.pr_branch = None
         self.pr_sha = None
         self.gh_mock = _parchear(self, patch.object(pr_watch, '_gh', side_effect=self.gh))
+        _parchear(self, patch.object(puente, "llamar", side_effect=watch_merged_double(puente.llamar)))
         # MERGE-PRECHECK-FUERA-DE-FILA: el precheck consulta la PR con `gh`; estos
         # dobles llevan guion de llamadas. Sus candados están en su propio archivo.
         _parchear(self, patch("worktree.merge_precheck.prechequear", return_value=None))

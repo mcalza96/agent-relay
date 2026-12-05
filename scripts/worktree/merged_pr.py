@@ -40,22 +40,20 @@ def ya_mergeada(project: str, number: int, heads) -> str | None:
     conocidos y el head ancestro de `origin/main`. Cualquier duda (sin red,
     proyecto ausente, sin heads, fetch caído) devuelve None (fail-closed).
 
-    Usa los bindings de `cierre` (import diferido: `cierre` importa este módulo),
-    los mismos que usaba el atajo cuando vivía allí: la suite los parcha ahí.
+    RUST-63: the verdict is the binary's (`pr.watch_merged`), one query per PR.
     """
-    from worktree.close import _ancestor, git
     heads = {h for h in heads if isinstance(h, str) and h}
     if not heads:
         return None
     try:
-        vista = _vista_pr(project, number)
-        if vista.get("state") != "MERGED" or vista.get("headRefOid") not in heads:
+        from core import rust_puente
+        r = rust_puente.llamar("motor", {"op": "pr.watch_merged", "repo": project,
+            "base": refmain.NOMBRE, "tick": 0, "state": "",
+            "watched": [{"request": "watched", "pr": number, "heads": sorted(heads)}]})
+        merged = r.get("merged") or []
+        if not merged:
             return None
-        git(project, "fetch", "origin", refmain.NOMBRE)
-        main = git(project, "rev-parse", refmain.REF)
-        if not _ancestor(project, vista["headRefOid"], main):
-            return None
-        return (vista.get("mergeCommit") or {}).get("oid") or None
+        return merged[0].get("sha")
     except Exception:
         return None
 
