@@ -20,7 +20,7 @@ Test time must not grow with every bug. The rule is enforced in code, not in pro
 
   | Who | Runs | Budget |
   |---|---|---|
-  | Dev | unit tests of the touched module (`-p`/`-k` or the affected-module list) | seconds |
+  | Dev | unit tests of the touched module while working; once at the end, the gate's `afectados` selection | seconds; minutes once |
   | Gate (`entregar`/`registrar-pr`) | the full suite, once per tree | — |
   | main after merge | everything, non-blocking, alerts on red | 300 s at load < 10 |
 
