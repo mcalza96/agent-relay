@@ -67,7 +67,6 @@ INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                     ("core", "hash_tree"),  # VIGIA-MECANICO R3 (M-2366): hash único (inglés)
                     ("sweep", "bug_hunt"),  # CAZA-BUGS-MUSE: módulo nuevo (inglés)
                    ("observe", "metricas"),  # METRICAS-SINCERAS: módulo propio del ticket
-                   ("sweep", "lineas_vivas"),  # RELOJ-SIN-REPOSO R7: línea viva y clave estable
                     ("board", "brake_state"),  # REGISTRO-FRENO-CON-SALIDA: veredicto único del freno
                     ("worktree", "branch_guard"),  # WORKTREE-RAMA-AJENA: guarda nueva (M-2124)
                     ("worktree", "prune_orphans"),  # WORKTREE-RAMA-AJENA: mantención (M-2124)

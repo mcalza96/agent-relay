@@ -117,11 +117,11 @@ class AvisosCortosTest(unittest.TestCase):
     def test_restos_del_barrido_dedup_por_item_no_por_lista(self):
         import sweep.sweep as barrido  # import perezoso: barrido importa inbox
         self._roles("UNICO", "UNICO")
-        restos = ["linea a (open) sin rama ni worktree", "linea b (open) sin rama ni worktree"]
+        restos = [{"text": f"linea {n} (open) sin rama ni worktree", "key": f"linea:{n}"} for n in "ab"]
         vistos = []
 
         def corrida():
-            with patch.object(barrido, "restos_de_lineas", side_effect=lambda r, p: restos), \
+            with patch.object(barrido, "_leftovers", side_effect=lambda r, p: restos), \
                     patch.object(inbox, "send",
                                  side_effect=lambda r, to, s, x: vistos.append((to, x)) or "M"):
                 return barrido._avisar_restos(str(self.root), str(self.project))
@@ -129,8 +129,9 @@ class AvisosCortosTest(unittest.TestCase):
         corrida()
         self.assertEqual(len(vistos), 1)
         for resto in restos:
-            self.assertIn(resto, vistos[0][1])
-        restos.append("linea c (open) sin rama ni worktree")
+            self.assertIn(resto["text"], vistos[0][1])
+        restos[0]["text"] += " (hace 3 dias)"  # the text changes, the key does not
+        restos.append({"text": "linea c (open) sin rama ni worktree", "key": "linea:c"})
         corrida()
         self.assertEqual(len(vistos), 2)
         self.assertIn("linea c", vistos[1][1])

@@ -13,7 +13,6 @@ el daemon hasta que RUST-53A lo retire de launchd.
 """
 from __future__ import annotations
 
-from core import main as refmain
 import ctypes
 import ctypes.util
 import contextlib
@@ -30,7 +29,7 @@ from core import sweep_primitives as _fondo  # CORTE-CAPAS-FONDO R3: primitivas 
 from core import reposo  # RELOJ-SIN-REPOSO: la única medida de tiempo despierto
 from messaging import reposo_macos  # RELOJ-SIN-REPOSO R3: adaptador del sistema, fuera del núcleo
 from core.lecturas import items_nuevos  # CORTE-CAPAS-MAILBOX: capa 0 (alias exigido por candado)
-from sweep import lineas_vivas  # RELOJ-SIN-REPOSO R7/R9: línea viva, clave y dedup
+from core import rust_puente  # RUST-53A1: leftover lines come from the binary
 
 sys.path.insert(0, str(_paths.SCRIPTS))
 from sweep import foco  # FOCO-COHERENTE R2: el juez vive en su propio módulo
@@ -63,7 +62,6 @@ FOCO_HUELLA = foco.FOCO_HUELLA
 
 # LINEA-CIERRE-LIMPIO punto 3: una línea open sin commits propios sobre main
 # (solo sincronizaciones) más vieja que esto es un resto: nadie la reclama.
-LINEA_ABANDONADA_DIAS = 3
 
 _RESTOS_AVISO = ".barrido-restos"
 _CHECKOUT_AVISO = ".barrido-checkout"  # CHECKOUT-TRABADO-AVISA: marca propia del aviso de checkout trabado
@@ -350,162 +348,62 @@ def muestrear(gestion: str, *, filas=None, activos=None, matar=None, ahora=None,
     return cortes
 
 
-def _git(project: str, *args: str) -> str | None:
-    """`git -C project ...` o None si falla (best-effort: un proyecto roto no tumba el barrido)."""
-    import subprocess
-    done = subprocess.run(["git", "-C", project, *args], capture_output=True, text=True)
-    return done.stdout.strip() if done.returncode == 0 else None
-
-
-def _proyectos_con_lineas(root: str, repo: str) -> list[str]:
-    """Proyectos con líneas que vigilar: el del barrido más los del buzón."""
-    proyectos: set[str] = set()
-
-    def _es_repo(candidato: str) -> str | None:
-        """Candidato a repo git, solo por filesystem (sin procesos).
-
-        Los tests unitarios del barrido corren `barrer()` con repos falsos y el
-        protocolo prohibe lanzar procesos reales en ellos: `git rev-parse`
-        aquí los ponía en rojo. Un checkout (o worktree) siempre trae `.git`
-        como dir o archivo; sin eso no es repo y se ignora.
-        """
-        try:
-            real = os.path.realpath(candidato)
-        except (OSError, TypeError):
-            return None
-        if not isinstance(real, str) or not real:
-            return None
-        gitdir = os.path.join(real, ".git")
-        if os.path.isdir(gitdir) or os.path.isfile(gitdir):
-            return real
-        return None
-
-    for candidato in [repo]:
-        if candidato and _es_repo(candidato):
-            proyectos.add(_es_repo(candidato))
+def _leftovers(root: str, repo: str) -> list[dict]:
+    """RUST-53A1: leftovers that need a human decision, found by the binary
+    (`sweep.leftover_lines`): orphan `pm/*` branches, quiet active lines
+    without own commits, half-written records. Each item is `{text, key}`.
+    The harness stays here: it says which tickets have a dev running now."""
     try:
-        for e in inbox.launch_records(root):
-            project = (e or {}).get("project")
-            real = project and _es_repo(project)
-            if real:
-                proyectos.add(real)
+        running = sorted({t for ts in inbox.devs_corriendo(root).values() for t in ts})
     except Exception:
-        pass
+        running = []
+    now = time.time()
     try:
-        import glob
-        import json
-        for path in glob.glob(os.path.join(root, ".lineas", "*.json")):
-            try:
-                with open(path, encoding="utf-8") as f:
-                    project = json.load(f).get("project")
-                real = project and _es_repo(project)
-                if real:
-                    proyectos.add(real)
-            except (OSError, ValueError):
-                continue
+        answer = rust_puente.llamar("motor", {
+            "op": "sweep.leftover_lines", "root": root, "repo": repo,
+            "running_tickets": running, "dev_worktree": str(_paths.ruta_nueva("dev_worktree")),
+            "now": now, "sleep": reposo.intervalos(now - 30 * 86400, now)})
     except Exception:
-        pass
-    return sorted(proyectos)
-
-
-def _registros_lineas(root: str) -> dict[str, dict]:
-    """Registros `.lineas/*.json` por nombre de línea (cualquier estado)."""
-    import glob
-    import json
-    registros = {}
-    try:
-        rutas = glob.glob(os.path.join(root, ".lineas", "*.json"))
-    except OSError:
-        return registros
-    for path in sorted(rutas):
-        try:
-            with open(path, encoding="utf-8") as f:
-                datos = json.load(f)
-        except (OSError, ValueError):
-            continue
-        if isinstance(datos, dict) and datos.get("linea"):
-            registros[datos["linea"]] = datos
-    return registros
-
-
-def _commits_propios(project: str, branch: str, main: str) -> list[str]:
-    """Subjects propios de la rama sobre main (primera ascendencia, sin sincronizaciones)."""
-    log = _git(project, "log", "--first-parent", "--format=%s", f"{main}..{branch}")
-    if log is None:
-        return []
-    return [s for s in log.splitlines() if s and not s.startswith("Sincroniza ")]
-
-
-def _dias_quieta(root: str, name: str, project: str, branch: str) -> float | None:
-    """Días despiertos desde la última actividad de la línea (tip o registro)."""
-    import time
-    momentos = []
-    tip = _git(project, "log", "-1", "--format=%ct", branch)
-    if tip is not None:
-        try:
-            momentos.append(float(tip.splitlines()[0]))
-        except (ValueError, IndexError):
-            pass
-    try:
-        momentos.append(os.path.getmtime(os.path.join(root, ".lineas", f"{name}.json")))
-    except OSError:
-        pass
-    return reposo.minutos_despierto(max(momentos), time.time()) / 1440 if momentos else None
+        return []  # fail-closed: no leftover is invented without the binary
+    return [r for r in answer.get("leftovers") or [] if isinstance(r, dict) and r.get("text")]
 
 
 def restos_de_lineas(root: str, repo: str) -> list[str]:
-    """Restos que el fondo NO recoge: ramas huérfanas, activas abandonadas y
-    registros a medias. Una línea integrada la cierra `motor_reconciliar`;
-    aquí solo se detecta lo que necesita decisión humana.
-    """
-    import messaging.mailbox as inbox
-    dev_worktree = str(_paths.ruta_nueva("dev_worktree"))
-    registros = _registros_lineas(root)
-    por_rama = {}
-    for name, datos in registros.items():
-        if datos.get("branch"):
-            por_rama[datos["branch"]] = name
-    restos = []
-    for project in _proyectos_con_lineas(root, repo):
-        ramas = _git(project, "branch", "--list", "--format=%(refname:short)", "pm/*")
-        if ramas is None:
-            continue
-        vivas = {r.strip() for r in ramas.splitlines() if r.strip()}
-        sha_main = refmain.sha(project, git=_git)
-        for branch in sorted(vivas):
-            name = por_rama.get(branch)
-            if name is None:
-                restos.append(
-                    f"rama huerfana {branch} en {project} (sin registro de linea): "
-                    f"retirala con `git -C {project} branch -D {branch}` "
-                    f"(si esta en un worktree, retiralo primero: `git -C {project} worktree list`)")
-                continue
-            datos = registros[name]
-            if not sha_main or not inbox._linea_activa(datos):
-                continue  # inactiva: la recoge el fondo; sin main: sin conclusión
-            if _commits_propios(project, branch, sha_main):
-                continue
-            if lineas_vivas.linea_con_pedido_vivo(root, name):
-                continue  # pedido vivo, no se descarta
-            quieta = _dias_quieta(root, name, project, branch)
-            if quieta is not None and quieta > LINEA_ABANDONADA_DIAS:
-                restos.append(
-                    f"linea {name} (activa) sin commits propios sobre main desde hace "
-                    f"{quieta:.0f} dias: descartala con `python3 {dev_worktree} linea "
-                    f"descartar {root} --linea {name} --motivo \"linea quieta sin commits propios\"`")
-        for name, datos in sorted(registros.items()):
-            if not inbox._linea_activa(datos) or (datos.get("branch") or "") in vivas:
-                continue
-            if datos.get("project") != project and os.path.realpath(datos.get("project") or "") != project:
-                continue
-            if os.path.isdir(datos.get("directory") or ""):
-                continue
-            restos.append(
-                f"linea {name} (activa) sin rama ni worktree: el registro quedo a medias; "
-                f"complétalo con `python3 {dev_worktree} linea descartar "
-                f"{root} --linea {name} --motivo \"registro sin rama ni worktree\"`")
-    return restos
+    """Texts of the leftovers of the pass (see `_leftovers`)."""
+    return [r["text"] for r in _leftovers(root, repo)]
 
+
+def _avisar_nuevos(root: str, marca: str, claves: list[str], mensaje,
+                   clave_de=None) -> list[str]:
+    """Dedup por buzón con `items_nuevos` y marca en `root`; avisa solo lo nuevo.
+
+    `mensaje(nuevos)` arma el texto; retorna los ítems nuevos. `clave_de` da la
+    identidad estable del hecho (el texto varía: «hace 2 dias»); con `claves`
+    vacía la marca se borra y el estado siguiente vuelve a contar.
+    """
+    ruta = os.path.join(root, marca)
+    vistos: dict = {}
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            datos = json.loads(f.read())
+        if isinstance(datos, dict):
+            vistos = datos
+    except (OSError, ValueError):
+        pass
+    ids = [clave_de(c) if clave_de else c for c in claves]
+    nuevos_ids = set(items_nuevos(vistos, roles.po(root), ids))
+    nuevos = [c for c, i in zip(claves, ids) if i in nuevos_ids]
+    try:
+        if claves:
+            with open(ruta, "w", encoding="utf-8") as f:
+                json.dump(vistos, f)
+        elif os.path.isfile(ruta):
+            os.remove(ruta)
+    except OSError:
+        pass
+    if nuevos:
+        ruteo.enviar(root, "decision", "barrido", mensaje(nuevos))
+    return nuevos
 
 
 
@@ -521,12 +419,12 @@ linea_aviso_pr = _fondo.linea_aviso_pr
 
 def _avisar_restos(root: str, repo: str) -> list[str]:
     """Avisa al PO solo de los restos nuevos (dedup por buzón, `items_nuevos`)."""
-    restos = restos_de_lineas(root, repo)
-    lineas_vivas.avisar_nuevos(
-        root, _RESTOS_AVISO, restos,
+    keys = {r["text"]: r.get("key") or r["text"] for r in _leftovers(root, repo)}
+    _avisar_nuevos(
+        root, _RESTOS_AVISO, list(keys),
         lambda nuevos: "[encargo] restos del ciclo de lineas (requieren decisión):\n"
-        + "\n".join(f"- {r}" for r in nuevos), lineas_vivas.clave_resto)
-    return restos
+        + "\n".join(f"- {r}" for r in nuevos), keys.get)
+    return list(keys)
 
 
 def _avanzar_checkout_registrado(repo: str, casa: str | None = None) -> list[str]:
@@ -550,7 +448,7 @@ def _avanzar_checkout_registrado(repo: str, casa: str | None = None) -> list[str
 
     def avisar(claves: list[str]) -> None:
         if root and os.path.isdir(root):
-            lineas_vivas.avisar_nuevos(root, _CHECKOUT_AVISO, claves, lambda nuevos: "\n".join(nuevos))
+            _avisar_nuevos(root, _CHECKOUT_AVISO, claves, lambda nuevos: "\n".join(nuevos))
 
     dw_nucleo = None
     try:
