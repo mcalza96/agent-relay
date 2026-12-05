@@ -12,6 +12,8 @@ import os
 import sys
 import tempfile
 import unittest
+import worktree_fixture  # noqa: E402  # RUST-52
+from integracion import integracion  # noqa: E402  # RUST-52
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -162,6 +164,8 @@ class ColaTest(unittest.TestCase):
         self.assertNotIn("G-", abierto)
         self.assertNotIn("min", abierto.split("A · gestion")[-1])
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_una_lectura_y_vivos_salen_de_la_cola_que_ya_lee_pulso(self):
         with tempfile.TemporaryDirectory() as gestion:
             os.makedirs(os.path.join(gestion, ".sesiones"))

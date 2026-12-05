@@ -8,6 +8,8 @@ sin git y sin capturas: todo sale de la foto ya calculada y de la cola ya leída
 import os
 import sys
 import unittest
+import worktree_fixture  # noqa: E402  # RUST-52
+from integracion import integracion  # noqa: E402  # RUST-52
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import observe.style as estilo       # noqa: E402
@@ -40,6 +42,8 @@ class RazonesTest(Base):
             total=3708000, por_tarea={"sweep": 2410200}, cubierto=True)
         return foto, estado
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_los_porcentajes_de_la_foto_de_prueba_son_los_exactos(self):
         foto, estado = self.preparar()
         razones = estado.razones(foto)
@@ -48,6 +52,8 @@ class RazonesTest(Base):
         self.assertEqual(razones["larga"], (3162, "G-622"))
         self.assertEqual(razones["cpu"], (103, "sweep", 65))
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_las_lineas_exactas_caben_en_60_80_y_120(self):
         foto, estado = self.preparar()
         foto["razones"] = estado.razones(foto)
@@ -58,6 +64,8 @@ class RazonesTest(Base):
             self.assertTrue(all(estilo.ancho_visible(x) <= ancho
                                 for x in texto.splitlines()), ancho)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_cero_corridas_dice_guion_no_por_ciento_ni_division_por_cero(self):
         foto, estado = self.preparar()
         for v in ("1h", "hoy"):
@@ -69,6 +77,8 @@ class RazonesTest(Base):
         self.assertIn("caché 0 de 0 (—)", texto)
         self.assertNotIn("0 %", texto)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_cpu_sin_cobertura_dice_ciego(self):
         foto, estado = self.preparar()
         foto["ventanas"]["1h"]["fondo"]["cpu"]["cubierto"] = False
@@ -77,18 +87,24 @@ class RazonesTest(Base):
         self.assertIn("FONDO CPU ciego", texto)
         self.assertNotIn("103 %", texto)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_corrida_sin_inicio_no_es_la_mas_larga(self):
         foto, estado = self.preparar(inicio_ts=None)
         self.assertIsNone(estado.razones(foto)["larga"])
         foto["razones"] = estado.razones(foto)
         self.assertNotIn("más larga", panel.render(foto, 60, modo=PLANO))
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_sin_cola_no_aparece_el_bloque(self):
         self.fixtures()
         foto = self.foto()
         self.assertNotIn("razones", foto)
         self.assertNotIn("RAZONES", panel.render(foto, 120, modo=PLANO))
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_el_panel_inyecta_razones_cuando_hay_cola(self):
         self.fixtures()
         self.escribir("gate-cola", [{"id": "G-1", "ticket": "G-1",
@@ -96,6 +112,8 @@ class RazonesTest(Base):
                                      "inicio_ts": AHORA.timestamp() - 120}])
         self.assertIn("razones", self.foto())
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_derivar_razones_no_abre_archivos(self):
         self.fixtures()
         self.escribir("gate-cola", [{"id": "G-1", "ticket": "G-1",

@@ -15,6 +15,8 @@ import os
 import sys
 import tempfile
 import unittest
+import worktree_fixture  # noqa: E402  # RUST-52
+from integracion import integracion  # noqa: E402  # RUST-52
 from pathlib import Path
 from unittest import mock
 
@@ -73,6 +75,8 @@ class UnConteoTest(unittest.TestCase):
         self.assertEqual(total, 3)
         self.assertEqual({e["id"] for e in activos}, {"p0", "p1", "reserva"})
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_pulso_y_lanzador_reportan_el_mismo_numero(self):
         total, _ = wake_nucleo.vivos_en(self.root)
         devs_pulso = pulso.foto(self.gestion, ahora=AHORA)["ahora"]["carga"]["devs"]

@@ -1681,10 +1681,10 @@ def _doble_filas(gestion: str) -> dict[str, list[list[str]]]:
     return por_ticket
 
 
-def _doble_estado(celda: str) -> str:
-    """Written state of a row cell (`closed (auto: …)` → `closed`)."""
+def _doble_estado(celdas: list[str]) -> str:
+    """Written state of a row (`closed (auto: …)` → `closed`): `_estado` takes the whole row."""
     import messaging.mailbox as inbox
-    return inbox._estado(celda)
+    return inbox._estado(celdas)
 
 
 def _doble_cerrados(gestion: str) -> tuple[dict[str, list[list[str]]], set[str]]:
@@ -1693,7 +1693,7 @@ def _doble_cerrados(gestion: str) -> tuple[dict[str, list[list[str]]], set[str]]
     por_ticket = _doble_filas(gestion)
 
     def cerrada(celdas: list[str]) -> bool:
-        e = _doble_estado(celdas[3]) if len(celdas) > 3 else ""
+        e = _doble_estado(celdas)
         return e.startswith("closed")
 
     cerrados = {t for t, cs in por_ticket.items() if all(cerrada(c) for c in cs)}
@@ -1705,7 +1705,7 @@ def _doble_dependencias(gestion: str, ticket: str) -> list[str]:
     """Still-open deps of a ticket (same rules as `dependencias_abiertas`)."""
     por_ticket, cerrados = _doble_cerrados(gestion)
     vivas = [c for c in por_ticket.get(ticket, [])
-             if _doble_estado(c[3] if len(c) > 3 else "").startswith(("open", "pending"))]
+             if _doble_estado(c).startswith(("open", "pending"))]
     if not vivas:
         return []
     return [d for d in _doble_deps(vivas[0], ticket) if d not in cerrados]

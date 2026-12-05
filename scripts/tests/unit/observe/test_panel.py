@@ -16,6 +16,8 @@ import re
 import sys
 import tempfile
 import unittest
+import worktree_fixture  # noqa: E402  # RUST-52
+from integracion import integracion  # noqa: E402  # RUST-52
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import observe.panel as panel       # noqa: E402
@@ -136,6 +138,8 @@ class AbridorContado:
 
 
 class UnaVezTest(Base):
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_una_vez_sale_cero_con_cinco_bloques_y_numeros(self):
         self.fixtures()
         salida = io.StringIO()
@@ -150,6 +154,8 @@ class UnaVezTest(Base):
         self.assertRegex(texto, r"rojos\s+\d+\s+1\b")         # hoy: 1 rojo
         self.assertNotIn("\x1b", texto)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_sin_tty_ignora_una_vez_y_no_emite_escapes(self):
         self.fixtures()
         salida = io.StringIO()
@@ -161,6 +167,8 @@ class UnaVezTest(Base):
 
 
 class CostoTest(Base):
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_cero_bytes_en_diez_refrescos_y_solo_lo_nuevo(self):
         self.fixtures()
         abrir = AbridorContado()
@@ -177,6 +185,8 @@ class CostoTest(Base):
         f = estado.refresco(AHORA + datetime.timedelta(seconds=20))
         self.assertEqual(f["costo"]["bytes"], len(texto.encode("utf-8")))
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_json_una_linea_por_refresco_con_esquema_y_costo(self):
         self.fixtures()
         salida = io.StringIO()
@@ -195,6 +205,8 @@ class CostoTest(Base):
 
 
 class RenderTest(Base):
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_render_puro_y_ninguna_linea_pasa_del_ancho(self):
         self.fixtures()
         foto = self.foto()
@@ -205,6 +217,8 @@ class RenderTest(Base):
             self.assertTrue(all(len(x) <= ancho for x in uno.splitlines()))
         self.assertNotEqual(panel.render(foto, 80), panel.render(foto, 120))
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_bajo_80_apila_los_bloques(self):
         self.fixtures()
         texto = panel.render(self.foto(), 60)
@@ -212,6 +226,8 @@ class RenderTest(Base):
         self.assertTrue(any(x.strip() == "ATASCOS" for x in lineas))
         self.assertFalse(any("FLUJO" in x and "DEVS" in x for x in lineas))
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_ciego_y_asterisco_por_retencion(self):
         self.fixtures()
         os.remove(registros.ruta(self.gestion, "ticks"))
@@ -243,6 +259,8 @@ class AislamientoTest(Base):
                             r"[wax+]", str(arg.value)):
                         self.fail("panel abre para escritura")
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_diez_refrescos_dejan_arbol_byte_a_byte(self):
         self.fixtures()
         estado = panel.Panel(self.gestion, ahora=AHORA)
@@ -262,6 +280,8 @@ class AislamientoTest(Base):
             estado.refresco(AHORA + datetime.timedelta(seconds=i + 1))
         self.assertEqual(huella(), antes)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_consola_con_tty_restaura_pantalla_al_interrumpir(self):
         self.fixtures()
         salida = io.StringIO()

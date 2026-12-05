@@ -149,7 +149,8 @@ pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
         if entry.get("linea").and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty()) {
             continue;
         }
-        if es_terminal(estados_registro(&estados, i)) {
+        let maquina = estados_registro(&estados, i);
+        if es_terminal(maquina) || crate::cola_lanzar::CON_PR.contains(&maquina) {
             continue;
         }
         let ticket = entry.get("ticket").and_then(|v| v.as_str()).unwrap_or("");

@@ -18,6 +18,8 @@ import os
 import sys
 import tempfile
 import unittest
+import worktree_fixture  # noqa: E402  # RUST-52
+from integracion import integracion  # noqa: E402  # RUST-52
 from pathlib import Path
 from unittest.mock import patch
 
@@ -78,6 +80,8 @@ class Base(unittest.TestCase):
 
 
 class ConteosTest(Base):
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_tres_mergear_total_ok_son_tres_merges(self):
         self.escribir("gates", [
             self.gate(50, etapa="mergear-total", ticket="A", pr=1, resultado="ok"),
@@ -91,6 +95,8 @@ class ConteosTest(Base):
         self.assertEqual(uno["merges"], 3)
         self.assertEqual(uno["devoluciones"]["total"], 0)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_merge_rechazado_no_es_devolucion(self):
         self.escribir("gates", [
             self.gate(5, etapa="mergear-total", ticket="A", pr=1,
@@ -102,6 +108,8 @@ class ConteosTest(Base):
         self.assertEqual(devoluciones["total"], 0)
         self.assertNotIn("merge", devoluciones["por_causa"])
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_tres_devs_vivos_en_recibos_son_tres(self):
         # Decisión 3: solo reservan los `.json.claim`; un `.json` en cola no
         # cuenta como dev vivo.
@@ -113,12 +121,16 @@ class ConteosTest(Base):
             {"ts": self.iso(2), "devs": 1, "suites": 0, "carga_1m": 1.0}])
         self.assertEqual(self.foto()["ahora"]["carga"]["devs"], 3)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_sin_recibos_ni_procesos_devs_cero_aunque_carga_diga_dos(self):
         self.escribir("carga", [
             {"ts": self.iso(2), "devs": 2, "suites": 1, "carga_1m": 5.5}])
         carga = self.foto()["ahora"]["carga"]
         self.assertEqual(carga["devs"], 0)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_tres_devs_vivos_en_procesos_son_tres(self):
         procesos = [{"id": f"p{i}", "session": f"ses-{i}",
                      "ticket": f"T-{i}"} for i in range(3)]
@@ -134,6 +146,8 @@ class ConteosTest(Base):
 
 
 class AtascosTest(Base):
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_solo_buzones_con_sesion_son_atasco(self):
         viejo = self.iso(60)
         for buzon in ("PM-vivo", "PO", "dev-cerrado", "pr-watch"):

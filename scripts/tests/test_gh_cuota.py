@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+import worktree_fixture  # noqa: E402  # RUST-52
+from integracion import integracion  # noqa: E402  # RUST-52
 from pathlib import Path
 from subprocess import CompletedProcess
 from unittest.mock import patch
@@ -82,6 +84,8 @@ class PrListUnaVezTest(unittest.TestCase):
             return "[]"
         raise AssertionError(f"gh inesperado: {args}")
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_lanzables_hace_una_sola_llamada_a_pr_list(self):
         with patch("wakeup.wake_loop.puede_lanzar", return_value=(True, "")), \
              patch.object(pr_watch, "_gh", side_effect=self._gh), \
