@@ -37,9 +37,10 @@ pub struct Entrada {
     /// Project path (absolute).
     #[serde(default, deserialize_with = "crate::nulo::texto")]
     pub proyecto: String,
-    /// The sha under gate.
-    #[serde(default, deserialize_with = "crate::nulo::texto")]
-    pub sha: String,
+    /// The sha under gate (`None` until its fusion exists; the written
+    /// row keeps JSON null, as the Python bridge did).
+    #[serde(default)]
+    pub sha: Option<String>,
     /// PR head (merges).
     #[serde(default)]
     pub head: Option<String>,
@@ -102,16 +103,16 @@ pub struct VerdictoFila {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Nuevo {
     /// Project path.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::nulo::texto")]
     pub proyecto: String,
     /// Nombre corto (basename) for display rows.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::nulo::texto")]
     pub nombre: String,
-    /// The sha under gate.
+    /// The sha under gate (`None` until its fusion exists; reads JSON null).
     #[serde(default)]
-    pub sha: String,
+    pub sha: Option<String>,
     /// `merge` or `entrega`.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::nulo::texto")]
     pub tipo: String,
     /// PR head (merges).
     #[serde(default)]
@@ -138,7 +139,7 @@ pub struct Nuevo {
     #[serde(default)]
     pub ahora_ts: f64,
     /// Enqueue time, ISO display.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::nulo::texto")]
     pub ahora_iso: String,
 }
 
@@ -215,9 +216,8 @@ pub fn encolar(pedidos: &mut Vec<Entrada>, nuevo: Nuevo) -> Result<Encolado, Err
         )));
     }
     for (indice, p) in pedidos.iter().enumerate() {
-        if !VIVOS.contains(&p.estado.as_str()) {
-            continue;
-        }
+        // A merge of the same PR with a pending close returns the existing
+        // row whatever its state: the close, not a second gate, owns it.
         if nuevo.tipo == "merge"
             && nuevo.pr.is_some()
             && p.pr == nuevo.pr
@@ -228,6 +228,9 @@ pub fn encolar(pedidos: &mut Vec<Entrada>, nuevo: Nuevo) -> Result<Encolado, Err
                 indice,
                 reemplazo: None,
             });
+        }
+        if !VIVOS.contains(&p.estado.as_str()) {
+            continue;
         }
         if mismo_pedido(p, &nuevo) {
             return Ok(Encolado {

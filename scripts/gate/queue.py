@@ -109,34 +109,29 @@ def encolar(project: str, *, sha: str, tipo: str, ticket: str | None = None,
             pr: int | None = None, clase: str = "mejora",
             quien: str | None = None, etapa: str | None = None,
             gate_base: str | None = None, **carga) -> dict:
-    """Encola y vuelve; (sha, etapa) vivo devuelve el existente; el ticket manda."""
+    """Encola y vuelve; la decisión (dedup, reemplazo, seq) vive en el binario (`cola.enqueue`)."""
     if carga.get("root"): abs_root = _g.buzon(carga["root"]); carga["root"] = carga["root"] if os.path.isabs(carga["root"]) else abs_root
     if tipo not in TIPOS:
         raise ValueError(f"tipo de gate desconocido: {tipo!r}")
     gest = _g.raiz_gestion(project); nombre = os.path.basename(os.path.abspath(project))
+    ahora_ts, ahora_iso = time.time(), _ahora_iso()
+    nuevo = {"proyecto": project, "nombre": nombre, "sha": sha, "tipo": tipo,
+             "head": carga.get("head"), "pr": pr, "ticket": ticket,
+             "clase": clase, "quien": quien, "etapa": etapa,
+             "ahora_ts": ahora_ts, "ahora_iso": ahora_iso,
+             "extra": {"encolado": ahora_iso, "gate_base": gate_base, **carga}}
     with _bloqueo(gest):
-        pedidos = _leer(gest)
-        from worktree import approvals as aprobaciones
-        for p in pedidos:
-            if p.get("estado") in VIVOS and aprobaciones.mismo_pedido(p, project, sha, tipo, pr, etapa, carga): return p
-            if tipo == "merge" and pr is not None and p.get("pr") == pr and p.get("cierre-pendiente") and (ticket is None or p.get("ticket") == ticket): return p
-        seq = max([p.get("seq", 0) for p in pedidos] + [0]) + 1
-        nuevo_id = f"G-{seq}"
-        if tipo == "entrega" and ticket:
-            for p in pedidos:
-                if (p.get("ticket") == ticket and p.get("tipo") == "entrega"
-                        and p.get("estado") in VIVOS):
-                    if p["estado"] == "corriendo": _matar(p.get("dueno"))
-                    p.update(estado=REEMPLAZADO, reemplazado_por=nuevo_id, fin=_ahora_iso())
-        pedido = {"id": nuevo_id, "seq": seq, "proyecto": nombre,
-                  "project": project, "sha": sha, "ticket": ticket, "pr": pr,
-                  "clase": clase, "quien": quien, "tipo": tipo,
-                  "etapa": etapa, "gate_base": gate_base,
-                  "estado": "encolado", "encolado_ts": time.time(),
-                  "encolado": _ahora_iso(), "reintentos": 0}
-        pedido.update(carga)
-        pedidos.append(pedido)
+        salida = rust_puente.llamar("gate_cola", {"op": "cola.enqueue",
+                                                  "rows": _leer(gest), "nuevo": nuevo})
+        if "error" in salida:
+            raise ValueError(salida.get("mensaje") or salida)
+        pedidos = salida["rows"]
+        if (reemplazo := salida.get("reemplazo")) is not None:
+            if (fila := next((p for p in pedidos if p.get("id") == reemplazo.get("id")), None)) is not None:
+                fila.update(estado=REEMPLAZADO, fin=ahora_iso)
+            _matar(reemplazo.get("dueno"))
         _escribir(gest, pedidos)
+        pedido = dict(pedidos[salida["indice"]])
     despertar(gest)
     if (tipo == "entrega" and carga.get("root") and carga.get("request_id")
             and nucleo.receipt(carga["root"], carga["request_id"]).exists()):
@@ -155,17 +150,12 @@ def _matar(pid):
 
 
 def despertar(gestion: str, popen=None) -> None:
-    """DRENADOR-POR-EVENTO: el evento de `encolar` y del relevo, una sola primitiva."""
-    _despertar_drenador(gestion, popen)
+    """DRENADOR-POR-EVENTO: el evento de `encolar` y del relevo, una sola primitiva.
 
-
-def _despertar_drenador(gestion: str, popen=None) -> None:
-    """Implementación real del despertar: vive en `gate.drain` (puerta única
-    a `consumidor.asegurar`, con `core.projects`).
-
-    `ColaBase` mockea `gate.queue.despertar` para silenciar los despertares de
-    `encolar` en los tests de cola; el relevo llama aquí directo para que ese
-    mock no lo silencie (en base eran atributos de módulos distintos).
+    Vive en `gate.drain` (puerta única a `consumidor.asegurar`). `ColaBase`
+    mockea `gate.queue.despertar` para silenciar los despertares de `encolar`
+    en los tests de cola; el relevo llama a `drain.despertar` directo para que
+    ese mock no lo silencie (en base eran atributos de módulos distintos).
     """
     from gate import drain as _drenaje
     _drenaje.despertar(gestion, popen)
@@ -209,17 +199,18 @@ def _terminar(gestion: str, pedido_id: str, estado: str,
 
 
 def retirar_pedido(gestion: str, root: str, request_id: str) -> list:
-    """Saca de la cola las entradas vivas del pedido (enganche de `descartar`)."""
+    """Saca las entradas vivas del pedido; la selección vive en el binario (`cola.withdraw`)."""
     with _bloqueo(gestion):
         pedidos = _leer(gestion)
-        ids = [p["id"] for p in pedidos if p.get("estado") in VIVOS
-               and p.get("root") in (None, root)
-               and (p.get("request_id") == request_id
-                    or (p.get("origen") or {}).get("request_id") == request_id)]
-        for p in pedidos:
-            if p["id"] in ids and p["estado"] == "corriendo": _matar(p.get("dueno"))
-        _escribir(gestion, [p for p in pedidos if p["id"] not in ids])
-    return ids
+        salida = rust_puente.llamar("gate_cola", {"op": "cola.withdraw", "rows": pedidos,
+                                                  "root": root, "request_id": request_id})
+        if "error" in salida:
+            raise ValueError(salida.get("mensaje") or salida)
+        quitados = {p["id"]: p for p in pedidos if p["id"] in salida["ids"]}
+        for p in quitados.values():
+            if p.get("estado") == "corriendo": _matar(p.get("dueno"))
+        _escribir(gestion, salida["rows"])
+    return list(salida["ids"])
 
 
 def actualizar(gestion, fn):
@@ -232,12 +223,19 @@ def actualizar(gestion, fn):
 
 
 def poner_en_espera(gestion, pedido_id, main_sha, tests):
-    """ROJO-ATRIBUIDO: el merge rojo por main espera; no se devuelve ni se reclama."""
-    def cambio(pedidos):
-        return [p.update(estado="espera", fin=_ahora_iso(), espera_main_sha=main_sha,
-                         espera_tests=list(tests or [])[:3])
-                for p in pedidos if p.get("id") == pedido_id]
-    actualizar(gestion, cambio)
+    """ROJO-ATRIBUIDO: el merge rojo espera; la marca vive en el binario (`cola.wait`)."""
+    ahora_iso = _ahora_iso()
+    with _bloqueo(gestion):
+        salida = rust_puente.llamar("gate_cola", {"op": "cola.wait", "rows": _leer(gestion),
+                                                  "id": pedido_id, "main_sha": main_sha or "",
+                                                  "tests": list(tests or [])})
+        if "error" in salida:
+            raise ValueError(salida.get("mensaje") or salida)
+        fila = next((p for p in salida["rows"] if p.get("id") == pedido_id), None)
+        if fila is not None:
+            fila["fin"] = ahora_iso
+            _escribir(gestion, salida["rows"])
+            despertar(gestion)
 
 
 linea_estado = gate_estado.linea_estado  # GATE-ESTADO-UNA-LINEA: el formateador vive en dw.gate_estado
@@ -505,7 +503,8 @@ def relevar(candados, gestiones, popen=None) -> bool:
                                              "actual": actual, "ajena": ajeno})["relevar"]:
         return False  # GATE-COSECHA, COSECHA-SIN-HUECO
     candados.close()
-    _despertar_drenador(gestiones[0], popen)
+    from gate import drain as _drenaje
+    _drenaje.despertar(gestiones[0], popen)
     return True
 
 
