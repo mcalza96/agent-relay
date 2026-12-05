@@ -169,6 +169,7 @@ pub fn ops(op: &str, payload: &Value) -> Result<Value, String> {
         "reserva.motivo_incierto" => Ok(crate::ops::motivo_incierto_op(payload)),
         "worktree.gitdir_de" => Ok(crate::ops::gitdir_de_op(payload)),
         "worktree.validar" => Ok(crate::ops::validar_op(payload)),
+        "worktree.barrido" => Ok(crate::ops::barrido_op(payload)),
         "cupo.puede_lanzar" => crate::cupo::op_puede_lanzar(payload),
         "adoptar.filtrar" => crate::adoptar::op_filtrar(payload),
         _ => Err(format!("motor: op desconocida ({op})")),

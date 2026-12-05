@@ -146,6 +146,20 @@ class PuenteDobleTest(unittest.TestCase):
                 self.fail(f"{carga['op']}: {falta}")
             self.assertEqual(*pares, f"difiere en {carga['op']}")
 
+    def test_motor_barrido_por_el_doble_sin_binario_real(self):
+        falso = Path("/no/existe/relay-falso")
+        casos = [(("delivered", True, True), "close"), (("delivered", True, False), "keep"),
+                 (("superseded", True, False), "discard"), (("closed", True, True), "remove")]
+        with mock.patch.object(rust_puente, "_binario", return_value=falso):
+            for (estado, terminal, integrada), accion in casos:
+                try:
+                    salida = rust_puente.llamar("motor", {
+                        "op": "worktree.barrido", "estado": estado,
+                        "terminal": terminal, "integrada": integrada})
+                except Exception as exc:  # without the fix the double has no such op
+                    self.fail(f"worktree.barrido has no unit double: {exc}")
+                self.assertEqual(salida["accion"], accion)
+
 
 if __name__ == "__main__":
     unittest.main()
