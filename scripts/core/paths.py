@@ -28,11 +28,6 @@ TEMPLATES = REPO / "templates"
 QUEUE_DIRNAME = ".lanzar"
 TICK_LOCK = "lanzar.lock"
 
-# RUST-67: la base del registro vive junto al inbox (`relay-log::ruta_db`).
-# Un solo punto para su ruta: el puente la lee de aquí, no de un literal.
-RELAY_DIRNAME = ".relay"
-EVENTOS_DB = "eventos.db"
-
 # Identidad de un worktree de dev: la ficha que suelta `dev_worktree.py` junto
 # al gitdir. Un punto de edición para quien decide si una ruta es código de dev.
 DEV_MARKER = "scrum-dev.json"
@@ -43,9 +38,8 @@ def queue_dir(root: str) -> str:
     return os.path.join(root, QUEUE_DIRNAME)
 
 
-def eventos_db(root: str) -> str:
-    """Ruta de `eventos.db` bajo el inbox `root` (RUST-67, la de `relay-log`)."""
-    return os.path.join(root, RELAY_DIRNAME, EVENTOS_DB)
+def eventos_db(root: str) -> str:  # RUST-67: the path `relay-log::ruta_db` uses
+    return os.path.join(root, ".relay", "eventos.db")
 
 
 def skill_dir() -> Path:

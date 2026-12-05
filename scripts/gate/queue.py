@@ -544,8 +544,6 @@ def _vigia(gestion, intervalo, parar, muestrear=None):  # RUST-67: absorbió cor
     import sweep.sweep as barrido  # R3 (M-2281): acción directa; arista en capas.txt
     import core.thresholds as umbrales  # el umbral del vigía, sin registro global
     muestra = muestrear or barrido.muestrear
-    # R3 (M-2281): `muestra` llega como parámetro de quien orquesta (gate_cola),
-    # no se resuelve en un registro global. Sin muestra, no hay pasada.
     while not parar.wait(intervalo):
         try:
             t0 = time.monotonic()

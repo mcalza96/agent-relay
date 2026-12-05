@@ -204,18 +204,10 @@ def sesiones(root: str) -> dict:
 
 
 def pedidos_de_pr(root: str, pr: int) -> list:
-    """Ids de las entregas `delivered` que registran la PR `pr` (capa 0).
-
-    RUST-67: SQL sobre la proyección (`relay log`, op
-    `consultas.pedidos_de_pr`); sin binario o sin base, los archivos, como
-    antes. Diferencia intencional: la base solo cubre la cola viva (el
-    importador no lee el archivo), asi que una PR cuyo unico recibo esta
-    archivado sale solo por archivos.
-    """
+    """Ids de las entregas `delivered` de la PR `pr`: SQL de `relay log` (RUST-67); sin base, los archivos."""
     try:
         from core import rust_puente as _puente  # perezoso: el puente es cliente, no capa 0
-        db = _ruta_eventos_db(root)  # R7: la ruta vive en core.paths, no en un literal
-        if os.path.isfile(db):
+        if os.path.isfile(_ruta_eventos_db(root)):
             return list(_puente.llamar("log", {"op": "consultas.pedidos_de_pr",
                                                "inbox": root, "pr": pr})["ids"])
     except Exception:
