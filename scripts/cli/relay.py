@@ -350,27 +350,32 @@ class RechazoRegistro(ValueError):
         self.hash = hash
 
 
-def exigir_registro(project=None, sesion=None, buzon=None) -> str | None:
-    """Una acción exige registro con el hash vigente de `.agent-relay/`.
+def _muerta(inbox, fila) -> bool:
+    """True only if the row's own harness reports the session dead (unknown counts as alive)."""
+    if not fila.get(_CLAVE_HARNESS) or not fila.get("sesion"):
+        return False
+    try:
+        import harness as puerto
+        estado = puerto.cargar(puerto._dir_adapters(), fila[_CLAVE_HARNESS]).crear(inbox).estado(fila["sesion"])
+    except Exception:
+        return False
+    return isinstance(estado, dict) and estado.get("estado") == "muerta"
 
-    Sin filas todavía hay bootstrap: nadie podría registrar al primero si el
-    propio registro se exigiera para abrirlo. Con filas, la sesión debe estar
-    registrada con el hash actual (el buzón solo identifica si no hay sesión);
-    con el viejo hay que re-registrar. Devuelve el hash vigente o None.
-    """
+
+def exigir_registro(project=None, sesion=None, buzon=None) -> str | None:
+    """Session-id registration with the current hash; bootstrap when empty, fail closed
+    without session id (AGENT_RELAY_SESION); archived/dead sessions do not count."""
     proyecto = os.path.abspath(os.fspath(project or os.getcwd()))
     actual = hash_archivos(proyecto)
-    # El relay se invoca desde subcarpetas (p. ej. scripts/tests): sube hasta
-    # la raíz que tiene la carpeta generada. Sin ella no hay versión que exigir.
+    # From subfolders: climb to the root holding the generated folder.
     while actual is None:
         superior = os.path.dirname(proyecto)
         if superior == proyecto:
             return None
         proyecto, actual = superior, hash_archivos(superior)
     if _es_gestion_ajena(proyecto):
-        return None  # la gestión de otro repo no tiene versión que exigir
-    minimo = str(contrato.leer(proyecto).get("skill_min") or SKILL_MIN)
-    pasos = PASOS_LECTURA.format(min=minimo)
+        return None
+    pasos = PASOS_LECTURA.format(min=str(contrato.leer(proyecto).get("skill_min") or SKILL_MIN))
     if sesion is None:
         sesion = (sesion_turno() or (None, None))[1]
     if buzon is None:
@@ -380,27 +385,20 @@ def exigir_registro(project=None, sesion=None, buzon=None) -> str | None:
         raise RechazoRegistro("sin `.agent-relay/` vigente: " + pasos, **contexto)
     raiz = gestion.raiz_gestion(proyecto)
     archivadas = archivo_sesiones.sesiones_archivadas(raiz)
-    # Una fila de sesión muerta no autoriza ni exige: su `.jsonl.gz` dice que
-    # esa sesión terminó, aunque su hash siga vigente.
     filas = [f for f in archivo_sesiones.registrados(raiz)
              if str(f.get("sesion") or "") not in archivadas]
     if not filas:
         return None
-    # Con id de sesión, el registro es por sesión: otra sesión del mismo buzón
-    # no hereda la alta. Sin id (shell sin harness), cae al buzón declarado.
-    def corresponde(fila):
-        if sesion:
-            return fila.get("sesion") == sesion
-        return bool(buzon) and fila.get("buzon") == buzon
-
-    if any(str(f.get("hash") or "") != actual and corresponde(f) for f in filas):
+    if not sesion:
+        raise RechazoRegistro("no session detected (declare AGENT_RELAY_SESION): " + pasos, **contexto)
+    mias = [f for f in filas if f.get("sesion") == sesion
+            and not _muerta(os.path.join(raiz, lanzamientos.INBOX), f)]
+    if any(str(f.get("hash") or "") != actual for f in mias):
         raise RechazoRegistro("hash viejo de `.agent-relay/` (regenerado): " + pasos
                               + "; re-regístrate para seguir actuando", **contexto)
-    for fila in filas:
-        if str(fila.get("hash") or "") == actual and corresponde(fila):
-            return actual
-    raise RechazoRegistro("sesión no registrada con esta versión de `.agent-relay/`: "
-                          + pasos, **contexto)
+    if not mias:
+        raise RechazoRegistro("sesión no registrada con esta versión de `.agent-relay/`: " + pasos, **contexto)
+    return actual
 
 
 def aviso_rechazo_registro(rechazo) -> bool:

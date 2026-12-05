@@ -170,10 +170,8 @@ def _reclamar(gestion: str) -> dict | None:
     """El primer encolado por prioridad pasa a corriendo (atomico)."""
     with _bloqueo(gestion):
         pedidos = _leer(gestion)
-        # GATE-CARRIL-ENTREGA: la regla de cupos la sirve `relay gate`
-        # (`carril.cupo`, `carril.reclamar`); aquí solo se ordena con la
-        # clave del llamador y se traduce el pedido elegido.
-        elegido = frontera.reclamo_carril(pedidos, _concurrencia(), frontera.cupo_carril(), _orden)
+        alta = _carga_alta()  # cupos: `relay gate` (carril.*); GATE-ADMISION-CARGA: loaded, one gate, no extra lane, entregas first
+        elegido = frontera.reclamo_carril(pedidos, 1 if alta else _concurrencia(), 0 if alta else frontera.cupo_carril(), (lambda p: (1 - _orden(p)[0],) + _orden(p)[1:]) if alta else _orden)
         if elegido is None: return None
         elegido.update(estado="corriendo", drenador=os.getpid())  # RELEVO-DRENADOR
         _escribir(gestion, pedidos)
@@ -299,21 +297,22 @@ def reclamar_huerfanos(gestion: str) -> list:
 _reintentar = _aprobaciones.reintentar  # un reintento por (pr, head, main), agotado sin bucle
 
 
-def concurrencia() -> int:
-    """Suites a la vez: lector único de umbrales, que relee el config cada vez."""
+def concurrencia() -> int:  # suites a la vez: lector único de umbrales, que relee el config cada vez
     import core.thresholds as umbrales
     try: return max(1, int(umbrales.gate_concurrencia_efectiva()))
     except (AttributeError, TypeError, ValueError): return max(1, int(umbrales.gate_concurrencia))
 
 
 def _concurrencia() -> int: return concurrencia()  # nombre interno: la cola y sus tests
+def _carga_alta() -> bool:  # GATE-ADMISION-CARGA: 1-min load above the CPU count; off in the test suite (not the queue's load)
+    try: return not _g.en_suite() and os.getloadavg()[0] > (os.cpu_count() or 1)
+    except OSError: return False
 
 
 # Guard SUITE-UNA-VEZ: la suite completa solo corre dentro de la fila; el hijo pone la
 # marca (la reenvía `_correr_en_temporal`) y el drenador único da un gate a la vez.
 TURNO_HIJO_ENV = "GATE_COLA_TURNO_HIJO"
 
-# Mensaje que enseña el guard al rechazar la suite manual.
 MENSAJE_SUITE_MANUAL = (
     "[suite-completa] la suite completa no se corre a mano: la corre solo el gate "
     "al llamar a `entregar`/`registrar-pr`, una vez por arbol, en `.sesiones/gates.jsonl`.\n"

@@ -39,6 +39,10 @@ class DevWorktreeEntregaTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Te
         self.git('rm','-rq','epic-x',repo=e['directory']);self.git('commit','-qm','sin copia',repo=e['directory'])
         sha=self.git('rev-parse','HEAD',repo=e['directory'])
         with self.assertRaisesRegex(ValueError,'falta el reporte'):dw_entrega.deliver(str(self.root),e['id'],sha,e['directory'])
+        untracked=Path(e['directory'])/'pendiente.txt';untracked.write_text('sin guardar')
+        with self.assertRaises(ValueError) as todas:dw_entrega.deliver(str(self.root),e['id'],sha,e['directory'],revisar=True)
+        self.assertIn('sin commit',str(todas.exception));self.assertIn('falta el reporte',str(todas.exception))  # one round, every rule
+        untracked.unlink()
         reporte=gestion/'epic-x/reports/T-1.md';reporte.parent.mkdir();reporte.write_text('SHA: ejemplo\n')
         with self.assertRaisesRegex(ValueError,'no cita el SHA'):dw_entrega.deliver(str(self.root),e['id'],sha,e['directory'])
         (self.project/'resultado.txt').write_text('main avanzó\n')
@@ -46,6 +50,8 @@ class DevWorktreeEntregaTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Te
         reporte.write_text(f'SHA: {sha}\n')
         with self.assertRaisesRegex(ValueError,'Decisiones fuera del ticket'):dw_entrega.deliver(str(self.root),e['id'],sha,e['directory'])
         reporte.write_text(f'SHA: {sha}\n## Decisiones fuera del ticket\nNinguna.\n')
+        self.assertEqual(dw_entrega.deliver(str(self.root),e['id'],sha,e['directory'],revisar=True)['status'],'listo-para-entregar')
+        self.assertFalse(dw_nucleo.receipt(str(self.root),e['id']).exists())
         self.assertEqual(dw_entrega.deliver(str(self.root),e['id'],sha,e['directory'])['commit'],sha)
 
     def test_reubicar_con_conflicto_lo_resuelve_el_pm_y_cierra_sin_rama_paralela(self):

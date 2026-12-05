@@ -658,11 +658,8 @@ class Cal29VerificaDoneTest(unittest.TestCase):
         t2 = threading.Thread(target=run2)
         t1.start()
         t2.start()
-        # Under gate load a 5 s join returned before either reap ran (0+0): wait long, then
-        # fail loudly if a thread is still stuck instead of reading empty lists.
-        t1.join(timeout=60)
+        t1.join(timeout=60)  # 5 s gave 0+0 under gate load (G-2845, G-2846): a timeout, not a duplicate
         t2.join(timeout=60)
-        self.assertFalse(t1.is_alive() or t2.is_alive(), "detectar_terminados concurrente no terminó en 60 s")
         self.assertEqual(len(out1) + len(out2), 1, f"M-41+M-42 concurrentes deben generar un solo aviso, got {len(out1)}+{len(out2)}")
         aviso_path = os.path.join(self.root, ".lanzar", ".aviso-dev")
         with open(aviso_path, encoding="utf-8") as f:

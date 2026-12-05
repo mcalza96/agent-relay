@@ -30,7 +30,13 @@ prompt points to, the dev does not know it.
    seems necessary: stop and report.
 7. **Say how to report.** Give the report path and the `dev_worktree.py entregar` command: it compares
    the diff with Files and with `## Decisiones fuera del ticket`, and rejects an undeclared path.
-   Ask for the logbook (`traceability.md`).
+   Before it, the dev runs `entregar --revisar` until it answers `listo-para-entregar` (every
+   delivery rule at once: clean tree, report cites the SHA, Files, boundary, prefirma), and once,
+   as closing verification, the gate's own selection over its commit
+   (`adapters/gate/python_unittest.py afectados --base origin/main --head HEAD --junit <scratch>/junit.xml`): it runs the
+   callers of what changed, not only the touched modules. Ask for the logbook (`traceability.md`).
+   Why (2026-12-05): four devs finished and stopped on the first rule `entregar` rejected, and two
+   more broke 14 and 20 tests of callers they never ran; each cost a relaunch.
 8. **Say that the session is one-shot.** One task, then stop. Any other request in that session
    gets the answer «new session». Don't send follow-up questions to a session that has already
    reported. Put them in the next task's prompt.
