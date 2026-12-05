@@ -161,23 +161,15 @@ def despertar(gestion: str, popen=None) -> None:
 
 
 def _despertar_drenador(gestion: str, popen=None) -> None:
-    """Implementación real del despertar (base: `drain.despertar`).
+    """Implementación real del despertar: vive en `gate.drain` (puerta única
+    a `consumidor.asegurar`, con `core.projects`).
 
     `ColaBase` mockea `gate.queue.despertar` para silenciar los despertares de
     `encolar` en los tests de cola; el relevo llama aquí directo para que ese
     mock no lo silencie (en base eran atributos de módulos distintos).
     """
-    import core.consumer as consumidor
-    import harness
-    ses = _sesiones(gestion)  # única fuente del path; crea la hoja
-    # DRENADOR-SIN-IDENTIDAD: no firmar por quien encola (G-798).
-    sesion = harness.sesion_actual()
-    env = {k: v for k, v in harness.entorno_sin_sesiones(None).items()
-           if k != "AGENT_RELAY_BUZON" and not (sesion and v.strip() == sesion[1])}
-    consumidor.asegurar(
-        "gate-drenador", ses, _argv_drenar(0),
-        log=os.path.join(ses, "gate-drenador.log"), env=env,
-        popen=popen, ruta_candado=os.path.join(ses, "gate-drenador.lock"))
+    from gate import drain as _drenaje
+    _drenaje.despertar(gestion, popen)
 
 
 if _despertar is None:

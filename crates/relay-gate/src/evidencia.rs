@@ -64,13 +64,16 @@ impl FilaJuez {
 }
 
 /// Real red on the single result: JUnit count plus named failures.
+///
+/// `tests` is the count summary the book writes (`corridos`/`fallidos`/…):
+/// any dict counts, like the Python it ports (`isinstance(tests, dict)`).
+/// Infrastructure motives are never a real red.
 #[must_use]
 pub fn rojo_real(fila: &FilaJuez) -> bool {
     if fila.resultado != "rojo" || fila.modo == "cache" {
         return false;
     }
-    let con_conteo = fila.tests.as_ref().is_some_and(|t| t.contains_key("tests"));
-    if !con_conteo || fila.fallos.is_empty() {
+    if fila.tests.is_none() || fila.fallos.is_empty() {
         return false;
     }
     let motivo = fila.motivo.as_deref().unwrap_or("");
@@ -293,6 +296,29 @@ mod pruebas {
         let mut cache = roja("t", "s", &["a"]);
         cache.modo = "cache".to_string();
         assert!(!rojo_real(&cache));
+    }
+
+    #[test]
+    fn rojo_real_acepta_el_conteo_del_libro() {
+        // The book writes `tests` as the JUnit summary
+        // (`corridos`/`fallidos`/`errores`/`saltados`), with no `tests` key
+        // inside: `test_gate_no_repite` rows must read as real red.
+        let fila = FilaJuez {
+            resultado: "rojo".to_string(),
+            modo: "completa".to_string(),
+            arbol: "t".to_string(),
+            sha: "s".to_string(),
+            tests: Some(HashMap::from([
+                ("corridos".to_string(), json!(2299)),
+                ("fallidos".to_string(), json!(0)),
+                ("errores".to_string(), json!(0)),
+                ("saltados".to_string(), json!(1)),
+            ])),
+            fallos: vec!["eco > ejemplo_falla".to_string()],
+            verde: false,
+            ..FilaJuez::default()
+        };
+        assert!(rojo_real(&fila));
     }
 
     #[test]

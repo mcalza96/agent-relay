@@ -86,6 +86,7 @@ INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    # aristas nuevas en capas.txt (la deuda solo puede bajar).
                    ("worktree", "state_store"), ("worktree", "evidence"),
                    ("gate", "merge_row"),
+                   ("gate", "drain"),  # RUST-42 R3: `despertar` vuelve a su puerta (asegurar solo en proyectos+drain)
                    ("gate", "warm_worktree")})  # GATE-TIBIO R2 (M-2803): renombre de gate/tibio.py
 
 
