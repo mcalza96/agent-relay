@@ -46,10 +46,16 @@ pub(crate) fn parsear_tabla(texto: &str) -> HashMap<String, (i64, String)> {
     let mut tabla = HashMap::new();
     for linea in texto.lines() {
         // `split(None, 2)` like the double: the command keeps its arguments.
-        let Some((pid, resto)) = linea.trim_start().split_once(char::is_whitespace) else { continue };
-        let Some((ppid, comando)) = resto.trim_start().split_once(char::is_whitespace) else { continue };
+        let Some((pid, resto)) = linea.trim_start().split_once(char::is_whitespace) else {
+            continue;
+        };
+        let Some((ppid, comando)) = resto.trim_start().split_once(char::is_whitespace) else {
+            continue;
+        };
         let comando = comando.trim_start();
-        let (Ok(pid), Ok(ppid), false) = (pid.parse::<i64>(), ppid.parse::<i64>(), comando.is_empty()) else {
+        let (Ok(pid), Ok(ppid), false) =
+            (pid.parse::<i64>(), ppid.parse::<i64>(), comando.is_empty())
+        else {
             continue;
         };
         tabla.insert(pid.to_string(), (ppid, comando.to_string()));
@@ -203,9 +209,9 @@ pub fn contar_relay(comandos: &[&str]) -> usize {
 }
 
 fn es_relay(comando: &str) -> bool {
-    comando.split_whitespace().any(|token| {
-        token.ends_with("relay.py") || base_de(token) == "relay"
-    })
+    comando
+        .split_whitespace()
+        .any(|token| token.ends_with("relay.py") || base_de(token) == "relay")
 }
 
 /// `reserva.titulo`: one title per attempt, so a late session never clashes.
@@ -306,8 +312,12 @@ mod tests_tabla {
 
     #[test]
     fn keeps_commands_with_arguments() {
-        let tabla = parsear_tabla("    1     0 /sbin/launchd\n 7897  6506 claude --resume\n 9  1 a  b");
-        assert_eq!(tabla.get("7897"), Some(&(6506, "claude --resume".to_string())));
+        let tabla =
+            parsear_tabla("    1     0 /sbin/launchd\n 7897  6506 claude --resume\n 9  1 a  b");
+        assert_eq!(
+            tabla.get("7897"),
+            Some(&(6506, "claude --resume".to_string()))
+        );
         assert_eq!(tabla.get("1"), Some(&(0, "/sbin/launchd".to_string())));
         assert_eq!(tabla.get("9"), Some(&(1, "a  b".to_string())));
     }

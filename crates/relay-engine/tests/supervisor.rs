@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use relay_core::testkit::FalsoProceso;
 use relay_engine::adoptar::{filtrar, leer_candidatos};
-use relay_engine::cupo::{Recursos, puede_lanzar, Cupo};
+use relay_engine::cupo::{puede_lanzar, Cupo, Recursos};
 use relay_engine::supervisor::Supervisor;
 
 fn dir_pids(nombres: &[(&str, &str)]) -> tempfile::TempDir {

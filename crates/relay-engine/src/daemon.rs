@@ -227,9 +227,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
     let validas: Vec<_> = registro
         .lista()
         .into_iter()
-        .filter(|entrada| {
-            Path::new(&entrada.repo).is_dir() && !registro.pausada(&entrada.gestion)
-        })
+        .filter(|entrada| Path::new(&entrada.repo).is_dir() && !registro.pausada(&entrada.gestion))
         .collect();
     // Process storm: one alarm per episode over the live `relay` processes,
     // addressed to the first project; the latch clears silently below it.

@@ -65,7 +65,12 @@ impl Casa {
     }
 
     fn pasar(&self, ahora: f64, avisos: &mut Graba) -> ReporteTick {
-        self.pasar_con(ahora, avisos, 0, relay_engine::daemon::RELAY_PROCESOS_ALARMA)
+        self.pasar_con(
+            ahora,
+            avisos,
+            0,
+            relay_engine::daemon::RELAY_PROCESOS_ALARMA,
+        )
     }
 
     fn pasar_con(
