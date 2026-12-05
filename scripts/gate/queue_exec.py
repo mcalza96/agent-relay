@@ -104,10 +104,8 @@ def _ejecutar_entrega(pedido: dict) -> tuple:
         dw_gate._gate_entrega(project, sha, destino, ticket=pedido.get("ticket"), pr=pedido.get("pr"),
                               gate_base=pedido.get("gate_base"), clase=pedido.get("clase") or "mejora",
                               espera=pedido.get("espera_s", 0.0), sha_dev=sha)
-    except dw_gate.TopeExcedido as exc:
-        return "tope", str(exc)
-    except ValueError as exc:
-        if _aprobaciones.sin_resultados(None, str(exc)):
+    except (dw_gate.TopeExcedido, ValueError) as exc:  # GATE-SIN-RECHAZO-POR-CARGA: a tope is infra, never a verdict
+        if isinstance(exc, dw_gate.TopeExcedido) or _aprobaciones.sin_resultados(None, str(exc)):
             return "interrumpido", f"{_aprobaciones.SIN_RESULTADOS}: {str(exc).strip()}"
         return base_red.veredicto_rojo(pedido["root"], pedido["request_id"], project, sha, exc)  # ENTREGA-ROJO-DE-BASE
     dw_entrega.completar(pedido["root"], pedido["request_id"], sha)
@@ -152,9 +150,9 @@ def ejecutar_merge(pedido: dict) -> tuple:
         res = _q.continuar_merge(pedido)
     except (dw_gate.TopeExcedido, ValueError) as exc:
         detalle = str(exc).strip().splitlines()[0] or "error"
-        if _aprobaciones.sin_resultados(None, str(exc)):
-            return "interrumpido", f"{_aprobaciones.SIN_RESULTADOS}: {detalle}"  # reintenta antes de avisar
-        estado = "tope" if isinstance(exc, dw_gate.TopeExcedido) else "rojo"
+        if isinstance(exc, dw_gate.TopeExcedido) or _aprobaciones.sin_resultados(None, str(exc)):
+            return "interrumpido", f"{_aprobaciones.SIN_RESULTADOS}: {detalle}"  # infra (tope too): retried before any notice
+        estado = "rojo"
         pedido.update(estado=estado, detalle=detalle, _avisado=True)
         _q._avisar(pedido["root"], pedido, estado, pedido.get("head") or pedido.get("sha") or "", detalle)
     else:
