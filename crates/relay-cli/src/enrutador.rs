@@ -46,6 +46,7 @@ pub const COMANDOS: &[&str] = &[
     "archivar",
     "auditoria",
     "autorizacion",
+    "away",
     "barrido",
     "barrido_maquina",
     "build",
