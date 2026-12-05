@@ -7,7 +7,8 @@ import unittest
 from worktree import away
 
 NOW = datetime(2026, 12, 5, 23, 0).astimezone()
-PR = {"headRefName": "claude/FIX", "body": "...\nNeto: Python código 0, tests -3, Rust 0\n"}
+PR = {"headRefName": "claude/FIX", "body": "...\nNeto: Python código +10 −11 (net −1), tests +9 −4 (net +5), Rust 0\n"}
+SWAP = {**PR, "body": PR["body"] + "Replacement: scripts/tests/t.py::T.test_new\n"}
 
 
 class AwayTest(unittest.TestCase):
@@ -32,6 +33,7 @@ class AwayTest(unittest.TestCase):
             (True, {**PR, "headRefName": "dev/X"}, [], "claude", "not claude/*"),
             (True, {**PR, "body": "no net line"}, [], "claude", "lacks the line"),
             (True, {**PR, "body": "Neto: Python código +4, tests 0"}, [], "claude", "adds Python"),
+            (True, {**PR, "body": "Neto: Python código +3 −3 (net 0), tests +1"}, [], "claude", "adds Python"),
             (True, PR, ["a.py:3"], "claude", "without replacement"),
         ]
         for is_open, pr, removed, mailbox, expected in cases:
@@ -39,8 +41,10 @@ class AwayTest(unittest.TestCase):
                 away._window_file(self.inbox).unlink(missing_ok=True)
                 if is_open:
                     away.open_window(self.inbox, "07:40", NOW)
-                self.assertIn(expected, away.refusal(self.inbox, pr, removed, mailbox, "claude", NOW) or "")
-        self.assertIsNone(away.refusal(self.inbox, PR, [], "claude", "claude", NOW))
+                self.assertIn(expected, away.refusal(self.inbox, pr, removed, mailbox, "claude", NOW, lambda ref: True) or "")
+        self.assertIsNone(away.refusal(self.inbox, PR, [], "claude", "claude", NOW))  # tests grow, code shrinks
+        self.assertIsNone(away.refusal(self.inbox, SWAP, ["a.py:3"], "claude", "claude", NOW, lambda ref: True))
+        self.assertIn("not found at head", away.refusal(self.inbox, SWAP, ["a.py:3"], "claude", "claude", NOW) or "")
 
 
 if __name__ == "__main__":
