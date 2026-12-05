@@ -20,7 +20,7 @@ from worktree.lines import quieto_en_linea
 from messaging import launch_queue, opportunities, store
 from messaging.launch_queue import devs_procesados, status_recibo, write_request
 from messaging.opportunities import corte_arranque, decisiones_pendientes, edad_fila
-from messaging.store import BLOQUEO_RE, Message, messages, estado as estado_de_fila
+from messaging.store import BLOQUEO_RE, Message, messages, estado_celda as estado_de_fila
 
 
 # --- EJEC-DP: diagnostico de PM parado + vigilancia, todo en `check` (sin comando nuevo) ---

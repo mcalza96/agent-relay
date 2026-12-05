@@ -24,7 +24,7 @@ pub use esquema::{conectar, ruta_db};
 pub use importar::{importar, importar_seco, Informe, SinMapear};
 pub use proyeccion::{guardar, leer, sembrar};
 pub use proyectar_recibo::{
-    proyectar_recibo, verificar, Informe as InformeVerificacion, TIPO_ESCRITURA,
+    mostrar_recibo, proyectar_recibo, verificar, Informe as InformeVerificacion, TIPO_ESCRITURA,
 };
 pub use registrar::{registrar, registrar_latido};
 

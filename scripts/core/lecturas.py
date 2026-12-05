@@ -213,12 +213,6 @@ def indice_recibos_de(root: str) -> dict:
     return anterior[1]
 
 
-def lector_recibos_de(root: str):
-    """La foto del refresco que comparten las lecturas de una sola llamada."""
-    from worktree import state_store as motor  # perezoso: worktree.state_store importa core.records
-    return motor.MemoLectura(os.path.dirname(os.path.abspath(root)))
-
-
 def finales_recibos(indice: dict) -> set:
     """Ids con recibo archivado o en estado final: no se evalúan."""
     from core.records import FINAL  # perezoso: ver arriba
