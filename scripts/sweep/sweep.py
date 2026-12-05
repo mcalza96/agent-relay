@@ -659,13 +659,12 @@ def check_y_archivar(repo: str, root: str) -> list[str]:
             return []
     except OSError:
         pass
-    try:
-        lineas, _ = inbox.diagnostico(root)
+    try:  # the check prints its flags and escalates overdue obligations (R3)
+        inbox.main(["check", root, "--sin-barrido"])
     except (Exception, SystemExit) as exc:
         print(f"inbox check: {exc}", file=sys.stderr)
-        lineas = []
     try:
-        salidas = list(lineas) + list(archivar.archive(repo, tables=True))
+        salidas = list(archivar.archive(repo, tables=True))
         try:
             open(os.path.join(root, BARRIDO_MARCA), "w").close()
         except OSError:
