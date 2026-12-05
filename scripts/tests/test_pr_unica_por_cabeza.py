@@ -1,6 +1,6 @@
 """PR-UNICA-POR-CABEZA: a lo más una PR abierta por ticket o por cabeza.
 
-17 candados unitarios, con los dobles de `test_retry_pr_unica`/`test_motor_registrar`:
+18 candados unitarios, con los dobles de `test_retry_pr_unica`/`test_motor_registrar`:
 `git`, `pr_watch.gh`, lanzamientos y recibos en un tmp. Sin red, sin procesos y
 sin reloj. Los tres guardas (con línea, otro ticket, misma rama) están verdes
 también sobre la base anterior al cambio.
@@ -239,6 +239,24 @@ class AperturaTest(Base):
         with self.assertRaises(ValueError) as contexto:
             abrir_pr.asegurar(self.root, B)
         self.assertIn(str(P625), str(contexto.exception))
+        self.assertEqual(self.creadas, [])
+
+    def test_rechazo_con_dos_ajenas_no_cierra_ninguna(self):
+        # Decide-primero (RUST-62): con una ajena cerrable y otra viva, el
+        # rechazo sale sin cerrar nada; antes cerraba la primera a medias y
+        # el próximo registro tenía que adivinar qué quedó abierto.
+        self._recibo(A, status="superseded", superseded_by=B, commit=HEAD_A)
+        self.pulls.append(self._pull(P625, self.entries[A]["branch"], HEAD_A))
+        self._recibo(C, status="delivered", commit=HEAD_C)
+        self.pulls.append(self._pull(P627, self.entries[C]["branch"], HEAD_C))
+        self._recibo(B, commit=HEAD_B)
+        self.head = HEAD_B
+        with self.assertRaises(ValueError) as contexto:
+            abrir_pr.asegurar(self.root, B)
+        mensaje = str(contexto.exception)
+        self.assertIn(str(P627), mensaje)
+        self.assertIn(C, mensaje)
+        self.assertEqual(self.cerradas, [])
         self.assertEqual(self.creadas, [])
 
     def test_misma_cabeza_de_rama_desconocida_rechaza(self):

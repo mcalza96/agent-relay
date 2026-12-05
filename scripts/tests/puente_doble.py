@@ -23,7 +23,7 @@ import unicodedata
 
 
 SUBCOMANDOS = frozenset({"request transition", "request show", "inbox send", "inbox ack", "notice", "gate_cola",
-                         "motor", "rules"})
+                         "motor", "rules", "request register-pr"})
 
 
 def proyectar(subcomando: str, carga: dict, binario) -> dict:
@@ -51,6 +51,8 @@ def proyectar(subcomando: str, carga: dict, binario) -> dict:
         return _mostrar(carga)
     if subcomando == "rules":
         return _rules(carga)
+    if subcomando == "request register-pr":
+        return _register_pr(carga)
     datos = dict(carga.get("datos") or {})
     ruta = datos.get("_ruta")
     if not ruta:
@@ -1549,3 +1551,157 @@ def _rules(carga: dict) -> dict:
                              "y el motivo queda en el recibo"}
         return {"veredicto": "con_motivo", "motivo": motivo}
     raise RuntimeError(f"rules op without unit double: {op} (mark the test @integracion)")
+
+
+# RUST-62 (PUENTE-DOBLE-REGISTER-PR): projection of the `relay request
+# register-pr` ops the live Python bridges call in unit tests. Mirrors the
+# ported decision core op by op (same wire names, same pure answers); the real
+# binary stays the source of truth (behavioral parity in
+# `crates/relay-request/tests/register_pr.rs`). Anything that gathers (git,
+# gh, receipts, launch log, line state) lives in the Python bridges, never
+# here: this only decides over the given payload.
+_FINAL_PR = frozenset({"descartado", "superseded", "dropped", "closed"})
+_SIN_ENTREGA_PR = frozenset({"descartado", "superseded", "dropped"})
+_ILEGIBLE_PR = "<ilegible>"
+_MOTIVO_SHA_REVISADO = "el SHA revisado no corresponde al head real del PR"
+_REGLA_REINTENTABLE = "registrar"
+
+
+def _ticket_lite(recibo: dict, por_id: dict):
+    if recibo.get("ticket"):
+        return recibo["ticket"]
+    return por_id.get(recibo.get("id"))
+
+
+def _rama_de_recibos(recibos: list, por_id: dict, ticket):
+    for datos in recibos or []:
+        if _ticket_lite(datos, por_id) != ticket or datos.get("estado") in _FINAL_PR:
+            continue
+        pr = datos.get("pr") or datos.get("pr_abierta")
+        rama = (datos.get("pr_rama") or datos.get("pr_abierta_rama")
+                or datos.get("rama"))
+        if pr and rama:
+            return rama, pr
+    return None
+
+
+def _ajenas_de(carga: dict) -> list:
+    lanzamientos = {e["id"]: e for e in (carga.get("lanzamientos") or [])
+                    if e.get("id")}
+    por_id = {pid: e["ticket"] for pid, e in lanzamientos.items()
+              if e.get("ticket")}
+    pid = carga.get("pid")
+    por_recibo = {d.get("id"): d for d in (carga.get("recibos") or [])
+                  if d.get("id")}
+    propios = por_recibo.get(pid, {})
+    ticket = propios.get("ticket") or por_id.get(pid) or pid
+    propia_rama = lanzamientos.get(pid, {}).get("rama") or propios.get("rama")
+    malos = set(carga.get("ilegibles") or [])
+    por_rama = {}
+    for otro, e in lanzamientos.items():
+        rama = e.get("rama")
+        if otro == pid or not rama:
+            continue
+        et = e.get("ticket")
+        if et == ticket or (et or por_id.get(otro)) == ticket:
+            estado = por_recibo.get(otro, {}).get("estado")
+            por_rama[rama] = (otro, _ILEGIBLE_PR if otro in malos else estado)
+    for otro, d in por_recibo.items():
+        rama = d.get("rama")
+        if (otro != pid and otro not in lanzamientos and rama
+                and d.get("ticket") == ticket):
+            por_rama[rama] = (otro, d.get("estado"))
+    encontradas = []
+    for pr in (carga.get("pulls") or []):
+        rama, cabeza = pr.get("rama"), pr.get("cabeza")
+        if propia_rama and rama == propia_rama:  # la propia PR nunca es ajena
+            continue
+        pedido, estado = por_rama.get(rama, (None, None))
+        if pedido is None and cabeza != carga.get("sha"):
+            continue
+        encontradas.append({"numero": pr["numero"], "rama": rama,
+                            "pedido": pedido, "estado": estado})
+    return encontradas
+
+
+def _exigir_pr(carga: dict) -> dict:
+    ticket, sha, propia = carga.get("ticket"), carga.get("sha"), carga.get("propia")
+    cierres = []
+    for a in (carga.get("ajenas") or []):
+        pr, pedido, estado = a["numero"], a.get("pedido"), a.get("estado")
+        if propia is not None and pr == propia:
+            continue
+        if estado == _ILEGIBLE_PR:
+            return {"error":
+                    f"no se pudo leer el estado del pedido {pedido} del ticket {ticket}; "
+                    "no se cierra ni se abre otra PR"}
+        if pedido is not None and estado in _SIN_ENTREGA_PR:
+            cierres.append({"pr": pr, "pedido": pedido})
+            continue
+        if pedido is not None:
+            return {"error":
+                    f"el ticket {ticket} ya tiene la PR #{pr} abierta por el pedido {pedido}, "
+                    "que sigue vivo; descarta uno de los dos pedidos; no se abre otra PR"}
+        return {"error":
+                f"la PR #{pr} ya tiene la cabeza {sha}; ciérrala o registra esa; "
+                "no se abre otra PR"}
+    return {"cierres": cierres}
+
+
+def _motivo_espera_pr(carga: dict) -> dict:
+    if carga.get("estado") != "delivered" or carga.get("pr"):
+        return {"ninguno": True}
+    linea = carga.get("linea")
+    if not linea:
+        return {"ninguno": True}  # PR por pedido: `aplica` siempre da verdadero
+    pendientes = int(carga.get("pendientes_sin_este") or 0)
+    if pendientes:
+        n = pendientes
+        return {"motivo": f"línea {linea} con {n} pedido{'s' if n > 1 else ''} sin integrar",
+                "pm": False}
+    if carga.get("linea_pr") is not None and not carga.get("linea_corrige"):
+        return {"ninguno": True}  # la línea está congelada por su PR
+    if not carga.get("linea_existe"):
+        return {"motivo": f"pedido huérfano: línea {linea} sin registro", "pm": True}
+    if carga.get("linea_estado") in ("closed", "discarded"):
+        return {"motivo": f"línea {linea} cerrada sin PR", "pm": True}
+    if not carga.get("integrada"):
+        return {"motivo": f"pedido {carga.get('pid')} sin integrar en la línea {linea}",
+                "pm": False}
+    return {"ninguno": True}
+
+
+def _register_pr(carga: dict) -> dict:
+    op = (carga or {}).get("op", "")
+    if op == "es_reintentable":
+        regla, motivo = carga.get("regla"), carga.get("motivo")
+        return {"reintentable": bool(regla == _REGLA_REINTENTABLE
+                                    and isinstance(motivo, str)
+                                    and motivo.startswith(_MOTIVO_SHA_REVISADO))}
+    if op == "ticket_de":
+        if carga.get("recibo_ticket"):
+            return {"ticket": carga["recibo_ticket"]}
+        return {"ticket": (carga.get("por_id") or {}).get(carga.get("pid"))}
+    if op == "rama_de_pr":
+        hallada = _rama_de_recibos(carga.get("recibos"), carga.get("por_id") or {},
+                                   carga.get("ticket"))
+        if hallada is None:
+            return {"ninguna": True}
+        rama, pr = hallada
+        return {"rama": rama, "pr": pr}
+    if op == "reusar_rama":
+        if carga.get("linea") or not carga.get("retry"):
+            return {"ninguno": True}
+        hallada = _rama_de_recibos(carga.get("recibos"), carga.get("por_id") or {},
+                                   carga.get("ticket"))
+        if hallada is None:
+            return {"ninguno": True}
+        rama, pr = hallada
+        return {"rama_pr": rama, "branch": rama, "pr_retry": pr}
+    if op == "ajenas":
+        return {"ajenas": _ajenas_de(carga)}
+    if op == "exigir":
+        return _exigir_pr(carga)
+    if op == "motivo_espera":
+        return _motivo_espera_pr(carga)
+    raise RuntimeError(f"register-pr op without unit double: {op} (mark the test @integracion)")

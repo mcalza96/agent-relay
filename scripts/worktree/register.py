@@ -46,9 +46,12 @@ def es_reintentable(regla: object, motivo: object) -> bool:
     AVISO-MOTOR-UNA-VEZ: el SHA revisado de `registrar` se arregla con reubicar
     + re-registrar; el motivo queda en el recibo y el PM solo recibe un aviso
     si persiste tras el tope. Otras reglas avisan como antes.
+    Puente fino (RUST-62): la comparación vive en `relay request register-pr`.
     """
-    return (regla == REGLA_REINTENTABLE and isinstance(motivo, str)
-            and motivo.startswith(MOTIVO_SHA_REVISADO))
+    from core import rust_puente
+    salida = rust_puente.llamar("request register-pr", {
+        "op": "es_reintentable", "regla": regla, "motivo": motivo})
+    return bool(salida.get("reintentable"))
 
 
 def _decisiones_entrega(reporte: Path | None, shas: tuple = ()) -> tuple[str | None, bool]:
