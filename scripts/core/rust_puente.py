@@ -1,6 +1,7 @@
 """Python-to-Rust bridge: ask the `relay` binary for a subcommand (RUST-00)."""
 from __future__ import annotations
 import json
+import os
 from pathlib import Path
 from subprocess import DEVNULL, CompletedProcess, PIPE, Popen
 
@@ -10,11 +11,13 @@ from core import installation
 # module object. Bind the real class here so those doubles never intercept the
 # bridge (the test guard still sees it: it wraps `Popen.__init__`).
 _POPEN = Popen
+# PUENTE-SIN-CICLO: a stale binary routes an op it lacks back to Python, which calls it again.
+_PROF, _PROF_MAX = "AGENT_RELAY_PUENTE_PROF", 6
 
 
-def _ejecutar(argv, *, timeout, entrada=None):
+def _ejecutar(argv, *, timeout, entrada=None, env=None):
     """Run the bridge binary with the captured Popen, returning a CompletedProcess."""
-    with _POPEN(argv, stdout=PIPE, stderr=PIPE, stdin=DEVNULL if entrada is None else PIPE, text=True) as proc:
+    with _POPEN(argv, stdout=PIPE, stderr=PIPE, stdin=DEVNULL if entrada is None else PIPE, text=True, env=env) as proc:
         salida, errores = proc.communicate(input=entrada, timeout=timeout)
     return CompletedProcess(argv, proc.returncode, salida, errores)
 
@@ -33,15 +36,8 @@ def _serializable(valor):
 
 
 def _binario() -> Path | None:
-    """The `relay` binary next to the repo or in the installed skill.
-
-    RUST-41 R4: the checkout's own build wins over the installed skill.
-    Otherwise a ticket that adds bridge ops is untestable wherever a skill
-    is installed: the installed binary (built from `main`, without the new
-    arm) shadows the branch build and every bridge call falls through to
-    Python. When running from the installed skill itself this is a no-op
-    (`repo` IS the skill dir, so its candidates are the same files).
-    """
+    """The `relay` binary: the checkout's own build wins over the installed skill (RUST-41 R4),
+    so a branch that adds a bridge op tests its own arm; a stale one is capped by `_PROF_MAX`."""
     repo = Path(__file__).resolve().parent.parent.parent
     candidatos = [repo / "target" / "release" / "relay",
                   repo / "target" / "debug" / "relay"]
@@ -59,11 +55,11 @@ def _binario() -> Path | None:
 
 
 def llamar(subcomando: str, payload: dict, timeout: float = 60) -> dict:
-    """Run `subcomando` with `payload` as JSON and return the JSON output.
-
-    `timeout` bounds the bridge call; an op that runs a child with its own cap
-    (`correr.ejecutar`) passes a larger one, or every gate over 60 s errors.
-    """
+    """Run `subcomando` with `payload` as JSON; `timeout` bounds the call (gates pass more)."""
+    prof = int(os.environ.get(_PROF) or 0)
+    if prof >= _PROF_MAX:
+        raise RuntimeError(f"bridge recursion ({prof} levels): a stale relay binary routes "
+                           f"`{subcomando}` back to Python; rebuild or delete it")
     binario = _binario()
     if binario is None:
         raise RuntimeError("sin binario relay: corre `cargo build --release` (RUST-00)")
@@ -72,11 +68,12 @@ def llamar(subcomando: str, payload: dict, timeout: float = 60) -> dict:
         # PUENTE-STDIN: a payload over 64 KB (the gate ledger is 13 MB) goes by stdin, not argv (E2BIG).
         grande = len(entrada) > 65536
         argv = [str(binario), *subcomando.split(), "--payload-json", "-" if grande else entrada]
-        proc = _ejecutar(argv, timeout=timeout, **({"entrada": entrada} if grande else {}))
+        proc = _ejecutar(argv, timeout=timeout, env={**os.environ, _PROF: str(prof + 1)},
+                        **({"entrada": entrada} if grande else {}))
     except OSError as exc:
         raise RuntimeError(f"could not run {binario}: {exc}") from exc
     try:
         return json.loads(proc.stdout)
     except ValueError as exc:
-        detail = proc.stderr.strip()[:200]
+        detail = (proc.stderr.strip().splitlines() or [""])[-1][-300:]
         raise RuntimeError(f"{subcomando} returned no JSON (rc={proc.returncode}): {detail}") from exc
