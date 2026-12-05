@@ -521,11 +521,11 @@ def _launch_entry(root: str, entry: dict, binario: str | None, runner, db_path: 
                             "el dev conserva su worktree hasta ese cierre y no crea previews duplicados. "
                             "Los stashes se comparten entre worktrees: no los uses.\n")
         harness = _puerto(entry, root)
-        _harness = entry.get("harness") or _dev_config(entry["project"])[0]; _env = puerto.entorno_sin_sesiones(_harness)
+        _harness = entry.get("harness") or _dev_config(entry["project"])[0]; _env = puerto.entorno_sin_sesiones(_harness); _rol = entry.get("rol") or "dev"
         _modelo = entry.get("modelo") or gestion.modelo(entry["project"], _harness)
         if not entry.get("harness"):
             _modelo = _modelo or _dev_config(entry["project"])[1]
-        pedido = {"buzon": entry.get("buzon") or f"dev-{entry['ticket']}", "rol": entry.get("rol") or "dev", "ticket": entry["ticket"], "padre": None,
+        pedido = {"buzon": entry.get("buzon") if _rol == "revisor" else f"dev-{entry['ticket']}", "rol": _rol, "ticket": entry["ticket"], "padre": None,
                    "directorio": entry["directory"], "prompt": prompt_text, "titulo": entry["title"],
                    "modelo": _modelo,
                    "binario": binario, "al_observar": observed,

@@ -81,6 +81,7 @@ class RegistroRolYBuzonTest(unittest.TestCase):
         self.assertEqual(len(filas), 1)
         self.assertEqual(filas[0]["rol"], "po")
         self.assertEqual(filas[0]["hash"], self.hash)
+        self.assertEqual(filas[0]["buzon"], "claude")
         self.assertEqual(self.exige(sesion=_SESION, buzon="claude"), self.hash)
 
     def test_dev_no_hereda_el_buzon_del_proceso_que_lo_lanzo(self):
@@ -98,21 +99,18 @@ class RegistroRolYBuzonTest(unittest.TestCase):
         self.archivar(_MUERTA)
         self.assertTrue(str(self.exige(sesion=_MUERTA)).startswith("sesión no registrada"))
 
-    def test_fila_de_sesion_muerta_con_hash_viejo_no_exige_re_registro(self):
+    def test_sin_sesion_no_adopta_filas_de_otras_sesiones(self):
         self.fila(rol="po", hash_="hash_viejo", buzon="claude", sesion=_MUERTA)
+        with mock.patch.dict(os.environ, {"AGENT_RELAY_SESION": ""}):
+            error = self.exige(buzon="claude")
+        self.assertIn("no session detected (declare AGENT_RELAY_SESION)", error)
+        self.assertNotIn("hash viejo", error)
+
+    def test_dev_con_buzon_del_po_se_rechaza(self):
         self.fila(rol="po", hash_=self.hash, buzon="claude", sesion=_SESION)
-        self.archivar(_MUERTA)
-        self.assertEqual(self.exige(sesion="", buzon="claude"), self.hash)
-
-    def test_relay_registrar_del_po_sigue_igual(self):
-        rc, salida, error = self.registrar("po")
-        self.assertEqual((rc, error), (0, ""))
-        self.assertIn("registrado con hash " + self.hash, salida)
-        filas = archivo_sesiones.registrados(self.gestion)
-        self.assertEqual(len(filas), 1)
-        self.assertEqual(filas[0]["buzon"], "claude")
-        self.assertEqual(self.exige(sesion=_SESION, buzon="claude"), self.hash)
-
+        with self.assertRaisesRegex(ValueError, "PO mailbox"):
+            archivo_sesiones.registrar(self.gestion, rol="dev-x", hash=self.hash,
+                                       buzon="claude", sesion="ses_dev_nueva")
 
 if __name__ == "__main__":
     unittest.main()
