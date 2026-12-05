@@ -107,6 +107,8 @@ pub fn estado_escrito(celda: &str) -> Option<String> {
         "dropped",
         "closed",
         "pending",
+        // `_empieza(_estado(c), "open", "pending")`: `open` rows are launchable too.
+        "open",
     ] {
         if let Some(resto) = texto.get(..estado.len()) {
             if resto.eq_ignore_ascii_case(estado)
