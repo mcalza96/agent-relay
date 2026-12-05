@@ -699,8 +699,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
             return tip
         argv, dirdesc = reescrito
         comando = shlex.join(argv)
-        anterior = os.environ.get(_contrato.CLAVE_RUTA)
-        extra[_contrato.CLAVE_RUTA] = dirdesc + (os.pathsep + anterior if anterior else "")
+        extra[_contrato.CLAVE_RUTA] = dirdesc  # hermetic: never inherit the launcher route
         print(f"[gate-incremental] base {base[:12]}: {' '.join(modulos)}")
     inicio = datetime.now().astimezone().isoformat(timespec="seconds")
     try:

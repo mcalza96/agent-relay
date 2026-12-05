@@ -31,6 +31,7 @@ fn red(attribution: Attribution) -> GateFinished {
             tests: vec![TestId::new("mod > one").expect("test")],
         },
         origin: Origin::Run,
+        recorded_at: 0,
     }
 }
 

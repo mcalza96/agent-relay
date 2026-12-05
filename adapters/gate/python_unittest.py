@@ -311,8 +311,8 @@ def _rojo(rutas: list) -> int:
         return 2
     # Mismo descubrimiento que `python3 -m unittest`: el cwd es raíz de imports,
     # y los subprocesos heredan la ruta (lo que antes armaba `dw.rojo._argv_rojo`).
-    os.environ["PYTHONPATH"] = os.pathsep.join(
-        [p for p in [os.getcwd(), os.environ.get("PYTHONPATH", "")] if p])
+    # Hermetic: only the tree root resolves; never inherit the launcher route.
+    os.environ["PYTHONPATH"] = os.getcwd()
     return _correr(["--junit", junit, "--", *rutas])
 
 

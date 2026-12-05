@@ -71,7 +71,7 @@ class SinClaveTest(unittest.TestCase):
                 comando, extra, corridos = comandos_rojo.comando_rojo(td, ["scripts/tests/test_x.py"])
             self.assertEqual((comando, extra, corridos),
                              ("python3 -m unittest test_x",
-                              {"PYTHONPATH": "scripts/tests" + os.pathsep + "/falso/wt/scripts"},
+                              {"PYTHONPATH": "scripts/tests"},
                               ["test_x"]))
 
 
