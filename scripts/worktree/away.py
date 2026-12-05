@@ -73,6 +73,12 @@ def refusal(inbox, pr: dict, removed: list, mailbox: str, po: str | None,
     return None
 
 
+def defined_at(project: str, head: str, ref: str) -> bool:
+    """Any language: the last `.`/`::` segment of `path::name` is a whole word in `path` at `head`."""
+    path, last = ref.partition("::")[0], re.split(r"\.|::", ref.partition("::")[2])[-1]
+    return bool(path and last) and subprocess.run(["git", "grep", "-qwF", last, head, "--", path], cwd=project).returncode == 0
+
+
 def _gh(project: str, *args: str) -> str:
     return subprocess.run(["gh", *args], cwd=project, check=True,
                           capture_output=True, text=True).stdout
@@ -85,11 +91,9 @@ def merge(inbox: str, number: int, project: str) -> int:
     pr = json.loads(_gh(project, "pr", "view", str(number), "--json", "headRefName,headRefOid,body"))
     head = pr["headRefOid"]
     subprocess.run(["git", "fetch", "-q", "origin", pr["headRefName"]], cwd=project, check=True)
-    def exists(ref: str) -> bool:  # `path::test` is a def at the head being merged
-        path, _, name = ref.partition("::")
-        return subprocess.run(["git", "grep", "-qw", f"def {name.rsplit('.', 1)[-1]}", head, "--", path], cwd=project).returncode == 0
     reason = refusal(inbox, pr, lock_scan.borrados_de_pr(project, "", head),
-                     os.environ.get("AGENT_RELAY_BUZON", "").strip(), roles.po(str(Path(inbox).resolve().parent)), exists=exists)
+                     os.environ.get("AGENT_RELAY_BUZON", "").strip(), roles.po(str(Path(inbox).resolve().parent)),
+                     exists=lambda ref: defined_at(project, head, ref))
     if reason is None:
         try:
             runner._gate_entrega(project, head, None, pr=number, clase="urgente")
@@ -110,15 +114,13 @@ def merge(inbox: str, number: int, project: str) -> int:
 
 def main(argv: list[str]) -> int:
     usage = "usage: relay away on|off|status|merge <inbox> [--until HH:MM] [--pr N] [--project PATH]"
-    if len(argv) < 2 or argv[0] not in ("on", "off", "status", "merge"):
+    option = lambda name: argv[argv.index(name) + 1] if name in argv[:-1] else None  # noqa: E731
+    need = {"on": "--until", "merge": "--pr"}.get(argv[0] if argv else "")
+    if len(argv) < 2 or argv[0] not in ("on", "off", "status", "merge") or (need and option(need) is None):
         print(usage, file=sys.stderr)
         return 2
     action, inbox = argv[0], argv[1]
-    option = lambda name: argv[argv.index(name) + 1] if name in argv[:-1] else None  # noqa: E731
     if action == "on":
-        if option("--until") is None:
-            print(usage, file=sys.stderr)
-            return 2
         print(f"away window open until {open_window(inbox, option('--until')):%Y-%m-%d %H:%M}")
     elif action == "off":
         _window_file(inbox).unlink(missing_ok=True)
@@ -127,9 +129,6 @@ def main(argv: list[str]) -> int:
         end = open_until(inbox)
         print(f"away window open until {end:%Y-%m-%d %H:%M}" if end else "away window closed")
     else:
-        if option("--pr") is None:
-            print(usage, file=sys.stderr)
-            return 2
         return merge(inbox, int(option("--pr")), option("--project") or os.getcwd())
     return 0
 
