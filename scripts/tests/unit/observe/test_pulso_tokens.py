@@ -18,6 +18,8 @@ import os
 import sys
 import tempfile
 import unittest
+import worktree_fixture  # noqa: E402  # RUST-52
+from integracion import integracion  # noqa: E402  # RUST-52
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import core.session_archive as archivo_sesiones  # noqa: E402
@@ -194,6 +196,8 @@ class PanelTest(Base):
          "gen_ai.usage.output_tokens": 30},
     ]
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_panel_muestra_p50_y_porcentaje_cache_por_modelo(self):
         self.escribir("metricas", self.defDevs)
         foto = self.foto()
@@ -224,6 +228,8 @@ class PanelTest(Base):
         self.assertNotIn("█", texto)
         self.assertNotIn("░", texto)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_roles_toman_harness_y_modelo_de_la_fila(self):
         self.escribir("metricas", self.defDevs)
         self.sesiones({"PO": {"harness": "h-po", "id": "ses-po"}})
@@ -248,6 +254,8 @@ class PanelTest(Base):
         self.assertIn("h-po", detalle_po)
         self.assertIn("modelo-a", detalle_dev)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_costo_del_refresco_dentro_del_tope_y_sin_lecturas_nuevas(self):
         self.escribir("metricas", self.defDevs)
         estado = panel.Panel(self.gestion, ahora=AHORA)
@@ -257,6 +265,8 @@ class PanelTest(Base):
             figura = estado.refresco(AHORA + datetime.timedelta(seconds=i + 1))
             self.assertEqual(figura["costo"]["bytes"], 0, f"refresco {i + 1}")
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_foto_conserva_su_esquema_y_la_fuente_es_incremental(self):
         self.escribir("metricas", self.defDevs)
         pulso_base = pulso.foto(self.gestion, ahora=AHORA)

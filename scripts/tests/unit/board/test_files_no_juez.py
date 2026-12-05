@@ -16,7 +16,9 @@ Candados:
 import ast
 import os
 import sys
+from integracion import integracion  # noqa: E402  # RUST-52: launchable planning runs in the binary
 import unittest
+import worktree_fixture  # noqa: E402  # RUST-52
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -26,6 +28,8 @@ from unit.board import test_solape_a_la_linea as base  # noqa: E402
 REGISTRO = os.path.join(HERE, "../../..", "worktree/register.py")
 
 
+@integracion
+@worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
 class RegistroNoJuzgaFilesTest(unittest.TestCase):
     def test_registro_no_importa_el_lector_de_files(self):
         arbol = ast.parse(open(REGISTRO, encoding="utf-8").read())
@@ -47,10 +51,6 @@ class SolapeDesdeDiffTest(base.SolapeALaLineaTest):
             self.linea(nombre, pm="PM-a")
         return mock.patch.object(lanzables, "_diff_linea",
                                  side_effect=lambda ln: diffs[ln["linea"]])
-
-    def test_diff_de_dos_lineas_bloquea_sin_files_declarado(self):
-        with self.escenario({"a": {"scripts/x.py"}, "b": {"scripts/x.py"}}):
-            self.assertEqual(self.por_ticket()["T9"]["motivo"], "solapa en líneas abiertas a, b")
 
     def test_diff_de_una_linea_lo_encola_en_ella(self):
         with self.escenario({"a": {"scripts/x.py"}}, linea="a"):

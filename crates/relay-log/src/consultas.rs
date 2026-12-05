@@ -1,0 +1,103 @@
+//! Consultas a la proyeccion de recibos (RUST-67).
+//!
+//! `core/records.py` (`pedidos_de_pr`, `vivos_en`), `core/lecturas.py`
+//! (`indice_recibos_de`, `finales_recibos`) y `core/recibos_indice.py` releian
+//! todos los recibos del `.lanzar` en cada pasada
+//! (RECIBOS-SIN-BARRIDO-CUADRATICO). Estas tres consultas leen la tabla
+//! `recibos` que mantiene `proyectar_recibo` y tocan como maximo O(resultado)
+//! filas: cada una usa un indice de expresion (los crea el DDL de
+//! `esquema.rs`) y los tests lo comprueban con `EXPLAIN QUERY PLAN`.
+//!
+//! Alcance (paridad con `core.records`, capturada antes de borrar el Python):
+//! las tres miran solo el `.delivery` vigente (`sufijo = '.delivery'`, la
+//! misma fuente que `records.recibos`) y excluyen los estados finales de
+//! `records.FINAL` (`closed`, `descartado`, `superseded`, `dropped`).
+//! Diferencia intencional: el archivo `archivo/**/*.delivery` no esta en la
+//! base (el importador solo lee el `.lanzar` vivo), asi que un PR cuyo unico
+//! recibo esta archivado no sale aqui; el puente de `pedidos_de_pr` lo
+//! documenta y los llamadores vivos (registrar-pr, mergear) operan sobre PR
+//! vigentes.
+//!
+//! `lector_recibos_de` (muerta, `MODULOS.md` 1.5) ni la segunda copia de
+//! `parse_deuda` no se portan, segun el ticket.
+#![forbid(unsafe_code)]
+
+use std::collections::BTreeMap;
+
+use rusqlite::Connection;
+
+use crate::Error;
+
+/// Estados finales (`core.records.FINAL`): no cuentan como vivos.
+const FINALES: &[&str] = &["closed", "descartado", "superseded", "dropped"];
+
+/// Sufijo vigente: la misma fuente que `records.recibos` (solo `.delivery`).
+const SUFIJO_VIGENTE: &str = ".delivery";
+
+/// Ids de las entregas `delivered` que registran la PR `pr`.
+///
+/// Paridad: `[d["id"] for _, d, _ in recibos(root) if d["pr"] == pr and
+/// d["status"] == "delivered"]`, ordenado por id.
+pub fn pedidos_de_pr(base: &Connection, pr: i64) -> Result<Vec<String>, Error> {
+    let mut consulta = base.prepare(
+        "SELECT id FROM recibos
+         WHERE sufijo = ?1
+           AND json_extract(datos, '$.pr') = ?2
+           AND json_extract(datos, '$.status') = 'delivered'
+         ORDER BY id",
+    )?;
+    let filas = consulta.query_map(rusqlite::params![SUFIJO_VIGENTE, pr], |fila| fila.get(0))?;
+    filas
+        .collect::<Result<Vec<String>, _>>()
+        .map_err(Error::Sql)
+}
+
+/// Ids con recibo vigente no final, ordenados.
+///
+/// Paridad: `[pid for pid, d, _ in recibos(root) if d["status"] not in
+/// FINAL]`. La vida por cupo (`estado_pedido`, puerto, cola del gate) sigue
+/// en Python hasta que el motor consuma esta consulta.
+pub fn vivos(base: &Connection) -> Result<Vec<String>, Error> {
+    let mut consulta = base.prepare(
+        "SELECT id FROM recibos
+         WHERE sufijo = ?1
+           AND json_extract(datos, '$.status') NOT IN ('closed', 'descartado', 'superseded', 'dropped')
+         ORDER BY id",
+    )?;
+    let filas = consulta.query_map([SUFIJO_VIGENTE], |fila| fila.get(0))?;
+    filas
+        .collect::<Result<Vec<String>, _>>()
+        .map_err(Error::Sql)
+}
+
+/// Vivos no finales agrupados por linea.
+///
+/// Paridad: los recibos no finales con `linea` (el `launch_records` con motor
+/// sigue en `records.pedidos_vivos_por_linea`; esto es su mitad de recibos).
+/// `BTreeMap` para un orden estable sin ordenar en cada llamador.
+pub fn por_linea(base: &Connection) -> Result<BTreeMap<String, Vec<String>>, Error> {
+    let mut consulta = base.prepare(
+        "SELECT id, json_extract(datos, '$.linea') FROM recibos
+         WHERE sufijo = ?1
+           AND json_extract(datos, '$.status') NOT IN ('closed', 'descartado', 'superseded', 'dropped')
+           AND json_extract(datos, '$.linea') IS NOT NULL
+         ORDER BY id",
+    )?;
+    let filas = consulta.query_map([SUFIJO_VIGENTE], |fila| {
+        let id: String = fila.get(0)?;
+        let linea: String = fila.get(1)?;
+        Ok((linea, id))
+    })?;
+    let mut grupos: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for fila in filas {
+        let (linea, id) = fila.map_err(Error::Sql)?;
+        grupos.entry(linea).or_default().push(id);
+    }
+    Ok(grupos)
+}
+
+/// ¿Cuantos estados finales cubre la consulta? (los tests clavan la lista).
+#[must_use]
+pub fn finales() -> &'static [&'static str] {
+    FINALES
+}

@@ -49,6 +49,7 @@ class StoppedDevResumesTest(unittest.TestCase):
                              "open", PM, "-", "2026-12-01"]],
         ]
 
+        self._status_en_disco()
         self.addCleanup(patch.stopall)
         patch.object(nucleo, "_entry", lambda root, rid: dict(self.entry)).start()
         patch.object(motor, "despertar").start()
@@ -88,8 +89,18 @@ class StoppedDevResumesTest(unittest.TestCase):
     def _pasada(self):
         return motor.avanzar(self.root)
 
+    def _status_en_disco(self):
+        """The same board on disk: RUST-52 reads dependencies from STATUS.md, not the patch."""
+        epica = Path(self.gestion) / "epic-x"
+        epica.mkdir(parents=True, exist_ok=True)
+        cabecera = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
+                    "|---|---|---|---|---|---|---|\n")
+        filas = "".join("| " + " | ".join(c) + " |\n" for _, _, c in self.filas)
+        (epica / "STATUS.md").write_text("# STATUS x\n\n" + cabecera + filas, encoding="utf-8")
+
     def _cerrar_dependencia(self):
         self.filas[1][2][3] = "closed"
+        self._status_en_disco()
         self.entry["de"] = lanzables.dependencias_abiertas(self.gestion, TICKET)
 
     def test_board_resolves_the_open_dependency(self):

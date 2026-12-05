@@ -15,6 +15,9 @@ import tempfile
 import threading
 import time
 import unittest
+
+from integracion import integracion  # noqa: E402  # RUST-52
+import worktree_fixture  # noqa: E402  # RUST-52
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -138,6 +141,8 @@ class AnclaConPendientesTest(unittest.TestCase):
         finally:
             self._restaura_entorno()
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_relay_ancla_imprime_ancla_y_bloque_sin_escribir(self):
         self.filas([self.fila("QQ-1")])
         self.ticket("QQ-1")
@@ -151,6 +156,8 @@ class AnclaConPendientesTest(unittest.TestCase):
         self.assertIn("lanzable: QQ-1", salida)
         self.assertEqual(self.lee(archivo_estado), antes)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_huella_es_del_ancla_estatica_no_del_bloque(self):
         self.filas([self.fila("QQ-1")])
         self.ticket("QQ-1")
@@ -195,6 +202,8 @@ class AnclaConPendientesTest(unittest.TestCase):
             self.despierta()
             self.assertEqual(espia.call_count, 1)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_bloque_nunca_pasa_de_2kb_y_dice_cuantas_lineas_faltan(self):
         filas = [self.fila(f"QQ-{n}") for n in range(1, 26)]
         self.filas(filas)

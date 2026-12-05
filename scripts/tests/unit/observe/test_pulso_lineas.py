@@ -19,6 +19,8 @@ import re
 import sys
 import tempfile
 import unittest
+import worktree_fixture  # noqa: E402  # RUST-52
+from integracion import integracion  # noqa: E402  # RUST-52
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
@@ -115,12 +117,16 @@ class Base(unittest.TestCase):
 
 
 class DatosTest(Base):
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_sin_sesiones_cerradas_es_none_nunca_cero(self):
         self.fixtures()
         filas = self.por_pm(self.lineas())
         self.assertIsNone(filas["PM-gamma"]["tok_devs"])
         self.assertEqual(filas["PM-alfa"]["tok_devs"], 150)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_sin_muestra_en_tokens_es_none_en_tok_pm(self):
         self.fixtures()
         filas = self.por_pm(self.lineas())
@@ -128,6 +134,8 @@ class DatosTest(Base):
         self.assertEqual(filas["PM-alfa"]["tok_pm"], 150)   # 100 + 20 + 30
         self.assertEqual(filas["PM-gamma"]["tok_pm"], 300)  # 200 + 40 + 60
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_lanz_relanz_y_merges_por_pm(self):
         self.fixtures()
         filas = self.por_pm(self.lineas())
@@ -138,6 +146,8 @@ class DatosTest(Base):
         self.assertEqual(filas["PM-beta"]["lanz"], 1)
         self.assertEqual(filas["PM-beta"]["merges"], 0)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_ventana_1h_excluye_lanzamiento_viejo(self):
         self.fixtures()
         u, h = self.por_pm(self.lineas(), "1h"), self.por_pm(self.lineas(), "hoy")
@@ -146,6 +156,8 @@ class DatosTest(Base):
         self.assertEqual(u["PM-alfa"]["merges"], 1)
         self.assertEqual(u["PM-alfa"]["tok_devs"], 150)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_nombre_y_harness_llegan_como_dato(self):
         self.fixtures()
         filas = self.por_pm(self.lineas())
@@ -154,6 +166,8 @@ class DatosTest(Base):
         self.assertEqual(filas["PM-gamma"]["harness"], "h-gamma")
         self.assertIsNone(filas["PM-beta"]["harness"])
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_cobertura_tokens_ciego_sin_registro(self):
         self.fixtures()
         os.remove(registros.ruta(self.gestion, "tokens"))
@@ -162,6 +176,8 @@ class DatosTest(Base):
         self.assertEqual(datos["cobertura"]["tokens"]["registro"], "tokens")
         self.assertTrue(all(f["tok_pm"] is None for f in datos["hoy"]))
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_lineas_es_enriquecimiento_y_foto_no_cambia(self):
         self.fixtures()
         self.assertNotIn("lineas", pulso.foto(self.gestion, ahora=AHORA))

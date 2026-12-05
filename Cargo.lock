@@ -671,6 +671,7 @@ dependencies = [
  "relay-request",
  "relay-rules",
  "serde_json",
+ "tempfile",
  "tokio",
 ]
 
@@ -714,6 +715,7 @@ dependencies = [
  "relay-avisos",
  "relay-config",
  "relay-core",
+ "relay-git",
  "relay-log",
  "relay-notify",
  "serde",

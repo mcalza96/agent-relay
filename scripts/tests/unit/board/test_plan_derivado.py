@@ -12,6 +12,9 @@ import sys
 import tempfile
 import unittest
 
+from integracion import integracion  # noqa: E402  # RUST-52
+import worktree_fixture  # noqa: E402  # RUST-52
+
 HERE = os.path.dirname(__file__)
 import board.focus as focus  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
@@ -117,6 +120,8 @@ class PlanDerivadoTest(unittest.TestCase):
 
     # --- pendientes -------------------------------------------------------
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_pendientes_muestra_avance_y_sigue_con_motivo(self):
         self.decision("plan.md", tickets=["PLAN-A", "PLAN-B", "PLAN-C"])
         # PLAN-A en main; PLAN-B sin archivos declarados; PLAN-C sin fila.
@@ -127,6 +132,8 @@ class PlanDerivadoTest(unittest.TestCase):
         self.assertEqual(self.instantanea(), antes, "la proyección escribió algo")
         self.assertIn("plan plan.md: 1/3 en main; sigue PLAN-B (sin archivos declarados)", salida)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_pendientes_plan_completo_dice_archivalo(self):
         self.decision("plan.md", tickets=["PLAN-A", "PLAN-B"])
         self.filas([self.fila("PLAN-A", "closed (auto: abc123)"),
@@ -135,6 +142,8 @@ class PlanDerivadoTest(unittest.TestCase):
         self.assertIn("plan plan.md: 2/2 en main; archívalo", salida)
         self.assertNotIn("sigue PLAN", salida)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_avance_es_el_mismo_en_lint_y_proyeccion(self):
         # Un solo cálculo: ni el lint ni la proyección cuentan distinto.
         tickets = ["PLAN-A", "PLAN-B", "PLAN-C"]

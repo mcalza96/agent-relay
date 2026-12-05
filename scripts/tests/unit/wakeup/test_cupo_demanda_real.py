@@ -13,6 +13,8 @@ import os
 import sys
 import tempfile
 import unittest
+import worktree_fixture  # noqa: E402  # RUST-52
+from integracion import integracion  # noqa: E402  # RUST-52
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -79,6 +81,8 @@ class CupoDemandaRealTest(unittest.TestCase):
             self.gestiones[nombre], tope=tope,
             gestiones=[self.gestiones["a"], self.gestiones["b"]])
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_bloqueadas_por_dependencia_no_son_demanda_y_se_presta(self):
         """Rojo sin el fix: B con pending bloqueadas no frena el préstamo a A."""
         self.vivos("a", 6)
@@ -94,6 +98,8 @@ class CupoDemandaRealTest(unittest.TestCase):
         self.assertTrue(puede)
         self.assertIsNone(motivo)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_un_lanzable_en_b_devuelve_la_parte_justa(self):
         """B con un ticket lanzable salvo por el cupo frena a A (como hoy)."""
         self.vivos("a", 6)
@@ -106,6 +112,8 @@ class CupoDemandaRealTest(unittest.TestCase):
         self.assertFalse(puede)
         self.assertEqual(motivo, "parte justa llena (6/6) y b espera")
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_tope_de_maquina_ninguno_lanza(self):
         self.vivos("a", 6)
         self.vivos("b", 6)

@@ -34,6 +34,8 @@ def _git(repo, *args):
     return repo_base.ejecutar(repo, *args)
 
 
+@integracion
+@lento("real `relay lanzables` binary: launchable readers have no unit double")
 class MargenTopeTest(unittest.TestCase):
     """El aviso viaja en la fila única que consumen `check` y `lanzar`."""
 

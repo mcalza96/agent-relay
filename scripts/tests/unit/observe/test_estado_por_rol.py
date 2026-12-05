@@ -19,6 +19,8 @@ import os
 import sys
 import tempfile
 import unittest
+import worktree_fixture  # noqa: E402  # RUST-52
+from integracion import integracion  # noqa: E402  # RUST-52
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -98,6 +100,8 @@ class EstadoPorRolTest(unittest.TestCase):
             rc = estado.main([str(self.root), *argv])
         return rc, salida.getvalue()
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_dos_prs_una_mergeada_lista_solo_la_pendiente_con_head_de_12(self):
         self._recibo("E--1", 7, HEAD_A, ticket="PENDIENTE")
         self._recibo("E--2", 8, HEAD_B, ticket="MERGEADA")
@@ -111,6 +115,8 @@ class EstadoPorRolTest(unittest.TestCase):
         self.assertNotIn("MERGEADA", salida)
         self.assertIn("gate ok 12/0/0", salida)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_pr_sin_ui_solo_aparece_con_el_rol_de_la_politica(self):
         self._recibo("E--3", 9, HEAD_A, ticket="SIN-UI", preview="")
         rc, salida = self._corre("--rol", "tecnica")
@@ -120,6 +126,8 @@ class EstadoPorRolTest(unittest.TestCase):
         _, salida_po = self._corre("--rol", "po")
         self.assertNotIn(HEAD_A[:12], salida_po)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_firma_del_rol_sobre_el_head_saca_la_firma(self):
         self._recibo("E--4", 10, HEAD_A, ticket="FIRMADA")
         ruta = self.gestion / ".sesiones" / "aprobaciones.jsonl"
@@ -130,6 +138,8 @@ class EstadoPorRolTest(unittest.TestCase):
         _, salida_tec = self._corre("--rol", "tecnica")
         self.assertIn(HEAD_A[:12], salida_tec)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_tope_de_40_lineas_dice_cuántas_quedan_fuera(self):
         for n in range(60):
             self._recibo(f"E--{n:03}", 100 + n, f"{n + 1:040x}", ticket=f"T{n:03}")
@@ -140,6 +150,8 @@ class EstadoPorRolTest(unittest.TestCase):
         self.assertIn("líneas más fuera del tope", lineas[-1])
         self.assertNotIn("T059", salida)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_sin_rutas_absolutas_incluida_la_decision(self):
         self._recibo("E--5", 11, HEAD_A, ticket="SIN-RUTAS")
         mensaje = SimpleNamespace(id="M-777",
@@ -170,6 +182,8 @@ class EstadoPorRolTest(unittest.TestCase):
             rc = estado.main([str(self.root), "--rol", "otro"])
         self.assertEqual(rc, 2)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_pm_reutiliza_la_proyeccion_del_buzon(self):
         with patch.object(pendientes, "_pm", return_value=["PM-x:", "no leidos: ninguno"]) as pm:
             rc, salida = self._corre("--rol", "pm", "--buzon", "PM-x")
@@ -177,6 +191,8 @@ class EstadoPorRolTest(unittest.TestCase):
         pm.assert_called_once()
         self.assertIn("no leidos: ninguno", salida)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_linea_salud_publica_y_oportunidades_comparten_firma(self):
         self._recibo("E--6", 12, HEAD_A, ticket="COMPARTIDA")
         self._gate(12, HEAD_A)

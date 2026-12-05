@@ -21,6 +21,9 @@ import re
 import sys
 import tempfile
 import unittest
+
+from integracion import integracion  # noqa: E402  # RUST-52
+import worktree_fixture  # noqa: E402  # RUST-52
 from pathlib import Path
 from unittest.mock import patch
 
@@ -163,6 +166,8 @@ class Base(unittest.TestCase):
                                        f"{self.iso(4)} tick omitido: otro tick"])
 
 
+@integracion
+@worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
 class VentanasTest(Base):
     def test_conteos_1h_y_hoy_con_reloj_inyectado(self):
         self.fixtures()
@@ -225,6 +230,8 @@ class VentanasTest(Base):
         self.assertIsNone(f["ventanas"]["hoy"]["fondo"]["ticks_omitidos"]["total"])
 
 
+@integracion
+@worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
 class EntregasTest(Base):
     """PULSO-ENTREGAS: la etapa que escribe el gate de hoy también cuenta."""
 
@@ -250,6 +257,8 @@ class EntregasTest(Base):
         self.assertEqual(flujo["primera_pasada"]["n"], 1)
 
 
+@integracion
+@worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
 class DevolucionesTest(Base):
     """PULSO-DEVUELTAS: una entrega, una devolución; el rojo de infra aparte."""
 
@@ -356,6 +365,8 @@ class DevolucionesTest(Base):
         self.assertEqual(segunda, primera)
 
 
+@integracion
+@worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
 class CostoTest(Base):
     def test_sin_eventos_nuevos_no_lee_bytes_ni_reparsea_buzones(self):
         class AbridorContado:
@@ -410,6 +421,8 @@ class CostoTest(Base):
             self.assertEqual(mensajes.call_count, 1, "buzón no reparseado")
 
 
+@integracion
+@worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
 class EstructuraTest(Base):
     def test_punto_unico_de_clasificacion_del_gate(self):
         raiz = Path(HERE).resolve().parents[1] / "scripts"
