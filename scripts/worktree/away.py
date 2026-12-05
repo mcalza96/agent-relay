@@ -16,7 +16,14 @@ import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
-NET = re.compile(r"Neto:\s*Python c[oó]digo\s*([+-]?\d+)[^,]*,\s*tests\s*([+-]?\d+)", re.I)
+NET = re.compile(r"Neto:\s*Python c[oó]digo([^,]*),\s*tests([^,\n]*)", re.I)
+REPLACEMENT = re.compile(r"^(?:Replacement|Reemplazo):\s*(\S+::\S+)", re.M)
+
+
+def _net(part: str) -> int | None:
+    """`+10 −11 (net −1)` → -1; a bare `-3` → -3."""
+    found = re.search(r"net\s*([+-]?\d+)", part := part.replace("−", "-")) or re.search(r"[+-]?\d+", part)
+    return int(found.group(found.re.groups)) if found else None
 
 
 def _window_file(inbox) -> Path:
@@ -44,7 +51,7 @@ def open_until(inbox, now: datetime | None = None) -> datetime | None:
 
 
 def refusal(inbox, pr: dict, removed: list, mailbox: str, po: str | None,
-            now: datetime | None = None) -> str | None:
+            now: datetime | None = None, exists=lambda ref: False) -> str | None:
     """First failing condition, or None when the PR may land."""
     if open_until(inbox, now) is None:
         return "away window closed: the owner merges"
@@ -52,13 +59,17 @@ def refusal(inbox, pr: dict, removed: list, mailbox: str, po: str | None,
         return f"only the PO ({po or 'no PO'}) merges while away; this session is {mailbox or 'no mailbox'}"
     if not (pr.get("headRefName") or "").startswith("claude/"):
         return "branch is not claude/*"
-    net = NET.search(pr.get("body") or "")
-    if net is None:
+    line = NET.search(body := pr.get("body") or "")
+    code, tests = (_net(line.group(1)), _net(line.group(2))) if line else (None, None)
+    if code is None or tests is None:
         return "PR body lacks the line «Neto: Python código X, tests Y»"
-    if int(net.group(1)) > 0 or int(net.group(2)) > 0:
-        return f"Neto adds Python (code {net.group(1)}, tests {net.group(2)})"
-    if removed:
-        return f"removes {len(removed)} assert(s) without replacement: the owner decides"
+    if code > 0 or (tests > 0 and code >= 0):  # tests may grow only while code shrinks (owner 12-05)
+        return f"Neto adds Python (code {code}, tests {tests})"
+    refs = REPLACEMENT.findall(body)
+    if removed and not refs:
+        return f"removes {len(removed)} assert(s) without replacement (add «Replacement: path::test»)"
+    if removed and (missing := [r for r in refs if not exists(r)]):
+        return f"replacement not found at head: {', '.join(missing)}"
     return None
 
 
@@ -74,8 +85,11 @@ def merge(inbox: str, number: int, project: str) -> int:
     pr = json.loads(_gh(project, "pr", "view", str(number), "--json", "headRefName,headRefOid,body"))
     head = pr["headRefOid"]
     subprocess.run(["git", "fetch", "-q", "origin", pr["headRefName"]], cwd=project, check=True)
+    def exists(ref: str) -> bool:  # `path::test` is a def at the head being merged
+        path, _, name = ref.partition("::")
+        return subprocess.run(["git", "grep", "-qw", f"def {name.rsplit('.', 1)[-1]}", head, "--", path], cwd=project).returncode == 0
     reason = refusal(inbox, pr, lock_scan.borrados_de_pr(project, "", head),
-                     os.environ.get("AGENT_RELAY_BUZON", "").strip(), roles.po(str(Path(inbox).resolve().parent)))
+                     os.environ.get("AGENT_RELAY_BUZON", "").strip(), roles.po(str(Path(inbox).resolve().parent)), exists=exists)
     if reason is None:
         try:
             runner._gate_entrega(project, head, None, pr=number, clase="urgente")
