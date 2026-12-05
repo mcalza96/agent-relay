@@ -36,7 +36,6 @@ FUERA_DE_LISTA = frozenset({
     "scripts/tests/integration/gate/test_frontera.py",
     "scripts/tests/unit/dist/test_frontera_cero_enganche.py",
     # El conjunto de los que sí caben ya supera el presupuesto restante.
-    "scripts/tests/test_cola_ruta_en_core.py",
     "scripts/tests/test_entrega_clase_por_ticket.py",
     "scripts/tests/test_frontera_rename_no_crece.py",
     "scripts/tests/test_lanzar_por_ruta.py",
