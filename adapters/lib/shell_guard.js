@@ -524,6 +524,27 @@ function poBuzon(root) {
   return _poBuzon;
 }
 
+// MERGE-URGENTE-NOCHE: la ventana de noche la abre solo el dueño, desde su
+// terminal (o con `!`, que no pasa por el guard): ninguna sesión de agente,
+// PO incluido, se da autonomía a sí misma.
+export function isNocheOn(cmd) {
+  return shellSegments(cmd.split("<<")[0]).some(palabras => {
+    const args = [...palabras];
+    while (/^\w+=/.test(args[0] || "")) args.shift();
+    const i = /^python3?$/.test(basename(args[0] || "")) ? 1 : 0;
+    return /^relay(\.pyz?)?$/.test(basename(args[i] || "")) && args[i + 1] === "noche" && args[i + 2] === "on";
+  });
+}
+
+export function enforceNocheSoloDueno(root, event) {
+  if (event.tool !== "shell" && event.tool !== "bash") return;
+  const command = event.input?.command || "";
+  if (!isNocheOn(command)) return;
+  logBloqueo(root, event.sessionID || "unknown", command, "noche-solo-dueno");
+  throw new Error("bloqueado: noche-solo-dueno. La ventana de noche la abre solo el dueño " +
+    "desde su terminal: `relay noche on <inbox> --hasta HH:MM`.");
+}
+
 export function enforcePublicarSoloDueno(root, event, projectDir) {
   if (event.tool !== "shell" && event.tool !== "bash") return;
   const command = event.input?.command || "";
@@ -641,6 +662,7 @@ export function aplicarReglasCompartidas(root, event, projectDir = "", binario =
   enforceMensajeBuzon(root, event);
   enforceSesionRelevada(root, event, dir);
   enforcePublicarSoloDueno(root, event, dir);
+  enforceNocheSoloDueno(root, event);
   enforceMergearSoloPo(root, event, dir);
   enforceStatusSoloStatuspy(root, event);
   enforceServidor(root, event, dir);
