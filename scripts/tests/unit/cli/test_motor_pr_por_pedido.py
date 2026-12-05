@@ -22,6 +22,8 @@ from unit.worktree import test_motor_registrar  # noqa: E402
 from worktree import open_pr as abrir_pr; from worktree import state as nucleo; from worktree import register as registro  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 PID = test_motor_registrar.PID
 SHA = test_motor_registrar.SHA
@@ -85,6 +87,8 @@ class LanzarLineaTest(unittest.TestCase):
         self.assertEqual(self._pedido()["linea"], "x")
 
 
+@integracion
+@lento('lanzables va al binario real (el gather no tiene doble unitario)')
 class SolapeSinLineaTest(unittest.TestCase):
     """Un pedido vivo sin línea bloquea sus Files hasta cerrarse."""
 
