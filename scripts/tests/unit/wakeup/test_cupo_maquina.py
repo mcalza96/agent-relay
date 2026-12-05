@@ -99,7 +99,6 @@ class CupoMaquinaTest(unittest.TestCase):
         self.assertEqual(wake_nucleo.MAX_GLOBAL, umbrales.cupo_maquina)
 
     def test_lanzables_y_lanzar_consumen_puede_lanzar(self):
-<<<<<<< HEAD
         # RUST-52: el cupo lo decide el binario (`plan.lanzables`/`plan.sin_cupo`);
         # `lanzables` es puente fino (llama, no decide) y `lanzar` sigue usando
         # `puede_lanzar` hasta que el motor sea dueño del tick (RUST-53A).
@@ -124,7 +123,6 @@ class CupoMaquinaTest(unittest.TestCase):
                          or (isinstance(n.func, ast.Name)
                              and n.func.id == "puede_lanzar"))]
         self.assertTrue(llamadas, "lanzar aún consume puede_lanzar")
->>>>>>> c5abd846
 
     def test_lanzables_muestra_la_parte_llena_y_traduce_el_tope(self):
         # RUST-52: el puente no traduce ni decide; reenvía las filas del binario
