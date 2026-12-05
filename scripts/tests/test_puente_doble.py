@@ -140,9 +140,11 @@ class PuenteDobleTest(unittest.TestCase):
             "/opt/relay/bin/relay motor tick", "claude --resume"]})
         falso = Path("/no/existe/relay-falso")
         for carga in cargas:
-            self.assertEqual(proyectar("motor", dict(carga), falso),
-                             rust_puente.llamar("motor", dict(carga)),
-                             f"difiere en {carga['op']}")
+            try:  # an unknown op on a side is a failure of this contract, not a load error
+                pares = proyectar("motor", dict(carga), falso), rust_puente.llamar("motor", dict(carga))
+            except RuntimeError as falta:
+                self.fail(f"{carga['op']}: {falta}")
+            self.assertEqual(*pares, f"difiere en {carga['op']}")
 
 
 if __name__ == "__main__":
