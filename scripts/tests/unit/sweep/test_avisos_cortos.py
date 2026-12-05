@@ -1,15 +1,16 @@
 """AVISOS-CORTOS: un aviso por buzón, una línea con puntero y solo lo nuevo.
 
-Tres candados (rojo sin el fix):
+Dos candados (rojo sin el fix):
 1. Con `roles.po == roles.tecnica`, `registrar-pr` deja UN mensaje en ese buzón.
 2. El aviso mide <= 300 caracteres con la URL incluida y cita reporte y head.
-3. Dos pasadas de `check` con los mismos ítems más uno nuevo: la segunda avisa
-   solo el nuevo, tanto en `[oportunidades]` como en `[bloqueo] … quieto`.
 
-Todo con dobles: `inbox.send`, `pr_watch._already_delivered`,
-`pr_watch.oportunidades_lineas_quietas`, `umbrales.leer` y `quieto_en_linea`.
+(RUST-32 R4: el candado 3 —segunda pasada de `check` solo lo nuevo vía
+`_oportunidades`/`_vigilancia`— se retiró con el sondeo; la dedup vive en
+`ruteo.enviar` (`una_vez: mensajes_por_clave`) y `test_restos_del_barrido`
+sigue cubriendo dedup por ítem.)
+
+Todo con dobles: `inbox.send`, `pr_watch._already_delivered`.
 """
-import datetime
 import json
 import sys
 import tempfile
@@ -23,7 +24,6 @@ import worktree.pr_watch as pr_watch  # noqa: E402
 from worktree import register as dw_registro  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
-HOY = datetime.datetime(2026, 11, 24, 23, 0, tzinfo=datetime.timezone.utc)
 HEAD = "a" * 40
 TOKEN = f"[pr:owner/app#7@{HEAD}]"
 
@@ -113,14 +113,7 @@ class AvisosCortosTest(unittest.TestCase):
         self.assertIn("firma po", [t for to, t in vistos if to == "PO"][0])
         self.assertIn("firma tecnica", [t for to, t in vistos if to == "claude"][0])
 
-    # --- 3. solo lo nuevo en `check` ---
-    def _fila(self, ticket, estado="open 2026-11-24"):
-        return ("epic-A", ticket, ["", "", "—", estado, "", "", ""])
-
-    def _lanzable(self, ticket):
-        return {"ticket": ticket, "pm": "PM-x", "motivo": None,
-                "files": ["scripts/a.py"]}
-
+    # --- dedup por ítem en el barrido (sigue vivo vía `_avisar_restos`) ---
     def test_restos_del_barrido_dedup_por_item_no_por_lista(self):
         import sweep.sweep as barrido  # import perezoso: barrido importa inbox
         self._roles("UNICO", "UNICO")

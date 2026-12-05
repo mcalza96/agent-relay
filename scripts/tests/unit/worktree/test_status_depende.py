@@ -5,8 +5,8 @@ Candados:
    archivo quedan byte a byte iguales (mismo candado y escritor que `marcar`).
 2. Una dependencia inexistente se rechaza con su nombre y el archivo no cambia;
    el ciclo directo (A depende de A) también se rechaza sin tocar el STATUS.
-3. El aviso de `inbox.py` propone primero `status.py depende <TICKET> <deps sin
-   la descartada>` y `marcar … dropped` solo como segunda opción.
+(RUST-32 R4: el aviso de `inbox.py` que proponía `status depende` se retiró
+con `_oportunidades`; esos 2 tests no se restauran.)
 """
 import datetime
 import io
@@ -19,7 +19,6 @@ from unittest.mock import patch
 HERE = os.path.dirname(os.path.abspath(__file__))
 import tests  # noqa: E402,F401 — aísla el candado global y el turno de suite
 import messaging.mailbox as inbox  # noqa: E402
-import worktree.pr_watch as pr_watch  # noqa: E402
 import board.status as status  # noqa: E402
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
@@ -123,11 +122,6 @@ class DependeTest(unittest.TestCase):
             self.assertEqual(status.main(["depende", self.gestion,
                                           "DEP-A", "DEP-FANTASMA"]), 2)
         self.assertIn("DEP-FANTASMA", err.getvalue())
-
-    # --- 3. el aviso de la dependencia descartada ---
-    def _fila_av(self, ticket, depende, estado):
-        return ("epic-x", ticket, [ticket, "PM-tests", depende, estado,
-                                   "—", f"epic-x/tickets/{ticket}.md", "2026-11-26"])
 
 if __name__ == "__main__":
     unittest.main()

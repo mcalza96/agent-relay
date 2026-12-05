@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""CHECK-PARADO: el reloj del check corre en el barrido, no por `inbox check`.
+"""CHECK-PARADO: el reloj del check corre por evento, no por `inbox check`.
 
 1. Con la marca vieja, `reloj_check` hace un solo check y archivo; con la
    reciente, no hace ninguno (reloj inyectado, sin dormir).
 2. Una excepción antes del final de `_barrer` no salta el check.
 3. El reloj es de eventos: el plist sigue con `RunAtLoad` y sin `StartInterval`.
-
-RUST-32 R4: el reloj del despertar y la alarma `check-parado` se retiraron con
-`state_notices` (D-228); la escalación vencida la cubre `relay-avisos`
-(`una_vez.rs: obligacion_vencida_escala_una_vez`).
+(RUST-32 R4: el reloj de `state_notices` en el despertar (`reloj`,
+`check-parado`, `revisar_alarma`) se retiró con el módulo; esas clases no se
+restauran. La escalación vive en `relay avisos pasar`.)
 """
 import os
 import sys
@@ -20,7 +19,7 @@ from unittest import mock
 
 def setUpModule():
     # Los pone aquí, no a nivel de módulo: el gate corre desde scripts/tests.
-    global barrido, inbox, archivar, proyectos
+    global barrido, inbox, archivar, proyectos, motor_recibos
     SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     if SCRIPTS not in sys.path:
         sys.path.insert(0, SCRIPTS)
@@ -28,6 +27,7 @@ def setUpModule():
     import messaging.mailbox as inbox
     import board.archive as archivar
     import core.projects as proyectos
+    from messaging import store as motor_recibos
 
 
 class RelojCheckTest(unittest.TestCase):
@@ -90,6 +90,8 @@ class BarrerConCheckTest(unittest.TestCase):
         with (mock.patch.object(barrido.wake_nucleo, "mailbox_root", return_value=self.root),
               mock.patch.object(barrido.harness, "_dir_adapters", return_value=[]),
               mock.patch.object(barrido.pm_sessions, "registry", return_value={}),
+              mock.patch.object(motor_recibos, "retirar_huerfanos", return_value=[]),
+              mock.patch.object(barrido.foco, "foco_coherente", return_value=[]),
               mock.patch.object(barrido, "_sincronizar_skill", return_value=[]),
               mock.patch.object(barrido, "verificar_harnesses", return_value=[]),
               mock.patch.object(barrido.motor, "despertar", side_effect=RuntimeError("boom")),

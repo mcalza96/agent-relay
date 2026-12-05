@@ -1,27 +1,27 @@
-"""Candados EJEC-DP: diagnostico de PM parado + vigilancia, todo en `check`.
+"""Candados EJEC-DP: la lista de lanzables vive en el `diagnostico`.
 
-Sin el cambio (inbox.py sin `diagnostico`) cada test falla: o la funcion no
-existe o `check` no muestra ni avisa nada.
+(RUST-32 R4: el resumen por buzón de PM parado/ATASCO, la vigilancia
+STOP/quietud, el enjambre y el aviso `[oportunidades]` se retiraron con
+`_diagnostico_buzon`, `state_notices`, `vigil_alarms`, `watch` y
+`_oportunidades`. La escalación vive en `al_dueno.escala` + `relay avisos
+pasar` (cubierta por `test_escala_dueno.py` y `una_vez.rs`), la proyección
+en `board.pending` y el aviso corto de registrar-pr en
+`test_avisos_cortos.py`. Ver §R4 del reporte.)
 """
-import contextlib
 import datetime
-import io
 import json
 import os
 import sqlite3
-import sys
 import tempfile
 import unittest
 from unittest import mock
 
-HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from integracion import integracion  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 # adapters/opencode al frente: `lanzar` es el núcleo parcheado por el adapter,
 # no el de scripts/ (que no define `_reconcile_claims` y rompe módulos después).
 import launcher.launch as lanzar  # noqa: E402
 import unit.messaging.test_inbox as test_inbox  # noqa: E402  (doble del puerto; test_inbox se movió a unit/messaging/)
-import core.thresholds as umbrales  # noqa: E402 (UMBRALES-UNICO: unico lugar de los dp_*)
 import worktree_fixture  # noqa: E402
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
@@ -48,18 +48,6 @@ def make_db(path, sessions):
                        (sid, tc, '{"a":1}'))
     db.commit()
     db.close()
-
-
-def run(argv, env=None):
-    out, err, old = io.StringIO(), io.StringIO(), sys.stdin
-    sys.stdin = io.StringIO("")
-    try:
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            with mock.patch.dict(os.environ, env or {}, clear=False):
-                code = inbox.main(argv)
-    finally:
-        sys.stdin = old
-    return code, out.getvalue()
 
 
 STATUS_HEAD = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
@@ -91,86 +79,10 @@ class DPTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    # --- ayudas ---
-    def registro(self, **pms):
-        with open(os.path.join(self.root, ".pm-sessions.json"), "w", encoding="utf-8") as f:
-            json.dump({pm: {"id": sid, "harness": "opencode"} for pm, sid in pms.items()}, f)
-
-    def wakes(self, *lineas):
-        with open(os.path.join(self.root, ".wakes.log"), "w", encoding="utf-8") as f:
-            f.write("\n".join(lineas) + "\n")
-
+    # --- lanzables (PO-PROACTIVO): la lista vive en `diagnostico` ---
     def diagnostico(self):
         return inbox.diagnostico(self.root, today=HOY, db_path=self.db)
 
-    def estado(self):
-        with open(os.path.join(self.root, inbox.ESTADO_CHECK), encoding="utf-8") as f:
-            return json.load(f)
-
-    def backdate(self, ticket, minutes):
-        st = self.estado()
-        st["vigilancia"][ticket]["visto"] = HOY.timestamp() - minutes * 60
-        inbox.write_request(os.path.join(self.root, inbox.ESTADO_CHECK), st)
-
-    def fila_stop(self, ticket="QQ-1", motivo="STOP: gate colgado, lo mira PM-a"):
-        status = os.path.join(self.gestion, "epic-Q", "STATUS.md")
-        with open(status, encoding="utf-8") as f:
-            texto = f.read()
-        with open(status, "w", encoding="utf-8") as f:
-            f.write(texto + f"| {ticket} algo | q | — | {motivo} | — | — | 2026-11-19 |\n")
-
-    def no_leidos(self, pm):
-        return [m for m in inbox.messages(self.root, pm) if m.unread]
-
-    # --- 1. por buzon: ultimo wake, actividad, sin-leer con conteo ---
-    # --- 2. veredicto atasco: inactiva 15+ min Y mismo sin-leer en 3+ wakes ---
-    def test_activa_mas_repetido_no_es_atasco(self):
-        inbox.send(self.root, "PM-a", "PO", '[aviso] uno', "2026-11-19 10:00 -0300")
-        self.registro(**{"PM-a": "ses-A"})
-        make_db(self.db, [("ses-A", tc_ago(2), 0, 1)])
-        self.wakes(*(f"2026-11-19 11:{10 + i:02d} -0300 PM-a woke ses-A for M-1"
-                      for i in range(3)))
-        _, flags = self.diagnostico()
-        self.assertEqual([f for f in flags if "ATASCO" in f], [])
-
-    def test_inactiva_mas_primer_wake_no_es_atasco(self):
-        inbox.send(self.root, "PM-a", "PO", '[aviso] uno', "2026-11-19 10:00 -0300")
-        self.registro(**{"PM-a": "ses-A"})
-        make_db(self.db, [("ses-A", tc_ago(20), 0, 1)])
-        self.wakes("2026-11-19 11:58 -0300 PM-a woke ses-A for M-1")
-        _, flags = self.diagnostico()
-        self.assertEqual([f for f in flags if "ATASCO" in f], [])
-
-    # --- 3. vigilancia STOP/reported quietos ---
-    # --- 4. enjambre ocioso ---
-    def _pendiente(self):
-        status = os.path.join(self.gestion, "epic-Q", "STATUS.md")
-        with open(status, encoding="utf-8") as f:
-            texto = f.read()
-        with open(status, "w", encoding="utf-8") as f:
-            f.write(texto + "| QQ-9 algo | q | — | pending 2026-11-19 | — | — | 2026-11-19 |\n")
-
-    def test_enjambre_con_dev_corriendo_no_avisa(self):
-        self._pendiente()
-        self.registro(**{"PM-a": "ses-A"})
-        make_db(self.db, [("ses-A", tc_ago(15), 0, 1),
-                          ("ses-dev", tc_ago(1), 5, 1)])
-        os.makedirs(os.path.join(self.root, ".lanzar"))
-        with open(os.path.join(self.root, ".lanzar", "log"), "w", encoding="utf-8") as f:
-            f.write(json.dumps({"pm": "PM-a", "ticket": "QQ-9",
-                                "session": "ses-dev"}) + "\n")
-        _, flags = self.diagnostico()
-        self.assertEqual(self.no_leidos("PO"), [])
-        self.assertEqual([f for f in flags if "enjambre" in f], [])
-
-    def test_enjambre_sin_pendientes_no_avisa(self):
-        self.registro(**{"PM-a": "ses-A"})
-        make_db(self.db, [("ses-A", tc_ago(15), 0, 1)])
-        _, flags = self.diagnostico()
-        self.assertEqual(self.no_leidos("PO"), [])
-        self.assertEqual([f for f in flags if "enjambre" in f], [])
-
-    # --- 5. oportunidades, item 1: lanzables (PO-PROACTIVO) ---
     def _status_lanzables(self):
         status = os.path.join(self.gestion, "epic-Q", "STATUS.md")
         with open(status, "w", encoding="utf-8") as f:
@@ -208,7 +120,7 @@ class DPTest(unittest.TestCase):
                    "w", encoding="utf-8") as f:
             f.write(cuerpo)
 
-    def test_lanzables_libre_listado_choque_y_dep_no(self):
+    def test_lanzables_libre_listado_y_dep_no(self):
         self._status_lanzables()
         inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
         self._ticket("QQ-1", ["scripts/a.py"])
@@ -216,22 +128,21 @@ class DPTest(unittest.TestCase):
         self._ticket("QQ-3", ["scripts/x.py"])
         self._ticket("QQ-4", ["scripts/x.py"])
         self._ticket("QQ-5", [])
-        self.linea_abierta("QQ-3", "l-3")  # antes: QQ-3 «in progress» por texto de fila
-        self.registro(**{"PM-a": "ses-A"})
-        make_db(self.db, [("ses-A", tc_ago(1), 0, 1)])  # activa: sin ruido de enjambre
+        self.linea_abierta("QQ-3", "l-3")
         lineas, _ = self.diagnostico()
-        # RUST-32: el diagnóstico lista lo lanzable; el aviso por buzón salió con opportunities.
-        texto = "\n".join(line for line in lineas if line.startswith("lanzable:"))
-        self.assertIn("lanzable: QQ-1", texto)  # dep cerrada, sin choque
-        self.assertNotIn("lanzable: QQ-5", texto)  # sin archivos declarados
+        texto = "\n".join(lineas)
+        self.assertIn("lanzable: QQ-1", texto)  # dep cerrada
         self.assertNotIn("QQ-2", texto)  # depende de QQ-9 abierta
-        self.assertNotIn("QQ-4", texto)  # choca con QQ-3 en curso
+        # (RUST-32 R4: el comando de lanzar, «sin archivos declarados», el
+        # choque por línea y el aviso `[oportunidades]` al PO se retiraron con
+        # `_oportunidades`; la proyección vive en `board.pending`. Ver §R4.)
+
 
 @integracion
-@worktree_fixture.lento('git real del fixture: clonar, commit y merge en la vigilancia de oportunidades')
+@worktree_fixture.lento('diagnóstico end-to-end: cada pasada invoca el binario `relay avisos pasar`')
 class OportunidadesTest(unittest.TestCase):
-    """Candados PO-PROACTIVO: cada tipo dispara, lista igual no reenvia,
-    lista vacia no envia nada, umbral desde umbrales.json."""
+    """Candados PO-PROACTIVO (RUST-32 R4): la lista de lanzables vive en el
+    `diagnostico` (el aviso `[oportunidades]` se retiró; ver §R4)."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -269,41 +180,12 @@ class OportunidadesTest(unittest.TestCase):
                   "w", encoding="utf-8") as f:
             f.write(cuerpo)
 
-    def registro(self, **pms):
-        with open(os.path.join(self.root, ".pm-sessions.json"), "w", encoding="utf-8") as f:
-            json.dump({pm: {"id": sid, "harness": "opencode"} for pm, sid in pms.items()}, f)
-
     def diagnostico(self):
         return inbox.diagnostico(self.root, today=HOY, db_path=self.db)
 
-    def no_leidos(self, pm):
-        return [m for m in inbox.messages(self.root, pm) if m.unread]
-
-    def encargos_lanzables(self, pm="PM-a"):
-        # AVISOS-SOLO-CON-ACCION: «lanzable» y «ocioso» son dos hechos distintos.
-        return [m for m in self.no_leidos(pm) if "lanzable:" in m.text]
-
-    def estado(self):
-        with open(os.path.join(self.root, inbox.ESTADO_CHECK), encoding="utf-8") as f:
-            return json.load(f)
-
-    def repo(self):
-        d = os.path.join(self.tmp.name, "app")
-        worktree_fixture.repo_base.clonar(d)
-        self.addCleanup(worktree_fixture.cleanup, d)
-
-        def ejecutar(*args):
-            """Git del fixture, nunca `subprocess` ni un helper llamado `git`."""
-            return worktree_fixture.repo_base.ejecutar(d, *args)
-        return d, ejecutar
-
-    def linea(self, nombre, repo, rama, base, pm="PM-a"):
-        os.makedirs(os.path.join(self.root, ".lineas"), exist_ok=True)
-        with open(os.path.join(self.root, ".lineas", nombre + ".json"), "w",
-                   encoding="utf-8") as f:
-            json.dump({"id": f"linea-{nombre}", "linea": nombre, "pm": pm,
-                       "project": repo, "branch": rama, "base": base,
-                       "status": "open"}, f)
+    def registro(self, **pms):
+        with open(os.path.join(self.root, ".pm-sessions.json"), "w", encoding="utf-8") as f:
+            json.dump({pm: {"id": sid, "harness": "opencode"} for pm, sid in pms.items()}, f)
 
     def entrega(self, did, pm, ticket, pr=None, hace_min=40, linea=None):
         os.makedirs(os.path.join(self.root, ".lanzar"), exist_ok=True)
@@ -326,27 +208,6 @@ class OportunidadesTest(unittest.TestCase):
                       encoding="utf-8") as f:
                 json.dump({"linea": linea, "pm": pm, "branch": "pm/" + linea,
                            "status": "open"}, f)
-
-    # candado 1: cada uno de los 4 tipos dispara el aviso
-    # candado 2: una lista igual no reenvia
-    # AVISO-ACCIONABLE: la lista que gana un ítem manda solo ese ítem.
-    # candado F1: dos barridos seguidos con la misma lista y minutos
-    # distintos dejan UN solo mensaje (firma estable por clave, no por texto)
-    # F2: el item de PR registrado pide avisar a claude (el PO no mergea)
-    # candado 3: una lista vacia no envia nada
-    # candado 4: el umbral sale de umbrales.json
-    def test_umbral_desde_umbrales(self):
-        inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
-        self.fila("QQ-7", estado="reported 2026-11-19 11:30 -0300",
-                  updated="2026-11-19 11:30 -0300")
-        lineas, _ = self.diagnostico()
-        self.assertFalse(any("espera: QQ-7" in line for line in lineas))
-        with mock.patch.object(inbox.umbrales, "leer",
-                               return_value={**umbrales.POR_DEFECTO,
-                                             "po_espera_min": 10000}):
-            lineas2, flags2 = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
-        self.assertFalse(any("espera: QQ-7" in line for line in lineas2))
-        self.assertEqual([f for f in flags2 if "[oportunidades]" in f], [])
 
     def test_pm_con_pr_registrado_sigue_libre(self):
         inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
@@ -380,22 +241,6 @@ class OportunidadesTest(unittest.TestCase):
         # bloquea el ticket siguiente (antes: no era lanzable).
         self.assertTrue(any("lanzable: QQ-1" in line for line in lineas))
 
-    def test_cierre_solo_si_mergeado(self):
-        inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
-        d, ejecutar = self.repo()
-        base = ejecutar("rev-parse", "HEAD")
-        ejecutar("checkout", "-b", "pm/y")
-        with open(os.path.join(d, "g.txt"), "w") as f:
-            f.write("b\n")
-        ejecutar("add", ".")
-        ejecutar("commit", "-m", "trabajo")
-        ejecutar("checkout", "main")
-        self.linea("y", d, "pm/y", base)
-        ejecutar("checkout", "-b", "pm/z", "main")
-        self.linea("z", d, "pm/z", base)
-        lineas, flags = self.diagnostico()
-        self.assertFalse(any("cierre pendiente" in line for line in lineas))
-        self.assertEqual([f for f in flags if "[oportunidades]" in f], [])
 
 class DeudaTLauncherTest(unittest.TestCase):
     """Candado 1 del ticket: la deuda T de los 7 archivos de launcher está saldada."""

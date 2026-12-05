@@ -25,6 +25,7 @@ from integracion import salta_en_rapido
 
 import messaging.mailbox as inbox  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
+import board.pending as pendientes  # noqa: E402
 from worktree import close as dw_cierre  # noqa: E402
 from worktree import merged_pr as dw_pr_mergeada  # noqa: E402
 from dw_fixture import DevWorktreeFixture  # noqa: E402
@@ -89,6 +90,63 @@ class AvisoPrMergeadaTest(unittest.TestCase):
             suite = unittest.TestSuite(MergearPrMergeadaTest(n) for n in nombres)
             resultado = unittest.TextTestRunner(stream=io.StringIO()).run(suite)
         self.assertTrue(resultado.wasSuccessful(), "los cierres dependen del alias `inbox`")
+
+
+@salta_en_rapido
+@lento('git real: push/fetch/merge y worktrees en PR head')
+class CheckPrMergeadaTest(unittest.TestCase):
+    """Por `firmas_pendientes`: la PR MERGED no genera «registrado sin merge»."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name) / "inbox"
+        (self.root / ".lanzar").mkdir(parents=True)
+        self.vistas = {}
+        self.consultas = []
+
+    def recibo(self, pid, pr):
+        path = self.root / ".lanzar" / f"{pid}.delivery"
+        path.write_text(json.dumps({"id": pid, "project": str(self.temp.name) + "/app",
+                                    "branch": "dev/" + pid, "status": "delivered", "pr": pr}))
+        hace = time.time() - 31 * umbrales.SEG_POR_MIN
+        os.utime(path, (hace, hace))
+        return path
+
+    def firmas(self):
+        with patch.object(dw_pr_mergeada, "_vista_pr", side_effect=self.vista):
+            return pendientes.firmas_pendientes(
+                str(self.root), datetime.datetime.now().astimezone())
+
+    def vista(self, project, number):
+        self.consultas.append((project, number))
+        return dict(self.vistas[number])
+
+    def test_mergeada_no_avisa_sin_merge_y_propone_mergear(self):
+        self.recibo("DREAM-F2b--PM-calidad--001", 91)
+        self.vistas = {91: {"state": "MERGED", "mergeCommit": {"oid": "m" * 40},
+                            "headRefOid": "h" * 40}}
+        texto = "\n".join(f["texto"] for f in self.firmas())
+        self.assertNotIn("sin merge", texto)
+        self.assertIn("mergeada: PR #91", texto)
+        self.assertIn("mergear", texto)
+
+    def test_abierta_sigue_avisando_sin_merge(self):
+        self.recibo("DREAM-F2b--PM-calidad--001", 91)
+        self.vistas = {91: {"state": "OPEN", "mergeCommit": None,
+                            "headRefOid": "h" * 40}}
+        textos = [f["texto"] for f in self.firmas()]
+        self.assertTrue(any("registrado hace" in t and "sin merge" in t
+                            for t in textos))
+
+    def test_una_sola_consulta_por_pr_en_la_pasada(self):
+        self.recibo("A--PM-x--001", 91)
+        self.recibo("B--PM-x--002", 91)
+        self.vistas = {91: {"state": "MERGED", "mergeCommit": {"oid": "m" * 40},
+                            "headRefOid": "h" * 40}}
+        textos = [f["texto"] for f in self.firmas()]
+        self.assertEqual(len(self.consultas), 1)
+        self.assertEqual(sum("mergeada: PR #91" in t for t in textos), 2)
 
 
 @salta_en_rapido
