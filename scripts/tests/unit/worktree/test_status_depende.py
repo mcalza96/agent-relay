@@ -5,8 +5,8 @@ Candados:
    archivo quedan byte a byte iguales (mismo candado y escritor que `marcar`).
 2. Una dependencia inexistente se rechaza con su nombre y el archivo no cambia;
    el ciclo directo (A depende de A) también se rechaza sin tocar el STATUS.
-3. El aviso de `inbox.py` propone primero `status.py depende <TICKET> <deps sin
-   la descartada>` y `marcar … dropped` solo como segunda opción.
+(RUST-32 R4: el aviso de `inbox.py` que proponía `status depende` se retiró
+con `_oportunidades`; esos 2 tests no se restauran.)
 """
 import datetime
 import io
@@ -19,7 +19,6 @@ from unittest.mock import patch
 HERE = os.path.dirname(os.path.abspath(__file__))
 import tests  # noqa: E402,F401 — aísla el candado global y el turno de suite
 import messaging.mailbox as inbox  # noqa: E402
-import worktree.pr_watch as pr_watch  # noqa: E402
 import board.status as status  # noqa: E402
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
@@ -123,46 +122,6 @@ class DependeTest(unittest.TestCase):
             self.assertEqual(status.main(["depende", self.gestion,
                                           "DEP-A", "DEP-FANTASMA"]), 2)
         self.assertIn("DEP-FANTASMA", err.getvalue())
-
-    # --- 3. el aviso de la dependencia descartada ---
-    def _fila_av(self, ticket, depende, estado):
-        return ("epic-x", ticket, [ticket, "PM-tests", depende, estado,
-                                   "—", f"epic-x/tickets/{ticket}.md", "2026-11-26"])
-
-    def test_aviso_propone_depende_primero_y_dropped_segundo(self):
-        filas = [self._fila_av("DEP-HIJO", "depende: A-DESC, DEP-OTRA",
-                               "pending 2026-11-26"),
-                 self._fila_av("A-DESC", "—", "dropped 2026-11-20 (porque)"),
-                 self._fila_av("DEP-OTRA", "—", "pending 2026-11-26")]
-        lanz = [{"ticket": "DEP-HIJO", "pm": "PM-tests", "motivo": None,
-                 "files": ["scripts/x.py"]}]
-        with patch.object(pr_watch, "oportunidades_lineas_quietas", return_value=([], [])), \
-                patch.object(inbox, "send", return_value="M-1"):
-            lineas, _flags = inbox._oportunidades(self.root, self.gestion, HOY,
-                                                   None, {}, filas, {}, lanz)
-        traba = [ln for ln in lineas if "traba:" in ln]
-        self.assertEqual(len(traba), 1)
-        aviso = traba[0]
-        self.assertIn("espera a A-DESC", aviso)
-        depende = f"python3 scripts/relay.py status depende {self.gestion}"
-        marcar = f"python3 scripts/relay.py status marcar {self.gestion}"
-        self.assertIn(f"{depende} DEP-HIJO DEP-OTRA", aviso)
-        self.assertIn(f"{marcar} DEP-HIJO dropped", aviso)
-        self.assertLess(aviso.index(depende), aviso.index(marcar))
-
-    def test_aviso_sin_deps_restantes_propone_guion(self):
-        filas = [self._fila_av("DEP-HIJO", "depende: A-DESC",
-                               "pending 2026-11-26"),
-                 self._fila_av("A-DESC", "—", "dropped 2026-11-20 (porque)")]
-        lanz = [{"ticket": "DEP-HIJO", "pm": "PM-tests", "motivo": None,
-                 "files": ["scripts/x.py"]}]
-        with patch.object(pr_watch, "oportunidades_lineas_quietas", return_value=([], [])), \
-                patch.object(inbox, "send", return_value="M-1"):
-            lineas, _flags = inbox._oportunidades(self.root, self.gestion, HOY,
-                                                   None, {}, filas, {}, lanz)
-        aviso = [ln for ln in lineas if "traba:" in ln][0]
-        self.assertIn(f"python3 scripts/relay.py status depende {self.gestion} DEP-HIJO —", aviso)
-
 
 if __name__ == "__main__":
     unittest.main()

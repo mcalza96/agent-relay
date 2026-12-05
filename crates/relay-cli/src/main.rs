@@ -10,6 +10,8 @@
 use anyhow::Context;
 use clap::{Arg, ArgAction, Command};
 
+#[path = "cmd/avisos.rs"]
+mod avisos;
 #[path = "cmd/config.rs"]
 mod config;
 mod enrutador;
@@ -80,6 +82,21 @@ fn cli() -> Command {
     toplevel = toplevel.subcommand(
         Command::new("notice")
             .about("routing/authorization/identity decisions (native, RUST-31): --payload-json")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // RUST-32: `avisos pasar` drains the notice outbox and expires
+    // obligations (native; the sweep calls it once per pass).
+    toplevel = toplevel.subcommand(
+        Command::new("avisos")
+            .about("notices from transitions (native, RUST-32): pasar")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -192,6 +209,11 @@ fn main() {
             if args.first().is_some_and(|a| a == "show") {
                 std::process::exit(config::mostrar(&args[1..]));
             }
+        }
+        // RUST-32: `avisos pasar` is native (single call point for the sweep).
+        "avisos" => {
+            let args = remaining(&matches, subcommand);
+            std::process::exit(avisos::run(&args));
         }
         // RUST-30: `inbox send|leer|ack|check` es nativo y es el único escritor
         // de `inbox/*.md`. El modo `--payload-json` atiende a los puentes Python.

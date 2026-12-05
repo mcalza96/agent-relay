@@ -18,7 +18,7 @@ import messaging.mailbox as inbox  # noqa: E402
 import board.launchable as lanzables  # noqa: E402
 import worktree.engine as motor  # noqa: E402
 import worktree.preview_process as preview_process  # noqa: E402
-from messaging import opportunities  # noqa: E402 -- dueño de _linea_en_main tras R6
+from messaging import mailbox as opportunities  # noqa: E402 -- RUST-32: readers live in the mailbox facade
 from worktree import lines as dw_lineas; from worktree import state as nucleo  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 

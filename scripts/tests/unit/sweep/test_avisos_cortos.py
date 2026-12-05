@@ -1,15 +1,16 @@
 """AVISOS-CORTOS: un aviso por buzón, una línea con puntero y solo lo nuevo.
 
-Tres candados (rojo sin el fix):
+Dos candados (rojo sin el fix):
 1. Con `roles.po == roles.tecnica`, `registrar-pr` deja UN mensaje en ese buzón.
 2. El aviso mide <= 300 caracteres con la URL incluida y cita reporte y head.
-3. Dos pasadas de `check` con los mismos ítems más uno nuevo: la segunda avisa
-   solo el nuevo, tanto en `[oportunidades]` como en `[bloqueo] … quieto`.
 
-Todo con dobles: `inbox.send`, `pr_watch._already_delivered`,
-`pr_watch.oportunidades_lineas_quietas`, `umbrales.leer` y `quieto_en_linea`.
+(RUST-32 R4: el candado 3 —segunda pasada de `check` solo lo nuevo vía
+`_oportunidades`/`_vigilancia`— se retiró con el sondeo; la dedup vive en
+`ruteo.enviar` (`una_vez: mensajes_por_clave`) y `test_restos_del_barrido`
+sigue cubriendo dedup por ítem.)
+
+Todo con dobles: `inbox.send`, `pr_watch._already_delivered`.
 """
-import datetime
 import json
 import sys
 import tempfile
@@ -23,7 +24,6 @@ import worktree.pr_watch as pr_watch  # noqa: E402
 from worktree import register as dw_registro  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
-HOY = datetime.datetime(2026, 11, 24, 23, 0, tzinfo=datetime.timezone.utc)
 HEAD = "a" * 40
 TOKEN = f"[pr:owner/app#7@{HEAD}]"
 
@@ -113,83 +113,7 @@ class AvisosCortosTest(unittest.TestCase):
         self.assertIn("firma po", [t for to, t in vistos if to == "PO"][0])
         self.assertIn("firma tecnica", [t for to, t in vistos if to == "claude"][0])
 
-    # --- 3. solo lo nuevo en `check` ---
-    def _fila(self, ticket, estado="open 2026-11-24"):
-        return ("epic-A", ticket, ["", "", "—", estado, "", "", ""])
-
-    def _lanzable(self, ticket):
-        return {"ticket": ticket, "pm": "PM-x", "motivo": None,
-                "files": ["scripts/a.py"]}
-
-    def test_oportunidades_segunda_pasada_solo_nombra_lo_nuevo(self):
-        self._roles("UNICO", "UNICO")
-        estado = {}
-        filas = [self._fila(t) for t in ("T-1", "T-2", "T-3")]
-        vistos = []
-
-        def corrida(tickets):
-            with patch.object(inbox, "send",
-                              side_effect=lambda r, to, s, x: vistos.append((to, x))
-                              or f"M-{len(vistos)}"), \
-                    patch.object(pr_watch, "oportunidades_lineas_quietas",
-                                 return_value=([], [])):
-                return inbox._oportunidades(str(self.root), str(self.gestion), HOY,
-                                            None, estado, filas, {},
-                                            [self._lanzable(t) for t in tickets])
-
-        corrida(["T-1", "T-2"])
-        # AVISOS-SOLO-CON-ACCION: cada lanzable va a su PM, no un resumen al PO.
-        self.assertEqual(len(vistos), 2)
-        self.assertEqual({to for to, _ in vistos}, {"PM-x"})
-        self.assertTrue(any("T-1" in x for _, x in vistos))
-        self.assertTrue(any("T-2" in x for _, x in vistos))
-        corrida(["T-1", "T-2", "T-3"])
-        self.assertEqual(len(vistos), 3)
-        self.assertIn("T-3", vistos[2][1])
-        self.assertNotIn("T-1", vistos[2][1])
-        self.assertNotIn("T-2", vistos[2][1])
-        corrida(["T-1", "T-2", "T-3"])
-        self.assertEqual(len(vistos), 3)
-
-    def test_bloqueo_quieto_segunda_pasada_solo_nombra_lo_nuevo(self):
-        self._roles("UNICO", "UNICO")
-        estado = {"vigilancia": {}}
-        filas = [self._fila(t, "STOP: viejo") for t in ("T-1", "T-2")]
-        for epic, ticket, celdas in filas:
-            estado["vigilancia"][ticket] = {
-                "epic": epic, "hash": "|".join(celdas),
-                "visto": HOY.timestamp() - 40 * 60, "po": False, "tecnica": False}
-        vistos = []
-
-        def corrida():
-            with patch.object(inbox, "send",
-                              side_effect=lambda r, to, s, x: vistos.append((to, x))
-                              or f"M-{len(vistos)}"), \
-                    patch.object(inbox, "quieto_en_linea", return_value=""), \
-                    patch.object(inbox.umbrales, "leer",
-                                 return_value={"dp_stop_min": 30, "dp_po_claude_min": 60, "dp_po_tecnica_min": 60}):
-                return inbox._vigilancia(str(self.root), str(self.gestion), HOY, estado, filas)
-
-        def al_po():
-            return [t for to, t in vistos if to == "UNICO"]
-
-        corrida()
-        self.assertEqual(len(al_po()), 2)  # un aviso por ítem nuevo, no uno por nivel
-        for ticket in ("T-1", "T-2"):
-            self.assertTrue(any(ticket in texto for texto in al_po()))
-        corrida()
-        self.assertEqual(len(al_po()), 2)
-        celdas = self._fila("T-3", "STOP: viejo")
-        estado["vigilancia"]["T-3"] = {
-            "epic": "epic-A", "hash": "|".join(celdas[2]),
-            "visto": HOY.timestamp() - 40 * 60, "po": False, "tecnica": False}
-        filas.append(celdas)
-        corrida()
-        self.assertEqual(len(al_po()), 3)
-        self.assertIn("T-3", al_po()[2])
-        self.assertNotIn("T-1", al_po()[2])
-        self.assertNotIn("T-2", al_po()[2])
-
+    # --- dedup por ítem en el barrido (sigue vivo vía `_avisar_restos`) ---
     def test_restos_del_barrido_dedup_por_item_no_por_lista(self):
         import sweep.sweep as barrido  # import perezoso: barrido importa inbox
         self._roles("UNICO", "UNICO")

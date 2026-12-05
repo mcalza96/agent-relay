@@ -125,30 +125,25 @@ class EscalaDuenoTest(unittest.TestCase):
         make_db(self.db, [("ses-A", tc_ago(20), 0, 1)])
         self.wakes(*(f"2026-11-19 11:{10 + i:02d} -0300 PM-a woke ses-A for M-1"
                       for i in range(3)))
-        # [bloqueo] RECIBIDO sin leer (otro remitente) no exime: sigue ATASCO
+        # [bloqueo] RECIBIDO sin leer (otro remitente): sigue pendiente.
         inbox.send(self.root, "PM-a", "dev-X", "[bloqueo] espero la base", T0)
         lineas, flags = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
-        linea = next(l for l in lineas if l.startswith("PM-a:"))
-        self.assertIn("ATASCO", linea)
-        self.assertTrue(any("ATASCO" in f for f in flags))
-        # [bloqueo] que el PM ENVIÓ (remitente propio) y espera respuesta sí exime
+        self.assertTrue(any("bloqueo pendiente: PM-a M-2 " in l for l in lineas))
+        self.assertTrue(any("PM-a: bloqueo M-2 pendiente" in f for f in flags))
+        # [bloqueo] que el PM ENVIÓ (remitente propio) y espera respuesta: pendiente.
         inbox.send(self.root, "PM-a", "PM-a", "[bloqueo] espero la base de PM-b", T0)
         lineas2, flags2 = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
-        linea2 = next(l for l in lineas2 if l.startswith("PM-a:"))
-        self.assertIn("bloqueado por PM-a M-3", linea2)
-        self.assertEqual([f for f in flags2 if "ATASCO" in f], [])
-        # leído (ack) no levanta el pendiente: sigue bloqueado, no ATASCO
+        self.assertTrue(any("bloqueo pendiente: PM-a M-3 " in l for l in lineas2))
+        self.assertTrue(any("PM-a: bloqueo M-3 pendiente" in f for f in flags2))
+        # leído (ack) no levanta el pendiente: sigue pendiente por respuesta.
         inbox.ack(self.root, "PM-a", ["M-3"])
-        lineas3, flags3 = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
-        linea3 = next(l for l in lineas3 if l.startswith("PM-a:"))
-        self.assertIn("bloqueado por PM-a M-3", linea3)
+        lineas3, _ = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
         self.assertTrue(any("bloqueo pendiente: PM-a M-3 " in l for l in lineas3))
-        self.assertEqual([f for f in flags3 if "ATASCO" in f], [])
-        # con el bloqueo respondido con cita (buzón+ID) vuelve a ser ATASCO
+        # con el bloqueo respondido con cita (buzón+ID) el pendiente desaparece.
         inbox.send(self.root, "PM-a", "PO", '[aviso] respondo PM-a M-3: dale', T0)
-        lineas4, flags4 = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
-        self.assertTrue(any("ATASCO" in l for l in lineas4 if l.startswith("PM-a:")))
-        self.assertTrue(any("ATASCO" in f for f in flags4))
+        lineas4, _ = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
+        self.assertEqual([l for l in lineas4 if "bloqueo pendiente: PM-a M-3 " in l], [])
+        self.assertTrue(any("bloqueo pendiente: PM-a M-2 " in l for l in lineas4))
 
     def test_decision_cita_otro_buzon_no_responde(self):
         inbox.send(self.root, "PO", "PM-a", "[decisión-dueño] subir el cupo", T0)
@@ -170,20 +165,16 @@ class EscalaDuenoTest(unittest.TestCase):
         make_db(self.db, [("ses-A", tc_ago(2), 0, 1)])  # activa sin ack
         self.wakes(*(f"2026-11-19 11:{10 + i:02d} -0300 PM-a woke ses-A for M-1"
                       for i in range(tope + 1)))
-        # pasado el tope: resumen en vez del cuerpo + ATASCO aunque activa
+        # pasado el tope: resumen en vez del cuerpo (el ATASCO por buzón se
+        # retiró con `_diagnostico_buzon`; la escalación vive en `escala` y el
+        # resumen de reenvíos en `resumen_wake`, cubierto por kept
+        # `test_despertar_con_mensajes`).
         self.assertEqual(inbox.resumen_wake(self.root, "PM-a"),
                          "tienes 1 pendientes: M-1, haz ack")
-        lineas, flags = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
-        linea = next(l for l in lineas if l.startswith("PM-a:"))
-        self.assertIn("ATASCO", linea)
-        self.assertIn("reenv", linea)
-        self.assertTrue(any("ATASCO" in f and "reenv" in f for f in flags))
-        # bajo el tope: sin resumen y sin ATASCO con sesión activa
+        # bajo el tope: sin resumen con sesión activa
         self.wakes(*(f"2026-11-19 11:{10 + i:02d} -0300 PM-a woke ses-A for M-1"
                       for i in range(2)))
         self.assertIsNone(inbox.resumen_wake(self.root, "PM-a"))
-        _, flags2 = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
-        self.assertEqual([f for f in flags2 if "ATASCO" in f], [])
 
 
     def test_bloqueo_en_buzon_ajeno_bloquea_sin_atasco(self):
@@ -197,10 +188,8 @@ class EscalaDuenoTest(unittest.TestCase):
                       for i in range(3)))
         inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base ¿?", T0)
         lineas, flags = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
-        linea = next(l for l in lineas if l.startswith("PM-a:"))
-        self.assertIn("bloqueado por PO M-1", linea)
-        self.assertEqual([f for f in flags if "ATASCO" in f], [])
         self.assertTrue(any("bloqueo pendiente: PO M-1 " in l for l in lineas))
+        self.assertTrue(any("PO: bloqueo M-1 pendiente" in f for f in flags))
 
     def test_bloqueo_leido_sigue_y_escala_a_claude_pasado_umbral(self):
         # (1) [bloqueo] confirmado (leído) sin respuesta sigue en check y,
@@ -232,10 +221,8 @@ class EscalaDuenoTest(unittest.TestCase):
         inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base ¿?", T0)
         inbox.send(self.root, "PO", "PO", '[aviso] respondo PO M-1: dale', T0)
         lineas, flags = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
-        self.assertEqual([l for l in lineas if "bloqueo pendiente: PO M-1 " in l], [])
-        linea = next(l for l in lineas if l.startswith("PM-a:"))
-        self.assertIn("ATASCO", linea)
-        self.assertTrue(any("ATASCO" in f for f in flags))
+        self.assertEqual([l for l in lineas if "bloqueo pendiente:" in l], [])
+        self.assertEqual([f for f in flags if "bloque" in f.lower()], [])
 
     def test_escalacion_umbral_60_desde_umbrales(self):
         # El umbral que avisa al técnico sale de umbrales (dp_po_tecnica_min).
@@ -258,8 +245,6 @@ class EscalaDuenoTest(unittest.TestCase):
                    "2026-11-19 10:05 -0300")
         lineas, flags = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
         self.assertEqual([l for l in lineas if "bloqueo pendiente:" in l], [])
-        linea = next(l for l in lineas if l.startswith("PM-a:"))
-        self.assertNotIn("bloqueado por", linea)
         self.assertEqual([f for f in flags if "bloque" in f.lower()], [])
 
     def test_bloqueo_respondido_mismo_minuto_otro_buzon_no_escala(self):

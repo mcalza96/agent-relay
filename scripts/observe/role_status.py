@@ -15,7 +15,6 @@ import os
 import re
 import sys
 
-import messaging.state_notices as estado_avisos
 import messaging.mailbox as inbox
 import board.launchable as lanzables
 import board.pending as pendientes
@@ -220,11 +219,7 @@ def main(argv: list[str] | None = None) -> int:
     root, gestion = resuelto
     today = datetime.datetime.now().astimezone()
     lineas = [linea_salud(root, gestion, today), ""]
-    activos = estado_avisos.activos(root, today)
-    if activos:
-        lineas.append("Avisos de estado activos:")
-        lineas.extend(estado_avisos.linea(fila, today) for fila in activos)
-        lineas.append("")
+    # RUST-32: state-notice rows retired; obligations surface via the drain pass.
     if args.rol == "pm":
         estado = inbox._cargar_estado(root)
         lineas.extend(pendientes._pm(root, gestion, args.buzon, today, estado))

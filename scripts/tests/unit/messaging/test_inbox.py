@@ -420,9 +420,8 @@ class InboxTest(unittest.TestCase):
             src = f.read()
         self.assertNotRegex(src, r"(?m)^\s*(import|from)\s+wake\b")
         self.assertNotRegex(src, r"find_session")
-        # ESTRUCTURA-CORTE-INBOX: la lectura directa de `.wakes.log` vive en watch.py.
-        with open(os.path.join(os.path.dirname(inbox.__file__), "watch.py"), encoding="utf-8") as f:
-            self.assertIn(".wakes.log", f.read())
+        # ESTRUCTURA-CORTE-INBOX: la lectura directa de `.wakes.log` vive en mailbox.py.
+        self.assertIn(".wakes.log", src)
 
     def test_sin_db_sin_env_sin_titulo_vacio_y_exit_0(self):
         inbox.send(self.root, "PM-a", "PO", '[aviso] one', T0)
@@ -623,11 +622,10 @@ class InboxTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"AGENT_RELAY_BUZON": "PM-a"}):
             self.assertEqual(run(["ack", self.root, "PM-a", "M-1"]), (0, "ok\n"))  # repetir el ack no falla
             self.assertEqual(run(["ack", self.root, "PM-a", "M-9"])[0], 2)  # un id que nunca existió sí
-        # EJEC-DP: check muestra el diagnóstico por buzón y cierra con ok si no hay flags.
-        code, out = run(["check", self.root])
+        # EJEC-DP: check muestra el drenaje y cierra con ok si no hay flags.
+        with mock.patch.object(inbox, "diagnostico", return_value=([], [])):
+            code, out = run(["check", self.root])
         self.assertEqual(code, 0)
-        self.assertIn("PM-a:", out)
-        self.assertIn("ultimo wake:", out)
         self.assertTrue(out.endswith("ok\n"))
 
     def test_inbox_js_pasa_titulo_y_sesion_a_pending(self):

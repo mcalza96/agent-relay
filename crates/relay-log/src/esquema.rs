@@ -1,7 +1,8 @@
 //! Esquema y apertura de `eventos.db` (SQLite WAL, escritor unico).
 //!
 //! Tablas: `eventos` (append-only, `origen UNIQUE`), `pedidos` (proyeccion) y
-//! `outbox` (avisos idempotentes por `clave`). Ningun otro crate escribe aqui.
+//! `outbox` (avisos idempotentes por `clave`) y `obligaciones` (vencimientos
+//! que `relay avisos pasar` escala una vez). Ningun otro crate escribe aqui.
 
 use std::path::{Path, PathBuf};
 
@@ -33,6 +34,13 @@ CREATE TABLE IF NOT EXISTS outbox(
   destinatario TEXT NOT NULL,
   cuerpo TEXT NOT NULL,
   entregado_ts TEXT
+);
+CREATE TABLE IF NOT EXISTS obligaciones(
+  pedido TEXT NOT NULL,
+  dueno TEXT NOT NULL,
+  nominal TEXT NOT NULL,
+  abierta_ts TEXT NOT NULL,
+  PRIMARY KEY(pedido, dueno, nominal)
 );
 CREATE TABLE IF NOT EXISTS recibos(
   id TEXT PRIMARY KEY,

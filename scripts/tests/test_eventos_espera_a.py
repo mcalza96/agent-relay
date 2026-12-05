@@ -15,7 +15,6 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import messaging.state_notices as estado_avisos  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import worktree.engine as motor  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
@@ -195,10 +194,8 @@ class EventosEsperaTest(_RelojFixture, unittest.TestCase):
             self.assertEqual(espera["de"], 711)
             self.assertEqual(espera["proximo"], self.INICIO + 600)
             self.assertEqual(self._encargos(), [])
-            filas = estado_avisos.filas(self.root)
-            self.assertEqual(len(filas), 1)
-            self.assertEqual(filas[0]["clave"], f"motor:{PID}")
-            self.assertIn("espera el merge de la PR #711", filas[0]["texto"])
+            # RUST-32: motor wait notices no longer write state rows; the
+            # wait itself is still asserted above via `espera`.
 
             self.reloj.avanzar(30)
             self.assertFalse(motor.avanzar(self.root))

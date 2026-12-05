@@ -113,24 +113,35 @@ pub fn registrar(
     )?;
     proyeccion::guardar(&tx, transicion.nuevo_pedido(), &ts)?;
     for efecto in transicion.efectos() {
-        if let Efecto::Avisar {
-            destinatario,
-            clave,
-        } = efecto
-        {
-            let cuerpo = serde_json::to_string(&serde_json::json!({
-                "pedido": evento.pedido().as_str(),
-                "tipo": evento.nombre(),
-                "destinatario": destinatario,
-            }))
-            .map_err(|e| Error::Json {
-                motivo: e.to_string(),
-            })?;
-            tx.execute(
-                "INSERT OR IGNORE INTO outbox(clave, destinatario, cuerpo, entregado_ts)
-                 VALUES(?1, ?2, ?3, NULL)",
-                params![clave, destinatario, cuerpo],
-            )?;
+        match efecto {
+            Efecto::Avisar {
+                destinatario,
+                clave,
+            } => {
+                let cuerpo = serde_json::to_string(&serde_json::json!({
+                    "pedido": evento.pedido().as_str(),
+                    "tipo": evento.nombre(),
+                    "destinatario": destinatario,
+                }))
+                .map_err(|e| Error::Json {
+                    motivo: e.to_string(),
+                })?;
+                tx.execute(
+                    "INSERT OR IGNORE INTO outbox(clave, destinatario, cuerpo, entregado_ts)
+                     VALUES(?1, ?2, ?3, NULL)",
+                    params![clave, destinatario, cuerpo],
+                )?;
+            }
+            Efecto::Obligacion { dueno, vence } => {
+                // Each nominal opens at most once per order: the state table
+                // only emits it on entry, so the first opening stands.
+                tx.execute(
+                    "INSERT OR IGNORE INTO obligaciones(pedido, dueno, nominal, abierta_ts)
+                     VALUES(?1, ?2, ?3, ?4)",
+                    params![evento.pedido().as_str(), dueno, vence, ts],
+                )?;
+            }
+            _ => {}
         }
     }
     tx.commit()?;

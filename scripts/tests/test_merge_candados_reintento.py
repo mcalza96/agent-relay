@@ -18,7 +18,6 @@ from worktree import approvals as aprobaciones  # noqa: E402
 from worktree import close as dw_cierre  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
 from worktree import review as dw_revision  # noqa: E402
-import messaging.state_notices as estado_avisos  # noqa: E402
 import gate.boundary as frontera  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
@@ -160,10 +159,6 @@ class CandadosOkReintentoTest(Base):
         aprobaciones.alarma_merge_rojo(str(self.root), pedido, "error", pedido["detalle"])
         self.assertEqual(len(self._filas("PM-x")), 1)
         self.assertEqual(len(self._filas("claude")), 0)
-        filas = estado_avisos.filas(str(self.root))
-        self.assertEqual(len(filas), 1)
-        self.assertTrue(filas[0]["clave"].startswith("mergear:"))
-        self.assertIn(f"PR #{PR}", filas[0]["texto"])
 
     # (c'') 7
     def test_07_dos_rojos_iguales_dejan_una_fila_y_un_detalle_nuevo_otra(self):

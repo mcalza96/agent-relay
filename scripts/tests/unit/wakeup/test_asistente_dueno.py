@@ -89,50 +89,6 @@ class AsistenteDuenoTest(unittest.TestCase):
                             for m in inbox.messages(self.root, "otro")))
         self.assertEqual(inbox.messages(self.root, "claude"), [])
 
-    def test_sin_clave_decision_y_avisos_siguen_en_claude(self):
-        # AVISOS-SOLO-CON-ACCION: sin '?' el [bloqueo] no escala; con él, sí.
-        inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base, ¿cuál?",
-                   "2026-11-19 10:00 -0300")
-        inbox.diagnostico(self.root, today=HOY, db_path=None)
-        escalados = [m for m in inbox.messages(self.root, "claude")
-                     if m.sender == "check" and "escalar a claude" in m.text]
-        self.assertEqual(len(escalados), 1)
-        self.assertIn("PO M-1", escalados[0].text)
-
-    def test_alarma_a_los_11_min_un_solo_aviso(self):
-        inbox.send(self.root, "PM-a", "PO", "[al-dueño] ¿descartamos?", T0)
-        inbox.diagnostico(self.root, today=HOY, db_path=None)
-        avisos = self.avisos_asistente()
-        self.assertEqual(len(avisos), 1)
-        self.assertIn("PM-a M-1", avisos[0].text)
-        # segunda corrida: sin duplicar
-        inbox.diagnostico(self.root, today=HOY, db_path=None)
-        self.assertEqual(len(self.avisos_asistente()), 1)
-
-    def test_alarma_antes_del_umbral_no_avisa(self):
-        inbox.send(self.root, "PM-a", "PO", "[al-dueño] ¿descartamos?",
-                   "2026-11-19 11:55 -0300")  # 5 min antes de HOY
-        lineas, _ = inbox.diagnostico(self.root, today=HOY, db_path=None)
-        self.assertTrue(any("pregunta pendiente: PM-a M-1 " in l for l in lineas))
-        self.assertEqual(self.avisos_asistente(), [])
-
-    def test_respuesta_con_cita_levanta_la_pregunta(self):
-        inbox.send(self.root, "PM-a", "PO", "[al-dueño] ¿descartamos?", T0)
-        inbox.diagnostico(self.root, today=HOY, db_path=None)
-        self.assertEqual(len(self.avisos_asistente()), 1)
-        inbox.send(self.root, "claude", "PO", "[decisión-dueño] respondo PM-a M-1: sí", T0)
-        lineas, _ = inbox.diagnostico(self.root, today=HOY, db_path=None)
-        self.assertEqual([l for l in lineas if "pregunta pendiente:" in l], [])
-        self.assertEqual(len(self.avisos_asistente()), 1)
-
-    def test_respuesta_sin_cita_no_levanta_ni_duplica(self):
-        inbox.send(self.root, "PM-a", "PO", "[al-dueño] ¿descartamos?", T0)
-        inbox.diagnostico(self.root, today=HOY, db_path=None)
-        inbox.send(self.root, "claude", "PO", "[decisión-dueño] aprobado", T0)
-        lineas, _ = inbox.diagnostico(self.root, today=HOY, db_path=None)
-        self.assertTrue(any("pregunta pendiente: PM-a M-1 " in l for l in lineas))
-        self.assertEqual(len(self.avisos_asistente()), 1)
-
     def test_umbral_es_dato_no_literal(self):
         self.assertEqual(umbrales.POR_DEFECTO["al_dueno_min"], 10)
 

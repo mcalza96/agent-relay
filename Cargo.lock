@@ -569,7 +569,11 @@ name = "relay-avisos"
 version = "0.1.0"
 dependencies = [
  "insta",
+ "proptest",
  "relay-core",
+ "relay-log",
+ "relay-notify",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",

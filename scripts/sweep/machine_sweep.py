@@ -23,7 +23,6 @@ import sweep.sweep as barrido
 import core.consumer as consumidor
 import launcher.background_cost as costo_fondo
 import wakeup.wake as despertar
-import messaging.state_notices as estado_avisos
 import core.config as gestion
 import messaging.mailbox as inbox
 import wakeup.sessions as pm_sessions
@@ -261,6 +260,21 @@ def _tras_merge(repo: str, root: str, *, reloj=None) -> bool:
     return False
 
 
+def _repo_de(root: str) -> str | None:
+    """Repo registered for this mailbox; None when the gestion has none.
+
+    RUST-32: local copy of the retired `state_notices.repo_de`.
+    """
+    gestion = os.path.dirname(os.path.abspath(root))
+    for entrada in proyectos.lista():
+        try:
+            if os.path.realpath(entrada.get("gestion") or "") == os.path.realpath(gestion):
+                return entrada.get("repo") or None
+        except (OSError, ValueError):
+            continue
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     """`relay barrido_maquina <buzón>`: consumidor suelto de un solo proyecto.
 
@@ -276,7 +290,7 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         print(f"barrido_maquina: {exc}", file=sys.stderr)
         return 2
-    repo = estado_avisos.repo_de(root)
+    repo = _repo_de(root)
     if not repo:
         print(f"barrido_maquina: {root} sin repo registrado", file=sys.stderr)
         return 1

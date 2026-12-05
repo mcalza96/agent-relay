@@ -17,7 +17,6 @@ from unittest import mock
 import sweep.sweep as barrido  # noqa: E402
 import sweep.machine_sweep as barrido_maquina  # noqa: E402
 import core.consumer as consumidor  # noqa: E402
-import messaging.state_notices as estado_avisos  # noqa: E402
 import core.config as gestion  # noqa: E402
 from dist import install  # noqa: E402
 import core.projects as proyectos  # noqa: E402
@@ -170,7 +169,7 @@ class ConsumidorTest(Base):
         pila = contextlib.ExitStack()
         self.addCleanup(pila.close)
         pila.enter_context(mock.patch.object(
-            barrido_maquina.estado_avisos, "repo_de", return_value=self.repo))
+            barrido_maquina, "_repo_de", return_value=self.repo))
         pila.enter_context(mock.patch.object(barrido, "barrer", side_effect=barrer))
         pila.enter_context(mock.patch.object(barrido, "marcar_barrido"))
         pila.enter_context(mock.patch.object(proyectos, "suelto", side_effect=self._suelto))

@@ -8,14 +8,18 @@
 #![forbid(unsafe_code)]
 
 pub mod autorizacion;
+pub mod drenar;
 pub mod dueno;
 pub mod identidad;
+pub mod obligaciones;
 pub mod resuelto;
 pub mod ruteo;
 
 pub use autorizacion::{Decision, Denegado, Marca, Tipo};
+pub use drenar::Reporte;
 pub use dueno::{clase_dueno, es_pregunta, etiqueta_dueno};
 pub use identidad::{desde_sesion, Resolucion};
+pub use obligaciones::{buzon_para, epoch_of, fmt_cuando, plazo_secs, vigente, Obligacion};
 pub use resuelto::{referencia_de, Evidencia};
 pub use ruteo::{Clase, Modo};
 
@@ -31,4 +35,19 @@ pub enum Error {
     /// A registry file does not parse.
     #[error("bad JSON at {path}: {reason}")]
     Json { path: String, reason: String },
+    /// SQLite or mailbox failure while draining notices.
+    #[error("drain: {0}")]
+    Drenaje(String),
+}
+
+impl From<rusqlite::Error> for Error {
+    fn from(e: rusqlite::Error) -> Self {
+        Self::Drenaje(e.to_string())
+    }
+}
+
+impl From<relay_notify::Error> for Error {
+    fn from(e: relay_notify::Error) -> Self {
+        Self::Drenaje(e.to_string())
+    }
 }

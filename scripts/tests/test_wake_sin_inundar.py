@@ -4,6 +4,11 @@ Cinco casos del ticket, sin procesos reales y con buzón temporal como
 `test_bloqueos.py`. El sexto candado reproduce el `KeyError
 '_lanzar_nucleo_por_ruta'` que disparó la inundación del 29-11 cuando
 `scripts/lanzar.py` pasó a ser un puente.
+
+(RUST-32 R4: `state_notices` se retiró; el bloqueo se anota por
+`ruteo.enviar(clase="estado")` —solo fila JSONL de constancia— y la marca
+antiduplicado vive en `.wake-bloqueos.log`. Los casos de `activos`/apagado
+de clave se documentan en §R4.)
 """
 import os
 import sys
@@ -17,7 +22,6 @@ SCRIPTS = HERE.parent
 sys.path.insert(0, str(SCRIPTS))
 
 import core.paths  # noqa: E402
-import messaging.state_notices as estado_avisos  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
 import core.roles as roles  # noqa: E402
@@ -45,8 +49,7 @@ class WakeSinInundarTest(unittest.TestCase):
 
     def claves(self, pm=None):
         pm = pm or self.pm
-        clave = f"wake:bloqueo:{pm}"
-        return [f for f in estado_avisos.filas(self.root) if f.get("clave") == clave]
+        return [ln for ln in self.log_lineas() if ln.startswith(f"{pm} ")]
 
     def log_lineas(self):
         ruta = os.path.join(self.root, wake_nucleo.BLOQUEO_LOG)
@@ -60,30 +63,28 @@ class WakeSinInundarTest(unittest.TestCase):
                 if (m.text or "").startswith(prefijo)]
 
     # 1
-    def test_01_cincuenta_vueltas_una_clave_cero_filas_en_buzon(self):
+    def test_01_cincuenta_vueltas_sin_duplicar_cero_filas_en_buzon(self):
         msgs = self.mensajes(n=3)
         for _ in range(50):
             wake_nucleo._notify_po_bloqueo(self.root, self.pm, msgs, "sin sesion")
             wake_nucleo._stale_bloqueos(self.root, self.pm, msgs)
         self.assertEqual(self.filas_buzon(), [])
-        self.assertEqual(len(self.claves()), 1)
-        self.assertEqual(len(estado_avisos.filas(self.root)), 1)
+        self.assertEqual(len(self.claves()), 3)
         self.assertEqual(len(self.log_lineas()), 3)
 
     # 2
     def test_02_falla_tras_escribir_no_duplica_en_las_siguientes_vueltas(self):
         msgs = self.mensajes(n=3)
-        original = inbox.send
 
-        def escribe_y_falla(root, to, sender, texto, *a, **kw):
-            original(root, to, sender, texto, *a, **kw)
+        def falla(_root, _clase, _remitente, _texto, **_kw):
             raise KeyError("_lanzar_nucleo_por_ruta")  # la falla real del 29-11
 
-        with mock.patch.object(inbox, "send", side_effect=escribe_y_falla):
+        # La marca del log se escribe ANTES de anotar: una falla posterior no
+        # repite la marca en las siguientes vueltas.
+        with mock.patch.object(ruteo, "enviar", side_effect=falla):
             for _ in range(20):
                 wake_nucleo._notify_po_bloqueo(self.root, self.pm, msgs, "sin sesion")
         self.assertEqual(self.filas_buzon(), [])
-        self.assertEqual(len(estado_avisos.filas(self.root)), 1)
         self.assertEqual(len(self.log_lineas()), 3)
 
     # 3
@@ -96,43 +97,29 @@ class WakeSinInundarTest(unittest.TestCase):
         wake_id = todos[-1].id
         wake_nucleo._notify_po_bloqueo(self.root, self.pm, todos, "sin sesion")
         wake_nucleo._stale_bloqueos(self.root, self.pm, todos)
-        self.assertEqual(len(self.claves()), 1)
-        texto = self.claves()[0]["texto"]
-        self.assertIn("M-1", texto)
-        self.assertIn("1 sin leer", texto)
-        self.assertNotIn(wake_id, texto)
+        # La fila vieja de wake sigue intacta y no se crea ninguna nueva.
+        self.assertEqual(self.filas_buzon(), [m for m in todos if m.sender == "wake"])
+        # La marca solo nombra el sin-leer real, nunca el id de wake.
+        self.assertEqual(self.claves(), [f"{self.pm} {msgs[0].id}"])
+        self.assertNotIn(wake_id, self.claves()[0])
 
     # 4
-    def test_04_leido_apaga_la_clave_y_no_emite_al_dueno(self):
+    def test_04_leido_no_reavisa_y_no_emite_al_dueno(self):
         msgs = self.mensajes(n=2)
-        anotar = estado_avisos.anotar
-        con_reloj = mock.patch.object(
-            estado_avisos, "anotar",
-            side_effect=lambda root, remitente, texto, **kw: anotar(
-                root, remitente, texto, ahora=T0, **kw))
-        with con_reloj:
-            wake_nucleo._notify_po_bloqueo(self.root, self.pm, msgs, "sin sesion")
-            inbox.ack(self.root, self.pm, [m.id for m in msgs])
-            wake_nucleo._notify_po_bloqueo(
-                self.root, self.pm, inbox.messages(self.root, self.pm), "sin sesion")
-        self.assertEqual(len(estado_avisos.filas(self.root)), 1)
-        fin = T0 + estado_avisos.ventana_s() + 1
-        self.assertEqual(estado_avisos.activos(self.root, ahora=fin), [])
-        self.assertEqual(estado_avisos.revisar_alarma(self.root, ahora=fin), [])
+        wake_nucleo._notify_po_bloqueo(self.root, self.pm, msgs, "sin sesion")
+        self.assertEqual(len(self.log_lineas()), 2)
+        inbox.ack(self.root, self.pm, [m.id for m in msgs])
+        wake_nucleo._notify_po_bloqueo(
+            self.root, self.pm, inbox.messages(self.root, self.pm), "sin sesion")
+        # Leído: silencio — ni marca nueva ni aviso al dueño.
+        self.assertEqual(len(self.log_lineas()), 2)
         avisos = [m for m in inbox.messages(self.root, roles.po(self.root))
                   if "[al-dueño]" in (m.text or "")]
         self.assertEqual(avisos, [])
 
-    # 5
-    def test_05_objeto_declarado_une_dos_textos_en_una_clave(self):
-        ruteo.enviar(self.root, "estado", "wake", "[aviso] sin leer >10min",
-                     objeto="x")
-        ruteo.enviar(self.root, "estado", "wake", "[aviso] sin sesion",
-                     objeto="x")
-        filas = estado_avisos.filas(self.root)
-        self.assertEqual(len(filas), 1)
-        self.assertEqual(filas[0]["clave"], "wake:x")
-        self.assertIn("sin sesion", filas[0]["texto"])
+    # (RUST-32 R4: el caso 5 —dos textos unidos en una clave de estado— se
+    # retiró con `state_notices`; `clase="estado"` hoy es solo constancia
+    # JSONL sin agrupado por objeto. Ver §R4.)
 
 
 class LanzarPorRutaConPuenteTest(unittest.TestCase):

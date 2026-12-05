@@ -192,7 +192,7 @@ class SweepMarcaFondoTest(unittest.TestCase):
         # Antes `wake.sweep_completo`; ahora el check+archivo viven en barrido.
         import messaging.mailbox as inbox
         root = os.path.join(self.repo, "gestion", "inbox")
-        with (mock.patch.object(inbox, "main", return_value=0),
+        with (mock.patch.object(inbox, "diagnostico", return_value=([], [])),
               mock.patch.object(barrido.archivar, "archive", return_value=[])):
             with open(os.devnull, "w") as nulo, mock.patch("sys.stdout", nulo):
                 self.assertEqual(barrido.check_y_archivar(self.repo, root), [])

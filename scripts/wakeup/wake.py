@@ -25,7 +25,6 @@ sys.path.insert(0, str(_paths.SCRIPTS))
 import core.session_archive as archivo_sesiones  # noqa: E402 -- REPARO-REGISTRO: alta con el hash vigente
 import core.consumer as consumidor  # noqa: E402
 import wakeup.wake_core as nucleo  # noqa: E402
-import messaging.state_notices as estado_avisos  # noqa: E402 -- CHECK-PARADO: reloj del check en el despertar
 import harness as puerto  # noqa: E402
 import launcher.background_cost as costo_fondo  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
@@ -213,12 +212,24 @@ def resolver(root: str, buzon: str) -> tuple[str | None, str | None]:
 
 
 def _proyecto_del_buzon(root: str) -> str | None:
-    """Repo que declara la gestión de este buzón, sin lista ni estado nuevo."""
+    """Repo that declares this mailbox's gestion, without a new list or state."""
     gestion = os.path.dirname(os.path.abspath(root))
-    candidatos = (estado_avisos.repo_de(root),
+    candidatos = (_repo_de(root),
                   proyectos.repo_de(gestion, os.path.dirname(gestion)))
     return next((r for r in candidatos
                  if r and os.path.isdir(os.path.join(r, ".agent-relay"))), None)
+
+
+def _repo_de(root: str) -> str | None:
+    """Repo registered for this mailbox; None when the gestion has none."""
+    gestion = os.path.dirname(os.path.abspath(root))
+    for entrada in proyectos.lista():
+        try:
+            if os.path.realpath(entrada.get("gestion") or "") == os.path.realpath(gestion):
+                return entrada.get("repo") or None
+        except (OSError, ValueError):
+            continue
+    return None
 
 
 def reparar_registro(root: str, buzon: str, sesion: str | None,
@@ -678,13 +689,8 @@ def despertar(root: str, buzon: str, crear=None) -> tuple[int, str | None]:
     # tardar hasta 30 s), no parte del costo del despertar que mide `costo_fondo`.
     _muestrear_tokens(root)
     t0 = costo_fondo.ahora_ms()
-    # CHECK-PARADO: el reloj del check corre en el despertar por evento, no en
-    # `_barrer` (que dependía de que alguien corriera `inbox check`). Un fallo
-    # del reloj no impide despertar al buzón.
-    try:
-        estado_avisos.reloj(root)
-    except (Exception, SystemExit):
-        costo_fondo.anotar("sweep", root, t0, "error")
+    # RUST-32: the check clock is the sweep drain (`relay avisos pasar`);
+    # the event wake no longer runs a polling clock here.
     try:
         return _despertar(root, buzon, t0, crear)
     except Exception:
