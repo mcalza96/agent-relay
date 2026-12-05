@@ -20,6 +20,8 @@ import json
 import sys
 import tempfile
 import unittest
+import worktree_fixture  # noqa: E402  # RUST-52
+from integracion import integracion  # noqa: E402  # RUST-52
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[2]
@@ -87,6 +89,8 @@ class PodaRegistrosTest(unittest.TestCase):
             p: collections.Counter(p.read_text(encoding="utf-8").splitlines())
             for p in (self.gates, self.cola, self.aprob)}
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_ventanas_y_cursor_invariantes_y_lineas_conservadas(self):
         self.construir()
         antes = pulso.Pulso(str(self.gr), ahora=AHORA).foto()["ventanas"]

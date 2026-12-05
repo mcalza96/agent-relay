@@ -11,3 +11,10 @@ relay-gate = { path = "../relay-gate" }
 relay-git = { path = "../relay-git" }
 relay-log = { path = "../relay-log" }
 relay-rules = { path = "../relay-rules" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+# RUST-12 (M-79): niega `unwrap`/`expect` fuera de tests.
+[lints]
+workspace = true

@@ -540,10 +540,23 @@ def esperar(futuros, rutas, estado, *, wait=concurrent.futures.wait):
     return evento, listos
 
 
-def _vigia(gestion, intervalo, parar, muestrear=None):  # delega en core.recibos_indice
+def _vigia(gestion, intervalo, parar, muestrear=None):  # RUST-67: absorbió core.recibos_indice.vigia
     import sweep.sweep as barrido  # R3 (M-2281): acción directa; arista en capas.txt
-    from core.recibos_indice import vigia
-    return vigia(gestion, intervalo, parar, muestrear or barrido.muestrear)
+    import core.thresholds as umbrales  # el umbral del vigía, sin registro global
+    muestra = muestrear or barrido.muestrear
+    while not parar.wait(intervalo):
+        try:
+            t0 = time.monotonic()
+            if muestra is None:  # nadie inscribió el muestreo: no hay pasada
+                break
+            muestra(gestion)
+            d = round(time.monotonic() - t0, 3)
+            umbral = umbrales.leer(gestion).get("vigia_lento_s", 2)
+            with open(_fondo.ruta_vigia(gestion), "a", encoding="utf-8") as f:
+                f.write(json.dumps({"ts": datetime.now().astimezone().isoformat(timespec="seconds"),
+                                    "duracion_s": d, "lenta": d > umbral}) + "\n")
+        except Exception as exc:
+            print(f"[vigía] muestreo falló: {exc}", file=sys.stderr)
 
 
 def drenar(gestiones: list[str], *, fondo: bool = True) -> list:

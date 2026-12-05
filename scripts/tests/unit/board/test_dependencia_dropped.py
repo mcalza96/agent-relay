@@ -8,6 +8,8 @@ import json
 import os
 import sys
 import tempfile
+from integracion import integracion  # noqa: E402  # RUST-52: launchable planning runs in the binary
+import worktree_fixture  # noqa: E402  # RUST-52
 import unittest
 
 import messaging.mailbox as inbox  # noqa: E402
@@ -17,6 +19,8 @@ CABECERA = "| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
            "|---|---|---|---|---|---|---|\n"
 
 
+@integracion
+@worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
 class DependenciaDroppedTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

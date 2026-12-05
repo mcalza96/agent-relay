@@ -4,6 +4,7 @@
 //! `--seco` only reports: it creates and writes no database.
 
 use relay_core::entorno::{Entorno, Sistema};
+use serde_json::Value;
 use std::path::PathBuf;
 
 fn usage() -> i32 {
@@ -35,6 +36,10 @@ fn root(args: &[String]) -> PathBuf {
 
 /// `0` on import (or dry run), `1` on failure, `2` on misuse.
 pub fn run(args: &[String]) -> i32 {
+    // RUST-67: modo puente para `core.records` (`--payload-json` con `op`).
+    if args.iter().any(|a| a == "--payload-json") {
+        return puente(args);
+    }
     if args.first().map(String::as_str) == Some("verify") {
         return crate::verify::run(&args[1..]);
     }
@@ -61,6 +66,86 @@ pub fn run(args: &[String]) -> i32 {
         }
         Err(e) => {
             eprintln!("relay log import: {e}");
+            1
+        }
+    }
+}
+
+/// `relay log --payload-json {"op":OP,"inbox":DIR,...}` (RUST-67, puente).
+///
+/// `core.records.pedidos_de_pr` delega aqui: misma API, SQL sobre la
+/// proyeccion en vez de barrer el `.lanzar`. Sin base, error (el llamador
+/// Python repone con los archivos).
+fn uso_puente() -> i32 {
+    eprintln!(
+        "uso: relay log --payload-json \
+         {{\"op\":\"consultas.pedidos_de_pr|consultas.vivos|consultas.por_linea\",\
+         \"inbox\":DIR[,\"pr\":N]}}"
+    );
+    2
+}
+
+pub fn puente(args: &[String]) -> i32 {
+    let Some(indice) = args.iter().position(|a| a == "--payload-json") else {
+        return uso_puente();
+    };
+    let Some(crudo) = args.get(indice + 1) else {
+        return uso_puente();
+    };
+    let carga: Value = match serde_json::from_str(crudo) {
+        Ok(valor) => valor,
+        Err(e) => {
+            eprintln!("relay log: --payload-json no es JSON ({e})");
+            return 1;
+        }
+    };
+    let op = carga.get("op").and_then(Value::as_str).unwrap_or("");
+    let raiz = PathBuf::from(carga.get("inbox").and_then(Value::as_str).unwrap_or("."));
+    let base = match relay_log::conectar(&relay_log::ruta_db(&raiz)) {
+        Ok(base) => base,
+        Err(e) => {
+            eprintln!("relay log {op}: sin base ({e})");
+            return 1;
+        }
+    };
+    let salida: Value = match op {
+        "consultas.pedidos_de_pr" => {
+            let Some(pr) = carga.get("pr").and_then(Value::as_i64) else {
+                return uso_puente();
+            };
+            match relay_log::pedidos_de_pr(&base, pr) {
+                Ok(ids) => serde_json::json!({"ids": ids}),
+                Err(e) => {
+                    eprintln!("relay log {op}: {e}");
+                    return 1;
+                }
+            }
+        }
+        "consultas.vivos" => match relay_log::vivos(&base) {
+            Ok(ids) => serde_json::json!({"ids": ids}),
+            Err(e) => {
+                eprintln!("relay log {op}: {e}");
+                return 1;
+            }
+        },
+        "consultas.por_linea" => match relay_log::por_linea(&base) {
+            Ok(grupos) => serde_json::json!({"por_linea": grupos}),
+            Err(e) => {
+                eprintln!("relay log {op}: {e}");
+                return 1;
+            }
+        },
+        _ => {
+            return uso_puente();
+        }
+    };
+    match serde_json::to_string(&salida) {
+        Ok(texto) => {
+            println!("{texto}");
+            0
+        }
+        Err(e) => {
+            eprintln!("relay log {op}: no serializa ({e})");
             1
         }
     }

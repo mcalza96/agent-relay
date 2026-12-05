@@ -5,10 +5,13 @@ una pasada; sin archivo, vencido o ilegible se cierra fail-closed (hay
 demanda). La escritura corta en el primer lanzable, sin construir la lista.
 Sin sesión ni capturas: todo con dobles.
 """
+import hashlib
 import json
 import os
 import tempfile
+from integracion import integracion  # noqa: E402  # RUST-52: launchable planning runs in the binary
 import unittest
+import worktree_fixture  # noqa: E402  # RUST-52
 from unittest import mock
 
 import tests  # noqa: F401 — aísla el candado global y el turno de suite
@@ -20,13 +23,19 @@ TURNO = 42
 AHORA = 1_700_000_000.0
 
 
+@integracion
+@worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
 class DemandaBarridoTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.gestion = os.path.join(tmp.name, "gestion")
         os.makedirs(self.gestion, exist_ok=True)
-        self.path = os.path.join(tmp.name, "demanda.json")
+        memo = mock.patch.object(lanzables, "_memo_demanda", return_value=tmp.name)  # RUST-52: the binary reads memo_dir
+        memo.start()
+        self.addCleanup(memo.stop)
+        digesto = hashlib.sha256(os.path.realpath(self.gestion).encode()).hexdigest()
+        self.path = os.path.join(tmp.name, digesto[:24] + ".json")
         ruta = mock.patch.object(lanzables, "_ruta_demanda_memo",
                                  return_value=self.path)
         ruta.start()

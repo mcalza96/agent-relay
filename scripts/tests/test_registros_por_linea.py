@@ -9,6 +9,8 @@ import os
 import sys
 import tempfile
 import unittest
+import worktree_fixture  # noqa: E402  # RUST-52
+from integracion import integracion  # noqa: E402  # RUST-52
 from pathlib import Path
 from unittest.mock import patch
 
@@ -79,6 +81,8 @@ class Base(unittest.TestCase):
 
 
 class RegistrosPorLineaTest(Base):
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_criterio_1_solo_frontera_compartida_no_bloquea(self):
         self.config('registros_por_linea = ["scripts/frontera.txt"]\n')
         self.ticket("QQ-A", ["./scripts/frontera.txt"])
@@ -86,6 +90,8 @@ class RegistrosPorLineaTest(Base):
         self.pedido_vivo("QQ-B")
         self.assertIsNone(self.motivos()["QQ-A"])
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_rutas_normalizadas_en_la_config_y_en_los_files(self):
         self.config('registros_por_linea = ["./scripts/frontera.txt"]\n')
         self.ticket("QQ-A", ["scripts/frontera.txt"])
@@ -93,6 +99,8 @@ class RegistrosPorLineaTest(Base):
         self.pedido_vivo("QQ-B")
         self.assertIsNone(self.motivos()["QQ-A"])
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_criterio_2_otra_ruta_compartida_sigue_bloqueando(self):
         self.config('registros_por_linea = ["scripts/frontera.txt"]\n')
         self.ticket("QQ-A", ["scripts/frontera.txt", "scripts/otro.py"])
@@ -100,6 +108,8 @@ class RegistrosPorLineaTest(Base):
         self.pedido_vivo("QQ-B")
         self.assertEqual(self.motivos()["QQ-A"], "espera a QQ-B en la línea l-b")
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_criterio_3_sin_la_clave_igual_que_hoy(self):
         self.config('gate = "true"\n')
         self.ticket("QQ-A", ["scripts/frontera.txt"])
@@ -112,6 +122,8 @@ class RegistrosPorLineaTest(Base):
         self.assertIn("receipt_contract.registros_por_linea", src)
         self.assertNotIn("proyecto.toml", src)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_congela_por_ruta_no_frena_el_lanzamiento_pero_si_el_registro(self):
         self.config('registros_por_linea = ["scripts/frontera.txt"]\n')
         self.ticket("QQ-A", ["scripts/frontera.txt"])

@@ -314,9 +314,15 @@ TICKET_RE = re.compile(r"([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)")
 
 
 def _linea_en_main(project: str, branch: str, base: str | None) -> str | None:
-    """SHA de main si el head ya está ahí; None si activo, '' si la rama no existe."""
+    """SHA de main si el head ya está ahí; None si activo, '' si la rama no existe.
+
+    Un proyecto que no se puede observar no declara ramas retiradas: es duda
+    y rige fail-closed (None), igual que cuando git no está disponible.
+    """
     if not project or not branch:
         return None
+    if not os.path.isdir(project):
+        return None  # sin repo observable no hay retiro que declarar
     try:
         rama = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch],
                               capture_output=True, text=True)

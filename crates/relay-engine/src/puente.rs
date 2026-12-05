@@ -136,6 +136,9 @@ pub fn atender(payload: &Value) -> Result<Value, String> {
         "pr.mergeada" => Ok(op_mergeada(payload)),
         "pr.lista_mergeadas" => op_lista_mergeadas(payload),
         "argv.relay" => Ok(json!({"argv": argv_relay(payload)})),
+        op if op.starts_with("plan.") || op.starts_with("cola.") => {
+            crate::puente_plan::atender_plan(op, payload)
+        }
         _ => crate::supervisor::ops(op, payload),
     }
 }

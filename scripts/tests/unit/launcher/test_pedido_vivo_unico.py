@@ -13,6 +13,8 @@ import os
 import sys
 import tempfile
 import unittest
+import worktree_fixture  # noqa: E402  # RUST-52
+from integracion import integracion  # noqa: E402  # RUST-52
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -117,6 +119,8 @@ class PedidoVivoUnicoTest(unittest.TestCase):
 
     # --- candado rojo: el worktree ya no da vida ---
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_worktree_sin_proceso_y_sesion_terminada_no_solapa(self):
         self.escenario()
         worktree = os.path.join(self.gestion, "wt-huerfano")
@@ -129,6 +133,8 @@ class PedidoVivoUnicoTest(unittest.TestCase):
 
     # --- candado verde: el caso de arranque de la 365 sigue cubierto ---
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_recien_lanzado_sin_sesion_cuenta_vivo_y_solapa(self):
         self.escenario()
         self.lanzamiento("ped-naciendo", sesion=None)
@@ -139,6 +145,8 @@ class PedidoVivoUnicoTest(unittest.TestCase):
 
     # --- el predicado único sigue con lo demás igual ---
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_sin_recibo_con_dev_vivo_sigue_solapando(self):
         self.escenario()
         sesion = self.lanzamiento("ped-vivo")
@@ -148,6 +156,8 @@ class PedidoVivoUnicoTest(unittest.TestCase):
         self.assertEqual(self.motivos()["QQ-NUEVO"],
                          "espera a QQ-VIEJO en la línea x")
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_recibo_no_final_sigue_bloqueando(self):
         self.escenario()
         self.lanzamiento("ped-entregado")

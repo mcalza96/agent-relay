@@ -17,12 +17,16 @@ import gate.queue as gate_cola  # noqa: E402
 import observe.pulse as pulso  # noqa: E402
 from core import main as refmain  # noqa: E402
 from messaging import store as motor  # noqa: E402
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402  # RUST-52: launchable readers go to the binary
 
 N, L = 24, 3
 SHA, BASE = "a" * 40, "b" * 40
 AHORA = None
 
 
+@integracion
+@lento("real `relay lanzables` binary: launchable readers have no unit double")
 class PanelRapidoTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

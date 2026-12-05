@@ -25,6 +25,8 @@ import messaging.mailbox as inbox  # noqa: E402
 import core.roles as roles  # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402  # RUST-52: launchable readers go to the binary
 
 HOY = datetime.datetime(2026, 11, 28, 12, 0, tzinfo=datetime.timezone.utc)
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
@@ -87,6 +89,8 @@ class AutorizacionBase(unittest.TestCase):
         return codigo, salida.getvalue()
 
 
+@integracion
+@lento("real `relay lanzables` binary: launchable readers have no unit double")
 class Candados(AutorizacionBase):
     # 1
     def test_01_files_a_tecnica_y_cero_en_po(self):

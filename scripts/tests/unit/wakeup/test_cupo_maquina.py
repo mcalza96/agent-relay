@@ -99,35 +99,43 @@ class CupoMaquinaTest(unittest.TestCase):
         self.assertEqual(wake_nucleo.MAX_GLOBAL, umbrales.cupo_maquina)
 
     def test_lanzables_y_lanzar_consumen_puede_lanzar(self):
+        # RUST-52: el cupo lo decide el binario (`plan.lanzables`/`plan.sin_cupo`);
+        # `lanzables` es puente fino (llama, no decide) y `lanzar` sigue usando
+        # `puede_lanzar` hasta que el motor sea dueño del tick (RUST-53A).
         raiz = Path(__file__).resolve().parents[3]
-        for nombre in (script("lanzables"), script("lanzar")):
-            arbol = ast.parse((raiz / nombre).read_text(encoding="utf-8"))
-            self.assertTrue([n for n in ast.walk(arbol) if isinstance(n, ast.Call)
-                             and getattr(n.func, "attr", "") + getattr(n.func, "id", "") == "puede_lanzar"],
-                            f"{nombre} no consume puede_lanzar")
+        puente = (raiz / script("lanzables")).read_text(encoding="utf-8")
+        arbol = ast.parse(puente)
+        llamadas = [n for n in ast.walk(arbol)
+                    if isinstance(n, ast.Call)
+                    and ((isinstance(n.func, ast.Attribute)
+                          and n.func.attr == "puede_lanzar")
+                         or (isinstance(n.func, ast.Name)
+                             and n.func.id == "puede_lanzar"))]
+        self.assertEqual(llamadas, [], "el puente no decide cupo en Python")
+        self.assertIn("plan.lanzables", puente)
+        self.assertIn("plan.sin_cupo", puente)
+        tick = (raiz / script("lanzar")).read_text(encoding="utf-8")
+        arbol = ast.parse(tick)
+        llamadas = [n for n in ast.walk(arbol)
+                    if isinstance(n, ast.Call)
+                    and ((isinstance(n.func, ast.Attribute)
+                          and n.func.attr == "puede_lanzar")
+                         or (isinstance(n.func, ast.Name)
+                             and n.func.id == "puede_lanzar"))]
+        self.assertTrue(llamadas, "lanzar aún consume puede_lanzar")
 
     def test_lanzables_muestra_la_parte_llena_y_traduce_el_tope(self):
+        # RUST-52: el puente no traduce ni decide; reenvía las filas del binario
+        # (`plan.lanzables`) tal cual, incluido el `motivo` ya traducido.
         import board.launchable as lanzables
-        g = self.gestiones["agent"]
-        for ruta, texto in (
-                ("epic-Q-STATUS.md", "no status"),
-                ("epic-Q/STATUS.md", "| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
-                 "|---|---|---|---|---|---|---|\n"
-                 "| QQ-1 algo | pm/a | - | pending 2026-11-24 | - | - | 2026-11-24 |\n"),
-                ("epic-Q/tickets/QQ-1.md", "# QQ-1\n\n## Files\n- `scripts/a.py`\n"),
-                ("inbox/.pm-sessions.json", json.dumps({"PM-a": {"id": "ses-A", "harness": "opencode"}}))):
-            ruta = os.path.join(g, ruta)
-            os.makedirs(os.path.dirname(ruta), exist_ok=True)
-            with open(ruta, "w", encoding="utf-8") as f:
-                f.write(texto)
-        # CORTE-CAPAS-BOARD: `lanzables` trae el cupo de core.records; el doble
-        # se reapunta al nombre que usa el llamador, no al módulo de origen.
-        for razon, muestra in (("parte justa llena (4/4) y costos espera",
-                                "parte justa llena (4/4) y costos espera"),
-                               ("sin cupo de máquina (12/12)", "sin cupo")):
-            with mock.patch.object(lanzables, "puede_lanzar", return_value=(False, razon)):
-                fila = lanzables.lanzables(g)[0]
-            self.assertEqual(fila["motivo"], muestra)
+        filas = [{"ticket": "QQ-1",
+                  "motivo": "parte justa llena (4/4) y costos espera"},
+                 {"ticket": "QQ-2", "motivo": "sin cupo"}]
+        with mock.patch.object(lanzables, "_respuesta",
+                               return_value={"filas": filas}) as espia:
+            salida = lanzables.lanzables("alguna-gestion")
+        self.assertEqual(salida, filas)
+        self.assertEqual(espia.call_args[0][0], "plan.lanzables")
 
 
 if __name__ == "__main__":

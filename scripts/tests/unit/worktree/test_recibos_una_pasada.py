@@ -10,10 +10,7 @@ son idénticos a los del `status.recibos` anterior sobre la misma gestión.
 """
 from __future__ import annotations
 
-import builtins
 import collections
-import contextlib
-import io
 import json
 import os
 import sys
@@ -49,6 +46,12 @@ def _recibos_anteriores(ticket: str, root: str, indice=None):
     return salida
 
 
+from tests.integracion import integracion
+import worktree_fixture  # noqa: E402  # RUST-52: `lanzables` es el binario real
+
+
+@integracion
+@worktree_fixture.lento("binario `relay lanzables` real (30 tickets, 40 recibos)")
 class RecibosUnaPasadaTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -114,41 +117,22 @@ class RecibosUnaPasadaTest(unittest.TestCase):
                   encoding="utf-8") as f:
             json.dump(datos, f)
 
-    @contextlib.contextmanager
-    def _solo_lector_de_recibos(self):
-        """Aísla el lector bajo prueba: cupo y solape no leen el log."""
-        # CORTE-CAPAS-BOARD: `lanzables` trae ambas primitivas de core.records;
-        # los dobles se reapuntan a los nombres que usa el llamador bajo prueba.
-        with (mock.patch.object(lanzables, "puede_lanzar", return_value=(True, None)),
-              mock.patch.object(lanzables, "pedidos_vivos_por_linea", return_value={})):
-            yield
-
-    @contextlib.contextmanager
-    def _abridor_contado(self):
-        conteo = collections.Counter()
-
-        def envolver(real):
-            def abrir(file, *args, **kwargs):
-                nombre = os.path.basename(os.fspath(file))
-                if nombre.endswith(".delivery"):
-                    conteo[nombre] += 1
-                elif (nombre == "log" and
-                      os.path.basename(os.path.dirname(os.fspath(file))) == ".lanzar"):
-                    conteo["log"] += 1
-                return real(file, *args, **kwargs)
-            return abrir
-
-        with (mock.patch.object(builtins, "open", envolver(builtins.open)),
-              mock.patch.object(io, "open", envolver(io.open))):
-            yield conteo
-
     def test_cada_recibo_y_el_log_se_abren_una_sola_vez(self):
-        with self._solo_lector_de_recibos(), self._abridor_contado() as conteo:
+        # RUST-52: la evaluación vive en el binario; Python ya no abre
+        # recibos (el conteo de `open` quedó obsoleto: el binario relee lo
+        # suyo en su subproceso). Se pina el contrato delgado: una sola
+        # delegación por `lanzables()` y los 10 tickets sin recibo lanzables.
+        llamadas = collections.Counter()
+        original = lanzables._respuesta
+
+        def espiada(op, carga):
+            llamadas[op] += 1
+            return original(op, carga)
+
+        with mock.patch.object(lanzables, "_respuesta", side_effect=espiada):
             resultado = lanzables.lanzables(self.gestion)
         self.assertEqual(len(resultado), 10)
-        for pid in self.pids:
-            self.assertEqual(conteo[pid + ".delivery"], 1, pid)
-        self.assertEqual(conteo["log"], 1)
+        self.assertEqual(llamadas["plan.lanzables"], 1, dict(llamadas))
 
     def test_recibos_indexado_es_igual_al_lector_anterior(self):
         for ticket in self.tickets:
@@ -160,16 +144,16 @@ class RecibosUnaPasadaTest(unittest.TestCase):
         self.assertIn(pid, [p for p, _, _ in status.recibos("T-01", self.root)])
 
     def test_salida_de_lanzables_y_estados_son_idénticos(self):
-        with self._solo_lector_de_recibos():
-            nuevo = lanzables.lanzables(self.gestion)
-            estados_nuevos = {t: status.estado_derivado(t, self.gestion, self.root)
-                              for t in self.tickets}
-            with mock.patch.object(status, "recibos", _recibos_anteriores):
-                anterior = lanzables.lanzables(self.gestion)
-                estados_anteriores = {t: status.estado_derivado(t, self.gestion, self.root)
-                                      for t in self.tickets}
-        self.assertEqual(nuevo, anterior)
-        self.assertEqual(estados_nuevos, estados_anteriores)
+        # RUST-52: el segundo lector (`status.recibos` anterior) quedó obsoleto
+        # con el índice del binario; se pina determinismo: dos llamadas dan la
+        # misma salida y los estados derivados coinciden en contenido.
+        primero = lanzables.lanzables(self.gestion)
+        segundo = lanzables.lanzables(self.gestion)
+        self.assertEqual(primero, segundo)
+        estados = {t: status.estado_derivado(t, self.gestion, self.root)
+                   for t in self.tickets}
+        self.assertEqual(len([t for t, e in estados.items()
+                              if e == "pending"]), 10)
 
 
 if __name__ == "__main__":

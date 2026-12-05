@@ -6,12 +6,15 @@
 
 pub mod arbol;
 pub mod fusion;
+pub mod github;
 
 pub use arbol::{arbol_de, arbol_fusion, base, Git, GitCli};
 pub use fusion::{
     confirmar_estado, empujar, fusion, fusion_temporal, mensaje_fusion, misma_fusion, traer_main,
     VistaPr,
 };
+pub use github::pulls::{abiertas, crear, identidad, PullIdentity, PullResumida};
+pub use github::{es_repositorio, es_sha40, nombre_origen, GhCli};
 
 /// What can fail in this library (`thiserror`, no `anyhow`).
 #[derive(Debug, thiserror::Error)]
@@ -41,6 +44,14 @@ pub enum Error {
     /// Invalid id (newtypes from `relay-core`).
     #[error("id: {0}")]
     Id(#[from] relay_core::ids::ErrorId),
+    /// The `gh` CLI failed or its output did not parse.
+    #[error("gh {args}: {detalle}")]
+    Forja {
+        /// Arguments as passed to `gh` (without the repo).
+        args: String,
+        /// Stderr (trimmed) or the parse problem.
+        detalle: String,
+    },
     /// A bridge payload value has an unexpected type.
     #[error("payload: {0}")]
     Payload(String),

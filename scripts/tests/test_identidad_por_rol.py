@@ -11,6 +11,8 @@ import os
 import sys
 import tempfile
 import unittest
+import worktree_fixture  # noqa: E402  # RUST-52
+from integracion import integracion  # noqa: E402  # RUST-52
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.join(HERE, "..")
@@ -57,6 +59,8 @@ class IdentidadPorRolTest(unittest.TestCase):
                                     f"startswith({nodo.args[0].value!r})")
         self.assertEqual(hallados, [])
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_buzon_configurado_saca_el_bloque_del_po(self):
         with tempfile.TemporaryDirectory() as gestion:
             os.makedirs(os.path.join(gestion, ".agent-relay"))

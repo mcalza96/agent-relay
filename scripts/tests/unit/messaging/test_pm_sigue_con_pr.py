@@ -10,6 +10,9 @@ import os
 import sys
 import tempfile
 import unittest
+
+from integracion import integracion  # noqa: E402  # RUST-52
+import worktree_fixture  # noqa: E402  # RUST-52
 from unittest import mock
 
 import messaging.mailbox as inbox  # noqa: E402
@@ -94,6 +97,8 @@ class PMSigueConPRTest(unittest.TestCase):
         inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
         self.assertEqual(inbox._pms_libres(self.root, None), ["PM-a"])
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_ticket_sin_choque_con_pr_es_lanzable(self):
         inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
         self.fila("QQ-1", estado="open 2026-11-19", dep="QQ-0")
