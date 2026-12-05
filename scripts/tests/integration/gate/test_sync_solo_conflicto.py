@@ -15,7 +15,6 @@ from gate import runner as dw_gate  # noqa: E402
 from gate import red as dw_rojo  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
-from unittest import mock  # noqa: E402
 
 
 @integracion
