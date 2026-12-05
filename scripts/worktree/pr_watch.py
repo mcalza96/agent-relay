@@ -80,9 +80,18 @@ def merged_prs(repo: str, limite: int = 200) -> list[dict]:
     crudo = _gh(repo, 'pr', 'list', '--state', 'merged', '--base', refmain.NOMBRE,
                 '--json', 'number,title,mergeCommit', '--limit', str(limite))
     datos = json.loads(crudo)
-    if not isinstance(datos, list) or any(not isinstance(p, dict) for p in datos):
+    return _validar_lista(datos)
+
+
+def _validar_lista(datos) -> list[dict]:  # RUST-63: validated in the binary
+    from core import rust_puente
+    try:
+        prs = rust_puente.llamar("motor", {"op": "pr.lista_mergeadas", "respuesta": datos}).get("prs")
+    except Exception as exc:
+        raise ValueError(f'lista de PRs mergeadas inválida: {exc}') from exc
+    if not isinstance(prs, list):
         raise ValueError('lista de PRs mergeadas inválida')
-    return datos
+    return prs
 
 
 cierre_pr.instalar(merged_prs)  # único cableado del puerto; el núcleo no lo nombra

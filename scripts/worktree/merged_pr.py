@@ -33,6 +33,12 @@ def _vista_pr(project: str, number: int) -> dict:
                                    "--json", "state,mergeCommit,headRefOid,headRefName,headRepositoryOwner,title"))
 
 
+def _veredicto_mergeada(vista, heads: set) -> bool:  # RUST-63: the verdict lives in the binary
+    from core import rust_puente
+    carga = {"op": "pr.mergeada", "vista": vista, "cabezas": sorted(heads)}
+    return bool(rust_puente.llamar("motor", carga).get("mergeada"))
+
+
 def ya_mergeada(project: str, number: int, heads) -> str | None:
     """Oid del merge si la PR ya entró a main con un head conocido; si no, None.
 
@@ -49,7 +55,7 @@ def ya_mergeada(project: str, number: int, heads) -> str | None:
         return None
     try:
         vista = _vista_pr(project, number)
-        if vista.get("state") != "MERGED" or vista.get("headRefOid") not in heads:
+        if not _veredicto_mergeada(vista, heads):
             return None
         git(project, "fetch", "origin", refmain.NOMBRE)
         main = git(project, "rev-parse", refmain.REF)

@@ -16,6 +16,7 @@ pub mod instalacion;
 pub mod lanzables;
 pub mod ops;
 pub mod plazos;
+pub mod pr_vigia;
 pub mod proyeccion;
 pub mod puente;
 pub mod puente_ficha;

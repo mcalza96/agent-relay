@@ -1217,7 +1217,40 @@ def _motor(carga: dict) -> dict:
         return {"n": _contar_relay(carga)}
     if op == "adoptar.filtrar":
         return {"adoptadas": _adoptar_filtrar(carga)}
+    if op == "pr.mergeada":
+        return _pr_mergeada(carga)
+    if op == "pr.lista_mergeadas":
+        respuesta = carga.get("respuesta")
+        if not isinstance(respuesta, list) or any(not isinstance(p, dict) for p in respuesta):
+            raise RuntimeError("pr.lista_mergeadas: respuesta no es lista de objetos")
+        return {"prs": list(respuesta)}
     raise RuntimeError(f"motor: op desconocida ({op})")
+
+
+def _es_sha_binario(valor) -> bool:
+    """Sha como la valida el binario (`relay_core::ids::Sha`): 7..=64 hex."""
+    return (isinstance(valor, str) and 7 <= len(valor) <= 64
+            and all(c in "0123456789abcdefABCDEF" for c in valor))
+
+
+def _pr_mergeada(carga: dict) -> dict:
+    """Espejo de la op `pr.mergeada` (RUST-63): MERGED + head conocido + oid."""
+    vista = carga.get("vista")
+    cabezas = carga.get("cabezas")
+    if not isinstance(vista, dict) or not isinstance(cabezas, list):
+        return {"mergeada": False, "oid": None, "motivo": "vista ilegible"}
+    if vista.get("state") != "MERGED":
+        return {"mergeada": False, "oid": None, "motivo": "no mergeada"}
+    cabeza = vista.get("headRefOid")
+    if not _es_sha_binario(cabeza):
+        return {"mergeada": False, "oid": None, "motivo": "head ilegible"}
+    if cabeza not in {c for c in cabezas if isinstance(c, str)}:
+        return {"mergeada": False, "oid": None, "motivo": "head desconocido"}
+    fusion = vista.get("mergeCommit")
+    oid = fusion.get("oid") if isinstance(fusion, dict) else None
+    if not _es_sha_binario(oid):
+        return {"mergeada": False, "oid": None, "motivo": "sin oid de merge"}
+    return {"mergeada": True, "oid": oid, "motivo": ""}
 
 
 # RUST-51 (PUENTE-DOBLE-SUPERVISOR): projection of the supervisor/quota/adopt
