@@ -80,7 +80,7 @@ class BuzonRelaySesionTest(unittest.TestCase):
         rc, vistos, error = self._inbox_read({})
         self.assertEqual(rc, 1)
         self.assertEqual(vistos, [])
-        self.assertIn("sesión no registrada", error)
+        self.assertIn("no session detected", error)
 
 
 if __name__ == "__main__":
