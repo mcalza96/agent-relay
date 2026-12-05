@@ -66,7 +66,7 @@ class _WorkerLinea:
 
 
 class AfinidadTest(unittest.TestCase):
-    def test_misma_etiqueta_cae_en_un_solo_grupo_con_cuatro_workers(self):
+    def test_misma_etiqueta_queda_en_un_solo_trabajo_que_abre_la_cola(self):
         nucleo = _nucleo()
         unidades = [
             ({"modulo": "m_a", "afinidad": "arbol"}, 5.0),
@@ -74,13 +74,9 @@ class AfinidadTest(unittest.TestCase):
             ({"modulo": "m_c", "afinidad": "arbol"}, 4.0),
             ({"modulo": "m_d"}, 1.0),
         ]
-        grupos = nucleo._repartir_lpt(nucleo._juntar_afinidad(unidades), 4)
-        ## Los pesos solos separarían m_a (5 s) de m_c (4 s): afinidad los junta.
-        donde = lambda modulo: [i for i, g in enumerate(grupos)
-                                if any(modulo in str(c) for c in g)]
-        self.assertEqual(len(donde("m_a")), 1)
-        self.assertEqual(donde("m_a"), donde("m_c"))
-        self.assertNotEqual(donde("m_a"), donde("m_b"))
+        arbol = next(t for t, _ in nucleo._juntar_afinidad(unidades) if "trabajos" in t
+                     and t["afinidad"] == "arbol")  # m_a (5 s) y m_c (4 s) en un trabajo
+        self.assertEqual(sorted(p["modulo"] for p in arbol["trabajos"]), ["m_a", "m_c"])
 
     def test_los_consumidores_del_arbol_declaran_la_etiqueta(self):
         import importlib
@@ -113,6 +109,15 @@ class DivisionPorClaseTest(unittest.TestCase):
         self.assertEqual([p["clases"] for p in planes if p["modulo"] == "mA"],
                          [["A"], ["B"], ["C"]])
         self.assertEqual([p["clases"] for p in planes if p["modulo"] == "mB"], [None])
+
+
+class ColaComunTest(unittest.TestCase):
+    def test_cada_trabajo_se_toma_una_sola_vez_pesado_primero(self):
+        with tempfile.TemporaryDirectory(prefix="cola-toma-") as temporal:
+            for i in range(3):
+                Path(temporal, f"trabajo-{i:04d}.json").write_text(str(i), encoding="utf-8")
+            tomas = [_nucleo()._reclamar(temporal, w % 2) for w in range(4)]
+            self.assertEqual(tomas, [0, 1, 2, None])
 
 
 class LineaPorWorkerTest(unittest.TestCase):
