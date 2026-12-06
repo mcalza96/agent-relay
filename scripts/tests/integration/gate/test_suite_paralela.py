@@ -184,9 +184,11 @@ class SuiteParalelaEnGateTest(unittest.TestCase):
                 encoding="utf-8")
         return tests
 
-    def _correr(self, workers, junit, tests, *nombres):
+    def _correr(self, workers, junit, tests, *nombres, tope_test_s=None):
         pedidos = list(nombres) or ["discover", "-s", str(tests)]
         entorno = dict(os.environ, PYTHONPATH=str(tests)) if nombres else None
+        if tope_test_s:
+            entorno = dict(entorno or os.environ, RELAY_TOPE_TEST_S=tope_test_s)
         return subprocess.run(
             [sys.executable, str(ADAPTER), "correr", "--junit", str(junit),
              "--workers", str(workers), "--", *pedidos],
@@ -215,11 +217,7 @@ class SuiteParalelaEnGateTest(unittest.TestCase):
                 "        self.assertTrue(True)\n",
                 encoding="utf-8")
             junit = Path(temporal) / "junit.xml"
-            corrida = subprocess.run(
-                [sys.executable, str(ADAPTER), "correr", "--junit", str(junit),
-                 "--workers", "2", "--", "discover", "-s", str(tests)],
-                cwd=str(RAIZ), capture_output=True, text=True, timeout=120,
-                env=dict(os.environ, RELAY_TOPE_TEST_S="3"))
+            corrida = self._correr(2, junit, tests, tope_test_s="3")
             salida = corrida.stdout + corrida.stderr
             self.assertNotEqual(corrida.returncode, 0, salida)
             self.assertIn("test_cuelga", salida)

@@ -69,7 +69,7 @@ def _clase_resultado():
             faulthandler.dump_traceback_later(TOPE_TEST_S, exit=True, file=sys.__stderr__)
             self._inicio[test] = time.monotonic()
 
-        def stopTest(self, test):
+        def _parar(self, test):
             faulthandler.cancel_dump_traceback_later()
             super().stopTest(test)
 
@@ -127,7 +127,7 @@ def _clase_resultado():
             raiz.extend(self.casos)
             ET.ElementTree(raiz).write(ruta, encoding="utf-8", xml_declaration=True)
 
-        startTest = _comenzar
+        startTest, stopTest = _comenzar, _parar
         addSuccess = _ok
         addFailure = _fallo
         addError = _error
