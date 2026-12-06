@@ -21,7 +21,6 @@ import sweep.sweep as barrido  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
 from gate import gate_status  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
-from sweep import machine_sweep  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
 from core import projects  # noqa: E402
@@ -123,7 +122,7 @@ class InstalacionEnProduccionTest(ReposoBase):
     def test_barrido_instala_la_fuente_al_arrancar(self):
         """R3 punto 1: el barrido instala el adaptador al arrancar."""
         with patch.object(reposo_macos, "instalar") as instalar, \
-                patch.object(machine_sweep, "barrer_maquina", return_value=[]), \
+                patch.object(barrido, "barrer", return_value=[]), \
                 contextlib.redirect_stdout(io.StringIO()):
             codigo = barrido.main([str(self.gestion)])
         self.assertEqual(codigo, 0)

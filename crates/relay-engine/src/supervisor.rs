@@ -170,6 +170,8 @@ pub fn ops(op: &str, payload: &Value) -> Result<Value, String> {
         "worktree.gitdir_de" => Ok(crate::ops::gitdir_de_op(payload)),
         "worktree.validar" => Ok(crate::ops::validar_op(payload)),
         "worktree.barrido" => Ok(crate::ops::barrido_op(payload)),
+        "worktree.clasificar" => Ok(crate::ops_worktree::worktree_clasificar_op(payload)),
+        "worktree.retiro" => Ok(crate::ops_worktree::worktree_retiro_op(payload)),
         "cupo.puede_lanzar" => crate::cupo::op_puede_lanzar(payload),
         "adoptar.filtrar" => crate::adoptar::op_filtrar(payload),
         "reaccion.resume" => crate::reacciones::op_resume(payload),

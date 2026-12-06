@@ -16,6 +16,17 @@ use crate::Error;
 pub trait Git {
     /// Run `git -C <repo> <args>`; stdout stripped on rc 0.
     fn correr(&self, repo: &Path, args: &[&str]) -> Result<String, Error>;
+
+    /// Run with extra environment (`GIT_INDEX_FILE` for conserve).
+    /// Defaults to plain `correr`: doubles that never set env keep working.
+    fn correr_con_env(
+        &self,
+        repo: &Path,
+        args: &[&str],
+        _env: &[(&str, &str)],
+    ) -> Result<String, Error> {
+        self.correr(repo, args)
+    }
 }
 
 /// The real CLI.
@@ -23,10 +34,20 @@ pub struct GitCli;
 
 impl Git for GitCli {
     fn correr(&self, repo: &Path, args: &[&str]) -> Result<String, Error> {
+        self.correr_con_env(repo, args, &[])
+    }
+
+    fn correr_con_env(
+        &self,
+        repo: &Path,
+        args: &[&str],
+        env: &[(&str, &str)],
+    ) -> Result<String, Error> {
         let salida = Command::new("git")
             .arg("-C")
             .arg(repo)
             .args(args)
+            .envs(env.iter().copied())
             .output()
             .map_err(|e| Error::Git {
                 args: args.join(" "),
@@ -64,6 +85,15 @@ impl FalsoGit {
 
 impl Git for FalsoGit {
     fn correr(&self, _repo: &Path, args: &[&str]) -> Result<String, Error> {
+        self.correr_con_env(_repo, args, &[])
+    }
+
+    fn correr_con_env(
+        &self,
+        _repo: &Path,
+        args: &[&str],
+        _env: &[(&str, &str)],
+    ) -> Result<String, Error> {
         let clave = args.join(" ");
         match self.respuestas.get(&clave) {
             Some(Ok(salida)) => Ok(salida.clone()),
