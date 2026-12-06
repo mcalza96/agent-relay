@@ -166,6 +166,28 @@ fn puente(args: &[String]) -> i32 {
             return 1;
         }
     };
+    if payload
+        .get("op")
+        .and_then(Value::as_str)
+        .is_some_and(|op| op.starts_with("skill."))
+    {
+        return match relay_dist::skill::atender(&payload) {
+            Ok(respuesta) => match serde_json::to_string(&respuesta) {
+                Ok(texto) => {
+                    println!("{texto}");
+                    0
+                }
+                Err(e) => {
+                    eprintln!("relay motor: no serializa ({e})");
+                    1
+                }
+            },
+            Err(e) => {
+                eprintln!("relay motor: {e}");
+                1
+            }
+        };
+    }
     match relay_engine::puente::atender(&payload) {
         Ok(respuesta) => match serde_json::to_string(&respuesta) {
             Ok(texto) => {

@@ -703,8 +703,9 @@ dependencies = [
 name = "relay-dist"
 version = "0.1.0"
 dependencies = [
- "relay-config",
- "relay-core",
+ "serde_json",
+ "tempfile",
+ "thiserror",
 ]
 
 [[package]]

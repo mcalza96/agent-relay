@@ -180,8 +180,12 @@ def _validar_blobs(project: str, base: str, entradas: dict) -> None:
     """Cada entrada se lee por la costura `_blob`, que agrupa el lote en su interior."""
     from worktree import delivery as entrega
     from core import installation
-    for relative, expected in entradas.items():
-        if not installation.entrada_vigente(relative, entrega._blob(project, base, relative), expected):
+    pares = list(entradas.items())
+    vigentes = installation.entradas_vigentes(
+        [(relative, entrega._blob(project, base, relative), expected)
+         for relative, expected in pares])
+    for (relative, _expected), vigente in zip(pares, vigentes):
+        if not vigente:
             raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}")
 
 

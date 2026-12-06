@@ -228,9 +228,9 @@ POR_DEFECTO: dict[str, float] = _Umbrales({
     # TOPES-POR-COHESION: tope de líneas de frontera.txt. Lo lee gate.boundary
     # desde [topes]; sin declararlo aquí, _validar rechazaba el bloque entero.
     "frontera_lineas": 0,
-    # CAZA-BUGS-MUSE: sesiones efimeras de caza por dia calendario y tope de
-    # filas del delta que entra al prompt. Viven aqui, no como literales en
-    # `sweep/bug_hunt.py`; [topes] de proyecto.toml los ajusta como los demas.
+    # CAZA-BUGS-MUSE: ephemeral daily-hunt sessions and the cap of delta rows
+    # entering the prompt. They live here, not as literals in the hunt job
+    # (Rust `relay_engine::caza`); [topes] in proyecto.toml adjusts them.
     "caza_max_dia": 1,
     "delta_max_filas": 200,
     # POLITICA-TESTS §3: criterios del JUnit como datos (v1 solo avisa, sin
