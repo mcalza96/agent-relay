@@ -807,8 +807,10 @@ dependencies = [
  "relay-log",
  "relay-notify",
  "relay-rules",
+ "rusqlite",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror",
 ]
 

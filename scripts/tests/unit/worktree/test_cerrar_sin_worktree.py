@@ -1,6 +1,9 @@
-"""Candados CERRAR-SIN-WORKTREE como unitarios puros (protocolo del dueño):
-sin git, node ni CLI reales; todo proceso es un doble. Sin marca de
-integración para que corran en el gate rápido; presupuesto 0,5 s por test.
+"""Candados CERRAR-SIN-WORKTREE (protocolo del dueño: git y procesos doblados,
+salvo el binario `relay`, que decide el veredicto y el sello).
+
+`@integracion` (RUST-64): el `cerrado-por` sale de `relay request close`; la
+cobertura pura de la decisión vive en `crates/relay-request/src/` (`close`,
+`retiro`, `mod pruebas`).
 
 Cubre `dw.cierre.close`: retira la entrega cuando el commit entregado es
 ancestro de origin/main aunque falte el worktree, la rama local, los sellos
@@ -19,8 +22,12 @@ from unittest.mock import patch
 
 from worktree import close as dw_cierre; from worktree import lines as dw_lineas; from worktree import state as dw_nucleo
 import messaging.mailbox as inbox
+from integracion import integracion  # noqa: E402 -- RUST-64: el sello sale del binario
+from worktree_fixture import lento  # noqa: E402 -- RUST-64: el sello sale del binario
 
 
+@lento('el sello cerrado-por sale del binario relay de verdad sobre git real')
+@integracion
 class CerrarSinWorktreeUnitTest(unittest.TestCase):
     TIP = "a" * 40
     MAIN = "b" * 40

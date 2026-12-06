@@ -8,7 +8,6 @@ en `test_motor_registrar.py`) y se cuenta `gate_cola.encolar`.
 import contextlib
 import json
 import os
-import re
 import sys
 import tempfile
 import types
@@ -23,6 +22,8 @@ import messaging.mailbox as inbox  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 import board.status as status  # noqa: E402
 from worktree import state as nucleo; from worktree import register as registro  # noqa: E402
+from integracion import integracion  # noqa: E402 -- RUST-64: declara_parte sale del binario
+from worktree_fixture import lento  # noqa: E402 -- RUST-64: declara_parte sale del binario
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 TICKET = "MOTOR-X"
@@ -47,6 +48,8 @@ class R:
         self.returncode, self.stdout = returncode, stdout
 
 
+@lento('declara_parte sale del binario relay de verdad')
+@integracion  # RUST-64: `declara_parte` no tiene doble unitario (D-329)
 class DeclaraParteTest(unittest.TestCase):
     """La función pura y el parseo único, sin montaje."""
 
@@ -65,24 +68,22 @@ class DeclaraParteTest(unittest.TestCase):
         self.assertNotIn(r"\(", fuente)
 
         sha = "1" * 40
-        pr = {"number": PR, "title": "MOTOR-X: avanza (parte 1/2)",
-              "mergeCommit": {"oid": sha}}
-        ambito = types.SimpleNamespace(
-            cierres_pr={os.path.realpath("/tmp/gestion"): [pr]},
-            cierres_partes={(os.path.realpath("/tmp/gestion"), TICKET): []})
 
-        def mirar(parte_re):
+        def mirar(titulo):
+            pr2 = {"number": PR, "title": titulo, "mergeCommit": {"oid": sha}}
+            ambito2 = types.SimpleNamespace(
+                cierres_pr={os.path.realpath("/tmp/gestion"): [pr2]},
+                cierres_partes={(os.path.realpath("/tmp/gestion"), TICKET): []})
             with patch.object(cierre_pr.cierra_trailer, "repo_de", return_value="owner/app"), \
-                 patch.object(cierre_pr, "PARTE_RE", parte_re), \
                  patch.object(status, "_sha_en_main", return_value=True):
-                return (cierre_pr.ganador(TICKET, "/tmp/gestion", ambito=ambito,
-                                          consultar=lambda repo, limite: [pr]),
-                        cierre_pr.declara_parte(pr["title"], TICKET))
+                return (cierre_pr.ganador(TICKET, "/tmp/gestion", ambito=ambito2,
+                                          consultar=lambda repo, limite: [pr2]),
+                        cierre_pr.declara_parte(titulo, TICKET))
 
-        antes = mirar(cierre_pr.PARTE_RE)
+        antes = mirar("MOTOR-X: avanza (parte 1/2)")
         self.assertIsNone(antes[0])
         self.assertEqual(antes[1], "parte 1/2")
-        despues = mirar(re.compile(r"\(\s*parte\s+2\s*/\s*2\s*\)", re.IGNORECASE))
+        despues = mirar("MOTOR-X: puente")
         self.assertEqual(despues[0]["number"], PR)
         self.assertIsNone(despues[1])
 
@@ -132,6 +133,8 @@ class IdentidadTest(unittest.TestCase):
                 self.assertEqual(str(ctx.exception), "PR sin título verificable")
 
 
+@lento('declara_parte sale del binario relay de verdad')
+@integracion  # RUST-64: `register_pr` alcanza `declara_parte` sin doble unitario (D-329)
 class RegistroExigePartesTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

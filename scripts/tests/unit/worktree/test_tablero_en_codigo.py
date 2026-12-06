@@ -27,6 +27,8 @@ from worktree import close as dw_cierre  # noqa: E402
 from worktree import delivery as dw_entrega  # noqa: E402
 from gate import runner as dw_gate  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
+from integracion import integracion  # noqa: E402 -- RUST-64: el ticket sale del binario
+from worktree_fixture import lento  # noqa: E402 -- RUST-64: el ticket sale del binario
 from worktree import register as dw_registro  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
 
@@ -378,6 +380,8 @@ class RegistrarPrMixin:
 class RegistrarPrReportedTest(RegistrarPrMixin, unittest.TestCase):
     """Candado M-1595: in progress → registrar-pr → reported, y mergear → closed."""
 
+    @lento('estado_derivado pide el ticket al binario relay de verdad sobre git real')
+    @integracion  # RUST-64: `estado_derivado` pide el ticket al binario
     def test_in_progress_registrar_mergear_closed(self):
         self.tablero("in progress 2026-11-20")
         vigente = self.registrar()

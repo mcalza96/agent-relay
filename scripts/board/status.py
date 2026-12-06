@@ -880,6 +880,21 @@ _HIJO_DERIVAR = (
 
 def _derivar_en(codigo: str, gr: str, root: str, tickets: list[str]) -> dict[str, str]:
     """Deriva los estados con el código materializado en `codigo`."""
+    from core import rust_puente as _puente
+    from pathlib import Path as _Path
+    binario = _puente._binario()
+    if binario is not None:
+        # El hijo deriva contra `relay rules` (`ticket_de_pedido`): la copia
+        # no trae `target/`, así que se enlaza el binario del propio árbol
+        # donde el hijo lo busca (raíz del materializado, padre de `codigo`)
+        # para que use su misma compilación (RUST-64).
+        destino = _Path(codigo).parent / "target" / "debug" / "relay"
+        if not destino.is_file():
+            destino.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                destino.symlink_to(binario)
+            except OSError:
+                pass
     env = os.environ.copy()
     env["PYTHONPATH"] = codigo + os.pathsep + env.get("PYTHONPATH", "")
     env["SCRUM_GESTION"] = gr

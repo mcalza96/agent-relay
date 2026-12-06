@@ -22,6 +22,7 @@ pub mod scopes;
 pub mod stmts;
 pub mod ticket;
 pub mod token;
+pub mod trailer;
 
 use serde::{Deserialize, Serialize};
 

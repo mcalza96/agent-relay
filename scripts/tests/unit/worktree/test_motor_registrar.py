@@ -18,6 +18,8 @@ import worktree.engine as motor  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 from worktree import open_pr as abrir_pr; from worktree import state as nucleo; from worktree import register as registro  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402 -- RUST-64: declara_parte sale del binario
+from worktree_fixture import lento  # noqa: E402 -- RUST-64: declara_parte sale del binario
 
 # Candado global: test_un_solo_creador_de_pr recorre scripts/; el gate incremental lo corre siempre.
 CANDADO_GLOBAL = True
@@ -212,6 +214,8 @@ class MotorRegistrarTest(unittest.TestCase):
                          {"regla": "registrar", "motivo": "gh: red caída", "commit": SHA})
         self.assertEqual(len(self._encargos()), 1)
 
+    @lento('declara_parte sale del binario relay de verdad')
+    @integracion  # RUST-64: `register_pr` alcanza `trailer.declara_parte` sin doble unitario (D-329)
     def test_gate_de_entrega_se_reutiliza(self):
         self._recibo(linea_integrada=HEAD)
         (self.gestion / ".sesiones" / "gates.jsonl").write_text(json.dumps({

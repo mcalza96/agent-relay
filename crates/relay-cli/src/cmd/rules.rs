@@ -7,7 +7,7 @@
 #![forbid(unsafe_code)]
 
 use relay_git::GitCli;
-use relay_rules::{deuda, diff, files, locks, presign, red, ticket};
+use relay_rules::{deuda, diff, files, locks, presign, red, ticket, trailer};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -164,6 +164,62 @@ pub fn ejecutar(args: &[String]) -> i32 {
         "diff.parsear" => {
             let diff = payload.get("diff").and_then(Value::as_str).unwrap_or("");
             responder(json!({"archivos": diff::parse_diff(diff)}))
+        }
+        "trailer.cierres" => {
+            let log = payload.get("log").and_then(Value::as_str).unwrap_or("");
+            let tickets: Vec<String> = trailer::tickets_con_cierra(log).into_iter().collect();
+            responder(json!({"tickets": tickets}))
+        }
+        "trailer.ticket_de_pedido" => {
+            let id = payload.get("id").and_then(Value::as_str).unwrap_or("");
+            responder(json!({"ticket": trailer::ticket_de_pedido(id)}))
+        }
+        "trailer.pm_de_pedido" => {
+            let id = payload.get("id").and_then(Value::as_str).unwrap_or("");
+            responder(json!({"pm": trailer::pm_de_pedido(id)}))
+        }
+        "trailer.declara_parte" => {
+            let titulo = payload.get("titulo").and_then(Value::as_str).unwrap_or("");
+            let ticket = payload.get("ticket").and_then(Value::as_str).unwrap_or("");
+            responder(json!({"parte": trailer::declara_parte(titulo, ticket)}))
+        }
+        "trailer.cierra_titulo" => {
+            let titulo = payload.get("titulo").and_then(Value::as_str).unwrap_or("");
+            let declaradas = payload
+                .get("declaradas")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            responder(json!({"cierra": trailer::cierra_titulo(titulo, declaradas as usize)}))
+        }
+        "trailer.ganadora" => {
+            let ticket = payload.get("ticket").and_then(Value::as_str).unwrap_or("");
+            let declaradas = payload
+                .get("declaradas")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let candidatas: Vec<trailer::Candidata> = payload
+                .get("candidatas")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .map(|c| trailer::Candidata {
+                            titulo: c
+                                .get("titulo")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string(),
+                            sha: c.get("sha").and_then(Value::as_str).map(str::to_string),
+                            en_main: c.get("en_main").and_then(Value::as_bool).unwrap_or(false),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let indice = trailer::ganadora(&candidatas, ticket, declaradas as usize);
+            responder(json!({"indice": indice}))
+        }
+        "trailer.motivo_cierre" => {
+            let numero = payload.get("numero").and_then(Value::as_u64);
+            responder(json!({"motivo": trailer::motivo_cierre(numero)}))
         }
         _ => fallar(format!("op desconocida: {op}")),
     }

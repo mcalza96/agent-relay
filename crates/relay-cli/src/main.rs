@@ -273,6 +273,10 @@ fn main() {
             if args.first().is_some_and(|a| a == "register-pr") {
                 std::process::exit(request_register::ejecutar(&args[1..]));
             }
+            // RUST-64: `request close` is native bridge mode (same signature).
+            if args.first().is_some_and(|a| a == "close") {
+                std::process::exit(request::close(&args[1..]));
+            }
             // RUST-22: `--payload-json` enables bridge mode (same signature).
             // RUST-25B: `show` reads through the same bridge (`request show`).
             if args.iter().any(|a| a == "--payload-json") {
@@ -285,8 +289,9 @@ fn main() {
                 Some("transition") => std::process::exit(request::transition(&args[1..])),
                 Some("register-pr") => std::process::exit(request_register::ejecutar(&args[1..])),
                 Some("show") => std::process::exit(request::show(&args[1..])),
+                Some("close") => std::process::exit(request::close(&args[1..])),
                 _ => {
-                    eprintln!("usage: relay request <transition|register-pr|show> ...");
+                    eprintln!("usage: relay request <transition|register-pr|show|close> ...");
                     std::process::exit(2);
                 }
             }

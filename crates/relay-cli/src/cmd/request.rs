@@ -348,6 +348,152 @@ pub fn transition(args: &[String]) -> i32 {
     }
 }
 
+/// `relay request close --payload-json ...`: bridge mode (RUST-64).
+///
+/// Pure close decisions and the branch-guard verdicts over caller-gathered
+/// facts. Business rejections come back as data (`rechazo` / `ok: false`),
+/// so the Python bridge raises the exact Spanish recipe; process failure
+/// (exit 1) is only for a malformed payload. Effects (`retirar`, the event)
+/// stay behind their seams until RUST-65/68.
+pub fn close(args: &[String]) -> i32 {
+    let Some(indice) = args.iter().position(|a| a == "--payload-json") else {
+        eprintln!("uso: relay request close --payload-json {{\"op\":OP, ...}}");
+        return 2;
+    };
+    let Some(crudo) = args.get(indice + 1) else {
+        eprintln!("uso: relay request close --payload-json {{\"op\":OP, ...}}");
+        return 2;
+    };
+    let payload: serde_json::Value = match serde_json::from_str(crudo) {
+        Ok(valor) => valor,
+        Err(e) => {
+            eprintln!("relay request close: --payload-json no es JSON ({e})");
+            return 1;
+        }
+    };
+    let op = payload.get("op").and_then(|v| v.as_str()).unwrap_or("");
+    match op {
+        "close.decidir_legado" => {
+            let estado = payload.get("estado").and_then(|v| v.as_str()).unwrap_or("");
+            let integrado = payload
+                .get("integrado_en_main")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            match relay_request::close::decidir_legado(estado, integrado) {
+                Ok(relay_request::close::Accion::Nada) => {
+                    responder_json(serde_json::json!({"accion": "nada"}))
+                }
+                Ok(relay_request::close::Accion::Cerrar) => {
+                    responder_json(serde_json::json!({"accion": "cerrar"}))
+                }
+                Err(e) => responder_json(
+                    serde_json::json!({"accion": "rechazo", "motivo": e.to_string()}),
+                ),
+            }
+        }
+        "close.verificar_cierre" => {
+            let verificado = payload.get("verificado").and_then(|v| v.as_str());
+            let sha = payload.get("sha").and_then(|v| v.as_str()).unwrap_or("");
+            let en_main = payload
+                .get("en_main")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            match relay_request::close::verificar_cierre(verificado, sha, en_main) {
+                Ok(()) => responder_json(serde_json::json!({"ok": true})),
+                Err(e) => {
+                    responder_json(serde_json::json!({"ok": false, "mensaje": e.to_string()}))
+                }
+            }
+        }
+        "close.sello" => {
+            let cuadro = relay_request::close::Cuadro {
+                tip_en_main: payload
+                    .get("tip_en_main")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
+                existe_dir: payload
+                    .get("existe_dir")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
+                cabeza_es_tip: payload
+                    .get("cabeza_es_tip")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
+                tiene_preview: payload
+                    .get("tiene_preview")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
+                tiene_pr: payload
+                    .get("tiene_pr")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
+                sha: payload
+                    .get("sha")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+            };
+            responder_json(
+                serde_json::json!({"sello": relay_request::close::sello_cierre(&cuadro)}),
+            )
+        }
+        "close.guardia_rama" => {
+            let porcelana = payload
+                .get("porcelana")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let ref_ = payload.get("ref").and_then(|v| v.as_str()).unwrap_or("");
+            let excluir = payload.get("excluir").and_then(|v| v.as_str());
+            responder_json(serde_json::json!({
+                "ajeno": relay_request::retiro::guardia_porcelana(porcelana, ref_, excluir)
+            }))
+        }
+        "close.motivo_pedido_vivo" => {
+            let ref_ = payload.get("ref").and_then(|v| v.as_str()).unwrap_or("");
+            let retira = payload.get("retira").and_then(|v| v.as_str()).unwrap_or("");
+            let vivos: Vec<relay_request::retiro::PedidoVivo> = payload
+                .get("vivos")
+                .and_then(|v| v.as_array())
+                .map(|a| {
+                    a.iter()
+                        .map(|c| relay_request::retiro::PedidoVivo {
+                            pid: c
+                                .get("pid")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            branch: c.get("branch").and_then(|v| v.as_str()).map(str::to_string),
+                            rama_pr: c
+                                .get("rama_pr")
+                                .and_then(|v| v.as_str())
+                                .map(str::to_string),
+                            pr: c.get("pr").and_then(|v| v.as_u64()),
+                            rama_de_pr: c
+                                .get("rama_de_pr")
+                                .and_then(|v| v.as_str())
+                                .map(str::to_string),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            responder_json(serde_json::json!({
+                "motivo": relay_request::retiro::motivo_pedido_vivo(ref_, retira, &vivos)
+            }))
+        }
+        _ => {
+            eprintln!("relay request close: op desconocida: {op}");
+            1
+        }
+    }
+}
+
+fn responder_json(valor: serde_json::Value) -> i32 {
+    println!(
+        "{}",
+        serde_json::to_string(&valor).unwrap_or_else(|_| "{}".to_string())
+    );
+    0
+}
 /// `relay request show --id ID [--json] [--inbox DIR]`: prints the projection.
 pub fn show(args: &[String]) -> i32 {
     let Some(raw_id) = take("--id", args) else {

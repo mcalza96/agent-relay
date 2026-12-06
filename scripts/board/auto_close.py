@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Parser puro de filas de STATUS: ya no cierra ni abre archivos (STATUS-UN-RECORRIDO).
 
-`status.py` es el único que recorre `epic-*/STATUS*.md` y decide estados. Aquí
-solo quedan las piezas sin IO que reutilizan los llamadores históricos.
+`ticket_de_pedido`, `pm_de_pedido`, `TICKET_RE`, `CELDA` y `_celdas` siguen
+aquí: `status.py` y `audit.py` los llaman por fila en cada pasada, y un
+proceso `relay` por fila es el costo que EN-MAIN-UNA-LECTURA prohíbe
+(RUST-70-STATUS los porta con el resto del tablero).
 """
 import re
 
