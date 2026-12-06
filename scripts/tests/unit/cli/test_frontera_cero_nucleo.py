@@ -19,7 +19,6 @@ import harness as puerto  # noqa: E402
 import launcher.launch as lanzar  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 import core.projects as proyectos  # noqa: E402
-from worktree import close as cierre_mod  # noqa: E402
 from worktree import state as nucleo_dw  # noqa: E402
 
 NOMBRE_INVENTADO = "harness-imaginario-del-candado"
@@ -67,10 +66,6 @@ class FronteraCeroNucleoTest(unittest.TestCase):
                 self.assertTrue(llamada.called)
             self.assertEqual(close.call_args.args[3], "")
             self.assertEqual(descartar.call_args.args[3], "")
-            with mock.patch.object(cierre_mod, "close", return_value={}) as cerrar:
-                self.assertEqual(pr_watch._cerrar_por_chokepoint(
-                    Path("/buzon"), {"id": "X"}, {"number": 1}, SHA)[0], True)
-            self.assertEqual(cerrar.call_args.args[3], "")
         for modulo in FUENTES:
             self.assertNotIn("OPENCODE_DB", Path(modulo.__file__).read_text(encoding="utf-8"))
 

@@ -26,7 +26,7 @@ class Movidos(unittest.TestCase):
             "test_linea_quieta_dev_vivo", "test_linea_solo_codigo", "test_merge_al_registrar", "test_merge_auto",
             "test_merge_auto_robusto", "test_merge_firma_heredada", "test_merge_fusion", "test_merge_rapido",
             "test_merge_rechazo_linea", "test_merge_sin_regate_selectivo", "test_motor_avanzar", "test_motor_encender",
-            "test_motor_idle_por_recibo", "test_motor_reconciliar", "test_motor_registrar", "test_po_tecnico",
+            "test_motor_idle_por_recibo", "test_motor_registrar", "test_po_tecnico",
             "test_pr_atrasada_aviso", "test_pr_atrasada_sin_rebote", "test_pr_watch", "test_predecesor_en_linea",
             "test_preview_login_y_cierre", "test_preview_process", "test_quietud_con_gates", "test_recibo_verified_mergeado",
             "test_recibos_una_pasada", "test_recibos_vigentes", "test_regate_arbol_fusionado", "test_registro_merge_base",

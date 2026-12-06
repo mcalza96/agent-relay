@@ -305,6 +305,7 @@ impl Home {
                 ],
                 timeout_secs: LEGACY_TIMEOUT_SECS,
             }),
+            reconciliar: None,
         })
     }
 

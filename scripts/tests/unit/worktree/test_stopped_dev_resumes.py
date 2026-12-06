@@ -58,7 +58,6 @@ class StoppedDevResumesTest(unittest.TestCase):
         patch.object(nucleo, "_entry", lambda root, rid: dict(self.entry)).start()
         patch.object(motor, "despertar").start()
         patch.object(motor, "encendido", return_value=True).start()
-        patch("worktree.engine_reconcile.aplica", return_value=False).start()
         patch("worktree.engine_integrate.aplica", return_value=False).start()
         patch("worktree.engine_register.aplica", return_value=False).start()
         patch("inbox._filas_status",
@@ -228,11 +227,11 @@ class StoppedDevResumesTest(unittest.TestCase):
             self.assertNotIn("espera", self._leer())
         self.assertEqual(self.enviados, [])
 
-    def test_rule_is_registered_after_reconcile(self):
+    def test_rule_is_registered_after_register(self):
         nombres = [regla.__name__ for regla in motor.reglas()]
         self.assertIn("dw.motor_resume", nombres)
         self.assertGreater(nombres.index("dw.motor_resume"),
-                           nombres.index("dw.motor_reconciliar"))
+                           nombres.index("dw.motor_registrar"))
 
 
 if __name__ == "__main__":

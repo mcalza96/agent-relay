@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
-from urllib.parse import quote, urlsplit
+from urllib.parse import urlsplit
 
 import core.config as gestion
 import core.roles as roles
@@ -287,117 +287,6 @@ def _aviso_pr_ya_emitido(root: Path, token: str) -> bool:
         token in message.text
         for buzon in inbox.mailboxes(str(root))
         for message in inbox.messages(str(root), buzon))
-
-
-def _pulls_de_entrega(repo: str, name: str, delivery: dict) -> list[dict]:
-    """PR registrado (o rama de la entrega histórica), validado; UNA consulta."""
-    number = delivery.get('pr')
-    branch = delivery.get('branch')
-    # Se valida contra la rama registrada en el recibo, no contra el prefijo:
-    # valen tanto las ramas nuevas (dev/<pedido>) como las anteriores al
-    # 2026-11-11; ambas se resuelven igual.
-    if not isinstance(branch, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._/-]*', branch):
-        raise ValueError('entrega sin rama administrada')
-    if number is not None:
-        if not isinstance(number, int) or isinstance(number, bool) or number < 1:
-            raise ValueError('número de PR inválido en entrega')
-        candidates = [json.loads(_gh(repo, 'api', f'repos/{name}/pulls/{number}'))]
-    else:
-        head = quote(f"{name.split('/')[0]}:{branch}", safe='')
-        pages = json.loads(_gh(repo, 'api', '--paginate', '--slurp',
-                              f'repos/{name}/pulls?state=closed&head={head}&base=main&per_page=100'))
-        if not isinstance(pages, list) or any(not isinstance(page, list) for page in pages):
-            raise ValueError('respuesta de cierres paginada inválida')
-        candidates = [pr for page in pages for pr in page]
-    validados = []
-    for pr in candidates:
-        if not isinstance(pr, dict):
-            raise ValueError('cierre sin objeto PR')
-        base, head = pr.get('base') or {}, pr.get('head') or {}
-        num = pr.get('number')
-        if (not isinstance(num, int) or isinstance(num, bool) or num < 1
-                or (number is not None and num != number)
-                or base.get('ref') != refmain.NOMBRE or (base.get('repo') or {}).get('full_name') != name
-                or head.get('ref') != delivery.get('pr_branch', branch)):
-            raise ValueError('PR de cierre no corresponde a la entrega/repositorio')
-        url = urlsplit(pr.get('html_url') or '')
-        if url.scheme != 'https' or not url.netloc or url.path.rstrip('/') != f'/{name}/pull/{num}':
-            raise ValueError('URL inválida del PR de cierre')
-        validados.append(pr)
-    if len(validados) > 1:
-        raise ValueError('más de un PR de cierre para la misma entrega; requiere revisión')
-    return validados
-
-
-def _cerrar_por_chokepoint(root: Path, data: dict, pr: dict, sha: str) -> tuple[bool, str]:
-    """Delega en dw.cierre.close: retira worktree/rama y persiste el estado."""
-    from worktree import close as cierre
-    request = data['id']
-    try:
-        cierre.close(str(root), request, sha, "", synchronize=True)
-        return True, f"MERGED #{pr['number']} → cerrado por cierre.close {request}"
-    except (ValueError, OSError, KeyError, TypeError, AttributeError, ImportError) as exc:
-        return False, f"MERGED #{pr['number']} → cierre.close falló ({exc}); se conserva el aviso"
-
-
-def _relevo_abierto(repo: str, name: str, pr: dict) -> dict | None:
-    """Otra PR abierta con el MISMO head que `pr` (relevo), o None.
-
-    El PM abre el relevo para re-registrar un head ya revisado tras cerrar la
-    PR anterior. Un fallo de consulta no inventa relevo: se conserva la
-    conducta de descartar y la pasada siguiente lo retoma.
-    """
-    head = (pr.get('head') or {}).get('sha')
-    if (not isinstance(head, str) or not SHA.fullmatch(head)
-            or not isinstance(name, str) or not name
-            or not isinstance(repo, str) or not repo):
-        return None
-    try:
-        _name, abiertas = _pulls(repo, name)
-    except (OSError, ValueError, TypeError, AttributeError, KeyError):
-        return None
-    for otra in abiertas:
-        if (otra.get('number') != pr.get('number')
-                and (otra.get('head') or {}).get('sha') == head):
-            return otra
-    return None
-
-
-def _descartar_por_chokepoint(root: Path, data: dict, pr: dict) -> tuple[bool, str]:
-    """Delega en dw.cierre.descartar: mismo retiro y mismo motivo del cauce.
-
-    RELEVO-PR-SIN-DESCARTE: si otra PR abierta comparte el head de esta PR
-    cerrada sin merge, no se descarta: el pedido sigue `delivered`, su recibo
-    apunta al relevo y el worktree no se retira.
-    """
-    from worktree import close as cierre
-    relevo = _relevo_abierto(data.get("project", ""), data.get("pr_repo", ""), pr)
-    if relevo is not None:
-        from messaging.store import proyectar_recibo
-        proyectar_recibo(str(root), data['id'], pr=relevo['number'],
-                     pr_reemplazado=pr['number'])
-        return True, (f"CLOSED #{pr['number']} sin merge → relevo #{relevo['number']} "
-                      f"abierto con el mismo head; pedido sigue delivered")
-    motivo = f'PR #{pr["number"]} cerrada sin merge'
-    request = data['id']
-    try:
-        cierre.descartar(str(root), request, motivo, "")
-        return True, f"CLOSED #{pr['number']} sin merge → descartado por descartar {request}"
-    except (ValueError, OSError, KeyError, TypeError, AttributeError, ImportError) as exc:
-        return False, f"CLOSED #{pr['number']} sin merge → descartar falló ({exc}); se conserva"
-
-
-def _reciente(merged_at, gracia_min: float | None = None) -> bool:
-    """Un merge de hace menos de la gracia (umbrales.gracia_cierre_min) no es un cierre pendiente: `mergear` (o el PO
-    a mano) lo está cerrando. Del 9 al 13 nov fueron 61 recordatorios al mismo PO que mergeaba."""
-    if gracia_min is None:
-        gracia_min = umbrales.POR_DEFECTO["gracia_cierre_min"]
-    from datetime import datetime, timezone
-    try:
-        cuando = datetime.fromisoformat(str(merged_at).replace('Z', '+00:00'))
-    except ValueError:
-        return False
-    return (datetime.now(timezone.utc) - cuando).total_seconds() < gracia_min * umbrales.SEG_POR_MIN
 
 
 def _minutos_iso(texto: str, today: datetime.datetime) -> float | None:

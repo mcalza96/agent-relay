@@ -1,0 +1,409 @@
+//! RUST-65 B: the motor closes every open receipt that already reached main.
+//!
+//! Port of the deleted `worktree/engine_reconcile.py`. It is the only path
+//! that closes a request merged outside `mergear` (a web `/merge`, an away
+//! merge): `mergear` closes its own. Each tick reads the open receipts of a
+//! gestion and decides, per receipt, one effect:
+//!
+//! - its PR was closed without merge: discard it, or repoint the receipt to
+//!   an open PR with the same head (the relay);
+//! - its PR head, line integration or delivered commit is an ancestor of
+//!   `origin/main` and no recent merge is being closed by `mergear`: close
+//!   the request, or the whole line from the receipt that carries the
+//!   line's `pr_head`.
+//!
+//! The decision is pure over a [`Vista`]; the effects run through an
+//! [`Ejecutor`]. Production closes and discards with the same CLI a PO
+//! would use (`relay dev_worktree cerrar|descartar`), so no close logic is
+//! duplicated here, and the relay projection goes through `relay-log`.
+#![forbid(unsafe_code)]
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use relay_core::GitHub;
+use relay_git::{Git, GitCli};
+use serde_json::{json, Value};
+
+use crate::legacy_pass::ChildRunner;
+
+/// The only main ref that is read (the background fetch keeps it fresh).
+pub const MAIN: &str = "refs/remotes/origin/main";
+
+/// Receipt keys that may point at the integrated head, in order.
+pub const CANDIDATOS: [&str; 3] = ["pr_head", "linea_integrada", "commit"];
+
+/// Seconds a `relay dev_worktree` child may run.
+pub const TOPE_HIJO_S: u64 = 300;
+
+/// What the motor does with one receipt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Efecto {
+    /// Close the request: its head is in main.
+    Cerrar { id: String, sha: String },
+    /// Close the whole line from its tip receipt.
+    CerrarLinea { linea: String, sha: String },
+    /// Its PR was closed without merge and nothing relays it.
+    Descartar { id: String, pr: u64 },
+    /// Its PR was closed without merge; an open PR carries the same head.
+    Relevar { id: String, pr: u64, nuevo: u64 },
+}
+
+/// Evidence the decision reads; the test double answers from tables.
+pub trait Vista {
+    /// Canonical SHA of `valor` when it is an ancestor of [`MAIN`].
+    fn en_main(&self, proyecto: &str, valor: &str) -> Option<String>;
+    /// The receipt's PR when it was closed without merge: `(number, head)`.
+    fn pr_cerrada(&self, datos: &Value) -> Option<(u64, String)>;
+    /// Another open PR of the same repo with that head.
+    fn relevo(&self, datos: &Value, pr: u64, head: &str) -> Option<u64>;
+}
+
+/// Runs the effects; production uses [`EjecutorReal`].
+pub trait Ejecutor {
+    /// Applies one effect; the error is reported and the next pass retries.
+    fn aplicar(&mut self, efecto: &Efecto, datos: &Value) -> Result<(), String>;
+    /// Merges `campos` into the receipt through its single writer.
+    fn proyectar(&mut self, id: &str, datos: &Value, campos: Value) -> Result<(), String>;
+}
+
+/// Rule name written in the receipt's `excepcion`.
+pub const REGLA: &str = "reconciliar";
+
+/// A notice for the request's PM: `(mailbox, ticket, text)`.
+pub type Aviso = (String, String, String);
+
+/// Records a failed effect once per `(regla, commit)` (AVISO-MOTOR-UNA-VEZ):
+/// rewriting the reason does not wake the PM again.
+fn fallo(
+    ejecutor: &mut dyn Ejecutor,
+    id: &str,
+    datos: &Value,
+    motivo: &str,
+    ahora: f64,
+    inbox: &Path,
+) -> Option<Aviso> {
+    let nueva = json!({"regla": REGLA, "motivo": motivo, "commit": datos.get("commit")});
+    let previa = datos.get("excepcion").cloned().unwrap_or(Value::Null);
+    let avisado = datos.get("avisado_ts").is_some();
+    if previa == nueva && avisado {
+        return None;
+    }
+    let estrena = previa.get("regla") != nueva.get("regla")
+        || previa.get("commit") != nueva.get("commit")
+        || !avisado;
+    let campos = if estrena {
+        json!({"excepcion": nueva, "avisado_ts": ahora})
+    } else {
+        json!({"excepcion": nueva})
+    };
+    ejecutor.proyectar(id, datos, campos).ok()?;
+    estrena.then(|| {
+        let ticket = texto(datos, "ticket").unwrap_or(id).to_string();
+        let pm = texto(datos, "pm").unwrap_or("PO").to_string();
+        let texto_aviso = format!(
+            "[encargo] {ticket}: el motor no pudo aplicar {REGLA} a {id}: {motivo}. \
+             Resuélvelo y corre `relay dev_worktree cerrar {} --pedido {id} --integrado <sha>`",
+            inbox.display()
+        );
+        (pm, ticket, texto_aviso)
+    })
+}
+
+fn texto<'a>(datos: &'a Value, clave: &str) -> Option<&'a str> {
+    datos
+        .get(clave)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+}
+
+fn abierto(datos: &Value) -> bool {
+    matches!(texto(datos, "status"), Some("delivered" | "verified"))
+}
+
+/// A merge younger than the grace is being closed by `mergear`.
+fn en_gracia(datos: &Value, ahora: f64, gracia_s: f64) -> bool {
+    let mergeado = texto(datos, "merged_at")
+        .or_else(|| datos.get("observado").and_then(|o| texto(o, "merged_at")));
+    mergeado
+        .and_then(relay_avisos::obligaciones::epoch_of)
+        .is_some_and(|cuando| ahora - (cuando as f64) < gracia_s)
+}
+
+/// With a PR in the line, only the receipt carrying `pr_head` closes it.
+fn punta_de_linea(recibos: &[(String, Value)], linea: &str, id: &str) -> bool {
+    recibos
+        .iter()
+        .filter(|(_, d)| {
+            texto(d, "linea") == Some(linea)
+                && !relay_log::consultas::FINALES.contains(&texto(d, "status").unwrap_or(""))
+        })
+        .find(|(_, d)| texto(d, "pr_head").is_some())
+        .is_none_or(|(otro, _)| otro == id)
+}
+
+/// Effects for the receipts of one gestion, in receipt order.
+pub fn decidir(
+    recibos: &[(String, Value)],
+    vista: &dyn Vista,
+    ahora: f64,
+    gracia_s: f64,
+) -> Vec<Efecto> {
+    let mut efectos = Vec::new();
+    let mut lineas: BTreeSet<String> = BTreeSet::new();
+    for (id, datos) in recibos {
+        if !abierto(datos) {
+            continue;
+        }
+        if datos.get("pr").is_some() {
+            if let Some((pr, head)) = vista.pr_cerrada(datos) {
+                efectos.push(match vista.relevo(datos, pr, &head) {
+                    Some(nuevo) => Efecto::Relevar {
+                        id: id.clone(),
+                        pr,
+                        nuevo,
+                    },
+                    None => Efecto::Descartar { id: id.clone(), pr },
+                });
+                continue;
+            }
+        }
+        let proyecto = texto(datos, "project").unwrap_or("");
+        let Some(sha) = CANDIDATOS
+            .iter()
+            .filter_map(|clave| texto(datos, clave))
+            .find_map(|valor| vista.en_main(proyecto, valor))
+        else {
+            continue;
+        };
+        if en_gracia(datos, ahora, gracia_s) {
+            continue;
+        }
+        match texto(datos, "linea") {
+            Some(linea) if punta_de_linea(recibos, linea, id) => {
+                if lineas.insert(linea.to_string()) {
+                    efectos.push(Efecto::CerrarLinea {
+                        linea: linea.to_string(),
+                        sha,
+                    });
+                }
+            }
+            Some(_) => {}
+            None => efectos.push(Efecto::Cerrar {
+                id: id.clone(),
+                sha,
+            }),
+        }
+    }
+    efectos
+}
+
+/// One pass over a gestion's mailbox: reads, decides, applies. Returns one
+/// line per effect for the motor log, and the notices for failed effects.
+pub fn pasar(
+    inbox: &Path,
+    vista: &dyn Vista,
+    ejecutor: &mut dyn Ejecutor,
+    ahora: f64,
+    gracia_s: f64,
+) -> (Vec<String>, Vec<Aviso>) {
+    let recibos: Vec<(String, Value)> = crate::proyeccion::recibos::recibos_con_ruta(inbox)
+        .into_iter()
+        .map(|(id, ruta, mut datos)| {
+            if let Some(mapa) = datos.as_object_mut() {
+                mapa.insert("_ruta".into(), json!(ruta.display().to_string()));
+            }
+            (id, datos)
+        })
+        .collect();
+    let mut salidas = Vec::new();
+    let mut avisos = Vec::new();
+    for efecto in decidir(&recibos, vista, ahora, gracia_s) {
+        let id = match &efecto {
+            Efecto::Cerrar { id, .. }
+            | Efecto::Descartar { id, .. }
+            | Efecto::Relevar { id, .. } => id.as_str(),
+            Efecto::CerrarLinea { .. } => "",
+        };
+        let datos = recibos
+            .iter()
+            .find(|(otro, _)| otro == id)
+            .map_or(Value::Null, |(_, d)| d.clone());
+        match ejecutor.aplicar(&efecto, &datos) {
+            Ok(()) => salidas.push(format!("reconciliar: {efecto:?}")),
+            Err(e) => {
+                salidas.push(format!("reconciliar: {efecto:?} falló ({e})"));
+                if !id.is_empty() {
+                    avisos.extend(fallo(ejecutor, id, &datos, &e, ahora, inbox));
+                }
+            }
+        }
+    }
+    (salidas, avisos)
+}
+
+/// Real evidence: `git` over the project and the forge through `gh`.
+pub struct VistaReal<'a, G: GitHub> {
+    /// Forge client.
+    pub gh: &'a G,
+}
+
+impl<G: GitHub> Vista for VistaReal<'_, G> {
+    fn en_main(&self, proyecto: &str, valor: &str) -> Option<String> {
+        if proyecto.is_empty()
+            || valor.len() < 7
+            || valor.len() > 40
+            || !valor.chars().all(|c| c.is_ascii_hexdigit())
+        {
+            return None;
+        }
+        let repo = Path::new(proyecto);
+        let sha = GitCli
+            .correr(repo, &["rev-parse", &format!("{valor}^{{commit}}")])
+            .ok()?;
+        GitCli
+            .correr(repo, &["merge-base", "--is-ancestor", &sha, MAIN])
+            .ok()
+            .map(|_| sha.trim().to_string())
+    }
+
+    fn pr_cerrada(&self, datos: &Value) -> Option<(u64, String)> {
+        let numero = datos.get("pr").and_then(Value::as_u64).filter(|n| *n > 0)?;
+        let nombre = texto(datos, "pr_repo")?;
+        let proyecto = texto(datos, "project")?;
+        let rama = texto(datos, "pr_branch").or_else(|| texto(datos, "branch"))?;
+        let crudo = self
+            .gh
+            .api(proyecto, &format!("repos/{nombre}/pulls/{numero}"))
+            .ok()?;
+        let pr: Value = serde_json::from_str(&crudo).ok()?;
+        let valida = pr.get("number").and_then(Value::as_u64) == Some(numero)
+            && pr.pointer("/base/ref").and_then(Value::as_str) == Some("main")
+            && pr.pointer("/base/repo/full_name").and_then(Value::as_str) == Some(nombre)
+            && pr.pointer("/head/ref").and_then(Value::as_str) == Some(rama);
+        let cerrada = texto(&pr, "state") == Some("closed") && texto(&pr, "merged_at").is_none();
+        let head = pr.pointer("/head/sha").and_then(Value::as_str)?;
+        (valida && cerrada).then(|| (numero, head.to_string()))
+    }
+
+    fn relevo(&self, datos: &Value, pr: u64, head: &str) -> Option<u64> {
+        let proyecto = texto(datos, "project")?;
+        let (_, abiertas) = relay_git::abiertas(self.gh, proyecto).ok()?;
+        abiertas
+            .iter()
+            .find(|p| p.numero != pr && p.head.as_str() == head)
+            .map(|p| p.numero)
+    }
+}
+
+/// Real effects: the PO's own CLI for close and discard; the relay is a
+/// receipt projection through `relay-log`.
+pub struct EjecutorReal<'a> {
+    /// Child runner (the motor's, bounded by [`TOPE_HIJO_S`]).
+    pub runner: &'a mut dyn ChildRunner,
+    /// The `relay` executable.
+    pub relay: PathBuf,
+    /// Mailbox root of the gestion.
+    pub inbox: PathBuf,
+    /// Event timestamp for the projection.
+    pub cuando: String,
+}
+
+impl EjecutorReal<'_> {
+    fn correr(&mut self, resto: &[&str]) -> Result<(), String> {
+        let mut argv = vec![self.relay.display().to_string(), "dev_worktree".to_string()];
+        argv.push(resto[0].to_string());
+        argv.push(self.inbox.display().to_string());
+        argv.extend(resto[1..].iter().map(|s| (*s).to_string()));
+        let salida = self.runner.run_pass(&argv, TOPE_HIJO_S)?;
+        if salida.code == 0 {
+            Ok(())
+        } else {
+            Err(format!("rc {}: {}", salida.code, salida.output.trim()))
+        }
+    }
+}
+
+impl Ejecutor for EjecutorReal<'_> {
+    fn aplicar(&mut self, efecto: &Efecto, datos: &Value) -> Result<(), String> {
+        match efecto {
+            Efecto::Cerrar { id, sha } => {
+                self.correr(&["cerrar", "--pedido", id, "--integrado", sha])
+            }
+            Efecto::CerrarLinea { linea, sha } => {
+                self.correr(&["cerrar", "--linea", linea, "--integrado", sha])
+            }
+            Efecto::Descartar { id, pr } => {
+                let motivo = format!("PR #{pr} cerrada sin merge");
+                self.correr(&["descartar", "--pedido", id, "--motivo", &motivo])
+            }
+            Efecto::Relevar { id, pr, nuevo } => {
+                self.proyectar(id, datos, json!({"pr": nuevo, "pr_reemplazado": pr}))
+            }
+        }
+    }
+
+    fn proyectar(&mut self, id: &str, datos: &Value, campos: Value) -> Result<(), String> {
+        let mut nuevos = datos.clone();
+        let mapa = nuevos.as_object_mut().ok_or("recibo sin objeto")?;
+        for (clave, valor) in campos.as_object().into_iter().flatten() {
+            mapa.insert(clave.clone(), valor.clone());
+        }
+        let pid = relay_core::ids::PedidoId::nuevo(id).map_err(|e| e.to_string())?;
+        let mut base =
+            relay_log::conectar(&relay_log::ruta_db(&self.inbox)).map_err(|e| e.to_string())?;
+        relay_log::proyectar_recibo(
+            &mut base,
+            &self.inbox,
+            &pid,
+            &nuevos,
+            &self.cuando,
+            "motor",
+            "motor-reconciliar",
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    }
+}
+
+/// The step as the motor tick sees it, injected so the tick test fakes it.
+pub trait Paso {
+    /// One pass over `inbox` (gestion of `repo`).
+    fn pasar(
+        &mut self,
+        inbox: &Path,
+        repo: &str,
+        ahora: f64,
+        cuando: &str,
+    ) -> (Vec<String>, Vec<Aviso>);
+}
+
+/// Production step: `git` and `gh` evidence, the `relay` CLI for effects.
+pub struct PasoReal<'a> {
+    /// Child runner shared with the legacy pass.
+    pub runner: &'a mut dyn ChildRunner,
+    /// The `relay` executable.
+    pub relay: PathBuf,
+}
+
+impl Paso for PasoReal<'_> {
+    fn pasar(
+        &mut self,
+        inbox: &Path,
+        repo: &str,
+        ahora: f64,
+        cuando: &str,
+    ) -> (Vec<String>, Vec<Aviso>) {
+        let gracia_min =
+            relay_config::leer(Path::new(repo)).map_or(30.0, |cfg| cfg.topes.gracia_cierre_min);
+        let gh = relay_git::GhCli;
+        let vista = VistaReal { gh: &gh };
+        let mut ejecutor = EjecutorReal {
+            runner: &mut *self.runner,
+            relay: self.relay.clone(),
+            inbox: inbox.to_path_buf(),
+            cuando: cuando.to_string(),
+        };
+        pasar(inbox, &vista, &mut ejecutor, ahora, gracia_min * 60.0)
+    }
+}
