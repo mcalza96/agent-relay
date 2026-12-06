@@ -7,7 +7,8 @@ use relay_engine::launch_check::{cites_exception, op_check_launch, refusal, tick
 use serde_json::json;
 use std::path::Path;
 
-const HEAD: &str = "# STATUS\n\n| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n\
+const HEAD: &str =
+    "# STATUS\n\n| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n\
                     |---|---|---|---|---|---|---|\n";
 
 fn gestion(rows: &[(&str, &str, &str)]) -> tempfile::TempDir {
@@ -16,7 +17,9 @@ fn gestion(rows: &[(&str, &str, &str)]) -> tempfile::TempDir {
     std::fs::create_dir_all(&epic).unwrap();
     let mut text = HEAD.to_string();
     for (t, dep, state) in rows {
-        text.push_str(&format!("| {t} | pm/x | {dep} | {state} | dev | rep | 2026-11-23 |\n"));
+        text.push_str(&format!(
+            "| {t} | pm/x | {dep} | {state} | dev | rep | 2026-11-23 |\n"
+        ));
     }
     std::fs::write(epic.join("STATUS.md"), text).unwrap();
     dir
@@ -47,7 +50,9 @@ fn two_rows_require_one() {
 #[test]
 fn a_closed_row_refuses_and_a_retry_launches() {
     let g = gestion(&[("EJ-C", "—", "closed 2026-11-23 (merge abc)")]);
-    assert!(check(g.path(), "EJ-C").unwrap().contains("está en «closed»; no es lanzable"));
+    assert!(check(g.path(), "EJ-C")
+        .unwrap()
+        .contains("está en «closed»; no es lanzable"));
     assert_eq!(refusal(g.path(), "EJ-C", None, true), None);
 }
 
@@ -94,7 +99,11 @@ fn a_cited_owner_exception_admits_an_open_predecessor() {
 fn references_are_not_predecessors_and_a_missing_one_is_named() {
     let g = gestion(&[
         ("FOO", "—", "closed 2026-11-23 (merge abc)"),
-        ("DEP-HIJO6", "depende: M-3002, D-24, FOO", "pending 2026-11-23"),
+        (
+            "DEP-HIJO6",
+            "depende: M-3002, D-24, FOO",
+            "pending 2026-11-23",
+        ),
         ("DEP-HIJO7", "depende: BAR", "pending 2026-11-23"),
     ]);
     assert_eq!(check(g.path(), "DEP-HIJO6"), None);

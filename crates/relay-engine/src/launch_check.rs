@@ -19,7 +19,12 @@ const NOT_LAUNCHABLE: [&str; 3] = ["deferred", "dropped", "closed"];
 #[must_use]
 pub fn cites_exception(text: &str) -> bool {
     let lower = text.to_lowercase();
-    let decision = ["[decisión-dueño]", "[decision-dueño]", "[decisión-dueno]", "[decision-dueno]"];
+    let decision = [
+        "[decisión-dueño]",
+        "[decision-dueño]",
+        "[decisión-dueno]",
+        "[decision-dueno]",
+    ];
     for marca in decision {
         let mut desde = 0;
         while let Some(i) = lower[desde..].find(marca) {
@@ -66,7 +71,10 @@ pub fn refusal(gestion: &Path, ticket: &str, linea: Option<&str>, retry: bool) -
     let filas = filas_status(gestion);
     let mut by_ticket: BTreeMap<String, Vec<Vec<String>>> = BTreeMap::new();
     for (_, id, celdas) in &filas {
-        by_ticket.entry(id.clone()).or_default().push(celdas.clone());
+        by_ticket
+            .entry(id.clone())
+            .or_default()
+            .push(celdas.clone());
     }
     let own = by_ticket.get(ticket).cloned().unwrap_or_default();
     let written = |c: &[String]| estado_escrito(cell(c, 3));
@@ -154,9 +162,10 @@ fn has_status(gestion: &Path) -> bool {
 /// The ticket of a request: its field, else the id prefix before `--`.
 #[must_use]
 pub fn ticket_of(id: &str, ticket: Option<&str>) -> String {
-    ticket
-        .filter(|t| !t.is_empty())
-        .map_or_else(|| id.split("--").next().unwrap_or("").to_string(), str::to_string)
+    ticket.filter(|t| !t.is_empty()).map_or_else(
+        || id.split("--").next().unwrap_or("").to_string(),
+        str::to_string,
+    )
 }
 
 /// `request.check_launch`: `{gestion, id, ticket?, linea?, retry?}` → `{error}` (null when it may launch).
@@ -170,7 +179,13 @@ pub fn op_check_launch(payload: &Value) -> Result<Value, String> {
     if ticket.is_empty() {
         return Ok(json!({"error": null}));
     }
-    let retry = payload.get("retry").and_then(Value::as_bool).unwrap_or(false);
-    let linea = payload.get("linea").and_then(Value::as_str).filter(|l| !l.is_empty());
+    let retry = payload
+        .get("retry")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let linea = payload
+        .get("linea")
+        .and_then(Value::as_str)
+        .filter(|l| !l.is_empty());
     Ok(json!({"error": refusal(Path::new(gestion), &ticket, linea, retry)}))
 }
