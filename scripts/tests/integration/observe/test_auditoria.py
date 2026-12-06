@@ -113,7 +113,7 @@ class DeudaTObserveTest(unittest.TestCase):
         tabla = raiz / "scripts" / "frontera.txt"
         nombres = (
             "test_auditoria.py", "test_check_report.py", "test_dream.py",
-            "test_dream_observa.py", "test_dream_umbrales.py", "test_tablero_dream.py",
+            "test_dream_observa.py", "test_dream_umbrales.py",
         )
         lineas_t = [linea for linea in tabla.read_text(encoding="utf-8").splitlines()
                     if linea.startswith("T") and any(n in linea for n in nombres)]

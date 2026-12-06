@@ -447,9 +447,6 @@ tick_plazo_s = 180
 # que el tope. Fuera de POR_DEFECTO por el mismo candado que tick_plazo_s.
 tick_json_max_bytes = 256 * 1024
 
-# Defaults for improvement-cycle snapshots; keep operational thresholds intact.
-MEJORA_POR_DEFECTO = {"intervalo_h": 1, "n_minima": 5}
-
 _CACHE: dict[str, tuple[float, dict]] = {}
 
 

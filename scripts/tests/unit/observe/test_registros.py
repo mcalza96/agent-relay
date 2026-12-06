@@ -30,7 +30,7 @@ NOMBRES = frozenset({
 # SOLO puede achicarse: retirar una fila exige migrar ese lector a `registros`.
 PENDIENTES = frozenset({
     "scripts/messaging/mailbox.py", "scripts/wakeup/wake_core.py", "scripts/wakeup/sessions.py",
-    "scripts/observe/compare_harness.py", "adapters/opencode/harness.py",
+    "adapters/opencode/harness.py",
 })
 
 
@@ -362,12 +362,10 @@ class PuntoUnicoTest(unittest.TestCase):
         import launcher.background_cost as costo_fondo
         import observe.dream as dream
         import observe.observe as observa
-        import observe.dream_board as tablero_dream
 
         objetivo = [
             observa._contexto, dream._leer_filas, dream.gates_pmpo,
-            dream.wakes_pmpo, costo_fondo.resumir, tablero_dream.recientes,
-            tablero_dream.bloqueos,
+            dream.wakes_pmpo, costo_fondo.resumir,
         ]
         for fn in objetivo:
             src = inspect.getsource(fn)

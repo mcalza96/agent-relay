@@ -23,7 +23,6 @@ RAIZ = Path(HERE).resolve().parents[1]
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 import core.session_archive as archivo_sesiones  # noqa: E402
-import observe.compare_harness as comparar_harness  # noqa: E402
 import observe.dream as dream  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import board.launchable as lanzables  # noqa: E402
@@ -94,13 +93,11 @@ class UnLectorTest(unittest.TestCase):
         self.assertTrue(vigilar._artefacto("T-0", "ses-0", self.root, self.gestion))
         self.assertFalse(vigilar._artefacto("T-1", "ses-1", self.root, self.gestion))
 
-    def test_dream_y_comparar_harness_ven_el_mismo_log(self):
+    def test_dream_ve_el_mismo_log(self):
         ciclos = dream._ciclo_lanzamientos(self.gestion)
         self.assertEqual(set(ciclos), {f"T-{i}" for i in range(N)})
         for i in range(N):
             self.assertEqual(ciclos[f"T-{i}"][0][1], f"p{i}")
-        self.assertEqual([e["id"] for e in comparar_harness.pedidos(self.gestion)],
-                         [f"p{i}" for i in range(N)])
 
     def test_archivo_sesiones_toma_el_pm_del_mismo_log(self):
         self.assertEqual(archivo_sesiones._buzon(
@@ -118,7 +115,7 @@ class EstructuraTest(unittest.TestCase):
         self.assertEqual(nucleo.LANZAR_DIR, ".lanzar")
         self.assertEqual(nucleo.launch_records.__module__, "core.records")
         for rel in ("scripts/observe/dream.py", str(script("archivo_sesiones")),
-                    "scripts/observe/compare_harness.py", script("lanzables"),
+                    script("lanzables"),
                     str(script("vigilar")), str(script("wake_nucleo")),
                     "adapters/opencode/wake.py"):
             self.assertIn("launch_records(", (RAIZ / rel).read_text(encoding="utf-8"), rel)
