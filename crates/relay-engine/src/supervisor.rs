@@ -172,6 +172,7 @@ pub fn ops(op: &str, payload: &Value) -> Result<Value, String> {
         "worktree.barrido" => Ok(crate::ops::barrido_op(payload)),
         "cupo.puede_lanzar" => crate::cupo::op_puede_lanzar(payload),
         "adoptar.filtrar" => crate::adoptar::op_filtrar(payload),
+        "reaccion.resume" => crate::reacciones::op_resume(payload),
         _ => Err(format!("motor: op desconocida ({op})")),
     }
 }

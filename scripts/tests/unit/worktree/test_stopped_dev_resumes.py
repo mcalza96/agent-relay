@@ -18,6 +18,8 @@ import core.pid as pid_vivo
 import messaging.routing as ruteo
 import core.thresholds as umbrales
 from worktree import state as nucleo
+from integracion import integracion  # RUST-65: the resume decision runs in the binary
+from worktree_fixture import lento
 
 PID = "T-1--PM-test--001"
 TICKET = "T-1"
@@ -25,6 +27,8 @@ DEP = "T-0"
 PM = "PM-test"
 
 
+@integracion
+@lento('subprocess: the resume decision runs in relay motor (RUST-65)')
 class StoppedDevResumesTest(unittest.TestCase):
     def setUp(self):
         temporal = tempfile.TemporaryDirectory()
@@ -119,6 +123,7 @@ class StoppedDevResumesTest(unittest.TestCase):
 
         # Cerrar la dependencia en el tablero, sin tocar el entry a mano.
         self.filas[1][2][3] = "closed"
+        self._status_en_disco()
         self._pasada()
         self.assertEqual(len(self.enviados), 1)
         clase, texto, kw = self.enviados[0]
