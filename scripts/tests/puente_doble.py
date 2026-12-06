@@ -992,8 +992,6 @@ def _motor(carga: dict) -> dict:
     """Pure projection of the `relay motor` ops (same answers as the binary)."""
     import json as _json
     op = (carga or {}).get("op", "")
-    if op == "request.check_delivery":  # RUST-60: the rules are pinned in crates/relay-engine/tests/delivery_check.rs
-        return {"errors": []}
     flotar = lambda v: float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0
     if op == "reloj.minutos":
         desde, hasta = flotar(carga.get("desde")), flotar(carga.get("hasta"))
