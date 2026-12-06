@@ -52,22 +52,9 @@ class TiemposJUnitTest(unittest.TestCase):
             'gate = "python3 -m unittest"\n'
             'junit = "reports/junit.xml"\n' + extra, encoding="utf-8")
 
-    def corrida(self, segundos, nombre="caso lento", archivo="pantallas.test.tsx"):
-        """Una corrida del gate: escribe el JUnit y lo lee el lector único."""
-        (self.scratch / "reports" / "junit.xml").write_text(
-            junit(segundos, nombre, archivo), encoding="utf-8")
-        return frontera._leer_junit(str(self.scratch), "reports/junit.xml",
-                                  str(self.proyecto))
-
     def historial(self):
         ruta = self.gestion / ".sesiones" / frontera.DURACIONES
         return frontera.tiempos(str(ruta))
-
-    def test_lector_unico_da_tiempos_por_test_y_archivo(self):
-        self.corrida(0.012)
-        self.assertEqual(
-            self.historial(),
-            {"pantallas.test.tsx::caso lento": [12.0]})
 
     def test_historial_duraciones_delega_en_el_lector_unico(self):
         ruta = self.base / "duraciones.jsonl"
@@ -87,36 +74,6 @@ class TiemposJUnitTest(unittest.TestCase):
                     '"pantallas.test.tsx" = 100\n')
         self.assertEqual(frontera.topes_tiempo(str(self.proyecto)),
                          {"defecto": 10.0, "por_clase": {"pantallas.test.tsx": 100.0}})
-
-    def test_cinco_corridas_avisa_con_nombre_y_mediana(self):
-        for seg in (0.008, 0.010, 0.012, 0.014, 0.030):
-            _, avisos = self.corrida(seg)
-        tiempo = [a for a in avisos if "mediana" in a]
-        self.assertEqual(len(tiempo), 1)
-        self.assertIn("pantallas.test.tsx::caso lento", tiempo[0])
-        self.assertIn("mediana 12 ms", tiempo[0])
-        self.assertIn("5 corridas", tiempo[0])
-        self.assertIn("10 ms", tiempo[0])
-
-    def test_menos_de_cinco_corridas_no_avisa(self):
-        for _ in range(4):
-            _, avisos = self.corrida(0.012)
-        self.assertFalse(any("mediana" in a for a in avisos))
-        self.assertEqual(len(self.historial()["pantallas.test.tsx::caso lento"]), 4)
-
-    def test_tope_por_clase_del_proyecto_respeta_las_pantallas(self):
-        self.config('[tiempos]\n'
-                    'tope_ms = 10\n'
-                    '[tiempos.por_clase]\n'
-                    '"pantallas.test.tsx" = 100\n')
-        for _ in range(5):
-            _, avisos = self.corrida(0.012)
-        self.assertFalse(any("mediana" in a for a in avisos))
-        for _ in range(5):
-            _, avisos = self.corrida(0.012, "caso logica", "logica.test.ts")
-        self.assertTrue(any("logica.test.ts::caso logica" in a and "mediana 12 ms" in a
-                            for a in avisos))
-
 
 if __name__ == "__main__":
     unittest.main()

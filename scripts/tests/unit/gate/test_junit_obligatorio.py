@@ -60,21 +60,6 @@ class JunitObligatorioTest(unittest.TestCase):
                              side_effect=lambda _p, f: self.filas.append(f)),
                 patch.object(dw_gate.sys, "stdout", new=io.StringIO()))
 
-    def _lee(self, metodo, *args):
-        parches = self._dobles()
-        for parche in parches:
-            parche.start()
-            self.addCleanup(parche.stop)
-        with patch.object(dw_gate, "_verificar_gate",
-                          return_value=(0, (RESUMEN, []), "OK\n")), \
-             patch.object(dw_gate, "_correr_en_temporal",
-                          return_value=(0, "OK\n", (RESUMEN, []))):
-            try:
-                metodo(*args)
-                return None
-            except ValueError as exc:
-                return str(exc)
-
     # Candado 1: sin junit, ni veredicto ni fila, y el mensaje dice qué declarar.
 
 

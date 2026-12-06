@@ -27,7 +27,7 @@ def escribir(raiz: str | Path = ".", ruta: str = RUTA) -> Path:
 
 
 def resumen() -> dict:
-    """El resumen que `_leer_junit` daría para este XML, para gates doblados."""
+    """El resumen que el lector JUnit de `relay gate` daría para este XML, para gates doblados."""
     return {"tests": 1, "fallos": 0, "fallidos": 0, "errores": 0, "saltados": 0,
             "nombres": [], "flaky": 0, "lentos": []}
 

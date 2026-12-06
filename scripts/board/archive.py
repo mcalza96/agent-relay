@@ -516,7 +516,7 @@ def duraciones(repo: str, dry: bool = False) -> list[str]:
     Decisión del dueño 2026-11-26: lo recortado se DESCARTA; no hay archivo
     mensual. El tope por test solo mira las últimas `VENTANA_TEST` corridas,
     así que `frontera.historial_duraciones` devuelve lo mismo. Mismo inode y
-    candado que el `append` del cronómetro (`dw.fallos._registrar_tiempos`).
+    candado que el `append` del cronómetro (`relay gate`, DURATIONS en delivery.rs).
     """
     ruta = os.path.join(gestion.raiz_gestion(repo), ".sesiones", frontera.DURACIONES)
     try:
