@@ -116,12 +116,19 @@ class CandadosOkReintentoTest(Base):
     def test_03_una_sola_lectura_y_una_sola_primitiva_en_los_dos_caminos(self):
         arbol = ast.parse((Path(__file__).resolve().parents[1]
                            / "worktree/approvals.py").read_text())
+        # RUST-61: the bridge gathers receipts once in `candados_ok_vigente`
+        # and the binary reads `candados_ok` there; no merge path reads the
+        # key inline, and a single `request.candados` call site keeps the
+        # one-read rule.
         lecturas = [n.lineno for n in ast.walk(arbol)
                     if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
                     and n.func.attr == "get" and n.args
                     and isinstance(n.args[0], ast.Constant)
                     and n.args[0].value == "candados_ok"]
-        self.assertEqual(len(lecturas), 1, lecturas)
+        self.assertEqual(lecturas, [], lecturas)
+        sitios = [n.lineno for n in ast.walk(arbol)
+                  if isinstance(n, ast.Constant) and n.value == "request.candados"]
+        self.assertEqual(len(sitios), 1, sitios)
         spy = patch.object(gate_cola, "encolar", return_value={"id": "G-x"})
         with spy as encolar, patch.object(aprobaciones, "candados_ok_vigente",
                                           return_value="X"), \

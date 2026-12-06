@@ -711,6 +711,7 @@ dependencies = [
 name = "relay-engine"
 version = "0.1.0"
 dependencies = [
+ "insta",
  "nix",
  "relay-avisos",
  "relay-config",

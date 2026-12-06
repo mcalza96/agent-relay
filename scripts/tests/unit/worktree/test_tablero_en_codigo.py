@@ -151,6 +151,8 @@ class FocusTableroTest(unittest.TestCase):
 PEDIDO = "TAB-1--PM-tests--000001"
 
 
+@integracion  # RUST-61: mergear sella candados_ok en el binario real
+@lento("candados_stamp en el binario relay")
 class MergearCierraFilaTest(unittest.TestCase):
     def setUp(self):
         _doblar_cola(self)
@@ -377,6 +379,8 @@ class RegistrarPrMixin:
 
 
 
+@integracion  # RUST-61: register_pr avisa por ui del binario real
+@lento("ui de la PR en el binario relay")
 class RegistrarPrReportedTest(RegistrarPrMixin, unittest.TestCase):
     """Candado M-1595: in progress → registrar-pr → reported, y mergear → closed."""
 

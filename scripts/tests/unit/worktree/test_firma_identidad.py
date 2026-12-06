@@ -36,6 +36,8 @@ from worktree import approvals as aprobaciones  # noqa: E402
 from worktree import close as dw_cierre  # noqa: E402
 import harness as puerto  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402 -- RUST-61: aprobar/candados_stamp deciden en el binario real
+from worktree_fixture import lento  # noqa: E402 -- RUST-61: aprobar/candados_stamp deciden en el binario real
 
 CANDADO_GLOBAL = True
 HEAD = "a" * 40
@@ -180,6 +182,8 @@ class SesionRegistradaTest(unittest.TestCase):
             self.assertIsNone(puerto.sesion_registrada(self.root, "claude"))
 
 
+@integracion  # RUST-61: aprobar (request.approve) decide en el binario real
+@lento("firma de la PR en el binario relay")
 class AprobarFirmaTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -241,6 +245,8 @@ class AprobarFirmaTest(unittest.TestCase):
         self.assertNotIn("harness", fila)
 
 
+@integracion  # RUST-61: candados_stamp decide en el binario real
+@lento("candados_ok de la PR en el binario relay")
 class CandadosOkFirmaTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

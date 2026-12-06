@@ -1,9 +1,10 @@
-"""MOTOR-REVISAR: la revisión del PM se escribe; hoy solo `devuelve` frena.
+"""MOTOR-REVISAR: restored RUST-61 R4 pins (the rest maps to Rust).
 
-Candados rojos sin el fix: `dw/revision.py` no existe, `exigir` no mira
-revisiones, la CLI no tiene la acción `revisar` y la doctrina no nombra
-el comando. MERGE-SIN-SEGUNDA-REVISION cambió los dos casos que exigían `ok`
-por su par del nuevo criterio; los diez tests siguen siendo 1:1.
+`test_devuelve_no_escribe_tablero`, `test_revisar_ok_dispara_el_merge...`,
+`test_cli_revisar` and `test_doctrina_nombra_el_comando` come back verbatim;
+`test_un_solo_juez` adapts to the bridge (a single `frenos_del_pm` call in
+`_sign_payload`). Brakes, authorization and validation live in
+`crates/relay-engine/tests/revisar.rs`.
 """
 import ast
 from contextlib import redirect_stdout
@@ -16,6 +17,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import tests  # noqa: E402,F401 — guard de protocolo y el aislamiento
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 from worktree import approvals as aprobaciones  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
@@ -29,6 +33,8 @@ DEV = "dev-MOTOR-REVISAR"
 PR = 7
 
 
+@integracion
+@lento('revisar and exigir reach the binary (request.review/sign)')
 class MotorRevisarTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -87,34 +93,6 @@ class MotorRevisarTest(unittest.TestCase):
     def _revisar(self, veredicto="ok", motivo="", por=PM, **resto):
         return self.revision().revisar(str(self.root), PEDIDO, veredicto, motivo, por, **resto)
 
-    def test_sin_revision_no_bloquea(self):
-        estado, firmas = self._exigir()
-        self.assertEqual(estado, "ok", firmas)
-        self.assertEqual({f["por"] for f in firmas}, {"po", "tecnica"})
-
-    def test_revision_ok_vigente_deja_pasar(self):
-        datos = self._datos()
-        datos["revision"] = {"veredicto": "ok", "commit": SHA, "por": PM,
-                             "motivo": "", "fecha": "2026-11-27T00:00:00+00:00"}
-        self._recibo(datos)
-        estado, firmas = self._exigir()
-        self.assertEqual(estado, "ok", firmas)
-        self.assertEqual({f["por"] for f in firmas}, {"po", "tecnica"})
-
-    def test_devuelve_de_entrega_anterior_no_bloquea_la_nueva(self):
-        datos = self._datos()
-        datos["revision"] = {"veredicto": "devuelve", "commit": SHA, "por": PM,
-                             "motivo": "viejo", "fecha": "2026-11-27T00:00:00+00:00"}
-        datos["commit"] = SHA_NUEVO
-        self._recibo(datos)
-        estado, firmas = self._exigir(SHA_NUEVO)
-        self.assertEqual(estado, "ok", firmas)
-        self.assertEqual({f["por"] for f in firmas}, {"po", "tecnica"})
-
-    def test_devuelve_exige_motivo(self):
-        with self.assertRaisesRegex(ValueError, "motivo"):
-            self._revisar("devuelve", "", PM)
-
     def test_devuelve_no_escribe_tablero(self):
         status = self.gestion / "epic-test" / "STATUS.md"
         antes = status.read_bytes()
@@ -128,10 +106,6 @@ class MotorRevisarTest(unittest.TestCase):
         self.assertEqual(status.read_bytes(), antes)
         self.assertIn(f'status.py marcar {self.gestion} {TICKET} returned '
                       f'--nota "faltó evidencia"', salida.getvalue().splitlines())
-
-    def test_el_dev_no_se_revisa_a_si_mismo(self):
-        with self.assertRaisesRegex(ValueError, "no puede revisar"):
-            self._revisar("ok", "", DEV)
 
     def test_revisar_ok_dispara_el_merge_si_ya_hay_firmas(self):
         aprobaciones_mod = importlib.import_module("worktree.approvals")
@@ -153,9 +127,12 @@ class MotorRevisarTest(unittest.TestCase):
                          (str(self.root), PEDIDO, "ok", ""))
 
     def test_un_solo_juez(self):
+        # Bridge shape (RUST-61 R4): the single brake computation is one
+        # `frenos_del_pm(...)` call site, inside `_sign_payload` (the payload
+        # `exigir` judges); the binary owns the decision.
         raiz = Path(__file__).resolve().parents[3]
-        rutas = (sorted((raiz / "dw").glob("*.py"))
-                 + sorted((raiz / "worktree").glob("*.py")) + sorted(raiz.glob("*.py")))
+        rutas = (sorted((raiz / "worktree").glob("*.py"))
+                 + sorted(raiz.glob("*.py")))
         halladas = []
         for ruta in rutas:
             arbol = ast.parse(ruta.read_text())
@@ -164,13 +141,13 @@ class MotorRevisarTest(unittest.TestCase):
                     continue
                 nombre = nodo.func.id if isinstance(nodo.func, ast.Name) else (
                     nodo.func.attr if isinstance(nodo.func, ast.Attribute) else "")
-                if nombre == "devueltas":
+                if nombre == "frenos_del_pm":
                     halladas.append((ruta.name, nodo.lineno))
         self.assertEqual(len(halladas), 1, halladas)
         self.assertEqual(halladas[0][0], "approvals.py")
-        exigir = next(n for n in ast.walk(ast.parse((raiz / "worktree/approvals.py").read_text()))
-                      if isinstance(n, ast.FunctionDef) and n.name == "exigir")
-        self.assertTrue(exigir.lineno <= halladas[0][1] <= exigir.end_lineno)
+        payload = next(n for n in ast.walk(ast.parse((raiz / "worktree/approvals.py").read_text()))
+                       if isinstance(n, ast.FunctionDef) and n.name == "_sign_payload")
+        self.assertTrue(payload.lineno <= halladas[0][1] <= payload.end_lineno)
 
     def test_doctrina_nombra_el_comando(self):
         texto = (Path(__file__).resolve().parents[4] / "SKILL.md").read_text()

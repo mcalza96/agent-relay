@@ -27,6 +27,8 @@ from worktree import state as nucleo  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402 -- RUST-61: ui/merge deciden en el binario real
+from worktree_fixture import lento  # noqa: E402 -- RUST-61: ui/merge deciden en el binario real
 
 PR = 994
 LINEA = "lote-pm-x"
@@ -128,6 +130,8 @@ class ContinuarMergeEncuentraPedidoTest(BaseLinea):
                          (str(self.root), LINEA, [PID1], PR))
 
 
+@integracion  # RUST-61: merge_si_cumple/_encolar_cli leen ui del binario real
+@lento("ui de la PR en el binario relay")
 class MismaLineaEnAutoYEnCliTest(BaseLinea):
     """Criterio 2: `merge_si_cumple` y `_encolar_cli` resuelven la misma
     línea ante el mismo caso (recibo con línea, lanzamiento sin ella)."""
@@ -163,6 +167,8 @@ class MismaLineaEnAutoYEnCliTest(BaseLinea):
         self.assertEqual(cli.get("linea"), auto.get("linea"))
 
 
+@integracion  # RUST-61: _mergear_linea lee ui del binario real
+@lento("ui de la PR en el binario relay")
 class LoteSinUiTest(BaseLinea):
     """Criterio 3: el lote sin UI mergea por línea sin exigir preview."""
 

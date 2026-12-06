@@ -1,21 +1,14 @@
-"""Candado FIRMA-DELTA: la firma sobrevive a una sincronización si el árbol fusionado es el mismo.
+"""FIRMA-DELTA lock: a signature survives a sync when the merged tree matches.
 
-- Herencia: PR firmada sobre A, sincronizada con main en B: la fila usada dice
-  `heredada de <sha12> (mismo árbol fusionado)`.
-- Seguridad: una línea más en el delta cambia el árbol fusionado y NO hereda.
-- Rol: una firma de técnica heredada no cubre la de PO, ni al revés.
-- No se escribe ninguna fila nueva en aprobaciones.jsonl.
-
-Reparto (TESTS-DEUDA-GLOBALES): los 6 unitarios son puros (sin git: la
-equivalencia se sustituye por un doble y solo hay E/S de archivos, ≤10 ms); el
-cableado real con git vive en 1 e2e (`test_e2e_*`, con `integracion`) que
-comparte un repo plantilla por clase y copia por test.
+RUST-61 R4 restore: only `test_no_escribe_filas_nuevas_en_aprobaciones_jsonl`
+and `test_e2e_herencia_y_seguridad` come back. The other five unit tests map to
+the decision tests in `crates/relay-engine/tests/firmar.rs` (`Replacement:` in
+the commit); the `misma = false` branch is covered by the new
+`arbol_distinto_no_hereda_aunque_haya_firmas`.
 """
 import json
-import os
 from pathlib import Path
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -64,6 +57,8 @@ def firmar(gestion: Path, sha: str, *roles: str) -> Path:
     return path
 
 
+@integracion
+@lento('reaches the binary: exigir inherits via merged tree (request.sign)')
 class FirmaDeltaPuro(unittest.TestCase):
     """Unitarios puros: mesma_fusion es un doble (sin git), solo E/S (≤10 ms)."""
 
@@ -81,43 +76,11 @@ class FirmaDeltaPuro(unittest.TestCase):
         parche.start()
         self.addCleanup(parche.stop)
 
-    def test_herencia_mismo_delta_autoriza_B(self):
-        firmar(self.gestion, SHA_A, "po", "tecnica")
-        filas = aprobaciones.exigir(str(self.project), str(self.raiz), PR, SHA_B) or []
-        self.assertEqual({f["por"] for f in filas}, {"po", "tecnica"})
-        for fila in filas:
-            self.assertEqual(fila["sha"], SHA_A)
-            self.assertIn(HEREDADA.format(SHA_A[:12]), fila.get("heredada", ""))
-
-    def test_seguridad_delta_distinto_no_hereda(self):
-        self.mapa[SHA_B] = "arbol-distinto"
-        firmar(self.gestion, SHA_A, "po", "tecnica")
-        with self.assertRaisesRegex(ValueError, "faltan aprobaciones"):
-            aprobaciones.exigir(str(self.project), str(self.raiz), PR, SHA_B)
-
-    def test_rol_tecnica_heredada_no_cubre_po(self):
-        firmar(self.gestion, SHA_A, "tecnica")
-        with self.assertRaisesRegex(ValueError, "faltan aprobaciones po") as ctx:
-            aprobaciones.exigir(str(self.project), str(self.raiz), PR, SHA_B)
-        self.assertNotIn("tecnica", str(ctx.exception))
-
-    def test_mensaje_de_exigir_dice_sha_de_origen(self):
-        firmar(self.gestion, SHA_A, "po")
-        with self.assertRaisesRegex(ValueError, "faltan aprobaciones tecnica") as ctx:
-            aprobaciones.exigir(str(self.project), str(self.raiz), PR, SHA_B)
-        self.assertIn(HEREDADA.format(SHA_A[:12]), str(ctx.exception))
-
     def test_no_escribe_filas_nuevas_en_aprobaciones_jsonl(self):
         path = firmar(self.gestion, SHA_A, "po", "tecnica")
         antes = path.read_text(encoding="utf-8")
         aprobaciones.exigir(str(self.project), str(self.raiz), PR, SHA_B)
         self.assertEqual(path.read_text(encoding="utf-8"), antes)
-
-    def test_firma_exacta_sigue_valiendo(self):
-        firmar(self.gestion, SHA_B, "po", "tecnica")
-        filas = aprobaciones.exigir(str(self.project), str(self.raiz), PR, SHA_B) or []
-        self.assertEqual({f["por"] for f in filas}, {"po", "tecnica"})
-        self.assertTrue(all(not f.get("heredada") for f in filas))
 
 
 @integracion

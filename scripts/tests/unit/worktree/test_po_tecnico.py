@@ -11,11 +11,15 @@ import core.roles as roles
 from worktree import approvals as aprobaciones
 from worktree import close as dw_cierre
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402 -- RUST-61: doble_firma decide en el binario real
+from worktree_fixture import lento  # noqa: E402 -- RUST-61: doble_firma decide en el binario real
 
 HEAD = "a" * 40
 OTRO = "b" * 40
 
 
+@integracion  # RUST-61: doble_firma/fusion decide en el binario real
+@lento("doble firma en el binario relay")
 class PoTecnicoTest(unittest.TestCase):
     def test_frontera_sin_literal_po_fuera_de_roles(self):
         raiz = Path(__file__).resolve().parents[4]

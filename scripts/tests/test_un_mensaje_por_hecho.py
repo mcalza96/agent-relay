@@ -23,6 +23,8 @@ import messaging.routing as ruteo  # noqa: E402
 import core.roles as roles  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
 from worktree import register as registro  # noqa: E402
+from integracion import integracion  # noqa: E402 -- RUST-61: aviso de PR (request.ui/policy) + disparo po (reviewer.group) deciden en el binario real
+from worktree_fixture import lento  # noqa: E402 -- RUST-61: aviso de PR (request.ui/policy) + disparo po (reviewer.group) deciden en el binario real
 
 A, B = "a" * 40, "b" * 40
 
@@ -81,6 +83,8 @@ class HechoBase(unittest.TestCase):
         return code, err.getvalue()
 
 
+@integracion  # RUST-61: aviso de PR (request.ui/policy) + disparo po (reviewer.group) deciden en el binario real
+@lento("aviso de PR en el binario relay")
 class UnHecho(HechoBase):
     # 1: dos heads de la misma PR dejan una sola fila sin leer.
     def test_01_head_nuevo_reemplaza_al_anterior(self):

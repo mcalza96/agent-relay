@@ -39,6 +39,8 @@ import core.roles as roles  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
 from worktree import approvals as aprobaciones; from worktree import register as registro  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402 -- RUST-61: politica/ui deciden en el binario real
+from worktree_fixture import lento  # noqa: E402 -- RUST-61: politica/ui deciden en el binario real
 
 HEAD = "a" * 40
 DOS_BUZONES = '[roles.po]\nbuzon = "A"\n[roles.tecnica]\nbuzon = "B"\n'
@@ -98,6 +100,8 @@ class BuzonGestionadoTest(Temporal):
             self.assertTrue(roles.es_pm("PM-linea"))
 
 
+@integracion  # RUST-61: register_pr/politica deciden en el binario real
+@lento("politica y ui de la PR en el binario relay")
 class RegistrarPrTest(Temporal):
     def setUp(self):
         super().setUp()
@@ -141,6 +145,8 @@ class RegistrarPrTest(Temporal):
         self.assertEqual(len(inbox.messages(str(self.root), "B")), 1)
 
 
+@integracion  # RUST-61: exigir/politica deciden en el binario real
+@lento("politica y ui de la PR en el binario relay")
 class FirmasTest(Temporal):
     def setUp(self):
         super().setUp()

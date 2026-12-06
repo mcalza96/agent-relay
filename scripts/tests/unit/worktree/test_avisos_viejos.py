@@ -19,6 +19,8 @@ import worktree.pr_watch as pr_watch  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
 from worktree import register as dw_registro  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402 -- RUST-61: _avisar_pr_al_po (request.policy) decide en el binario real
+from worktree_fixture import lento  # noqa: E402 -- RUST-61: _avisar_pr_al_po (request.policy) decide en el binario real
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
 HOY = datetime.datetime(2026, 11, 19, 12, 0, tzinfo=TZ)
@@ -28,6 +30,8 @@ def _cuando(hace_horas):
     return (HOY - datetime.timedelta(hours=hace_horas)).strftime(inbox.FMT)
 
 
+@integracion  # RUST-61: _avisar_pr_al_po (request.policy) decide en el binario real
+@lento("aviso de registrar-pr en el binario relay")
 class AvisosViejosTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

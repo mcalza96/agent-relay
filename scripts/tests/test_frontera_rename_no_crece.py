@@ -68,6 +68,8 @@ class RenombrarDeudaTest(unittest.TestCase):
                 sum(1 for clave in normalizada if clave[0] == regla))
 
 
+@integracion  # RUST-61: candados_ok_vigente/_registrar deciden en el binario real
+@lento("decisión de candados en el binario relay")
 class CandadosOkHeadTest(unittest.TestCase):
     """Criterio 5: el sha explícito gana sobre el `pr_head` del recibo."""
 

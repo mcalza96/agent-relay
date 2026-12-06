@@ -1,12 +1,8 @@
-"""MERGE-SIN-SEGUNDA-REVISION · la firma técnica basta para encolar; el PM conserva el freno.
+"""MERGE-SIN-SEGUNDA-REVISION: restored RUST-61 R4 pin (the rest maps to Rust).
 
-Tres criterios sobre `exigir` sin reloj, git ni suite: sin `revisar` no hay espera;
-`devuelve` vigente nombra al pedido y el motivo; `devuelve` sobre un commit anterior
-no toca la entrega nueva. El cuarto candado conserva que `revisar ok` sigue
-llamando a `merge_si_cumple`.
-
-En main estos tests FALLAN por aserción, no por excepción: `_juzgar` devuelve el
-ValueError viejo como valor, así que nunca se cuenta como ERROR de carga.
+`test_revisar_ok_sigue_disparando_merge_si_cumple` keeps the review-to-merge
+handoff wired through the bridge; the brake cases live in
+`crates/relay-engine/tests/revisar.rs`.
 """
 import json
 from pathlib import Path
@@ -15,6 +11,8 @@ import unittest
 from unittest.mock import patch
 
 import tests  # noqa: E402,F401 — guard de protocolo y aislamiento
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 from worktree import approvals as aprobaciones; from worktree import review as revision  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
@@ -27,6 +25,8 @@ PM = "PM-urgencias"
 MOTIVO = "faltó evidencia"
 
 
+@integracion
+@lento('reaches the binary: revisar goes through request.review')
 class MergeSinSegundaRevisionTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -72,26 +72,6 @@ class MergeSinSegundaRevisionTest(unittest.TestCase):
                                              PR, sha, ui=True)
         except ValueError as exc:
             return "error", str(exc)
-
-    def test_sin_revision_no_espera_al_pm(self):
-        estado, resultado = self._juzgar()
-        self.assertEqual(estado, "ok", resultado)
-        self.assertEqual({f["por"] for f in resultado}, {"po", "tecnica"})
-
-    def test_devuelve_vigente_bloquea_con_id_y_motivo(self):
-        self._revision("devuelve", SHA, MOTIVO)
-        estado, resultado = self._juzgar()
-        self.assertEqual(estado, "error")
-        self.assertEqual(resultado, f"el PM devolvió el pedido {PEDIDO}: {MOTIVO}")
-
-    def test_devuelve_de_commit_anterior_no_bloquea_la_entrega_nueva(self):
-        self._revision("devuelve", SHA, MOTIVO)
-        datos = json.loads(self._ruta().read_text(encoding="utf-8"))
-        datos["commit"] = SHA_NUEVO
-        self._recibo(datos)
-        estado, resultado = self._juzgar(SHA_NUEVO)
-        self.assertEqual(estado, "ok", resultado)
-        self.assertEqual({f["por"] for f in resultado}, {"po", "tecnica"})
 
     def test_revisar_ok_sigue_disparando_merge_si_cumple(self):
         with patch.object(aprobaciones, "merge_si_cumple",
