@@ -224,6 +224,7 @@ fn setup(root: &Path, gestion: &Path, tip: &str, phase: &str, state: State) -> S
         timeout_s: 60.0,
         test_max_s: 10.0,
         failures_max: 50.0,
+        clean_junit: false,
     }
 }
 

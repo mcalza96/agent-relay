@@ -48,3 +48,25 @@ fn cases_win_over_root_attributes() {
     assert_eq!(resumen.errores, 0);
     assert_eq!(resumen.saltados, 0);
 }
+
+/// One message per error, failures and known failures apart (the red run
+/// judges each error's message; ROJO-JUNIT-CON-ERRORES test 6).
+#[test]
+fn every_error_brings_its_message_and_known_ones_are_set_apart() {
+    let xml = "<testsuite tests=\"4\">\
+        <testcase classname=\"pkg.test_x\" name=\"test_a\"><error message=\"list index out of range\"/></testcase>\
+        <testcase classname=\"pkg.test_x\" name=\"test_b\"><error message=\"does not have the attribute 'nuevo'\"/></testcase>\
+        <testcase classname=\"pkg.test_x\" name=\"test_c\"><failure message=\"1 != 2\"/></testcase>\
+        <testcase classname=\"pkg.test_x\" name=\"test_conocido\"><error message=\"error conocido\"/></testcase>\
+        </testsuite>";
+    let known: BTreeSet<String> = ["pkg.test_x > test_conocido".to_string()].into();
+    let (resumen, aviso, _) = parse_bytes(xml.as_bytes(), 0.0, &known);
+    assert!(aviso.is_none());
+    let resumen = resumen.expect("summary");
+    assert_eq!((resumen.errores, resumen.fallidos), (2, 1));
+    assert_eq!(
+        resumen.errores_mensajes,
+        vec!["list index out of range", "does not have the attribute 'nuevo'"]
+    );
+    assert_eq!(resumen.conocidos, vec!["pkg.test_x > test_conocido"]);
+}

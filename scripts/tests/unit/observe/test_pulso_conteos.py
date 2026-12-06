@@ -39,7 +39,6 @@ AHORA = datetime.datetime(2026, 11, 24, 16, 0, 0,
 PRODUCTORES = {
     ("gates", None): ("worktree/origin.py", "_registrar_gate", "_puerta.GATES"),
     ("gates", "entrega"): ("worktree/delivery.py", "deliver", 'etapa="entrega"'),
-    ("gates", "rojo-sin-fix"): ("gate/runner.py", "_fila_rojo", '"rojo-sin-fix"'),
     ("gates", "mergear-total"): ("gate/runner.py", "_registrar_total", '"mergear-total"'),
     ("metricas", None): (script("archivo_sesiones"), "archivar", '"metricas.jsonl"'),
     ("costo-fondo", None): (script("costo_fondo"), "anotar", "ruta(root)"),
@@ -47,9 +46,11 @@ PRODUCTORES = {
     ("wakes", None): (script("despertar_nucleo"), "registrar", "ruta_log(root)"),
     ("ticks", None): (script("lanzar"), "_tick_skip", "TICK_LOG"),
 }
-# GATE-FULL-NATIVE: la fila de la suite completa la escribe `relay gate full`.
+# GATE-FULL-NATIVE: la fila de la suite completa la escribe `relay gate full`;
+# GATE-RED-NATIVE: la del rojo sin el fix, `relay gate red`.
 PRODUCTORES_RUST = {
     ("gates", "fusionado"): ("crates/relay-gate/src/delivery.rs", "pub fn full", "record(&req.gestion"),
+    ("gates", "rojo-sin-fix"): ("crates/relay-gate/src/red.rs", "fn write(&self, result", 'Value::from("rojo-sin-fix")'),
 }
 ESCRITURA = ("_registrar_gate", "_append_atomico", "open", "gate",
              "abrir_estado", "crear_dir_estado")

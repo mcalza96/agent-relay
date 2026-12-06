@@ -748,6 +748,7 @@ pub fn deliver(
         timeout_s: config.topes.gate_tope_s,
         test_max_s: config.topes.pt_test_max_s,
         failures_max: config.topes.pt_fallos_max,
+        clean_junit: false,
     };
     let started = std::time::Instant::now();
     let crate::tree::Ran {
@@ -1030,6 +1031,7 @@ pub fn full(
         timeout_s: config.topes.gate_tope_s,
         test_max_s: config.topes.pt_test_max_s,
         failures_max: config.topes.pt_fallos_max,
+        clean_junit: false,
     };
     let started = std::time::Instant::now();
     let crate::tree::Ran {

@@ -36,7 +36,7 @@ class RojoSinFixTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.repo = Path(self.tmp.name) / "app"
         repo_base.clonar(self.repo)
-        config_local(self.repo).write_text("gate = 'python3 -m unittest -q'\n")
+        config_local(self.repo).write_text("gate = 'python3 -m unittest -q'\nrojo = 'python3 -m unittest {tests}'\n")
         self.base = self.commit({"src.py": "def f(): return 1\n", "test_base.py": (  # suite verde en la base
             "import unittest, src\nclass B(unittest.TestCase):\n    def test_existe(self): self.assertTrue(callable(src.f))\n")})
         self.lock = patch.dict(os.environ, {"VERIFICAR_COMMIT_LOCK_DIR": str(Path(self.tmp.name) / "candado")})
@@ -117,13 +117,9 @@ class RojoSinFixTest(unittest.TestCase):
         # ROJO-EN-REGISTRO: un PR que solo toca tests también corre el rojo,
         # acotado a esos tests y nunca la suite completa.
         head = self.commit({"test_src.py": TEST_TAUTOLOGICO})
-        with patch.object(dw_gate, "_correr_en_temporal", wraps=dw_gate._correr_en_temporal) as correr:
-            with self.assertRaisesRegex(ValueError, "pasan sobre la base"):
-                self.rojo(head)
-        self.assertEqual(len(correr.call_args_list), 1)
-        comando = correr.call_args_list[0][0][2]
-        self.assertIn("test_src", comando)
-        self.assertNotIn("discover", comando)
+        # GATE-RED-NATIVE: el argv acotado lo prueba red_repo.rs (only_tests_is_...).
+        with self.assertRaisesRegex(ValueError, r"pasan sobre la base \(test_src\.py\)"):
+            self.rojo(head)
 
     def test_clasifica_tests_de_varios_lenguajes(self):
         # ROJO-POR-CONTRATO: el juez único es `tests_glob` del contrato.
@@ -157,7 +153,7 @@ class SinRojoSubcomandoTest(unittest.TestCase):
         self.inbox = self.gestion / "inbox"
         (self.inbox / ".lanzar").mkdir(parents=True)
         (self.inbox / ".lanzar" / "log").write_text(json.dumps({"project": str(self.repo)}) + "\n")
-        config_local(self.repo).write_text("gate = 'python3 -m unittest -q'\n"
+        config_local(self.repo).write_text("gate = 'python3 -m unittest -q'\nrojo = 'python3 -m unittest {tests}'\n"
                                                f'gestion = "{self.gestion}"\nmerge_autoriza = ["po"]\n')
         self.base = self.commit({"src.py": "def f(): return 1\n", "test_base.py": (
             "import unittest, src\nclass B(unittest.TestCase):\n    def test_existe(self): self.assertTrue(callable(src.f))\n")})

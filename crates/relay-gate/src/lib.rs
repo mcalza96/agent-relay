@@ -14,6 +14,7 @@ pub mod delivery;
 pub mod drenar;
 pub mod evidencia;
 pub mod junit;
+pub mod red;
 mod nulo;
 pub mod resumen;
 pub mod runner;

@@ -11,7 +11,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from gate import runner as dw_gate  # noqa: E402
 from gate import red as dw_rojo  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
@@ -51,13 +50,6 @@ class HeadAtrasadoTest(unittest.TestCase):
         escribir("scripts/tests/test_comun.py", "main\n")  # main modifica un test que el PR no toca
         escribir("scripts/prod_comun.py", "main\n")
         self.main = git("rev-parse", "HEAD")
-
-    def test_tests_del_pr_ignora_lo_que_entro_a_main(self):
-        self.assertEqual(dw_gate._tests_del_pr(self.repo, self.main, self.head),
-                         ["scripts/tests/test_del_pr.py"])
-
-    def test_solo_prosa_mira_solo_el_pr(self):
-        self.assertTrue(dw_gate._solo_prosa(self.repo, self.main, self.prosa))
 
     def test_rojo_reusa_el_mismo_diff(self):
         fuente = Path(dw_rojo.__file__).read_text()

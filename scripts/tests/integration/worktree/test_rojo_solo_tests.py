@@ -4,15 +4,11 @@ Candados: (1) registra sin --sin-rojo con `sin_rojo` literal en el recibo;
 (2) el PR mixto sigue exigiendo rojo; (3) sin `tests_glob` declarado no hay
 excepción; (4) `mergear` acepta la excepción automática sin OK del dueño.
 """
-import json
 import os
-import sys
-import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
-from worktree import close as dw_cierre; from gate import runner as dw_gate; from worktree import state as dw_nucleo; from worktree import preview as dw_preview  # noqa: E402
+from gate import runner as dw_gate; from worktree import preview as dw_preview  # noqa: E402
 from worktree import delivery as dw_entrega  # noqa: E402
 from integracion import salta_en_rapido  # noqa: E402
 from dw_fixture import DevWorktreeFixture  # noqa: E402
@@ -22,99 +18,6 @@ from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 BASE, HEAD = "a" * 40, "b" * 40
 SOLO_TESTS = dw_gate.SOLO_TESTS
-
-
-class SoloTestsUnitTest(unittest.TestCase):
-    """Dobles: ni git ni unittest reales."""
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.commondir = Path(self.tmp.name) / "common"
-        self.commondir.mkdir()
-        self.difflines = []
-        self.headfiles = []
-        self.corridas = []
-        self.filas = []
-        self.codigo = 1
-        self.glob = "scripts/tests/test_*.py"
-        for parche in (
-            patch.object(dw_gate, "git", side_effect=self.git_falso),
-            patch.object(dw_nucleo, "git", side_effect=self.git_falso),
-            patch.object(dw_gate, "_correr_en_temporal", side_effect=self.correr_falso),
-            patch.object(dw_gate, "_registrar_gate", side_effect=lambda p, f: self.filas.append(f)),
-            patch.object(dw_gate._contrato, "leer", side_effect=self.leer_falso),
-            patch.object(dw_gate, "_tomar_candado_rojo"),
-            patch.object(dw_gate, "_soltar_candado_rojo"),
-        ):
-            parche.start()
-            self.addCleanup(parche.stop)
-
-    def leer_falso(self, proyecto):
-        return {"tests_glob": self.glob}
-
-    def git_falso(self, repo, *args):
-        if args == ("rev-parse", "--path-format=absolute", "--git-common-dir"):
-            return str(self.commondir)
-        if args[0] == "rev-parse" and args[1].endswith("^{commit}"):
-            return args[1][:-9]
-        if args[0] == "rev-parse" and ":" in args[1]:
-            return "blob-de-" + args[1]
-        if args[0] == "diff":
-            return "\n".join(self.difflines)
-        if args[0] == "ls-tree":
-            return "\n".join(self.headfiles)
-        if args[0] == "show":
-            return "import unittest\n"
-        raise AssertionError(f"git inesperado: {args}")
-
-    def correr_falso(self, project, tip, comando, extra_env=None, superponer=None):
-        self.corridas.append(comando)
-        return self.codigo, "", None
-
-    def rojo(self, **kwargs):
-        return dw_gate._rojo_sin_fix("proyecto", BASE, HEAD, **kwargs)
-
-    def test_candado_1_solo_tests_devuelve_la_excepcion_sin_correr_ni_fila(self):
-        self.difflines = ["scripts/tests/test_a.py", "scripts/tests/test_b.py"]
-        self.headfiles = list(self.difflines)
-        self.assertEqual(self.rojo(), SOLO_TESTS)
-        self.assertEqual(SOLO_TESTS, "solo tests: sin delta de producción")
-        self.assertEqual((self.corridas, self.filas), ([], []))
-
-    def test_candado_2_pr_mixto_sigue_exigiendo_el_rojo(self):
-        self.difflines = ["scripts/tests/test_a.py", "src/app.py"]
-        self.headfiles = list(self.difflines)
-        self.codigo = 0  # los tests pasan sobre la base: sin excepción automática
-        with self.assertRaisesRegex(ValueError, "pasan sobre la base"):
-            self.rojo()
-        self.assertEqual(len(self.corridas), 1)  # el rojo corre igual que hoy
-
-    def test_candado_3_sin_directorio_declarado_falla_cerrado(self):
-        self.difflines = ["scripts/tests/test_a.py"]
-        self.headfiles = list(self.difflines)
-        self.codigo = 0
-        with patch.object(dw_gate._contrato, "leer", return_value={}):  # sin `tests_glob`
-            with self.assertRaisesRegex(ValueError, "pasan sobre la base"):
-                self.rojo()
-        self.assertEqual(len(self.corridas), 1)
-
-    def test_candado_4_exigir_rojo_acepta_la_excepcion_automatica(self):
-        dw_cierre._exigir_rojo_registrado({"pr": 1, "pr_head": HEAD, "sin_rojo": SOLO_TESTS}, 1)
-        with self.assertRaisesRegex(ValueError, "sin rojo"):
-            dw_cierre._exigir_rojo_registrado({"pr": 1, "pr_head": HEAD}, 1)
-
-    def test_candado_4_mergear_acepta_automatica_y_rechaza_manual(self):
-        class Salir(Exception):
-            pass
-
-        root = str(Path(self.tmp.name) / "gestion")
-        with patch.object(dw_cierre, "_entry", side_effect=Salir), \
-                patch.object(dw_cierre, "_rechazo_merge"):
-            with self.assertRaises(Salir):  # pasó el guard y llegó a `_entry`
-                dw_cierre.mergear(root, "pedido", None, "db", sin_rojo=SOLO_TESTS)
-            with self.assertRaisesRegex(ValueError, "sin-rojo solo vale"):
-                dw_cierre.mergear(root, "pedido", None, "db", sin_rojo="refactor")
 
 
 @salta_en_rapido

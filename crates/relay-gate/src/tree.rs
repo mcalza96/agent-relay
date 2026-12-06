@@ -84,6 +84,9 @@ pub struct Setup {
     pub timeout_s: f64,
     pub test_max_s: f64,
     pub failures_max: f64,
+    /// Delete the declared JUnit files before running: a report committed in
+    /// the tree must never stand for this run (the red run reads only its own).
+    pub clean_junit: bool,
 }
 
 /// What a run in a tree leaves: the phases and the merged JUnit.
@@ -382,6 +385,9 @@ pub fn run(setup: &Setup, git: &dyn Git) -> Result<Ran, Error> {
         for relative in &setup.junit {
             if let Some(dir) = Path::new(relative).parent() {
                 let _ = std::fs::create_dir_all(tree.join(dir));
+            }
+            if setup.clean_junit {
+                let _ = std::fs::remove_file(tree.join(relative));
             }
         }
         if let Some((commit, paths)) = &setup.overlay {
