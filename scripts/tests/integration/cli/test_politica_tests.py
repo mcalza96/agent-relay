@@ -211,8 +211,8 @@ class PoliticaTestsTest(unittest.TestCase):
         self.assertTrue(self.sin_temporales())
 
     def test_lento_con_tope_0_no_avisa(self):
-        (self.gestion / "umbrales.json").write_text(
-            json.dumps({"pt_test_max_s": 0}))
+        with open(config_local(self.repo), "a", encoding="utf-8") as f:
+            f.write("[topes]\npt_test_max_s = 0\n")
         sha = self.commit_texto(mode="lento")
         salido, out = self.corre_gate(sha)
         self.assertEqual(salido, sha)
@@ -249,12 +249,11 @@ class PoliticaTestsTest(unittest.TestCase):
         self.git_fixture("-c", "user.name=t", "-c", "user.email=t@t",
                  "commit", "-qm", "junit malo")
         sha = self.git_fixture("rev-parse", "HEAD")
+        antes = len(self.filas())
         with patch.dict(os.environ, {"JUNIT_MODE": "ok"}):
-            with self.assertRaises(ValueError):
+            with self.assertRaisesRegex(ValueError, "junit debe ser relativo"):
                 dw_gate.gate(str(self.repo), sha)
-        fila = self.filas()[-1]
-        self.assertEqual(fila["resultado"], "rojo")
-        self.assertNotIn("avisos", fila)
+        self.assertEqual(len(self.filas()), antes, "un error de config no deja fila")
         self.assertTrue(self.sin_temporales())
 
     def test_pt_no_numerico_rechazado(self):

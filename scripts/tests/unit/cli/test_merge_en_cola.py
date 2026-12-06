@@ -149,46 +149,6 @@ class EncolaTest(Base):
         self.assertIsNone(pedido["head"])  # retoque del PO: sin head firmado
 
 
-class TurnoTest(Base):
-    def setUp(self):
-        super().setUp()
-        self.capturado = {}
-        # El drenador del gate hereda la marca de turno: sin esto, este par de
-        # unitarios heredaría su entorno y dejaría de medir «sin turno».
-        limpio = {k: v for k, v in os.environ.items()
-                  if k != gate_cola.TURNO_HIJO_ENV}
-        parche = patch.dict(os.environ, limpio, clear=True)
-        parche.start()
-        self.addCleanup(parche.stop)
-
-    def _capture(self, args, cwd, env, tope):
-        self.capturado.update(env)
-        return 0, ""
-
-    def _correr(self):
-        # `_correr_en_temporal` desbloquea el worktree con subprocess.run en el
-        # `finally`; sin doble, el protocolo-tests lo ve como proceso real.
-        with patch.object(dw_gate, "git", return_value=""), \
-             patch.object(dw_gate.subprocess, "run",
-                          return_value=subprocess.CompletedProcess([], 0)), \
-             patch.object(dw_gate, "_correr_con_tope", side_effect=self._capture):
-            return dw_gate._correr_en_temporal(
-                str(self.project), self.sha, " ".join(COMPLETA[1:]))
-
-    def test_sin_marca_la_suite_completa_no_lleva_marca_y_sale_por_el_guard(self):
-        # Rojo sin el fix: `_correr_en_temporal` ponía la marca siempre.
-        self.assertEqual(self._correr(), (0, ""))
-        self.assertNotIn(gate_cola.TURNO_HIJO_ENV, self.capturado)
-        with self.assertRaises(SystemExit) as ctx:
-            gate_cola.reclamar_turno(COMPLETA, entorno=self.capturado)
-        self.assertEqual(str(ctx.exception), gate_cola.MENSAJE_SUITE_MANUAL)
-
-    def test_con_marca_la_hija_la_hereda_y_pasa_el_guard(self):
-        with patch.dict(os.environ, {gate_cola.TURNO_HIJO_ENV: "1"}):
-            self.assertEqual(self._correr(), (0, ""))
-        self.assertEqual(self.capturado[gate_cola.TURNO_HIJO_ENV], "1")
-        self.assertEqual(gate_cola.reclamar_turno(COMPLETA, entorno=self.capturado),
-                         ("heredado", 0.0))
 
 
 class FlujoCompletoTest(Base):

@@ -29,68 +29,6 @@ import core.config as gestion  # noqa: E402
 import _junit_falso  # noqa: E402
 
 
-@lento('dos gates en hilos con worktrees y git reales: sin el fix se pisa el stdout')
-@integracion
-class SalidaPorHiloTest(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.repo = Path(self.tmp.name) / "repo"
-        self.repo.mkdir()
-        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
-        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "--allow-empty", "-qm", "base")
-        self.tip = self.git("rev-parse", "HEAD").strip()
-
-    def git(self, *args):
-        return subprocess.run(["git", "-C", str(self.repo), *args], check=True,
-                              capture_output=True, text=True).stdout
-
-    def test_dos_gates_en_hilos_no_se_mezclan_la_salida(self):
-        """Rojo sin el fix: uno devuelve la salida del otro (o vacía)."""
-        local = threading.local()
-        dentro = threading.Barrier(2)
-
-        def gate_falso(project):
-            return local.comando
-
-        def correr_con_tope(args, cwd, env, tope):
-            resultado = self.real(args, cwd, env, tope)
-            # Los dos hilos quedan dentro de su propio `with` (sin el fix,
-            # dentro de su propio redirect) antes de que cualquiera escriba.
-            dentro.wait(timeout=10)
-            return resultado
-
-        def verificar(comando):
-            local.comando = comando
-            return dw_gate._verificar_gate(str(self.repo), self.tip)
-
-        self.real = dw_gate._correr_con_tope
-        with patch.object(gestion, "gate", side_effect=gate_falso), \
-             patch.object(dw_gate, "_tope_gate", return_value=10), \
-             patch.object(dw_gate, "_politica_tests", return_value=(None, [])), \
-             patch.object(dw_gate, "_correr_con_tope", side_effect=correr_con_tope):
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                uno = pool.submit(verificar, "printf 'Ran 1 test in 0.001s\\n\\nOK\\n'")
-                dos = pool.submit(verificar, "printf 'Ran 2 tests in 0.002s\\n\\nOK\\n'")
-                codigo1, _, salida1 = uno.result(timeout=30)
-                codigo2, _, salida2 = dos.result(timeout=30)
-        self.assertEqual((codigo1, codigo2), (0, 0))
-        self.assertIn("Ran 1", salida1)
-        self.assertNotIn("Ran 2", salida1)
-        self.assertIn("Ran 2", salida2)
-        self.assertNotIn("Ran 1", salida2)
-
-    def test_gate_sigue_reemitiendo_la_salida(self):
-        """El que corre `gate()` a mano ve la salida tal cual, al final."""
-        salida = "Ran 7 tests in 0.001s\n\nOK\n"
-        capturado = io.StringIO()
-        with patch.object(dw_gate, "_verificar_gate", return_value=(0, (_junit_falso.resumen(), []), salida)), \
-             patch.object(dw_gate, "_declara_resultados", return_value=True), \
-             patch.object(dw_gate, "_registrar_gate", side_effect=lambda *a: None), \
-             patch.object(dw_gate, "_guardar_log", side_effect=lambda *a: None), \
-             contextlib.redirect_stdout(capturado):
-            dw_gate.gate(str(self.repo), self.tip)
-        self.assertIn(salida, capturado.getvalue())
 
 
 class EstructuraSalidaPorHiloTest(unittest.TestCase):
@@ -216,65 +154,8 @@ class VerdeCrucePreFixTest(unittest.TestCase):
         self.assertFalse(dw_gate.verde(g461))
 
 
-@lento('gate() con git real y sin suite: comprueba la fila que escribe')
-@integracion
-class FilaSalidaPorHiloTest(unittest.TestCase):
-    """R4: el código nuevo deja constancia del fix en la fila que escribe."""
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.repo = Path(self.tmp.name) / "repo"
-        self.repo.mkdir()
-        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
-        subprocess.run(["git", "-C", str(self.repo), "-c", "user.name=t", "-c",
-                        "user.email=t@t", "commit", "--allow-empty", "-qm", "base"], check=True)
-        self.tip = subprocess.run(["git", "-C", str(self.repo), "rev-parse", "HEAD"],
-                                  check=True, capture_output=True, text=True).stdout.strip()
-
-    def _correr_gate(self, *, etapa=None):
-        registrada = []
-        salida = "Ran 7 tests in 0.001s\n\nOK\n"
-        with patch.object(dw_gate, "_verificar_gate", return_value=(0, (_junit_falso.resumen(), []), salida)), \
-             patch.object(dw_gate, "_declara_resultados", return_value=True), \
-             patch.object(dw_gate, "_registrar_gate",
-                          side_effect=lambda _p, fila: registrada.append(dict(fila))), \
-             patch.object(dw_gate, "_guardar_log", side_effect=lambda *_a: None), \
-             patch.object(dw_gate, "_verdes", return_value=False), \
-             contextlib.redirect_stdout(io.StringIO()):
-            dw_gate.gate(str(self.repo), self.tip, etapa=etapa)
-        return registrada
-
-    def test_gate_completo_escribe_el_campo(self):
-        registrada = self._correr_gate()
-        self.assertEqual(len(registrada), 1)
-        self.assertIs(registrada[0].get("salida_por_hilo"), True)
-        self.assertIsInstance(registrada[0]["duracion_s"], int)
-
-    def test_fila_de_cache_escribe_el_campo(self):
-        registrada = self._correr_gate(etapa="cache")
-        self.assertEqual(len(registrada), 1)
-        self.assertIs(registrada[0].get("salida_por_hilo"), True)
 
 
-class FasesEnDwFasesTest(unittest.TestCase):
-    """R5 (PERF-29 M-634): las fases viven en `dw.fases`, no en `dw.cierre`."""
-
-    def test_fases_se_importan_de_dw_fases_y_cierre_no_las_define(self):
-        from core import phases as dw_fases  # import perezoso: rojo si no existe el módulo
-
-        self.assertEqual(dw_fases.comandos("echo a && echo b"), ["echo a && echo b"])
-        self.assertEqual(dw_fases.comandos(["echo a", "echo b"]), ["echo a", "echo b"])
-        medido = {}
-        codigo, salida = dw_fases.correr_fases(
-            ["echo a", "echo b"], lambda paso: (0, paso + "\n"), medido)
-        self.assertEqual((codigo, salida), (0, "echo a\necho b\n"))
-        self.assertEqual(len(medido), 2)
-
-        fuente = (Path(__file__).resolve().parents[3] / "worktree/close.py").read_text(encoding="utf-8")
-        definidas = {nodo.name for nodo in ast.walk(ast.parse(fuente))
-                     if isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef))}
-        self.assertFalse({"comandos", "correr_fases"} & definidas)
 
 
 if __name__ == "__main__":

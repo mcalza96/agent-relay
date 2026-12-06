@@ -93,12 +93,12 @@ class RojoEnRegistroTest(unittest.TestCase):
             return "import unittest\n"
         raise AssertionError(f"git inesperado: {args}")
 
-    def correr_falso(self, project, tip, comando, preparar=None, tope=None, despues=None,
-                     extra_env=None):
+    def correr_falso(self, project, tip, comando, extra_env=None, superponer=None):
         self.corridas.append(comando)
         self.envs.append(extra_env)
-        if preparar is not None:
-            preparar(str(self.temporal))
+        for ruta in (superponer or ("", []))[1]:  # the tree run writes these files of the head
+            (self.temporal / ruta).parent.mkdir(parents=True, exist_ok=True)
+            (self.temporal / ruta).write_text("")
         return self.codigo, self.salida_acotada, self.politica
 
     def rojo(self, **kwargs):

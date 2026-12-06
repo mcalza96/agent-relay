@@ -12,49 +12,6 @@ from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 
-class FasesGateTest(unittest.TestCase):
-    """Punto 12: una lista de comandos son fases cronometradas con corte en rojo."""
-
-    def test_gate_de_texto_es_una_sola_fase(self):
-        from core import phases as fases
-        self.assertEqual(fases.comandos("echo a && echo b"), ["echo a && echo b"])
-        self.assertEqual(fases.comandos(["a", "b"]), ["a", "b"])
-
-    def test_rojo_corta_la_lista_de_fases(self):
-        from core import phases as fases
-        vistos = []
-        codigo, salida = fases.correr_fases(
-            ["fase1", "fase2"],
-            lambda paso: (vistos.append(paso) or 1, f"{paso}: rojo\n"), {})
-        self.assertEqual(codigo, 1)
-        self.assertEqual(vistos, ["fase1"])
-        self.assertIn("fase1: rojo", salida)
-        self.assertNotIn("fase2", salida)
-
-    def test_verde_corre_cada_fase_una_sola_vez(self):
-        from core import phases as fases
-        vistos = []
-        medido = {}
-        codigo, salida = fases.correr_fases(
-            ["fase1", "fase2"],
-            lambda paso: (vistos.append(paso) or 0, f"{paso}: ok\n"), medido)
-        self.assertEqual(codigo, 0)
-        self.assertEqual(vistos, ["fase1", "fase2"])
-        self.assertEqual(list(medido), ["fase1", "fase2"])
-        self.assertEqual(len(medido), 2)
-
-    def test_rojo_en_ultima_fase_conserva_sus_fallos(self):
-        from core import phases as fases
-        vistos = []
-
-        def correr(paso):
-            vistos.append(paso)
-            return (1, "FAIL: test_afectado\n") if paso == "fase2" else (0, "")
-
-        codigo, salida = fases.correr_fases(["fase1", "fase2"], correr, {})
-        self.assertEqual(codigo, 1)
-        self.assertEqual(vistos, ["fase1", "fase2"])
-        self.assertIn("FAIL: test_afectado", salida)
 
 
 class ContratoFailFastTest(unittest.TestCase):

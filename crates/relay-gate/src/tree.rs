@@ -1,0 +1,472 @@
+#![forbid(unsafe_code)]
+//! Run gate phases in a clean tree of one commit (GATE-FULL-NATIVE).
+//!
+//! Ports `runner._correr_en_temporal`, `warm_worktree` (GATE-TIBIO) and the
+//! gate side of `state._estado`: the tree is a temporary worktree, or a warm
+//! slot when the project declares `[estado].dependencias`; the declared
+//! dependencies are copied in, the caches come from the store keyed by the
+//! `clave` files and are published back after a run that left results.
+
+use crate::delivery::{from_tool, run_phases, PhasesRun};
+use crate::junit::Summary;
+use crate::Error;
+use relay_git::arbol::Git;
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Warm slots per project: one per simultaneous gate; past them, a temporary tree.
+pub const SLOTS: usize = 4;
+
+/// `[estado]` of the project: dependencies, caches and cache key files.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct State {
+    pub dependencies: Vec<String>,
+    pub caches: Vec<String>,
+    pub keys: Vec<String>,
+}
+
+impl State {
+    /// Read `[estado]`; every entry must be a relative path inside the tree.
+    pub fn from_config(table: Option<&Value>) -> Result<Self, Error> {
+        let Some(table) = table.and_then(Value::as_object) else {
+            return Ok(Self::default());
+        };
+        let list = |name: &str| -> Result<Vec<String>, Error> {
+            let value = table.get(name).cloned().unwrap_or(Value::Array(vec![]));
+            let paths: Option<Vec<String>> = value
+                .as_array()
+                .map(|a| a.iter().map(|v| v.as_str().map(str::to_string)).collect())
+                .unwrap_or(None);
+            match paths {
+                Some(p) if p.iter().all(|r| relative(r)) => Ok(p),
+                _ => Err(Error::Payload(format!(
+                    "estado.{name} debe ser una lista de rutas relativas: {value}"
+                ))),
+            }
+        };
+        Ok(Self {
+            dependencies: list("dependencias")?,
+            caches: list("caches")?,
+            keys: list("clave")?,
+        })
+    }
+
+    fn is_empty(&self) -> bool {
+        self.dependencies.is_empty() && self.caches.is_empty() && self.keys.is_empty()
+    }
+}
+
+/// Relative path inside the tree: not empty, not absolute, no `..`.
+#[must_use]
+pub fn relative(path: &str) -> bool {
+    !path.is_empty() && !path.starts_with('/') && !path.split('/').any(|p| p == "..")
+}
+
+/// One run in a clean tree.
+#[derive(Debug, Clone, Default)]
+pub struct Setup {
+    pub project: PathBuf,
+    pub gestion: PathBuf,
+    /// Checkout scripts missing from the tree come from (ADAPTER-DESDE-SKILL).
+    pub tool: PathBuf,
+    pub tip: String,
+    pub phases: Vec<String>,
+    pub junit: Vec<String>,
+    /// `fallos_conocidos` file inside the tree, if declared.
+    pub known_failures: Option<String>,
+    pub extra: BTreeMap<String, String>,
+    /// Files written from `(commit, paths)` over the tree before running.
+    pub overlay: Option<(String, Vec<String>)>,
+    pub state: State,
+    pub timeout_s: f64,
+    pub test_max_s: f64,
+    pub failures_max: f64,
+}
+
+/// What a run in a tree leaves: the phases and the merged JUnit.
+#[derive(Debug, Clone, Default)]
+pub struct Ran {
+    pub run: PhasesRun,
+    pub summary: Option<Summary>,
+    pub warnings: Vec<String>,
+}
+
+fn io(path: &Path, e: impl std::fmt::Display) -> Error {
+    Error::Io {
+        path: path.display().to_string(),
+        reason: e.to_string(),
+    }
+}
+
+fn git_ok(dir: &Path, args: &[&str]) -> Option<String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// Seal of a dependency: newest mtime of the directory and its direct children.
+#[must_use]
+pub fn seal(origin: &Path) -> i128 {
+    let stamp = |m: std::fs::Metadata| {
+        m.modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map_or(-1, |d| d.as_nanos() as i128)
+    };
+    let Ok(meta) = std::fs::metadata(origin) else {
+        return -1;
+    };
+    let Ok(children) = std::fs::read_dir(origin) else {
+        return -1;
+    };
+    children
+        .flatten()
+        .filter_map(|c| std::fs::symlink_metadata(c.path()).ok())
+        .map(stamp)
+        .fold(stamp(meta), i128::max)
+}
+
+/// Warm slots root, next to the dev worktrees.
+#[must_use]
+pub fn warm_root(project: &Path) -> PathBuf {
+    let name = project.file_name().unwrap_or_default();
+    project
+        .parent()
+        .unwrap_or(project)
+        .join(".scrum-worktrees")
+        .join(name)
+        .join(".gate-tibio")
+}
+
+fn common_dir(dir: &Path) -> Option<PathBuf> {
+    git_ok(
+        dir,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )
+    .map(|p| std::fs::canonicalize(&p).unwrap_or_else(|_| PathBuf::from(p)))
+}
+
+/// Leave `wt` clean at `tip`; keep only the dependencies whose seal held.
+fn prepare(
+    project: &Path,
+    wt: &Path,
+    tip: &str,
+    deps: &[String],
+    seals: &mut BTreeMap<String, i128>,
+) -> bool {
+    let registered =
+        wt.is_dir() && common_dir(wt).is_some() && common_dir(wt) == common_dir(project);
+    if !registered {
+        let _ = std::fs::remove_dir_all(wt);
+        let _ = git_ok(project, &["worktree", "prune"]);
+        seals.clear();
+        let path = wt.display().to_string();
+        return git_ok(project, &["worktree", "add", "--detach", &path, tip]).is_some();
+    }
+    if git_ok(wt, &["checkout", "-q", "--detach", "-f", tip]).is_none() {
+        return false;
+    }
+    seals.retain(|r, s| deps.contains(r) && *s == seal(&project.join(r)));
+    let mut args = vec!["clean".to_string(), "-ffdxq".to_string()];
+    for r in seals.keys() {
+        args.push("-e".to_string());
+        args.push(format!("/{}", r.trim_matches('/')));
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    git_ok(wt, &args).is_some()
+        && git_ok(wt, &["status", "--porcelain"]).is_some_and(|s| s.is_empty())
+}
+
+/// A warm slot: the locked file keeps it ours until dropped.
+struct Warm {
+    path: PathBuf,
+    _lock: std::fs::File,
+}
+
+/// Take a free warm slot clean at `tip`, or `None` (no deps, no slot, git failed).
+fn take_warm(project: &Path, tip: &str, deps: &[String]) -> Option<Warm> {
+    if deps.is_empty() {
+        return None;
+    }
+    let base = warm_root(project);
+    std::fs::create_dir_all(&base).ok()?;
+    for i in 0..SLOTS {
+        let Ok(lock) = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(base.join(format!("{i}.lock")))
+        else {
+            continue;
+        };
+        if lock.try_lock().is_err() {
+            continue;
+        }
+        let wt = base.join(i.to_string());
+        let seals_path = base.join(format!("{i}.sellos.json"));
+        let mut seals: BTreeMap<String, i128> = std::fs::read_to_string(&seals_path)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default();
+        if !prepare(project, &wt, tip, deps, &mut seals) {
+            let _ = std::fs::remove_file(&seals_path);
+            return None;
+        }
+        // Sealed before copying: a source that changes mid-run is copied again next time.
+        for r in deps {
+            seals.insert(r.clone(), seal(&project.join(r)));
+        }
+        let _ = std::fs::write(
+            &seals_path,
+            serde_json::to_string(&seals).unwrap_or_default(),
+        );
+        return Some(Warm {
+            path: wt,
+            _lock: lock,
+        });
+    }
+    None
+}
+
+/// Cache store of the current key: `<common-dir>/agent-relay/estado/<sha256>`.
+fn store(project: &Path, tree: &Path, keys: &[String]) -> Option<(PathBuf, PathBuf)> {
+    use sha2::{Digest, Sha256};
+    let root = common_dir(project)?.join("agent-relay").join("estado");
+    let mut content = String::new();
+    for name in keys {
+        content.push_str(name);
+        content.push_str(&std::fs::read_to_string(tree.join(name)).unwrap_or_default());
+    }
+    let hex: String = Sha256::digest(content.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let dir = root.join(hex);
+    Some((root, dir))
+}
+
+fn copy_tree(from: &Path, to: &Path) -> bool {
+    Command::new("cp")
+        .arg("-cR")
+        .arg(from)
+        .arg(to)
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+/// Clone the declared dependencies and the caches of the current key into `tree`.
+fn clone_state(project: &Path, tree: &Path, state: &State) {
+    if state.is_empty() {
+        return;
+    }
+    let cached = store(project, tree, &state.keys).map(|(_, dir)| dir);
+    let mut sources: Vec<(PathBuf, &String, bool)> = state
+        .dependencies
+        .iter()
+        .map(|r| (project.join(r), r, true))
+        .collect();
+    if let Some(dir) = &cached {
+        sources.extend(state.caches.iter().map(|r| (dir.join(r), r, false)));
+    }
+    for (origin, relative, link) in sources {
+        let target = tree.join(relative);
+        if !origin.exists() || target.exists() || target.is_symlink() {
+            continue;
+        }
+        let ignored = Command::new("git")
+            .arg("-C")
+            .arg(tree)
+            .args(["check-ignore", "-q", &format!("{relative}/")])
+            .status()
+            .is_ok_and(|s| s.success());
+        if !ignored {
+            continue;
+        }
+        if !copy_tree(&origin, &target) {
+            let _ = std::fs::remove_dir_all(&target);
+            if link {
+                let _ = std::os::unix::fs::symlink(&origin, &target);
+            }
+        }
+    }
+}
+
+/// Publish the caches of `tree` under the current key; older keys are dropped.
+fn publish_state(project: &Path, tree: &Path, state: &State) {
+    if state.is_empty() {
+        return;
+    }
+    let Some((root, dir)) = store(project, tree, &state.keys) else {
+        return;
+    };
+    if std::fs::create_dir_all(&root).is_err() {
+        return;
+    }
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or(0);
+    let name = dir
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let staging = root.join(format!("{name}.{:08x}", nanos ^ std::process::id()));
+    for r in &state.caches {
+        let origin = tree.join(r);
+        if origin.is_dir() {
+            if let Some(parent) = staging.join(r).parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            copy_tree(&origin, &staging.join(r));
+        }
+    }
+    if let Ok(entries) = std::fs::read_dir(&root) {
+        for old in entries.flatten() {
+            if old.path() != staging && old.path().is_dir() {
+                let _ = std::fs::remove_dir_all(old.path());
+            }
+        }
+    }
+    if std::fs::rename(&staging, &dir).is_err() {
+        let _ = std::fs::remove_dir_all(&staging);
+    }
+}
+
+/// A short temporary root: the warnings quote report paths (AVISOS-CORTOS).
+fn temp_root() -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or(0);
+    let name = format!("g-{}-{nanos}", std::process::id());
+    let base = std::env::temp_dir().join(&name);
+    if base.as_os_str().len() > 60 {
+        Path::new("/tmp").join(name)
+    } else {
+        base
+    }
+}
+
+/// Run `setup.phases` in a clean tree of `setup.tip` and retire it.
+///
+/// Errors are git or filesystem failures before running: nothing ran.
+pub fn run(setup: &Setup, git: &dyn Git) -> Result<Ran, Error> {
+    let base = temp_root();
+    let tmpdir = base.join("tmp");
+    std::fs::create_dir_all(&tmpdir).map_err(|e| io(&tmpdir, e))?;
+    let warm = take_warm(&setup.project, &setup.tip, &setup.state.dependencies);
+    let tree = warm
+        .as_ref()
+        .map_or_else(|| base.join("wt"), |w| w.path.clone());
+    let wt = tree.display().to_string();
+    let result = (|| -> Result<Ran, Error> {
+        if warm.is_none() {
+            git.correr(
+                &setup.project,
+                &["worktree", "add", "--detach", &wt, &setup.tip],
+            )
+            .map_err(|e| Error::Payload(e.to_string()))?;
+        }
+        clone_state(&setup.project, &tree, &setup.state);
+        for relative in &setup.junit {
+            if let Some(dir) = Path::new(relative).parent() {
+                let _ = std::fs::create_dir_all(tree.join(dir));
+            }
+        }
+        if let Some((commit, paths)) = &setup.overlay {
+            for path in paths {
+                let text = git
+                    .correr(&setup.project, &["show", &format!("{commit}:{path}")])
+                    .map_err(|e| Error::Payload(e.to_string()))?;
+                let target = tree.join(path);
+                if let Some(parent) = target.parent() {
+                    std::fs::create_dir_all(parent).map_err(|e| io(parent, e))?;
+                }
+                std::fs::write(&target, text).map_err(|e| io(&target, e))?;
+            }
+        }
+        let env: BTreeMap<String, String> = std::env::vars().collect();
+        let mut extra = setup.extra.clone();
+        if tree.join("Cargo.toml").is_file() {
+            let target = env
+                .get("CARGO_TARGET_DIR")
+                .cloned()
+                .unwrap_or_else(|| tree.join("target").display().to_string());
+            extra.insert("CARGO_TARGET_DIR".to_string(), target);
+        }
+        if env.contains_key("GATE_COLA_TURNO_HIJO") {
+            extra.insert("GATE_COLA_TURNO_HIJO".to_string(), "1".to_string());
+        }
+        let phases: Vec<String> = setup
+            .phases
+            .iter()
+            .map(|p| from_tool(p, &tree, &setup.tool))
+            .collect();
+        let run = run_phases(&phases, &tree, &env, &extra, &tmpdir, setup.timeout_s)?;
+        if run.code == 0 || setup.junit.iter().any(|j| tree.join(j).is_file()) {
+            publish_state(&setup.project, &tree, &setup.state);
+        }
+        let (summary, warnings) = crate::delivery::read_junits(
+            &tree,
+            &setup.junit,
+            setup.known_failures.as_deref(),
+            &setup.gestion,
+            (setup.test_max_s, setup.failures_max),
+        );
+        Ok(Ran {
+            run,
+            summary,
+            warnings,
+        })
+    })();
+    if warm.is_none() {
+        let _ = git.correr(&setup.project, &["worktree", "unlock", &wt]);
+        let _ = git.correr(&setup.project, &["worktree", "remove", "--force", &wt]);
+    }
+    let _ = std::fs::remove_dir_all(&base);
+    drop(warm);
+    result
+}
+
+/// Runs the phases in the project checkout itself, with no tree of `tip`: the
+/// legacy `scripts/verificar-commit.sh <sha>` gate of projects that declare no
+/// `gate`. The declared JUnit is read from the project root.
+pub fn in_place(setup: &Setup) -> Result<Ran, Error> {
+    let base = temp_root();
+    let tmpdir = base.join("tmp");
+    std::fs::create_dir_all(&tmpdir).map_err(|e| io(&tmpdir, e))?;
+    let env: BTreeMap<String, String> = std::env::vars().collect();
+    let run = run_phases(
+        &setup.phases,
+        &setup.project,
+        &env,
+        &setup.extra,
+        &tmpdir,
+        setup.timeout_s,
+    );
+    let _ = std::fs::remove_dir_all(&base);
+    let run = run?;
+    let (summary, warnings) = crate::delivery::read_junits(
+        &setup.project,
+        &setup.junit,
+        setup.known_failures.as_deref(),
+        &setup.gestion,
+        (setup.test_max_s, setup.failures_max),
+    );
+    Ok(Ran {
+        run,
+        summary,
+        warnings,
+    })
+}

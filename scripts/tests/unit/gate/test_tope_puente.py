@@ -14,18 +14,6 @@ from gate import runner  # noqa: E402
 
 
 class TopePuenteTest(unittest.TestCase):
-    def test_correr_con_tope_pasa_el_tope_al_puente(self):
-        vistos = []
-
-        def ejecutar(argv, *, timeout, env=None):
-            vistos.append(timeout)
-            return SimpleNamespace(returncode=0, stdout=json.dumps({"codigo": 0, "salida": "ok"}), stderr="")
-
-        with mock.patch.object(rust_puente, "_binario", return_value=Path("/bin/relay")), \
-                mock.patch.object(rust_puente, "_ejecutar", side_effect=ejecutar):
-            self.assertEqual(runner._correr_con_tope(["true"], "/tmp", {}, 900), (0, "ok"))
-        self.assertEqual(len(vistos), 1)
-        self.assertGreater(vistos[0], 900)
 
     def test_otras_llamadas_siguen_con_60(self):
         vistos = []

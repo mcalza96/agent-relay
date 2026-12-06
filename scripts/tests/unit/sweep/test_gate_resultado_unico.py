@@ -83,58 +83,12 @@ class ResultadoUnicoTest(unittest.TestCase):
                 return str(exc)
         return None
 
-    def test_junit_declarado_y_ausente_es_rojo_sin_resultados(self):
-        mensaje = self._corre(0, (None, ["junit declarado y no generado"]))
-        fila = self.filas[-1]
-        self.assertIn("sin resultados", mensaje)
-        self.assertEqual(fila["resultado"], "rojo")
-        self.assertEqual(fila["motivo"], "sin-resultados")
-        self.assertIsNone(fila["tests"])
-        self.assertFalse(dw_gate.verde(fila))
 
-    def test_junit_vacio_es_rojo_sin_resultados(self):
-        resumen, avisos = self.conjunto("vacio", VACIO)
-        self._corre(0, (resumen, avisos))
-        fila = self.filas[-1]
-        self.assertEqual((fila["resultado"], fila["motivo"]), ("rojo", "sin-resultados"))
-        self.assertEqual(fila["tests"]["corridos"], 0)
 
-    def test_junit_invalido_no_se_cuenta_como_verde(self):
-        (self.scratch / "reports" / "malo.xml").write_text("<no-xml", encoding="utf-8")
-        resumen, avisos = frontera._leer_junit(str(self.scratch), "reports/malo.xml",
-                                             str(self.proyecto))
-        self.assertIsNone(resumen)
-        self._corre(0, (resumen, avisos))
-        self.assertEqual(self.filas[-1]["motivo"], "sin-resultados")
 
-    def test_rojo_nombra_fallos_y_trae_el_conteo(self):
-        resumen, avisos = self.conjunto("rojo", ROJO)
-        self._corre(1, (resumen, avisos))
-        fila = self.filas[-1]
-        self.assertEqual(fila["resultado"], "rojo")
-        self.assertEqual(fila["fallos"], ["a > dos"])
-        self.assertEqual(fila["tests"]["corridos"], 2)
-        self.assertEqual(fila["tests"]["fallidos"], 1)
 
-    def test_gate_cero_con_fallo_en_el_junit_es_rojo(self):
-        resumen, avisos = self.conjunto("rojo", ROJO)
-        self._corre(0, (resumen, avisos))
-        self.assertEqual(self.filas[-1]["resultado"], "rojo")
 
-    def test_verde_toma_el_conteo_del_junit(self):
-        resumen, avisos = self.conjunto("verde", VERDE)
-        self.assertIsNone(self._corre(0, (resumen, avisos)))
-        fila = self.filas[-1]
-        self.assertEqual((fila["resultado"], fila["tests"]), ("ok", CONTEO))
-        self.assertTrue(dw_gate.verde(fila))
 
-    def test_sin_junit_es_error_y_no_deja_resultado(self):
-        # Candado 1 JUNIT-OBLIGATORIO: ni verde ni rojo con conteo inventado.
-        self.config(junit=False)
-        mensaje = self._corre(0)
-        self.assertIn("junit", mensaje)
-        self.assertIn(".agent-relay/proyecto.toml", mensaje)
-        self.assertEqual(self.filas, [])
 
     def test_junit_sobre_el_tope_no_aporta_tiempos(self):
         grande = ('<testsuite tests="1" failures="0" errors="0" skipped="0">'

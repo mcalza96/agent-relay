@@ -94,14 +94,6 @@ class GateRojoConCausaTest(unittest.TestCase):
         self.assertEqual(frontera.conteo(resumen), {"corridos": 2, "fallidos": 1,
                                                  "errores": 0, "saltados": 0})
 
-    def test_doble_ambiguo_deja_motivo_y_log_en_fila(self):
-        fila = self._corre_rojo("Ran 5 tests in 0.1s\n\nOK\nRan 5 tests in 0.2s\n\nFAILED (failures=1)\n",
-                                AMBIGUO, "amb.xml")
-        self.assertEqual(fila["tests"], {"corridos": 2, "fallidos": 1, "errores": 0, "saltados": 0})
-        self.assertEqual(fila["fallos"], ["b"])  # el rojo nombra su fallo
-        ruta = Path(fila["log"])
-        self.assertEqual(ruta.name, f"TIP-{nombre_log(fila)}.log")
-        self.assertIn("Ran 5 tests", ruta.read_text(encoding="utf-8"))
 
     def test_principal_ok_no_nombra_fallos_anidados(self):
         resumen, _ = self.conjunto(PRINCIPAL_OK, "ok.xml")
@@ -109,15 +101,6 @@ class GateRojoConCausaTest(unittest.TestCase):
                                                  "errores": 0, "saltados": 1})
         self.assertIsNone(frontera._fallos(resumen))
 
-    def test_cero_cero_con_failed_no_finge_verde(self):
-        fila = self._corre_rojo(SALIDA_OK_ANIDADA, PRINCIPAL_OK, "ok.xml")
-        self.assertEqual(fila["resultado"], "rojo")
-        self.assertEqual(fila["tests"], {"corridos": 1070, "fallidos": 0,
-                                          "errores": 0, "saltados": 1})
-        self.assertNotEqual(fila.get("motivo"), "conteo-ambiguo")
-        self.assertIn("FAILED (failures=1)", Path(fila["log"]).read_text(encoding="utf-8"))
-        self.assertIsNone(fila["fallos"])
-        self.assertIn("Ran 1070 tests", Path(fila["log"]).read_text(encoding="utf-8"))
 
     def test_principal_roja_nombra_y_cuenta(self):
         resumen, _ = self.conjunto(PRINCIPAL_ROJA, "roja.xml")
@@ -125,25 +108,7 @@ class GateRojoConCausaTest(unittest.TestCase):
                                                  "errores": 0, "saltados": 0})
         self.assertEqual(frontera._fallos(resumen), FALLOS)
 
-    def test_rojo_guarda_log_completo_con_ran_principal(self):
-        cuerpo = "".join(f"linea {i} de relleno para pasar las 200\n" for i in range(300))
-        salida = "Ran 12 tests in 3.210s\n\n" + cuerpo + "FAILED (failures=1)\n"
-        fila = self._corre_rojo(salida, PRINCIPAL_ROJA, "roja.xml")
-        ruta = Path(fila["log"])
-        self.assertEqual(ruta.name, f"TIP-{nombre_log(fila)}.log")
-        texto = ruta.read_text(encoding="utf-8")
-        self.assertEqual(texto, salida)
-        self.assertGreater(len(texto.splitlines()), 200)
-        self.assertIn("Ran 12 tests", texto)
-        self.assertNotIn("fallos_log", fila)
 
-    def test_verde_no_guarda_log_ni_motivo(self):
-        politica = self.conjunto(PRINCIPAL_OK, "ok.xml")
-        with self._dobles("Ran 12 tests in 3.210s\n\nOK\n", 0, politica):
-            self.assertEqual(dw_gate.gate(self.proyecto, "SHA", ticket="T-1", pr=7), "TIP")
-        fila = self.filas[-1]
-        self.assertNotIn("log", fila)
-        self.assertNotIn("motivo", fila)
 
 
 if __name__ == "__main__":

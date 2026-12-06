@@ -266,7 +266,13 @@ fn main() {
                 std::process::exit(gate::ejecutar(&args));
             }
             if args.first().map(String::as_str) == Some("deliver") {
-                std::process::exit(gate_deliver::ejecutar(&args[1..]));
+                std::process::exit(gate_deliver::ejecutar(&args[1..], false));
+            }
+            if args.first().map(String::as_str) == Some("tree-run") {
+                std::process::exit(gate_deliver::tree_run(&args[1..]));
+            }
+            if args.first().map(String::as_str) == Some("full") {
+                std::process::exit(gate_deliver::ejecutar(&args[1..], true));
             }
         }
         // RUST-31: `notice --payload-json` enables bridge mode (same signature).

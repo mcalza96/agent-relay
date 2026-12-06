@@ -116,15 +116,6 @@ class Fixture(unittest.TestCase):
         return falso
 
 
-class GateBaseEntregaTest(Fixture):
-    # R3 — gate_base es el merge-base que la entrega contiene, no el tip de main.
-
-    def test_entrega_atrasada_guarda_merge_base_no_tip(self):
-        self._fila_entrega(COMMIT)
-        filas = [json.loads(linea) for linea in self.gates.read_text().splitlines()]
-        entrega = next(f for f in filas if f.get("etapa") == "entrega")
-        self.assertEqual(entrega["gate_base"], MB)
-        self.assertNotEqual(entrega["gate_base"], G)
 
 
 class IntegrarRegistraTest(Fixture):

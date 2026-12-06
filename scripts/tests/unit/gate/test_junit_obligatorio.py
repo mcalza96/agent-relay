@@ -76,19 +76,7 @@ class JunitObligatorioTest(unittest.TestCase):
                 return str(exc)
 
     # Candado 1: sin junit, ni veredicto ni fila, y el mensaje dice qué declarar.
-    def test_sin_junit_la_completa_es_error_y_dice_que_declarar(self):
-        mensaje = self._lee(dw_gate.gate, str(self.project), SHA)
-        self.assertIsNotNone(mensaje)
-        self.assertIn("junit", mensaje)
-        self.assertIn("junit = ", mensaje)
-        self.assertIn(".agent-relay/proyecto.toml", mensaje)
-        self.assertEqual(self.filas, [])
 
-    def test_con_junit_la_completa_sigue_dando_veredicto(self):
-        self.config(junit=True)
-        self.assertIsNone(self._lee(dw_gate.gate, str(self.project), SHA))
-        self.assertEqual(len(self.filas), 1)
-        self.assertEqual(self.filas[0]["resultado"], "ok")
 
     # Candado 2: el núcleo del gate ya no lee fallos desde el log.
     def test_nucleo_sin_regex_sobre_fail_o_error(self):

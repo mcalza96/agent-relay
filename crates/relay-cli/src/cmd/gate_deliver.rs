@@ -1,16 +1,20 @@
-//! `relay gate deliver` (GATE-DELIVER-NATIVE): the delivery gate, native.
+//! `relay gate deliver` and `relay gate full` (GATE-DELIVER-NATIVE,
+//! GATE-FULL-NATIVE): the delivery selection and the full suite, native.
 //!
-//! Runs the declared `gate_entrega` over the head in a clean temporary
-//! worktree and records one row in `<gestion>/.sesiones/gates.jsonl`.
+//! Both run over the head in a clean tree (temporary or warm) and record one
+//! row in `<gestion>/.sesiones/gates.jsonl`. `full` takes `--stage`,
+//! `--reason` and `--regate`; a tree already green records a `cache` row.
 //! The run output goes to stdout; `--out FILE` receives the outcome as JSON.
 //! Exit: 0 green, 1 red, 3 timeout, 4 no results, 2 usage or configuration.
 
-use relay_gate::delivery::{self, Outcome, Request};
+use relay_gate::delivery::{self, FullRequest, Outcome, Request};
 use relay_git::arbol::GitCli;
 use std::path::PathBuf;
 
 const USAGE: &str = "usage: relay gate deliver --project DIR --gestion DIR --head SHA \
-[--base REF] [--ticket ID] [--pr N] [--gate-base SHA] [--class C] [--wait S] [--sha-dev SHA] [--out FILE]";
+[--base REF] [--ticket ID] [--pr N] [--gate-base SHA] [--class C] [--wait S] [--sha-dev SHA] [--out FILE]
+       relay gate full --project DIR --gestion DIR --head SHA [--stage S] [--reason R] [--regate R] \
+[--ticket ID] [--pr N] [--gate-base REF] [--class C] [--wait S] [--sha-dev SHA] [--out FILE]";
 
 fn option(args: &[String], name: &str) -> Option<String> {
     args.iter()
@@ -19,7 +23,9 @@ fn option(args: &[String], name: &str) -> Option<String> {
         .cloned()
 }
 
-pub fn ejecutar(args: &[String]) -> i32 {
+/// `full` picks the full suite; otherwise the delivery selection.
+pub fn ejecutar(args: &[String], full: bool) -> i32 {
+    let name = if full { "full" } else { "deliver" };
     let (Some(project), Some(gestion), Some(head)) = (
         option(args, "--project"),
         option(args, "--gestion"),
@@ -28,25 +34,48 @@ pub fn ejecutar(args: &[String]) -> i32 {
         eprintln!("{USAGE}");
         return 2;
     };
-    let req = Request {
-        project: PathBuf::from(project),
-        gestion: PathBuf::from(gestion),
-        head,
-        base: option(args, "--base"),
-        ticket: option(args, "--ticket"),
-        pr: option(args, "--pr").and_then(|v| v.parse().ok()),
-        gate_base: option(args, "--gate-base"),
-        class: option(args, "--class").unwrap_or_else(|| "mejora".to_string()),
-        wait_s: option(args, "--wait")
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0.0),
-        sha_dev: option(args, "--sha-dev"),
+    let class = option(args, "--class").unwrap_or_else(|| "mejora".to_string());
+    let wait_s = option(args, "--wait")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0.0);
+    let pr = option(args, "--pr").and_then(|v| v.parse().ok());
+    let project = PathBuf::from(project);
+    let tool = crate::enrutador::raiz_repo().unwrap_or_else(|| project.clone());
+    let result = if full {
+        let req = FullRequest {
+            project,
+            gestion: PathBuf::from(gestion),
+            head,
+            ticket: option(args, "--ticket"),
+            pr,
+            gate_base: option(args, "--gate-base"),
+            class,
+            wait_s,
+            stage: option(args, "--stage"),
+            reason: option(args, "--reason"),
+            regate: option(args, "--regate"),
+            sha_dev: option(args, "--sha-dev"),
+        };
+        delivery::full(&req, &GitCli, &tool)
+    } else {
+        let req = Request {
+            project,
+            gestion: PathBuf::from(gestion),
+            head,
+            base: option(args, "--base"),
+            ticket: option(args, "--ticket"),
+            pr,
+            gate_base: option(args, "--gate-base"),
+            class,
+            wait_s,
+            sha_dev: option(args, "--sha-dev"),
+        };
+        delivery::deliver(&req, &GitCli, &tool)
     };
-    let tool = crate::enrutador::raiz_repo().unwrap_or_else(|| req.project.clone());
-    let report = match delivery::deliver(&req, &GitCli, &tool) {
+    let report = match result {
         Ok(report) => report,
         Err(e) => {
-            eprintln!("relay gate deliver: {e}");
+            eprintln!("relay gate {name}: {e}");
             return 2;
         }
     };
@@ -54,7 +83,7 @@ pub fn ejecutar(args: &[String]) -> i32 {
     if let Some(out) = option(args, "--out") {
         let body = serde_json::json!({"outcome": report.outcome, "row": report.row});
         if let Err(e) = std::fs::write(&out, body.to_string()) {
-            eprintln!("relay gate deliver: --out {out}: {e}");
+            eprintln!("relay gate {name}: --out {out}: {e}");
             return 2;
         }
     }
@@ -63,5 +92,95 @@ pub fn ejecutar(args: &[String]) -> i32 {
         Outcome::Red { .. } => 1,
         Outcome::Timeout { .. } => 3,
         Outcome::NoResults { .. } => 4,
+    }
+}
+
+fn options(args: &[String], name: &str) -> Vec<String> {
+    args.iter()
+        .zip(args.iter().skip(1))
+        .filter(|(a, _)| *a == name)
+        .map(|(_, v)| v.clone())
+        .collect()
+}
+
+/// `relay gate tree-run`: one command in a clean tree of `--head`.
+///
+/// For the bounded runs (red without the fix, red attribution): optional
+/// `--overlay-from SHA --overlay PATH…` writes those files of SHA over the
+/// tree first; `--env K=V…` reaches the command. `--out` receives
+/// `{code, output, timed_out, summary, warnings}`. Exit 0, or 2 on error.
+pub fn tree_run(args: &[String]) -> i32 {
+    let (Some(project), Some(gestion), Some(head), Some(command), Some(out)) = (
+        option(args, "--project"),
+        option(args, "--gestion"),
+        option(args, "--head"),
+        option(args, "--command"),
+        option(args, "--out"),
+    ) else {
+        eprintln!(
+            "usage: relay gate tree-run --project DIR --gestion DIR --head SHA --command CMD --out FILE \
+[--overlay-from SHA --overlay PATH...] [--env K=V...]"
+        );
+        return 2;
+    };
+    let project = PathBuf::from(project);
+    let config = match relay_config::proyecto::leer(&project) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("relay gate tree-run: {e}");
+            return 2;
+        }
+    };
+    let state = match relay_gate::tree::State::from_config(config.estado.as_ref()) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("relay gate tree-run: {e}");
+            return 2;
+        }
+    };
+    let extra = options(args, "--env")
+        .into_iter()
+        .filter_map(|kv| {
+            kv.split_once('=')
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+        })
+        .collect();
+    let overlay = option(args, "--overlay-from").map(|c| (c, options(args, "--overlay")));
+    let setup = relay_gate::tree::Setup {
+        tool: crate::enrutador::raiz_repo().unwrap_or_else(|| project.clone()),
+        project,
+        gestion: PathBuf::from(gestion),
+        tip: head,
+        phases: vec![command],
+        junit: config.junit.clone(),
+        known_failures: config.fallos_conocidos.clone(),
+        extra,
+        overlay,
+        state,
+        timeout_s: config.topes.gate_tope_s,
+        test_max_s: config.topes.pt_test_max_s,
+        failures_max: config.topes.pt_fallos_max,
+    };
+    match relay_gate::tree::run(&setup, &GitCli) {
+        Ok(ran) => {
+            let body = serde_json::json!({
+                "code": ran.run.code,
+                "output": ran.run.output,
+                "timed_out": ran.run.timed_out,
+                "summary": ran.summary,
+                "warnings": ran.warnings,
+            });
+            match std::fs::write(&out, body.to_string()) {
+                Ok(()) => 0,
+                Err(e) => {
+                    eprintln!("relay gate tree-run: --out {out}: {e}");
+                    2
+                }
+            }
+        }
+        Err(e) => {
+            eprintln!("relay gate tree-run: {e}");
+            2
+        }
     }
 }

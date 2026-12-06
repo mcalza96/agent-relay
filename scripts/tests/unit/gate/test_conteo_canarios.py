@@ -92,36 +92,13 @@ class ConteoCanariosTest(unittest.TestCase):
             dw_gate.gate(self.proyecto, "SHA", ticket="C-1", pr=7)
         return self.filas[-1]
 
-    def test_g414_rojo_legible_con_conteo_del_junit(self):
-        politica = self.conjunto(self.junit(2225, saltados=1))
-        fila = self._corre(G414, politica)
-        self.assertEqual(fila["resultado"], "rojo")
-        self.assertEqual(fila["tests"], {"corridos": 2225, "fallidos": 0,
-                                         "errores": 0, "saltados": 1})
-        self.assertNotEqual(fila.get("motivo"), "conteo-ambiguo")
-        self.assertIsNone(fila["fallos"])
-        log = Path(fila["log"]).read_text(encoding="utf-8")
-        self.assertIn("Ran 2225 tests", log)
-        self.assertIn("FAILED (failures=1)", log)  # la causa ajena queda en el log, no en el motivo
 
-    def test_rojo_real_cuenta_y_nombra_solo_sus_fallos(self):
-        politica = self.conjunto(self.junit(12, 2, nombres=("test_uno", "test_dos")))
-        fila = self._corre(ROJO_REAL, politica)
-        self.assertEqual(fila["resultado"], "rojo")
-        self.assertEqual(fila["tests"], {"corridos": 12, "fallidos": 2,
-                                         "errores": 0, "saltados": 0})
-        self.assertEqual(fila["fallos"], ["suite > test_uno", "suite > test_dos"])
 
     def test_suites_por_archivo_que_cuadran_con_el_total_no_son_ambiguas(self):
         resumen, avisos = self.conjunto(POR_ARCHIVO, "por_archivo.xml")
         self.assertEqual((resumen["tests"], resumen["fallos"]), (4, 1))
         self.assertNotIn("conteo-ambiguo", avisos)
 
-    def test_empate_de_n_con_resumen_distinto_cuenta_sus_casos(self):
-        resumen, avisos = self.conjunto(EMPATE, "empate.xml")
-        fila = self._corre(EMPATE, (resumen, avisos))
-        self.assertEqual(fila["tests"], {"corridos": 2, "fallidos": 1, "errores": 0, "saltados": 0})
-        self.assertEqual(fila["resultado"], "rojo")
 
 
 if __name__ == "__main__":

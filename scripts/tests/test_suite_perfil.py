@@ -77,19 +77,7 @@ class PerfilTrabajosTest(unittest.TestCase):
 class RegistroPerfilTest(unittest.TestCase):
     """La señal viaja del runner a la fila sin volver a leer logs ni JUnit."""
 
-    def test_la_fila_recibe_workers_y_modulos(self):
-        fila = {"fases": {"python3 ...": 25.5}}
-        dw_gate._registrar_perfil(fila, SALIDA)
-        self.assertEqual(fila["workers"], PERFIL["workers"])
-        self.assertEqual(fila["modulos"], PERFIL["modulos"])
-        self.assertEqual(fila["fases"], {"python3 ...": 25.5})
 
-    def test_sin_senal_la_fila_queda_intacta(self):
-        fila = {"fases": {"python3 ...": 25.5}}
-        dw_gate._registrar_perfil(fila, "[paralelo] junit unido: 2 casos perfil=no-es-json\n")
-        dw_gate._registrar_perfil(fila, "[paralelo] junit unido: 2 casos\n")
-        dw_gate._registrar_perfil(fila, "[perfil] " + json.dumps(PERFIL) + "\n")
-        self.assertEqual(fila, {"fases": {"python3 ...": 25.5}})
 
     def test_senal_no_abre_bloque_en_stdout(self):
         # GATE-LOG-CON-TRAZA: toda línea no vacía empieza con [paralelo] o
@@ -99,49 +87,6 @@ class RegistroPerfilTest(unittest.TestCase):
                             for linea in lineas), SALIDA)
 
 
-@integracion
-@lento('`gate()` cuenta el JUnit por el binario real')
-class GateConPerfilTest(unittest.TestCase):
-    """El gate deja el perfil en la fila que `_registrar_gate` recibe.
-
-    Integración: `gate()` cuenta el JUnit por el binario real (`relay gate`).
-    """
-
-    def setUp(self):
-        temporal = tempfile.TemporaryDirectory(prefix="suite-perfil-")
-        self.addCleanup(temporal.cleanup)
-        base = Path(temporal.name)
-        self.proyecto = str(base / "app")
-        os.makedirs(self.proyecto)
-        config_local(self.proyecto).write_text(
-            'gate = "python3 adapters/gate/python_unittest.py correr --junit reports/junit.xml"\n'
-            'junit = "reports/junit.xml"\n', encoding="utf-8")
-        self.filas = []
-        # Forma real de `junit.leer` del binario (`crates/relay-gate/src/junit.rs::Summary`):
-        # `flaky` es conteo, no lista; `fallos` existe junto a `fallidos`.
-        resumen = {"tests": 2, "fallos": 0, "fallidos": 0, "errores": 0, "saltados": 0,
-                   "nombres": [], "conocidos": [], "errores_mensajes": [],
-                   "flaky": 0, "lentos": []}
-        self.parches = (
-            patch.object(dw_gate, "git", side_effect=lambda p, *a: "ARBOL" if a and str(a[-1]).endswith("^{tree}") else "COMUN"),
-            patch.object(dw_gate, "_commit", return_value="TIP"),
-            patch.object(dw_gate, "_carga_1m", return_value=0.0),
-            patch.object(dw_gate, "_verdes", return_value=False),
-            patch.object(dw_gate, "_verificar_gate", return_value=(0, (resumen, []), SALIDA)),
-            patch.object(dw_gate, "_registrar_gate",
-                         side_effect=lambda proyecto, fila: self.filas.append(dict(fila))),
-        )
-        for parche in self.parches:
-            parche.start()
-        self.addCleanup(lambda: [p.stop() for p in reversed(self.parches)])
-
-    def test_gate_registra_el_perfil_junto_a_las_fases(self):
-        self.assertEqual(dw_gate.gate(self.proyecto, "SHA"), "TIP")
-        self.assertEqual(len(self.filas), 1)
-        fila = self.filas[0]
-        self.assertEqual(fila["resultado"], "ok")
-        self.assertEqual(fila["workers"], PERFIL["workers"])
-        self.assertEqual(fila["modulos"], PERFIL["modulos"])
 
 
 if __name__ == "__main__":
