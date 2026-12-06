@@ -46,9 +46,13 @@ class EstadoBase(unittest.TestCase):
         config_local(self.project).write_text(
             f'gestion = "{self.gest}"\ngate = "python3 -m unittest"\n',
             encoding="utf-8")
-        self._despierta = mock.patch.object(gate_cola, "_despertar", lambda g: None)
-        self._despierta.start()
-        self.addCleanup(self._despierta.stop)
+        for parche in (mock.patch.object(gate_cola, "_despertar", lambda g: None),
+                       # Frozen clock: real time and awake-minutes drift under load (G-2872, G-2875, G-2890).
+                       mock.patch("gate.gate_status.time.time", return_value=time.time()),
+                       mock.patch("gate.gate_status.reposo.minutos_despierto",
+                                  lambda desde, hasta: (hasta - desde) / 60)):
+            parche.start()
+            self.addCleanup(parche.stop)
 
     def encolar(self, sha, tipo, **kw):
         kw.setdefault("etapa", "entrega" if tipo == "entrega" else tipo)
@@ -123,12 +127,8 @@ class Candado3Test(EstadoBase):
                              espera_s=12)
             gate_cola._escribir(str(self.gest), pedidos)
         vivos = gate_cola._leer(str(self.gest))
-        # Frozen clock: real time and awake-minutes drift under load (G-2872, G-2875).
-        with mock.patch("gate.gate_status.time.time", return_value=ahora), \
-                mock.patch("gate.gate_status.reposo.minutos_despierto",
-                           lambda desde, hasta: (hasta - desde) / 60):
-            linea_espera = gate_cola.linea_estado(str(self.gest), vivos[1])
-            linea_corre = gate_cola.linea_estado(str(self.gest), vivos[0])
+        linea_espera = gate_cola.linea_estado(str(self.gest), vivos[1])
+        linea_corre = gate_cola.linea_estado(str(self.gest), vivos[0])
         self.assertIn("lugar 2 de 2, espera 40 s", linea_espera)
         self.assertIn("encolado", linea_espera)
         self.assertIn("corriendo hace 35 s (espera 12 s)", linea_corre)
