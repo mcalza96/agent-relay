@@ -168,6 +168,34 @@ pub fn op_validate(payload: &Value) -> Result<Value, String> {
     )
 }
 
+/// The receipt already delivered for `sha`, `None` when there is none yet
+/// (`_recibo_previo`): the launch receipt (no commit) is completed, not a
+/// delivery; another commit is refused.
+pub fn prior(inbox: &Path, id: &str, sha: &str) -> Result<Option<Value>, String> {
+    let path = inbox.join(".lanzar").join(format!("{id}.delivery"));
+    let old: Value = match std::fs::read_to_string(&path) {
+        Ok(t) => serde_json::from_str(&t).map_err(|e| e.to_string())?,
+        Err(_) => return Ok(None),
+    };
+    match old.get("commit") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(c)) if c.is_empty() => Ok(None),
+        Some(Value::String(c)) if c == sha => Ok(Some(old)),
+        Some(_) => Err("el pedido ya tiene otro commit entregado".to_string()),
+    }
+}
+
+/// `delivery.prior`: `{root, id, sha}` → `{prior}` or `{refusal}`.
+pub fn op_prior(payload: &Value) -> Result<Value, String> {
+    let text = |k: &str| payload.get(k).and_then(Value::as_str).unwrap_or("");
+    Ok(
+        match prior(Path::new(text("root")), text("id"), text("sha")) {
+            Ok(old) => json!({"prior": old}),
+            Err(refusal) => json!({"refusal": refusal}),
+        },
+    )
+}
+
 /// `delivery.live_entry`: `{entry}` → `{entry}` or `{refusal}` (`pedido_vivo`).
 pub fn op_live_entry(payload: &Value) -> Result<Value, String> {
     let entry = payload.get("entry").cloned().unwrap_or(Value::Null);
