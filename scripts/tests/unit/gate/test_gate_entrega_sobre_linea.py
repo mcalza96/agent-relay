@@ -98,34 +98,9 @@ class PreviaTest(EntregaBase):
         self.assertEqual(dobles["gate"].call_args.kwargs["sha_dev"], self.sha)
         dobles["completar"].assert_called_once_with(self.root, "T--PM-x--001", self.sha)
 
-    def test_rojo_no_da_recibo_y_nombra_los_tests(self):
-        error = ValueError(dw_gate._detalle_rechazo(1, [N, B], incremental=True))
-        with self.parches(error) as dobles:
-            estado, detalle = gate_cola._ejecutar_entrega(self.pedido())
-        self.assertEqual(estado, "rojo")
-        self.assertIn(N, detalle)
-        self.assertIn(B, detalle)
-        dobles["completar"].assert_not_called()
-
-    def test_rojo_que_el_destino_ya_traia_tambien_rechaza(self):
-        # Sin clasificar heredados: el rojo de la selección nunca escribe recibo.
-        with self.parches(ValueError(dw_gate._detalle_rechazo(1, [B], incremental=True)), linea=False) as dobles:
-            estado, _ = gate_cola._ejecutar_entrega(self.pedido(gate_base=dw_gate.MAIN))
-        self.assertEqual(estado, "rojo")
-        dobles["completar"].assert_not_called()
 
 
-class LogTest(EntregaBase):
-    def test_el_log_del_gate_se_nombra_por_el_sha_del_dev_y_el_inicio(self):
-        inicio = "2026-11-27T00:52:03+00:00"
-        with mock.patch.object(gestion, "raiz_gestion", return_value=self.gest):
-            dw_gate._guardar_log(self.project,
-                                 {"sha": self.fusion, "sha_dev": self.sha,
-                                  "inicio": inicio, "resultado": "rojo"}, "salida del gate\n")
-        logs = Path(self.gest, ".sesiones", "gate-logs")
-        compacto = datetime.fromisoformat(inicio).strftime("%Y%m%d%H%M%S")
-        self.assertTrue((logs / f"{self.sha[:12]}-{compacto}.log").is_file())
-        self.assertFalse((logs / f"{self.fusion[:12]}-{compacto}.log").exists())
+
 
 
 if __name__ == "__main__":

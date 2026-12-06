@@ -45,24 +45,6 @@ def _config(buzon):
     return f'[roles.po]\nbuzon = "{buzon}"\n'
 
 
-class NucleoTest(unittest.TestCase):
-    def test_el_allowlist_no_hereda_el_temp_de_la_maquina(self):
-        permitido = _asignacion(_arbol(GATE), "ENTORNO_SUITE")
-        nombres = {e.value for e in permitido.value.elts}
-        self.assertFalse(nombres & {"TMPDIR", "TMP", "TEMP"})
-        # M-1967 punto 4: HOME se hereda (los tests hacen git commit).
-        self.assertIn("HOME", nombres)
-        self.assertIn("PATH", nombres)
-
-    def test_correr_en_temporal_crea_temp_y_fija_las_tres_del_hijo(self):
-        funcion = next(n for n in ast.walk(_arbol(GATE))
-                       if isinstance(n, ast.FunctionDef) and n.name == "_correr_en_temporal")
-        texto = ast.get_source_segment(GATE.read_text(encoding="utf-8"), funcion)
-        self.assertIn('os.path.join(base, "tmp")', texto)
-        self.assertIn("os.makedirs(tmp_suite, exist_ok=True)", texto)
-        self.assertIn('" ".join(f"{k}={shlex.quote(tmp_suite)}" for k in ("TMPDIR", "TMP", "TEMP"))', texto)
-        self.assertIn('["sh", "-c", f"{prefijo} {p}"]', texto)
-        self.assertLess(texto.index("tmp_suite ="), texto.index("correr_fases("))
 
 
 class AdapterTest(unittest.TestCase):

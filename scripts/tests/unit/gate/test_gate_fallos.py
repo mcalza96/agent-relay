@@ -97,25 +97,8 @@ class GateFallosTest(unittest.TestCase):
         resumen, _ = self.politica(junit(nombre="rompe"))
         self.assertEqual(resumen["nombres"], ["test_mod.TestCase > rompe"])
 
-    def test_rojo_completo_deja_el_id_en_fallos(self):
-        with self._dobles(SALIDA_ANIDADA, 1), self.assertRaises(ValueError):
-            dw_gate.gate(self.proyecto, "SHA", ticket="T-1", pr=7)
-        self.assertEqual(self.filas[-1]["fallos"], [FALLOS])
 
-    def test_verde_deja_fallos_vacio(self):
-        with self._dobles(SALIDA_VERDE, 0, self.politica(junit(fallidos=0))):
-            self.assertEqual(dw_gate.gate(self.proyecto, "SHA", ticket="T-1", pr=7), "TIP")
-        self.assertEqual(self.filas[-1]["fallos"], [])
 
-    def test_rojo_sin_nombre_guarda_el_log_completo(self):
-        with self._dobles(SALIDA_TRONCADA, 1, self.politica(junit(fallidos=0))), \
-             self.assertRaises(ValueError):
-            dw_gate.gate(self.proyecto, "SHA", ticket="T-1", pr=7)
-        fila = self.filas[-1]
-        self.assertIsNone(fila["fallos"])
-        ruta = Path(fila["log"])
-        self.assertEqual(ruta.name, "TIP-" + datetime.fromisoformat(fila["inicio"]).strftime("%Y%m%d%H%M%S") + ".log")
-        self.assertEqual(ruta.read_text(encoding="utf-8"), SALIDA_TRONCADA)
 
 
 if __name__ == "__main__":

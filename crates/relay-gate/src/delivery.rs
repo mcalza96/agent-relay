@@ -55,11 +55,13 @@ pub fn phases(command: &Value) -> Vec<String> {
 }
 
 /// Output and exit of the phases, cut at the first red (GATE-FAIL-FAST).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct PhasesRun {
     pub code: i32,
     pub output: String,
     pub timed_out: bool,
+    /// Seconds per phase, keyed by the phase cut to 80 characters.
+    pub timings: Vec<(String, f64)>,
 }
 
 /// Run each phase with `sh -c` in `cwd`; stop at the first red and name it.
@@ -79,7 +81,9 @@ pub fn run_phases(
         .collect();
     let mut output = String::new();
     let mut code = 0;
+    let mut timings = Vec::new();
     for phase in phases {
+        let started = std::time::Instant::now();
         let argv = vec!["sh".to_string(), "-c".to_string(), phase.clone()];
         let Corrida {
             codigo,
@@ -87,11 +91,21 @@ pub fn run_phases(
             expiro,
         } = runner::correr(&argv, cwd, env, &allow, extra, tmpdir, Some(timeout_s))?;
         output.push_str(&salida);
+        let key = if phase.chars().count() <= 80 {
+            phase.clone()
+        } else {
+            phase.chars().take(77).collect::<String>() + "..."
+        };
+        timings.push((
+            key,
+            (started.elapsed().as_secs_f64() * 100.0).round() / 100.0,
+        ));
         if expiro {
             return Ok(PhasesRun {
                 code: codigo.unwrap_or(-9),
                 output,
                 timed_out: true,
+                timings,
             });
         }
         code = codigo.unwrap_or(1);
@@ -105,6 +119,7 @@ pub fn run_phases(
         code,
         output,
         timed_out: false,
+        timings,
     })
 }
 
@@ -452,21 +467,45 @@ fn times(gestion: &Path, run: &BTreeMap<String, Vec<f64>>) -> Vec<String> {
     time_warnings(&history, TIME_WINDOW, TIME_CAP_MS)
 }
 
+/// Names in the `fallos_conocidos` file of the tested tree: one per line, `#` comments.
+fn known_failures(tree: &Path, file: Option<&str>) -> std::collections::BTreeSet<String> {
+    file.filter(|f| crate::tree::relative(f))
+        .and_then(|f| std::fs::read_to_string(tree.join(f)).ok())
+        .map(|text| {
+            text.lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty() && !l.starts_with('#'))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Read every declared JUnit of `tree`: (merged summary, warnings).
-fn read_junits(
+pub(crate) fn read_junits(
     tree: &Path,
     declared: &[String],
+    known_file: Option<&str>,
     gestion: &Path,
-    test_max_s: f64,
-    failures_max: f64,
+    limits: (f64, f64),
 ) -> (Option<Summary>, Vec<String>) {
-    let known = std::collections::BTreeSet::new();
+    let (test_max_s, failures_max) = limits;
+    let known = known_failures(tree, known_file);
     let mut merged: Option<Summary> = None;
     let mut warnings = Vec::new();
     let mut run = BTreeMap::new();
     for relative in declared {
         match crate::junit::parse_file(&tree.join(relative), test_max_s, &known) {
             Ok((Some(summary), _, timing)) => {
+                let passing = known
+                    .iter()
+                    .filter(|k| !summary.conocidos.contains(k))
+                    .count();
+                if passing > 0 {
+                    warnings.push(format!(
+                        "{passing} fallos conocidos ya pasan: sácalos de la lista"
+                    ));
+                }
                 warnings.extend(junit_warnings(&summary, failures_max, test_max_s));
                 run.extend(timing);
                 merged = Some(crate::resumen::merge(merged, &summary));
@@ -531,6 +570,79 @@ fn save_log(gestion: &Path, row: &mut Map<String, Value>, output: &str) {
             "fallos_txt".to_string(),
             Value::from(failures_txt.display().to_string()),
         );
+    }
+}
+
+/// Single verdict of a run: timeout, no results, red by count or exit, or green.
+///
+/// `(book result, outcome, failures)`; green is `ok` (the delivery names it
+/// `ok-incremental`).
+fn classify(
+    run: &PhasesRun,
+    summary: Option<&Summary>,
+    names: Option<&Vec<String>>,
+    timeout_s: f64,
+    no_results: &str,
+    incremental: bool,
+) -> (&'static str, Outcome, Value) {
+    if run.timed_out {
+        let detail = format!("gate sobre el tope de {timeout_s} s");
+        return ("tope", Outcome::Timeout { detail }, Value::Null);
+    }
+    if summary.is_none_or(|s| s.tests == 0) {
+        let detail = no_results.to_string();
+        return ("rojo", Outcome::NoResults { detail }, Value::Null);
+    }
+    let count = crate::resumen::count(summary);
+    let counted = count
+        .as_ref()
+        .is_some_and(|c| crate::verdict::cuenta_con_fallos(c.fallidos, c.errores));
+    if counted || run.code != 0 {
+        let list = names.cloned().unwrap_or_default();
+        let detail = crate::verdict::detalle_rechazo(
+            run.code,
+            &list,
+            incremental,
+            crate::verdict::fase_roja(&run.output),
+        );
+        let failures = json!(list);
+        return (
+            "rojo",
+            Outcome::Red {
+                failures: list,
+                detail,
+            },
+            failures,
+        );
+    }
+    ("ok", Outcome::Ok, json!([]))
+}
+
+/// Count, JUnit, failures, warnings and parallel profile of a finished run.
+fn fill(
+    row: &mut Map<String, Value>,
+    ran: (&PhasesRun, Option<&Summary>, Option<Vec<String>>, &[String]),
+    failures: Value,
+) {
+    let (run, summary, names, warnings) = ran;
+    row.insert(
+        "tests".to_string(),
+        serde_json::to_value(crate::resumen::count(summary)).unwrap_or(Value::Null),
+    );
+    row.insert("fallos".to_string(), failures);
+    if let Some(summary) = summary {
+        row.insert(
+            "junit".to_string(),
+            serde_json::to_value(summary).unwrap_or(Value::Null),
+        );
+        if let Some(names) = names {
+            row.insert("fallos".to_string(), json!(names));
+        }
+    }
+    row.insert("avisos".to_string(), json!(warnings));
+    if let Some(profile) = profile(&run.output) {
+        row.insert("workers".to_string(), profile["workers"].clone());
+        row.insert("modulos".to_string(), profile["modulos"].clone());
     }
 }
 
@@ -622,129 +734,361 @@ pub fn deliver(
             )));
         }
     }
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.subsec_nanos())
-        .unwrap_or(0);
-    let base_dir = std::env::temp_dir().join(format!("g-{}-{nanos}", std::process::id()));
-    let base_dir = if base_dir.as_os_str().len() > 60 {
-        Path::new("/tmp").join(format!("g-{}-{nanos}", std::process::id()))
-    } else {
-        base_dir
+    let setup = crate::tree::Setup {
+        project: req.project.clone(),
+        gestion: req.gestion.clone(),
+        tool: tool.to_path_buf(),
+        tip: tip.clone(),
+        phases: steps,
+        junit: config.junit.clone(),
+        known_failures: config.fallos_conocidos.clone(),
+        extra: gate_env(git, &req.project, &tip, req.gate_base.as_deref()),
+        overlay: None,
+        state: crate::tree::State::from_config(config.estado.as_ref())?,
+        timeout_s: config.topes.gate_tope_s,
+        test_max_s: config.topes.pt_test_max_s,
+        failures_max: config.topes.pt_fallos_max,
     };
-    let worktree = base_dir.join("wt");
-    let tmpdir = base_dir.join("tmp");
-    std::fs::create_dir_all(&tmpdir).map_err(|e| io(&tmpdir, e))?;
-    let wt = worktree.display().to_string();
     let started = std::time::Instant::now();
-    let result = (|| -> Result<(PhasesRun, Option<Summary>, Vec<String>), Error> {
-        git.correr(&req.project, &["worktree", "add", "--detach", &wt, &tip])
-            .map_err(fail)?;
-        for relative in &config.junit {
-            if let Some(dir) = Path::new(relative).parent() {
-                let _ = std::fs::create_dir_all(worktree.join(dir));
-            }
-        }
-        let env: BTreeMap<String, String> = std::env::vars().collect();
-        let mut extra = gate_env(git, &req.project, &tip, req.gate_base.as_deref());
-        if worktree.join("Cargo.toml").is_file() {
-            let target = env
-                .get("CARGO_TARGET_DIR")
-                .cloned()
-                .unwrap_or_else(|| worktree.join("target").display().to_string());
-            extra.insert("CARGO_TARGET_DIR".to_string(), target);
-        }
-        if env.contains_key("GATE_COLA_TURNO_HIJO") {
-            extra.insert("GATE_COLA_TURNO_HIJO".to_string(), "1".to_string());
-        }
-        let rewritten: Vec<String> = steps
-            .iter()
-            .map(|s| from_tool(s, &worktree, tool))
-            .collect();
-        let run = run_phases(
-            &rewritten,
-            &worktree,
-            &env,
-            &extra,
-            &tmpdir,
-            config.topes.gate_tope_s,
-        )?;
-        let (summary, warnings) = read_junits(
-            &worktree,
-            &config.junit,
-            &req.gestion,
-            config.topes.pt_test_max_s,
-            config.topes.pt_fallos_max,
-        );
-        Ok((run, summary, warnings))
-    })();
-    let _ = git.correr(&req.project, &["worktree", "unlock", &wt]);
-    let _ = git.correr(&req.project, &["worktree", "remove", "--force", &wt]);
-    let _ = std::fs::remove_dir_all(&base_dir);
-    let (run, summary, warnings) = result?;
+    let crate::tree::Ran {
+        run,
+        summary,
+        warnings,
+    } = crate::tree::run(&setup, git)?;
     let elapsed = started.elapsed().as_secs_f64().round() as u64;
     let names = crate::resumen::failure_names(summary.as_ref());
-    let (result, outcome, failures): (&str, Outcome, Value) = if run.timed_out {
-        let detail = format!("gate sobre el tope de {} s", config.topes.gate_tope_s);
-        ("tope", Outcome::Timeout { detail }, Value::Null)
-    } else if summary.as_ref().is_none_or(|s| s.tests == 0) {
-        (
-            "rojo",
-            Outcome::NoResults {
-                detail: NO_RESULTS.to_string(),
-            },
-            Value::Null,
-        )
+    let (result, outcome, failures) = classify(
+        &run,
+        summary.as_ref(),
+        names.as_ref(),
+        config.topes.gate_tope_s,
+        NO_RESULTS,
+        true,
+    );
+    let result = if result == "ok" {
+        "ok-incremental"
     } else {
-        let count = crate::resumen::count(summary.as_ref());
-        let counted = count
-            .as_ref()
-            .is_some_and(|c| crate::verdict::cuenta_con_fallos(c.fallidos, c.errores));
-        if counted || run.code != 0 {
-            let list = names.clone().unwrap_or_default();
-            let detail = crate::verdict::detalle_rechazo(
-                run.code,
-                &list,
-                true,
-                crate::verdict::fase_roja(&run.output),
-            );
-            (
-                "rojo",
-                Outcome::Red {
-                    failures: list.clone(),
-                    detail,
-                },
-                json!(list),
-            )
-        } else {
-            ("ok-incremental", Outcome::Ok, json!([]))
-        }
+        result
     };
     let mut row = row(&head, result, elapsed);
     if matches!(outcome, Outcome::NoResults { .. }) {
         row.insert("motivo".to_string(), Value::from("sin-resultados"));
     }
-    row.insert(
-        "tests".to_string(),
-        serde_json::to_value(crate::resumen::count(summary.as_ref())).unwrap_or(Value::Null),
+    fill(
+        &mut row,
+        (&run, summary.as_ref(), names, &warnings),
+        failures,
     );
-    row.insert("fallos".to_string(), failures);
-    if let Some(summary) = &summary {
-        row.insert(
-            "junit".to_string(),
-            serde_json::to_value(summary).unwrap_or(Value::Null),
-        );
-        if let Some(names) = names {
-            row.insert("fallos".to_string(), json!(names));
-        }
-    }
-    row.insert("avisos".to_string(), json!(warnings));
-    if let Some(profile) = profile(&run.output) {
-        row.insert("workers".to_string(), profile["workers"].clone());
-        row.insert("modulos".to_string(), profile["modulos"].clone());
-    }
     save_log(&req.gestion, &mut row, &run.output);
     record(&req.gestion, &row)?;
+    Ok(Report {
+        outcome,
+        row,
+        output: run.output,
+    })
+}
+
+/// Motive of a full run without results.
+pub const NO_RESULTS_FULL: &str = "gate sin resultados: JUnit declarado ausente, inválido o vacío";
+/// Error when the project declares no `gate` command.
+pub const NO_GATE: &str = "sin gate para el proyecto: declara gate = \"<comando>\" en .agent-relay/proyecto.toml o agrega scripts/verificar-commit.sh";
+/// Legacy gate of projects without `gate`: run in the checkout with the sha.
+pub const VERIFIER: &str = "scripts/verificar-commit.sh";
+/// Green-by-tree cache under the git common dir.
+pub const GREEN_CACHE: &str = "scrum-gate-verde";
+
+/// One full gate request: the whole declared suite over one commit.
+#[derive(Debug, Clone, Default)]
+pub struct FullRequest {
+    pub project: std::path::PathBuf,
+    pub gestion: std::path::PathBuf,
+    pub head: String,
+    pub ticket: Option<String>,
+    pub pr: Option<u64>,
+    /// Main the tested tree contains; the row records its merge-base with the head.
+    pub gate_base: Option<String>,
+    pub class: String,
+    pub wait_s: f64,
+    /// `mergear` inside the merge, recorded as `etapa`.
+    pub stage: Option<String>,
+    pub reason: Option<String>,
+    /// A forced re-run skips the green cache and names its cause.
+    pub regate: Option<String>,
+    pub sha_dev: Option<String>,
+}
+
+/// Single green predicate of a book row (`runner.verde`).
+///
+/// A full row without `salida_por_hilo` predates the per-thread output and
+/// may have crossed another run: never green here (fail-closed, it re-runs).
+#[must_use]
+pub fn green(row: &Map<String, Value>) -> bool {
+    let text = |k: &str| row.get(k).and_then(Value::as_str);
+    let without: Vec<String> = row
+        .get("sin")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let mode = text("modo");
+    let crossed = mode.unwrap_or("completa") == "completa"
+        && row.get("salida_por_hilo").and_then(Value::as_bool) != Some(true)
+        && row.get("duracion_s").is_some();
+    crate::verdict::es_verde(
+        text("resultado").unwrap_or(""),
+        text("sha"),
+        &without,
+        mode,
+        row.contains_key("tests"),
+        row.get("tests").is_some_and(Value::is_null),
+        crossed,
+    )
+}
+
+fn green_cache(git: &dyn relay_git::arbol::Git, project: &Path) -> Option<std::path::PathBuf> {
+    git.correr(
+        project,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )
+    .ok()
+    .map(|d| Path::new(&d).join(GREEN_CACHE))
+}
+
+/// Rows of the book, best-effort.
+fn book_rows(gestion: &Path) -> Vec<Map<String, Value>> {
+    std::fs::read_to_string(book_path(gestion))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter_map(|v| v.as_object().cloned())
+        .collect()
+}
+
+/// Whether `tree` already passed: marked and its last real verdict is green.
+#[must_use]
+pub fn already_green(
+    git: &dyn relay_git::arbol::Git,
+    project: &Path,
+    gestion: &Path,
+    tree: &str,
+) -> bool {
+    let marked = green_cache(git, project)
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .is_some_and(|t| t.split_whitespace().any(|l| l == tree));
+    if !marked {
+        return false;
+    }
+    let own: Vec<crate::evidencia::FilaJuez> = book_rows(gestion)
+        .into_iter()
+        .filter(|r| r.get("tree").and_then(Value::as_str) == Some(tree))
+        .map(|r| {
+            let mut fila = crate::evidencia::FilaJuez::desde_valor(&Value::Object(r.clone()));
+            fila.verde = green(&r);
+            fila
+        })
+        .collect();
+    own.is_empty() || crate::evidencia::verde_vigente(&own, tree, "seleccion").is_some()
+}
+
+fn mark_green(git: &dyn relay_git::arbol::Git, project: &Path, gestion: &Path, tree: &str) {
+    if already_green(git, project, gestion, tree) {
+        return;
+    }
+    if let Some(path) = green_cache(git, project) {
+        let _ = append_line(&path, tree);
+    }
+}
+
+/// Run the full declared suite over `req.head` (the merge's F) and record it.
+///
+/// Green cache by tree: a tree that already passed records a `cache` row
+/// (with a stage) and runs nothing. Errors are configuration or git failures.
+pub fn full(
+    req: &FullRequest,
+    git: &dyn relay_git::arbol::Git,
+    tool: &Path,
+) -> Result<Report, Error> {
+    let config = relay_config::proyecto::leer(&req.project).map_err(fail)?;
+    if config.junit.is_empty() {
+        return Err(Error::Payload(NO_JUNIT.to_string()));
+    }
+    if let Some(bad) = config.junit.iter().find(|j| !crate::tree::relative(j)) {
+        return Err(Error::Payload(format!(
+            "junit debe ser relativo dentro del árbol del gate: {bad:?}"
+        )));
+    }
+    let tip = git
+        .correr(
+            &req.project,
+            &["rev-parse", "--verify", &format!("{}^{{commit}}", req.head)],
+        )
+        .map_err(fail)?;
+    let tree = git
+        .correr(&req.project, &["rev-parse", &format!("{tip}^{{tree}}")])
+        .map_err(fail)?;
+    let gate_base = match &req.gate_base {
+        Some(base) => Some(
+            git.correr(&req.project, &["merge-base", base, &tip])
+                .map_err(fail)?,
+        ),
+        None => None,
+    };
+    let project_name = req
+        .project
+        .canonicalize()
+        .unwrap_or_else(|_| req.project.clone())
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let reason = req
+        .regate
+        .as_ref()
+        .map(|r| format!("regate: {r}"))
+        .or_else(|| req.reason.clone());
+    let mut row = Map::new();
+    let mut put = |k: &str, v: Value| {
+        row.insert(k.to_string(), v);
+    };
+    put("inicio", Value::from(now_iso()));
+    put("proyecto", Value::from(project_name));
+    put("ticket", json!(req.ticket));
+    put("pr", json!(req.pr));
+    put("clase", Value::from(req.class.clone()));
+    put("sha", Value::from(tip.clone()));
+    put("tree", Value::from(tree.clone()));
+    if let Some(stage) = &req.stage {
+        put("etapa", Value::from(stage.clone()));
+    }
+    if let Some(base) = &gate_base {
+        put("gate_base", Value::from(base.clone()));
+    }
+    if let Some(reason) = &reason {
+        put("motivo", Value::from(reason.clone()));
+    }
+    if let Some(regate) = &req.regate {
+        put("regate", Value::from(regate.clone()));
+    }
+    if let Some(dev) = &req.sha_dev {
+        put("sha_dev", Value::from(dev.clone()));
+    }
+    if config.gate_entrega.is_none() {
+        // Without the delivery contract the full suite is the only gate.
+        put("sin", json!(["afectados"]));
+    }
+    if req.regate.is_none() && already_green(git, &req.project, &req.gestion, &tree) {
+        if req.stage.is_some() {
+            for (k, v) in [
+                ("resultado", json!("cache")),
+                ("fallos", json!([])),
+                ("espera_s", json!(0)),
+                ("duracion_s", json!(0)),
+                ("salida_por_hilo", json!(true)),
+                ("carga_1m", json!(load_1m())),
+                ("modo", json!("completa")),
+                ("tests", Value::Null),
+            ] {
+                row.insert(k.to_string(), v);
+            }
+            record(&req.gestion, &row)?;
+        }
+        return Ok(Report {
+            outcome: Outcome::Ok,
+            row,
+            output: String::new(),
+        });
+    }
+    let command = config
+        .gate
+        .as_ref()
+        .map(|c| serde_json::to_value(c).unwrap_or(Value::Null))
+        .unwrap_or(Value::Null);
+    let mut steps = phases(&command);
+    let verifier = req.project.join(VERIFIER);
+    let in_place = steps.is_empty();
+    if in_place {
+        if !verifier.is_file() {
+            return Err(Error::Payload(NO_GATE.to_string()));
+        }
+        steps = vec![format!("bash {} {tip}", verifier.display())];
+    }
+    let load = load_1m();
+    let setup = crate::tree::Setup {
+        project: req.project.clone(),
+        gestion: req.gestion.clone(),
+        tool: tool.to_path_buf(),
+        tip: tip.clone(),
+        phases: steps,
+        junit: config.junit.clone(),
+        known_failures: config.fallos_conocidos.clone(),
+        extra: BTreeMap::new(),
+        overlay: None,
+        state: crate::tree::State::from_config(config.estado.as_ref())?,
+        timeout_s: config.topes.gate_tope_s,
+        test_max_s: config.topes.pt_test_max_s,
+        failures_max: config.topes.pt_fallos_max,
+    };
+    let started = std::time::Instant::now();
+    let crate::tree::Ran {
+        mut run,
+        summary,
+        warnings,
+    } = if in_place {
+        crate::tree::in_place(&setup)?
+    } else {
+        crate::tree::run(&setup, git)?
+    };
+    for warning in &warnings {
+        run.output
+            .push_str(&format!("[politica-tests] {warning}\n"));
+    }
+    let elapsed = started.elapsed().as_secs_f64().round() as u64;
+    let names = crate::resumen::failure_names(summary.as_ref());
+    let (result, outcome, failures) = classify(
+        &run,
+        summary.as_ref(),
+        names.as_ref(),
+        config.topes.gate_tope_s,
+        NO_RESULTS_FULL,
+        false,
+    );
+    if matches!(outcome, Outcome::NoResults { .. }) {
+        row.insert("motivo".to_string(), Value::from("sin-resultados"));
+    }
+    for (k, v) in [
+        ("espera_s", json!((req.wait_s * 100.0).round() / 100.0)),
+        ("duracion_s", json!(elapsed.max(1))),
+        ("salida_por_hilo", json!(true)),
+        ("resultado", json!(result)),
+        ("carga_1m", json!(load)),
+        ("modo", json!("completa")),
+    ] {
+        row.insert(k.to_string(), v);
+    }
+    if !run.timings.is_empty() {
+        let timings: Map<String, Value> = run
+            .timings
+            .iter()
+            .map(|(k, v)| (k.clone(), json!(v)))
+            .collect();
+        row.insert("fases".to_string(), Value::Object(timings));
+    }
+    if let Some(flaky) = summary.as_ref().map(|s| s.flaky).filter(|f| *f > 0) {
+        row.insert("flaky".to_string(), json!(flaky));
+    }
+    fill(
+        &mut row,
+        (&run, summary.as_ref(), names, &warnings),
+        failures,
+    );
+    save_log(&req.gestion, &mut row, &run.output);
+    record(&req.gestion, &row)?;
+    if green(&row) {
+        mark_green(git, &req.project, &req.gestion, &tree);
+    }
     Ok(Report {
         outcome,
         row,

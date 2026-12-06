@@ -345,16 +345,9 @@ def _correr_rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | No
                          "Ningún test detecta el cambio: agrega uno que falle sin él, o declara "
                          'la excepción con --sin-rojo "<motivo>" en registrar-pr; no se registra')
 
-    def superponer(directorio: str) -> None:
-        for ruta in rutas:
-            destino = Path(directorio, ruta)
-            destino.parent.mkdir(parents=True, exist_ok=True)
-            destino.write_text(_g.git(project, "show", f"{head}:{ruta}"))
-
     try:
-        codigo, salida, politica = _g._tres(_g._correr_en_temporal(
-            project, base, comando, superponer, extra_env=extra,
-            despues=lambda temporal: _g._resumen_junit(project, temporal)))
+        codigo, salida, politica = _g._correr_en_temporal(
+            project, base, comando, extra_env=extra, superponer=(head, rutas))
         if salida:
             sys.stdout.write(salida)
     except _g.TopeExcedido:

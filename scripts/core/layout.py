@@ -50,7 +50,6 @@ MODULES: dict[str, tuple[str, str]] = {
     "pid_vivo": ("core", "pid"),
     "consumidor": ("core", "consumer"),
     "dw.contrato": ("core", "receipt_contract"),
-    "dw.fases": ("core", "phases"),
     # board (1)
     "status": ("board", "status"),
     "cierra_trailer": ("board", "closes_trailer"),

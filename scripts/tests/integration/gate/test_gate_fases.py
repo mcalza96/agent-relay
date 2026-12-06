@@ -74,23 +74,5 @@ class GateFasesTest(DevWorktreeFixture, unittest.TestCase):
         self.assertGreaterEqual(list(fila["fases"].values())[0], 0.25)
         self.assertLessEqual(abs(sum(fila["fases"].values()) - fila["duracion_s"]), 1.0)
 
-    def test_lista_de_comandos_es_una_fase_por_elemento(self):
-        e = self.launch()
-        sha = self.commit(e)
-        # Punto 12: una lista declarada es una fase por elemento, cronometrada.
-        fases_declaradas = [_junit_falso.comando(), "sleep 0.3 && echo dos"]
-        antes = _filas(self.root.parent)
-        # El fixture compartido puede traer caché, otra `gate` en la config o un
-        # lector doblado por otro test: se aísla la lista que quiere medir.
-        with patch.object(gestion, "gate", return_value=fases_declaradas), \
-             patch.object(dw_gate, "_verdes", return_value=False):
-            self.assertEqual(dw_gate.gate(str(self.project), sha), sha)
-        fila = next(f for f in reversed(_filas(self.root.parent)[len(antes):])
-                    if f.get("sha") == sha)
-        self.assertEqual(fila["resultado"], "ok")
-        self.assertEqual(len(fila["fases"]), 2)
-        self.assertIn("sleep", " ".join(fila["fases"]))
-
-
 if __name__ == "__main__":
     unittest.main()

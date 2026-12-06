@@ -17,6 +17,7 @@ pub mod junit;
 mod nulo;
 pub mod resumen;
 pub mod runner;
+pub mod tree;
 pub mod verdict;
 
 pub use book::{Book, GateFinished};

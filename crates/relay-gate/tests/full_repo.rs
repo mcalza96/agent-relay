@@ -1,0 +1,317 @@
+//! `full` and `tree::run` over a real temporary repo (GATE-FULL-NATIVE).
+//!
+//! Replaces the Python unit tests of `gate()`/`_correr_en_temporal` that drove
+//! fake runs: verdict by JUnit (a zero exit with failures is red), log and
+//! failures file only on red, the green cache by tree, `regate`, missing
+//! `junit`/`gate`, the legacy `scripts/verificar-commit.sh`, known failures,
+//! declared state and the warm tree.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use relay_gate::delivery::{book_path, full, FullRequest, Outcome, NO_GATE, NO_JUNIT};
+use relay_gate::tree::{run, Setup, State};
+use relay_git::arbol::GitCli;
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::process::Command;
+
+const PASS: &str = r#"<testsuite tests="2" failures="0" errors="0"><testcase classname="m" name="a"/><testcase classname="m" name="b"/></testsuite>"#;
+const FAIL: &str = r#"<testsuite tests="2" failures="1" errors="0"><testcase classname="m" name="a"/><testcase classname="m" name="roto"><failure message="x"/></testcase></testsuite>"#;
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// Project dir inside its own temp root (the warm tree lives next to it).
+fn repo(config: &str, files: &[(&str, &str)]) -> (tempfile::TempDir, tempfile::TempDir, String) {
+    let root = tempfile::tempdir().unwrap();
+    let gestion = tempfile::tempdir().unwrap();
+    let p = root.path().join("app");
+    std::fs::create_dir_all(p.join(".agent-relay")).unwrap();
+    std::fs::create_dir_all(p.join("fx")).unwrap();
+    git(&p, &["init", "-q", "-b", "main"]);
+    git(&p, &["config", "user.email", "t@t"]);
+    git(&p, &["config", "user.name", "t"]);
+    std::fs::write(p.join(".agent-relay/proyecto.toml"), config).unwrap();
+    std::fs::write(p.join("fx/pass.xml"), PASS).unwrap();
+    std::fs::write(p.join("fx/fail.xml"), FAIL).unwrap();
+    for (path, text) in files {
+        let target = p.join(path);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(target, text).unwrap();
+    }
+    git(&p, &["add", "."]);
+    git(&p, &["commit", "-q", "-m", "base"]);
+    let head = git(&p, &["rev-parse", "HEAD"]);
+    (root, gestion, head)
+}
+
+fn request(root: &Path, gestion: &Path, head: &str) -> FullRequest {
+    FullRequest {
+        project: root.join("app"),
+        gestion: gestion.to_path_buf(),
+        head: head.to_string(),
+        stage: Some("mergear".to_string()),
+        class: "mejora".to_string(),
+        ..FullRequest::default()
+    }
+}
+
+fn book(gestion: &Path) -> Vec<Value> {
+    std::fs::read_to_string(book_path(gestion))
+        .unwrap_or_default()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+#[test]
+fn green_counts_from_the_junit_and_leaves_no_log_nor_failures() {
+    let (r, g, head) = repo(
+        "gate = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\njunit = \"r/a.xml\"\n",
+        &[],
+    );
+    let report = full(&request(r.path(), g.path(), &head), &GitCli, r.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok);
+    let row = &book(g.path())[0];
+    assert_eq!(row["resultado"], "ok");
+    assert_eq!(row["modo"], "completa");
+    assert_eq!(row["etapa"], "mergear");
+    assert_eq!(row["tests"]["corridos"], 2);
+    assert_eq!(row["fallos"], Value::Array(vec![]));
+    assert!(row.get("log").is_none(), "a green row cites no log");
+    assert_eq!(row["salida_por_hilo"], true);
+}
+
+#[test]
+fn a_zero_exit_with_a_failing_junit_is_red_with_log_and_failures_file() {
+    let (r, g, head) = repo(
+        "gate = \"mkdir -p r && cp fx/fail.xml r/a.xml\"\njunit = \"r/a.xml\"\n",
+        &[],
+    );
+    let report = full(&request(r.path(), g.path(), &head), &GitCli, r.path()).unwrap();
+    let Outcome::Red { failures, .. } = report.outcome else {
+        panic!("expected red: {:?}", report.outcome);
+    };
+    assert_eq!(failures, vec!["m > roto"]);
+    let row = &book(g.path())[0];
+    assert_eq!(row["resultado"], "rojo");
+    assert!(Path::new(row["log"].as_str().unwrap()).is_file());
+    let listed = std::fs::read_to_string(row["fallos_txt"].as_str().unwrap()).unwrap();
+    assert_eq!(listed, "m > roto\n");
+}
+
+#[test]
+fn a_green_tree_is_not_run_twice_and_regate_forces_it_with_its_reason() {
+    let counter = tempfile::tempdir().unwrap();
+    let runs_file = counter.path().join("runs.txt");
+    let (r, g, head) = repo(
+        &format!(
+            "gate = \"mkdir -p r && cp fx/pass.xml r/a.xml && echo run >> {}\"\njunit = \"r/a.xml\"\n",
+            runs_file.display()
+        ),
+        &[],
+    );
+    let runs = || {
+        std::fs::read_to_string(&runs_file)
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    let req = request(r.path(), g.path(), &head);
+    full(&req, &GitCli, r.path()).unwrap();
+    full(&req, &GitCli, r.path()).unwrap();
+    let rows = book(g.path());
+    assert_eq!(
+        rows[1]["resultado"], "cache",
+        "the second run of a green tree is the cache"
+    );
+    let first = runs();
+    assert_eq!(first, 1, "the cached run never ran the command");
+    let regate = FullRequest {
+        regate: Some("flaky".to_string()),
+        ..req
+    };
+    full(&regate, &GitCli, r.path()).unwrap();
+    let rows = book(g.path());
+    assert_eq!(rows[2]["resultado"], "ok");
+    assert_eq!(rows[2]["motivo"], "regate: flaky");
+    assert_eq!(runs(), first + 1, "regate ran the suite again");
+}
+
+#[test]
+fn a_red_tree_runs_again() {
+    let (r, g, head) = repo(
+        "gate = \"mkdir -p r && cp fx/fail.xml r/a.xml\"\njunit = \"r/a.xml\"\n",
+        &[],
+    );
+    let req = request(r.path(), g.path(), &head);
+    full(&req, &GitCli, r.path()).unwrap();
+    full(&req, &GitCli, r.path()).unwrap();
+    let rows = book(g.path());
+    assert_eq!(rows[0]["resultado"], "rojo");
+    assert_eq!(rows[1]["resultado"], "rojo", "a red tree has no cache");
+}
+
+#[test]
+fn without_junit_or_gate_it_is_an_error_that_records_nothing() {
+    let (r, g, head) = repo("gate = \"true\"\n", &[]);
+    let err = full(&request(r.path(), g.path(), &head), &GitCli, r.path())
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains(NO_JUNIT), "{err}");
+    let (r, g, head) = repo("junit = \"r/a.xml\"\n", &[]);
+    let err = full(&request(r.path(), g.path(), &head), &GitCli, r.path())
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains(NO_GATE), "{err}");
+    assert!(book(g.path()).is_empty());
+}
+
+#[test]
+fn without_gate_the_legacy_verifier_runs_in_the_checkout_with_the_sha() {
+    let (r, g, head) = repo(
+        "junit = \"r/a.xml\"\n",
+        &[(
+            "scripts/verificar-commit.sh",
+            "mkdir -p r && cp fx/pass.xml r/a.xml && echo \"$1\" > seen.txt\n",
+        )],
+    );
+    let report = full(&request(r.path(), g.path(), &head), &GitCli, r.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok);
+    let seen = std::fs::read_to_string(r.path().join("app/seen.txt")).unwrap();
+    assert_eq!(seen.trim(), head);
+}
+
+#[test]
+fn known_failures_do_not_count_and_a_passing_one_is_warned() {
+    let (r, g, head) = repo(
+        "gate = \"mkdir -p r && cp fx/fail.xml r/a.xml\"\njunit = \"r/a.xml\"\nfallos_conocidos = \"known.txt\"\n",
+        &[("known.txt", "m > roto\nm > a\n")],
+    );
+    let report = full(&request(r.path(), g.path(), &head), &GitCli, r.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "{}", report.output);
+    assert!(
+        report.output.contains("fallos conocidos ya pasan"),
+        "{}",
+        report.output
+    );
+}
+
+fn setup(root: &Path, gestion: &Path, tip: &str, phase: &str, state: State) -> Setup {
+    Setup {
+        project: root.join("app"),
+        gestion: gestion.to_path_buf(),
+        tool: root.to_path_buf(),
+        tip: tip.to_string(),
+        phases: vec![phase.to_string()],
+        junit: vec![],
+        known_failures: None,
+        extra: BTreeMap::new(),
+        overlay: None,
+        state,
+        timeout_s: 60.0,
+        test_max_s: 10.0,
+        failures_max: 50.0,
+    }
+}
+
+fn state(dependencies: &[&str]) -> State {
+    State::from_config(Some(&serde_json::json!({ "dependencias": dependencies }))).unwrap()
+}
+
+#[test]
+fn the_tree_gets_a_copy_of_the_declared_dependency_and_never_writes_back() {
+    let (r, g, head) = repo("", &[(".gitignore", "vendor/\n")]);
+    let p = r.path().join("app");
+    std::fs::create_dir_all(p.join("vendor")).unwrap();
+    std::fs::write(p.join("vendor/v.txt"), "original\n").unwrap();
+    let ran = run(
+        &setup(
+            r.path(),
+            g.path(),
+            &head,
+            "test -f vendor/v.txt && printf m > vendor/v.txt && cat vendor/v.txt",
+            state(&["vendor"]),
+        ),
+        &GitCli,
+    )
+    .unwrap();
+    assert_eq!(ran.run.code, 0, "{}", ran.run.output);
+    assert!(ran.run.output.contains('m'));
+    assert_eq!(
+        std::fs::read_to_string(p.join("vendor/v.txt")).unwrap(),
+        "original\n"
+    );
+}
+
+#[test]
+fn the_warm_tree_is_reused_clean_and_a_busy_slot_takes_another() {
+    let (r, g, head) = repo("", &[(".gitignore", "vendor/\n")]);
+    let p = r.path().join("app");
+    std::fs::create_dir_all(p.join("vendor")).unwrap();
+    std::fs::write(p.join("vendor/v.txt"), "v\n").unwrap();
+    let pwd = |phase: &str| {
+        let ran = run(
+            &setup(r.path(), g.path(), &head, phase, state(&["vendor"])),
+            &GitCli,
+        )
+        .unwrap();
+        assert_eq!(ran.run.code, 0, "{}", ran.run.output);
+        ran.run
+            .output
+            .lines()
+            .find_map(|l| l.strip_prefix("PWD="))
+            .unwrap()
+            .to_string()
+    };
+    let first = pwd("printf n > nuevo.txt && echo PWD=$(pwd)");
+    let second = pwd("test ! -e nuevo.txt && echo PWD=$(pwd)");
+    assert_eq!(
+        first, second,
+        "the warm tree is reused and comes back clean"
+    );
+    let lock = relay_gate::tree::warm_root(&p).join("0.lock");
+    let busy = std::fs::File::open(&lock).unwrap();
+    busy.lock().unwrap();
+    let third = pwd("echo PWD=$(pwd)");
+    assert_ne!(third, first, "a busy slot takes another");
+}
+
+#[test]
+fn the_row_records_the_merge_base_with_main_not_its_tip() {
+    let (r, g, base) = repo(
+        "gate = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\njunit = \"r/a.xml\"\n",
+        &[],
+    );
+    let p = r.path().join("app");
+    git(&p, &["checkout", "-q", "-b", "dev"]);
+    std::fs::write(p.join("dev.txt"), "d\n").unwrap();
+    git(&p, &["add", "."]);
+    git(&p, &["commit", "-q", "-m", "dev"]);
+    let head = git(&p, &["rev-parse", "HEAD"]);
+    git(&p, &["checkout", "-q", "main"]);
+    std::fs::write(p.join("main.txt"), "m\n").unwrap();
+    git(&p, &["add", "."]);
+    git(&p, &["commit", "-q", "-m", "main"]);
+    let main = git(&p, &["rev-parse", "HEAD"]);
+    let req = FullRequest {
+        gate_base: Some(main.clone()),
+        ..request(r.path(), g.path(), &head)
+    };
+    full(&req, &GitCli, r.path()).unwrap();
+    let row = &book(g.path())[0];
+    assert_eq!(row["gate_base"], base.as_str());
+    assert_ne!(row["gate_base"], main.as_str());
+}

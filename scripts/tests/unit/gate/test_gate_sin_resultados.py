@@ -128,32 +128,6 @@ class InterrumpidoTest(SinResultadosBase):
         self.assertEqual([f["id"] for f in self.filas()],
                          [vieja["id"], reintento["id"]])
 
-    def test_junit_con_fallos_sigue_rojo(self):
-        filas = []
-        resumen = {"tests": 2, "fallos": 1, "fallidos": 1, "errores": 0, "saltados": 0,
-                   "flaky": 0, "nombres": ["mod.Clase > test_x"]}
-
-        def _git(*args):
-            if any(str(a).endswith("^{tree}") for a in args):
-                return "ARBOL"
-            if any("--git-common-dir" in str(a) for a in args):
-                return self.gest
-            return "TIP"
-
-        with mock.patch.object(dw_gate, "_exigir_junit", lambda p: None), \
-             mock.patch.object(dw_gate, "git", side_effect=_git), \
-             mock.patch.object(dw_gate, "_commit", lambda p, s: "TIP"), \
-             mock.patch.object(dw_gate, "_carga_1m", lambda: 0.0), \
-             mock.patch.object(dw_gate, "_verdes", lambda *a, **k: False), \
-             mock.patch.object(dw_gate, "_registrar_gate", lambda p, f: filas.append(f)), \
-             mock.patch.object(dw_gate, "_verificar_gate",
-                               return_value=(1, (resumen, []), "")), \
-             mock.patch.object(dw_gate.sys, "stdout", new=io.StringIO()):
-            with self.assertRaises(ValueError) as atrapada:
-                dw_gate.gate(self.project, "SHA")
-        self.assertIn("tests fallidos", str(atrapada.exception))
-        self.assertEqual(filas[-1]["resultado"], "rojo")
-        self.assertEqual(filas[-1]["fallos"], ["mod.Clase > test_x"])
 
     def test_caso_real_no_abre_intento_duplicado_por_el_mismo_triple(self):
         original = self.pedido(gate_base="50aebf438533")

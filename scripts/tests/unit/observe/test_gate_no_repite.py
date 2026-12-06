@@ -150,41 +150,11 @@ class NoRepiteTest(unittest.TestCase):
         return llamadas
 
     # MAIN-ROJO-UNA-REGLA: sin caché de rojos, el mismo árbol rojo vuelve a correr y no deja eco `cache`.
-    def test_segundo_arbol_rojo_vuelve_a_correr_sin_eco_de_cache(self):
-        self.assertEqual(len(self._correr_gate()), 1)
-        self.assertEqual(self.filas()[-1]["resultado"], "rojo")
-        self.assertEqual(len(self._correr_gate(sha=ORIGEN)), 1)
-        self.assertNotEqual(self.filas()[-1]["modo"], "cache")
 
-    def test_rojo_de_infraestructura_si_se_vuelve_a_correr(self):
-        self._fila(sha=ORIGEN, tree=TREE, tests=None, fallos=[], motivo="sin-resultados")
-        self._fila(sha=ORIGEN, tree=TREE, tests=None, fallos=[], motivo="tope")
-        self.assertEqual(len(self._correr_gate()), 1)
-        self.assertEqual(self.filas()[-1]["modo"], "completa")
 
     # Candado 2: `--regate` force y deja el motivo.
-    def test_regate_fuerza_la_suite_y_deja_el_motivo(self):
-        self._fila(sha=ORIGEN, tree=TREE, tests=CONTEO_VIEJO, fallos=NOMBRES)
-        self._fila(sha=SHA, tree=TREE, tests=CONTEO_VIEJO, fallos=[])
-        (self.gitdir / "scrum-gate-verde").write_text(TREE + "\n", encoding="utf-8")
-        self.assertEqual(len(self._correr_gate(regate="flake sospechoso")), 1)
-        fila = self.filas()[-1]
-        self.assertEqual(fila["regate"], "flake sospechoso")
-        self.assertIn("flake sospechoso", fila["motivo"])
-        self.assertEqual(fila["modo"], "completa")
 
     # Candado 3: head movido → fila `reemplazado`, sin devolución ni suite.
-    def test_head_movido_no_cuenta_como_devolucion(self):
-        pedido = {"project": str(self.proyecto), "pr": 7, "ticket": "T-1",
-                  "tipo": "registro", "observado": {"pr_head": HEAD}}
-        with patch("worktree.pr_watch.pull_identity", return_value={"pr_head": ACTUAL}), \
-             patch.object(dw_gate, "git", side_effect=self._git):
-            with self.assertRaises(dw_gate.HeadMovido):
-                dw_gate.verificar_head(pedido, actual=ACTUAL)
-        fila = self.filas()[-1]
-        self.assertEqual((fila["resultado"], fila["etapa"]), ("reemplazado", "reemplazado"))
-        self.assertEqual((fila["registrado"], fila["actual"]), (HEAD, ACTUAL))
-        self.assertIsNone(pulso._causa_devolucion(fila))
 
     def test_cola_corta_antes_de_la_fase_sin_llamar_al_gate(self):
         pedido = {"project": str(self.proyecto), "pr": 7, "ticket": "T-1",
@@ -199,18 +169,6 @@ class NoRepiteTest(unittest.TestCase):
         self.assertIn("cambió durante el gate", detalle)
 
     # Candado 1: el verde real posterior al rojo del PR 528 limpia el árbol.
-    def test_verde_posterior_al_rojo_no_repite_la_suite(self):
-        self._fila(sha=ORIGEN, tree=TREE, tests=CONTEO_VIEJO, fallos=NOMBRES,
-                   resultado="rojo", modo="completa")
-        self._fila(sha=SHA, tree=TREE, tests=CONTEO_VIEJO, fallos=[],
-                   resultado="ok", modo="completa", regate="flake de teardown resuelto")
-        (self.gitdir / "scrum-gate-verde").write_text(TREE + "\n", encoding="utf-8")
-        rojos_antes = [f for f in self.filas() if f.get("resultado") == "rojo"]
-        self.assertEqual(len(self._correr_gate_verde()), 0)
-        filas = self.filas()
-        self.assertEqual([f for f in filas if f.get("resultado") == "rojo"], rojos_antes)
-        self.assertFalse(any("origen" in f for f in filas))
-        self.assertEqual((filas[-1]["resultado"], filas[-1]["modo"]), ("cache", "completa"))
 
     # Candado 2: el último resultado real manda, aunque antes hubiera un verde.
     def test_ultimo_resultado_real_manda(self):

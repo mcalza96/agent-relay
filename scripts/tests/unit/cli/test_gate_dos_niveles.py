@@ -167,37 +167,6 @@ class SinPostMergeTest(unittest.TestCase):
                     candidatos.append(f"{ruta.name}:{i}: {linea.strip()}")
         self.assertEqual(candidatos, [])
 
-    def test_cache_por_arbol_la_escribe_el_gate(self):
-        # Reemplazo del candado 1 de test_post_merge_fila.py: con el árbol ya
-        # verde, el gate deja una fila `cache` con la etapa pedida (entrega).
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        comunes = Path(temp.name) / "comunes"
-        comunes.mkdir()
-        (comunes / "scrum-gate-verde").write_text("ARBOL\n")
-        filas = []
-
-        def git(*args):
-            if args[2].endswith("^{tree}"):
-                return "ARBOL"
-            if "--git-common-dir" in args:
-                return str(comunes)
-            if args[1:3] == ("merge-base", "refs/remotes/origin/main"):
-                return "BASE"
-            raise AssertionError(f"git inesperado: {args}")
-
-        with patch.multiple(dw_gate, git=git, _commit=lambda *_: "TIP",
-                             _carga_1m=lambda: 0.0,
-                             _registrar_gate=lambda p, f: filas.append(f)), \
-             patch.object(dw_gate, "_declara_resultados", return_value=True), \
-             patch.object(dw_gate, "_verificar_gate",
-                          side_effect=AssertionError("no debe correr")), \
-             patch.object(dw_gate.sys, "stdout", new=io.StringIO()):
-            self.assertEqual(dw_gate.gate("/tmp/proyecto-falso", "SHA", ticket="T-1",
-                                          etapa="entrega"), "TIP")
-        self.assertEqual(len(filas), 1)
-        self.assertEqual((filas[0]["resultado"], filas[0]["etapa"], filas[0]["modo"]),
-                         ("cache", "entrega", "completa"))
 
     def test_un_solo_chequeo_de_cache_en_dw(self):
         # Reemplazo del candado 2 de test_post_merge_fila.py: una sola cadena

@@ -61,13 +61,13 @@ class GateExistingCratesTest(unittest.TestCase):
 
     @lento("cloned git fixture and the declared gate command in a temporary worktree")
     def test_renamed_crate_is_not_selected(self):
-        codigo, salida = self._run_rename("relay-avisos", "relay-notify")
+        codigo, salida, _ = self._run_rename("relay-avisos", "relay-notify")
         self.assertEqual(codigo, 0, f"deleted crate selected: {salida.strip()}")
 
     @lento("cloned git fixture and the declared gate command in a temporary worktree")
     def test_deleted_crate_sorted_last_does_not_fail_the_loop(self):
         # The old name sorts after the new one: the loop's last test is false.
-        codigo, salida = self._run_rename("relay-tablero", "relay-board")
+        codigo, salida, _ = self._run_rename("relay-tablero", "relay-board")
         self.assertEqual(codigo, 0, f"deleted crate sorted last failed: {salida.strip()}")
 
     def _run_rename(self, old_name: str, new_name: str) -> tuple[int, str]:
@@ -101,7 +101,7 @@ class GateExistingCratesTest(unittest.TestCase):
             }
             return gate._correr_en_temporal(
                 str(repo), new, self._declared_command(),
-                extra_env=extra_env, tope=120)
+                extra_env=extra_env)
 
 
 if __name__ == "__main__":

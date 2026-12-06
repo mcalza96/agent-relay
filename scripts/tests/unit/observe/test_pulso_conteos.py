@@ -38,7 +38,6 @@ AHORA = datetime.datetime(2026, 11, 24, 16, 0, 0,
 # `None` en etapa = la fuente completa, no una etapa particular.
 PRODUCTORES = {
     ("gates", None): ("worktree/origin.py", "_registrar_gate", "_puerta.GATES"),
-    ("gates", "fusionado"): ("gate/runner.py", "gate", "_registrar_gate"),
     ("gates", "entrega"): ("worktree/delivery.py", "deliver", 'etapa="entrega"'),
     ("gates", "rojo-sin-fix"): ("gate/runner.py", "_fila_rojo", '"rojo-sin-fix"'),
     ("gates", "mergear-total"): ("gate/runner.py", "_registrar_total", '"mergear-total"'),
@@ -47,6 +46,10 @@ PRODUCTORES = {
     ("carga", None): (script("carga"), "registrar", "ruta(root)"),
     ("wakes", None): (script("despertar_nucleo"), "registrar", "ruta_log(root)"),
     ("ticks", None): (script("lanzar"), "_tick_skip", "TICK_LOG"),
+}
+# GATE-FULL-NATIVE: la fila de la suite completa la escribe `relay gate full`.
+PRODUCTORES_RUST = {
+    ("gates", "fusionado"): ("crates/relay-gate/src/delivery.rs", "pub fn full", "record(&req.gestion"),
 }
 ESCRITURA = ("_registrar_gate", "_append_atomico", "open", "gate",
              "abrir_estado", "crear_dir_estado")
@@ -190,7 +193,12 @@ class ContratoTest(Base):
                                   and isinstance(e.value, str))
         consumidos = ({("gates", e) for e in etapas}
                       | {(f, None) for f in pulso.Pulso.FUENTES})
-        self.assertEqual(consumidos, set(PRODUCTORES))
+        self.assertEqual(consumidos, set(PRODUCTORES) | set(PRODUCTORES_RUST))
+        for (fuente, etapa), (archivo, firma, marca) in PRODUCTORES_RUST.items():
+            texto = (RAIZ / archivo).read_text(encoding="utf-8")
+            self.assertIn(firma, texto, f"{fuente}/{etapa}: falta {archivo}:{firma}")
+            cuerpo = texto.split(firma, 1)[1].split("\npub fn ", 1)[0]
+            self.assertIn(marca, cuerpo, f"{fuente}/{etapa}: {firma} no escribe")
         self.assertNotIn("main-post-merge", etapas)
 
         for (fuente, etapa), (archivo, funcion, marca) in PRODUCTORES.items():

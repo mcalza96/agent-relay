@@ -40,7 +40,7 @@ CASOS = {
 NUCLEO = (
     "scripts/gate/runner.py", "scripts/gate/red.py", "scripts/worktree/close.py",
     "scripts/worktree/register.py", "scripts/worktree/delivery.py",
-    "scripts/core/phases.py", "scripts/gate/queue.py",
+    "scripts/gate/queue.py",
 )
 TOKEN = re.compile(r"unittest|pytest|PYTHONPATH|python3|\.py\b|node_modules|_FailedTest|No module named")
 
@@ -199,14 +199,13 @@ class ContratoEcoFalsoTest(unittest.TestCase):
         from gate import runner as dw_gate
         with tempfile.TemporaryDirectory() as tmp:
             p, cfg, sha1, sha2 = self.preparar_repo_estado(tmp)
-            correr = lambda cmd, sha=sha1, **kw: dw_gate._correr_en_temporal(p, sha, cmd, **kw)[0]
-            codigo, _, visto = dw_gate._correr_en_temporal(
-                p, sha1, "sh -c 'test -f vendor/v.txt && mkdir -p cache && printf y > cache/y && printf m > vendor/v.txt'",
-                despues=lambda d: ((Path(d) / "vendor" / "v.txt").is_file(), (Path(d) / "vendor").is_symlink(),
-                                   (Path(d) / "vendor" / "v.txt").read_text(), (Path(p) / "vendor" / "v.txt").read_text()))
-            clon, simbolico, escrito, original = visto
-            self.assertEqual((codigo, clon, escrito, original), (0, True, "m", "original\n"))
-            if sys.platform == "darwin": self.assertFalse(simbolico)
+            correr = lambda cmd, sha=sha1: dw_gate._correr_en_temporal(p, sha, cmd)[0]
+            codigo, salida, _ = dw_gate._correr_en_temporal(
+                p, sha1, "sh -c 'test -f vendor/v.txt && mkdir -p cache && printf y > cache/y && printf m > vendor/v.txt"
+                " && echo VISTO=$(test -L vendor && echo L || echo C)$(cat vendor/v.txt)'")
+            self.assertEqual(codigo, 0)
+            self.assertRegex(salida, r"VISTO=Cm" if sys.platform == "darwin" else r"VISTO=[LC]m")
+            self.assertEqual((Path(p) / "vendor" / "v.txt").read_text(), "original\n")
             for cmd, esperado, sha in (("sh -c 'test -f cache/y'", 0, sha1), ("sh -c 'test ! -f cache/y'", 0, sha2),
                                        ("sh -c 'mkdir -p cache && printf z > cache/z && exit 1'", 1, sha1), ("sh -c 'test ! -f cache/z'", 0, sha1)):
                 self.assertEqual(bool(correr(cmd, sha)), bool(esperado))
@@ -217,29 +216,29 @@ class ContratoEcoFalsoTest(unittest.TestCase):
         from gate import runner as dw_gate
         with tempfile.TemporaryDirectory() as tmp:
             p, cfg, sha1, sha2 = self.preparar_repo_estado(tmp)
-            mira = lambda d: (d, os.stat(Path(d) / "vendor" / "v.txt").st_ino)
+            mira = " && echo MIRA=$(pwd)@$(ls -i vendor/v.txt)'"
+
+            def correr(sha, cmd):
+                codigo, salida, _ = dw_gate._correr_en_temporal(p, sha, "sh -c '" + cmd + mira)
+                return codigo, tuple(re.search(r"MIRA=(\S+)@\s*(\d+)", salida).groups()) if codigo == 0 else (None, None)
             # 1ª corrida: ensucia el árbol (versionado, sin versionar e ignorado) y la dependencia.
-            codigo, _, (d1, ino1) = dw_gate._correr_en_temporal(
-                p, sha1, "sh -c 'printf x > lock.txt && printf n > nuevo.txt && mkdir -p cache && printf c > cache/c'",
-                despues=mira)
+            codigo, (d1, ino1) = correr(sha1, "printf x > lock.txt && printf n > nuevo.txt && mkdir -p cache && printf c > cache/c")
             self.assertEqual(codigo, 0)
             # 2ª corrida: mismo directorio, misma copia de la dependencia, árbol limpio en sha2.
-            codigo, _, (d2, ino2) = dw_gate._correr_en_temporal(
-                p, sha2, "sh -c 'test \"$(cat lock.txt)\" = v2 && test ! -e nuevo.txt && test ! -e cache/c'",
-                despues=mira)
+            codigo, (d2, ino2) = correr(sha2, 'test "$(cat lock.txt)" = v2 && test ! -e nuevo.txt && test ! -e cache/c')
             self.assertEqual((codigo, d2, ino2), (0, d1, ino1))
             self.assertEqual((Path(p) / "lock.txt").read_text(), "v2\n")
             # El origen cambia (se reinstala): el gate vuelve a clonar.
             os.utime(Path(p) / "vendor", ns=(1, 1)); (Path(p) / "vendor" / "w.txt").write_text("w\n")
-            codigo, _, (d3, ino3) = dw_gate._correr_en_temporal(p, sha2, "sh -c 'test -f vendor/w.txt'", despues=mira)
+            codigo, (d3, ino3) = correr(sha2, "test -f vendor/w.txt")
             self.assertEqual((codigo, d3), (0, d1))
             self.assertNotEqual(ino3, ino1)
             # Una ranura ocupada (otro gate en curso) no bloquea: toma otra.
             import fcntl
-            from gate import warm_worktree as tibio
-            with open(tibio.raiz(p) / "0.lock") as ocupado:
+            raiz = Path(p).parent / ".scrum-worktrees" / Path(p).name / ".gate-tibio"
+            with open(raiz / "0.lock") as ocupado:
                 fcntl.flock(ocupado, fcntl.LOCK_EX)
-                codigo, _, (d4, _) = dw_gate._correr_en_temporal(p, sha1, "true", despues=mira)
+                codigo, (d4, _) = correr(sha1, "true")
             self.assertEqual(codigo, 0)
             self.assertNotEqual(d4, d1)
 
