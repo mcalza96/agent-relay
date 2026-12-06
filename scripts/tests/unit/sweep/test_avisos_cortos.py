@@ -23,11 +23,15 @@ import messaging.mailbox as inbox  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 from worktree import register as dw_registro  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402 -- RUST-61: politica (request.policy) decide en el binario real
+from worktree_fixture import lento  # noqa: E402 -- RUST-61: politica (request.policy) decide en el binario real
 
 HEAD = "a" * 40
 TOKEN = f"[pr:owner/app#7@{HEAD}]"
 
 
+@integracion  # RUST-61: politica (request.policy) decide en el binario real
+@lento("politica de la PR en el binario relay")
 class AvisosCortosTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

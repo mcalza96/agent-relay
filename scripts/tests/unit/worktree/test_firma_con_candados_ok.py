@@ -19,6 +19,8 @@ import messaging.mailbox as inbox  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
 import worktree_fixture  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402 -- RUST-61: aprobar/candados deciden en el binario real
+from worktree_fixture import lento  # noqa: E402 -- RUST-61: aprobar/candados deciden en el binario real
 
 CANDADO_GLOBAL = True
 PR = 7
@@ -94,6 +96,8 @@ class Base(unittest.TestCase):
             return dw_registro.register_pr(str(self.root), PID, PR, HEAD)
 
 
+@integracion  # RUST-61: registrar/aprobar leen ui del binario real
+@lento("ui y candados de la PR en el binario relay")
 class AvisoConCandadosTest(Base):
     def test_registrar_con_borrados_avisa_resumen_comando_y_encarga_al_pm(self):
         self.enviados = []
@@ -154,6 +158,8 @@ class AvisoConCandadosTest(Base):
         self.assertFalse(any("candados:" in t for c, t, _ in self.enviados if c == "firma"))
 
 
+@integracion  # RUST-61: aprobar (request.approve) decide en el binario real
+@lento("firma de la PR en el binario relay")
 class FirmaConMotivoTest(Base):
     def test_aprobar_fija_head_y_el_merge_hereda_el_motivo(self):
         datos = self._recibo()

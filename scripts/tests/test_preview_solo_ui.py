@@ -17,6 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # noqa: E402
 from core import main as refmain  # noqa: E402
 from worktree import approvals as aprobaciones; from core import receipt_contract as contrato; from gate import runner as dw_gate; from worktree import state as dw_nucleo; from worktree import merged_pr as pr_mergeada  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402 -- RUST-61: request.ui lo decide el binario real
+from worktree_fixture import lento  # noqa: E402 -- RUST-61: request.ui lo decide el binario real
 
 PR = 7
 HEAD = "a" * 40
@@ -88,6 +90,8 @@ class Base(unittest.TestCase):
                    for _, args in self.git.llamadas)
 
 
+@integracion  # RUST-61: ui_de_pr/_puerta_mergear deciden en el binario real
+@lento("ui de la PR en el binario relay")
 class PreviewSoloUiTest(Base):
     def test_criterio_1_ui_false_en_main_con_arbol_atrasado(self):
         self.git.config[".scrum.toml"] += "ui = false\n"

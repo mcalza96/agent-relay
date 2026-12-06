@@ -1,22 +1,18 @@
 """Revisor one-shot: un dev de una vuelta que lee el head exacto y solo escribe su veredicto.
 
-Punto único de la política del revisor (REVISOR-UNA-VUELTA). No decide: entrega un
-JSON fail-closed y avisa al que decide (PM o PO). Todo lo que necesita venir de
-config viene de `roles`; aquí no se nombra ningún harness ni modelo.
+Punto único de la política del revisor (REVISOR-UNA-VUELTA).
 
-Disparadores (sin turno de LLM de por medio):
-  * `pm`: `worktree.delivery.completar` deja el pedido `delivered`;
-  * `po`: `worktree.register` registra la PR y pasa la prefirma.
-
-El grupo A/B se decide con un hash estable del pedido contra `fraccion`; el
-mismo grupo se anota en el recibo para que `observe.pulse` pueda medir sin
-recalcularlo.
+Bridge (RUST-61): the verdict and group decisions live in the `relay`
+binary (`reviewer.verdict`, `reviewer.group`); this module keeps the same
+public API, gathers verdict files and config, and applies the effects
+(queue, worktree, mailbox).
 """
+
+
 from __future__ import annotations
 
 import datetime
 import glob
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -48,13 +44,17 @@ def config(base=None) -> dict:
 
 
 def _en_grupo(pedido: str, cfg: dict) -> bool:
-    """Hash estable: el mismo pedido cae siempre en el mismo lado del corte."""
-    if not cfg["activo"] or cfg["fraccion"] <= 0:
-        return False
-    if cfg["fraccion"] >= 1:
-        return True
-    valor = int.from_bytes(hashlib.sha256(str(pedido).encode()).digest()[:8], "big")
-    return valor / 2 ** 64 < cfg["fraccion"]
+    """Hash estable: el mismo pedido cae siempre en el mismo lado del corte.
+
+    Bridge: la decisión vive en el binario (`reviewer.group`).
+    """
+    from core import rust_puente
+    respuesta = rust_puente.llamar("motor", {
+        "op": "reviewer.group", "pedido": str(pedido),
+        "activo": bool(cfg.get("activo")), "fraccion": float(cfg.get("fraccion") or 0.0)})
+    if respuesta.get("error"):
+        raise ValueError(respuesta["error"])
+    return respuesta.get("grupo") == GRUPO_REVISOR
 
 
 def grupo(pedido: str, base=None) -> str:
@@ -158,28 +158,33 @@ def _incompleto(gestion: str, pedido: str, sha: str, detalle: str) -> dict:
 
 def leer_veredicto(gestion: str, pedido: str, sha: str, criterios=(), *,
                    ruta: str | None = None) -> dict:
-    """Verdicto normalizado. Ausente, inválido, sha ajeno o criterio faltante => devuelvo."""
+    """Verdicto normalizado. Ausente, inválido, sha ajeno o criterio faltante => devuelvo.
+
+    Bridge: la decisión vive en el binario (`reviewer.verdict`); aquí solo se
+    recoge el contenido del archivo y se anota la `ruta`.
+    """
+    from core import rust_puente
     path = Path(ruta) if ruta else ruta_veredicto(gestion, pedido, sha)
-    if not path.is_file():
-        return _incompleto(gestion, pedido, sha, "veredicto ausente")
     try:
-        datos = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return _incompleto(gestion, pedido, sha, "JSON inválido")
-    if not isinstance(datos, dict):
-        return _incompleto(gestion, pedido, sha, "JSON inválido")
-    if datos.get("sha") != sha:
-        return _incompleto(gestion, pedido, sha, "sha distinto del head")
+        contenido = path.read_text(encoding="utf-8") if path.is_file() else None
+    except OSError:
+        contenido = None
     esperados = [c["id"] if isinstance(c, dict) else c for c in criterios]
-    escritos = {c.get("id") for c in datos.get("criterios", ()) if isinstance(c, dict)}
-    falta = [c for c in esperados if c not in escritos]
-    if falta:
-        return _incompleto(gestion, pedido, sha, "criterio faltante: " + ", ".join(falta))
-    if datos.get("veredicto") not in (FIRMO, DEVUELVE):
-        return _incompleto(gestion, pedido, sha, "veredicto inválido")
-    datos = dict(datos)
-    datos["motivo"] = (None if datos["veredicto"] == FIRMO
-                       else datos.get("motivo") or "devuelto por el revisor")
+    respuesta = rust_puente.llamar("motor", {
+        "op": "reviewer.verdict", "contenido": contenido,
+        "sha": sha, "criterios": esperados})
+    if respuesta.get("error"):
+        raise ValueError(respuesta["error"])
+    veredicto = respuesta["veredicto"]
+    if respuesta.get("detalle"):
+        return _incompleto(gestion, pedido, sha, respuesta["detalle"])
+    try:
+        datos = json.loads(contenido) if contenido else {}
+    except ValueError:
+        datos = {}
+    datos = dict(datos) if isinstance(datos, dict) else {}
+    datos["veredicto"] = veredicto
+    datos["motivo"] = respuesta.get("motivo")
     datos["detalle"] = None
     datos["ruta"] = str(path)
     return datos

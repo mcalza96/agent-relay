@@ -66,6 +66,8 @@ class _Pre(Base):
         return res
 
 
+@integracion  # RUST-61: precheck (request.candados) decide en el binario real
+@lento("candados de la PR en el binario relay")
 class NoEncolaTest(_Pre):
     def test_candados_borrados_sin_ok_no_encola(self):
         self.d["candados"].side_effect = ValueError("candados: el PR borra 3 aserciones sin justificación")
@@ -103,6 +105,8 @@ class NoEncolaTest(_Pre):
         self.assertEqual(self.enviar.call_count, primero)
 
 
+@integracion  # RUST-61: precheck (request.candados) decide en el binario real
+@lento("candados de la PR en el binario relay")
 class EncolaTest(_Pre):
     @integracion
     @lento("repo git temporal: encolar_merge recorre el camino real de la cola")

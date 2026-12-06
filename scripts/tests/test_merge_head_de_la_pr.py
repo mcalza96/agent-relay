@@ -96,6 +96,8 @@ class Base(unittest.TestCase):
         return c, h
 
 
+@integracion  # RUST-61: revisar/exigir/merge_si_cumple deciden en el binario real
+@lento("firma y revisión en el binario relay")
 class MergeHeadDeLaPrTest(Base):
     def test_revisar_ok_encola_el_pr_head_no_el_commit_del_dev(self):
         with patch.object(aprobaciones, "encolar_merge",
@@ -179,10 +181,18 @@ class MergeHeadDeLaPrTest(Base):
         self.assertEqual(definiciones[0][0], "worktree/register.py")
 
         arbol_ap = ast.parse((raiz / "worktree/approvals.py").read_text(encoding="utf-8"))
-        for funcion in ("merge_si_cumple", "exigir"):
-            nodo = next(n for n in arbol_ap.body
-                        if isinstance(n, ast.FunctionDef) and n.name == funcion)
-            self.assertTrue(llamadas(nodo, "head_de_pr"), funcion)
+        funciones = {n.name: n for n in arbol_ap.body
+                     if isinstance(n, ast.FunctionDef)}
+        # merge_si_cumple still resolves the registered head directly.
+        self.assertTrue(llamadas(funciones["merge_si_cumple"], "head_de_pr"),
+                        "merge_si_cumple")
+        # RUST-61: exigir resolves through the bridge gather step (same
+        # single resolver, no inline logic): exigir calls _juzgar, which
+        # calls _sign_payload, which calls register.head_de_pr once.
+        self.assertTrue(llamadas(funciones["exigir"], "_juzgar"), "exigir")
+        self.assertTrue(llamadas(funciones["_juzgar"], "_sign_payload"), "_juzgar")
+        self.assertTrue(llamadas(funciones["_sign_payload"], "head_de_pr"),
+                        "_sign_payload")
 
         for archivo in ("worktree/review.py", "worktree/register.py"):
             found = llamadas(ast.parse((raiz / archivo).read_text(encoding="utf-8")),

@@ -24,12 +24,16 @@ import messaging.mailbox as inbox  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 import worktree_fixture  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402 -- RUST-61: politica/ui deciden en el binario real
+from worktree_fixture import lento  # noqa: E402 -- RUST-61: politica/ui deciden en el binario real
 
 REPO = Path(__file__).resolve().parents[4]
 PR_SIN_UI = 11
 PR_UI = 12
 
 
+@integracion  # RUST-61: politica/ui deciden en el binario real
+@lento("politica y ui de la PR en el binario relay")
 class TecnicaDirectaTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

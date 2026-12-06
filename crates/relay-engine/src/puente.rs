@@ -129,6 +129,17 @@ pub fn atender(payload: &Value) -> Result<Value, String> {
         "delivery.prior" => crate::delivery::op_prior(payload),
         "delivery.superseded" => crate::delivery::op_superseded(payload),
         "request.check_launch" => crate::launch_check::op_check_launch(payload),
+        "request.sign" => crate::firma_ops::op_sign(payload),
+        "request.approve" => crate::firma_ops::op_approve(payload),
+        "request.policy" => crate::firma_ops::op_policy(payload),
+        "request.ui" => crate::firma_ops::op_ui(payload),
+        "request.candados" => crate::firma_ops::op_candados(payload),
+        "request.candados_stamp" => crate::firma_ops::op_candados_stamp(payload),
+        "request.double_sign" => crate::firma_ops::op_double_sign(payload),
+        "request.review" => crate::revisar::op_review(payload),
+        "request.review_brakes" => crate::revisar::op_review_brakes(payload),
+        "reviewer.verdict" => crate::revisar::op_verdict(payload),
+        "reviewer.group" => crate::revisar::op_group(payload),
         "json.acotado" => {
             let texto = payload.get("texto").and_then(Value::as_str).unwrap_or("");
             let tope = payload.get("tope").and_then(Value::as_u64).unwrap_or(0) as usize;

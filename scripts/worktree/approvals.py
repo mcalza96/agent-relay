@@ -1,11 +1,17 @@
-"""Registro único de firmas que autorizan integrar un head exacto."""
+"""Registro único de firmas que autorizan integrar un head exacto.
+
+Bridge (RUST-61): the signing decisions live in the `relay` binary
+(`request.sign`, `request.approve`, `request.policy`, `request.ui`,
+`request.candados`, `request.double_sign`); this module keeps the same
+public API, gathers receipts, rows and mailbox roles, and applies the
+effects (writing `aprobaciones.jsonl`, the merge trigger, notices).
+Queue, mailbox and git effects stay caller-side.
+"""
 from __future__ import annotations
 
 from core import main as refmain
 from datetime import datetime, timezone
-import contextlib
 import fnmatch
-import io
 import json
 import os
 from pathlib import Path
@@ -15,8 +21,6 @@ import time
 import core.roles as roles
 import messaging.routing as ruteo
 import tomllib
-
-from gate import merge_row as fila_merge
 
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 # `preview: si` en la cabecera del ticket (con o sin negrita), única forma de
@@ -47,19 +51,17 @@ def _roles_de_buzon(base: str | os.PathLike | None, buzon: str) -> frozenset[str
 def politica(project: str, ui: bool = True) -> list[str]:
     """La única regla de firmas: con UI las de `merge_autoriza`, sin UI `tecnica`.
 
-    La configuración la resuelve `roles.config` (`.agent-relay/proyecto.toml`
-    manda, `.scrum.toml` es reserva). `ui` es un dato del PR, no un nombre de
-    archivo. Sin dato se asume UI (fail closed: se exigen todas).
+    Bridge: la decisión vive en el binario (`request.policy`); aquí solo se
+    recoge la configuración (`roles.config`, reserva `.scrum.toml`).
     """
     clave = "merge_autoriza" if ui else "merge_autoriza_sin_ui"
-    config = roles.config(project)["datos"]
-    firmas = config.get(clave, ["po"] if ui else ["tecnica"])
-    validas = _firmas()
-    if (not isinstance(firmas, list) or not firmas or
-            any(not isinstance(f, str) or f not in validas for f in firmas) or
-            len(set(firmas)) != len(firmas)):
-        raise ValueError(f'configuración: {clave} debe ser una lista no vacía de roles de firma')
-    return firmas
+    from core import rust_puente
+    respuesta = rust_puente.llamar("motor", {
+        "op": "request.policy", "ui": bool(ui),
+        "firmas_config": roles.config(project)["datos"].get(clave)})
+    if respuesta.get("error"):
+        raise ValueError(respuesta["error"])
+    return list(respuesta["roles"])
 
 
 def _ticket_pide_preview(root: str, datos: dict) -> bool:
@@ -108,13 +110,20 @@ def _ui_de_recibo(root, datos, contrato) -> bool | None:
     """Único predicado de UI sobre un recibo; None si ese recibo no decide."""
     proyecto = datos.get("project")
     declarado = contrato.ui(proyecto) if proyecto else None
-    if declarado is False:
-        return _ticket_pide_preview(root, datos)
-    if isinstance(declarado, list):
-        return _ticket_pide_preview(root, datos) or _ui_en_diff(declarado, datos)
-    if "preview" not in datos or datos["preview"]:
-        return True
-    return None
+    pide = _ticket_pide_preview(root, datos)
+    globs = _ui_en_diff(declarado, datos) if isinstance(declarado, list) else None
+    from core import rust_puente
+    respuesta = rust_puente.llamar("motor", {
+        "op": "request.ui", "pr": datos.get("pr") or 0,
+        "declarado": ("falso" if declarado is False
+                      else "lista" if isinstance(declarado, list) else "otro"),
+        "recibos": [{"pr": datos.get("pr"),
+                     "tiene_preview": "preview" in datos,
+                     "preview": bool(datos.get("preview")),
+                     "pide_preview": pide, "globs": globs}]})
+    if respuesta.get("error"):
+        raise ValueError(respuesta["error"])
+    return respuesta.get("ui")
 
 
 def ui_de_pr(root: str, pr: int, *, datos: dict | None = None) -> bool | None:
@@ -201,12 +210,10 @@ def _identidad(base: str | os.PathLike | None = None) -> frozenset[str]:
 
 def _motivo_pendiente(project: str, root: str, pr: int, sha: str, ui: bool) -> str | None:
     """None si están todas las firmas exigidas; si no, la primera línea del error de `exigir`."""
-    with contextlib.redirect_stdout(io.StringIO()):
-        try:
-            exigir(project, root, pr, sha, ui=ui)
-        except ValueError as exc:
-            return (str(exc).strip().splitlines() or ["política sin cumplir"])[0]
-    return None
+    _, motivo = _juzgar(project, root, pr, sha, ui)
+    if motivo is None:
+        return None
+    return (motivo.strip().splitlines() or ["política sin cumplir"])[0]
 
 
 def _cumple(project: str, root: str, pr: int, sha: str, ui: bool) -> bool:
@@ -214,26 +221,65 @@ def _cumple(project: str, root: str, pr: int, sha: str, ui: bool) -> bool:
     return _motivo_pendiente(project, root, pr, sha, ui) is None
 
 
-def mismo_pedido(p: dict, project: str, sha: str | None, tipo: str, pr: int | None,
-                 etapa: str | None, carga: dict) -> bool:
-    """Clave de duplicado vivo de `gate_cola.encolar` para el pedido vivo `p`.
+def _filas_de_pr(project: str, pr: int) -> list:
+    """Todas las filas de firmas de la PR (cualquier rol y sha)."""
+    from core.config import raiz_gestion
+    ruta = Path(raiz_gestion(project)) / ".sesiones/aprobaciones.jsonl"
+    if not ruta.is_file():
+        return []
+    filas = []
+    for linea in ruta.read_text(encoding="utf-8").splitlines():
+        try:
+            fila = json.loads(linea)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(fila, dict) and fila.get("pr") == pr:
+            filas.append(fila)
+    return filas
 
-    Entrega y registro: `(sha, etapa)`. Merge: `(project, pr, etapa, head)`;
-    un head nulo adopta el que ya corre, pero un head distinto abre su gate.
-    `candados_ok` y `sin_rojo` NO son clave: dos actores que piden el mismo
-    merge con motivos distintos (G-1772/G-1773) reciben el G-id ya encolado.
-    Solo se adopta si el gate vivo está al menos tan autorizado como lo nuevo:
-    uno sin OK no puede tragarse un pedido que sí lo trae.
-    """
-    if tipo != "merge":
-        return p.get("sha") == sha and p.get("etapa") == etapa
-    if (p.get("tipo"), p.get("project"), p.get("pr"), p.get("etapa")) != ("merge", project, pr, etapa):
-        return False
-    vivo, nuevo = p.get("head"), carga.get("head")
-    if not (vivo is None or nuevo is None or vivo == nuevo):
-        return False
-    return all(p.get(campo) or not carga.get(campo)
-               for campo in ("candados_ok", "sin_rojo"))
+
+def _sign_payload(project: str, root: str, pr: int, sha: str,
+                  ui: bool | None) -> dict:
+    """Carga útil de `request.sign`: recibos, filas y roles, sin decidir."""
+    from worktree.register import head_de_pr
+    from worktree.review import devueltas as frenos_del_pm
+    if ui is None:
+        ui = _ui_de_pr(root, pr) is not False
+    from gate import merge_row as fila_merge
+    filas = _filas_de_pr(project, pr)
+    misma = {}
+    for fila in filas:
+        origen = fila.get("sha")
+        if (origen != sha and isinstance(origen, str) and _SHA.fullmatch(origen)):
+            misma.setdefault(
+                origen, bool(fila_merge.misma_fusion(project, origen, sha)))
+    buzones = {rol: _buzon_de_rol(root, rol) for rol in _ROLES}
+    roles_por_buzon = {buzon: sorted(_roles_de_buzon(root, buzon))
+                       for buzon in set(buzones.values())}
+    sesiones = {}
+    for buzon in set(buzones.values()):
+        sesion = _sesion_de_buzon(root, buzon)
+        sesiones[buzon] = ({"harness": sesion[0], "sesion": sesion[1]}
+                           if sesion is not None else None)
+    return {
+        "op": "request.sign", "pr": pr, "sha": sha, "root": root,
+        "registrado": head_de_pr(root, pr), "ui": ui,
+        "firmas_config": roles.config(project)["datos"].get(
+            "merge_autoriza" if ui else "merge_autoriza_sin_ui"),
+        "frenos": frenos_del_pm(root, pr),
+        "filas": filas, "misma": misma,
+        "buzon_por_rol": buzones, "roles_por_buzon": roles_por_buzon,
+        "sesion_por_buzon": sesiones}
+
+
+def _juzgar(project: str, root: str, pr: int, sha: str,
+            ui: bool | None) -> tuple:
+    """(firmas, None) o (None, receta): `exigir` sin efectos ni salida."""
+    from core import rust_puente
+    respuesta = rust_puente.llamar("motor", _sign_payload(project, root, pr, sha, ui))
+    if respuesta.get("error"):
+        return None, respuesta["error"]
+    return respuesta["firmas"], None
 
 
 def reencolar_espera(gestion: str, *, main_sha: str | None = None) -> list:
@@ -490,24 +536,25 @@ def candados_ok_vigente(root: str, pr: int, explicito: str | None = None,
     motivo registrado solo si el recibo trae `candados_ok_head` y coincide con
     `head` (o, sin head, con el `pr_head` vigente del recibo). Recibo previo al
     fix, sin ese campo: no hereda (fail-closed).
+
+    Bridge: la decisión vive en el binario (`request.candados`).
     """
-    if (explicito or "").strip():
-        return explicito
     from worktree.state import receipt
     from worktree.register import _pedidos_de_pr
+    recibos = []
     for pedido in _pedidos_de_pr(root, pr):
         try:
             datos = json.loads(receipt(root, pedido).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if datos.get("pr") != pr:
-            continue
-        motivo = (datos.get("candados_ok") or "").strip()
-        fijado = datos.get("candados_ok_head")
-        esperado = head if head is not None else datos.get("pr_head")
-        if motivo and fijado and fijado == esperado:
-            return motivo
-    return None
+        recibos.append(datos)
+    from core import rust_puente
+    respuesta = rust_puente.llamar("motor", {
+        "op": "request.candados", "pr": pr, "explicito": explicito,
+        "head": head, "recibos": recibos})
+    if respuesta.get("error"):
+        raise ValueError(respuesta["error"])
+    return respuesta.get("motivo")
 
 
 def encolar_merge(entry: dict, *, root: str, candados_ok: str | None,
@@ -663,6 +710,9 @@ def _registrar_sin_preview(root: str, pr: int) -> None:
 
 def aprobar(root: str, pr: int, sha: str, nota: str | None = None,
             candados_ok: str | None = None, sin_preview: bool = False) -> dict:
+    """Bridge: la validación vive en el binario (`request.approve`); aquí
+    solo se recoge la identidad y se aplican los efectos (fila, merge, aviso).
+    """
     if not isinstance(pr, int) or pr < 1:
         raise ValueError("--pr debe ser entero positivo")
     if not _SHA.fullmatch(sha):
@@ -680,19 +730,17 @@ def aprobar(root: str, pr: int, sha: str, nota: str | None = None,
         raise ValueError(f"aprobar: el buzón no apunta a un único proyecto ({len(proyectos)})")
     project = proyectos.pop()
     ui = _ui_de_pr(root, pr) is not False
-    requeridas = politica(project, ui=ui)
-    por = next(rol for rol in _ROLES if rol in ocupados)
-    if por not in requeridas:
-        # Si el buzón ocupa también un rol exigido, firma por ese: una sola
-        # firma del buzón basta (FIRMA-ROLES-UNIDOS). Con roles distintos no
-        # hay alternativa y la conducta es la de siempre.
-        alternativa = next((rol for rol in _ROLES
-                            if rol in ocupados and rol in requeridas), None)
-        if alternativa is None:
-            raise ValueError(f"firma {por} no exigida por la política de este PR")
-        por = alternativa
-    if firma is not None:
-        _rechazar_doble_firma(root, project, pr, sha, por, firma)
+    from core import rust_puente
+    respuesta = rust_puente.llamar("motor", {
+        "op": "request.approve", "pr": pr, "sha": sha, "ui": ui,
+        "firmas_config": roles.config(project)["datos"].get(
+            "merge_autoriza" if ui else "merge_autoriza_sin_ui"),
+        "ocupados": sorted(ocupados), "filas": _filas_de_pr(project, pr),
+        "firma": ({"harness": firma[0], "sesion": firma[1]}
+                  if firma is not None else None)})
+    if respuesta.get("error"):
+        raise ValueError(respuesta["error"])
+    por = respuesta["por"]
     if (candados_ok or "").strip():
         from worktree.register import _pedidos_de_pr
         for pedido in _pedidos_de_pr(root, pr):
@@ -748,12 +796,10 @@ def _registrar_candados_ok(root: str, request_id: str, motivo: str | None, *,
                            sha: str | None = None) -> tuple | None:
     """Deja el motivo de --candados-ok en el recibo antes del merge (CANDADOS-GATE).
 
-    Exige la misma sesión verificada que la firma y guarda con el motivo el head
-    que lo autoriza (`pr_head` del recibo, o el `sha` de `aprobar`); sin motivo
-    no hace nada. Si la PR se mueve, la autorización deja de valer sola.
+    Bridge: los campos los decide el binario (`request.candados_stamp`);
+    aquí solo se recogen el recibo y la sesión y se proyecta.
     """
-    motivo = (motivo or "").strip()
-    if not motivo:
+    if not (motivo or "").strip():
         return None
     from worktree.state import receipt
     try:
@@ -761,13 +807,17 @@ def _registrar_candados_ok(root: str, request_id: str, motivo: str | None, *,
     except (OSError, ValueError):
         datos = {}
     firma = _sesion_firma(root)
-    cambios = {"candados_ok": motivo}
-    fijado = sha or datos.get("pr_head")
-    if fijado:
-        cambios["candados_ok_head"] = fijado
-    if firma is not None:
-        cambios["candados_ok_firma"] = {"buzon": firma[0], "harness": firma[1],
-                                        "sesion": firma[2]}
+    from core import rust_puente
+    respuesta = rust_puente.llamar("motor", {
+        "op": "request.candados_stamp", "motivo": motivo,
+        "sha": sha, "pr_head": datos.get("pr_head"),
+        "firma": ({"buzon": firma[0], "harness": firma[1], "sesion": firma[2]}
+                  if firma is not None else None)})
+    if respuesta.get("error"):
+        raise ValueError(respuesta["error"])
+    cambios = respuesta.get("cambios")
+    if not isinstance(cambios, dict):
+        return None
     from messaging.store import proyectar_recibo
     proyectar_recibo(root, request_id, **cambios)
     return firma
@@ -797,122 +847,29 @@ def _rechazar_doble_firma(root: str, project: str, pr: int, sha: str,
                           por: str, firma: tuple) -> None:
     """PO-TECNICO: nunca dos firmas del mismo actor en el mismo PR y SHA.
 
-    Con la sesión verificada, si ya firmó el otro rol, se rechaza: la firma
-    del ocupante ya cubre ambos roles (ver `exigir`). Sin filas previas no
-    hace nada.
+    Bridge: la decisión vive en el binario (`request.double_sign`); aquí
+    solo se recogen las filas del registro único.
     """
-    from core.config import raiz_gestion
-    ruta = Path(raiz_gestion(project)) / ".sesiones/aprobaciones.jsonl"
-    validas = _firmas()
-    if not ruta.is_file():
-        return
-    for linea in ruta.read_text(encoding="utf-8").splitlines():
-        try:
-            fila = json.loads(linea)
-        except json.JSONDecodeError:
-            continue
-        if (fila.get("pr") == pr and fila.get("sha") == sha
-                and fila.get("por") != por
-                and fila.get("por") in validas
-                and (fila.get("harness"), fila.get("sesion")) == tuple(firma)):
-            raise ValueError(f"el rol ya firmó como {fila.get('por')}: una sola firma del rol "
-                             f"por PR y SHA (nunca dos firmas del mismo actor)")
+    from core import rust_puente
+    respuesta = rust_puente.llamar("motor", {
+        "op": "request.double_sign", "pr": pr, "sha": sha, "por": por,
+        "filas": _filas_de_pr(project, pr),
+        "firma": ({"harness": firma[0], "sesion": firma[1]}
+                  if firma is not None else None)})
+    if respuesta.get("error"):
+        raise ValueError(respuesta["error"])
 
 
 def exigir(project: str, root: str, pr: int, sha: str, ui: bool | None = None) -> list[dict]:
-    # MERGE-HEAD-DE-LA-PR: el juez solo admite el head que se va a mergear.
-    # La herencia por árbol fusionado se aplica sobre ese head (sincronización),
-    # nunca sobre un sha distinto que un llamador quiera evaluar.
-    from worktree.register import head_de_pr
-    head = head_de_pr(root, pr)
-    if head is not None and sha != head:
-        raise ValueError(f"el sha {sha[:12]} no es el head registrado de la PR #{pr} "
-                         f"({head[:12]}); las firmas y el merge van sobre el head exacto")
-    # MERGE-SIN-SEGUNDA-REVISION: la firma técnica basta para encolar. El PM
-    # conserva el freno de `devuelve` vigente sobre el commit entregado.
-    from worktree.review import devueltas
-    frenos = devueltas(root, pr)
-    if frenos:
-        raise ValueError("; ".join(frenos))
-    if ui is None:
-        ui = _ui_de_pr(root, pr) is not False
-    requeridas = set(politica(project, ui=ui))
-    from core.config import raiz_gestion
-    ruta = Path(raiz_gestion(project)) / ".sesiones/aprobaciones.jsonl"
-    filas = []
-    if ruta.is_file():
-        for linea in ruta.read_text(encoding="utf-8").splitlines():
-            try:
-                fila = json.loads(linea)
-            except json.JSONDecodeError:
-                continue
-            if fila.get("pr") == pr and fila.get("por") in _ROLES:
-                filas.append(fila)
+    """El juez solo admite el head registrado que se va a mergear.
 
-    # Las filas de todos los roles se leen para resolver la identidad del
-    # buzón; solo las exigidas cuentan como firmas directas sobre el head.
-    exactas = {f["por"]: dict(f) for f in filas
-               if f["por"] in requeridas and f.get("sha") == sha}
-    usadas = list(exactas.values())
-    heredadas = []
-    pendientes_por_rol = sorted(requeridas - set(exactas))
-
-    # Un mismo árbol fusionado con main es la MISMA aprobación, aunque la
-    # sincronización haya cambiado el head. Solo cubre el rol firmado (po no
-    # cubre técnica ni al revés) y no escribe filas nuevas: se recalcula de git.
-    if pendientes_por_rol:
-        for rol in pendientes_por_rol:
-            for fila in filas:
-                origen = fila.get("sha")
-                if fila.get("por") != rol or origen == sha or not _SHA.fullmatch(origen or ""):
-                    continue
-                if fila_merge.misma_fusion(project, origen, sha):
-                    usada = dict(fila)
-                    usada["heredada"] = f"heredada de {origen[:12]} (mismo árbol fusionado)"
-                    usadas.append(usada)
-                    heredadas.append(usada)
-                    break
-
-    pendientes = sorted(requeridas - {f["por"] for f in usadas})
-    if pendientes:
-        # FIRMA-ROLES-UNIDOS: la identidad es el buzón, los roles salen de él.
-        # Una fila firmada por un buzón cubre todos los roles que ese buzón
-        # ocupa hoy. Cuando po == técnica basta una firma; con roles distintos
-        # el buzón de la fila no es el del rol pendiente y no cambia nada.
-        for rol in list(pendientes):
-            for f in list(usadas) + [f for f in filas if f.get("sha") == sha]:
-                if rol not in _roles_de_buzon(root, _buzon_de_rol(root, f["por"])):
-                    continue
-                usada = dict(f)
-                usada["cubre"] = f"cubre {rol} (mismo buzón)"
-                usadas.append(usada)
-                pendientes.remove(rol)
-                break
-    if pendientes:
-        # PO-TECNICO: po y tecnica son la misma identidad (la ocupa una sola
-        # sesión). Una firma verificada del ocupante cubre el rol pendiente:
-        # si la sesión (harness, sesion) de una fila usada es la registrada
-        # para el buzón del rol pendiente, ese rol queda cubierto sin
-        # segunda firma. Sin registro o sin harness/sesion en la fila no hay
-        # nada que fusionar (legado: comportamiento intacto).
-        for rol in list(pendientes):
-            buzon = roles.po(root) if rol == "po" else roles.tecnica(root)
-            sesion = _sesion_de_buzon(root, buzon)
-            if sesion is None:
-                continue
-            for f in usadas:
-                if (f.get("harness"), f.get("sesion")) == sesion:
-                    usada = dict(f)
-                    usada["cubre"] = f"cubre {rol} (misma sesión del rol)"
-                    usadas.append(usada)
-                    pendientes.remove(rol)
-                    break
-    if pendientes:
-        detalle = ""
-        if heredadas:
-            detalle = "; " + "; ".join(sorted({h["heredada"] for h in heredadas}))
-        raise ValueError(f"faltan aprobaciones {', '.join(pendientes)} para PR #{pr} sobre HEAD {sha}; "
-                         f"registra con: dev_worktree.py aprobar {root} --pr {pr} --sha {sha}{detalle}")
+    Bridge: la decisión vive en el binario (`request.sign`); la herencia por
+    árbol fusionado se recoge de git y no escribe filas nuevas.
+    """
+    firmas, motivo = _juzgar(project, root, pr, sha, ui)
+    if motivo is not None:
+        raise ValueError(motivo)
+    heredadas = sorted({f["heredada"] for f in firmas if f.get("heredada")})
     if heredadas:
-        print("; ".join(sorted({h["heredada"] for h in heredadas})))
-    return usadas
+        print("; ".join(heredadas))
+    return firmas

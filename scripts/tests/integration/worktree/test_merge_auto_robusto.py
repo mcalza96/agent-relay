@@ -95,6 +95,8 @@ class Base(unittest.TestCase):
         return gate_cola.avanzar(str(self.gestion))
 
 
+@integracion  # RUST-61: aprobar lee ui del binario real
+@lento("ui de la PR en el binario relay")
 class AvisoSinPreviewTest(Base):
     def test_firma_completa_sin_preview_avisa_con_comando_y_no_mergea(self):
         # Recibo sin clave `preview` (línea sin preview registrado): con solo

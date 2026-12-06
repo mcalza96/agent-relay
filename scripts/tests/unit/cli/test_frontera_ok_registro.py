@@ -25,6 +25,8 @@ from worktree import approvals as dw_aprobaciones  # noqa: E402
 from worktree import pr_boundary as dw_frontera_pr  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
 from worktree import register as dw_registro  # noqa: E402
+from integracion import integracion  # noqa: E402 -- RUST-61: candados_stamp decide en el binario real
+from worktree_fixture import lento  # noqa: E402 -- RUST-61: candados_stamp decide en el binario real
 
 BASE = "a" * 40
 HEAD = "b" * 40
@@ -45,6 +47,8 @@ _CONTENIDO = {
 }
 
 
+@integracion  # RUST-61: registrar con ok sella candados en el binario real
+@lento("candados_stamp en el binario relay")
 class FronteraOkRegistroTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

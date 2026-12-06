@@ -44,6 +44,8 @@ def _node(script, payload):
     return json.loads(out.stdout)
 
 
+@integracion  # RUST-61: debe_revisar agrupa en el binario real
+@lento("grupo estable en el binario relay")
 class ConfigTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -85,6 +87,8 @@ class ConfigTest(unittest.TestCase):
         self.assertFalse(reviewer.debe_revisar("PEDIDO-1", str(self.base)))
 
 
+@integracion  # RUST-61: el grupo lo decide el binario real
+@lento("grupo estable en el binario relay")
 class GrupoTest(unittest.TestCase):
     def test_cero_nunca_y_uno_siempre(self):
         for fraccion, esperado in ((0.0, False), (1.0, True)):
@@ -108,6 +112,8 @@ class GrupoTest(unittest.TestCase):
             self.assertFalse(reviewer.debe_revisar("A"))
 
 
+@integracion  # RUST-61: el veredicto lo normaliza el binario real
+@lento("veredicto fail-closed en el binario relay")
 class VeredictoTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

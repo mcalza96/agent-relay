@@ -28,8 +28,12 @@ import wakeup.sessions as pm_sessions  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 import sweep.skill_sync as skill_al_dia  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402 -- RUST-61: aprobar decide en el binario real
+from worktree_fixture import lento  # noqa: E402 -- RUST-61: aprobar decide en el binario real
 
 
+@integracion  # RUST-61: aprobar (request.approve) decide en el binario real
+@lento("firma de la PR en el binario relay")
 class SkillAlDiaTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

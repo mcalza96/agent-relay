@@ -12,8 +12,12 @@ import core.roles as roles
 from core import config as gestion
 from core import receipt_contract as contrato
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402 -- RUST-61: politica decide en el binario real
+from worktree_fixture import lento  # noqa: E402 -- RUST-61: politica decide en el binario real
 
 
+@integracion  # RUST-61: politica (request.policy) decide en el binario real
+@lento("politica de firmas en el binario relay")
 class RolesTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

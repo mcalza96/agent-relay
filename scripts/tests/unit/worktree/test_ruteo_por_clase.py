@@ -22,6 +22,8 @@ import messaging.routing as ruteo  # noqa: E402
 from worktree import approvals as aprobaciones  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
+from integracion import integracion  # noqa: E402 -- RUST-61: ui decide en el binario real
+from worktree_fixture import lento  # noqa: E402 -- RUST-61: ui decide en el binario real
 
 
 class RuteoBase(unittest.TestCase):
@@ -62,6 +64,8 @@ class RuteoBase(unittest.TestCase):
         return inbox.messages(self.root, buzon)
 
 
+@integracion  # RUST-61: ui de la PR decide en el binario real
+@lento("ui de la PR en el binario relay")
 class Candados(RuteoBase):
     # 1
     def test_01_sistema_sin_clase_falla_y_no_escribe(self):
