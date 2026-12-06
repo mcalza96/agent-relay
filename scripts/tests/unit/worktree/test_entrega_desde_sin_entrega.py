@@ -18,11 +18,15 @@ from config_fixture import config_local  # noqa: E402
 from worktree import delivery as entrega  # noqa: E402
 from worktree import engine as motor  # noqa: E402
 from messaging import store as tienda  # noqa: E402
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 HEAD = "a" * 40
 AJENO = "b" * 40
 
 
+@integracion  # GATE-QUEUE-IO-NATIVE: the queue file is written by the relay binary
+@lento("the gate queue file is written by the relay binary")
 class EntregaDesdeSinEntregaTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

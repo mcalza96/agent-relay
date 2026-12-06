@@ -23,6 +23,8 @@ import gate.queue as gate_cola  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import worktree_fixture  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 CANDADO_GLOBAL = True
 PR = 7
@@ -76,6 +78,8 @@ class Base(unittest.TestCase):
             return aprobaciones.aprobar(str(self.root), PR, SHA, **kw)
 
 
+@integracion  # GATE-QUEUE-IO-NATIVE: the queue file is written by the relay binary
+@lento("the gate queue file is written by the relay binary")
 class AprobarConPreviewTest(Base):
     def test_sin_preview_registra_por_el_camino_de_registrar_preview_y_no_avisa(self):
         # Rojo sin el fix: `aprobar --pr N --sha S --sin-preview` no aceptaba el

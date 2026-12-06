@@ -17,6 +17,8 @@ import core.config as gestion  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
 from worktree import approvals as aprobaciones; from gate import runner as dw_gate; from worktree import state as nucleo  # noqa: E402
 from gate import runner  # noqa: E402
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 BASE = "a" * 40
 MAIN_ARREGLADO = "b" * 40
@@ -88,6 +90,8 @@ class Base(unittest.TestCase):
         return gate_cola._leer(self.gest)[0]
 
 
+@integracion  # GATE-QUEUE-IO-NATIVE: the queue file is written by the relay binary
+@lento("the gate queue file is written by the relay binary")
 class BaseRotoTest(Base):
     def test_base_roja_con_main_roto_queda_en_espera_y_lo_dice(self):
         self.sembrar(self.pedido())
