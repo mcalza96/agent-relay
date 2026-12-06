@@ -676,6 +676,56 @@ def _muestrear_tokens(root: str) -> None:
         pass
 
 
+def _linea_salud(root: str) -> str:
+    """Health header without the upward edge: wake gathers downward, Rust formats.
+
+    Same inputs as the pulse bridge health line (gate counts, last
+    background pass, live quota, launchables) but every import stays at or
+    below wakeup (core, board, launcher, messaging, wakeup itself), so no
+    `wakeup -> observe` debt row is needed. Formatting stays in the
+    `relay pulso salud` binary: single contract, no duplicated text.
+    """
+    import datetime
+    import board.launchable as lanzables
+    import core.records as registros
+    from core import rust_puente as puente
+    gestion = gestion_de(root) or os.path.dirname(os.path.abspath(root))
+    today = datetime.datetime.now().astimezone()
+    corriendo, espera = 0, 0
+    try:
+        pedidos = registros.gate_leer(gestion) if gestion else []
+        vivos = [p for p in pedidos if p.get("estado") in registros.GATE_VIVOS]
+        espera = sum(1 for p in vivos if p.get("estado") == "encolado")
+        corriendo = len(vivos) - espera
+    except Exception:
+        pass
+    fondo_min = None
+    try:
+        with open(os.path.join(gestion, ".sesiones", "costo-fondo.jsonl"),
+                  encoding="utf-8") as archivo:
+            inicios = [float(f["inicio_s"]) for f in
+                       (json.loads(l) for l in archivo.read().splitlines() if l.strip())
+                       if isinstance(f, dict) and f.get("tarea") == "sweep"
+                       and isinstance(f.get("inicio_s"), (int, float))]
+        if inicios:
+            fondo_min = max(0.0, (today.timestamp() - max(inicios)) / umbrales.SEG_POR_MIN)
+    except (OSError, UnicodeError, ValueError):
+        pass
+    try:
+        vivos_n = wake_nucleo.vivos_en(root)[0]
+    except Exception:
+        vivos_n = 0
+    try:
+        lanz = lanzables.lanzables(gestion) if gestion else []
+    except Exception:
+        lanz = []
+    listos = sum(1 for fila in lanz if fila.get("motivo") is None)
+    return puente.llamar("pulso salud", {"puente": True,
+        "gates_corriendo": corriendo, "gates_espera": espera,
+        "fondo_min": fondo_min, "vivos": vivos_n,
+        "cupo": umbrales.cupo_maquina, "lanzables": listos})["texto"]
+
+
 def despertar(root: str, buzon: str, crear=None) -> tuple[int, str | None]:
     """(rc, linea): despierta por el puerto del buzon o explica por que no.
 
@@ -786,12 +836,7 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
                 # un mensaje nuevo). Va en el constructor único, no en un adapter.
                 if _roles.roles_de_buzon(buzon, root) & {"po", "tecnica"}:
                     try:
-                        # ESTRUCTURA-CORTE-CAPAS-FONDO R3 (M-2281): sin registro
-                        # por import; la arista queda declarada en capas.txt.
-                        import observe.role_status as estado
-                        gestion = inbox._gestion_de(root) or os.path.dirname(
-                            os.path.abspath(root))
-                        salud = estado.linea_salud(root, gestion)
+                        salud = _linea_salud(root)
                         if salud:
                             aviso = f"{salud}\n{aviso}"
                     except Exception:

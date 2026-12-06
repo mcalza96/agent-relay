@@ -14,7 +14,7 @@ from integracion import integracion  # noqa: E402  # RUST-52
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import observe.style as estilo       # noqa: E402
 import observe.panel as panel        # noqa: E402
-from unit.observe.test_panel import Base  # noqa: E402
+from unit.observe.test_panel_maquina import Base  # noqa: E402
 
 LINEAS_BASE = 938   # `wc -l scripts/panel.py` en 80bd080 (antes del ticket)
 

@@ -13,7 +13,6 @@ C1 messaging/mailbox -> wakeup/wake  # ESTRUCTURA-BASE
 C1 messaging/mailbox -> worktree/freeze  # ESTRUCTURA-BASE
 C1 messaging/mailbox -> worktree/lines  # ESTRUCTURA-BASE
 C1 messaging/routing -> worktree/approvals  # ESTRUCTURA-BASE
-C1 wakeup/wake -> observe/role_status  # ESTRUCTURA-BASE
 C1 wakeup/wake_loop -> sweep/sweep  # ESTRUCTURA-BASE
 C1 wakeup/wake_loop -> sweep/watch  # ESTRUCTURA-BASE
 C1 worktree/close -> sweep/skill_sync  # ESTRUCTURA-BASE

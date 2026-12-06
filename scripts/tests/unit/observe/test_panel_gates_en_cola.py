@@ -21,7 +21,7 @@ import observe.panel as panel        # noqa: E402
 import core.records as registros    # noqa: E402
 import core.thresholds as umbrales     # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
-from unit.observe.test_panel import AHORA  # noqa: E402
+from unit.observe.test_panel_maquina import AHORA  # noqa: E402
 from unit.observe.test_panel_maquina import BaseMaquina  # noqa: E402
 
 PLANO = estilo.Modo(color=False, unicode=True)
