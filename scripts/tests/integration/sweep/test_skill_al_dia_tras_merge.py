@@ -96,7 +96,6 @@ class SkillAlDiaTrasMergeTest(unittest.TestCase):
             patch.object(installation, "skill_dir", return_value=Path(self.skill)),
             patch.object(skill_al_dia, "_enviar", side_effect=self._enviar),
             patch.object(skill_al_dia, "_buzones", return_value=[]),
-            patch.object(skill_al_dia, "_reconciliar", side_effect=lambda argv: None),
             patch.object(costo_fondo, "anotar", side_effect=self._anotar),
         ]
         for parche in parches:

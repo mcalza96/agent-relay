@@ -278,25 +278,6 @@ def resuelve_destino(explicito: str | None) -> Path:
     return implicito
 
 
-def regenerar_plist(reconciliar=None, en_suite=None) -> str | None:
-    """Regenera el plist de una instalación existente al actualizar (alcance 4).
-
-    ESTRUCTURA-ENTRADAS-RELAY: un plist viejo sigue ejecutando `barrido.py`
-    por ruta después del fast-forward; reconciliar lo reescribe a
-    `relay.py barrido`. Bajo la suite no se toca ni launchd ni ~/Library; los
-    dobles permiten probar la llamada sin efectos.
-    """
-    if reconciliar is None:
-        import core.projects as proyectos
-        reconciliar = proyectos.reconciliar_fondo
-    if en_suite is None:
-        from core import config
-        en_suite = config.en_suite
-    if en_suite():
-        return None
-    return reconciliar()
-
-
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="relay update", description=__doc__)
     ap.add_argument("--destino", default=None,
@@ -321,7 +302,6 @@ def main(argv: list[str] | None = None) -> int:
         token = os.environ.get(args.token_env, "") or None
         tag = actualizar(destino, gh=args.gh, releases=args.releases,
                          token=token)
-        regenerar_plist()
     except ValueError as exc:
         print("relay update: error: %s" % exc, file=sys.stderr)
         return 1

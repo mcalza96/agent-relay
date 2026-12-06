@@ -491,14 +491,6 @@ class BarridoAgnosticoTest(unittest.TestCase):
         import glob
         self.assertTrue(glob.glob(os.path.join(self.root, "archivo", "PO-*.md")))
 
-    def test_plist_unico_apunta_al_nucleo(self):
-        import core.projects as proyectos
-        texto = proyectos.texto_plist_fondo(python="/usr/bin/python3", casa=self.tmp.name)
-        self.assertIn("relay.py", texto)
-        self.assertIn("barrido", texto)
-        self.assertIn("--fondo", texto)
-        self.assertNotIn("adapters/", texto)
-
     def test_relay_init_agrega_el_repo_y_reinstala(self):
         import contextlib
         import io

@@ -299,23 +299,25 @@ class AvisoSoloMDTest(unittest.TestCase):
         self._sin_red(git)
 
 
-class ReconciliarFondoSkillTest(unittest.TestCase):
-    """FONDO-PLIST-AL-DIA: el reconciliador es una costura y nunca va en suite."""
+class RetireFondoSkillTest(unittest.TestCase):
+    """RETIRE-FONDO: a skill advance never reinstalls the retired fondo job.
 
-    def test_sincronizar_pasa_la_costura_al_verificar(self):
-        reconciliar = lambda argv: None
-        with patch.object(skill_al_dia, "verificar", return_value=None) as verificar:
-            self.assertIsNone(skill_al_dia.sincronizar(
-                git=lambda skill, *args: "", skill="/skill-instalada",
-                en_binario=False, reconciliar=reconciliar))
-        self.assertIs(verificar.call_args.kwargs["reconciliar"], reconciliar)
+    `skill_sync` used to spawn `proyectos reconciliar` after each advance,
+    which rewrote `cl.jitdata.relay.fondo.plist` next to the motor.
+    """
 
-    def test_reconciliador_por_defecto_no_lanza_proceso_en_suite(self):
-        # Bajo unittest, `gestion.en_suite()` corta antes de tocar Popen.
-        with patch.object(skill_al_dia.subprocess, "Popen",
-                          side_effect=AssertionError("proceso suelto")):
-            self.assertIsNone(skill_al_dia._reconciliar(
-                ["python", "core/projects.py", "reconciliar"]))
+    def test_advance_has_no_reconcile_hook(self):
+        self.assertFalse(hasattr(skill_al_dia, "_reconciliar"))
+        with self.assertRaises(TypeError):
+            skill_al_dia.sincronizar(git=lambda skill, *args: "", skill="/skill-instalada",
+                                     en_binario=False, reconciliar=lambda argv: None)
+
+    def test_projects_cli_has_no_fondo_commands(self):
+        import core.projects as proyectos
+        for comando in ("reconciliar", "instalar"):
+            with self.assertRaises(SystemExit), \
+                    patch("sys.stderr"):
+                proyectos.main([comando])
 
 
 if __name__ == "__main__":

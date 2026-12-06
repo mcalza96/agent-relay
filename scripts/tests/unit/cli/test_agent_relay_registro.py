@@ -127,7 +127,7 @@ class RegistroTest(unittest.TestCase):
         self.assertIs(trinquete.SIN_REGISTRO, True)
 
     def test_fondo_y_reconciliar_no_exigen_registro(self):
-        """launchd y skill_al_dia lanzan `barrido` y `proyectos reconciliar` sin sesión:
+        """launchd and the motor run `barrido` and `relay install` without a session:
         tras un avance de la skill el registro los rechazaba y el fondo quedaba sin pasada."""
         import core.projects as proyectos
         import sweep.sweep as barrido

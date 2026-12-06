@@ -103,12 +103,5 @@ class BarrerConCheckTest(unittest.TestCase):
         self.assertEqual(vistos, [(self.repo, self.root)])
 
 
-class RelojEsDeEventosTest(unittest.TestCase):
-    def test_plist_sigue_sin_start_interval(self):
-        texto = proyectos.texto_plist_fondo(python="/usr/bin/python3", casa="/tmp/casa-check")
-        self.assertIn("RunAtLoad", texto)
-        self.assertNotIn("StartInterval", texto)
-
-
 if __name__ == "__main__":
     unittest.main()

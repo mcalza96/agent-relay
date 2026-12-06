@@ -102,10 +102,6 @@ class BarridoNucleoTest(unittest.TestCase):
         self.assertEqual(self.despiertes, [])  # DESPERTAR-POR-EVENTO: el barrido no despierta
         self.assertEqual(sweep_llamadas, [])
 
-    def test_el_plist_corre_el_nucleo(self):
-        import core.projects as proyectos
-        texto = proyectos.texto_plist_fondo(python="/usr/bin/python3")
-        self.assertNotIn("adapters/", texto)
 
 
 class DespertarUnicoTest(unittest.TestCase):

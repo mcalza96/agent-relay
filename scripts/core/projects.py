@@ -13,43 +13,27 @@ Solo stdlib. Todo lo que toca la máquina real (`agentes`, `ejecuta`,
 from __future__ import annotations
 
 import atexit
-import contextlib
-import datetime
 import glob
 import json
 import os
-import plistlib
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
-from xml.sax.saxutils import escape
 
 from core import paths as _paths
 
-# URGENTE-FONDO: `proyectos reconciliar` lo lanza skill_al_dia en un proceso suelto tras cada
-# avance, sin sesión; con registro exigido se rechazaba («hash viejo») y el fondo no se recargaba.
+# The motor and the install run without a session; a required session
+# record would refuse them.
 SIN_REGISTRO = True
 
 sys.path.insert(0, str(_paths.SCRIPTS))
-import core.thresholds as umbrales  # noqa: E402
 
 # Directorio del registro: override solo para tests.
 DIR_ENV = "AGENT_RELAY_DIR"
 REGISTRO = "proyectos.toml"
 ESTADO = "fondo-estado.json"
-
-# El job único por máquina: reconcilia al cargar (RunAtLoad) y se relanza al
-# salir (KeepAlive), sin intervalo; lo demás lo dispara su evento
-# (FONDO-A-EVENTOS parte 6).
-ETIQUETA_FONDO = "cl.jitdata.relay.fondo"
-
-# Vueltas del fondo sin barrer un proyecto registrado antes de salir en
-# `check` (candado fase 1). Detección nueva, no cadencia: no cambia ni el
-# intervalo del barrido ni el del reap ni el tope de trabajo pesado.
-N_SIN_BARRIDO = 3
-
 
 _TEMP_CASA: str | None = None
 
@@ -312,268 +296,21 @@ def repo_de(gestion: str, raiz: str) -> str:
 _repo_de = repo_de
 
 
-def path_launchd(path: str | None = None) -> str:
-    """PATH de los jobs de launchd: el de quien instala, sin entradas muertas.
-
-    Único punto de armado. `path` es doble para los candados (y para el plist
-    legacy curado): pasado explícitamente se usa tal cual; sin él se lee
-    `os.environ["PATH"]` y se descartan las entradas que no existen.
-    """
-    if path is not None:
-        return path
-    return os.pathsep.join(
-        entry for entry in os.environ.get("PATH", "").split(os.pathsep)
-        if entry and os.path.isdir(entry))
-
-
-def bloque_path(path: str | None = None, entorno: dict | None = None) -> str:
-    """Bloque `EnvironmentVariables` del plist. Único `<key>PATH</key>` del árbol.
-
-    `entorno` son las variables del plist anterior (p. ej. SCRUM_SELF_HOSTED):
-    se conservan; PATH se rearma con el de quien instala (FONDO-PATH).
-    """
-    conservadas = "".join(
-        f"\t\t<key>{escape(str(clave))}</key>\n"
-        f"\t\t<string>{escape(str(valor))}</string>\n"
-        for clave, valor in sorted((entorno or {}).items()) if clave != "PATH")
-    return ("\t<key>EnvironmentVariables</key>\n"
-            "\t<dict>\n"
-            "\t\t<key>PATH</key>\n"
-            f"\t\t<string>{path_launchd(path)}</string>\n"
-            + conservadas +
-            "\t</dict>")
-
-
-def aviso_path_incompleto(path: str | None = None) -> str:
-    """Una línea si al instalador le falta node o git; '' si están los dos."""
-    effective = path_launchd(path)
-    faltan = [nombre for nombre in ("node", "git")
-              if shutil.which(nombre, path=effective) is None]
-    if not faltan:
-        return ""
-    return ("aviso: PATH del instalador sin " + " ni ".join(faltan)
-            + "; los gates del fondo pueden fallar sin causa en el codigo")
-
-
-def texto_plist_fondo(python: str | None = None, relay_py: str | None = None,
-                      casa: str | None = None, entorno: dict | None = None,
-                      path: str | None = None, barrido_py: str | None = None) -> str:
-    """Texto del plist del job único: `relay.py barrido --fondo` al cargar.
-
-    ESTRUCTURA-ENTRADAS-RELAY: el fondo ejecuta la entrada fija (`relay.py`),
-    nunca el puente `barrido.py` por su ruta; el comando no se traduce.
-    `barrido_py` se acepta solo como alias histórico del parámetro (los
-    llamadores que lo pasan no cambian); su valor se ignora.
-
-    Puro (sin escribir ni cargar nada). `casa` y `entorno` son dobles para
-    los candados; `entorno` conserva las variables del plist anterior. `path`
-    se usa tal cual (FONDO-PLIST-AL-DIA): al reconciliar viene del plist
-    instalado, así el texto es estable venga de donde venga la llamada.
-    """
-    casa = casa or os.path.expanduser("~")
-    relay_py = relay_py or os.path.abspath(
-        os.path.join(str(_paths.SCRIPTS), "relay.py"))
-    python = python or sys.executable
-    bloque = bloque_path(path, entorno=entorno)
-    return f"""<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-{bloque}
-\t<key>Label</key>
-\t<string>{ETIQUETA_FONDO}</string>
-\t<key>ProgramArguments</key>
-\t<array>
-\t\t<string>{python}</string>
-\t\t<string>{relay_py}</string>
-\t\t<string>barrido</string>
-\t\t<string>--fondo</string>
-\t</array>
-\t<key>RunAtLoad</key>
-\t<true/>
-\t<key>KeepAlive</key>
-\t<true/>
-\t<key>StandardErrorPath</key>
-\t<string>{casa}/Library/Logs/relay-fondo.log</string>
-\t<key>StandardOutPath</key>
-\t<string>{casa}/Library/Logs/relay-fondo.log</string>
-\t<key>WorkingDirectory</key>
-\t<string>{os.path.join(casa, ".agent-relay")}</string>
-</dict>
-</plist>
-"""
-
-
-def _entorno_plist_anterior(destino: str) -> dict:
-    """Variables del plist anterior; {} si no hay plist o no se puede leer."""
-    try:
-        with open(destino, "rb") as f:
-            datos = plistlib.load(f)
-    except Exception:
-        return {}
-    if not isinstance(datos, dict):
-        return {}
-    entorno = datos.get("EnvironmentVariables")
-    return dict(entorno) if isinstance(entorno, dict) else {}
-
-
-def _exige_barrido_de_skill(agentes: str) -> None:
-    """Fail-closed: el plist real solo puede apuntar al barrido de la skill.
-
-    Un `agentes` distinto del `~/Library/LaunchAgents` es un doble: no se
-    escribe el plist real y se respeta. Si es el real, `barrido.py` debe vivir
-    dentro de la skill instalada (la ruta canónica de `install.py`), nunca en
-    un worktree, un test o un checkout de desarrollo.
-    """
-    real = os.path.realpath(os.path.expanduser("~/Library/LaunchAgents"))
-    if os.path.realpath(agentes) != real:
-        return
-    relay_py = os.path.realpath(os.path.abspath(
-        os.path.join(str(_paths.SCRIPTS), "relay.py")))
-    skill = os.path.realpath(str(_paths.skill_dir()))
-    try:
-        dentro = os.path.commonpath([relay_py, skill]) == skill
-    except ValueError:
-        dentro = False
-    if not dentro:
-        raise ValueError(
-            "fondo: rechazada la instalación del plist real "
-            f"{os.path.join(agentes, ETIQUETA_FONDO + '.plist')}: "
-            f"relay.py={relay_py} está fuera de la skill {skill}")
-
-
-def instala_fondo(agentes: str | None = None, ejecuta=None,
-                  casa: str | None = None, path: str | None = None) -> str:
-    """Escribe el plist del job único y lo recarga con launchd.
-
-    Siempre reescribe y hace `unload` + `load` (FONDO-PLIST-AL-DIA): un
-    `proyectos.py instalar` explícito forcejea la recarga. `agentes` y
-    `ejecuta` son dobles para los candados. Devuelve el destino del plist
-    único. Con el `agentes` real, falla cerrado si el barrido no sale de la
-    skill instalada; conserva las EnvironmentVariables del plist anterior.
-    `path` se usa tal cual; sin él se rearma con el de quien instala
-    (FONDO-PATH). La migración legacy ya no vive aquí (P3).
-    """
-    if ejecuta is None:
-        def ejecuta(argv):
-            subprocess.run(argv, check=True)
-    if agentes is None:
-        agentes = os.path.expanduser("~/Library/LaunchAgents")
-    _exige_barrido_de_skill(agentes)
-    aviso = aviso_path_incompleto(path=path)
-    if aviso:
-        print(aviso, file=sys.stderr)
-    os.makedirs(agentes, exist_ok=True)
-    destino = os.path.join(agentes, ETIQUETA_FONDO + ".plist")
-    entorno = _entorno_plist_anterior(destino)
-    with open(destino, "w", encoding="utf-8") as f:
-        f.write(texto_plist_fondo(casa=casa, entorno=entorno, path=path))
-    try:
-        # El job puede venir ya cargado: la descarga previa lo deja idempotente.
-        ejecuta(["launchctl", "unload", "-w", destino])
-    except Exception:
-        pass
-    ejecuta(["launchctl", "load", "-w", destino])
-    return destino
-
-
-def reconciliar_fondo(agentes: str | None = None, ejecuta=None,
-                      casa: str | None = None) -> str:
-    """Deja el plist instalado igual al que genera esta skill, sin recargar de más.
-
-    Compara el archivo instalado contra el texto generado con el MISMO python
-    (`ProgramArguments[0]`) y el MISMO PATH y entorno del plist instalado: un
-    proceso con otro `sys.executable` o otro PATH no ve un falso drift
-    (FONDO-PATH). Si son iguales devuelve «al día» sin escribir ni llamar a
-    `ejecuta`. Si difieren o no hay plist, llama a `instala_fondo` (con su
-    fail-closed intacto) conservando el PATH instalado y devuelve
-    «reinstalado». `agentes`, `ejecuta` y `casa` son dobles para los candados.
-    """
-    if agentes is None:
-        agentes = os.path.expanduser("~/Library/LaunchAgents")
-    destino = os.path.join(agentes, ETIQUETA_FONDO + ".plist")
-    datos = None
-    instalado = ""
-    path_instalado = None
-    try:
-        with open(destino, "rb") as f:
-            datos = plistlib.load(f)
-        with open(destino, encoding="utf-8") as f:
-            instalado = f.read()
-    except Exception:
-        datos = None
-    if isinstance(datos, dict):
-        argv = datos.get("ProgramArguments")
-        entorno = datos.get("EnvironmentVariables")
-        if (isinstance(argv, list) and argv and isinstance(argv[0], str)
-                and isinstance(entorno, dict) and isinstance(entorno.get("PATH"), str)):
-            path_instalado = entorno["PATH"]
-            generado = texto_plist_fondo(python=argv[0], casa=casa,
-                                         entorno=entorno, path=path_instalado)
-            if generado == instalado:
-                return "al día"
-    instala_fondo(agentes=agentes, ejecuta=ejecuta, casa=casa, path=path_instalado)
-    return "reinstalado"
-
-
-ESPERA_PADRE_PASO_S = 0.2
-ESPERA_PADRE_REINTENTOS = 600  # 120 s de tope para no colgar si la pasada es larga
-
-
-def _padre_fondo(pid: int) -> bool:
-    """True si `pid` es una pasada del fondo (plist viejo o con relay)."""
-    try:
-        salida = subprocess.run(["ps", "-p", str(pid), "-o", "command="],
-                                capture_output=True, text=True, timeout=5)
-    except Exception:
-        return False
-    if salida.returncode != 0 or "--fondo" not in salida.stdout:
-        return False
-    return ("barrido.py" in salida.stdout
-            or ("relay.py" in salida.stdout and "barrido" in salida.stdout))
-
-
-def _vivo(pid: int) -> bool:
-    import core.pid as pid_vivo  # noqa: E402
-    return pid_vivo.pid_vivo(pid)
-
-
-def esperar_padre_fondo(pid=None, padre=None, vivo=None, dormir=None,
-                        reintentos=None) -> bool:
-    """Si el padre es el job del fondo, espera a que termine su pasada.
-
-    El reconciliador es desacoplado, pero un `unload` del job le mandaría
-    SIGTERM al padre a mitad de barrido. Esperar al padre evita cortar esa
-    pasada (pregunta 1 del ticket). Los parámetros son dobles para los
-    candados; devuelve si el padre era el fondo, aún tras el tope.
-    """
-    if pid is None:
-        pid = os.getppid()
-    if padre is None:
-        padre = _padre_fondo
-    if not padre(pid):
-        return False
-    if vivo is None:
-        vivo = _vivo
-    if dormir is None:
-        dormir = time.sleep
-    if reintentos is None:
-        reintentos = ESPERA_PADRE_REINTENTOS
-    for _ in range(reintentos):
-        if not vivo(pid):
-            break
-        dormir(ESPERA_PADRE_PASO_S)
-    return True
-
-
 def instalar_para(repo: str, agentes: str | None = None, ejecuta=None,
                   casa: str | None = None) -> str:
-    """«Registrar el proyecto»: registra e instala el job único.
+    """Register the project and install the per-machine motor job.
 
-    Es lo que `instala_barrido` (puerto opencode) hace desde fase 1.
+    RETIRE-FONDO: the launchd job is the native motor (`relay motor instalar
+    --retirar-fondo`, RUST-53A); it also retires a leftover fondo plist.
+    `agentes` is kept for callers; the motor plist path is the binary's.
     """
     registrar(repo, casa=casa)
-    return instala_fondo(agentes=agentes, ejecuta=ejecuta, casa=casa)
+    argv = [sys.executable, str(_paths.ruta_vieja("relay")), "motor", "instalar",
+            "--retirar-fondo"]
+    if ejecuta is not None:
+        return str(ejecuta(argv))
+    salida = subprocess.run(argv, capture_output=True, text=True)
+    return (salida.stdout + salida.stderr).strip()
 
 
 def _leer_estado(casa: str | None = None) -> dict:
@@ -631,28 +368,6 @@ def avanzar_turno(casa: str | None = None) -> int:
     return turno
 
 
-def sin_barrido(registrados=None, turno: int | None = None,
-                n: int = N_SIN_BARRIDO, casa: str | None = None) -> list:
-    """Repos registrados sin barrido en más de `n` vueltas (candado fase 1)."""
-    if registrados is None:
-        registrados = [e["repo"] for e in lista(casa)]
-    if turno is None:
-        turno = turno_actual(casa)
-    datos = _leer_estado(casa)
-    projs = datos.get("proyectos") if isinstance(datos.get("proyectos"), dict) else {}
-    out = []
-    for repo in registrados:
-        repo = os.path.realpath(os.path.abspath(repo))
-        marca = projs.get(repo) or {}
-        try:
-            ultima = int(marca.get("turno", 0))
-        except (TypeError, ValueError):
-            ultima = 0
-        if turno - ultima > n:
-            out.append(repo)
-    return sorted(out)
-
-
 def suelto(modulo: str, *args: str, lanzar=None) -> None:
     """FONDO-A-EVENTOS: todo evento entra por la primitiva (`asegurar`), que
     incrementa la generación y lanza solo si el consumidor está libre."""
@@ -674,68 +389,6 @@ def suelto(modulo: str, *args: str, lanzar=None) -> None:
                         popen=lanzar, ruta_candado=candado)
 
 
-def jobs_cargados(ejecuta=None) -> list:
-    """Etiquetas en `launchctl list` (doble `ejecuta` para los candados)."""
-    if ejecuta is None:
-        def ejecuta(argv):
-            return subprocess.run(argv, capture_output=True, text=True).stdout
-    try:
-        salida = ejecuta(["launchctl", "list"])
-    except Exception:
-        return []
-    etiquetas = []
-    for linea in str(salida or "").splitlines():
-        partes = linea.split()
-        if len(partes) < 3 or partes[0] == "PID":
-            continue
-        etiquetas.append(partes[-1])
-    return etiquetas
-
-
-def es_fondo_o_legado(etiqueta: str) -> bool:
-    """El job único o un job por proyecto (los que salen en fase 1)."""
-    return etiqueta == ETIQUETA_FONDO or (
-        etiqueta.startswith("cl.jitdata.") and etiqueta.endswith(".sweep"))
-
-
-def duplicado(etiquetas=None, ejecuta=None) -> bool:
-    """Rojo fase 1: dos jobs de fondo cargados a la vez.
-
-    Más de un job de barrido (el único + cualquier legacy por proyecto,
-    o dos legacy) cargado es rojo: barren lo mismo dos veces.
-    """
-    if etiquetas is None:
-        etiquetas = jobs_cargados(ejecuta=ejecuta)
-    vistos = {e for e in etiquetas if es_fondo_o_legado(e)}
-    return len(vistos) > 1
-
-
-def revisar_fondo(registrados=None, turno: int | None = None,
-                  n: int = N_SIN_BARRIDO, etiquetas=None, ejecuta=None,
-                  casa: str | None = None) -> tuple:
-    """(lineas, flags) para `check`: lo que el fondo único debe avisar.
-
-    Hook de una línea para `inbox check` (lo integra claude: este ticket
-    no toca inbox.py): proyecto registrado sin barrido en N vueltas y
-    jobs de fondo duplicados. Puro con dobles, sin escribir nada.
-    """
-    lineas, flags = [], []
-    for repo in sin_barrido(registrados, turno, n, casa):
-        flags.append(f"fondo: {repo} registrado sin barrido en mas de "
-                     f"{n} vueltas")
-    if etiquetas is None and ejecuta is None:
-        etiquetas = jobs_cargados()
-    elif etiquetas is None:
-        etiquetas = jobs_cargados(ejecuta=ejecuta)
-    dobles = sorted({e for e in etiquetas if es_fondo_o_legado(e)})
-    if len(dobles) > 1:
-        flags.append("fondo duplicado: dos jobs de fondo cargados a la vez "
-                     f"({', '.join(dobles)})")
-    if not flags:
-        lineas.append("fondo: un job, todos los registrados barridos")
-    return lineas, flags
-
-
 def main(argv: list[str] | None = None) -> int:
     import argparse
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -746,9 +399,6 @@ def main(argv: list[str] | None = None) -> int:
     l = sub.add_parser("lista", help="proyectos registrados")
     q = sub.add_parser("quitar", help="saca el proyecto del registro")
     q.add_argument("repo")
-    f = sub.add_parser("instalar", help="instala el job unico por maquina")
-    c = sub.add_parser("reconciliar",
-                       help="reconcilia el plist instalado con esta skill")
     args = ap.parse_args(argv)
     if args.cmd == "registrar":
         print(registrar(args.repo, args.gestion))
@@ -757,12 +407,6 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{e['repo']} {e.get('gestion', '')}".rstrip())
     elif args.cmd == "quitar":
         print("quitado" if quitar(args.repo) else "no estaba registrado")
-    elif args.cmd == "instalar":
-        print(instala_fondo())
-    elif args.cmd == "reconciliar":
-        # Si lo lanza el job del fondo, no cortes su pasada con el `unload`.
-        esperar_padre_fondo()
-        print(reconciliar_fondo())
     return 0
 
 
