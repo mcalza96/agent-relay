@@ -63,6 +63,7 @@ def _construir_base(base):
 ''')
     config_local(project).write_text(
         f'gestion = "{root.parent}"\njunit = "reports/junit.xml"\nmerge_autoriza = ["po", "tecnica"]\n'
+        'rojo = "python3 -m unittest {tests}"\n'
         'compartidos = ["scripts/dev_worktree.py", "scripts/tests/__init__.py", '
         '"scripts/tests/integracion.py", "scripts/verificar-commit.sh", ".scrum.toml"]\n')
     (project / '.gitignore').write_text('node_modules/\n')

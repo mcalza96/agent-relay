@@ -21,9 +21,7 @@ import tempfile
 import time
 from worktree.state import _ancestor, _commit, _estado, git
 from worktree.origin import _registrar_gate  # re-export: los módulos de cierre y registro lo importan de aquí
-from gate.red import (_correr_rojo_sin_fix, _cruza_completa_pre_fix, _m_p_compartidos,  # re-export: los tests usan dw_gate.*
-                   _responde_cache_rojo, _soltar_candado_rojo, _tomar_candado_rojo,
-                   _cachear_rojo, _ruta_cache_rojo)
+from gate.red import _cruza_completa_pre_fix
 from core import receipt_contract as _contrato  # GATE-NUCLEO: nombres del ecosistema
 
 
@@ -335,14 +333,6 @@ def _adapter_chokepoint():
     _seleccion._compartidos = contrato.compartidos
 
 
-def _forma_descubrimiento(comando):
-    return _seleccion._forma_descubrimiento(comando) if _seleccion else None
-
-
-def _comando_incremental(comando, modulos):
-    return _seleccion._comando_incremental(comando, modulos) if _seleccion else None
-
-
 def _stems_globales(project, revs, solo_tests_bajo=None):
     _adapter_chokepoint()
     return _seleccion._stems_globales(project, revs, solo_tests_bajo) if _seleccion else set()
@@ -403,8 +393,6 @@ def _correr_en_temporal(project: str, tip: str, comando: str, extra_env=None, su
 # dw.contrato; ES_TEST es solo su proyección para lectores sin proyecto.
 # Queda el filtro de soporte: `__init__`/`conftest` son el paquete, no tests.
 from core.receipt_contract import ES_TEST  # noqa: E402  (re-export; una sola lista)
-ES_SOPORTE = re.compile(r"(^|/)(__init__|conftest)\.[^/]+$")
-ES_PROSA = re.compile(r"\.md$")  # ROJO-PROSA: la prosa no es producción (un solo punto, junto a ES_TEST).
 SOLO_TESTS = "solo tests: sin delta de producción"  # ROJO-SOLO-TESTS: excepción automática, sin OK del dueño.
 
 
@@ -520,81 +508,19 @@ def verificar_head(pedido: dict, *, actual: str | None = None) -> None:
                      f"({registrado[:12]} → {actual[:12]}); no se registra")
 
 
-def _tests_del_pr(project: str, base: str, head: str) -> list:
-    """Rutas de test que el PR agrega o modifica y existen en el head.
-
-    `--diff-filter=AM`: un test borrado no se puede correr. `--no-renames`
-    para un solo diff neto (igual que `_candados_borrados`).
-    """
-    from core import receipt_contract as contrato
-    diff = git(project, "diff", "--name-only", "--no-renames", "--diff-filter=AM",
-               f"{base}...{head}").splitlines()
-    candidatos = sorted(p for p in diff
-                        if contrato.es_test(project, p) and not ES_SOPORTE.search(p))
-    if not candidatos:
-        return []
-    en_head = set(git(project, "ls-tree", "-r", "--name-only", head).splitlines())
-    return [p for p in candidatos if p in en_head]
-
-
-def _solo_prosa(project: str, base: str, head: str) -> bool:
-    """True si el diff base..head solo toca prosa (.md)."""
-    cambiados = [l.strip() for l in git(project, "diff", "--name-only", "--no-renames", f"{base}...{head}").splitlines()
-                 if l.strip()]
-    return bool(cambiados) and all(ES_PROSA.search(p) for p in cambiados)
-
-
-def _fila_rojo(project: str, ticket: str | None, pr: int | None, inicio: str,
-               carga, duracion: float, resultado: str, motivo: str | None = None, *,
-               base: str | None = None, head: str | None = None,
-               cache: str | None = None) -> None:
-    """Fila `rojo-sin-fix`: siempre trae `base`, `head` y `cache` (ROJO-REUSO).
-
-    `cache` es "exacta" (el par ya corrió), "reuso" (veredicto de otro par
-    cuyo main avanzó sin tocar el PR) o None (se corrió de verdad).
-    """
-    fila: dict = {
-        "inicio": inicio,
-        "proyecto": os.path.basename(os.path.abspath(project)),
-        "ticket": ticket, "pr": pr, "etapa": "rojo-sin-fix",
-        "duracion_s": round(duracion),
-        "resultado": resultado, "carga_1m": carga,
-        "base": base, "head": head, "cache": cache}
-    if motivo is not None:
-        fila["motivo"] = motivo
-    _registrar_gate(project, fila)
-
-
 def _rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = None,
                   pr: int | None = None, sin_rojo: str | None = None) -> str | None:
-    """Rojo acotado en `registrar-pr` (ROJO-EN-REGISTRO): solo tests del PR, sobre la base.
+    """Red without the fix runs native (`relay gate red`, GATE-RED-NATIVE).
 
-    Con un test que falla sin el fix detecta; caché por (base, head) y un registro
-    por head (`.sesiones/rojo-<sha12>.lock`). ROJO-REUSO: (B0,H0) vale para (B1,H1)
-    si los tests no cambiaron y main avanzó sin tocar el PR (M ∩ P = ∅).
-    Devuelve None (detecta) o el motivo de excepción (--sin-rojo en registrar-pr).
-    Sin tests, si nada falla, si no carga o si corrió 0 tests (QTEST-4), rechaza;
-    un tope deja fila y rechaza (fail-closed). La prosa no corre el rojo y devuelve
-    None sin fila; un PR solo de tests declarados devuelve `SOLO_TESTS`.
+    None when a PR test detects the change, else the exception (`--sin-rojo`
+    or `SOLO_TESTS`); every refusal is a ValueError with the binary's message.
     """
-    motivo = (sin_rojo or "").strip() or None
-    base = _commit(project, base)
-    head = _commit(project, head)
-    if motivo is None and "tests_glob" in _contrato.leer(project):
-        cambiados = [l.strip() for l in git(project, "diff", "--name-only", "--no-renames", f"{base}...{head}").splitlines() if l.strip()]
-        if cambiados and all(_contrato.es_test(project, p) for p in cambiados):
-            return SOLO_TESTS  # ROJO-SOLO-TESTS: camino de la prosa, sin clasificador nuevo
-    listo, respuesta = _responde_cache_rojo(project, base, head, ticket=ticket, pr=pr, motivo=motivo)
-    if listo:
-        return respuesta
-    _tomar_candado_rojo(project, head)
-    try:
-        listo, respuesta = _responde_cache_rojo(project, base, head, ticket=ticket, pr=pr, motivo=motivo)
-        if listo:
-            return respuesta
-        return _correr_rojo_sin_fix(project, base, head, ticket=ticket, pr=pr, sin_rojo=motivo)
-    finally:
-        _soltar_candado_rojo(project, head)
+    import core.config as gestion
+    argv = ["--project", project, "--gestion", gestion.raiz_gestion(project), "--base", base, "--head", head,
+            *_opcionales((("--ticket", ticket), ("--pr", pr), ("--sin-rojo", sin_rojo)))]
+    _codigo, salida, out = _binario_gate("red", argv)
+    sys.stdout.write(salida)
+    return out["exception"]
 
 
 def _candados_borrados(project: str, head: str, candados_ok: str | None = None) -> str | None:

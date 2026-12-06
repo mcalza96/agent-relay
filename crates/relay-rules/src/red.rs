@@ -11,6 +11,10 @@ use std::collections::BTreeSet;
 /// Automatic exception: the PR carries no production delta.
 pub const SOLO_TESTS: &str = "solo tests: sin delta de producción";
 
+/// What counts as a test when the project declares no `tests_glob`.
+pub const TESTS_GLOB_DEFAULT: &str = "*/tests/*,tests/*,*/test/*,test/*,*/__tests__/*,__tests__/*,\
+*/spec/*,spec/*,*/test_*,test_*,*_test.*,*.test.*,*.spec.*,*Test.java,*_spec.rb";
+
 /// `ES_PROSA`: prose is not production.
 pub fn es_prosa(ruta: &str) -> bool {
     ruta.ends_with(".md")

@@ -32,8 +32,6 @@ import python_unittest as adaptador  # noqa: E402 -- el gate lo corre con adapte
 
 from core import receipt_contract as contrato  # noqa: E402
 from gate import runner as dw_gate  # noqa: E402
-import gate.boundary as frontera  # noqa: E402 -- conteo se dobla: el pin hermético no corre el puente
-from gate import red as comandos_rojo  # noqa: E402  CORTE-CAPAS-CORE: casa nueva
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 RUN = ("#!/bin/sh\n"
@@ -70,12 +68,6 @@ class SinClaveTest(unittest.TestCase):
             self.assertEqual(contrato.tests_glob(td), contrato.TESTS_GLOB_DEFAULT)
             rutas = ["scripts/tests/test_x.py", "lib/a.test.ts"]
             self.assertEqual([p for p in rutas if contrato.es_test(td, p)], rutas)
-            with patch("gestion.gate", return_value="python3 -m unittest discover -s scripts/tests"):
-                comando, extra, corridos = comandos_rojo.comando_rojo(td, ["scripts/tests/test_x.py"])
-            self.assertEqual((comando, extra, corridos),
-                             ("python3 -m unittest test_x",
-                              {"PYTHONPATH": "scripts/tests"},
-                              ["test_x"]))
 
     def test_rojo_no_hereda_pythonpath(self):
         with patch.dict(os.environ, {"PYTHONPATH": "/falso"}), \
@@ -161,16 +153,6 @@ class RojoGenericoTest(unittest.TestCase):
             dw_gate._rojo_sin_fix(str(self.repo), self.base, head, ticket="T", pr=2)
         self.assertEqual([f["resultado"] for f in self.filas()], ["ok"])
         self.assertEqual(self.vereditos(), [])
-
-    def test_tests_glob_decide_que_se_pasa_al_rojo(self):
-        rutas = ["scripts/tests/test_x.py", "tests/detecta.spec.ts"]
-        tests = [p for p in rutas if contrato.es_test(str(self.repo), p)]
-        self.assertEqual(tests, ["tests/detecta.spec.ts"])
-        self.assertEqual(contrato.rojo(str(self.repo)), "sh run.sh {tests}")
-        comando, extra, corridos = comandos_rojo.comando_rojo(str(self.repo), rutas)
-        self.assertEqual((comando, extra, corridos),
-                         ("sh run.sh tests/detecta.spec.ts", None, tests))
-
 
 if __name__ == "__main__":
     unittest.main()
