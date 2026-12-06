@@ -196,6 +196,51 @@ pub fn op_prior(payload: &Value) -> Result<Value, String> {
     )
 }
 
+/// The earlier attempts of the ticket a retry delivery supersedes
+/// (`_superseder_entregas_anteriores`): same ticket, another id, a receipt
+/// on disk whose status is not final. `records` is the launch log as the
+/// caller read it; a first launch (no `retry`) supersedes nobody.
+pub fn superseded(inbox: &Path, entry: &Value, id: &str, records: &[Value]) -> Vec<Value> {
+    let ticket = text(entry, "ticket");
+    if ticket.is_empty()
+        || !entry
+            .get("retry")
+            .is_some_and(|r| !r.is_null() && r != false)
+    {
+        return Vec::new();
+    }
+    records
+        .iter()
+        .filter(|prev| {
+            let pid = text(prev, "id");
+            !pid.is_empty() && pid != id && text(prev, "ticket") == ticket
+        })
+        .filter(|prev| {
+            let path = inbox
+                .join(".lanzar")
+                .join(format!("{}.delivery", text(prev, "id")));
+            std::fs::read_to_string(path)
+                .ok()
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                .is_some_and(|d| !relay_log::consultas::FINALES.contains(&text(&d, "status")))
+        })
+        .cloned()
+        .collect()
+}
+
+/// `delivery.superseded`: `{root, entry, id, records}` → `{records}`.
+pub fn op_superseded(payload: &Value) -> Result<Value, String> {
+    let root = payload.get("root").and_then(Value::as_str).unwrap_or("");
+    let id = payload.get("id").and_then(Value::as_str).unwrap_or("");
+    let entry = payload.get("entry").cloned().unwrap_or(Value::Null);
+    let records = payload
+        .get("records")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    Ok(json!({"records": superseded(Path::new(root), &entry, id, &records)}))
+}
+
 /// `delivery.live_entry`: `{entry}` → `{entry}` or `{refusal}` (`pedido_vivo`).
 pub fn op_live_entry(payload: &Value) -> Result<Value, String> {
     let entry = payload.get("entry").cloned().unwrap_or(Value::Null);

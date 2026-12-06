@@ -180,28 +180,16 @@ def _recibo_previo(root: str, request_id: str, sha: str) -> dict | None:
 
 
 def _superseder_entregas_anteriores(root: str, entry: dict, request_id: str) -> None:
-    """Único escritor de `superseded`: al entregar se supera el intento no final del ticket.
-
-    SUPERSEDE-AL-ENTREGAR (PR 328): marcarlo al lanzar dejaba una línea con PR sin pedidos.
-    """
-    if not entry.get("retry") or not entry.get("ticket"):
-        return
+    """Único escritor de `superseded` (SUPERSEDE-AL-ENTREGAR); RUST-60: `delivery.superseded` elige."""
     import messaging.mailbox as inbox
-    for prev in inbox.launch_records(root):
-        pid = prev.get("id")
-        if not pid or pid == request_id or prev.get("ticket") != entry["ticket"]:
-            continue
-        path = receipt(root, pid)
-        if not path.exists():
-            continue
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if data.get("status") in FINAL:
-            continue
-        from messaging import store as _estado  # un dev vivo se detiene como `descartar --detener`
+    from messaging import store as _estado
+    previos = _motor("delivery.superseded", root=str(root), entry=entry, id=request_id,
+                     records=inbox.launch_records(root))["records"]
+    for prev in previos:  # un dev vivo se detiene como `descartar --detener`
         if _estado.vivo(_estado.estado_recibo(root, prev)):
             from worktree import close as _cierre
             _cierre._detener(root, prev)
-        proyectar_recibo(root, pid, "superseded", superseded_by=request_id)
+        proyectar_recibo(root, prev["id"], "superseded", superseded_by=request_id)
 
 
 def retirar_no_finales(root: str, ticket: str, motivo: str, db_path: str) -> dict:
