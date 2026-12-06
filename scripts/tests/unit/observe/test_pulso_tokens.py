@@ -212,6 +212,8 @@ class PanelTest(Base):
         self.assertIn("caché", texto)
         self.assertIn("320", texto)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: el panel se decide en Rust (RUST-80)")
     def test_harness_sin_tokens_sale_ciego_sin_barra(self):
         fila = {"rol": "pm", "buzon": "PM-x", "harness": "sin-lector",
                 "modelo": None, "n": 1,

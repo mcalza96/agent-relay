@@ -67,6 +67,7 @@ pub const COMANDOS: &[&str] = &[
     "lanzar",
     "medir",
     "motor",
+    "panel",
     "pendientes",
     "proyectos",
     "publicar",

@@ -19,6 +19,7 @@ pub mod machine_table;
 pub mod roles;
 pub mod running;
 pub mod single;
+pub mod summary;
 pub mod tabs;
 pub mod views;
 

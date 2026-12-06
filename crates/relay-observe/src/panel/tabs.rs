@@ -96,7 +96,7 @@ pub fn tab_bar(names: &[String], active: usize, width: usize, mode: Option<Mode>
             format!("   {nombre}")
         };
         if i == active {
-            let framed = if mode.is_none_or(|m| !m.unicode) {
+            let framed = if mode.is_some_and(|m| !m.unicode) {
                 format!("[{etiqueta}]")
             } else {
                 format!("▌{etiqueta}▐")

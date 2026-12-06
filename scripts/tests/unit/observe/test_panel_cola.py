@@ -82,6 +82,8 @@ VIVOS = [
 ]
 
 
+@integracion
+@worktree_fixture.lento("binario relay real: el panel se decide en Rust (RUST-80)")
 class ColaTest(unittest.TestCase):
     def test_1_columna_cola_por_proyecto(self):
         foto = {"proyectos": [resumen("A", gates(2, 14, corriendo=3)),

@@ -279,7 +279,7 @@ pub fn block_roles(
             (
                 "detalle".to_string(),
                 if ciegos != 0.0 {
-                    format!("{} tokens ciegos", format_num(&Value::from(ciegos)))
+                    format!("{ciegos} tokens ciegos")
                 } else {
                     String::new()
                 },

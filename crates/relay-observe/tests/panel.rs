@@ -353,7 +353,169 @@ fn tab_state_moves_without_reading() {
     assert!(state.press("q", &foto));
 }
 
-// --- Formatting units (replaces test_panel_estilo levels, test_panel_tabla) ---
+// --- Compact roles (replaces test_panel_compacto) ---
+
+fn fila_rol(rol: &str, buzon: &str, modelo: &str, uno: u64, hoy: u64) -> Value {
+    json!({
+        "rol": rol, "buzon": buzon, "harness": "claude", "modelo": modelo,
+        "n": 1, "1h": {"tokens": uno, "cache_pct": 90},
+        "hoy": {"tokens": hoy, "cache_pct": 90}, "ciego": false,
+    })
+}
+
+fn foto_roles() -> Value {
+    json!({
+        "t": 0.0,
+        "maquina": {"cubierto": true, "carga_1m": 7.1, "carga_5m": 6.0,
+                    "carga_15m": 5.0, "ncpu": 10, "mem_total_mb": 1000,
+                    "mem_libre_mb": 200, "mem_recuperable_mb": 100, "top": []},
+        "roles": [{
+            "nombre": "proy-a",
+            "filas": [
+                fila_rol("po", "PO-x", "opus", 100, 200),
+                fila_rol("pm", "PM-uno", "sonnet", 1000, 2000),
+                fila_rol("pm", "PM-dos", "sonnet", 500, 500),
+            ],
+        }],
+    })
+}
+
+#[test]
+fn units_use_three_significant_figures() {
+    assert_eq!(format_num(&json!(999)), "999");
+    assert_eq!(format_num(&json!(1500)), "1,5K");
+    assert_eq!(format_num(&json!(354929000)), "355M");
+    assert_eq!(format_num(&json!(2.1e9)), "2,1B");
+    assert_eq!(format_num(&json!(3e12)), "3T");
+    assert_eq!(format_num(&json!(20056900)), "20,1M");
+}
+
+#[test]
+fn collapsed_roles_hide_names_until_open() {
+    use relay_observe::panel::roles::block_roles;
+    let foto = foto_roles();
+    let cerrada = block_roles(&foto, 120, plain(), 0, None).join("\n");
+    assert!(cerrada.contains("PM+"), "{cerrada}");
+    assert!(!cerrada.contains("PM-uno"), "{cerrada}");
+    let abierta = block_roles(&foto, 120, plain(), 1, Some(1)).join("\n");
+    assert!(abierta.contains("PM-uno"), "{abierta}");
+    assert!(abierta.contains("PM-dos"), "{abierta}");
+}
+
+#[test]
+fn token_columns_share_the_single_formatter() {
+    use relay_observe::panel::roles::block_roles;
+    let foto = foto_roles();
+    let abierta = block_roles(&foto, 120, plain(), 1, Some(1)).join("\n");
+    for crudo in [1500_u64, 2500, 1600, 2700] {
+        assert!(
+            abierta.contains(&format_num(&json!(crudo))),
+            "falta {crudo} formateado en:\n{abierta}"
+        );
+    }
+}
+
+#[test]
+fn enter_opens_and_closes_the_picked_row() {
+    let foto = json!({"proyectos": [{}], "roles": [{}, {}]});
+    let mut state = TabState::new(vec!["Global".into()], 0);
+    state.row = 1;
+    assert!(!state.press("\n", &foto));
+    assert_eq!(state.open, Some(1));
+    assert!(!state.press("\n", &foto));
+    assert_eq!(state.open, None);
+}
+
+#[test]
+fn blind_role_rows_fold_into_their_group() {
+    use relay_observe::panel::roles::block_roles;
+    let foto = json!({"roles": [{"nombre": "proy-c", "filas": [
+        {"rol": "po", "buzon": null, "harness": "claude", "modelo": "claude",
+         "n": 1, "1h": {"tokens": null, "cache_pct": 90},
+         "hoy": {"tokens": null, "cache_pct": 90}, "ciego": true},
+        {"rol": "po", "buzon": null, "harness": "claude", "modelo": "claude",
+         "n": 1, "1h": {"tokens": null, "cache_pct": 90},
+         "hoy": {"tokens": null, "cache_pct": 90}, "ciego": true},
+        {"rol": "pm", "buzon": "PM-uno", "harness": "claude", "modelo": "sonnet",
+         "n": 1, "1h": {"tokens": 100, "cache_pct": 90},
+         "hoy": {"tokens": 200, "cache_pct": 90}, "ciego": false},
+    ]}]});
+    let contraida = block_roles(&foto, 120, plain(), 0, None).join("\n");
+    assert_eq!(contraida.matches("PO+").count(), 1, "{contraida}");
+    let abierta = block_roles(&foto, 120, plain(), 0, Some(0)).join("\n");
+    let po = abierta
+        .lines()
+        .filter(|l| l.trim_start().starts_with("po"))
+        .count();
+    assert_eq!(po, 2, "{abierta}");
+}
+
+#[test]
+fn machine_table_shows_cpu_trend_memory_and_grouped_top() {
+    use relay_observe::panel::machine_table::block_machine_table;
+    let maquina = json!({
+        "cubierto": true, "carga_1m": 7.1, "carga_5m": 6.0, "carga_15m": 5.0,
+        "ncpu": 10, "mem_total_mb": 1000, "mem_libre_mb": 200,
+        "mem_recuperable_mb": 100,
+        "top": [
+            {"nombre": "node", "cpu": 10, "rss_mb": 100, "dueno": "dev PANEL-1"},
+            {"nombre": "node", "cpu": 10, "rss_mb": 100, "dueno": "dev PANEL-1"},
+            {"nombre": "node", "cpu": 10, "rss_mb": 100, "dueno": "dev PANEL-1"},
+            {"nombre": "node", "cpu": 10, "rss_mb": 100, "dueno": "dev PANEL-1"},
+            {"nombre": "Python", "cpu": 2, "rss_mb": 20, "dueno": "gate G-461"},
+        ],
+    });
+    let texto = block_machine_table(&maquina, 120, plain(), &json!({})).join("\n");
+    assert!(texto.contains("71 %"), "{texto}");
+    assert!(texto.contains("↑"), "{texto}");
+    assert!(texto.contains("70 %"), "{texto}");
+    assert_eq!(texto.matches("dev PANEL-1").count(), 1, "{texto}");
+    assert_eq!(texto.matches("gate G-461").count(), 1, "{texto}");
+    assert!(texto.contains("40%"), "{texto}");
+    assert!(texto.contains("400 MB"), "{texto}");
+    assert!(texto.contains("20 MB"), "{texto}");
+    assert!(texto.lines().all(|l| style::visible_width(l) <= 120));
+}
+
+#[test]
+fn machine_table_without_producer_is_all_blind() {
+    use relay_observe::panel::machine_table::block_machine_table;
+    let lineas = block_machine_table(&json!({"cubierto": false}), 80, plain(), &json!({}));
+    let texto = lineas.join("\n");
+    assert!(texto.contains("MAQUINA"), "{texto}");
+    assert_eq!(texto.matches("CIEGO:carga").count(), 4, "{texto}");
+    assert!(lineas.iter().all(|l| style::visible_width(l) <= 80));
+}
+
+#[test]
+fn global_projects_table_shows_queue_suites_and_names() {
+    let foto = json!({
+        "maquina": null,
+        "proyectos": [{
+            "nombre": "app", "gestion": "/g/app-gestion", "devs": 4,
+            "suites": 3, "atascos": 1, "prs_espera": 3, "merges_hoy": 7,
+            "gates": {}, "tope": 8, "vivos": [], "sesiones": {"ciego": true},
+        }],
+        "roles": [],
+        "gates": {},
+    });
+    let texto = render_global(&foto, 120, plain(), 0, None, &json!({}));
+    let cabecera = texto
+        .lines()
+        .find(|l| l.contains("suites"))
+        .unwrap_or("")
+        .to_string();
+    for col in [
+        "devs",
+        "suites",
+        "atascos",
+        "PRs en espera",
+        "mergeadas hoy",
+    ] {
+        assert!(cabecera.contains(col), "{cabecera}");
+    }
+    assert!(texto.contains("app · app-gestion"), "{texto}");
+}
 
 #[test]
 fn numbers_durations_and_levels() {
