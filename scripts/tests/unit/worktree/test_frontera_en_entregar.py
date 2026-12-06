@@ -71,7 +71,7 @@ class FronteraEnEntregarTest(unittest.TestCase):
         parchear(dw_entrega, "git", side_effect=self.git_entrega)
         parchear(dw_entrega, "_commit", side_effect=lambda _p, _c: HEAD)
         parchear(dw_entrega, "_clean", side_effect=lambda _d: None)
-        parchear(dw_entrega, "_reporte_cita", side_effect=lambda _e, _s: None)
+        parchear(dw_entrega, "_content_rules", side_effect=lambda _e, _s, _r: None)
         parchear(dw_entrega, "_recibo_previo", return_value=None)
         parchear(dw_entrega._gate, "_verdes", return_value=True)
         parchear(dw_entrega._gate, "gate", side_effect=self.gate_falso)
