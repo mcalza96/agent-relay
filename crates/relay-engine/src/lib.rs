@@ -12,6 +12,7 @@ pub mod cola_lanzar;
 pub mod contexto;
 pub mod cupo;
 pub mod daemon;
+pub mod delivery;
 pub mod delivery_check;
 pub mod instalacion;
 pub mod lanzables;

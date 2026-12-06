@@ -145,7 +145,7 @@ class AbortarPreEntregaTest(unittest.TestCase):
         with mock.patch.object(dw_entrega, "_entry", return_value=self.entry), \
              mock.patch.object(dw_entrega, "receipt", return_value=self.receipt_path), \
              mock.patch.object(dw_entrega, "_idle", return_value=None), \
-             mock.patch.object(dw_entrega, "metadata", return_value=dict(self.meta)), \
+             mock.patch.object(dw_entrega, "pedido_vivo", return_value=self.entry), \
              mock.patch.object(dw_entrega, "_retirar_worktree", side_effect=retirar_falso), \
              mock.patch.object(dw_entrega, "git", side_effect=git_falso):
             resultado = dw_entrega.abort(self.root, self.entry["id"], "base vieja, relanzar", "db")
@@ -161,7 +161,7 @@ class AbortarPreEntregaTest(unittest.TestCase):
         with mock.patch.object(dw_entrega, "_entry", return_value=self.entry), \
              mock.patch.object(dw_entrega, "receipt", return_value=self.receipt_path), \
              mock.patch.object(dw_entrega, "_idle", return_value=None), \
-             mock.patch.object(dw_entrega, "metadata", return_value=dict(self.meta)), \
+             mock.patch.object(dw_entrega, "pedido_vivo", return_value=self.entry), \
              mock.patch.object(dw_entrega, "_retirar_worktree",
                                side_effect=lambda p, d, forzado=False: shutil.rmtree(d, ignore_errors=True)), \
              mock.patch.object(dw_entrega, "git", return_value=TIP_LINEA):
