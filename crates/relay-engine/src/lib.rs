@@ -27,6 +27,7 @@ pub mod proyeccion;
 pub mod puente;
 pub mod puente_ficha;
 pub mod puente_plan;
+pub mod reacciones;
 pub mod reposo_macos;
 pub mod revisar;
 pub mod supervisor;
