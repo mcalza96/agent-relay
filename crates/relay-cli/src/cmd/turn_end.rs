@@ -7,6 +7,11 @@
 //! prints `{"decision":"block","reason":…}` so the agent keeps the turn and
 //! either starts the work or says what it is waiting for. One nudge per turn
 //! (`stop_hook_active`), and fail-open: any error prints nothing.
+//!
+//! MANDATE-CORE: with `--to WHO` (and `--inbox DIR`), when the addressee has
+//! a live mandate, nothing runs in the background and the close does not end
+//! on a question, the hook hands the mandate and its next work back. The same
+//! list handed back [`TOPE_EMPUJES`] times in a row lets the turn close.
 
 use serde_json::{json, Value};
 use std::io::{Read, Seek, SeekFrom};
@@ -53,8 +58,10 @@ const CONDICIONES: &[&str] = &[
 ];
 const LANZADA: &str = "running in background with ID: ";
 const AVISO: &str = "<task-id>";
+/// Same next-work list handed back this many times in a row: the agent is stuck.
+pub const TOPE_EMPUJES: usize = 3;
 
-pub fn run() -> i32 {
+pub fn run(args: &[String]) -> i32 {
     let mut entrada = String::new();
     if std::io::stdin().read_to_string(&mut entrada).is_err() {
         return 0;
@@ -72,10 +79,69 @@ pub fn run() -> i32 {
         .or_else(|| ultimo_texto(&cola))
         .unwrap_or_default();
     let activo = evento["stop_hook_active"].as_bool() == Some(true);
-    if let Some(razon) = veredicto(&texto, &cola, activo) {
+    let razon = veredicto(&texto, &cola, activo).or_else(|| {
+        let para = args
+            .windows(2)
+            .find(|w| w[0] == "--to")
+            .map(|w| w[1].clone())?;
+        (pendientes(&cola) == 0 && !pregunta(&texto)).then_some(())?;
+        por_mandato(&crate::mandate::raiz(args), &para)
+    });
+    if let Some(razon) = razon {
         println!("{}", json!({"decision": "block", "reason": razon}));
     }
     0
+}
+
+/// The close ends asking something (a decision for the owner): never blocked.
+fn pregunta(texto: &str) -> bool {
+    ultimo_parrafo(texto).trim_end().ends_with('?')
+}
+
+/// The live mandate's next work as a block reason; `None` lets the turn close.
+fn por_mandato(inbox: &std::path::Path, para: &str) -> Option<String> {
+    use std::hash::{Hash, Hasher};
+    let (m, s) = crate::mandate::consultar(inbox, para).ok()??;
+    if s.next.is_empty() {
+        return None;
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    s.next.hash(&mut h);
+    let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).ok()?;
+    let seguidos = relay_log::mandato::empujar(
+        &mut base,
+        &m.id,
+        &format!("{:x}", h.finish()),
+        &crate::mandate::ahora(),
+    )
+    .ok()?;
+    (seguidos <= TOPE_EMPUJES).then(|| razon_mandato(&m, &s))
+}
+
+/// Block text: the order word for word, its deadline and the work in reach.
+#[must_use]
+pub fn razon_mandato(m: &relay_log::mandato::Mandato, s: &crate::mandate::Siguiente) -> String {
+    let hasta = m
+        .until
+        .as_deref()
+        .map(|u| format!(" until {u}"))
+        .unwrap_or_default();
+    let lista: Vec<&str> = s.next.iter().take(8).map(String::as_str).collect();
+    format!(
+        "turn-end: mandate {}{} from {} is live: «{}». Nothing is running in the background. \
+         Next in scope: {}{}. Do one now with a tool; if none is doable by you, say why and ask \
+         the owner a concrete question.",
+        m.id,
+        hasta,
+        m.by,
+        m.words,
+        lista.join("; "),
+        if s.blocked.is_empty() {
+            String::new()
+        } else {
+            format!(" ({} blocked in scope)", s.blocked.len())
+        },
+    )
 }
 
 fn leer_cola(ruta: &str) -> String {

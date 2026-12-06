@@ -18,6 +18,7 @@ pub mod esquema;
 pub mod importar;
 pub mod importar_chain;
 pub mod importar_gate;
+pub mod mandato;
 pub mod proyeccion;
 pub mod proyectar_recibo;
 pub mod registrar;
