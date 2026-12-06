@@ -15,7 +15,6 @@ from pathlib import Path
 from unittest import mock
 
 import sweep.sweep as barrido  # noqa: E402
-import sweep.machine_sweep as barrido_maquina  # noqa: E402
 import core.consumer as consumidor  # noqa: E402
 import core.config as gestion  # noqa: E402
 from dist import install  # noqa: E402
@@ -169,7 +168,7 @@ class ConsumidorTest(Base):
         pila = contextlib.ExitStack()
         self.addCleanup(pila.close)
         pila.enter_context(mock.patch.object(
-            barrido_maquina, "_repo_de", return_value=self.repo))
+            barrido, "_repo_de_buzon", return_value=self.repo))
         pila.enter_context(mock.patch.object(barrido, "barrer", side_effect=barrer))
         pila.enter_context(mock.patch.object(barrido, "marcar_barrido"))
         pila.enter_context(mock.patch.object(proyectos, "suelto", side_effect=self._suelto))
@@ -182,7 +181,7 @@ class ConsumidorTest(Base):
         os.utime(marca, (ahora, ahora))
         barre = mock.Mock(return_value=[])
         self.parches_main(barre)
-        self.assertEqual(barrido_maquina.main([self.root]), 0)
+        self.assertEqual(barrido.main([self.root]), 0)
         barre.assert_called_once_with(self.repo)
         self.assertEqual(self.sueltos(), [])
         filas = list(Path(self.tmp.name).rglob("costo-fondo.jsonl"))
@@ -199,14 +198,14 @@ class ConsumidorTest(Base):
         self.parches_main(mock.Mock(return_value=[]))
         with mock.patch.object(status, "sincronizar",
                                side_effect=lambda gr: sincronizados.append(gr) or []):
-            self.assertEqual(barrido_maquina.main([self.root]), 0)
+            self.assertEqual(barrido.main([self.root]), 0)
         self.assertEqual([os.path.realpath(g) for g in sincronizados],
                          [os.path.dirname(os.path.realpath(self.root))])
         sincronizados.clear()
         self.parches_main(mock.Mock(return_value=["x: otro barrido en curso, se omite este"]))
         with mock.patch.object(status, "sincronizar",
                                side_effect=lambda gr: sincronizados.append(gr) or []):
-            self.assertEqual(barrido_maquina.main([self.root]), 0)
+            self.assertEqual(barrido.main([self.root]), 0)
         self.assertEqual(sincronizados, [])
 
     def test_07_dos_eventos_durante_la_pasada_relanzan_una_sola_vez(self):
@@ -221,7 +220,7 @@ class ConsumidorTest(Base):
             return []
 
         self.parches_main(barrer)
-        self.assertEqual(barrido_maquina.main([self.root]), 0)
+        self.assertEqual(barrido.main([self.root]), 0)
         self.assertEqual(lanzados, [])  # el dueño vigente no lanza hijos
         self.assertEqual(self.sueltos(),
                          [("suelto", "barrido_maquina", os.path.realpath(self.root))])
@@ -230,7 +229,7 @@ class ConsumidorTest(Base):
 
     def test_07_sin_eventos_no_hay_relanzamiento(self):
         self.parches_main(lambda repo: [])
-        self.assertEqual(barrido_maquina.main([self.root]), 0)
+        self.assertEqual(barrido.main([self.root]), 0)
         self.assertEqual(self.sueltos(), [])
         self.assertNotIn("relanza", self.log_consumidor())
 
@@ -245,7 +244,7 @@ class ConsumidorTest(Base):
             return []
 
         self.parches_main(barrer)
-        self.assertEqual(barrido_maquina.main([self.root]), 0)
+        self.assertEqual(barrido.main([self.root]), 0)
         self.assertEqual(self.sueltos(),
                          [("suelto", "barrido_maquina", os.path.realpath(self.root))])
         self.assertIn("relanza 0→1", self.log_consumidor())
@@ -256,7 +255,7 @@ class ConsumidorTest(Base):
         self.parches_main(barre)
         with (mock.patch.object(consumidor, "worktree_de_dev", return_value="/dev/wt"),
               mock.patch.object(gestion, "en_suite", return_value=False)):
-            self.assertEqual(barrido_maquina.main([self.root]), 0)
+            self.assertEqual(barrido.main([self.root]), 0)
         barre.assert_not_called()
         self.assertIn("negado: código de worktree de dev", self.log_consumidor())
 

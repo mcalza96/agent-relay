@@ -73,7 +73,7 @@ class SkillRamaEsperadaTest(unittest.TestCase):
         return skill_al_dia.verificar(
             git=git, skill=self.tmp.name, enviar=self._enviar,
             buzones=lambda raiz: [], raiz_buzon=self.tmp.name,
-            en_binario=False, reconciliar=lambda argv: None,
+            en_binario=False,
             candado_tenido=True)
 
     def test_skill_en_origin_main_desde_worktree_dev_esta_al_dia(self):

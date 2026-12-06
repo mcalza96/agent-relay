@@ -46,6 +46,25 @@ CLIENT = re.compile(r"\(\d+\)|\[local\]")
 OLDER_POR_DEFECTO = 24.0  # el `--older-than` de siempre; lo reusa el barrido del núcleo
 
 
+def _motor(op: str, carga: dict) -> dict:
+    """RUST-53B: the engine decides over gathered evidence (bridge, no logic).
+
+    The caller ran the `git` reads with the patchable helpers below and
+    executes the answer; anything the binary refuses to answer raises and
+    the caller falls back to its local table (transitional, until RUST-64
+    removes this file with `worktree.close`).
+    """
+    from core import rust_puente
+    return rust_puente.llamar("motor", {"op": op, **carga})
+
+
+def _clase_local(porcelain: str, ancestro: bool) -> str:
+    """Local fallback of `worktree.clasificar`: the same table the binary applies."""
+    if porcelain:
+        return "sucia"
+    return "removible" if ancestro else "adelantada"
+
+
 def git(repo: str, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True,
                           env={**os.environ, **env} if env else None)
@@ -93,12 +112,23 @@ def classify(repo: str, path: str, base: str, busy: set[str]) -> str:
     if not os.path.isdir(path):
         return "MISSING  (run `git worktree prune`)"
     # --no-optional-locks: looking must not refresh the index, or it would count as activity
-    if checked_git(path, "--no-optional-locks", "status", "--porcelain").stdout.strip():
-        return "DIRTY"
+    porcelain = checked_git(path, "--no-optional-locks", "status", "--porcelain").stdout.strip()
     head = checked_git(path, "rev-parse", "HEAD").stdout.strip()
-    if git(repo, "merge-base", "--is-ancestor", head, base).returncode != 0:
-        n = git(repo, "rev-list", "--count", f"{base}..{head}").stdout.strip()
-        return f"AHEAD    ({n} commits outside {base})"
+    ancestro = git(repo, "merge-base", "--is-ancestor", head, base).returncode == 0
+    cuenta = "" if ancestro else git(repo, "rev-list", "--count", f"{base}..{head}").stdout.strip()
+    try:
+        clase = _motor("worktree.clasificar", {
+            "ocupado": False, "existe": True, "porcelain": porcelain,
+            "ancestro": ancestro, "adelanto": int(cuenta) if cuenta.isdigit() else 0,
+        }).get("clase")
+    except Exception:
+        clase = None
+    if clase is None:
+        clase = _clase_local(porcelain, ancestro)
+    if clase == "sucia":
+        return "DIRTY"
+    if clase == "adelantada":
+        return f"AHEAD    ({cuenta} commits outside {base})"
     return "REMOVABLE"
 
 
@@ -200,11 +230,23 @@ def reap(repo: str, base: str, busy: set[str], older: float, now: float | None =
                         else f"pruned {path}")
             continue
         hours = (now - active) / 3600
-        if hours < older:
+        # RUST-53B: the engine decides over the gathered state; a non-dev
+        # worktree has no receipt, so it reads as terminal (`cerrado`).
+        try:
+            respuesta = _motor("worktree.retiro", {
+                "estado": "cerrado", "terminal": True, "integrada": False,
+                "clase": {"REMOVABLE": "removible", "DIRTY": "sucia"}.get(state, "adelantada"),
+                "horas": hours, "tope_horas": older,
+            })
+            retirar = respuesta.get("decision") == "retirar"
+            conservar = bool(respuesta.get("conservar"))
+        except Exception:
+            retirar, conservar = hours >= older, state != "REMOVABLE"
+        if not retirar:
             done.append(f"kept {path}: {state.lower()}, git activity {hours:.0f} h ago")
             continue
         saved = ""
-        if state != "REMOVABLE":
+        if conservar:
             try:
                 saved = " saved as " + (f"conserva/wt-{os.path.basename(path)}" if dry
                                         else conserve(repo, path))

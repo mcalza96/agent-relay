@@ -51,10 +51,8 @@ import sweep.watch as vigilar
 import wakeup.wake_loop as wake_nucleo
 from worktree import batch as _lote  # LOTE-CHICOS: una línea en la pasada, sin reloj nuevo
 
-# URGENTE-FONDO: `barrido --fondo` (launchd) and `barrido --pass`
-# (motor child) plus `barrido --kick` (Popen from check/lanzar) belong to
-# the system, not to a session; dev code stays refused by
-# `consumidor.negar_desde_dev`.
+# URGENTE-FONDO: `barrido --pass`/`--kick` belong to the system, not to a
+# session; dev code stays refused by `consumidor.negar_desde_dev`.
 SIN_REGISTRO = True
 
 # FOCO-COHERENTE R2: compatibilidad con los candados que invocaban el juez aquí.
@@ -769,22 +767,117 @@ def _pasada_barrido_fondo(casa: str | None) -> list[str]:
 
 
 def barrer_fondo(casa: str | None = None) -> list[str]:
-    """Motor child pass (`relay barrido --pass`): reconciles once what has
-    no event of its own —sweep, STATUS, tick, gate queue— and exits."""
+    """Motor child pass: wakes the gate drainer first, detached (GATE-DRAIN-FIRST:
+    the sweep alone outlives the motor's 600 s cap), then reconciles and exits."""
+    from gate import drain
     try:
-        salidas = _pasada_barrido_fondo(casa)
+        gestiones = proyectos.gestiones(casa=casa)
+        for gestion in gestiones:
+            drain.despertar(gestion)
+        salidas = [f"gate: drenador despertado en {len(gestiones)}"]
     except (Exception, SystemExit) as exc:
-        salidas = [f"fase 1: error ({exc})"]
-    import gate.queue as gate_cola
+        salidas = [f"gate: error ({exc})"]
     try:
-        salidas.append(f"gate: {len(gate_cola.drenar(proyectos.gestiones(casa=casa)))} drenados")
+        return salidas + _pasada_barrido_fondo(casa)
     except (Exception, SystemExit) as exc:
-        salidas.append(f"gate: error ({exc})")
-    return salidas
+        return salidas + [f"fase 1: error ({exc})"]
+
+
+def _repo_de_buzon(root: str) -> str | None:
+    """Repo registered for this mailbox; None when the gestion has none.
+
+    Moved from the deleted `machine_sweep.py`: the post-merge loose pass
+    (`barrido_maquina <buzon>`) resolves its repo the same way.
+    """
+    import core.projects as proyectos
+    gestion = os.path.dirname(os.path.abspath(root))
+    for entrada in proyectos.lista():
+        try:
+            if os.path.realpath(entrada.get("gestion") or "") == os.path.realpath(gestion):
+                return entrada.get("repo") or None
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+def _tras_merge_una_pasada(repo: str, root: str) -> bool:
+    """One pass over this project after a merge: sweep, marks and cost row.
+
+    Moved from the deleted `machine_sweep.py`; the motor owns quotas now,
+    but the loose post-merge trigger (`barrido_maquina <buzon>`) keeps its
+    fused single pass. Never chains: the consumer fuses-close merges.
+    """
+    import core.thresholds as umbrales
+    t0 = costo_fondo.ahora_ms()
+    salidas = barrer(repo)
+    omitido = any("otro barrido en curso" in str(s) for s in salidas or [])
+    if not omitido:
+        import board.status as status
+        try:
+            status.sincronizar(os.path.dirname(os.path.abspath(root)))
+        except (Exception, SystemExit):
+            pass
+    marcar_barrido(repo)
+    marcar_atencion([repo], raiz=lambda _repo: root)
+    costo_fondo.anotar(
+        "sweep", root, t0,
+        "omitido: otro barrido en curso" if omitido else "hizo: tras-merge")
+    return False
+
+
+def _consumidor_tras_merge(root: str) -> int:
+    """`barrido_maquina <buzon>`: loose single-project pass, fused by flock."""
+    import core.thresholds as umbrales
+    repo = _repo_de_buzon(root)
+    if not repo:
+        print(f"barrido_maquina: {root} sin repo registrado", file=sys.stderr)
+        return 1
+    consumidor.correr(
+        "barrido_maquina", root,
+        lambda: _tras_merge_una_pasada(repo, root),
+        relanzar=lambda: proyectos.suelto("barrido_maquina", root),
+        tope=float("inf"), plazo_s=umbrales.barrido_presupuesto_s)
+    return 0
+
+
+def en_celda(fn, *args, **kwargs):
+    """Run a background pass inside the cell `sincronizar` just wrote.
+
+    Moved from the deleted `machine_sweep.py`: `check` and `lanzables` read
+    that cell (at most one pass stale) instead of deriving again.
+    """
+    import board.status as status
+    with status.con_fondo():
+        return fn(*args, **kwargs)
+
+
+def marcar_atencion(repos, *, raiz=None, reloj=None) -> None:
+    """Refresh the sweep marks of the served repos, oldest-first next pass.
+
+    Moved from the deleted `machine_sweep.py`: touch in reverse pass order
+    with rising instants, so whoever ran last starts the next pass. The
+    quota math behind the order now lives in the binary (`mantencion`).
+    """
+    import time as _tiempo
+    import wakeup.wake_loop as wake_nucleo
+    reloj = reloj or _tiempo.time
+    raiz = raiz or wake_nucleo.mailbox_root
+    repos = list(repos)
+    t = reloj()
+    for i, repo in enumerate(reversed(repos)):
+        try:
+            marca = os.path.join(raiz(repo), BARRIDO_MARCA)
+            if not os.path.isdir(os.path.dirname(marca)):
+                continue
+            if not os.path.exists(marca):
+                open(marca, "w").close()
+            momento = t + i
+            os.utime(marca, (momento, momento))
+        except (Exception, SystemExit):
+            pass
 
 
 def main(argv: list[str] | None = None) -> int:
-    import sweep.machine_sweep as barrido_maquina  # BARRIDO-MAQUINA: una pasada con cuota por proyecto
     reposo_macos.instalar()  # RELOJ-SIN-REPOSO R3: fuente de reposo desde el arranque del barrido
     argv = sys.argv[1:] if argv is None else argv
     if "--fondo" in argv or argv == ["--pass"] or (len(argv) == 2 and argv[0] == "--kick"):
@@ -793,7 +886,6 @@ def main(argv: list[str] | None = None) -> int:
             print(motivo)
             return 0
     if argv == ["--fondo"] or argv == ["--pass"]:
-        # Retired launchd job and motor child run the same single pass.
         print("\n".join(barrer_fondo()) or "sin proyectos registrados")
         return 0
     if len(argv) == 2 and argv[0] == "--kick":
@@ -802,7 +894,28 @@ def main(argv: list[str] | None = None) -> int:
     if not argv or any(a.startswith("-") for a in argv):
         print("uso: barrido.py [--fondo | --pass | --kick <buzon> | <repo> ...]", file=sys.stderr)
         return 2
-    print("\n".join(barrido_maquina.barrer_maquina(argv)) or "sin proyectos con trabajo")
+    # RUST-53B: the machine loop left with machine_sweep.py; the motor owns
+    # background quotas now (`mantencion` in the binary). A single mailbox
+    # keeps the loose post-merge pass (`barrido_maquina <buzon>`); repos run
+    # their pass in the foreground, one by one.
+    if len(argv) == 1:
+        try:
+            buzon = gestion.buzon(argv[0])
+        except ValueError:
+            buzon = None
+        # A registered mailbox keeps the loose post-merge pass; anything else
+        # runs its pass in the foreground, one repo at a time.
+        if buzon is not None and _repo_de_buzon(buzon) is not None:
+            return _consumidor_tras_merge(buzon)
+    salidas = []
+    for repo in dict.fromkeys(argv):
+        try:
+            hechos = barrer(repo)
+        except (Exception, SystemExit) as exc:
+            salidas.append(f"{repo}: error ({exc})")
+            continue
+        salidas.append(f"{repo}: " + ("; ".join(hechos) if hechos else "sin novedades"))
+    print("\n".join(salidas) or "sin proyectos con trabajo")
     return 0
 
 

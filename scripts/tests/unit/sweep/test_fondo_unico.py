@@ -20,6 +20,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import sweep.sweep as barrido  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
+from gate import drain  # noqa: E402
 import gate.boundary as frontera  # noqa: E402 (RUST-41 R6: cupo/carril por el binario; aquí se dobla el seam)
 import core.projects as proyectos  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
@@ -63,36 +64,20 @@ class JobUnicoTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_plist_fondo_cadencia_y_entrada(self):
-        import plistlib
-        texto = proyectos.texto_plist_fondo(python="/opt/homebrew/bin/python3",
-                                            relay_py="/skill/scripts/relay.py",
-                                            casa="/home/otra")
-        datos = plistlib.loads(texto.encode("utf-8"))
-        self.assertEqual(datos["Label"], "cl.jitdata.relay.fondo")
-        self.assertNotIn("StartInterval", datos)  # FONDO-A-EVENTOS: reconcilia al cargar
-        self.assertEqual(datos["ProgramArguments"][-1], "--fondo")
-        self.assertEqual(datos["ProgramArguments"][-3], "/skill/scripts/relay.py")
-        self.assertEqual(datos["ProgramArguments"][-2], "barrido")
-
-    def test_instalar_para_registra_y_recarga_sin_migracion_legacy(self):
-        # P3 (OK del dueño): `instala_fondo` ya no descarga ni borra `*.sweep`.
-        agentes = os.path.join(self.tmp.name, "LaunchAgents")
-        os.makedirs(agentes)
-        viejo = os.path.join(agentes, "cl.jitdata.proj.sweep.plist")
-        with open(viejo, "w") as f:
-            f.write("legacy")
+    def test_instalar_para_registra_e_instala_el_motor(self):
+        # RETIRE-FONDO: registering installs the native motor job and retires
+        # the fondo; no fondo plist is written by Python any more.
         llamadas = []
-        destino = proyectos.instalar_para(self.repo, agentes=agentes,
-                                          ejecuta=llamadas.append, casa=self.casa)
-        self.assertEqual(destino,
-                         os.path.join(agentes, "cl.jitdata.relay.fondo.plist"))
-        self.assertTrue(os.path.exists(viejo))
-        self.assertEqual(llamadas,
-                         [["launchctl", "unload", "-w", destino],
-                          ["launchctl", "load", "-w", destino]])
-        self.assertNotIn("sweep", inspect.getsource(proyectos.instala_fondo))
-        self.assertIn(self.repo, proyectos.leer(casa=self.casa))
+        with mock.patch.dict(os.environ, {proyectos.DIR_ENV: self.casa}):
+            salida = proyectos.instalar_para(
+                self.repo, ejecuta=lambda argv: llamadas.append(argv) or "ok",
+                casa=self.casa)
+            self.assertIn(self.repo, [e["repo"] for e in proyectos.lista(self.casa)])
+        self.assertEqual(salida, "ok")
+        self.assertEqual(len(llamadas), 1)
+        self.assertEqual(llamadas[0][-3:], ["motor", "instalar", "--retirar-fondo"])
+        self.assertFalse(hasattr(proyectos, "instala_fondo"))
+        self.assertFalse(hasattr(proyectos, "texto_plist_fondo"))
 
     def test_cadencias_y_tope_intactos(self):
         import gate.queue as gate_cola
@@ -133,7 +118,9 @@ class FondoBarreTodosTest(unittest.TestCase):
         self.assertTrue(any(s.startswith("gate:") for s in salidas))
         turno = proyectos.turno_actual()
         self.assertGreaterEqual(turno, 1)
-        self.assertEqual(proyectos.sin_barrido(turno=turno), [])
+        marcas = proyectos._leer_estado()["proyectos"]
+        for repo in self.repos:
+            self.assertEqual(marcas[os.path.realpath(repo)]["turno"], turno)
 
     def test_fondo_salta_repo_inexistente(self):
         proyectos.registrar("/no/existe/fuera", "/tmp/ges")
@@ -197,54 +184,19 @@ class SweepMarcaFondoTest(unittest.TestCase):
               mock.patch.object(barrido.archivar, "archive", return_value=[])):
             with open(os.devnull, "w") as nulo, mock.patch("sys.stdout", nulo):
                 self.assertEqual(barrido.check_y_archivar(self.repo, root), [])
-        self.assertEqual(proyectos.sin_barrido([self.repo], turno=proyectos.turno_actual()), [])
+        marca = proyectos._leer_estado()["proyectos"][os.path.realpath(self.repo)]
+        self.assertGreaterEqual(marca["turno"], proyectos.turno_actual())
 
     def test_marcar_barrido_cuenta_para_el_candado(self):
         # El bloque movido al nucleo marca igual que lo hacia el adapter.
         barrido.marcar_barrido(self.repo)
-        self.assertEqual(proyectos.sin_barrido([self.repo], turno=proyectos.turno_actual()), [])
+        marca = proyectos._leer_estado()["proyectos"][os.path.realpath(self.repo)]
+        self.assertGreaterEqual(marca["turno"], proyectos.turno_actual())
 
     def test_marcar_barrido_es_best_effort(self):
         # Un error al escribir el estado nunca tumba el barrido.
         with mock.patch.object(barrido.proyectos, "marcar", side_effect=OSError("roto")):
             self.assertIsNone(barrido.marcar_barrido(self.repo))
-
-
-class CandadosCheckTest(unittest.TestCase):
-    def test_sin_barrido_en_n_vueltas_es_flag(self):
-        lineas, flags = proyectos.revisar_fondo(
-            registrados=["/r/uno"], turno=10, n=3,
-            etiquetas=["cl.jitdata.relay.fondo"], casa="/no/existe")
-        self.assertEqual(lineas, [])
-        self.assertEqual(len(flags), 1)
-        self.assertIn("/r/uno", flags[0])
-        self.assertIn("3", flags[0])
-
-    def test_al_dia_no_es_flag(self):
-        with tempfile.TemporaryDirectory() as casa:
-            proyectos.registrar("/r/uno", "/g", casa=casa)
-            turno = proyectos.avanzar_turno(casa=casa)
-            proyectos.marcar("/r/uno", turno=turno, casa=casa)
-            lineas, flags = proyectos.revisar_fondo(
-                turno=turno, etiquetas=["cl.jitdata.relay.fondo"], casa=casa)
-        self.assertEqual(flags, [])
-        self.assertEqual(lineas, ["fondo: un job, todos los registrados barridos"])
-
-    def test_dos_jobs_cargados_es_rojo(self):
-        self.assertTrue(proyectos.duplicado(
-            ["cl.jitdata.relay.fondo", "cl.jitdata.costos.sweep"]))
-        self.assertTrue(proyectos.duplicado(
-            ["cl.jitdata.agent-relay.sweep", "cl.jitdata.portafolio.sweep"]))
-        self.assertFalse(proyectos.duplicado(["cl.jitdata.relay.fondo"]))
-        self.assertFalse(proyectos.duplicado([]))
-
-    def test_revisar_fondo_avisa_duplicado(self):
-        with tempfile.TemporaryDirectory() as casa:
-            _l, flags = proyectos.revisar_fondo(
-                registrados=[], turno=0, casa=casa,
-                etiquetas=["cl.jitdata.relay.fondo", "cl.jitdata.costos.sweep"])
-        self.assertEqual(len(flags), 1)
-        self.assertIn("duplicado", flags[0])
 
 
 @integracion  # GATE-QUEUE-IO-NATIVE: the drainer claims through the real binary
@@ -310,11 +262,11 @@ class DrenajeGateFondoTest(unittest.TestCase):
             tipo="entrega", etapa="entrega")
 
     def test_fondo_drena_cada_gestion_registrada(self):
+        # GATE-DRAIN-FIRST: the pass wakes each registered drainer, detached.
         with (mock.patch.object(barrido, "barrer", return_value=[]),
-              mock.patch.object(gate_cola, "drenar",
-                                wraps=gate_cola.drenar) as drena):
+              mock.patch.object(drain, "despertar") as drena):
             salidas = barrido.barrer_fondo()
-        self.assertEqual(sorted(drena.call_args[0][0]), sorted(self.gestiones))
+        self.assertEqual(sorted(c.args[0] for c in drena.call_args_list), sorted(self.gestiones))
         self.assertTrue(any("gate:" in s for s in salidas))
 
     def test_barrido_ya_no_lanza_worker_por_gestion(self):
@@ -344,9 +296,10 @@ class DrenajeGateFondoTest(unittest.TestCase):
                 with cerrojo:
                     activos[0] -= 1
 
-        with (mock.patch.object(barrido, "barrer", return_value=[]),
-              mock.patch.object(gate_cola, "_ejecutar", side_effect=falso)):
-            barrido.barrer_fondo()
+        # The woken drainer (`relay gate_cola drenar`) serves every gestión.
+        with mock.patch.object(gate_cola, "_ejecutar", side_effect=falso), \
+             mock.patch("sys.stdout"):
+            self.assertEqual(gate_cola.main(["drenar"]), 0)
         self.assertGreater(pico[0], 0)
         self.assertLessEqual(pico[0], umbrales.gate_concurrencia)
         for ges in self.gestiones:

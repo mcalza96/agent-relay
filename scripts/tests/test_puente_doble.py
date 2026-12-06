@@ -75,8 +75,8 @@ class PuenteDobleTest(unittest.TestCase):
         falso = Path("/no/existe/relay-falso")
         with mock.patch.object(rust_puente, "_binario", return_value=falso):
             self.assertTrue(rust_puente.llamar("gate_cola", {
-                "op": "drenar.is_fondo", "argv0": "barrido.py",
-                "resto": ["--fondo"]})["fondo"])
+                "op": "drenar.should_relay", "vieja": "a", "actual": "b",
+                "ajena": False})["relevar"])
             self.assertEqual(rust_puente.llamar("gate_cola", {
                 "op": "evidencia.for_book", "avisos": ["a"], "tope": 20})["avisos"], ["a"])
             self.assertEqual(rust_puente.llamar("gate_cola", {

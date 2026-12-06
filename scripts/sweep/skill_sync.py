@@ -176,24 +176,6 @@ def _enviar(raiz: str, to: str, texto: str) -> str | None:
                         texto, pm=pm)
 
 
-def _reconciliar(argv: list[str]) -> None:
-    """Lanza `argv` en proceso nuevo y desacoplado; best-effort, nunca en suite.
-
-    Proceso nuevo para que el plist se compare con el código recién avanzado;
-    `start_new_session` para que sobreviva si el `unload` mata al job que lo
-    lanzó. Nada en binario (no hay skill que reconciliar) ni bajo unittest
-    (ningún proceso suelto en la suite).
-    """
-    import core.config as gestion
-    if gestion.en_suite():
-        return
-    log = os.path.expanduser("~/Library/Logs/relay-fondo.log")
-    os.makedirs(os.path.dirname(log), exist_ok=True)
-    with open(log, "a", encoding="utf-8") as salida:
-        subprocess.Popen(argv, stdout=salida, stderr=subprocess.STDOUT,
-                         start_new_session=True, close_fds=True)
-
-
 def estado(git, skill: str) -> dict:
     """Foto local de la skill. Lanza NoVerificable si no se puede comparar."""
     try:
@@ -565,7 +547,7 @@ def _anotar_costo(raiz: str | None, t0: float, resultado: str) -> None:
 
 def verificar(git=None, skill: str | None = None, enviar=None, buzones=None,
               raiz_buzon: str | None = None, en_binario: bool | None = None,
-              reconciliar=None, *, forzar: bool = False,
+              *, forzar: bool = False,
               candado_tenido: bool = False, salida: dict | None = None) -> str | None:
     """Puerta de capa 2 (+ capa 3 y reconciliación al actualizar). None = sigue.
 
@@ -584,13 +566,10 @@ def verificar(git=None, skill: str | None = None, enviar=None, buzones=None,
 
     Los parámetros son el punto de sutura para los tests (dobles, sin
     procesos reales): `git(skill, *args) -> salida`, `enviar(raiz, to, texto)`,
-    `buzones(raiz) -> [nombres]`, `reconciliar(argv)`. Tras un avance exitoso
-    lanza `proyectos.py reconciliar` de la skill en un proceso aparte: si
-    falla, la acción sigue (best-effort, como el resto de `verificar`).
+    `buzones(raiz) -> [nombres]`. RETIRE-FONDO: nothing is reinstalled after
+    an advance; the motor restarts itself on a new binary.
     """
     _git = git if git is not None else _corre
-    if reconciliar is None:
-        reconciliar = _reconciliar
     if en_binario is None:
         try:
             en_binario = _es_binario()
@@ -674,18 +653,12 @@ def verificar(git=None, skill: str | None = None, enviar=None, buzones=None,
             salida["resultado"] = "avanzó %s" % nuevo[:12]
         _avisar_actualizada(enviar, buzones, raiz_buzon, _git, skill,
                             foto["head"], nuevo)
-        argv = [sys.executable, os.path.join(skill, "scripts", "relay.py"), "proyectos",
-                "reconciliar"]
-        try:
-            reconciliar(argv)
-        except Exception:
-            pass
         return None
 
 
 def sincronizar(git=None, skill: str | None = None, enviar=None, buzones=None,
                 raiz_buzon: str | None = None, en_binario: bool | None = None,
-                reconciliar=None, *, forzar: bool = False,
+                *, forzar: bool = False,
                 consumidor: bool = False, salida: dict | None = None) -> str | None:
     """Único punto de avance de la skill instalada: fetch + `verificar()`.
 
@@ -745,7 +718,7 @@ def sincronizar(git=None, skill: str | None = None, enviar=None, buzones=None,
             return mensaje
         rechazo = verificar(git=_git, skill=skill, enviar=enviar, buzones=buzones,
                             raiz_buzon=raiz_buzon, en_binario=False,
-                            reconciliar=reconciliar, forzar=forzar,
+                            forzar=forzar,
                             candado_tenido=True, salida=salida)
     if consumidor:
         _anotar_costo(raiz, t0, salida.get("resultado", "al día"))

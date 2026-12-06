@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::Error;
@@ -174,6 +175,34 @@ fn matar_arbol(raiz: i32) {
     }
 }
 
+/// Copy `tubo` into `buf` chunk by chunk until EOF.
+fn leer_en<R: Read + Send + 'static>(
+    tubo: Option<R>,
+    buf: Arc<Mutex<Vec<u8>>>,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let Some(mut tubo) = tubo else { return };
+        let mut trozo = [0u8; 8192];
+        loop {
+            match tubo.read(&mut trozo) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if let Ok(mut b) = buf.lock() {
+                        b.extend_from_slice(&trozo[..n]);
+                    }
+                }
+            }
+        }
+    })
+}
+
+/// What a reader collected so far, lossily decoded.
+fn volcado(buf: &Arc<Mutex<Vec<u8>>>) -> String {
+    buf.lock()
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default()
+}
+
 /// Run `argv` with a clean environment and a hard timeout.
 ///
 /// The child inherits only the allowlisted variables from `entorno`,
@@ -226,20 +255,13 @@ pub fn correr(
     let tope = Duration::from_secs_f64(tope_s.unwrap_or(TOPE_POR_DEFECTO_S as f64).max(0.0));
     let salida_fuera = hijo.stdout.take();
     let salida_error = hijo.stderr.take();
-    let lector_fuera = std::thread::spawn(move || {
-        let mut texto = String::new();
-        if let Some(mut tubo) = salida_fuera {
-            let _ = tubo.read_to_string(&mut texto);
-        }
-        texto
-    });
-    let lector_error = std::thread::spawn(move || {
-        let mut texto = String::new();
-        if let Some(mut tubo) = salida_error {
-            let _ = tubo.read_to_string(&mut texto);
-        }
-        texto
-    });
+    // GATE-HANG-TRACE: readers append as bytes arrive, so a run killed at the
+    // timeout (or one whose orphan keeps the pipe open) still reports what
+    // it printed: the hung test is named in the log instead of lost.
+    let buf_fuera = Arc::new(Mutex::new(Vec::new()));
+    let buf_error = Arc::new(Mutex::new(Vec::new()));
+    let lector_fuera = leer_en(salida_fuera, Arc::clone(&buf_fuera));
+    let lector_error = leer_en(salida_error, Arc::clone(&buf_error));
     let inicio = Instant::now();
     let mut expiro = false;
     loop {
@@ -270,8 +292,8 @@ pub fn correr(
     })?;
     // A setsid child inherits stdout and outlives the tree kill: waiting
     // for EOF would hang the gate. Bound the reader join (like the second
-    // `communicate(timeout=5)` before it) and drop the partial output.
-    // Abandoned readers hold no locks; they end when the orphan exits.
+    // `communicate(timeout=5)` before it) and keep what arrived so far.
+    // Abandoned readers end when the orphan exits.
     let limite = Instant::now() + Duration::from_secs(5);
     while !(lector_fuera.is_finished() && lector_error.is_finished()) {
         if Instant::now() >= limite {
@@ -279,11 +301,14 @@ pub fn correr(
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    let mut salida = String::new();
-    if lector_fuera.is_finished() && lector_error.is_finished() {
-        salida.push_str(&lector_fuera.join().unwrap_or_default());
-        salida.push_str(&lector_error.join().unwrap_or_default());
+    if lector_fuera.is_finished() {
+        let _ = lector_fuera.join();
     }
+    if lector_error.is_finished() {
+        let _ = lector_error.join();
+    }
+    let mut salida = volcado(&buf_fuera);
+    salida.push_str(&volcado(&buf_error));
     Ok(Corrida {
         codigo: estado.code(),
         salida,

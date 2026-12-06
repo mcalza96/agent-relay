@@ -736,10 +736,6 @@ class Opencode(puerto.Harness):
         return (f"liberado {sid} ({directorio or '?'}): {archivado}, "
                 f"{'borrado (session delete)' if borrado else 'sin fila que borrar'}")
 
-    def barrido_instalado(self, repo: str) -> bool:
-        """Si el job único de la máquina está cargado para el repo registrado."""
-        return _proyectos().ETIQUETA_FONDO in set(_proyectos().jobs_cargados())
-
 # -- maquina del harness (pty y plist launchd) -------------------------------
 # Viven en el adapter opencode (decision estructura-scripts-2026-11-21,
 # punto 2): el daemon opencode-pty y el PATH .opencode/bin son de este
@@ -943,5 +939,5 @@ def _vigilar_pty(repo: str, en_seco: bool = False, descubrir=None, contar=None,
 
 def _instala_barrido(repo: str, agentes: str | None = None,
                      ejecuta=None) -> str:
-    """Registra el repo para el fondo único; dobles: `agentes`, `ejecuta`."""
+    """Register the repo and install the motor job; doubles: `agentes`, `ejecuta`."""
     return _proyectos().instalar_para(repo, agentes=agentes, ejecuta=ejecuta)
