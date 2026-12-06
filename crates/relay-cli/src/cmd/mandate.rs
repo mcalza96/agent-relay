@@ -15,6 +15,7 @@
 use relay_core::entorno::{Reloj, Sistema};
 use relay_log::mandato::{self, Alcance, Mandato};
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 fn uso() -> i32 {
@@ -137,7 +138,34 @@ fn en_alcance(alcance: &Alcance, ticket: &str, del_epic: &[String]) -> bool {
 
 /// Pure: the mandate's next work from the launch rows and the epic board.
 #[must_use]
-pub fn siguiente(m: &Mandato, lanzables: &Value, status: &str) -> Siguiente {
+/// Tickets with a receipt already integrated in main (`cerrado-por: integracion-*`):
+/// their written row may still say «in progress» until the fondo syncs it.
+pub fn integrados(inbox: &Path) -> BTreeSet<String> {
+    relay_engine::proyeccion::recibos::leer_recibos(inbox)
+        .iter()
+        .filter(|(_, d)| {
+            d.get("cerrado-por")
+                .and_then(Value::as_str)
+                .is_some_and(|c| c.starts_with("integracion"))
+        })
+        .map(|(id, d)| {
+            d.get("ticket")
+                .and_then(Value::as_str)
+                .filter(|t| !t.is_empty())
+                .map_or_else(
+                    || id.split("--").next().unwrap_or("").to_string(),
+                    str::to_string,
+                )
+        })
+        .collect()
+}
+
+pub fn siguiente(
+    m: &Mandato,
+    lanzables: &Value,
+    status: &str,
+    integrados: &BTreeSet<String>,
+) -> Siguiente {
     let abiertas = filas_abiertas(status);
     let del_epic: Vec<String> = if m.scope.epic.is_some() {
         status
@@ -173,7 +201,7 @@ pub fn siguiente(m: &Mandato, lanzables: &Value, status: &str) -> Siguiente {
         }
     }
     for (ticket, pm, estado) in abiertas {
-        if vistos.contains(&ticket) {
+        if vistos.contains(&ticket) || integrados.contains(&ticket) {
             continue;
         }
         if m.scope.epic.is_none() && !m.scope.tickets.contains(&ticket) {
@@ -213,7 +241,7 @@ pub fn consultar(inbox: &Path, para: &str) -> Result<Option<(Mandato, Siguiente)
         &crate::lanzables::memo_de(&vacio),
     )
     .unwrap_or_else(|_| json!({"filas": []}));
-    let s = siguiente(&m, &filas, &status);
+    let s = siguiente(&m, &filas, &status, &integrados(inbox));
     Ok(Some((m, s)))
 }
 
@@ -356,7 +384,12 @@ mod tests {
             {"ticket": "OTRO-1", "pm": "PM-x", "motivo": null},
         ]});
         let status = format!("{STATUS}| RUST-62 dep | PM-rust | x | pending |\n");
-        let s = siguiente(&md(Some("epic-rust"), &[]), &filas, &status);
+        let s = siguiente(
+            &md(Some("epic-rust"), &[]),
+            &filas,
+            &status,
+            &BTreeSet::new(),
+        );
         assert_eq!(
             s.next,
             vec![
@@ -373,6 +406,7 @@ mod tests {
             &md(Some("epic-rust"), &[]),
             &json!({"filas": []}),
             "| RUST-10 viejo | PM-rust | x | closed |\n",
+            &BTreeSet::new(),
         );
         assert_eq!(s.next.len(), 1);
         assert!(s.next[0].contains("write the next ones"));
@@ -380,12 +414,53 @@ mod tests {
 
     #[test]
     fn a_ticket_scope_ignores_the_rest_of_the_board() {
-        let s = siguiente(&md(None, &["RUST-61"]), &json!({"filas": []}), STATUS);
-        assert_eq!(s.next, vec!["advance RUST-61 (PM-rust: pending)"]);
-        assert!(
-            siguiente(&md(None, &["NADA-1"]), &json!({"filas": []}), STATUS)
-                .next
-                .is_empty()
+        let s = siguiente(
+            &md(None, &["RUST-61"]),
+            &json!({"filas": []}),
+            STATUS,
+            &BTreeSet::new(),
         );
+        assert_eq!(s.next, vec!["advance RUST-61 (PM-rust: pending)"]);
+        assert!(siguiente(
+            &md(None, &["NADA-1"]),
+            &json!({"filas": []}),
+            STATUS,
+            &BTreeSet::new()
+        )
+        .next
+        .is_empty());
+    }
+
+    #[test]
+    fn a_ticket_integrated_in_main_is_not_advanced_while_its_row_lags() {
+        let hechos: BTreeSet<String> = ["RUST-60".to_string()].into();
+        let s = siguiente(
+            &md(Some("epic-rust"), &[]),
+            &json!({"filas": []}),
+            STATUS,
+            &hechos,
+        );
+        assert!(
+            s.next.iter().all(|n| !n.contains("RUST-60")),
+            "{:?}",
+            s.next
+        );
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".lanzar")).unwrap();
+        std::fs::write(
+            dir.path()
+                .join(".lanzar")
+                .join("RUST-60--PM-rust--1.delivery"),
+            r#"{"id": "RUST-60--PM-rust--1", "cerrado-por": "integracion-en-main abc"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path()
+                .join(".lanzar")
+                .join("RUST-61--PM-rust--1.delivery"),
+            r#"{"id": "RUST-61--PM-rust--1"}"#,
+        )
+        .unwrap();
+        assert_eq!(integrados(dir.path()), ["RUST-60".to_string()].into());
     }
 }
