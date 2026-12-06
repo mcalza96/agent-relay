@@ -194,7 +194,14 @@ mod tests {
         for e in ["encolado", "lanzado", "en_gate", "vivo", "desconocido"] {
             assert!(ocupa_maquina(e), "{e}");
         }
-        for e in ["entregado", "registrado", "integrado", "bloqueado", "cerrado", "descartado"] {
+        for e in [
+            "entregado",
+            "registrado",
+            "integrado",
+            "bloqueado",
+            "cerrado",
+            "descartado",
+        ] {
             assert!(!ocupa_maquina(e), "{e}");
         }
     }
