@@ -41,6 +41,8 @@ mod request;
 mod request_register;
 #[path = "cmd/rules.rs"]
 mod rules;
+#[path = "cmd/turn_end.rs"]
+mod turn_end;
 #[path = "cmd/verify.rs"]
 mod verify;
 
@@ -87,6 +89,13 @@ fn cli() -> Command {
                     .trailing_var_arg(true)
                     .action(ArgAction::Append),
             ),
+    );
+    // TURN-END: the Stop hook of the PO reads stdin and answers in JSON.
+    toplevel = toplevel.subcommand(
+        Command::new("turn-end")
+            .about("Stop hook (native, TURN-END): keep a turn that closes on a promise with nothing running")
+            .disable_help_flag(true)
+            .disable_version_flag(true),
     );
     // RUST-31: `notice` is native bridge mode only (no Python command).
     toplevel = toplevel.subcommand(
@@ -329,6 +338,7 @@ fn main() {
         // de `inbox/*.md`. El modo `--payload-json` atiende a los puentes Python.
         // Other actions (`lanzar`, `hook`, `pending`, `registrar`, `relevada`)
         // still live in Python and fall through to the router.
+        "turn-end" => std::process::exit(turn_end::run()),
         "inbox" => {
             let args = remaining(&matches, subcommand);
             if inbox::is_native(&args) {
