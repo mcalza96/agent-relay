@@ -10,6 +10,7 @@ pub mod candados;
 pub mod carriles;
 pub mod cola;
 pub mod cola_estado;
+pub mod cola_io;
 pub mod delivery;
 pub mod drenar;
 pub mod evidencia;
