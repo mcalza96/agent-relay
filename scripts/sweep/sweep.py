@@ -792,12 +792,8 @@ def main(argv: list[str] | None = None) -> int:
         if motivo:
             print(motivo)
             return 0
-    if argv == ["--fondo"]:
-        # Legacy launchd pass: same single pass the motor child runs, seen
-        # through the cell `sincronizar` just wrote (at most one turn stale).
-        print("\n".join(barrido_maquina.en_celda(barrer_fondo)) or "sin proyectos registrados")
-        return 0
-    if argv == ["--pass"]:
+    if argv == ["--fondo"] or argv == ["--pass"]:
+        # Retired launchd job and motor child run the same single pass.
         print("\n".join(barrer_fondo()) or "sin proyectos registrados")
         return 0
     if len(argv) == 2 and argv[0] == "--kick":
