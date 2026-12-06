@@ -177,6 +177,8 @@ class AnclaConPendientesTest(unittest.TestCase):
         self.assertNotEqual(despertar._huella_ancla(primero),
                             despertar._huella_ancla(segundo))
 
+    @integracion  # RUST-70: llega al binario `relay status` (D-329)
+    @worktree_fixture.lento("binario `relay status` real (RUST-70)")
     def test_cambiar_una_fila_no_reenvia_el_ancla(self):
         self.filas([self.fila("QQ-1")])
         self.ticket("QQ-1")
@@ -192,6 +194,8 @@ class AnclaConPendientesTest(unittest.TestCase):
         self.assertNotIn("objetivo-del-proyecto", segundo)
         self.assertNotIn("[pendientes]", segundo)
 
+    @integracion  # RUST-70: llega al binario `relay status` (D-329)
+    @worktree_fixture.lento("binario `relay status` real (RUST-70)")
     def test_pendientes_solo_se_calculan_cuando_se_entrega_el_ancla(self):
         self.filas([self.fila("QQ-1")])
         self.ticket("QQ-1")

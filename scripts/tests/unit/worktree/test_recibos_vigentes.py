@@ -21,6 +21,8 @@ RAIZ = HERE.parents[2]
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 import board.status as status  # noqa: E402
+from tests.integracion import integracion  # noqa: E402 RUST-70: deriva en `relay status`
+import worktree_fixture  # noqa: E402 RUST-70: deriva en `relay status`
 from worktree import state as nucleo  # noqa: E402
 
 LECTOR = "state.py"
@@ -83,6 +85,8 @@ class CandadoLectorTest(unittest.TestCase):
         self.assertEqual(nucleo.FINAL, nucleo.SIN_ENTREGA | {"closed"})
 
 
+@integracion  # RUST-70: `estado_derivado`/`siguiente_parte` deciden en `relay status` (D-329)
+@worktree_fixture.lento("binario `relay status` real (RUST-70)")
 class RecibosVigentesTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

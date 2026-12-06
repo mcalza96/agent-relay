@@ -1,0 +1,9 @@
+---
+source: crates/relay-board/tests/status.rs
+assertion_line: 884
+expression: regenerado
+---
+| Ticket | Lane | Depends on | State | Agent | Report | Updated |
+|---|---|---|---|---|---|---|
+| T-1 t | pm | — | closed (auto: entrega en origin/main) 2026-11-26 | — | — | 2026-11-26 12:00:00 -0300 |
+| T-2 t | pm | — | pending | — | — | 2026-11-26 |

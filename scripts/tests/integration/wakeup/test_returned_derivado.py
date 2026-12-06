@@ -119,33 +119,11 @@ class ReturnedDerivadoTest(unittest.TestCase):
         with con_vida, con_voto:
             self.assertEqual(status.estado_derivado("R-2", self.gestion), "in progress")
 
-    def test_3_revision_ok_no_cambia_frente_a_hoy(self):
-        sha = self.commit()
-        self.tablero(fila("R-3", "in progress " + HOY))
-        self.pedido("R-3", "2026-11-27T12:00:00-03:00", sha=sha, revision="ok")
-        self.assertEqual(status.estado_derivado("R-3", self.gestion), "in progress")
-
-    def test_revision_devuelve_sobre_otro_commit_no_da_returned(self):
-        sha = self.commit()
-        self.tablero(fila("R-4", "in progress " + HOY))
-        self.pedido("R-4", "2026-11-27T12:00:00-03:00", sha=sha, revision="devuelve",
-                    revision_commit="0" * 40)
-        self.assertEqual(status.estado_derivado("R-4", self.gestion), "in progress")
-
-    def test_entrega_en_main_gana_a_la_revision_devuelta(self):
-        sha = self.commit()
-        self.en_main.add(sha)
-        self.tablero(fila("R-5", "in progress " + HOY))
-        self.pedido("R-5", "2026-11-27T12:00:00-03:00", sha=sha, revision="devuelve")
-        self.assertEqual(status.estado_derivado("R-5", self.gestion), "closed")
-
     def test_solo_sincronizar_escribe_el_derivado(self):
         sha = self.commit()
         self.tablero(fila("R-6", "in progress " + HOY))
         self.pedido("R-6", "2026-11-27T12:00:00-03:00", sha=sha, revision="devuelve")
-        self.assertIn("returned", status.MOTIVOS,
-                      "sin el fix status.py no declara MOTIVOS['returned']")
-        esperado = f"epic-x/R-6: in progress → returned: {status.MOTIVOS['returned']}"
+        esperado = "epic-x/R-6: in progress → returned: revisión devuelta del recibo vigente"
         self.assertEqual(status.migrar(self.gestion), [esperado])
         self.assertEqual(status.sincronizar(self.gestion, hoy=HOY), [esperado])
         self.assertTrue(self.celda("R-6").startswith("returned (auto: "))

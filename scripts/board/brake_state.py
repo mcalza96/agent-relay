@@ -1,16 +1,18 @@
 """REGISTRO-FRENO-CON-SALIDA: un solo veredicto para el freno de registro.
 
-`status.frenar` y `status.sin_retroceso` delegan aquí. Los dos lados se intentan
-siempre; cada fallo se clasifica en un punto. Un fallo pasajero deja el texto
-que la cola ya sabe reencolar, un head que no deriva es `rojo` de la PR y un
-main que no deriva es `error` con el lado nombrado (pregunta abierta al dueño
-sin respuesta: no se firma con `--estado-ok`).
+Puente fino (RUST-70): `status.frenar` y `status.sin_retroceso` delegan aquí.
+Los dos lados se intentan siempre (orquestación local, con las primitivas de
+`status` doblables por nombre); cada fallo se clasifica en un punto. La
+clasificación (pasajero o no) se queda aquí — las excepciones no cruzan el
+JSON — y el veredicto lo decide el binario (`status.veredicto`).
 """
 from __future__ import annotations
 
 import os
 import subprocess
 import tempfile
+
+from core import rust_puente as _puente  # noqa: E402 RUST-70: el freno decide en el binario
 
 # Literal atado a `gate_cola.SIN_VEREDICTO` por candado: este módulo no importa
 # la cola (la capa board no puede subir a gate y no se agrega arista).
@@ -31,28 +33,27 @@ def _pasajero(exc: BaseException | None) -> bool:
                             subprocess.CalledProcessError, OSError))
 
 
+def _lado(exc: BaseException | None) -> dict | None:
+    """Un lado del freno como dato: las excepciones no cruzan el JSON."""
+    if exc is None:
+        return None
+    return {"pasajero": _pasajero(exc), "mensaje": _causa(exc)}
+
+
 def veredicto(*, error_main: BaseException | None, error_head: BaseException | None,
               nota_base: str, retrocedidos: list[str], estado_ok: str) -> tuple[str, str]:
-    """Único punto que decide `(estado, nota)` del freno."""
-    if error_main is not None or error_head is not None:
-        if _pasajero(error_main) or _pasajero(error_head):
-            lados = []
-            if error_main is not None:
-                lados.append("main: " + _causa(error_main))
-            if error_head is not None:
-                lados.append("head: " + _causa(error_head))
-            return "error", f"{PREFIJO}: {SIN_VEREDICTO} ({'; '.join(lados)})"
-        if error_main is None:
-            return "rojo", f"{PREFIJO}: el head no deriva: {_causa(error_head)}"
-        nota = f"{PREFIJO_ERROR}: main no deriva: {_causa(error_main)}"
-        if error_head is not None:
-            nota += f"; head tampoco: {_causa(error_head)}"
-        return "error", nota
-    if retrocedidos:
-        if estado_ok:
-            return "ok", nota_base
-        return "rojo", nota_base + ": repite con --estado-ok del PO"
-    return "ok", nota_base
+    """Único punto que decide `(estado, nota)` del freno.
+
+    Puente fino (RUST-70): aquí solo se clasifica cada lado; el veredicto
+    vive en el binario.
+    """
+    respuesta = _puente.llamar("status", {"op": "status.veredicto",
+                                          "err_main": _lado(error_main),
+                                          "err_head": _lado(error_head),
+                                          "nota_base": nota_base,
+                                          "retrocedidos": list(retrocedidos),
+                                          "estado_ok": estado_ok})
+    return respuesta["estado"], respuesta["nota"]
 
 
 def revisar(project: str, head: str, root: str, *, main_ref: str,

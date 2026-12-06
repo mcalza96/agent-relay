@@ -131,16 +131,6 @@ class ReactivarTest(unittest.TestCase):
         self.assertEqual(self.celda("T-3"), antes)
         self.assertEqual(status.gmod.commitear.call_count, 0)
 
-    def test_reactivar_pending_y_returned_rechaza(self):
-        for estado in ("pending", "returned 2026-11-25 (revisión devuelta)"):
-            with self.subTest(estado=estado):
-                self.tablero(fila("T-4", estado))
-                antes = self.celda("T-4")
-                with self.assertRaisesRegex(ValueError, "reactivar solo sale de deferred"):
-                    self.reactivar(self.gestion, "T-4", "por qué", hoy="2026-11-29")
-                self.assertEqual(self.celda("T-4"), antes)
-        self.assertEqual(status.gmod.commitear.call_count, 0)
-
     def test_reactivar_nota_vacia_rechaza_sin_escribir(self):
         self.tablero(fila("T-5", "deferred 2026-11-28 (espera X)"))
         antes = self.celda("T-5")

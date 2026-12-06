@@ -81,6 +81,8 @@ class PlanDerivadoTest(unittest.TestCase):
 
     # --- check_decisiones -------------------------------------------------
 
+    @integracion  # RUST-70: `check_decisiones` lee `_filas_status`, que deriva en `relay status` (D-329)
+    @worktree_fixture.lento("binario `relay status` real (RUST-70)")
     def test_decision_vigente_sale_marcada_con_casillas(self):
         self.decision("plan.md", tickets=["PLAN-A", "PLAN-B", "PLAN-C"])
         self.filas([self.fila("PLAN-A", "closed (auto: abc123 en origin/main)"),
@@ -94,6 +96,8 @@ class PlanDerivadoTest(unittest.TestCase):
         self.assertTrue(any("[ ] PLAN-C" in a for a in avisos), avisos)
         self.assertFalse(any("archívalo" in a for a in avisos), avisos)
 
+    @integracion  # RUST-70: `check_decisiones` lee `_filas_status`, que deriva en `relay status` (D-329)
+    @worktree_fixture.lento("binario `relay status` real (RUST-70)")
     def test_plan_todo_cerrado_dice_archivalo(self):
         self.decision("plan.md", tickets=["PLAN-A", "PLAN-B"])
         self.filas([self.fila("PLAN-A", "closed (auto: abc123)"),

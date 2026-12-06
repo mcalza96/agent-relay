@@ -506,7 +506,7 @@ def estados_tablero(focus_root: str) -> dict[str, str]:
     """Estado derivado de cada fila del tablero hermano (clave: ticket).
 
     Un solo punto de lectura: `inbox._filas_status` ya deriva `closed` cuando el
-    recibo está en main (`status.MOTIVOS`), igual que hace la proyección. Sin
+    recibo está en main, igual que hace la proyección. Sin
     tablero no hay avance; sin `inbox` importable (focus aislado) se leen las
     celdas escritas, que es el mismo formato.
     """

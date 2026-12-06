@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Proyección de solo lectura de lo pendiente (PENDIENTES-PROYECCION, D2).
 
-`pendientes(root, buzon)` muestra lo que el código ya deriva, para el PO o para
-un PM, sin escribir nada: no envía mensajes, no guarda `.check-estado.json` y no
-marca la cola de gates. Además tiene el cálculo puro de oportunidades, que
-comparte con el aviso de `inbox._oportunidades`: una sola fuente para la foto y
-para el evento, sin duplicar motivos ni textos.
+Puente fino (RUST-70): `pendientes(root, buzon)` muestra lo que el código ya
+deriva, para el PO o para un PM, sin escribir nada. El puente junta recibos,
+gates, planes y correo; la composición de los ítems y cada bloque de texto los
+decide el binario (`relay status --payload-json`, ops `pendientes.*`).
+Patrón `board/launchable.py::_respuesta`: aquí no se filtra ni se formatea.
 """
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ from core import reposo
 from core.records import GATE_VIVOS, gate_leer, gate_orden  # CORTE-CAPAS-BOARD: capa 0
 import messaging.mailbox as inbox
 import board.launchable as lanzables
+from core import rust_puente as _puente  # noqa: E402 RUST-70: la proyección decide en el binario
 import core.roles as roles
 import core.thresholds as umbrales
 from worktree.merged_pr import _aviso_pr  # CORTE-CAPAS-MAILBOX: fuente directa
@@ -38,15 +39,31 @@ except ImportError:  # pragma: no cover - los scripts siempre están juntos
     status = None
 
 
+_SUBCOMANDO = "status"
+
+
+def _respuesta(op: str, carga: dict) -> dict:
+    """Una decisión del binario: serializa, llama y deserializa (sin lógica).
+
+    Patrón `board/launchable.py::_respuesta`: el puente junta archivos,
+    recibos y hechos de git; el binario decide. `{"ok": false, ...}` no ocurre
+    en estas ops: el corte inválido cae al hoy, como antes.
+    """
+    carga = dict(carga)
+    carga["op"] = op
+    return _puente.llamar(_SUBCOMANDO, carga)
+
+
 def _corte(estado: dict, today: datetime.datetime) -> datetime.datetime:
     """Corte ya guardado, o hoy: sin fijarlo en el estado (eso lo hace el aviso)."""
     raw = estado.get("corte_arranque") if isinstance(estado, dict) else None
-    if isinstance(raw, str):
-        try:
-            return datetime.datetime.strptime(raw, inbox.FMT)
-        except ValueError:
-            pass
-    return today
+    hoy_txt = today.strftime(inbox.FMT)
+    corte = _respuesta("pendientes.corte",
+                       {"corte_raw": raw if isinstance(raw, str) else None,
+                        "hoy": hoy_txt})["corte"]
+    if corte == hoy_txt:
+        return today
+    return datetime.datetime.strptime(corte, inbox.FMT)
 
 
 def firmas_pendientes(root: str, today: datetime.datetime, umbral: float | None = None,
@@ -107,28 +124,14 @@ def oportunidades_items(root: str, gestion: str, today: datetime.datetime,
         root, today, db, _decisiones_pendientes(root, corte))
     if lanz is None:
         lanz = lanzables.lanzables(gestion)
-    items: list[tuple[str, str]] = []
-    rutas: list[dict] = []
-
+    lanz_carga = []
     for item in lanz:
-        t, pm, motivo = item["ticket"], item["pm"], item["motivo"]
-        if motivo not in (None, "sin archivos declarados"):
-            continue  # los bloqueos los reporta el aviso de cupo, con su motivo
-        epic = por_ticket[t][0][0]
-        if motivo is None:
-            destino = f" --linea {item['linea']}" if item.get("linea") else ""
-            items.append((f"lanzable: {t} ({epic}, {', '.join(item['files'])}). "
-                          f"Comando: python3 scripts/relay.py inbox lanzar {root} --pm {pm} --ticket {t}"
-                          f"{destino} --prompt <ruta-al-prompt> --repo <repo>", t))
-            rutas.append({"clave": t, "pm": pm, "objeto": t,
-                          "head": "lanzable", "categoria": "lanzable"})
-        else:
-            items.append((f"sin archivos declarados: {t} ({epic}) no trae `## Files`, no es lanzable. "
-                          f"Accion: declara sus archivos en epic-*/tickets/{t}.md o muevelo a dropped: "
-                          f"{_orden_drop(gestion, t)}", t))
-            rutas.append({"clave": t, "pm": "", "objeto": t,
-                          "head": "", "categoria": "po"})
-
+        t = item["ticket"]
+        lanz_carga.append({"ticket": t, "pm": item["pm"], "motivo": item.get("motivo"),
+                           "linea": item.get("linea"), "epic": por_ticket[t][0][0],
+                           "archivos": list(item["files"]),
+                           "orden_drop": _orden_drop(gestion, t)})
+    firmas_carga = []
     for firma in firmas_pendientes(root, today, umbral=umbral_espera, abiertas=abiertas):
         texto, etiqueta = firma["texto"], firma["etiqueta"]
         datos = firma["datos"]
@@ -136,58 +139,59 @@ def oportunidades_items(root: str, gestion: str, today: datetime.datetime,
         objeto = (f"{datos.get('pr_repo') or 'repo'}#{pr}" if pr is not None
                   else etiqueta)
         head = datos.get("pr_head") or ""
-        if texto.startswith("espera:") and "sin merge" in texto:
-            if ya_enviado is not None and ya_enviado("firma", objeto, head):
-                continue  # la firma de este head ya salió: no se emite
-            categoria = "sin-merge"
-        elif texto.startswith("devuelta, esperando"):
-            categoria = "devuelta"
-        else:
-            categoria = "po"  # PR mergeada → proponer cierre
-        items.append((texto, etiqueta))
-        rutas.append({"clave": etiqueta, "pm": firma.get("pm") or "",
-                      "objeto": objeto, "head": head, "categoria": categoria})
-
+        omitir = (texto.startswith("espera:") and "sin merge" in texto
+                  and ya_enviado is not None and ya_enviado("firma", objeto, head))
+        firmas_carga.append({"texto": texto, "etiqueta": etiqueta,
+                             "pm": firma.get("pm") or "", "objeto": objeto,
+                             "head": head, "omitir": bool(omitir)})
+    actuales = {ticket: (epic, "|".join(celdas)) for epic, ticket, celdas in filas}
+    vigilados_carga = []
     vistos = estado.get("vigilancia")
     if isinstance(vistos, dict):
-        actuales = {ticket: (epic, "|".join(celdas)) for epic, ticket, celdas in filas}
         for ticket, reg in sorted(vistos.items()):
-            if not isinstance(reg, dict) or not previo.get(ticket, (False, False)) == (True, True):
+            if not isinstance(reg, dict):
                 continue
             actual = actuales.get(ticket)
-            if actual is None or actual[1] != reg.get("hash"):
+            if actual is None:
                 continue
-            quieto = reposo.minutos_despierto(reg["visto"], ahora)
-            asis = al_dueno.asistente(root)  # identidad del rol, nunca un nombre a mano
-            items.append((f"plazo vencido: {ticket} ({actual[0]}) quieto hace {quieto:.0f} min pese a los "
-                          f"avisos a PO y {asis}. Accion: interven a mano (reasigna o cierra el ticket)",
-                          ticket))
-            rutas.append({"clave": ticket, "pm": "", "objeto": ticket,
-                          "head": "", "categoria": "po"})
-
+            p = previo.get(ticket, (False, False))
+            vigilados_carga.append({"ticket": ticket, "epic": actual[0],
+                                    "hash_actual": actual[1],
+                                    "hash_reg": reg.get("hash") or "",
+                                    "previo_po": bool(p[0]), "previo_tecnico": bool(p[1]),
+                                    "quieto": reposo.minutos_despierto(reg["visto"], ahora),
+                                    "asistente": al_dueno.asistente(root)})
+    trabas_carga = []
     for item in lanz:
         t = item["ticket"]
         epic, celdas = por_ticket[t][0]
-        for d in _deps_fila(celdas, t):
-            if d not in por_ticket or d in cerrados:
-                continue
-            estados = sorted({_estado(c).strip() for _, c in por_ticket[d]})
-            if not all(_empieza(e, *OPO_TERMINAL) for e in estados):
-                continue
-            items.append((f"traba: {t} ({epic}) espera a {d} ({', '.join(estados)}), que no se va a entregar. "
-                          f"Accion: python3 scripts/relay.py status depende {gestion} {t} {','.join(x for x in _deps_fila(celdas, t) if x != d) or '—'}, o mueve {t} a dropped: {_orden_drop(gestion, t)}", f"{t}<-{d}"))
-            rutas.append({"clave": f"{t}<-{d}", "pm": "", "objeto": t,
-                          "head": "", "categoria": "po"})
-
+        deps = _deps_fila(celdas, t)
+        for d in deps:
+            estados = sorted({_estado(c).strip() for _, c in por_ticket[d]}) if d in por_ticket else []
+            trabas_carga.append({"ticket": t, "epic": epic, "dep": d,
+                                 "estados_dep": estados,
+                                 "en_tablero": d in por_ticket, "cerrada": d in cerrados,
+                                 "resto_deps": [x for x in deps if x != d],
+                                 "gestion": gestion, "orden_drop": _orden_drop(gestion, t)})
+    respuesta = _respuesta("pendientes.oportunidades",
+                           {"root": root, "lanz": lanz_carga, "firmas": firmas_carga,
+                            "vigilados": vigilados_carga, "trabas": trabas_carga})
+    items = [(e["texto"], e["etiqueta"]) for e in respuesta["items"]]
+    rutas = [{"clave": r["clave"], "pm": r["pm"], "objeto": r["objeto"],
+              "head": r["head"], "categoria": r["categoria"]}
+             for r in respuesta["rutas"]]
     return items, quietas, flags_q, rutas
 
 
 def oportunidades_lineas(items: list[tuple[str, str]], quietas: list[tuple]) -> list[str]:
-    """Texto de los ítems de oportunidades, igual para aviso y proyección."""
-    if not items and not quietas:
-        return ["oportunidades: ninguna"]
-    return ([f"oportunidad: {texto}" for texto, _ in items]
-            + [f"oportunidad: {t}" for t, _, _ in quietas])
+    """Texto de los ítems de oportunidades, igual para aviso y proyección.
+
+    Puente fino (RUST-70): el texto lo compone el binario; aquí no se formatea.
+    """
+    return _respuesta("pendientes.lineas",
+                      {"items": [{"texto": texto, "etiqueta": etiqueta}
+                                 for texto, etiqueta in items],
+                       "quietas": [list(q) for q in quietas]})["lineas"]
 
 
 def _sin_recibo_en_main(gestion: str | None, filas: list) -> list[str]:
@@ -214,25 +218,15 @@ def _cola_gates(gestion: str | None, today: datetime.datetime) -> list[str]:
         pedidos = gate_leer(gestion)
     except Exception as exc:
         return [f"cola-gates: sin lectura ({exc})"]
-    vivos = sorted((p for p in pedidos if p.get("estado") in GATE_VIVOS),
-                   key=gate_orden)
-    if not vivos:
-        return ["cola-gates: vacia"]
-    espera_n = sum(1 for p in vivos if p.get("estado") == "encolado")
-    ahora = today.timestamp()
-    lineas = [f"cola-gates: {espera_n} en espera, {len(vivos) - espera_n} corriendo"]
-    for lugar, p in enumerate(vivos, 1):
-        quien = p.get("quien") or "sin-dueno"
-        que = p.get("tipo") or "?"
-        if p.get("pr") is not None:
-            que += f" PR#{p['pr']}"
-        if p.get("ticket"):
-            que += f" {p['ticket']}"
-        clase = f" {p['clase']}" if p.get("clase") else ""
-        espera = max(0.0, ahora - p.get("encolado_ts", ahora))
-        lineas.append(f"  {p.get('id')} {que}{clase} {quien}: lugar {lugar} de {len(vivos)}, "
-                      f"{p.get('estado')} {espera:.0f} s (desde {p.get('encolado') or '?'})")
-    return lineas
+    carga = [ {"id": p.get("id") or "", "tipo": p.get("tipo") or "",
+               "clase": p.get("clase"), "quien": p.get("quien"),
+               "estado": p.get("estado") or "",
+               "encolado_ts": p.get("encolado_ts"), "encolado": p.get("encolado"),
+               "pr": p.get("pr"), "ticket": p.get("ticket"), "seq": p.get("seq")}
+              for p in pedidos if isinstance(p, dict)]
+    return _respuesta("pendientes.cola_gates",
+                      {"pedidos": carga, "gestion": True,
+                       "ahora": today.timestamp()})["lineas"]
 
 
 def _planes(gestion: str | None, filas: list, lanz: list[dict]) -> list[str]:
@@ -256,12 +250,11 @@ def _planes(gestion: str | None, filas: list, lanz: list[dict]) -> list[str]:
         if not tickets:
             continue
         av = focus.avance_plan(tickets, estados, motivos)
-        nombre = os.path.basename(ruta)
-        if av["sigue"] is None:
-            lineas.append(f"plan {nombre}: {av['main']}/{av['total']} en main; archívalo")
-        else:
-            lineas.append(f"plan {nombre}: {av['main']}/{av['total']} en main; "
-                          f"sigue {av['sigue']} ({av['motivo']})")
+        lineas.append(_respuesta("pendientes.linea_plan",
+                                 {"nombre": os.path.basename(ruta),
+                                  "main": av["main"], "total": av["total"],
+                                  "sigue": av["sigue"],
+                                  "motivo": av["motivo"]})["linea"])
     return lineas
 
 
@@ -293,30 +286,26 @@ def _po(root: str, gestion: str | None, today: datetime.datetime, estado: dict) 
 
 def _pm(root: str, gestion: str | None, buzon: str, today: datetime.datetime,
         estado: dict) -> list[str]:
-    """Filas no cerradas con su motivo, entregas abiertas y no leídos del PM."""
-    lineas = [f"{buzon}:"]
+    """Filas no cerradas con su motivo, entregas abiertas y no leídos del PM.
+
+    Puente fino (RUST-70): el puente junta filas, entregas y correo; cada
+    línea la compone el binario.
+    """
     lanz = (lanzables.lanzables(gestion) if gestion else [])
-    mias = [f for f in lanz if f.get("pm") == buzon]
-    if not mias:
-        lineas.append("filas: ninguna sin cerrar")
-    for fila in mias:
-        archivos = ", ".join(fila.get("files") or [])
-        lineas.append(f"fila: {fila['ticket']} ({archivos}): "
-                      f"{fila.get('motivo') or 'lanzable'}")
-    abiertas = [e for e in _entregas_abiertas(root) if e[3] == buzon]
-    if not abiertas:
-        lineas.append("entregas: ninguna abierta")
-    for pid, _path, datos, _pm, ticket in abiertas:
-        lineas.append(f"entrega: {pid} (status {datos.get('status') or '?'}, "
-                      f"ticket {ticket or '?'}) {datos.get('linea') or ''}".rstrip())
+    mias = [{"ticket": f["ticket"], "archivos": list(f.get("files") or []),
+             "motivo": f.get("motivo")}
+            for f in lanz if f.get("pm") == buzon]
+    abiertas = [{"pid": pid, "estado": datos.get("status") or "",
+                 "ticket": ticket or "", "linea": datos.get("linea") or ""}
+                for pid, _path, datos, _pm, ticket in _entregas_abiertas(root)
+                if _pm == buzon]
     # R2: los encargos no se filtran nunca. Un sha en main en un [encargo]
     # no significa que el encargo esté resuelto: sigue en el hook del PM.
-    noleidos = [m for m in inbox.messages(root, buzon) if m.unread]
-    if not noleidos:
-        lineas.append("no leidos: ninguno")
-    for mensaje in noleidos:
-        lineas.append(f"no leido: {mensaje.id} from {mensaje.sender} · {mensaje.text}")
-    return lineas
+    no_leidos = [{"id": m.id, "remitente": m.sender, "texto": m.text}
+                 for m in inbox.messages(root, buzon) if m.unread]
+    return _respuesta("pendientes.pm",
+                      {"buzon": buzon, "mias": mias, "abiertas": abiertas,
+                       "no_leidos": no_leidos})["lineas"]
 
 
 def pendientes(root: str, buzon: str | None = None,
@@ -345,25 +334,11 @@ _POR_UMBRALES = object()  # distingue "usa el umbral" de "sin tope"
 
 
 def _recorta(texto: str, tope: int = TOPE_BLOQUE_BYTES) -> str:
-    """Cabeza del texto recortada por BYTES; la cola dice cuántas líneas faltan."""
-    lineas = texto.splitlines()
-    visibles: list[str] = []
-    for linea in lineas:
-        propuesta = visibles + [linea]
-        if len("\n".join(propuesta).encode("utf-8")) > tope:
-            break
-        visibles = propuesta
-    if len(visibles) == len(lineas):
-        return "\n".join(visibles)
-    while True:
-        faltan = len(lineas) - len(visibles)
-        cola = COLA.format(n=faltan)
-        propuesta = visibles + [cola]
-        if len("\n".join(propuesta).encode("utf-8")) <= tope:
-            return "\n".join(propuesta)
-        if not visibles:
-            return cola.encode("utf-8")[:tope].decode("utf-8", "ignore")
-        visibles.pop()  # la cola crece al contar lo que quitamos
+    """Cabeza del texto recortada por BYTES; la cola dice cuántas líneas faltan.
+
+    Puente fino (RUST-70): el corte lo hace el binario; aquí no se mide.
+    """
+    return _respuesta("pendientes.recorta", {"texto": texto, "tope": tope})["texto"]
 
 
 def _calcula(root: str, buzon: str | None, hoy, tope) -> str | None:

@@ -31,6 +31,8 @@ def fila(ticket, estado, dep="—"):
     return f"| {ticket} título | pm/a | {dep} | {estado} | PM-a | - | 2026-11-25 |"
 
 
+@integracion  # RUST-70: `estado_derivado` decide en `relay status` (D-329)
+@worktree_fixture.lento("binario `relay status` real (RUST-70)")
 class EstadoDerivadoTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -175,17 +177,6 @@ class EstadoDerivadoTest(unittest.TestCase):
 
     @worktree_fixture.lento("binario `relay rules` real: `ticket_de_pedido` sale del puente")
     @integracion  # RUST-64: `ticket_de_pedido` sale de `relay rules`
-    def test_parte_anterior_sin_integrar_bloquea_la_siguiente(self):
-        sha = self.commit("p1 solo local")
-        self.tablero(fila("T-3", "pending"))
-        self.ticket("T-3", "# T-3\n\n## Partes\n\n- p1 — depende: —\n- p2 — depende: —\n")
-        self.recibo("T-3", sha)
-        self.assertEqual(status.siguiente_parte("T-3", self.gestion), ("p2", False, []))
-        self.assertEqual(status.estado_derivado("T-3", self.gestion), "in progress")
-
-    @integracion
-    @worktree_fixture.lento("binario `relay lanzables` real + git real"
-                            " (en_main no cruza los dobles de Python)")
     def test_fila_in_progress_sin_vida_ni_entrega_no_retiene_archivos(self):
         self.tablero(fila("T-4", "in progress"), fila("T-5", "in progress"))
         self.ticket("T-4", "# T-4\n\n## Files\n\n- `scripts/a.py`\n")
@@ -210,14 +201,6 @@ class EstadoDerivadoTest(unittest.TestCase):
         cambios = "\n".join(status.migrar(self.gestion))
         self.assertNotIn("T-6", cambios)
         self.assertNotIn("T-7", cambios)
-
-    def test_marcar_rechaza_los_derivados_y_dice_que_se_derivan(self):
-        self.tablero(fila("T-8", "pending"))
-        for derivado in status.DERIVADOS:
-            with self.subTest(derivado=derivado):
-                with self.assertRaisesRegex(ValueError, "se deriva de los recibos y de main"):
-                    status.marcar(self.gestion, "T-8", derivado)
-        self.assertEqual(self.celda("T-8"), "pending")
 
     @worktree_fixture.lento("binario `relay rules` real: `ticket_de_pedido` sale del puente")
     @integracion  # RUST-64: `ticket_de_pedido` sale de `relay rules`
@@ -257,16 +240,6 @@ class EstadoDerivadoTest(unittest.TestCase):
         self.assertNotIn('"fetch"', fuente)  # sin red
         self.assertNotIn("'fetch'", fuente)
 
-    @worktree_fixture.lento("binario `relay rules` real: `ticket_de_pedido` sale del puente")
-    @integracion  # RUST-64: `ticket_de_pedido` sale de `relay rules`
-    def test_pr_registrada_abierta_da_reported_y_sin_pr_da_in_progress(self):
-        sha = self.commit("entrega con PR")
-        self.tablero(fila("T-10", "reported"), fila("T-11", "in progress"))
-        self.recibo("T-10", sha, pr=True)
-        self.recibo("T-11", sha)
-        self.assertEqual(status.estado_derivado("T-10", self.gestion), "reported")
-        self.assertEqual(status.estado_derivado("T-11", self.gestion), "in progress")
-
     @integracion
     @worktree_fixture.lento("binario `relay lanzables` real + git real"
                             " (en_main no cruza los dobles de Python)")
@@ -284,11 +257,6 @@ class EstadoDerivadoTest(unittest.TestCase):
         self.tablero(fila("T-13", "pending"))
         self.recibo("T-13", None, estado="descartado")
         self.assertEqual(status.estado_derivado("T-13", self.gestion), "pending")
-
-    def test_todos_descartados_con_fila_closed_aplica_gracia_de_migracion(self):
-        self.tablero(fila("T-14", "closed"))
-        self.recibo("T-14", None, estado="descartado")
-        self.assertEqual(status.estado_derivado("T-14", self.gestion), "closed")
 
     def test_recibo_superseded_no_cuenta_como_parte_ni_como_vigente(self):
         sha = self.commit("entrega superada")

@@ -19,13 +19,17 @@ from unittest.mock import patch
 HERE = os.path.dirname(os.path.abspath(__file__))
 import tests  # noqa: E402,F401 — aísla el candado global y el turno de suite
 import messaging.mailbox as inbox  # noqa: E402
-import board.status as status  # noqa: E402
+import board.status as status
+from tests.integracion import integracion  # noqa: E402 RUST-70: `status` decide en el binario real
+import worktree_fixture  # noqa: E402 RUST-70: `status` decide en el binario real  # noqa: E402
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
             "|---|---|---|---|---|---|---|\n")
 HOY = datetime.datetime(2026, 11, 26, 12, 0, tzinfo=datetime.timezone.utc)
 
 
+@integracion  # RUST-70: llega al binario `relay status` (D-329)
+@worktree_fixture.lento("binario `relay status` real (RUST-70)")
 class DependeTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
