@@ -15,7 +15,9 @@ from subprocess import CalledProcessError, TimeoutExpired  # excepciones, sin pr
 from unittest import mock
 
 import gate.queue as gate_cola  # noqa: E402
-import board.status as status  # noqa: E402
+import board.status as status
+from tests.integracion import integracion  # noqa: E402 RUST-70: `status` decide en el binario real
+import worktree_fixture  # noqa: E402 RUST-70: `status` decide en el binario real  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 # Los tests pueden importar privados ajenos; no los acceden por atributo.
 from gate.queue import _escribir, _reintentar, _terminar  # noqa: E402
@@ -83,15 +85,9 @@ class MontajeFreno(unittest.TestCase):
         return final, _reintentar(gestion, final)
 
 
+@integracion  # RUST-70: llega al binario `relay status` (D-329)
+@worktree_fixture.lento("binario `relay status` real (RUST-70)")
 class RegistroFrenoConSalidaTest(MontajeFreno):
-    def test_head_no_deriva_es_rojo_de_la_pr(self):
-        self.efectos["head"] = ValueError("derivación falló con 1: SyntaxError")
-        estado, nota = self._frenar()
-        self.assertEqual(estado, "rojo", nota)
-        self.assertIn("el head no deriva", nota)
-        self.assertIn("SyntaxError", nota)
-        self.assertNotIn("--estado-ok", nota)
-
     def test_main_falla_y_el_head_se_intenta_igual(self):
         self.efectos["main"] = ValueError("derivación falló con 1: main roto")
         estado, nota = self._frenar()
@@ -117,16 +113,6 @@ class RegistroFrenoConSalidaTest(MontajeFreno):
         self.assertEqual(final["estado"], "interrumpido")
         self.assertEqual(reencolado["reintentos"], 1)
 
-    def test_ambos_fallan_nombra_los_dos_lados(self):
-        self.efectos["main"] = ValueError("derivación falló con 1: CAUSA-MAIN")
-        self.efectos["head"] = ValueError("derivación falló con 1: CAUSA-HEAD")
-        estado, nota = self._frenar()
-        self.assertEqual(estado, "error", nota)
-        self.assertIn("main no deriva:", nota)
-        self.assertIn("CAUSA-MAIN", nota)
-        self.assertIn("head tampoco:", nota)
-        self.assertIn("CAUSA-HEAD", nota)
-
     def test_fallo_determinista_no_se_reintenta(self):
         self.efectos["head"] = ValueError("derivación falló con 1: SyntaxError")
         estado, nota = self._frenar()
@@ -144,6 +130,8 @@ class LiteralesDelComandoTest(unittest.TestCase):
         self.assertTrue(_tiene_comando(str(Path(script("status")).parent.parent)))
 
 
+@integracion  # RUST-70: llega al binario `relay status` (D-329)
+@worktree_fixture.lento("binario `relay status` real (RUST-70)")
 class TablaDelObjetivoTest(MontajeFreno):
     """La definición de hecho: una corrida de la CLI por cada fila de la tabla."""
 

@@ -11,12 +11,13 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
+nix.workspace = true
+tempfile.workspace = true
 tokio.workspace = true
 serde_json.workspace = true
 relay-notify = { path = "../relay-notify" }
 relay-config = { path = "../relay-config" }
 relay-core = { path = "../relay-core" }
-relay-dist = { path = "../relay-dist" }
 relay-gate = { path = "../relay-gate" }
 relay-git = { path = "../relay-git" }
 relay-harness = { path = "../relay-harness" }

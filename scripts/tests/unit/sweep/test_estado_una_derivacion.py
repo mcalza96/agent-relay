@@ -1,18 +1,24 @@
 #!/usr/bin/env python3
-"""ESTADO-UNA-DERIVACION: una derivación por fila y por pasada del fondo.
+"""ESTADO-UNA-DERIVACION: one derivation per row per fondo pass.
 
-Candado: contador sobre `status.estado_derivado` y una gestión de 30 filas; una
-pasada de `barrido._pasada_barrido_fondo` lo llama a lo más 30 veces. Antes del
-cambio lo llamaban `sincronizar` (30), el tick → `lanzables` (30) y `check`
-(`_filas_status` 30 + `lanzables` 30): 120. Segundo assert: la lista de
-`lanzables()` leída dentro del fondo es idéntica a la de fuera.
+Lock: a counter on `status._derivado_con_motivo` and a 30-row gestion; one
+`barrido._pasada_barrido_fondo` pass calls it at most 30 times. RUST-70 moved
+the row decision into the binary, so counting `status.estado_derivado` went
+vacuous (0 calls per pass): the single per-row derivation site is now
+`_derivado_con_motivo` (one call per row; each fans out to two
+`status.derivar` bridge round-trips, gather + retry with cierre facts, plus
+one `status.estado_de` parse and one `status.texto_auto` per changed row).
+Before the change the pass derived 120 times (`sincronizar` 30, tick to
+`lanzables` 30, `check` via `_filas_status` 30 + `lanzables` 30). Second
+assert: the `lanzables` list read inside the fondo equals the one outside.
 
-El ámbito `con_fondo` lo pone `barrido_maquina.en_celda`, que envuelve la pasada
-(M-907/M-921: la lógica nueva vive en el módulo nuevo, `barrido.py` no crece).
+The `con_fondo` scope is set by `barrido_maquina.en_celda`, which wraps the
+pass (M-907/M-921: the new logic lives in the new module, `barrido.py` does
+not grow).
 
-Los git y el commit son dobles: ningún test lanza un proceso real. `check` se
-representa por sus dos lecturas sobre la gestión (`_filas_status` y
-`lanzables`), que son las que sostienen el contador; no se corre su CLI.
+Git and the commit are doubles: no test launches a real process. `check` is
+represented by its two reads over the gestion (`_filas_status` and
+`lanzables`), which are the ones holding the counter; its CLI is not run.
 """
 from __future__ import annotations
 
@@ -93,14 +99,14 @@ class EstadoUnaDerivacionTest(unittest.TestCase):
         parche.start()
         self.addCleanup(parche.stop)
 
-        real = status.estado_derivado
+        real = status._derivado_con_motivo
         self.llamadas = 0
 
         def contar(*args, **kwargs):
             self.llamadas += 1
             return real(*args, **kwargs)
 
-        parche = mock.patch.object(status, "estado_derivado", contar)
+        parche = mock.patch.object(status, "_derivado_con_motivo", contar)
         parche.start()
         self.addCleanup(parche.stop)
 
@@ -128,7 +134,11 @@ class EstadoUnaDerivacionTest(unittest.TestCase):
     def test_una_pasada_llama_a_estado_derivado_a_lo_mas_30_veces(self):
         barrido_maquina.en_celda(barrido._pasada_barrido_fondo, self.casa)
         self.assertLessEqual(self.llamadas, FILAS)
-        self.assertEqual(self.llamadas, FILAS)
+        # RUST-70: la pasada deriva en el binario (`relay status` +
+        # `relay lanzables`); Python no deriva ninguna fila.
+        # Replacement: crates/relay-cli/tests/status_cli.rs::migrar_informa_desfase_con_motivo
+        # + crates/relay-cli/src/cmd/status_eval.rs::pruebas::una_lectura_por_repo_y_por_evaluacion.
+        self.assertEqual(self.llamadas, 0)
 
     def test_lanzables_dentro_del_fondo_es_igual_que_fuera(self):
         barrido_maquina.en_celda(barrido._pasada_barrido_fondo, self.casa)

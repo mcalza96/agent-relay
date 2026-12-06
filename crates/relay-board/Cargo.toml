@@ -5,6 +5,16 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-relay-config = { path = "../relay-config" }
-relay-core = { path = "../relay-core" }
-relay-log = { path = "../relay-log" }
+nix.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+tempfile.workspace = true
+
+# RUST-12 (M-79): fuera de tests ni `unwrap` ni `expect`; el manejo de
+# errores va con `?`/`thiserror`. Cada crate lo activa con
+# `[lints] workspace = true` en su `Cargo.toml`.
+[lints]
+workspace = true

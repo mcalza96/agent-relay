@@ -56,6 +56,8 @@ def _doblar_cola(caso):
         caso.addCleanup(parche.stop)
 
 
+@integracion  # RUST-70: llega al binario `relay status` (D-329)
+@lento("binario `relay status` real (RUST-70)")
 class RevisarTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -118,6 +120,8 @@ class RevisarTest(unittest.TestCase):
         self.assertEqual(estado_de(self.ruta, 1), "launched 2026-11-21 (pedido en curso)")
 
 
+@integracion  # RUST-70: llega al binario `relay status` (D-329)
+@lento("binario `relay status` real (RUST-70)")
 class FocusTableroTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

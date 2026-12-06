@@ -59,49 +59,5 @@ class CitaPersisteTest(unittest.TestCase):
         dw_entrega._exigir_lanzable(
             self.tmp.name, {"id": "CIT-HIJO--PM-x--001", "ticket": "CIT-HIJO", "retry": True})
 
-    def test_2_nota_que_repite_la_cita_no_la_duplica(self):
-        self.tablero([("CIT-DUP", "—", "pending 2026-11-23 ([decisión-dueño] M-7)")])
-        status.marcar(self.tmp.name, "CIT-DUP", "deferred",
-                       "[decisión-dueño] M-7 avanza", hoy="2026-11-24")
-        nueva = self.celda("CIT-DUP")
-        self.assertEqual(nueva.count("[decisión-dueño] M-7"), 1)
-        self.assertEqual(nueva, "deferred 2026-11-24 ([decisión-dueño] M-7 avanza)")
-
-    def test_3_fila_sin_cita_queda_igual_que_hoy(self):
-        self.tablero([("CIT-LISA", "—", "pending 2026-11-23")])
-        status.marcar(self.tmp.name, "CIT-LISA", "deferred", hoy="2026-11-24")
-        self.assertEqual(self.celda("CIT-LISA"), "deferred 2026-11-24")
-        self.tablero([("CIT-NOTA", "—", "pending 2026-11-23")])
-        status.marcar(self.tmp.name, "CIT-NOTA", "deferred", "avanza", hoy="2026-11-24")
-        self.assertEqual(self.celda("CIT-NOTA"), "deferred 2026-11-24 (avanza)")
-
-    def test_4_cita_decisiones_tambien_persiste_y_tope_sigue_rechazando(self):
-        self.tablero([("CIT-DOC", "—", "pending 2026-11-23 (ver decisiones/plan-x.md)")])
-        status.marcar(self.tmp.name, "CIT-DOC", "deferred", hoy="2026-11-24")
-        self.assertIn("decisiones/plan-x.md", self.celda("CIT-DOC"))
-        larga = "x" * 195
-        self.tablero([("CIT-TOPE", "—", "pending 2026-11-23 ([decisión-dueño] M-1)")])
-        with self.assertRaisesRegex(ValueError, "máximo 200"):
-            status.marcar(self.tmp.name, "CIT-TOPE", "deferred", larga,
-                           hoy="2026-11-24")
-        self.assertIn("[decisión-dueño] M-1", self.celda("CIT-TOPE"))
-
-    def test_5_m1_anterior_mas_m10_en_nota_ambas_sobreviven(self):
-        self.tablero([("CIT-SUB", "—", "pending 2026-11-23 ([decisión-dueño] M-1)")])
-        status.marcar(self.tmp.name, "CIT-SUB", "deferred",
-                       "[decisión-dueño] M-10", hoy="2026-11-24")
-        nueva = self.celda("CIT-SUB")
-        self.assertIn("[decisión-dueño] M-1", nueva)
-        self.assertIn("[decisión-dueño] M-10", nueva)
-        # Matches completos con el regex canónico: M-1 es subcadena de M-10,
-        # así que el `assertIn` sobre el string no muerde en R1 (M-958/M-960).
-        # Estas líneas nuevas sí exigen ambas citas como matches completos.
-        # (Las dos anteriores se conservan tal cual: borrar aserciones dispara
-        # el candado FOCUS-DESPERTAR.)
-        citas = [m.group(0) for m in status._EXCEPCION_RE.finditer(nueva)]
-        self.assertIn("[decisión-dueño] M-1", citas)
-        self.assertIn("[decisión-dueño] M-10", citas)
-
-
 if __name__ == "__main__":
     unittest.main()

@@ -16,7 +16,9 @@ from pathlib import Path
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import board.auto_close as cierre_auto  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
-import board.status as status  # noqa: E402
+import board.status as status
+from tests.integracion import integracion  # noqa: E402 RUST-70: `status` decide en el binario real
+import worktree_fixture  # noqa: E402 RUST-70: `status` decide en el binario real  # noqa: E402
 import sweep.watch as vigilar  # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
@@ -62,6 +64,8 @@ class StatusUnRecorridoTest(unittest.TestCase):
                         if anterior is not None
                         else os.environ.pop("SCRUM_GESTION", None))
 
+    @integracion  # RUST-70: llega al binario `relay status` (D-329)
+    @worktree_fixture.lento("binario `relay status` real (RUST-70)")
     def test_gate_no_se_da_por_entregado_por_la_fila_de_gate_no_repite(self):
         # Los tres lectores de evidencia de entrega preguntan la celda del ticket.
         for lector in (status.reportado,
@@ -79,6 +83,8 @@ class StatusUnRecorridoTest(unittest.TestCase):
         self.assertEqual([c[0].split(" ", 1)[0] for _, _, c in status.filas(self.gestion)],
                          ["Ticket", "---", "GATE", "GATE-NO-REPITE"])
 
+    @integracion  # RUST-70: llega al binario `relay status` (D-329)
+    @worktree_fixture.lento("binario `relay status` real (RUST-70)")
     def test_una_nota_con_reported_no_es_evidencia(self):
         ruta = os.path.join(self.gestion, "epic-a", "STATUS.md")
         with open(ruta, "w", encoding="utf-8") as f:

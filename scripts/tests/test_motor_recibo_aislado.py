@@ -16,6 +16,7 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 import core.consumer as consumidor  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
+import board.status as estado_tablero  # noqa: E402 (bridge: patched by name, D-329)
 import worktree.engine as motor  # noqa: E402
 from worktree import close as cierre; from worktree import lines as lineas; from worktree import engine_integrate as motor_integrar; from worktree import state as nucleo  # noqa: E402
 from integracion import integracion  # noqa: E402
@@ -305,8 +306,12 @@ class MotorReciboAisladoTest(Base):
         self.recibo(A)
         self.linea("VIVA", self.vivo)
         self.tablero("dropped")
-        with patch.object(motor_integrar, "_espera", return_value=False):
-            self.assertFalse(motor_integrar.aplica(self.root, self.entries[A], self.leer(A)))
+        # RUST-70: terminal_ticket reads the row state through the board.status
+        # bridge (relay status --payload-json); patch it by name so this unit
+        # test launches no real process (D-329).
+        with patch.object(estado_tablero, "estado_de", return_value="dropped"):
+            with patch.object(motor_integrar, "_espera", return_value=False):
+                self.assertFalse(motor_integrar.aplica(self.root, self.entries[A], self.leer(A)))
         self.integra.assert_not_called()
 
 

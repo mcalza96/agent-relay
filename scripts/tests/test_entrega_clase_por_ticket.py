@@ -21,6 +21,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from integracion import integracion  # noqa: E402 RUST-70: `alta` decide en `relay status`
+from worktree_fixture import lento  # noqa: E402 RUST-70: `alta` decide en `relay status`
+
+
 CANDADO_GLOBAL = True  # recorre scripts/: el gate incremental lo corre siempre
 SCRIPTS = Path(__file__).resolve().parents[1]
 
@@ -135,6 +139,8 @@ class UnaSolaPrimitivaTest(unittest.TestCase):
         clase_ticket.assert_called_once_with("t.md")
 
 
+@integracion  # RUST-70: `alta` compone la fila en `relay status` (D-329)
+@lento("binario `relay status` real (RUST-70)")
 class AltaCabeceraTest(unittest.TestCase):
     """Criterio 3: el alta es fail-closed con la cabecera de clase."""
 

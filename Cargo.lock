@@ -645,9 +645,11 @@ dependencies = [
 name = "relay-board"
 version = "0.1.0"
 dependencies = [
- "relay-config",
- "relay-core",
- "relay-log",
+ "insta",
+ "nix",
+ "serde_json",
+ "tempfile",
+ "thiserror",
 ]
 
 [[package]]
@@ -656,11 +658,11 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "nix",
  "relay-avisos",
  "relay-board",
  "relay-config",
  "relay-core",
- "relay-dist",
  "relay-engine",
  "relay-gate",
  "relay-git",
