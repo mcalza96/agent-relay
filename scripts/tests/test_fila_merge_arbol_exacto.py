@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import os
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -271,23 +272,24 @@ class FilaMergeArbolExactoTest(unittest.TestCase):
     @lento("el drenador lee y escribe la cola de la gestión en disco")
     def test_el_drenador_reclama_merges_en_paralelo_hasta_el_tope(self):
         gestion = str(self.gestion)
-        base = {"id": "", "tipo": "merge", "sha": "s", "project": str(self.project)}
-        pedidos = [dict(base, id="m1", estado="corriendo", pr=1), dict(base, id="m2", estado="encolado", pr=2),
-                   dict(base, id="e1", tipo="entrega", estado="encolado")]
-        with patch.object(gate_cola, "_leer", return_value=pedidos), patch.object(gate_cola, "_escribir"), \
-                patch.object(gate_cola, "_concurrencia", return_value=2):
-            self.assertEqual(gate_cola._reclamar(gestion)["id"], "m2")  # el 2.º merge ya no espera
-            pedidos = [dict(base, id="m1", estado="corriendo", pr=1), dict(base, id="m2", estado="corriendo", pr=2),
-                       dict(base, id="e1", tipo="entrega", estado="encolado")]
-        with patch.object(gate_cola, "_leer", return_value=pedidos), patch.object(gate_cola, "_escribir"), \
-                patch.object(gate_cola, "_concurrencia", return_value=2):
-            self.assertEqual(gate_cola._reclamar(gestion)["id"], "e1")  # al tope, solo la entrega pasa
-            pedidos = [dict(base, id="m1", estado="corriendo", pr=1), dict(base, id="m2", estado="corriendo", pr=2),
-                       dict(base, id="m3", estado="encolado", pr=3)]
-        with patch.object(gate_cola, "_leer", return_value=pedidos), patch.object(gate_cola, "_escribir"), \
-                patch.object(gate_cola, "_concurrencia", return_value=2):
-            self.assertIsNone(gate_cola._reclamar(gestion))  # al tope sin otra clase, nadie más
+        base = {"id": "", "tipo": "merge", "sha": "s", "proyecto": str(self.project), "seq": 0}
+        cola = os.path.join(gestion, ".sesiones", "gate-cola.jsonl")
+        os.makedirs(os.path.dirname(cola), exist_ok=True)
 
+        def reclama(*pedidos):
+            with open(cola, "w", encoding="utf-8") as f:
+                f.writelines(json.dumps(dict(base, seq=i, **p)) + "\n" for i, p in enumerate(pedidos))
+            with patch.object(gate_cola, "_concurrencia", return_value=2), \
+                    patch.object(gate_cola, "_carga_alta", return_value=False):
+                fila = gate_cola._reclamar(gestion)
+            return fila and fila["id"]
+
+        self.assertEqual(reclama(dict(id="m1", estado="corriendo", pr=1), dict(id="m2", estado="encolado", pr=2),
+                                 dict(id="e1", tipo="entrega", estado="encolado")), "m2")  # el 2.º merge ya no espera
+        self.assertEqual(reclama(dict(id="m1", estado="corriendo", pr=1), dict(id="m2", estado="corriendo", pr=2),
+                                 dict(id="e1", tipo="entrega", estado="encolado")), "e1")  # al tope, solo la entrega pasa
+        self.assertIsNone(reclama(dict(id="m1", estado="corriendo", pr=1), dict(id="m2", estado="corriendo", pr=2),
+                                  dict(id="m3", estado="encolado", pr=3)))  # al tope sin otra clase, nadie más
 
 if __name__ == "__main__":
     unittest.main()

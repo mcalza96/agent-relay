@@ -162,14 +162,13 @@ if _despertar is None:
 
 def _reclamar(gestion: str) -> dict | None:
     """El primer encolado por prioridad pasa a corriendo (atomico)."""
-    with _bloqueo(gestion):
-        pedidos = _leer(gestion)
-        alta = _carga_alta()  # cupos: `relay gate` (carril.*); GATE-ADMISION-CARGA: loaded, one gate, no extra lane, entregas first
-        elegido = frontera.reclamo_carril(pedidos, 1 if alta else _concurrencia(), 0 if alta else frontera.cupo_carril(), (lambda p: (1 - _orden(p)[0],) + _orden(p)[1:]) if alta else _orden)
-        if elegido is None: return None
-        elegido.update(estado="corriendo", drenador=os.getpid())  # RELEVO-DRENADOR
-        _escribir(gestion, pedidos)
-        return dict(elegido)
+    alta = _carga_alta()  # GATE-ADMISION-CARGA: loaded, one gate, no extra lane, entregas first
+    salida = rust_puente.llamar("gate_cola", {"op": "cola.claim", "gestion": gestion, "entregas_primero": alta,
+                                              "concurrencia": 1 if alta else _concurrencia(),
+                                              "carril": 0 if alta else frontera.cupo_carril(),
+                                              "drenador": os.getpid()})  # RELEVO-DRENADOR
+    if "error" in salida: raise ValueError(salida.get("mensaje") or salida)
+    return salida["fila"]
 
 
 def _terminar(gestion: str, pedido_id: str, estado: str,
@@ -447,13 +446,8 @@ def _ejecutar_hijo(gestion: str, pedido_id: str) -> None:
         _escribir(gestion, pedidos)
     _instalar_registrador()
     estado, detalle = _ejecutar(pedido) if pedido else ("error", "pedido ausente")
-    with _bloqueo(gestion):  # el veredicto vive en el pedido (REGISTRO-MINIMO): sin archivo aparte
-        pedidos = _leer(gestion)
-        for p in pedidos:
-            if p.get("id") == pedido_id:
-                p["veredicto"] = {"estado": estado, "detalle": detalle, "ts": time.time()}
-                break
-        _escribir(gestion, pedidos)
+    rust_puente.llamar("gate_cola", {"op": "cola.record_verdict", "gestion": gestion, "id": pedido_id,  # REGISTRO-MINIMO
+                                     "estado": estado, "detalle": detalle or "", "ts": time.time()})
 
 
 # GATE-HIJO-SKILL-AL-DIA (RUST-42): una sola regla para el relevo y el sha del hijo.

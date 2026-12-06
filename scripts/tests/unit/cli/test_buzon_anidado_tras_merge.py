@@ -26,6 +26,8 @@ import wakeup.sessions as pm_sessions  # noqa: E402
 import cli.relay as relay  # noqa: E402
 from worktree import approvals as aprobaciones  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 
 class Base(unittest.TestCase):
@@ -53,6 +55,8 @@ class Base(unittest.TestCase):
             gate_cola._escribir(str(self.G), [fila])
 
 
+@integracion  # GATE-QUEUE-IO-NATIVE: the drainer claims through the real binary
+@lento("the gate queue drainer runs the relay binary")
 class BuzonAnidadoTest(Base):
     def test_1_en_curso_no_fabrica_buzon_anidado(self):
         anidado = self.buzon / "inbox"

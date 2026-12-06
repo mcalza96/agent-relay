@@ -25,6 +25,8 @@ import messaging.mailbox as inbox  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
 import worktree_fixture  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 CANDADO_GLOBAL = True
 PR = 7
@@ -106,6 +108,8 @@ class Base(unittest.TestCase):
         return worker
 
 
+@integracion  # GATE-QUEUE-IO-NATIVE: the drainer claims through the real binary
+@lento("the gate queue drainer runs the relay binary")
 class EncolaTest(Base):
     def test_aprobar_no_lanza_suite_y_deja_pedido_merge_para_el_worker(self):
         # Rojo sin el fix: `aprobar` mergeaba en línea y lanzaba la suite.
@@ -151,6 +155,8 @@ class EncolaTest(Base):
 
 
 
+@integracion  # GATE-QUEUE-IO-NATIVE: the drainer claims through the real binary
+@lento("the gate queue drainer runs the relay binary")
 class FlujoCompletoTest(Base):
     def test_registrar_aprobar_worker_cerrado_y_aviso(self):
         self._receipt(pr=None)  # registrar-pr todavía no puso el PR en el recibo

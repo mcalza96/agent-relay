@@ -33,6 +33,8 @@ import gate.queue as gate_cola  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import launcher.launch as lanzar  # noqa: E402  (precarga: el tripwire no debe confundir import)
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 AHORA = datetime.datetime(2026, 11, 25, 10, 0, tzinfo=datetime.timezone.utc)
 
@@ -192,6 +194,8 @@ class VigiaTest(unittest.TestCase):
         self.assertIn("a", modos)
 
 
+@integracion  # GATE-QUEUE-IO-NATIVE: the drainer claims through the real binary
+@lento("the gate queue drainer runs the relay binary")
 class HiloDrenadorTest(unittest.TestCase):
     def setUp(self):
         # RUST-41 R6: `drenar` sirve el cupo por `relay gate`; estos candados
