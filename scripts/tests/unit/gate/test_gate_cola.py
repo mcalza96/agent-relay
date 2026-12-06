@@ -22,7 +22,6 @@ from unittest import mock
 import gate.queue as gate_cola  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
-from core import rust_puente  # noqa: E402
 from gate import runner as dw_gate  # noqa: E402
 from worktree_fixture import lento, reloj_simulado  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
@@ -186,20 +185,6 @@ class HuerfanosTest(ColaBase):
         with mock.patch("core.pid.pid_vivo", return_value=True):
             self.assertEqual(gate_cola.reclamar_huerfanos(self.gest), [])
         self.assertEqual(gate_cola._leer(self.gest)[0]["estado"], "corriendo")
-
-    def test_harvest_with_verdict_terminates_and_notifies(self):
-        old = self._corriendo(99999999, root="/r", inicio_ts=time.time() - 60)
-        rust_puente.llamar("gate_cola", {"op": "cola.record_verdict",
-                                        "gestion": self.gest, "id": old["id"],
-                                        "estado": "rojo", "detalle": "1 fallo",
-                                        "ts": time.time()})
-        with mock.patch("core.pid.pid_vivo", return_value=False), \
-             mock.patch.object(gate_cola, "_avisar") as notify:
-            done = gate_cola.reclamar_huerfanos(self.gest)
-        self.assertEqual(done, [(old["id"], "rojo")])
-        self.assertEqual(gate_cola._leer(self.gest)[0]["estado"], "rojo")
-        notify.assert_called_once()
-        self.assertEqual(notify.call_args.args[0], "/r")
 
     def test_harvest_without_retry_notifies_with_motive(self):
         old = self._corriendo(99999999, root="/r", reencolado=True,

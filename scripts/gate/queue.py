@@ -19,7 +19,6 @@ import json
 import messaging.routing as ruteo, sweep.skill_sync as skill_al_dia  # R3 (M-2281): acción directa; arista en capas.txt
 from gate.queue_exec import (  # M-6513: ejecución y avisos viven en queue_exec
     _avisar,
-    _argv_drenar,
     _ejecutar,
     _ejecutar_entrega,
     _ejecutar_merge,
