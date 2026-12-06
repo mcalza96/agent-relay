@@ -90,6 +90,7 @@ impl Casa {
             avisos,
             relay_procesos,
             relay_umbral,
+            legacy: None,
         })
     }
 }

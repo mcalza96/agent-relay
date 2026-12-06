@@ -20,6 +20,7 @@ pub mod instalacion;
 pub mod lanzables;
 pub mod launch_check;
 pub mod leftover_lines;
+pub mod legacy_pass;
 pub mod merged_watch;
 pub mod ops;
 pub mod plazos;

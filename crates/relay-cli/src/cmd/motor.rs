@@ -81,6 +81,7 @@ pub fn run(args: &[String]) -> i32 {
             let fuente = fuente_paso(&casa);
             let mut buzon = Buzon;
             let (relay_procesos, relay_umbral) = recursos_paso(&casa);
+            let mut runner = relay_engine::legacy_pass::LiveRunner;
             let reporte = daemon::tick(Tick {
                 casa: &casa,
                 ahora,
@@ -90,6 +91,11 @@ pub fn run(args: &[String]) -> i32 {
                 avisos: &mut buzon,
                 relay_procesos,
                 relay_umbral,
+                legacy: Some(relay_engine::legacy_pass::LegacyPass {
+                    runner: &mut runner,
+                    argv: argv_legado(),
+                    timeout_secs: relay_engine::legacy_pass::LEGACY_TIMEOUT_SECS,
+                }),
             });
             println!(
                 "tick: {} proyectos, {} latidos, {} alarmas",
@@ -100,20 +106,26 @@ pub fn run(args: &[String]) -> i32 {
             0
         }
         Some("instalar") => {
-            if !args.iter().any(|a| a == "--seco") {
-                return instalar(&casa_de(&args[1..]));
-            }
-            let casa = casa_de(&args[1..]);
+            let resto = &args[1..];
+            let casa = casa_de(resto);
             let binario = std::env::current_exe()
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_else(|_| "relay".to_string());
             let path_gate = Sistema.var("PATH").unwrap_or_default();
-            print!(
-                "{}",
-                instalacion::plist(&binario, &casa.to_string_lossy(), &path_gate)
+            let home = PathBuf::from(Sistema.var("HOME").unwrap_or_default());
+            let plan = instalacion::install_plan(
+                &home,
+                &binario,
+                &casa.to_string_lossy(),
+                &path_gate,
+                resto.iter().any(|a| a == "--retirar-fondo"),
             );
-            let _ = instalacion::proyectos_de(&casa);
-            0
+            if resto.iter().any(|a| a == "--seco") {
+                crate::motor_install::print_plan(&plan);
+                let _ = instalacion::proyectos_de(&casa);
+                return 0;
+            }
+            crate::motor_install::execute(&plan)
         }
         Some("run") | None => correr(&casa_de(args), cada_s(args)),
         Some(flag) if flag.starts_with('-') => correr(&casa_de(args), cada_s(args)),
@@ -304,6 +316,7 @@ fn correr(casa: &Path, cada: u64) -> i32 {
             let fuente = fuente_paso(casa);
             let mut buzon = Buzon;
             let (relay_procesos, relay_umbral) = recursos_paso(casa);
+            let mut runner = relay_engine::legacy_pass::LiveRunner;
             let reporte = daemon::tick(Tick {
                 casa,
                 ahora,
@@ -313,6 +326,11 @@ fn correr(casa: &Path, cada: u64) -> i32 {
                 avisos: &mut buzon,
                 relay_procesos,
                 relay_umbral,
+                legacy: Some(relay_engine::legacy_pass::LegacyPass {
+                    runner: &mut runner,
+                    argv: argv_legado(),
+                    timeout_secs: relay_engine::legacy_pass::LEGACY_TIMEOUT_SECS,
+                }),
             });
             println!(
                 "motor: {} proyectos, {} alarmas",
@@ -325,32 +343,10 @@ fn correr(casa: &Path, cada: u64) -> i32 {
     })
 }
 
-/// Real install: writes the single plist. The dev never runs this path
-/// (criterion 3 covers `--seco` only); the PO installs after the merge.
-fn instalar(casa: &Path) -> i32 {
-    let home = Sistema.var("HOME").unwrap_or_default();
-    let destino = Path::new(&home)
-        .join("Library")
-        .join("LaunchAgents")
-        .join("cl.jitdata.relay.motor.plist");
-    let binario = std::env::current_exe()
+/// Child argv of the legacy pass: this same binary runs one pass and exits.
+fn argv_legado() -> Vec<String> {
+    let exe = std::env::current_exe()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| "relay".to_string());
-    let path_gate = Sistema.var("PATH").unwrap_or_default();
-    let contenido = instalacion::plist(&binario, &casa.to_string_lossy(), &path_gate);
-    match std::fs::create_dir_all(destino.parent().unwrap_or(Path::new(".")))
-        .and_then(|_| std::fs::write(&destino, contenido))
-    {
-        Ok(()) => {
-            println!("{}", destino.display());
-            0
-        }
-        Err(e) => {
-            eprintln!(
-                "relay motor instalar: no escribe {} ({e})",
-                destino.display()
-            );
-            1
-        }
-    }
+    vec![exe, "barrido".to_string(), "--pass".to_string()]
 }

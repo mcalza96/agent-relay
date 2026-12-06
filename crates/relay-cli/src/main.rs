@@ -33,6 +33,8 @@ mod log;
 mod mandate;
 #[path = "cmd/motor.rs"]
 mod motor;
+#[path = "cmd/motor_install.rs"]
+mod motor_install;
 #[path = "cmd/notice.rs"]
 mod notice;
 #[path = "cmd/payload.rs"]
@@ -153,7 +155,7 @@ fn cli() -> Command {
     // `tick` runs one pass, `instalar --seco` prints the single plist.
     toplevel = toplevel.subcommand(
         Command::new("motor")
-            .about("deadline daemon (native, RUST-50): [run] tick | instalar --seco")
+            .about("deadline daemon (native, RUST-50): [run] tick | instalar [--retirar-fondo] [--seco]")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(

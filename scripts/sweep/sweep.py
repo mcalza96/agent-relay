@@ -51,7 +51,7 @@ import sweep.watch as vigilar
 import wakeup.wake_loop as wake_nucleo
 from worktree import batch as _lote  # LOTE-CHICOS: una línea en la pasada, sin reloj nuevo
 
-# URGENTE-FONDO: `barrido --fondo` (launchd) y `barrido --kick` (Popen desde check/lanzar) son del
+# URGENTE-FONDO: `barrido --pass` (hijo del motor) y `barrido --kick` (Popen desde check/lanzar) son del
 # sistema, no de una sesión; los devs ya los niega `consumidor.negar_desde_dev`.
 SIN_REGISTRO = True
 
@@ -767,13 +767,8 @@ def _pasada_barrido_fondo(casa: str | None) -> list[str]:
 
 
 def barrer_fondo(casa: str | None = None) -> list[str]:
-    """`RunAtLoad` del job (FONDO-A-EVENTOS parte 6): reconcilia una vez lo que no
-    tiene evento propio —barrido, STATUS, tick, cola del gate— y sale. Sin reloj:
-    lo demás lo dispara su evento y el `inbox check` de cada PM."""
-    # LOG-FONDO-ROTA: al inicio de la pasada; la suite no toca el log real.
-    if not gestion.en_suite():
-        import sweep.log_rotate as log_fondo_rota
-        log_fondo_rota.rotar_log_fondo(casa)
+    """Motor child pass (`relay barrido --pass`): reconciles once what has
+    no event of its own —sweep, STATUS, tick, gate queue— and exits."""
     try:
         salidas = _pasada_barrido_fondo(casa)
     except (Exception, SystemExit) as exc:
@@ -790,19 +785,19 @@ def main(argv: list[str] | None = None) -> int:
     import sweep.machine_sweep as barrido_maquina  # BARRIDO-MAQUINA: una pasada con cuota por proyecto
     reposo_macos.instalar()  # RELOJ-SIN-REPOSO R3: fuente de reposo desde el arranque del barrido
     argv = sys.argv[1:] if argv is None else argv
-    if "--fondo" in argv or (len(argv) == 2 and argv[0] == "--kick"):
+    if len(argv) == 2 and argv[0] == "--kick":
         motivo = consumidor.negar_desde_dev("barrido", os.getcwd())
         if motivo:
             print(motivo)
             return 0
-    if argv == ["--fondo"]:
-        print("\n".join(barrido_maquina.en_celda(barrer_fondo)) or "sin proyectos registrados")
+    if argv == ["--pass"]:
+        print("\n".join(barrer_fondo()) or "sin proyectos registrados")
         return 0
     if len(argv) == 2 and argv[0] == "--kick":
         print("\n".join(kick(argv[1])))
         return 0
     if not argv or any(a.startswith("-") for a in argv):
-        print("uso: barrido.py [--fondo | --kick <buzon> | <repo> ...]", file=sys.stderr)
+        print("uso: barrido.py [--pass | --kick <buzon> | <repo> ...]", file=sys.stderr)
         return 2
     print("\n".join(barrido_maquina.barrer_maquina(argv)) or "sin proyectos con trabajo")
     return 0

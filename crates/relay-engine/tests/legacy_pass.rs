@@ -1,0 +1,407 @@
+//! RUST-53A2: the tick runs the legacy Python pass as an injected child.
+//!
+//! Criteria: ok / error / timeout through the fake runner (one alarm each,
+//! latched), plus the `instalar --seco` snapshot of both plist actions.
+
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use relay_engine::daemon::{tick, Avisar, ReporteTick, Tick};
+use relay_engine::instalacion::{describe, install_plan, plist, LEGACY_LABEL, MOTOR_LABEL};
+use relay_engine::legacy_pass::{
+    ChildOutcome, ChildRunner, LegacyPass, LiveRunner, LEGACY_EVENT, LEGACY_LATCH,
+    LEGACY_TIMEOUT_SECS,
+};
+use std::path::{Path, PathBuf};
+
+/// Scripted child: the tick test fakes the Python pass with this.
+struct FakeRunner {
+    outcome: Result<ChildOutcome, String>,
+    calls: usize,
+}
+
+impl FakeRunner {
+    fn ok() -> Self {
+        Self {
+            outcome: Ok(ChildOutcome {
+                code: 0,
+                output: "repo1: no news".to_string(),
+                timed_out: false,
+            }),
+            calls: 0,
+        }
+    }
+
+    fn fails(code: i32) -> Self {
+        Self {
+            outcome: Ok(ChildOutcome {
+                code,
+                output: format!("boom (exit {code})"),
+                timed_out: false,
+            }),
+            calls: 0,
+        }
+    }
+
+    fn hangs() -> Self {
+        Self {
+            outcome: Ok(ChildOutcome {
+                code: 124,
+                output: "partial".to_string(),
+                timed_out: true,
+            }),
+            calls: 0,
+        }
+    }
+
+    fn broken() -> Self {
+        Self {
+            outcome: Err("no spawn".to_string()),
+            calls: 0,
+        }
+    }
+}
+
+impl ChildRunner for FakeRunner {
+    fn run_pass(&mut self, _argv: &[String], _timeout_secs: u64) -> Result<ChildOutcome, String> {
+        self.calls += 1;
+        match &self.outcome {
+            Ok(done) => Ok(ChildOutcome {
+                code: done.code,
+                output: done.output.clone(),
+                timed_out: done.timed_out,
+            }),
+            Err(text) => Err(text.clone()),
+        }
+    }
+}
+
+/// Recorded alarms: `(event, text)`.
+#[derive(Default)]
+struct Alarms {
+    fired: Vec<(String, String)>,
+}
+
+impl Avisar for Alarms {
+    fn avisar(
+        &mut self,
+        _root: &Path,
+        _po: &str,
+        _ticket: &str,
+        event: Option<&str>,
+        text: &str,
+        _when: &str,
+    ) {
+        self.fired
+            .push((event.unwrap_or("").to_string(), text.to_string()));
+    }
+}
+
+struct Scratch {
+    dir: tempfile::TempDir,
+}
+
+impl Scratch {
+    fn fresh() -> Self {
+        Self {
+            dir: tempfile::tempdir().expect("tempdir"),
+        }
+    }
+
+    fn log(&self) -> PathBuf {
+        self.dir.path().join("motor.log")
+    }
+
+    fn latch(&self) -> PathBuf {
+        self.dir.path().join("motor").join(LEGACY_LATCH)
+    }
+
+    fn step(&self, runner: &mut FakeRunner) -> u32 {
+        let mut alarms = Alarms::default();
+        let fired = relay_engine::legacy_pass::run_step(
+            runner,
+            &[
+                "relay".to_string(),
+                "barrido".to_string(),
+                "--pass".to_string(),
+            ],
+            LEGACY_TIMEOUT_SECS,
+            &self.log(),
+            &self.latch(),
+            &mut |event, text| {
+                alarms.fired.push((event.to_string(), text.to_string()));
+            },
+        );
+        assert_eq!(fired as usize, alarms.fired.len());
+        fired
+    }
+}
+
+#[test]
+fn ok_appends_output_and_stays_silent() {
+    let scratch = Scratch::fresh();
+    let mut runner = FakeRunner::ok();
+    assert_eq!(scratch.step(&mut runner), 0);
+    assert_eq!(runner.calls, 1);
+    let log = std::fs::read_to_string(scratch.log()).expect("motor log");
+    assert!(
+        log.contains("repo1: no news"),
+        "child output lands in the log"
+    );
+    let latch = std::fs::read_to_string(scratch.latch()).expect("latch");
+    assert!(latch.contains("\"warned\":false"), "latch closed: {latch}");
+}
+
+#[test]
+fn failure_warns_once_per_episode() {
+    let scratch = Scratch::fresh();
+    let mut runner = FakeRunner::fails(2);
+    assert_eq!(scratch.step(&mut runner), 1);
+    let latch = std::fs::read_to_string(scratch.latch()).expect("latch");
+    assert!(latch.contains("\"warned\":true"), "latch opens: {latch}");
+    let second = {
+        let mut alarms = Alarms::default();
+        relay_engine::legacy_pass::run_step(
+            &mut runner,
+            &["relay".to_string()],
+            LEGACY_TIMEOUT_SECS,
+            &scratch.log(),
+            &scratch.latch(),
+            &mut |event, text| {
+                alarms.fired.push((event.to_string(), text.to_string()));
+            },
+        );
+        alarms.fired.len()
+    };
+    assert_eq!(second, 0, "same episode warns once");
+}
+
+#[test]
+fn timeout_warns_like_a_failure() {
+    let scratch = Scratch::fresh();
+    let mut runner = FakeRunner::hangs();
+    let mut seen = Vec::new();
+    let fired = relay_engine::legacy_pass::run_step(
+        &mut runner,
+        &["relay".to_string()],
+        7,
+        &scratch.log(),
+        &scratch.latch(),
+        &mut |event, text| seen.push((event.to_string(), text.to_string())),
+    );
+    assert_eq!(fired, 1);
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].0, LEGACY_EVENT);
+    assert!(
+        seen[0].1.contains("timed out after 7s"),
+        "timeout text: {}",
+        seen[0].1
+    );
+}
+
+#[test]
+fn spawn_error_warns_once() {
+    let scratch = Scratch::fresh();
+    let mut runner = FakeRunner::broken();
+    assert_eq!(scratch.step(&mut runner), 1);
+}
+
+#[test]
+fn success_clears_the_open_latch_silently() {
+    let scratch = Scratch::fresh();
+    let mut runner = FakeRunner::fails(1);
+    assert_eq!(scratch.step(&mut runner), 1);
+    let mut runner = FakeRunner::ok();
+    let mut seen = Vec::new();
+    let fired = relay_engine::legacy_pass::run_step(
+        &mut runner,
+        &["relay".to_string()],
+        LEGACY_TIMEOUT_SECS,
+        &scratch.log(),
+        &scratch.latch(),
+        &mut |event, text| seen.push((event.to_string(), text.to_string())),
+    );
+    assert_eq!((fired, seen.len()), (0, 0), "recovery clears silently");
+    let latch = std::fs::read_to_string(scratch.latch()).expect("latch");
+    assert!(latch.contains("\"warned\":false"), "latch closes: {latch}");
+}
+
+#[test]
+fn live_runner_reports_exit_code() {
+    let mut runner = LiveRunner;
+    let done = runner
+        .run_pass(
+            &[
+                "/bin/sh".to_string(),
+                "-c".to_string(),
+                "echo out; exit 3".to_string(),
+            ],
+            30,
+        )
+        .expect("sh runs");
+    assert!((done.code, done.timed_out) == (3, false));
+    assert!(done.output.contains("out"), "output: {}", done.output);
+}
+
+#[test]
+fn live_runner_reports_spawn_failure() {
+    let mut runner = LiveRunner;
+    let err = runner
+        .run_pass(&["/no/such/relay-fake".to_string()], 30)
+        .expect_err("missing binary fails");
+    assert!(err.contains("did not spawn"), "error: {err}");
+}
+
+#[test]
+fn live_runner_rejects_empty_argv() {
+    let mut runner = LiveRunner;
+    let err = runner.run_pass(&[], 30).expect_err("empty argv fails");
+    assert!(err.contains("needs argv"), "error: {err}");
+}
+
+/// Registry with one project, all on disk.
+struct Home {
+    _dir: tempfile::TempDir,
+    casa: PathBuf,
+}
+
+impl Home {
+    fn single() -> Self {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let repo = dir.path().join("repo0");
+        let gestion = dir.path().join("gestion0");
+        std::fs::create_dir_all(&repo).expect("repo");
+        std::fs::create_dir_all(gestion.join("inbox")).expect("inbox");
+        let casa = dir.path().join("casa");
+        std::fs::create_dir_all(&casa).expect("casa");
+        std::fs::write(
+            casa.join("proyectos.toml"),
+            format!(
+                "[[proyecto]]\nrepo = \"{}\"\ngestion = \"{}\"\n",
+                repo.display(),
+                gestion.display(),
+            ),
+        )
+        .expect("registry");
+        Self { _dir: dir, casa }
+    }
+
+    fn tick_with(&self, runner: &mut FakeRunner, alarms: &mut Alarms) -> ReporteTick {
+        let empty: Vec<(f64, f64)> = Vec::new();
+        tick(Tick {
+            casa: &self.casa,
+            ahora: 1000.0,
+            sin_latido_min: relay_engine::daemon::SIN_LATIDO_MIN,
+            drenar: false,
+            fuente: &empty,
+            avisos: alarms,
+            relay_procesos: 0,
+            relay_umbral: relay_engine::daemon::RELAY_PROCESOS_ALARMA,
+            legacy: Some(LegacyPass {
+                runner,
+                argv: vec![
+                    "relay".to_string(),
+                    "barrido".to_string(),
+                    "--pass".to_string(),
+                ],
+                timeout_secs: LEGACY_TIMEOUT_SECS,
+            }),
+        })
+    }
+
+    fn motor_log(&self) -> String {
+        std::fs::read_to_string(self.casa.join("motor.log")).unwrap_or_default()
+    }
+}
+
+#[test]
+fn tick_runs_the_legacy_pass_and_appends_its_output() {
+    let home = Home::single();
+    let mut alarms = Alarms::default();
+    let mut runner = FakeRunner::ok();
+    let report = home.tick_with(&mut runner, &mut alarms);
+    assert_eq!(runner.calls, 1, "one child per tick");
+    assert!(alarms.fired.is_empty());
+    assert!(
+        home.motor_log().contains("repo1: no news"),
+        "log: {}",
+        home.motor_log()
+    );
+    assert_eq!(report.proyectos.len(), 1);
+}
+
+#[test]
+fn tick_turns_a_failed_pass_into_one_po_alarm() {
+    let home = Home::single();
+    let mut alarms = Alarms::default();
+    let mut runner = FakeRunner::fails(2);
+    let report = home.tick_with(&mut runner, &mut alarms);
+    assert_eq!(alarms.fired.len(), 1, "one alarm: {:?}", alarms.fired);
+    assert_eq!(alarms.fired[0].0, LEGACY_EVENT);
+    assert!(
+        alarms.fired[0].1.contains("exit 2"),
+        "text: {}",
+        alarms.fired[0].1
+    );
+    assert_eq!(report.alarmas, 1);
+    // Same episode: the pass still runs, the PO hears nothing new.
+    let report = home.tick_with(&mut runner, &mut alarms);
+    assert_eq!(runner.calls, 2);
+    assert_eq!(alarms.fired.len(), 1, "latched: {:?}", alarms.fired);
+    assert_eq!(report.alarmas, 0);
+}
+
+#[test]
+fn install_plan_covers_both_plist_actions() {
+    let home = Path::new("/Users/po");
+    let plan = install_plan(
+        home,
+        "/opt/relay/bin/relay",
+        "/Users/po/.agent-relay",
+        "/usr/bin:/bin",
+        true,
+    );
+    assert_eq!(plan.len(), 4, "motor in, legacy out");
+    let shown: Vec<String> = plan.iter().map(describe).collect();
+    let motor = home
+        .join("Library")
+        .join("LaunchAgents")
+        .join(format!("{MOTOR_LABEL}.plist"));
+    let legacy = home
+        .join("Library")
+        .join("LaunchAgents")
+        .join(format!("{LEGACY_LABEL}.plist"));
+    assert_eq!(
+        shown,
+        vec![
+            format!("write {}", motor.display()),
+            format!("load -w {}", motor.display()),
+            format!("unload -w {}", legacy.display()),
+            format!("remove {}", legacy.display()),
+        ]
+    );
+    // The written text is the rendered motor plist, same shape as before.
+    let write_text = plan.iter().find_map(|action| match action {
+        relay_engine::instalacion::InstallAction::WriteMotor { text, .. } => Some(text.clone()),
+        _ => None,
+    });
+    assert_eq!(
+        write_text.as_ref().expect("write step"),
+        &plist(
+            "/opt/relay/bin/relay",
+            "/Users/po/.agent-relay",
+            "/usr/bin:/bin"
+        )
+    );
+    assert!(write_text.unwrap().contains(MOTOR_LABEL));
+}
+
+#[test]
+fn install_plan_without_retire_keeps_the_legacy_job() {
+    let plan = install_plan(Path::new("/Users/po"), "relay", "casa", "PATH", false);
+    assert_eq!(plan.len(), 2, "motor only");
+    let shown: Vec<String> = plan.iter().map(describe).collect();
+    assert!(
+        shown.iter().all(|line| !line.contains(LEGACY_LABEL)),
+        "{shown:?}"
+    );
+}
