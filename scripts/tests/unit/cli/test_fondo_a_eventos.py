@@ -32,7 +32,7 @@ Parte 5, el dev lo vigila su drenador (REAP-FUERA 1-2, decisiones (a)-(c)):
 
 Parte 6, el fondo reconcilia una vez y sale (decisión (d)):
 17. El plist del job tiene `RunAtLoad` y ningún `StartInterval`.
-18. `barrer_fondo`: una fase 1 y un drenado, en orden y sin hilo; el fallo de
+18. `barrer_fondo`: despierta el drenador y luego una fase 1, sin hilo; el fallo de
     uno no tumba al otro.
 19. `barrer` es exclusivo por buzón (flock): con el candado tomado no barre;
     el tick por evento y el reap no consultan a ningún líder.
@@ -56,6 +56,7 @@ import cli.dev_worktree as dev_worktree  # noqa: E402
 import launcher.dev_drainer as drenador_dev  # noqa: E402
 import harness as puerto  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
+from gate import drain  # noqa: E402
 import core.config as gestion  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import launcher.launch as lanzar  # noqa: E402
@@ -390,23 +391,27 @@ class FondoUnaVezTest(Base):
     def _fondo(self, barrer=None, drenar=None):
         orden = []
         with mock.patch.dict(os.environ, {"AGENT_RELAY_DIR": self.root}), \
+             mock.patch.object(barrido.proyectos, "gestiones", return_value=["/g"]), \
              mock.patch.object(barrido, "_pasada_barrido_fondo",
                                side_effect=barrer or (lambda casa: orden.append("fase 1") or ["ok"])), \
-             mock.patch.object(gate_cola, "drenar",
-                               side_effect=drenar or (lambda g: orden.append("gate") or ["G-1"])):
+             mock.patch.object(drain, "despertar",
+                               side_effect=drenar or (lambda g: orden.append("gate"))), \
+             mock.patch.object(gate_cola, "drenar", side_effect=AssertionError("in-process drain")):
             return orden, barrido.barrer_fondo()
 
     def test_una_fase_1_y_un_drenado_en_orden(self):
+        # GATE-DRAIN-FIRST: the detached drainer is woken before the sweep,
+        # which alone outlives the motor's 600 s cap.
         orden, salidas = self._fondo()
-        self.assertEqual(orden, ["fase 1", "gate"])
-        self.assertEqual(salidas, ["ok", "gate: 1 drenados"])
+        self.assertEqual(orden, ["gate", "fase 1"])
+        self.assertEqual(salidas, ["gate: drenador despertado en 1", "ok"])
 
     def test_un_fallo_no_tumba_al_otro(self):
         _, salidas = self._fondo(barrer=RuntimeError("barrido roto"))
-        self.assertEqual(salidas[0], "fase 1: error (barrido roto)")
-        self.assertTrue(salidas[-1].startswith("gate: "))
+        self.assertEqual(salidas[-1], "fase 1: error (barrido roto)")
+        self.assertTrue(salidas[0].startswith("gate: "))
         _, salidas = self._fondo(drenar=RuntimeError("gate roto"))
-        self.assertEqual(salidas, ["ok", "gate: error (gate roto)"])
+        self.assertEqual(salidas, ["gate: error (gate roto)", "ok"])
 
     def test_barrer_es_exclusivo_por_buzon(self):
         repo = os.path.join(self.root, "app")

@@ -17,7 +17,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 import repo_base  # noqa: E402
 import sweep.sweep as barrido  # noqa: E402
 import board.auto_close as cierre_auto  # noqa: E402
-import gate.queue as gate_cola  # noqa: E402
+from gate import drain  # noqa: E402
 import core.config as gestion  # noqa: E402
 import core.projects as proyectos  # noqa: E402
 import board.status as status  # noqa: E402
@@ -240,7 +240,7 @@ class StatusSincronizadoTest(unittest.TestCase):
 
         self.addCleanup(restaurar)
         with (mock.patch.object(barrido, "barrer", return_value=[]),
-              mock.patch.object(gate_cola, "drenar", return_value=[]),
+              mock.patch.object(drain, "despertar"),
               mock.patch.object(status, "sincronizar",
                                 side_effect=RuntimeError("sync rota"))):
             salidas = barrido.barrer_fondo(casa=casa)
