@@ -24,8 +24,6 @@ from gate.queue_exec import (  # M-6513: ejecución y avisos viven en queue_exec
     _ejecutar_merge,
     continuar_merge,
     ejecutar_merge,
-    es_fondo,
-    rechazar,
 )
 _despertar = None  # se fija tras definir `despertar` (candado: tests vecinos)
 from gate import boundary as frontera
@@ -535,10 +533,8 @@ def _vigia(gestion, intervalo, parar, muestrear=None):  # RUST-67: absorbió cor
             print(f"[vigía] muestreo falló: {exc}", file=sys.stderr)
 
 
-def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
+def drenar(gestiones: list[str]) -> list:
     """Drena en continuo: un hijo por pedido, sin barrera entre pedidos."""
-    if not rechazar(fondo):
-        return []
     for g in gestiones: reclamar_huerfanos(g)  # FONDO-COSECHA: the fondo harvests even when the drainer cannot start
     import core.consumer as consumidor
     import core.thresholds as umbrales
@@ -599,8 +595,8 @@ def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
         return hechos if corrido is None else corrido
 
 
-def avanzar(gestion: str, *, fondo: bool = True) -> list:
-    return drenar([gestion], fondo=fondo)
+def avanzar(gestion: str) -> list:
+    return drenar([gestion])
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -613,14 +609,10 @@ def main(argv: list[str] | None = None) -> int:
         for pid, estado in drenar(proyectos.gestiones()):
             print(f"{pid} {estado}")
         return 0
-    if len(argv) != 2 or argv[0] != "avanzar":
-        print("uso: relay gate_cola estado <gestion> [clave…] | avanzar <gestion> | ejecutar <gestion> <id>", file=sys.stderr)
-        return 2
-    if not rechazar(es_fondo()):
-        return 2
-    for pid, estado in avanzar(argv[1]):
-        print(f"{pid} {estado}")
-    return 0
+    # RETIRE-FONDO: `avanzar` from a shell is gone; the queue drains on encolar
+    # and in the motor pass.
+    print("uso: relay gate_cola estado <gestion> [clave…] | drenar | ejecutar <gestion> <id>", file=sys.stderr)
+    return 2
 
 
 if __name__ == "__main__":

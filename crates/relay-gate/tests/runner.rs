@@ -458,8 +458,8 @@ fn cubre_hijo_sesion_propia_no_cuelga() {
 }
 
 // R2: a fully reparented orphan (double fork) holding stdout does not hang
-// the gate: the reader join is bounded and the partial output dropped,
-// like the second `communicate(timeout=5)` before it.
+// the gate: the reader join is bounded, like the second
+// `communicate(timeout=5)` before it (this orphan prints nothing).
 #[test]
 fn cubre_huerfano_reparentado_descarta_salida() {
     let base = tempdir();
@@ -525,4 +525,34 @@ fn candados_multibyte_no_panic() {
         hallados[0].linea,
         "expect(page.getByText('OT 81 · Motor listo para cotizar')).toBeVisible()"
     );
+}
+
+// GATE-HANG-TRACE: what a run printed before the timeout survives the kill,
+// even when an orphan keeps stdout open: the hung test is named in the log.
+#[test]
+fn tope_conserva_la_salida_parcial_con_huerfano() {
+    let base = tempdir();
+    let tmp = base.path().join("tmp");
+    std::fs::create_dir(&tmp).expect("tmp");
+    let corrida = runner::correr(
+        &[
+            "sh".to_string(),
+            "-c".to_string(),
+            "echo antes-del-cuelgue; echo traza >&2; python3 -c 'import os,time; c=os.fork(); (os.setsid(), os.fork() or time.sleep(25), os._exit(0)) if c==0 else None' & sleep 25".to_string(),
+        ],
+        &PathBuf::from(base.path()),
+        &BTreeMap::new(),
+        &[],
+        &BTreeMap::new(),
+        &tmp,
+        Some(1.0),
+    )
+    .expect("correr");
+    assert!(corrida.expiro);
+    assert!(
+        corrida.salida.contains("antes-del-cuelgue"),
+        "{}",
+        corrida.salida
+    );
+    assert!(corrida.salida.contains("traza"), "{}", corrida.salida);
 }

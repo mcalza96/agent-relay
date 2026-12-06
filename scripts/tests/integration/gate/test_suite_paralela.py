@@ -192,6 +192,39 @@ class SuiteParalelaEnGateTest(unittest.TestCase):
              "--workers", str(workers), "--", *pedidos],
             cwd=str(RAIZ), capture_output=True, text=True, timeout=180, env=entorno)
 
+    @lento("un intérprete real con un test colgado hasta el tope por test")
+    def test_test_colgado_se_nombra_y_no_agota_el_tope_del_gate(self):
+        # GATE-HANG-TRACE: a hung test ends its worker at TOPE_TEST_S with its
+        # stack in the output; before, the gate burned 900 s with no trace.
+        with tempfile.TemporaryDirectory(prefix="suite-colgada-") as temporal:
+            tests = Path(temporal) / "tests"
+            tests.mkdir()
+            (tests / "__init__.py").write_text("", encoding="utf-8")
+            (tests / "test_mod_cuelga.py").write_text(
+                "import threading\nimport unittest\n\n"
+                "class CasoCuelga(unittest.TestCase):\n"
+                "    def test_rapido(self):\n"
+                "        self.assertTrue(True)\n"
+                "    def test_cuelga(self):\n"
+                "        threading.Event().wait()\n",
+                encoding="utf-8")
+            (tests / "test_mod_sano.py").write_text(
+                "import unittest\n\n"
+                "class CasoSano(unittest.TestCase):\n"
+                "    def test_ok(self):\n"
+                "        self.assertTrue(True)\n",
+                encoding="utf-8")
+            junit = Path(temporal) / "junit.xml"
+            corrida = subprocess.run(
+                [sys.executable, str(ADAPTER), "correr", "--junit", str(junit),
+                 "--workers", "2", "--", "discover", "-s", str(tests)],
+                cwd=str(RAIZ), capture_output=True, text=True, timeout=120,
+                env=dict(os.environ, RELAY_TOPE_TEST_S="3"))
+            salida = corrida.stdout + corrida.stderr
+            self.assertNotEqual(corrida.returncode, 0, salida)
+            self.assertIn("test_cuelga", salida)
+            self.assertIn("test_mod_cuelga.py", salida)
+
     @lento("dos corridas con intérpretes reales sobre un árbol de muestra con fallo plantado")
     def test_mismo_conteo_y_fallos_con_1_y_3_workers(self):
         with tempfile.TemporaryDirectory(prefix="suite-paralela-") as temporal:

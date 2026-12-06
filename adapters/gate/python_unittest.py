@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import faulthandler
 import os
 import re
 import subprocess
@@ -42,6 +43,9 @@ import tomllib
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+
+# GATE-HANG-TRACE: one test never takes this long (slowest real one: 38 s).
+TOPE_TEST_S = float(os.environ.get("RELAY_TOPE_TEST_S") or 180)
 
 def _clase_resultado():
     """TextTestResult que acumula casos para JUnit. Perezoso: importar el adapter
@@ -59,7 +63,15 @@ def _clase_resultado():
 
         def _comenzar(self, test):
             super().startTest(test)
+            # GATE-HANG-TRACE: a test past TOPE_TEST_S dumps every thread's
+            # stack to the real stderr (the worker log) and ends the interpreter:
+            # the trace names the hung test instead of burning the gate timeout.
+            faulthandler.dump_traceback_later(TOPE_TEST_S, exit=True, file=sys.__stderr__)
             self._inicio[test] = time.monotonic()
+
+        def stopTest(self, test):
+            faulthandler.cancel_dump_traceback_later()
+            super().stopTest(test)
 
         def _caso(self, test, estado=None, mensaje=None, texto=None):
             nombre = test.id().rsplit(".", 1)[-1]

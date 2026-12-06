@@ -92,9 +92,6 @@ def _gate_cola(carga: dict) -> dict:
         if not completa:
             return {"turno": None}
         return {"turno": "heredado" if carga.get("marca") else "manual"}
-    if op == "drenar.is_fondo":
-        resto = list(carga.get("resto") or [])
-        return {"fondo": _es_fondo([carga.get("argv0")] + resto)}
     if op == "cola.verdict_of":
         return _veredicto_de(carga.get("fila") or {}, carga.get("inicio_ts") or 0.0)
     if op == "drenar.child_head":
@@ -146,18 +143,6 @@ def _suite_completa(argv, comando, inventario) -> bool:
     n = (sum(fnmatch.fnmatch(x, a[a.index("-p") + 1]) for x in m) if p
          else sum(x.endswith(".py") or "::" in x or "." in x and "/" not in x for x in a))
     return n * 2 >= len(m) if p else (not n or n * 2 >= len(m))
-
-
-def _es_fondo(argv) -> bool:
-    """True only for the background job argv; never reads harness variables."""
-    argv = list(argv)
-    if not argv or "--fondo" not in argv[1:]:
-        return False
-    import os
-    if os.path.basename(argv[0] or "") == "barrido.py":
-        return True
-    return (os.path.basename(argv[0] or "") == "relay.py"
-            and len(argv) > 1 and argv[1] == "barrido")
 
 
 def _veredicto_de(fila: dict, inicio_ts: float) -> dict:

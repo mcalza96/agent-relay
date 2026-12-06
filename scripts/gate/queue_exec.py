@@ -1,8 +1,8 @@
 """Ejecución de pedidos reclamados, avisos y mecánica del fondo (RUST-42, M-6513).
 
 Movido tal cual desde `gate/queue.py`: `ejecutar` y `_avisar` viven aquí
-(llaman a `close.*`, que sigue en Python hasta F6), más la mecánica
-DRENAR-SOLO-FONDO (`es_fondo`, `rechazar`, `_argv_drenar`). `queue.py` los
+(llaman a `close.*`, que sigue en Python hasta F6), más el argv del
+drenador (`_argv_drenar`). `queue.py` los
 re-exporta, así que `gate_cola._ejecutar` sigue resolviendo.
 """
 from __future__ import annotations
@@ -11,7 +11,6 @@ import os
 import sys
 
 from core.records import GATE_VIVOS as VIVOS  # CORTE-CAPAS-BOARD: capa 0
-from core import rust_puente
 from gate import gate_status as gate_estado
 from messaging.store import proyectar_recibo
 from worktree import state as nucleo
@@ -19,38 +18,6 @@ from worktree import approvals as _aprobaciones
 from messaging import routing as ruteo
 
 linea_estado = gate_estado.linea_estado  # GATE-ESTADO-UNA-LINEA: el formateador vive en dw.gate_estado
-
-
-# DRENAR-SOLO-FONDO (RUST-42): decidió el binario (`drenar.is_fondo`); la
-# mecánica (asegurar el drenador) se queda aquí, con el llamador. Vive en
-# este módulo (y no en `queue.py`): el contrato del núcleo
-# (`test_cero_menciones_en_el_nucleo`) prohíbe literales de lenguaje en
-# `gate/queue.py`, y `queue.py` los re-exporta igual que `ejecutar`/`_avisar`.
-FONDO_ARGV = "--fondo"
-FONDO_SCRIPT = "barrido.py"
-FONDO_RELAY = "relay.py"          # ESTRUCTURA-ENTRADAS-RELAY: entrada fija
-FONDO_COMANDO = "barrido"         # el nombre de comando no se traduce
-MENSAJE_SOLO_FONDO = (
-    "[drenar] la cola la drena solo el fondo: el job de launchd "
-    "`relay.py barrido --fondo`. Un dev se encola y listo; no corre avanzar ni "
-    "drenar desde su sesión (sus gates hijos mueren al cerrarla).")
-
-
-def es_fondo(argv=None) -> bool:
-    """True solo para el argv del job de fondo; nunca mira variables de harness."""
-    argv = list(sys.argv if argv is None else argv)
-    if not argv:
-        return False
-    return bool(rust_puente.llamar("gate_cola", {"op": "drenar.is_fondo", "argv0": argv[0],
-                                                 "resto": argv[1:]})["fondo"])
-
-
-def rechazar(fondo: bool) -> bool:
-    """Guard del núcleo: False (con mensaje) si el llamador no es el fondo."""
-    if fondo:
-        return True
-    print(MENSAJE_SOLO_FONDO, file=sys.stderr)
-    return False
 
 
 # `encolar` lanza el drenador ya (G-786 esperó 1218 s con 0 gates corriendo).

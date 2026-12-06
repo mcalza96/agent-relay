@@ -6,6 +6,7 @@ solo recibe el N y lanza los intérpretes de trabajo.
 from __future__ import annotations
 
 import argparse
+import faulthandler
 import importlib
 import importlib.util
 import io
@@ -16,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -28,6 +30,8 @@ VENTANA_DURACIONES = 5
 # «sin resultados» (G-2557/2559/2560). El cuelgue real lo corta el tope del gate
 # (`gate_tope_s`, 900 s); este queda justo debajo para nombrar al worker.
 TOPE_WORKER_S = 840
+# GATE-HANG-TRACE: one test never takes this long (slowest real one: 38 s).
+TOPE_TEST_S = float(os.environ.get("RELAY_TOPE_TEST_S") or 180)
 DURACIONES_NOMBRE = "duraciones-tests.jsonl"
 UMBRAL_DIVIDIR_S = 4.0  # 3b: una unidad pesada se ofrece por clase
 _MARCA_PARALELO = "dw-paralelo-activo"
@@ -250,7 +254,15 @@ def _clase_resultado():
 
         def _comenzar(self, test):
             super().startTest(test)
+            # GATE-HANG-TRACE: a test past TOPE_TEST_S dumps every thread's
+            # stack to the real stderr (the worker log) and ends the interpreter:
+            # the trace names the hung test instead of burning the gate timeout.
+            faulthandler.dump_traceback_later(TOPE_TEST_S, exit=True, file=sys.__stderr__)
             self._inicio[test] = time.monotonic()
+
+        def stopTest(self, test):
+            faulthandler.cancel_dump_traceback_later()
+            super().stopTest(test)
 
         def _caso(self, test, estado=None, mensaje=None, texto=None):
             nombre = test.id().rsplit(".", 1)[-1]
@@ -568,9 +580,12 @@ def correr(resto: list, junit: str, n: int) -> int:
                          str(Path(directorio).resolve()), nucleo_dir, str(entrada), str(salida), str(indice)],
                         cwd=os.getcwd(), env=entorno, stdout=volcado, stderr=subprocess.STDOUT)
                 trabajos.append((indice, proc, salida, registro))
+            # GATE-HANG-TRACE: one deadline for all workers from launch; waiting
+            # TOPE_WORKER_S per worker in turn outlived the gate's own timeout.
+            plazo = time.monotonic() + TOPE_WORKER_S
             for indice, proc, salida, registro in trabajos:
                 try:
-                    codigo = proc.wait(timeout=TOPE_WORKER_S)
+                    codigo = proc.wait(timeout=max(1.0, plazo - time.monotonic()))
                 except subprocess.TimeoutExpired:
                     proc.kill()
                     proc.wait()
