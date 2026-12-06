@@ -15,6 +15,7 @@ pub mod daemon;
 pub mod delivery_check;
 pub mod instalacion;
 pub mod lanzables;
+pub mod launch_check;
 pub mod leftover_lines;
 pub mod merged_watch;
 pub mod ops;

@@ -137,8 +137,7 @@ class Base(unittest.TestCase):
                 patch.object(entrega, "_binding", side_effect=lambda root, project: project),
                 patch.object(entrega, "_main_fresco", return_value=BASE),
                 patch.object(entrega, "_validar_base_consumidor", return_value=None),
-                patch.object(entrega, "_exigir_predecesores_cerrados", return_value=None),
-                patch.object(entrega, "_exigir_fila_lanzable", return_value=None),
+                patch.object(entrega, "_exigir_lanzable", return_value=None),
                 patch.object(entrega, "_estado", return_value=None),
                 patch.object(installation, "instalar", return_value=[]),
                 patch.object(installation, "modo_auto_hospedado", return_value=False))

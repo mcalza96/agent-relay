@@ -36,7 +36,12 @@ sys.path.insert(0, str(_paths.SCRIPTS))
 import board.auto_close as _parseo  # noqa: E402 (parser puro, sin IO ni glob)
 import board.pr_close as cierre_pr, board.closes_trailer as cierra_trailer  # noqa: E401,E402
 import core.config as gmod  # noqa: E402
-from worktree.delivery import _EXCEPCION_RE, retirar_no_finales  # noqa: E402 (regex único y retiro inyectado)
+from worktree.delivery import retirar_no_finales  # noqa: E402 (retiro inyectado)
+
+# LANZAR-DEPENDENCIAS (dueño 2026-11-21): la excepción citada en la fila:
+# `[decisión-dueño] M-NNN` o `decisiones/<archivo>.md` (el lanzador la lee en Rust).
+_EXCEPCION_RE = re.compile(r"\[decisi[oó]n-due[ñn]o\]\s*M-\d+|decisiones/[\w./-]+\.md",
+                           re.IGNORECASE)
 from core.records import FINAL, SIN_ENTREGA, vivo as _vivo  # noqa: E402 CORTE-CAPAS-BOARD: capa 0
 from core.records import deriva_returned  # noqa: E402 CORTE-CAPAS-BOARD: derivación pura en capa 0
 from messaging.store import now as _ahora  # noqa: E402 Updated: la misma hora (FMT) que los mensajes

@@ -5,7 +5,6 @@ from pathlib import Path
 from worktree import branch_guard
 import json
 import os
-import re
 import sys
 from gate import runner as _gate
 from worktree import evidence as _evidencia
@@ -58,22 +57,6 @@ def _validar_base_auto_hospedada(project: str, base: str, main: str) -> None:
             raise ValueError(f"la skill está desfasada de origin/main: {relativa}")
 
 
-# EJEC-LF (dueño M-396, PO M-154): ningún dev sin fila en STATUS. Todo lanzamiento
-# pasa por prepare: se exige UNA fila del ticket y un estado derivado lanzable.
-# `deferred`/`dropped` son decisiones a mano; `closed` se deriva de main. Un
-# reintento explícito (--retry) salta el estado pero no la fila única.
-NO_LANZABLE = ("deferred", "dropped", "closed")
-
-# LANZAR-DEPENDENCIAS (dueño 2026-11-21): la excepción se cita en la propia
-# fila del tablero: `[decisión-dueño] M-NNN` o `decisiones/<archivo>.md`.
-_EXCEPCION_RE = re.compile(r"\[decisi[oó]n-due[ñn]o\]\s*M-\d+|decisiones/[\w./-]+\.md",
-                           re.IGNORECASE)
-
-# R2: la prosa histórica de «depende» cita mensajes y decisiones (M-3002, D-24)
-# con forma de ticket. Son referencias, no predecesores: nunca estarán closed.
-_REFERENCIA_RE = re.compile(r"(?:M|D)-\d+", re.IGNORECASE)
-
-
 def _ticket_de_entry(entry: dict) -> str | None:
     """Ticket del pedido: el campo explícito o el prefijo del id (como en STATUS)."""
     ticket = entry.get("ticket")
@@ -83,61 +66,14 @@ def _ticket_de_entry(entry: dict) -> str | None:
     return status.ticket_de_pedido(entry.get("id", ""))
 
 
-def _exigir_predecesores_cerrados(gestion: str, entry: dict) -> None:
-    """Predecesor abierto en STATUS = no tener todas sus filas en closed.
-
-    Reusa `_filas_status`/`_deps_fila` de inbox y los `cerrados` de lanzables. Ignora referencias
-    (`M-NNN`, `D-NN`); token sin fila es fail-closed. Una excepción citada lo admite igual.
-    """
-    import messaging.mailbox as inbox
-    ticket = _ticket_de_entry(entry)
-    if not ticket:
-        return
-    filas = inbox._filas_status(gestion)
-    propias = [celdas for _epic, t, celdas in filas if t == ticket]
-    if not propias:
-        return  # la fila única la exige _exigir_fila_lanzable, no esto
-    if any(_EXCEPCION_RE.search(" ".join(celdas)) for celdas in propias):
-        return
-    from board.launchable import _lanzables_y_oportunidades_datos
-    por_ticket, cerrados = _lanzables_y_oportunidades_datos(filas, entry=entry, gestion=gestion)
-    # Las referencias no son dependencias; lo que queda debe ser un ticket real.
-    deps = sorted({d for celdas in propias
-                   for d in inbox._deps_fila(celdas, ticket)
-                   if not _REFERENCIA_RE.fullmatch(d)})
-    inexistentes = [d for d in deps if d not in por_ticket and d not in cerrados]  # archivada = existe y cerrada
-    if inexistentes:
-        raise ValueError(f"dependencia inexistente {inexistentes[0]}: corrige la fila")
-    abiertos = [d for d in deps if d not in cerrados]
-    if abiertos:
-        raise ValueError(
-            f"{ticket} no se lanza: predecesor abierto {', '.join(abiertos)}; "
-            "cita [decisión-dueño] M-NNN o decisiones/<archivo>.md en la fila, "
-            "o espera a que cierre")
-
-
-def _exigir_fila_lanzable(gestion: str, entry: dict) -> None:
-    """Exige UNA fila en epic-*/STATUS.md; el estado lo deriva `status.estado_derivado`.
-
-    Con --retry se salta el estado, nunca la exigencia de fila única.
-    """
-    import board.status as status
-    ticket = _ticket_de_entry(entry)
-    if not ticket:
-        return
-    if not status.hay_status(gestion):
-        return  # sin STATUS no hay fuente que exigir (fixtures sin gestión real)
-    filas = status._filas(gestion, ticket)
-    if not filas:
-        raise ValueError(f"agrega la fila de {ticket} en epic-*/STATUS.md antes de lanzar")
-    if len(filas) != 1:
-        raise ValueError(f"{ticket} tiene {len(filas)} filas en epic-*/STATUS.md; lanzar exige una sola")
-    if entry.get("retry"):
-        return
-    estado = status.estado_derivado(ticket, gestion)
-    if estado in NO_LANZABLE:
-        raise ValueError(f"la fila de {ticket} está en «{estado}»; no es lanzable"
-                         " (deferred/dropped son a mano, closed se deriva de main)")
+def _exigir_lanzable(gestion: str, entry: dict) -> None:
+    """Fila única lanzable y predecesores cerrados (RUST-60: `request.check_launch`)."""
+    from core import rust_puente
+    answer = rust_puente.llamar("motor", {
+        "op": "request.check_launch", "gestion": gestion, "id": entry.get("id", ""),
+        "ticket": entry.get("ticket"), "linea": entry.get("linea"), "retry": bool(entry.get("retry"))})
+    if answer.get("error"):
+        raise ValueError(answer["error"])
 
 
 def _exigir_linea_al_dia(root: str, entry: dict, project: str, main: str) -> None:
@@ -180,8 +116,7 @@ def prepare(root: str, entry: dict) -> dict:
         return current
     gestion = str(Path(root).resolve().parent)
     # Antes de mover la fila a in progress: un predecesor abierto no crea worktree.
-    _exigir_predecesores_cerrados(gestion, entry)
-    _exigir_fila_lanzable(gestion, entry)
+    _exigir_lanzable(gestion, entry)
     if Path(directory).exists():
         raise ValueError("el directorio del pedido ya existe sin metadata válida")
     if rama_pr:

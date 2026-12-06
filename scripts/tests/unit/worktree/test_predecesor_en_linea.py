@@ -81,7 +81,7 @@ class PredecesorEnLineaTest(unittest.TestCase):
         self.linea("x")
         self.recibo("PRED", "x", integrada=True)
         self.assertIsNone(
-            dw_entrega._exigir_predecesores_cerrados(self.gestion, self.entry("SUC", "x")))
+            dw_entrega._exigir_lanzable(self.gestion, self.entry("SUC", "x")))
 
     def test_2_otra_linea_sigue_rechazando(self):
         self.cadena()
@@ -89,21 +89,21 @@ class PredecesorEnLineaTest(unittest.TestCase):
         self.linea("y")
         self.recibo("PRED", "x", integrada=True)
         with self.assertRaisesRegex(ValueError, "predecesor abierto PRED"):
-            dw_entrega._exigir_predecesores_cerrados(self.gestion, self.entry("SUC", "y"))
+            dw_entrega._exigir_lanzable(self.gestion, self.entry("SUC", "y"))
 
     def test_3_delivered_sin_linea_integrada_sigue_rechazando(self):
         self.cadena()
         self.linea("x")
         self.recibo("PRED", "x", integrada=False)
         with self.assertRaisesRegex(ValueError, "predecesor abierto PRED"):
-            dw_entrega._exigir_predecesores_cerrados(self.gestion, self.entry("SUC", "x"))
+            dw_entrega._exigir_lanzable(self.gestion, self.entry("SUC", "x"))
 
     def test_4_sin_linea_sigue_rechazando(self):
         self.cadena()
         self.linea("x")
         self.recibo("PRED", "x", integrada=True)
         with self.assertRaisesRegex(ValueError, "predecesor abierto PRED"):
-            dw_entrega._exigir_predecesores_cerrados(self.gestion, self.entry("SUC"))
+            dw_entrega._exigir_lanzable(self.gestion, self.entry("SUC"))
 
     def test_5_linea_cerrada_sigue_rechazando(self):
         self.cadena()
@@ -123,7 +123,7 @@ class PredecesorEnLineaTest(unittest.TestCase):
                        "branch": "pm/x", "base": "b" * 40}, f)
         self.recibo("PRED", "x", integrada=True)
         with self.assertRaisesRegex(ValueError, "predecesor abierto PRED"):
-            dw_entrega._exigir_predecesores_cerrados(self.gestion, self.entry("SUC", "x"))
+            dw_entrega._exigir_lanzable(self.gestion, self.entry("SUC", "x"))
 
     # --- candados actuales de `_exigir_predecesores_cerrados` siguen verdes ---
 
@@ -131,12 +131,12 @@ class PredecesorEnLineaTest(unittest.TestCase):
         self.tablero([self.fila("PRED", estado="in progress 2026-11-25"),
                       self.fila("SUC", "depende: PRED [decisión-dueño] M-999 autoriza")])
         self.assertIsNone(
-            dw_entrega._exigir_predecesores_cerrados(self.gestion, self.entry("SUC", "x")))
+            dw_entrega._exigir_lanzable(self.gestion, self.entry("SUC", "x")))
 
     def test_7_dependencia_inexistente_sigue_rechazando(self):
         self.tablero([self.fila("SUC", "depende: INEXISTENTE")])
         with self.assertRaisesRegex(ValueError, "dependencia inexistente INEXISTENTE"):
-            dw_entrega._exigir_predecesores_cerrados(self.gestion, self.entry("SUC", "x"))
+            dw_entrega._exigir_lanzable(self.gestion, self.entry("SUC", "x"))
 
     # --- el aviso usa el mismo conjunto `cerrados`, solo en la línea abierta ---
 

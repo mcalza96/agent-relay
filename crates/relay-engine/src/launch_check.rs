@@ -1,0 +1,176 @@
+//! RUST-60: the launch checks of `dev_worktree` `prepare`, ported from
+//! `worktree/delivery.py` (`_exigir_fila_lanzable`,
+//! `_exigir_predecesores_cerrados`). Messages keep the Python wording: PMs
+//! read them in the launch notice.
+
+#![forbid(unsafe_code)]
+
+use crate::lanzables::deps_crudos;
+use crate::proyeccion::{estado_escrito, filas_status};
+use crate::puente_plan::plan_oportunidades;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+/// Written states a launch refuses (`deferred`/`dropped` by hand, `closed` synced from main).
+const NOT_LAUNCHABLE: [&str; 3] = ["deferred", "dropped", "closed"];
+
+/// An owner exception cited in the row: `[decisión-dueño] M-NNN` or `decisiones/<file>.md`.
+#[must_use]
+pub fn cites_exception(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let decision = ["[decisión-dueño]", "[decision-dueño]", "[decisión-dueno]", "[decision-dueno]"];
+    for marca in decision {
+        let mut desde = 0;
+        while let Some(i) = lower[desde..].find(marca) {
+            let resto = lower[desde + i + marca.len()..].trim_start();
+            if resto.starts_with("m-") && resto[2..].starts_with(|c: char| c.is_ascii_digit()) {
+                return true;
+            }
+            desde += i + marca.len();
+        }
+    }
+    lower.match_indices("decisiones/").any(|(i, _)| {
+        let resto = &lower[i + "decisiones/".len()..];
+        let nombre: String = resto
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || "_./-".contains(*c))
+            .collect();
+        nombre.len() > 3 && nombre.ends_with(".md")
+    })
+}
+
+/// A message or decision reference (`M-3002`, `D-24`): never a predecessor.
+fn is_reference(dep: &str) -> bool {
+    let mut partes = dep.splitn(2, '-');
+    let (Some(p), Some(n)) = (partes.next(), partes.next()) else {
+        return false;
+    };
+    (p.eq_ignore_ascii_case("m") || p.eq_ignore_ascii_case("d"))
+        && !n.is_empty()
+        && n.chars().all(|c| c.is_ascii_digit())
+}
+
+fn cell(celdas: &[String], i: usize) -> &str {
+    celdas.get(i).map(String::as_str).unwrap_or("")
+}
+
+/// The launch refusal for `ticket`, or `None` when it may launch.
+///
+/// Predecessors first (over every own row): a cited owner exception admits
+/// them, references are not predecessors, and a predecessor with no row
+/// anywhere is fail-closed. Then one row in `epic-*/STATUS.md` is required
+/// (none and several refuse); `retry` skips the state, never the single row.
+#[must_use]
+pub fn refusal(gestion: &Path, ticket: &str, linea: Option<&str>, retry: bool) -> Option<String> {
+    let filas = filas_status(gestion);
+    let mut by_ticket: BTreeMap<String, Vec<Vec<String>>> = BTreeMap::new();
+    for (_, id, celdas) in &filas {
+        by_ticket.entry(id.clone()).or_default().push(celdas.clone());
+    }
+    let own = by_ticket.get(ticket).cloned().unwrap_or_default();
+    let written = |c: &[String]| estado_escrito(cell(c, 3));
+    if !own.is_empty() && !own.iter().any(|c| cites_exception(&c.join(" "))) {
+        // Closed rows, archived tickets and predecessors integrated in the
+        // request's open line (`plan.oportunidades`, the launchables' view).
+        let closed: BTreeSet<String> = plan_oportunidades(&json!({
+            "filas": filas.iter().map(|(e, t, c)| json!([e, t, c])).collect::<Vec<_>>(),
+            "gestion": gestion.to_string_lossy(),
+            "entry": {"linea": linea},
+        }))
+        .ok()
+        .and_then(|v| {
+            v.get("cerrados").and_then(Value::as_array).map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+        })
+        .unwrap_or_default();
+        let deps: BTreeSet<String> = own
+            .iter()
+            .flat_map(|c| deps_crudos(cell(c, 2), ticket))
+            .filter(|d| !is_reference(d))
+            .collect();
+        if let Some(d) = deps
+            .iter()
+            .find(|d| !by_ticket.contains_key(*d) && !closed.contains(*d))
+        {
+            return Some(format!("dependencia inexistente {d}: corrige la fila"));
+        }
+        let open: Vec<&str> = deps
+            .iter()
+            .filter(|d| !closed.contains(*d))
+            .map(String::as_str)
+            .collect();
+        if !open.is_empty() {
+            return Some(format!(
+                "{ticket} no se lanza: predecesor abierto {}; cita [decisión-dueño] M-NNN o \
+                 decisiones/<archivo>.md en la fila, o espera a que cierre",
+                open.join(", ")
+            ));
+        }
+    }
+    if !has_status(gestion) {
+        return None;
+    }
+    match own.len() {
+        0 => {
+            return Some(format!(
+                "agrega la fila de {ticket} en epic-*/STATUS.md antes de lanzar"
+            ))
+        }
+        1 => {}
+        n => {
+            return Some(format!(
+                "{ticket} tiene {n} filas en epic-*/STATUS.md; lanzar exige una sola"
+            ))
+        }
+    }
+    if retry {
+        return None;
+    }
+    written(&own[0])
+        .filter(|e| NOT_LAUNCHABLE.contains(&e.as_str()))
+        .map(|e| {
+            format!(
+                "la fila de {ticket} está en «{e}»; no es lanzable \
+                 (deferred/dropped son a mano, closed se deriva de main)"
+            )
+        })
+}
+
+/// Whether any `epic-*/STATUS.md` exists (fixtures without a gestion skip the row check).
+fn has_status(gestion: &Path) -> bool {
+    std::fs::read_dir(gestion).is_ok_and(|rd| {
+        rd.filter_map(Result::ok).any(|e| {
+            e.file_name().to_string_lossy().starts_with("epic-")
+                && e.path().join("STATUS.md").is_file()
+        })
+    })
+}
+
+/// The ticket of a request: its field, else the id prefix before `--`.
+#[must_use]
+pub fn ticket_of(id: &str, ticket: Option<&str>) -> String {
+    ticket
+        .filter(|t| !t.is_empty())
+        .map_or_else(|| id.split("--").next().unwrap_or("").to_string(), str::to_string)
+}
+
+/// `request.check_launch`: `{gestion, id, ticket?, linea?, retry?}` → `{error}` (null when it may launch).
+pub fn op_check_launch(payload: &Value) -> Result<Value, String> {
+    let gestion = payload
+        .get("gestion")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "request.check_launch: missing `gestion`".to_string())?;
+    let id = payload.get("id").and_then(Value::as_str).unwrap_or("");
+    let ticket = ticket_of(id, payload.get("ticket").and_then(Value::as_str));
+    if ticket.is_empty() {
+        return Ok(json!({"error": null}));
+    }
+    let retry = payload.get("retry").and_then(Value::as_bool).unwrap_or(false);
+    let linea = payload.get("linea").and_then(Value::as_str).filter(|l| !l.is_empty());
+    Ok(json!({"error": refusal(Path::new(gestion), &ticket, linea, retry)}))
+}
