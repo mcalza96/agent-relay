@@ -44,7 +44,7 @@ class GateHeredando(unittest.TestCase):
         self.atribuir.assert_not_called()
 
     def test_la_puerta_de_mergear_es_gate_heredando(self):
-        self.assertIn("gate_heredando(", inspect.getsource(dw_cierre.mergear_cadena))
+        self.assertIn("gate_heredando(", inspect.getsource(dw_cierre._puerta_por_defecto))
 
 
 class HeredadosSobreLaListaCompleta(unittest.TestCase):

@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from worktree import branch_guard, prune_orphans
+from worktree import branch_guard
 from worktree import close as dw_cierre; from worktree import lines as dw_lineas; from worktree import state as dw_nucleo
 import worktree.deploy as despliegue
 import gate.queue as gate_cola
@@ -29,123 +29,9 @@ from worktree_fixture import lento  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
-A = "/tmp/wt-A"
-B = "/tmp/wt-B"
 REF = "refs/heads/dev/T-1"
 TIP = "a" * 40
 MAIN = "b" * 40
-PORCELANA_COMPARTIDA = (
-    f"worktree /repo\nHEAD {MAIN}\nbranch refs/heads/main\n\n"
-    f"worktree {A}\nHEAD {TIP}\nbranch {REF}\n\n"
-    f"worktree {B}\nHEAD {TIP}\nbranch {REF}\n"
-)
-PORCELANA_SOLO_B = (
-    f"worktree /repo\nHEAD {MAIN}\nbranch refs/heads/main\n\n"
-    f"worktree {B}\nHEAD {TIP}\nbranch {REF}\n"
-)
-
-
-class GuardaConDobles(unittest.TestCase):
-    def _llamadas(self, porcelana, *, excluir=None):
-        llamadas = []
-
-        def falso(repo, *args):
-            llamadas.append(args)
-            if args == ("worktree", "list", "--porcelain"):
-                return porcelana
-            if args[:2] == ("update-ref", "-d"):
-                return ""
-            raise AssertionError(f"git inesperado: {args!r}")
-
-        return llamadas, falso
-
-    def test_retirar_A_no_borra_mientras_B_tiene_la_ref(self):
-        llamadas, falso = self._llamadas(PORCELANA_COMPARTIDA)
-        stderr = io.StringIO()
-        with contextlib.redirect_stderr(stderr):
-            motivo = branch_guard.delete_branch_if_free("/repo", REF, TIP, excluir=A, git=falso)
-        self.assertIn(B, motivo)
-        self.assertFalse(any(a[:2] == ("update-ref", "-d") for a in llamadas))
-        self.assertIn("no se borra", stderr.getvalue())
-
-    def test_retirar_B_despues_si_borra(self):
-        llamadas, falso = self._llamadas(PORCELANA_SOLO_B)
-        self.assertIsNone(branch_guard.delete_branch_if_free("/repo", REF, TIP, excluir=B, git=falso))
-        self.assertIn(("update-ref", "-d", REF, TIP), llamadas)
-
-    def test_sin_excluir_cuenta_todos_los_worktrees(self):
-        llamadas, falso = self._llamadas(PORCELANA_COMPARTIDA)
-        motivo = branch_guard.delete_branch_if_free("/repo", REF, TIP, git=falso)
-        self.assertIsNotNone(motivo)
-        self.assertFalse(any(a[:2] == ("update-ref", "-d") for a in llamadas))
-
-    def test_sin_checkout_ajeno_borra_con_tip(self):
-        llamadas, falso = self._llamadas(f"worktree /repo\nHEAD {MAIN}\nbranch refs/heads/main\n")
-        self.assertIsNone(branch_guard.delete_branch_if_free("/repo", REF, TIP, git=falso))
-        self.assertIn(("update-ref", "-d", REF, TIP), llamadas)
-
-
-class GuardaPorPedido(unittest.TestCase):
-    """DESCARTAR-RAMA-CON-PR: la guarda de recibos con dobles, sin git."""
-
-    REF = "refs/heads/dev/R"
-    GESTION = "/gestion"
-
-    def setUp(self):
-        self.raices = []
-
-    def _nucleo(self, recibos):
-        raices = self.raices
-
-        class NucleoFalso:
-            SIN_ENTREGA = frozenset({"descartado", "superseded", "dropped"})
-
-            @staticmethod
-            def recibos(root):
-                raices.append(root)
-                return [(pid, datos, Path("recibo")) for pid, datos in recibos]
-
-        return NucleoFalso
-
-    def test_pedido_vivo_con_rama_pr_y_PR_abierta_conserva(self):
-        nucleo = self._nucleo([("B", {"status": "delivered", "rama_pr": "dev/R",
-                                      "pr": 7, "pr_branch": "dev/R"})])
-        motivo = branch_guard._motivo_pedido_vivo(self.GESTION, self.REF, "A", nucleo=nucleo)
-        self.assertIn("B", motivo)
-        self.assertIn("PR #7", motivo)
-        self.assertEqual(self.raices[-1], str(Path(self.GESTION) / "inbox"))
-
-    def test_pedido_terminal_no_conserva(self):
-        nucleo = self._nucleo([("B", {"status": "descartado", "branch": "dev/R",
-                                      "pr": 7, "pr_branch": "dev/R"})])
-        self.assertIsNone(branch_guard._motivo_pedido_vivo(self.GESTION, self.REF, "A", nucleo=nucleo))
-
-    def test_el_pedido_que_se_retira_no_se_cuenta(self):
-        nucleo = self._nucleo([("A", {"status": "delivered", "branch": "dev/R",
-                                      "pr": 7, "pr_branch": "dev/R"})])
-        self.assertIsNone(branch_guard._motivo_pedido_vivo(self.GESTION, self.REF, "A", nucleo=nucleo))
-
-    def test_pr_abierta_registrada_con_otro_formato_conserva(self):
-        nucleo = self._nucleo([("B", {"status": "delivered", "branch": "otra",
-                                      "pr_abierta": 9, "pr_abierta_rama": "dev/R"})])
-        motivo = branch_guard._motivo_pedido_vivo(self.GESTION, self.REF, "A", nucleo=nucleo)
-        self.assertIn("PR #9", motivo)
-
-    def test_delete_branch_if_free_no_toca_la_ref_con_pedido_vivo(self):
-        nucleo = self._nucleo([("B", {"status": "delivered", "rama_pr": "dev/R"})])
-        llamadas = []
-
-        def falso(repo, *args):
-            llamadas.append(args)
-            return "worktree /repo\nHEAD " + MAIN + "\nbranch refs/heads/main\n"
-
-        stderr = io.StringIO()
-        with contextlib.redirect_stderr(stderr):
-            motivo = branch_guard.delete_branch_if_free(
-                "/repo", self.REF, TIP, git=falso, gestion=self.GESTION,
-                pedido="A", nucleo=nucleo)
-        self.assertIn("B", motivo)
-        self.assertFalse(any(a[:2] == ("update-ref", "-d") for a in llamadas))
 
 
 @lento('git real: crea un repo y worktrees temporales para verificar la guarda')
@@ -290,6 +176,8 @@ class DescartarRamaCompartida(unittest.TestCase):
         self.assertFalse(self._existe())
 
 
+@lento('cierra sobre git real y el binario relay: verificar_cierre y sello salen del puente')
+@integracion
 class CierreHuerfano(unittest.TestCase):
     """`close` con dobles: HEAD a ref inexistente, dentro y fuera de main."""
 
@@ -384,83 +272,6 @@ class CierreHuerfano(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "sin commit"):
             self._cerrar(en_main=False)
         self.assertEqual(json.loads(self.recibo.read_text())["status"], "delivered")
-
-
-@lento('git real: crea repos y worktrees temporales para el script de mantención')
-@integracion
-class PruneEnSeco(unittest.TestCase):
-    def worktree_fixture(self):
-        """Repo temporal con un commit; todo git pasa por `ejecutar_git` (T1)."""
-        temporal = tempfile.TemporaryDirectory(prefix="prune-orphans-")
-        self.addCleanup(temporal.cleanup)
-        raiz = Path(temporal.name)
-        self.project = str(raiz / "repo")
-        Path(self.project).mkdir()
-
-        def ejecutar_git(*argv):
-            done = subprocess.run(["git", "-C", self.project, *argv], capture_output=True, text=True)
-            if done.returncode:
-                raise AssertionError(f"git {' '.join(argv)}: {done.stderr.strip()}")
-            return done.stdout.strip()
-
-        ejecutar_git("init", "-q")
-        ejecutar_git("config", "user.email", "prueba@example.com")
-        ejecutar_git("config", "user.name", "Prueba")
-        (Path(self.project) / "f.txt").write_text("contenido\n")
-        ejecutar_git("add", "f.txt")
-        ejecutar_git("commit", "-qm", "inicial")
-        return raiz, ejecutar_git
-
-    def setUp(self):
-        self.raiz, self.ejecutar_git = self.worktree_fixture()
-
-    def _marcador(self, directory, rama):
-        gd = Path(subprocess.run(["git", "-C", directory, "rev-parse", "--git-dir"],
-                                 capture_output=True, text=True).stdout.strip())
-        if not gd.is_absolute():
-            gd = Path(directory) / gd
-        (gd / "scrum-dev.json").write_text(json.dumps({"id": "T-1--PM-x--001", "project": self.project,
-                                                       "branch": rama, "base": "d" * 40,
-                                                       "gestion": str(self.raiz), "directory": directory}))
-
-    def test_seco_lista_huerfano_y_rama_ajena_sin_tocar_nada(self):
-        huerfano = str(self.raiz / "huerfano")
-        ajeno = str(self.raiz / "ajeno")
-        sano = str(self.raiz / "sano")
-        self.ejecutar_git("branch", "dev/huerfano")
-        self.ejecutar_git("worktree", "add", "-q", huerfano, "dev/huerfano")
-        self.ejecutar_git("update-ref", "-d", "refs/heads/dev/huerfano")
-        self.ejecutar_git("branch", "dev/ajena")
-        self.ejecutar_git("worktree", "add", "-q", ajeno, "dev/ajena")
-        self._marcador(ajeno, "dev/T-1--PM-x--001")  # el marcador dice otra rama
-        self.ejecutar_git("branch", "dev/sana")
-        self.ejecutar_git("worktree", "add", "-q", sano, "dev/sana")
-        self._marcador(sano, "dev/sana")
-        stdout = io.StringIO()
-        with contextlib.redirect_stdout(stdout):
-            rc = prune_orphans.main([self.project])
-        self.assertEqual(rc, 0)
-        texto = stdout.getvalue()
-        self.assertIn(f"seco {Path(huerfano).resolve()}: HEAD en ref inexistente", texto)
-        self.assertIn(f"seco {Path(ajeno).resolve()}: rama ajena dev/ajena", texto)
-        self.assertNotIn(str(Path(sano).resolve()), texto)
-        self.assertTrue(Path(huerfano).exists() and Path(ajeno).exists())
-        self.assertFalse((Path(self.project) / ".git" / "scrum-prune-huerfano").exists())
-
-    def test_ejecutar_respalda_y_retira(self):
-        huerfano = str(self.raiz / "huerfano")
-        self.ejecutar_git("branch", "dev/huerfano")
-        self.ejecutar_git("worktree", "add", "-q", huerfano, "dev/huerfano")
-        self.ejecutar_git("update-ref", "-d", "refs/heads/dev/huerfano")
-        respaldo = str(self.raiz / "respaldo")
-        stdout = io.StringIO()
-        with contextlib.redirect_stdout(stdout):
-            rc = prune_orphans.main([self.project, "--ejecutar", "--respaldo", respaldo])
-        self.assertEqual(rc, 0)
-        self.assertFalse(Path(huerfano).exists())
-        self.assertTrue((Path(respaldo) / "worktree-list.txt").is_file())
-        self.assertIn(str(Path(huerfano).resolve()),
-                      json.loads((Path(respaldo) / "marcadores.json").read_text()))
 
 
 if __name__ == "__main__":

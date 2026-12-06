@@ -7,7 +7,9 @@ recién escrito (32 filas de epic-rendimiento-seguridad y 1 de
 epic-cotizaciones-tarifarios). En una tabla con el estado en otra columna
 (epic-prosemeh-respuestas-prev) pisaba la columna 4, cabecera incluida.
 
-Candados (unitarios: el recibo `closed` decide sin git):
+Candados (`@integracion` RUST-64: el recibo `closed` decide sin git, pero
+`recibos` alcanza `trailer.ticket_de_pedido` sin doble unitario (D-329) y
+corre contra el binario relay de verdad):
 1. Tabla de 5 columnas con Estado en la 4: se escribe el estado y la 5 queda igual.
 2. Fila cuya columna 4 no es un estado: la fila no se toca.
 """
@@ -20,8 +22,12 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 import board.status as status  # noqa: E402
+from integracion import integracion  # noqa: E402 -- RUST-64: ticket_de_pedido sale del binario
+from worktree_fixture import lento  # noqa: E402 -- RUST-64: ticket_de_pedido sale del binario
 
 
+@lento('ticket_de_pedido sale del binario relay de verdad')
+@integracion  # RUST-64: `sincronizar` alcanza `trailer.ticket_de_pedido` sin doble unitario (D-329)
 class StatusNoPisaTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

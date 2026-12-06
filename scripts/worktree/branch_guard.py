@@ -1,8 +1,10 @@
 """Guarda única de borrado de ramas: nunca borrar una ref en checkout ajeno.
 
-La comprobación vive aquí y la llaman los seis sitios de retiro; ninguno
-repite el parseo de `git worktree list --porcelain`. Tampoco borra una rama
-que otro pedido vivo del gestor nombra o sobre la que tiene una PR abierta.
+Puente fino (RUST-64): la porcelana y los recibos se recogen aquí (los
+seams `git` y `nucleo` siguen inyectables para los dobles); la decisión
+vive en `relay request close` (`close.guardia_rama`,
+`close.motivo_pedido_vivo`). Tampoco borra una rama que otro pedido vivo
+del gestor nombra o sobre la que tiene una PR abierta.
 """
 from __future__ import annotations
 
@@ -10,6 +12,7 @@ import os
 import sys
 from pathlib import Path
 
+from core import rust_puente
 from core.records import INBOX
 from worktree import state as _nucleo
 from worktree.state import git as _git
@@ -27,17 +30,20 @@ def _motivo_pedido_vivo(gestion: str | None, ref: str, pedido: str | None,
     if not gestion or not ref.startswith("refs/heads/"):
         return None
     lector = _nucleo if nucleo is None else nucleo
-    rama = ref[len("refs/heads/"):]
+    vivos = []
     for pid, datos, _ruta in lector.recibos(os.path.join(gestion, INBOX)):
         if pid == pedido or datos.get("status") in lector.SIN_ENTREGA:
             continue
         pr = datos.get("pr") or datos.get("pr_abierta")
-        rama_pr = (datos.get("pr_branch") or datos.get("pr_abierta_rama")
-                   or datos.get("branch"))
-        if rama in (datos.get("branch"), datos.get("rama_pr")) or (pr and rama_pr == rama):
-            aviso = f"no se borra {ref}: pedido {pid} sigue vivo"
-            return f"{aviso} con la PR #{pr} abierta" if pr else aviso
-    return None
+        vivos.append({"pid": pid,
+                      "branch": datos.get("branch"),
+                      "rama_pr": datos.get("rama_pr"),
+                      "pr": pr if isinstance(pr, int) and not isinstance(pr, bool) else None,
+                      "rama_de_pr": (datos.get("pr_branch") or datos.get("pr_abierta_rama")
+                                     or datos.get("branch"))})
+    return rust_puente.llamar("request close",
+                              {"op": "close.motivo_pedido_vivo", "ref": ref,
+                               "retira": pedido or "", "vivos": vivos})["motivo"]
 
 
 def delete_branch_if_free(project: str, ref: str, tip: str | None = None, *,
@@ -57,15 +63,9 @@ def delete_branch_if_free(project: str, ref: str, tip: str | None = None, *,
     """
     ejecutar = _git if git is None else git
     porcelana = ejecutar(project, "worktree", "list", "--porcelain")
-    directorio, ajeno = None, None
-    for linea in porcelana.splitlines():
-        if linea.startswith("worktree "):
-            directorio = linea[len("worktree "):]
-        elif linea.startswith("branch ") and linea[len("branch "):] == ref:
-            if (directorio is None or excluir is None
-                    or Path(directorio).resolve() != Path(excluir).resolve()):
-                ajeno = directorio or "desconocido"
-                break
+    ajeno = rust_puente.llamar("request close",
+                               {"op": "close.guardia_rama", "porcelana": porcelana,
+                                "ref": ref, "excluir": excluir})["ajeno"]
     motivo = (f"no se borra {ref}: sigue en checkout en {ajeno}" if ajeno is not None
               else _motivo_pedido_vivo(gestion, ref, pedido, nucleo=nucleo))
     if motivo is not None:

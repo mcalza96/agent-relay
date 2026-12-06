@@ -4,7 +4,9 @@
 Candado: con `subprocess.run` contado y 20 recibos de un mismo repo, derivar el
 estado de 20 filas lanza a lo más 1 proceso git (hoy lanza 20). Segundo assert:
 mismo veredicto que `merge-base` para un SHA en main, uno fuera y uno abreviado.
-Todos los git son dobles: ningún test lanza un proceso real.
+Los git son dobles: ningún test lanza un git real; `@integracion` (RUST-64)
+porque derivar alcanza `trailer.ticket_de_pedido` sin doble unitario (D-329)
+y corre contra el binario relay de verdad.
 """
 from __future__ import annotations
 
@@ -17,11 +19,15 @@ from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 import board.status as status  # noqa: E402
+from integracion import integracion  # noqa: E402 -- RUST-64: ticket_de_pedido sale del binario
+from worktree_fixture import lento  # noqa: E402 -- RUST-64: ticket_de_pedido sale del binario
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
             "|---|---|---|---|---|---|---|\n")
 
 
+@lento('ticket_de_pedido sale del binario relay de verdad')
+@integracion  # RUST-64: derivar alcanza `trailer.ticket_de_pedido` sin doble unitario (D-329)
 class EnMainUnaLecturaTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

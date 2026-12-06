@@ -23,6 +23,8 @@ import board.pr_close as cierre_pr  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 import core.projects as proyectos  # noqa: E402
 import board.status as status  # noqa: E402
+from integracion import integracion  # noqa: E402 -- RUST-64: el trailer sale del binario
+from worktree_fixture import lento  # noqa: E402 -- RUST-64: el trailer sale del binario
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
             "|---|---|---|---|---|---|---|\n")
@@ -33,6 +35,8 @@ class R:
         self.returncode, self.stdout = returncode, stdout
 
 
+@lento('el trailer (ganadora, motivo_cierre) sale del binario relay de verdad')
+@integracion
 class CierrePorPrMergeadaTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

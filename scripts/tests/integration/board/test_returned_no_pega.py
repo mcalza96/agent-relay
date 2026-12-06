@@ -4,8 +4,10 @@ Si el ticket tiene un pedido lanzado después de la marca o una entrega en
 `origin/main`, `estado_derivado` ignora la marca y deriva. `deferred`/`dropped`
 siguen finales. Sin fecha comparable, la entrega en main gana igual.
 
-Dobles de git y de recibos: sin red, sin subprocesos reales y sin recorrer
-`tests/` ni `scripts/`, así que no necesita `@integracion`.
+Dobles de git y de recibos: sin red y sin recorrer `tests/` ni `scripts/`.
+`@integracion` (RUST-64): `estado_derivado` alcanza `trailer.ticket_de_pedido`
+sin doble unitario (D-329), asi que los casos con recibos corren contra el
+binario relay de verdad.
 """
 import json
 import os
@@ -17,6 +19,8 @@ from unittest.mock import patch
 HERE = os.path.dirname(os.path.abspath(__file__))
 import messaging.mailbox as inbox  # noqa: E402
 import board.status as status  # noqa: E402
+from integracion import integracion  # noqa: E402 -- RUST-64: ticket_de_pedido sale del binario
+from worktree_fixture import lento  # noqa: E402 -- RUST-64: ticket_de_pedido sale del binario
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
             "|---|---|---|---|---|---|---|\n")
@@ -26,6 +30,8 @@ def fila(ticket, estado):
     return f"| {ticket} título | pm/a | — | {estado} | PM-a | - | 2026-11-26 |"
 
 
+@lento('ticket_de_pedido sale del binario relay de verdad')
+@integracion  # RUST-64: `estado_derivado` alcanza `trailer.ticket_de_pedido` sin doble unitario (D-329)
 class ReturnedNoPegaTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

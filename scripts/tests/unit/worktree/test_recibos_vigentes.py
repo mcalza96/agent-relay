@@ -21,6 +21,8 @@ RAIZ = HERE.parents[2]
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 import board.status as status  # noqa: E402
+from integracion import integracion  # noqa: E402 -- RUST-64: ticket_de_pedido sale del binario
+from worktree_fixture import lento  # noqa: E402 -- RUST-64: ticket_de_pedido sale del binario
 from worktree import state as nucleo  # noqa: E402
 
 LECTOR = "state.py"
@@ -83,6 +85,8 @@ class CandadoLectorTest(unittest.TestCase):
         self.assertEqual(nucleo.FINAL, nucleo.SIN_ENTREGA | {"closed"})
 
 
+@lento('ticket_de_pedido sale del binario relay de verdad')
+@integracion  # RUST-64: `recibos`/`estado_derivado` alcanzan `trailer.ticket_de_pedido` sin doble unitario (D-329)
 class RecibosVigentesTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

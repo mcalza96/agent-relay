@@ -1,4 +1,6 @@
 //! Comandos del pedido como clientes del registro (epic-rust, `MODULOS.md` §2.5).
 #![forbid(unsafe_code)]
 
+pub mod close;
 pub mod register_pr;
+pub mod retiro;
