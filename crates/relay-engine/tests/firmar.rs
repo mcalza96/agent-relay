@@ -104,6 +104,9 @@ fn exige_todas_las_firmas_sobre_el_head_exacto() {
     let e2 = Exigir { filas: &filas, ..e };
     let usadas = relay_engine::firmar::exigir(&e2).unwrap();
     assert_eq!(usadas.len(), 2);
+    for u in &usadas {
+        assert!(u.fila.get("heredada").is_none());
+    }
 }
 
 #[test]
@@ -202,6 +205,39 @@ fn arbol_distinto_y_rol_ajeno_no_heredan() {
     let err = relay_engine::firmar::exigir(&e).unwrap_err();
     assert!(err.contains("faltan aprobaciones tecnica"), "{err}");
     assert!(err.contains(&HEAD_A[..12]), "{err}");
+}
+
+#[test]
+fn arbol_distinto_no_hereda_aunque_haya_firmas() {
+    // Replacement: scripts/tests/integration/worktree/test_firma_delta.py::
+    // FirmaDeltaPuro::test_seguridad_delta_distinto_no_hereda;
+    // scripts/tests/test_cola_reubica_arbol.py::
+    // ColaReubicaArbolE2e::test_criterio3_rechaza_indentacion_que_patch_id_dejaba_pasar,
+    // test_criterio4_conflicto_resuelto_no_hereda.
+    // Decision half: with a different merged tree (`misma` false) no row is
+    // inherited, even with united roles and signatures on the old head. The
+    // tree-level sensitivity (indentation, resolved conflicts) lives in
+    // `relay-git` (`misma_fusion_*`); the e2e wiring stays in the restored
+    // Python e2e.
+    let (buzon_mapa, roles_mapa) = mapas_claude();
+    let filas = vec![fila("po", HEAD_A), fila("tecnica", HEAD_A)];
+    let requeridas = vec!["po".to_string(), "tecnica".to_string()];
+    let e = Exigir {
+        pr: 7,
+        sha: HEAD_B,
+        root: "inbox",
+        registrado: Some(HEAD_B),
+        frenos: &[],
+        requeridas: &requeridas,
+        filas: &filas,
+        misma: &|_| false,
+        buzon_de: &|rol| buzon_mapa.get(rol).cloned().unwrap_or_default(),
+        roles_de: &|buzon| roles_mapa.get(buzon).cloned().unwrap_or_default(),
+        sesion_de: &|_| None,
+    };
+    let err = relay_engine::firmar::exigir(&e).unwrap_err();
+    assert!(err.contains("faltan aprobaciones po"), "{err}");
+    assert!(err.contains("tecnica"), "{err}");
 }
 
 #[test]
