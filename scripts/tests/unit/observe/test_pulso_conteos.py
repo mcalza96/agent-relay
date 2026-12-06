@@ -133,6 +133,8 @@ class ConteosTest(Base):
         carga = self.foto()["ahora"]["carga"]
         self.assertEqual(carga["devs"], 0)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_suites_cola_cuenta_los_corriendo_aunque_no_haya_procesos(self):
         # Enmienda 2 (M-1540, RUST-80): `suites_cola` sale de la cola leída,
         # no del evento de carga; el puente la prefiere en `resumen`.
