@@ -173,18 +173,29 @@ class HuerfanosTest(ColaBase):
         self.assertEqual(nuevos[0]["reintentos"], 1)
         self.assertIn((nuevos[0]["id"], "encolado"), hechos)
 
-    def test_reencolado_no_se_vuelve_a_reencolar(self):
-        viejo = self._corriendo(99999999, reencolado=True, reintentos=1)
-        with mock.patch("core.pid.pid_vivo", return_value=False):
-            gate_cola.reclamar_huerfanos(self.gest)
-        self.assertEqual(len(gate_cola._leer(self.gest)), 1)
-        self.assertEqual(gate_cola._leer(self.gest)[0]["estado"], "interrumpido")
-
     def test_dueno_vivo_no_se_toca(self):
         pedido = self._corriendo(os.getpid())
         with mock.patch("core.pid.pid_vivo", return_value=True):
             self.assertEqual(gate_cola.reclamar_huerfanos(self.gest), [])
         self.assertEqual(gate_cola._leer(self.gest)[0]["estado"], "corriendo")
+
+    def test_harvest_without_retry_notifies_with_motive(self):
+        old = self._corriendo(99999999, root="/r", reencolado=True,
+                              reintentos=1)
+        with mock.patch("core.pid.pid_vivo", return_value=False), \
+             mock.patch.object(gate_cola, "_avisar") as notify:
+            done = gate_cola.reclamar_huerfanos(self.gest)
+        self.assertEqual(done, [(old["id"], "interrumpido")])
+        self.assertEqual(len(gate_cola._leer(self.gest)), 1)
+        notify.assert_called_once()
+        self.assertIn("muerto", notify.call_args.args[4])
+
+    def test_reused_merge_wakes_the_drainer(self):
+        one = self.encolo("d" * 40, "merge", pr=7, head="d" * 40)
+        with mock.patch.object(gate_cola, "despertar") as wake:
+            two = self.encolo("d" * 40, "merge", pr=7, head="d" * 40)
+        self.assertEqual(one["id"], two["id"])
+        wake.assert_called_once_with(self.gest)
 
 
 @lento('puente gate al binario real: cada op corre el relay de verdad')

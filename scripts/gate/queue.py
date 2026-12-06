@@ -19,7 +19,6 @@ import json
 import messaging.routing as ruteo, sweep.skill_sync as skill_al_dia  # R3 (M-2281): acción directa; arista en capas.txt
 from gate.queue_exec import (  # M-6513: ejecución y avisos viven en queue_exec
     _avisar,
-    _argv_drenar,
     _ejecutar,
     _ejecutar_entrega,
     _ejecutar_merge,
@@ -540,6 +539,7 @@ def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
     """Drena en continuo: un hijo por pedido, sin barrera entre pedidos."""
     if not rechazar(fondo):
         return []
+    for g in gestiones: reclamar_huerfanos(g)  # FONDO-COSECHA: the fondo harvests even when the drainer cannot start
     import core.consumer as consumidor
     import core.thresholds as umbrales
     hechos, vigias = [], []
@@ -560,7 +560,6 @@ def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
             if any(candados.enter_context(_drenador(g)) is None for g in gestiones):
                 return consumidor.NO_CORRI
             n, fallidas, vieja = _concurrencia() + frontera.cupo_carril(), set(), False
-            for g in gestiones: reclamar_huerfanos(g)
             with concurrent.futures.ThreadPoolExecutor(max_workers=n) as pool:
                 futuros, espera, relee = {}, {}, True  # DRENADOR-SIN-BUCLE-ACTIVO
                 rutas = [os.path.join(_sesiones(g), COLA) for g in gestiones]

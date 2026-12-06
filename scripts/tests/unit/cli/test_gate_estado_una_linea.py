@@ -123,10 +123,14 @@ class Candado3Test(EstadoBase):
                              espera_s=12)
             gate_cola._escribir(str(self.gest), pedidos)
         vivos = gate_cola._leer(str(self.gest))
-        linea_espera = gate_cola.linea_estado(str(self.gest), vivos[1])
+        # Frozen clock: real time and awake-minutes drift under load (G-2872, G-2875).
+        with mock.patch("gate.gate_status.time.time", return_value=ahora), \
+                mock.patch("gate.gate_status.reposo.minutos_despierto",
+                           lambda desde, hasta: (hasta - desde) / 60):
+            linea_espera = gate_cola.linea_estado(str(self.gest), vivos[1])
+            linea_corre = gate_cola.linea_estado(str(self.gest), vivos[0])
         self.assertIn("lugar 2 de 2, espera 40 s", linea_espera)
         self.assertIn("encolado", linea_espera)
-        linea_corre = gate_cola.linea_estado(str(self.gest), vivos[0])
         self.assertIn("corriendo hace 35 s (espera 12 s)", linea_corre)
 
 
