@@ -30,18 +30,6 @@ FASE_PY = "fase-py"
 FASE_RS = "fase-rs"
 
 
-def _exige_lista(test):
-    """Rojo legítimo sin el fix: el runner debe unir `gate=[...]`/`junit=[...]`.
-
-    Sin `_junits`/`_leer_junits` en scripts/gate/runner.py el `contrato.junit`
-    de la base revienta con `TypeError: ... not list` (carga, no veredicto).
-    Esta aserción nombra lo que falta y convierte ese error en fallo.
-    """
-    test.assertTrue(hasattr(gate, "_junits") and hasattr(gate, "_leer_junits"),
-                    "falta soporte de gate=[...]/junit=[...] en scripts/gate/runner.py"
-                    " (_junits/_leer_junits)")
-
-
 def _junit(tests, fallidos=0, errores=0, nombres=()):
     """JUnit con `tests` casos; los primeros `fallidos+errores` llevan marca."""
     raiz = ET.Element("testsuite", tests=str(tests), failures=str(fallidos), errors=str(errores))

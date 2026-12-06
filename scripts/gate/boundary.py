@@ -796,7 +796,7 @@ def indices_ventana_duraciones(lineas, ventana: int = VENTANA_TEST) -> set[int]:
 def tiempos(ruta: str) -> dict[str, list[float]]:
     """Historial de tiempos en ms por id, desde el JSONL del cronómetro.
 
-    El JUnit se lee una sola vez en el lector único (`_leer_junit`, abajo);
+    El JUnit se lee una sola vez en el lector único (`relay gate`, junit.rs);
     aquí solo se lee el JSONL hermano de `gates.jsonl` (TIEMPOS-JUNIT, enmienda 1).
     """
     historial: dict[str, list[float]] = {}
@@ -817,7 +817,7 @@ def tiempos(ruta: str) -> dict[str, list[float]]:
 def historial_duraciones(ruta: Path | str | None, ventana: int = VENTANA_TEST) -> dict:
     """id `ruta::Clase.test` -> últimas `ventana` duraciones en ms.
 
-    Una sola fuente, leída por el lector único (`_leer_junit`, abajo): el
+    Una sola fuente, leída por el lector único (`relay gate`, junit.rs): el
     JSONL hermano de `gates.jsonl`, alimentado tanto por el cronómetro de
     unittest como por el `time` de los `testcase` del JUnit. Sin archivo (o
     sin `ventana` corridas de un test) no hay juicio posible.
@@ -833,34 +833,9 @@ def _puerta(carga: dict) -> dict:
     return rust_puente.llamar("gate", carga)
 
 
-def _mezclar_junit(primero: dict | None, segundo: dict) -> dict:
-    """Une dos resúmenes del JUnit: suma conteos y concatena nombres."""
-    return _puerta({"op": "junit.unir", "primero": primero, "segundo": segundo})["unido"]
-
-
 def conteo(resumen: dict | None) -> dict | None:
-    """El conteo de la fila, siempre del JUnit leído por `_leer_junit`."""
+    """El conteo de la fila, siempre del JUnit leído por `relay gate` (junit.rs)."""
     return _puerta({"op": "junit.conteo", "resumen": resumen})["conteo"]
-
-
-def _fallos(resumen: dict | None) -> list | None:
-    """Nombres del JUnit: único lector de fallos del gate."""
-    return _puerta({"op": "junit.fallos", "resumen": resumen})["nombres"]
-
-
-def _registrar_tiempos(ruta: str, corrida: dict[str, list[float]]) -> None:
-    """Anexa al JSONL los tiempos de una corrida, sin cambiar el veredicto."""
-    if not corrida:
-        return
-    try:
-        os.makedirs(os.path.dirname(ruta), exist_ok=True)
-        with open(ruta, "a", encoding="utf-8") as f:
-            for id_test, valores in corrida.items():
-                for ms in valores:
-                    f.write(json.dumps({"id": id_test, "ms": ms},
-                                       ensure_ascii=False) + "\n")
-    except OSError:
-        pass
 
 
 def _parsear(ruta: str, test_max_s: float = 0, conocidos: frozenset = frozenset()) -> tuple:
@@ -880,74 +855,6 @@ def _leer_junit_xml(ruta: str, test_max_s: float = 0) -> tuple:
     """(resumen|None, aviso|None) para el trinquete; un solo parseo."""
     resumen, aviso, _ = _parsear(ruta, test_max_s)
     return resumen, aviso
-
-
-def _conocidos(temporal: str, project: str) -> frozenset:
-    """Nombres de `fallos_conocidos` (contrato), leídos del árbol probado: un nombre por línea, `#` comenta."""
-    relativo = contrato.fallos_conocidos(project)
-    try:
-        with open(os.path.join(temporal, relativo), encoding="utf-8") as f:
-            return frozenset(ln.strip() for ln in f if ln.strip() and not ln.lstrip().startswith("#"))
-    except (OSError, TypeError):
-        return frozenset()
-
-
-def _leer_junit(temporal: str, relativo: str, project: str) -> tuple:
-    """(resumen|None, avisos) del JUnit declarado. Nunca lanza.
-
-    El único parseo devuelve el resultado y los tiempos a la vez: el JUnit
-    grande no se vuelve a abrir para tomar los tiempos (enmienda 1).
-    """
-    import core.thresholds as umbrales
-    criterios = umbrales.leer(project)
-    conocidos = _conocidos(temporal, project)
-    resumen, aviso, corrida = _parsear(os.path.join(temporal, relativo),
-                                       criterios["pt_test_max_s"], conocidos)
-    if resumen is None:
-        return None, [aviso]
-    fallos_max, test_max_s = criterios["pt_fallos_max"], criterios["pt_test_max_s"]
-    avisos = []
-    if conocidos - set(resumen["conocidos"]):
-        avisos.append(f"{len(conocidos - set(resumen['conocidos']))} fallos conocidos ya pasan: sácalos de la lista")
-    if resumen["tests"] == 0:
-        avisos.append("el JUnit no trae ningún test")
-    if resumen["fallos"] > fallos_max:
-        avisos.append(f"gate verde con {resumen['fallos']} tests fallando en el JUnit")
-    if resumen["flaky"]:
-        avisos.append(f"flaky: {resumen['flaky']}")
-    if resumen["lentos"]:
-        tope_txt = str(int(test_max_s)) if float(test_max_s) == int(test_max_s) else str(test_max_s)
-        detalle = ", ".join(f"{d['nombre']} ({d['segundos']:.1f} s)" for d in resumen["lentos"])
-        avisos.append(f"{len(resumen['lentos'])} tests sobre {tope_txt} s: {detalle}")
-    # TIEMPOS-JUNIT (solo aviso): el mismo parseo alimenta el JSONL hermano de
-    # `gates.jsonl`; este mismo módulo juzga la mediana de las últimas 5 corridas.
-    try:
-        import core.config as gestion
-        ruta = os.path.join(gestion.raiz_gestion(project), ".sesiones", DURACIONES)
-        _registrar_tiempos(ruta, corrida)
-        avisos.extend(avisos_tiempo(tiempos(ruta), project))
-    except Exception:
-        pass
-    return resumen, avisos
-
-
-def _leer_junits(temporal: str, relativos: list, project: str) -> tuple:
-    """(resumen unido, avisos) de cada JUnit declarado. Nunca lanza.
-
-    Sin ningún archivo no hay veredicto (None, como `_leer_junit` con uno
-    solo); un JUnit ausente suma su aviso pero no tapa los que sí se
-    generaron: la fase que no corrió (p. ej. Rust sin crates tocados, o la
-    que sigue a un rojo) no invalida el conteo de la que sí corrió.
-    """
-    unido, avisos = None, []
-    for relativo in relativos:
-        resumen, propios = _leer_junit(temporal, relativo, project)
-        avisos.extend(propios)
-        if resumen is not None:
-            unido = _mezclar_junit(unido, resumen)
-    if unido is None:
-        return None, avisos or ["junit declarado y no generado"]
-    return unido, avisos
 
 
 def cupo_carril() -> int:

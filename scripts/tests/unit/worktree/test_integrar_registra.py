@@ -73,16 +73,6 @@ class Fixture(unittest.TestCase):
         (ticket / "T-1.md").write_text("# T-1\n\nclase: mejora\n\n## Files\n\n- x.py\n")
         self.gates = self.gestion / ".sesiones" / "gates.jsonl"
 
-    def _fila_entrega(self, sha):
-        """La fila la escribe el código real: dw_gate.gate(..., etapa='entrega')."""
-        with patch.object(dw_gate, "git", side_effect=self._git_gate()), \
-             patch.object(dw_gate, "_commit", side_effect=lambda _p, s: s), \
-             patch.object(dw_gate, "_verdes", return_value=False), \
-             patch.object(dw_gate, "_carga_1m", return_value=0.0), \
-             patch.object(dw_gate, "_verificar_gate",
-                          return_value=(0, ({"tests": 10, "fallos": 0, "fallidos": 0, "errores": 0, "saltados": 0, "nombres": [], "flaky": 0, "lentos": []}, []), "Ran 10 tests in 0.001s\nOK\n")):
-            dw_gate.gate(self.project, sha, ticket=self.entry["ticket"], etapa="entrega")
-
     def _recibo(self, **extra):
         data = {k: self.entry[k] for k in
                 ("id", "project", "branch", "base", "gestion", "directory", "session")}
@@ -90,33 +80,6 @@ class Fixture(unittest.TestCase):
         data.update(extra)
         inbox.write_request(str(dw_nucleo.receipt(self.root, self.entry["id"])), data)
         return data
-
-    def _git_gate(self, m="ajeno.txt\n", p="mio.txt\n", m_base=""):
-        """`m`: cambios en main desde G; `m_base`: cambios entre la base
-        atrasada de la entrega (MB) y G, que el tip de main esconde. D (lo que
-        el head trae además de la entrega) son los avances de main
-        (LINEA-GATE-COMBINADO: un solo pedido sincronizado no trae más)."""
-        def falso(project, *args):
-            if args[:1] == ("rev-parse",):
-                if args[1].endswith("^{tree}"):
-                    return TREE
-                if args == ("rev-parse", "refs/remotes/origin/main^{commit}"):
-                    return G
-                if args == ("rev-parse", "--path-format=absolute", "--git-common-dir"):
-                    return self.gitdir
-            if args[:1] == ("merge-base",):
-                return MB
-            if args[:2] == ("diff", "--name-only"):
-                if args[-1] == MAIN:
-                    return m if args[-2] == G else m + m_base
-                if tuple(args[-2:]) == (COMMIT, HEAD):
-                    return m + m_base
-                return p
-            raise AssertionError(f"git inesperado: {args}")
-        return falso
-
-
-
 
 class IntegrarRegistraTest(Fixture):
     def _git_integrate(self, project, *args):

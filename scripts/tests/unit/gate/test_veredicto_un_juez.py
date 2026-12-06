@@ -52,31 +52,6 @@ class VeredictoUnJuezTest(unittest.TestCase):
         (self.arbol / "conocidos.txt").write_text(texto, encoding="utf-8")
         self.contrato('fallos_conocidos = "conocidos.txt"\n')
 
-    def leer(self):
-        return frontera._leer_junit(str(self.arbol), ".gate/junit.xml", str(self.proyecto))
-
-    def test_vitest_por_archivo_cuenta_sus_casos(self):
-        self.contrato()
-        resumen, avisos = self.leer()
-        self.assertEqual(frontera.conteo(resumen), {"corridos": 4, "fallidos": 2, "errores": 0, "saltados": 0})
-
-    def test_fallo_conocido_no_cuenta_y_el_nuevo_si(self):
-        self.lista("a.test.ts > grupo > conocido")
-        resumen, _ = self.leer()
-        self.assertEqual(frontera.conteo(resumen)["fallidos"], 1)
-        self.assertEqual(frontera._fallos(resumen), ["b.test.ts > nuevo"])
-
-    def test_todos_conocidos_deja_conteo_sin_fallos(self):
-        self.lista("a.test.ts > grupo > conocido", "b.test.ts > nuevo")
-        resumen, avisos = self.leer()
-        self.assertEqual(frontera.conteo(resumen)["fallidos"], 0)
-        self.assertFalse(any("ya pasan" in a for a in avisos))
-
-    def test_conocido_que_ya_pasa_avisa(self):
-        self.lista("a.test.ts > grupo > conocido", "a.test.ts > grupo > pasa")
-        _, avisos = self.leer()
-        self.assertIn("1 fallos conocidos ya pasan: sácalos de la lista", avisos)
-
     def test_fallos_conocidos_es_opcional_y_relativa(self):
         self.contrato()
         self.assertEqual(contrato.matriz(str(self.proyecto))["resultados"]["estado"], "declarada")

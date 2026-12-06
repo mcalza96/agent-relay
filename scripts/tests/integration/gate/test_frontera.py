@@ -430,41 +430,6 @@ class FixtureTrinqueteTest(unittest.TestCase):
             wf.cleanup(primera)
             wf.cleanup(segunda)
 
-    @lento("intérprete hijo real: verifica que el cronómetro no escriba el JSONL")
-    @integracion
-    def test_cronometro_escribe_la_duracion_en_un_solo_archivo(self):
-        """El cronómetro se fue: nadie escribe el JSONL de duraciones.
-
-        El nombre sigue congelado en `frontera.txt` (T1/T3); el cuerpo vigila
-        que no se reintroduzca el puente. Los tiempos siguen saliendo del JUnit.
-        """
-        from worktree_fixture import entorno_limpio
-        with tempfile.TemporaryDirectory() as tmp:
-            ruta = Path(tmp) / "duraciones.jsonl"
-            codigo_suite = (
-                "import unittest\n"
-                "class T(unittest.TestCase):\n"
-                "    def test_x(self): pass\n"
-                "unittest.main(exit=False)\n")
-            entorno = dict(entorno_limpio(), SCRUM_TEST_DURACIONES=str(ruta))
-            proc = correr_suite_hijo(codigo_suite, tmp, entorno)
-            self.assertEqual(proc.returncode, 0, proc.stderr)
-            self.assertFalse(ruta.exists(), "el cronómetro volvió a escribir duraciones")
-
-            # Una sola fuente de tiempos y conteo: el JUnit, leído por el lector
-            # único. Este assert se conserva del caso original.
-            import gate.boundary as fallos
-            scratch = Path(tmp) / "scratch"
-            (scratch / "reports").mkdir(parents=True, exist_ok=True)
-            (scratch / "reports" / "junit.xml").write_text(
-                '<?xml version="1.0"?><testsuite tests="1" failures="0" errors="0" skipped="0">'
-                '<testcase classname="__main__.T" name="test_x" time="0.001"/></testsuite>',
-                encoding="utf-8")
-            resumen, _ = fallos._leer_junit(str(scratch), "reports/junit.xml", str(Path(tmp)))
-            self.assertEqual(fallos.conteo(resumen),
-                             {"corridos": 1, "fallidos": 0, "errores": 0, "saltados": 0})
-
-
 @lento('repo git temporal: registrar-pr concilia la frontera sin correr el gate')
 @integracion
 class FronteraChokepointTest(unittest.TestCase):

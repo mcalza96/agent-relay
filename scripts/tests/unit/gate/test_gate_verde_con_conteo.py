@@ -82,21 +82,6 @@ class Fixture(unittest.TestCase):
             return []  # el error de configuración no deja fila de resultado
         return [json.loads(l) for l in self.gates.read_text(encoding="utf-8").splitlines() if l.strip()]
 
-    def _correr(self, codigo=0, politica=None, salida=""):
-        """Corre el gate real con la suite doblada; devuelve (mensaje, fila)."""
-        with patch.object(dw_gate, "git", side_effect=self._git), \
-             patch.object(dw_gate, "_commit", side_effect=lambda _p, s: s), \
-             patch.object(dw_gate, "_verificar_gate", return_value=(codigo, politica, salida)), \
-             patch.object(dw_gate.sys, "stdout", new=io.StringIO()):
-            try:
-                dw_gate.gate(self.project, SHA, ticket="GATE-RESULTADO-UNICO", pr=self.pr)
-                mensaje = None
-            except ValueError as exc:
-                mensaje = str(exc)
-        filas = self._filas()
-        return mensaje, (filas[-1] if filas else None)
-
-
 @lento('puente gate al binario real: cada op corre el relay de verdad')
 @integracion
 class PredicadoTest(Fixture):

@@ -71,32 +71,6 @@ class GateJUnitFallosTest(unittest.TestCase):
             return str(self.comunes)
         return "TIP"
 
-    def _politica(self, fixture):
-        """El lector real del gate sobre una fixture copiada a un temporal."""
-        temporal = self.base / ("lectura-" + fixture.stem)
-        (temporal / "reports").mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(fixture, temporal / "reports" / "junit.xml")
-        return frontera._leer_junit(str(temporal), "reports/junit.xml", str(self.proyecto))
-
-    @contextlib.contextmanager
-    def _dobles(self, codigo, salida, politica):
-        with patch.multiple(dw_gate, git=self._git_doble, _commit=lambda *_: "TIP",
-                            _carga_1m=lambda: 0.0, _verdes=lambda *_a, **_k: False,
-                            _registrar_gate=lambda _p, f: self.filas.append(f)), \
-             patch.object(dw_gate.sys, "stdout", new=io.StringIO()), \
-             patch.object(dw_gate, "_verificar_gate", return_value=(codigo, politica, salida)), \
-             patch.object(dw_gate, "_correr_en_temporal", return_value=codigo):
-            yield
-
-    def _corre(self, codigo, salida, politica, fallos=False):
-        with self._dobles(codigo, salida, politica):
-            if codigo or fallos:
-                with self.assertRaises(ValueError):
-                    dw_gate.gate(str(self.proyecto), "SHA")
-            else:
-                self.assertEqual(dw_gate.gate(str(self.proyecto), "SHA"), "TIP")
-        return self.filas[-1]
-
     # Candado rojo: antes del fix la fila queda con `fallos: None`.
 
 

@@ -84,9 +84,6 @@ class NoRepiteTest(unittest.TestCase):
             f.write(json.dumps(fila, ensure_ascii=False) + "\n")
         return fila
 
-    def politica(self):
-        return frontera._leer_junit(str(self.scratch), "resultados.xml", str(self.proyecto))
-
     def _git(self, project, *args):
         if args[:1] == ("rev-parse",):
             if args[1].endswith("^{tree}"):
@@ -96,58 +93,6 @@ class NoRepiteTest(unittest.TestCase):
         if args[:1] == ("merge-base",):
             return G
         raise AssertionError(f"git inesperado: {args!r}")
-
-    def _correr_gate(self, sha=SHA, regate=None):
-        """Una corrida real de `gate()` con el JUnit del ecosistema falso."""
-        llamadas = []
-
-        def verificar(*_a, **_k):
-            llamadas.append(sha)
-            return 1, self.politica(), "Ran 2 tests\nFAILED (failures=1)\n"
-
-        parches = (
-            patch.object(dw_gate, "git", side_effect=self._git),
-            patch.object(dw_gate, "_commit", side_effect=lambda _p, s: s),
-            patch.object(dw_gate, "_carga_1m", return_value=0.0),
-            patch.object(dw_gate, "_verificar_gate", side_effect=verificar),
-            patch.object(dw_gate.sys, "stdout", new=io.StringIO()),
-        )
-        for parche in parches:
-            parche.start()
-        try:
-            with self.assertRaises(ValueError):
-                dw_gate.gate(str(self.proyecto), sha, regate=regate)
-        finally:
-            for parche in reversed(parches):
-                parche.stop()
-        return llamadas
-
-    def _correr_gate_verde(self):
-        """Un `gate()` sobre árbol verde: vuelve el SHA sin correr la suite."""
-        llamadas = []
-
-        def verificar(*_a, **_k):
-            llamadas.append(SHA)
-            raise AssertionError("no debe correr la suite")
-
-        parches = (
-            patch.object(dw_gate, "git", side_effect=self._git),
-            patch.object(dw_gate, "_commit", side_effect=lambda _p, s: s),
-            patch.object(dw_gate, "_carga_1m", return_value=0.0),
-            patch.object(dw_gate, "_verificar_gate", side_effect=verificar),
-            patch.object(dw_gate.sys, "stdout", new=io.StringIO()),
-        )
-        for parche in parches:
-            parche.start()
-        try:
-            vuelve = dw_gate.gate(str(self.proyecto), SHA, etapa="mergear")
-        except ValueError as exc:
-            self.fail(f"gate en rojo cacheado sobre un árbol con verde posterior: {exc}")
-        finally:
-            for parche in reversed(parches):
-                parche.stop()
-        self.assertEqual(vuelve, SHA)
-        return llamadas
 
     # MAIN-ROJO-UNA-REGLA: sin caché de rojos, el mismo árbol rojo vuelve a correr y no deja eco `cache`.
 
