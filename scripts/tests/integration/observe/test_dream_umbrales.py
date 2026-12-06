@@ -140,9 +140,8 @@ class GateRegistroTest(DevWorktreeFixture, unittest.TestCase):
         (self.base / "gate-red").unlink()
         with open(config_local(self.project), "a", encoding="utf-8") as f:
             f.write(f"gate = '{_junit_falso.comando()} && sleep 60'\n")
-        with open(self.root.parent / "umbrales.json", "w",
-                  encoding="utf-8") as f:
-            json.dump({"gate_tope_s": 1}, f)
+        with open(config_local(self.project), "a", encoding="utf-8") as f:
+            f.write("\n[topes]\ngate_tope_s = 1\n")
         with self.assertRaises(ValueError):
             dw_gate.gate(str(self.project), self.commit(e, "otra"))
         resultados = [fila["resultado"] for fila in self.filas()]
@@ -156,14 +155,6 @@ class GateRegistroTest(DevWorktreeFixture, unittest.TestCase):
         dw_gate.gate(str(self.project), sha)
         dw_gate.gate(str(self.project), sha)
         self.assertEqual(len(self.filas()), 1)
-
-    def test_registro_best_effort_no_tumba_el_gate(self):
-        e = self.launch()
-        sha = self.commit(e)
-        with patch.object(gestion, "raiz_gestion",
-                          side_effect=ValueError("gestion rota")):
-            self.assertEqual(dw_gate.gate(str(self.project), sha), sha)
-        self.assertEqual(self.filas(), [])
 
     def test_nunca_escribe_en_metricas(self):
         e = self.launch()

@@ -448,6 +448,9 @@ class EstructuraTest(Base):
     def test_toda_etapa_que_escribe_el_gate_esta_en_la_constante_del_pulso(self):
         raiz = Path(HERE).resolve().parents[1] / "scripts"
         etapas = _etapas_del_gate((raiz / "gate/runner.py").read_text(encoding="utf-8"))
+        # GATE-FULL-NATIVE: entrega y suite completa escriben su fila desde Rust.
+        rust = (raiz.parent / "crates/relay-gate/src/delivery.rs").read_text(encoding="utf-8")
+        etapas |= set(re.findall(r'"etapa":\s*"([\w-]+)"', rust))
         # El gate con comando declarado escribe `entrega` con `modo=incremental`;
         # la etapa `incremental` queda solo en el camino sin declarado. `pulso`
         # reconoce ambas (test de abajo), así que el contrato exige la que hoy se

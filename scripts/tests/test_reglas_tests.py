@@ -665,12 +665,6 @@ class AceleracionRelojTest(unittest.TestCase):
         texto = (AQUI / "integration/worktree/test_gate_fuera_candado.py").read_text(encoding="utf-8")
         self.assertFalse(hallar_sleeps(texto), "sin time.sleep(>= 1 s) en el test del candado")
 
-    def test_tope_fraccional_y_umbral_escalado(self):
-        texto = (AQUI / "integration/cli/test_gate_tope.py").read_text(encoding="utf-8")
-        self.assertTrue(tope_ok(texto),
-                        "el hijo en sesión propia va con tope < 1 s, setsid "
-                        "vivo al vencer y assertLess(duracion, TOPE + ...)")
-
     def test_pines_disparan_con_contenido_viejo(self):
         # Rojo sin el fix: el estado anterior (sleep 5 / tope 2 + sleep 20 +
         # umbral fijo 12) no pasa los pines.

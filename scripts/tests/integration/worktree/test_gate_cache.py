@@ -86,7 +86,7 @@ class GateCacheTest(DevWorktreeFixture, unittest.TestCase):
         head = self.git_fixture("rev-parse", "HEAD", repo=e["directory"])
         conteo = self.base / "conteo-gate.log"
         with open(config_local(self.project), "a", encoding="utf-8") as f:
-            f.write(f'gate = \'{_junit_falso.comando()}; echo corrido >> "$CONTEO"; '
+            f.write(f'gate = \'{_junit_falso.comando()}; echo corrido >> "{conteo}"; '
                     'python3 -m unittest -q >/dev/null 2>&1\'\n')
         with patch.dict(os.environ, {"CONTEO": str(conteo),
                                      "VERIFICAR_COMMIT_LOCK_DIR": str(self.base / "candado")}):

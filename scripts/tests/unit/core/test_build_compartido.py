@@ -69,8 +69,9 @@ class DirTargetTest(unittest.TestCase):
 
 class PuntosDeUsoTest(unittest.TestCase):
     def test_gate_alta_y_tests_usan_el_mismo_punto(self):
-        self.assertIn("build_cache.entorno_para_arbol(project, temporal)",
-                      (SCRIPTS / "gate/runner.py").read_text(encoding="utf-8"))
+        arbol = (SCRIPTS.parent / "crates/relay-gate/src/tree.rs").read_text(encoding="utf-8")
+        self.assertIn('"CARGO_TARGET_DIR"', arbol)
+        self.assertIn('tree.join("target")', arbol)
         self.assertIn("build_cache.fijar_en_worktree(directory)",
                       (SCRIPTS / "worktree/delivery.py").read_text(encoding="utf-8"))
         self.assertIn("build_cache.entorno(REPO)",
