@@ -17,7 +17,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import observe.style as estilo       # noqa: E402
@@ -169,7 +168,7 @@ class MergesTest(Base):
 @lento('git real: la tabla de PROYECTOS lee los merges del repo temporal')
 class ProyectosTest(Base):
     def test_columna_mergeadas_hoy_alineada_con_la_tabla_unica(self):
-        """Candado 3: PROYECTOS trae la columna y pasa por `estilo.tabla`."""
+        """Lock 3: PROJECTS shows the column, aligned by the single table."""
         self.merge("Merge pull request #510 from x/a", 10)
         self.gates([])
         estado = panel.PanelMaquina(
@@ -177,12 +176,15 @@ class ProyectosTest(Base):
         foto = estado.refresco()
         self.assertEqual(foto["proyectos"][0]["merges_hoy"], 1)
         plano = estilo.Modo(color=False, unicode=True)
-        with patch.object(estilo, "tabla", wraps=estilo.tabla) as tabla:
-            texto = panel.render_maquina(foto, 120, modo=plano)
-        self.assertTrue(any(
-            any(col == "mergeadas hoy" for col, _, _ in llamada.args[0])
-            for llamada in tabla.call_args_list if llamada.args))
+        texto = panel.render_maquina(foto, 120, modo=plano)
         self.assertIn("mergeadas hoy", texto)
+        cabecera = next(linea for linea in texto.splitlines()
+                        if "mergeadas hoy" in linea)
+        fila = next(linea for linea in texto.splitlines()
+                    if "proyecto · gestion" in linea)
+        inicio = cabecera.index("mergeadas hoy")
+        fin = inicio + len("mergeadas hoy")
+        self.assertEqual(fila[inicio:fin].strip(), "1")
         self.assertIn("barra devs/cupo", texto)
         self.assertIn("PRs en espera", texto)
         self.assertTrue(all(estilo.ancho_visible(x) <= 120
