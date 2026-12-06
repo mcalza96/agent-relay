@@ -6,7 +6,7 @@
 
 use relay_gate::book::{Book, GateFinished};
 use relay_gate::verdict::{from_result, Context};
-use relay_gate::{candados, carriles, junit, resumen, runner, verdict};
+use relay_gate::{borrados, candados, carriles, junit, resumen, runner, verdict};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -138,6 +138,23 @@ pub fn ejecutar(args: &[String]) -> i32 {
                 hallados.extend(candados::omisiones_en_diff(diff, referencia, &pruebas));
             }
             responder(json!({"hallados": hallados}))
+        }
+        "candado.borrados" => {
+            let proyecto = texto(payload.get("project")).unwrap_or_default();
+            let head = texto(payload.get("head")).unwrap_or_default();
+            let motivo = texto(payload.get("candados_ok"));
+            let globs = texto(payload.get("globs")).unwrap_or_default();
+            match borrados::revisar(
+                &relay_git::arbol::GitCli,
+                std::path::Path::new(&proyecto),
+                &head,
+                motivo.as_deref(),
+                &globs,
+            ) {
+                Ok(borrados::Salida::Pasa(m)) => responder(json!({"motivo": m})),
+                Ok(borrados::Salida::Rechazo(t)) => responder(json!({"rechazo": t})),
+                Err(e) => responder(json!({"error": e})),
+            }
         }
         "candado.resumir" => {
             let hallados: Vec<candados::Hallazgo> = match serde_json::from_value(

@@ -1,0 +1,86 @@
+//! `candado.borrados` over a real git repo: a deleted assertion in a test
+//! path refuses without a reason, passes with one, and a non-test file or a
+//! commit that only adds never asks for one.
+
+#![allow(clippy::unwrap_used)]
+
+use relay_gate::borrados::{revisar, Salida};
+use relay_git::arbol::GitCli;
+use std::path::Path;
+use std::process::Command;
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+fn commit(dir: &Path, path: &str, body: &str) -> String {
+    let file = dir.join(path);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, body).unwrap();
+    git(dir, &["add", "-A"]);
+    git(dir, &["commit", "-q", "-m", path]);
+    git(dir, &["rev-parse", "HEAD"])
+}
+
+const GLOBS: &str = "tests/test_*.py";
+const TEST: &str = "def test_a(self):\n    self.assertEqual(1, 1)\n    self.assertTrue(True)\n";
+
+#[test]
+fn a_deleted_assertion_refuses_without_reason_and_passes_with_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+    git(repo, &["init", "-q", "-b", "main"]);
+    let main = commit(repo, "tests/test_a.py", TEST);
+    git(repo, &["update-ref", "refs/remotes/origin/main", &main]);
+    let head = commit(
+        repo,
+        "tests/test_a.py",
+        "def test_a(self):\n    self.assertTrue(True)\n",
+    );
+    match revisar(&GitCli, repo, &head, None, GLOBS).unwrap() {
+        Salida::Rechazo(t) => assert!(t.starts_with("candados: el PR borra"), "{t}"),
+        otra => panic!("{otra:?}"),
+    }
+    assert_eq!(
+        revisar(&GitCli, repo, &head, Some("  refactor  "), GLOBS).unwrap(),
+        Salida::Pasa(Some("refactor".to_string()))
+    );
+    assert_eq!(
+        revisar(&GitCli, repo, &head, None, "otros/test_*.py").unwrap(),
+        Salida::Pasa(None)
+    );
+}
+
+#[test]
+fn an_added_assertion_or_an_unknown_head_never_asks_for_a_reason() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+    git(repo, &["init", "-q", "-b", "main"]);
+    let main = commit(repo, "tests/test_a.py", TEST);
+    git(repo, &["update-ref", "refs/remotes/origin/main", &main]);
+    let head = commit(repo, "tests/test_b.py", TEST);
+    assert_eq!(
+        revisar(&GitCli, repo, &head, None, GLOBS).unwrap(),
+        Salida::Pasa(None)
+    );
+    assert!(revisar(&GitCli, repo, "deadbeef", None, GLOBS).is_err());
+}

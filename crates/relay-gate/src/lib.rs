@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub mod book;
+pub mod borrados;
 pub mod candados;
 pub mod carriles;
 pub mod cola;
