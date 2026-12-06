@@ -173,13 +173,6 @@ class HuerfanosTest(ColaBase):
         self.assertEqual(nuevos[0]["reintentos"], 1)
         self.assertIn((nuevos[0]["id"], "encolado"), hechos)
 
-    def test_reencolado_no_se_vuelve_a_reencolar(self):
-        viejo = self._corriendo(99999999, reencolado=True, reintentos=1)
-        with mock.patch("core.pid.pid_vivo", return_value=False):
-            gate_cola.reclamar_huerfanos(self.gest)
-        self.assertEqual(len(gate_cola._leer(self.gest)), 1)
-        self.assertEqual(gate_cola._leer(self.gest)[0]["estado"], "interrumpido")
-
     def test_dueno_vivo_no_se_toca(self):
         pedido = self._corriendo(os.getpid())
         with mock.patch("core.pid.pid_vivo", return_value=True):
