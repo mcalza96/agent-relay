@@ -175,12 +175,8 @@ def _validar_entrega(root: str, request_id: str, commit: str, cwd: str) -> tuple
 
 
 def _recibo_previo(root: str, request_id: str, sha: str) -> dict | None:
-    # RECIBO-LANZADO-ENTREGA: el recibo de lanzamiento (sin commit) no es una entrega: se completa.
-    path = receipt(root, request_id)
-    old = json.loads(path.read_text()) if path.exists() else {}
-    if old.get("commit") not in (None, sha):
-        raise ValueError("el pedido ya tiene otro commit entregado")
-    return old if old.get("commit") else None
+    """RUST-60: the receipt already delivered for `sha` (`delivery.prior`); RECIBO-LANZADO-ENTREGA."""
+    return _motor("delivery.prior", root=str(root), id=request_id, sha=sha)["prior"]
 
 
 def _superseder_entregas_anteriores(root: str, entry: dict, request_id: str) -> None:

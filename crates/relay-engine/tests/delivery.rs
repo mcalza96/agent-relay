@@ -180,3 +180,32 @@ fn the_worktree_marker_must_match_the_launch_record() {
         "metadata no coincide con el lanzamiento"
     );
 }
+
+#[test]
+fn a_launch_receipt_is_completed_the_same_commit_is_idempotent_and_another_refuses() {
+    use relay_engine::delivery::prior;
+    let tmp = tempfile::tempdir().unwrap();
+    let lanzar = tmp.path().join(".lanzar");
+    std::fs::create_dir_all(&lanzar).unwrap();
+    let sha = "a".repeat(40);
+    assert_eq!(prior(tmp.path(), "R-1", &sha).unwrap(), None);
+    std::fs::write(
+        lanzar.join("R-1.delivery"),
+        r#"{"id": "R-1", "status": "lanzado"}"#,
+    )
+    .unwrap();
+    assert_eq!(prior(tmp.path(), "R-1", &sha).unwrap(), None);
+    std::fs::write(
+        lanzar.join("R-1.delivery"),
+        format!(r#"{{"id": "R-1", "status": "delivered", "commit": "{sha}"}}"#),
+    )
+    .unwrap();
+    assert_eq!(
+        prior(tmp.path(), "R-1", &sha).unwrap().unwrap()["commit"],
+        sha
+    );
+    assert_eq!(
+        prior(tmp.path(), "R-1", &"b".repeat(40)).unwrap_err(),
+        "el pedido ya tiene otro commit entregado"
+    );
+}
