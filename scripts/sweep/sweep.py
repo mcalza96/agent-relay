@@ -51,10 +51,8 @@ import sweep.watch as vigilar
 import wakeup.wake_loop as wake_nucleo
 from worktree import batch as _lote  # LOTE-CHICOS: una línea en la pasada, sin reloj nuevo
 
-# URGENTE-FONDO: `barrido --fondo` (launchd) and `barrido --pass`
-# (motor child) plus `barrido --kick` (Popen from check/lanzar) belong to
-# the system, not to a session; dev code stays refused by
-# `consumidor.negar_desde_dev`.
+# URGENTE-FONDO: `barrido --pass`/`--kick` belong to the system, not to a
+# session; dev code stays refused by `consumidor.negar_desde_dev`.
 SIN_REGISTRO = True
 
 # FOCO-COHERENTE R2: compatibilidad con los candados que invocaban el juez aquí.
@@ -769,18 +767,20 @@ def _pasada_barrido_fondo(casa: str | None) -> list[str]:
 
 
 def barrer_fondo(casa: str | None = None) -> list[str]:
-    """Motor child pass (`relay barrido --pass`): reconciles once what has
-    no event of its own —sweep, STATUS, tick, gate queue— and exits."""
+    """Motor child pass: wakes the gate drainer first, detached (GATE-DRAIN-FIRST:
+    the sweep alone outlives the motor's 600 s cap), then reconciles and exits."""
+    from gate import drain
     try:
-        salidas = _pasada_barrido_fondo(casa)
+        gestiones = proyectos.gestiones(casa=casa)
+        for gestion in gestiones:
+            drain.despertar(gestion)
+        salidas = [f"gate: drenador despertado en {len(gestiones)}"]
     except (Exception, SystemExit) as exc:
-        salidas = [f"fase 1: error ({exc})"]
-    import gate.queue as gate_cola
+        salidas = [f"gate: error ({exc})"]
     try:
-        salidas.append(f"gate: {len(gate_cola.drenar(proyectos.gestiones(casa=casa)))} drenados")
+        return salidas + _pasada_barrido_fondo(casa)
     except (Exception, SystemExit) as exc:
-        salidas.append(f"gate: error ({exc})")
-    return salidas
+        return salidas + [f"fase 1: error ({exc})"]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -793,7 +793,6 @@ def main(argv: list[str] | None = None) -> int:
             print(motivo)
             return 0
     if argv == ["--fondo"] or argv == ["--pass"]:
-        # Retired launchd job and motor child run the same single pass.
         print("\n".join(barrer_fondo()) or "sin proyectos registrados")
         return 0
     if len(argv) == 2 and argv[0] == "--kick":

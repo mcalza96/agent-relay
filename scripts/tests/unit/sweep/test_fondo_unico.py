@@ -20,6 +20,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import sweep.sweep as barrido  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
+from gate import drain  # noqa: E402
 import gate.boundary as frontera  # noqa: E402 (RUST-41 R6: cupo/carril por el binario; aquí se dobla el seam)
 import core.projects as proyectos  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
@@ -261,11 +262,11 @@ class DrenajeGateFondoTest(unittest.TestCase):
             tipo="entrega", etapa="entrega")
 
     def test_fondo_drena_cada_gestion_registrada(self):
+        # GATE-DRAIN-FIRST: the pass wakes each registered drainer, detached.
         with (mock.patch.object(barrido, "barrer", return_value=[]),
-              mock.patch.object(gate_cola, "drenar",
-                                wraps=gate_cola.drenar) as drena):
+              mock.patch.object(drain, "despertar") as drena):
             salidas = barrido.barrer_fondo()
-        self.assertEqual(sorted(drena.call_args[0][0]), sorted(self.gestiones))
+        self.assertEqual(sorted(c.args[0] for c in drena.call_args_list), sorted(self.gestiones))
         self.assertTrue(any("gate:" in s for s in salidas))
 
     def test_barrido_ya_no_lanza_worker_por_gestion(self):
@@ -295,9 +296,10 @@ class DrenajeGateFondoTest(unittest.TestCase):
                 with cerrojo:
                     activos[0] -= 1
 
-        with (mock.patch.object(barrido, "barrer", return_value=[]),
-              mock.patch.object(gate_cola, "_ejecutar", side_effect=falso)):
-            barrido.barrer_fondo()
+        # The woken drainer (`relay gate_cola drenar`) serves every gestión.
+        with mock.patch.object(gate_cola, "_ejecutar", side_effect=falso), \
+             mock.patch("sys.stdout"):
+            self.assertEqual(gate_cola.main(["drenar"]), 0)
         self.assertGreater(pico[0], 0)
         self.assertLessEqual(pico[0], umbrales.gate_concurrencia)
         for ges in self.gestiones:
