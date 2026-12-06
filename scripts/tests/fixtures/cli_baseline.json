@@ -5,7 +5,6 @@
   "barrido_maquina": 1,
   "build": 1,
   "check_report": 1,
-  "comparar_harness": 1,
   "costo_fondo": 1,
   "despertar": 1,
   "despliegue": 1,
@@ -20,7 +19,6 @@
   "install": 0,
   "lanzar": 1,
   "medir": 1,
-  "mejora": 1,
   "motor": 1,
   "away": 2,
   "panel": 0,
@@ -33,7 +31,6 @@
   "skill_al_dia": 1,
   "stale_worktrees": 1,
   "status": 1,
-  "tablero_dream": 1,
   "trinquete": 0,
   "update": 1,
   "wake": 1
