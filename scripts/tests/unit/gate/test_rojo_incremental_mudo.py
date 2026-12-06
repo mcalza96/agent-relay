@@ -104,14 +104,6 @@ class RojoIncrementalMudoTest(unittest.TestCase):
         inicio = datetime.fromisoformat(fila["inicio"]).strftime("%Y%m%d%H%M%S")
         return Path(self.gestion, ".sesiones", "gate-logs", f"TIP-{inicio}.log")
 
-    def test_detalle_del_rechazo_incremental_nombra_los_tests(self):
-        with self.assertRaises(ValueError) as ctx:
-            self._correr(SALIDA_ROJA, 1, incremental=True)
-        detalle = str(ctx.exception)
-        self.assertIn("gate incremental rechazado", detalle)
-        for id_fallo in FALLOS:
-            self.assertIn(id_fallo, detalle)
-
     def test_detalle_del_rechazo_completo_nombra_los_tests(self):
         with self.assertRaises(ValueError) as ctx:
             self._correr(SALIDA_ROJA, 1, incremental=False)
@@ -119,38 +111,9 @@ class RojoIncrementalMudoTest(unittest.TestCase):
         for id_fallo in FALLOS:
             self.assertIn(id_fallo, str(ctx.exception))
 
-    def test_detalle_nombra_hasta_tres_tests(self):
-        with self.assertRaises(ValueError) as ctx:
-            self._correr(SALIDA_ROJA, 1, incremental=True, xml=junit(cuatro=True))
-        detalle = str(ctx.exception)
-        for id_fallo in FALLOS:
-            self.assertIn(id_fallo, detalle)
-        self.assertNotIn("test_cuatro", detalle)
-
-    def test_rojo_incremental_deja_fallos_tests_y_log(self):
-        with self.assertRaises(ValueError):
-            self._correr(SALIDA_ROJA, 1, incremental=True)
-        fila = self.filas[-1]
-        self.assertEqual(fila["fallos"], FALLOS)
-        self.assertEqual(fila["tests"], CONTEO_ROJO)
-        self.assertEqual(fila["modo"], "incremental")
-        texto = self._ruta_log(fila).read_text(encoding="utf-8")
-        for linea in ("FAIL: test_uno", "FAIL: test_dos", "ERROR: test_tres"):
-            self.assertIn(linea, texto)
-        self.assertIn("Ran 2079 tests", texto)
-        self.assertEqual(fila["log"], str(self._ruta_log(fila)))
-
     def test_corrida_verde_completa_deja_log(self):
         self._correr(SALIDA_VERDE, 0, incremental=False)
         fila = self.filas[-1]
-        self.assertEqual(fila["tests"], CONTEO_VERDE)
-        self.assertNotIn("log", fila)
-        self.assertEqual(self._ruta_log(fila).read_text(encoding="utf-8"), SALIDA_VERDE)
-
-    def test_corrida_verde_incremental_deja_log(self):
-        self.assertEqual(self._correr(SALIDA_VERDE, 0, incremental=True), "TIP")
-        fila = self.filas[-1]
-        self.assertEqual(fila["resultado"], "ok-incremental")
         self.assertEqual(fila["tests"], CONTEO_VERDE)
         self.assertNotIn("log", fila)
         self.assertEqual(self._ruta_log(fila).read_text(encoding="utf-8"), SALIDA_VERDE)

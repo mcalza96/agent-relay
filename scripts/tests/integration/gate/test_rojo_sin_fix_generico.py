@@ -77,19 +77,10 @@ class SinClaveTest(unittest.TestCase):
                               {"PYTHONPATH": "scripts/tests"},
                               ["test_x"]))
 
-    def test_incremental_y_rojo_no_heredan_pythonpath(self):
-        vistos = {}
-        def espia(p, t, c, **kw):
-            vistos["extra"] = kw.get("extra_env")
-            return 0, "", None
-        with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, {"PYTHONPATH": "/falso"}), \
-                patch.object(dw_gate, "_exigir_junit", lambda p: None), patch.object(dw_gate, "_commit", lambda p, t: t), \
-                patch.object(dw_gate, "git", lambda p, *a: "a"), patch.object(dw_gate, "_comando_incremental", lambda c, m: (["u"], "scripts/tests")), \
-                patch.object(dw_gate, "_correr_en_temporal", side_effect=espia), patch.object(adaptador, "_junit_de_config", return_value="j.xml"), patch.object(adaptador, "_correr", return_value=0), patch.object(frontera, "conteo", lambda r: {}):
-            with self.assertRaises(ValueError):
-                dw_gate._gate_incremental(td, "t", ["m"], base="b")
+    def test_rojo_no_hereda_pythonpath(self):
+        with patch.dict(os.environ, {"PYTHONPATH": "/falso"}), \
+                patch.object(adaptador, "_junit_de_config", return_value="j.xml"), patch.object(adaptador, "_correr", return_value=0):
             adaptador._rojo(["t.py"]); self.assertEqual(os.environ["PYTHONPATH"], os.getcwd())
-        self.assertEqual(vistos["extra"], {"PYTHONPATH": "scripts/tests"})
 
 
 @salta_en_rapido

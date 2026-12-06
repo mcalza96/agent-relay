@@ -119,73 +119,9 @@ class EntregaCorreGateTest(unittest.TestCase):
         return self.gate._gate_entrega(str(self.proyecto), HEAD, BASE, ticket="T-1", **kw)
 
     # Criterio 1: JUnit con failure -> rojo, sin recibo.
-    def test_junit_con_failure_es_rojo_y_no_escribe_recibo(self):
-        xml = _junit(1, fallidos=1, nombres=["unit.x.test_y"])
-        import gate.queue as gate_cola
-        from worktree import delivery as entrega
-        pedido = {"id": "G-1", "project": str(self.proyecto), "sha": HEAD, "request_id": "T-1--PM-x--001",
-                  "ticket": "T-1", "pr": None, "clase": "mejora", "root": str(Path(self.temp.name) / "inbox"),
-                  "gate_base": BASE, "espera_s": 0.0}
-        with patch.object(self.gate, "_correr_en_temporal", side_effect=self._correr(xml, 1, "FALLO\n")), \
-             patch.object(self.gate, "_destino_entrega", return_value=BASE), \
-             patch.object(entrega, "pedido_vivo", return_value={}), \
-             patch.object(entrega, "completar") as completar:
-            with self.assertRaises(ValueError) as ctx:
-                self._entregar()
-            self.assertIn("tests fallidos: entrega > unit.x.test_y", str(ctx.exception))
-            self.assertEqual(self.filas[-1]["resultado"], "rojo")
-            self.assertEqual(self.filas[-1]["tests"]["fallidos"], 1)
-            self.assertEqual(self.filas[-1]["etapa"], "entrega")
-            estado, causa = gate_cola._ejecutar_entrega(pedido)
-        self.assertEqual(estado, "rojo")
-        self.assertIn("no se escribe el recibo", causa)
-        completar.assert_not_called()
-
-    def test_modulo_con_punto_ya_no_impide_correr_el_comando(self):
-        """Causa del bug: `_comando_incremental` rechaza `unit.x.test_y`; el comando declarado no."""
-        self.assertIsNone(self.gate._comando_incremental(
-            "python3 -m unittest discover -s scripts/tests", ["unit.x.test_y"]))
-        xml = _junit(2)
-        with patch.object(self.gate, "_correr_en_temporal", side_effect=self._correr(xml)):
-            self._entregar()
-        self.assertEqual(self.corridas[0][0], COMANDO)
-
     # Criterio 2: comando no Python, JUnit con 2 testcase.
-    def test_comando_no_python_da_tests_y_modo_incremental(self):
-        with patch.object(self.gate, "_correr_en_temporal", side_effect=self._correr(_junit(2))):
-            self._entregar()
-        fila = self.filas[-1]
-        self.assertEqual((fila["tests"]["corridos"], fila["modo"], fila["etapa"]), (2, "incremental", "entrega"))
-        self.assertEqual(fila["comando"], COMANDO)
-
     # Criterio 3: JUnit con 0 tests -> rojo sin-resultados.
-    def test_junit_vacio_es_rojo_sin_resultados(self):
-        with patch.object(self.gate, "_correr_en_temporal", side_effect=self._correr(_junit(0))):
-            with self.assertRaisesRegex(ValueError, "sin resultados"):
-                self._entregar()
-        self.assertEqual(self.filas[-1]["motivo"], "sin-resultados")
-        self.assertEqual(self.filas[-1]["resultado"], "rojo")
-
     # Criterio 4: GATE_BASE y GATE_HEAD llegan al comando (el doble los escribe en el JUnit).
-    def test_gate_base_y_head_llegan_al_comando(self):
-        def nombre(env):
-            return f"{env['GATE_BASE']}_{env['GATE_HEAD']}"
-        with patch.object(self.gate, "_correr_en_temporal",
-                          side_effect=self._correr(_junit(1), en_junit=nombre)):
-            self._entregar()
-        self.assertEqual(self.corridas[0][1]["GATE_BASE"], BASE)
-        self.assertEqual(self.corridas[0][1]["GATE_HEAD"], HEAD)
-        self.assertIn(f"{BASE}_{HEAD}", self.xml)  # el doble lo escribió en el JUnit
-
-    def test_sin_gate_entrega_no_corre_y_lo_dice_en_la_fila(self):
-        self._config(gate_entrega=None)
-        with patch.object(self.gate, "_correr_en_temporal",
-                          side_effect=AssertionError("sin comando no se corre")) as correr:
-            self.assertEqual(self._entregar(), HEAD)
-        correr.assert_not_called()
-        self.assertEqual(self.filas[-1]["motivo"], "sin gate_entrega")
-
-
 class SeleccionGlobalTest(unittest.TestCase):
     """Criterio 5 (candado unitario): el diff a entrega.py elige los tests de reglas.
 

@@ -653,143 +653,41 @@ def _modulos_afectados(project, base, head, dirdesc):
     return _seleccion._modulos_afectados(project, base, head, dirdesc)
 
 
-def _seleccion_gate(project: str, base: str | None, head: str, pr: int | None = None) -> tuple:
-    """("incremental", desde, modulos) o ("sin-seleccion", motivo), contra el destino.
-
-    Solo para el camino histórico sin `gate_entrega` (deuda, ver reporte); nunca escala.
-    """
-    import core.config as gestion
-    forma = _forma_descubrimiento(gestion.gate(project))
-    if forma is None:
-        return ("sin-seleccion", "el gate no es reescribible")
-    try:
-        head = _commit(project, head)
-        desde = git(project, "merge-base", base or MAIN, head)
-    except ValueError:
-        return ("sin-seleccion", "sin merge-base con el destino en local")
-    modulos, motivo = _modulos_afectados(project, desde, head, forma[2])
-    if not modulos:
-        return ("sin-seleccion", motivo or "sin módulos afectados identificables")
-    return ("incremental", desde, modulos)
-
-
-def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: str | None = None,
-                       pr: int | None = None, gate_base: str | None = None, clase: str = "mejora", espera: float = 0.0,
-                       sha_dev: str | None = None, comando: str | list | None = None) -> str:
-    """Corre `comando` (el declarado o el reescrito) en el camino único.
-
-    Fila `entrega` con el comando declarado, `incremental` en el camino viejo.
-    No marca el verde del árbol: se reserva a la suite completa (ver `gate()`).
-    """
-    import core.config as gestion
-    _exigir_junit(project)
-    tip = _commit(project, tip)
-    tree = git(project, "rev-parse", f"{tip}^{{tree}}")
-    if _verdes(project, tree):
-        return tip  # mismo árbol ya verde: no se re-corre
-    declarado = comando is not None
-    extra = _env_gate(project, tip, gate_base) if declarado else {}
-    if declarado:
-        print(f"[gate-entrega] comando declarado: {comando}")
-    else:
-        # Camino histórico sin `gate_entrega`: solo para proyectos sin migrar (deuda, ver reporte).
-        reescrito = _comando_incremental(gestion.gate(project), modulos)
-        if reescrito is None:
-            print("[gate-incremental] gate no reescribible al correr: sin selección, la completa corre al mergear")
-            return tip
-        argv, dirdesc = reescrito
-        comando = shlex.join(argv)
-        extra[_contrato.CLAVE_RUTA] = dirdesc  # hermetic: never inherit the launcher route
-        print(f"[gate-incremental] base {base[:12]}: {' '.join(modulos)}")
-    inicio = datetime.now().astimezone().isoformat(timespec="seconds")
-    try:
-        carga = round(os.getloadavg()[0], 2)
-    except OSError:
-        carga = None
-    t0 = time.monotonic()
-    resultado, fallos, salida, politica = "rojo", None, "", None
-    fila = {
-        "inicio": inicio,
-        "proyecto": os.path.basename(os.path.abspath(project)),
-        "ticket": ticket, "pr": pr, "clase": clase,
-        "sha": tip, "tree": tree,
-        "etapa": "entrega" if declarado else "incremental",
-        "base": base, "modulos": modulos,
-        "comando": comando, "gate_base": gate_base,
-        **({"sha_dev": sha_dev} if sha_dev else {}),
-        "espera_s": round(espera, 2),
-        "duracion_s": 0, "salida_por_hilo": True,
-        "resultado": resultado, "fallos": fallos, "carga_1m": carga,
-        "modo": "incremental"}
-    import gate.boundary as frontera  # lector único del JUnit (RUST-41 R6)
-    relativos = _junits(project)
-    try:
-        codigo, salida, politica = _tres(_correr_en_temporal(
-            project, tip, comando, extra_env=extra,
-            despues=(lambda temporal: _leer_junits(temporal, relativos, project)) if relativos else None))
-        if salida:
-            sys.stdout.write(salida)
-        resumen, avisos = politica if politica else (None, [])
-        tests = frontera.conteo(resumen)
-        fila["tests"] = tests
-        if resumen is None or resumen["tests"] == 0:
-            resultado = "rojo"
-            fila["motivo"] = "sin-resultados"
-            raise ValueError("gate incremental sin resultados: JUnit declarado ausente, inválido o vacío")
-        if _conteo_con_fallos(tests) or codigo:
-            resultado = "rojo"
-            fallos = frontera._fallos(resumen)
-            raise GateRojo(_detalle_rechazo(codigo, fallos, incremental=True, salida=salida), fallos)
-        resultado = "ok-incremental"
-        fallos = []
-    except TopeExcedido:
-        resultado = "tope"
-        raise
-    finally:
-        total = time.monotonic() - t0
-        fila.update(duracion_s=max(1, round(total)), resultado=resultado, fallos=fallos)
-        if politica is not None:
-            resumen, avisos = politica
-            if resumen is not None:
-                fila["junit"] = resumen
-                if resumen.get("nombres"):
-                    fila["fallos"] = resumen["nombres"]
-            fila["avisos"] = avisos
-        _registrar_perfil(fila, salida)
-        _guardar_log(project, fila, salida)
-        _registrar_gate(project, fila)
-    # Sin marcar el verde: esa caché se reserva a la suite completa (ver `gate()`).
-    return tip
-
-
 def _gate_entrega(project: str, head: str, base: str | None, ticket: str | None = None,
                   pr: int | None = None, gate_base: str | None = None, clase: str = "mejora", espera: float = 0.0,
                   sha_dev: str | None = None) -> str:
-    """Corre el `gate_entrega` declarado sin saber de módulos: Python, jest, da lo mismo.
+    """The delivery gate runs native (`relay gate deliver`, GATE-DELIVER-NATIVE).
 
-    Sin comando, guard histórico para proyectos sin migrar (deuda en el reporte).
+    Same exceptions as before for the queue worker: GateRojo, TopeExcedido,
+    ValueError (no results or configuration).
     """
-    from core import receipt_contract as contrato
-    comando = contrato.gate_entrega(project)
-    comun = dict(ticket=ticket, pr=pr, gate_base=gate_base, clase=clase,
-                 espera=espera, sha_dev=sha_dev)
-    if comando is not None:
-        return _gate_incremental(project, head, [], base, comando=comando, **comun)
-    seleccion = _seleccion_gate(project, base, head, pr)
-    if seleccion[0] != "incremental":
-        print(f"[gate-seleccion] sin selección ({seleccion[1]}): la completa corre al mergear")
-        _registrar_gate(project, {
-            "inicio": datetime.now().astimezone().isoformat(timespec="seconds"),
-            "proyecto": os.path.basename(os.path.abspath(project)),
-            "ticket": ticket, "pr": pr, "clase": clase, "sha": _commit(project, head),
-            "tree": git(project, "rev-parse", f"{head}^{{tree}}"),
-            "etapa": "entrega", "modo": "incremental", "resultado": "ok",
-            "tests": None, "fallos": [], "motivo": "sin gate_entrega",
-            **({"gate_base": gate_base} if gate_base else {}), **({"sha_dev": sha_dev} if sha_dev else {})})
-        return head
-    _, base_sha, modulos = seleccion
-    print(f"[gate-seleccion] incremental sobre {base_sha[:12]}: {' '.join(modulos)}")
-    return _gate_incremental(project, head, modulos, base_sha, **comun)
+    import core.config as gestion
+    from core import rust_puente
+    binario = rust_puente._binario()
+    if binario is None:
+        raise ValueError("relay gate deliver: binario relay no encontrado")
+    with tempfile.TemporaryDirectory(prefix="gd-") as tmp:
+        out = os.path.join(tmp, "out.json")
+        argv = [str(binario), "gate", "deliver", "--project", project, "--gestion", gestion.raiz_gestion(project),
+                "--head", head, "--class", clase, "--wait", str(espera), "--out", out]
+        for flag, valor in (("--base", base), ("--ticket", ticket), ("--pr", pr),
+                            ("--gate-base", gate_base), ("--sha-dev", sha_dev)):
+            if valor is not None:
+                argv += [flag, str(valor)]
+        corrida = subprocess.run(argv, capture_output=True, text=True)
+        sys.stdout.write(corrida.stdout)
+        if corrida.returncode == 2 or not os.path.isfile(out):
+            raise ValueError(corrida.stderr.strip().removeprefix("relay gate deliver: "))
+        with open(out, encoding="utf-8") as f:
+            resultado = json.load(f)["outcome"]
+    clase_rojo = resultado["outcome"]
+    if clase_rojo == "red":
+        raise GateRojo(resultado["detail"], resultado["failures"])
+    if clase_rojo == "timeout":
+        raise TopeExcedido(resultado["detail"])
+    if clase_rojo == "no_results":
+        raise ValueError(resultado["detail"])
+    return head
 
 
 # POLITICA-TESTS §2 (v1 solo avisa): el gate puede declarar un JUnit

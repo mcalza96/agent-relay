@@ -146,23 +146,6 @@ class DevWorktreeEntregaTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Te
         self.register_pr(e, sha)
         self.assertEqual(len(inbox.messages(str(self.root), 'PO')), 1)
 
-    def test_registrar_pr_incremental_compartidos_suite_completa(self):
-        # Punto 6, candado 2: un diff que toca COMPARTIDOS corre suite completa.
-        self._proyecto_descubrimiento()
-        e = self.launch(); base = self.commit(e)
-        dw_entrega.deliver(str(self.root), e['id'], base, e['directory'])
-        self.register_pr(e, base)
-        compartido = Path(e['directory']) / 'scripts/verificar-commit.sh'
-        head = self._corregir_en_rama(
-            e, 'scripts/verificar-commit.sh',
-            compartido.read_text(encoding='utf-8') + '# compartido tocado\n')
-        with patch.object(dw_gate, '_gate_incremental',
-                          side_effect=AssertionError('compartidos: suite completa')) as inc:
-            self.register_pr(e, head)
-        inc.assert_not_called()
-        # REGISTRO-SIN-SUITE: el registro no deja fila de gate completa; la corre mergear.
-        self.assertFalse((self.base / 'gate.log').exists())
-
     def test_legada_codex_dev_registra_cierra(self):
         """Candado 2026-11-27: codex/dev/ no es rama administrada; no se entrega."""
         e = self.launch_legacy()

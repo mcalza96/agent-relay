@@ -148,18 +148,6 @@ class FilaTest(unittest.TestCase):
                            _verificar_gate={"return_value": (1, politica, SALIDA)})
         self.assertEqual((fila["modo"], fila["tests"]), ("completa", CONTEO))
 
-    def test_gate_incremental_trae_modo_y_conteo(self):
-        politica = self.politica(self.JUNIT_ROJO)
-
-        def corre(*_a, **_k):
-            return 1, SALIDA, politica
-
-        fila = self.correr(
-            lambda: dw_gate._gate_incremental(self.project, self.sha, ["test_a"], "b" * 40),
-            _correr_en_temporal={"side_effect": corre})
-        self.assertEqual((fila["modo"], fila["tests"], fila["etapa"]),
-                         ("incremental", CONTEO, "incremental"))
-
     def test_ok_con_saltados_y_junit_ausente(self):
         resumen, _ = self.politica(
             '<?xml version="1.0"?><testsuite tests="3" failures="0" errors="0" skipped="2"></testsuite>')

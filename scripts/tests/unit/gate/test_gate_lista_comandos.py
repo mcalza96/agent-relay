@@ -121,48 +121,6 @@ class GateListaComandosTest(unittest.TestCase):
     def _entregar(self):
         return self.gate._gate_entrega(str(self.proyecto), HEAD, BASE, ticket="T-1")
 
-    def test_lista_verde_une_los_dos_junit(self):
-        _exige_lista(self)
-        fases = {FASE_PY: (0, "reports/junit.xml", _junit(2)),
-                 FASE_RS: (0, "reports/junit-rust.xml", _junit(3))}
-        with patch.object(self.gate, "_correr_en_temporal", side_effect=self._correr(fases)):
-            self.assertEqual(self._entregar(), HEAD)
-        fila = self.filas[-1]
-        self.assertEqual((fila["resultado"], fila["modo"]), ("ok-incremental", "incremental"))
-        self.assertEqual((fila["tests"]["corridos"], fila["tests"]["fallidos"]), (5, 0))
-        self.assertEqual(self.corridas[0][0], [FASE_PY, FASE_RS])
-
-    def test_fallo_rust_es_rojo_y_nombra_el_test(self):
-        _exige_lista(self)
-        fases = {FASE_PY: (0, "reports/junit.xml", _junit(2)),
-                 FASE_RS: (1, "reports/junit-rust.xml", _junit(2, fallidos=1, nombres=["t_roto", "t_ok"]))}
-        with patch.object(self.gate, "_correr_en_temporal", side_effect=self._correr(fases)):
-            with self.assertRaises(ValueError) as ctx:
-                self._entregar()
-        self.assertIn("fase > t_roto", str(ctx.exception))
-        fila = self.filas[-1]
-        self.assertEqual(fila["resultado"], "rojo")
-        self.assertEqual((fila["tests"]["corridos"], fila["tests"]["fallidos"]), (4, 1))
-
-    def test_fallo_python_no_corre_la_fase_rust(self):
-        _exige_lista(self)
-        fases = {FASE_PY: (1, "reports/junit.xml", _junit(2, fallidos=1, nombres=["t_py", "t_otro"])),
-                 FASE_RS: (0, "reports/junit-rust.xml", _junit(3))}
-        with patch.object(self.gate, "_correr_en_temporal", side_effect=self._correr(fases)):
-            with self.assertRaises(ValueError) as ctx:
-                self._entregar()
-        self.assertIn("fase > t_py", str(ctx.exception))
-        fila = self.filas[-1]
-        self.assertEqual((fila["tests"]["corridos"], fila["tests"]["fallidos"]), (2, 1))
-
-    def test_sin_ningun_junit_es_sin_resultados(self):
-        _exige_lista(self)
-        fases = {FASE_PY: (1, None, ""), FASE_RS: (1, None, "")}
-        with patch.object(self.gate, "_correr_en_temporal", side_effect=self._correr(fases)):
-            with self.assertRaisesRegex(ValueError, "sin resultados"):
-                self._entregar()
-        self.assertEqual(self.filas[-1]["motivo"], "sin-resultados")
-
     def test_junit_en_cadena_sigue_valiendo(self):
         _exige_lista(self)
         (self.proyecto / ".agent-relay" / "proyecto.toml").write_text(

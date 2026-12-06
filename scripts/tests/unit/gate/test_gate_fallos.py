@@ -102,16 +102,6 @@ class GateFallosTest(unittest.TestCase):
             dw_gate.gate(self.proyecto, "SHA", ticket="T-1", pr=7)
         self.assertEqual(self.filas[-1]["fallos"], [FALLOS])
 
-    def test_rojo_incremental_deja_el_id_en_fallos(self):
-        def corre(*_a, **_k):
-            return 1, SALIDA_ANIDADA, self.politica(junit())
-        with self._dobles(SALIDA_ANIDADA, 1), \
-             patch.object(dw_gate, "_correr_en_temporal", side_effect=corre), \
-             self.assertRaises(ValueError):
-            dw_gate._gate_incremental(self.proyecto, "TIP", ["test_a"], "b" * 40, pr=9)
-        self.assertEqual(self.filas[-1]["fallos"], [FALLOS])
-        self.assertEqual(self.filas[-1]["etapa"], "incremental")
-
     def test_verde_deja_fallos_vacio(self):
         with self._dobles(SALIDA_VERDE, 0, self.politica(junit(fallidos=0))):
             self.assertEqual(dw_gate.gate(self.proyecto, "SHA", ticket="T-1", pr=7), "TIP")

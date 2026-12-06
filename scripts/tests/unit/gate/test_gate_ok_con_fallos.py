@@ -112,29 +112,11 @@ class GateOkConFallosTest(unittest.TestCase):
         self.assertEqual(fila["resultado"], "rojo")
         self.assertEqual(fila["tests"], CONTEO_FALSA)
 
-    def test_codigo_cero_con_fallos_queda_rojo_incremental(self):
-        with self.assertRaises(ValueError) as ctx:
-            self._correr(JUNIT_FALSA, 0, incremental=True)
-        self.assertIn("gate incremental rechazado", str(ctx.exception))
-        fila = self.filas[-1]
-        self.assertEqual(fila["resultado"], "rojo")
-        self.assertEqual(fila["modo"], "incremental")
-        self.assertEqual(fila["tests"], CONTEO_FALSA)
-
     def test_codigo_cero_con_errores_queda_rojo(self):
         with self.assertRaises(ValueError):
             self._correr(JUNIT_ERROR, 0, incremental=False)
         self.assertEqual(self.filas[-1]["resultado"], "rojo")
         self.assertEqual(self.filas[-1]["tests"]["errores"], 1)
-
-    def test_fixtures_anidados_no_tumban_la_suite_verde(self):
-        self._correr(JUNIT_ANIDADA, 0, incremental=False, salida=SALIDA_ANIDADA, sha="TIP-A")
-        self.assertEqual(self.filas[-1]["resultado"], "ok")
-        self.assertEqual(self.filas[-1]["tests"], CONTEO_VERDE)
-        self._correr(JUNIT_ANIDADA, 0, incremental=True, salida=SALIDA_ANIDADA, sha="TIP-B")
-        self.assertEqual(self.filas[-1]["resultado"], "ok-incremental")
-        self.assertEqual(self.filas[-1]["tests"], CONTEO_VERDE)
-        self.assertNotIn("log", self.filas[-1])
 
     def test_conteo_toma_la_principal_del_log_de_la_pr364(self):
         resumen, _ = self.politica(JUNIT_PR364)

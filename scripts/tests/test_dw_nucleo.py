@@ -208,25 +208,6 @@ class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         self.assertEqual(self.register_pr(e, sha2)['pr_head'], sha2)
         self.assertNotEqual(self.git('merge-base', 'origin/main', sha2), self.git('rev-parse', 'origin/main'))
 
-    def test_entrega_selectiva_corre_solo_afectados(self):
-        # GATE-DOS-NIVELES: la entrega corre solo los tests que importan lo
-        # cambiado (test_foo, no test_otro, sin discover); la fila dice modo
-        # incremental con los módulos.
-        self._proyecto_descubrimiento()
-        e = self.launch()
-        sha = self._corregir_en_rama(e, 'scripts/prod_foo.py', 'VALOR = 1\nOTRO = 2\n')
-        comandos = self._entregar_espiando(e, sha)
-        self.assertTrue(comandos)
-        for c in comandos:
-            self.assertNotIn('discover', c)
-        self.assertTrue(any('test_foo' in c for c in comandos))
-        self.assertFalse(any('test_otro' in c for c in comandos))
-        inc = [f for f in self._filas_gate()
-               if f.get('sha') == sha and f.get('etapa') == 'incremental']
-        self.assertEqual(len(inc), 1)
-        self.assertEqual((inc[0]['resultado'], inc[0]['modo'], inc[0]['modulos']),
-                         ('ok-incremental', 'incremental', ['test_foo']))
-
     def test_fallido_no_deja_procesos_con_cwd_en_el_temporal(self):
         """TEST-PREVIEW-HUERFANO: un test que falla con el servidor arriba no deja huérfanos.
 
