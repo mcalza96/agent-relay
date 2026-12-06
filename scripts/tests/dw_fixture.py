@@ -594,22 +594,6 @@ class DevWorktreeHelpers:
         dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
         return e, sha
 
-    def _entregar_espiando(self, e, sha):
-        comandos = []
-        real = dw_gate._correr_con_tope
-        def espiar(args, cwd, env, tope):
-            comandos.append(args)
-            return real(args, cwd, env, tope)
-        # El fixture dobla `dw_entrega._gate` (entrega sin suite); esta entrega
-        # sí gatea de verdad en el worker, así que se devuelve el módulo real.
-        with patch.object(dw_gate, '_correr_con_tope', side_effect=espiar), \
-             patch.object(dw_entrega, '_gate', dw_gate):
-            resultado = dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
-            self.assertEqual(resultado['status'], 'gate-encolado')
-            hechos = gate_cola.avanzar(str(self.root.parent))
-            self.assertEqual(hechos, [(resultado['gate_pedido'], 'ok')])
-        return [c[-1] for c in comandos]
-
     def _mock_varios_prs(self, fijos):
         # Punto 7: gh que sirve pulls/N desde `fijos`
         # {pr: {'branch': rama, 'sha': sha o callable, 'state': 'open'}}.
