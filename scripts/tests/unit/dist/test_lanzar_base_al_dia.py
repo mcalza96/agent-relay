@@ -130,10 +130,8 @@ class AbortarPreEntregaTest(unittest.TestCase):
 
     def test_abortar_pre_entrega_retira_worktree_y_rama(self):
         retirados = []
-        llamadas_git = []
 
         def git_falso(repo, *args):
-            llamadas_git.append(args)
             if args[:2] == ("rev-parse", f"refs/heads/{self.entry['branch']}^{{commit}}"):
                 return TIP_LINEA
             return ""
@@ -147,13 +145,14 @@ class AbortarPreEntregaTest(unittest.TestCase):
              mock.patch.object(dw_entrega, "_idle", return_value=None), \
              mock.patch.object(dw_entrega, "pedido_vivo", return_value=self.entry), \
              mock.patch.object(dw_entrega, "_retirar_worktree", side_effect=retirar_falso), \
-             mock.patch.object(dw_entrega, "git", side_effect=git_falso):
+             mock.patch.object(dw_entrega, "git", side_effect=git_falso), \
+             mock.patch.object(dw_entrega.branch_guard, "delete_branch_if_free") as borrar:
             resultado = dw_entrega.abort(self.root, self.entry["id"], "base vieja, relanzar", "db")
         self.assertEqual(resultado["status"], "abortado")
         self.assertEqual(resultado["motivo"], "base vieja, relanzar")
         self.assertEqual(retirados, [(self.entry["project"], self.workdir, True)])
-        self.assertIn(("update-ref", "-d", f"refs/heads/{self.entry['branch']}", TIP_LINEA),
-                      llamadas_git)
+        borrar.assert_called_once_with(self.entry["project"], f"refs/heads/{self.entry['branch']}",
+                                       TIP_LINEA, excluir=self.workdir, git=mock.ANY)
         self.assertFalse(os.path.exists(self.workdir))
         self.assertFalse(self.receipt_path.exists())
 
@@ -164,7 +163,8 @@ class AbortarPreEntregaTest(unittest.TestCase):
              mock.patch.object(dw_entrega, "pedido_vivo", return_value=self.entry), \
              mock.patch.object(dw_entrega, "_retirar_worktree",
                                side_effect=lambda p, d, forzado=False: shutil.rmtree(d, ignore_errors=True)), \
-             mock.patch.object(dw_entrega, "git", return_value=TIP_LINEA):
+             mock.patch.object(dw_entrega, "git", return_value=TIP_LINEA), \
+             mock.patch.object(dw_entrega.branch_guard, "delete_branch_if_free"):
             dw_entrega.abort(self.root, self.entry["id"], "base vieja, relanzar", "db")
         # Sin recibo, la línea no retiene nada pendiente del pedido.
         self.assertEqual(dw_lineas.line_requests(self.root, "linea-x"), [])

@@ -209,3 +209,36 @@ fn a_launch_receipt_is_completed_the_same_commit_is_idempotent_and_another_refus
         "el pedido ya tiene otro commit entregado"
     );
 }
+
+#[test]
+fn a_retry_supersedes_the_open_attempts_of_its_ticket_only() {
+    use relay_engine::delivery::superseded;
+    let tmp = tempfile::tempdir().unwrap();
+    let lanzar = tmp.path().join(".lanzar");
+    std::fs::create_dir_all(&lanzar).unwrap();
+    for (id, status) in [
+        ("T-1--A", "lanzado"),
+        ("T-1--B", "delivered"),
+        ("T-1--C", "descartado"),
+        ("T-2--O", "lanzado"),
+    ] {
+        std::fs::write(
+            lanzar.join(format!("{id}.delivery")),
+            json!({"id": id, "status": status}).to_string(),
+        )
+        .unwrap();
+    }
+    let records: Vec<_> = ["T-1--A", "T-1--B", "T-1--C", "T-1--Z", "T-1--D"]
+        .iter()
+        .map(|id| json!({"id": id, "ticket": "T-1"}))
+        .chain([json!({"id": "T-2--O", "ticket": "T-2"})])
+        .collect();
+    let retry = json!({"ticket": "T-1", "retry": true});
+    let ids: Vec<_> = superseded(tmp.path(), &retry, "T-1--D", &records)
+        .iter()
+        .map(|r| r["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(ids, ["T-1--A", "T-1--B"]);
+    let first = json!({"ticket": "T-1"});
+    assert!(superseded(tmp.path(), &first, "T-1--D", &records).is_empty());
+}
