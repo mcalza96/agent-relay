@@ -5,9 +5,15 @@
 //! without `--seco`) writes one plist per machine; the dev never runs it.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use relay_config::leer_registro;
+
+/// Label of the motor job (RUST-50).
+pub const MOTOR_LABEL: &str = "cl.jitdata.relay.motor";
+
+/// Label of the retired Python job (RUST-53A2).
+pub const LEGACY_LABEL: &str = "cl.jitdata.relay.fondo";
 
 /// Motor state inside `<gestion>/.sesiones/`.
 pub const DIR_ESTADO: &str = "motor";
@@ -58,13 +64,14 @@ pub fn recortar_log(camino: &Path, tope: usize) {
 /// daemon reading the same registry. Printing only; never writes.
 #[must_use]
 pub fn plist(binario: &str, casa: &str, path_gate: &str) -> String {
+    let label = MOTOR_LABEL;
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>cl.jitdata.relay.motor</string>
+	<string>{label}</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>{binario}</string>
@@ -103,4 +110,76 @@ pub fn proyectos_de(casa: &Path) -> Vec<HashMap<String, String>> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Directory of the per-machine plists.
+#[must_use]
+pub fn agents_dir(home: &Path) -> PathBuf {
+    home.join("Library").join("LaunchAgents")
+}
+
+/// One install step: `--seco` prints it, the real path runs it.
+pub enum InstallAction {
+    /// Writes the motor plist.
+    WriteMotor {
+        /// Destination plist.
+        dest: PathBuf,
+        /// Plist text.
+        text: String,
+    },
+    /// Loads the motor plist with launchd.
+    LoadMotor {
+        /// Installed plist.
+        dest: PathBuf,
+    },
+    /// Unloads the legacy Python plist with launchd (best-effort).
+    UnloadLegacy {
+        /// Installed plist.
+        dest: PathBuf,
+    },
+    /// Removes the legacy Python plist.
+    RemoveLegacy {
+        /// Installed plist.
+        dest: PathBuf,
+    },
+}
+
+/// Full install plan (RUST-53A2): the motor plist goes in, and with
+/// `remove_legacy` the Python job goes out. Pure: tests snapshot it.
+#[must_use]
+pub fn install_plan(
+    home: &Path,
+    binary: &str,
+    casa: &str,
+    path_gate: &str,
+    remove_legacy: bool,
+) -> Vec<InstallAction> {
+    let agents = agents_dir(home);
+    let motor = agents.join(format!("{MOTOR_LABEL}.plist"));
+    let mut plan = vec![
+        InstallAction::WriteMotor {
+            dest: motor.clone(),
+            text: plist(binary, casa, path_gate),
+        },
+        InstallAction::LoadMotor { dest: motor },
+    ];
+    if remove_legacy {
+        let legacy = agents.join(format!("{LEGACY_LABEL}.plist"));
+        plan.push(InstallAction::UnloadLegacy {
+            dest: legacy.clone(),
+        });
+        plan.push(InstallAction::RemoveLegacy { dest: legacy });
+    }
+    plan
+}
+
+/// One-line preview of each action for `--seco`.
+#[must_use]
+pub fn describe(action: &InstallAction) -> String {
+    match action {
+        InstallAction::WriteMotor { dest, .. } => format!("write {}", dest.display()),
+        InstallAction::LoadMotor { dest } => format!("load -w {}", dest.display()),
+        InstallAction::UnloadLegacy { dest } => format!("unload -w {}", dest.display()),
+        InstallAction::RemoveLegacy { dest } => format!("remove {}", dest.display()),
+    }
 }

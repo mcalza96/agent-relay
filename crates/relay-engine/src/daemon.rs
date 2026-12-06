@@ -66,6 +66,8 @@ pub struct Tick<'a> {
     pub relay_procesos: usize,
     /// Storm alarm threshold (config `relay_procesos_alarma`).
     pub relay_umbral: usize,
+    /// Legacy Python pass (`relay barrido --pass`); `None` skips the step.
+    pub legacy: Option<crate::legacy_pass::LegacyPass<'a>>,
 }
 
 /// Mailbox root of a gestion (`<gestion>/inbox`).
@@ -220,6 +222,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         avisos,
         relay_procesos,
         relay_umbral,
+        legacy,
     } = cfg;
     let mut reporte = ReporteTick::default();
     let registro = leer_registro(&casa.join("proyectos.toml")).unwrap_or_default();
@@ -355,6 +358,22 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
     }
     let _ = plazos.guardar(&casa.join(DIR_ESTADO).join("plazos.json"));
     guardar_json(&ultimo_path, &serde_json::json!({"ts": ahora}).to_string());
+    if let (Some(primera), Some(paso)) = (validas.first(), legacy) {
+        let po = po_de(&primera.repo);
+        let raiz = raiz_inbox(&primera.gestion);
+        let ticket = format!("motor-{}", nombre_proyecto(&primera.repo));
+        let mut avisa = |evento: &str, texto: &str| {
+            avisos.avisar(&raiz, &po, &ticket, Some(evento), texto, &cuando);
+        };
+        reporte.alarmas += crate::legacy_pass::run_step(
+            paso.runner,
+            &paso.argv,
+            paso.timeout_secs,
+            &casa.join("motor.log"),
+            &casa.join(DIR_ESTADO).join(crate::legacy_pass::LEGACY_LATCH),
+            &mut avisa,
+        );
+    }
     reporte.proyectos.sort();
     reporte.proyectos.dedup();
     reporte
