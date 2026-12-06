@@ -17,8 +17,17 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();
-    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
@@ -42,7 +51,11 @@ impl Fx {
             "echo \"$@\" >> '{}'\nfor t in \"$@\"; do sh \"$t\" || exit $?; done\n",
             log.display()
         );
-        let mut fx = Self { project, gestion, base: String::new() };
+        let mut fx = Self {
+            project,
+            gestion,
+            base: String::new(),
+        };
         fx.base = fx.commit(&[
             ("run.sh", runner.as_str()),
             ("src/f.txt", "viejo\n"),
@@ -110,7 +123,10 @@ impl Fx {
     }
 
     fn results(&self) -> Vec<String> {
-        self.rows().iter().map(|r| r["resultado"].as_str().unwrap().to_string()).collect()
+        self.rows()
+            .iter()
+            .map(|r| r["resultado"].as_str().unwrap().to_string())
+            .collect()
     }
 
     fn cache(&self) -> String {
@@ -138,8 +154,14 @@ fn a_failing_pr_test_detects_caches_and_answers_again_without_running() {
     let row = &rows[0];
     assert_eq!(row["etapa"], "rojo-sin-fix");
     assert_eq!(row["resultado"], "rojo");
-    assert_eq!((row["base"].as_str(), row["head"].as_str()), (Some(fx.base.as_str()), Some(head.as_str())));
-    assert_eq!((row["ticket"].as_str(), row["pr"].as_i64()), (Some("T-1"), Some(7)));
+    assert_eq!(
+        (row["base"].as_str(), row["head"].as_str()),
+        (Some(fx.base.as_str()), Some(head.as_str()))
+    );
+    assert_eq!(
+        (row["ticket"].as_str(), row["pr"].as_i64()),
+        (Some("T-1"), Some(7))
+    );
     assert!(row["cache"].is_null());
     assert!(row.get("junit").is_none() && row.get("avisos").is_none());
     assert!(fx.cache().contains("\"veredicto\":\"detecta\""));
@@ -166,7 +188,10 @@ fn tests_that_pass_on_the_base_refuse_unless_the_exception_is_declared_each_time
     let fx = Fx::new();
     let head = fx.commit(&[("tests/t_f.sh", "true\n"), ("src/f.txt", "nuevo\n")]);
     let message = refusal(fx.red(&fx.req(&fx.base, &head)));
-    assert!(message.contains("los tests del PR pasan sobre la base (tests/t_f.sh)"), "{message}");
+    assert!(
+        message.contains("los tests del PR pasan sobre la base (tests/t_f.sh)"),
+        "{message}"
+    );
     assert!(message.contains("--sin-rojo"), "{message}");
     assert!(!message.starts_with("payload"), "{message}");
     assert_eq!(fx.results(), vec!["ok"]);
@@ -185,7 +210,10 @@ fn a_pr_without_tests_refuses_and_prose_alone_passes_without_running() {
     let fx = Fx::new();
     let head = fx.commit(&[("src/f.txt", "nuevo\n"), ("README.md", "x\n")]);
     let message = refusal(fx.red(&fx.req(&fx.base, &head)));
-    assert!(message.contains("no agrega ni modifica tests ejecutables"), "{message}");
+    assert!(
+        message.contains("no agrega ni modifica tests ejecutables"),
+        "{message}"
+    );
     let fx = Fx::new();
     let head = fx.commit(&[("README.md", "x\n")]);
     assert_eq!(fx.red(&fx.req(&fx.base, &head)).unwrap(), None);
@@ -214,7 +242,11 @@ fn only_tests_is_the_automatic_exception_when_the_project_declares_its_tests() {
 #[test]
 fn the_tests_glob_decides_what_is_handed_to_the_red_run() {
     let fx = Fx::new();
-    let head = fx.commit(&[("spec/f_spec.sh", DETECTS), ("tests/t_ignored.sh", "true\n"), ("src/f.txt", "nuevo\n")]);
+    let head = fx.commit(&[
+        ("spec/f_spec.sh", DETECTS),
+        ("tests/t_ignored.sh", "true\n"),
+        ("src/f.txt", "nuevo\n"),
+    ]);
     let mut req = fx.req(&fx.base, &head);
     req.tests_glob = Some("spec/*".into());
     assert_eq!(fx.red(&req).unwrap(), None);
@@ -241,7 +273,10 @@ fn support_files_are_production_and_never_handed_as_tests() {
 #[test]
 fn a_new_production_file_is_absent_on_the_base() {
     let fx = Fx::new();
-    let head = fx.commit(&[("src/nuevo.sh", "echo hola\n"), ("tests/t_nuevo.sh", "test -e src/nuevo.sh\n")]);
+    let head = fx.commit(&[
+        ("src/nuevo.sh", "echo hola\n"),
+        ("tests/t_nuevo.sh", "test -e src/nuevo.sh\n"),
+    ]);
     assert_eq!(fx.red(&fx.req(&fx.base, &head)).unwrap(), None);
     assert_eq!(fx.results(), vec!["rojo"]);
 }
@@ -267,7 +302,10 @@ fn an_empty_run_is_refused_like_a_vacuous_pass() {
     let fx = Fx::new();
     let head = fx.commit(&[("tests/t_f.sh", "exit 5\n"), ("src/f.txt", "nuevo\n")]);
     let message = refusal(fx.red(&fx.req(&fx.base, &head)));
-    assert!(message.contains("no corrió ningún test (código 5)"), "{message}");
+    assert!(
+        message.contains("no corrió ningún test (código 5)"),
+        "{message}"
+    );
     let head = fx.commit(&[("tests/t_f.sh", "echo 'Ran 0 tests in 0.000s'; exit 1\n")]);
     let message = refusal(fx.red(&fx.req(&fx.base, &head)));
     assert!(message.contains("no corrió ningún test"), "{message}");
@@ -279,7 +317,10 @@ fn a_junit_with_zero_tests_is_empty() {
     let fx = Fx::new();
     let xml = r#"<testsuite tests="0" failures="0" errors="0"></testsuite>"#;
     let head = fx.commit(&[
-        ("tests/t_f.sh", &format!("mkdir -p r && echo '{xml}' > r/j.xml; exit 1\n")),
+        (
+            "tests/t_f.sh",
+            &format!("mkdir -p r && echo '{xml}' > r/j.xml; exit 1\n"),
+        ),
         ("src/f.txt", "nuevo\n"),
     ]);
     let mut req = fx.req(&fx.base, &head);
@@ -304,11 +345,17 @@ fn a_committed_junit_never_stands_for_the_red_run() {
 #[test]
 fn a_load_error_the_pr_does_not_explain_is_refused() {
     for (output, file) in [
-        ("ImportError: cannot import name 'fantasma' from 'lib'", None),
+        (
+            "ImportError: cannot import name 'fantasma' from 'lib'",
+            None,
+        ),
         ("ModuleNotFoundError: No module named 'x'", None),
         ("SyntaxError: invalid syntax", None),
         // A name the test itself adds does not explain its own load error.
-        ("ImportError: cannot import name 'solo_test'", Some(("tests/t_f.sh", "solo_test"))),
+        (
+            "ImportError: cannot import name 'solo_test'",
+            Some(("tests/t_f.sh", "solo_test")),
+        ),
         // A symbol already on the base does not either.
         ("ImportError: cannot import name 'viejo' from 'lib'", None),
     ] {
@@ -317,9 +364,15 @@ fn a_load_error_the_pr_does_not_explain_is_refused() {
         if let Some((_, extra)) = file {
             test.push_str(&format!("# {extra}\n"));
         }
-        let head = fx.commit(&[("tests/t_f.sh", &test), ("src/lib.txt", "def viejo\ndef nuevo\n")]);
+        let head = fx.commit(&[
+            ("tests/t_f.sh", &test),
+            ("src/lib.txt", "def viejo\ndef nuevo\n"),
+        ]);
         let message = refusal(fx.red(&fx.req(&fx.base, &head)));
-        assert!(message.contains("el test no carga sobre la base"), "{output}: {message}");
+        assert!(
+            message.contains("el test no carga sobre la base"),
+            "{output}: {message}"
+        );
         assert_eq!(fx.results(), vec!["carga"], "{output}");
         assert!(fx.cache().is_empty());
     }
@@ -330,7 +383,10 @@ fn a_load_error_naming_what_the_pr_adds_detects() {
     // A symbol a production file gains, in any language.
     let fx = Fx::new();
     let head = fx.commit(&[
-        ("tests/t_f.sh", "echo \"ImportError: cannot import name 'nuevo' from 'lib'\"; exit 1\n"),
+        (
+            "tests/t_f.sh",
+            "echo \"ImportError: cannot import name 'nuevo' from 'lib'\"; exit 1\n",
+        ),
         ("src/lib.txt", "def viejo\ndef nuevo\n"),
     ]);
     assert_eq!(fx.red(&fx.req(&fx.base, &head)).unwrap(), None);
@@ -338,14 +394,20 @@ fn a_load_error_naming_what_the_pr_adds_detects() {
     // A file the PR adds.
     let fx = Fx::new();
     let head = fx.commit(&[
-        ("tests/t_f.sh", "echo \"Error: Cannot find module './modulo'\"; exit 1\n"),
+        (
+            "tests/t_f.sh",
+            "echo \"Error: Cannot find module './modulo'\"; exit 1\n",
+        ),
         ("src/modulo.ts", "export const a = 1\n"),
     ]);
     assert_eq!(fx.red(&fx.req(&fx.base, &head)).unwrap(), None);
     // A failed assertion plus a load error is a failure, not a load error.
     let fx = Fx::new();
     let head = fx.commit(&[
-        ("tests/t_f.sh", "echo 'FAIL: test_x'; echo 'ImportError: x'; exit 1\n"),
+        (
+            "tests/t_f.sh",
+            "echo 'FAIL: test_x'; echo 'ImportError: x'; exit 1\n",
+        ),
         ("src/f.txt", "nuevo\n"),
     ]);
     assert_eq!(fx.red(&fx.req(&fx.base, &head)).unwrap(), None);
@@ -354,10 +416,14 @@ fn a_load_error_naming_what_the_pr_adds_detects() {
 fn junit_case(errors: &[&str], failures: usize) -> String {
     let mut cases = String::new();
     for i in 0..failures {
-        cases.push_str(&format!("<testcase classname=\"m\" name=\"f{i}\"><failure message=\"x\"/></testcase>"));
+        cases.push_str(&format!(
+            "<testcase classname=\"m\" name=\"f{i}\"><failure message=\"x\"/></testcase>"
+        ));
     }
     for (i, e) in errors.iter().enumerate() {
-        cases.push_str(&format!("<testcase classname=\"m\" name=\"e{i}\"><error message=\"{e}\"/></testcase>"));
+        cases.push_str(&format!(
+            "<testcase classname=\"m\" name=\"e{i}\"><error message=\"{e}\"/></testcase>"
+        ));
     }
     format!(
         "<testsuite tests=\"{}\" failures=\"{failures}\" errors=\"{}\">{cases}</testsuite>",
@@ -370,7 +436,10 @@ fn junit_red(errors: &[&str], failures: usize) -> (Fx, Result<Option<String>, Er
     let fx = Fx::new();
     let xml = junit_case(errors, failures).replace('"', "\\\"");
     let head = fx.commit(&[
-        ("tests/t_f.sh", &format!("mkdir -p r && echo \"{xml}\" > r/j.xml; exit 1\n")),
+        (
+            "tests/t_f.sh",
+            &format!("mkdir -p r && echo \"{xml}\" > r/j.xml; exit 1\n"),
+        ),
         ("src/lib.txt", "def viejo\ndef nuevo\ndef otro\n"),
     ]);
     let mut req = fx.req(&fx.base, &head);
@@ -388,19 +457,34 @@ fn junit_failures_without_errors_detect() {
 
 #[test]
 fn junit_failures_with_legitimate_errors_detect() {
-    let (_, answer) = junit_red(&["ImportError: cannot import name 'nuevo'", "ImportError: cannot import name 'otro'"], 1);
+    let (_, answer) = junit_red(
+        &[
+            "ImportError: cannot import name 'nuevo'",
+            "ImportError: cannot import name 'otro'",
+        ],
+        1,
+    );
     assert_eq!(answer.unwrap(), None);
 }
 
 #[test]
 fn every_junit_error_must_be_legitimate_not_only_the_last() {
     for errors in [
-        ["ImportError: cannot import name 'fantasma'", "ImportError: cannot import name 'nuevo'"],
-        ["ImportError: cannot import name 'nuevo'", "ImportError: cannot import name 'fantasma'"],
+        [
+            "ImportError: cannot import name 'fantasma'",
+            "ImportError: cannot import name 'nuevo'",
+        ],
+        [
+            "ImportError: cannot import name 'nuevo'",
+            "ImportError: cannot import name 'fantasma'",
+        ],
     ] {
         let (fx, answer) = junit_red(&errors, 2);
         let message = refusal(answer);
-        assert!(message.contains("1 de 2 errores no es legítimo"), "{message}");
+        assert!(
+            message.contains("1 de 2 errores no es legítimo"),
+            "{message}"
+        );
         assert!(message.contains("fantasma"), "{message}");
         assert_eq!(fx.results(), vec!["carga"]);
     }
@@ -445,7 +529,11 @@ fn the_timeout_refuses_and_is_not_cached() {
 fn an_orphan_lock_of_a_dead_process_is_reclaimed() {
     let fx = Fx::new();
     let head = fx.commit(&[("tests/t_f.sh", DETECTS), ("src/f.txt", "nuevo\n")]);
-    let lock: PathBuf = fx.gestion.path().join(".sesiones").join(format!("rojo-{}.lock", &head[..12]));
+    let lock: PathBuf = fx
+        .gestion
+        .path()
+        .join(".sesiones")
+        .join(format!("rojo-{}.lock", &head[..12]));
     std::fs::create_dir_all(&lock).unwrap();
     std::fs::write(lock.join("pid"), "999999").unwrap();
     assert_eq!(fx.red(&fx.req(&fx.base, &head)).unwrap(), None);

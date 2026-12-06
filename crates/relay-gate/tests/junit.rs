@@ -66,7 +66,10 @@ fn every_error_brings_its_message_and_known_ones_are_set_apart() {
     assert_eq!((resumen.errores, resumen.fallidos), (2, 1));
     assert_eq!(
         resumen.errores_mensajes,
-        vec!["list index out of range", "does not have the attribute 'nuevo'"]
+        vec![
+            "list index out of range",
+            "does not have the attribute 'nuevo'"
+        ]
     );
     assert_eq!(resumen.conocidos, vec!["pkg.test_x > test_conocido"]);
 }

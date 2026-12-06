@@ -54,7 +54,9 @@ pub struct Request {
 
 impl Request {
     fn globs(&self) -> &str {
-        self.tests_glob.as_deref().unwrap_or(rules::TESTS_GLOB_DEFAULT)
+        self.tests_glob
+            .as_deref()
+            .unwrap_or(rules::TESTS_GLOB_DEFAULT)
     }
 }
 
@@ -78,13 +80,29 @@ pub fn red(req: &Request, git: &dyn Git) -> Result<Option<String>, Error> {
         .map(str::trim)
         .filter(|m| !m.is_empty())
         .map(str::to_string);
-    let base = git_out(git, &req.project, &["rev-parse", &format!("{}^{{commit}}", req.base)])?;
-    let head = git_out(git, &req.project, &["rev-parse", &format!("{}^{{commit}}", req.head)])?;
-    let changed = lines(&git_out(git, &req.project,
-        &["diff", "--name-only", "--no-renames", &format!("{base}...{head}")],
+    let base = git_out(
+        git,
+        &req.project,
+        &["rev-parse", &format!("{}^{{commit}}", req.base)],
+    )?;
+    let head = git_out(
+        git,
+        &req.project,
+        &["rev-parse", &format!("{}^{{commit}}", req.head)],
+    )?;
+    let changed = lines(&git_out(
+        git,
+        &req.project,
+        &[
+            "diff",
+            "--name-only",
+            "--no-renames",
+            &format!("{base}...{head}"),
+        ],
     )?);
     if exception.is_none() {
-        if let Some(only) = rules::ruta_solo_tests(&changed, req.tests_glob.is_some(), req.globs()) {
+        if let Some(only) = rules::ruta_solo_tests(&changed, req.tests_glob.is_some(), req.globs())
+        {
             return Ok(Some(only.to_string()));
         }
     }
@@ -95,7 +113,15 @@ pub fn red(req: &Request, git: &dyn Git) -> Result<Option<String>, Error> {
     let lock = Lock::take(&req.gestion, &head)?;
     let answer = match cached(cache.as_deref(), &head, exception.as_deref())? {
         Some(answer) => Ok(answer),
-        None => run(req, git, &base, &head, &changed, exception, cache.as_deref()),
+        None => run(
+            req,
+            git,
+            &base,
+            &head,
+            &changed,
+            exception,
+            cache.as_deref(),
+        ),
     };
     drop(lock);
     answer
@@ -129,7 +155,11 @@ fn cached(
         .lines()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
         .filter(|row| row.get("head").and_then(Value::as_str) == Some(head))
-        .filter_map(|row| row.get("veredicto").and_then(Value::as_str).map(str::to_string))
+        .filter_map(|row| {
+            row.get("veredicto")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
         .next_back();
     match verdict.as_deref() {
         Some("detecta") => Ok(Some(None)),
@@ -154,7 +184,11 @@ fn remember(cache: Option<&Path>, base: &str, head: &str, verdict: &str, reason:
         row.insert("motivo".into(), Value::from(r));
     }
     use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
         let _ = writeln!(f, "{}", Value::Object(row));
     }
 }
@@ -214,7 +248,9 @@ impl Drop for Lock {
 }
 
 fn alive(pid: u32) -> bool {
-    let Ok(raw) = i32::try_from(pid) else { return false };
+    let Ok(raw) = i32::try_from(pid) else {
+        return false;
+    };
     match nix::sys::signal::kill(nix::unistd::Pid::from_raw(raw), None) {
         Ok(()) | Err(nix::errno::Errno::EPERM) => true,
         Err(_) => false,
@@ -249,10 +285,16 @@ impl Row<'_> {
         for (key, value) in [
             ("inicio", Value::from(self.start.clone())),
             ("proyecto", Value::from(name)),
-            ("ticket", self.req.ticket.clone().map_or(Value::Null, Value::from)),
+            (
+                "ticket",
+                self.req.ticket.clone().map_or(Value::Null, Value::from),
+            ),
             ("pr", self.req.pr.map_or(Value::Null, Value::from)),
             ("etapa", Value::from("rojo-sin-fix")),
-            ("duracion_s", Value::from(self.t0.elapsed().as_secs_f64().round() as u64)),
+            (
+                "duracion_s",
+                Value::from(self.t0.elapsed().as_secs_f64().round() as u64),
+            ),
             ("resultado", Value::from(result)),
             ("carga_1m", self.load.map_or(Value::Null, Value::from)),
             ("base", Value::from(self.base)),
@@ -290,13 +332,24 @@ fn run(
         remember(cache, base, head, "excepcion", Some(&reason));
         return Ok(Some(reason));
     }
-    let added_or_changed = lines(&git_out(git, &req.project,
-        &["diff", "--name-only", "--no-renames", "--diff-filter=AM", &format!("{base}...{head}")],
+    let added_or_changed = lines(&git_out(
+        git,
+        &req.project,
+        &[
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "--diff-filter=AM",
+            &format!("{base}...{head}"),
+        ],
     )?);
-    let in_head: BTreeSet<String> =
-        lines(&git_out(git, &req.project, &["ls-tree", "-r", "--name-only", head])?)
-            .into_iter()
-            .collect();
+    let in_head: BTreeSet<String> = lines(&git_out(
+        git,
+        &req.project,
+        &["ls-tree", "-r", "--name-only", head],
+    )?)
+    .into_iter()
+    .collect();
     let tests = rules::tests_del_pr(&added_or_changed, &in_head, req.globs());
     if tests.is_empty() {
         if rules::solo_prosa(changed) {
@@ -479,7 +532,13 @@ pub fn load_message(output: &str) -> String {
 
 fn words(text: &str) -> BTreeSet<String> {
     text.chars()
-        .map(|c| if c.is_alphanumeric() || c == '_' { c } else { ' ' })
+        .map(|c| {
+            if c.is_alphanumeric() || c == '_' {
+                c
+            } else {
+                ' '
+            }
+        })
         .collect::<String>()
         .split_whitespace()
         .map(str::to_string)
@@ -501,9 +560,22 @@ fn name_and_stem(path: &str) -> [String; 2] {
 ///
 /// A name counts if it is a file the diff adds, or an identifier that a
 /// production file (not a test) gains between base and head.
-fn legit_load(req: &Request, git: &dyn Git, base: &str, head: &str, messages: &[String]) -> Vec<String> {
-    let Ok(diff) = git_out(git, &req.project,
-        &["diff", "--name-status", "--no-renames", &format!("{base}...{head}")],
+fn legit_load(
+    req: &Request,
+    git: &dyn Git,
+    base: &str,
+    head: &str,
+    messages: &[String],
+) -> Vec<String> {
+    let Ok(diff) = git_out(
+        git,
+        &req.project,
+        &[
+            "diff",
+            "--name-status",
+            "--no-renames",
+            &format!("{base}...{head}"),
+        ],
     ) else {
         return Vec::new();
     };
@@ -521,9 +593,15 @@ fn legit_load(req: &Request, git: &dyn Git, base: &str, head: &str, messages: &[
             let before = if status == "A" {
                 BTreeSet::new()
             } else {
-                words(&git_out(git, &req.project, &["show", &format!("{base}:{path}")]).unwrap_or_default())
+                words(
+                    &git_out(git, &req.project, &["show", &format!("{base}:{path}")])
+                        .unwrap_or_default(),
+                )
             };
-            let after = words(&git_out(git, &req.project, &["show", &format!("{head}:{path}")]).unwrap_or_default());
+            let after = words(
+                &git_out(git, &req.project, &["show", &format!("{head}:{path}")])
+                    .unwrap_or_default(),
+            );
             seen.push((before, after));
         }
     }
