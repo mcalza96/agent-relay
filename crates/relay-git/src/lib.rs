@@ -7,6 +7,7 @@
 pub mod arbol;
 pub mod fusion;
 pub mod github;
+pub mod worktree;
 
 pub use arbol::{arbol_de, arbol_fusion, base, Git, GitCli};
 pub use fusion::{
