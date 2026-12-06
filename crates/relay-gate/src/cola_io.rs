@@ -115,3 +115,49 @@ pub fn enqueue(gestion: &Path, nuevo: Nuevo, ahora_iso: &str) -> Result<Encolada
         })
     })
 }
+
+/// What `withdraw` leaves: the withdrawn ids and the owners of the running
+/// ones, which the caller kills after the lock is released.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Retiradas {
+    /// Ids of the live rows taken out of the queue.
+    pub ids: Vec<String>,
+    /// Owner pids of the withdrawn rows that were running.
+    pub duenos: Vec<i64>,
+}
+
+/// Takes a request's live rows out of the queue under the lock.
+pub fn withdraw(gestion: &Path, root: Option<&str>, request_id: &str) -> Result<Retiradas, Error> {
+    con_bloqueo(gestion, || {
+        let mut filas = leer(gestion)?;
+        let antes = filas.clone();
+        let ids = crate::cola_estado::retirar(&mut filas, root, request_id);
+        let duenos = antes
+            .iter()
+            .filter(|p| ids.contains(&p.id) && p.estado == "corriendo")
+            .filter_map(|p| p.resto.get("dueno").and_then(Value::as_i64))
+            .collect();
+        escribir(gestion, &filas)?;
+        Ok(Retiradas { ids, duenos })
+    })
+}
+
+/// Puts a red merge on hold (ROJO-ATRIBUIDO) under the lock; `fin` is the
+/// hold time. False when the id is not in the queue (nothing is written).
+pub fn wait(
+    gestion: &Path,
+    id: &str,
+    main_sha: &str,
+    tests: Vec<String>,
+    ahora_iso: &str,
+) -> Result<bool, Error> {
+    con_bloqueo(gestion, || {
+        let mut filas = leer(gestion)?;
+        let Some(i) = crate::cola_estado::esperar(&mut filas, id, main_sha, tests) else {
+            return Ok(false);
+        };
+        filas[i].resto.insert("fin".into(), Value::from(ahora_iso));
+        escribir(gestion, &filas)?;
+        Ok(true)
+    })
+}

@@ -16,6 +16,7 @@ parsing) runs in the real binary, never here.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -107,14 +108,8 @@ def _gate_cola(carga: dict) -> dict:
     if op == "drenar.should_relay":
         vieja, actual, ajena = carga.get("vieja"), carga.get("actual"), carga.get("ajena")
         return {"relevar": not (None in (vieja, actual) or actual == vieja or ajena)}
-    if op == "cola.enqueue":
-        return _cola_enqueue(list(carga.get("rows") or []), dict(carga.get("nuevo") or {}))
-    if op == "cola.withdraw":
-        return _cola_withdraw(list(carga.get("rows") or []), carga.get("root"),
-                              carga.get("request_id"))
-    if op == "cola.wait":
-        return _cola_wait(list(carga.get("rows") or []), carga.get("id"),
-                          carga.get("main_sha") or "", list(carga.get("tests") or []))
+    if op in ("cola.enqueue", "cola.withdraw", "cola.wait"):
+        return _cola_archivo(op, carga)
     if op == "evidencia.real_red":
         return {"roja": _rojo_real(carga.get("fila") or {})}
     if op == "evidencia.has_evidence":
@@ -219,6 +214,39 @@ def _nueva_fila_cola(seq: int, nuevo: dict) -> dict:
     return fila
 
 
+def _cola_archivo(op: str, carga: dict) -> dict:
+    """File mode of the queue ops: the queue file is read and rewritten like
+    the binary does (`cola_io`), around the pure projections below."""
+    ruta = os.path.join(carga["gestion"], ".sesiones", "gate-cola.jsonl")
+    pedidos = []
+    with contextlib.suppress(FileNotFoundError), open(ruta, encoding="utf-8") as f:
+        pedidos = [json.loads(l) for l in f if l.strip()]
+    ahora = carga.get("ahora_iso")
+    if op == "cola.enqueue":
+        hecho = _cola_enqueue(pedidos, dict(carga.get("nuevo") or {}))
+        if "error" in hecho: return hecho
+        if (r := hecho["reemplazo"]) is not None:
+            next(p for p in pedidos if p["id"] == r["id"])["fin"] = ahora
+        salida = {"fila": pedidos[hecho["indice"]],
+                  "dueno_reemplazado": (r or {}).get("dueno")}
+    elif op == "cola.withdraw":  # live rows of the request out; running owners to kill
+        ids = [p["id"] for p in pedidos if p.get("estado") in _VIVOS_COLA and p.get("root") == carga.get("root")
+               and carga.get("request_id") in (p.get("request_id"), (p.get("origen") or {}).get("request_id"))]
+        salida = {"ids": ids, "duenos": [p["dueno"] for p in pedidos if p["id"] in ids
+                                         and p.get("estado") == "corriendo" and p.get("dueno")]}
+        pedidos = [p for p in pedidos if p["id"] not in ids]
+    else:  # the merge waits on main, capped test list
+        p = next((p for p in pedidos if p.get("id") == carga.get("id")), None)
+        if p is None: return {"marcada": False}
+        p.update(estado="espera", espera_main_sha=carga.get("main_sha") or None,
+                 espera_tests=list(carga.get("tests") or [])[:3], fin=ahora)
+        salida = {"marcada": True}
+    os.makedirs(os.path.dirname(ruta), exist_ok=True)
+    with open(ruta, "w", encoding="utf-8") as f:
+        f.writelines(json.dumps(p, ensure_ascii=False) + "\n" for p in pedidos)
+    return salida
+
+
 def _cola_enqueue(pedidos: list, nuevo: dict) -> dict:
     """Pure `cola.enqueue`: dedup, ticket replacement, sequence."""
     tipo = nuevo.get("tipo")
@@ -247,26 +275,6 @@ def _cola_enqueue(pedidos: list, nuevo: dict) -> dict:
                 break
     pedidos.append(_nueva_fila_cola(seq, nuevo))
     return {"indice": len(pedidos) - 1, "reemplazo": reemplazo, "rows": pedidos}
-
-
-def _cola_withdraw(pedidos: list, root, request_id: str) -> dict:
-    """Pure `cola.withdraw`: live rows of the request out."""
-    ids = [p["id"] for p in pedidos
-           if p.get("estado") in _VIVOS_COLA and p.get("root") == root
-           and (p.get("request_id") == request_id
-                or (p.get("origen") or {}).get("request_id") == request_id)]
-    return {"ids": ids, "rows": [p for p in pedidos if p["id"] not in ids]}
-
-
-def _cola_wait(pedidos: list, pedido_id: str, main_sha: str, tests: list) -> dict:
-    """Pure `cola.wait`: the merge waits on main, capped test list."""
-    for i, p in enumerate(pedidos):
-        if p.get("id") == pedido_id:
-            p["estado"] = "espera"
-            p["espera_main_sha"] = main_sha or None
-            p["espera_tests"] = list(tests or [])[:3]
-            return {"indice": i, "rows": pedidos}
-    return {"indice": None, "rows": pedidos}
 
 
 def _veredicto_de(fila: dict, inicio_ts: float) -> dict:

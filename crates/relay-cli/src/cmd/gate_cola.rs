@@ -8,7 +8,7 @@
 //! CLI through `relay-git` (D4) and return typed errors the bridge raises.
 #![forbid(unsafe_code)]
 
-use relay_gate::{cola, cola_estado, drenar, evidencia};
+use relay_gate::{cola, cola_estado, cola_io, drenar, evidencia};
 use serde_json::{json, Value};
 
 fn uso() -> i32 {
@@ -66,6 +66,44 @@ fn filas_verdes(payload: &Value) -> Result<Vec<evidencia::FilaJuez>, String> {
     Ok(filas)
 }
 
+/// File mode (GATE-QUEUE-IO-NATIVE): with `gestion` instead of `rows`, the
+/// binary takes the queue lock, reads, decides and rewrites the file itself.
+/// `None` for an op without a file mode.
+fn en_archivo(op: &str, gestion: &std::path::Path, payload: &Value) -> Option<i32> {
+    let ahora = texto(payload.get("ahora_iso")).unwrap_or_default();
+    let salida = match op {
+        "cola.enqueue" => {
+            let nuevo: cola::Nuevo = match serde_json::from_value(
+                payload.get("nuevo").cloned().unwrap_or(Value::Null),
+            ) {
+                Ok(n) => n,
+                Err(e) => return Some(fallar(format!("nuevo: {e}"))),
+            };
+            cola_io::enqueue(gestion, nuevo, &ahora).map(
+                |hecha| json!({"fila": hecha.fila, "dueno_reemplazado": hecha.dueno_reemplazado}),
+            )
+        }
+        "cola.withdraw" => {
+            let root = texto(payload.get("root"));
+            let request = texto(payload.get("request_id")).unwrap_or_default();
+            cola_io::withdraw(gestion, root.as_deref(), &request)
+                .map(|hecho| json!({"ids": hecho.ids, "duenos": hecho.duenos}))
+        }
+        "cola.wait" => {
+            let id = texto(payload.get("id")).unwrap_or_default();
+            let main = texto(payload.get("main_sha")).unwrap_or_default();
+            let tests = cadena_lista(payload.get("tests"));
+            cola_io::wait(gestion, &id, &main, tests, &ahora).map(|hecho| json!({"marcada": hecho}))
+        }
+        _ => return None,
+    };
+    Some(match salida {
+        Ok(valor) => responder(valor),
+        Err(relay_gate::Error::Payload(m)) => responder(json!({"error": "Payload", "mensaje": m})),
+        Err(e) => fallar(e.to_string()),
+    })
+}
+
 /// Serves one bridge operation; the decided JSON goes to stdout.
 pub fn ejecutar(args: &[String]) -> i32 {
     let Some(indice) = args.iter().position(|a| a == "--payload-json") else {
@@ -82,6 +120,11 @@ pub fn ejecutar(args: &[String]) -> i32 {
         }
     };
     let op = payload.get("op").and_then(Value::as_str).unwrap_or("");
+    if let Some(gestion) = payload.get("gestion").and_then(Value::as_str) {
+        if let Some(codigo) = en_archivo(op, std::path::Path::new(gestion), &payload) {
+            return codigo;
+        }
+    }
     match op {
         "cola.enqueue" => {
             let mut rows = match filas_de(&payload) {

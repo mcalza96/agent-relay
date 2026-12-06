@@ -120,18 +120,12 @@ def encolar(project: str, *, sha: str, tipo: str, ticket: str | None = None,
              "clase": clase, "quien": quien, "etapa": etapa,
              "ahora_ts": ahora_ts, "ahora_iso": ahora_iso,
              "extra": {"encolado": ahora_iso, "gate_base": gate_base, **carga}}
-    with _bloqueo(gest):
-        salida = rust_puente.llamar("gate_cola", {"op": "cola.enqueue",
-                                                  "rows": _leer(gest), "nuevo": nuevo})
-        if "error" in salida:
-            raise ValueError(salida.get("mensaje") or salida)
-        pedidos = salida["rows"]
-        if (reemplazo := salida.get("reemplazo")) is not None:
-            if (fila := next((p for p in pedidos if p.get("id") == reemplazo.get("id")), None)) is not None:
-                fila.update(estado=REEMPLAZADO, fin=ahora_iso)
-            _matar(reemplazo.get("dueno"))
-        _escribir(gest, pedidos)
-        pedido = dict(pedidos[salida["indice"]])
+    salida = rust_puente.llamar("gate_cola", {"op": "cola.enqueue", "gestion": gest,
+                                              "nuevo": nuevo, "ahora_iso": ahora_iso})
+    if "error" in salida:
+        raise ValueError(salida.get("mensaje") or salida)
+    _matar(salida.get("dueno_reemplazado"))
+    pedido = salida["fila"]
     despertar(gest)
     if (tipo == "entrega" and carga.get("root") and carga.get("request_id")
             and nucleo.receipt(carga["root"], carga["request_id"]).exists()):
@@ -197,17 +191,12 @@ def _terminar(gestion: str, pedido_id: str, estado: str,
 
 
 def retirar_pedido(gestion: str, root: str, request_id: str) -> list:
-    """Saca las entradas vivas del pedido; la selección vive en el binario (`cola.withdraw`)."""
-    with _bloqueo(gestion):
-        pedidos = _leer(gestion)
-        salida = rust_puente.llamar("gate_cola", {"op": "cola.withdraw", "rows": pedidos,
-                                                  "root": root, "request_id": request_id})
-        if "error" in salida:
-            raise ValueError(salida.get("mensaje") or salida)
-        quitados = {p["id"]: p for p in pedidos if p["id"] in salida["ids"]}
-        for p in quitados.values():
-            if p.get("estado") == "corriendo": _matar(p.get("dueno"))
-        _escribir(gestion, salida["rows"])
+    """Saca las entradas vivas del pedido; candado, selección y archivo en el binario (`cola.withdraw`)."""
+    salida = rust_puente.llamar("gate_cola", {"op": "cola.withdraw", "gestion": gestion,
+                                              "root": root, "request_id": request_id})
+    if "error" in salida:
+        raise ValueError(salida.get("mensaje") or salida)
+    for dueno in salida["duenos"]: _matar(dueno)
     return list(salida["ids"])
 
 
@@ -221,19 +210,13 @@ def actualizar(gestion, fn):
 
 
 def poner_en_espera(gestion, pedido_id, main_sha, tests):
-    """ROJO-ATRIBUIDO: el merge rojo espera; la marca vive en el binario (`cola.wait`)."""
-    ahora_iso = _ahora_iso()
-    with _bloqueo(gestion):
-        salida = rust_puente.llamar("gate_cola", {"op": "cola.wait", "rows": _leer(gestion),
-                                                  "id": pedido_id, "main_sha": main_sha or "",
-                                                  "tests": list(tests or [])})
-        if "error" in salida:
-            raise ValueError(salida.get("mensaje") or salida)
-        fila = next((p for p in salida["rows"] if p.get("id") == pedido_id), None)
-        if fila is not None:
-            fila["fin"] = ahora_iso
-            _escribir(gestion, salida["rows"])
-            despertar(gestion)
+    """ROJO-ATRIBUIDO: el merge rojo espera; candado, marca y archivo en el binario (`cola.wait`)."""
+    salida = rust_puente.llamar("gate_cola", {"op": "cola.wait", "gestion": gestion, "id": pedido_id,
+                                              "main_sha": main_sha or "", "tests": list(tests or []),
+                                              "ahora_iso": _ahora_iso()})
+    if "error" in salida:
+        raise ValueError(salida.get("mensaje") or salida)
+    if salida.get("marcada"): despertar(gestion)
 
 
 linea_estado = gate_estado.linea_estado  # GATE-ESTADO-UNA-LINEA: el formateador vive en dw.gate_estado
