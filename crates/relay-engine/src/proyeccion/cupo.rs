@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use crate::cola_lanzar::{abierto, EntradaCola};
+use crate::cola_lanzar::EntradaCola;
 use crate::lanzables::Cupo;
 
 use super::recibos::{estados_cola, leer_cola, leer_recibos, leer_registro};
@@ -145,8 +145,15 @@ pub(crate) fn cupo_de(
     Cupo { puede, motivo }
 }
 
-/// Live count for the quota: open log records plus claim files without a
-/// log id (`records.vivos_en`, file-visible subset).
+/// States that hold a machine slot: queued to launch or with a dev or gate
+/// running. A delivered or registered request whose dev already finished
+/// waits for review or merge and holds no slot (owner, 2026-12-06).
+fn ocupa_maquina(estado: &str) -> bool {
+    estado == "encolado" || crate::cola_lanzar::VIVOS.contains(&estado)
+}
+
+/// Live count for the quota: log records that hold a slot plus claim files
+/// without a log id (`records.vivos_en`, file-visible subset).
 fn vivos_cuenta(raiz: &Path) -> u64 {
     let cola = leer_cola(raiz);
     let registros = leer_registro(raiz);
@@ -161,7 +168,7 @@ fn vivos_cuenta(raiz: &Path) -> u64 {
         .iter()
         .filter(|e| {
             let id = e.get("id").and_then(|v| v.as_str()).unwrap_or("");
-            abierto(por_id.get(id).copied().unwrap_or("encolado"), false)
+            ocupa_maquina(por_id.get(id).copied().unwrap_or("encolado"))
         })
         .count() as u64;
     let ids: BTreeSet<&str> = por_id.keys().copied().collect();
@@ -175,4 +182,43 @@ fn vivos_cuenta(raiz: &Path) -> u64 {
         }
     }
     n
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::{ocupa_maquina, vivos_cuenta};
+
+    #[test]
+    fn only_queued_and_running_requests_hold_a_slot() {
+        for e in ["encolado", "lanzado", "en_gate", "vivo", "desconocido"] {
+            assert!(ocupa_maquina(e), "{e}");
+        }
+        for e in ["entregado", "registrado", "integrado", "bloqueado", "cerrado", "descartado"] {
+            assert!(!ocupa_maquina(e), "{e}");
+        }
+    }
+
+    #[test]
+    fn a_delivered_request_frees_its_slot() {
+        let dir = tempfile::tempdir().unwrap();
+        let lanzar = dir.path().join(".lanzar");
+        std::fs::create_dir_all(&lanzar).unwrap();
+        std::fs::write(
+            lanzar.join("log"),
+            "{\"id\":\"A--PM-x--1\",\"ticket\":\"A\"}\n{\"id\":\"B--PM-x--2\",\"ticket\":\"B\"}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            lanzar.join("A--PM-x--1.delivery"),
+            "{\"id\":\"A--PM-x--1\",\"status\":\"delivered\",\"commit\":\"abc\"}",
+        )
+        .unwrap();
+        std::fs::write(
+            lanzar.join("B--PM-x--2.delivery"),
+            "{\"id\":\"B--PM-x--2\",\"status\":\"lanzado\"}",
+        )
+        .unwrap();
+        assert_eq!(vivos_cuenta(dir.path()), 1);
+    }
 }
