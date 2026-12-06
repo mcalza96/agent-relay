@@ -17,6 +17,8 @@ RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ))
 
 import worktree.engine as motor  # noqa: E402
+from tests.integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 from worktree import delivery as entrega; from worktree import state as nucleo; from messaging import store as tienda  # noqa: E402
 
 CANDADO_GLOBAL = True
@@ -24,6 +26,8 @@ SHA = "a" * 40
 OTRO = "b" * 40
 
 
+@integracion
+@lento("binario `relay motor` real: delivery.prior (RUST-60)")
 class ReciboLanzadoEntregaTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix="recibo-lanzado-")
@@ -57,7 +61,6 @@ class ReciboLanzadoEntregaTest(unittest.TestCase):
             return entrega.completar(self.root, self.pid, sha)
 
     def test_recibo_lanzado_sin_commit_se_completa_sin_perder_campos(self):
-        self.assertIsNone(entrega._recibo_previo(self.root, self.pid, SHA))
         recibo = self.completar()
         self.assertEqual(recibo["status"], "delivered")
         self.assertEqual(recibo["commit"], SHA)
@@ -65,16 +68,6 @@ class ReciboLanzadoEntregaTest(unittest.TestCase):
         self.assertEqual(self.recibo()["commit"], SHA)
         carpeta = nucleo.receipt(self.root, self.pid).parent
         self.assertEqual(len(list(carpeta.glob(self.pid + "*"))), 1)
-
-    def test_commit_distinto_sigue_rechazandose(self):
-        self.completar()
-        with self.assertRaises(ValueError) as ctx:
-            entrega._recibo_previo(self.root, self.pid, OTRO)
-        self.assertIn("otro commit", str(ctx.exception))
-
-    def test_reentrega_del_mismo_commit_es_idempotente(self):
-        self.completar()
-        self.assertEqual(entrega._recibo_previo(self.root, self.pid, SHA)["commit"], SHA)
 
 
 if __name__ == "__main__":

@@ -20,6 +20,8 @@ import board.auto_close as cierre_auto  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import board.status as status  # noqa: E402
 import worktree_fixture  # noqa: E402
+from integracion import integracion  # noqa: E402 -- RUST-64: ticket_de_pedido sale del binario
+from worktree_fixture import lento  # noqa: E402 -- RUST-64: ticket_de_pedido sale del binario
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
             "|---|---|---|---|---|---|---|\n")
@@ -29,6 +31,8 @@ def fila(ticket, estado, dep="—"):
     return f"| {ticket} título | pm/a | {dep} | {estado} | PM-a | - | 2026-11-25 |"
 
 
+@lento('ticket_de_pedido sale del binario relay de verdad')
+@integracion  # RUST-64: `estado_derivado` alcanza `ticket_de_pedido` sin doble unitario (D-329)
 class ReactivarTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

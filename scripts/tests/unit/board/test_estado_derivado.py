@@ -173,6 +173,8 @@ class EstadoDerivadoTest(unittest.TestCase):
         self.assertEqual(por_ticket["T-2"]["motivo"], None)
         self.assertEqual(self.celda("T-2"), "pending")
 
+    @worktree_fixture.lento("binario `relay rules` real: `ticket_de_pedido` sale del puente")
+    @integracion  # RUST-64: `ticket_de_pedido` sale de `relay rules`
     def test_parte_anterior_sin_integrar_bloquea_la_siguiente(self):
         sha = self.commit("p1 solo local")
         self.tablero(fila("T-3", "pending"))
@@ -194,6 +196,8 @@ class EstadoDerivadoTest(unittest.TestCase):
         self.assertEqual(por_ticket["T-4"]["motivo"], None)
         self.assertEqual(por_ticket["T-5"]["motivo"], None)
 
+    @worktree_fixture.lento("binario `relay rules` real: `ticket_de_pedido` sale del puente")
+    @integracion  # RUST-64: `ticket_de_pedido` sale de `relay rules`
     def test_deferred_y_dropped_a_mano_se_respetan(self):
         sha = self.commit("entrega manuales")
         self.push()
@@ -215,6 +219,8 @@ class EstadoDerivadoTest(unittest.TestCase):
                     status.marcar(self.gestion, "T-8", derivado)
         self.assertEqual(self.celda("T-8"), "pending")
 
+    @worktree_fixture.lento("binario `relay rules` real: `ticket_de_pedido` sale del puente")
+    @integracion  # RUST-64: `ticket_de_pedido` sale de `relay rules`
     def test_migracion_reporta_cambios_con_motivo(self):
         sha = self.commit("entrega migrar")
         self.push()
@@ -251,6 +257,8 @@ class EstadoDerivadoTest(unittest.TestCase):
         self.assertNotIn('"fetch"', fuente)  # sin red
         self.assertNotIn("'fetch'", fuente)
 
+    @worktree_fixture.lento("binario `relay rules` real: `ticket_de_pedido` sale del puente")
+    @integracion  # RUST-64: `ticket_de_pedido` sale de `relay rules`
     def test_pr_registrada_abierta_da_reported_y_sin_pr_da_in_progress(self):
         sha = self.commit("entrega con PR")
         self.tablero(fila("T-10", "reported"), fila("T-11", "in progress"))

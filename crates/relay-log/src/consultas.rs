@@ -29,7 +29,7 @@ use rusqlite::Connection;
 use crate::Error;
 
 /// Estados finales (`core.records.FINAL`): no cuentan como vivos.
-const FINALES: &[&str] = &["closed", "descartado", "superseded", "dropped"];
+pub const FINALES: &[&str] = &["closed", "descartado", "superseded", "dropped"];
 
 /// Sufijo vigente: la misma fuente que `records.recibos` (solo `.delivery`).
 const SUFIJO_VIGENTE: &str = ".delivery";

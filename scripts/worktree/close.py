@@ -1,12 +1,20 @@
-"""Cierre, merge, rebase y descarte de pedidos."""
+"""Cierre, merge, rebase y descarte de pedidos.
+
+Puente fino (RUST-64): el git, la porcelana y los recibos se recogen aquí
+(los seams `git`, `_ancestor` y `nucleo` siguen inyectables para los
+dobles); las decisiones puras viven en `relay request close`
+(`close.verificar_cierre`, `close.sello`) y en `relay rules`
+(`trailer.*`). `mergear`, `rebase`, `descartar`, la skill y el preview
+siguen aquí hasta RUST-61/62/65/66/68.
+"""
 from __future__ import annotations
 from core import main as refmain
 from core import receipt_contract
 from pathlib import Path
 from datetime import datetime
 from worktree import branch_guard
-import concurrent.futures
-import contextlib
+from core import rust_puente
+from worktree.cadena import _etapa, mergear_cadena, turno_fila  # RUST-64: la cadena vive aquí; mismos seams
 import fcntl
 import gate.queue as gate_cola
 import core.config as gestion
@@ -17,9 +25,7 @@ import core.roles as roles
 import shutil
 import subprocess
 import sys
-import time
-import core.thresholds as umbrales
-from gate.runner import TopeExcedido, _candados_borrados, _carga_1m, _clasificar_total, _registrar_gate, _registrar_total, _traer_revision, MAIN, SOLO_TESTS, gate, gate_heredando
+from gate.runner import _candados_borrados, _carga_1m, _clasificar_total, _registrar_gate, _registrar_total, _traer_revision, MAIN, SOLO_TESTS, gate, gate_heredando
 from worktree.approvals import exigir as _exigir_aprobacion, _registrar_candados_ok, MSJ_SIN_ROJO_CON_PEDIDO, ui_de_pr as _ui_de_pr
 from worktree.lines import _borrar_rama_remota, line_requests, _line_path, revertir_integra, close_line, discard_line
 from worktree.state import LANZAR_DIR, SOLO_LECTURA, CheckoutConCambios, _ancestor, _binding, cabeza_o_huerfano, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _integrated, _location, _manual, _retirar_worktree, _traer_main, close_command, git, lane, marker_coincide, metadata, receipt
@@ -53,10 +59,22 @@ def _traer_main_con_aviso(project: str) -> str | None:
 
 
 def _ya_cerrado(project: str, data: dict, sha: str) -> dict:
-    """Recibo `closed`: éxito sin tocar nada si su `verified` está en lo integrado; si no, falla."""
+    """Recibo `closed`: éxito sin tocar nada si su `verified` está en lo integrado; si no, falla.
+
+    Puente fino (RUST-64): el `_ancestor` lo recoge el llamador (dobles
+    mediante `dw_cierre._ancestor`); el veredicto y la receta viven en
+    `relay request close` (`close.verificar_cierre`).
+    """
     verified = data.get("verified")
-    if not verified or not _ancestor(project, verified, sha):
-        raise ValueError(f"--integrado {sha[:12]} no está en {refmain.REMOTO}: usa un SHA que contenga la entrega; el recibo sigue verified")
+    try:
+        en_main = bool(verified) and _ancestor(project, verified, sha)
+    except ValueError:
+        raise
+    res = rust_puente.llamar("request close", {"op": "close.verificar_cierre",
+                                        "verificado": verified, "sha": sha,
+                                        "en_main": bool(en_main)})
+    if not res.get("ok"):
+        raise ValueError(res["mensaje"])
     return data
 
 
@@ -309,7 +327,12 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
     sha = _commit(project, integrated_sha)
     reanudado = data["status"] == "verified"
     if not _en_main(project, sha) or (reanudado and not _en_main(project, data.get("verified", sha))):
-        raise ValueError(f"--integrado {sha[:12]} no está en {refmain.REMOTO}: usa un SHA que contenga la entrega; el recibo sigue verified")
+        res = rust_puente.llamar("request close", {"op": "close.verificar_cierre",
+                                            "verificado": data.get("verified") or sha,
+                                            "sha": sha, "en_main": False})
+        raise ValueError(res.get("mensaje") or (
+            f"--integrado {sha[:12]} no está en {refmain.REMOTO}: usa un SHA que contenga "
+            "la entrega; el recibo sigue verified"))
     tip = _commit(project, data["commit"])
     esperados = pr_mergeada._esperados_cierre(project, data, tip)
     aviso = _traer_main_con_aviso(project) if synchronize else None
@@ -353,8 +376,15 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
         import worktree.preview_process as preview_process
         preview_process.stop(data["preview"])
     cambios = {"verified": sha, **({"sin-sincronizar": aviso} if aviso else {})}
-    if tip_en_main and (not exists or cabeza != tip or "preview" not in data or "pr" not in data):
-        cambios["cerrado-por"] = f"integracion-en-main {sha}"
+    sello = rust_puente.llamar("request close", {"op": "close.sello",
+                                          "tip_en_main": bool(tip_en_main),
+                                          "existe_dir": bool(exists),
+                                          "cabeza_es_tip": bool(cabeza == tip),
+                                          "tiene_preview": "preview" in data,
+                                          "tiene_pr": "pr" in data,
+                                          "sha": sha})["sello"]
+    if sello is not None:
+        cambios["cerrado-por"] = sello
     if cerrado := _releer_ya_cerrado(path, project, sha):
         return cerrado
     data = _transicionar(root, request_id, "verified", _esperado=data, **cambios)
@@ -394,126 +424,17 @@ def _actualizar_skill_instalada(root: str, pm: str | None, ticket: str | None = 
         return None
 
 
-_ESPERA_REINTENTO_S = 10  # reintento corto del merge (solo ante Base branch was modified)
 
 
-@contextlib.contextmanager
-def _etapa(etapas: dict | None, nombre: str):
-    """Suma el tiempo real de esta etapa a `etapas`; con None no mide nada."""
-    if etapas is None:
-        yield
-        return
-    t0 = time.perf_counter()
-    try:
-        yield
-    finally:
-        etapas[nombre] = etapas.get(nombre, 0.0) + time.perf_counter() - t0
+def _puerta_por_defecto(project, ticket):
+    """Puerta MERGE-ROJO-DE-BASE con los seams de `close`.
 
-
-def _veredicto_cadena(puerta, fusion, base, number):
-    """Puerta de una F: verde (True, "") o rojo atribuido (False, detalle).
-
-    El tope excedido no es culpa de la PR: se propaga sin atribuir rojo.
+    Los dobles pinchan `dw_cierre.gate` / `dw_cierre.gate_heredando`; la
+    cadena (`mergear_cadena`) la toma de aquí por import diferido
+    (`close` importa `cadena`). Sin `_puerta` explícita rige esta.
     """
-    try:
-        puerta(fusion, base, number)
-    except TopeExcedido:
-        raise
-    except Exception as exc:
-        detalle = str(exc).strip().splitlines()[0] if str(exc).strip() else "rojo"
-        return (False, detalle)
-    return (True, "")
-
-
-def mergear_cadena(project, pasos, *, ticket=None, etapas=None,
-                   _puerta=None, _vista=None, _base=None,
-                   _registrar=None, _listo=None):
-    """Cola anticipada (§1–5): arma F_1..F_n sobre la base con `fila_merge.fusion`,
-    corre las suites en paralelo (tope `gate_cola.concurrencia()`, sin otro tope)
-    y empuja en orden bajo el candado (solo el empuje va dentro).
-
-    `_registrar` publica cada F apenas se arma, antes de la suite: la fila de
-    atrás puede armar sobre ella. `_listo` solo se consulta para empujar: si la
-    fila de adelante salió roja, devuelve su base y se rearman las pendientes.
-
-    Si F_j sale roja se descarta y se rearman y reprueban solo las k > j, sin la
-    PR j; el rojo se le atribuye solo a ella. Si main avanza por fuera, la cadena
-    se rearma desde la primera F. Devuelve (empujados, rojos): [(number, F)] y
-    {number: detalle}. `pasos` es [(number, head, vista)].
-    """
-    puerta = _puerta or (lambda fusion, base, numero: gate_heredando(  # MERGE-ROJO-DE-BASE
-        gate, project, fusion, base, ticket=ticket, pr=numero, etapa="mergear"))
-    ver_vista = _vista or pr_mergeada._vista_pr
-    pendientes = list(pasos)
-    with _etapa(etapas, "fetch"):
-        base = _base if _base is not None else fila_merge.traer_main(project)
-    empujados, rojos = [], {}
-    while pendientes:
-        cadena = fila_merge.armar_cadena(project, base, pendientes)
-        if _registrar is not None:
-            _registrar(cadena)  # F anticipada antes de la suite: la de atrás ya arma sobre ella
-        with concurrent.futures.ThreadPoolExecutor(max_workers=gate_cola.concurrencia()) as pool:
-            veredictos = list(pool.map(lambda args: _veredicto_cadena(puerta, *args),
-                                       zip(cadena, [base, *cadena[:-1]],
-                                           [n for n, _, _ in pendientes])))
-        for (number, head, vista), fusion, (ok, detalle) in zip(
-                list(pendientes), cadena, veredictos):
-            if not ok:
-                rojos[number] = detalle
-                pendientes = [p for p in pendientes if p[0] != number]
-                break
-            if (ver_vista(project, number).get("headRefOid") or head) != head:
-                raise ValueError(f"el head del PR #{number} cambió durante el gate; "
-                                 "repite registrar-pr; no se mergeó")
-            if _listo is not None and (nueva := _listo(base)) is not None and nueva != base:
-                base = nueva  # la de adelante salió roja: rearmar sin ella y probar de nuevo
-                break
-            try:
-                with _etapa(etapas, "merge"), fila_merge.candado(project):
-                    fila_merge.empujar(project, fusion, base)
-            except fila_merge.MainAvanzo:
-                with _etapa(etapas, "fetch"):
-                    nuevo = fila_merge.traer_main(project)
-                if nuevo == base:
-                    raise ValueError("main no avanzó tras el rechazo del push; no se mergeó")
-                base = nuevo
-                break
-            base = fusion
-            empujados.append((number, fusion))
-            pendientes.pop(0)
-    return empujados, rojos
-
-
-def turno_fila(pedido: dict, base: str | None = None) -> str | None:
-    """F de adelante apenas se arma; con `base`, None si ya empujó y entró.
-
-    Si la fila de adelante salió roja o no cambia en `gate_tope_s` (umbral de
-    configuración), devuelve la base sobre la que se rearma; None = main.
-    """
-    raiz = gestion.raiz_gestion(pedido["project"])
-    tope = umbrales.leer(raiz).get("gate_tope_s", umbrales.POR_DEFECTO["gate_tope_s"])
-    inicio = time.monotonic()
-    while True:
-        merges = sorted((p for p in gate_cola._leer(raiz) if p.get("tipo") == "merge"),
-                        key=gate_cola._orden)
-        idx = next((i for i, p in enumerate(merges) if p["id"] == pedido["id"]), 0)
-        anterior = merges[idx - 1] if idx else None
-        if anterior is None:
-            return None
-        if base is None:
-            # TURNO-ROJO-A-MAIN / CLOSE-NO-CRECE: terminada sin empujar no hereda F muerta ni main viejo.
-            if anterior.get("estado") != "corriendo" or anterior.get("fusion"):
-                return (anterior["fusion"] if anterior.get("empujado")
-                        or anterior.get("estado") == "corriendo" else None)
-        else:
-            if anterior.get("empujado") == base:
-                return None
-            if anterior.get("estado") != "corriendo":
-                # TURNO-FILA-TERMINADA: terminada, solo obliga a rearmar si la cadena propia se armó sobre su F.
-                return None if base != anterior.get("fusion") else anterior.get("base") or fila_merge.traer_main(pedido["project"])
-        if time.monotonic() - inicio >= tope:
-            return anterior.get("base") if base is None else (anterior.get("base") or fila_merge.traer_main(pedido["project"]))
-        time.sleep(0.01)
+    return lambda fusion, base, numero: gate_heredando(
+        gate, project, fusion, base, ticket=ticket, pr=numero, etapa="mergear")
 
 
 def _registrar_fila(pedido: dict, **campos) -> None:

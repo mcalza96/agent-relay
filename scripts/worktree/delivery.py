@@ -13,7 +13,7 @@ from worktree import batch as _lote  # LOTE-CHICOS: la decisión al entregar viv
 from worktree import early_rules as _tempranas
 from worktree import lines as _lineas
 from worktree.pr_boundary import _conciliar_frontera
-from worktree.state import CAMPOS_MARKER, FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _location, _main_fresco, _retirar_worktree, _validar_blobs, clase_del_pedido, git, line, metadata, receipt
+from worktree.state import CAMPOS_MARKER, FINAL, MARKER, _ancestor, _binding, _commit, _entry, _gitdir, _idle, _estado, _location, _main_fresco, _retirar_worktree, _validar_blobs, clase_del_pedido, git, line, metadata, receipt
 from messaging.store import proyectar_recibo
 
 def _blob(project: str, base: str, relative: str) -> str:
@@ -55,15 +55,6 @@ def _validar_base_auto_hospedada(project: str, base: str, main: str) -> None:
                 en_main = None
         if (en_main or "").strip() != fuente.strip():
             raise ValueError(f"la skill está desfasada de origin/main: {relativa}")
-
-
-def _ticket_de_entry(entry: dict) -> str | None:
-    """Ticket del pedido: el campo explícito o el prefijo del id (como en STATUS)."""
-    ticket = entry.get("ticket")
-    if ticket:
-        return ticket
-    import board.status as status
-    return status.ticket_de_pedido(entry.get("id", ""))
 
 
 def _exigir_lanzable(gestion: str, entry: dict) -> None:
@@ -153,74 +144,52 @@ def prepare(root: str, entry: dict) -> dict:
     return data
 
 
-# 2026-11-13: de 31 devoluciones, varias fueron de forma (reporte copiado, sin SHA, base vieja);
-# entregar lo comprueba una vez para todos. RUST-60: copies, report and Files vs decisions are the binary's.
-def _content_rules(entry: dict, sha: str, root: str) -> None:
+def _motor(op: str, **payload) -> dict:
     from core import rust_puente
-    answer = rust_puente.llamar("motor", {
-        "op": "request.check_delivery", "project": entry["project"], "base": entry["base"], "sha": sha,
-        "gestion": entry.get("gestion") or str(Path(root).resolve().parent),
-        "ticket": _ticket_de_entry(entry), "casa": os.environ.get("AGENT_RELAY_DIR") or None})
-    if answer.get("errors"):
-        raise ValueError("\n".join(answer["errors"]))
+    answer = rust_puente.llamar("motor", {"op": op, **payload})
+    if answer.get("refusal"):
+        raise ValueError(answer["refusal"])
+    return answer
 
 
 def pedido_vivo(root: str, request_id: str) -> dict:
-    """El pedido sigue lanzado y su worktree es el del lanzamiento; si no, ValueError."""
-    entry = _entry(root, request_id)
-    if not (meta := metadata(entry["directory"])) or any(meta.get(k) != entry.get(k) for k in meta):
-        raise ValueError("metadata no coincide con el lanzamiento")
-    return entry
+    """RUST-60: the request is still launched and its worktree is the launch's (`delivery.live_entry`)."""
+    return _motor("delivery.live_entry", entry=_entry(root, request_id))["entry"]
 
 
 def _validar_entrega(root: str, request_id: str, commit: str, cwd: str) -> tuple[dict, str]:
-    entry = pedido_vivo(root, request_id)
-    if Path(cwd).resolve() != Path(entry["directory"]).resolve():
-        raise ValueError("la entrega debe ejecutarse desde el worktree del pedido")
-    sha = _commit(entry["project"], commit)
-    if git(entry["directory"], "rev-parse", "HEAD") != sha or sha == entry["base"]:
-        raise ValueError("el commit entregado debe ser el HEAD nuevo del worktree")
-    git(entry["project"], "merge-base", "--is-ancestor", entry["base"], sha)
-    errores = []  # ENTREGAR-REVISAR: every rule at once; FRONTERA-EN-ENTREGAR only reconciles, growth is registrar-pr's
-    for regla in (lambda: _clean(entry["directory"]), lambda: _content_rules(entry, sha, root), lambda: _conciliar_frontera(entry["project"], entry["base"], sha, quien=entry.get("pm"))):
-        try: regla()
-        except ValueError as exc: errores.append(str(exc))
-    if errores: raise ValueError("\n".join(errores))
+    """RUST-60: request, head, clean tree and content rules are the binary's (`delivery.validate`).
+
+    The frontier reconcile stays here until its ticket; every failure is reported at once (ENTREGAR-REVISAR).
+    """
+    answer = _motor("delivery.validate", entry=_entry(root, request_id), commit=commit, cwd=str(cwd),
+                    casa=os.environ.get("AGENT_RELAY_DIR") or None)
+    entry, sha, errores = answer["entry"], answer["sha"], list(answer.get("errors") or [])
+    try:
+        _conciliar_frontera(entry["project"], entry["base"], sha, quien=entry.get("pm"))
+    except ValueError as exc:
+        errores.append(str(exc))
+    if errores:
+        raise ValueError("\n".join(errores))
     return entry, sha
 
 
 def _recibo_previo(root: str, request_id: str, sha: str) -> dict | None:
-    # RECIBO-LANZADO-ENTREGA: el recibo de lanzamiento (sin commit) no es una entrega: se completa.
-    path = receipt(root, request_id)
-    old = json.loads(path.read_text()) if path.exists() else {}
-    if old.get("commit") not in (None, sha):
-        raise ValueError("el pedido ya tiene otro commit entregado")
-    return old if old.get("commit") else None
+    """RUST-60: the receipt already delivered for `sha` (`delivery.prior`); RECIBO-LANZADO-ENTREGA."""
+    return _motor("delivery.prior", root=str(root), id=request_id, sha=sha)["prior"]
 
 
 def _superseder_entregas_anteriores(root: str, entry: dict, request_id: str) -> None:
-    """Único escritor de `superseded`: al entregar se supera el intento no final del ticket.
-
-    SUPERSEDE-AL-ENTREGAR (PR 328): marcarlo al lanzar dejaba una línea con PR sin pedidos.
-    """
-    if not entry.get("retry") or not entry.get("ticket"):
-        return
+    """Único escritor de `superseded` (SUPERSEDE-AL-ENTREGAR); RUST-60: `delivery.superseded` elige."""
     import messaging.mailbox as inbox
-    for prev in inbox.launch_records(root):
-        pid = prev.get("id")
-        if not pid or pid == request_id or prev.get("ticket") != entry["ticket"]:
-            continue
-        path = receipt(root, pid)
-        if not path.exists():
-            continue
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if data.get("status") in FINAL:
-            continue
-        from messaging import store as _estado  # un dev vivo se detiene como `descartar --detener`
+    from messaging import store as _estado
+    previos = _motor("delivery.superseded", root=str(root), entry=entry, id=request_id,
+                     records=inbox.launch_records(root))["records"]
+    for prev in previos:  # un dev vivo se detiene como `descartar --detener`
         if _estado.vivo(_estado.estado_recibo(root, prev)):
             from worktree import close as _cierre
             _cierre._detener(root, prev)
-        proyectar_recibo(root, pid, "superseded", superseded_by=request_id)
+        proyectar_recibo(root, prev["id"], "superseded", superseded_by=request_id)
 
 
 def retirar_no_finales(root: str, ticket: str, motivo: str, db_path: str) -> dict:

@@ -524,34 +524,18 @@ def _rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = No
 
 
 def _candados_borrados(project: str, head: str, candados_ok: str | None = None) -> str | None:
-    """El diff neto merge-base..head no debe borrar aserciones sin motivo (CANDADOS-GATE, M-344).
+    """El diff neto merge-base..head no borra aserciones sin motivo (CANDADOS-GATE, M-344).
 
-    La base la calcula esta función (tres puntos contra origin/main): lo que
-    trae la sincronización no cuenta. Sin motivo y con borrados, rechaza.
-    El escaneo puro lo sirve `relay gate` (`candado.escanear`,
-    `candado.resumir`); la base y el diff siguen aquí.
+    Puente: `relay gate` `candado.borrados` calcula la base contra origin/main, el diff,
+    el escaneo y el veredicto. Devuelve el motivo (o None); sin motivo y con borrados, rechaza.
     """
-    motivo = (candados_ok or "").strip()
-    main = git(project, "rev-parse", refmain.REF)
-    base = git(project, "merge-base", main, _commit(project, head))
-    try:
-        diff = git(project, "diff", "--unified=3", base, _commit(project, head), "--")
-    except Exception:
-        diff = ""
-    pruebas = _contrato.pruebas_en_diff(diff, project)
-    hallados = (_llamar({"op": "candado.escanear", "diff": diff,
-                         "referencia": _commit(project, head),
-                         "pruebas": pruebas})["hallados"] if pruebas else [])
-    borrados = [(h["referencia"], h["ruta"], h["linea"]) for h in hallados]
-    if borrados and not motivo:
-        texto = _llamar({"op": "candado.resumir",
-                         "hallados": [{"referencia": ref, "ruta": ruta, "linea": linea}
-                                      for ref, ruta, linea in borrados],
-                         "archivos": 3})["texto"]
-        raise ValueError(f"candados: el PR borra {texto} sin justificación. "
-                         'Si la baja es intencional (refactor, limpieza, cambio de comportamiento), '
-                         'repite con --candados-ok "<motivo>" y el motivo queda en el recibo')
-    return motivo or None
+    respuesta = _llamar({"op": "candado.borrados", "project": str(project), "head": head,
+                         "candados_ok": candados_ok, "globs": _contrato.tests_glob(project)})
+    if respuesta.get("error"):
+        raise ValueError(respuesta["error"])
+    if respuesta.get("rechazo"):
+        raise ValueError(respuesta["rechazo"])
+    return respuesta.get("motivo")
 
 
 def _traer_revision(project: str, number: int, head: str) -> None:

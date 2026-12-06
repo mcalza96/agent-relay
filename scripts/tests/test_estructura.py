@@ -69,7 +69,7 @@ INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    ("observe", "metricas"),  # METRICAS-SINCERAS: módulo propio del ticket
                     ("board", "brake_state"),  # REGISTRO-FRENO-CON-SALIDA: veredicto único del freno
                     ("worktree", "branch_guard"),  # WORKTREE-RAMA-AJENA: guarda nueva (M-2124)
-                    ("worktree", "prune_orphans"),  # WORKTREE-RAMA-AJENA: mantención (M-2124)
+                     ("worktree", "cadena"),  # RUST-64: cola anticipada separada de close.py
                    ("worktree", "prefirma"),  # PREFIRMA-MECANICA: módulo nuevo
                    ("worktree", "early_rules"),  # REGLAS-EN-ENTREGAR: módulo nuevo (inglés)
                    ("core", "turn"), ("core", "installation"),
