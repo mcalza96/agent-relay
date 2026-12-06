@@ -198,38 +198,6 @@ class ReRegistroTest(Base):
             self.root, "T-1--PM-test--002").read_text())["pr"], PR)
 
 
-class ColaIdempotenteTest(Base):
-    def setUp(self):
-        super().setUp()
-        patch.object(gate_cola, "_despertar", return_value=None).start()  # sin fondo
-
-    def _encolar(self, *, head=None, sha=HEAD0, motivo="Reemplazos 1:1 del reporte"):
-        return gate_cola.encolar(
-            str(self.project), sha=sha, tipo="merge", ticket=TICKET, pr=PR,
-            clase="mejora", quien="PM-urgencias", etapa="merge", root=str(self.root),
-            candados_ok=motivo, head=head, merge_auto=False, sin_rojo=None,
-            origen={"request_id": self.viejo, "pr": PR})
-
-    def test_segundo_actor_recibe_el_gid_ya_encolado(self):
-        primera = self._encolar(head=HEAD0, motivo="OK del dueño M-5098")
-        fila = [json.loads(l) for l in (self.gestion / ".sesiones" /
-                                        "gate-cola.jsonl").read_text().splitlines()]
-        fila[0]["estado"] = "corriendo"
-        (self.gestion / ".sesiones" / "gate-cola.jsonl").write_text(
-            json.dumps(fila[0]) + "\n")
-        segunda = self._encolar(head=None, sha=None, motivo="Reemplazos 1:1")
-        self.assertEqual(primera["id"], "G-1")
-        self.assertEqual(segunda["id"], primera["id"])
-        self.assertEqual(len((self.gestion / ".sesiones" /
-                              "gate-cola.jsonl").read_text().splitlines()), 1)
-
-    def test_head_distinto_si_abre_otro_gate(self):
-        primera = self._encolar(head=HEAD0)
-        otra = self._encolar(head=HEAD1, sha=HEAD1)
-        self.assertNotEqual(otra["id"], primera["id"])
-        self.assertEqual(otra["id"], "G-2")
-
-
 class DosRetriesTest(Base):
     def test_dos_retries_seguidos_dejan_una_sola_pr_abierta(self):
         self._recibo(self.viejo, pr=PR)

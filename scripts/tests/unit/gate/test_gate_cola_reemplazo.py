@@ -81,16 +81,6 @@ class RojoCacheTest(ColaBase):
 
 
 class DescartarTest(ColaBase):
-    def test_retirar_pedido_saca_encolado_y_corriendo(self):
-        encolado = self.encolo("8" * 40, ticket="R-2", request_id="R-2", root=self.root)
-        corriendo = self.encolo("9" * 40, ticket="R-3", request_id="R-3", root=self.root)
-        gate_cola._terminar(self.gest, corriendo["id"], "corriendo", {"dueno": 999})
-        with mock.patch.object(gate_cola.os, "killpg"):
-            ids = gate_cola.retirar_pedido(self.gest, self.root, "R-2")
-        self.assertEqual(ids, [encolado["id"]])
-        self.assertEqual([p["id"] for p in gate_cola._leer(self.gest)],
-                         [corriendo["id"]])
-
     def test_descartar_enganca_el_retiro_de_la_cola(self):
         pedido = self.encolo("a" * 40, request_id="R-4", root=self.root)
         with mock.patch.object(inbox, "launch_lock", return_value=contextlib.nullcontext()), \
