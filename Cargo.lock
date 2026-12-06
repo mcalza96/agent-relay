@@ -793,9 +793,9 @@ dependencies = [
 name = "relay-observe"
 version = "0.1.0"
 dependencies = [
- "relay-config",
- "relay-core",
- "relay-log",
+ "insta",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

@@ -1,0 +1,31 @@
+---
+source: crates/relay-observe/tests/panel.rs
+assertion_line: 123
+expression: "draw(&state, &[machine, single], 120, 2.0, &hora_single, plain())"
+---
+▌1 Global▐  2 proy-a  3 proy-b
+MAQUINA
+CPU       25 %                      ██░░░░░░ ↑
+memoria   78,3 %                    ██████▎░ =
+procesos  otro · 95% · 200 MB                =
+gates     0/1 corriendo · 0 en cola ░░░░░░░░ =
+
+proyecto            devs    PO/PMs suites  atascos  PRs en espera  mergeadas hoy barra devs/cupo
+> proy-a · gestion     2  ▲PO✗ 0/0      0        0              0              0 █▎░░░░░░
+proy-b · gestion2      2  ▲PO✗ 0/0      0        0              0              0 █▎░░░░░░
+
+ROLES  ↑↓ elige · Enter expande
+proy-a
+rol         detalle                     1h     hoy barra    caché %  USD hoy         USD mes
+  PO+       —                        ciego   ciego            ciego    CIEGO           CIEGO
+  PM+       —                        ciego   ciego            ciego    CIEGO           CIEGO
+  DEV+      —                        ciego   ciego            ciego    CIEGO           CIEGO
+TOTAL                                ciego   ciego                     CIEGO CIEGO (parcial)
+  USD mes anterior CIEGO (parcial)
+proy-b
+rol         detalle                     1h     hoy barra    caché %  USD hoy         USD mes
+  PO+       —                        ciego   ciego            ciego    CIEGO           CIEGO
+  PM+       —                        ciego   ciego            ciego    CIEGO           CIEGO
+  DEV+      —                        ciego   ciego            ciego    CIEGO           CIEGO
+TOTAL                                ciego   ciego                     CIEGO CIEGO (parcial)
+  USD mes anterior CIEGO (parcial)

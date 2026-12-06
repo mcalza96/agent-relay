@@ -35,6 +35,8 @@ mod mandate;
 mod motor;
 #[path = "cmd/notice.rs"]
 mod notice;
+#[path = "cmd/panel.rs"]
+mod panel;
 #[path = "cmd/payload.rs"]
 mod payload;
 #[path = "cmd/request.rs"]
@@ -164,6 +166,21 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
+    // RUST-80: `panel render` is native (pure text from a photo);
+    // every other `panel ...` still lives in Python and falls through.
+    toplevel = toplevel.subcommand(
+        Command::new("panel")
+            .about("panel (native render op, RUST-80; rest routes to Python)")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
     // RUST-52: `lanzables` is the native launch query (gather + evaluate);
     // `lanzar` stays routed to Python until RUST-53A owns the tick loop.
     toplevel = toplevel.subcommand(
@@ -194,11 +211,11 @@ fn cli() -> Command {
             ),
     );
     // RUST-30: `inbox` ya tiene rama nativa; no se registra dos veces.
-    // RUST-50: igual para `motor`.
+    // RUST-50: igual para `motor`. RUST-80: igual para `panel`.
     for name in enrutador::COMANDOS
         .iter()
         .chain(enrutador::PROPIOS)
-        .filter(|&&name| name != "inbox" && name != "motor")
+        .filter(|&&name| name != "inbox" && name != "motor" && name != "panel")
     {
         toplevel = toplevel.subcommand(
             Command::new(*name)
@@ -334,6 +351,14 @@ fn main() {
             let args = remaining(&matches, subcommand);
             if args.iter().any(|a| a == "--payload-json") {
                 std::process::exit(rules::ejecutar(&args));
+            }
+        }
+        // RUST-80: `panel render` is native; the rest of `panel`
+        // stays in Python until its ticket.
+        "panel" => {
+            let args = remaining(&matches, subcommand);
+            if args.first().is_some_and(|a| a == "render") {
+                std::process::exit(panel::run(&args[1..]));
             }
         }
         // RUST-12: `config show` is native; the rest of `config` stays in
