@@ -26,6 +26,7 @@ import gate.queue as gate_cola  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import worktree_fixture  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from worktree_fixture import lento  # noqa: E402
 
 CANDADO_GLOBAL = True
 PR = 7
@@ -128,6 +129,8 @@ class AvisoSinPreviewTest(Base):
         self.assertNotIn("aviso_preview", fila)
 
 
+@integracion  # GATE-QUEUE-IO-NATIVE: the queue file is written by the relay binary
+@lento("the gate queue file is written by the relay binary")
 class CandadosOkAprobarTest(Base):
     def test_aprobar_candados_ok_deja_motivo_y_lo_pasa_al_worker(self):
         # Misma función que mergear (_registrar_candados_ok, sin segunda vía):

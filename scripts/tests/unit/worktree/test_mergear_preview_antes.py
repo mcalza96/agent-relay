@@ -14,6 +14,8 @@ from worktree import merged_pr as pr_mergeada
 from worktree import register as registro
 import messaging.routing as ruteo
 from unit.cli.test_merge_en_cola import PID, PR, Base
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 CANDADO_GLOBAL = True
 MAIN = "m" * 40
@@ -57,6 +59,8 @@ class _Pre(Base):
             linea=linea)
 
 
+@integracion  # GATE-QUEUE-IO-NATIVE: the queue file is written by the relay binary
+@lento("the gate queue file is written by the relay binary")
 class RechazaSinPreviewTest(_Pre):
     def test_con_ui_sin_preview_rechaza_sin_fila(self):
         # Recibo sin llave "preview": el criterio real dice que hay UI.
@@ -82,6 +86,8 @@ class RechazaSinPreviewTest(_Pre):
         self.assertEqual(len(self._pedidos()), 1)
 
 
+@integracion  # GATE-QUEUE-IO-NATIVE: the queue file is written by the relay binary
+@lento("the gate queue file is written by the relay binary")
 class EncolaConPreviewTest(_Pre):
     def test_con_sin_preview_se_encola(self):
         # `--sin-preview` deja la llave vacía: cuenta como registrado.

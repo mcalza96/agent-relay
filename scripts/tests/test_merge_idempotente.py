@@ -61,6 +61,8 @@ class _Montaje(Base):
             head=head, origen={"linea": LINEA, "pr": PR})
 
 
+@integracion  # GATE-QUEUE-IO-NATIVE: the queue file is written by the relay binary
+@lento("the gate queue file is written by the relay binary")
 class IdempotenteTest(_Montaje):
     def test_segundo_merge_de_linea_ya_mergeada_termina_ok(self):
         self._linea_cerrada()
