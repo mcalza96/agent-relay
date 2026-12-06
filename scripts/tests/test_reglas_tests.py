@@ -87,16 +87,8 @@ EXCEPCIONES_RELOJ = {
          "no una medición de carga de la máquina."),
 }
 
-EXCEPCIONES_PATH = {
-    # archivo: motivo. Único insert que queda bajo unit/ o integration/: apunta
-    # fuera de scripts/tests y no es `scripts`. La ruta no existe (bug inocuo,
-    # fuera de alcance del ticket); `unit/__init__.py` pone `scripts`.
-    "test_fondo_solo_skill.py": (
-        "inserta `scripts/adapters/opencode` (ruta inexistente documentada como "
-        "fuera de alcance): no está bajo scripts/tests y no es `scripts`; lo "
-        "pone el `__init__` de `unit/`, así que el insert sobra pero no tapa "
-        "ningún paquete de producción."),
-}
+# RETIRE-FONDO: its only exception (test_fondo_solo_skill.py) was deleted.
+EXCEPCIONES_PATH = {}
 
 
 @functools.lru_cache(maxsize=None)
@@ -605,9 +597,10 @@ class ReglasTestsTest(unittest.TestCase):
         self.assertEqual(viol, [])
         self.assertEqual(len(inserts), 1)
         self.assertTrue(violaciones_path(planta, insert)[0])
-        self.assertEqual(violaciones_path(Path("unit/dist/test_fondo_solo_skill.py"),
-                                          insert)[1],
-                         {"test_fondo_solo_skill.py"})
+        # With no exception left, the former excepted name is a violation too.
+        viol_ex, usadas_ex = violaciones_path(Path("unit/dist/test_fondo_solo_skill.py"), insert)
+        self.assertTrue(viol_ex)
+        self.assertEqual(usadas_ex, set())
 
         doble = ('import sys\nclass T:\n'
                  '    def setUp(self):\n'

@@ -951,38 +951,6 @@ class Entradas(unittest.TestCase):
                     vistos.append(f"{relativo}:{linea} scripts/{m.group(1)}.py")
         self.assertEqual(vistos, [], "ninguna entrada puede ejecutar un puente por ruta")
 
-    def test_plist_instalado_usa_relay(self):
-        import core.projects as proyectos
-        from core import paths as _paths
-
-        with tempfile.TemporaryDirectory() as tmp:
-            casa = Path(tmp) / "casa"
-            casa.mkdir()
-            texto = proyectos.texto_plist_fondo(casa=str(casa))
-            argv = plistlib.loads(texto.encode("utf-8"))["ProgramArguments"]
-            self.assertEqual(argv[1], str(_paths.ruta_vieja("relay")), argv)
-            self.assertEqual(argv[2:], ["barrido", "--fondo"], argv)
-
-            # Alcance 4: una instalación temporal existente se regenera sola.
-            skill = Path(tmp) / "skill"
-            (skill / "scripts").mkdir(parents=True)
-            relay_dest = skill / "scripts" / "relay.py"
-            relay_dest.write_text("# relay de la skill temporal\n")
-            agentes = Path(tmp) / "LaunchAgents"
-            agentes.mkdir()
-            fuente = skill / "scripts" / "proyectos.py"
-            fuente.write_text("")
-            destino = None
-            with (mock.patch.dict(os.environ, {"SCRUM_SKILL": str(skill)}),
-                  mock.patch.object(_paths, "SCRIPTS", fuente.parent)):
-                # CORTE-CAPAS-ENTRADAS: la ruta la da core.paths, no install.
-                with mock.patch.object(_paths, "skill_dir", return_value=skill):
-                    destino = proyectos.instala_fondo(
-                        agentes=str(agentes), ejecuta=lambda argv: None, casa=str(casa))
-            datos = plistlib.loads(Path(destino).read_bytes())
-            self.assertEqual(datos["ProgramArguments"][2:], ["barrido", "--fondo"])
-            self.assertEqual(datos["ProgramArguments"][1], str(relay_dest))
-
     def test_prompt_dev_cita_rutas_existentes(self):
         from launcher import launch
         from core import paths as _paths

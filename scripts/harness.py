@@ -518,18 +518,6 @@ def puertos() -> list:
     return cargados
 
 
-def barrido_instalado(root: str, repo: str) -> bool | None:
-    """Opcional: respuesta del puerto; None si nadie observa el job."""
-    bases = _dir_adapters()
-    for nombre in registrados(bases):
-        preguntar = getattr(cargar(bases, nombre).crear(root), "barrido_instalado", None)
-        if callable(preguntar):
-            respuesta = preguntar(repo)
-            if respuesta is not None:
-                return respuesta
-    return None
-
-
 def conectar_ancla_archivo(repo: str, relativo: str, comando: str, escribir=None) -> bool:
     """Fusiona SessionStart conservando TODOS los hooks ajenos y el JSON existente.
 

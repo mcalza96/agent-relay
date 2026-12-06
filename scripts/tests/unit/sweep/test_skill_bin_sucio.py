@@ -71,7 +71,7 @@ class SkillBinSucioTest(unittest.TestCase):
             return skill_al_dia.verificar(
                 git=git, skill=str(self.skill), enviar=enviar,
                 buzones=lambda raiz: [], raiz_buzon=self.tmp.name,
-                en_binario=False, reconciliar=lambda argv: None,
+                en_binario=False,
                 candado_tenido=True)
 
     def test_bin_ignoreado_estado_limpio_y_verificar_avanza(self):

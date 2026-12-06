@@ -387,13 +387,6 @@ class ReapSinCorteTest(unittest.TestCase):
 
 
 class FondoUnaVezTest(Base):
-    def test_el_plist_reconcilia_al_cargar_sin_reloj(self):
-        datos = plistlib.loads(proyectos.texto_plist_fondo(
-            python="/usr/bin/python3", casa=self.root).encode("utf-8"))
-        self.assertTrue(datos["RunAtLoad"])
-        self.assertNotIn("StartInterval", datos)
-        self.assertEqual(datos["ProgramArguments"][-1], "--fondo")
-
     def _fondo(self, barrer=None, drenar=None):
         orden = []
         with mock.patch.dict(os.environ, {"AGENT_RELAY_DIR": self.root}), \
