@@ -366,12 +366,15 @@ def en_fondo() -> bool:
 
 def _carga_derivar(ticket: str, gr: str, celda: str, entregas: list, vivos: list,
                      lanzamientos: list, n_declaradas: int,
-                     trailer: bool | None, pr: bool | None) -> dict:
+                     trailer: bool | None, pr: bool | None,
+                     pr_motivo: str | None = None) -> dict:
     """Hechos que el puente junta para `status.derivar` (sin decidir nada).
 
     `entregas` trae `(id, datos, registro)`; el binario solo ve el veredicto
     de `en_main`, la PR y la revisión vigente. Los lanzamientos cruzan como
     `(ticket, ts)`: la caducidad del `returned` la decide el binario.
+    `pr_motivo` is the forge reason (`cierre_pr.razon`, e.g. `PR mergeada
+    #42`); the binary reports it verbatim when a merged PR closes the row.
     """
     carga_entregas = []
     for _, datos, _ in entregas:
@@ -391,16 +394,20 @@ def _carga_derivar(ticket: str, gr: str, celda: str, entregas: list, vivos: list
     return {"ticket": ticket, "celda": celda, "entregas": carga_entregas,
             "hay_vivos": bool(vivos), "lanzamientos": carga_lanzamientos,
             "n_declaradas": n_declaradas,
-            "trailer_cerrado": trailer, "pr_cerrado": pr}
+            "trailer_cerrado": trailer, "pr_cerrado": pr,
+            "pr_motivo": pr_motivo}
 
 
 def _derivado_con_motivo(ticket: str, gr: str, root: str | None = None, indice=None,
                            celda: str | None = None, lector=None) -> tuple[str, str]:
-    """`(derivado, motivo)`: el gather una sola vez, el motivo lo trae el binario.
+    """`(derivado, motivo)`: the gather once, the reason from the binary.
 
-    Único punto que llama a `status.derivar`: `estado_derivado` (solo el
-    estado) y `_diferencias` (estado + motivo para `migrar`/`sincronizar`).
-    El motivo vive en Rust (`motivo_base`); aquí no hay mapa paralelo.
+    Single-row path behind `estado_derivado`. The batch path (`migrar` /
+    `sincronizar`) gathers the forge reasons per ticket (`_motivos_forja`)
+    and derives the whole board in one `status.diferencias` round-trip, so a
+    fondo pass never derives row by row in Python.
+    The reason lives in Rust (`motivo_base`, or the merged-PR reason caller
+    side); there is no parallel map here.
     """
     from core.records import estado_pedido  # CORTE-CAPAS-BOARD: capa 0
     import messaging.mailbox as inbox  # perezoso: inbox importa status vía _filas_status
@@ -425,15 +432,18 @@ def _derivado_con_motivo(ticket: str, gr: str, root: str | None = None, indice=N
                            _carga_derivar(ticket, gr, celda, entregas, vivos,
                                           lanzamientos, n_declaradas, None, None))
     if respuesta.get("falta_cierre"):
+        # The forge facts come from the caller side (test double or installed
+        # port): one winner scan, the reason travels with the boolean so the
+        # binary reports the PR number verbatim.
+        motivo_pr = cierre_pr.razon(ticket, gr, _ASCENDIENTES.get(),
+                                    lector=lector)
         respuesta = _respuesta("status.derivar",
                                _carga_derivar(ticket, gr, celda, entregas, vivos,
                                               lanzamientos, n_declaradas,
                                               bool(cierra_trailer.cerrado(
                                                   ticket, gr, lector if lector is not None
                                                   else _ASCENDIENTES.get())),
-                                              bool(cierre_pr.cerrado(
-                                                  ticket, gr, _ASCENDIENTES.get(),
-                                                  lector=lector))))
+                                              motivo_pr is not None, motivo_pr))
     return respuesta["derivado"], respuesta["motivo"]
 
 
@@ -616,35 +626,133 @@ def revisar(gestion_raiz: str) -> list[str]:
     return flags
 
 
-def migrar(gr: str, root: str | None = None) -> list[str]:
-    """Filas cuyo estado derivado difiere del escrito, con el motivo del cambio.
+# Rows are retried from scratch on a concurrent move, like the other writers.
+REINTENTOS_SINCRONIZAR = 8
 
-    Respeta `deferred`/`dropped`/`returned`. Solo informa: mide sin tocar la
-    gestión, para que el dev reporte el alcance real de la migración.
 
-    Puente grueso (RUST-70): el binario (`relay status migrar`) recorre,
-    deriva y formatea; aquí no se lee ningún STATUS.
+def _motivos_forja(gr: str) -> dict[str, str]:
+    """Merged-PR reason per ticket with a winner, gathered caller-side.
+
+    The forge facts live here (test double or installed port, memoized on the
+    pass); the row decision lives in the binary, which receives them as the
+    `forja` payload. No `_derivado_con_motivo` call: the fondo pass derives
+    in the binary.
     """
+    motivos: dict[str, str] = {}
+    with con_ascendientes():
+        vistos: set[str] = set()
+        for _, _, celdas in filas(gr):
+            if not celdas or len(celdas) < 4:
+                continue
+            ticket = celdas[0].split(" ", 1)[0]
+            if (not ticket or ticket in vistos or ticket == "Ticket"
+                    or all(c.strip().strip("-") == "" for c in celdas)):
+                continue
+            vistos.add(ticket)
+            motivo = cierre_pr.razon(ticket, gr, _ASCENDIENTES.get())
+            if motivo is not None:
+                motivos[ticket] = motivo
+    return motivos
+
+
+def _linea_migrar(ruta: str, ticket: str, celdas: list[str],
+                  derivado: str, motivo: str) -> str:
+    """Report line of a lagging row, byte-identical to the native one."""
+    return (f"{os.path.basename(os.path.dirname(ruta))}/{ticket}:"
+            f" {estado_de(celdas[3]) or '?'} → {derivado}: {motivo}")
+
+
+def _texto_auto(derivado: str, motivo: str, hoy: str, anterior: str) -> str:
+    """Derived cell via the binary (`status.texto_auto`): citations kept."""
+    return _respuesta("status.texto_auto",
+                      {"derivado": derivado, "motivo": motivo,
+                       "hoy": hoy, "anterior": anterior})["texto"]
+
+
+def _escribir_celdas(ruta: str, por_ticket: dict[str, tuple[str, str]]) -> str:
+    """Write state and Updated of several rows of one STATUS, atomically.
+
+    The pure rewrite is the binary (`status.escribir_celdas`: foreign rows are
+    copied untouched, a concurrent move surfaces as `cambio`); the file write
+    goes through `_escribir_atomico`, so its re-read under the directory lock
+    detects a rival move and a retry starts from zero.
+    """
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            antes = f.read()
+    except OSError:
+        return "error"
+    planes = {t: {"texto": texto, "actualizado": actualizado}
+              for t, (texto, actualizado) in por_ticket.items()}
+    respuesta = _respuesta("status.escribir_celdas",
+                           {"contenido": antes, "planes": planes})
+    if respuesta.get("cambio"):
+        return "cambio"
+    return _escribir_atomico(ruta, antes, respuesta["contenido"].split("\n"))
+
+
+def migrar(gr: str, root: str | None = None) -> list[str]:
+    """Rows whose written state lags the derivation, with the change reason.
+
+    Honors `deferred`/`dropped`/`returned`. Read-only: measures without
+    touching gestion. The pass derives in the binary (`relay status migrar`
+    with the caller-gathered forge reasons); `root` only selects the gestion.
+    """
+    gr = gmod.raiz_gestion(gr)
     return _respuesta("status.migrar",
-                      {"raiz": gmod.raiz_gestion(gr)})["lineas"]
+                      {"raiz": gr, "forja": _motivos_forja(gr)})["lineas"]
 
 
 def sincronizar(gr: str, hoy: str | None = None) -> list[str]:
-    """Escribe donde `migrar` ve diferencia: mismo camino atómico y commit que
-    `marcar`/`alta`, solo estado y Updated de las filas afectadas, un commit por
-    vuelta si cambió algo. Cambio concurrente en otra fila: se reintenta desde
-    cero. Devuelve las líneas en formato `migrar`.
+    """Write where `migrar` sees a lag: same atomic path and commit as the
+    other writers, only state and Updated of the lagging rows, one commit per
+    pass when something changed. A concurrent change to another row retries
+    from scratch. Returns the lines in `migrar` format.
 
-    Puente grueso (RUST-70): el binario escribe, reintenta y commitea
-    (`relay status` + `status.sincronizar`); aquí solo queda el commit
-    observable.
+    The diffs come from the binary (`status.diferencias` with the
+    caller-gathered forge reasons, so the fondo pass never derives in
+    Python); each write goes through `_escribir_atomico`, so a rival move is
+    detected and the next round re-reads it.
     """
     gr = gmod.raiz_gestion(gr)
-    respuesta = _respuesta("status.sincronizar", {"gestion": gr, "hoy": hoy})
-    if respuesta.get("escritos"):
-        gmod.commitear(gr, respuesta["escritos"],
-                       "gestion: status.py sincronizar")
-    return respuesta["informes"]
+    actualizado, hoy = hoy or _ahora(), (hoy or _ahora())[:10]
+    escritos: list[str] = []
+    informes: list[str] = []
+    for _ in range(REINTENTOS_SINCRONIZAR):
+        forja = _motivos_forja(gr)
+        respuesta = _respuesta("status.diferencias",
+                               {"gestion": gr, "forja": forja})
+        if respuesta.get("rechazo"):
+            raise ValueError(respuesta["rechazo"])
+        diffs = respuesta.get("diferencias", [])
+        if not diffs:
+            break
+        planes: dict[str, dict[str, tuple[str, str]]] = {}
+        lineas: list[str] = []
+        for d in diffs:
+            texto = _texto_auto(d["derivado"], d["motivo"], hoy, d["celdas"][3])
+            planes.setdefault(d["ruta"], {})[d["ticket"]] = (texto, actualizado)
+            lineas.append(_linea_migrar(d["ruta"], d["ticket"], d["celdas"],
+                                        d["derivado"], d["motivo"]))
+        cambio = False
+        for ruta, por_ticket in sorted(planes.items()):
+            resultado = _escribir_celdas(ruta, por_ticket)
+            if resultado == "cambio":
+                cambio = True
+                break
+            if resultado == "error":
+                raise ValueError(f"sincronizar: no se pudo escribir {ruta}")
+            rel = os.path.relpath(os.path.abspath(ruta), gr)
+            if rel not in escritos:
+                escritos.append(rel)
+        if not cambio:
+            informes.extend(lineas)
+            break
+    else:
+        raise ValueError("sincronizar: otro proceso movió el STATUS, reintenta")
+    if escritos:
+        gmod.commitear(gr, escritos, "gestion: status.py sincronizar")
+    return informes
 
 
 # ESTADO-SIN-RETROCESO: el freno vive en `registrar-pr`. Deriva los estados dos

@@ -284,12 +284,17 @@ pub fn hechos_para(
         n_declaradas,
         trailer_cerrado: None,
         pr_cerrado: None,
+        pr_motivo: None,
     })
 }
 
-/// Full ticket derivation, closing `falta_cierre` with the trailer log
-/// (the forge stays out: no adapter is ever installed, so `pr_cerrado` is
-/// always false, exactly like the Python path).
+/// Full ticket derivation, closing `falta_cierre` with the trailer log.
+///
+/// `forja` is the caller-gathered merged-PR reason (`cierre_pr.razon`, e.g.
+/// `PR mergeada #42`); `None` means the forge was not consulted, so
+/// `pr_cerrado` stays false exactly like the forge-less batch path. The
+/// Python sweep bridge gathers it (test double or installed port) and the
+/// row decision stays in `status::derivar`.
 pub fn derivar_ticket(
     git: &impl Git,
     gestion: &Path,
@@ -298,14 +303,21 @@ pub fn derivar_ticket(
     celda: &str,
     entorno: &dyn Entorno,
     ascendientes: &mut Ascendientes,
+    forja: Option<&str>,
 ) -> Result<(String, String), TableroError> {
     let mut hechos = hechos_para(git, gestion, root, ticket, celda, ascendientes)?;
+    if let Some(motivo) = forja {
+        hechos.pr_cerrado = Some(true);
+        hechos.pr_motivo = Some(motivo.to_string());
+    }
     let mut derivado = status::derivar(ticket, &hechos);
     if derivado.falta_cierre {
         let trailer_cerrado = repo_de(gestion, entorno)
             .is_some_and(|repo| cierres_trailer(git, &repo).contains(ticket));
         hechos.trailer_cerrado = Some(trailer_cerrado);
-        hechos.pr_cerrado = Some(false);
+        if forja.is_none() {
+            hechos.pr_cerrado = Some(false);
+        }
         derivado = status::derivar(ticket, &hechos);
     }
     match (derivado.derivado, derivado.motivo) {

@@ -80,6 +80,58 @@ pub fn sincronizar(
     Ok(json!({"informes": informes, "escritos": escritos}))
 }
 
+/// Lagging rows with their cells, for the Python write loop (`migrar` format
+/// comes from `status_sync::linea_migrar`; the bridge writes row by row so a
+/// concurrent move surfaces as `cambio` and the pass retries).
+pub fn diferencias(
+    git: &impl Git,
+    gestion: &Path,
+    entorno: &impl Entorno,
+    forja: &std::collections::BTreeMap<String, String>,
+) -> Value {
+    match super::status_sync::diferencias(git, gestion, entorno, forja) {
+        Ok(diffs) => json!({
+            "diferencias": diffs.iter().map(|d| json!({
+                "ruta": d.ruta.display().to_string(),
+                "ticket": d.ticket,
+                "celdas": d.celdas,
+                "derivado": d.derivado,
+                "motivo": d.motivo,
+            })).collect::<Vec<_>>(),
+        }),
+        Err(e) => json!({"rechazo": format!("{e}")}),
+    }
+}
+
+/// One delivery receipt as the derivator sees it (`status.derivar` payload).
+pub(crate) fn entrega_de(v: &Value) -> status::Entrega {
+    status::Entrega {
+        en_main: v.get("en_main").and_then(Value::as_bool).unwrap_or(false),
+        tiene_pr: v.get("tiene_pr").and_then(Value::as_bool).unwrap_or(false),
+        revision_veredicto: v
+            .get("rev_veredicto")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        revision_commit: v
+            .get("rev_commit")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        commit: v.get("commit").and_then(Value::as_str).map(str::to_string),
+    }
+}
+
+/// A brake side (`ok`/`error`) of a `status.veredicto` payload.
+pub(crate) fn lado_de(v: Option<&Value>) -> Option<status::FalloLado> {
+    let v = v?;
+    if v.is_null() {
+        return None;
+    }
+    Some(status::FalloLado {
+        pasajero: v.get("pasajero").and_then(Value::as_bool).unwrap_or(false),
+        mensaje: super::puente_json::cadena(v, "mensaje"),
+    })
+}
+
 /// Replace a board file under the board lock (`archivar_filas`).
 pub fn archivar_filas(ruta: &Path, lineas: &[String]) -> Value {
     let antes = match archivo::leer(ruta) {

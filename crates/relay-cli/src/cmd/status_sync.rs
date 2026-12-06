@@ -31,6 +31,7 @@ pub fn diferencias(
     git: &impl Git,
     gestion: &Path,
     entorno: &dyn Entorno,
+    forja: &BTreeMap<String, String>,
 ) -> Result<Vec<Diferencia>, TableroError> {
     let root = inbox_de(gestion);
     let mut salida = Vec::new();
@@ -48,6 +49,7 @@ pub fn diferencias(
                 &candidata.celdas[3],
                 entorno,
                 &mut ascendientes,
+                forja.get(&ticket).map(String::as_str),
             )?;
             if Some(derivado.as_str()) == escrito.as_deref() {
                 continue;
@@ -178,7 +180,7 @@ pub fn sincronizar(
     let mut informes: Vec<String> = Vec::new();
     let mut vueltas = 0;
     loop {
-        let diff = diferencias(git, gestion, entorno)?;
+        let diff = diferencias(git, gestion, entorno, &BTreeMap::new())?;
         if diff.is_empty() {
             break;
         }

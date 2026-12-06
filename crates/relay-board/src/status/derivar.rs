@@ -127,6 +127,9 @@ pub struct Hechos {
     pub trailer_cerrado: Option<bool>,
     /// `cierre_pr.cerrado`; `None` means not gathered yet.
     pub pr_cerrado: Option<bool>,
+    /// `cierre_pr.razon` (e.g. `PR mergeada #42`); used only when a merged
+    /// PR closes the row, so the report line keeps the PR number.
+    pub pr_motivo: Option<String>,
 }
 
 /// What the derivator answers: a state, or the facts it still needs.
@@ -190,7 +193,21 @@ pub fn derivar(ticket: &str, hechos: &Hechos) -> Derivado {
         }
     }
     match (hechos.trailer_cerrado, hechos.pr_cerrado) {
-        (Some(true), _) | (_, Some(true)) => decidido(escrito, "closed"),
+        (Some(true), _) | (_, Some(true)) => {
+            // A merged-PR close keeps its number: the caller gathers it
+            // (`cierre_pr.razon`) and the derivator reports it verbatim.
+            if hechos.pr_cerrado == Some(true) {
+                if let Some(motivo) = hechos.pr_motivo.as_deref() {
+                    return Derivado {
+                        motivo: Some(motivo.to_string()),
+                        derivado: Some("closed".to_string()),
+                        escrito,
+                        falta_cierre: false,
+                    };
+                }
+            }
+            decidido(escrito, "closed")
+        }
         (Some(false), Some(false)) => {
             // Migration grace: with no receipt and no live launch, a written
             // `closed` or `reported` stands (its receipts may be archived).
@@ -225,4 +242,50 @@ pub fn siguiente_parte(
     }
     let (nombre, deps) = &declaradas[n_entregas];
     (Some(nombre.clone()), anterior_en_main, deps.clone())
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod pruebas {
+    use super::*;
+
+    fn cerrada_por_pr(motivo: &str, n_declaradas: usize) -> Hechos {
+        Hechos {
+            celda: "pending".to_string(),
+            n_declaradas,
+            trailer_cerrado: Some(false),
+            pr_cerrado: Some(true),
+            pr_motivo: Some(motivo.to_string()),
+            ..Hechos::default()
+        }
+    }
+
+    #[test]
+    fn merged_pr_closes_without_trailer_or_receipt() {
+        // Python: test_pr_mergeada_cierra_sin_trailer_ni_recibo (no receipts,
+        // no trailer, PR #42 merged into main closes with its number).
+        let r = derivar("MOTOR-X", &cerrada_por_pr("PR mergeada #42", 0));
+        assert!(!r.falta_cierre);
+        assert_eq!(r.derivado.as_deref(), Some("closed"));
+        assert_eq!(r.motivo.as_deref(), Some("PR mergeada #42"));
+    }
+
+    #[test]
+    fn merged_pr_closes_final_mark_with_declared_parts() {
+        // Python: test_partes_declaradas_cierra_con_marca_final (two declared
+        // parts, no deliveries yet, the final-mark PR #62 still closes).
+        let r = derivar("MOTOR-X", &cerrada_por_pr("PR mergeada #62", 2));
+        assert!(!r.falta_cierre);
+        assert_eq!(r.derivado.as_deref(), Some("closed"));
+        assert_eq!(r.motivo.as_deref(), Some("PR mergeada #62"));
+        // Same facts without the merged PR: the row stays pending.
+        let espera = Hechos {
+            pr_cerrado: Some(false),
+            pr_motivo: None,
+            ..cerrada_por_pr("PR mergeada #62", 2)
+        };
+        let r = derivar("MOTOR-X", &espera);
+        assert!(!r.falta_cierre);
+        assert_eq!(r.derivado.as_deref(), Some("pending"));
+    }
 }

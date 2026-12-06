@@ -118,3 +118,37 @@ pub fn escribir_columna(
     lineas[i] = nueva;
     Ok(lineas.join("\n"))
 }
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod pruebas {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn rewrite_keeps_the_concurrent_neighbor_row() {
+        // Python: test_edicion_concurrente_de_otra_fila_se_conserva (a rival
+        // edit to OTRA survives: the rewrite touches only its own rows, so a
+        // retry from the re-read file keeps both edits).
+        let cabecera = "| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n|---|---|---|---|---|---|---|\n";
+        let antes = format!(
+            "{cabecera}| T-3 work | LANE | — | pending | PM-a | - | 2026-11-24 |\n| OTRA edited | LANE | — | pending | PM-a | - | 2026-11-24 |"
+        );
+        let planes = BTreeMap::from([(
+            "T-3".to_string(),
+            (
+                "closed (auto: entrega en origin/main) 2026-11-25".to_string(),
+                "2026-11-25 12:00 +0000".to_string(),
+            ),
+        )]);
+        let despues = escribir_celdas(&antes, &planes).expect("rewrite");
+        let filas: Vec<&str> = despues.split('\n').collect();
+        assert_eq!(filas.len(), 4, "no row added or lost: {despues:?}");
+        assert!(filas[2].contains("closed (auto: entrega en origin/main)"));
+        assert!(
+            filas[3].contains("OTRA edited") && filas[3].contains("pending"),
+            "neighbor row byte-identical: {:?}",
+            filas[3]
+        );
+    }
+}

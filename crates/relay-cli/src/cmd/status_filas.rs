@@ -9,6 +9,7 @@ use relay_board::archivo;
 use relay_board::status;
 use relay_core::entorno::Entorno;
 use relay_git::Git;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use super::status_eval;
@@ -221,9 +222,14 @@ pub fn revisar(raiz: &str, _entorno: &dyn Entorno) -> Vec<String> {
 }
 
 /// `migrar`: lagging rows with their reason.
-pub fn migrar(git: &impl Git, raiz: &str, entorno: &impl Entorno) -> anyhow::Result<Vec<String>> {
+pub fn migrar(
+    git: &impl Git,
+    raiz: &str,
+    entorno: &impl Entorno,
+    forja: &BTreeMap<String, String>,
+) -> anyhow::Result<Vec<String>> {
     let gestion = status_eval::gestion_de(raiz);
-    let diff = super::status_sync::diferencias(git, &gestion, entorno)
+    let diff = super::status_sync::diferencias(git, &gestion, entorno, forja)
         .map_err(|e| anyhow::anyhow!("{e}"))?;
     Ok(diff.iter().map(super::status_sync::linea_migrar).collect())
 }

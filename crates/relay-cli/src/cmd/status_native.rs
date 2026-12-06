@@ -171,19 +171,21 @@ pub fn ejecutar_con(
                 1
             }
         }
-        Comando::Migrar { raiz } => match status_filas::migrar(git, &raiz, entorno) {
-            Ok(cambios) => {
-                if cambios.is_empty() {
-                    println!("ok");
-                } else {
-                    for cambio in cambios {
-                        println!("{cambio}");
+        Comando::Migrar { raiz } => {
+            match status_filas::migrar(git, &raiz, entorno, &std::collections::BTreeMap::new()) {
+                Ok(cambios) => {
+                    if cambios.is_empty() {
+                        println!("ok");
+                    } else {
+                        for cambio in cambios {
+                            println!("{cambio}");
+                        }
                     }
+                    0
                 }
-                0
+                Err(e) => falla(e),
             }
-            Err(e) => falla(e),
-        },
+        }
         Comando::SinRetroceso {
             project,
             head,
@@ -319,6 +321,7 @@ pub fn reactivar(
         "pending",
         entorno,
         &mut status_eval::Ascendientes::new(),
+        None,
     )
     .map_err(|e| anyhow::anyhow!("{e}"))?;
     let base = nota.split_whitespace().collect::<Vec<_>>().join(" ");

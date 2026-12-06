@@ -68,6 +68,7 @@ pub fn ejecutar(args: &[String]) -> i32 {
                     .unwrap_or(0) as usize,
                 trailer_cerrado: payload.get("trailer_cerrado").and_then(Value::as_bool),
                 pr_cerrado: payload.get("pr_cerrado").and_then(Value::as_bool),
+                pr_motivo: opt_cadena(&payload, "pr_motivo"),
             };
             let r = status::derivar(&cadena(&payload, "ticket"), &hechos);
             responder(
@@ -274,11 +275,22 @@ pub fn ejecutar(args: &[String]) -> i32 {
             Err(e) => rechazo(format!("{e:#}")),
         },
         "status.migrar" => {
-            match super::status_filas::migrar(&GitCli, &cadena(&payload, "raiz"), &Sistema) {
+            match super::status_filas::migrar(
+                &GitCli,
+                &cadena(&payload, "raiz"),
+                &Sistema,
+                &mapa_forja(payload.get("forja")),
+            ) {
                 Ok(lineas) => responder(json!({"ok": true, "lineas": lineas})),
                 Err(e) => rechazo(format!("{e:#}")),
             }
         }
+        "status.diferencias" => responder(status_puente::diferencias(
+            &GitCli,
+            Path::new(&cadena(&payload, "gestion")),
+            &Sistema,
+            &mapa_forja(payload.get("forja")),
+        )),
         "status.filas" => responder(status_puente::filas(
             Path::new(&cadena(&payload, "gestion")),
             opt_cadena(&payload, "ticket").as_deref(),
@@ -365,28 +377,20 @@ pub fn ejecutar(args: &[String]) -> i32 {
 }
 
 fn entrega_de(v: &Value) -> status::Entrega {
-    status::Entrega {
-        en_main: v.get("en_main").and_then(Value::as_bool).unwrap_or(false),
-        tiene_pr: v.get("tiene_pr").and_then(Value::as_bool).unwrap_or(false),
-        revision_veredicto: v
-            .get("rev_veredicto")
-            .and_then(Value::as_str)
-            .map(str::to_string),
-        revision_commit: v
-            .get("rev_commit")
-            .and_then(Value::as_str)
-            .map(str::to_string),
-        commit: v.get("commit").and_then(Value::as_str).map(str::to_string),
-    }
+    status_puente::entrega_de(v)
 }
 
 fn lado_de(v: Option<&Value>) -> Option<status::FalloLado> {
-    let v = v?;
-    if v.is_null() {
-        return None;
-    }
-    Some(status::FalloLado {
-        pasajero: v.get("pasajero").and_then(Value::as_bool).unwrap_or(false),
-        mensaje: cadena(v, "mensaje"),
-    })
+    status_puente::lado_de(v)
+}
+
+/// Caller-gathered merged-PR reasons (`cierre_pr.razon` per ticket).
+fn mapa_forja(v: Option<&Value>) -> BTreeMap<String, String> {
+    v.and_then(Value::as_object)
+        .map(|m| {
+            m.iter()
+                .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+                .collect()
+        })
+        .unwrap_or_default()
 }
