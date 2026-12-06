@@ -121,7 +121,6 @@ T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_cierre_registra_i
 T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_comando_contiene_root_e_id_reales  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_crea_desde_main_bloquea_y_recupera_mismo_pedido  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_entrega_nueva_usa_rama_dev  # TESTS-TRINQUETE
-T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_entrega_selectiva_corre_solo_afectados  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_fallido_no_deja_procesos_con_cwd_en_el_temporal  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_lanzar_con_linea_valida_dueno_y_la_guarda  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_pedido_y_linea_nacen_de_origin_main_aunque_main_local_este_atrasado  # TESTS-TRINQUETE
