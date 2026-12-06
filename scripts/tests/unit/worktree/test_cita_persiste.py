@@ -24,7 +24,12 @@ from worktree import delivery as dw_entrega  # noqa: E402
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
             "|---|---|---|---|---|---|---|\n")
 
+from worktree_fixture import lento  # noqa: E402
+from tests.integracion import integracion  # noqa: E402 RUST-60: `request.check_launch` es el binario real
 
+
+@integracion
+@lento("binario `relay motor` real: request.check_launch (RUST-60)")
 class CitaPersisteTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -51,8 +56,8 @@ class CitaPersisteTest(unittest.TestCase):
         nueva = self.celda("CIT-HIJO")
         self.assertIn("[decisión-dueño] M-1", nueva)
         self.assertTrue(nueva.startswith("deferred 2026-11-24"))
-        dw_entrega._exigir_predecesores_cerrados(
-            self.tmp.name, {"id": "CIT-HIJO--PM-x--001", "ticket": "CIT-HIJO"})
+        dw_entrega._exigir_lanzable(
+            self.tmp.name, {"id": "CIT-HIJO--PM-x--001", "ticket": "CIT-HIJO", "retry": True})
 
     def test_2_nota_que_repite_la_cita_no_la_duplica(self):
         self.tablero([("CIT-DUP", "—", "pending 2026-11-23 ([decisión-dueño] M-7)")])
@@ -93,7 +98,7 @@ class CitaPersisteTest(unittest.TestCase):
         # Estas líneas nuevas sí exigen ambas citas como matches completos.
         # (Las dos anteriores se conservan tal cual: borrar aserciones dispara
         # el candado FOCUS-DESPERTAR.)
-        citas = [m.group(0) for m in dw_entrega._EXCEPCION_RE.finditer(nueva)]
+        citas = [m.group(0) for m in status._EXCEPCION_RE.finditer(nueva)]
         self.assertIn("[decisión-dueño] M-1", citas)
         self.assertIn("[decisión-dueño] M-10", citas)
 

@@ -228,7 +228,12 @@ class MergearCierraFilaTest(unittest.TestCase):
             fila = [l for l in f if l.startswith("| TAB-1 ")][0]
         self.assertTrue(cierre_auto._celdas(fila)[3].startswith("pending "))
 
+from worktree_fixture import lento  # noqa: E402
+from tests.integracion import integracion  # noqa: E402 RUST-60: `request.check_launch` es el binario real
 
+
+@integracion
+@lento("binario `relay motor` real: request.check_launch (RUST-60)")
 class LanzarMueveAInProgressTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -248,7 +253,7 @@ class LanzarMueveAInProgressTest(unittest.TestCase):
         entry = {"id": "LANZ-1--PM-tests--000001", "ticket": "LANZ-1", "pm": "PM-tests"}
         if retry:
             entry["retry"] = True
-        return dw_entrega._exigir_fila_lanzable(self.gestion, entry)
+        return dw_entrega._exigir_lanzable(self.gestion, entry)
 
     def estado(self):
         with open(self.ruta, encoding="utf-8") as f:
@@ -423,6 +428,8 @@ class RegistrarPrReportedTest(RegistrarPrMixin, unittest.TestCase):
         self.assertTrue(self.estado().startswith("pending "), self.estado())
 
 
+@integracion
+@lento("binario `relay motor` real: request.check_launch (RUST-60)")
 class CicloConDevolucionTest(RegistrarPrMixin, unittest.TestCase):
     """Candado R3 (M-1623 vía M-302): el flujo sobrevive a la devolución.
 
@@ -433,7 +440,7 @@ class CicloConDevolucionTest(RegistrarPrMixin, unittest.TestCase):
 
     def exigir(self):
         entry = {"id": PEDIDO, "ticket": "TAB-1", "pm": "PM-tests"}
-        return dw_entrega._exigir_fila_lanzable(self.gestion, entry)
+        return dw_entrega._exigir_lanzable(self.gestion, entry)
 
     def mergear(self):
         with (patch.object(dw_cierre, "_entry", return_value=self.entry),

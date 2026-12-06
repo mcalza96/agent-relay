@@ -12,52 +12,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from worktree import delivery as dw_entrega  # noqa: E402
 import cli.dev_worktree as dw  # noqa: E402 -- puente lanzar.py: patch.object(dw, "prepare")
 import messaging.mailbox as inbox  # noqa: E402
 import launcher.launch as lanzar  # noqa: E402
-
-
-class FilaLanzableMensajesTest(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.gestion = Path(self.tmp.name)
-
-    def tearDown(self):
-        self.tmp.cleanup()
-
-    def fila(self, epic, ticket, estado):
-        d = self.gestion / epic
-        d.mkdir(parents=True, exist_ok=True)
-        p = d / "STATUS.md"
-        if not p.is_file():
-            p.write_text("# STATUS\n\n| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
-                         "|---|---|---|---|---|---|---|\n")
-        with p.open("a") as f:
-            f.write(f"| {ticket} | pm/ejecutable | — | {estado} | dev | rep | 2026-11-20 |\n")
-
-    def entry(self, ticket):
-        return {"id": f"{ticket}--PM-test--001", "ticket": ticket, "pm": "PM-test"}
-
-    def exigir(self, ticket):
-        return dw_entrega._exigir_fila_lanzable(str(self.gestion), self.entry(ticket))
-
-    def test_sin_fila_pide_agregar(self):
-        self.fila("epic-x", "MSG-OTRO", "pending")
-        with self.assertRaisesRegex(ValueError, "agrega la fila de MSG-SIN en epic-\\*/STATUS.md"):
-            self.exigir("MSG-SIN")
-
-    def test_dos_filas_exige_una_sola(self):
-        self.fila("epic-a", "MSG-DUP", "pending")
-        self.fila("epic-b", "MSG-DUP", "pending")
-        with self.assertRaisesRegex(ValueError, "MSG-DUP tiene 2 filas en epic-\\*/STATUS.md; lanzar exige una sola"):
-            self.exigir("MSG-DUP")
-
-    def test_estado_no_lanzable_muestra_estado_y_exigencia(self):
-        self.fila("epic-x", "MSG-CER", "closed 2026-11-19 (merge abc)")
-        with self.assertRaises(ValueError) as ctx:
-            self.exigir("MSG-CER")
-        self.assertIn("la fila de MSG-CER está en «closed»; no es lanzable", str(ctx.exception))
 
 
 class BloqueoAvisaPmTest(unittest.TestCase):

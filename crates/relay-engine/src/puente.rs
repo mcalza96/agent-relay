@@ -124,6 +124,7 @@ pub fn atender(payload: &Value) -> Result<Value, String> {
         "sweep.leftover_lines" => crate::leftover_lines::op_leftover_lines(payload),
         "pr.watch_merged" => crate::merged_watch::op_watch_merged(payload),
         "request.check_delivery" => crate::delivery_check::op_check_delivery(payload),
+        "request.check_launch" => crate::launch_check::op_check_launch(payload),
         "json.acotado" => {
             let texto = payload.get("texto").and_then(Value::as_str).unwrap_or("");
             let tope = payload.get("tope").and_then(Value::as_u64).unwrap_or(0) as usize;

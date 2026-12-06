@@ -1,0 +1,133 @@
+//! RUST-60: `request.check_launch`, the launch checks of `prepare`
+//! (replaces `test_ejec_lf.py` and `test_lanzar_dependencias.py`).
+
+#![allow(clippy::unwrap_used)]
+
+use relay_engine::launch_check::{cites_exception, op_check_launch, refusal, ticket_of};
+use serde_json::json;
+use std::path::Path;
+
+const HEAD: &str =
+    "# STATUS\n\n| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n\
+                    |---|---|---|---|---|---|---|\n";
+
+fn gestion(rows: &[(&str, &str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let epic = dir.path().join("epic-x");
+    std::fs::create_dir_all(&epic).unwrap();
+    let mut text = HEAD.to_string();
+    for (t, dep, state) in rows {
+        text.push_str(&format!(
+            "| {t} | pm/x | {dep} | {state} | dev | rep | 2026-11-23 |\n"
+        ));
+    }
+    std::fs::write(epic.join("STATUS.md"), text).unwrap();
+    dir
+}
+
+fn check(g: &Path, ticket: &str) -> Option<String> {
+    refusal(g, ticket, None, false)
+}
+
+#[test]
+fn no_row_asks_to_add_it() {
+    let g = gestion(&[("OTRO", "—", "pending")]);
+    assert_eq!(
+        check(g.path(), "EJ-A").unwrap(),
+        "agrega la fila de EJ-A en epic-*/STATUS.md antes de lanzar"
+    );
+}
+
+#[test]
+fn two_rows_require_one() {
+    let g = gestion(&[("EJ-B", "—", "pending"), ("EJ-B", "—", "pending")]);
+    assert_eq!(
+        check(g.path(), "EJ-B").unwrap(),
+        "EJ-B tiene 2 filas en epic-*/STATUS.md; lanzar exige una sola"
+    );
+}
+
+#[test]
+fn a_closed_row_refuses_and_a_retry_launches() {
+    let g = gestion(&[("EJ-C", "—", "closed 2026-11-23 (merge abc)")]);
+    assert!(check(g.path(), "EJ-C")
+        .unwrap()
+        .contains("está en «closed»; no es lanzable"));
+    assert_eq!(refusal(g.path(), "EJ-C", None, true), None);
+}
+
+#[test]
+fn a_pending_row_launches_and_no_status_skips() {
+    let g = gestion(&[("EJ-D", "—", "pending 2026-11-23")]);
+    assert_eq!(check(g.path(), "EJ-D"), None);
+    let vacia = tempfile::tempdir().unwrap();
+    assert_eq!(check(vacia.path(), "EJ-D"), None);
+}
+
+#[test]
+fn an_open_predecessor_refuses_until_it_closes() {
+    let g = gestion(&[
+        ("DEP-PRED", "—", "in progress 2026-11-23"),
+        ("DEP-HIJO", "depende: DEP-PRED", "pending 2026-11-23"),
+    ]);
+    assert!(check(g.path(), "DEP-HIJO")
+        .unwrap()
+        .starts_with("DEP-HIJO no se lanza: predecesor abierto DEP-PRED"));
+    let cerrada = gestion(&[
+        ("DEP-PRED", "—", "closed 2026-11-23 (merge abc)"),
+        ("DEP-HIJO", "depende: DEP-PRED", "pending 2026-11-23"),
+    ]);
+    assert_eq!(check(cerrada.path(), "DEP-HIJO"), None);
+}
+
+#[test]
+fn a_cited_owner_exception_admits_an_open_predecessor() {
+    for cita in [
+        "depende: DEP-PRED [decisión-dueño] M-999 autoriza",
+        "depende: DEP-PRED decisiones/pm-ocioso-2026-11-20.md autoriza",
+    ] {
+        let g = gestion(&[
+            ("DEP-PRED", "—", "in progress 2026-11-23"),
+            ("DEP-HIJO", cita, "pending 2026-11-23"),
+        ]);
+        assert_eq!(check(g.path(), "DEP-HIJO"), None, "{cita}");
+    }
+    assert!(!cites_exception("[decisión-dueño] sin número"));
+}
+
+#[test]
+fn references_are_not_predecessors_and_a_missing_one_is_named() {
+    let g = gestion(&[
+        ("FOO", "—", "closed 2026-11-23 (merge abc)"),
+        (
+            "DEP-HIJO6",
+            "depende: M-3002, D-24, FOO",
+            "pending 2026-11-23",
+        ),
+        ("DEP-HIJO7", "depende: BAR", "pending 2026-11-23"),
+    ]);
+    assert_eq!(check(g.path(), "DEP-HIJO6"), None);
+    assert_eq!(
+        check(g.path(), "DEP-HIJO7").unwrap(),
+        "dependencia inexistente BAR: corrige la fila"
+    );
+}
+
+#[test]
+fn an_archived_predecessor_counts_as_closed() {
+    let g = gestion(&[("HIJO-B", "depende: PADRE-A", "pending 2026-11-23")]);
+    std::fs::write(
+        g.path().join("epic-x").join("STATUS-archivo.md"),
+        format!("{HEAD}| PADRE-A | pm/x | — | closed 2026-11-20 | dev | rep | 2026-11-20 |\n"),
+    )
+    .unwrap();
+    assert_eq!(check(g.path(), "HIJO-B"), None);
+}
+
+#[test]
+fn the_op_reads_the_ticket_from_the_id() {
+    let g = gestion(&[("EJ-E", "—", "dropped 2026-11-23")]);
+    let out = op_check_launch(&json!({"gestion": g.path(), "id": "EJ-E--PM-x--1"})).unwrap();
+    assert!(out["error"].as_str().unwrap().contains("«dropped»"));
+    assert_eq!(ticket_of("EJ-E--PM-x--1", Some("")), "EJ-E");
+}

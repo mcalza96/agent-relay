@@ -76,6 +76,7 @@ class LineaAlDiaTest(unittest.TestCase):
              mock.patch.object(installation, "modo_auto_hospedado", return_value=False), \
              mock.patch.object(dw_entrega, "_main_fresco", return_value=MAIN), \
              mock.patch.object(dw_entrega, "_validar_base_consumidor", return_value=None), \
+             mock.patch.object(dw_entrega, "_exigir_lanzable", return_value=None), \
              mock.patch.object(dw_entrega, "_location", return_value=(self.entry["directory"], self.entry["branch"])), \
              mock.patch.object(dw_entrega, "line", return_value=ln), \
              mock.patch.object(dw_entrega, "git", return_value=TIP_LINEA), \
@@ -97,6 +98,7 @@ class LineaAlDiaTest(unittest.TestCase):
                      mock.patch.object(installation, "modo_auto_hospedado", return_value=False), \
                      mock.patch.object(dw_entrega, "_main_fresco", return_value=MAIN), \
                      mock.patch.object(dw_entrega, "_validar_base_consumidor", return_value=None), \
+             mock.patch.object(dw_entrega, "_exigir_lanzable", return_value=None), \
                      mock.patch.object(dw_entrega, "_location", return_value=(self.entry["directory"], self.entry["branch"])), \
                      mock.patch.object(dw_entrega, "line", return_value=ln), \
                      mock.patch.object(dw_entrega, "git") as git_mock, \
