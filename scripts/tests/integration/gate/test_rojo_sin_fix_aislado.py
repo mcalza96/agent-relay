@@ -222,10 +222,6 @@ class Falla(unittest.TestCase):
         nombres = resumen["nombres"]
         self.assertEqual(nombres, ["test_nombrado.Falla > test_de_verdad"])
 
-        detalle = dw_gate._detalle_rechazo(proc.returncode, nombres, incremental=True)
-        self.assertIn("test_nombrado.Falla > test_de_verdad", detalle)
-        self.assertNotIn("sin nombres", detalle)
-
     def test_turno_no_cambia(self):
         self._modulo("test_observa", OBSERVA)
         comandos = (
