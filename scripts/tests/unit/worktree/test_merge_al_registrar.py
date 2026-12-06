@@ -20,6 +20,8 @@ import gate.boundary as frontera  # noqa: E402 (RUST-41 R6: cupo/carril por el b
 import messaging.mailbox as inbox  # noqa: E402
 import worktree_fixture  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 CANDADO_GLOBAL = True
 PR = 7
@@ -121,6 +123,8 @@ class Base(unittest.TestCase):
             return dw_registro.register_pr(str(self.root), PID, PR, HEAD)
 
 
+@integracion  # GATE-QUEUE-IO-NATIVE: the drainer claims through the real binary
+@lento("the gate queue drainer runs the relay binary")
 class MergeAlRegistrarTest(Base):
     def test_firma_antes_de_registrar_encola_una_sola_vez(self):
         # Rojo sin el fix: `aprobar` no ve pedidos y nadie reevaluaba después.

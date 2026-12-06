@@ -25,6 +25,8 @@ import messaging.routing as ruteo
 from worktree import close as dw_cierre
 from worktree import state as nucleo
 import worktree.state as state
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 PID = "AVISOS-SOLO-CON-ACCION--PM-ejecutable--20261201103828-72394"
 TICKET = "AVISOS-SOLO-CON-ACCION"
@@ -35,6 +37,8 @@ ARCHIVOS = (".agent-relay/proyecto.toml, scripts/board/archive.py, "
 MOTIVO = "el worktree tiene cambios sin commit o archivos sin seguimiento: " + ARCHIVOS
 
 
+@integracion  # GATE-QUEUE-IO-NATIVE: the queue file is written by the relay binary
+@lento("the gate queue file is written by the relay binary")
 class CierreMergeConCierrePendiente(unittest.TestCase):
     def setUp(self):
         temporal = tempfile.TemporaryDirectory()

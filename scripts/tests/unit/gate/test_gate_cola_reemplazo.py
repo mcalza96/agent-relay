@@ -19,6 +19,8 @@ from worktree import close as cierre  # noqa: E402
 from worktree import delivery as dw_entrega  # noqa: E402
 from gate import runner as dw_gate  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 
 class ColaBase(unittest.TestCase):
@@ -80,6 +82,8 @@ class RojoCacheTest(ColaBase):
         self.assertEqual(estado, "ok")
 
 
+@integracion  # GATE-QUEUE-IO-NATIVE: the queue file is written by the relay binary
+@lento("the gate queue file is written by the relay binary")
 class DescartarTest(ColaBase):
     def test_descartar_enganca_el_retiro_de_la_cola(self):
         pedido = self.encolo("a" * 40, request_id="R-4", root=self.root)

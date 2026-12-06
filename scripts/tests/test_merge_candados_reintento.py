@@ -24,6 +24,8 @@ import messaging.mailbox as inbox  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
 import worktree_fixture  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 CANDADO_GLOBAL = True
 PR = 606
@@ -86,6 +88,8 @@ class Base(unittest.TestCase):
         return datos
 
 
+@integracion  # GATE-QUEUE-IO-NATIVE: the queue file is written by the relay binary
+@lento("the gate queue file is written by the relay binary")
 class CandadosOkReintentoTest(Base):
     # (a) 1
     def test_01_reintento_hereda_el_candados_ok_registrado(self):

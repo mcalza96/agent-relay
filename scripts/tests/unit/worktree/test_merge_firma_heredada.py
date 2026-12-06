@@ -16,12 +16,16 @@ import gate.queue as gate_cola
 import gate.boundary as frontera  # noqa: E402 (RUST-41 R6: cupo/carril por el binario; aquí se dobla el seam)
 import worktree_fixture
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 CANDADO_GLOBAL = True
 H0 = "a" * 40
 H1 = "b" * 40
 
 
+@integracion  # GATE-QUEUE-IO-NATIVE: the drainer claims through the real binary
+@lento("the gate queue drainer runs the relay binary")
 class MergeFirmaHeredadaTest(unittest.TestCase):
     def setUp(self):
         worktree_fixture.sin_precheck(self)

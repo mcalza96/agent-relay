@@ -95,6 +95,27 @@ fn en_archivo(op: &str, gestion: &std::path::Path, payload: &Value) -> Option<i3
             let tests = cadena_lista(payload.get("tests"));
             cola_io::wait(gestion, &id, &main, tests, &ahora).map(|hecho| json!({"marcada": hecho}))
         }
+        "cola.claim" => {
+            let numero = |k: &str| payload.get(k).and_then(Value::as_u64).unwrap_or(0) as usize;
+            let primero = payload.get("entregas_primero").and_then(Value::as_bool) == Some(true);
+            let drenador = payload.get("drenador").and_then(Value::as_i64).unwrap_or(0);
+            cola_io::claim(
+                gestion,
+                numero("concurrencia"),
+                numero("carril"),
+                primero,
+                drenador,
+            )
+            .map(|fila| json!({"fila": fila}))
+        }
+        "cola.record_verdict" => {
+            let id = texto(payload.get("id")).unwrap_or_default();
+            let estado = texto(payload.get("estado")).unwrap_or_default();
+            let detalle = texto(payload.get("detalle")).unwrap_or_default();
+            let ts = payload.get("ts").and_then(Value::as_f64).unwrap_or(0.0);
+            cola_io::record_verdict(gestion, &id, &estado, &detalle, ts)
+                .map(|hecho| json!({"anotado": hecho}))
+        }
         _ => return None,
     };
     Some(match salida {

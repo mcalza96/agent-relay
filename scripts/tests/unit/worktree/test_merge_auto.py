@@ -22,12 +22,16 @@ import messaging.mailbox as inbox  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 import worktree_fixture  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 CANDADO_GLOBAL = True
 PR = 7
 PID = "MERGE-AUTO--candado--1"
 
 
+@integracion  # GATE-QUEUE-IO-NATIVE: the drainer claims through the real binary
+@lento("the gate queue drainer runs the relay binary")
 class MergeAutoTest(unittest.TestCase):
     def setUp(self):
         worktree_fixture.sin_precheck(self)

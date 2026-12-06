@@ -50,6 +50,8 @@ class _BaseTemporal(unittest.TestCase):
         self.tmp.cleanup()
 
 
+@integracion  # GATE-QUEUE-IO-NATIVE: the queue file is written by the relay binary
+@lento("the gate queue file is written by the relay binary")
 class DescartarPendienteTest(_BaseTemporal):
     """DESCARTAR-PENDIENTE: sin registro de lanzamiento, la cola se descarta."""
 
@@ -257,6 +259,8 @@ class DescartarSinReciboTest(_BaseTemporal):
         self.assertEqual(resultado["status"], "descartado")
 
 
+@integracion  # GATE-QUEUE-IO-NATIVE: the queue file is written by the relay binary
+@lento("the gate queue file is written by the relay binary")
 class DescartarReciboConCommitTest(_BaseTemporal):
     """Con commit la comparación de campos sigue intacta: delivered y superseded."""
 

@@ -12,6 +12,8 @@ from scripts.tests.unit.gate.test_merge_rojo_de_base import (  # noqa: E402
 )
 from worktree import approvals as aprobaciones; from gate import runner as dw_gate; from worktree import state as nucleo  # noqa: E402
 from gate import runner  # noqa: E402
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 # Se guarda antes de que `Base.setUp` doble `dw_gate.atribuir_rojo` (mismo módulo).
 ATRIBUIR_REAL = runner.atribuir_rojo
@@ -127,6 +129,8 @@ class SeleccionTest(DobleGit):
         self.assertNotIn("scripts.tests.integration", comandos[0])
 
 
+@integracion  # GATE-QUEUE-IO-NATIVE: the queue file is written by the relay binary
+@lento("the gate queue file is written by the relay binary")
 class BaseDelGateTest(DobleGit):
     """La atribución corre sobre la base del gate, no sobre la base del pedido."""
 

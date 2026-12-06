@@ -18,6 +18,8 @@ import gate.queue as gate_cola  # noqa: E402
 from unit.cli.test_merge_en_cola import PID, PR, Base  # noqa: E402
 from dw_fixture import watch_merged_double  # noqa: E402
 import core.rust_puente as puente  # noqa: E402
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 OID = "m" * 40
 LINEA = "L1"
@@ -59,6 +61,8 @@ class _Montaje(Base):
             head=head, origen={"linea": LINEA, "pr": PR})
 
 
+@integracion  # GATE-QUEUE-IO-NATIVE: the queue file is written by the relay binary
+@lento("the gate queue file is written by the relay binary")
 class IdempotenteTest(_Montaje):
     def test_segundo_merge_de_linea_ya_mergeada_termina_ok(self):
         self._linea_cerrada()
@@ -93,6 +97,8 @@ class IdempotenteTest(_Montaje):
         primitiva.assert_called_once_with(str(self.project), PR, [self.sha])
 
 
+@integracion  # GATE-QUEUE-IO-NATIVE: the drainer claims through the real binary
+@lento("the gate queue drainer runs the relay binary")
 class DedupeTest(_Montaje):
     def _auto(self):
         return aprobaciones.encolar_merge(

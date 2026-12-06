@@ -149,6 +149,8 @@ class AvanzarTest(ColaBase):
                       enviar.call_args_list[0].args[3])
 
 
+@integracion  # GATE-QUEUE-IO-NATIVE: the queue file is written by the relay binary
+@lento("the gate queue file is written by the relay binary")
 class HuerfanosTest(ColaBase):
     def _corriendo(self, dueno, **extra):
         pedido = self.encolo("4" * 40, "entrega")
@@ -208,6 +210,8 @@ class DrenarTest(ColaBase):
         ejecuta.assert_called_once()
 
 
+@integracion  # GATE-QUEUE-IO-NATIVE: the queue file is written by the relay binary
+@lento("the gate queue file is written by the relay binary")
 class CheckColaTest(ColaBase):
     def _check(self, **kw):
         hoy = datetime.datetime.now().astimezone()

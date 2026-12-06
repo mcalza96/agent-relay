@@ -23,8 +23,9 @@ import gate.queue as gate_cola  # noqa: E402
 import gate.boundary as frontera  # noqa: E402 (RUST-41 R6: cupo/carril por el binario; aquí se dobla el seam)
 import core.projects as proyectos  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
-from worktree_fixture import reloj_simulado  # noqa: E402
+from worktree_fixture import reloj_simulado, lento  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
 
 
 
@@ -246,6 +247,8 @@ class CandadosCheckTest(unittest.TestCase):
         self.assertIn("duplicado", flags[0])
 
 
+@integracion  # GATE-QUEUE-IO-NATIVE: the drainer claims through the real binary
+@lento("the gate queue drainer runs the relay binary")
 class DrenajeGateFondoTest(unittest.TestCase):
     """Fase 2: el fondo drena el gate de cada gestión, sin workers, tope global."""
 

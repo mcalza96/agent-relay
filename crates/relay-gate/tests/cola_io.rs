@@ -2,7 +2,7 @@
 //! temporary gestion.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use relay_gate::cola::{Nuevo, REEMPLAZADO};
+use relay_gate::cola::{self, Nuevo, REEMPLAZADO};
 use relay_gate::cola_io::{self, COLA};
 use serde_json::{Map, Value};
 use std::fs;
@@ -175,4 +175,60 @@ fn another_head_of_the_same_pr_opens_another_gate() {
     let otra = cola_io::enqueue(dir.path(), merge_de_pr(Some("h1"), Some("h1")), "t2").unwrap();
     assert_ne!(otra.fila.id, primera.fila.id);
     assert_eq!(otra.fila.id, "G-2");
+}
+
+#[test]
+fn claim_takes_merges_first_marks_the_drainer_and_under_load_takes_deliveries_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let entrega = cola_io::enqueue(dir.path(), nuevo("e1", "entrega", Some("T-1")), "t").unwrap();
+    let merge = cola_io::enqueue(dir.path(), merge_de_pr(Some("h0"), Some("h0")), "t").unwrap();
+    let otra = cola_io::enqueue(dir.path(), nuevo("e2", "entrega", Some("T-2")), "t").unwrap();
+
+    let primera = cola_io::claim(dir.path(), 1, 0, false, 41)
+        .unwrap()
+        .unwrap();
+    assert_eq!(primera.id, merge.fila.id);
+    assert_eq!(primera.estado, "corriendo");
+    assert_eq!(primera.resto.get("drenador"), Some(&Value::from(41)));
+    assert!(cola_io::claim(dir.path(), 1, 0, false, 41)
+        .unwrap()
+        .is_none());
+
+    let dir = tempfile::tempdir().unwrap();
+    let _ = (entrega, otra);
+    let entrega = cola_io::enqueue(dir.path(), nuevo("e1", "entrega", Some("T-1")), "t").unwrap();
+    cola_io::enqueue(dir.path(), merge_de_pr(Some("h0"), Some("h0")), "t").unwrap();
+    let cargada = cola_io::claim(dir.path(), 1, 0, true, 42).unwrap().unwrap();
+    assert_eq!(cargada.id, entrega.fila.id);
+}
+
+#[test]
+fn record_verdict_leaves_it_on_the_row_and_an_unknown_id_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let fila = cola_io::enqueue(dir.path(), nuevo("a", "entrega", Some("T-1")), "t").unwrap();
+    assert!(!cola_io::record_verdict(dir.path(), "G-9", "ok", "", 1.0).unwrap());
+    assert!(cola_io::record_verdict(dir.path(), &fila.fila.id, "rojo", "1 fallo", 5.0).unwrap());
+    let fila = &cola_io::leer(dir.path()).unwrap()[0];
+    assert_eq!(
+        cola::veredicto_de(fila, 5.0),
+        Some(("rojo".into(), "1 fallo".into()))
+    );
+}
+
+#[test]
+fn an_old_row_with_a_relative_root_reads_back_absolute_against_the_gestion() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("inbox")).unwrap();
+    let ses = cola_io::sesiones(dir.path()).unwrap();
+    fs::write(
+        ses.join(COLA),
+        "{\"id\":\"G-1\",\"seq\":1,\"proyecto\":\"/p\",\"tipo\":\"merge\",\"estado\":\"encolado\",\"root\":\"inbox\"}\n",
+    )
+    .unwrap();
+    let fila = &cola_io::leer(dir.path()).unwrap()[0];
+    let esperada = fs::canonicalize(dir.path().join("inbox")).unwrap();
+    assert_eq!(
+        fila.resto.get("root"),
+        Some(&Value::from(esperada.display().to_string()))
+    );
 }

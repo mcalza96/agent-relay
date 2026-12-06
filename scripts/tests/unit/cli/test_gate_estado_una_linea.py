@@ -21,6 +21,8 @@ import gate.queue as gate_cola  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 from worktree import origin as origen  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 SHA = "19507bd376084f7a1e2d3c4b5a69788776655443"
 FALLO = "test_fondo_a_eventos.FondoUnaVezTest > test_sin_lider"
@@ -75,6 +77,8 @@ class EstadoBase(unittest.TestCase):
         return final
 
 
+@integracion  # GATE-QUEUE-IO-NATIVE: the queue file is written by the relay binary
+@lento("the gate queue file is written by the relay binary")
 class Candado1Test(EstadoBase):
     def test_una_linea_con_estado_tests_fallo_duracion_espera_sha_y_log(self):
         final = self.rojo()
@@ -86,6 +90,8 @@ class Candado1Test(EstadoBase):
             self.assertIn(trozo, linea)
 
 
+@integracion  # GATE-QUEUE-IO-NATIVE: the queue file is written by the relay binary
+@lento("the gate queue file is written by the relay binary")
 class Candado2Test(EstadoBase):
     def test_fila_vieja_sin_gate_id_se_encuentra_por_sha_y_hora(self):
         pedido = self.encolar(SHA, "entrega", ticket="VIEJA", quien="PM-x")
@@ -98,6 +104,8 @@ class Candado2Test(EstadoBase):
         self.assertIn(FALLO, linea)
 
 
+@integracion  # GATE-QUEUE-IO-NATIVE: the queue file is written by the relay binary
+@lento("the gate queue file is written by the relay binary")
 class Candado3Test(EstadoBase):
     def test_encolado_lugar_y_espera_y_corriendo_hace(self):
         en_marcha = self.encolar("c" * 40, "entrega", ticket="T-1", quien="PM-x", pr=1)
@@ -122,6 +130,8 @@ class Candado3Test(EstadoBase):
         self.assertIn("corriendo hace 35 s (espera 12 s)", linea_corre)
 
 
+@integracion  # GATE-QUEUE-IO-NATIVE: the queue file is written by the relay binary
+@lento("the gate queue file is written by the relay binary")
 class Candado4Test(EstadoBase):
     def _cli(self, *argv):
         salida = io.StringIO()
@@ -211,6 +221,8 @@ class Candado5Test(EstadoBase):
         self.assertEqual(escritas[-1]["gate_id"], "G-8")
 
 
+@integracion  # GATE-QUEUE-IO-NATIVE: the queue file is written by the relay binary
+@lento("the gate queue file is written by the relay binary")
 class Candado6Test(EstadoBase):
     def test_aviso_de_rojo_lleva_la_linea_y_merge_ok_avisa_a_pm_y_po(self):
         final = self.rojo(ticket="T-6", quien="PM-x")
@@ -238,6 +250,8 @@ class Candado6Test(EstadoBase):
         self.assertTrue(all(e[3].startswith("[aviso] ") for e in enviados))
 
 
+@integracion  # GATE-QUEUE-IO-NATIVE: the queue file is written by the relay binary
+@lento("the gate queue file is written by the relay binary")
 class Candado7Test(EstadoBase):
     def test_merge_rojo_un_solo_bloqueo_con_la_linea(self):
         pedido = self.encolar("2" * 40, "merge", ticket="T-7", quien="PM-x", pr=8)
@@ -263,6 +277,8 @@ class Candado7Test(EstadoBase):
         enviar.assert_not_called()
 
 
+@integracion  # GATE-QUEUE-IO-NATIVE: the queue file is written by the relay binary
+@lento("the gate queue file is written by the relay binary")
 class Candado8Test(EstadoBase):
     def test_check_da_para_los_vivos_el_mismo_texto_que_linea_estado(self):
         self.encolar("3" * 40, "entrega", ticket="T-8", quien="PM-x", pr=2)

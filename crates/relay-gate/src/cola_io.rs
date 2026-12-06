@@ -47,12 +47,29 @@ pub fn leer(gestion: &Path) -> Result<Vec<Entrada>, Error> {
             reason: format!("{}: {e}", ruta.display()),
         })?;
         if valor.is_object() {
-            filas.push(serde_json::from_value(valor).map_err(|e| Error::Json {
+            let mut fila: Entrada = serde_json::from_value(valor).map_err(|e| Error::Json {
                 reason: format!("{}: {e}", ruta.display()),
-            })?);
+            })?;
+            raiz_absoluta(gestion, &mut fila);
+            filas.push(fila);
         }
     }
     Ok(filas)
+}
+
+/// An old row with a relative `root` resolves against the gestion, as
+/// `gate_leer` does with `config.buzon` (realpath, or the joined path).
+fn raiz_absoluta(gestion: &Path, fila: &mut Entrada) {
+    let Some(root) = fila.resto.get("root").and_then(Value::as_str) else {
+        return;
+    };
+    if root.is_empty() || Path::new(root).is_absolute() {
+        return;
+    }
+    let unida = gestion.join(root);
+    let resuelta = fs::canonicalize(&unida).unwrap_or(unida);
+    fila.resto
+        .insert("root".into(), Value::from(resuelta.display().to_string()));
 }
 
 /// Atomic rewrite (temp file, fsync, rename); the caller holds the lock.
@@ -157,6 +174,55 @@ pub fn wait(
             return Ok(false);
         };
         filas[i].resto.insert("fin".into(), Value::from(ahora_iso));
+        escribir(gestion, &filas)?;
+        Ok(true)
+    })
+}
+
+/// Claims the next queued row under the lock and marks it `corriendo` with
+/// the drainer's pid. The order is `cola::orden_por_defecto`; under high load
+/// (`entregas_primero`) deliveries go before merges, the rest unchanged.
+pub fn claim(
+    gestion: &Path,
+    concurrencia: usize,
+    carril: usize,
+    entregas_primero: bool,
+    drenador: i64,
+) -> Result<Option<Entrada>, Error> {
+    con_bloqueo(gestion, || {
+        let mut filas = leer(gestion)?;
+        let mut orden = cola::orden_por_defecto(&filas);
+        if entregas_primero {
+            let es_merge = |id: &String| filas.iter().any(|p| &p.id == id && p.tipo == "merge");
+            let (merges, entregas): (Vec<String>, Vec<String>) =
+                orden.into_iter().partition(|id| es_merge(id));
+            orden = entregas.into_iter().chain(merges).collect();
+        }
+        let Some(i) = cola::reclamar(&mut filas, &orden, concurrencia, carril) else {
+            return Ok(None);
+        };
+        filas[i]
+            .resto
+            .insert("drenador".into(), Value::from(drenador));
+        escribir(gestion, &filas)?;
+        Ok(Some(filas[i].clone()))
+    })
+}
+
+/// Leaves the run's verdict on its row (REGISTRO-MINIMO) under the lock.
+/// False when the id is not in the queue (nothing is written).
+pub fn record_verdict(
+    gestion: &Path,
+    id: &str,
+    estado: &str,
+    detalle: &str,
+    ts: f64,
+) -> Result<bool, Error> {
+    con_bloqueo(gestion, || {
+        let mut filas = leer(gestion)?;
+        if cola::anotar_veredicto(&mut filas, id, estado, detalle, ts).is_none() {
+            return Ok(false);
+        }
         escribir(gestion, &filas)?;
         Ok(true)
     })
