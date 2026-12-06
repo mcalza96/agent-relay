@@ -4,8 +4,9 @@ Cuatro candados: revisión devuelta vigente → returned; pedido de corrección
 vivo posterior → in progress; revisión `ok` (o sobre otro commit) no cambia
 nada frente a hoy; y el punto único AST sigue pasando sin editarlo.
 
-Dobles de git y de vida de pedido: sin red, sin subprocesos reales y sin
-recorrer `scripts/`, así que no necesita `@integracion`.
+Dobles de git y de vida de pedido: sin red y sin recorrer `scripts/`.
+`@integracion` (RUST-64): `status.recibos` alcanza `trailer.ticket_de_pedido`
+vía `auto_close`, sin doble unitario (D-329); el binario `relay` decide.
 """
 import json
 import os
@@ -19,6 +20,8 @@ import board.auto_close as cierre_auto  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import board.status as status  # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
+from integracion import integracion  # noqa: E402 -- RUST-64: ticket_de_pedido sale del binario
+from worktree_fixture import lento  # noqa: E402 -- RUST-64: ticket_de_pedido sale del binario
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
             "|---|---|---|---|---|---|---|\n")
@@ -29,6 +32,8 @@ def fila(ticket, estado):
     return f"| {ticket} título | pm/a | — | {estado} | PM-a | - | {HOY} |"
 
 
+@lento('ticket_de_pedido sale del binario relay de verdad')
+@integracion  # RUST-64: `status.recibos` alcanza `trailer.ticket_de_pedido` sin doble unitario (D-329)
 class ReturnedDerivadoTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

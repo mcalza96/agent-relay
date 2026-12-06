@@ -2,10 +2,13 @@
 """CIERRE-POR-PR-MERGEADA: una PR mergeada a main cierra su fila por el título.
 
 Tercera fuente de `closed`, además de los recibos y del trailer `Cierra:`.
-Este módulo no conoce la forja: recibe una lista de PRs ya consultada por un
-puerto inyectado (`con_forja` para un ámbito, `instalar` para el adapter).
-Sin puerto, sin red o con fallo, no cierra nada y no lanza excepción: queda la
-regla de siempre. Una lectura por repo y por ticket y pasada (memo del ámbito, sin archivo).
+
+Puente fino (RUST-64): el puerto de forja (`instalar`/`con_forja`), el memo
+de pasada (`_prs`, `_partes`, `_sha`) y la consulta de `origin/main` se
+recogen aquí; la coincidencia del título y la regla `(parte n/n)` viven en
+`relay rules` (`trailer.ganadora`, `trailer.declara_parte`,
+`trailer.motivo_cierre`). Sin puerto, sin red o con fallo, no cierra nada y
+no lanza excepción: queda la regla de siempre.
 """
 from __future__ import annotations
 
@@ -15,10 +18,11 @@ import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
 
+from core import rust_puente
+
 import board.closes_trailer as cierra_trailer  # noqa: E402  (mismo repo que el trailer, sin red)
 
 LIMITE = 200
-PARTE_RE = re.compile(r"\(\s*parte\s+(\d+)\s*/\s*(\d+)\s*\)", re.IGNORECASE)
 SHA_RE = re.compile(r"[0-9a-fA-F]{7,40}\Z")
 _FORJA = ContextVar("cierre_pr_forja", default=None)
 _SESION = ContextVar("cierre_pr_sesion", default="")
@@ -34,15 +38,9 @@ def declara_parte(titulo, ticket) -> str | None:
     """Calificativo de parte declarado en el título, o None. Único parseo."""
     if not isinstance(titulo, str):
         return None
-    id_encontrado = _id_re(ticket).match(titulo)
-    if id_encontrado is not None:
-        calificativo = re.match(r"\s*\(([^()]*)\)", titulo[id_encontrado.end():])
-        if calificativo is not None and calificativo.group(1).strip():
-            return calificativo.group(1).strip()
-    marca = PARTE_RE.search(titulo)
-    if marca is not None:
-        return f"parte {marca.group(1)}/{marca.group(2)}"
-    return None
+    return rust_puente.llamar("rules", {"op": "trailer.declara_parte",
+                                        "titulo": titulo,
+                                        "ticket": ticket})["parte"]
 
 
 def instalar(consultar):
@@ -101,16 +99,9 @@ def _partes(gr, ticket, ambito, lector=None):
     return memo[clave]
 
 
-def _cierra_titulo(titulo, declaradas):
-    """Con n ≥ 2 declaradas cierra solo `(parte n/n)`; si no, rige la regla de hoy."""
-    m = PARTE_RE.search(titulo)
-    if declaradas >= 2:
-        return bool(m) and int(m.group(1)) == declaradas and int(m.group(2)) == declaradas
-    return not m or int(m.group(1)) >= int(m.group(2))
-
-
 def ganador(ticket, gr, ambito=None, consultar=None, lector=None):
     """PR mergeada que cierra `ticket`, o None. Sin forja: None, sin error."""
+    import board.status as status  # perezoso: reusa el conjunto de `origin/main` de la pasada
     puesto = consultar or _FORJA.get() or _PUERTO
     if puesto is None:
         return None
@@ -118,19 +109,21 @@ def ganador(ticket, gr, ambito=None, consultar=None, lector=None):
     if not repo:
         return None
     declaradas = len(_partes(gr, ticket, ambito, lector))
-    # Coincidencia exacta del ID: `MOTOR-XY` no cierra `MOTOR-X`.
-    id_re = _id_re(ticket)
+    candidatas, prs = [], []
     for pr in _prs(gr, repo, puesto, ambito, lector):
         if not isinstance(pr, dict):
             continue
-        titulo, sha = pr.get("title"), _sha(pr)
-        if (not isinstance(titulo, str) or not id_re.match(titulo)
-                or not _cierra_titulo(titulo, declaradas) or not sha):
+        titulo = pr.get("title")
+        if not isinstance(titulo, str):
             continue
-        import board.status as status  # perezoso: reusa el conjunto de `origin/main` de la pasada
-        if status._sha_en_main(sha, repo):
-            return pr
-    return None
+        sha = _sha(pr)
+        candidatas.append({"titulo": titulo, "sha": sha,
+                           "en_main": bool(sha) and status._sha_en_main(sha, repo)})
+        prs.append(pr)
+    indice = rust_puente.llamar("rules", {"op": "trailer.ganadora", "ticket": ticket,
+                                          "declaradas": declaradas,
+                                          "candidatas": candidatas})["indice"]
+    return prs[indice] if indice is not None else None
 
 
 def cerrado(ticket, gr, ambito=None, consultar=None, lector=None) -> bool:
@@ -142,6 +135,6 @@ def razon(ticket, gr, ambito=None, consultar=None, lector=None) -> str | None:
     if pr is None:
         return None
     numero = pr.get("number")
-    if isinstance(numero, int) and not isinstance(numero, bool):
-        return f"PR mergeada #{numero}"
-    return "PR mergeada"
+    return rust_puente.llamar("rules", {"op": "trailer.motivo_cierre",
+                                        "numero": numero if isinstance(numero, int)
+                                        and not isinstance(numero, bool) else None})["motivo"]

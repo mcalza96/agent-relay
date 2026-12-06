@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
 """CIERRA-TRAILER: una PR directa (sin pedido ni recibo) cierra su fila con el
 trailer `Cierra: <TICKET>` en el commit que llega a `origin/main`. Solo la
-última parte del ticket lo lleva (dueño 2026-11-26)."""
+última parte del ticket lo lleva (dueño 2026-11-26).
+
+Puente fino (RUST-64): el `git log` se recoge aquí; el parseo vive en
+`relay rules` (`trailer.cierres`). `repo_de` y `cerrado` siguen aquí: son
+resolución de repo y memo de pasada, sin lógica de cierre.
+"""
 from __future__ import annotations
 
 from core import main as refmain
 from core import paths as _paths  # rutas del paquete movido
+from core import rust_puente
 import os
 import subprocess
 import sys
@@ -23,7 +29,10 @@ def leer(repo: str) -> set[str]:
                              capture_output=True, text=True, timeout=30)
     except Exception:
         return set()
-    return set((ret.stdout or "").split()) if ret.returncode == 0 else set()
+    if ret.returncode != 0:
+        return set()
+    return set(rust_puente.llamar("rules", {"op": "trailer.cierres",
+                                            "log": ret.stdout or ""})["tickets"])
 
 
 def repo_de(gr: str) -> str | None:
