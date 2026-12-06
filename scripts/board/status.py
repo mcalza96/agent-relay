@@ -66,8 +66,6 @@ def _respuesta(op: str, carga: dict) -> dict:
             return {"cambio": True}
         raise ValueError(respuesta.get("rechazo") or f"{op}: rechazo sin motivo")
     return respuesta
-MAX_CELDA = 200
-REINTENTOS_ALTA = 8
 SHA_RE = re.compile(r"[0-9a-fA-F]{7,40}\Z")
 DEP_ID_RE = re.compile(r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\b")
 PARTE_RE = re.compile(r"^##\s+Partes\b", re.IGNORECASE)
@@ -496,199 +494,98 @@ def archivar_filas(ruta: str, lineas: list[str]) -> str:
     return _escribir_atomico(ruta, antes, lineas)
 
 
-def _escribir_celdas(ruta: str, por_ticket: dict[str, tuple[str, str]]) -> str:
-    """Escribe estado y Updated de varias filas de un STATUS, con relectura atómica.
+def marcar(raiz: str, ticket: str, nuevo: str, nota: str | None = None, hoy: str | None = None, retirar=None) -> str:
+    """Escribe SOLO una decisión a mano; `dropped`/`deferred` retiran los pedidos del ticket.
 
-    Puente fino (RUST-70): el binario compone el archivo nuevo (filas ajenas
-    intactas, STATUS-NO-PISA: sin columna Updated no se toca otra celda); el
-    flock y el `os.replace` se quedan aquí. `cambio` reintenta desde cero.
-    """
-    try:
-        with open(ruta, encoding="utf-8") as f:
-            antes = f.read()
-    except OSError:
-        return "error"
-    respuesta = _respuesta("status.escribir_celdas",
-                           {"contenido": antes,
-                            "planes": {t: {"texto": texto, "actualizado": actualizado}
-                                       for t, (texto, actualizado) in por_ticket.items()}})
-    if respuesta.get("cambio"):
-        return "cambio"
-    return _escribir_atomico(ruta, antes, respuesta["contenido"].split("\n"))
-
-
-def _escribir_celda(ruta: str, ticket: str, texto: str, actualizado: str) -> str:
-    """Escribe la celda de estado (y Updated) de UNA fila, con relectura atómica."""
-    return _escribir_celdas(ruta, {ticket: (texto, actualizado)})
-
-
-def _texto_auto(derivado: str, motivo: str, hoy: str, anterior: str) -> str:
-    """Celda derivada: `<estado> (auto: <motivo>) <fecha>`, con citas intactas.
-
-    Puente fino (RUST-70): la composición y el tope viven en el binario; aquí
-    no se concatena ni se mide. El rechazo trae la receta exacta.
-    """
-    return _respuesta("status.texto_auto",
-                      {"derivado": derivado, "motivo": motivo,
-                       "hoy": hoy, "anterior": anterior})["texto"]
-
-
-def _escribir_decision(raiz: str, ticket: str, estado: str, nota: str | None, hoy: str | None, verbo: str) -> str:
-    """Único camino de escritura de una decisión a mano: fila, celda y commit.
-
-    Puente fino (RUST-70): la fila y el commit se quedan aquí; la validación
-    y la celda nueva las decide el binario (`status.decidir`).
+    Puente grueso (RUST-70): fila, celda y commit los hace el binario
+    (`relay status marcar`); aquí solo queda el retiro de pedidos, que es
+    del motor de entrega, no del tablero.
     """
     gr = gmod.raiz_gestion(raiz)
-    filas = _filas(gr, ticket)
-    if not filas: raise ValueError(f"{ticket}: sin fila en los epic-*/STATUS.md")
-    if len(filas) > 1: raise ValueError(f"{ticket}: fila duplicada en {', '.join(r for r, _, _ in filas)}")
-    ruta, _, celdas = filas[0]
-    decision = _respuesta("status.decidir",
-                          {"ticket": ticket, "celdas_actual": list(celdas),
-                           "estado": estado, "nota": nota, "hoy": hoy,
-                           "ahora": _ahora(), "verbo": verbo})
-    if _escribir_celda(ruta, ticket, decision["texto"], decision["actualizado"]) != "ok": raise ValueError(f"{ticket}: no se escribió; otro proceso movió {ruta}, reintenta")
-    gmod.commitear(gr, [os.path.relpath(os.path.abspath(ruta), gr)], f"gestion: status.py {verbo} {ticket} {estado}")
-    return f"{ticket}: {decision['anterior']} → {estado} en {ruta}"
-
-def marcar(raiz: str, ticket: str, nuevo: str, nota: str | None = None, hoy: str | None = None, retirar=None) -> str:
-    """Escribe SOLO una decisión a mano; `dropped`/`deferred` retiran los pedidos del ticket."""
-    _respuesta("status.validar_marcar", {"ticket": ticket, "nuevo": nuevo, "nota": nota})
-    resultado = _escribir_decision(raiz, ticket, nuevo, nota, hoy, "marcar")
+    salida = _respuesta("status.marcar",
+                        {"raiz": raiz, "ticket": ticket, "nuevo": nuevo,
+                         "nota": nota, "hoy": hoy})["salida"]
+    ruta = next(r for r, _, _ in filas(gr, ticket))
+    gmod.commitear(gr, [os.path.relpath(os.path.abspath(ruta), gr)],
+        f"gestion: status.py marcar {ticket} {nuevo}")
     if nuevo in ("dropped", "deferred"):
-        resultado += (retirar or retirar_no_finales)(_root(raiz), ticket, nota or nuevo, "").get("aviso", "")
-    return resultado
+        salida += (retirar or retirar_no_finales)(_root(raiz), ticket, nota or nuevo, "").get("aviso", "")
+    return salida
 
 def reactivar(raiz: str, ticket: str, nota: str | None = None, hoy: str | None = None) -> str:
-    """Vuelve al flujo derivado una fila `deferred`, por el camino de `marcar`."""
-    if not (nota or "").strip(): raise ValueError(f"{ticket}: reactivar exige --nota con el porqué")
-    derivado, base = estado_derivado(ticket, raiz, celda="pending"), " ".join(nota.split())
-    return _escribir_decision(raiz, ticket, derivado, f"reactivado: {base}", hoy, "reactivar")
+    """Vuelve al flujo derivado una fila `deferred`, por el camino de `marcar`.
 
-def _deps_de_argumento(ticket: str, deps: str) -> list[str]:
-    """IDs de `A,B,C` (o `—`/vacío = ninguna), en orden y sin repetidos.
-
-    Puente fino (RUST-70): el parseo y el ciclo directo los decide el binario.
+    Puente grueso (RUST-70): deriva, escribe y commitea el binario
+    (`relay status reactivar`); aquí solo queda el commit observable.
     """
-    return _respuesta("status.deps_parse", {"ticket": ticket, "deps": deps})["ids"]
-
-
-def _escribir_depende(ruta: str, ticket: str, valor: str) -> str:
-    """Reemplaza solo la celda 2: mismo flock y escritor que `marcar`."""
-    return _escribir_columna(ruta, ticket, 2, valor)
-
-
-def _escribir_columna(ruta: str, ticket: str, n: int, valor: str) -> str:
-    """Reemplaza solo la celda `n` (0 = Ticket) de la fila del ticket.
-
-    Puente fino (RUST-70): el binario ubica la fila y conserva el relleno; el
-    flock y el `os.replace` se quedan aquí.
-    """
-    try:
-        with open(ruta, encoding="utf-8") as f: antes = f.read()
-    except OSError: return "error"
-    respuesta = _respuesta("status.escribir_columna",
-                           {"contenido": antes, "ticket": ticket,
-                            "n": n, "valor": valor})
-    if respuesta.get("cambio"):
-        return "cambio"
-    return _escribir_atomico(ruta, antes, respuesta["contenido"].split("\n"))
-
+    gr = gmod.raiz_gestion(raiz)
+    respuesta = _respuesta("status.reactivar",
+                           {"raiz": raiz, "ticket": ticket, "nota": nota,
+                            "hoy": hoy})
+    ruta = next(r for r, _, _ in filas(gr, ticket))
+    gmod.commitear(gr, [os.path.relpath(os.path.abspath(ruta), gr)],
+        f"gestion: status.py reactivar {ticket} {respuesta['estado']}")
+    return respuesta["salida"]
 
 def reasignar(raiz: str, ticket: str, pm: str) -> str:
     """Cambia el PM dueño (celda Lane): la decisión es del PO. La Lane decide a qué
-    PM se le ofrece el ticket para lanzar (`launchable._pm_de_lane`)."""
-    pm = (pm or "").strip()
-    _respuesta("status.validar_pm", {"ticket": ticket, "pm": pm})
+    PM se le ofrece el ticket para lanzar (`launchable._pm_de_lane`).
+
+    Puente grueso (RUST-70): valida, escribe y commitea el binario
+    (`relay status reasignar`); aquí solo queda el commit observable.
+    """
     gr = gmod.raiz_gestion(raiz)
-    filas = _filas(gr, ticket)
-    if not filas: raise ValueError(f"{ticket}: sin fila en los epic-*/STATUS.md")
-    if len(filas) > 1: raise ValueError(f"{ticket}: fila duplicada en {', '.join(r for r, _, _ in filas)}")
-    ruta, _, celdas = filas[0]
-    if _escribir_columna(ruta, ticket, 1, pm) != "ok":
-        raise ValueError(f"{ticket}: no se escribió; otro proceso movió {ruta}, reintenta")
+    salida = _respuesta("status.reasignar",
+                        {"raiz": raiz, "ticket": ticket, "pm": pm})["salida"]
+    ruta = next(r for r, _, _ in filas(gr, ticket))
     gmod.commitear(gr, [os.path.relpath(os.path.abspath(ruta), gr)],
-                   f"gestion: status.py reasignar {ticket}")
-    return f"{ticket}: Lane «{celdas[1]}» → «{pm}» en {ruta}"
+        f"gestion: status.py reasignar {ticket}")
+    return salida
 
 
 def depende(raiz: str, ticket: str, deps: str) -> str:
-    """Reemplaza la celda «Depende»; mismo camino atómico y commit que `marcar`."""
+    """Reemplaza la celda «Depende»; mismo camino atómico y commit que `marcar`.
+
+    Puente grueso (RUST-70): valida, escribe y commitea el binario
+    (`relay status depende`); aquí solo queda el commit observable.
+    """
     gr = gmod.raiz_gestion(raiz)
-    filas = _filas(gr, ticket)
-    if not filas: raise ValueError(f"{ticket}: sin fila en los epic-*/STATUS.md")
-    if len(filas) > 1: raise ValueError(f"{ticket}: fila duplicada en {', '.join(r for r, _, _ in filas)}")
-    ruta, _, celdas = filas[0]
-    ids = _deps_de_argumento(ticket, deps)
-    for dep in ids:
-        if not _filas_derivadas(gr, dep): raise ValueError(f"{ticket}: dependencia inexistente {dep}")
-    valor = ",".join(ids) if ids else "—"
-    if _escribir_depende(ruta, ticket, valor) != "ok":
-        raise ValueError(f"{ticket}: no se escribió; otro proceso movió {ruta}, reintenta")
+    salida = _respuesta("status.depende",
+                        {"raiz": raiz, "ticket": ticket, "deps": deps})["salida"]
+    ruta = next(r for r, _, _ in filas(gr, ticket))
     gmod.commitear(gr, [os.path.relpath(os.path.abspath(ruta), gr)],
-                   f"gestion: status.py depende {ticket}")
-    return f"{ticket}: Depende «{celdas[2]}» → «{valor}» en {ruta}"
-
-
-CABECERA_TABLERO = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
-                    "|---|---|---|---|---|---|---|\n")
-
-
-def _crear_tablero(ruta: str) -> None:
-    """Épica nueva (tiene `tickets/`, no `STATUS.md`): crea el tablero solo con su
-    cabecera. Creación exclusiva: si otro proceso lo creó, se usa el suyo."""
-    epica = os.path.basename(os.path.dirname(ruta))
-    try:
-        with open(ruta, "x", encoding="utf-8") as f:
-            f.write(f"# STATUS · {epica}\n\n{CABECERA_TABLERO}")
-    except FileExistsError:
-        pass
+        f"gestion: status.py depende {ticket}")
+    return salida
 
 
 def alta(raiz: str, ticket: str, titulo: str, pm: str, depende: str = "—",
          hoy: str | None = None) -> str:
-    """Alta `pending` del ticket en su STATUS: único, sin fila y camino atómico."""
+    """Alta `pending` del ticket en su STATUS: único, sin fila y camino atómico.
+
+    Puente grueso (RUST-70): el binario (`relay status alta`) ubica el
+    ticket, valida la cabecera, agrega la fila y commitea; aquí quedan la
+    cabecera exacta (mensajes de `focus`, que el binario revalida) y el
+    commit observable.
+    """
     gr = gmod.raiz_gestion(raiz)
     rutas = sorted(glob.glob(os.path.join(gr, "epic-*", "tickets", ticket + ".md")))
     if not rutas:
         raise ValueError(f"{ticket}: sin archivo epic-*/tickets/{ticket}.md")
     if len(rutas) > 1:
         raise ValueError(f"{ticket}: ticket duplicado en {', '.join(rutas)}")
-    ruta = os.path.join(os.path.dirname(os.path.dirname(rutas[0])), "STATUS.md")
     import board.focus as focus, core.roles as roles  # perezoso: focus importa status de forma opcional
     if errores := focus.errores_cabecera(focus.read(rutas[0]) or ""):
         raise ValueError(f"{ticket}: cabecera de clase inválida ({'; '.join(errores)}). "
                          f"Escribe en líneas propias tras el título:\n\n# {titulo}\n\n"
                          f"clase: bug\nclase-validada: {roles.buzones_del_rol()[0]}\n")
-    fila = _respuesta("status.fila_alta",
-                      {"ticket": ticket, "titulo": titulo, "pm": pm or "",
-                       "depende": depende or "—", "hoy": hoy,
-                       "ahora": _ahora(),
-                       "rel": os.path.relpath(rutas[0], gr)})["fila"]
-    hoy = hoy or _ahora()[:10]
-    _crear_tablero(ruta)
-    for _ in range(REINTENTOS_ALTA):
-        try:
-            with open(ruta, encoding="utf-8") as f:
-                antes = f.read()
-        except OSError:
-            raise ValueError(f"{ticket}: no se pudo leer {ruta}") from None
-        if _filas(gr, ticket):
-            raise ValueError(f"{ticket}: ya tiene fila en un STATUS de {gr}")
-        lineas = antes.split("\n")
-        if lineas and lineas[-1] == "":
-            lineas.insert(len(lineas) - 1, fila)
-        else:
-            lineas.append(fila)
-        escrito = _escribir_atomico(ruta, antes, lineas)
-        if escrito == "ok":
-            gmod.commitear(gr, [os.path.relpath(os.path.abspath(ruta), gr)],
-                           f"gestion: status.py alta {ticket}")
-            return f"{ticket}: alta en {ruta} (pending {hoy})"
-        if escrito == "error":
-            raise ValueError(f"{ticket}: no se pudo reemplazar {ruta}")
-    raise ValueError(f"{ticket}: no se escribió; otro proceso movió {ruta}, reintenta")
+    salida = _respuesta("status.alta",
+                        {"raiz": raiz, "ticket": ticket, "titulo": titulo,
+                         "pm": pm or "", "depende": depende or "—",
+                         "hoy": hoy})["salida"]
+    ruta = next(r for r, _, _ in filas(gr, ticket))
+    gmod.commitear(gr, [os.path.relpath(os.path.abspath(ruta), gr)],
+        f"gestion: status.py alta {ticket}")
+    return salida
 
 
 def _rutas_tablero(gr: str) -> list[str]:
@@ -719,48 +616,17 @@ def revisar(gestion_raiz: str) -> list[str]:
     return flags
 
 
-def _diferencias(gr: str, root: str) -> list[tuple[str, str, list[str], str, str]]:
-    """`(ruta, ticket, celdas, derivado, motivo)` de cada fila desfasada.
-
-    Un solo recorrido de los STATUS: lo comparten `migrar` (solo lectura) y
-    `sincronizar` (escritura). Respeta los estados a mano.
-    """
-    from worktree.state import IndiceRecibos  # perezoso: dw.nucleo no importa status
-
-    with con_ascendientes():
-        indice = IndiceRecibos(root)
-        diff = []
-        for ruta in _rutas_tablero(gr):
-            try:
-                with open(ruta, encoding="utf-8") as f:
-                    contenido = f.read()
-            except OSError:
-                continue
-            for candidata in _respuesta("status.candidatas",
-                                        {"contenido": contenido})["filas"]:
-                ticket, celdas = candidata["ticket"], candidata["celdas"]
-                escrito = estado_de(celdas[3])  # returned caducado incluido: decide el binario
-                derivado, motivo = _derivado_con_motivo(ticket, gr, root, indice,
-                                                        celda=celdas[3])
-                if derivado == escrito:
-                    continue
-                if derivado == "closed":
-                    motivo = cierre_pr.razon(ticket, gr, _ASCENDIENTES.get()) or motivo
-                diff.append((ruta, ticket, celdas, derivado, motivo))
-        return diff
-
-
 def migrar(gr: str, root: str | None = None) -> list[str]:
     """Filas cuyo estado derivado difiere del escrito, con el motivo del cambio.
 
     Respeta `deferred`/`dropped`/`returned`. Solo informa: mide sin tocar la
     gestión, para que el dev reporte el alcance real de la migración.
+
+    Puente grueso (RUST-70): el binario (`relay status migrar`) recorre,
+    deriva y formatea; aquí no se lee ningún STATUS.
     """
-    gr = gmod.raiz_gestion(gr)
-    root = root or _root(gr)
-    return [f"{os.path.basename(os.path.dirname(ruta))}/{ticket}:"
-            f" {estado_de(celdas[3]) or '?'} → {derivado}: {motivo}"
-            for ruta, ticket, celdas, derivado, motivo in _diferencias(gr, root)]
+    return _respuesta("status.migrar",
+                      {"raiz": gmod.raiz_gestion(gr)})["lineas"]
 
 
 def sincronizar(gr: str, hoy: str | None = None) -> list[str]:
@@ -768,41 +634,17 @@ def sincronizar(gr: str, hoy: str | None = None) -> list[str]:
     `marcar`/`alta`, solo estado y Updated de las filas afectadas, un commit por
     vuelta si cambió algo. Cambio concurrente en otra fila: se reintenta desde
     cero. Devuelve las líneas en formato `migrar`.
+
+    Puente grueso (RUST-70): el binario escribe, reintenta y commitea
+    (`relay status` + `status.sincronizar`); aquí solo queda el commit
+    observable.
     """
     gr = gmod.raiz_gestion(gr)
-    actualizado, hoy = hoy or _ahora(), hoy or _ahora()[:10]
-    root = _root(gr)
-    escritos: list[str] = []
-    informes: list[str] = []
-    for _ in range(REINTENTOS_ALTA):
-        planes: dict[str, dict[str, tuple[str, str]]] = {}
-        lineas: list[str] = []
-        for ruta, ticket, celdas, derivado, motivo in _diferencias(gr, root):
-            texto = _texto_auto(derivado, motivo, hoy, celdas[3])
-            planes.setdefault(ruta, {})[ticket] = (texto, actualizado)
-            lineas.append(f"{os.path.basename(os.path.dirname(ruta))}/{ticket}:"
-                          f" {estado_de(celdas[3]) or '?'} → {derivado}: {motivo}")
-        if not planes:
-            break
-        cambio = False
-        for ruta, por_ticket in sorted(planes.items()):
-            resultado = _escribir_celdas(ruta, por_ticket)
-            if resultado == "cambio":
-                cambio = True
-                break
-            if resultado == "error":
-                raise ValueError(f"sincronizar: no se pudo escribir {ruta}")
-            rel = os.path.relpath(os.path.abspath(ruta), gr)
-            if rel not in escritos:
-                escritos.append(rel)
-        if not cambio:
-            informes.extend(lineas)
-            break
-    else:
-        raise ValueError("sincronizar: otro proceso movió el STATUS, reintenta")
-    if escritos:
-        gmod.commitear(gr, escritos, "gestion: status.py sincronizar")
-    return informes
+    respuesta = _respuesta("status.sincronizar", {"gestion": gr, "hoy": hoy})
+    if respuesta.get("escritos"):
+        gmod.commitear(gr, respuesta["escritos"],
+                       "gestion: status.py sincronizar")
+    return respuesta["informes"]
 
 
 # ESTADO-SIN-RETROCESO: el freno vive en `registrar-pr`. Deriva los estados dos
@@ -911,17 +753,6 @@ def _derivar_en(codigo: str, gr: str, root: str, tickets: list[str]) -> dict[str
     return json.loads(hijo.stdout)
 
 
-def registrar_ack(root: str, request_id: str, clave: str, motivo: str) -> None:
-    """Deja `clave` y su firma en el recibo, con el chokepoint de los candados."""
-    from worktree.approvals import _sesion_firma
-    from messaging.store import proyectar_recibo
-    firma = _sesion_firma(root)
-    cambios = {clave: motivo.strip()}
-    if firma is not None:
-        cambios[clave + "_firma"] = dict(zip(("buzon", "harness", "sesion"), firma))
-    proyectar_recibo(root, request_id, **cambios)
-
-
 def _nota_revision(r: dict) -> str:
     """La fila del gate: conteos, IDs, omisión y ack del PO, en un solo punto.
 
@@ -960,6 +791,17 @@ def frenar(project: str, head: str, root: str, main_ref: str,
     """`(ok|rojo|error, nota)` para la fila del gate; solo delega el veredicto."""
     r = sin_retroceso(project, head, root, main_ref=main_ref, estado_ok=estado_ok)
     return r["estado"], r["nota"]
+
+
+def registrar_ack(root: str, request_id: str, clave: str, motivo: str) -> None:
+    """Deja `clave` y su firma en el recibo, con el chokepoint de los candados."""
+    from worktree.approvals import _sesion_firma
+    from messaging.store import proyectar_recibo
+    firma = _sesion_firma(root)
+    cambios = {clave: motivo.strip()}
+    if firma is not None:
+        cambios[clave + "_firma"] = dict(zip(("buzon", "harness", "sesion"), firma))
+    proyectar_recibo(root, request_id, **cambios)
 
 
 def main(argv: list[str] | None = None) -> int:

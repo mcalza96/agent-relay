@@ -79,3 +79,8 @@ pub enum Error {
 fn rechazo(texto: impl Into<String>) -> Error {
     Error::Rechazo(texto.into())
 }
+
+/// Build a rejection from another board module (`archivo`, `reunir`).
+pub(crate) fn reject(texto: impl Into<String>) -> Error {
+    rechazo(texto)
+}

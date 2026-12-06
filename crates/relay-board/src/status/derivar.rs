@@ -158,7 +158,12 @@ pub fn derivar(ticket: &str, hechos: &Hechos) -> Derivado {
     if let Some(estado) = escrito.as_deref() {
         if estado == "deferred" || estado == "dropped" {
             let estado = estado.to_string();
-            return decidido(escrito, &estado);
+            return Derivado {
+                motivo: Some("decisión a mano".to_string()),
+                derivado: Some(estado),
+                escrito,
+                falta_cierre: false,
+            };
         }
     }
     if escrito.as_deref() == Some("returned")

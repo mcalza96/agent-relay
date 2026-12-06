@@ -6,5 +6,7 @@
 //! bridges gather files, receipts and git facts; every decision lives here.
 #![forbid(unsafe_code)]
 
+pub mod archivo;
 pub mod pendientes;
+pub mod reunir;
 pub mod status;

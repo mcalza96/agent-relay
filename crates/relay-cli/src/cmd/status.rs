@@ -1,15 +1,21 @@
 //! `relay status --payload-json` (RUST-70): the board bridge back-end.
 //!
-//! Serves the pure decisions of `scripts/board/status.py` and
-//! `scripts/board/brake_state.py`. The Python bridge gathers files, receipts
-//! and git facts (their seams stay injectable for the doubles); every
-//! decision is computed here and returned as JSON.
+//! Serves the coarse board bridges: one JSON operation per Python one-liner
+//! (`filas`, `sincronizar`, `frenar`...), plus the two fine-grained decisions
+//! the Python derivation still gathers for (`estado_de`, `derivar`). The row
+//! commands themselves run natively in [`super::status_native`].
 #![forbid(unsafe_code)]
 
-use super::puente_json::{cadena, error_status, lista_cadenas, opt_cadena, responder, uso};
-use relay_board::status;
+use super::puente_json::{
+    cadena, error_status, lista_cadenas, opt_cadena, rechazo, responder, uso,
+};
+use super::{status_freno, status_puente};
+use relay_board::{archivo, status};
+use relay_core::entorno::Sistema;
+use relay_git::GitCli;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::path::Path;
 
 /// Serves one bridge operation; the decided JSON goes to stdout.
 pub fn ejecutar(args: &[String]) -> i32 {
@@ -27,6 +33,7 @@ pub fn ejecutar(args: &[String]) -> i32 {
         }
     };
     let op = payload.get("op").and_then(Value::as_str).unwrap_or("");
+    let sistema = Sistema;
     match op {
         "status.estado_de" => {
             responder(json!({"ok": true, "estado": status::estado_de(&cadena(&payload, "celda"))}))
@@ -205,6 +212,151 @@ pub fn ejecutar(args: &[String]) -> i32 {
             &lista_cadenas(payload.get("retrocedidos")),
             &cadena(&payload, "estado_ok"),
         )})),
+        "status.marcar" => match super::status_native::marcar(
+            &GitCli,
+            &Sistema,
+            &cadena(&payload, "raiz"),
+            &cadena(&payload, "ticket"),
+            &cadena(&payload, "nuevo"),
+            opt_cadena(&payload, "nota").as_deref(),
+            opt_cadena(&payload, "hoy").as_deref(),
+        ) {
+            Ok(salida) => responder(json!({"ok": true, "salida": salida})),
+            Err(e) => rechazo(format!("{e:#}")),
+        },
+        "status.reactivar" => match super::status_native::reactivar(
+            &GitCli,
+            &Sistema,
+            &Sistema,
+            &cadena(&payload, "raiz"),
+            &cadena(&payload, "ticket"),
+            &cadena(&payload, "nota"),
+            opt_cadena(&payload, "hoy").as_deref(),
+        ) {
+            Ok((salida, estado)) => {
+                responder(json!({"ok": true, "salida": salida, "estado": estado}))
+            }
+            Err(e) => rechazo(format!("{e:#}")),
+        },
+        "status.alta" => match super::status_filas::alta(
+            &GitCli,
+            &Sistema,
+            &Sistema,
+            &cadena(&payload, "raiz"),
+            &cadena(&payload, "ticket"),
+            &cadena(&payload, "titulo"),
+            &cadena(&payload, "pm"),
+            match opt_cadena(&payload, "depende").as_deref() {
+                Some(d) if !d.is_empty() => d,
+                _ => "—",
+            },
+            opt_cadena(&payload, "hoy").as_deref(),
+        ) {
+            Ok(salida) => responder(json!({"ok": true, "salida": salida})),
+            Err(e) => rechazo(format!("{e:#}")),
+        },
+        "status.depende" => match super::status_filas::depende(
+            &GitCli,
+            &cadena(&payload, "raiz"),
+            &cadena(&payload, "ticket"),
+            &cadena(&payload, "deps"),
+        ) {
+            Ok(salida) => responder(json!({"ok": true, "salida": salida})),
+            Err(e) => rechazo(format!("{e:#}")),
+        },
+        "status.reasignar" => match super::status_filas::reasignar(
+            &GitCli,
+            &cadena(&payload, "raiz"),
+            &cadena(&payload, "ticket"),
+            &cadena(&payload, "pm"),
+        ) {
+            Ok(salida) => responder(json!({"ok": true, "salida": salida})),
+            Err(e) => rechazo(format!("{e:#}")),
+        },
+        "status.migrar" => {
+            match super::status_filas::migrar(&GitCli, &cadena(&payload, "raiz"), &Sistema) {
+                Ok(lineas) => responder(json!({"ok": true, "lineas": lineas})),
+                Err(e) => rechazo(format!("{e:#}")),
+            }
+        }
+        "status.filas" => responder(status_puente::filas(
+            Path::new(&cadena(&payload, "gestion")),
+            opt_cadena(&payload, "ticket").as_deref(),
+            match opt_cadena(&payload, "archivo").as_deref() {
+                Some(a) if !a.is_empty() => a,
+                _ => "STATUS.md",
+            },
+        )),
+        "status.hay_status" => responder(json!({"ok": true, "hay": !archivo::tableros(
+            Path::new(&cadena(&payload, "gestion"))
+        )
+        .is_empty()})),
+        "status.reportado" => responder(status_puente::reportado(
+            Path::new(&cadena(&payload, "gestion")),
+            &cadena(&payload, "ticket"),
+        )),
+        "status.partes" => responder(status_puente::partes(
+            Path::new(&cadena(&payload, "gestion")),
+            &cadena(&payload, "ticket"),
+        )),
+        "status.en_main" => responder(status_puente::en_main(
+            &GitCli,
+            payload.get("datos").unwrap_or(&Value::Null),
+        )),
+        "status.sincronizar" => {
+            match status_puente::sincronizar(
+                &GitCli,
+                &sistema,
+                &sistema,
+                Path::new(&cadena(&payload, "gestion")),
+                opt_cadena(&payload, "hoy").as_deref(),
+            ) {
+                Ok(v) => {
+                    let mut v = v;
+                    v["ok"] = json!(true);
+                    responder(v)
+                }
+                Err(e) => {
+                    eprintln!("relay status: {e:#}");
+                    1
+                }
+            }
+        }
+        "status.archivar_filas" => responder(status_puente::archivar_filas(
+            Path::new(&cadena(&payload, "ruta")),
+            &payload
+                .get("lineas")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default(),
+        )),
+        "status.frenar" => {
+            match status_freno::frenar(
+                &GitCli,
+                &sistema,
+                &cadena(&payload, "project"),
+                &cadena(&payload, "head"),
+                &cadena(&payload, "root"),
+                match opt_cadena(&payload, "main_ref").as_deref() {
+                    Some(m) if !m.is_empty() => m,
+                    _ => "origin/main",
+                },
+                opt_cadena(&payload, "estado_ok").as_deref(),
+            ) {
+                Ok((estado, nota, retrocedidos)) => responder(
+                    json!({"ok": true, "estado": estado, "nota": nota, "retrocedidos": retrocedidos}),
+                ),
+                Err(e) => {
+                    eprintln!("relay status: {e:#}");
+                    1
+                }
+            }
+        }
         _ => {
             eprintln!("relay status: op desconocida: {op}");
             1

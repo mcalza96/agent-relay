@@ -134,7 +134,11 @@ class EstadoUnaDerivacionTest(unittest.TestCase):
     def test_una_pasada_llama_a_estado_derivado_a_lo_mas_30_veces(self):
         barrido_maquina.en_celda(barrido._pasada_barrido_fondo, self.casa)
         self.assertLessEqual(self.llamadas, FILAS)
-        self.assertEqual(self.llamadas, FILAS)
+        # RUST-70: la pasada deriva en el binario (`relay status` +
+        # `relay lanzables`); Python no deriva ninguna fila.
+        # Replacement: crates/relay-cli/tests/status_cli.rs::migrar_informa_desfase_con_motivo
+        # + crates/relay-cli/src/cmd/status_eval.rs::pruebas::una_lectura_por_repo_y_por_evaluacion.
+        self.assertEqual(self.llamadas, 0)
 
     def test_lanzables_dentro_del_fondo_es_igual_que_fuera(self):
         barrido_maquina.en_celda(barrido._pasada_barrido_fondo, self.casa)

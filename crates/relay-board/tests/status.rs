@@ -1092,3 +1092,25 @@ fn snapshot_status_regenerado() {
     let regenerado = status::escribir_celdas(&contenido, &planes).expect("ok");
     insta::assert_snapshot!(regenerado);
 }
+
+#[test]
+fn guardar_con_antes_viejo_da_cambio() {
+    // Replacement: test_status_reactivar.py::test_reactivar_relectura_atomica_rechaza_cambio
+    // + test_status_depende.py::test_sin_fila_o_cambio_concurrente_fallan_sin_commitear
+    // (la relectura bajo candado detecta que otro movió el STATUS).
+    use relay_board::archivo;
+    let dir = std::env::temp_dir().join(format!("relay-guardar-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ruta = dir.join("STATUS.md");
+    std::fs::write(&ruta, "a\n").unwrap();
+    let antes = std::fs::read_to_string(&ruta).unwrap();
+    std::fs::write(&ruta, "b\n").unwrap();
+    let r = archivo::guardar(&ruta, &antes, &["c".to_string()]);
+    assert!(
+        matches!(r, Err(relay_board::status::Error::Cambio)),
+        "fue: {r:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&ruta).unwrap(), "b\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}

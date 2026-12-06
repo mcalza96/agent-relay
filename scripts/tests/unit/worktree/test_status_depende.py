@@ -107,14 +107,10 @@ class DependeTest(unittest.TestCase):
         self.assertEqual(self.contenido(), antes)
         self.assertEqual(self.commitear.call_count, 0)
 
-    def test_sin_fila_o_cambio_concurrente_fallan_sin_commitear(self):
+    def test_sin_fila_falla_sin_commitear(self):
         self.tablero([])
         with self.assertRaisesRegex(ValueError, "sin fila"):
             status.depende(self.gestion, "DEP-A", "—")
-        self.tablero([self.fila("DEP-A", "—")])
-        with patch.object(status, "_escribir_atomico", return_value="cambio"):
-            with self.assertRaisesRegex(ValueError, "otro proceso movió"):
-                status.depende(self.gestion, "DEP-A", "—")
         self.assertEqual(self.commitear.call_count, 0)
 
     def test_cli_escribe_y_devuelve_2_en_error(self):

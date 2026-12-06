@@ -113,16 +113,6 @@ class ReactivarTest(unittest.TestCase):
         self.assertIn("gestion: status.py reactivar T-1 pending",
                       status.gmod.commitear.call_args[0][2])
 
-    def test_reactivar_deferred_con_recibo_en_main_da_closed(self):
-        sha = self.commit("entrega T-2")
-        self.push()
-        self.tablero(fila("T-2", "deferred 2026-11-28 (espera GATE-SIMPLE)"))
-        self.recibo("T-2", sha)
-        self.reactivar(self.gestion, "T-2", "GATE-SIMPLE cerrado", hoy="2026-11-29")
-        celda = self.celda("T-2")
-        self.assertTrue(celda.startswith("closed 2026-11-29 (reactivado:"), celda)
-        self.assertEqual(status.gmod.commitear.call_count, 1)
-
     def test_reactivar_dropped_rechaza_sin_escribir_ni_commitear(self):
         self.tablero(fila("T-3", "dropped 2026-11-25 (lo cubre OTRO)"))
         antes = self.celda("T-3")
@@ -139,15 +129,6 @@ class ReactivarTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "reactivar exige --nota"):
                     self.reactivar(self.gestion, "T-5", nota, hoy="2026-11-29")
         self.assertEqual(self.celda("T-5"), antes)
-        self.assertEqual(status.gmod.commitear.call_count, 0)
-
-    def test_reactivar_relectura_atomica_rechaza_cambio(self):
-        self.tablero(fila("T-6", "deferred 2026-11-28 (espera X)"))
-        cambio = patch.object(status, "_escribir_celda", return_value="cambio")
-        cambio.start()
-        self.addCleanup(cambio.stop)
-        with self.assertRaisesRegex(ValueError, "otro proceso movió .* reintenta"):
-            self.reactivar(self.gestion, "T-6", "por qué", hoy="2026-11-29")
         self.assertEqual(status.gmod.commitear.call_count, 0)
 
     def test_cli_reactivar_devuelve_cero_y_suelta_evento(self):

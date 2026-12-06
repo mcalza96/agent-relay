@@ -202,18 +202,6 @@ class EstadoDerivadoTest(unittest.TestCase):
         self.assertNotIn("T-6", cambios)
         self.assertNotIn("T-7", cambios)
 
-    @worktree_fixture.lento("binario `relay rules` real: `ticket_de_pedido` sale del puente")
-    @integracion  # RUST-64: `ticket_de_pedido` sale de `relay rules`
-    def test_migracion_reporta_cambios_con_motivo(self):
-        sha = self.commit("entrega migrar")
-        self.push()
-        self.tablero(fila("T-9", "in progress"))
-        self.recibo("T-9", sha)
-        cambios = status.migrar(self.gestion)
-        self.assertEqual(len(cambios), 1)
-        self.assertIn("T-9: in progress → closed", cambios[0])
-        self.assertIn("entrega en origin/main", cambios[0])
-
     def test_punto_unico_ast_sin_escritura_de_derivados_fuera_de_status(self):
         raiz = Path(HERE).parents[2]
         modulos = list(raiz.glob("*.py")) + list(raiz.glob("dw/*.py"))

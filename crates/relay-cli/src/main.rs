@@ -49,6 +49,18 @@ mod request_register;
 mod rules;
 #[path = "cmd/status.rs"]
 mod status;
+#[path = "cmd/status_eval.rs"]
+mod status_eval;
+#[path = "cmd/status_filas.rs"]
+mod status_filas;
+#[path = "cmd/status_freno.rs"]
+mod status_freno;
+#[path = "cmd/status_native.rs"]
+mod status_native;
+#[path = "cmd/status_puente.rs"]
+mod status_puente;
+#[path = "cmd/status_sync.rs"]
+mod status_sync;
 #[path = "cmd/turn_end.rs"]
 mod turn_end;
 #[path = "cmd/verify.rs"]
@@ -337,6 +349,7 @@ fn main() {
         }
         // RUST-70: `status --payload-json` serves the board bridges
         // (row edits, derived states, pending projection, record brake).
+        // Any other `status ...` runs the native row commands end to end.
         "status" => {
             let args = remaining(&matches, subcommand);
             if args.iter().any(|a| a == "--payload-json") {
@@ -352,6 +365,7 @@ fn main() {
                 }
                 std::process::exit(status::ejecutar(&args));
             }
+            std::process::exit(status_native::ejecutar(&args));
         }
         // RUST-43: `rules --payload-json` enables bridge mode (same signature).
         "rules" => {
