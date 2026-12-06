@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-relay-config = { path = "../relay-config" }
-relay-core = { path = "../relay-core" }
-relay-log = { path = "../relay-log" }
+serde_json.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true

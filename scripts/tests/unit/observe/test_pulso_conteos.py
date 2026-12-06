@@ -133,6 +133,18 @@ class ConteosTest(Base):
         carga = self.foto()["ahora"]["carga"]
         self.assertEqual(carga["devs"], 0)
 
+    def test_suites_cola_cuenta_los_corriendo_aunque_no_haya_procesos(self):
+        # Enmienda 2 (M-1540, RUST-80): `suites_cola` sale de la cola leída,
+        # no del evento de carga; el puente la prefiere en `resumen`.
+        self.escribir("gate-cola", [
+            {"id": f"ped-{n}", "ticket": f"T-{n}", "estado": "corriendo"}
+            for n in range(3)])
+        self.escribir("carga", [
+            {"ts": self.iso(2), "devs": 0, "suites": 0, "carga_1m": 0.0}])
+        carga = self.foto()["ahora"]["carga"]
+        self.assertEqual(carga["suites"], 0)  # sin procesos
+        self.assertEqual(carga["suites_cola"], 3)
+
     @integracion
     @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_tres_devs_vivos_en_procesos_son_tres(self):

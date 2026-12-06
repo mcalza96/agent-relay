@@ -8,6 +8,8 @@ import json
 import os
 import tempfile
 import unittest
+import worktree_fixture  # noqa: E402  # RUST-52
+from integracion import integracion  # noqa: E402  # RUST-52
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import observe.panel as panel            # noqa: E402
@@ -90,6 +92,8 @@ class PreciosTest(Base):
         # Sin fuente, fuera de la tabla: la fila se queda CIEGO, nunca $0.
         self.assertNotIn("hy4-preview", tabla)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: el panel se decide en Rust (RUST-80)")
     def test_filas_con_tarifa_muestran_usd_y_la_sin_fuente_sigue_ciego(self):
         self.escribir("tokens", [
             self.fila_tokens("dev", "hy4-flash", None),
@@ -109,6 +113,8 @@ class PreciosTest(Base):
 
 
 class ModeloPmTest(Base):
+    @integracion
+    @worktree_fixture.lento("binario relay real: el panel se decide en Rust (RUST-80)")
     def test_fila_pm_toma_el_modelo_de_la_sesion_y_no_dice_guion(self):
         sid = "ses-pm-modelo"
         self.escribir("metricas", [self.fila_metrica_pm(
@@ -124,6 +130,8 @@ class ModeloPmTest(Base):
         self.assertIn("muse-spark-1.3-contributor", fila_pm)
         self.assertNotIn("—", fila_pm)
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: el panel se decide en Rust (RUST-80)")
     def test_modelo_pm_no_mezcla_sus_tokens_con_los_devs(self):
         sid = "ses-pm-modelo"
         self.escribir("metricas", [self.fila_metrica_pm(

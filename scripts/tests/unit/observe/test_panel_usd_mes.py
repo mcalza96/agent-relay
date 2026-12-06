@@ -9,6 +9,8 @@ import json
 import os
 import tempfile
 import unittest
+import worktree_fixture  # noqa: E402  # RUST-52
+from integracion import integracion  # noqa: E402  # RUST-52
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import observe.panel as panel       # noqa: E402
@@ -75,6 +77,8 @@ class Base(unittest.TestCase):
              "mes": foto["tokens"]["mes"]}, 120))
 
 
+@integracion
+@worktree_fixture.lento("binario relay real: el panel se decide en Rust (RUST-80)")
 class MesConTarifaTest(Base):
     def test_usd_mes_suma_el_mes_con_la_misma_tarifa_que_usd_hoy(self):
         # Muestras de diciembre: entran en «mes», no en la ventana «hoy».
@@ -94,6 +98,8 @@ class MesConTarifaTest(Base):
                         fila_pm)  # «USD hoy» está ciego; el $26 sale de «USD mes»
 
 
+@integracion
+@worktree_fixture.lento("binario relay real: el panel se decide en Rust (RUST-80)")
 class MuestraCiegaTest(Base):
     def test_muestra_sin_modelo_o_sin_precio_es_ciego_y_el_total_cuenta_tokens(self):
         self.escribir([self.fila("pm", None, "PM-x", 3, 12),
@@ -111,6 +117,8 @@ class MuestraCiegaTest(Base):
         self.assertIn("24000000 tokens ciegos", texto)  # el TOTAL, nunca 0
 
 
+@integracion
+@worktree_fixture.lento("binario relay real: el panel se decide en Rust (RUST-80)")
 class MesParcialTest(Base):
     def test_registro_que_no_cubre_el_mes_anterior_lo_marca_parcial(self):
         self.escribir([self.fila("po", "claude-opus-5-5", "PO-x", 26, 11)])

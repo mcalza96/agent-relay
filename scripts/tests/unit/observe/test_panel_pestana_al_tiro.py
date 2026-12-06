@@ -14,6 +14,8 @@ import threading
 import time
 import unittest
 from unittest import mock
+import worktree_fixture  # noqa: E402  # RUST-52
+from integracion import integracion  # noqa: E402  # RUST-52
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import observe.panel as panel           # noqa: E402
@@ -47,6 +49,8 @@ class SalidaCronometrada:
                 if "\x1b[H\x1b[2J" in t]
 
 
+@integracion
+@worktree_fixture.lento("binario relay real: el panel se decide en Rust (RUST-80)")
 class PestanaAlTiroTest(BaseMaquina):
     def correr(self, argv, teclado, salida):
         return panel.main(list(argv), teclado=teclado, salida=salida,

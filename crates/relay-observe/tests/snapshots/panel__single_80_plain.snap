@@ -1,0 +1,46 @@
+---
+source: crates/relay-observe/tests/panel.rs
+assertion_line: 72
+expression: texto
+---
+AHORA  vivos 2 · suites 0 · carga 10,5
+
+FLUJO           1h    hoy
+entregas         1      2
+merges           0      0
+devueltas        0      0
+ rojo-dev        0      0
+ sin-rojo        0      0
+1.ª pasada    100%   100% ████████
+
+GATE            1h    hoy
+espera p50    10 s   10 s
+espera p90    20 s   20 s
+dura p50       1 m    1 m
+dura p90       2 m    2 m
+rojos            1      1
+flaky          ▲ 1    ▲ 1
+incremental      0      0
+completa         3      3
+cache            1      1
+rojo-infra       0      1
+
+DEVS            1h    hoy
+sesiones         1      1
+dur p50       10 m   10 m
+modelo-x         1      1
+tok/entr.    ciego  ciego
+caché        ciego  ciego
+ modelo-x    ciego  ciego
+  caché      ciego  ciego
+
+FONDO           1h   hoy*
+despertares      1      1
+ticks omit.      1      1
+CPU fondo        —  ciego
+
+ATASCOS
+sin atascos
+
+relay panel · gestion · 19:00:00 · refresco 2 s · — ms CPU
+* costo-fondo cubre 0,1 h (retención del registro)

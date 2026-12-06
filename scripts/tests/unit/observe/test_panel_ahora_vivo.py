@@ -14,6 +14,8 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+import worktree_fixture  # noqa: E402  # RUST-52
+from integracion import integracion  # noqa: E402  # RUST-52
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import launcher.load as carga  # noqa: E402
@@ -48,6 +50,8 @@ class Base(unittest.TestCase):
         return panel.render(foto).splitlines()[0], foto["ahora"]["carga"]
 
 
+@integracion
+@worktree_fixture.lento("binario relay real: el panel se decide en Rust (RUST-80)")
 class AhoraVivoTest(Base):
     def test_vivo_gana_al_registro_y_no_muestra_hist(self):
         texto, fila = self.texto()

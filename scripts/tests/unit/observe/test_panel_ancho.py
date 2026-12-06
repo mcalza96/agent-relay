@@ -8,6 +8,8 @@ muestra 3 en la columna «1h». «—» queda solo para «no aplica» y CIEGO pa
 import os
 import sys
 import unittest
+import worktree_fixture  # noqa: E402  # RUST-52
+from integracion import integracion  # noqa: E402  # RUST-52
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import observe.panel as panel       # noqa: E402
@@ -15,6 +17,8 @@ import core.records as registros   # noqa: E402
 from unit.observe.test_panel import Base   # noqa: E402
 
 
+@integracion
+@worktree_fixture.lento("binario relay real: el panel se decide en Rust (RUST-80)")
 class AnchoTest(Base):
     def test_dos_devs_vivos_sin_guion_y_con_el_dos_en_ahora(self):
         """Rojo sin el fix: los valores de ahora estaban en «hoy» y «1h» decía «—»."""

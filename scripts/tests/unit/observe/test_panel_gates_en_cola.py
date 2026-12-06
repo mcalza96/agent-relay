@@ -10,6 +10,8 @@ import json
 import os
 import sys
 import unittest
+import worktree_fixture  # noqa: E402  # RUST-52
+from integracion import integracion  # noqa: E402  # RUST-52
 from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -25,6 +27,8 @@ from unit.observe.test_panel_maquina import BaseMaquina  # noqa: E402
 PLANO = estilo.Modo(color=False, unicode=True)
 
 
+@integracion
+@worktree_fixture.lento("binario relay real: el panel se decide en Rust (RUST-80)")
 class GatesTest(BaseMaquina):
     def pedido(self, id_, estado, minutos):
         return {"id": id_, "ticket": id_, "estado": estado,
