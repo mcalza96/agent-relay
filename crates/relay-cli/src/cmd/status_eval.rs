@@ -295,6 +295,7 @@ pub fn hechos_para(
 /// `pr_cerrado` stays false exactly like the forge-less batch path. The
 /// Python sweep bridge gathers it (test double or installed port) and the
 /// row decision stays in `status::derivar`.
+#[allow(clippy::too_many_arguments)]
 pub fn derivar_ticket(
     git: &impl Git,
     gestion: &Path,
