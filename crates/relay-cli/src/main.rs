@@ -29,6 +29,8 @@ mod inbox;
 mod lanzables;
 #[path = "cmd/log.rs"]
 mod log;
+#[path = "cmd/mandate.rs"]
+mod mandate;
 #[path = "cmd/motor.rs"]
 mod motor;
 #[path = "cmd/notice.rs"]
@@ -93,9 +95,30 @@ fn cli() -> Command {
     // TURN-END: the Stop hook of the PO reads stdin and answers in JSON.
     toplevel = toplevel.subcommand(
         Command::new("turn-end")
-            .about("Stop hook (native, TURN-END): keep a turn that closes on a promise with nothing running")
+            .about("Stop hook (native, TURN-END): keep a turn that closes on a promise or with a live mandate and nothing running")
             .disable_help_flag(true)
-            .disable_version_flag(true),
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // MANDATE-CORE: standing orders as facts of the event log.
+    toplevel = toplevel.subcommand(
+        Command::new("mandate")
+            .about("mandates (native, MANDATE-CORE): open|close|show|next --inbox DIR")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
     );
     // RUST-31: `notice` is native bridge mode only (no Python command).
     toplevel = toplevel.subcommand(
@@ -338,7 +361,8 @@ fn main() {
         // de `inbox/*.md`. El modo `--payload-json` atiende a los puentes Python.
         // Other actions (`lanzar`, `hook`, `pending`, `registrar`, `relevada`)
         // still live in Python and fall through to the router.
-        "turn-end" => std::process::exit(turn_end::run()),
+        "turn-end" => std::process::exit(turn_end::run(&remaining(&matches, subcommand))),
+        "mandate" => std::process::exit(mandate::run(&remaining(&matches, subcommand))),
         "inbox" => {
             let args = remaining(&matches, subcommand);
             if inbox::is_native(&args) {

@@ -47,7 +47,7 @@ fn gestion_de(args: &[String]) -> PathBuf {
 }
 
 /// Machine registry dir: flag, environment, then `~/.agent-relay`.
-fn casa_de(args: &[String]) -> PathBuf {
+pub fn casa_de(args: &[String]) -> PathBuf {
     if let Some(casa) = tomar(args, "--casa") {
         return PathBuf::from(casa);
     }
@@ -59,7 +59,7 @@ fn casa_de(args: &[String]) -> PathBuf {
 }
 
 /// Demand-memo dir of the sweep: flag, then the system temp dir.
-fn memo_de(args: &[String]) -> PathBuf {
+pub fn memo_de(args: &[String]) -> PathBuf {
     if let Some(dir) = tomar(args, "--memo-dir") {
         return PathBuf::from(dir);
     }
@@ -133,23 +133,7 @@ pub fn run(args: &[String]) -> i32 {
             _ => return uso(),
         }
     }
-    let ahora = ahora_min();
-    let gestion = gestion_de(args);
-    let casa = casa_de(args);
-    let memo = memo_de(args);
-    let mut carga = serde_json::json!({
-        "op": "plan.lanzables",
-        "gestion": gestion.to_string_lossy(),
-        "casa": casa.to_string_lossy(),
-        "memo_dir": memo.to_string_lossy(),
-    });
-    if let Some(min) = ahora {
-        carga["ahora_min"] = min.into();
-    }
-    if let Some(epoch) = ahora_epoch() {
-        carga["ahora_epoch"] = epoch.into();
-    }
-    match relay_engine::puente::atender(&carga) {
+    match filas(&gestion_de(args), &casa_de(args), &memo_de(args)) {
         Ok(respuesta) => match serde_json::to_string(&respuesta) {
             Ok(texto) => {
                 println!("{texto}");
@@ -165,4 +149,21 @@ pub fn run(args: &[String]) -> i32 {
             1
         }
     }
+}
+
+/// The launch query over a gestion: `{"filas": [...]}` (also `relay mandate next`).
+pub fn filas(gestion: &Path, casa: &Path, memo: &Path) -> Result<Value, String> {
+    let mut carga = serde_json::json!({
+        "op": "plan.lanzables",
+        "gestion": gestion.to_string_lossy(),
+        "casa": casa.to_string_lossy(),
+        "memo_dir": memo.to_string_lossy(),
+    });
+    if let Some(min) = ahora_min() {
+        carga["ahora_min"] = min.into();
+    }
+    if let Some(epoch) = ahora_epoch() {
+        carga["ahora_epoch"] = epoch.into();
+    }
+    relay_engine::puente::atender(&carga).map_err(|e| e.to_string())
 }
