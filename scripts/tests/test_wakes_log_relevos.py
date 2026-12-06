@@ -27,7 +27,7 @@ import messaging.launch_queue as launch_queue  # noqa: E402
 import wakeup.sessions as pm_sessions  # noqa: E402
 import core.roles as roles  # noqa: E402
 
-NOW = datetime.datetime(2026, 11, 29, 12, 0).astimezone()
+NOW = datetime.datetime.now().astimezone()  # WAKES-LOG-CLOCK: production ages relevos against the real clock
 MOD = puerto.cargar(ADAPTERS, "opencode")
 
 
