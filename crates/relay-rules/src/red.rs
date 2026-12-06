@@ -73,12 +73,13 @@ pub fn ruta_solo_tests(
 pub fn pruebas_en_diff(diff: &str, globs: &str) -> Vec<String> {
     let mut rutas = vec![];
     for linea in diff.lines() {
-        let Some(resto) = linea.strip_prefix("diff --git ") else {
+        if !linea.starts_with("diff --git ") {
             continue;
-        };
-        let tras_a = match resto.find(" a/") {
-            Some(i) => &resto[i + 3..],
-            None => resto,
+        }
+        // Python splits the whole line on " a/": the space after `--git` counts.
+        let tras_a = match linea.find(" a/") {
+            Some(i) => &linea[i + 3..],
+            None => linea,
         };
         let ruta = match tras_a.find(" b/") {
             Some(i) => &tras_a[..i],

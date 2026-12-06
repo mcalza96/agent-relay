@@ -1,0 +1,62 @@
+//! `_candados_borrados` end to end (CANDADOS-GATE, M-344): the merge-base
+//! against `origin/main`, the net diff, the test paths of the contract, the
+//! scan and the verdict. The pure pieces already lived in `red`, `candados`
+//! and `relay_rules::locks`; this module adds the git half the Python kept.
+
+use crate::candados;
+use relay_git::arbol::Git;
+use relay_rules::locks::{veredicto, Veredicto};
+use relay_rules::red;
+use std::collections::BTreeSet;
+use std::path::Path;
+
+/// The only ref the gate reads as main (`core/main.py::REF`).
+pub const MAIN: &str = "refs/remotes/origin/main";
+
+/// What the lock rule says about `head`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Salida {
+    /// No deleted assertion, or the reason that covers them (`None` = no reason needed).
+    Pasa(Option<String>),
+    /// Deleted assertions without a reason: the exact rejection text.
+    Rechazo(String),
+}
+
+/// Deleted assertions of `head` against its merge-base with `origin/main`.
+///
+/// `Err` is a git failure (unknown commit, no `origin/main`): the caller
+/// decides, as with the Python `ValueError` of `git`.
+pub fn revisar(
+    git: &dyn Git,
+    project: &Path,
+    head: &str,
+    candados_ok: Option<&str>,
+    globs: &str,
+) -> Result<Salida, String> {
+    let main = git
+        .correr(project, &["rev-parse", MAIN])
+        .map_err(|e| e.to_string())?;
+    let sha = git
+        .correr(project, &["rev-parse", &format!("{head}^{{commit}}")])
+        .map_err(|e| e.to_string())?;
+    let base = git
+        .correr(project, &["merge-base", &main, &sha])
+        .map_err(|e| e.to_string())?;
+    let diff = git
+        .correr(project, &["diff", "--unified=3", &base, &sha, "--"])
+        .unwrap_or_default();
+    let pruebas: BTreeSet<String> = red::pruebas_en_diff(&diff, globs).into_iter().collect();
+    let hallados = if pruebas.is_empty() {
+        Vec::new()
+    } else {
+        candados::borrados_en_diff(&diff, &sha, &pruebas)
+    };
+    let resumen = candados::resumen(&hallados, 3);
+    Ok(
+        match veredicto(!hallados.is_empty(), candados_ok.unwrap_or(""), &resumen) {
+            Veredicto::Verde => Salida::Pasa(None),
+            Veredicto::ConMotivo(m) => Salida::Pasa(Some(m)),
+            Veredicto::Rechazo(texto) => Salida::Rechazo(texto),
+        },
+    )
+}
