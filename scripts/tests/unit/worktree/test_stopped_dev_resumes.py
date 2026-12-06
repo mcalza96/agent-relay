@@ -19,6 +19,7 @@ import messaging.routing as ruteo
 import core.thresholds as umbrales
 from worktree import state as nucleo
 from integracion import integracion  # RUST-65: the resume decision runs in the binary
+from worktree_fixture import lento
 
 PID = "T-1--PM-test--001"
 TICKET = "T-1"
@@ -27,6 +28,7 @@ PM = "PM-test"
 
 
 @integracion
+@lento('subprocess: the resume decision runs in relay motor (RUST-65)')
 class StoppedDevResumesTest(unittest.TestCase):
     def setUp(self):
         temporal = tempfile.TemporaryDirectory()
