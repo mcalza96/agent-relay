@@ -288,8 +288,17 @@ import core.rust_puente as _puente
 _real_llamar = _puente.llamar
 
 
+# TESTS-DISK-PROBE: no test reads the machine's real disk or memory. With
+# under 20 GB free the probe denied every launch and 38 launcher tests went
+# red on every gate (G-2882, G-2883). Guard tests pass explicit resources.
+_RECURSOS_HOLGADOS = {"disco_libre_gb": 1.0e6, "memoria_baja": False}
+
+
 def _llamar_con_doble(subcomando, carga, **opciones):
     from .puente_doble import SUBCOMANDOS as _doblados, proyectar as _proyectar
+    if _actual["id"] is not None and isinstance(carga, dict) \
+            and carga.get("op") == "cupo.puede_lanzar":
+        carga = {**_RECURSOS_HOLGADOS, **carga}
     if _actual["id"] is not None and not _actual["integracion"] \
             and subcomando in _doblados:
         return _proyectar(subcomando, carga, _puente._binario())
