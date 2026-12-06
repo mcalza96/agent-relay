@@ -198,7 +198,7 @@ fn estado_de_recibo(recibo: &serde_json::Value) -> String {
         "encolado" | "bloqueado" | "lanzado" | "en_gate" => return sit.to_string(),
         "closed" => return "cerrado".to_string(),
         "superseded" => return "superseded".to_string(),
-        "descartado" | "dropped" => return "descartado".to_string(),
+        "descartado" | "discarded" | "dropped" => return "descartado".to_string(),
         _ => {}
     }
     if recibo.get("excepcion").is_some() {
@@ -401,4 +401,22 @@ pub(crate) fn prs_mergeadas(recibos: &BTreeMap<String, serde_json::Value>) -> BT
         .filter(|d| d.get("status").and_then(|v| v.as_str()) == Some("closed"))
         .filter_map(|d| d.get("pr").and_then(serde_json::Value::as_u64))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::estado_de_recibo;
+
+    /// `dev_worktree descartar` writes `discarded`; it must not stay open
+    /// (fell through to `entregado` and held the machine quota).
+    #[test]
+    fn a_discarded_receipt_is_terminal() {
+        for sit in ["discarded", "descartado", "dropped"] {
+            let r = serde_json::json!({"id": "X", "status": sit});
+            assert_eq!(estado_de_recibo(&r), "descartado", "{sit}");
+        }
+        let r = serde_json::json!({"id": "X", "status": "delivered"});
+        assert_eq!(estado_de_recibo(&r), "entregado");
+    }
 }
