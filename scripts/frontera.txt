@@ -102,7 +102,6 @@ T3 scripts/tests/test_dw_lineas.py::DevWorktreeLineasTest.test_linea_de_otro_pm_
 T3 scripts/tests/test_dw_lineas.py::DevWorktreeLineasTest.test_pm_sin_sesion_registrada_recibe_el_comando_que_la_crea  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_lineas.py::DevWorktreeLineasTest.test_registrar_pr_por_pedido_con_linea_rechaza_y_deriva_a_linea  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_lineas.py::DevWorktreeLineasTest.test_squash_de_la_linea_no_cierra_en_falso  # TESTS-TRINQUETE
-T3 scripts/tests/test_dw_lineas.py::DevWorktreeLineasTest.test_tope_de_la_linea  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_lineas.py::LineaRevertTest.test_cerrar_sin_merge_revierte_integra_y_deja_dif_limpio  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_lineas.py::LineaRevertTest.test_retomar_tras_pausa_reintegra_por_integrar  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_lineas.py::LineaRevertTest.test_revert_en_conflicto_aborta_linea_intacta_y_avisa  # TESTS-TRINQUETE
