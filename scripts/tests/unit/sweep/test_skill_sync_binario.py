@@ -105,7 +105,7 @@ class RustPuenteTest(unittest.TestCase):
                              str(self.repo / "scripts" / "core" / "rust_puente.py")),
                 patch.object(rust_puente.installation, "skill_dir",
                              return_value=self.skill),
-                patch.dict(os.environ, {"SCRUM_SKILL": ""}))
+                patch.dict(os.environ, {"SCRUM_SKILL": "", "AGENT_RELAY_BIN": ""}))
 
     def test_resuelve_binario_de_la_skill_sin_SCRUM_SKILL(self):
         binario = self.skill / "bin" / "relay"

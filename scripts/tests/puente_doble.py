@@ -1093,7 +1093,171 @@ def _motor(carga: dict) -> dict:
         return {"n": _contar_relay(carga)}
     if op == "adoptar.filtrar":
         return {"adoptadas": _adoptar_filtrar(carga)}
+    if op == "skill.decidir":
+        return _skill_decidir(carga)
+    if op == "skill.destino":
+        return _skill_destino(carga)
+    if op == "skill.texto":
+        return {"texto": _skill_texto(carga.get("sha") or "", carga.get("mds") or [])}
+    if op == "skill.mds":
+        return {"mds": _skill_mds(carga.get("diff") or "")}
+    if op == "skill.binario_viejo":
+        return {"mensaje": _skill_binario_viejo(carga.get("detalle") or "")}
+    if op == "skill.cambio_ajeno":
+        cargados = set(carga.get("cargados") or [])
+        tocados = set(str(carga.get("diff") or "").splitlines())
+        return {"ajeno": bool(carga.get("ok")) and not (cargados & tocados)}
+    if op == "skill.vigentes":
+        puntero = carga.get("puntero") or ""
+        return {"vigentes": [_skill_vigente(it, puntero) for it in (carga.get("items") or [])]}
+    if op == "skill.snapshot":
+        return {"existe": False, "ruta": "", "podados": 0}
+    if op == "skill.publicar":
+        return {"ok": True}
+    if op == "caza.rojo":
+        return {"rojo": _caza_rojo(carga.get("campos") or [])}
+    if op == "caza.hash":
+        import hashlib as _hl
+        return {"head": _hl.sha256(str(carga.get("literal") or "").encode()).hexdigest()}
+    if op == "caza.veredicto":
+        return _caza_veredicto(carga.get("texto") or "")
+    if op == "caza.suprimido":
+        texto = str(carga.get("texto") or "")
+        return {"suprimido": any(t in texto for t in (carga.get("tickets") or []))}
+    if op == "caza.texto":
+        return {"texto": "[bloqueo] caza %s: %s (%s)" % (carga.get("clave") or "",
+                                                         carga.get("sintoma") or "",
+                                                         carga.get("causa") or "")}
+    if op == "caza.recortar":
+        ev = list(carga.get("evidencias") or [])
+        tope = carga.get("tope") or 0
+        n = len(ev)
+        if n > tope:
+            ev = ev[n - tope:]
+        return {"evidencias": ev,
+                "recorte": "Delta recortado a las %d filas más recientes de %d." % (tope, n)}
     raise RuntimeError(f"motor: op desconocida ({op})")
+
+
+# RUST-56 (SKILL-AL-DIA): projection of the skill/caza decisions the thin
+# bridges call in unit tests. Mirrors `relay-dist::skill/entradas` and
+# `relay-engine::caza` op by op; the real binary stays the source of truth.
+def _skill_vigente(item: dict, puntero: str) -> bool:
+    texto = (item or {}).get("texto")
+    if texto is None:
+        return False
+    if (item or {}).get("es_proyecto"):
+        return any(l.strip() == puntero.strip() for l in str(texto).splitlines())
+    return str(texto).strip() == str((item or {}).get("contenido") or "").strip()
+
+
+def _skill_mds(diff: str) -> list:
+    vistos = sorted({l.strip() for l in str(diff).splitlines()
+                     if l.strip() and l.strip().endswith(".md")})
+    return vistos
+
+
+def _skill_texto(sha: str, mds) -> str:
+    mds = [str(m) for m in (mds or [])]
+    resto = [m for m in mds if m != "SKILL.md"]
+    if resto:
+        return "[aviso] skill actualizada a %s: relee SKILL.md y %s" % (sha, ", ".join(resto))
+    if "SKILL.md" in mds:
+        return "[aviso] skill actualizada a %s: relee SKILL.md" % sha
+    return ""
+
+
+def _skill_binario_viejo(detalle: str) -> str:
+    primera = str(detalle).splitlines()[0].strip() if str(detalle).strip() else "falló"
+    return "binario de la skill viejo: %s" % primera
+
+
+def _skill_decidir(carga: dict) -> dict:
+    foto = carga.get("foto") or {}
+    marca = carga.get("marca") or None
+    if marca == "":
+        marca = None
+    head = foto.get("head") or ""
+    remoto = foto.get("remoto") or ""
+    rama = foto.get("rama") or ""
+    limpio = foto.get("limpio", True)
+    atras = foto.get("atras") or 0
+    adelante = foto.get("adelante") or 0
+    esperado = foto.get("esperado")
+    if atras == 0:
+        return {"decision": "al_dia", "recompilar": marca != head}
+    if rama != "main" and esperado == remoto:
+        return {"decision": "al_dia", "recompilar": False}
+    if rama != "main":
+        nombre = "detached HEAD" if rama == "HEAD" else rama
+        causa = "otra rama %s" % nombre
+        return {"decision": "rechazo", "causa": causa,
+                "mensaje": "[bloqueo] skill atrasada en %d commits y no se puede avanzar: %s" % (atras, causa)}
+    if not limpio:
+        return {"decision": "rechazo", "causa": "cambios locales",
+                "mensaje": "[bloqueo] skill atrasada en %d commits y no se puede avanzar: cambios locales" % atras}
+    if adelante and adelante > 0:
+        return {"decision": "rechazo", "causa": "divergencia",
+                "mensaje": "[bloqueo] skill atrasada en %d commits y no se puede avanzar: divergencia" % atras}
+    return {"decision": "avanzar"}
+
+
+def _skill_merge_ok(filas, sha: str) -> bool:
+    propias = [f for f in (filas or [])
+               if isinstance(f, dict) and f.get("sha") == sha and f.get("etapa") == "mergear"]
+    if not propias:
+        return False
+    if any(f.get("resultado") == "ok" for f in propias):
+        return True
+    totales = {(str(f.get("ticket")), str(f.get("pr")))
+               for f in (filas or [])
+               if isinstance(f, dict) and f.get("etapa") == "mergear-total"
+               and f.get("resultado") == "ok"
+               and (f.get("ticket") is not None or f.get("pr") is not None)}
+    return any((str(f.get("ticket")), str(f.get("pr"))) in totales for f in propias)
+
+
+def _skill_destino(carga: dict) -> dict:
+    head = carga.get("head") or ""
+    remoto = carga.get("remoto") or ""
+    if carga.get("forzar") or not (carga.get("cadena") or []):
+        return {"destino": remoto, "retenida": None, "mensaje": ""}
+    for sha in (carga.get("cadena") or []):
+        if _skill_merge_ok(carga.get("filas") or [], sha):
+            retenida = None if sha == remoto else sha
+            if retenida is None:
+                return {"destino": sha, "retenida": None, "mensaje": ""}
+            corto_r = str(retenida)[:12]
+            corto_m = str(remoto)[:12]
+            return {"destino": sha, "retenida": retenida,
+                    "mensaje": "skill retenida en %s: main %s sin veredicto de `mergear`; "
+                               "`relay skill_al_dia --forzar` o el próximo `mergear` la instalan"
+                               % (corto_r, corto_m)}
+    return {"destino": head, "retenida": head,
+            "mensaje": "skill retenida en %s: main %s sin veredicto de `mergear`; "
+                       "`relay skill_al_dia --forzar` o el próximo `mergear` la instalan"
+                       % (str(head)[:12], str(remoto)[:12])}
+
+
+def _caza_rojo(campos) -> bool:
+    texto = " ".join(str(c) for c in (campos or [])).lower()
+    return any(p in texto for p in ("rojo", "error", "interrumpido", "interrumpida", "failed", "fallo"))
+
+
+def _caza_veredicto(texto: str) -> dict:
+    import json as _json
+    try:
+        valor = _json.loads(texto)
+    except ValueError:
+        return {"valido": False, "hallazgos": [], "detalle": "veredicto ausente o inválido"}
+    if not isinstance(valor, list):
+        return {"valido": False, "hallazgos": [], "detalle": "el veredicto debe ser una lista"}
+    for h in valor:
+        if not isinstance(h, dict) or any(h.get(c) is None for c in
+                                          ("clave", "sintoma", "evidencia_literal",
+                                           "causa_probable", "nuevo_o_repetido")):
+            return {"valido": False, "hallazgos": [], "detalle": "hallazgo incompleto"}
+    return {"valido": True, "hallazgos": valor, "detalle": ""}
 
 
 # RUST-51 (PUENTE-DOBLE-SUPERVISOR): projection of the supervisor/quota/adopt

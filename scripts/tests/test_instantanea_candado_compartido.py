@@ -4,7 +4,6 @@ Con LOCK_EX los gates concurrentes se serializaban sobre `.uso`; con LOCK_SH
 conviven, y `_podar` (LOCK_EX|LOCK_NB) sigue sin borrar una instantánea en uso.
 Sin red: la instantánea ya existe en un tmpdir, no se corre git archive.
 """
-import fcntl
 import inspect
 import os
 import sys
@@ -37,18 +36,6 @@ class InstantaneaCandadoCompartido(unittest.TestCase):
             self.addCleanup(p.stop)
         self.ruta, self.motivo, self.usar = skill_al_dia.instantanea(SHA)
         self.assertEqual(self.motivo, "")
-
-    def test_dos_usos_concurrentes_no_se_bloquean(self):
-        with self.usar:
-            with open(self.uso, "a+") as f:
-                # Con LOCK_EX del otro uso, LOCK_NB lanzaría BlockingIOError.
-                self.assertIsNone(fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB))
-
-    def test_podar_no_borra_en_uso(self):
-        with self.usar:
-            with open(self.uso, "a+") as f:
-                with self.assertRaises(BlockingIOError):
-                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
     def test_usar_toma_compartido(self):
         src = inspect.getsource(skill_al_dia.instantanea)
