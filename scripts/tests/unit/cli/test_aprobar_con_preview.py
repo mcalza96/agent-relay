@@ -14,7 +14,6 @@ from unittest.mock import patch
 
 from worktree import approvals as aprobaciones  # noqa: E402
 from worktree import register as dw_registro  # noqa: E402
-import cli.dev_worktree as dev_worktree  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import worktree_fixture  # noqa: E402
@@ -105,16 +104,6 @@ class AprobarConPreviewTest(Base):
                 self._firmar(sin_preview=True)
         self.assertEqual(recibo.read_bytes(), antes)
         self.assertFalse((self.gestion / ".sesiones/aprobaciones.jsonl").exists())
-
-    def test_cli_aprobar_acepta_y_pasa_el_flag(self):
-        import contextlib
-        import io
-        with patch.object(aprobaciones, "aprobar", return_value={"pr": PR}) as aprobar, \
-                contextlib.redirect_stdout(io.StringIO()):
-            codigo = dev_worktree.main(["aprobar", str(self.root), "--pr", str(PR),
-                                        "--sha", SHA, "--sin-preview"])
-        self.assertEqual(codigo, 0)
-        aprobar.assert_called_once_with(str(self.root), PR, SHA, None, None, sin_preview=True)
 
 
 if __name__ == "__main__":

@@ -26,7 +26,7 @@ def main(argv: list[str] | None = None) -> int:
     from core import main as refmain
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="action", required=True)
-    # RUST-66 A2: `retener`/`soltar`, RUST-90-ESTADO: `integrar`, RUST-66 B: `registrar-pr` and paso 2a: `registrar-preview` are served by `relay dev_worktree` (Rust).
+    # RUST-66 A2: `retener`/`soltar`, RUST-90-ESTADO: `integrar`, RUST-66 B: `registrar-pr` and `aprobar`, and paso 2a: `registrar-preview` are served by `relay dev_worktree` (Rust).
     for action in ("entregar", "reubicar", "cerrar", "descartar"):
         parser = sub.add_parser(action)
         parser.add_argument("root", help="directorio inbox, no su carpeta padre")
@@ -56,17 +56,6 @@ def main(argv: list[str] | None = None) -> int:
             parser.add_argument("--motivo", required=True)
             parser.add_argument("--detener", action="store_true",
                                 help="interrumpe la sesión del dev por el puerto antes de descartar")
-    parser = sub.add_parser("aprobar", help="registra la firma propia sobre un HEAD exacto")
-    parser.add_argument("root", help="directorio inbox, no su carpeta padre")
-    parser.add_argument("--completo", action="store_true",
-                        help="imprime el objeto entero, como antes del resumen corto")
-    parser.add_argument("--pr", type=int, required=True)
-    parser.add_argument("--sha", required=True, help="head exacto que se aprueba")
-    parser.add_argument("--nota")
-    parser.add_argument("--candados-ok", metavar="MOTIVO", default=None,
-                        help="acepta que el PR borre aserciones; el motivo queda en el recibo")
-    parser.add_argument("--sin-preview", action="store_true",
-                        help="registra el preview vacío del PR en el mismo aprobar; sin aviso de olvido")
     parser = sub.add_parser("revisar", help="PM/PO: deja escrito el veredicto de la revisión")
     parser.add_argument("--completo", action="store_true",
                         help="imprime el objeto entero, como antes del resumen corto")
@@ -108,7 +97,7 @@ def main(argv: list[str] | None = None) -> int:
     pares = []
     if args.action == "mergear":
         pares.append(("sin-rojo", getattr(args, "sin_rojo", None)))
-    if args.action in ("aprobar", "mergear"):
+    if args.action == "mergear":
         pares.append(("candados-ok", getattr(args, "candados_ok", None)))
     for accion, motivo in pares:
         if (motivo or "").strip():
@@ -118,9 +107,6 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.action == "entregar":
             result = _entrega.deliver(args.root, args.pedido, args.commit, os.getcwd(), regate=args.regate, revisar=args.revisar)
-        elif args.action == "aprobar":
-            result = _aprobaciones.aprobar(args.root, args.pr, args.sha, args.nota,
-                                                 args.candados_ok, sin_preview=args.sin_preview)
         elif args.action == "revisar":
             import core.config as gestion
             from worktree import review as _revision
