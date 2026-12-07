@@ -347,11 +347,11 @@ class FetchConReintentoTest(unittest.TestCase):
                                      "'refs/remotes/origin/main'")
                 return real(r, *args)
 
-            import worktree.deploy as despliegue
+            import worktree.close as despliegue
             import worktree.preview as preview_process
             with patch.object(dw_nucleo, "git", side_effect=doble), \
                     patch.object(dw_cierre, "_idle", return_value=None), \
-                    patch.object(despliegue, "estado", return_value={}), \
+                    patch.object(despliegue, "_estado_despliegue", return_value={}), \
                     patch.object(preview_process, "detener", return_value=None):
                 resultado = dw_cierre.close(str(root), pid, remoto,
                                             str(base / "runtime.db"), synchronize=True)

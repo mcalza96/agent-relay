@@ -198,8 +198,8 @@ test ! -e "{self.base}/gate-red"
         return (
             patch.object(dw_cierre, "_idle", return_value=None),
             patch.object(dw_cierre, "_borrar_rama_remota", return_value=None),
-            patch("worktree.deploy.estado", return_value={"estado": "sin_estado"}),
-            patch("worktree.deploy.aviso", return_value=""),
+            patch("worktree.close._estado_despliegue", return_value={"estado": "sin_estado"}),
+            patch("worktree.close._aviso_despliegue", return_value=""),
         )
 
     @lento("git real: dos cierres con worktree, rama y merge en origin/main")

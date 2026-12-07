@@ -14,6 +14,8 @@ use clap::{Arg, ArgAction, Command};
 mod avisos;
 #[path = "cmd/config.rs"]
 mod config;
+#[path = "cmd/deploy.rs"]
+mod deploy;
 mod enrutador;
 #[path = "cmd/gate.rs"]
 mod gate;
@@ -294,6 +296,10 @@ fn main() {
             if args.first().is_some_and(|a| a == "register-pr") {
                 std::process::exit(request_register::ejecutar(&args[1..]));
             }
+            // RUST-66: `request deploy` reads the hosted deploy from GitHub.
+            if args.first().is_some_and(|a| a == "deploy") {
+                std::process::exit(deploy::request(&args[1..]));
+            }
             // RUST-66: `request preview` observes and stops a local preview.
             if args.first().is_some_and(|a| a == "preview") {
                 std::process::exit(preview::run(&args[1..]));
@@ -399,6 +405,8 @@ fn main() {
         // de `inbox/*.md`. El modo `--payload-json` atiende a los puentes Python.
         // Other actions (`lanzar`, `hook`, `pending`, `registrar`, `relevada`)
         // still live in Python and fall through to the router.
+        // RUST-66: `despliegue` is native (deploy.py deleted).
+        "despliegue" => std::process::exit(deploy::cli(&remaining(&matches, subcommand))),
         "turn-end" => std::process::exit(turn_end::run(&remaining(&matches, subcommand))),
         "mandate" => std::process::exit(mandate::run(&remaining(&matches, subcommand))),
         "inbox" => {

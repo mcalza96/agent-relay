@@ -106,8 +106,8 @@ class Base(unittest.TestCase):
             patch("worktree.pr_watch.pull_identity", return_value=observado),
             patch("worktree.pr_watch._gh", side_effect=lambda repo, *a: "owner/app\n"
                   if a[:2] == ("repo", "view") else json.dumps([[]])),
-            patch("worktree.deploy.cupo", return_value=0),
-            patch("worktree.deploy.aviso", return_value=None),
+            patch("worktree.register._cupo_despliegue", return_value=0),
+            patch("worktree.register._aviso_despliegue", return_value=None),
             patch.object(dw_registro, "_avisar_pr_al_po", return_value=None),
         ]
 

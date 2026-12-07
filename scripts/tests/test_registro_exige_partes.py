@@ -202,7 +202,7 @@ class RegistroExigePartesTest(unittest.TestCase):
             patch("worktree.pr_watch.pull_identity", return_value={"pr_head": HEAD}),
             patch.object(pr_watch, "_gh", side_effect=lambda repo, *a: "owner/app\n"
                          if a[:2] == ("repo", "view") else json.dumps([[]])),
-            patch("worktree.deploy.cupo", return_value=1),
+            patch("worktree.register._cupo_despliegue", return_value=1),
             patch.object(registro, "completar", side_effect=self._completar),
             patch("gate.queue.encolar", side_effect=self._encolar),
         ]

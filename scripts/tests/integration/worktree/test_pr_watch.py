@@ -16,7 +16,7 @@ from worktree_fixture import lento  # noqa: E402
 from unittest.mock import patch
 
 import messaging.mailbox as inbox
-import worktree.deploy as despliegue
+import worktree.close as despliegue
 import launcher.launch as lanzar
 import worktree.pr_watch as pr_watch
 import core.thresholds as umbrales
@@ -222,8 +222,8 @@ class ClosureWatchTest(unittest.TestCase):
                               side_effect=lambda repo, *args: 'b'*40 if args[0] == 'rev-parse' else ''), None),
                 (patch.object(dw_cierre, '_ancestor', side_effect=ancestor), None),
                 (patch.object(dw_cierre, '_integrated', return_value=None), None),
-                (patch.object(despliegue, 'estado', return_value={'estado':'sin_estado'}), None),
-                (patch.object(despliegue, 'aviso', return_value=''), None)):
+                (patch.object(despliegue, '_estado_despliegue', return_value={'estado':'sin_estado'}), None),
+                (patch.object(despliegue, '_aviso_despliegue', return_value=''), None)):
             objetivo.start()
             self.addCleanup(objetivo.stop)
         # PEDIDO-SIN-RECIBO: los lanzamientos de este fixture son devs vivos

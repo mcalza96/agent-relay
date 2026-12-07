@@ -88,7 +88,6 @@ MODULES: dict[str, tuple[str, str]] = {
     "dw.revision": ("worktree", "review"),
     "batch": ("worktree", "batch"),  # LOTE-CHICOS: módulo nuevo, nombre en inglés (M-2167)
     "pr_watch": ("worktree", "pr_watch"),
-    "despliegue": ("worktree", "deploy"),
     "reviewer": ("worktree", "reviewer"),  # REVISOR-UNA-VUELTA: módulo nuevo declarado (M-2286)
     # gate (2)
     "dw.gate": ("gate", "runner"),

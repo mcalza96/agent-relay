@@ -40,7 +40,10 @@ class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
 
     def test_verde_retira_solo_despues_de_integrar_y_verificar_sha(self):
         e, sha=self.prefijo_integrado()
-        result=self.close(e)
+        # RUST-66: the deploy state is classified by `relay request deploy`
+        # (crates/relay-request/tests/deploy.rs); here, close stores it.
+        with patch("worktree.close._estado_despliegue", return_value={'estado':'sin_estado'}):
+            result=self.close(e)
         self.assertEqual(result['status'],'closed')
         self.assertEqual(result['verified'],sha)
         self.assertFalse((self.base/'gate.log').exists())  # cerrar no corre suite
@@ -53,9 +56,10 @@ class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
     def test_cierre_registra_integrado_sin_desplegar_por_cupo(self):
         # Candado 2026-11-10: Vercel rechazó #84/#85/#81 por cupo y el cierre no lo vio.
         e, sha=self.prefijo_integrado()
-        self.statuses=[{'context':'Vercel','state':'failure',
-                        'description':'Deployment rate limited — retry in 24 hours.'}]
-        result=self.close(e)
+        cupo={'estado':'bloqueado_cupo','contexto':'Vercel',
+              'detalle':'Deployment rate limited — retry in 24 hours.'}
+        with patch("worktree.close._estado_despliegue", return_value=cupo):
+            result=self.close(e)
         self.assertEqual(result['status'],'closed')
         self.assertEqual(result['despliegue']['estado'],'bloqueado_cupo')
         guardado=json.loads(dw_nucleo.receipt(str(self.root),e['id']).read_text())

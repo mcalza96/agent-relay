@@ -18,6 +18,17 @@ from messaging.store import proyectar_recibo
 from core.records import pedidos_de_pr  # CORTE-CAPAS-MAILBOX: capa 0
 
 
+
+def _cupo_despliegue(project: str) -> dict:
+    """RUST-66: deploys of the last 24 h, read by `relay request deploy`."""
+    from core import rust_puente
+    return rust_puente.llamar("request deploy", {"op": "deploy.cupo", "project": project})["resultado"]
+
+
+def _aviso_despliegue(resultado: dict) -> str | None:
+    from core import rust_puente
+    return rust_puente.llamar("request deploy", {"op": "deploy.aviso", "resultado": resultado})["aviso"]
+
 def parte_candados(pr: int, head: str, borrados: list) -> str:
     """Parte ya armada del aviso de firma: resumen del gate y comando de un paso."""
     return (f"candados: {candados._resumen(borrados)}; "
@@ -314,7 +325,6 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
                  regate: str | None = None) -> dict:
     # `regate` se acepta por compatibilidad de la CLI; sin suite en el registro no tiene efecto.
     import messaging.mailbox as inbox
-    import worktree.deploy as despliegue
     import worktree.pr_watch as pr_watch, board.status as status, board.pr_close as cierre_pr
     # GATE-FUERA-CANDADO: el gate (suite de minutos), la observación del PR y el
     # cupo (red: gh) corren FUERA del candado; retenerlo aquí frenaba todo el
@@ -430,7 +440,7 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
     reciente = pr_watch.pull_identity(entry["project"], pr)
     return completar(root, request_id, pr=pr, observado=observado, data=data,
                      reciente=reciente, base=main,
-                     cupo=despliegue.cupo(entry["project"]),
+                     cupo=_cupo_despliegue(entry["project"]),
                      cambia_matriz=cambia_matriz_harness, excepcion=excepcion)
 
 
@@ -446,7 +456,6 @@ def completar(root: str, request_id: str, *, pr: int, observado: dict, data: dic
     (tras gate verde). Revalida entrega/head/otro registro; cualquier cambio
     rechaza sin registrar. `transicionar` vuelve a releer bajo el candado.
     """
-    import worktree.deploy as despliegue
     actual = _entry(root, request_id)
     vigente = json.loads(receipt(root, request_id).read_text())
     if any(vigente.get(key) != actual.get(key) for key in
@@ -479,7 +488,7 @@ def completar(root: str, request_id: str, *, pr: int, observado: dict, data: dic
     cambios["preview_current"] = bool(vigente.get("preview") and vigente["preview"].get("sha") == observado["pr_head"])
     cambios["cupo_despliegues"] = cupo
     vigente = proyectar_recibo(root, request_id, _esperado=vigente, **cambios)
-    texto = despliegue.aviso(vigente["cupo_despliegues"])
+    texto = _aviso_despliegue(vigente["cupo_despliegues"])
     if texto:
         print(texto, file=sys.stderr)
     mid = _avisar_pr_al_po(root, actual, vigente)

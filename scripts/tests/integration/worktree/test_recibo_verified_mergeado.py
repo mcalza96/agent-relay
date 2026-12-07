@@ -141,8 +141,8 @@ class ReciboVerifiedMergeadoTest(unittest.TestCase):
         pila.enter_context(mock.patch.object(dw_cierre, "_idle", return_value=None))
         pila.enter_context(mock.patch.object(dw_cierre, "_borrar_rama_remota", return_value=None))
         pila.enter_context(mock.patch.object(dw_lineas, "_borrar_rama_remota", return_value=None))
-        pila.enter_context(mock.patch("worktree.deploy.estado", return_value={"estado": "sin_estado"}))
-        pila.enter_context(mock.patch("worktree.deploy.aviso", return_value=""))
+        pila.enter_context(mock.patch("worktree.close._estado_despliegue", return_value={"estado": "sin_estado"}))
+        pila.enter_context(mock.patch("worktree.close._aviso_despliegue", return_value=""))
 
     @lento("git real: bare, worktree, merge en main y retiro a medias del worktree")
     def test_1_cierra_desde_verified_con_la_carpeta_sin_git(self):

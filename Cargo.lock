@@ -804,8 +804,8 @@ dependencies = [
 name = "relay-request"
 version = "0.1.0"
 dependencies = [
+ "relay-avisos",
  "relay-core",
- "relay-gate",
  "relay-git",
  "relay-log",
  "relay-notify",

@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import board.pr_close as cierre_pr  # noqa: E402
-import worktree.deploy as despliegue  # noqa: E402
+import worktree.register as despliegue  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 import board.status as status  # noqa: E402
@@ -102,7 +102,7 @@ class RegistroHeredaTest(RegistroFixture, unittest.TestCase):
             patch.object(pr_watch, "pull_identity", return_value=dict(observado)),
             patch.object(pr_watch, "_gh", side_effect=lambda repo, *a: "owner/app\n"
                          if a[:2] == ("repo", "view") else json.dumps([[]])),
-            patch.object(despliegue, "cupo", return_value=0),
+            patch.object(despliegue, "_cupo_despliegue", return_value=0),
             patch.object(registro, "completar", return_value=dict(observado)),
             patch.object(fila_merge, "misma_fusion", return_value=True),
         )
@@ -132,7 +132,7 @@ class AvisoFirmaTest(RegistroFixture, unittest.TestCase):
                      "pr_branch": f"dev/{PID}", "pr_head": head}
         parches = (
             patch.object(registro, "_entry", side_effect=lambda root, rid: dict(self.entry)),
-            patch.object(despliegue, "aviso", return_value=""),
+            patch.object(despliegue, "_aviso_despliegue", return_value=""),
             patch.object(aprobaciones, "merge_si_cumple", return_value=None),
             patch.object(aprobaciones, "_ui_de_pr", return_value=True),
             patch.object(aprobaciones, "politica", return_value=["po", "tecnica"]),
