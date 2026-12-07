@@ -381,7 +381,7 @@ fn mostrar_recibos_en_lote_igual_que_uno_a_uno() {
         "T-NADA--PM-x--1",
     ];
     let ids: Vec<PedidoId> = nombres.iter().map(|n| valor(PedidoId::nuevo(*n))).collect();
-    let lote = valor(mostrar_recibos(&base, &raiz, &ids));
+    let lote = valor(mostrar_recibos(Some(&base), &raiz, &ids));
     assert_eq!(lote.len(), nombres.len());
     for id in &ids {
         let solo = valor(mostrar_recibo(&base, &raiz, id));

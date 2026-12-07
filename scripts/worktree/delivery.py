@@ -37,8 +37,11 @@ def _validar_base_auto_hospedada(project: str, base: str, main: str) -> None:
     No contra la skill instalada: se rechaza una skill desfasada de main, no un buzón cambiado en el ticket.
     """
     from core import installation
-    for relative, expected in installation.entradas_plugins().items():
-        if not installation.entrada_vigente(relative, _blob(project, base, relative), expected):
+    pares = list(installation.entradas_plugins().items())
+    vigentes = installation.entradas_vigentes(
+        [(relative, _blob(project, base, relative), expected) for relative, expected in pares])
+    for (relative, _expected), vigente in zip(pares, vigentes):
+        if not vigente:
             raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}")
     for name in installation.MODULOS_FUENTE:
         fuente = installation.contenido_fuente(name)

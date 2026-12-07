@@ -86,6 +86,10 @@ _SKILL_TESTS = os.path.join(_HOME_TESTS, "skill")
 os.makedirs(_SKILL_TESTS, exist_ok=True)
 os.environ["HOME"] = _HOME_TESTS
 os.environ["SCRUM_SKILL"] = _SKILL_TESTS
+# RUST-56 R2: that isolated skill has no `bin/`, and a packaged `relay.pyz`
+# child (temp dist dir, no `target/`) would find no binary for the bridge. One
+# chokepoint hands every child the binary the suite already verified.
+os.environ["AGENT_RELAY_BIN"] = str(_BINARIO_PUENTE)
 
 
 def _env_gestion():
