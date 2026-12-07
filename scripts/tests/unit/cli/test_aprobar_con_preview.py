@@ -7,15 +7,12 @@ observación del PR); así el test comprueba el camino, no una copia de la lógi
 import json
 import os
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from worktree import approvals as aprobaciones  # noqa: E402
-from worktree import close as dw_cierre  # noqa: E402
-from worktree import state as dw_nucleo  # noqa: E402
 from worktree import register as dw_registro  # noqa: E402
 import cli.dev_worktree as dev_worktree  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
@@ -80,45 +77,6 @@ class Base(unittest.TestCase):
 @integracion  # GATE-QUEUE-IO-NATIVE: the queue file is written by the relay binary
 @lento("the gate queue file is written by the relay binary")
 class AprobarConPreviewTest(Base):
-    def test_sin_preview_registra_por_el_camino_de_registrar_preview_y_no_avisa(self):
-        # Rojo sin el fix: `aprobar --pr N --sha S --sin-preview` no aceptaba el
-        # flag; con él, el recibo queda con preview vacío y 0 avisos en el buzón.
-        recibo = self._receipt(linea="linea-x")
-        enviados = []
-        entrada = {"id": PID, "project": str(self.project), "branch": f"dev/{PID}",
-                   "base": "0" * 40, "gestion": str(self.gestion),
-                   "directory": self.directorio, "session": "ses-mar"}
-        with patch.object(dw_registro, "_entry", return_value=entrada), \
-                patch.object(dw_registro, "_preview_pr", return_value={"pr_head": SHA}) as observa, \
-                patch.object(dw_registro, "registrar_sin_preview",
-                             wraps=dw_registro.registrar_sin_preview) as registrar, \
-                patch.object(subprocess, "check_output",
-                             side_effect=AssertionError("sin merge en línea")), \
-                patch.object(inbox, "send",
-                             side_effect=lambda r, to, fr, txt: enviados.append((to, txt)) or "M-1"):
-            fila = self._firmar(sin_preview=True)
-        registrar.assert_called_once_with(str(self.root), PID, PR)
-        observa.assert_called_once()
-        datos = json.loads(recibo.read_text(encoding="utf-8"))
-        self.assertIn("preview", datos)
-        self.assertIsNone(datos["preview"])
-        self.assertFalse(datos["preview_current"])
-        self.assertEqual(enviados, [])
-        self.assertNotIn("aviso_preview", fila)
-        # MERGE-EN-COLA: la firma solo encola; el merge (antes `hijo`, el
-        # subproceso en línea) lo completa el worker sobre el mismo pedido.
-        pedido = gate_cola._leer(str(self.gestion))[0]
-        self.assertEqual(fila["merge_auto"]["estado"], "merge-encolado")
-        self.assertEqual(fila["merge_auto"]["gate_pedido"], pedido["id"])
-        # El recibo trae `linea`, así que el worker resuelve por línea y llama a
-        # `_mergear_linea` (no a `mergear`): ese es el doble que antes era `hijo`.
-        with patch.object(dw_cierre, "_mergear_linea", return_value={"status": "closed"}) as worker_linea, \
-                patch.object(dw_nucleo, "_entry", return_value={"id": PID, "linea": "linea-x"}), \
-                patch.object(dw_registro, "_pedidos_de_pr", return_value=[PID]):
-            estado = gate_cola._ejecutar(pedido)  # fase del worker, sin git real
-        self.assertEqual(estado[0], "ok")
-        worker_linea.assert_called_once()
-
     def test_sin_flag_el_aviso_de_olvido_sigue_saliendo_igual(self):
         recibo = self._receipt(linea="linea-x")
         enviados = []

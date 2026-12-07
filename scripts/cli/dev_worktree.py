@@ -10,8 +10,6 @@ import core.config as _gestion
 from worktree import close as _cierre
 from worktree import delivery as _entrega
 from worktree import approvals as _aprobaciones
-import core.records as _records
-from worktree import register as _registro
 # Puente para lectores en tiempo de ejecución que no se tocan en este corte:
 # adapters/opencode/lanzar.py (prepare, metadata, lane, SOLO_LECTURA,
 # close_sin_merge_command), scripts/relay.py inbox (line),
@@ -28,13 +26,13 @@ def main(argv: list[str] | None = None) -> int:
     from core import main as refmain
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="action", required=True)
-    # RUST-66 A2: `retener`/`soltar`, RUST-90-ESTADO: `integrar` and RUST-66 B: `registrar-pr` are served by `relay dev_worktree` (Rust).
-    for action in ("entregar", "reubicar", "cerrar", "descartar", "registrar-preview"):
+    # RUST-66 A2: `retener`/`soltar`, RUST-90-ESTADO: `integrar`, RUST-66 B: `registrar-pr` and paso 2a: `registrar-preview` are served by `relay dev_worktree` (Rust).
+    for action in ("entregar", "reubicar", "cerrar", "descartar"):
         parser = sub.add_parser(action)
         parser.add_argument("root", help="directorio inbox, no su carpeta padre")
         parser.add_argument("--completo", action="store_true",
                             help="imprime el objeto entero, como antes del resumen corto")
-        if action in ("cerrar", "registrar-preview"):
+        if action == "cerrar":
             who = parser.add_mutually_exclusive_group(required=True)
             who.add_argument("--pedido")
             who.add_argument("--linea", help="todos los pedidos integrados a la línea")
@@ -44,11 +42,6 @@ def main(argv: list[str] | None = None) -> int:
             mode = parser.add_mutually_exclusive_group()
             mode.add_argument("--continuar", action="store_true", help="tras resolver conflictos y git add")
             mode.add_argument("--abortar", action="store_true", help="vuelve a la entrega original")
-        elif action == "registrar-preview":
-            parser.add_argument("--pr", type=int, help="opcional; debe coincidir con el registro del PM")
-            parser.add_argument("--sin-preview", action="store_true",
-                                help="único registro: sin preview (PREVIEW-FUERA); se acepta por compatibilidad")
-            parser.add_argument("--rama-pr", help="rama real del PR si el PM transplantó el commit")
         elif action in ("entregar", "cerrar"):
             parser.add_argument("--commit" if action == "entregar" else "--integrado", required=action == "entregar")
             if action == "entregar":
@@ -122,7 +115,6 @@ def main(argv: list[str] | None = None) -> int:
             _roles.exigir_decision_dueno(buzon, accion, motivo,
                                          root=args.root, base=args.root,
                                          tipo=accion, ticket=getattr(args, "pedido", None))
-    each = lambda fn: [fn(d["id"]) for d in _records.line_requests(args.root, args.linea) if d.get("linea_integrada")]
     try:
         if args.action == "entregar":
             result = _entrega.deliver(args.root, args.pedido, args.commit, os.getcwd(), regate=args.regate, revisar=args.revisar)
@@ -137,9 +129,6 @@ def main(argv: list[str] | None = None) -> int:
         elif args.action == "reubicar":
             result = _cierre.rebase(args.root, args.pedido, "",
                 "continuar" if args.continuar else "abortar" if args.abortar else None)
-        elif args.action == "registrar-preview":
-            fn = lambda pedido: _registro.registrar_sin_preview(args.root, pedido, args.pr, args.rama_pr)
-            result = each(fn) if args.linea else fn(args.pedido)
         elif args.action == "mergear":
             result = _aprobaciones._mergear_encolado(
                 args.root, args.pedido, args.pr, args.candados_ok,
