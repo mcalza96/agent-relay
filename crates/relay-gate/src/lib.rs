@@ -13,6 +13,7 @@ pub mod carriles;
 pub mod cola;
 pub mod cola_estado;
 pub mod cola_io;
+pub mod cola_linea;
 pub mod cola_reintento;
 pub mod delivery;
 pub mod drenar;
