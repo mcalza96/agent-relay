@@ -88,9 +88,6 @@ class ExtraTest(Base):
         retomar.assert_called_once()
         self.assertEqual(len(lanzados), 1)
 
-    def test_busy_cuenta_como_despertar_que_no_entrega(self):
-        self.assertTrue(inbox._despertar_falla("2026-11-27 14:08 -0300 PM-x busy: s1"))
-
 
 if __name__ == "__main__":
     unittest.main()

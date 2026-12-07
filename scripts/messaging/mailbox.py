@@ -498,7 +498,7 @@ def _filas_status(gestion: str, lector=None) -> list[tuple[str, str, list[str]]]
             m = TICKET_RE.match(celdas[0].strip())
             if not m: continue
             e = status.estado_de(celdas[3])
-            if not status.en_fondo() and e in status.DERIVADOS:
+            if e in status.DERIVADOS:
                 celdas = list(celdas); celdas[3] = status.estado_derivado(m.group(1), gestion, celda=celdas[3], lector=lector) + celdas[3][len(e):]
             salida.append((os.path.basename(os.path.dirname(ruta)), m.group(1), celdas))
     return salida
@@ -646,12 +646,6 @@ def _devs_corriendo(root: str, db=None) -> dict:
             corriendo.setdefault(e.get("pm") or "?", []).append(e.get("ticket") or "?")
     return corriendo
 
-
-
-def _despertar_falla(ultimo: str | None) -> bool:
-    """The last `.wakes.log` line for the mailbox is a wake that did not deliver."""
-    p = (ultimo or "").split()
-    return p[4:6] == ["wake", "failed"] or p[4:5] in (["skipped:"], ["busy:"])
 
 
 devs_corriendo = _devs_corriendo  # pública: `sweep` la llama sin nombre privado

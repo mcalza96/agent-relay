@@ -100,12 +100,6 @@ class DespertarInteractivoTest(unittest.TestCase):
         self.assertIn("skipped: ses-app no despertable", lineas[0])
         self.assertIn("skipped: ses-relevo no despertable", lineas[1])
 
-    def test_skipped_sigue_contando_como_atasco(self):
-        """Candado 4: con correo viejo, `skipped:` sigue marcando ATASCO."""
-        linea = ("2026-11-20 09:00 +0000 PM-i skipped: ses-app no despertable "
-                 "por CLI (sesión interactiva)\n")
-        self.assertTrue(inbox._despertar_falla(linea))
-
 
 class PluginBuzonRelayTest(unittest.TestCase):
     """Candado 6 del ticket: plugin revive en main y valida con la build instalada."""
