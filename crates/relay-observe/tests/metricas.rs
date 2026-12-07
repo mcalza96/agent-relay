@@ -272,6 +272,24 @@ fn m5_two_levels_and_gh_failure_is_sin_dato() {
 }
 
 #[test]
+fn no_sources_estimates_nothing() {
+    let esc = Esc::vacio();
+    let i = esc.informe(7, &gh(Some("")));
+    assert!(!i.medidas.is_empty());
+    for m in &i.medidas {
+        if m.nombre.starts_with("5b") {
+            assert!(
+                m.valor.contains("0 releases: sin despliegue externo"),
+                "{}",
+                m.valor
+            );
+        } else {
+            assert!(m.valor.contains("sin dato:"), "{}: {}", m.nombre, m.valor);
+        }
+    }
+}
+
+#[test]
 fn m6_decisions_by_message_date_with_broadcast_counted_once() {
     let esc = Esc::vacio();
     let fila = |clase: &str, dia: &str| {
