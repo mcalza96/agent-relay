@@ -101,10 +101,12 @@ pub fn run(args: &[String]) -> i32 {
         // mailbox plugin is holding until the turn ends; keeping the turn
         // would starve it, so the close is let through.
         (!sin_leer(&crate::mandate::raiz(args), p, &crate::mandate::ahora())).then_some(())?;
-        crate::mandate::consultar(&crate::mandate::raiz(args), p).ok()??;
+        // One consult per stop: `lanzables` takes seconds and the hook has
+        // a 10 s budget, so a second consult killed it (TURN-END-UNA-CONSULTA).
+        let consulta = crate::mandate::consultar(&crate::mandate::raiz(args), p).ok()??;
         Some(por_mandato(
             &crate::mandate::raiz(args),
-            p,
+            consulta,
             &avance(&cola, repo),
         ))
     });
@@ -198,9 +200,12 @@ fn pregunta(texto: &str) -> bool {
 /// The nudge fingerprint is the next list plus `avance`: progress between two
 /// nudges starts the count over. The first nudge past the cap is a
 /// [`Empuje::Tope`]; later ones close quietly (one notice per stall).
-pub fn por_mandato(inbox: &std::path::Path, para: &str, avance: &str) -> Option<Empuje> {
+pub fn por_mandato(
+    inbox: &std::path::Path,
+    (m, s): (relay_log::mandato::Mandato, crate::mandate::Siguiente),
+    avance: &str,
+) -> Option<Empuje> {
     use std::hash::{Hash, Hasher};
-    let (m, s) = crate::mandate::consultar(inbox, para).ok()??;
     if s.next.is_empty() {
         return None;
     }
@@ -218,7 +223,7 @@ pub fn por_mandato(inbox: &std::path::Path, para: &str, avance: &str) -> Option<
     if seguidos <= TOPE_EMPUJES {
         return Some(Empuje::Seguir(razon_mandato(&m, &s)));
     }
-    (seguidos == TOPE_EMPUJES + 1).then(|| Empuje::Tope(aviso_tope(&m, para)))
+    (seguidos == TOPE_EMPUJES + 1).then(|| Empuje::Tope(aviso_tope(&m, &m.to)))
 }
 
 /// Owner-facing notice when the cap closes a turn with the mandate still live.
