@@ -85,24 +85,6 @@ def constancia_pedido(root: str, pedido: dict) -> str | None:
     return f"PR #{pr} ya mergeada ({oid[:12]})" if oid else None
 
 
-def _esperados_cierre(project: str, data: dict, tip: str) -> set:
-    """Commits que autorizan el cierre del worktree: el entregado y el `pr_head`.
-
-    El recibo trae `pr_head` cuando se registró PR; el head puede haberse
-    reubicado tras entregar, así que el worktree y la rama se comparan contra
-    ambos (antes solo contra el commit entregado).
-
-    Resuelve con el `_commit` de `cierre` (import diferido), el mismo que la
-    suite parcha para `close`.
-    """
-    from worktree.close import _commit
-    esperados = {tip}
-    pr_head = data.get("pr_head")
-    if isinstance(pr_head, str) and pr_head:
-        esperados.add(_commit(project, pr_head))
-    return esperados
-
-
 def _puerta_mergear(project: str, data: dict, number: int, merge_auto: bool) -> str | None:
     """Entrada de `mergear --pr`: SHA si la PR ya está mergeada, si no None.
 

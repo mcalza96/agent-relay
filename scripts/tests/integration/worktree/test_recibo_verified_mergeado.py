@@ -8,6 +8,7 @@ Rojo sobre la base: `close` relanza las validaciones de entrega y cae en «metad
 coincide»; la línea sigue congelada por el PR y `descartar` no orienta.
 """
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -23,6 +24,15 @@ from worktree_fixture import init_desde_plantilla, lento, _origin_de  # noqa: E4
 
 LINEA = "cotizaciones-app"
 PID = "COT-SUB-F0--PM-cotizaciones-app--20261113094607-26115"
+
+
+def _lanzado(root, entry):
+    """RUST-66: the native close reads the launch record and the reaped sessions."""
+    lanzar = root / ".lanzar"
+    with open(lanzar / "log", "a", encoding="utf-8") as f:
+        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    with open(lanzar / ".aviso-dev", "a", encoding="utf-8") as f:
+        f.write(entry["session"] + "\n")
 
 
 @integracion
@@ -124,12 +134,10 @@ class ReciboVerifiedMergeadoTest(unittest.TestCase):
     def _parches(self, entry):
         pila = ExitStack()
         self.addCleanup(pila.close)
-        pila.enter_context(mock.patch.object(dw_cierre, "_entry", return_value=entry))
-        pila.enter_context(mock.patch.object(dw_cierre, "_idle", return_value=None))
+        _lanzado(self.root, entry)
+        pila.enter_context(mock.patch.dict(os.environ, {"SCRUM_GESTION": str(self.gestion)}))
         pila.enter_context(mock.patch.object(dw_cierre, "_borrar_rama_remota", return_value=None))
         pila.enter_context(mock.patch.object(dw_lineas, "_borrar_rama_remota", return_value=None))
-        pila.enter_context(mock.patch("worktree.close._estado_despliegue", return_value={"estado": "sin_estado"}))
-        pila.enter_context(mock.patch("worktree.close._aviso_despliegue", return_value=""))
 
     @lento("git real: bare, worktree, merge en main y retiro a medias del worktree")
     def test_1_cierra_desde_verified_con_la_carpeta_sin_git(self):

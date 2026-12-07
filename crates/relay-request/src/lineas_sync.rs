@@ -15,14 +15,14 @@ const MAIN: &str = "refs/remotes/origin/main";
 const MARKER: &str = "scrum-dev.json";
 
 /// The worktree's gitdir, from its `.git` pointer file.
-pub(crate) fn gitdir(directory: &Path) -> Option<PathBuf> {
+pub fn gitdir(directory: &Path) -> Option<PathBuf> {
     let texto = std::fs::read_to_string(directory.join(".git")).ok()?;
     let sufijo = texto.trim().strip_prefix("gitdir: ")?;
     std::fs::canonicalize(directory.join(sufijo)).ok()
 }
 
 /// The cycle's marker of a worktree, only when it names this directory.
-fn metadata(directory: &Path) -> Result<Option<Value>, String> {
+pub fn metadata(directory: &Path) -> Result<Option<Value>, String> {
     let Some(marker) = gitdir(directory).map(|g| g.join(MARKER)) else {
         return Ok(None);
     };

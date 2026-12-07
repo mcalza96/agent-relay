@@ -100,6 +100,13 @@ fn closing_needs_a_verified_retirement_or_no_merge() {
         &cambio(Some("closed"), json!({})),
     );
     assert!(ok.is_ok());
+    // `cerrar` stores the integrated SHA there, as Python did.
+    let ok = aplicar(
+        "p",
+        json!({"status": "verified", "verified": "abc123"}),
+        &cambio(Some("closed"), json!({})),
+    );
+    assert!(ok.is_ok());
 }
 
 #[test]

@@ -76,6 +76,36 @@ fn entregado(git: &dyn Git, entry: &Value, data: &Value) -> bool {
 }
 
 /// The ticket's STATUS row reads `returned` (`_corrige_devuelto`).
+/// `_idle`: the dev's session ended (its harness reports it idle or dead,
+/// or the reap processed it); a delivery over the clean HEAD only stops a
+/// session that is still busy.
+pub(crate) fn exigir_idle(
+    root: &Path,
+    entry: &Value,
+    data: Option<&Value>,
+    propio: &str,
+) -> Result<(), String> {
+    let sesion = texto(entry, "session");
+    let harness = match texto(entry, "harness") {
+        "" => propio,
+        h => h,
+    };
+    exigir_terminada(
+        lector(harness).as_ref(),
+        sesion,
+        data.is_some_and(|d| entregado(&GitCli, entry, d)),
+        devs_procesados(root).contains(sesion),
+    )
+}
+
+/// The dev harness of the project's roles, else agent-relay's own (`lanzar.propio`).
+pub(crate) fn harness_propio(repo: &Path) -> String {
+    let de = |p: &Path| roles::harness(&config_de(p).roles_vigentes(), "dev").map(str::to_string);
+    de(repo)
+        .or_else(|| crate::enrutador::raiz_repo().and_then(|r| de(&r)))
+        .unwrap_or_default()
+}
+
 fn corrige_devuelto(entry: &Value) -> bool {
     let (gestion, ticket) = (texto(entry, "gestion"), texto(entry, "ticket"));
     if gestion.is_empty() || ticket.is_empty() {
@@ -125,17 +155,7 @@ fn comprobar(root: &Path, id: &str, propio: &str) -> Result<(Value, Value, Value
     exigir_candados(&git, &entry, &data)?;
     let ln = lineas::destino(root, nombre)
         .ok_or_else(|| format!("la línea {nombre} ya no tiene worktree: no se integra"))?;
-    let sesion = texto(&entry, "session");
-    let harness = match texto(&entry, "harness") {
-        "" => propio,
-        h => h,
-    };
-    exigir_terminada(
-        lector(harness).as_ref(),
-        sesion,
-        entregado(&git, &entry, &data),
-        devs_procesados(root).contains(sesion),
-    )?;
+    exigir_idle(root, &entry, Some(&data), propio)?;
     let pr = lineas::pr_de_linea(root, nombre);
     congelada(
         nombre,
@@ -173,9 +193,7 @@ fn bloqueo_revert(root: &Path, entry: &Value, ln: &Value, archivos: &str) {
 
 /// Integrates request `id`; returns the projected receipt.
 pub fn integrar(root: &Path, id: &str, repo: &Path) -> Result<Value, String> {
-    let propio = roles::harness(&config_de(repo).roles_vigentes(), "dev")
-        .unwrap_or_default()
-        .to_string();
+    let propio = harness_propio(repo);
     let (entry, data, ln) = bajo_candado(|| candado_lanzar(root), || comprobar(root, id, &propio))?;
     let git = GitCli;
     let project = Path::new(texto(&entry, "project"));

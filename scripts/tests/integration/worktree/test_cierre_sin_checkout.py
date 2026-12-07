@@ -12,6 +12,7 @@ que hoy aborta el cierre entero.
   byte igual, `git status --porcelain` idéntico y `refs/heads/main` no se mueve.
 """
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -25,6 +26,15 @@ import messaging.mailbox as inbox  # noqa: E402
 import core.roles as roles  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import init_desde_plantilla, lento, _origin_de  # noqa: E402
+
+
+def _lanzado(root, entry):
+    """RUST-66: the native close reads the launch record and the reaped sessions."""
+    lanzar = root / ".lanzar"
+    with open(lanzar / "log", "a", encoding="utf-8") as f:
+        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    with open(lanzar / ".aviso-dev", "a", encoding="utf-8") as f:
+        f.write(entry["session"] + "\n")
 
 
 @integracion
@@ -88,7 +98,7 @@ class CierreSinCheckoutTest(unittest.TestCase):
         return merge
 
     def _entrega(self, pid="T-1--PM-x--001", pm="PM-x"):
-        directory = self.base / f"wt-{pid.split('--')[0]}"
+        directory = self.proj.parent / ".scrum-worktrees" / self.proj.name / pid  # administrado
         branch = f"dev/{pid}"
         self.git(self.proj, "worktree", "add", "-qb", branch, str(directory), self.base_sha)
         self.git(self.proj, "worktree", "lock", "--reason", "entrega pendiente", str(directory))
@@ -115,14 +125,11 @@ class CierreSinCheckoutTest(unittest.TestCase):
         pila = ExitStack()
         self.addCleanup(pila.close)
         if receipt is not None:
-            pila.enter_context(mock.patch.object(dw_cierre, "_entry", return_value=entry))
-            pila.enter_context(mock.patch.object(dw_cierre, "receipt", return_value=receipt))
-        pila.enter_context(mock.patch.object(dw_cierre, "_idle", return_value=None))
+            _lanzado(self.root, entry)
+            pila.enter_context(mock.patch.dict(os.environ, {"SCRUM_GESTION": str(self.gestion)}))
         pila.enter_context(mock.patch.object(dw_cierre, "_preview_extra", return_value=None))
         pila.enter_context(mock.patch.object(dw_cierre, "_borrar_rama_remota", return_value=None))
         pila.enter_context(mock.patch.object(dw_lineas, "_borrar_rama_remota", return_value=None))
-        pila.enter_context(mock.patch("worktree.close._estado_despliegue", return_value={"estado": "sin_estado"}))
-        pila.enter_context(mock.patch("worktree.close._aviso_despliegue", return_value=""))
         self.enviados = []
 
         def enviar(root, to, sender, text, when=None):

@@ -198,8 +198,6 @@ test ! -e "{self.base}/gate-red"
         return (
             patch.object(dw_cierre, "_idle", return_value=None),
             patch.object(dw_cierre, "_borrar_rama_remota", return_value=None),
-            patch("worktree.close._estado_despliegue", return_value={"estado": "sin_estado"}),
-            patch("worktree.close._aviso_despliegue", return_value=""),
         )
 
     @lento("git real: dos cierres con worktree, rama y merge en origin/main")
@@ -215,36 +213,6 @@ test ! -e "{self.base}/gate-red"
         self.assertEqual((primero["status"], segundo["status"]), ("closed", "closed"))
         self.assertEqual(segundo, antes)
         self.assertEqual(json.loads(ruta.read_text()), antes)
-
-    @lento("git real: carrera de dos cierres sobre worktree, rama y recibo")
-    def test_carrera_cerrado_antes_de_la_transicion_final_es_exito(self):
-        entry, _data, sha = self.recibo("delivered")
-        real = dw_cierre._transicionar
-        estados = []
-
-        def con_carrera(root, pedido, a=None, **datos):
-            estados.append(a)
-            resultado = real(root, pedido, a, **datos)
-            if a == "verified":
-                # Otro cierre gana la carrera tras `verified`, antes del retiro final.
-                ruta = dw_nucleo.receipt(root, pedido)
-                vigente = json.loads(ruta.read_text())
-                vigente["status"] = "closed"
-                vigente["cerrado-por"] = f"integracion-en-main {vigente['verified']}"
-                dw_cierre.escribir_estado(str(ruta), vigente)
-            return resultado
-
-        with ExitStack() as pila:
-            for parche in self.parches_cierre():
-                pila.enter_context(parche)
-            with patch.object(dw_cierre, "_transicionar", side_effect=con_carrera):
-                try:
-                    salida = self.cerrar(entry, sha=sha)
-                except ValueError as exc:
-                    self.fail(f"sin el fix: {exc}")
-        self.assertEqual(salida["status"], "closed")
-        self.assertEqual(estados, ["verified"])
-        self.assertEqual(json.loads(dw_nucleo.receipt(self.root, entry["id"]).read_text()), salida)
 
     @lento("git real: recibo closed con integrado anterior a la entrega")
     def test_cerrado_con_integrado_no_ancestro_sigue_fallando(self):

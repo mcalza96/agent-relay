@@ -178,14 +178,6 @@ class MotorIdlePorReciboTest(unittest.TestCase):
             dw_nucleo._idle(self.root, self.entry, "db")
         self.assertEqual(self.interrupciones, [])
 
-    def test_los_puntos_de_cierre_heredan_la_regla(self):
-        self.recibo(status="verified", verified=self.sha)
-        with mock.patch.object(dw_cierre, "_entry", return_value=self.entry):
-            # `_idle` pasa y `close` falla después en la comprobación de main:
-            # si la sesión aún bloqueara, el mensaje sería «terminada/idle».
-            with self.assertRaisesRegex(ValueError, "--integrado .* no está en origin/main"):
-                dw_cierre.close(self.root, self.ID, self.sha, "db")
-        self.assertEqual(self.interrupciones, ["ses_x"])
 
 if __name__ == "__main__":
     unittest.main()

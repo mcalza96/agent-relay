@@ -93,6 +93,7 @@ pub fn is_native(args: &[String]) -> bool {
     match args.first().map(String::as_str) {
         Some("linea") => args.get(1).is_some_and(|op| NATIVAS.contains(&op.as_str())),
         Some("aprobar" | "registrar-pr" | "integrar") => true,
+        Some("cerrar") => crate::dev_worktree_cerrar::es_nativo(args),
         Some(a) => ACCIONES.contains(&a),
         None => false,
     }
@@ -207,6 +208,9 @@ pub fn run(args: &[String]) -> i32 {
     }
     if accion == "integrar" {
         return crate::dev_worktree_integrar::run(args);
+    }
+    if accion == "cerrar" {
+        return crate::dev_worktree_cerrar::run(args);
     }
     let (op, desde) = if accion == "linea" {
         (args.get(1).map_or("", String::as_str), 2)
