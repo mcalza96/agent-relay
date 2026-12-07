@@ -269,7 +269,8 @@ pub fn run(args: &[String]) -> i32 {
             None => return uso(),
         },
         // MANDATO-OPENCODE: an idle harness session asks whether to go on;
-        // the same next list pushed more than TOPE_EMPUJES times answers null.
+        // the same next list pushed more than TOPE_EMPUJES times with no new
+        // commit in between answers null (the first time, with `stalled`).
         Some("nudge") => match tomar(args, "--to") {
             Some(para) => Ok(empujar(&inbox, &para, args.iter().any(|a| a == "--send"))),
             None => return uso(),
@@ -288,8 +289,13 @@ pub fn run(args: &[String]) -> i32 {
 /// The mandate's next work for an idle session; with `--send` it lands as an
 /// `[encargo]` in the addressee's mailbox, which wakes it like any message.
 fn empujar(inbox: &Path, para: &str, enviar: bool) -> Value {
-    let Some(razon) = crate::turn_end::por_mandato(inbox, para) else {
-        return json!({"nudge": null});
+    let avance = crate::turn_end::avance("", Some(Path::new(".")));
+    let razon = match crate::turn_end::por_mandato(inbox, para, &avance) {
+        Some(crate::turn_end::Empuje::Seguir(razon)) => razon,
+        Some(crate::turn_end::Empuje::Tope(aviso)) => {
+            return json!({"nudge": null, "stalled": aviso})
+        }
+        None => return json!({"nudge": null}),
     };
     let mut id = Value::Null;
     if enviar {

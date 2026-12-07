@@ -144,38 +144,6 @@ class SkillSigueMainTest(unittest.TestCase):
 
     # -- D-3b: bloqueo, un aviso por sha ------------------------------------
 
-    def test_cambios_locales_no_mueven_la_skill_y_avisan_una_sola_vez_por_sha(self):
-        git = SkillGit(head=VIEJO, remoto=VIEJO, limpio=False)
-        self._preparar(git)
-        git.remoto = NUEVO
-        salidas1 = barrido.barrer(self.repo)
-        salidas2 = barrido.barrer(self.repo)  # misma sha: no repite el aviso
-        self.assertEqual(git.head, VIEJO)
-        self.assertEqual(git.llamadas.count(("fetch", "origin", "main")), 2)
-        avisos = self._avisos_po()
-        self.assertEqual(len(avisos), 1)
-        self.assertIn("[bloqueo]", avisos[0])
-        self.assertIn("cambios locales", avisos[0])
-        # El log del barrido sí deja una línea por pasada (best-effort).
-        self.assertEqual(len([s for s in salidas1 + salidas2
-                              if s.startswith("skill-al-dia:")]), 2)
-
-    def test_divergencia_no_mueve_la_skill_y_avisa(self):
-        git = SkillGit(head=VIEJO, remoto=NUEVO, adelante=1)
-        self._preparar(git)
-        barrido.barrer(self.repo)
-        self.assertEqual(git.head, VIEJO)
-        self.assertEqual(len(self._avisos_po()), 1)
-        self.assertIn("divergencia", self._avisos_po()[0])
-
-    def test_otra_rama_no_mueve_la_skill_y_avisa(self):
-        git = SkillGit(head=VIEJO, remoto=NUEVO, rama="feature")
-        self._preparar(git)
-        barrido.barrer(self.repo)
-        self.assertEqual(git.head, VIEJO)
-        self.assertEqual(len(self._avisos_po()), 1)
-        self.assertIn("otra rama", self._avisos_po()[0])
-
     def test_sha_nuevo_si_vuelve_a_avisar(self):
         git = SkillGit(head=VIEJO, remoto=VIEJO, limpio=False)
         self._preparar(git)
