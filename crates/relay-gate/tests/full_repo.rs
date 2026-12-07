@@ -316,3 +316,47 @@ fn the_row_records_the_merge_base_with_main_not_its_tip() {
     assert_eq!(row["gate_base"], base.as_str());
     assert_ne!(row["gate_base"], main.as_str());
 }
+
+fn installing(key_in_project: &str) -> String {
+    let (r, g, _) = repo("", &[(".gitignore", "vendor/\n"), ("lock.txt", "v2\n")]);
+    let p = r.path().join("app");
+    let head = git(&p, &["rev-parse", "HEAD"]);
+    std::fs::create_dir_all(p.join("vendor")).unwrap();
+    std::fs::write(p.join("vendor/v.txt"), "old\n").unwrap();
+    std::fs::write(p.join("lock.txt"), key_in_project).unwrap();
+    let state = State::from_config(Some(&serde_json::json!({
+        "dependencias": ["vendor"], "clave": ["lock.txt"],
+        "instalar": "printf new > vendor/v.txt"
+    })))
+    .unwrap();
+    let ran = run(
+        &setup(r.path(), g.path(), &head, "cat vendor/v.txt", state),
+        &GitCli,
+    )
+    .unwrap();
+    assert_eq!(ran.run.code, 0, "{}", ran.run.output);
+    assert_eq!(
+        std::fs::read_to_string(p.join("vendor/v.txt")).unwrap(),
+        "old\n",
+        "the install never writes back to the project"
+    );
+    ran.run.output
+}
+
+#[test]
+fn a_lockfile_that_differs_from_the_checkout_installs_before_the_phases() {
+    assert!(installing("v1\n").contains("new"));
+}
+
+#[test]
+fn the_same_lockfile_keeps_the_copied_dependencies() {
+    let out = installing("v2\n");
+    assert!(out.contains("old") && !out.contains("new"), "{out}");
+}
+
+#[test]
+fn install_must_be_a_non_empty_command() {
+    for bad in [serde_json::json!(""), serde_json::json!(["npm", "ci"])] {
+        assert!(State::from_config(Some(&serde_json::json!({ "instalar": bad }))).is_err());
+    }
+}
