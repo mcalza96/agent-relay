@@ -158,3 +158,33 @@ pub fn prefirma_de_pr(
     let commits = vec![campo(data, "commit").unwrap_or(head).to_string()];
     chequear(git, project, &base, head, &commits)
 }
+
+/// `lock_scan.borrados_de_pr`: assertions the net diff against `origin/main`
+/// (else `base_recibo`) removes. Fail-closed: no git, no refs, no finding.
+pub fn borrados_de_pr(
+    git: &dyn Git,
+    project: &Path,
+    base_recibo: &str,
+    head: &str,
+    globs: &str,
+) -> Vec<relay_gate::candados::Hallazgo> {
+    let base = git
+        .correr(project, &["rev-parse", "--verify", "origin/main^{commit}"])
+        .unwrap_or_else(|_| base_recibo.to_string());
+    if base.is_empty() {
+        return Vec::new();
+    }
+    let Ok(neto) = git.correr(project, &["merge-base", &base, head]) else {
+        return Vec::new();
+    };
+    let Ok(diff) = git.correr(project, &["diff", "--unified=3", neto.trim(), head, "--"]) else {
+        return Vec::new();
+    };
+    let pruebas: BTreeSet<String> = relay_rules::red::pruebas_en_diff(&diff, globs)
+        .into_iter()
+        .collect();
+    if pruebas.is_empty() {
+        return Vec::new();
+    }
+    relay_gate::candados::borrados_en_diff(&diff, head, &pruebas)
+}

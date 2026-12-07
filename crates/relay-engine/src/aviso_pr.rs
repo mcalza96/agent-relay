@@ -1,0 +1,213 @@
+//! The «PR listo» notice of `registrar-pr` (RUST-66 B): ports
+//! `register._avisar_pr_al_po`, `parte_candados`, `encargo_candados` and
+//! `prefirma.aviso_sin_ui`. One `[encargo]` per signing mailbox, with the
+//! presign mark; the PM gets one lock request per (PR, head).
+
+use crate::avisos_real::buzon_de_rol;
+use crate::decisiones_entrega::{decisiones, ruta_reporte};
+use crate::prefirma::{borrados_de_pr, globs_de};
+use crate::prefirma_aplicar::{aplicar, marca, texto_con};
+use relay_avisos::envio::{enviar, Entorno, Envio};
+use relay_gate::candados::{resumen, Hallazgo};
+use relay_git::arbol::Git;
+use serde_json::{json, Value};
+use std::path::Path;
+
+const ETIQUETA: &str = "[encargo] ";
+const MARCA_CLASE: &str = " {clase:firma}";
+
+fn campo<'a>(v: &'a Value, k: &str) -> &'a str {
+    v.get(k).and_then(Value::as_str).unwrap_or("")
+}
+
+/// The ready-made locks part of the signature notice.
+pub fn parte_candados(pr: u64, head: &str, borrados: &[Hallazgo]) -> String {
+    format!(
+        "candados: {}; aprobar --pr {pr} --sha {head} --candados-ok \"<M-NNN>: <motivo>\"",
+        resumen(borrados, 3)
+    )
+}
+
+/// The PM's request to ask for the lock authorization before signing.
+pub fn encargo_candados(entry: &Value, data: &Value, borrados: &[Hallazgo]) -> String {
+    let ticket = Some(campo(entry, "ticket"))
+        .filter(|t| !t.is_empty())
+        .unwrap_or(campo(entry, "id"));
+    let head = campo(data, "pr_head");
+    let reemplazos: Vec<String> = borrados
+        .iter()
+        .map(|h| {
+            format!(
+                "--reemplazo {}::{}",
+                h.ruta,
+                h.linea.chars().take(60).collect::<String>()
+            )
+        })
+        .collect();
+    let comando = format!(
+        "relay inbox send --pide candados-ok --ticket {ticket} --head {head} {} \"reemplazo declarado en el reporte de {ticket}\"",
+        reemplazos.join(" ")
+    );
+    format!(
+        "[encargo] PR #{} borra {}; antes de firmar pide la autorización con: {comando}",
+        data.get("pr").and_then(Value::as_u64).unwrap_or(0),
+        resumen(borrados, 3)
+    )
+}
+
+/// Gate rows of the project's management (`_filas_gates`); broken lines skip.
+fn filas_gates(project: &Path) -> Vec<Value> {
+    let ruta = crate::lanzamiento::gestion_de(project)
+        .join(".sesiones")
+        .join("gates.jsonl");
+    std::fs::read_to_string(ruta)
+        .map(|t| {
+            t.lines()
+                .filter(|l| !l.trim().is_empty())
+                .filter_map(|l| serde_json::from_str(l).ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn alcance(root: &Path, entry: &Value) -> String {
+    let linea = campo(entry, "linea");
+    if !linea.is_empty() {
+        let mut ids: Vec<String> = relay_request::recibos::recibos_con_ruta(root)
+            .into_iter()
+            .filter(|(_, _, d)| {
+                campo(d, "linea") == linea && !crate::avanzar::FINAL.contains(&campo(d, "status"))
+            })
+            .map(|(_, _, d)| campo(&d, "id").to_string())
+            .filter(|i| !i.is_empty())
+            .collect();
+        ids.sort();
+        if !ids.is_empty() {
+            return format!("(pedidos {})", ids.join(", "));
+        }
+    }
+    format!("(pedido {},)", campo(entry, "id"))
+}
+
+/// What `avisar` touched (the first mailbox row it wrote, if any).
+pub struct Aviso<'a> {
+    pub root: &'a Path,
+    pub entry: &'a Value,
+    pub data: &'a Value,
+    pub git: &'a dyn Git,
+    pub entorno: &'a dyn Entorno,
+}
+
+/// `_avisar_pr_al_po`: idempotent per `[pr:repo#N@head]` token; `None` when
+/// already delivered or when the presign returned the PR to its PM.
+pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
+    let (entry, data) = (a.entry, a.data);
+    let pr = data.get("pr").and_then(Value::as_u64).unwrap_or(0);
+    let head = campo(data, "pr_head");
+    let repo = campo(data, "pr_repo");
+    let token = format!("[pr:{repo}#{pr}@{head}]");
+    let po = buzon_de_rol(a.root, "po").unwrap_or_default();
+    if relay_notify::mailbox::token_delivered(a.root, &po, &token, false).unwrap_or(false) {
+        return Ok(None);
+    }
+    let Some(prefirma) = aplicar(a.root, entry, data, a.git, a.entorno)? else {
+        return Ok(None);
+    };
+    let reporte = ruta_reporte(entry);
+    let texto_reporte = reporte
+        .as_ref()
+        .and_then(|r| std::fs::read_to_string(r).ok());
+    let (dec, _) = decisiones(texto_reporte.as_deref(), &[campo(data, "commit"), head]);
+    let alcance = alcance(a.root, entry);
+    let ui = crate::firma_nativa::ui_de_pr(a.root, pr, a.git)?;
+    let project = Path::new(campo(entry, "project"));
+    let cfg = relay_config::proyecto::leer(project).ok();
+    let con_ui = ui != Some(false);
+    let configuradas = cfg
+        .as_ref()
+        .filter(|c| con_ui && !c.merge_autoriza.is_empty())
+        .map(|c| c.merge_autoriza.as_slice());
+    let firmas = crate::firmar::politica(con_ui, configuradas)?;
+    let borrados = if campo(data, "candados_ok").trim().is_empty() {
+        borrados_de_pr(
+            a.git,
+            project,
+            campo(entry, "base"),
+            head,
+            &globs_de(project),
+        )
+    } else {
+        Vec::new()
+    };
+    let candados = (!borrados.is_empty()).then(|| parte_candados(pr, head, &borrados));
+    let mut por_buzon: Vec<(String, Vec<String>)> = Vec::new();
+    for firma in &firmas {
+        let buzon = buzon_de_rol(a.root, firma).unwrap_or_default();
+        match por_buzon.iter_mut().find(|(b, _)| *b == buzon) {
+            Some((_, fs)) => fs.push(firma.clone()),
+            None => por_buzon.push((buzon, vec![firma.clone()])),
+        }
+    }
+    let extra = marca(&prefirma).map_or(0, |m| " · ".chars().count() + m.chars().count());
+    let margen = ETIQUETA.chars().count() + MARCA_CLASE.chars().count() + extra;
+    let objeto = format!("{repo}#{pr}");
+    let ticket = Some(campo(entry, "id")).filter(|t| !t.is_empty());
+    let filas = filas_gates(project);
+    let mut mid = None;
+    for (buzon, pedidas) in &por_buzon {
+        let cuerpo = crate::puente::linea_aviso(&json!({
+            "entrada": entry, "datos": data, "firmas": pedidas,
+            "reporte": reporte.as_ref().map(|r| r.display().to_string()),
+            "decisiones": dec, "atrasada": null, "token": token, "alcance": alcance,
+            "mirar": null, "filas": filas, "margen": margen, "candados": candados,
+        }));
+        let texto = texto_con(&format!("{ETIQUETA}{cuerpo}"), &prefirma);
+        let envio = Envio {
+            clase: "firma",
+            remitente: "registrar-pr",
+            texto: &texto,
+            ticket,
+            pr: Some(pr),
+            pm: Some(buzon),
+            objeto: Some(&objeto),
+            head: Some(head),
+            hecho: None,
+        };
+        let enviado = enviar(a.root, &envio, a.entorno)?;
+        if mid.is_none() {
+            mid = enviado;
+        }
+    }
+    if !borrados.is_empty() {
+        let texto = encargo_candados(entry, data, &borrados);
+        let pm = Some(campo(entry, "pm")).filter(|p| !p.is_empty());
+        let envio = Envio {
+            clase: "tecnico",
+            remitente: "registrar-pr",
+            texto: &texto,
+            ticket,
+            pr: Some(pr),
+            pm,
+            objeto: Some(&objeto),
+            head: Some(head),
+            hecho: None,
+        };
+        enviar(a.root, &envio, a.entorno)?;
+    }
+    if ui == Some(false) && !por_buzon.iter().any(|(b, _)| *b == po) {
+        let texto = format!(
+            "[aviso] PR #{pr} registrado sin UI {alcance} head {}): sin preview, el encargo fue a la \
+             firma tecnica; sin acción requerida. {token}",
+            head.get(..12).unwrap_or(head)
+        );
+        let envio = Envio {
+            clase: "estado",
+            remitente: "registrar-pr",
+            texto: &texto_con(&texto, &prefirma),
+            pr: Some(pr),
+            ..Envio::default()
+        };
+        enviar(a.root, &envio, a.entorno)?;
+    }
+    Ok(mid)
+}

@@ -207,7 +207,7 @@ fn cola(texto: &str, tope: usize) -> Vec<Value> {
 ///
 /// Same truncation ladder as Python, step by step: scope, report path,
 /// decisions, head; with locks the summary and command survive whole.
-fn linea_aviso(payload: &Value) -> String {
+pub(crate) fn linea_aviso(payload: &Value) -> String {
     const TOPE: usize = 300;
     let texto = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or("").to_string();
     let margen = payload.get("margen").and_then(Value::as_u64).unwrap_or(0) as usize;
