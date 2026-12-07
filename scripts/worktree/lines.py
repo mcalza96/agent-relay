@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from pathlib import Path
 import json
-import os
-import re
 from worktree import integrable as integrable; from worktree import state as nucleo
 from core.records import line_requests  # CORTE-CAPAS-BOARD: capa 0
 from worktree.state import _binding, _commit, _entry, _idle, _estado, _line_path, _main_fresco, git, line, receipt
@@ -88,24 +86,6 @@ def _corrige_devuelto(entry: dict) -> bool:
 def _on_line(ln: dict) -> str:
     """Valida rama + directorio del worktree de la línea y devuelve su HEAD. RUST-66 3: lineas_sync."""
     return _linea_rust("line.en_linea", ln=ln)["head"]
-
-
-def pm_line(root: str, pm: str, project: str) -> str:
-    """Una línea por PM: reutiliza su línea activa en ese proyecto o abre una."""
-    import messaging.mailbox as inbox
-    project = os.path.realpath(project)
-    mine = [ln["linea"] for ln in inbox._lineas_abiertas(root)
-            if ln.get("pm") == pm and os.path.realpath(ln.get("project", "")) == project]
-    if len(mine) > 1:
-        raise ValueError(f"{pm} tiene varias líneas abiertas ({', '.join(mine)}); indica --linea")
-    if mine:
-        # LINEA-CIERRE-LIMPIO punto 4: lanzar sobre una línea vieja exige que
-        # no arrastre commits de tickets dropped o closed fuera de main.
-        from worktree.state import lanzar_modulo
-        _lanzar = lanzar_modulo()  # tardío: lanzar importa dev_worktree
-        _lanzar.exigir_linea_para_lanzar(root, mine[0])
-        return mine[0]
-    return open_line(root, re.sub(r"^pm-", "", pm.lower()), pm, project)["linea"]
 
 
 def open_line(root: str, name: str, pm: str, project: str) -> dict:

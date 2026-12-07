@@ -4,7 +4,7 @@
    archivo de Files listado en una entrada R5 de `frontera.txt` con margen bajo el umbral.
 2. Al retirar el último pedido vivo de una línea (`descartar`/`abort`) sin PR
    abierta, la línea queda `discarded` con motivo «sin pedidos vivos», desde el
-   mismo chokepoint; `pm_line` abre una línea nueva. Con pedido vivo no se toca.
+   mismo chokepoint. Con pedido vivo no se toca.
 """
 import json
 import os
@@ -219,9 +219,6 @@ class LineaHuerfanaTest(unittest.TestCase):
         self.assertEqual(resultado["status"], "descartado")
         self.assertEqual(self._estado_linea(), "sin pedidos vivos")
         self.assertEqual(self._motivo_linea(), "sin pedidos vivos")
-        with mock.patch.object(dw_lineas, "open_line", return_value={"linea": "nueva"}) as abrir:
-            self.assertEqual(dw_lineas.pm_line(self.root, "PM-a", str(self.repo)), "nueva")
-        abrir.assert_called_once()
 
     def test_abort_unico_pedido_tambien_descarta_la_linea(self):
         resultado = dw_entrega.abort(self.root, self.PID, "muerto sin entregar", "db")

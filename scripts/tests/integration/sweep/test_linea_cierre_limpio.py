@@ -1,8 +1,7 @@
-"""Candados de LINEA-CIERRE-LIMPIO: un solo retiro, sin base, barrido y lanzar.
+"""Candados de LINEA-CIERRE-LIMPIO: un solo retiro, sin base y barrido (el punto 4, lanzar, en relay-request/tests/lineas_limpia.rs).
 
 Doble de git en repo temporal: registro `closed` con rama y worktree vivos,
-línea sincronizada con base vieja, rama huérfana y línea con commit de un
-ticket `dropped`. Nada de fixtures productivos.
+línea sincronizada con base vieja y rama huérfana. Nada de fixtures productivos.
 """
 import json
 import os
@@ -15,7 +14,6 @@ from pathlib import Path
 
 from worktree import lines as lineas
 import sweep.sweep as barrido
-import launcher.launch as lanzar
 import repo_base
 from integracion import integracion
 from worktree_fixture import lento  # noqa: E402
@@ -118,14 +116,6 @@ class LineaCierreLimpioTest(unittest.TestCase):
             env = dict(os.environ, GIT_AUTHOR_DATE=fecha, GIT_COMMITTER_DATE=fecha)
         self.ejecuta_git("commit", "--allow-empty", "-qm", subject, env=env)
         return self.ejecuta_git("rev-parse", "HEAD")
-
-    def fila_status(self, ticket, estado):
-        epic = self.gestion / "epic-x"
-        epic.mkdir(parents=True, exist_ok=True)
-        (epic / "STATUS.md").write_text(
-            "| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
-            "|---|---|---|---|---|---|---|\n"
-            f"| {ticket} test | ejecutable | — | {estado} | dev | — | 2026-11-24 |\n")
 
     # Punto 1: un solo retiro. Registro `closed` con rama y worktree vivos:
     # `descartar` los retira, no rechaza (rojo sin el fix: «no está abierta»).
@@ -237,26 +227,6 @@ class LineaCierreLimpioTest(unittest.TestCase):
         self.assertEqual(out["sha_final"], tip)
         self.assertEqual(self.ejecuta_git("branch", "--list", "pm/cierra"), "")
         self.assertEqual(self.ejecuta_git("branch", "--list", "archive/*"), "")
-
-    # Punto 4: `lanzar` sobre una línea con un commit de un ticket `dropped`
-    # fuera de main rechaza con el comando para descartar.
-    def test_lanzar_rechaza_linea_con_ticket_dropped(self):
-        self.fila_status("T-VIEJO", "dropped 2026-11-20 (sin salida)")
-        self.line("heredada")
-        self.ejecuta_git("checkout", "-qb", "pm/heredada")
-        self.commit_vacio("Integra T-VIEJO (T-VIEJO--PM-x--001)")
-        self.ejecuta_git("checkout", "-q", "main")
-        with self.assertRaisesRegex(ValueError, r"linea descartar.*--linea heredada"):
-            lanzar.exigir_linea_para_lanzar(str(self.root), "heredada")
-
-    # Punto 4: línea limpia (solo sincronizaciones) deja lanzar.
-    def test_lanzar_acepta_linea_limpia(self):
-        self.line("limpia")
-        self.ejecuta_git("checkout", "-qb", "pm/limpia")
-        self.commit_vacio("Sincroniza pm/limpia con main abc")
-        self.ejecuta_git("checkout", "-q", "main")
-        self.assertEqual(lanzar.exigir_linea_para_lanzar(str(self.root), "limpia")["linea"],
-                         "limpia")
 
 
 if __name__ == "__main__":

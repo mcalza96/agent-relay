@@ -27,8 +27,7 @@ CANDADO_GLOBAL = True
 MODULOS = ("aprobaciones", "cierre", "entrega", "gate", "integrable", "lineas", "nucleo", "preview", "registro")
 # Puente para lectores en tiempo de ejecución (ver dev_worktree.py): únicos
 # patch.object(dw, ...) permitidos sobre el alias de dev_worktree.
-PUENTE = {"prepare", "metadata", "lane", "SOLO_LECTURA", "close_sin_merge_command",
-          "pm_line", "line"}
+PUENTE = {"prepare", "metadata", "lane", "SOLO_LECTURA", "close_sin_merge_command", "line"}
 
 
 def superficie_dev_worktree():

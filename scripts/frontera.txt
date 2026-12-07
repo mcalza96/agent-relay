@@ -37,7 +37,6 @@ T1 scripts/tests/test_dw_gate.py::GateDescartarTest.test_gate_declarado_rojo_ya_
 T1 scripts/tests/test_dw_lineas.py::DevWorktreeLineasTest.test_close_line_acepta_sha_ancestro_sin_suites  # TESTS-TRINQUETE
 T1 scripts/tests/test_dw_lineas.py::DevWorktreeLineasTest.test_line_requests_descartado_no_bloquea_cierre  # TESTS-TRINQUETE
 T1 scripts/tests/test_dw_lineas.py::DevWorktreeLineasTest.test_linea_completa_un_pr_y_cierre_por_ascendencia  # TESTS-TRINQUETE
-T1 scripts/tests/test_dw_lineas.py::DevWorktreeLineasTest.test_pm_line_una_linea_por_pm  # TESTS-TRINQUETE
 T1 scripts/tests/test_dw_lineas.py::DevWorktreeLineasTest.test_pm_sin_sesion_registrada_recibe_el_comando_que_la_crea  # TESTS-TRINQUETE
 T1 scripts/tests/test_dw_lineas.py::DevWorktreeLineasTest.test_registrar_pr_por_pedido_con_linea_rechaza_y_deriva_a_linea  # TESTS-TRINQUETE
 T1 scripts/tests/test_dw_lineas.py::DevWorktreeLineasTest.test_squash_de_la_linea_no_cierra_en_falso  # TESTS-TRINQUETE
@@ -100,7 +99,6 @@ T3 scripts/tests/test_dw_lineas.py::DevWorktreeLineasTest.test_integrar_exige_pe
 T3 scripts/tests/test_dw_lineas.py::DevWorktreeLineasTest.test_line_requests_descartado_no_bloquea_cierre  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_lineas.py::DevWorktreeLineasTest.test_linea_completa_un_pr_y_cierre_por_ascendencia  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_lineas.py::DevWorktreeLineasTest.test_linea_de_otro_pm_se_rechaza  # TESTS-TRINQUETE
-T3 scripts/tests/test_dw_lineas.py::DevWorktreeLineasTest.test_pm_line_una_linea_por_pm  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_lineas.py::DevWorktreeLineasTest.test_pm_sin_sesion_registrada_recibe_el_comando_que_la_crea  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_lineas.py::DevWorktreeLineasTest.test_registrar_pr_por_pedido_con_linea_rechaza_y_deriva_a_linea  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_lineas.py::DevWorktreeLineasTest.test_squash_de_la_linea_no_cierra_en_falso  # TESTS-TRINQUETE

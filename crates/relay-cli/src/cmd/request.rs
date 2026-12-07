@@ -542,6 +542,10 @@ pub fn line(args: &[String]) -> i32 {
             texto("base"),
             texto("alta"),
         )),
+        "line.exigir_limpia" => responder_resultado(relay_request::lineas_limpia::exigir_limpia(
+            std::path::Path::new(texto("root")),
+            texto("nombre"),
+        )),
         "line.destino" => responder_json(serde_json::json!({
             "linea": relay_request::lineas::destino(std::path::Path::new(texto("root")), texto("nombre"))
         })),
