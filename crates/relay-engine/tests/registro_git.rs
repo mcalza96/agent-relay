@@ -119,3 +119,36 @@ fn the_d41_gate_reads_port_and_adapters_from_git() {
     );
     assert!(exigir_capacidades_harness(&GitCli, p, &base, &ok).is_ok());
 }
+
+#[test]
+fn the_owner_ok_needs_the_phrase_and_a_citation() {
+    use relay_engine::registro_rojo::ok_dueno;
+    assert!(ok_dueno("OK del dueño M-12: limpieza"));
+    assert!(ok_dueno("ok  DEL\tDueño, ver m-3"));
+    assert!(!ok_dueno("OK del dueño sin cita"));
+    assert!(!ok_dueno("OK-del-dueño M-1"));
+    assert!(!ok_dueno("OK del dueñoX M-1"));
+    assert!(!ok_dueno("OK del dueño XM-1"));
+}
+
+#[test]
+fn an_inherited_exception_needs_the_owner_and_the_same_merge() {
+    use relay_engine::registro_rojo::sin_rojo_vigente;
+    let d = repo();
+    let p = d.path();
+    let main = commit(p, "a.txt", "uno\n");
+    git(p, &["checkout", "-qb", "pr"]);
+    let viejo = commit(p, "b.txt", "pr\n");
+    git(p, &["checkout", "-qb", "otra", &main]);
+    let nuevo = commit(p, "b.txt", "pr\n");
+    let data = |m: &str, rojo: Option<&str>| json!({"sin_rojo": m, "pr_head": viejo, "rojo": rojo.map(|h| json!({"head": h}))});
+    let motivo = "OK del dueño M-9: flaky";
+    assert_eq!(
+        sin_rojo_vigente(&GitCli, p, &data(motivo, None), &main, &nuevo).as_deref(),
+        Some(motivo)
+    );
+    assert!(sin_rojo_vigente(&GitCli, p, &data("sin cita", None), &main, &nuevo).is_none());
+    assert!(sin_rojo_vigente(&GitCli, p, &data(motivo, Some(&viejo)), &main, &nuevo).is_none());
+    let distinto = commit(p, "b.txt", "otro\n");
+    assert!(sin_rojo_vigente(&GitCli, p, &data(motivo, None), &main, &distinto).is_none());
+}

@@ -48,6 +48,7 @@ pub mod reacciones;
 pub mod reconciliar;
 pub mod registro_git;
 pub mod registro_preview;
+pub mod registro_rojo;
 pub mod reglas;
 pub mod reposo_macos;
 pub mod revisar;
