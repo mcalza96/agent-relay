@@ -18,6 +18,8 @@ mod config;
 mod deploy;
 #[path = "cmd/dev_worktree.rs"]
 mod dev_worktree;
+#[path = "cmd/dev_worktree_abrir.rs"]
+mod dev_worktree_abrir;
 #[path = "cmd/dev_worktree_aprobar.rs"]
 mod dev_worktree_aprobar;
 #[path = "cmd/dev_worktree_registrar.rs"]

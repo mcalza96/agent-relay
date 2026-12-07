@@ -26,7 +26,7 @@ class SupersedeAlEntregarTest(fixtures.DevWorktreeFixture, unittest.TestCase):
     prefijo = fixtures.DevWorktreeFixture.prefijo
     prefijo_linea = fixtures.DevWorktreeFixture.prefijo_linea
     def abrir_linea(self, name="frontera"):
-        return dw_lineas.open_line(str(self.root), name, "PM-test", str(self.project))
+        return fixtures.abrir_linea(str(self.root), name, "PM-test", str(self.project))
 
     def entregar_en_linea(self, request, name="frontera"):
         entry = self.launch(request, linea=name)

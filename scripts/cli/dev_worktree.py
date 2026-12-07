@@ -112,13 +112,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--head", default=None, help="head exacto firmado (merge automático desde aprobar)")
     parser.add_argument("--merge-auto", action="store_true", help="merge automático tras firma completa")
     parser = sub.add_parser("linea", help="rama de integración del PM: un PR por lote")
-    parser.add_argument("op", choices=("abrir", "descartar"))
+    parser.add_argument("op", choices=("descartar",))
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
     parser.add_argument("--completo", action="store_true",
                         help="imprime el objeto entero, como antes del resumen corto")
     parser.add_argument("--linea")
-    parser.add_argument("--pm", help="abrir: PM dueño de la línea")
-    parser.add_argument("--repo", help="abrir: checkout principal de la aplicación")
     parser.add_argument("--motivo", help="descartar: por qué se abandona esta línea")
     argv = list(sys.argv[1:] if argv is None else argv)
     # Las dos formas son la misma acción: `revisar <root> <id> <veredicto>` y la
@@ -167,17 +165,12 @@ def main(argv: list[str] | None = None) -> int:
                 proyectar_recibo(args.root, args.pedido, None, candados_ok=args.candados_ok)
             result = _lineas.integrate(args.root, args.pedido, "")
         elif args.action == "linea":
-            # RUST-66 A2: podar-remotas y sincronizar los sirve el binario (cmd/dev_worktree.rs).
-            if args.op == "abrir":
-                if not args.linea or not args.pm or not args.repo:
-                    raise ValueError("linea abrir requiere --pm y --repo")
-                result = _lineas.open_line(args.root, args.linea, args.pm, args.repo)
-            else:
-                if not args.linea:
-                    raise ValueError("linea descartar requiere --linea")
-                if not args.motivo:
-                    raise ValueError("linea descartar exige --motivo no vacío")
-                result = _cierre.descartar_linea(args.root, args.linea, args.motivo, "")
+            # RUST-66: abrir, podar-remotas y sincronizar los sirve el binario (cmd/dev_worktree.rs).
+            if not args.linea:
+                raise ValueError("linea descartar requiere --linea")
+            if not args.motivo:
+                raise ValueError("linea descartar exige --motivo no vacío")
+            result = _cierre.descartar_linea(args.root, args.linea, args.motivo, "")
         elif args.action == "registrar-pr":
             fn = lambda pedido: _registro.register_pr(args.root, pedido, args.pr, args.sha, via_linea=bool(args.linea),
                                              sin_rojo=args.sin_rojo, candados_ok=args.candados_ok, regate=args.regate)

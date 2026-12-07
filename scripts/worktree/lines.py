@@ -6,7 +6,7 @@ from pathlib import Path
 import json
 from worktree import integrable as integrable; from worktree import state as nucleo
 from core.records import line_requests  # CORTE-CAPAS-BOARD: capa 0
-from worktree.state import _binding, _commit, _entry, _idle, _estado, _line_path, _main_fresco, git, line, receipt
+from worktree.state import _commit, _entry, _idle, _line_path, git, line, receipt
 from messaging.store import escribir_estado, proyectar_recibo
 
 # `line_requests` se reexporta desde core.records (CORTE-CAPAS-BOARD).
@@ -86,18 +86,6 @@ def _corrige_devuelto(entry: dict) -> bool:
 def _on_line(ln: dict) -> str:
     """Valida rama + directorio del worktree de la línea y devuelve su HEAD. RUST-66 3: lineas_sync."""
     return _linea_rust("line.en_linea", ln=ln)["head"]
-
-
-def open_line(root: str, name: str, pm: str, project: str) -> dict:
-    """Abre la línea (RUST-66 3e: relay-request::lineas_abrir); el fetch va fuera del candado."""
-    from core import turn
-    project = _binding(root, project)
-    base = _main_fresco(project)  # GATE-FUERA-CANDADO
-    alta = turn.cita_para(project, "wake", "--pm", root, pm, "--repo", project)  # P10
-    hecho = _linea_rust("line.abrir", root=str(root), nombre=name, pm=pm, project=project, base=base, alta=alta)
-    if hecho["nueva"]:
-        _estado(project, hecho["linea"]["directory"])
-    return hecho["linea"]
 
 
 def destino(root: str, nombre: str) -> dict | None:
