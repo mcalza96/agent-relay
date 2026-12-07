@@ -47,13 +47,13 @@ def _pr_de_linea(root: str, name: str) -> int | None:
 
 
 def _registro_activo(root: str, nombre: str) -> bool:
-    """¿El registro `.lineas/<nombre>.json` existe y su línea sigue activa? Fail-closed: False."""
-    import messaging.mailbox as inbox
-    registro = _line_path(root, nombre)
-    try:
-        return registro.is_file() and inbox.linea_activa(json.loads(registro.read_text()))
-    except (OSError, ValueError):
-        return False
+    """¿El registro `.lineas/<nombre>.json` existe y su línea sigue activa? Fail-closed: False.
+
+    RUST-66 3a/2: relay-request::lineas::registro_vivo.
+    """
+    from core import rust_puente
+    return rust_puente.llamar("request line", {"op": "line.registro_activo", "root": str(root),
+                                               "nombre": nombre})["activo"]
 
 
 def quieto_en_linea(root: str, ticket: str) -> str:

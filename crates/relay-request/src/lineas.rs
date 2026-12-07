@@ -112,6 +112,18 @@ pub fn registro_activo<G: GitLinea + ?Sized>(linea: &Value, git: &G) -> bool {
     )
 }
 
+/// `worktree.lines._registro_activo`: the record exists, parses and its line
+/// is still active; anything else is `false` (fail-closed).
+pub fn registro_vivo<G: GitLinea + ?Sized>(root: &Path, nombre: &str, git: &G) -> bool {
+    let Ok(ruta) = ruta(root, nombre) else {
+        return false;
+    };
+    std::fs::read_to_string(ruta)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .is_some_and(|v| registro_activo(&v, git))
+}
+
 /// `messaging.mailbox._lineas_abiertas`: active records of `.lineas/*.json`
 /// (sorted by path; unreadable or branchless records are skipped).
 pub fn abiertas<G: GitLinea + ?Sized>(root: &Path, git: &G) -> Vec<Value> {
@@ -460,5 +472,31 @@ mod pruebas {
         );
         assert_eq!(pr_de_linea(tmp.path(), "nada"), None);
         assert_eq!(pr_abierta_de_linea(tmp.path(), "nada"), None);
+    }
+
+    #[test]
+    fn registro_vivo_falla_cerrado_sin_registro_legible() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lineas = tmp.path().join(".lineas");
+        std::fs::create_dir_all(&lineas).unwrap();
+        let proyecto = tmp.path().to_str().unwrap();
+        let datos = serde_json::json!({"linea": "n", "branch": "pm/n", "project": proyecto});
+        std::fs::write(lineas.join("n.json"), datos.to_string()).unwrap();
+        std::fs::write(lineas.join("roto.json"), "{").unwrap();
+        let viva = GitFijo {
+            head: Some("h"),
+            main: Some("m"),
+            fusionada: false,
+        };
+        let fusionada = GitFijo {
+            head: Some("h"),
+            main: Some("m"),
+            fusionada: true,
+        };
+        assert!(registro_vivo(tmp.path(), "n", &viva));
+        assert!(!registro_vivo(tmp.path(), "n", &fusionada));
+        for nombre in ["roto", "nada", "../x"] {
+            assert!(!registro_vivo(tmp.path(), nombre, &viva), "{nombre}");
+        }
     }
 }

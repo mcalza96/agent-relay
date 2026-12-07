@@ -530,6 +530,9 @@ pub fn line(args: &[String]) -> i32 {
         "line.pr_abierta" => responder_json(serde_json::json!({
             "pr": relay_request::lineas::pr_abierta_de_linea(std::path::Path::new(texto("root")), texto("nombre"))
         })),
+        "line.registro_activo" => responder_json(serde_json::json!({
+            "activo": relay_request::lineas::registro_vivo(std::path::Path::new(texto("root")), texto("nombre"), &git)
+        })),
         "line.destino" => responder_json(serde_json::json!({
             "linea": relay_request::lineas::destino(std::path::Path::new(texto("root")), texto("nombre"))
         })),

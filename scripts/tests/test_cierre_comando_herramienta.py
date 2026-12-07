@@ -86,14 +86,11 @@ class ComandoHerramientaTest(unittest.TestCase):
     def test_mensaje_lineas_descarte_sale_de_la_constante(self):
         with tempfile.TemporaryDirectory() as temporal:
             root = Path(temporal)
-            registro = root / "calidad.json"
-            registro.write_text(json.dumps({"linea": "calidad", "status": "open"}), encoding="utf-8")
             recibo = {"id": "P-1", "ticket": "T-1", "status": "delivered",
                       "linea": "calidad", "linea_integrada": "b" * 40}
             with patch.object(dw_lineas, "leer_recibos", return_value=[("P-1", recibo, None)]), \
-                 patch.object(dw_lineas, "_line_path", return_value=registro), \
-                 patch.object(dw_lineas, "_pr_de_linea", return_value=7), \
-                 patch.object(inbox, "_linea_activa", return_value=True):
+                 patch.object(dw_lineas, "_registro_activo", return_value=True), \
+                 patch.object(dw_lineas, "_pr_de_linea", return_value=7):
                 texto = dw_lineas.quieto_en_linea(str(root), "T-1")
         self.assertNotIn("__file__", texto)
         self.assertIn(f"{_contrato.INTERPRETE} {_contrato.HERRAMIENTA} descartar", texto)
