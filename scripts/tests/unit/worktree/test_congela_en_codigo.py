@@ -4,28 +4,26 @@
   declaren `congela:`; caducada, parcial o reemplazada no congelan.
 - `lanzar` rechaza un pedido cuyo `## Files` toque una ruta congelada,
   citando la decisión; el liberador (`congela-para`) sí se encola.
-- `register_pr` rechaza una PR cuyo diff toque una ruta congelada, antes del
-  gate; con la decisión caducada pasa el chequeo.
+- El rechazo de registrar-pr por ruta congelada vive en Rust desde #1246.
 
 Todo con dobles, sin procesos reales (protocolo-tests): reales son
 `congela._congelamientos`, `congela._congelado`, `inbox._archivos_ticket`,
-`inbox.lanzar` (rechazo y encolado) y `dw_registro._rechazo_congela` más
-`register_pr` hasta el rechazo; falsos son `dev_worktree.line` (lee el json
-de la línea), `dw_registro.git`, `_pr_registration`, `_traer_revision` y
-`_ancestor`.
+`inbox.lanzar` (rechazo y encolado).
 """
 import glob
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 import messaging.mailbox as inbox  # noqa: E402
-import worktree.pr_watch as pr_watch  # noqa: E402
+from worktree import freeze as dw_congela  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 BASE = "a" * 40
 HEAD = "b" * 40
@@ -33,6 +31,8 @@ MAIN = "c" * 40
 DECISION = "congela-test-2026-11-21.md"
 
 
+@integracion  # the Rust line check of `lanzar` reads a real git repo
+@lento('subprocess: the fixture builds a real git repo for the native line check')
 class CongelaEnCodigoTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -47,6 +47,11 @@ class CongelaEnCodigoTest(unittest.TestCase):
         self.project = str(base / "proj")
         os.makedirs(self.project)
         config_local(self.project).write_text('gestion = "../gestion"\n')
+        # The line check of `lanzar` (Rust) needs the line branch to exist.
+        for args in (["init", "-q", "-b", "main"], ["commit", "-q", "--allow-empty", "-m", "base"],
+                     ["branch", "pm/n"], ["update-ref", "refs/remotes/origin/main", "HEAD"]):
+            subprocess.run(["git", "-C", self.project, "-c", "user.email=t@t", "-c", "user.name=t",
+                            *args], check=True, capture_output=True)
         linea = {"id": "linea-n", "linea": "n", "pm": "PM-test",
                  "project": os.path.realpath(self.project),
                  "branch": "pm/n", "base": BASE,
@@ -145,43 +150,6 @@ class CongelaEnCodigoTest(unittest.TestCase):
         if args[0] == "diff":
             return "\n".join(self.difflines)
         raise AssertionError(f"git inesperado: {args}")
-
-
-class patch_registro:
-    """Dobles de register_pr hasta el chequeo de congelamiento (y más allá)."""
-    def __init__(self, caso, entry, mas_alla=False):
-        self.caso = caso
-        self.entry = entry
-        self.mas_alla = mas_alla
-        self._parches = []
-
-    def __enter__(self):
-        c, e = self.caso, self.entry
-        self._parches = [
-            mock.patch.object(dw_registro, "_entry", return_value=e),
-            mock.patch.object(dw_registro, "_pr_registration",
-                              return_value={"pr_head": HEAD, "pr_branch": "dev/q",
-                                            "pr_repo": "o/r"}),
-            mock.patch.object(dw_registro, "_traer_revision", return_value=None),
-            mock.patch.object(dw_registro, "git", side_effect=c.git_falso),
-            mock.patch.object(pr_watch, "_gh", side_effect=lambda repo, *a: "owner/app\n"
-                              if a[:2] == ("repo", "view") else json.dumps([[]])),
-            mock.patch.object(dw_registro, "_ancestor", return_value=True),
-            mock.patch("gate.queue.encolar",
-                         side_effect=AssertionError("el congelado no corre el gate")),
-        ]
-        if self.mas_alla:
-            self._parches.append(mock.patch.object(
-                dw_registro, "_rojo_sin_fix",
-                side_effect=ValueError("paso-el-congela")))
-        for p in self._parches:
-            p.start()
-        return self
-
-    def __exit__(self, *args):
-        for p in reversed(self._parches):
-            p.stop()
-        return False
 
 
 if __name__ == "__main__":

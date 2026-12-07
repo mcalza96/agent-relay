@@ -50,7 +50,6 @@ class FronteraCeroNucleoTest(unittest.TestCase):
             with mock.patch.object(dev_worktree._cierre, "close", return_value={"id": "X"}) as close, \
                  mock.patch.object(dev_worktree._cierre, "descartar", return_value={"id": "X"}) as descartar, \
                  mock.patch.object(dev_worktree._aprobaciones, "aprobar", return_value={}) as aprobar, \
-                 mock.patch.object(dev_worktree._registro, "register_pr", return_value={}) as registrar, \
                  mock.patch.object(dev_worktree._aprobaciones, "_mergear_encolado", return_value={}) as mergear, \
                  mock.patch.object(proyectos, "suelto"):
                 self.assertEqual(dev_worktree.main(["cerrar", "/buzon", "--pedido", "X",
@@ -59,10 +58,8 @@ class FronteraCeroNucleoTest(unittest.TestCase):
                                                     "--motivo", "ya no"]), 0)
                 self.assertEqual(dev_worktree.main(["aprobar", "/buzon", "--pr", "1",
                                                     "--sha", SHA]), 0)
-                self.assertEqual(dev_worktree.main(["registrar-pr", "/buzon", "--pedido", "X",
-                                                    "--pr", "1", "--sha", SHA]), 0)
                 self.assertEqual(dev_worktree.main(["mergear", "/buzon", "--pedido", "X"]), 0)
-            for llamada in (close, descartar, aprobar, registrar, mergear):
+            for llamada in (close, descartar, aprobar, mergear):
                 self.assertTrue(llamada.called)
             self.assertEqual(close.call_args.args[3], "")
             self.assertEqual(descartar.call_args.args[3], "")

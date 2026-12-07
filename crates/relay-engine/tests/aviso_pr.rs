@@ -267,3 +267,92 @@ fn el_aviso_de_una_linea_nombra_cada_pedido_vivo() {
         "{texto}"
     );
 }
+
+fn aviso(root: &Path, p: &Path, base: &str, id: &str, pr: u64, head: &str) -> Option<String> {
+    let entry = json!({"id": id, "project": p.to_str().unwrap(), "base": base, "pm": "PM-x"});
+    llamar(
+        root,
+        &entry,
+        &json!({"pr": pr, "pr_head": head, "pr_repo": "o/r"}),
+    )
+}
+
+/// Port of `test_un_mensaje_por_hecho::test_01`: a new head of the same PR
+/// leaves one live notice; the old one says the system replaced it.
+#[test]
+fn a_new_head_replaces_the_previous_notice() {
+    let d = repo();
+    let p = d.path();
+    let base = commit(p, "a.txt", "uno\n");
+    let viejo = commit(p, "b.txt", "dos\n");
+    let nuevo = commit(p, "c.txt", "tres\n");
+    let inbox = tempfile::tempdir().unwrap();
+    let root = inbox.path();
+    assert!(aviso(root, p, &base, "T-9--PM-x--1", 9, &viejo).is_some());
+    assert!(aviso(root, p, &base, "T-9--PM-x--1", 9, &nuevo).is_some());
+    let texto = buzones(root);
+    assert_eq!(texto.matches("[encargo] PR #9").count(), 2, "{texto}");
+    let reemplazadas: Vec<&str> = texto
+        .lines()
+        .filter(|l| l.contains("reemplazado por"))
+        .collect();
+    assert_eq!(reemplazadas.len(), 1, "{texto}");
+    assert!(reemplazadas[0].contains(&viejo[..12]), "{texto}");
+}
+
+/// Port of `test_un_mensaje_por_hecho::test_03`: notices of distinct PRs
+/// do not replace each other.
+#[test]
+fn notices_of_distinct_prs_do_not_replace_each_other() {
+    let d = repo();
+    let p = d.path();
+    let base = commit(p, "a.txt", "uno\n");
+    let a = commit(p, "b.txt", "dos\n");
+    let b = commit(p, "c.txt", "tres\n");
+    let inbox = tempfile::tempdir().unwrap();
+    let root = inbox.path();
+    assert!(aviso(root, p, &base, "T-1--PM-x--1", 7, &a).is_some());
+    assert!(aviso(root, p, &base, "T-2--PM-x--1", 8, &b).is_some());
+    let texto = buzones(root);
+    assert!(texto.contains("[encargo] PR #7"), "{texto}");
+    assert!(texto.contains("[encargo] PR #8"), "{texto}");
+    assert!(!texto.contains("reemplazado por"), "{texto}");
+}
+
+/// Port of `test_tecnica_buzon_propio::test_con_ui_encargo_a_po_y_tecnica`:
+/// with UI (no `ui = false`, fail closed) and `merge_autoriza = [po, tecnica]`
+/// each signing role gets its own `[encargo]` in its own mailbox.
+#[test]
+fn with_ui_the_po_and_tecnica_mailboxes_each_get_the_encargo() {
+    let d = repo();
+    let p = d.path();
+    std::fs::create_dir_all(p.join(".agent-relay")).unwrap();
+    std::fs::write(
+        p.join(".agent-relay/proyecto.toml"),
+        "merge_autoriza = [\"po\", \"tecnica\"]\n",
+    )
+    .unwrap();
+    let base = commit(p, "a.txt", "uno\n");
+    let head = commit(p, "b.txt", "dos\n");
+    let gestion = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(gestion.path().join(".agent-relay")).unwrap();
+    std::fs::write(
+        gestion.path().join(".agent-relay/proyecto.toml"),
+        "[roles.po]\nbuzon = \"A\"\n[roles.tecnica]\nbuzon = \"B\"\n",
+    )
+    .unwrap();
+    let root = gestion.path().join("inbox");
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    let rec = json!({"id": "T-7--PM-x--1", "pr": 7, "pr_head": head,
+                     "project": p.to_str().unwrap(), "status": "delivered"});
+    std::fs::write(root.join(".lanzar/T-7--PM-x--1.delivery"), rec.to_string()).unwrap();
+    assert!(aviso(&root, p, &base, "T-7--PM-x--1", 7, &head).is_some());
+    for buzon in ["A", "B"] {
+        let texto = std::fs::read_to_string(root.join(format!("{buzon}.md"))).unwrap_or_default();
+        assert_eq!(
+            texto.matches("[encargo] PR #7").count(),
+            1,
+            "{buzon}: {texto}"
+        );
+    }
+}

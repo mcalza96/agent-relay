@@ -10,7 +10,6 @@ from unittest.mock import patch
 from worktree import approvals as dw_aprobaciones
 from worktree import close as dw_cierre
 from worktree import delivery as dw_entrega
-from worktree import register as dw_registro
 import cli.dev_worktree as dw
 
 CANDADO_GLOBAL = True
@@ -40,32 +39,6 @@ class SalidaCortaTest(unittest.TestCase):
             self.assertEqual(dw.main(argv), 0)
         return salida.getvalue()
 
-    def test_registrar_pr_doble_de_50kb_imprime_2kb(self):
-        grande = _recibo(pr=7, pr_head=HEAD, preview={"pid": 1, "puerto": 3100,
-                                                     "sha": HEAD, "cwd": "/tmp/wt"})
-        self.assertGreater(len(json.dumps(grande).encode("utf-8")), 50000)
-        with patch.object(dw_registro, "register_pr", return_value=grande):
-            linea = self._cli(["registrar-pr", INBOX, "--pedido", PEDIDO,
-                               "--pr", "7", "--sha", HEAD])
-        self.assertLessEqual(len(linea.encode("utf-8")), 2048)
-        corto = json.loads(linea)
-        self.assertEqual(corto["id"], PEDIDO)
-        self.assertEqual(corto["status"], "delivered")
-        self.assertEqual(corto["estado"], "delivered")
-        self.assertEqual(corto["pr"], 7)
-        self.assertEqual(corto["head"], HEAD)
-        self.assertEqual(corto["pr_head"], HEAD)
-        self.assertEqual(corto["commit"], SHA)
-        self.assertTrue(corto["recibo"].endswith(f".lanzar/{PEDIDO}.delivery"))
-        self.assertNotIn("gate_log", corto)
-
-    def test_completo_imprime_el_objeto_entero(self):
-        grande = _recibo(pr=7, pr_head=HEAD)
-        with patch.object(dw_registro, "register_pr", return_value=grande):
-            linea = self._cli(["registrar-pr", INBOX, "--completo", "--pedido", PEDIDO,
-                               "--pr", "7", "--sha", HEAD])
-        self.assertEqual(json.loads(linea), grande)
-
     def test_cada_consumidor_parsea_la_salida_corta(self):
         casos = [
             # (consumidor, subcomando, backend, resultado, campos que lee)
@@ -76,9 +49,6 @@ class SalidaCortaTest(unittest.TestCase):
              (dw_entrega, "deliver"),
              {"id": PEDIDO, "status": "gate-encolado", "gate_pedido": "g-1", "sha": SHA},
              ["id", "status", "gate_pedido", "sha", "recibo"]),
-            ("PM registrar-pr", ["registrar-pr", INBOX, "--pedido", PEDIDO, "--pr", "7", "--sha", HEAD],
-             (dw_registro, "register_pr"), _recibo(pr=7, pr_head=HEAD),
-             ["id", "status", "pr", "head", "commit", "recibo"]),
             ("PO mergear", ["mergear", INBOX, "--pedido", PEDIDO],
              (dw_aprobaciones, "_mergear_encolado"),
              _recibo(entregado=False, pr=7, pr_head=HEAD, integrado="d" * 40,

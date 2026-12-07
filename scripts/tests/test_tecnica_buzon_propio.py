@@ -32,12 +32,10 @@ sys.path.insert(0, SCRIPTS)
 
 import messaging.to_owner as al_dueno  # noqa: E402
 import core.config as gestion  # noqa: E402
-import messaging.mailbox as inbox  # noqa: E402
 import observe.measure as medir  # noqa: E402
 import wakeup.sessions as pm_sessions  # noqa: E402
 import core.roles as roles  # noqa: E402
-import messaging.routing as ruteo  # noqa: E402
-from worktree import approvals as aprobaciones; from worktree import register as registro  # noqa: E402
+from worktree import approvals as aprobaciones  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 from integracion import integracion  # noqa: E402 -- RUST-61: politica/ui deciden en el binario real
 from worktree_fixture import lento  # noqa: E402 -- RUST-61: politica/ui deciden en el binario real
@@ -102,49 +100,6 @@ class BuzonGestionadoTest(Temporal):
 
 @integracion  # RUST-61: register_pr/politica deciden en el binario real
 @lento("politica y ui de la PR en el binario relay")
-class RegistrarPrTest(Temporal):
-    def setUp(self):
-        super().setUp()
-        self.config_gestion(DOS_BUZONES)
-        self.config_project("ui = false\n")
-        (self.root / ".lanzar").mkdir(parents=True, exist_ok=True)
-        (self.root / ".lanzar" / "PID.delivery").write_text(json.dumps({
-            "id": "PID", "ticket": "PID", "project": str(self.project),
-            "gestion": str(self.gestion), "pr": 7, "pr_head": HEAD,
-            "status": "delivered",
-        }), encoding="utf-8")
-        self.entrada = {"id": "PID", "project": str(self.project)}
-        self.datos = {"pr": 7, "pr_repo": "owner/app", "pr_head": HEAD,
-                      "commit": HEAD}
-        for objetivo, valor in (("gestion.raiz_gestion", str(self.gestion)),
-                                ("pr_watch._already_delivered", False),
-                                ("barrido.linea_aviso_pr", "PR 7 lista")):
-            p = patch(objetivo, return_value=valor)
-            p.start()
-            self.addCleanup(p.stop)
-
-    def avisar(self):
-        return registro._avisar_pr_al_po(str(self.root), self.entrada, self.datos)
-
-    def test_sin_ui_encargo_solo_a_la_firma_tecnica(self):
-        # Candado 4: una fila en B, cero en A; el PO solo ve estado consultable.
-        self.avisar()
-        tecnica = inbox.messages(str(self.root), "B")
-        po = inbox.messages(str(self.root), "A")
-        self.assertEqual(len(tecnica), 1)
-        self.assertIn("[encargo]", tecnica[0].text)
-        self.assertIn("{clase:firma}", tecnica[0].text)
-        self.assertEqual(po, [])
-        self.assertEqual(ruteo.modo_de("estado"), "consultable")
-        self.assertTrue((self.gestion / ".sesiones" / "estado-avisos.jsonl").is_file())
-
-    def test_con_ui_encargo_a_po_y_tecnica(self):
-        self.config_project()  # sin `ui = false`: se asume UI (fail closed)
-        self.avisar()
-        self.assertEqual(len(inbox.messages(str(self.root), "A")), 1)
-        self.assertEqual(len(inbox.messages(str(self.root), "B")), 1)
-
-
 @integracion  # RUST-61: exigir/politica deciden en el binario real
 @lento("politica y ui de la PR en el binario relay")
 class FirmasTest(Temporal):

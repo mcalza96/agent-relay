@@ -26,7 +26,7 @@ import subprocess
 import sys
 from gate.runner import _candados_borrados, _carga_1m, _clasificar_total, _registrar_gate, _registrar_total, _traer_revision, MAIN, SOLO_TESTS, gate, gate_heredando
 from worktree.approvals import exigir as _exigir_aprobacion, _registrar_candados_ok, MSJ_SIN_ROJO_CON_PEDIDO, ui_de_pr as _ui_de_pr
-from worktree.lines import _borrar_rama_remota, line_requests, _line_path, revertir_integra, close_line, discard_line
+from worktree.lines import _borrar_rama_remota, revertir_integra, close_line
 from worktree.state import LANZAR_DIR, SOLO_LECTURA, CheckoutConCambios, _ancestor, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _retirar_worktree, _traer_main, close_command, git, lane, marker_coincide, metadata, receipt
 from worktree import state as _nucleo
 from core import receipt_contract as _contrato
@@ -704,14 +704,3 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str, detener: bo
     return _sin_vivos(root, entry, _transicionar(root, request_id, "descartado", _esperado=data,
                       motivo=motivo.strip(),
                       fecha=datetime.now().astimezone().isoformat(timespec="seconds")))
-
-def descartar_linea(root: str, name: str, motivo: str, db_path: str) -> dict:
-    """Descarta una línea y devuelve a reported las entregas que se reintegrarán."""
-    path = _line_path(root, name)
-    if not path.is_file():
-        raise ValueError(f"la línea {name} no existe")
-    deliveries = line_requests(root, name)
-    for entry in deliveries:
-        if entry.get("linea_integrada"):
-            _idle(root, _entry(root, entry["id"]))
-    return discard_line(root, name, motivo)

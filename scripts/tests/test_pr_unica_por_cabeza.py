@@ -18,6 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import worktree.pr_watch as pr_watch  # noqa: E402
+from worktree import open_pr as abrir_pr  # noqa: E402
+from worktree import state as nucleo  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 CANDADO_GLOBAL = True  # test_un_solo_lugar_cierra_por_reemplazo recorre scripts/

@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import messaging.mailbox as inbox  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
-from worktree import open_pr as abrir_pr; from worktree import state as nucleo; from worktree import register as registro  # noqa: E402
+from worktree import open_pr as abrir_pr; from worktree import state as nucleo  # noqa: E402
 from worktree_fixture import reloj_simulado  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
@@ -58,8 +58,7 @@ class Base(unittest.TestCase):
                 "gestion": str(self.gestion), "session": "ses_" + pid,
             }
         self.pulls = []
-        self.creadas, self.cerradas, self.registros = [], [], []
-        self.falla_registro = False
+        self.creadas, self.cerradas = [], []
         self.falla_close = False
         self.proxima_pr = PR_VIEJA
         self.rama_creada = self.entries[R1]["branch"]
@@ -69,7 +68,6 @@ class Base(unittest.TestCase):
         patch.object(abrir_pr, "git", side_effect=self._git).start()
         patch.object(pr_watch, "_gh", side_effect=self._gh).start()
         patch.object(pr_watch, "pull_identity", side_effect=self._pull_identity).start()
-        patch.object(registro, "register_pr", side_effect=self._registrar).start()
 
     def _launch_records(self, root):
         return [dict(e) for e in self.entries.values()]
@@ -118,18 +116,6 @@ class Base(unittest.TestCase):
         head = pr["head"]
         return {"pr": number, "pr_repo": "owner/app", "pr_branch": head["ref"],
                 "pr_head": head["sha"], "pr_title": pr["title"]}
-
-    def _registrar(self, root, pid, numero, sha, *, via_linea=False):
-        if self.falla_registro:
-            raise ValueError("candado rojo-sin-fix")
-        self.registros.append((pid, numero, sha, via_linea))
-        ruta = nucleo.receipt(root, pid)
-        datos = json.loads(ruta.read_text())
-        datos.update(pr=numero, pr_head=sha,
-                     pr_branch=datos.get("pr_abierta_rama") or datos.get("branch"),
-                     pr_repo="owner/app")
-        inbox.write_request(str(ruta), datos)
-        return datos
 
     def _recibo(self, pid, *, ticket=None, **campos):
         e = self.entries[pid]

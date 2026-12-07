@@ -11,6 +11,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from gate import merge_row as fila_merge  # noqa: E402
+from gate import red as rojo  # noqa: E402
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 X = "f" * 40          # head viejo, registrado en el recibo
 Y = "d" * 40          # head local tras la reubicación (HEAD del doble de git)

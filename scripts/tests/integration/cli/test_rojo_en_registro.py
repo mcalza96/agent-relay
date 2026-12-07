@@ -21,6 +21,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import cli.dev_worktree as dw  # noqa: E402
+from gate import runner as dw_gate  # noqa: E402
+from worktree import close as dw_cierre  # noqa: E402
+from worktree import state as dw_nucleo  # noqa: E402
+
 
 BASE = "a" * 40
 HEAD = "b" * 40
