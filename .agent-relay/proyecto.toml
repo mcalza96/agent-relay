@@ -29,6 +29,13 @@ gate_entrega = [
   "python3 adapters/gate/python_unittest.py afectados --junit reports/junit.xml",
   'crates=$(git diff --name-only --no-renames "$GATE_BASE" "$GATE_HEAD" -- crates/ | cut -d/ -f2 | sort -u | while read c; do if [ -d "crates/$c" ]; then echo "$c"; fi; done) && if [ -z "$crates" ]; then exit 0; elif printf "%s\n" "$crates" | grep -qx "relay-core"; then cargo nextest run --workspace --profile ci && cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --check && cargo deny check; else pkgs=$(printf " -p %s" $crates) && cargo nextest run --profile ci $pkgs && cargo clippy --all-targets $pkgs -- -D warnings && cargo fmt --check && cargo deny check; fi',
 ]
+# FRONTERA-Y-FRENO-CHECKS (dueño 2026-12-07: «ok a frontera y freno como checks»):
+# registrar-pr corre estas reglas sobre un árbol limpio del head, como el gate
+# corre sus fases; un rojo no registra y su salida es el motivo.
+checks_registro = [
+  'PYTHONPATH=scripts python3 -m worktree.pr_boundary "$GATE_BASE" "$GATE_HEAD" "$RELAY_CANDADOS_OK"',
+  'PYTHONPATH=scripts python3 -m board.status sin-retroceso . "$GATE_HEAD" "$RELAY_INBOX" --main "$GATE_BASE" --estado-ok "$RELAY_ESTADO_OK"',
+]
 gate_reglas = "python3 adapters/gate/python_unittest.py reglas --junit reports/junit.xml --workers auto"
 # GATE-SIEMPRE: candados que recorren el árbol real y no entran por importación,
 # más todo test que haya rechazado una entrega sin ser del ticket (regla T5).
@@ -110,25 +117,11 @@ acciones = ["asignar"]
 harness = "opencode"
 modelo = "gpt-6-luna"
 
-# REVISOR-UNA-VUELTA: los modelos los eligió el dueño; cambiarlos aquí cambia el
-# lanzamiento sin tocar código. El revisor nunca tiene acciones en ACCIONES.
-[roles.revisor_po]      # revisa la PR antes de la firma técnica
-harness = "claude"
-modelo = "claude-sonnet-5-5"
-
-[roles.revisor_pm]      # revisa la entrega del dev antes del veredicto del PM
-harness = "opencode"
-modelo = "opencode-go/muse-spark-1.3-contributor"
-
 # CAZA-BUGS-MUSE: sesión efímera de solo lectura que caza bugs del flujo.
 # Ningún nombre de harness o modelo vive en el código: se resuelve aquí.
 [roles.patrulla]
 harness = "opencode"
 modelo = "opencode-go/muse-spark-1.3-contributor"
-
-[revisor]
-activo = true
-fraccion = 0.5          # A/B: la otra mitad sigue como hoy; 1.0 = todas
 
 [roles.dueno]
 acciones = ["sin-rojo", "candados-ok"]

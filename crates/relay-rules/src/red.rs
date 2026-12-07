@@ -104,7 +104,8 @@ pub fn es_test(ruta: &str, globs_csv: &str) -> bool {
 }
 
 /// Case-sensitive `fnmatch`: `*`, `?` and `[...]` (with `[!...]`).
-fn fnmatch(patron: &str, texto: &str) -> bool {
+#[must_use]
+pub fn fnmatch(patron: &str, texto: &str) -> bool {
     let p: Vec<char> = patron.chars().collect();
     let t: Vec<char> = texto.chars().collect();
     let mut pi = 0usize;

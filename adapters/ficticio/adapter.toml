@@ -1,0 +1,4 @@
+# Identity data of the ficticio adapter, read by the native signer (RUST-66 B).
+# The core names no harness: it asks each adapter for these.
+variables_sesion = ["FICTICIO_SESSION_ID"]
+ejecutables = []

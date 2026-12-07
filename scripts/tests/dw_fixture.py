@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from worktree import close as dw_cierre; from worktree import delivery as dw_entrega; from gate import runner as dw_gate; from worktree import lines as dw_lineas; from worktree import state as dw_nucleo; from worktree import register as dw_registro
 import core.rust_puente as puente  # noqa: E402  (after the path setup)
+import binario_relay  # noqa: E402
 import _junit_falso  # JUnit mínimo de los gates falsos (JUNIT-OBLIGATORIO)
 import gate.queue as gate_cola  # noqa: E402
 import cli.dev_worktree as dw
@@ -33,6 +34,24 @@ from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 # gestión) se arma una vez; cada test arranca de una copia de esa plantilla en el
 # MISMO path absoluto, así que no hay que reescribir .scrum.toml, el gate ni el
 # insteadOf del remote. La copia se renueva en setUp: ningún test ve mutaciones del anterior.
+# `gh` double for the Rust binary: answers what `registrar-pr` asks.
+_GH_FALSO = '''import json, sys
+estado = json.load(open({estado!r}))
+args = sys.argv[1:]
+if args[:2] == ["api", "--paginate"]:
+    print(json.dumps([[]])); sys.exit(0)
+if args and args[0] == "api":
+    ruta = args[-1]
+    if ruta.endswith("/statuses"):
+        print(json.dumps(estado["statuses"])); sys.exit(0)
+    if "deployments" in ruta:
+        print(json.dumps(estado["deployments"])); sys.exit(0)
+    clave = "api " + ruta
+    if clave in estado:
+        print(json.dumps(estado[clave])); sys.exit(0)
+print("gh falso: sin respuesta para " + " ".join(args), file=sys.stderr); sys.exit(1)
+'''
+
 _FIXTURE_TEMPS = []
 _BASE = None
 _PLANTILLA = None
@@ -332,22 +351,44 @@ class DevWorktreeFixture:
         return resultado
 
     def register_pr(self, entry, sha, pr=1, branch=None, linea=False, sin_rojo=None):
+        """`relay dev_worktree registrar-pr` (Rust) with the `gh` double on PATH."""
         self.pr_number, self.pr_sha, self.pr_branch = pr, sha, branch or entry['branch']
         self.approve_head(pr, sha)
-        resultado = dw_registro.register_pr(str(self.root), entry['id'], pr, sha,
-                                            via_linea=linea, sin_rojo=sin_rojo)
-        # GATE-COLA: el gate corre en la cola visible; el fixture drena como
-        # el worker para que el flujo (preview, mergear, cierre) siga viendo
-        # el recibo completo, igual que con el gate inline.
-        if isinstance(resultado, dict) and resultado.get("status") == "gate-encolado":
-            gestion = str(self.root.parent)
-            gate_cola.avanzar(gestion)
-            pedido = next((p for p in gate_cola._leer(gestion)
-                           if p.get("id") == resultado["gate_pedido"]), None)
-            if (pedido or {}).get("estado") != "ok":
-                raise ValueError((pedido or {}).get("detalle") or "gate en rojo")
-            resultado = json.loads(dw_nucleo.receipt(str(self.root), entry['id']).read_text())
-        return resultado
+        bin_dir = self.base / 'bin'; bin_dir.mkdir(exist_ok=True)
+        estado = self.base / 'gh-estado.json'
+        conocidos = {}
+        for n in range(1, pr + 1):  # el registro también consulta PRs previos del recibo
+            try:
+                conocidos[f'api repos/owner/app/pulls/{n}'] = json.loads(
+                    pr_watch._gh('owner/app', 'api', f'repos/owner/app/pulls/{n}'))
+            except (AssertionError, ValueError, KeyError):
+                pass
+        estado.write_text(json.dumps({
+            **conocidos,
+            'deployments': getattr(self, 'deployments', []),
+            'statuses': getattr(self, 'statuses', [])}))
+        gh = bin_dir / 'gh'
+        gh.write_text(f'#!{sys.executable}\n' + _GH_FALSO.format(estado=str(estado)))
+        gh.chmod(0o755)
+        via = ['--linea', entry['linea']] if linea else ['--pedido', entry['id']]
+        extra = ['--sin-rojo', sin_rojo] if sin_rojo else []
+        env = {k: v for k, v in os.environ.items() if k != 'AGENT_RELAY_BUZON'}
+        env['PATH'] = f'{bin_dir}:{env["PATH"]}'
+        r = subprocess.run([str(binario_relay.verificar_binario()), 'dev_worktree', 'registrar-pr',
+                            str(self.root), *via, '--pr', str(pr), '--sha', sha, *extra, '--completo'],
+                           capture_output=True, text=True, env=env, cwd=str(self.project))
+        if r.returncode != 0:
+            linea_error = next((l for l in r.stderr.splitlines() if l.startswith('error: ')), r.stderr)
+            raise ValueError(linea_error.removeprefix('error: '))
+        if not r.stdout.strip():
+            raise AssertionError(f"registrar-pr sin salida: rc={r.returncode} stderr={r.stderr[-800:]}")
+        try:
+            data = json.loads(r.stdout)
+            if linea and isinstance(data, list):  # el CLI de línea devuelve un recibo por pedido
+                data = next(d for d in data if d.get('id') == entry['id'])
+            return data
+        except json.JSONDecodeError:
+            raise AssertionError(f"registrar-pr salida no JSON: {r.stdout[:600]!r} stderr={r.stderr[-400:]!r}")
 
     def approve_head(self, pr, sha):
         path = self.root.parent / '.sesiones' / 'aprobaciones.jsonl'

@@ -1,4 +1,4 @@
-//! `relay pulso foto|revisor-ab|salud|estado` (RUST-81): derivation over drained inputs.
+//! `relay pulso foto|salud|estado` (RUST-81): derivation over drained inputs.
 //!
 //! Gathering (log cursors, mailbox, receipts, gate queue, ports, git) stays
 //! in the `pulse.py` bridge; every decision over the drained events lives in
@@ -10,18 +10,16 @@
 //! With `"puente": true` (the Python bridge via `rust_puente.llamar`) it
 //! prints one JSON object, so the bridge never parses rendered text.
 //!
-//! Ops: `foto` (full photo), `revisor-ab` (reviewer A/B), `salud` (health
+//! Ops: `foto` (full photo), `salud` (health
 //! line), `estado` (role-status lines), `tope` (next-interval factor).
 #![forbid(unsafe_code)]
 
-use crate::pulso_vistas::{estado, revisor_ab, salud, tope};
+use crate::pulso_vistas::{estado, salud, tope};
 use relay_observe::pulso::{foto::foto, roles::sesiones};
 use serde_json::{json, Value};
 
 fn uso() -> i32 {
-    eprintln!(
-        "uso: relay pulso <foto|revisor-ab|salud|estado|tope> --payload-json '{{\"op\":OP, ...}}'"
-    );
+    eprintln!("uso: relay pulso <foto|salud|estado|tope> --payload-json '{{\"op\":OP, ...}}'");
     2
 }
 
@@ -33,16 +31,13 @@ pub(crate) fn tomar(args: &[String], flag: &str) -> Option<String> {
 }
 
 /// One photo plus the views the panel slices from the same payload (one
-/// bridge crossing per refresh): `tope` always; `salud` and `revisor_ab`
-/// when the bridge drained their inputs (`salud_in` / `revisor_in`).
+/// bridge crossing per refresh): `tope` always; `salud` when the bridge
+/// drained its input (`salud_in`).
 fn foto_con_vistas(payload: &Value) -> Value {
     let mut f = foto(payload);
     f["tope"] = json!({"factor": tope(&f)});
     if let Some(entrada) = payload.get("salud_in") {
         f["salud"] = json!({"texto": salud(entrada)});
-    }
-    if let Some(entrada) = payload.get("revisor_in") {
-        f["revisor_ab"] = revisor_ab(entrada);
     }
     f
 }
@@ -56,7 +51,6 @@ pub fn ejecutar_op(payload: &Value) -> Result<Value, String> {
         .ok_or_else(|| "pulso: missing \"op\"".to_string())?;
     match op {
         "foto" => Ok(foto_con_vistas(payload)),
-        "revisor-ab" => Ok(revisor_ab(payload)),
         "salud" => Ok(json!({"texto": salud(payload)})),
         "estado" => Ok(json!({"texto": estado(payload)})),
         "tope" => {
@@ -71,11 +65,8 @@ pub fn ejecutar_op(payload: &Value) -> Result<Value, String> {
 /// Runs the subcommand; returns the process exit code.
 pub fn run(args: &[String]) -> i32 {
     let sub = args.first().map(String::as_str).unwrap_or("");
-    if !matches!(
-        sub,
-        "foto" | "revisor-ab" | "salud" | "estado" | "tope" | "sesiones"
-    ) {
-        eprintln!("uso: relay pulso <foto|revisor-ab|salud|estado|tope|sesiones> --payload-json '{{...}}'");
+    if !matches!(sub, "foto" | "salud" | "estado" | "tope" | "sesiones") {
+        eprintln!("uso: relay pulso <foto|salud|estado|tope|sesiones> --payload-json '{{...}}'");
         return 2;
     }
     let Some(crudo) = tomar(args, "--payload-json") else {
@@ -149,21 +140,19 @@ mod tests {
     }
 
     #[test]
-    fn foto_trae_tope_salud_y_revisor_en_un_cruce() {
+    fn foto_trae_tope_y_salud_en_un_cruce() {
         let sin = ejecutar_op(&json!({"op": "foto"})).expect("foto");
         assert_eq!(sin["tope"]["factor"], json!(1));
-        assert!(sin.get("salud").is_none() && sin.get("revisor_ab").is_none());
+        assert!(sin.get("salud").is_none());
         let con = ejecutar_op(&json!({
             "op": "foto",
             "salud_in": {"gates_corriendo": 1, "gates_espera": 2, "vivos": 3, "cupo": 4, "lanzables": 0},
-            "revisor_in": {"entradas": [], "recibos": {}, "grupos": {}, "tokens_buzon": {}, "rojos": []},
         }))
         .expect("foto");
         assert!(con["salud"]["texto"]
             .as_str()
             .unwrap()
             .contains("1 corriendo 2 en espera"));
-        assert!(con["revisor_ab"].is_object());
     }
 
     #[test]

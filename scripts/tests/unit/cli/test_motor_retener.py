@@ -2,8 +2,8 @@
 
 Todo con dobles: recibos en un temporal, sin git, gate ni procesos reales.
 Candados: la decisión vive en `integrable.exigir` (una sola llamada en
-`integrate`), el campo lo escriben solo `retener`/`soltar` vía `transicionar`,
-y `soltar` no despierta a nadie: el motor de Rust lo retoma en su pasada.
+`integrate`), el campo lo escriben solo `relay dev_worktree retener|soltar` (Rust,
+RUST-66 A2; sus tests viven en crates/relay-cli/tests/dev_worktree_cli.rs).
 """
 import contextlib
 import inspect
@@ -15,8 +15,7 @@ from unittest.mock import patch
 
 AQUI = Path(__file__).resolve().parents[2]
 
-from worktree import lines as lineas; from worktree import state as nucleo; from messaging import store as tienda  # noqa: E402
-import cli.dev_worktree as dev_worktree  # noqa: E402
+from worktree import lines as lineas; from worktree import state as nucleo  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 
 PID = "T-RET--PM-test--001"
@@ -73,42 +72,14 @@ class MotorRetenerTest(unittest.TestCase):
         self.assertEqual(self.leer()["retenido"], "esperando al dueño")
         self.assertNotIn("linea_integrada", self.leer())
 
-    def test_soltar_deja_integrar(self):
-        from worktree import integrable as integrable  # módulo nuevo: se importa aquí para que la base falle aquí
-        self.recibo(retenido="esperando al dueño")
-        integrable.soltar(self.root, PID)
-        self.assertNotIn("retenido", self.leer())
-        self.suelto.assert_not_called()
+    def test_sin_retenido_integra(self):
+        """`soltar` (Rust) quita el campo; sin él la integración avanza."""
+        self.recibo()
         with self.integrar_doble():
             integrado = lineas.integrate(self.root, PID, "")
         self.assertEqual(integrado["linea_integrada"], "b" * 40)
         self.assertEqual(self.leer()["linea_integrada"], "b" * 40)
         self.assertNotIn("retenido", self.leer())
-
-    def test_retener_pasa_por_proyectar(self):
-        from worktree import integrable as integrable  # módulo nuevo: se importa aquí para que la base falle aquí
-        with self.assertRaisesRegex(ValueError, "falta una entrega con commit"):
-            integrable.retener(self.root, PID, "motivo")
-        self.recibo(status="closed")
-        with self.assertRaisesRegex(ValueError, "el recibo está en «closed»"):
-            integrable.retener(self.root, PID, "motivo")
-        self.recibo()
-        with patch.object(integrable, "proyectar_recibo", side_effect=tienda.proyectar_recibo) as escribir:
-            integrable.retener(self.root, PID, "motivo")
-        escribir.assert_called_once_with(self.root, PID, None, retenido="motivo")
-        self.assertEqual(self.leer()["retenido"], "motivo")
-        self.assertEqual(self.leer()["status"], "delivered")
-
-    def test_cli_retener_y_soltar(self):
-        from worktree import integrable as integrable  # módulo nuevo: se importa aquí para que la base falle aquí
-        self.recibo()
-        self.assertEqual(dev_worktree.main(
-            ["retener", self.root, "--pedido", PID, "--motivo", "esperando al dueño"]), 0)
-        self.assertEqual(self.leer()["retenido"], "esperando al dueño")
-        self.assertEqual(self.leer()["status"], "delivered")
-        self.assertEqual(dev_worktree.main(["soltar", self.root, "--pedido", PID]), 0)
-        self.assertNotIn("retenido", self.leer())
-        self.assertEqual(self.leer()["status"], "delivered")
 
     def test_integrate_llama_a_exigir_una_vez(self):
         codigo = inspect.getsource(lineas.integrate)
@@ -116,13 +87,6 @@ class MotorRetenerTest(unittest.TestCase):
         self.assertLess(codigo.index("solo una entrega pendiente"),
                         codigo.index("integrable.exigir("))
 
-    def test_soltar_no_despierta_ningun_consumidor(self):
-        """RUST-65: el motor vive en el tick de Rust; `soltar` solo quita el motivo."""
-        from worktree import integrable as integrable
-        self.recibo(retenido="motivo")
-        integrable.soltar(self.root, PID)
-        self.assertNotIn("retenido", self.leer())
-        self.suelto.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()

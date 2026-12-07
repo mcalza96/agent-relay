@@ -981,6 +981,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("head")
     s.add_argument("root", help="raíz de gestión del pedido (inbox)")
     s.add_argument("--main", default=refmain.REMOTO)
+    s.add_argument("--estado-ok", default="")
     args = parser.parse_args(argv)
     if args.cmd == "revisar":
         flags = revisar(args.raiz)
@@ -998,7 +999,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "sin-retroceso":
         resultado = sin_retroceso(args.project, args.head, args.root,
-                                  main_ref=args.main)
+                                  main_ref=args.main, estado_ok=args.estado_ok or None)
         print(resultado["nota"])
         for ticket in resultado["retrocedidos"]:
             print(f"RETROCESO {ticket}")

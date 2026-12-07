@@ -17,15 +17,15 @@ class DevWorktreeRegistroTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.T
                                    'sha': lambda: self.git('rev-parse', 'pm/repost')}})
         # ROJO-EN-REGISTRO: el candado verifica la autosincronización, no el
         # rojo (cubierto en test_rojo_en_registro.py): el doble lo deja pasar.
-        with patch.object(dw_registro, '_rojo_sin_fix', return_value=None):
-            self.assertEqual(self.register_pr(e, base, branch='pm/repost', linea=True)['pr_head'], base)
+        self.assertEqual(self.register_pr(e, base, branch='pm/repost', linea=True,
+                                          sin_rojo='rojo cubierto en test_rojo_en_registro.py')['pr_head'], base)
         (self.project / 'ajeno.txt').write_text('ajeno\n')
         self.git('add', 'ajeno.txt')
         self.git('commit', '-qm', 'main avanza')
         self.git('push', '-q', 'origin', 'main')
         head_viejo = self.git('rev-parse', 'pm/repost')
-        with patch.object(dw_registro, '_rojo_sin_fix', return_value=None):
-            vigente = self.register_pr(e, head_viejo, branch='pm/repost', linea=True)
+        vigente = self.register_pr(e, head_viejo, branch='pm/repost', linea=True,
+                                   sin_rojo='rojo cubierto en test_rojo_en_registro.py')
         self.assertEqual(vigente['pr_head'], head_viejo)
         self.assertEqual(self.git('rev-parse', 'pm/repost'), head_viejo)
         self.assertNotIn('Sincroniza pm/repost con main',

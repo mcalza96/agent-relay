@@ -10,7 +10,6 @@ import core.config as _gestion
 from worktree import close as _cierre
 from worktree import delivery as _entrega
 from worktree import approvals as _aprobaciones
-from worktree import integrable as _integrable
 from worktree import lines as _lineas
 from worktree import register as _registro
 # Puente para lectores en tiempo de ejecución que no se tocan en este corte:
@@ -29,8 +28,8 @@ def main(argv: list[str] | None = None) -> int:
     from core import main as refmain
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="action", required=True)
-    for action in ("entregar", "reubicar", "cerrar", "descartar", "registrar-pr", "registrar-preview", "integrar",
-                   "retener", "soltar"):
+    # RUST-66 A2: `retener`/`soltar` are served by `relay dev_worktree` (Rust).
+    for action in ("entregar", "reubicar", "cerrar", "descartar", "registrar-pr", "registrar-preview", "integrar"):
         parser = sub.add_parser(action)
         parser.add_argument("root", help="directorio inbox, no su carpeta padre")
         parser.add_argument("--completo", action="store_true",
@@ -75,9 +74,6 @@ def main(argv: list[str] | None = None) -> int:
             parser.add_argument("--motivo", required=True)
             parser.add_argument("--detener", action="store_true",
                                 help="interrumpe la sesión del dev por el puerto antes de descartar")
-        elif action == "retener":
-            parser.add_argument("--motivo", required=True,
-                                help="por qué no avanza todavía el pedido")
         elif action == "integrar":
             parser.add_argument("--candados-ok", metavar="MOTIVO", default=None,
                                 help='acepta que el commit entregado borre asserts; el motivo '
@@ -195,10 +191,6 @@ def main(argv: list[str] | None = None) -> int:
                 sin_rojo=args.sin_rojo, head=args.head, merge_auto=args.merge_auto)
         elif args.action == "descartar":
             result = _cierre.descartar(args.root, args.pedido, args.motivo, "", detener=args.detener)
-        elif args.action == "retener":
-            result = _integrable.retener(args.root, args.pedido, args.motivo)
-        elif args.action == "soltar":
-            result = _integrable.soltar(args.root, args.pedido)
         elif args.sin_merge:
             if not args.pedido or not args.reporte or args.integrado:
                 raise ValueError("--sin-merge exige --pedido y --reporte, y no lleva --integrado")

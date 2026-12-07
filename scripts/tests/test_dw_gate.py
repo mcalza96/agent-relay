@@ -7,6 +7,9 @@ from dw_fixture import (DevWorktreeFixture, DevWorktreeHelpers, HarnessEstadoFix
 from gate import runner as dw_gate  # noqa: F401 -- ancla de la selección incremental
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
+SIN_ROJO = 'rojo cubierto en test_rojo_en_registro.py; este candado no lo prueba'
+
+
 @salta_en_rapido
 class DevWorktreeGateTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.TestCase):
     @worktree_fixture.lento('git real: worktree de entrega, origin bare local y recibo en disco')
@@ -37,9 +40,8 @@ class DevWorktreeGateTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.TestC
         self._proyecto_descubrimiento()
         e, sha = self._entrega_solo_py()
         with patch.object(dw_gate, 'gate',
-                          side_effect=AssertionError('registro: suite completa')) as completa, \
-             patch.object(dw_registro, '_rojo_sin_fix', return_value=None):
-            vigente = self.register_pr(e, sha)
+                          side_effect=AssertionError('registro: suite completa')) as completa:
+            vigente = self.register_pr(e, sha, sin_rojo=SIN_ROJO)
         completa.assert_not_called()
         self.assertEqual(vigente['pr_head'], sha)
         # REGISTRO-SIN-SUITE: tampoco hay corrida incremental en el registro.
@@ -58,9 +60,8 @@ class DevWorktreeGateTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.TestC
         self.git('merge', '-q', '--no-edit', 'origin/main', repo=e['directory'])
         head = self.git('rev-parse', 'HEAD', repo=e['directory'])
         with patch.object(dw_gate, 'gate',
-                          side_effect=AssertionError('registro: suite completa')) as completa, \
-             patch.object(dw_registro, '_rojo_sin_fix', return_value=None):
-            vigente = self.register_pr(e, head)
+                          side_effect=AssertionError('registro: suite completa')) as completa:
+            vigente = self.register_pr(e, head, sin_rojo=SIN_ROJO)
         completa.assert_not_called()
         self.assertEqual(vigente['pr_head'], head)
         # REGISTRO-SIN-SUITE: tampoco hay corrida incremental en el registro.
@@ -78,11 +79,9 @@ class DevWorktreeGateTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.TestC
         # ROJO-EN-REGISTRO: estos registros son preparación para el candado de
         # solape (cubierto el rojo en test_rojo_en_registro.py): el doble lo
         # deja pasar y el gate corre de verdad.
-        with patch.object(dw_registro, '_rojo_sin_fix', return_value=None):
-            self.register_pr(ea, head_a, pr=1, branch='pm/alfa', linea=True)
-        with patch.object(dw_gate, 'gate', wraps=dw_gate.gate) as g, \
-                patch.object(dw_registro, '_rojo_sin_fix', return_value=None):
-            vigente = self.register_pr(eb, head_b, pr=2, branch='pm/beta', linea=True)
+        self.register_pr(ea, head_a, pr=1, branch='pm/alfa', linea=True, sin_rojo=SIN_ROJO)
+        with patch.object(dw_gate, 'gate', wraps=dw_gate.gate) as g:
+            vigente = self.register_pr(eb, head_b, pr=2, branch='pm/beta', linea=True, sin_rojo=SIN_ROJO)
         self.assertEqual(g.call_count, 0)  # REGISTRO-SIN-SUITE: el registro no corre gate
         self.assertEqual(vigente['pr_head'], head_b)
 

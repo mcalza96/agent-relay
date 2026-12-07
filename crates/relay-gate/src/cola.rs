@@ -331,7 +331,7 @@ pub fn orden_por_defecto(pedidos: &[Entrada]) -> Vec<String> {
     encolados.iter().map(|p| p.id.clone()).collect()
 }
 
-fn orden_tipo(tipo: &str) -> u8 {
+pub(crate) fn orden_tipo(tipo: &str) -> u8 {
     if tipo == "merge" {
         0
     } else {
@@ -339,7 +339,7 @@ fn orden_tipo(tipo: &str) -> u8 {
     }
 }
 
-fn orden_clase(clase: Option<&str>) -> u8 {
+pub(crate) fn orden_clase(clase: Option<&str>) -> u8 {
     if clase == Some("bug") {
         0
     } else {

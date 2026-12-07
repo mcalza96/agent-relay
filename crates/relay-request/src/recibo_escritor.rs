@@ -1,0 +1,189 @@
+//! The receipt writer front (RUST-66 paso 2, A2): port of
+//! `messaging.store.proyectar_recibo`. Under the launch-queue lock it reads
+//! the live receipt, checks the compare-and-swap photo and the allowed
+//! transition, merges the change and hands the result to the single
+//! projection writer (`relay_log::proyectar_recibo`).
+
+use relay_core::entorno::{Reloj, Sistema};
+use relay_core::ids::PedidoId;
+use serde_json::{Map, Value};
+use std::path::{Path, PathBuf};
+
+/// Receipts in these states are final: nothing updates them.
+const TERMINALES: &[&str] = &["closed", "descartado"];
+
+/// Suffixes the projection keeps on the legacy path.
+const SUFIJOS: &[&str] = &[
+    ".json.discarded",
+    ".json.blocked",
+    ".claim",
+    ".json",
+    ".delivery",
+];
+
+/// One change to a receipt; the fields mirror `proyectar_recibo`'s kwargs.
+#[derive(Debug, Default, Clone)]
+pub struct Cambio {
+    /// Target state; `None` keeps the current one.
+    pub a: Option<String>,
+    /// Fields merged into the receipt (never `status`).
+    pub datos: Map<String, Value>,
+    /// Fields removed before the merge.
+    pub quitar: Vec<String>,
+    /// CAS photo: the receipt must equal it.
+    pub esperado: Option<Value>,
+    /// Worktree commit, required to move `sin_entrega` back to `en_gate`.
+    pub commit: Option<String>,
+    /// Receipt path when the caller resolved it (queue-stage receipts).
+    pub ruta: Option<PathBuf>,
+    /// Message when the CAS photo does not match.
+    pub mensaje_cambio: Option<String>,
+}
+
+/// Path of the live receipt: `<root>/.lanzar/<id>.delivery`.
+pub fn ruta_recibo(root: &Path, id: &PedidoId) -> PathBuf {
+    root.join(".lanzar")
+        .join(format!("{}.delivery", id.as_str()))
+}
+
+fn movibles(a: &str) -> Option<&'static [&'static str]> {
+    match a {
+        "sin_entrega" => Some(&["encolado", "bloqueado", "lanzado", "en_gate"]),
+        "lanzado" => Some(&["encolado", "en_gate"]),
+        _ => None,
+    }
+}
+
+fn head_de(directorio: &str) -> Option<String> {
+    let salida = std::process::Command::new("git")
+        .args(["-C", directorio, "rev-parse", "HEAD"])
+        .output()
+        .ok()?;
+    salida
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&salida.stdout).trim().to_string())
+}
+
+/// Validate `cambio` against `vigente` and return the merged receipt.
+pub fn aplicar(id: &str, vigente: Value, cambio: &Cambio) -> Result<Map<String, Value>, String> {
+    if cambio.datos.contains_key("status") {
+        return Err("proyectar_recibo: the state goes in `a`, not in the data".to_string());
+    }
+    let mut vigente = match vigente {
+        Value::Object(m) => m,
+        _ => Map::new(),
+    };
+    if let Some(foto) = &cambio.esperado {
+        if &Value::Object(vigente.clone()) != foto {
+            return Err(cambio.mensaje_cambio.clone().unwrap_or_else(|| {
+                "el recibo cambió durante la transición; reintenta".to_string()
+            }));
+        }
+    }
+    let estado = vigente
+        .get("status")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let a = cambio.a.as_deref();
+    if let Some(e) = estado.as_deref().filter(|e| TERMINALES.contains(e)) {
+        return Err(format!(
+            "el recibo está en «{e}»: solo se actualizan recibos abiertos"
+        ));
+    }
+    if estado.is_none() && a.is_none() {
+        return Err("falta una entrega con commit".to_string());
+    }
+    if let Some(origenes) = a.and_then(movibles) {
+        if !estado.as_deref().is_some_and(|e| origenes.contains(&e)) {
+            let de = estado.as_deref().unwrap_or("lanzado");
+            return Err(format!(
+                "transición {de} → {} no permitida",
+                a.unwrap_or("")
+            ));
+        }
+    }
+    if a == Some("closed")
+        && !vigente
+            .get("verified")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        && cambio.datos.get("sin_merge") != Some(&Value::Bool(true))
+    {
+        return Err("pasar a closed sin retiro verificado no está permitido".to_string());
+    }
+    if a == Some("en_gate") && estado.as_deref() == Some("sin_entrega") {
+        let head = vigente
+            .get("directory")
+            .and_then(Value::as_str)
+            .and_then(head_de);
+        if cambio.commit.is_none() || head != cambio.commit {
+            return Err(
+                "pasar a en_gate desde sin_entrega exige el commit del worktree del pedido"
+                    .to_string(),
+            );
+        }
+    }
+    vigente
+        .entry("id")
+        .or_insert_with(|| Value::String(id.to_string()));
+    if let Some(a) = a {
+        vigente.insert("status".to_string(), Value::String(a.to_string()));
+    }
+    for clave in &cambio.quitar {
+        vigente.remove(clave);
+    }
+    vigente.extend(cambio.datos.clone());
+    Ok(vigente)
+}
+
+/// Apply `cambio` to the receipt of `id` under the launch lock and project it.
+pub fn actualizar(root: &Path, id: &str, cambio: &Cambio, actor: &str) -> Result<Value, String> {
+    let pid = PedidoId::nuevo(id).map_err(|e| format!("id inválido ({e})"))?;
+    let _candado = crate::lineas_descarte::candado_lanzar(root)?;
+    let ruta = cambio
+        .ruta
+        .clone()
+        .unwrap_or_else(|| ruta_recibo(root, &pid));
+    let vigente = std::fs::read_to_string(&ruta)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .unwrap_or(Value::Null);
+    let recibo = aplicar(id, vigente, cambio)?;
+    let texto_ruta = ruta.display().to_string();
+    let mut carga: Map<String, Value> = recibo
+        .iter()
+        .filter(|(k, _)| !k.starts_with('_'))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    carga.insert("id".to_string(), Value::String(id.to_string()));
+    let sufijo = SUFIJOS
+        .iter()
+        .find(|s| texto_ruta.ends_with(*s))
+        .copied()
+        .unwrap_or("");
+    carga.insert("_sufijo".to_string(), Value::String(sufijo.to_string()));
+    carga.insert("_ruta".to_string(), Value::String(texto_ruta));
+    let actor = recibo
+        .get("por")
+        .or_else(|| recibo.get("actor"))
+        .and_then(Value::as_str)
+        .unwrap_or(actor)
+        .to_string();
+    let mut base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
+    let siguiente: i64 = base
+        .query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM eventos", [], |f| {
+            f.get(0)
+        })
+        .unwrap_or(1);
+    relay_log::proyectar_recibo(
+        &mut base,
+        root,
+        &pid,
+        &Value::Object(carga),
+        Sistema.ahora().as_str(),
+        &actor,
+        &format!("relay-request.recibo#{siguiente}"),
+    )
+    .map_err(|e| format!("projection of {id} failed: {e}"))
+}

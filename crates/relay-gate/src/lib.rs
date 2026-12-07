@@ -5,6 +5,7 @@
 //! not text (MAQUINA-ESTADOS §2.5, family C).
 #![forbid(unsafe_code)]
 
+pub mod atribucion;
 pub mod book;
 pub mod borrados;
 pub mod candados;
@@ -12,6 +13,8 @@ pub mod carriles;
 pub mod cola;
 pub mod cola_estado;
 pub mod cola_io;
+pub mod cola_linea;
+pub mod cola_reintento;
 pub mod delivery;
 pub mod drenar;
 pub mod evidencia;

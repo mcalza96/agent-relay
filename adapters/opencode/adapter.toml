@@ -1,0 +1,4 @@
+# Identity data of the opencode adapter, read by the native signer (RUST-66 B).
+# The core names no harness: it asks each adapter for these.
+variables_sesion = ["OPENCODE_SESSION_ID"]
+ejecutables = ["opencode", "opencode-real"]

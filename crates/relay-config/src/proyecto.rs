@@ -37,14 +37,6 @@ pub enum UiValor {
     Globs(Vec<String>),
 }
 
-/// `[revisor]`: activo y fracción 0–1.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct RevisorCfg {
-    pub activo: bool,
-    pub fraccion: f64,
-}
-
 /// `[lote]`: topes de la línea-lote; lo ausente apaga, no inventa.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -87,6 +79,11 @@ pub struct ProyectoConfig {
     pub gate_reglas: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gate_siempre: Vec<String>,
+    /// Tree checks `registrar-pr` runs over the head (frontera, freno): a red
+    /// one does not register. Env: `GATE_BASE`, `GATE_HEAD`, `RELAY_INBOX`,
+    /// `RELAY_CANDADOS_OK`, `RELAY_ESTADO_OK`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks_registro: Vec<String>,
     #[serde(
         default,
         skip_serializing_if = "Vec::is_empty",
@@ -118,8 +115,6 @@ pub struct ProyectoConfig {
     pub roles: HashMap<String, RolEntrada>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub por_defecto: HashMap<String, RolEntrada>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub revisor: Option<RevisorCfg>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lote: Option<LoteCfg>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -160,6 +155,7 @@ impl Default for ProyectoConfig {
             gate_entrega: None,
             gate_reglas: None,
             gate_siempre: Vec::new(),
+            checks_registro: Vec::new(),
             junit: Vec::new(),
             compartidos: Vec::new(),
             registros_por_linea: Vec::new(),
@@ -173,7 +169,6 @@ impl Default for ProyectoConfig {
             lineas: HashMap::new(),
             roles: HashMap::new(),
             por_defecto: HashMap::new(),
-            revisor: None,
             lote: None,
             regla: Vec::new(),
             precios: HashMap::new(),
