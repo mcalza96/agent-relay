@@ -216,6 +216,97 @@ impl GitLinea for GitCliLinea {
     }
 }
 
+/// [`GitCliLinea`] with the refs read once per repository (PANEL-RAPIDO-LINEAS):
+/// one `git for-each-ref` replaces a `rev-parse` per line record, so a
+/// management dir with hundreds of closed lines costs one process per
+/// project. Names resolve in `rev-parse`'s order (`refs/<r>`, tags, heads,
+/// remotes, `remotes/<r>/HEAD`); anything that is not a plain ref name
+/// (a sha, `HEAD`, `x^`, `x~1`) goes to the CLI, as before. Built per call,
+/// never kept: the cache lives as long as one reading.
+#[derive(Default)]
+pub struct GitRefsLinea {
+    refs: std::cell::RefCell<
+        std::collections::HashMap<String, Option<std::collections::HashMap<String, String>>>,
+    >,
+    ancestros: std::cell::RefCell<std::collections::HashMap<(String, String, String), bool>>,
+}
+
+impl GitRefsLinea {
+    fn tabla(&self, repo: &str) -> Option<std::collections::HashMap<String, String>> {
+        if let Some(t) = self.refs.borrow().get(repo) {
+            return t.clone();
+        }
+        use relay_git::Git;
+        let leida = relay_git::GitCli
+            .correr(
+                Path::new(repo),
+                &[
+                    "for-each-ref",
+                    "--format=%(refname)%09%(objectname)%09%(*objectname)",
+                ],
+            )
+            .ok()
+            .map(|s| {
+                s.lines()
+                    .filter_map(|l| {
+                        let mut p = l.split('\t');
+                        let nombre = p.next()?;
+                        let objeto = p.next()?;
+                        let pelado = p.next().unwrap_or("");
+                        let sha = if pelado.is_empty() { objeto } else { pelado };
+                        Some((nombre.to_string(), sha.to_string()))
+                    })
+                    .collect()
+            });
+        self.refs
+            .borrow_mut()
+            .insert(repo.to_string(), leida.clone());
+        leida
+    }
+}
+
+/// A plain ref name (`pm/x`, `origin/main`), not a sha or a revision expression.
+fn nombre_de_ref(rev: &str) -> bool {
+    let hex = rev.len() >= 4 && rev.len() <= 64 && rev.chars().all(|c| c.is_ascii_hexdigit());
+    !rev.is_empty()
+        && rev != "HEAD"
+        && !hex
+        && !rev.contains(['^', '~', '@', ':', ' ', '*', '?', '['])
+}
+
+impl GitLinea for GitRefsLinea {
+    fn revision(&self, repo: &str, rev: &str) -> Option<String> {
+        if !nombre_de_ref(rev) {
+            return GitCliLinea.revision(repo, rev);
+        }
+        let tabla = self.tabla(repo)?;
+        let candidatos = [
+            rev.to_string(),
+            format!("refs/{rev}"),
+            format!("refs/tags/{rev}"),
+            format!("refs/heads/{rev}"),
+            format!("refs/remotes/{rev}"),
+            format!("refs/remotes/{rev}/HEAD"),
+        ];
+        candidatos
+            .iter()
+            .filter(|c| c.starts_with("refs/"))
+            .find_map(|c| tabla.get(c).cloned())
+    }
+    fn ancestro(&self, repo: &str, head: &str, main: &str) -> bool {
+        let clave = (repo.to_string(), head.to_string(), main.to_string());
+        if let Some(v) = self.ancestros.borrow().get(&clave) {
+            return *v;
+        }
+        let v = GitCliLinea.ancestro(repo, head, main);
+        self.ancestros.borrow_mut().insert(clave, v);
+        v
+    }
+    fn principal(&self, repo: &str) -> Option<String> {
+        self.revision(repo, "origin/main")
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod pruebas {
@@ -498,5 +589,62 @@ mod pruebas {
         for nombre in ["roto", "nada", "../x"] {
             assert!(!registro_vivo(tmp.path(), nombre, &viva), "{nombre}");
         }
+    }
+
+    #[test]
+    fn git_refs_resuelve_como_rev_parse_con_un_proceso_por_repo() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().to_str().unwrap();
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .arg("-C")
+                .arg(repo)
+                .args([
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                ok.status.success(),
+                "{}",
+                String::from_utf8_lossy(&ok.stderr)
+            );
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "0"]);
+        git(&["branch", "pm/l"]);
+        git(&["tag", "-a", "v1", "-m", "t"]);
+        git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "1"]);
+        let cache = GitRefsLinea::default();
+        for rev in [
+            "pm/l",
+            "main",
+            "v1",
+            "origin/main",
+            "refs/heads/pm/l",
+            "nada",
+            "HEAD",
+            "HEAD~1",
+        ] {
+            assert_eq!(
+                cache.revision(repo, rev),
+                GitCliLinea.revision(repo, rev),
+                "{rev}"
+            );
+        }
+        assert_eq!(cache.principal(repo), GitCliLinea.principal(repo));
+        let sha = GitCliLinea.revision(repo, "pm/l").unwrap();
+        assert_eq!(cache.revision(repo, &sha), Some(sha.clone()));
+        let main = cache.revision(repo, "main").unwrap();
+        assert!(cache.ancestro(repo, &sha, &main));
+        assert!(!cache.ancestro(repo, &main, &sha));
+        assert_eq!(cache.refs.borrow().len(), 1);
     }
 }

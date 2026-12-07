@@ -87,3 +87,29 @@ impl Diffs for CliDiffs {
         GitCliLinea.principal(repo)
     }
 }
+
+/// [`CliDiffs`] with the line git answered from one refs read per repo
+/// ([`relay_request::lineas::GitRefsLinea`]); build one per reading.
+#[derive(Default)]
+pub struct CacheDiffs(relay_request::lineas::GitRefsLinea);
+
+impl Diffs for CacheDiffs {
+    fn nombres(&self, repo: &str, rango: &str) -> Vec<String> {
+        CliDiffs.nombres(repo, rango)
+    }
+    fn trabajo(&self, dir: &str) -> Vec<String> {
+        CliDiffs.trabajo(dir)
+    }
+    fn revision(&self, repo: &str, rev: &str) -> Option<String> {
+        self.0.revision(repo, rev)
+    }
+    fn en_main(&self, repo: &str, sha: &str) -> bool {
+        CliDiffs.en_main(repo, sha)
+    }
+    fn ancestro(&self, repo: &str, head: &str, main: &str) -> bool {
+        self.0.ancestro(repo, head, main)
+    }
+    fn principal(&self, repo: &str) -> Option<String> {
+        self.0.principal(repo)
+    }
+}

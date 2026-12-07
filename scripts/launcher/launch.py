@@ -263,12 +263,13 @@ def try_launch_one(root: str, binario: str | None = None, runner=None, db_path: 
         # CUPO-MAQUINA: la decisión la toma el núcleo (tope global + parte
         # justa). `gcount` sigue siendo solo el conteo local para el log.
         gestion = inbox._gestion_de(root) or os.path.dirname(os.path.abspath(root))
-        puede, _razon = wake_nucleo.puede_lanzar(gestion, tope=MAX_GLOBAL, vivos_local=gcount, db_path=db_path)
+        puede, razon = wake_nucleo.puede_lanzar(gestion, tope=MAX_GLOBAL, vivos_local=gcount, db_path=db_path)
         if not puede:
-            # Tope lleno sin rastro (2026-11-23): anota el conteo y los desconocidos.
+            # Tope lleno sin rastro (2026-11-23): anota el conteo, los desconocidos y el motivo.
             desconocidos = sum(1 for e in active if wake_nucleo.estado_pedido(e, root, db_path) == "desconocido")
-            _tick_cupo_lleno(root, gcount, desconocidos)
+            _tick_cupo_lleno(root, gcount, desconocidos, razon)
             return None
+        borrar_estado(os.path.join(qdir_of(root), CUPO_LLENO_ESTADO), falta_ok=True)  # con cupo: el próximo rechazo se anota
         entry, cambios = None, []  # los cambios se transitionan fuera del candado
         for candidate in _load_queue(root):
             if paused and candidate.get("pm") != paused["owner"]:
@@ -806,14 +807,14 @@ def _tick_skip(root: str, motivo: str) -> None:
 CUPO_LLENO_ESTADO = ".cupo-lleno"
 
 
-def _tick_cupo_lleno(root: str, conteo: int, desconocidos: int) -> None:
+def _tick_cupo_lleno(root: str, conteo: int, desconocidos: int, razon: str | None = None) -> None:
     """Anota el tope lleno en tick.log solo cuando el conteo cambió.
 
     `try_launch_one` salía sin escribir nada cuando el cupo estaba lleno; el
     diagnóstico del incidente del 2026-11-23 tomó media hora por eso. La firma
     incluye los «desconocido» porque son los que inflan el conteo.
     """
-    firma = f"{conteo}/{desconocidos}"
+    firma = f"{conteo}/{desconocidos}/{razon or ''}"  # CUPO-MOTIVO-EN-LOG: el disco bajo 20 GB callaba con 0/0
     ruta = os.path.join(qdir_of(root), CUPO_LLENO_ESTADO)
     try:
         with open(ruta, encoding="utf-8") as f:
@@ -822,7 +823,8 @@ def _tick_cupo_lleno(root: str, conteo: int, desconocidos: int) -> None:
         anterior = None
     if anterior == firma:
         return
-    _tick_skip(root, f"cupo lleno {conteo}/{MAX_GLOBAL}; {desconocidos} en desconocido")
+    motivo = f": {razon}" if razon else ""
+    _tick_skip(root, f"cupo lleno {conteo}/{MAX_GLOBAL}; {desconocidos} en desconocido{motivo}")
     try:
         crear_dir_estado(qdir_of(root))
         with abrir_estado(ruta, "w", encoding="utf-8") as f:

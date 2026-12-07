@@ -176,6 +176,25 @@ class CupoLlenoRastroTest(unittest.TestCase):
         self.assertEqual(len(lineas), 2, lineas)
         self.assertIn("2 en desconocido", lineas[-1])
 
+    def test_rechazo_por_disco_deja_el_motivo_y_vuelve_a_anotarse_tras_lanzar(self):
+        """CUPO-MOTIVO-EN-LOG: con 0 vivos y disco bajo el piso, la firma 0/0 callaba."""
+        self.entradas.clear()
+        razon = "free disk 18.5 GB < 20 GB"
+        decision = [(False, razon)]
+        with mock.patch.object(wake_nucleo, "puede_lanzar", side_effect=lambda *a, **k: decision[0]), \
+                mock.patch.object(lanzar, "_load_queue", return_value=[]):
+            self.assertIsNone(self._intenta())
+            self.assertIn(razon, self._lineas()[-1])
+            self.assertIsNone(self._intenta())
+            self.assertEqual(len(self._lineas()), 1)  # mismo motivo: no repite
+            decision[0] = (True, None)
+            self.assertIsNone(self._intenta())  # con cupo (cola vacía): olvida la firma
+            decision[0] = (False, razon)
+            self.assertIsNone(self._intenta())
+            lineas = self._lineas()
+        self.assertEqual(len(lineas), 2, lineas)
+        self.assertIn(razon, lineas[-1])
+
 
 if __name__ == "__main__":
     unittest.main()
