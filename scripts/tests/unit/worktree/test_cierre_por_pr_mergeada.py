@@ -110,6 +110,24 @@ class CierrePorPrMergeadaTest(unittest.TestCase):
             self.assertEqual(status.migrar(self.gr, self.root),
                              ["epic-x/MOTOR-X: pending → closed: PR mergeada #42"])
 
+    def test_entrega_fuera_de_main_cierra_por_pr_squash(self):
+        # RUST-82 (2026-12-07): #1215 merged by squash; the delivered sha never
+        # reaches main, so the merged PR title must still close the row.
+        self.ancestros = ["4" * 40]
+        self.tablero(["MOTOR-X"])
+        pid = "MOTOR-X--PM-x--20261207000000-55555555"
+        with open(os.path.join(self.root, ".lanzar", pid + ".delivery"), "w",
+                  encoding="utf-8") as f:
+            json.dump({"id": pid, "ticket": "MOTOR-X", "project": self.proj,
+                       "commit": "5" * 40, "status": "delivered", "gestion": self.gr}, f)
+        with status.con_ascendientes():
+            self.assertEqual(status.estado_derivado("MOTOR-X", self.gr, self.root,
+                                                    celda="pending"), "in progress")
+        with status.con_forja(self.doble([self.pr(45, "MOTOR-X", "4" * 40)])), \
+             status.con_ascendientes():
+            self.assertEqual(status.estado_derivado("MOTOR-X", self.gr, self.root,
+                                                    celda="pending"), "closed")
+
     def test_solo_ultima_parte_cierra(self):
         sha = "2" * 40
         self.ancestros = [sha]
