@@ -347,7 +347,7 @@ pub fn check(root: &Path, max_hours: f64, now: &str) -> Result<Vec<String>, Erro
 }
 
 /// Seconds since the epoch for Python's `FMT` and Rust RFC 3339.
-fn seconds(text: &str) -> Option<i64> {
+pub fn seconds(text: &str) -> Option<i64> {
     let b = text.as_bytes();
     if b.len() < 16 || b.get(4) != Some(&b'-') || b.get(7) != Some(&b'-') {
         return None;
