@@ -1,39 +1,15 @@
 #!/usr/bin/env python3
-"""Capas 2-3 de SKILL-AL-DIA: traer la skill instalada al día y avisar del texto.
+"""Layers 2-3 of SKILL-AL-DIA, thin bridge over the relay binary (RUST-56).
 
-Punto único (SKILL-SIGUE-MAIN): `sincronizar()` hace `git fetch origin main`
-en el clon de la skill y delega en `verificar()`. Lo lanza el reloj del check
-(evento de despertar) como consumidor propio `relay skill_al_dia <inbox>`, y
-`mergear` lo llama tras cada merge; `relay <módulo>` sigue llamando a
-`verificar()` solo (con el último fetch, sin red).
+Single point (SKILL-SIGUE-MAIN): `sincronizar()` fetches origin/main in the
+skill clone and delegates to `verificar()`. The check clock launches it as its
+own consumer `relay skill_al_dia <inbox>`, and `mergear` calls it after every
+merge; `relay <module>` keeps calling `verificar()` alone (last fetch, no net).
 
-Con P2 (decisión D1 del dueño) el avance automático llega solo al commit
-first-parent más nuevo con veredicto de `mergear` ok en el libro del proyecto
-fuente (fila `mergear-total` ok sobre la F; un merge directo sin fila no cuenta);
-si `origin/main` va más allá, avisa una vez «retenida en <sha12>».
-`--forzar` avanza a `origin/main` sin mirar el libro. Sin proyecto fuente rige
-P1 (todo `origin/main`, como el contrato original).
-
-Capa 2: `verificar()` compara la skill instalada con
-`refs/remotes/origin/main`. Si está atrasada y el avance es fast-forward
-limpio, se actualiza sola (merge local del ref ya traído) y la acción sigue.
-Si no se puede (cambios locales, otra rama, divergencia), rechaza con mensaje
-claro y avisa al PO por buzón, una sola vez por sha de origin/main. En modo
-binario (corre desde relay.pyz) no hay checkout que comparar: la vía es
-`relay update` contra la última release.
-
-Capa 3: cuando la versión cambia CON .md cambiados, deja en el buzón de cada
-sesión de rol registrada (PO/PM-*, la fuente de `wake.py --pm`) «skill
-actualizada a <sha>: relee SKILL.md y <refs>», con la lista de .md cambiados.
-Sin .md cambiados no se envía nada: un avance sin texto no despierta a nadie.
-
-Solo `sincronizar()` toca la red (el fetch); `verificar()` y el resto son
-locales (rev-parse, rev-list, status, merge de un ref ya traído, diff entre
-shas). Best-effort: si la skill no se puede comparar o avisar, la acción
-sigue sin ruido.
-
-Expuesto como `relay skill_al_dia <inbox> [--forzar]` (D3): el `main()` mínimo
-reutiliza `sincronizar()` sin crear otro módulo.
+Decisions live in the binary (`skill.*` ops over `core/rust_puente.py`): this
+module gathers the git state and performs the effects (fetch, merge, compile,
+publish, mailbox sends). User-facing strings stay in Spanish, like the
+behavior they preserve.
 """
 from __future__ import annotations
 
@@ -51,29 +27,35 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from core import sweep_primitives as _fondo  # CORTE-CAPAS-FONDO R3: primitiva baja huerfano()
-from core import paths as _paths  # rutas del repo: sin __file__ propio tras el movimiento
+from core import sweep_primitives as _fondo  # CORTE-CAPAS-FONDO R3: low-level huerfano()
+from core import paths as _paths  # repo paths: no __file__ of its own after the move
+from core import rust_puente as _puente
 
 sys.path.insert(0, str(_paths.SCRIPTS))
-import core.roles as roles  # noqa: E402 -- punto único de edición del buzón del rol
+import core.roles as roles  # noqa: E402 -- single editing point of the role mailbox
 
 REMOTO = refmain.REF
 RAMA_ESPERADA = refmain.NOMBRE
 REMITENTE = "relay"
 
 _MENSAJE_ATRASADA = "[bloqueo] skill atrasada en %d commits y no se puede avanzar: %s"
-_MENSAJE_RETENIDA = ("skill retenida en %s: main %s sin veredicto de `mergear`; "
-                     "`relay skill_al_dia --forzar` o el próximo `mergear` la instalan")
 _MARCA_BLOQUEO = ".skill-al-dia-bloqueo"
-_MARCA_BINARIO = "relay-bin-head"  # sha del HEAD con que se publicó bin/relay, en el git-dir
+_MARCA_BINARIO = "relay-bin-head"  # HEAD the binary was published from, in the git-dir
 
 
 class NoVerificable(Exception):
-    """La skill no se puede comparar: no es clon, sin fetch previo o error ajeno."""
+    """The skill cannot be compared: not a clone, no prior fetch, alien error."""
+
+
+def _responder(op: str, carga: dict) -> dict:
+    """One binary call: serialize, call, deserialize (no logic)."""
+    carga = dict(carga)
+    carga["op"] = op
+    return _puente.llamar("motor", carga)
 
 
 def _corre(skill: str, *args: str) -> str:
-    """Corre un git en la skill (el fetch incluido); ValueError si falla."""
+    """Run a git in the skill (fetch included); ValueError on failure."""
     resultado = subprocess.run(["git", "-C", skill, *args], capture_output=True,
                                text=True, timeout=120)
     if resultado.returncode:
@@ -83,7 +65,7 @@ def _corre(skill: str, *args: str) -> str:
 
 
 def _es_binario() -> bool:
-    """True si este relay corre desde relay.pyz (DIST: sin checkout que comparar)."""
+    """True when this relay runs from relay.pyz (DIST: no checkout to compare)."""
     from core import consumer
     return consumer._pyz_relay() is not None
 
@@ -94,7 +76,7 @@ def _skill_dir() -> str:
 
 
 def _raiz_buzon() -> str | None:
-    """Carpeta inbox del proyecto en curso (cwd), o None si no se resuelve."""
+    """Inbox folder of the running project (cwd), or None when unresolvable."""
     try:
         import core.config as gestion
         buzon = gestion.inbox_root(os.getcwd())
@@ -104,11 +86,11 @@ def _raiz_buzon() -> str | None:
 
 
 def _con_actividad(raiz: str, buzon: str, ahora=None) -> bool:
-    """WAKE-AGRUPADO: ¿pedido vivo o mensaje propio en las últimas 24 h?
+    """WAKE-AGRUPADO: live order or own message in the last 24 h?
 
-    Un buzón sin trabajo no necesita releer la skill: el aviso solo va a quien
-    tiene pedido vivo (`records.vivo_para`) o escribió algo en el último día.
-    Best-effort: sin gestión o con datos ilegibles no cuenta como actividad.
+    A mailbox with no work does not re-read the skill: the notice only goes to
+    whoever holds a live order (`records.vivo_para`) or wrote something in the
+    last day. Best-effort: unmanageable data or unreadable data is no activity.
     """
     import messaging.mailbox as inbox
     ahora = ahora if ahora is not None else datetime.now().astimezone()
@@ -134,12 +116,12 @@ def _con_actividad(raiz: str, buzon: str, ahora=None) -> bool:
 
 
 def _buzones(raiz: str) -> list:
-    """Buzones con sesión registrada de rol y actividad: los del aviso de skill.
+    """Mailboxes with a registered role session and activity: the skill notice.
 
-    Solo PO/PM-* (`pm_sessions.managed`) con entrada en `.pm-sessions.json`
-    (`pm_sessions.registry`) y un pedido vivo o mensaje propio en 24 h
-    (WAKE-AGRUPADO): quedan fuera los buzones de dev, los de sistema, los
-    inactivos y cualquier otro harness sin sesión de rol.
+    Only PO/PM-* (`pm_sessions.managed`) with an entry in `.pm-sessions.json`
+    (`pm_sessions.registry`) and a live order or own message in 24 h
+    (WAKE-AGRUPADO): dev mailboxes, system ones, inactive ones and any other
+    harness without a role session stay out.
     """
     import messaging.mailbox as inbox
     import wakeup.sessions as pm_sessions
@@ -149,10 +131,10 @@ def _buzones(raiz: str) -> list:
 
 
 def _reemplazar_avisos_anteriores(raiz: str, buzon: str, mid: str | None) -> None:
-    """WAKE-AGRUPADO: los avisos de skill sin leer previos quedan reemplazados.
+    """WAKE-AGRUPADO: previous unread skill notices stand replaced.
 
-    Usa `ruteo.reemplazar` (el único que marca la fila anterior como leída y
-    anota el reemplazo) para que un mismo buzón no acumule avisos sin leer.
+    Uses `ruteo.reemplazar` (the only one that marks the previous row as read
+    and notes the replacement) so one mailbox never piles unread notices.
     """
     if not mid:
         return
@@ -171,13 +153,13 @@ def _reemplazar_avisos_anteriores(raiz: str, buzon: str, mid: str | None) -> Non
 def _enviar(raiz: str, to: str, texto: str) -> str | None:
     import messaging.routing as ruteo, core.roles as roles
     pm = to if roles.es_pm(to, raiz) else None
-    # El mid lo necesita `_reemplazar_avisos_anteriores` (WAKE-AGRUPADO).
+    # `_reemplazar_avisos_anteriores` needs the mid (WAKE-AGRUPADO).
     return ruteo.enviar(raiz, "resultado" if pm else "decision", REMITENTE,
                         texto, pm=pm)
 
 
 def estado(git, skill: str) -> dict:
-    """Foto local de la skill. Lanza NoVerificable si no se puede comparar."""
+    """Local snapshot of the skill. Raises NoVerificable when uncomparable."""
     try:
         git(skill, "rev-parse", "--git-dir")
     except Exception:
@@ -189,8 +171,8 @@ def estado(git, skill: str) -> dict:
     head = git(skill, "rev-parse", "HEAD")
     rama = git(skill, "rev-parse", "--abbrev-ref", "HEAD")
     try:
-        # La rama esperada (main local), no la del invocador: quien verifica
-        # desde un worktree en rama dev/… no mide su propia rama (M-2934).
+        # The expected branch (local main), not the invoker's: whoever verifies
+        # from a dev worktree does not measure their own branch (M-2934).
         esperado = git(skill, "rev-parse", refmain.LOCAL)
     except Exception:
         esperado = None
@@ -202,7 +184,7 @@ def estado(git, skill: str) -> dict:
 
 
 def _compilar(skill: str) -> Path | None:
-    """`cargo build --release` en la skill; None bajo suite (sin procesos reales)."""
+    """`cargo build --release` in the skill; None under suite (no real processes)."""
     import core.config as gestion
     if gestion.en_suite():
         return None
@@ -215,7 +197,7 @@ def _compilar(skill: str) -> Path | None:
 
 
 def _instalar(fuente: Path, skill: str) -> Path:
-    """Publica `bin/relay` con rename atómico: nunca deja binario a medias."""
+    """Publish `bin/relay` with an atomic rename: never a half binary."""
     destino = Path(skill) / "bin" / "relay"
     destino.parent.mkdir(parents=True, exist_ok=True)
     temporal = destino.with_name("relay.tmp")
@@ -230,11 +212,11 @@ def _instalar(fuente: Path, skill: str) -> Path:
 
 
 def _ruta_marca_binario(skill: str) -> Path | None:
-    """La marca vive en el git-dir (como el lock): nunca ensucia `status`."""
+    """The mark lives in the git-dir (like the lock): never dirties `status`."""
     entrada = Path(skill) / ".git"
     if entrada.is_dir():
         return entrada / _MARCA_BINARIO
-    try:  # worktree enlazado: `.git` es un archivo `gitdir: ...`
+    try:  # linked worktree: `.git` is a `gitdir: ...` file
         texto = entrada.read_text(encoding="utf-8").strip()
     except OSError:
         return None
@@ -245,7 +227,7 @@ def _ruta_marca_binario(skill: str) -> Path | None:
 
 
 def _marcar_binario(skill: str, sha: str) -> None:
-    """Anota el HEAD con que se publicó el binario. Best-effort como el lock."""
+    """Note the HEAD the binary was published from. Best-effort like the lock."""
     ruta = _ruta_marca_binario(skill)
     if ruta is None:
         return
@@ -256,7 +238,7 @@ def _marcar_binario(skill: str, sha: str) -> None:
 
 
 def _sha_binario(skill: str) -> str | None:
-    """HEAD con que se publicó bin/relay; None si no hay marca (pull manual)."""
+    """HEAD the binary was published from; None without a mark (manual pull)."""
     ruta = _ruta_marca_binario(skill)
     if ruta is None:
         return None
@@ -268,12 +250,12 @@ def _sha_binario(skill: str) -> str | None:
 
 def avanzar(git, skill: str, remoto: str, destino: str | None = None,
             compilar=None, instalar=None) -> str:
-    """Avanza al ref ya traído (o sha verde, P2) y publica el binario.
+    """Advance to the already-fetched ref (or green sha, P2) and publish the binary.
 
-    Si la compilación falla o no produce el binario, revierte al head previo
-    (`git reset --hard`) y lanza: nunca queda skill nueva sin binario.
-    `compilar(skill)` e `instalar(fuente, skill)` son el punto de sutura de los
-    tests (dobles, sin cargo real); None usa los reales.
+    When the compile fails or yields no binary, roll back to the previous head
+    (`git reset --hard`) and raise: never a new skill without a binary.
+    `compilar(skill)` and `instalar(fuente, skill)` are the seam for tests
+    (doubles, no real cargo); None uses the real ones.
     """
     if compilar is None:
         compilar = _compilar
@@ -285,7 +267,7 @@ def avanzar(git, skill: str, remoto: str, destino: str | None = None,
 
 
 def _publicar(git, skill: str, viejo: str, compilar, instalar) -> str:
-    """Compila, publica y marca el binario; revierte a `viejo` si falla."""
+    """Compile, publish and mark the binary; roll back to `viejo` on failure."""
     try:
         fuente = compilar(skill)
         if fuente is not None:
@@ -301,10 +283,10 @@ def _publicar(git, skill: str, viejo: str, compilar, instalar) -> str:
 
 
 def recompilar(git, skill: str, compilar=None, instalar=None) -> str:
-    """Publica el binario del HEAD actual sin merge (salida del pull manual).
+    """Publish the binary of the current HEAD without merging (manual-pull way out).
 
-    Comparte `_publicar` con `avanzar`: mismo rollback y misma marca, sin abrir
-    una segunda puerta de avance.
+    Shares `_publicar` with `avanzar`: same rollback and same mark, no second
+    advance door.
     """
     if compilar is None:
         compilar = _compilar
@@ -313,28 +295,8 @@ def recompilar(git, skill: str, compilar=None, instalar=None) -> str:
     return _publicar(git, skill, git(skill, "rev-parse", "HEAD"), compilar, instalar)
 
 
-def md_cambiados(git, skill: str, viejo: str, nuevo: str) -> list:
-    """Archivos .md que cambian entre dos versiones, ordenados. Vacío si no se sabe."""
-    try:
-        salida = git(skill, "diff", "--name-only", viejo, nuevo)
-    except Exception:
-        return []
-    return sorted({linea.strip() for linea in salida.splitlines()
-                   if linea.strip().endswith(".md")})
-
-
-def texto_actualizada(sha: str, mds: list) -> str:
-    """Aviso de capa 3 con el sha y la lista de .md cambiados. '' si no hay .md."""
-    resto = [m for m in mds if m != "SKILL.md"]
-    if resto:
-        return "[aviso] skill actualizada a %s: relee SKILL.md y %s" % (sha, ", ".join(resto))
-    if "SKILL.md" in mds:
-        return "[aviso] skill actualizada a %s: relee SKILL.md" % sha
-    return ""
-
-
 def _ya_avisado(raiz: str, sha: str) -> bool:
-    """True si el PO ya fue avisado por este sha de origin/main."""
+    """True when the PO was already warned about this origin/main sha."""
     try:
         with open(os.path.join(raiz, _MARCA_BLOQUEO), encoding="utf-8") as f:
             return f.read().strip() == sha
@@ -352,7 +314,7 @@ def _marcar_avisado(raiz: str, sha: str) -> None:
 
 def _avisar_bloqueo(enviar, raiz_buzon: str | None, mensaje: str,
                     sha: str | None = None) -> None:
-    """Avisa al PO una sola vez por sha (sin reintento ruidoso en cada pasada)."""
+    """Warn the PO once per sha (no noisy retry on every pass)."""
     if raiz_buzon is None:
         try:
             raiz_buzon = _raiz_buzon()
@@ -385,10 +347,20 @@ def _avisar_actualizada(enviar, buzones, raiz_buzon: str | None,
         enviar = _enviar
     if buzones is None:
         buzones = _buzones
-    mds = md_cambiados(git, skill, viejo, nuevo)
+    try:
+        diff = git(skill, "diff", "--name-only", viejo, nuevo)
+    except Exception:
+        return
+    try:
+        mds = _responder("skill.mds", {"diff": diff})["mds"]
+    except Exception:
+        return
     if not mds:
         return
-    texto = texto_actualizada(nuevo, mds)
+    try:
+        texto = _responder("skill.texto", {"sha": nuevo, "mds": mds})["texto"]
+    except Exception:
+        return
     if not texto:
         return
     try:
@@ -405,13 +377,13 @@ def _avisar_actualizada(enviar, buzones, raiz_buzon: str | None,
             pass
 
 
-# --- consumidor del reloj del check (SKILL-AL-DIA-TRAS-MERGE) --------------
-# El lock del clon es el más interno: se toma dentro de `.merge.lock` y de
-# `.barrido.lock`; dentro de él no se toma ninguno de los dos.
+# --- check-clock consumer (SKILL-AL-DIA-TRAS-MERGE) -------------------------
+# The clone lock is the innermost: taken inside `.merge.lock` and
+# `.barrido.lock`; no other lock is taken inside it.
 
 
 def _ruta_candado(git, skill: str) -> str | None:
-    """`<git-dir>/skill_al_dia.lock`; fail-open si el git-dir no se resuelve."""
+    """`<git-dir>/skill_al_dia.lock`; fail-open when the git-dir won't resolve."""
     try:
         gitdir = git(skill, "rev-parse", "--git-dir")
     except Exception:
@@ -425,7 +397,7 @@ def _ruta_candado(git, skill: str) -> str | None:
 
 @contextlib.contextmanager
 def _candado_clon(git, skill: str, *, bloqueante: bool = False):
-    """flock del clon: no bloqueante desde `relay`, bloqueante al sincronizar."""
+    """Clone flock: non-blocking from `relay`, blocking when syncing."""
     ruta = _ruta_candado(git, skill)
     if ruta is None:
         yield True
@@ -433,7 +405,7 @@ def _candado_clon(git, skill: str, *, bloqueante: bool = False):
     try:
         candado = open(ruta, "a+")
     except OSError:
-        yield True  # fail-open, como `sweep._exclusivo`
+        yield True  # fail-open, like `sweep._exclusivo`
         return
     with candado:
         try:
@@ -448,7 +420,7 @@ def _candado_clon(git, skill: str, *, bloqueante: bool = False):
 
 
 def _merge_en_curso() -> bool:
-    """True si alguna gestión registrada tiene tomado su `.merge.lock`."""
+    """True when any registered gestion holds its `.merge.lock`."""
     import core.projects as proyectos
     for gestion in proyectos.gestiones():
         ruta = os.path.join(gestion, _paths.QUEUE_DIRNAME, ".merge.lock")
@@ -465,7 +437,7 @@ def _merge_en_curso() -> bool:
 
 
 def _proyecto_fuente(git, skill: str) -> str | None:
-    """Registrado que autoriza `installation.modo_auto_hospedado` o el del mismo remote."""
+    """Registered repo authorizing `installation.modo_auto_hospedado` or the same remote."""
     import core.projects as proyectos
     from core import installation
     registrados = [e.get("repo") for e in proyectos.lista() if e.get("repo")]
@@ -490,52 +462,38 @@ def _proyecto_fuente(git, skill: str) -> str | None:
     return None
 
 
-def _merge_ok(filas: list, sha: str) -> bool:
-    """¿La F tiene veredicto de `mergear` ok en el libro? Sin definir verde.
-
-    La señal es la fila `mergear-total` con `resultado: ok`, ligada a la F por
-    la fila `mergear` de ese sha (mismo ticket y PR): la puerta de `mergear`
-    dejó pasar la F aunque sus rojos sean heredados. En libros sin fila total
-    (históricos o de prueba) la propia fila `mergear` ok es el veredicto. Sin
-    fila de `mergear` no hay veredicto: un merge directo nunca avanza la skill,
-    aunque su árbol tenga una completa verde.
-    """
-    propias = [f for f in filas if f.get("sha") == sha and f.get("etapa") == "mergear"]
-    if not propias:
-        return False
-    if any(f.get("resultado") == "ok" for f in propias):
-        return True
-    ok = {(f.get("ticket"), f.get("pr")) for f in filas
-          if f.get("etapa") == "mergear-total" and f.get("resultado") == "ok"
-          and (f.get("ticket") is not None or f.get("pr") is not None)}
-    return any((f.get("ticket"), f.get("pr")) in ok for f in propias)
-
-
-def _destino(git, skill: str, foto: dict, forzar: bool) -> tuple[str, str | None]:
-    """(sha hasta el que avanza, sha retenido o None). Sin libro legible, P1."""
-    if forzar:
-        return foto["remoto"], None
-    project = _proyecto_fuente(git, skill)
-    if project is None:
-        return foto["remoto"], None
-    try:
-        cadena = [s.strip() for s in git(skill, "rev-list", "--first-parent",
-                                        "%s..%s" % (foto["head"], foto["remoto"]))
-                  .splitlines() if s.strip()]
-    except Exception:
-        return foto["remoto"], None
-    if not cadena:
-        return foto["remoto"], None
-    from gate import runner as gate
-    filas = gate._filas_gate(project)
-    for sha in cadena:  # rev-list lista del más nuevo al más viejo
-        if _merge_ok(filas, sha):
-            return sha, None if sha == foto["remoto"] else sha
-    return foto["head"], foto["head"]  # retenida en el head, no en origin/main
+def _destino(git, skill: str, foto: dict, forzar: bool) -> tuple[str, str | None, str]:
+    """(sha to advance to, held sha or None, hold notice). P1 without a readable book."""
+    cadena: list[str] = []
+    filas: list = []
+    project = None
+    if not forzar:
+        try:
+            project = _proyecto_fuente(git, skill)
+        except Exception:
+            project = None
+        if project is not None:
+            try:
+                cadena = [s.strip() for s in git(skill, "rev-list", "--first-parent",
+                                                "%s..%s" % (foto["head"], foto["remoto"]))
+                          .splitlines() if s.strip()]
+            except Exception:
+                cadena = []
+            if cadena:
+                try:
+                    from gate import runner as gate
+                    filas = gate._filas_gate(project)
+                except Exception:
+                    filas = []
+    respuesta = _responder("skill.destino", {
+        "head": foto["head"], "remoto": foto["remoto"], "forzar": forzar,
+        "cadena": cadena, "filas": filas,
+    })
+    return respuesta["destino"], respuesta.get("retenida"), respuesta.get("mensaje") or ""
 
 
-def _anotar_costo(raiz: str | None, t0: float, resultado: str) -> None:
-    """Una fila `tarea: skill` en `costo_fondo`; best-effort."""
+def _anotar_costo(raiz: str | None, t0: float | None, resultado: str) -> None:
+    """One `tarea: skill` row in `costo_fondo`; best-effort."""
     if raiz is None or t0 is None:
         return
     try:
@@ -549,24 +507,25 @@ def verificar(git=None, skill: str | None = None, enviar=None, buzones=None,
               raiz_buzon: str | None = None, en_binario: bool | None = None,
               *, forzar: bool = False,
               candado_tenido: bool = False, salida: dict | None = None) -> str | None:
-    """Puerta de capa 2 (+ capa 3 y reconciliación al actualizar). None = sigue.
+    """Layer-2 gate (+ layer 3 and reconcile on update). None means go.
 
-    Compara la skill instalada con refs/remotes/origin/main sin red. Si está
-    atrasada y el avance es fast-forward limpio, se actualiza sola, avisa a
-    cada sesión gestionada activa (capa 3) y devuelve None. Si no se puede
-    avanzar, devuelve el mensaje de rechazo («skill atrasada en N commits y no
-    se puede avanzar: <causa>») y avisa al PO. Todo best-effort: lo que no se
-    puede comparar o avisar no bloquea la acción.
+    Compares the installed skill against refs/remotes/origin/main without net.
+    When behind and the advance is a clean fast-forward, it updates itself,
+    tells every managed active session (layer 3) and returns None. When it
+    cannot advance, it returns the rejection message («skill atrasada en N
+    commits y no se puede avanzar: <causa>») and tells the PO. All
+    best-effort: what cannot be compared or told never blocks the action.
 
-    Desde `relay` el flock del clon es no bloqueante: si otro proceso está
-    avanzando devuelve None sin mirar `status` ni avisar. `sincronizar()` ya
-    tiene el lock y pasa `candado_tenido=True`. Con P2 el destino es el último
-    árbol con gate verde; `forzar` llega a origin/main. `salida` (opcional)
-    deja el resultado para la fila de costo del consumidor.
+    From `relay` the clone flock is non-blocking: when another process is
+    advancing it returns None without looking at `status` or warning.
+    `sincronizar()` already holds the lock and passes `candado_tenido=True`.
+    Under P2 the destination is the newest tree with a green gate; `forzar`
+    reaches origin/main. `salida` (optional) leaves the result for the
+    consumer cost row.
 
-    Los parámetros son el punto de sutura para los tests (dobles, sin
-    procesos reales): `git(skill, *args) -> salida`, `enviar(raiz, to, texto)`,
-    `buzones(raiz) -> [nombres]`. RETIRE-FONDO: nothing is reinstalled after
+    The parameters are the seam for tests (git and mailbox doubles, no real
+    processes): `git(skill, *args) -> output`, `enviar(raiz, to, texto)`,
+    `buzones(raiz) -> [names]`. RETIRE-FONDO: nothing is reinstalled after
     an advance; the motor restarts itself on a new binary.
     """
     _git = git if git is not None else _corre
@@ -593,49 +552,38 @@ def verificar(git=None, skill: str | None = None, enviar=None, buzones=None,
             return None
         if salida is not None:
             salida["resultado"] = "al día"
-        if foto["atras"] <= 0:
-            # SKILL-BIN-SUCIO: un `pull` manual deja el HEAD nuevo con el
-            # binario del viejo (o sin binario). La marca lo detecta y
-            # recompila aquí, sin segunda puerta ni rechazo.
-            if _sha_binario(skill) != foto["head"]:
+        respuesta = _responder("skill.decidir", {"foto": foto, "marca": _sha_binario(skill)})
+        decision = respuesta.get("decision")
+        if decision == "al_dia":
+            if respuesta.get("recompilar"):
+                # SKILL-BIN-SUCIO: a manual `pull` leaves the new HEAD with the
+                # old binary (or none). The mark detects it and recompiles
+                # here, with no second door and no rejection.
                 try:
                     recompilar(_git, skill)
                 except Exception as exc:
-                    # R2: no silenciar el fallo; avisar al PO una vez por head,
-                    # sin lanzar: la acción sigue, como el resto de `verificar`.
+                    # R2: never silence the failure; warn the PO once per head,
+                    # without launching: the action goes on, like the rest.
                     detalle = str(exc).strip().splitlines()[0] if str(exc).strip() else "falló"
-                    _avisar_bloqueo(enviar, raiz_buzon,
-                                    "binario de la skill viejo: %s" % detalle,
-                                    sha=foto["head"])
+                    try:
+                        aviso = _responder("skill.binario_viejo",
+                                           {"detalle": detalle})["mensaje"]
+                    except Exception:
+                        aviso = "binario de la skill viejo: %s" % detalle
+                    _avisar_bloqueo(enviar, raiz_buzon, aviso, sha=foto["head"])
             return None
-        n = foto["atras"]
-        if foto["rama"] != RAMA_ESPERADA and foto.get("esperado") == foto["remoto"]:
-            # La skill está en origin/main y quien invoca lo hace desde un
-            # checkout en otra rama (worktree dev/…): la rama del invocador
-            # no es la de la skill, así que no hay atraso que avisar (M-2934,
-            # falso «skill atrasada»). No se toca el checkout ajeno.
-            if salida is not None:
-                salida["resultado"] = "al día"
+        if decision == "silencio":
             return None
-        if foto["rama"] != RAMA_ESPERADA:
-            rama = foto["rama"] if foto["rama"] != "HEAD" else "detached HEAD"
-            causa = "otra rama %s" % rama
-        elif not foto["limpio"]:
-            causa = "cambios locales"
-        elif foto["adelante"] > 0:
-            causa = "divergencia"
-        else:
-            causa = None
-        if causa is not None:
-            mensaje = _MENSAJE_ATRASADA % (n, causa)
+        if decision == "rechazo":
+            causa = respuesta.get("causa") or ""
+            mensaje = respuesta.get("mensaje") or ""
             _avisar_bloqueo(enviar, raiz_buzon, mensaje, sha=foto["remoto"])
             if salida is not None:
                 salida["resultado"] = "bloqueado: %s" % causa
             return mensaje
-        destino, retenida = _destino(_git, skill, foto, forzar)
+        destino, retenida, mensaje_retenida = _destino(_git, skill, foto, forzar)
         if retenida is not None:
-            mensaje = _MENSAJE_RETENIDA % (retenida[:12], foto["remoto"][:12])
-            _avisar_bloqueo(enviar, raiz_buzon, mensaje, sha=retenida)
+            _avisar_bloqueo(enviar, raiz_buzon, mensaje_retenida, sha=retenida)
             if salida is not None:
                 salida["resultado"] = "retenida %s" % retenida[:12]
         if destino == foto["head"]:
@@ -644,7 +592,7 @@ def verificar(git=None, skill: str | None = None, enviar=None, buzones=None,
             nuevo = avanzar(_git, skill, foto["remoto"], destino=destino)
         except Exception as exc:
             detalle = str(exc).strip().splitlines()[0] if str(exc).strip() else "falló"
-            mensaje = _MENSAJE_ATRASADA % (n, "no se pudo avanzar: %s" % detalle)
+            mensaje = _MENSAJE_ATRASADA % (foto["atras"], "no se pudo avanzar: %s" % detalle)
             _avisar_bloqueo(enviar, raiz_buzon, mensaje, sha=foto["remoto"])
             if salida is not None:
                 salida["resultado"] = "no se pudo avanzar"
@@ -660,23 +608,23 @@ def sincronizar(git=None, skill: str | None = None, enviar=None, buzones=None,
                 raiz_buzon: str | None = None, en_binario: bool | None = None,
                 *, forzar: bool = False,
                 consumidor: bool = False, salida: dict | None = None) -> str | None:
-    """Único punto de avance de la skill instalada: fetch + `verificar()`.
+    """Single advance point of the installed skill: fetch + `verificar()`.
 
-    Trae `origin/main` al clon de la skill y delega en `verificar()` el
-    fast-forward limpio (D-3b), los avisos a sesiones y el rechazo con aviso
-    al PO (una vez por sha). Best-effort: si el fetch falla devuelve un mensaje
-    para el log del llamador, sin lanzar. En modo binario no hay checkout que
-    sincronizar: no-op.
+    Fetches `origin/main` into the skill clone and delegates to `verificar()`
+    the clean fast-forward (D-3b), the session notices and the rejection with
+    a PO notice (once per sha). Best-effort: when the fetch fails it returns a
+    message for the caller log, without raising. In binary mode there is no
+    checkout to sync: no-op.
 
-    Como consumidor del reloj (`consumidor=True`) mira primero los `.merge.lock`
-    de las gestiones registradas: con un merge en curso sale sin fetch y anota
-    `omitido: merge en curso`. El lock del clon se sostiene durante fetch +
-    `verificar()`, bloqueante y acotado por el `timeout=120` de `_corre` de
-    quien lo tiene; el post-merge de `mergear` nunca pierde su avance. `forzar`
-    (D3) llega a origin/main sin mirar el libro de gate.
+    As a clock consumer (`consumidor=True`) it first looks at the `.merge.lock`
+    of the registered gestiones: with a merge running it leaves without fetch
+    and notes `omitido: merge en curso`. The clone lock is held during fetch +
+    `verificar()`, blocking and bounded by the `timeout=120` of whoever holds
+    `_corre`; the post-merge of `mergear` never loses its advance. `forzar`
+    (D3) reaches origin/main without reading the gate book.
 
-    Los parámetros son el punto de sutura para los tests (dobles de git y de
-    buzón, sin procesos ni red reales).
+    The parameters are the seam for tests (git and mailbox doubles, no real
+    processes or net).
     """
     _git = git if git is not None else _corre
     if en_binario is None:
@@ -726,7 +674,7 @@ def sincronizar(git=None, skill: str | None = None, enviar=None, buzones=None,
 
 
 def main(argv: list[str]) -> int:
-    """`relay skill_al_dia <inbox> [--forzar]`: sincroniza e imprime el resultado."""
+    """`relay skill_al_dia <inbox> [--forzar]`: sync and print the result."""
     args = [a for a in argv if a != "--forzar"]
     raiz = args[0] if args else _raiz_buzon()
     if raiz is None:
@@ -740,32 +688,28 @@ def main(argv: list[str]) -> int:
 
 
 # --- GATE-PROCESO-ESTABLE -------------------------------------------------
-# El hijo del gate corre sobre una instantánea inmutable de la skill: si la
-# skill avanza a mitad de corrida, un módulo viejo en `sys.modules` no convive
-# con otro nuevo leído del checkout (G-907). Todo best-effort: sin SHA, en modo
-# binario o si falla el archive, el hijo corre desde la ruta del módulo y se anota el
-# motivo. Un gate nunca se detiene por esto.
+# The gate child runs on an immutable snapshot of the skill: when the skill
+# advances mid-run, an old module in `sys.modules` never meets a new one read
+# from the checkout (G-907). All best-effort: without SHA, in binary mode or
+# when the archive fails, the child runs from the module path and the reason
+# is noted. No gate ever stops for this.
 
 
 def _podar(base, usar):
-    """Borra instantáneas ajenas con más de 24 h y sin hijo que las use."""
-    for d in list(base.iterdir()):
-        if d == usar or not d.is_dir() or d.name.startswith(".tmp-"):
-            continue
-        if time.time() - d.stat().st_mtime <= 86400:
-            continue
-        with contextlib.suppress(OSError):
-            with open(d / ".uso", "a+") as f:
-                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                shutil.rmtree(d)
+    """Drop foreign snapshots older than 24 h with no child using them."""
+    try:
+        _responder("skill.snapshot", {
+            "base": str(base), "sha": usar.name, "ahora": time.time()})
+    except Exception:
+        pass
 
 
 def instantanea(sha):
-    """(ruta|None, motivo, contextmanager) para el hijo del gate.
+    """(path|None, reason, contextmanager) for the gate child.
 
-    `git archive <sha>` se extrae en un temporal hermano y se renombra a
-    `<raíz de la máquina>/skill/<sha12>`; si ya existe se reutiliza. El
-    contextmanager mantiene vivo el uso mientras corre el hijo. Nunca lanza.
+    `git archive <sha>` is extracted into a sibling temp dir and renamed to
+    `<machine root>/skill/<sha12>`; an existing one is reused. The
+    contextmanager keeps the use alive while the child runs. Never raises.
     """
     try:
         if not sha:
@@ -773,7 +717,7 @@ def instantanea(sha):
         if _es_binario():
             raise ValueError("modo binario (relay.pyz)")
         skill = _skill_dir()
-        _corre(skill, "rev-parse", "--git-dir")  # fail-open si no es checkout
+        _corre(skill, "rev-parse", "--git-dir")  # fail-open when not a checkout
         import core.projects as proyectos
         base = Path(proyectos.base()) / "skill"
         base.mkdir(parents=True, exist_ok=True)
@@ -803,7 +747,7 @@ def instantanea(sha):
         return None, "instantánea no disponible (%s)" % detalle, contextlib.nullcontext()
 
 
-# CORTE-CAPAS-FONDO R3: solo lee /tmp y argv; bajó a capa 0 sin copia.
+# CORTE-CAPAS-FONDO R3: only reads /tmp and argv; down to layer 0 with no copy.
 huerfano = _fondo.huerfano
 
 

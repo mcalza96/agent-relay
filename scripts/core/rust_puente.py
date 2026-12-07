@@ -13,6 +13,8 @@ from core import installation
 _POPEN = Popen
 # PUENTE-SIN-CICLO: a stale binary routes an op it lacks back to Python, which calls it again.
 _PROF, _PROF_MAX = "AGENT_RELAY_PUENTE_PROF", 6
+# Last-resort binary path, for contexts that reach neither a checkout nor the skill.
+_BIN_ENV = "AGENT_RELAY_BIN"
 
 
 def _ejecutar(argv, *, timeout, entrada=None, env=None):
@@ -50,6 +52,11 @@ def _binario() -> Path | None:
     if skill is not None:
         candidatos += [skill / "bin" / "relay",
                        skill / "target" / "release" / "relay"]
+    # A packaged `relay.pyz` run from a temp dist dir has neither a checkout
+    # nor an installed skill: the caller names the binary (RUST-56 R2).
+    explicito = os.environ.get(_BIN_ENV, "").strip()
+    if explicito:
+        candidatos.append(Path(explicito).expanduser())
     # Development and tests: `cargo build` leaves the binary here (RUST-02).
     return next((c for c in candidatos if c.is_file()), None)
 

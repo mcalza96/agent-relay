@@ -11,7 +11,13 @@
 //! MANDATE-CORE: with `--to WHO` (and `--inbox DIR`), when the addressee has
 //! a live mandate, nothing runs in the background and the close does not end
 //! on a question, the hook hands the mandate and its next work back. The same
-//! list handed back [`TOPE_EMPUJES`] times in a row lets the turn close.
+//! list handed back [`TOPE_EMPUJES`] times in a row with no progress in
+//! between lets the turn close, and that close is shown to the owner
+//! (`systemMessage`) instead of passing in silence (TURN-END-PROGRESO).
+//!
+//! Progress is what changed since the previous nudge: a branch head of the
+//! session's repository or the last file write of the transcript. A PO that
+//! commits or edits between nudges is working, so its count starts over.
 
 use serde_json::{json, Value};
 use std::io::{Read, Seek, SeekFrom};
@@ -79,18 +85,84 @@ pub fn run(args: &[String]) -> i32 {
         .or_else(|| ultimo_texto(&cola))
         .unwrap_or_default();
     let activo = evento["stop_hook_active"].as_bool() == Some(true);
-    let razon = veredicto(&texto, &cola, activo).or_else(|| {
-        let para = args
-            .windows(2)
-            .find(|w| w[0] == "--to")
-            .map(|w| w[1].clone())?;
-        (pendientes(&cola) == 0 && !pregunta(&texto)).then_some(())?;
-        por_mandato(&crate::mandate::raiz(args), &para)
+    // TURN-END-HECHOS (owner 2026-12-07, «desacoplarlo del texto porque mientes
+    // demasiado»): with a live mandate the decision reads facts only. A task
+    // running in the background (a gate, a merge) is waiting, not mandate work,
+    // so it no longer lets the turn close; only a closing question does. The
+    // promise wording is read only by sessions without a mandate.
+    let para = args
+        .windows(2)
+        .find(|w| w[0] == "--to")
+        .map(|w| w[1].clone());
+    let repo = evento["cwd"].as_str().map(std::path::Path::new);
+    let mandato = para.as_ref().and_then(|p| {
+        (!pregunta(&texto)).then_some(())?;
+        crate::mandate::consultar(&crate::mandate::raiz(args), p).ok()??;
+        Some(por_mandato(
+            &crate::mandate::raiz(args),
+            p,
+            &avance(&cola, repo),
+        ))
     });
-    if let Some(razon) = razon {
-        println!("{}", json!({"decision": "block", "reason": razon}));
+    let salida = match mandato {
+        Some(empuje) => empuje,
+        None => veredicto(&texto, &cola, activo).map(Empuje::Seguir),
+    };
+    match salida {
+        Some(Empuje::Seguir(razon)) => {
+            println!("{}", json!({"decision": "block", "reason": razon}));
+        }
+        Some(Empuje::Tope(aviso)) => println!("{}", json!({"systemMessage": aviso})),
+        None => {}
     }
     0
+}
+
+/// What the hook does with a live mandate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Empuje {
+    /// Keep the turn: the reason hands the next work back.
+    Seguir(String),
+    /// The cap was reached with no progress: the turn closes, the owner sees it.
+    Tope(String),
+}
+
+/// Progress marker: the branch heads of `repo` plus the id of the last file
+/// write in the transcript tail. It changes iff a commit or an edit happened.
+#[must_use]
+pub fn avance(cola: &str, repo: Option<&std::path::Path>) -> String {
+    let heads = repo
+        .and_then(|r| {
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(r)
+                .args(["for-each-ref", "--format=%(objectname)", "refs/heads"])
+                .output()
+                .ok()
+        })
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    format!("{heads}|{}", ultima_escritura(cola).unwrap_or_default())
+}
+
+/// The id of the last Edit/Write/NotebookEdit tool call in the transcript tail.
+fn ultima_escritura(cola: &str) -> Option<String> {
+    cola.lines().rev().find_map(|linea| {
+        let v: Value = serde_json::from_str(linea).ok()?;
+        if v["type"] != "assistant" {
+            return None;
+        }
+        v["message"]["content"]
+            .as_array()?
+            .iter()
+            .rev()
+            .find(|c| {
+                c["type"] == "tool_use"
+                    && matches!(c["name"].as_str(), Some("Edit" | "Write" | "NotebookEdit"))
+            })
+            .and_then(|c| c["id"].as_str().map(str::to_string))
+    })
 }
 
 /// The close ends asking something (a decision for the owner): never blocked.
@@ -99,7 +171,10 @@ fn pregunta(texto: &str) -> bool {
 }
 
 /// The live mandate's next work as a block reason; `None` lets the turn close.
-pub fn por_mandato(inbox: &std::path::Path, para: &str) -> Option<String> {
+/// The nudge fingerprint is the next list plus `avance`: progress between two
+/// nudges starts the count over. The first nudge past the cap is a
+/// [`Empuje::Tope`]; later ones close quietly (one notice per stall).
+pub fn por_mandato(inbox: &std::path::Path, para: &str, avance: &str) -> Option<Empuje> {
     use std::hash::{Hash, Hasher};
     let (m, s) = crate::mandate::consultar(inbox, para).ok()??;
     if s.next.is_empty() {
@@ -107,6 +182,7 @@ pub fn por_mandato(inbox: &std::path::Path, para: &str) -> Option<String> {
     }
     let mut h = std::collections::hash_map::DefaultHasher::new();
     s.next.hash(&mut h);
+    avance.hash(&mut h);
     let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).ok()?;
     let seguidos = relay_log::mandato::empujar(
         &mut base,
@@ -115,7 +191,20 @@ pub fn por_mandato(inbox: &std::path::Path, para: &str) -> Option<String> {
         &crate::mandate::ahora(),
     )
     .ok()?;
-    (seguidos <= TOPE_EMPUJES).then(|| razon_mandato(&m, &s))
+    if seguidos <= TOPE_EMPUJES {
+        return Some(Empuje::Seguir(razon_mandato(&m, &s)));
+    }
+    (seguidos == TOPE_EMPUJES + 1).then(|| Empuje::Tope(aviso_tope(&m, para)))
+}
+
+/// Owner-facing notice when the cap closes a turn with the mandate still live.
+#[must_use]
+pub fn aviso_tope(m: &relay_log::mandato::Mandato, para: &str) -> String {
+    format!(
+        "turn-end: {para} stopped with mandate {} live after {TOPE_EMPUJES} nudges with no \
+         commit or edit in between. Ask it what blocks it, or close the mandate.",
+        m.id
+    )
 }
 
 /// Block text: the order word for word, its deadline and the work in reach.
@@ -128,7 +217,7 @@ pub fn razon_mandato(m: &relay_log::mandato::Mandato, s: &crate::mandate::Siguie
         .unwrap_or_default();
     let lista: Vec<&str> = s.next.iter().take(8).map(String::as_str).collect();
     format!(
-        "turn-end: mandate {}{} from {} is live: «{}». Nothing is running in the background. \
+        "turn-end: mandate {}{} from {} is live: «{}». A task waiting in the background is not mandate work. \
          Next in scope: {}{}. Do one now with a tool; if none is doable by you, say why and ask \
          the owner a concrete question.",
         m.id,
@@ -276,6 +365,18 @@ mod tests {
             veredicto("Corrí `lanzo algo` sin promesa.", "", false),
             None
         );
+    }
+
+    #[test]
+    fn the_last_write_id_marks_an_edit_and_ignores_reads() {
+        let cola = concat!(
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edit","id":"e1"}]}}"#,
+            "\n",
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","id":"r1"}]}}"#,
+        );
+        assert_eq!(ultima_escritura(cola).as_deref(), Some("e1"));
+        assert_eq!(ultima_escritura(""), None);
+        assert_ne!(avance(cola, None), avance("", None));
     }
 
     #[test]

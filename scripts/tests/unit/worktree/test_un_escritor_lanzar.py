@@ -18,7 +18,7 @@ CANDADO_GLOBAL = True  # recorre el árbol: lo corre siempre el gate incremental
 # ahí se agrega aquí y tiene que pasar por `store.py`.
 MODULOS = frozenset((
     "launcher/launch.py", "wakeup/wake_loop.py", "board/launchable.py",
-    "wakeup/wake.py", "messaging/launch_queue.py", "sweep/bug_hunt.py",
+    "wakeup/wake.py", "messaging/launch_queue.py",
     "board/archive.py", "worktree/close.py", "harness_evidencia.py",
     "worktree/state.py", "messaging/mailbox.py", "core/lecturas.py",
 ))
