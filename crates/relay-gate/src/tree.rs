@@ -26,6 +26,9 @@ pub struct State {
     pub dependencies: Vec<String>,
     pub caches: Vec<String>,
     pub keys: Vec<String>,
+    /// `[estado].instalar`: run in the tree before the phases when a `clave`
+    /// file of the tree differs from the project checkout's (GATE-TIBIO-INSTALAR).
+    pub install: Option<String>,
 }
 
 impl State {
@@ -51,11 +54,30 @@ impl State {
             dependencies: list("dependencias")?,
             caches: list("caches")?,
             keys: list("clave")?,
+            install: match table.get("instalar") {
+                None => None,
+                Some(Value::String(c)) if !c.trim().is_empty() => Some(c.clone()),
+                Some(v) => {
+                    return Err(Error::Payload(format!(
+                        "estado.instalar debe ser un comando no vacío: {v}"
+                    )))
+                }
+            },
         })
     }
 
     fn is_empty(&self) -> bool {
         self.dependencies.is_empty() && self.caches.is_empty() && self.keys.is_empty()
+    }
+
+    /// True when `tree` must install: `instalar` is declared and some `clave`
+    /// file of the tree is missing in the project or differs from it.
+    pub fn needs_install(&self, project: &Path, tree: &Path) -> bool {
+        self.install.is_some()
+            && self
+                .keys
+                .iter()
+                .any(|k| std::fs::read(tree.join(k)).ok() != std::fs::read(project.join(k)).ok())
     }
 }
 
@@ -192,6 +214,7 @@ fn prepare(
 /// A warm slot: the locked file keeps it ours until dropped.
 struct Warm {
     path: PathBuf,
+    seals: PathBuf,
     _lock: std::fs::File,
 }
 
@@ -235,6 +258,7 @@ fn take_warm(project: &Path, tip: &str, deps: &[String]) -> Option<Warm> {
         );
         return Some(Warm {
             path: wt,
+            seals: seals_path,
             _lock: lock,
         });
     }
@@ -385,6 +409,19 @@ pub fn run(setup: &Setup, git: &dyn Git) -> Result<Ran, Error> {
             .map_err(|e| Error::Payload(e.to_string()))?;
         }
         clone_state(&setup.project, &tree, &setup.state);
+        let install = setup.state.needs_install(&setup.project, &tree);
+        if install {
+            // The install rewrites the dependencies: a linked one would be the
+            // project's own, and the slot must recopy them next time.
+            for r in &setup.state.dependencies {
+                if tree.join(r).is_symlink() {
+                    let _ = std::fs::remove_file(tree.join(r));
+                }
+            }
+            if let Some(w) = &warm {
+                let _ = std::fs::remove_file(&w.seals);
+            }
+        }
         for relative in &setup.junit {
             if let Some(dir) = Path::new(relative).parent() {
                 let _ = std::fs::create_dir_all(tree.join(dir));
@@ -418,9 +455,17 @@ pub fn run(setup: &Setup, git: &dyn Git) -> Result<Ran, Error> {
             extra.insert("GATE_COLA_TURNO_HIJO".to_string(), "1".to_string());
         }
         let phases: Vec<String> = setup
-            .phases
+            .state
+            .install
             .iter()
-            .map(|p| from_tool(p, &tree, &setup.tool))
+            .filter(|_| install)
+            .cloned()
+            .chain(
+                setup
+                    .phases
+                    .iter()
+                    .map(|p| from_tool(p, &tree, &setup.tool)),
+            )
             .collect();
         let run = run_phases(&phases, &tree, &env, &extra, &tmpdir, setup.timeout_s)?;
         if run.code == 0 || setup.junit.iter().any(|j| tree.join(j).is_file()) {
