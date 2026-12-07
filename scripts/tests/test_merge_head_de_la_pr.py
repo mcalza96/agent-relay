@@ -194,7 +194,9 @@ class MergeHeadDeLaPrTest(Base):
         self.assertTrue(llamadas(funciones["_sign_payload"], "head_de_pr"),
                         "_sign_payload")
 
-        for archivo in ("worktree/review.py", "worktree/register.py"):
+        # The registration call moved to Rust with #1246
+        # (registro_completar.rs -> merge_auto::merge_si_cumple).
+        for archivo in ("worktree/review.py",):
             found = llamadas(ast.parse((raiz / archivo).read_text(encoding="utf-8")),
                              "merge_si_cumple")
             self.assertTrue(found, archivo)

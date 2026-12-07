@@ -5,7 +5,6 @@ por la CLI (`inbox.main`), que debe salir con 2 sin tocar el archivo.
 """
 import contextlib
 import io
-import json
 import os
 import sys
 import tempfile
@@ -19,10 +18,6 @@ sys.path.insert(0, SCRIPTS)
 
 import gate.queue as gate_cola  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
-import messaging.routing as ruteo  # noqa: E402
-import core.roles as roles  # noqa: E402
-from worktree import state as dw_nucleo  # noqa: E402
-from worktree import register as registro  # noqa: E402
 from integracion import integracion  # noqa: E402 -- RUST-61: aviso de PR (request.ui/policy) + disparo po (reviewer.group) deciden en el binario real
 from worktree_fixture import lento  # noqa: E402 -- RUST-61: aviso de PR (request.ui/policy) + disparo po (reviewer.group) deciden en el binario real
 
@@ -48,22 +43,6 @@ class HechoBase(unittest.TestCase):
             f"[roles.po]\nbuzon = \"{po}\"\n[roles.tecnica]\nbuzon = \"{tecnica}\"\n",
             encoding="utf-8")
 
-    def recibo(self, pr=7, head=A, pid="T-1", pm="PM-x"):
-        datos = {"id": pid, "project": str(self.proyecto), "pr": pr,
-                 "pr_repo": "org/repo", "pr_head": head, "pm": pm,
-                 "status": "delivered", "ticket": "T", "commit": "c" * 40,
-                 "preview": ""}  # sin UI: la política de firma es `po`
-        ruta = dw_nucleo.receipt(self.root, pid)
-        ruta.parent.mkdir(parents=True, exist_ok=True)
-        ruta.write_text(json.dumps(datos), encoding="utf-8")
-        entry = {"id": pid, "project": str(self.proyecto), "gestion": str(self.proyecto),
-                 "ticket": "T", "pm": pm}
-        return entry, datos
-
-    def registrar(self, pr=7, head=A, pid="T-1"):
-        entry, datos = self.recibo(pr=pr, head=head, pid=pid)
-        return registro._avisar_pr_al_po(self.root, entry, datos)
-
     def filas(self, buzon):
         return inbox.messages(self.root, buzon)
 
@@ -86,32 +65,6 @@ class HechoBase(unittest.TestCase):
 @integracion  # RUST-61: aviso de PR (request.ui/policy) + disparo po (reviewer.group) deciden en el binario real
 @lento("aviso de PR en el binario relay")
 class UnHecho(HechoBase):
-    # 1: dos heads de la misma PR dejan una sola fila sin leer.
-    def test_01_head_nuevo_reemplaza_al_anterior(self):
-        self.registrar(head=A)
-        self.registrar(head=B)
-        filas = self.filas("PO")
-        self.assertEqual(len(filas), 2)
-        vivos = [m for m in filas if m.unread]
-        self.assertEqual(len(vivos), 1)
-        self.assertIn(B[:12], vivos[0].text)
-        vieja = next(m for m in filas if not m.unread)
-        self.assertIn("reemplazado por M-2", vieja.text)
-        self.assertIn("sistema", vieja.text)
-
-    # 2: repetir el mismo head no escribe otra fila.
-    def test_02_mismo_head_idempotente(self):
-        self.registrar(head=A)
-        self.registrar(head=A)
-        self.assertEqual(len(self.filas("PO")), 1)
-
-    # 3: PRs distintas no se pisan.
-    def test_03_prs_distintas_no_se_pisan(self):
-        self.registrar(pr=7, head=A, pid="T-1")
-        self.registrar(pr=8, head=B, pid="T-2")
-        self.assertEqual(len(self.filas("PO")), 2)
-        self.assertEqual(len([m for m in self.filas("PO") if m.unread]), 2)
-
     # 4: [aviso] de PM al PO sale con 2 y no escribe.
     def test_04_aviso_de_pm_al_po_sale_dos_y_no_escribe(self):
         original = self.bytes_de("PO") if Path(self.root, "PO.md").exists() else None
