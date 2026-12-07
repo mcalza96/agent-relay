@@ -37,14 +37,6 @@ pub enum UiValor {
     Globs(Vec<String>),
 }
 
-/// `[revisor]`: activo y fracción 0–1.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct RevisorCfg {
-    pub activo: bool,
-    pub fraccion: f64,
-}
-
 /// `[lote]`: topes de la línea-lote; lo ausente apaga, no inventa.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -119,8 +111,6 @@ pub struct ProyectoConfig {
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub por_defecto: HashMap<String, RolEntrada>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub revisor: Option<RevisorCfg>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lote: Option<LoteCfg>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub regla: Vec<Regla>,
@@ -173,7 +163,6 @@ impl Default for ProyectoConfig {
             lineas: HashMap::new(),
             roles: HashMap::new(),
             por_defecto: HashMap::new(),
-            revisor: None,
             lote: None,
             regla: Vec::new(),
             precios: HashMap::new(),

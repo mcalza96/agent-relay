@@ -129,7 +129,6 @@ REGLAS_GUARD = frozenset({
     "mensaje-dolar", "skill-instalada", "sesion-solo-po", "error-plugin",
     "question", "sesion-relevada", "publicar-solo-dueno", "mergear-solo-po",
     "status-solo-statuspy", "away-owner-only", "skill-forzar-po",
-    "revisor-solo-veredicto", "revisor-sin-git",  # REVISOR-UNA-VUELTA: guarda del revisor
 })
 
 

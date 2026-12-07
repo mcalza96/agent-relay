@@ -199,7 +199,7 @@ fn cli() -> Command {
     // stays in the `pulse.py` bridge).
     toplevel = toplevel.subcommand(
         Command::new("pulso")
-            .about("pulse derivation (native, RUST-81): foto|revisor-ab|salud|estado|tope|sesiones --payload-json")
+            .about("pulse derivation (native, RUST-81): foto|salud|estado|tope|sesiones --payload-json")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(

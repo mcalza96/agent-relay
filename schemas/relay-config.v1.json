@@ -206,16 +206,6 @@
             "null"
           ]
         },
-        "revisor": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/RevisorCfg"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "rojo": {
           "type": [
             "string",
@@ -337,24 +327,6 @@
         "dueno",
         "ticket",
         "ruta"
-      ],
-      "type": "object"
-    },
-    "RevisorCfg": {
-      "additionalProperties": false,
-      "description": "`[revisor]`: activo y fracción 0–1.",
-      "properties": {
-        "activo": {
-          "type": "boolean"
-        },
-        "fraccion": {
-          "format": "double",
-          "type": "number"
-        }
-      },
-      "required": [
-        "activo",
-        "fraccion"
       ],
       "type": "object"
     },

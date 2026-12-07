@@ -162,10 +162,6 @@
       "ticket": "REGLAS-ENTREGA-COMPLETAS"
     }
   ],
-  "revisor": {
-    "activo": true,
-    "fraccion": 0.5
-  },
   "rojo": "python3 adapters/gate/python_unittest.py rojo {tests}",
   "roles": {
     "dev": {
@@ -196,14 +192,6 @@
       ],
       "harness": "codex",
       "modelo": "gpt-6.2-sol"
-    },
-    "revisor_pm": {
-      "harness": "opencode",
-      "modelo": "opencode-go/muse-spark-1.3-contributor"
-    },
-    "revisor_po": {
-      "harness": "claude",
-      "modelo": "claude-sonnet-5-5"
     },
     "tecnica": {
       "acciones": [
