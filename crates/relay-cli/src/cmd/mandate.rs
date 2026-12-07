@@ -6,6 +6,7 @@
 //! relay mandate close --inbox DIR MD-N [--reason R] [--by WHO]
 //! relay mandate show  --inbox DIR [--to WHO]
 //! relay mandate next  --inbox DIR --to WHO
+//! relay mandate nudge --inbox DIR --to WHO [--send]
 //! ```
 //!
 //! `next` is the pull side of the design: what the addressee can do now
@@ -20,7 +21,7 @@ use std::path::{Path, PathBuf};
 
 fn uso() -> i32 {
     eprintln!(
-        "usage: relay mandate open|close|show|next --inbox DIR ... (see `relay mandate` docs)"
+        "usage: relay mandate open|close|show|next|nudge --inbox DIR ... (see `relay mandate` docs)"
     );
     2
 }
@@ -267,6 +268,12 @@ pub fn run(args: &[String]) -> i32 {
             }),
             None => return uso(),
         },
+        // MANDATO-OPENCODE: an idle harness session asks whether to go on;
+        // the same next list pushed more than TOPE_EMPUJES times answers null.
+        Some("nudge") => match tomar(args, "--to") {
+            Some(para) => Ok(empujar(&inbox, &para, args.iter().any(|a| a == "--send"))),
+            None => return uso(),
+        },
         _ => return uso(),
     };
     match resultado {
@@ -276,6 +283,34 @@ pub fn run(args: &[String]) -> i32 {
             1
         }
     }
+}
+
+/// The mandate's next work for an idle session; with `--send` it lands as an
+/// `[encargo]` in the addressee's mailbox, which wakes it like any message.
+fn empujar(inbox: &Path, para: &str, enviar: bool) -> Value {
+    let Some(razon) = crate::turn_end::por_mandato(inbox, para) else {
+        return json!({"nudge": null});
+    };
+    let mut id = Value::Null;
+    if enviar {
+        let by = consultar(inbox, para)
+            .ok()
+            .flatten()
+            .map(|(m, _)| m.by)
+            .unwrap_or_default();
+        let texto = format!("[encargo] {razon}");
+        let req = relay_notify::mailbox::SendRequest {
+            sender: if by.is_empty() { "mandato" } else { &by },
+            text: &texto,
+            when: &crate::inbox::bridge_now(),
+            ticket: "",
+            event: None,
+        };
+        if let Ok(r) = relay_notify::mailbox::Mailbox::new(inbox, para).and_then(|b| b.send(&req)) {
+            id = Value::from(r.id);
+        }
+    }
+    json!({"nudge": razon, "sent": id})
 }
 
 fn abrir(inbox: &Path, args: &[String]) -> Result<Value, String> {
