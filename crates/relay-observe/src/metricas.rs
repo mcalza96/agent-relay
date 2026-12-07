@@ -1,0 +1,211 @@
+//! Honest metrics of a management (RUST-82): DORA, rework, reds, deployment.
+//!
+//! Read-only over the management tree, git and `gh` (both injected); the only
+//! write is `observabilidad/METRICAS-<date>.md`. Every measure names its
+//! source and denominator; a missing datum says `sin dato`, it is never
+//! estimated. The clock is an argument: nothing here reads it.
+
+pub mod despliegue;
+pub mod fecha;
+pub mod fuentes;
+pub mod medidas;
+pub mod mensajes;
+
+use fecha::Ts;
+use fuentes::Fuentes;
+use relay_git::Git;
+use serde_json::{json, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// Text of a missing datum.
+pub const SIN: &str = "sin dato";
+
+/// `gh release list` of the external releases repository (read-only).
+pub trait Gh {
+    /// Raw JSON, or `None` when the source is unavailable.
+    fn releases(&self) -> Option<String>;
+}
+
+/// One cut shared by every measure.
+#[derive(Debug, Clone, Copy)]
+pub struct Ventana {
+    pub inicio: Ts,
+    pub fin: Ts,
+    pub dias: i64,
+}
+
+impl Ventana {
+    pub fn nueva(dias: i64, ahora: Ts) -> Ventana {
+        Ventana {
+            inicio: ahora.mas(-dias * 86_400),
+            fin: ahora,
+            dias,
+        }
+    }
+
+    pub fn dentro(&self, ts: Option<Ts>) -> bool {
+        ts.is_some_and(|t| self.inicio <= t && t <= self.fin)
+    }
+
+    pub fn texto(&self) -> String {
+        format!(
+            "{} → {} ({} días)",
+            self.inicio.iso(),
+            self.fin.iso(),
+            self.dias
+        )
+    }
+
+    /// Calendar dates the window touches (7 rolling days are usually 8).
+    pub fn calendario(&self) -> i64 {
+        self.fin.dia() - self.inicio.dia() + 1
+    }
+}
+
+/// One row of the table.
+#[derive(Debug, Clone)]
+pub struct Medida {
+    pub nombre: String,
+    pub valor: String,
+    pub fuente: String,
+    pub denominador: String,
+    pub desde: String,
+}
+
+impl Medida {
+    pub fn nueva(
+        nombre: &str,
+        valor: String,
+        fuente: impl Into<String>,
+        denominador: String,
+        v: &Ventana,
+    ) -> Medida {
+        Medida {
+            nombre: nombre.into(),
+            valor,
+            fuente: fuente.into(),
+            denominador,
+            desde: v.inicio.fecha(),
+        }
+    }
+
+    fn fila(&self) -> String {
+        format!(
+            "| {} | {} | {} | {} | {} |",
+            self.nombre, self.valor, self.fuente, self.denominador, self.desde
+        )
+    }
+}
+
+/// `p%` of `parte/total`, or `sin dato` without a denominator.
+pub fn porcentaje(parte: Option<i64>, total: i64) -> String {
+    match parte {
+        Some(p) if total != 0 => format!("{:.1} % ({p}/{total})", 100.0 * p as f64 / total as f64),
+        _ => format!("{SIN}: denominador sin datos"),
+    }
+}
+
+/// `p50 · p90 · n` of hour spans.
+pub fn p50_p90(valores: &[f64]) -> String {
+    if valores.is_empty() {
+        return SIN.to_string();
+    }
+    let mut o = valores.to_vec();
+    o.sort_by(f64::total_cmp);
+    let q = |q: f64| o[((q * o.len() as f64).ceil() as usize).saturating_sub(1)];
+    format!("p50 {:.2} h · p90 {:.2} h · n={}", q(0.5), q(0.9), o.len())
+}
+
+/// The finished report.
+pub struct Informe {
+    pub gestion: PathBuf,
+    pub repo: Option<PathBuf>,
+    pub ventana: Ventana,
+    pub comando: String,
+    pub medidas: Vec<Medida>,
+}
+
+impl Informe {
+    pub fn tabla(&self) -> String {
+        let mut t = vec![
+            "| métrica | valor | fuente | denominador | desde |".to_string(),
+            "|---|---|---|---|---|".to_string(),
+        ];
+        t.extend(self.medidas.iter().map(Medida::fila));
+        t.join("\n")
+    }
+
+    pub fn repo_texto(&self) -> String {
+        self.repo
+            .as_ref()
+            .map_or(SIN.to_string(), |r| r.display().to_string())
+    }
+
+    pub fn markdown(&self) -> String {
+        format!(
+            "# Métricas sinceras — {}\n\n- Comando: `{}`\n- Ventana: {}\n- Repo: `{}`\n\n{}\n\n\
+             Regla: cada métrica declara fuente y denominador; lo que no está registrado se dice \
+             `sin dato`, nunca se estima. El punto 4 se agrega cuando TOKENS-SIN-HUECO mergee en main.\n",
+            self.ventana.fin.fecha(),
+            self.comando,
+            self.ventana.texto(),
+            self.repo.as_ref().map_or_else(|| format!("{SIN}: repo de la gestión"), |r| r.display().to_string()),
+            self.tabla()
+        )
+    }
+
+    /// Machine-readable surface (`relay metricas --json`).
+    pub fn json(&self) -> Value {
+        json!({
+            "comando": self.comando,
+            "ventana": self.ventana.texto(),
+            "repo": self.repo_texto(),
+            "medidas": self.medidas.iter().map(|m| json!({
+                "nombre": m.nombre, "valor": m.valor, "fuente": m.fuente,
+                "denominador": m.denominador, "desde": m.desde,
+            })).collect::<Vec<_>>(),
+        })
+    }
+}
+
+/// Measures a management. Single injection point for tests.
+pub fn medir(
+    gestion: &Path,
+    dias: i64,
+    ahora: Ts,
+    git: &dyn Git,
+    gh: &dyn Gh,
+    skill_root: Option<&Path>,
+) -> Informe {
+    let ventana = Ventana::nueva(dias, ahora);
+    let f = Fuentes::reunir(gestion, None, &ventana, git, gh);
+    let mut medidas = vec![
+        medidas::m1_lead_time(&f, &ventana),
+        medidas::m2_rondas(&f, &ventana),
+        medidas::m3_rojos(&f, &ventana),
+        despliegue::m4_costo(&f, &ventana),
+    ];
+    medidas.extend(despliegue::m5_despliegue(&f, &ventana, skill_root));
+    medidas.push(despliegue::m6_decisiones(&f, &ventana));
+    Informe {
+        gestion: gestion.to_path_buf(),
+        repo: f.repo.clone(),
+        ventana,
+        comando: format!("relay metricas {} --dias {dias}", gestion.display()),
+        medidas,
+    }
+}
+
+/// The only write: `observabilidad/METRICAS-<date>.md` inside the management.
+pub fn escribir(informe: &Informe) -> std::io::Result<PathBuf> {
+    let destino = informe
+        .gestion
+        .join("observabilidad")
+        .join(format!("METRICAS-{}.md", informe.ventana.fin.fecha()));
+    if let Some(dir) = destino.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    fs::write(&destino, informe.markdown())?;
+    Ok(destino)
+}
