@@ -15,7 +15,6 @@ import ast
 import datetime
 import json
 import os
-import sys
 import tempfile
 import unittest
 import worktree_fixture  # noqa: E402  # RUST-52
@@ -207,6 +206,7 @@ class ContratoTest(Base):
                     etapas.update(e.value for e in cmp.elts
                                   if isinstance(e, ast.Constant)
                                   and isinstance(e.value, str))
+        etapas.update(t.split('"')[0] for t in (RAIZ / "crates/relay-observe/src/pulso/enriquece.rs").read_text(encoding="utf-8").split('get("etapa").and_then(Value::as_str) == Some("')[1:])  # RUST-81: consumers in Rust
         consumidos = ({("gates", e) for e in etapas}
                       | {(f, None) for f in pulso.Pulso.FUENTES})
         self.assertEqual(consumidos, set(PRODUCTORES) | set(PRODUCTORES_RUST))
