@@ -197,7 +197,7 @@ pub fn filtrar_abiertas(forja: &str, pagina: &Value) -> Result<Vec<PullResumida>
 
 /// Observed identity of PR `numero` against `main` (port of `pull_identity`).
 pub fn identidad(
-    gh: &impl GitHub,
+    gh: &(impl GitHub + ?Sized),
     repo: &str,
     numero: u64,
     require_open: bool,
