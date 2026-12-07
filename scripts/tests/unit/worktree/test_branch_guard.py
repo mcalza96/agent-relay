@@ -18,7 +18,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from worktree import branch_guard
-from worktree import close as dw_cierre; from worktree import lines as dw_lineas; from worktree import state as dw_nucleo
+from worktree import close as dw_cierre; from worktree import state as dw_nucleo
 import worktree.close as despliegue
 import gate.queue as gate_cola
 import messaging.mailbox as inbox

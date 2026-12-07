@@ -55,7 +55,7 @@ class SeleccionLeeFuentesTest(unittest.TestCase):
         return modulos
 
     def test_ruta_literal_elige_el_test_que_la_lee(self):
-        ruta_rel = _paths.script("dw.lineas").relative_to(_paths.SCRIPTS).as_posix()
+        ruta_rel = "worktree/lines.py"  # a path of the fake tree (the module itself is retired)
         self.arbol["scripts/tests/test_lee.py"] = (
             'RAIZ = Path(__file__).parent.parent\n'
             f'TEXTO = (RAIZ / "{ruta_rel}").read_text()\n')

@@ -15,7 +15,6 @@ import dw_fixture as fixtures  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 from worktree import delivery as dw_entrega  # noqa: E402
-from worktree import lines as dw_lineas  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
 from worktree import register as dw_registro  # noqa: E402
 

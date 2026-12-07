@@ -25,10 +25,9 @@ from worktree_fixture import lento  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 from core import receipt_contract as _contrato  # noqa: E402
 from core.paths import script  # noqa: E402 -- el comando se corre donde vive su fuente hoy
-from worktree import lines as dw_lineas  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
 
-FUENTES = ("worktree/state.py", "worktree/register.py", "worktree/lines.py")
+FUENTES = ("worktree/state.py", "worktree/register.py")
 MARCADORES = ("cerrar", "registrar-pr", "descartar", "INTERPRETE", "HERRAMIENTA", "shlex.join")
 
 

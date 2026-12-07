@@ -21,7 +21,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from unittest import mock
 
-from worktree import close as dw_cierre; from worktree import lines as dw_lineas; from worktree import state as nucleo  # noqa: E402
+from worktree import close as dw_cierre; from worktree import close as dw_lineas; from worktree import state as nucleo  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import core.roles as roles  # noqa: E402
 from integracion import integracion  # noqa: E402

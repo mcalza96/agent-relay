@@ -6,7 +6,7 @@
 import unittest
 from unittest import mock
 
-from worktree import delivery as entrega; from worktree import lines as lineas  # noqa: E402
+from worktree import delivery as entrega; from worktree import delivery as lineas  # noqa: E402
 
 
 ROOT = "/gestion/inbox"

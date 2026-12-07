@@ -26,8 +26,8 @@ import subprocess
 import sys
 from gate.runner import _candados_borrados, _carga_1m, _clasificar_total, _registrar_gate, _registrar_total, _traer_revision, MAIN, SOLO_TESTS, gate, gate_heredando
 from worktree.approvals import exigir as _exigir_aprobacion, _registrar_candados_ok, MSJ_SIN_ROJO_CON_PEDIDO, ui_de_pr as _ui_de_pr
-from worktree.lines import _borrar_rama_remota, revertir_integra, close_line
-from worktree.state import LANZAR_DIR, SOLO_LECTURA, CheckoutConCambios, _ancestor, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _retirar_worktree, _traer_main, close_command, git, lane, marker_coincide, metadata, receipt
+from worktree.delivery import _linea_rust
+from worktree.state import LANZAR_DIR, SOLO_LECTURA, CheckoutConCambios, _ancestor, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _retirar_worktree, _traer_main, close_command, git, lane, line, marker_coincide, metadata, receipt
 from worktree import state as _nucleo
 from core import receipt_contract as _contrato
 from gate import merge_row as fila_merge
@@ -629,7 +629,6 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str, detener: bo
     """
     import messaging.mailbox as inbox
     from datetime import datetime
-    from worktree.lines import retirar_si_huerfana as _sin_vivos
     if not motivo or not motivo.strip():
         raise ValueError("descartar exige --motivo no vacío")
     gate_cola.retirar_pedido(os.path.dirname(os.path.abspath(root)), root, request_id)
@@ -671,7 +670,7 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str, detener: bo
         campos.update(motivo=motivo.strip(),
                       fecha=datetime.now().astimezone().isoformat(timespec="seconds"))
         campos.pop("id")  # el único escritor lo toma del argumento `id`
-        return _sin_vivos(root, entry, _transicionar(root, request_id, "descartado", **campos))
+        return retirar_si_huerfana(root, entry, _transicionar(root, request_id, "descartado", **campos))
     entry = _entry(root, request_id)
     path = receipt(root, request_id)
     if not path.exists():
@@ -701,6 +700,111 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str, detener: bo
             raise ValueError("metadata no coincide")
     extra = _preview_extra(entry, data)
     retirar_restos(project, entry, tip, extra=extra, retirar=_retirar_worktree)
-    return _sin_vivos(root, entry, _transicionar(root, request_id, "descartado", _esperado=data,
+    return retirar_si_huerfana(root, entry, _transicionar(root, request_id, "descartado", _esperado=data,
                       motivo=motivo.strip(),
                       fecha=datetime.now().astimezone().isoformat(timespec="seconds")))
+
+# Line shims (RUST-66 3c/3d: native in relay; this module moves in MD-4 step 2).
+
+
+def _borrar_rama_remota(project: str, rama: str) -> str | None:
+    """Borra origin/<rama> solo si su tip está en origin/main. RUST-66 3: relay-request::lineas_remotas."""
+    return _linea_rust("line.borrar_rama_remota", project=project, rama=rama)["motivo"]
+
+
+def _bloqueo_revert(root: str, entry: dict, ln: dict, archivos: list[str], operacion: str) -> None:
+    """Avisa al PM con [bloqueo] qué archivo frenó el revert en su línea."""
+    import messaging.routing as ruteo
+    culpables = ", ".join(archivos) if archivos else "sin archivos listados"
+    ruteo.enviar(root, "tecnico", "dev_worktree",
+                 f"[bloqueo] {operacion} de {entry['id']} en {ln['branch']} en conflicto "
+                 f"({culpables}): revert abortado, línea intacta. Resuélvelo a mano en "
+                 f"{ln['directory']} y repite.", pm=entry["pm"])
+
+
+def revertir_integra(root: str, entry: dict, motivo: str) -> str | None:
+    """Chokepoint LINEA-REVERT: revierte la `Integra` del pedido en su línea.
+
+    Idempotente; sin línea activa o sin integra propia ⇒ None
+    (RUST-66 3d: relay-request::lineas_integra::revertir_integra).
+    """
+    if not entry.get("linea"):
+        return None
+    hecho = _linea_rust("line.revertir_integra", root=str(root), nombre=entry["linea"], id=entry["id"],
+                        ticket=entry.get("ticket") or "", motivo=motivo)
+    if hecho.get("conflicto") is not None:
+        archivos = hecho["conflicto"]
+        ln = line(root, entry["linea"])
+        _bloqueo_revert(root, entry, ln, archivos, f"revert de Integra {entry['id']}")
+        raise ValueError(f"conflicto al revertir Integra {entry['id']} en {ln['branch']} "
+                         f"({', '.join(archivos) if archivos else 'sin archivos listados'}): "
+                         "revert abortado, línea intacta, PM avisado con [bloqueo]")
+    return hecho["head"]
+
+
+def close_line(root: str, name: str, integrated_sha: str, synchronize: bool = False,
+               *, pr_head: str | None = None) -> dict:
+    """RUST-66 3c: `relay dev_worktree cerrar --linea` is native."""
+    from core import rust_puente
+    import subprocess
+    r = subprocess.run([str(rust_puente._binario()), "dev_worktree", "cerrar", str(root), "--linea", name,
+                        "--integrado", integrated_sha, "--completo",
+                        *(["--sincronizar"] if synchronize else []),
+                        *(["--pr-head", pr_head] if pr_head else [])], capture_output=True, text=True)
+    if r.returncode:
+        raise ValueError(r.stderr.removeprefix("error: ").split("\nNo retires manualmente")[0].strip())
+    return json.loads(r.stdout)
+
+
+def _registro_activo(root: str, nombre: str) -> bool:
+    """¿El registro `.lineas/<nombre>.json` existe y su línea sigue activa? Fail-closed: False.
+
+    RUST-66 3a/2: relay-request::lineas::registro_vivo.
+    """
+    from core import rust_puente
+    return rust_puente.llamar("request line", {"op": "line.registro_activo", "root": str(root),
+                                               "nombre": nombre})["activo"]
+
+
+def _pr_abierta_de_linea(root: str, name: str) -> int | None:
+    """PR de la línea: la del recibo más reciente que registró una, o None. RUST-66 3a/2: relay-request::lineas."""
+    from core import rust_puente
+    return rust_puente.llamar("request line", {"op": "line.pr_abierta", "root": str(root), "nombre": name})["pr"]
+
+
+def _pr_sigue_abierta(project: str, pr: int) -> bool | None:
+    """True si la PR sigue abierta; False si cerró; None si no verificable."""
+    import worktree.pr_watch as pr_watch
+    try:
+        pr_watch.pull_identity(project, pr, require_open=True)
+    except ValueError as exc:
+        if "ya no está abierto" in str(exc):  # pr_watch.pull_identity: cerrada/mergeada
+            return False
+        return None
+    return True
+
+
+def _descartar_nativo(root: str, nombre: str, motivo: str) -> dict:
+    """RUST-66 3b: `relay dev_worktree linea descartar` is native."""
+    from core import rust_puente
+    import subprocess
+    r = subprocess.run([str(rust_puente._binario()), "dev_worktree", "linea", "descartar", str(root),
+                        "--linea", nombre, "--motivo", motivo, "--completo"], capture_output=True, text=True)
+    if r.returncode:
+        raise ValueError(r.stderr.removeprefix("error: ").strip())
+    return json.loads(r.stdout)
+
+
+def retirar_si_huerfana(root: str, entry: dict, resultado: dict) -> dict:
+    """LINEA-HUERFANA: retira la línea al quedar sin pedidos vivos ni PR abierta."""
+    nombre = entry.get("linea")
+    if not nombre:
+        return resultado
+    import worktree.pr_watch as pr_watch
+    abierta = _registro_activo(root, nombre)
+    vivos = pr_watch.pedidos_vivos_por_linea(root).get(nombre)
+    pr = _pr_abierta_de_linea(root, nombre)
+    if (abierta and not vivos
+            and (pr is None or _pr_sigue_abierta(entry["project"], pr) is False)):
+        _descartar_nativo(root, nombre, "sin pedidos vivos")
+    return resultado
