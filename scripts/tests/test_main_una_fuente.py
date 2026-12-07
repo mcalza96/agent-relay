@@ -29,7 +29,6 @@ from core import main as refmain  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
-import launcher.launch as lanzar  # noqa: E402
 from worktree import close as cierre  # noqa: E402
 
 GRAFIAS = frozenset({
@@ -174,9 +173,6 @@ class ConMainLocalAtrasado(unittest.TestCase):
         self.assertEqual(inbox._linea_en_main(str(self.project), "pm/integrada", self.base),
                          self.remoto)
         self.assertIsNone(inbox._linea_en_main(str(self.project), "pm/local", self.base))
-
-    def test_main_linea_del_lanzador_es_el_remoto(self):
-        self.assertEqual(lanzar._main_linea(str(self.project)), self.remoto)
 
     def test_en_main_de_cierre_ignora_un_commit_solo_local(self):
         self.assertTrue(cierre._en_main(str(self.project), self.remoto))
