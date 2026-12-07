@@ -292,7 +292,9 @@ fn copy_tree(from: &Path, to: &Path) -> bool {
 }
 
 /// Clone the declared dependencies and the caches of the current key into `tree`.
-fn clone_state(project: &Path, tree: &Path, state: &State) {
+/// Seed `tree` with the project's `[estado]`: dependencies cloned (or linked), caches
+/// from the store of the current key. Only git-ignored paths are touched.
+pub fn clone_state(project: &Path, tree: &Path, state: &State) {
     if state.is_empty() {
         return;
     }

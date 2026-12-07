@@ -57,6 +57,23 @@ _BASE = None
 _PLANTILLA = None
 
 
+
+def _dev_worktree(*args, cwd, env=None):
+    """`relay dev_worktree …` nativo; un rechazo sale como ValueError con la línea `error:`."""
+    env = env or {k: v for k, v in os.environ.items() if k != 'AGENT_RELAY_BUZON'}
+    r = subprocess.run([str(binario_relay.verificar_binario()), 'dev_worktree', *args],
+                       capture_output=True, text=True, env=env, cwd=str(cwd))
+    if r.returncode != 0:
+        linea_error = next((l for l in r.stderr.splitlines() if l.startswith('error: ')), r.stderr)
+        raise ValueError(linea_error.removeprefix('error: '))
+    return r
+
+
+def abrir_linea(root, name, pm, project):
+    """`linea abrir` (nativo desde RUST-66 3e): el registro de la línea."""
+    return json.loads(_dev_worktree('linea', 'abrir', str(root), '--linea', name, '--pm', pm,
+                                    '--repo', str(project), '--completo', cwd=project).stdout)
+
 def _construir_base(base):
     """Repositorio base, remoto bare y gestión: lo que antes se repetía en cada setUp."""
     project = base / 'app'
@@ -146,7 +163,7 @@ def _restaurar_copia(base, plantilla):
 # Plantillas de prefijo (DW-PLANTILLA-ENTREGADA): el setUp ya restaura la base
 # en ~0,12 s con un proceso; el prefijo launch→commit→deliver→register cuesta
 # ~0,56 s (medido: launch 0,12 + commit 0,04 + deliver 0,08 + register_pr 0,30)
-# y open_line→integrate otro tanto. Los tests que NO prueban launch/deliver
+# y linea abrir→integrate otro tanto. Los tests que NO prueban launch/deliver
 # parten de una de estas copias ya hechas, restauradas igual que la base en la
 # misma ruta absoluta (los recibos y worktrees quedan con rutas válidas, como
 # con `_restaurar_copia`). Clave -> (snapshot, entry, sha, extra).
@@ -374,12 +391,8 @@ class DevWorktreeFixture:
         extra = ['--sin-rojo', sin_rojo] if sin_rojo else []
         env = {k: v for k, v in os.environ.items() if k != 'AGENT_RELAY_BUZON'}
         env['PATH'] = f'{bin_dir}:{env["PATH"]}'
-        r = subprocess.run([str(binario_relay.verificar_binario()), 'dev_worktree', 'registrar-pr',
-                            str(self.root), *via, '--pr', str(pr), '--sha', sha, *extra, '--completo'],
-                           capture_output=True, text=True, env=env, cwd=str(self.project))
-        if r.returncode != 0:
-            linea_error = next((l for l in r.stderr.splitlines() if l.startswith('error: ')), r.stderr)
-            raise ValueError(linea_error.removeprefix('error: '))
+        r = _dev_worktree('registrar-pr', str(self.root), *via, '--pr', str(pr), '--sha', sha, *extra,
+                          '--completo', cwd=self.project, env=env)
         if not r.stdout.strip():
             raise AssertionError(f"registrar-pr sin salida: rc={r.returncode} stderr={r.stderr[-800:]}")
         try:
@@ -544,11 +557,11 @@ class DevWorktreeFixture:
 
         Devuelve `(linea, entry, sha)`. La clave incluye nombre, pedido, texto
         del commit y si integra: cada combinación se construye una sola vez por
-        proceso. Los tests que prueban `open_line`/`launch`/`deliver` no la usan.
+        proceso. Los tests que prueban `linea abrir`/`launch`/`deliver` no la usan.
         """
         request = request or 'T-1--PM-test--001'
         def construir(caso):
-            ln = dw_lineas.open_line(str(caso.root), name, 'PM-test', str(caso.project))
+            ln = abrir_linea(str(caso.root), name, 'PM-test', str(caso.project))
             e = caso.launch(request, linea=name)
             sha = caso.commit(e, text)
             dw_entrega.deliver(str(caso.root), e['id'], sha, e['directory'])
@@ -710,7 +723,7 @@ class DevWorktreeHelpers:
         self.fail('falla a propósito: simula un test de preview cortado con el servidor arriba')
 
     def abrir_linea(self, name='repost'):
-        return dw_lineas.open_line(str(self.root), name, 'PM-test', str(self.project))
+        return abrir_linea(str(self.root), name, 'PM-test', str(self.project))
 
     def entregar_en_linea(self, request, name='repost', text=None):
         e = self.launch(request, linea=name)

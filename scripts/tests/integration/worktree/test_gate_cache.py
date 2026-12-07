@@ -36,9 +36,6 @@ class GateCacheTest(DevWorktreeFixture, unittest.TestCase):
         """mergear por la fila real (push de F al origin local), como los tests de dev_worktree."""
         return self.mergear_por_fila(self.git_fixture("rev-parse", entry["branch"]))
 
-    def abrir_linea(self, name="repost"):
-        return dw_lineas.open_line(str(self.root), name, "PM-test", str(self.project))
-
     def entregar_en_linea(self, request, name="repost", text=None):
         e = self.launch(request, linea=name)
         sha = self.commit(e, text or request)

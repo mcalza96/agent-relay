@@ -284,7 +284,7 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
         raise ValueError("indica --repo con el repositorio de aplicación cuyo .agent-relay/local.toml apunta a este buzón")
     linea = linea or _linea_ticket(gestion_de(root) or "", ticket)
     if not linea:
-        exigir_sesion_pm(root, pm, project)  # antes lo exigía `pm_line` → `open_line`
+        exigir_sesion_pm(root, pm, project)  # también lo exige `relay dev_worktree linea abrir`
     if linea:
         ln = leer_linea(root, linea)
         if ln["pm"] != pm or os.path.realpath(ln["project"]) != project:

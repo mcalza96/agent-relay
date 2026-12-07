@@ -1,4 +1,4 @@
-//! `relay dev_worktree linea podar-remotas|sincronizar` (RUST-66 paso 2, A2):
+//! `relay dev_worktree linea abrir|podar-remotas|sincronizar` (RUST-66 paso 2, A2):
 //! `retener|soltar` and `aprobar` (`dev_worktree_aprobar.rs`) are native. Same argv as
 //! `scripts/cli/dev_worktree.py`: `linea <op> <root> [--linea N] [--completo]`.
 //! Every other action still routes to Python with argv intact.
@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 use std::path::Path;
 
 /// Native ops of `dev_worktree linea`.
-const NATIVAS: &[&str] = &["podar-remotas", "sincronizar"];
+const NATIVAS: &[&str] = &["abrir", "podar-remotas", "sincronizar"];
 
 /// Native top-level actions (they take `<root> --pedido ID`).
 const ACCIONES: &[&str] = &["retener", "soltar"];
@@ -218,6 +218,9 @@ pub fn run(args: &[String]) -> i32 {
     let linea = flag(args, "--linea");
     let pedido = flag(args, "--pedido");
     let resultado = match op {
+        "abrir" => {
+            crate::dev_worktree_abrir::run(root, linea, flag(args, "--pm"), flag(args, "--repo"))
+        }
         "podar-remotas" => lineas_remotas::podar_remotas(root, linea),
         "sincronizar" => match linea {
             Some(nombre) => lineas_sync::sincronizar_linea(root, nombre, false),
@@ -281,7 +284,7 @@ mod tests {
             "--linea",
             "x"
         ])));
-        assert!(!is_native(&v(&["linea", "abrir", "/g/inbox"])));
+        assert!(is_native(&v(&["linea", "abrir", "/g/inbox"])));
         assert!(!is_native(&v(&["linea", "descartar", "/g/inbox"])));
         assert!(is_native(&v(&["registrar-pr", "/g/inbox"])));
         assert!(is_native(&v(&[

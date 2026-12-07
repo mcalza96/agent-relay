@@ -180,7 +180,7 @@ def crear_worktree(project, directorio, rama, base):
 
 
 def registrar_pms(root, *pms):
-    """Una línea nueva exige que su PM tenga sesión registrada (dev_worktree.open_line)."""
+    """Una línea nueva exige que su PM tenga sesión registrada (`relay dev_worktree linea abrir`)."""
     import json
     Path(root).mkdir(parents=True, exist_ok=True)
     (Path(root)/'.pm-sessions.json').write_text(json.dumps({pm: {'id': f'ses_fixture_{pm}'} for pm in pms}))

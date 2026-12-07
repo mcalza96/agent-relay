@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from dw_fixture import (DevWorktreeFixture, DevWorktreeHelpers, HarnessEstadoFixture, Path, _BASE, _FIXTURE_TEMPS, _HUERFANOS_SIMULADOS, _PLANTILLA, _PLANTILLAS, _congelar_prefijo, _construir_base, _fixture_base, _junit_falso, _parchear, _restaurar_copia, dw, dw_cierre, dw_entrega, dw_gate, dw_lineas, dw_nucleo, dw_registro, gate_cola, harness, inbox, install, integracion, json, os, patch, pr_watch, repo_base, salta_en_rapido, shutil, subprocess, sys, tempfile, unittest, wake_nucleo, worktree_fixture)  # noqa: F401 -- dobles y fixtures en una sola copia
+from dw_fixture import (DevWorktreeFixture, abrir_linea, DevWorktreeHelpers, HarnessEstadoFixture, Path, _BASE, _FIXTURE_TEMPS, _HUERFANOS_SIMULADOS, _PLANTILLA, _PLANTILLAS, _congelar_prefijo, _construir_base, _fixture_base, _junit_falso, _parchear, _restaurar_copia, dw, dw_cierre, dw_entrega, dw_gate, dw_lineas, dw_nucleo, dw_registro, gate_cola, harness, inbox, install, integracion, json, os, patch, pr_watch, repo_base, salta_en_rapido, shutil, subprocess, sys, tempfile, unittest, wake_nucleo, worktree_fixture)  # noqa: F401 -- dobles y fixtures en una sola copia
 from worktree import lines as dw_lineas  # noqa: F401 -- ancla de la selección incremental
 
 @salta_en_rapido
@@ -79,7 +79,7 @@ class DevWorktreeLineasTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         self.assertEqual(json.loads(dw_nucleo.receipt(str(self.root), e['id']).read_text())['status'], 'delivered')
 
     def test_linea_de_otro_pm_se_rechaza(self):
-        dw_lineas.open_line(str(self.root), 'repost', 'PM-otro', str(self.project))
+        abrir_linea(str(self.root), 'repost', 'PM-otro', str(self.project))
         with self.assertRaisesRegex(ValueError, 'otro PM'):
             self.launch('T-1--PM-test--001', linea='repost')
         with self.assertRaisesRegex(ValueError, 'ya es de PM-otro'):
@@ -88,9 +88,9 @@ class DevWorktreeLineasTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
     def test_pm_sin_sesion_registrada_recibe_el_comando_que_la_crea(self):
         # 2026-11-18: el PO creyó que solo podía adoptar sesiones y le pidió al dueño abrir un PM.
         import messaging.mailbox as inbox
-        crear = r'Créala tú, no se le pide al dueño: python3 .* wake --pm .* PM-nuevo --repo '
+        crear = r'Créala tú, no se le pide al dueño: .*wake --pm .* PM-nuevo --repo '
         with self.assertRaisesRegex(ValueError, crear):
-            dw_lineas.open_line(str(self.root), 'nueva', 'PM-nuevo', str(self.project))
+            abrir_linea(str(self.root), 'nueva', 'PM-nuevo', str(self.project))
         prompt = self.base/'prompt.md'; prompt.write_text('TO: dev T-1\nhaz T-1\n')
         with self.assertRaisesRegex(ValueError, crear):  # lanzar sin --linea abre la línea del PM
             inbox.lanzar(str(self.root), 'PM-nuevo', 'T-1', str(prompt), project=str(self.project))
@@ -163,7 +163,7 @@ class LineaRevertTest(unittest.TestCase):
         return str(path)
 
     def abrir_linea(self, name='repost'):
-        return dw_lineas.open_line(str(self.root), name, 'PM-test', str(self.project))
+        return abrir_linea(str(self.root), name, 'PM-test', str(self.project))
 
     def entregar_en_linea(self, request, name='repost', text=None):
         e = self.launch(request, linea=name)

@@ -12,7 +12,7 @@ from unittest.mock import patch
 import unittest
 
 from integracion import integracion
-from dw_fixture import DevWorktreeFixture
+from dw_fixture import DevWorktreeFixture, abrir_linea
 from worktree import lines as dw_lineas; from worktree import state as dw_nucleo
 import cli.dev_worktree as dev_worktree
 import worktree.pr_watch as pr_watch
@@ -35,7 +35,7 @@ class LineaDescartarTest(unittest.TestCase):
     prefijo, prefijo_linea = DevWorktreeFixture.prefijo, DevWorktreeFixture.prefijo_linea
 
     def abrir(self):
-        return dw_lineas.open_line(str(self.root), "repost", "PM-test", str(self.project))
+        return abrir_linea(str(self.root), "repost", "PM-test", str(self.project))
 
     def entrega_integrada(self):
         _, entry, _ = self.prefijo_linea('repost', 'entrega uno', 'T-1--PM-test--001', integrar=True)

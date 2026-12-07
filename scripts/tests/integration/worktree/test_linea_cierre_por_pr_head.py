@@ -38,7 +38,7 @@ class LineaCierrePorPrHeadTest(DevWorktreeFixture, unittest.TestCase):
     def _escenario(self, *, con_vivo=True):
         """T-1 integrada, PR registrada con H, main avanza y la línea se sincroniza."""
         def construir(caso):
-            dw_lineas.open_line(str(caso.root), "urgencias", "PM-test", str(caso.project))
+            caso.abrir_linea("urgencias")
             e1 = caso.launch("LECTURA-INICIAL--PM-test--001", linea="urgencias")
             sha_inicial = caso.commit(e1, "inicial")
             dw_entrega.deliver(str(caso.root), e1["id"], sha_inicial, e1["directory"])
