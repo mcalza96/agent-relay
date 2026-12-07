@@ -492,6 +492,7 @@ pub fn close(args: &[String]) -> i32 {
 ///
 /// - `line.en_main {project, branch, base}` → `{"en_main": null|""|sha}`
 /// - `line.abiertas {root}` → `{"lineas": [record, ...]}`
+/// - `line.abrir {root, nombre, pm, project, base, alta}` → `{"linea": record, "nueva": bool}`
 /// - `line.destino {root, nombre}` → `{"linea": record|null}`
 /// - `line.pr_congela` / `line.pr_abierta {root, nombre}` → `{"pr": n|null}`
 pub fn line(args: &[String]) -> i32 {
@@ -533,6 +534,14 @@ pub fn line(args: &[String]) -> i32 {
         "line.registro_activo" => responder_json(serde_json::json!({
             "activo": relay_request::lineas::registro_vivo(std::path::Path::new(texto("root")), texto("nombre"), &git)
         })),
+        "line.abrir" => responder_resultado(relay_request::lineas_abrir::abrir(
+            std::path::Path::new(texto("root")),
+            texto("nombre"),
+            texto("pm"),
+            texto("project"),
+            texto("base"),
+            texto("alta"),
+        )),
         "line.destino" => responder_json(serde_json::json!({
             "linea": relay_request::lineas::destino(std::path::Path::new(texto("root")), texto("nombre"))
         })),
