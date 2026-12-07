@@ -97,6 +97,10 @@ pub fn run(args: &[String]) -> i32 {
     let repo = evento["cwd"].as_str().map(std::path::Path::new);
     let mandato = para.as_ref().and_then(|p| {
         (!pregunta(&texto)).then_some(())?;
+        // TURN-END-BUZON (owner 2026-12-07): an unread message is a prompt the
+        // mailbox plugin is holding until the turn ends; keeping the turn
+        // would starve it, so the close is let through.
+        (!sin_leer(&crate::mandate::raiz(args), p)).then_some(())?;
         crate::mandate::consultar(&crate::mandate::raiz(args), p).ok()??;
         Some(por_mandato(
             &crate::mandate::raiz(args),
@@ -163,6 +167,13 @@ fn ultima_escritura(cola: &str) -> Option<String> {
             })
             .and_then(|c| c["id"].as_str().map(str::to_string))
     })
+}
+
+/// `para` has unread rows in its mailbox under `inbox`; an unreadable one counts as none.
+pub fn sin_leer(inbox: &std::path::Path, para: &str) -> bool {
+    relay_notify::Mailbox::new(inbox, para)
+        .and_then(|b| b.messages())
+        .is_ok_and(|ms| ms.iter().any(relay_notify::Message::unread))
 }
 
 /// The close ends asking something (a decision for the owner): never blocked.
@@ -322,6 +333,21 @@ mod tests {
 
     const LANZO: &str = "Command running in background with ID: b123. Output";
     const AVISO_B123: &str = "<task-notification><task-id>b123</task-id>";
+
+    #[test]
+    fn an_unread_message_lets_the_turn_close() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        assert!(!sin_leer(dir.path(), "claude"));
+        let fila = "| M-1 | PM-x | 2026-12-07 12:00 +0000 | [aviso] hola | unread |\n";
+        std::fs::write(dir.path().join("claude.md"), fila).expect("mailbox");
+        assert!(sin_leer(dir.path(), "claude"));
+        std::fs::write(
+            dir.path().join("claude.md"),
+            fila.replace("unread", "2026-12-07 12:01 +0000"),
+        )
+        .expect("mailbox");
+        assert!(!sin_leer(dir.path(), "claude"));
+    }
 
     #[test]
     fn a_promise_with_nothing_running_keeps_the_turn() {
