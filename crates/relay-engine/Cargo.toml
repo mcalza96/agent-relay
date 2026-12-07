@@ -19,6 +19,7 @@ relay-request = { path = "../relay-request" }
 relay-log = { path = "../relay-log" }
 relay-notify = { path = "../relay-notify" }
 relay-rules = { path = "../relay-rules" }
+relay-gate = { path = "../relay-gate" }
 nix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
