@@ -345,109 +345,41 @@ def _retirar_linea(root: str, ln: dict, estado: dict, *, forzado: bool,
     return ln
 
 
-def _vivos_tras_head(root: str, name: str, project: str, pr_head: str | None) -> list[str]:
-    """Pedidos vivos cuyo trabajo no está en el head de la PR mergeada."""
-    if not pr_head:
-        return []
-    import worktree.pr_watch as pr_watch
-    vivos = pr_watch.pedidos_vivos_por_linea(root).get(name, [])
-    if not vivos:
-        return []
-    por_id = {d.get("id"): d for d in line_requests(root, name)}
-    tras = []
-    for entry in vivos:
-        pid = entry.get("id")
-        if not pid:
-            continue
-        recibo = por_id.get(pid, entry)
-        integrada = recibo.get("linea_integrada")
-        if integrada and _ancestor(project, integrada, pr_head):
-            continue  # integrado en la PR: se cierra con ella
-        tras.append(pid)
-    return tras
-
-
-def _integrado_en(project: str, commit: str, sha: str) -> bool:
-    """CIERRE-LINEA-POSTMERGE: ascendencia o árbol idéntico al del merge.
-
-    Un sync posterior al merge deja la punta fuera por ascendencia pero con el
-    mismo contenido; eso también es integración y no debe abortar el cierre.
-    Solo vale si `--integrado` es un merge commit: un squash también deja el
-    árbol idéntico y sigue rechazándose (candado `test_squash_de_la_linea`).
-    """
-    if _ancestor(project, commit, sha):
-        return True
-    if len(git(project, "rev-list", "--parents", "-n", "1", sha).split()) <= 2:
-        return False
-    return (git(project, "rev-parse", f"{commit}^{{tree}}")
-            == git(project, "rev-parse", f"{sha}^{{tree}}"))
-
-
 def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchronize: bool = False,
                *, pr_head: str | None = None) -> dict:
     """Cierra lo que la PR integró y retira la rama si su punta está en main.
 
-    Con el `pr_head` del recibo decide qué pedidos cierra (M-154: sin suites).
+    RUST-66 3c: las comprobaciones y la decisión viven en relay-request::lineas_cierre;
+    aquí quedan la vida de los pedidos, la sincronización de main y el cierre de cada
+    recibo (worktree.close, paso 2 de MD-4).
     """
     import messaging.mailbox as inbox
+    import worktree.pr_watch as pr_watch
     from worktree import close as _cierre  # tardío: rompe el ciclo lineas<->cierre
-    path = _line_path(root, name)
-    if not path.is_file():
+    if not _line_path(root, name).is_file():
         raise ValueError(f"la línea {name} no existe")
-    ln = json.loads(path.read_text())
-    project = ln["project"]
-    sha = _commit(project, integrated_sha)
-    pending = line_requests(root, name)
-    pr_head = pr_head or next((d["pr_head"] for d in pending if d.get("pr_head")), None)
-    branch_ref = f"refs/heads/{ln['branch']}"
-    local = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref], capture_output=True, text=True)
-    head = local.stdout.strip() if local.returncode == 0 else None
-    # CIERRE-LINEA-POSTMERGE: la integración se comprueba ANTES de sincronizar.
-    if not pr_head and head and not _integrado_en(project, head, sha):
-        raise ValueError(f"{ln['branch']} no está contenida en {sha[:12]} por ascendencia: mergea su PR con "
-                         "merge commit (no squash ni rebase) y repite")
-    if pr_head and not _integrado_en(project, pr_head, sha):
-        raise ValueError(f"el head de la PR {pr_head[:12]} no está en ese SHA ({sha[:12]}): mergea con merge commit y repite")
-    aviso = _cierre._traer_main_con_aviso(project) if synchronize else None
-
-    def _con_aviso(dato: dict) -> dict:
-        return dict(dato, **{"sin-sincronizar": aviso}) if aviso else dato
-
-    if not _cierre._en_main(project, sha):
-        raise ValueError(f"--integrado {sha[:12]} no está en main: usa un SHA de main que contenga "
-                         "el merge (el tip actual o un ancestro posterior al merge) y repite el cierre")
-    vivos_tras = _vivos_tras_head(root, name, project, pr_head)
-
-    def en_pr(dato: dict) -> bool:
-        """Lo que la PR integró: sin head registrado se cierra todo como siempre."""
-        if not pr_head:
-            return True
-        integrada = dato.get("linea_integrada")
-        return bool(integrada) and _ancestor(project, integrada, pr_head)
-
-    # CIERRE-LINEA-POSTMERGE: se decide el retiro ANTES de tocar los recibos.
-    # Si la línea no se retira se conservan, y si el retiro no puede hacerse se
-    # falla aquí: ningún recibo queda cerrado sin haber retirado la línea.
-    sin_retiro = bool(vivos_tras) or bool(head and not _ancestor(project, head, sha))
-    if not sin_retiro:
-        directory = ln["directory"]
-        if Path(directory).exists() and _on_line(ln) != head:
-            raise ValueError("la línea avanzó durante el cierre")
-    closed = [_cierre.close(root, d["id"], sha, db_path)["id"]
-              for d in pending if en_pr(d) and d.get("id") not in vivos_tras]
-    left = [d["id"] for d in pending if not en_pr(d) or d.get("id") in vivos_tras]
-    if sin_retiro:
-        # Decisión «A»: con vivos o con la punta fuera de main no se retira una
-        # rama con trabajo; la línea sigue abierta con cerrados/sin_integrar.
-        with inbox.launch_lock(root):
+    previo = _linea_rust("line.verificar_integrada", root=str(root), nombre=name,
+                         integrado=integrated_sha, pr_head=pr_head)
+    sha, head = previo["sha"], previo["head"]
+    aviso = _cierre._traer_main_con_aviso(line(root, name)["project"]) if synchronize else None
+    vivos = pr_watch.pedidos_vivos_por_linea(root).get(name, []) if previo["pr_head"] else []
+    plan = _linea_rust("line.decidir_cierre", root=str(root), nombre=name, sha=sha, head=head,
+                       pr_head=previo["pr_head"], vivos=vivos)
+    closed = [_cierre.close(root, pid, sha, db_path)["id"] for pid in plan["cerrar"]]
+    left, vivos_tras = plan["quedan"], plan["vivos"]
+    with inbox.launch_lock(root):
+        if plan["sin_retiro"]:
+            # Decisión «A»: con vivos o con la punta fuera de main no se retira.
+            path = _line_path(root, name)
             actual = json.loads(path.read_text())
             actual.update(cerrados=closed, sin_integrar=left, vivos=vivos_tras)
             escribir_estado(str(path), actual)
-        return _con_aviso(dict(actual, cerrados=closed, sin_integrar=left, vivos=vivos_tras))
-    with inbox.launch_lock(root):
-        return _con_aviso(_retirar_linea(
-            root, ln, {"closed": sha, "cerrados": closed, "sin_integrar": left},
-            forzado=False, head=head))
+            hecho = dict(actual, cerrados=closed, sin_integrar=left, vivos=vivos_tras)
+        else:
+            hecho = _retirar_linea(root, line(root, name),
+                                   {"closed": sha, "cerrados": closed, "sin_integrar": left},
+                                   forzado=False, head=head)
+    return dict(hecho, **{"sin-sincronizar": aviso}) if aviso else hecho
 
 
 def prune_closed_remote_branches(root: str, linea: str | None = None) -> dict:

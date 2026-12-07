@@ -550,6 +550,26 @@ pub fn line(args: &[String]) -> i32 {
             texto("motivo"),
             texto("fecha"),
         )),
+        "line.verificar_integrada" => {
+            responder_resultado(relay_request::lineas_cierre::verificar_integrada(
+                std::path::Path::new(texto("root")),
+                texto("nombre"),
+                texto("integrado"),
+                payload.get("pr_head").and_then(|v| v.as_str()),
+            ))
+        }
+        "line.decidir_cierre" => responder_resultado(relay_request::lineas_cierre::decidir_cierre(
+            std::path::Path::new(texto("root")),
+            texto("nombre"),
+            texto("sha"),
+            payload.get("head").and_then(|v| v.as_str()),
+            payload.get("pr_head").and_then(|v| v.as_str()),
+            payload
+                .get("vivos")
+                .and_then(|v| v.as_array())
+                .map(Vec::as_slice)
+                .unwrap_or(&[]),
+        )),
         "line.en_linea" => responder_resultado(
             relay_request::lineas_sync::en_linea(
                 payload.get("ln").unwrap_or(&serde_json::Value::Null),

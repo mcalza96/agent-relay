@@ -47,7 +47,7 @@ fn correr(dir: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 /// `git merge-base --is-ancestor`: rc 0 yes, rc 1 no, anything else fails.
-fn ancestro(repo: &Path, a: &str, b: &str) -> Result<bool, String> {
+pub(crate) fn ancestro(repo: &Path, a: &str, b: &str) -> Result<bool, String> {
     let out = Command::new("git")
         .arg("-C")
         .arg(repo)
