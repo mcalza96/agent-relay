@@ -671,14 +671,14 @@ class DevWorktreeHelpers:
     def listener(self, cwd, marca="next dev fixture"):
         import socket
         import time
-        import worktree.preview_process as preview_process
+        import worktree.preview as preview_process
         with socket.socket() as sock:
             sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
         proc=subprocess.Popen(['node','-e',f"/* {marca} */ require('http').createServer((q,r)=>r.end('ok')).listen({port},'127.0.0.1')"],
                               cwd=cwd,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         self.addCleanup(lambda: proc.poll() is None and (proc.terminate(), proc.wait(timeout=5)))
         deadline=time.monotonic()+5
-        while preview_process.listeners(port)!={proc.pid}:
+        while preview_process._escuchas(port)!={proc.pid}:
             if time.monotonic()>deadline:self.fail('fixture HTTP no escucha')
             time.sleep(.02)
         return proc,port

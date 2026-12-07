@@ -14,6 +14,40 @@ import time
 from worktree.state import _clean, _commit, _entry, _estado, _gitdir, git, metadata, receipt, recibos as leer_recibos
 from worktree.register import _pedido_de_pr, _preview_pr
 from messaging.store import proyectar_recibo
+from core import rust_puente
+
+
+def _proceso(op: str, **campos) -> dict:
+    """`relay request preview`: identity, listeners and the stop live in Rust (RUST-66)."""
+    res = rust_puente.llamar("request preview", {"op": f"preview.{op}", **campos})
+    if "error" in res:
+        raise ValueError(res["error"])
+    return res
+
+
+def _identidad(pid):
+    return _proceso("identidad", pid=pid)["identidad"]
+
+
+def _escuchas(port) -> set:
+    return set(_proceso("escuchas", puerto=port)["pids"])
+
+
+def _loopback(pid, port) -> bool:
+    return _proceso("loopback", pid=pid, puerto=port)["loopback"]
+
+
+def _misma(observado, esperado) -> bool:
+    return _proceso("misma", observado=observado, esperado=esperado)["misma"]
+
+
+def _viva(previo) -> bool:
+    return _proceso("viva", preview=previo)["viva"]
+
+
+def detener(previo) -> None:
+    """Baja el preview registrado solo si su identidad sigue siendo la misma."""
+    _proceso("detener", preview=previo)
 
 
 
@@ -42,7 +76,6 @@ def _preview_directory(entry, directory, commit):
 
 def prepare_preview(root, request_id, pr, port, directory, sha, pr_branch=None):
     """Decide si se reutiliza un preview o si el PO puede arrancarlo, sin mutar el recibo."""
-    import worktree.preview_process as preview_process
     entry = _entry(root, request_id)
     data = json.loads(receipt(root, request_id).read_text())
     observed = _preview_pr(entry, data, pr, pr_branch, require_open=True)
@@ -51,9 +84,9 @@ def prepare_preview(root, request_id, pr, port, directory, sha, pr_branch=None):
         raise ValueError("preview obsoleto: SHA distinto del head real del PR")
     preview = data.get("preview")
     if preview:
-        if (preview.get("sha") != commit or not preview_process.alive(preview)
-                or preview_process.listeners(preview["port"]) != {preview["pid"]}
-                or not preview_process.loopback_listener(preview["pid"], preview["port"])):
+        if (preview.get("sha") != commit or not _viva(preview)
+                or _escuchas(preview["port"]) != {preview["pid"]}
+                or not _loopback(preview["pid"], preview["port"])):
             raise ValueError("preview registrado obsoleto o no disponible; coordina su cierre con el PO")
         _preview_directory(entry, preview["cwd"], commit)
         return {"accion": "reutilizar", **observed, **preview,
@@ -63,7 +96,7 @@ def prepare_preview(root, request_id, pr, port, directory, sha, pr_branch=None):
     cwd = _preview_directory(entry, directory or entry["directory"], commit)
     if port is None:
         raise ValueError("indica --puerto para comprobar que está libre antes de arrancar")
-    if preview_process.listeners(port):
+    if _escuchas(port):
         raise ValueError("el puerto solicitado ya tiene un listener")
     return {"accion": "arrancar", **observed, "cwd": cwd, "sha": commit,
             "port": port, "host": "127.0.0.1", "url": f"http://127.0.0.1:{port}"}
@@ -73,11 +106,10 @@ def prepare_preview(root, request_id, pr, port, directory, sha, pr_branch=None):
 def _preview_vigente(previo: dict | None, pr_head: str) -> bool:
     """Vigente = sirve el head actual del PR y su proceso sigue vivo. Solo ese no se pisa;
     uno obsoleto bloqueaba el preview nuevo sin forma de limpiarlo (2026-11-17, M-538)."""
-    import worktree.preview_process as preview_process
     if not previo or previo.get("sha") != pr_head:
         return False
     try:
-        return preview_process.same_identity(preview_process.identity(previo.get("pid")), previo)
+        return _misma(_identidad(previo.get("pid")), previo)
     except ValueError:
         return True  # proceso no observable: ante la duda, vigente
 
@@ -85,7 +117,6 @@ def _preview_vigente(previo: dict | None, pr_head: str) -> bool:
 
 def register_preview(root: str, request_id: str, pr: int | None, pid: int | None, port: int | None,
                      directory: str | None, sha: str | None, pr_branch: str | None = None) -> dict:
-    import worktree.preview_process as preview_process
     previo = json.loads(receipt(root, request_id).read_text())
     entrada = _entry(root, request_id)
     # GATE-FUERA-CANDADO: la observación del PR (red: gh) y la validación del
@@ -97,20 +128,20 @@ def register_preview(root: str, request_id: str, pr: int | None, pid: int | None
     if pid is not None:
         if directory is None or port is None or sha is None:
             raise ValueError("preview requiere PID, puerto, directorio y SHA revisado")
-        observed = preview_process.identity(pid)
+        observed = _identidad(pid)
         cwd = str(Path(directory).resolve())
         commit = _commit(entrada["project"], sha)
         if commit != observed_pr["pr_head"]:
             raise ValueError("preview obsoleto: SHA distinto del head real del PR")
-        if not observed or observed["cwd"] != cwd or preview_process.listeners(port) != {pid}:
+        if not observed or observed["cwd"] != cwd or _escuchas(port) != {pid}:
             raise ValueError("PID, cwd y listener no corresponden al preview")
         _preview_directory(entrada, cwd, commit)
         preview = dict(observed, port=port, sha=commit)
-        if preview_process.same_identity(data.get("preview"), preview):
+        if _misma(data.get("preview"), preview):
             preview["started"] = data["preview"]["started"]
     if "preview" in data and data["preview"] != preview and _preview_vigente(data["preview"], observed_pr["pr_head"]):
         raise ValueError("ya existe un registro de preview vigente distinto; no se sobrescribe")
-    if preview and data.get("preview") != preview and not preview_process.loopback_listener(pid, port):
+    if preview and data.get("preview") != preview and not _loopback(pid, port):
         raise ValueError("el preview debe escuchar solo en loopback")
     cambios = dict(observed_pr, preview=preview, preview_current=bool(preview))
     return proyectar_recibo(root, request_id, _esperado=previo, _cambio=(
@@ -120,9 +151,8 @@ def register_preview(root: str, request_id: str, pr: int | None, pid: int | None
 
 def _puerto_libre(desde: int = 3100, hasta: int = 3199) -> int:
     import socket
-    import worktree.preview_process as preview_process
     for port in range(desde, hasta + 1):
-        if preview_process.listeners(port):
+        if _escuchas(port):
             continue
         with socket.socket() as s:
             try:
@@ -196,7 +226,6 @@ def preview(root: str, request_id: str | None, pr: int | None, espera: float = 1
     5xx ni redirección a login, y lo registra. Si no queda listo, baja lo que arrancó.
     """
     import signal
-    import worktree.preview_process as preview_process
     if request_id is None:
         if pr is None:
             raise ValueError("indica --pedido o --pr")
@@ -225,7 +254,7 @@ def preview(root: str, request_id: str | None, pr: int | None, espera: float = 1
             if proc.poll() is not None:
                 motivo = f"next terminó con código {proc.returncode}"
                 break
-            owners = preview_process.listeners(port)
+            owners = _escuchas(port)
             answer = _responde(url) if len(owners) == 1 else None
             if answer and answer[0] >= 500:
                 motivo = f"la portada respondió {answer[0]}"
@@ -278,13 +307,12 @@ def stop_preview(root: str, pid: int, port: int, motivo: str, por: str) -> dict:
     Nunca baja el del checkout principal (el localhost del dueño) ni el preview de una entrega
     abierta (ese lo apaga cerrar). Cada detención queda en <inbox>/.servidores.log."""
     import messaging.mailbox as inbox
-    import worktree.preview_process as preview_process
     if not (motivo or "").strip() or not (por or "").strip():
         raise ValueError("detener-preview exige --motivo y --por no vacíos")
-    observed = preview_process.identity(pid)
+    observed = _identidad(pid)
     if not observed:
         raise ValueError("el PID ya no existe; no hay nada que apagar")
-    if preview_process.listeners(port) != {pid}:
+    if _escuchas(port) != {pid}:
         raise ValueError("el PID no es el único listener del puerto")
     command = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout
     if "next" not in command:
@@ -298,7 +326,7 @@ def stop_preview(root: str, pid: int, port: int, motivo: str, por: str) -> dict:
         if (data.get("preview") or {}).get("pid") == pid and data.get("status") in ("delivered", "verified"):
             if not _entrega_integrada(data):
                 raise ValueError(f"preview registrado en la entrega abierta {data.get('id')}; se apaga con cerrar")
-    preview_process.stop(dict(observed, port=port))
+    detener(dict(observed, port=port))
     row = {"fecha": datetime.now().astimezone().isoformat(timespec="seconds"), "por": por.strip(),
            "pid": pid, "puerto": port, "cwd": cwd, "comando": command.strip()[:200], "motivo": motivo.strip()}
     with open(Path(root, ".servidores.log"), "a", encoding="utf-8") as log:

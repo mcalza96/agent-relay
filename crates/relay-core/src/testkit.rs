@@ -248,3 +248,100 @@ pub mod git {
         std::fs::write(repo.join(archivo), contenido).map_err(|e| ErrorFixture(e.to_string()))
     }
 }
+
+use crate::entorno::Puertos;
+use std::collections::BTreeMap;
+
+/// One fake process of [`FalsosPuertos`].
+#[derive(Clone, Debug)]
+pub struct FalsoPid {
+    /// `ps -o lstart=` text.
+    pub inicio: String,
+    /// Resolved cwd.
+    pub cwd: String,
+    /// Process group.
+    pub grupo: u32,
+    /// Ports it listens on, with the listen name (`127.0.0.1:3100`).
+    pub escucha: Vec<(u16, String)>,
+    /// Ignores SIGTERM: stays alive after `terminar`.
+    pub terco: bool,
+}
+
+/// Fake `ps`/`lsof`/`kill`: a table of processes; SIGTERM removes them.
+/// `esperar` only adds to `esperado`, never sleeps.
+#[derive(Default)]
+pub struct FalsosPuertos {
+    /// Live processes by pid.
+    pub pids: BTreeMap<u32, FalsoPid>,
+    /// Signals sent: (pid, to the group).
+    pub senales: Vec<(u32, bool)>,
+    /// Seconds the code under test waited.
+    pub esperado: f64,
+}
+
+impl FalsosPuertos {
+    /// Adds a process.
+    pub fn con(mut self, pid: u32, proceso: FalsoPid) -> Self {
+        self.pids.insert(pid, proceso);
+        self
+    }
+}
+
+impl Puertos for FalsosPuertos {
+    fn inicio(&self, pid: u32) -> Result<Option<String>, String> {
+        Ok(self.pids.get(&pid).map(|p| p.inicio.clone()))
+    }
+    fn cwds(&self, pid: u32) -> Result<Vec<String>, String> {
+        Ok(self
+            .pids
+            .get(&pid)
+            // An empty cwd stands for one lsof cannot see (deleted directory).
+            .filter(|p| !p.cwd.is_empty())
+            .map(|p| vec![p.cwd.clone()])
+            .unwrap_or_default())
+    }
+    fn escuchas(&self, puerto: u16) -> Result<Vec<u32>, String> {
+        Ok(self
+            .pids
+            .iter()
+            .filter(|(_, p)| p.escucha.iter().any(|(n, _)| *n == puerto))
+            .map(|(pid, _)| *pid)
+            .collect())
+    }
+    fn direcciones(&self, pid: u32, puerto: u16) -> Result<Vec<String>, String> {
+        Ok(self
+            .pids
+            .get(&pid)
+            .map(|p| {
+                p.escucha
+                    .iter()
+                    .filter(|(n, _)| *n == puerto)
+                    .map(|(_, d)| d.clone())
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+    fn grupo(&self, pid: u32) -> Option<u32> {
+        self.pids.get(&pid).map(|p| p.grupo)
+    }
+    fn terminar(&mut self, pid: u32, grupo: bool) -> Result<bool, String> {
+        let Some(g) = self.grupo(pid) else {
+            return Ok(false);
+        };
+        self.senales.push((pid, grupo));
+        let blanco: Vec<u32> = self
+            .pids
+            .iter()
+            .filter(|(p, d)| if grupo { d.grupo == g } else { **p == pid })
+            .filter(|(_, d)| !d.terco)
+            .map(|(p, _)| *p)
+            .collect();
+        for p in blanco {
+            self.pids.remove(&p);
+        }
+        Ok(true)
+    }
+    fn esperar(&mut self, segundos: f64) {
+        self.esperado += segundos;
+    }
+}

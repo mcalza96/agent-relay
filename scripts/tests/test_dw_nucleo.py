@@ -128,7 +128,7 @@ class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         path=dw_nucleo.receipt(str(self.root),e['id']);data=json.loads(path.read_text())
         data['preview']={'pid':123,'port':3106,'cwd':e['directory'],'started':'original','sha':sha}
         path.write_text(json.dumps(data))
-        with patch("worktree.preview_process.stop",side_effect=ValueError('preview aún activo')):
+        with patch("worktree.preview.detener",side_effect=ValueError('preview aún activo')):
             with self.assertRaisesRegex(ValueError,'preview aún activo'):self.close(e)
         self.assertTrue(Path(e['directory']).exists())
         self.assertEqual(json.loads(path.read_text())['status'],'delivered')
@@ -233,7 +233,7 @@ class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         path=dw_nucleo.receipt(str(self.root),e['id']);data=json.loads(path.read_text())
         data['preview']={'pid':123,'started':'original','cwd':str(extra),'port':3106,'sha':unique}
         path.write_text(json.dumps(data))
-        with patch("worktree.preview_process.stop") as stop:
+        with patch("worktree.preview.detener") as stop:
             with self.assertRaisesRegex(ValueError,'no está integrado'):self.close(e)
             stop.assert_not_called()
         self.assertTrue(extra.exists())
@@ -244,7 +244,7 @@ class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         self.close(e)
         path=dw_nucleo.receipt(str(self.root),e['id']);data=json.loads(path.read_text())
         data['preview']={'pid':123};path.write_text(json.dumps(data))
-        with patch("worktree.preview_process.stop",side_effect=ValueError('preview aún activo')) as stop:
+        with patch("worktree.preview.detener",side_effect=ValueError('preview aún activo')) as stop:
             with self.assertRaisesRegex(ValueError,'preview aún activo'):self.close(e)
             stop.assert_called_once_with(data['preview'])
 

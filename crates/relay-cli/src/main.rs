@@ -41,6 +41,8 @@ mod notice;
 mod panel;
 #[path = "cmd/payload.rs"]
 mod payload;
+#[path = "cmd/preview.rs"]
+mod preview;
 #[path = "cmd/request.rs"]
 mod request;
 #[path = "cmd/request_register.rs"]
@@ -291,6 +293,10 @@ fn main() {
             // RUST-62: `register-pr --payload-json` is bridge mode already here.
             if args.first().is_some_and(|a| a == "register-pr") {
                 std::process::exit(request_register::ejecutar(&args[1..]));
+            }
+            // RUST-66: `request preview` observes and stops a local preview.
+            if args.first().is_some_and(|a| a == "preview") {
+                std::process::exit(preview::run(&args[1..]));
             }
             // RUST-64: `request close` is native bridge mode (same signature).
             if args.first().is_some_and(|a| a == "close") {

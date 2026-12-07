@@ -320,8 +320,8 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
     project, directory = entry["project"], entry["directory"]
     if data.get("status") == "closed":
         if data.get("preview"):
-            import worktree.preview_process as preview_process
-            preview_process.stop(data["preview"])
+            import worktree.preview as preview_mod
+            preview_mod.detener(data["preview"])
         return _ya_cerrado(project, data, _commit(project, integrated_sha))
     _idle(root, entry)
     sha = _commit(project, integrated_sha)
@@ -373,8 +373,8 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
         _integrated(entry, sha, data["preview"]["sha"])
         _clean(extra)
     if not reanudado and data.get("preview"):
-        import worktree.preview_process as preview_process
-        preview_process.stop(data["preview"])
+        import worktree.preview as preview_mod
+        preview_mod.detener(data["preview"])
     cambios = {"verified": sha, **({"sin-sincronizar": aviso} if aviso else {})}
     sello = rust_puente.llamar("request close", {"op": "close.sello",
                                           "tip_en_main": bool(tip_en_main),
@@ -867,8 +867,8 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str, detener: bo
             raise ValueError("metadata no coincide")
     extra = _preview_extra(entry, data)
     if data.get("preview"):
-        import worktree.preview_process as preview_process
-        preview_process.stop(data["preview"])
+        import worktree.preview as preview_mod
+        preview_mod.detener(data["preview"])
     retirar_restos(project, entry, tip, extra=extra, retirar=_retirar_worktree)
     return _sin_vivos(root, entry, _transicionar(root, request_id, "descartado", _esperado=data,
                       motivo=motivo.strip(),
