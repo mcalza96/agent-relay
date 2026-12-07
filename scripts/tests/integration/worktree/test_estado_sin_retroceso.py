@@ -27,12 +27,10 @@ import board.focus as focus  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 import board.status as status  # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
-import worktree.register as despliegue  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 from worktree import approvals as dw_aprobaciones  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
-from worktree import register as dw_registro  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 from core.records import estado_pedido  # CORTE-CAPAS-BOARD: el predicado vive en capa 0
 
@@ -170,9 +168,6 @@ class EstadoSinRetrocesoTest(unittest.TestCase):
             mock.patch.object(dw_nucleo, "_ruta_ticket", return_value=str(self.gestion / "t.md")),
             mock.patch.object(focus, "clase_ticket", return_value="mejora"),
             mock.patch.object(pr_watch, "pull_identity", return_value={"pr_head": HEAD}),
-            mock.patch.object(dw_registro, "completar", return_value={}),
-            mock.patch.object(dw_registro, "_cambia_matriz_harness", return_value=False),
-            mock.patch.object(despliegue, "_cupo_despliegue", return_value=1),
             mock.patch.object(status, "_codigo_ref", side_effect=self._codigo_ref),
         ]
         self.entrar = contextlib.ExitStack()
