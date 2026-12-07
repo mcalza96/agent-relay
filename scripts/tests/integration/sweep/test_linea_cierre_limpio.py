@@ -12,15 +12,11 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest import mock
 
 from worktree import lines as lineas
 import sweep.sweep as barrido
-import messaging.mailbox as inbox
 import launcher.launch as lanzar
-import worktree.engine as motor
 import repo_base
-from worktree import close as dw_cierre; from worktree import state as nucleo
 from integracion import integracion
 from worktree_fixture import lento  # noqa: E402
 
@@ -186,34 +182,6 @@ class LineaCierreLimpioTest(unittest.TestCase):
         self.assertIn("branch -D", huerfanas[0])
 
     # Punto 3: línea inactiva con rama viva la recoge el fondo, sin avisar.
-    def test_barrido_avisa_cerrada_con_restos(self):
-        self.line("vieja", closed=self.ejecuta_git("rev-parse", "main"),
-                  cerrados=[], sin_integrar=[])
-        self.ejecuta_git("checkout", "-qb", "pm/vieja")
-        self.commit_vacio("propio de la vieja")
-        self.ejecuta_git("checkout", "-q", "main")
-        self.ejecuta_git("merge", "-q", "--no-ff", "-m", "Merge pm/vieja", "pm/vieja")
-        self.ejecuta_git("push", "-q", "origin", "main")
-        self.assertEqual(barrido.restos_de_lineas(str(self.root), str(self.repo)), [])
-        # La línea integrada la retoma el reconciliador, no el barrido.
-        pid = "VIEJA--PM-x--001"
-        entrada = {"id": pid, "project": str(self.repo), "branch": "pm/vieja",
-                   "base": self.ejecuta_git("rev-parse", "main~1"), "gestion": str(self.gestion),
-                   "directory": str(self.base / "linea-vieja"), "session": "s-vieja"}
-        inbox.write_request(str(self.root / ".lanzar" / f"{pid}.delivery"),
-                            dict(entrada, status="delivered", linea="vieja",
-                                 commit=self.ejecuta_git("rev-parse", "pm/vieja")))
-        with mock.patch.object(nucleo, "_entry", side_effect=lambda root, rid: dict(entrada)), \
-                mock.patch.object(nucleo, "_idle", return_value=None), \
-                mock.patch.object(dw_cierre, "_entry", return_value=entrada), \
-                mock.patch.object(dw_cierre, "_idle", return_value=None), \
-                mock.patch("worktree.engine_integrate.aplica", return_value=False):
-            motor.avanzar(str(self.root))
-        resultado = json.loads((self.root / ".lanzar" / f"{pid}.delivery").read_text())
-        self.assertEqual(resultado["status"], "closed", resultado)
-        self.assertEqual(self.ejecuta_git("branch", "--list", "pm/vieja"), "")
-
-    # Punto 3: registro open quieto sin commits propios sobre main.
     def test_barrido_avisa_abierta_quieta_sin_propios(self):
         vieja = "2020-01-01T00:00:00+00:00"
         self.commit_vacio("base vieja", fecha=vieja)

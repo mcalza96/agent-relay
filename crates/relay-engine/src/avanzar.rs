@@ -1,0 +1,406 @@
+#![forbid(unsafe_code)]
+//! RUST-65 C: the motor pass over open receipts (port of `worktree/engine.py`).
+//!
+//! Each open receipt of a project with `motor = true` gets the first rule that
+//! applies, in order (`integrar`, `registrar`, `resume`). The shared machinery
+//! lives here: a rule's `Espera` is stored with its kind and next attempt
+//! (transient ones back off and become an exception after
+//! [`TOPE_TRANSITORIO`]); a rule's error becomes one `excepcion` noticed once
+//! per `(regla, commit)` (AVISO-MOTOR-UNA-VEZ), reminded and then escalated to
+//! the PO after `gate_tope_s` each.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use serde_json::{json, Value};
+
+/// Base spacing of a transient retry, doubled per attempt.
+pub const ESPACIADO_S: f64 = 60.0;
+/// Transient attempts before the wait becomes an exception.
+pub const TOPE_TRANSITORIO: u64 = 3;
+/// Next look at a wait on another PR's merge.
+pub const REVISION_MERGE_S: f64 = 600.0;
+/// Notice marks cleared with the exception.
+pub const MARCAS_AVISO: [&str; 3] = ["avisado_ts", "recordado_ts", "escalado_ts"];
+/// Final receipt states: the motor never touches them.
+pub const FINAL: [&str; 4] = ["closed", "descartado", "superseded", "dropped"];
+
+/// Why a rule did not finish.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Falla {
+    /// A wait the motor resolves itself (`tipo`: `transitorio`, `merge`, `firma`, …).
+    Espera {
+        tipo: String,
+        de: Value,
+        motivo: String,
+    },
+    /// A rejection: the PM must act.
+    Error(String),
+}
+
+/// The motor's writes: the receipt and the mailboxes.
+pub trait Efectos {
+    /// Writes `campos` into the receipt, drops `quitar`, and returns it as stored.
+    fn proyectar(&mut self, datos: &Value, campos: Value, quitar: &[&str])
+        -> Result<Value, String>;
+    /// One labeled notice to `buzon`.
+    fn avisar(&mut self, buzon: &str, ticket: &str, hecho: Option<&str>, texto: &str);
+    /// A consultable state notice (the JSONL constancy, never a mailbox).
+    fn estado(&mut self, ticket: &str, texto: &str);
+}
+
+/// What every rule sees.
+pub struct Contexto<'a> {
+    pub inbox: &'a Path,
+    pub ahora: f64,
+    /// The PO mailbox (escalations and `decision` notices).
+    pub po: &'a str,
+    pub efectos: &'a mut dyn Efectos,
+}
+
+impl Contexto<'_> {
+    /// Projects and returns the stored receipt (a failed write keeps the old one).
+    pub fn proyectar(&mut self, datos: &Value, campos: Value, quitar: &[&str]) -> Value {
+        self.efectos
+            .proyectar(datos, campos, quitar)
+            .unwrap_or_else(|_| datos.clone())
+    }
+}
+
+/// One motor rule.
+pub trait Regla {
+    fn nombre(&self) -> &'static str;
+    fn aplica(
+        &mut self,
+        ctx: &mut Contexto,
+        entry: &Value,
+        datos: &mut Value,
+    ) -> Result<bool, Falla>;
+    fn avanzar(
+        &mut self,
+        ctx: &mut Contexto,
+        entry: &Value,
+        datos: &mut Value,
+    ) -> Result<(), Falla>;
+}
+
+/// A project's motor settings.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Proyecto {
+    pub encendido: bool,
+    pub tope_s: f64,
+}
+
+pub(crate) fn texto<'a>(datos: &'a Value, clave: &str) -> Option<&'a str> {
+    datos
+        .get(clave)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+}
+
+/// A key's value, a missing key read as `null` (Python's `dict.get`).
+fn campo<'a>(datos: &'a Value, clave: &str) -> &'a Value {
+    static NULO: Value = Value::Null;
+    datos.get(clave).unwrap_or(&NULO)
+}
+
+fn num(datos: &Value, clave: &str) -> Option<f64> {
+    datos.get(clave).and_then(Value::as_f64)
+}
+
+/// `pm` of the launch record, else of the receipt, else the PO.
+pub fn pm_de<'a>(entry: &'a Value, datos: &'a Value, po: &'a str) -> &'a str {
+    texto(entry, "pm")
+        .or_else(|| texto(datos, "pm"))
+        .unwrap_or(po)
+}
+
+/// Ticket of the launch record, else of the receipt, else its id.
+pub fn ticket_de<'a>(entry: &'a Value, datos: &'a Value, id: &'a str) -> &'a str {
+    texto(entry, "ticket")
+        .or_else(|| texto(datos, "ticket"))
+        .unwrap_or(id)
+}
+
+fn aviso_excepcion(
+    ctx: &mut Contexto,
+    entry: &Value,
+    datos: &Value,
+    id: &str,
+    regla: &str,
+    motivo: &str,
+) {
+    let ticket = ticket_de(entry, datos, id).to_string();
+    let pm = pm_de(entry, datos, ctx.po).to_string();
+    let texto = format!(
+        "[encargo] {ticket}: el motor no pudo aplicar {regla} a {id}: {motivo}. \
+         Resuélvelo y corre `relay dev_worktree integrar {} {id}`",
+        ctx.inbox.display()
+    );
+    ctx.efectos
+        .avisar(&pm, &ticket, Some(&format!("motor:{regla}")), &texto);
+}
+
+/// Writes the new reason; notices only when the rule or the commit changed.
+pub fn excepcion(
+    ctx: &mut Contexto,
+    entry: &Value,
+    datos: &mut Value,
+    id: &str,
+    regla: &str,
+    motivo: &str,
+) {
+    let nueva = json!({"regla": regla, "motivo": motivo, "commit": datos.get("commit")});
+    let avisado = datos.get("avisado_ts").is_some();
+    if datos.get("excepcion") == Some(&nueva) && avisado {
+        return;
+    }
+    let previa = datos.get("excepcion").cloned().unwrap_or(Value::Null);
+    let estrena = previa.get("regla").and_then(Value::as_str) != Some(regla)
+        || campo(&previa, "commit") != campo(&nueva, "commit")
+        || !avisado;
+    if estrena {
+        *datos = ctx.proyectar(
+            datos,
+            json!({"excepcion": nueva, "avisado_ts": ctx.ahora}),
+            &MARCAS_AVISO[1..],
+        );
+        if !relay_request::register_pr::es_reintentable(regla, motivo) {
+            aviso_excepcion(ctx, entry, datos, id, regla, motivo);
+        }
+    } else {
+        *datos = ctx.proyectar(datos, json!({"excepcion": nueva}), &[]);
+    }
+}
+
+/// Is a reminder or an escalation due for the current exception?
+pub fn vence_seguimiento(datos: &Value, ahora: f64, tope: f64) -> bool {
+    let exc = datos.get("excepcion").cloned().unwrap_or(Value::Null);
+    if texto(&exc, "regla").is_none() || campo(&exc, "commit") != campo(datos, "commit") {
+        return false;
+    }
+    let Some(avisado) = num(datos, "avisado_ts") else {
+        return false;
+    };
+    match num(datos, "recordado_ts") {
+        None => ahora - avisado > tope,
+        Some(recordado) => datos.get("escalado_ts").is_none() && ahora - recordado > tope,
+    }
+}
+
+/// One reminder and, after another `tope`, one escalation to the PO; never repeated.
+pub fn seguimiento(
+    ctx: &mut Contexto,
+    entry: &Value,
+    datos: &mut Value,
+    id: &str,
+    tope: f64,
+) -> bool {
+    if !vence_seguimiento(datos, ctx.ahora, tope) {
+        return false;
+    }
+    let exc = datos.get("excepcion").cloned().unwrap_or(Value::Null);
+    let regla = texto(&exc, "regla").unwrap_or("").to_string();
+    let motivo = texto(&exc, "motivo").unwrap_or("").to_string();
+    if datos.get("recordado_ts").is_none() {
+        *datos = ctx.proyectar(datos, json!({"recordado_ts": ctx.ahora}), &[]);
+        let motivo = if relay_request::register_pr::es_reintentable(&regla, &motivo) {
+            format!("sigue igual tras el tope: {motivo}")
+        } else {
+            motivo
+        };
+        aviso_excepcion(ctx, entry, datos, id, &regla, &motivo);
+        return true;
+    }
+    *datos = ctx.proyectar(datos, json!({"escalado_ts": ctx.ahora}), &[]);
+    let head = exc.get("commit").and_then(Value::as_str).unwrap_or("");
+    let ticket = ticket_de(entry, datos, id).to_string();
+    let texto = format!(
+        "[encargo] {ticket}: {id} sin acción del PM tras recordatorio ({regla}, commit {head}): {motivo}"
+    );
+    let po = ctx.po.to_string();
+    ctx.efectos
+        .avisar(&po, &ticket, Some(&format!("motor:{regla}")), &texto);
+    true
+}
+
+/// Is the blocking PR still alive (a `delivered` receipt carrying it)?
+fn viva(recibos: &[(String, Value)], de: &Value) -> bool {
+    recibos
+        .iter()
+        .any(|(_, d)| d.get("pr") == Some(de) && texto(d, "status") == Some("delivered"))
+}
+
+/// Stores the wait; a transient one past its cap becomes an exception.
+pub fn aplazar(
+    ctx: &mut Contexto,
+    entry: &Value,
+    datos: &mut Value,
+    id: &str,
+    regla: &str,
+    (tipo, de, motivo): (&str, &Value, &str),
+) {
+    let previa = datos.get("espera").cloned().unwrap_or(Value::Null);
+    let repetida = texto(&previa, "tipo") == Some(tipo)
+        && campo(&previa, "de") == de
+        && campo(&previa, "commit") == campo(datos, "commit");
+    let desde = if repetida {
+        num(&previa, "desde").unwrap_or(ctx.ahora)
+    } else {
+        ctx.ahora
+    };
+    let intentos = if repetida {
+        previa.get("intentos").and_then(Value::as_u64).unwrap_or(0) + 1
+    } else {
+        1
+    };
+    let proximo = if tipo == "transitorio" {
+        if intentos > TOPE_TRANSITORIO {
+            *datos = ctx.proyectar(datos, json!({}), &["espera"]);
+            let motivo = format!("fallo transitorio tras {intentos} intentos: {motivo}");
+            excepcion(ctx, entry, datos, id, regla, &motivo);
+            return;
+        }
+        ctx.ahora + ESPACIADO_S * 2f64.powi(i32::try_from(intentos - 1).unwrap_or(30))
+    } else {
+        ctx.ahora + REVISION_MERGE_S
+    };
+    let espera = json!({"regla": regla, "motivo": motivo, "commit": datos.get("commit"),
+                        "tipo": tipo, "de": de, "desde": desde,
+                        "intentos": intentos, "proximo": proximo});
+    *datos = ctx.proyectar(datos, json!({"espera": espera}), &[]);
+    if tipo == "merge" && !repetida {
+        let ticket = ticket_de(entry, datos, id).to_string();
+        let pr = de
+            .as_u64()
+            .map_or_else(|| de.to_string(), |n| n.to_string());
+        ctx.efectos.estado(
+            &ticket,
+            &format!(
+                "{ticket} espera el merge de la PR #{pr} (solapan archivos); \
+                 el motor re-registra solo al entrar"
+            ),
+        );
+    }
+}
+
+/// One pass over `recibos`: true when some receipt changed.
+pub fn pasar(
+    ctx: &mut Contexto,
+    recibos: &[(String, Value)],
+    entradas: &BTreeMap<String, Value>,
+    proyecto: &dyn Fn(&str) -> Proyecto,
+    reglas: &mut [&mut dyn Regla],
+) -> bool {
+    let mut avance = false;
+    let mut vistos: BTreeMap<String, Proyecto> = BTreeMap::new();
+    for (id, original) in recibos {
+        let mut datos = original.clone();
+        let Some(dir) = texto(&datos, "project").map(str::to_string) else {
+            continue;
+        };
+        if texto(&datos, "status").is_some_and(|s| FINAL.contains(&s))
+            || datos
+                .get("retenido")
+                .is_some_and(|r| r.as_bool().unwrap_or(true))
+        {
+            continue;
+        }
+        let ajustes = *vistos.entry(dir.clone()).or_insert_with(|| proyecto(&dir));
+        if !ajustes.encendido {
+            continue;
+        }
+        let Some(entry) = entradas.get(id) else {
+            continue;
+        };
+        if let Some(previa) = datos.get("excepcion").filter(|e| !e.is_null()) {
+            if datos.get("linea_integrada").is_some_and(|v| !v.is_null())
+                || campo(previa, "commit") != campo(&datos, "commit")
+            {
+                let quitar: Vec<&str> = std::iter::once("excepcion").chain(MARCAS_AVISO).collect();
+                datos = ctx.proyectar(&datos, json!({}), &quitar);
+                avance = true;
+            }
+        }
+        if datos
+            .get("espera")
+            .filter(|e| !e.is_null())
+            .is_some_and(|e| campo(e, "commit") != campo(&datos, "commit"))
+        {
+            datos = ctx.proyectar(&datos, json!({}), &["espera"]);
+            avance = true;
+        }
+        let vigente = datos.get("excepcion").cloned().unwrap_or(Value::Null);
+        let mut pendiente_pm = texto(&vigente, "regla").is_some()
+            && campo(&vigente, "commit") == campo(&datos, "commit");
+        let reintento = pendiente_pm && vence_seguimiento(&datos, ctx.ahora, ajustes.tope_s);
+        if reintento {
+            pendiente_pm = false;
+        }
+        if pendiente_pm {
+            continue;
+        }
+        for regla in reglas.iter_mut() {
+            let nombre = regla.nombre();
+            let espera = datos.get("espera").cloned().unwrap_or(Value::Null);
+            if texto(&espera, "regla") == Some(nombre)
+                && texto(&espera, "tipo").is_some()
+                && campo(&espera, "commit") == campo(&datos, "commit")
+                && num(&espera, "proximo").is_some_and(|p| ctx.ahora < p)
+                && (texto(&espera, "tipo") != Some("merge")
+                    || viva(recibos, espera.get("de").unwrap_or(&Value::Null)))
+            {
+                continue;
+            }
+            let antes = datos.get("espera").cloned();
+            let resultado = regla.aplica(ctx, entry, &mut datos).and_then(|aplica| {
+                if aplica {
+                    regla.avanzar(ctx, entry, &mut datos).map(|()| true)
+                } else {
+                    Ok(false)
+                }
+            });
+            match resultado {
+                Ok(false) => {
+                    if datos.get("espera").cloned() != antes {
+                        avance = true;
+                    }
+                    continue;
+                }
+                Ok(true) => {
+                    avance = true;
+                    // It happened: drop the wait seen before the rule, never the
+                    // one the rule itself just wrote (`resume`).
+                    if antes.as_ref().is_some_and(|e| !e.is_null())
+                        && datos.get("espera").cloned() == antes
+                    {
+                        datos = ctx.proyectar(&datos, json!({}), &["espera"]);
+                    }
+                    if reintento {
+                        let quitar: Vec<&str> =
+                            std::iter::once("excepcion").chain(MARCAS_AVISO).collect();
+                        datos = ctx.proyectar(&datos, json!({}), &quitar);
+                    }
+                }
+                Err(Falla::Espera { tipo, de, motivo }) => {
+                    if reintento {
+                        let quitar: Vec<&str> =
+                            std::iter::once("excepcion").chain(MARCAS_AVISO).collect();
+                        datos = ctx.proyectar(&datos, json!({}), &quitar);
+                    }
+                    aplazar(ctx, entry, &mut datos, id, nombre, (&tipo, &de, &motivo));
+                    avance = true;
+                }
+                Err(Falla::Error(motivo)) => {
+                    excepcion(ctx, entry, &mut datos, id, nombre, &motivo);
+                    if reintento {
+                        seguimiento(ctx, entry, &mut datos, id, ajustes.tope_s);
+                    }
+                    avance = true;
+                }
+            }
+            break;
+        }
+    }
+    avance
+}

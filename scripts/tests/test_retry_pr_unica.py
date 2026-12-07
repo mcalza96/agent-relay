@@ -1,9 +1,9 @@
 """RETRY-PR-UNICA: el retry reusa la PR aunque el recibo no traiga `ticket`.
 
-C1-C8 y C10 con dobles: `gh`, `launch_records`, `pull_identity`, `git`,
-`register_pr`, `motor.despertar` y el reloj (`reloj_simulado`) son falsos. Reales son
-`rama_de_pr`, `reusar_rama`, `asegurar`, `aplica`, `avanzar` y `transicionar`.
-Sin red, sin reloj y sin fondo. La #790 (punto 4 / C9) no se toca aquí.
+C1-C3 y C10 con dobles: `gh`, `launch_records`, `pull_identity`, `git` y el reloj
+(`reloj_simulado`) son falsos. Reales son `rama_de_pr` y `reusar_rama`. Sin red,
+sin reloj y sin fondo. C4-C8 (registro y cierre del superseded por el motor)
+viven en Rust (RUST-65): `relay-engine/tests/motor_reglas.rs` y `motor_pr_unica.rs`.
 """
 from __future__ import annotations
 
@@ -18,9 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import messaging.mailbox as inbox  # noqa: E402
-import worktree.engine as motor  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
-from worktree import open_pr as abrir_pr; from worktree import engine_register as motor_registrar; from worktree import state as nucleo; from worktree import register as registro  # noqa: E402
+from worktree import open_pr as abrir_pr; from worktree import state as nucleo; from worktree import register as registro  # noqa: E402
 from worktree_fixture import reloj_simulado  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
@@ -71,7 +70,6 @@ class Base(unittest.TestCase):
         patch.object(pr_watch, "_gh", side_effect=self._gh).start()
         patch.object(pr_watch, "pull_identity", side_effect=self._pull_identity).start()
         patch.object(registro, "register_pr", side_effect=self._registrar).start()
-        patch.object(motor, "despertar", return_value=None).start()
 
     def _launch_records(self, root):
         return [dict(e) for e in self.entries.values()]
@@ -172,91 +170,6 @@ class ResuelveTicketTest(Base):
         con_linea = dict(self.entries[R2], linea="n")
         self.assertIs(abrir_pr.reusar_rama(self.root, con_linea), con_linea)
         self.assertNotIn("rama_pr", con_linea)
-
-
-class PersistePrTest(Base):
-    def test_criterio4_asegurar_anota_antes_de_registrar_y_aplica_sigue_true(self):
-        self._recibo(R1)
-        self.pulls.append(self._pull(PR_VIEJA, self.entries[R1]["branch"]))
-        self.falla_registro = True
-        with self.assertRaises(ValueError):
-            motor_registrar.avanzar(self.root, dict(self.entries[R1]), self._leer(R1))
-        recibo = self._leer(R1)
-        self.assertEqual(recibo["pr_abierta"], PR_VIEJA)
-        self.assertEqual(recibo["pr_abierta_rama"], self.entries[R1]["branch"])
-        self.assertNotIn("pr", recibo)
-        self.assertEqual(self.creadas, [])
-        self.assertTrue(motor_registrar.aplica(self.root, dict(self.entries[R1]), recibo))
-
-    def test_criterio5_aviso_se_repite_reencuentra_la_pr_sin_crear_otra(self):
-        # R1: entregó, creó la #10 y `register_pr` falló: el recibo no tiene `pr`.
-        self._recibo(R1)  # lanzador viejo: sin `ticket` en el recibo
-        self.falla_registro = True
-        with self.assertRaises(ValueError):
-            motor_registrar.avanzar(self.root, dict(self.entries[R1]), self._leer(R1))
-        self.assertEqual(len(self.creadas), 1)
-        self.assertEqual(self._leer(R1)["pr_abierta"], PR_VIEJA)
-
-        # R2: retry (sin `ticket` en el recibo). El log resuelve el ticket y
-        # `reusar_rama` apunta a la rama de R1; `asegurar` reencuentra la PR.
-        self._recibo(R2)
-        entrada = dict(self.entries[R2])
-        abrir_pr.reusar_rama(self.root, entrada)
-        self.assertEqual((entrada["branch"], entrada["pr_retry"]),
-                         (self.entries[R1]["branch"], PR_VIEJA))
-        self.assertEqual(abrir_pr.asegurar(self.root, R2), (PR_VIEJA, HEAD1))
-        self.assertEqual(len(self.creadas), 1)  # ningún `gh pr create` para R2
-        self.assertEqual(self._leer(R2)["pr_abierta"], PR_VIEJA)
-
-
-class CierraSupersededTest(Base):
-    def _preparar(self, *, pr_vieja=PR_VIEJA, pr_nueva=PR_NUEVA,
-                  estado_vieja="open", ticket_r1=None):
-        self._recibo(R1, status="superseded", superseded_by=R2, ticket=ticket_r1,
-                     pr=pr_vieja, pr_branch=self.entries[R1]["branch"])
-        self.pulls.append(self._pull(pr_vieja, self.entries[R1]["branch"],
-                                     estado=estado_vieja))
-        self._recibo(R2)
-        parche = patch.object(abrir_pr, "asegurar", return_value=(pr_nueva, HEAD2))
-        parche.start()
-        return parche
-
-    def test_criterio6_cierra_una_vez_la_pr_superseded(self):
-        self._preparar()
-        motor_registrar.avanzar(self.root, dict(self.entries[R2]), self._leer(R2))
-        self.assertEqual(len(self.cerradas), 1)
-        self.assertEqual(self.cerradas[0],
-                         ("pr", "close", str(PR_VIEJA), "--comment",
-                          f"Reemplazada por #{PR_NUEVA} ({R2})"))
-        self.assertEqual(self._leer(R2)["pr"], PR_NUEVA)
-
-    def test_criterio6_misma_pr_no_se_cierra(self):
-        self._preparar(pr_nueva=PR_VIEJA)
-        motor_registrar.avanzar(self.root, dict(self.entries[R2]), self._leer(R2))
-        self.assertEqual(self.cerradas, [])
-        self.assertEqual(self._leer(R2)["pr"], PR_VIEJA)
-
-    def test_criterio6_pr_ya_cerrada_no_se_cierra(self):
-        self._preparar(estado_vieja="closed")
-        motor_registrar.avanzar(self.root, dict(self.entries[R2]), self._leer(R2))
-        self.assertEqual(self.cerradas, [])
-        self.assertEqual(self._leer(R2)["pr"], PR_NUEVA)
-
-    def test_criterio7_fallo_del_gh_no_impide_el_registro(self):
-        self._preparar()
-        self.falla_close = True
-        motor_registrar.avanzar(self.root, dict(self.entries[R2]), self._leer(R2))
-        self.assertEqual(self._leer(R2)["pr"], PR_NUEVA)
-        self.assertEqual(len(self.cerradas), 1)
-        self.assertIn("red caída", self._leer(R2)["cierre_pr_fallido"][0])
-
-    def test_criterio8_agrupa_por_ticket_del_log_y_no_cierra_otro_ticket(self):
-        self._preparar()  # R1 `superseded` sin `ticket`: se resuelve por el log
-        self._recibo(R3, status="superseded", superseded_by=R2, ticket=OTRO,
-                     pr=PR_OTRA, pr_branch=self.entries[R3]["branch"])
-        self.pulls.append(self._pull(PR_OTRA, self.entries[R3]["branch"]))
-        motor_registrar.avanzar(self.root, dict(self.entries[R2]), self._leer(R2))
-        self.assertEqual([c[2] for c in self.cerradas], [str(PR_VIEJA)])
 
 
 class AislamientoTest(Base):

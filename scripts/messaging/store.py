@@ -520,11 +520,6 @@ def proyectar_recibo(root: str, pid: str, a: str | None = None, **datos):
             vigente.pop(clave, None)
         vigente.update(datos)
         recibo = _proyectar(root, ruta, vigente)
-    try:  # best-effort wake, as the retired writer did; a wake failure never breaks the write
-        import worktree.engine as motor  # lazy: the engine calls back into this module (R7)
-        motor.despertar(root, recibo.get("project"))
-    except Exception:
-        pass
     return recibo
 
 

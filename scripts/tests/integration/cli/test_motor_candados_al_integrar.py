@@ -63,7 +63,6 @@ class MotorCandadosAlIntegrarTest(unittest.TestCase):
         self.addCleanup(patch.stopall)
         patch.object(nucleo, "_entry", lambda root, rid: dict(self.entry)).start()
         patch.object(lineas, "_entry", lambda root, rid: dict(self.entry)).start()
-        patch("worktree.engine.despertar").start()
         patch("core.projects.suelto").start()
 
     def con_borrado(self):

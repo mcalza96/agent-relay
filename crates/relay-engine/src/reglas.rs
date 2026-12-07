@@ -1,0 +1,830 @@
+#![forbid(unsafe_code)]
+//! RUST-65 C: the three motor rules (`integrar`, `registrar`, `resume`), port
+//! of `worktree/engine_{integrate,register,resume}.py`. Every outside read or
+//! write goes through [`Mundo`], so the decisions are testable with doubles.
+
+use std::cell::RefCell;
+use std::path::Path;
+
+use serde_json::{json, Value};
+
+use crate::avanzar::{pm_de, texto, ticket_de, Contexto, Falla, Regla, FINAL};
+
+/// Outside world of the rules: child commands, git, the forge and files.
+pub trait Mundo {
+    /// Runs `relay <args>`; `Err` carries the rejection text.
+    fn relay(&mut self, args: &[&str]) -> Result<String, Falla>;
+    /// Is the request's session still alive?
+    fn sesion_viva(&self, datos: &Value) -> bool;
+    /// `detenido_min` of the project, in seconds.
+    fn tope_detenido_s(&self, proyecto: &str) -> f64;
+    /// `gate_tope_s` of the project.
+    fn tope_gate_s(&self, proyecto: &str) -> f64;
+    /// The line record (`.lineas/<name>.json`), if any.
+    fn linea(&self, nombre: &str) -> Option<Value>;
+    /// Does `directorio` exist?
+    fn existe(&self, directorio: &str) -> bool;
+    /// STATUS cell state of the request's ticket (`returned`, `closed`, …).
+    fn estado_fila(&self, entry: &Value) -> Option<String>;
+    /// Raw `(comments, commits)` of the PR (`repos/{nombre}/issues/{n}/comments`,
+    /// `repos/{nombre}/pulls/{n}/commits`); a rate limit is a transient wait.
+    fn conversacion(&self, proyecto: &str, nombre: &str, pr: u64) -> Result<(Value, Value), Falla>;
+    /// Is the PR open and unmerged? `None` when the forge cannot tell.
+    fn pr_abierta(&self, proyecto: &str, pr: u64) -> Option<bool>;
+    /// Head of the open PR (what the motor registers, never the receipt commit).
+    fn head_real(&self, proyecto: &str, pr: u64) -> Result<String, Falla>;
+    /// Rows of `.sesiones/aprobaciones.jsonl`.
+    fn firmas(&self) -> Vec<Value>;
+    /// Rows of the project's gate book (`.sesiones/gates.jsonl`); `None` when unreadable.
+    fn filas_gate(&self, proyecto: &str) -> Option<Vec<Value>>;
+    /// Tree the merge of `head` with today's main would give.
+    fn arbol_de_main(&self, proyecto: &str, head: &str) -> Option<String>;
+    /// Pushes and opens (or reuses) the PR of a line or a request: `(pr, sha)`.
+    fn asegurar(
+        &mut self,
+        nombre: &str,
+        recibos: &[(String, Value)],
+    ) -> Result<(u64, String), Falla>;
+    /// Comments on the PR.
+    fn comentar(&mut self, proyecto: &str, pr: u64, texto: &str) -> Result<(), Falla>;
+    /// Closes the PR with a comment.
+    fn cerrar_pr(&mut self, proyecto: &str, pr: u64, comentario: &str) -> Result<(), String>;
+}
+
+/// Statuses whose request no longer lives.
+fn final_(datos: &Value) -> bool {
+    texto(datos, "status").is_some_and(|s| FINAL.contains(&s))
+}
+
+fn entero(datos: &Value, clave: &str) -> Option<u64> {
+    datos.get(clave).and_then(Value::as_u64).filter(|n| *n > 0)
+}
+
+fn verdadero(datos: &Value, clave: &str) -> bool {
+    match datos.get(clave) {
+        None | Some(Value::Null) | Some(Value::Bool(false)) => false,
+        Some(Value::String(s)) => !s.is_empty(),
+        Some(_) => true,
+    }
+}
+
+/// Live requests of `linea` not yet integrated.
+fn pendientes(recibos: &[(String, Value)], linea: &str) -> Vec<String> {
+    recibos
+        .iter()
+        .filter(|(_, d)| {
+            texto(d, "linea") == Some(linea) && !final_(d) && !verdadero(d, "linea_integrada")
+        })
+        .map(|(id, _)| id.clone())
+        .collect()
+}
+
+/// The PR that freezes a line: the lowest one among its live requests.
+fn pr_de_linea(recibos: &[(String, Value)], linea: &str) -> Option<u64> {
+    recibos
+        .iter()
+        .filter(|(_, d)| texto(d, "linea") == Some(linea) && !final_(d))
+        .filter_map(|(_, d)| entero(d, "pr"))
+        .min()
+}
+
+/// Line rejections the motor waits out instead of handing to the PM.
+const PASAJERAS: [&str; 3] = [
+    "está congelada por el PR",
+    "no está observada como terminada/idle",
+    "llegó al tope de",
+];
+
+// ---------------------------------------------------------------- integrar
+
+/// Rule 1: delivered on a line and not integrated → `dev_worktree integrar`.
+pub struct Integrar<'a> {
+    pub mundo: &'a RefCell<dyn Mundo + 'a>,
+}
+
+impl Regla for Integrar<'_> {
+    fn nombre(&self) -> &'static str {
+        "integrar"
+    }
+
+    fn aplica(
+        &mut self,
+        _ctx: &mut Contexto,
+        entry: &Value,
+        datos: &mut Value,
+    ) -> Result<bool, Falla> {
+        let Some(nombre) = texto(entry, "linea") else {
+            return Ok(false);
+        };
+        if texto(datos, "status") != Some("delivered") || verdadero(datos, "linea_integrada") {
+            return Ok(false);
+        }
+        // Without a record there is nothing to check: `integrate` says the line is gone.
+        if let Some(ln) = self.mundo.borrow().linea(nombre) {
+            let viva = !matches!(texto(&ln, "status"), Some("closed" | "discarded"))
+                && texto(&ln, "directory").is_some_and(|d| self.mundo.borrow().existe(d));
+            if !viva {
+                return Ok(false);
+            }
+        }
+        // The ticket's truth rules: a terminal row is never integrated by itself.
+        Ok(!self
+            .mundo
+            .borrow()
+            .estado_fila(entry)
+            .is_some_and(|e| FINAL.contains(&e.as_str())))
+    }
+
+    fn avanzar(
+        &mut self,
+        ctx: &mut Contexto,
+        _entry: &Value,
+        datos: &mut Value,
+    ) -> Result<(), Falla> {
+        let id = texto(datos, "id").unwrap_or("").to_string();
+        let inbox = ctx.inbox.display().to_string();
+        match self
+            .mundo
+            .borrow_mut()
+            .relay(&["dev_worktree", "integrar", &inbox, &id])
+        {
+            Ok(_) => Ok(()),
+            Err(Falla::Error(motivo)) if PASAJERAS.iter().any(|p| motivo.contains(p)) => {
+                Err(Falla::Espera {
+                    tipo: "linea".into(),
+                    de: json!(texto(datos, "linea")),
+                    motivo,
+                })
+            }
+            Err(otra) => Err(otra),
+        }
+    }
+}
+
+// ---------------------------------------------------------------- resume
+
+/// Rule 3: launched without commit nor dev → declares what it waits for.
+pub struct Reanudar<'a> {
+    pub mundo: &'a RefCell<dyn Mundo + 'a>,
+    decision: Option<crate::reacciones::Resume>,
+}
+
+impl<'a> Reanudar<'a> {
+    pub fn new(mundo: &'a RefCell<dyn Mundo + 'a>) -> Self {
+        Self {
+            mundo,
+            decision: None,
+        }
+    }
+}
+
+fn salidas(inbox: &Path, entry: &Value, pid: &str, ticket: &str, motivo: &str) -> String {
+    let pm = texto(entry, "pm").unwrap_or("");
+    format!(
+        "relanza con `relay inbox lanzar {i} --pm {pm} --ticket {ticket} --retry` \
+         o descarta con `relay dev_worktree descartar {i} --pedido {pid} --motivo \"{motivo}\"`",
+        i = inbox.display()
+    )
+}
+
+impl Regla for Reanudar<'_> {
+    fn nombre(&self) -> &'static str {
+        crate::reacciones::RESUME
+    }
+
+    fn aplica(
+        &mut self,
+        ctx: &mut Contexto,
+        entry: &Value,
+        datos: &mut Value,
+    ) -> Result<bool, Falla> {
+        self.decision = None;
+        let propia = datos
+            .get("espera")
+            .and_then(|e| e.get("regla"))
+            .and_then(Value::as_str)
+            == Some(crate::reacciones::RESUME);
+        if texto(datos, "status") != Some("lanzado") && !propia {
+            return Ok(false);
+        }
+        let proyecto = texto(entry, "project")
+            .or_else(|| texto(datos, "project"))
+            .unwrap_or("");
+        let nulo = Value::Null;
+        let de = entry
+            .get("de")
+            .or_else(|| entry.get("dependencias_abiertas"))
+            .unwrap_or(&nulo);
+        let inicio = ["created", "lanzado_ts"]
+            .iter()
+            .find_map(|k| datos.get(*k))
+            .or_else(|| entry.get("ts"))
+            .or_else(|| datos.get("ts"))
+            .and_then(|v| {
+                v.as_f64().or_else(|| {
+                    v.as_str()
+                        .and_then(relay_avisos::obligaciones::epoch_of)
+                        .map(|e| e as f64)
+                })
+            });
+        let datos_min = json!({
+            "status": datos.get("status"), "commit": datos.get("commit"),
+            "resume_enviado": datos.get("resume_enviado"), "espera": datos.get("espera"),
+        });
+        self.decision = crate::reacciones::resume(&crate::reacciones::Entrada {
+            datos: &datos_min,
+            de,
+            vivo: self.mundo.borrow().sesion_viva(datos),
+            inicio,
+            ahora: ctx.ahora,
+            tope_s: self.mundo.borrow().tope_detenido_s(proyecto),
+        });
+        Ok(self.decision.is_some())
+    }
+
+    fn avanzar(
+        &mut self,
+        ctx: &mut Contexto,
+        entry: &Value,
+        datos: &mut Value,
+    ) -> Result<(), Falla> {
+        let id = texto(datos, "id").unwrap_or("").to_string();
+        let ticket = ticket_de(entry, datos, &id).to_string();
+        let pm = pm_de(entry, datos, ctx.po).to_string();
+        match self.decision.take() {
+            Some(crate::reacciones::Resume::Retomar { de }) => {
+                *datos = ctx.proyectar(datos, json!({"resume_enviado": de}), &["espera"]);
+                let motivo = format!("dependencia {de} resuelta");
+                let texto = format!(
+                    "[encargo] {ticket}: {id} esperaba {de} (cerrado); {}",
+                    salidas(ctx.inbox, entry, &id, &ticket, &motivo)
+                );
+                ctx.efectos
+                    .avisar(&pm, &ticket, Some("resume:retomar"), &texto);
+            }
+            Some(crate::reacciones::Resume::Esperar { de }) => {
+                let tipo = if de.is_some() { "ticket" } else { "sin-causa" };
+                let espera = json!({"regla": crate::reacciones::RESUME, "tipo": tipo,
+                                    "de": de, "desde": ctx.ahora, "commit": Value::Null});
+                *datos = ctx.proyectar(datos, json!({"espera": espera}), &[]);
+                if de.is_none() {
+                    let motivo = "pedido detenido sin commit ni dependencia abierta";
+                    let texto = format!(
+                        "[encargo] {ticket}: {id} {motivo}; {}",
+                        salidas(ctx.inbox, entry, &id, &ticket, motivo)
+                    );
+                    ctx.efectos
+                        .avisar(&pm, &ticket, Some("resume:sin-causa"), &texto);
+                }
+            }
+            None => {}
+        }
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------- registrar
+
+/// Last re-register of a quiet PR: gives the gate its window.
+pub const MARCA_REGISTRO: &str = "registro_quieta_ts";
+/// `(pr, head, motivo)` of the last red comment on the PR.
+pub const MARCA_RECHAZO_GITHUB: &str = "merge_github_rechazo";
+/// `(pr, head, url)` of the signature request.
+pub const MARCA_FIRMA_GITHUB: &str = "merge_github_firma_pedida";
+/// Batch lines (`lote-*`).
+pub const PREFIJO_LOTE: &str = "lote-";
+
+/// Seconds since the epoch of a number or an ISO-8601 text.
+pub fn epoch(valor: Option<&Value>) -> Option<f64> {
+    let v = valor?;
+    v.as_f64().or_else(|| {
+        v.as_str()
+            .and_then(relay_avisos::obligaciones::epoch_of)
+            .map(|e| e as f64)
+    })
+}
+
+/// The owner's `/merge` bound to the PR's last commit: its https URL.
+///
+/// Counts a comment only if its body without blanks is exactly `/merge`, its
+/// author is `dueno` and it was written after the last commit's committer
+/// date. Any doubt (odd data, unreadable dates, no URL) is no: fail closed.
+#[must_use]
+pub fn merge_del_dueno(comentarios: &Value, commits: &Value, dueno: &str) -> Option<String> {
+    let esperado = dueno.trim().to_lowercase();
+    if esperado.is_empty() {
+        return None;
+    }
+    let cabeza = commits
+        .as_array()?
+        .last()?
+        .pointer("/commit/committer/date")
+        .and_then(Value::as_str)
+        .and_then(relay_avisos::obligaciones::epoch_of)?;
+    for c in comentarios.as_array()? {
+        if !c.is_object() {
+            return None; // doubt: fail closed
+        }
+        let cuerpo = c.get("body").and_then(Value::as_str).unwrap_or("");
+        if cuerpo.split_whitespace().collect::<String>() != "/merge" {
+            continue;
+        }
+        let autor = c
+            .pointer("/user/login")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if autor.trim().to_lowercase() != esperado {
+            continue;
+        }
+        let creado = c
+            .get("created_at")
+            .and_then(Value::as_str)
+            .and_then(relay_avisos::obligaciones::epoch_of);
+        let url = c.get("html_url").and_then(Value::as_str).unwrap_or("");
+        if creado.is_some_and(|t| t > cabeza) && url.starts_with("https://") {
+            return Some(url.to_string());
+        }
+    }
+    None
+}
+
+/// LOTE-RETRY-PROPIO: the branch of the open PR the request works on.
+pub fn pr_propia(datos: &Value) -> Option<String> {
+    if verdadero(datos, "pr_retry") || verdadero(datos, "rama_pr") {
+        return Some(texto(datos, "rama_pr").map_or_else(
+            || {
+                format!(
+                    "PR #{}",
+                    datos.get("pr_retry").cloned().unwrap_or(Value::Null)
+                )
+            },
+            str::to_string,
+        ));
+    }
+    let pr = entero(datos, "pr").or_else(|| entero(datos, "pr_abierta"));
+    if let Some(pr) = pr {
+        if texto(datos, "linea").is_some_and(|l| l.starts_with(PREFIJO_LOTE)) {
+            return Some(format!("PR #{pr}"));
+        }
+    }
+    let rama = texto(datos, "branch").unwrap_or("");
+    match texto(datos, "id") {
+        Some(id) if rama.starts_with("dev/") && rama != format!("dev/{id}") => {
+            Some(rama.to_string())
+        }
+        _ => None,
+    }
+}
+
+/// Rule 2: delivered without PR → open and register it; the owner's `/merge`
+/// on a registered PR sends it to `mergear` (gate over F, push of that F).
+pub struct Registrar<'a> {
+    pub mundo: &'a RefCell<dyn Mundo + 'a>,
+    /// Snapshot of every receipt of the pass.
+    pub recibos: &'a [(String, Value)],
+    /// id → ticket of the launch log (receipts written without `ticket`).
+    pub tickets: &'a std::collections::BTreeMap<String, String>,
+    comentario: Option<String>,
+}
+
+impl<'a> Registrar<'a> {
+    pub fn new(
+        mundo: &'a RefCell<dyn Mundo + 'a>,
+        recibos: &'a [(String, Value)],
+        tickets: &'a std::collections::BTreeMap<String, String>,
+    ) -> Self {
+        Self {
+            mundo,
+            recibos,
+            tickets,
+            comentario: None,
+        }
+    }
+
+    fn proyecto<'v>(entry: &'v Value, datos: &'v Value) -> &'v str {
+        texto(entry, "project")
+            .or_else(|| texto(datos, "project"))
+            .unwrap_or("")
+    }
+
+    /// MOTOR-MERGE-DESDE-GITHUB: the owner's `/merge` bound to the head he saw.
+    fn comentario_merge(&self, entry: &Value, datos: &Value) -> Result<Option<String>, Falla> {
+        let (Some(pr), Some(_)) = (entero(datos, "pr"), texto(datos, "pr_head")) else {
+            return Ok(None);
+        };
+        let proyecto = Self::proyecto(entry, datos);
+        let Some(nombre) = texto(datos, "pr_repo").filter(|_| !proyecto.is_empty()) else {
+            return Ok(None);
+        };
+        let Some(dueno) = nombre
+            .split_once('/')
+            .map(|(o, _)| o)
+            .filter(|o| !o.is_empty())
+        else {
+            return Ok(None);
+        };
+        match self.mundo.borrow().conversacion(proyecto, nombre, pr) {
+            Ok((comentarios, commits)) => match merge_del_dueno(&comentarios, &commits, dueno) {
+                Some(url) if self.mundo.borrow().pr_abierta(proyecto, pr) == Some(true) => {
+                    Ok(Some(url))
+                }
+                _ => Ok(None),
+            },
+            Err(Falla::Error(_)) => Ok(None),
+            Err(espera) => Err(espera),
+        }
+    }
+
+    fn firma_registrada(&self, datos: &Value, url: &str) -> bool {
+        if !url.starts_with("https://") {
+            return false;
+        }
+        let (pr, head) = (datos.get("pr"), datos.get("pr_head"));
+        self.mundo.borrow().firmas().iter().any(|f| {
+            f.get("pr") == pr
+                && f.get("sha") == head
+                && matches!(texto(f, "por"), Some("po" | "tecnica"))
+                && texto(f, "nota").is_some_and(|n| n.contains(url))
+        })
+    }
+
+    fn gate_vigente(&self, entry: &Value, datos: &Value, ahora: f64) -> bool {
+        let Some(head) = texto(datos, "pr_head") else {
+            return false;
+        };
+        let proyecto = Self::proyecto(entry, datos);
+        let tope = self.mundo.borrow().tope_gate_s(proyecto);
+        if epoch(datos.get(MARCA_REGISTRO)).is_some_and(|ts| ahora - ts <= tope) {
+            return true;
+        }
+        let Some(filas) = self.mundo.borrow().filas_gate(proyecto) else {
+            return true;
+        };
+        let mut arbol: Option<Option<String>> = None;
+        for fila in filas.iter().rev() {
+            let sha = texto(fila, "sha").or_else(|| texto(fila, "head"));
+            if sha != Some(head) || !verdadero(fila, "resultado") {
+                continue;
+            }
+            let sello = epoch(fila.get("fin_ts"))
+                .or_else(|| epoch(fila.get("fin")))
+                .or_else(|| epoch(fila.get("inicio")));
+            if sello.is_none_or(|s| ahora - s <= tope) {
+                return true;
+            }
+            let arbol =
+                arbol.get_or_insert_with(|| self.mundo.borrow().arbol_de_main(proyecto, head));
+            if arbol.is_some() && texto(fila, "tree") == arbol.as_deref() {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn quieta(&self, entry: &Value, datos: &Value, ahora: f64) -> bool {
+        texto(entry, "linea").is_none()
+            && texto(datos, "status") == Some("delivered")
+            && verdadero(datos, "pr")
+            && verdadero(datos, "pr_head")
+            && datos.get("commit") != datos.get("pr_head")
+            && !["reubicada", "reubicando", "excepcion", "espera"]
+                .iter()
+                .any(|k| verdadero(datos, k))
+            && !self.gate_vigente(entry, datos, ahora)
+    }
+
+    /// Why it is not registered today, and whether only the PM can solve it.
+    fn motivo_espera(&self, entry: &Value, datos: &Value) -> Option<(String, bool)> {
+        let linea = texto(entry, "linea");
+        let id = texto(datos, "id").unwrap_or("");
+        let pendientes = linea.map_or(0, |l| {
+            pendientes(self.recibos, l)
+                .iter()
+                .filter(|p| p.as_str() != id)
+                .count()
+        });
+        let registro = linea.and_then(|l| self.mundo.borrow().linea(l));
+        relay_request::register_pr::validacion::motivo_espera(
+            texto(datos, "status").unwrap_or(""),
+            entero(datos, "pr"),
+            linea,
+            id,
+            pendientes,
+            linea.and_then(|l| pr_de_linea(self.recibos, l)),
+            linea.is_some()
+                && self.mundo.borrow().estado_fila(entry).as_deref() == Some("returned"),
+            registro.is_some() || linea.is_none(),
+            registro.as_ref().and_then(|r| texto(r, "status")),
+            verdadero(datos, "linea_integrada"),
+        )
+    }
+
+    fn espera_registro(
+        ctx: &mut Contexto,
+        entry: &Value,
+        datos: &mut Value,
+        motivo: &str,
+        salida: bool,
+    ) {
+        let nueva = json!({"regla": "registrar", "motivo": motivo, "commit": datos.get("commit")});
+        if datos.get("espera") == Some(&nueva) {
+            return;
+        }
+        *datos = ctx.proyectar(datos, json!({"espera": nueva}), &[]);
+        if salida {
+            let pid = texto(datos, "id").unwrap_or("").to_string();
+            let ticket = ticket_de(entry, datos, &pid).to_string();
+            let i = ctx.inbox.display().to_string();
+            let texto = format!(
+                "[encargo] {ticket}: entregado sin PR y sin salida automática en registrar: {motivo}. \
+                 Resuélvelo con `relay dev_worktree registrar-pr {i} --pedido {pid} --pr <N> --sha <SHA>`, \
+                 `relay dev_worktree integrar {i} {pid}` o \
+                 `relay dev_worktree descartar {i} --pedido {pid} --motivo \"{motivo}\"`"
+            );
+            let pm = pm_de(entry, datos, ctx.po).to_string();
+            ctx.efectos.avisar(&pm, &ticket, None, &texto);
+        }
+    }
+
+    fn pedir_firma(ctx: &mut Contexto, datos: &mut Value, url: &str) {
+        let (pr, head) = (
+            entero(datos, "pr").unwrap_or(0),
+            texto(datos, "pr_head").unwrap_or(""),
+        );
+        let marca = json!({"pr": pr, "head": head, "nota": url});
+        if datos.get(MARCA_FIRMA_GITHUB) == Some(&marca) {
+            return;
+        }
+        let corto = &head[..head.len().min(12)];
+        let texto = format!(
+            "[encargo] el dueño escribió /merge en la PR #{pr} sobre {corto}: firma con el escritor \
+             existente — `relay dev_worktree aprobar {} --pr {pr} --sha {head} --nota \"comentario /merge \
+             del dueño en GitHub: {url}\"` — y el motor la mergea con gate.",
+            ctx.inbox.display()
+        );
+        let ticket = texto_o(datos, "ticket");
+        let po = ctx.po.to_string();
+        ctx.efectos.avisar(&po, &ticket, None, &texto);
+        *datos = ctx.proyectar(datos, json!({MARCA_FIRMA_GITHUB: marca}), &[]);
+    }
+
+    fn devolver_rojo(
+        &mut self,
+        ctx: &mut Contexto,
+        entry: &Value,
+        datos: &mut Value,
+        detalle: &str,
+    ) -> Result<(), Falla> {
+        let (pr, head) = (
+            entero(datos, "pr").unwrap_or(0),
+            texto(datos, "pr_head").unwrap_or("").to_string(),
+        );
+        let detalle = detalle.trim();
+        let motivo: String = detalle
+            .lines()
+            .next()
+            .unwrap_or("sin detalle")
+            .chars()
+            .take(400)
+            .collect();
+        let marca = json!({"pr": pr, "head": head, "motivo": motivo});
+        if datos.get(MARCA_RECHAZO_GITHUB) == Some(&marca) {
+            return Ok(());
+        }
+        let log: String = detalle.chars().take(1500).collect();
+        let texto = format!(
+            "🔴 MOTOR-MERGE-DESDE-GITHUB: gate en rojo sobre la fusión F de {}; no se mergeó. \
+             Veredicto: {motivo}. Log: {log}. Corrige y escribe un /merge nuevo sobre el head \
+             para que el motor lo reintente.",
+            &head[..head.len().min(12)]
+        );
+        match self
+            .mundo
+            .borrow_mut()
+            .comentar(Self::proyecto(entry, datos), pr, &texto)
+        {
+            Ok(()) => {
+                *datos = ctx.proyectar(datos, json!({MARCA_RECHAZO_GITHUB: marca}), &[]);
+                Ok(())
+            }
+            Err(Falla::Error(_)) => Ok(()), // a failing `gh` does not undo the rejection
+            Err(espera) => Err(espera),
+        }
+    }
+
+    /// Closes the open PR of the requests this one superseded.
+    fn cerrar_superseded(
+        &mut self,
+        ctx: &mut Contexto,
+        entry: &Value,
+        datos: &mut Value,
+        pr_nueva: u64,
+    ) {
+        if texto(entry, "linea").is_some() {
+            return;
+        }
+        let id = texto(datos, "id").unwrap_or("").to_string();
+        let ticket_de_recibo = |pid: &str, d: &Value| {
+            texto(d, "ticket")
+                .map(str::to_string)
+                .or_else(|| self.tickets.get(pid).cloned())
+        };
+        let Some(ticket) = ticket_de_recibo(&id, datos) else {
+            return;
+        };
+        let mut objetivos = Vec::new();
+        for (pid, otro) in self.recibos {
+            if texto(otro, "status") != Some("superseded")
+                || texto(otro, "superseded_by") != Some(id.as_str())
+                || ticket_de_recibo(pid, otro).as_deref() != Some(ticket.as_str())
+            {
+                continue;
+            }
+            let Some(anterior) = entero(otro, "pr").or_else(|| entero(otro, "pr_abierta")) else {
+                continue;
+            };
+            if anterior == pr_nueva {
+                continue;
+            }
+            let proyecto = texto(otro, "project")
+                .unwrap_or(Self::proyecto(entry, datos))
+                .to_string();
+            objetivos.push((anterior, proyecto));
+        }
+        let mut fallos = Vec::new();
+        for (anterior, proyecto) in objetivos {
+            if self.mundo.borrow().pr_abierta(&proyecto, anterior) != Some(true) {
+                continue;
+            }
+            if let Err(e) = self.mundo.borrow_mut().cerrar_pr(
+                &proyecto,
+                anterior,
+                &format!("Reemplazada por #{pr_nueva} ({id})"),
+            ) {
+                fallos.push(format!("#{anterior}: {e}"));
+            }
+        }
+        if !fallos.is_empty() {
+            *datos = ctx.proyectar(datos, json!({"cierre_pr_fallido": fallos}), &[]);
+        }
+    }
+}
+
+fn texto_o(datos: &Value, clave: &str) -> String {
+    texto(datos, clave).unwrap_or("").to_string()
+}
+
+impl Regla for Registrar<'_> {
+    fn nombre(&self) -> &'static str {
+        "registrar"
+    }
+
+    fn aplica(
+        &mut self,
+        ctx: &mut Contexto,
+        entry: &Value,
+        datos: &mut Value,
+    ) -> Result<bool, Falla> {
+        self.comentario = None;
+        if texto(datos, "status") != Some("delivered") {
+            return Ok(false);
+        }
+        if let Some(url) = self.comentario_merge(entry, datos)? {
+            self.comentario = Some(url);
+            return Ok(true);
+        }
+        let linea = texto(entry, "linea");
+        // RE-REGISTRA-REUBICADA: a registered PR whose head changed.
+        if linea.is_none()
+            && verdadero(datos, "pr")
+            && verdadero(datos, "pr_head")
+            && verdadero(datos, "reubicada")
+            && datos.get("commit") != datos.get("pr_head")
+            && !verdadero(datos, "reubicando")
+        {
+            return Ok(true);
+        }
+        if self.quieta(entry, datos, ctx.ahora) {
+            return Ok(true);
+        }
+        if verdadero(datos, "pr") {
+            return Ok(false);
+        }
+        // RETRY-PR-ABIERTA-REGISTRA: a batch retry with its own PR registers by itself.
+        if texto(datos, "linea").is_some_and(|l| l.starts_with(PREFIJO_LOTE))
+            && pr_propia(datos).is_some()
+        {
+            return Ok(true);
+        }
+        let Some(linea) = linea else {
+            return Ok(true);
+        };
+        if verdadero(datos, "linea_integrada") && pendientes(self.recibos, linea).is_empty() {
+            return Ok(true);
+        }
+        if let Some((motivo, pm)) = self.motivo_espera(entry, datos) {
+            Self::espera_registro(ctx, entry, datos, &motivo, pm);
+        }
+        Ok(false)
+    }
+
+    fn avanzar(
+        &mut self,
+        ctx: &mut Contexto,
+        entry: &Value,
+        datos: &mut Value,
+    ) -> Result<(), Falla> {
+        let inbox = ctx.inbox.display().to_string();
+        let id = texto_o(datos, "id");
+        let comentario = match self.comentario.take() {
+            Some(url) => Some(url),
+            None => self.comentario_merge(entry, datos)?,
+        };
+        if let Some(url) = comentario {
+            let pr = entero(datos, "pr").unwrap_or(0);
+            let head = texto_o(datos, "pr_head");
+            if !self.firma_registrada(datos, &url) {
+                Self::pedir_firma(ctx, datos, &url);
+                return Err(Falla::Espera {
+                    tipo: "firma".into(),
+                    de: json!(pr),
+                    motivo: format!(
+                        "PR #{pr}: /merge del dueño espera la firma del PO sobre {}",
+                        &head[..head.len().min(12)]
+                    ),
+                });
+            }
+            let numero = pr.to_string();
+            let salida = self.mundo.borrow_mut().relay(&[
+                "dev_worktree",
+                "mergear",
+                &inbox,
+                "--pr",
+                &numero,
+                "--head",
+                &head,
+                "--merge-auto",
+            ]);
+            return match salida {
+                Ok(_) => Ok(()),
+                Err(Falla::Error(detalle)) => {
+                    self.devolver_rojo(ctx, entry, datos, &detalle)?;
+                    Err(Falla::Espera {
+                        tipo: "merge".into(),
+                        de: json!(pr),
+                        motivo: format!("merge de GitHub en rojo: {detalle}"),
+                    })
+                }
+                Err(espera) => Err(espera),
+            };
+        }
+        let linea = texto(entry, "linea").map(str::to_string);
+        let quieta = self.quieta(entry, datos, ctx.ahora);
+        let resultado = (|| {
+            let (pr, sha) = if quieta {
+                let pr = entero(datos, "pr").unwrap_or(0);
+                (
+                    pr,
+                    self.mundo
+                        .borrow()
+                        .head_real(Self::proyecto(entry, datos), pr)?,
+                )
+            } else {
+                self.mundo
+                    .borrow_mut()
+                    .asegurar(linea.as_deref().unwrap_or(&id), self.recibos)?
+            };
+            let (pr_txt, quien, nombre) = match &linea {
+                Some(l) => (pr.to_string(), "--linea", l.clone()),
+                None => (pr.to_string(), "--pedido", id.clone()),
+            };
+            self.mundo.borrow_mut().relay(&[
+                "dev_worktree",
+                "registrar-pr",
+                &inbox,
+                quien,
+                &nombre,
+                "--pr",
+                &pr_txt,
+                "--sha",
+                &sha,
+            ])?;
+            Ok(pr)
+        })();
+        match resultado {
+            Ok(pr) => {
+                self.cerrar_superseded(ctx, entry, datos, pr);
+                if quieta {
+                    *datos = ctx.proyectar(datos, json!({MARCA_REGISTRO: ctx.ahora}), &[]);
+                }
+                Ok(())
+            }
+            Err(Falla::Error(motivo)) if linea.is_none() => Err(Falla::Error(format!(
+                "{motivo} Si main avanzó con conflicto, reubica el pedido {id} en su worktree con \
+                 `relay dev_worktree reubicar {inbox} --pedido {id}`; si la fusión es limpia, no \
+                 reubiques. Tras reubicar, el motor empuja y re-registra solo: no corras registrar-pr"
+            ))),
+            Err(otra) => Err(otra),
+        }
+    }
+}

@@ -7,15 +7,12 @@ RUST-62: the pure decisions live in `relay request register-pr`; git/gh stay her
 """
 from __future__ import annotations
 
-from core import main as refmain
 from core import rust_puente
-import re
 
 import worktree.pr_watch as pr_watch
 
-from worktree import lines as lineas; from worktree import state as nucleo; from messaging import store as tienda
+from worktree import state as nucleo
 
-_NUMERO = re.compile(r"/pull/(\d+)\s*$")
 
 
 def _decidir(op: str, payload: dict):  # a binary decision; its rejection is a ValueError
@@ -36,47 +33,6 @@ def _recibo_lite(datos: dict) -> dict:  # the receipt fields the binary reads
 def git(repo: str, *args: str) -> str:
     """Único punto de los comandos git de este módulo; delega en `nucleo.git`."""
     return nucleo.git(repo, *args)
-
-
-def _pedidos(root: str, linea: str) -> list[tuple[str, str, str]]:
-    """(pedido, ticket, commit) de los integrados vivos de la línea."""
-    return [(d.get("id") or pid, d.get("ticket") or d.get("id") or pid,
-             d.get("linea_integrada") or d.get("commit") or "")
-            for pid, d, _ in nucleo.recibos(root)
-            if d.get("linea") == linea and d.get("status") not in nucleo.FINAL
-            and d.get("linea_integrada")]
-
-
-def _registrada(root: str, linea: str, project: str):
-    """PR de la línea ya registrada en un recibo y aún abierta en GitHub."""
-    pr = lineas._pr_abierta_de_linea(root, linea)
-    if pr is None:
-        return None
-    try:
-        identidad = pr_watch.pull_identity(project, pr, require_open=True)
-    except ValueError:
-        return None
-    return pr, identidad["pr_head"]
-
-
-def _de_la_rama(project: str, branch: str):
-    """((pr, sha) o None, pulls): la PR de esta rama y la consulta ya hecha."""
-    url = git(project, "config", "--get", "remote.origin.url")
-    nombre, pulls = pr_watch.pulls(project, pr_watch.origin_name(url.strip()))
-    for pr in pulls:
-        head = pr.get("head") or {}
-        if head.get("ref") == branch:
-            return (pr["number"], head["sha"]), pulls
-    return None, pulls
-
-
-def _crear(project: str, branch: str, titulo: str, cuerpo: str) -> int:
-    salida = pr_watch.gh(project, "pr", "create", "--base", refmain.NOMBRE,
-                          "--head", branch, "--title", titulo, "--body", cuerpo)
-    encontrado = _NUMERO.search(salida.strip())
-    if encontrado is None:
-        raise ValueError(f"gh no devolvió el número de la PR creada: {salida.strip()!r}")
-    return int(encontrado.group(1))
 
 
 def tickets_por_id(root: str) -> dict[str, str]:
@@ -191,43 +147,3 @@ def reusar_rama(root: str, entry: dict) -> dict:
     return entry
 
 
-def _objetivo(root: str, nombre: str):
-    """(project, branch, directory, pedidos, es_linea) de una línea o un pedido."""
-    if nucleo._line_path(root, nombre).is_file():
-        ln = nucleo.line(root, nombre)
-        return ln["project"], ln["branch"], ln["directory"], _pedidos(root, nombre), True
-    entry = reusar_rama(root, nucleo._entry(root, nombre))
-    ticket = entry.get("ticket") or nombre
-    return (entry["project"], entry["branch"], entry["directory"],
-            [(nombre, ticket, "")], False)
-
-
-def asegurar(root: str, nombre: str) -> tuple[int, str]:
-    """(pr, sha) de la PR abierta de la línea o del pedido, creándola si no existe."""
-    project, branch, directory, pedidos, es_linea = _objetivo(root, nombre)
-    sha = git(directory, "rev-parse", "HEAD")
-    git(project, "push", "origin", branch)
-    registrada = _registrada(root, nombre, project) if es_linea else None
-    # Igual que antes: con registro de línea no se vuelve a consultar `pulls`.
-    if registrada is not None:
-        existente, pulls = registrada, []
-    else:
-        existente, pulls = _de_la_rama(project, branch)
-    if not es_linea:
-        # PR-UNICA-POR-CABEZA: retira la PR vencida antes de crear la nueva; la
-        # lista de pulls es la que ya trajo `_de_la_rama` (una sola consulta).
-        exigir_unica(root, nombre, sha, pulls,
-                     propia=existente[0] if existente is not None else None)
-    if existente is not None:
-        resultado = existente
-    else:
-        titulo = ", ".join(dict.fromkeys(ticket for _id, ticket, _sha in pedidos))
-        cuerpo = "\n".join(f"- {ticket} ({pid}) {entregado or sha}"
-                           for pid, ticket, entregado in pedidos)
-        resultado = _crear(project, branch, titulo, cuerpo), sha
-    if not es_linea:
-        # RETRY-PR-UNICA: anotar apenas se conoce la PR, antes de `register_pr`.
-        # No usar `pr`: `motor_registrar.aplica` lo lee como «ya registrado».
-        tienda.proyectar_recibo(root, nombre, None,
-                                pr_abierta=resultado[0], pr_abierta_rama=branch)
-    return resultado

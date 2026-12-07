@@ -58,7 +58,6 @@ FUERA_DE_LISTA = frozenset({
     "scripts/tests/unit/wakeup/test_asistente_dueno.py",
     "scripts/tests/unit/wakeup/test_roles_al_llamar.py",
     "scripts/tests/unit/wakeup/test_umbrales.py",
-    "scripts/tests/unit/worktree/test_motor_registrar.py",
     "scripts/tests/unit/worktree/test_ruteo_por_clase.py",
 })
 

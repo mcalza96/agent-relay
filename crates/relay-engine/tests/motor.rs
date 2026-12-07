@@ -92,6 +92,7 @@ impl Casa {
             relay_umbral,
             legacy: None,
             reconciliar: None,
+            motor: None,
         })
     }
 }

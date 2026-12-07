@@ -1,9 +1,9 @@
 """UN-AVISO-POR-ESTADO: un despertar por cambio de estado, no uno por emisor.
 
 Buzones reales en un `TemporaryDirectory`; el único doble es `proyectos.suelto`
-(para contar despertares) y el reloj que el motor ya usa (`motor.time.time`).
-Ni procesos ni sleep: los tres emisores son `ruteo.enviar` con la clave del
-índice de hechos, y el recordatorio es el camino real del motor.
+(para contar despertares). Ni procesos ni sleep: los tres emisores son
+`ruteo.enviar` con la clave del índice de hechos. El recordatorio del motor
+vive en Rust (`motor_reglas.rs::seguimiento_recuerda_al_pm_y_luego_escala_al_po`).
 """
 import json
 import tempfile
@@ -12,15 +12,13 @@ from pathlib import Path
 from unittest import mock
 
 import messaging.mailbox as inbox  # noqa: E402
-import worktree.engine as motor  # noqa: E402
 import core.projects as proyectos  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
 from worktree import state as nucleo  # noqa: E402
 
 PID = "T-1--PM-x--001"
-SHA, SHA_NUEVO = "a" * 40, "b" * 40
-TOPE = 100
+SHA = "a" * 40
 
 
 class UnAvisoPorEstadoTest(unittest.TestCase):
@@ -44,7 +42,6 @@ class UnAvisoPorEstadoTest(unittest.TestCase):
                       "project": str(self.proyecto)}
         self.addCleanup(mock.patch.stopall)
         mock.patch.object(nucleo, "_entry", lambda root, rid: dict(self.entry)).start()
-        mock.patch.object(motor, "despertar").start()
         self.suelto = mock.patch.object(proyectos, "suelto").start()
 
     def filas(self):
@@ -54,12 +51,6 @@ class UnAvisoPorEstadoTest(unittest.TestCase):
         ruta = Path(self.root, ruteo._INDICE)
         return [json.loads(l) for l in ruta.read_text(encoding="utf-8").splitlines()] \
             if ruta.exists() else []
-
-    def aviso_inicial(self, commit=SHA, motivo="conflicto"):
-        datos = {"id": PID, "commit": commit}
-        return motor._aviso_excepcion(
-            self.root, self.entry, datos, "integrar", motivo,
-            hecho="motor:integrar", objeto=PID, head=commit)
 
     # Criterio 1: tres emisores, un solo mensaje y un solo despertar.
     def test_01_tres_emisores_un_despertar_con_tres_hechos(self):
@@ -75,36 +66,6 @@ class UnAvisoPorEstadoTest(unittest.TestCase):
         for hecho in ("gate vio", "merge vio", "motor vio"):
             self.assertIn(hecho, self.filas()[0].text)
         self.assertEqual(len(self.hechos()), 1)
-
-    # Criterio 2a: el recordatorio del mismo pendiente no abre otro turno.
-    def test_02_recordatorio_estado_igual_no_despierta(self):
-        self.aviso_inicial()
-        self.assertEqual(self.suelto.call_count, 1)
-        datos = {"id": PID, "commit": SHA, "avisado_ts": 0,
-                 "excepcion": {"regla": "integrar", "motivo": "conflicto", "commit": SHA}}
-        ahora = TOPE + 1
-        with mock.patch.object(motor.time, "time", return_value=ahora):
-            motor._seguimiento(self.root, self.entry, dict(datos), ahora, TOPE)
-            motor._seguimiento(self.root, self.entry, dict(datos), ahora, TOPE)
-        self.assertEqual(self.suelto.call_count, 1)
-        self.assertEqual(len(self.filas()), 1)
-
-    # Criterio 2b: un head nuevo sí es estado nuevo y despierta.
-    def test_03_estado_nuevo_si_despierta(self):
-        self.aviso_inicial()
-        datos = {"id": PID, "commit": SHA, "avisado_ts": 0,
-                 "excepcion": {"regla": "integrar", "motivo": "conflicto", "commit": SHA}}
-        ahora = TOPE + 1
-        with mock.patch.object(motor.time, "time", return_value=ahora):
-            motor._seguimiento(self.root, self.entry, dict(datos), ahora, TOPE)
-        self.assertEqual(self.suelto.call_count, 1)
-        motor._excepcion(self.root, self.entry, dict(datos, commit=SHA_NUEVO),
-                         "integrar", "rojo nuevo")
-        self.assertEqual(self.suelto.call_count, 2)
-        vivos = [m for m in self.filas() if m.unread]
-        self.assertEqual(len(vivos), 1)
-        self.assertIn("rojo nuevo", vivos[0].text)
-        self.assertEqual([f["head"] for f in self.hechos()], [SHA_NUEVO])
 
     # Criterio 3: la ventana sale de la configuración de relojes, no del código.
     def test_04_ventana_viene_de_la_configuracion_de_relojes(self):

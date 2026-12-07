@@ -3,7 +3,7 @@
 Todo con dobles: recibos en un temporal, sin git, gate ni procesos reales.
 Candados: la decisión vive en `integrable.exigir` (una sola llamada en
 `integrate`), el campo lo escriben solo `retener`/`soltar` vía `transicionar`,
-y `soltar` despierta al consumidor del motor si el módulo existe.
+y `soltar` no despierta a nadie: el motor de Rust lo retoma en su pasada.
 """
 import contextlib
 import inspect
@@ -37,7 +37,6 @@ class MotorRetenerTest(unittest.TestCase):
         self.addCleanup(patch.stopall)
         patch.object(nucleo, "_entry", lambda root, rid: dict(self.entry)).start()
         patch.object(lineas, "_entry", lambda root, rid: dict(self.entry)).start()
-        self.despierta = patch("worktree.engine.despertar").start()
         self.suelto = patch("core.projects.suelto").start()
 
     def recibo(self, **campos):
@@ -76,7 +75,7 @@ class MotorRetenerTest(unittest.TestCase):
         self.recibo(retenido="esperando al dueño")
         integrable.soltar(self.root, PID)
         self.assertNotIn("retenido", self.leer())
-        self.suelto.assert_called_once_with("motor", self.root)
+        self.suelto.assert_not_called()
         with self.integrar_doble():
             integrado = lineas.integrate(self.root, PID, "")
         self.assertEqual(integrado["linea_integrada"], "b" * 40)
@@ -114,23 +113,13 @@ class MotorRetenerTest(unittest.TestCase):
         self.assertLess(codigo.index("solo una entrega pendiente"),
                         codigo.index("integrable.exigir("))
 
-    def test_soltar_sin_modulo_motor_no_despierta(self):
-        """Candado determinista: el motor ausente se dobla en la importación, no en `sys.modules`."""
+    def test_soltar_no_despierta_ningun_consumidor(self):
+        """RUST-65: el motor vive en el tick de Rust; `soltar` solo quita el motivo."""
         from worktree import integrable as integrable
         self.recibo(retenido="motivo")
-        self.suelto.reset_mock()
-        importar = __import__
-
-        def sin_motor(nombre, *args, **kwargs):
-            if nombre == "worktree.engine":
-                raise ImportError("motor ausente (doble del test)")
-            return importar(nombre, *args, **kwargs)
-
-        with patch("builtins.__import__", side_effect=sin_motor):
-            integrable.soltar(self.root, PID)
+        integrable.soltar(self.root, PID)
         self.assertNotIn("retenido", self.leer())
         self.suelto.assert_not_called()
-
 
 if __name__ == "__main__":
     unittest.main()

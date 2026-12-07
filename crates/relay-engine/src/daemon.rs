@@ -70,6 +70,8 @@ pub struct Tick<'a> {
     pub legacy: Option<crate::legacy_pass::LegacyPass<'a>>,
     /// Receipts already in main (RUST-65 B); `None` skips the step.
     pub reconciliar: Option<&'a mut dyn crate::reconciliar::Paso>,
+    /// Motor rules: integrate, register, resume (RUST-65 C); `None` skips.
+    pub motor: Option<&'a mut dyn crate::reconciliar::Paso>,
 }
 
 /// Mailbox root of a gestion (`<gestion>/inbox`).
@@ -153,7 +155,7 @@ fn latido_min(repo: &str, defecto: u64) -> u64 {
 }
 
 /// PO mailbox of the project, or the default PO.
-fn po_de(repo: &str) -> String {
+pub(crate) fn po_de(repo: &str) -> String {
     relay_config::leer(Path::new(repo))
         .map(|cfg| cfg.roles_vigentes())
         .ok()
@@ -200,7 +202,7 @@ fn arriendos_de(gestion: &str) -> Vec<Plazo> {
 }
 
 /// Whether a pid is alive (`kill(pid, 0)` semantics).
-fn vivo(pid: i32) -> bool {
+pub(crate) fn vivo(pid: i32) -> bool {
     use nix::sys::signal::kill;
     use nix::unistd::Pid;
     kill(Pid::from_raw(pid), None).is_ok()
@@ -226,6 +228,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         relay_umbral,
         legacy,
         mut reconciliar,
+        mut motor,
     } = cfg;
     let mut reporte = ReporteTick::default();
     let registro = leer_registro(&casa.join("proyectos.toml")).unwrap_or_default();
@@ -321,8 +324,12 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
                 }
             }
         }
-        // 3b. Receipts merged outside `mergear` close or discard (RUST-65 B).
-        if let Some(paso) = reconciliar.as_deref_mut() {
+        // 3b. Receipts merged outside `mergear` close or discard (RUST-65 B);
+        // 3c. then the motor rules advance the open ones (RUST-65 C).
+        for paso in [reconciliar.as_deref_mut(), motor.as_deref_mut()]
+            .into_iter()
+            .flatten()
+        {
             let (salidas, pendientes) = paso.pasar(&raiz, &entrada.repo, ahora, &cuando);
             if !salidas.is_empty() {
                 use std::io::Write;
@@ -334,15 +341,9 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
                     let _ = writeln!(log, "{}", salidas.join("\n"));
                 }
             }
+            let evento = paso.evento();
             for (buzon, ticket, texto) in pendientes {
-                avisos.avisar(
-                    &raiz,
-                    &buzon,
-                    &ticket,
-                    Some("motor-reconciliar"),
-                    &texto,
-                    &cuando,
-                );
+                avisos.avisar(&raiz, &buzon, &ticket, Some(evento), &texto, &cuando);
                 reporte.alarmas += 1;
             }
         }

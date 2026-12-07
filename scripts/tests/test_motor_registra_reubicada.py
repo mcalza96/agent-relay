@@ -1,8 +1,8 @@
-"""MOTOR-REGISTRA-REUBICADA: el motor re-registra la PR reubicada y hereda el --sin-rojo.
+"""MOTOR-REGISTRA-REUBICADA: la PR reubicada hereda el --sin-rojo y avisa una vez por head.
 
-Los dobles de `git` y `gh` son los de `test_motor_registrar` (vía `_MotorFixture`):
-sin subprocess ni git directo en los tests (T1). Criterios 1 a 4 del ticket; el
-5 lo cubre la suite completa del gate.
+Los dobles de `git` y `gh` son los de `registro_fixture`: sin subprocess ni git
+directo en los tests (T1). El criterio 1 (re-registro por el motor) vive en Rust:
+`relay-engine/tests/motor_reglas.rs::reubicada_con_head_nuevo_se_re_registra_y_reubicando_no`.
 """
 from __future__ import annotations
 
@@ -17,58 +17,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import board.pr_close as cierre_pr  # noqa: E402
 import worktree.deploy as despliegue  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
-import worktree.engine as motor  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 import board.status as status  # noqa: E402
-from worktree import approvals as aprobaciones; from gate import merge_row as fila_merge; from worktree import engine_register as motor_registrar; from worktree import register as registro; from gate import red as rojo  # noqa: E402
+from worktree import approvals as aprobaciones; from gate import merge_row as fila_merge; from worktree import register as registro; from gate import red as rojo  # noqa: E402
 from worktree import state as nucleo  # noqa: E402
-from unit.cli.test_motor_pr_por_pedido import _MotorFixture  # noqa: E402
-from unit.worktree.test_motor_registrar import PID  # noqa: E402
+from registro_fixture import PID, RegistroFixture  # noqa: E402
 
 X = "f" * 40          # head viejo, registrado en el recibo
 Y = "d" * 40          # head local tras la reubicación (HEAD del doble de git)
 MAIN = "c" * 40
 MOTIVO = "OK del dueño M-5098: movimiento puro ESTRUCTURA"
-
-
-class ReRegistroTest(_MotorFixture, unittest.TestCase):
-    """Criterio 1: la PR registrada y reubicada vuelve a registrarse sola."""
-
-    def _reubicada(self, *, commit=Y, desde=X, head=Y):
-        self.entry.pop("linea", None)
-        self.entry["branch"] = f"dev/{PID}"
-        self.linea["branch"] = f"dev/{PID}"
-        self._recibo(pr=17, pr_head=X, commit=commit, linea=None,
-                     reubicada=[{"desde": desde}])
-        self.github = [self._pr_abierta(numero=17, sha=head)]
-
-    def test_registra_de_nuevo_la_pr_reubicada(self):
-        self._reubicada()
-        with self._parches():
-            self.assertTrue(motor.avanzar(self.root))
-        self.assertEqual(self.registros, [(PID, 17, "d" * 40, False)])
-        self.assertEqual(self.pushes, [("push", "origin", f"dev/{PID}")])
-        self.assertFalse(any("force" in args or "--force" in args
-                             for args in self.pushes), self.pushes)
-
-    def test_commit_igual_al_head_no_aplica(self):
-        self._reubicada(commit=X, desde="b" * 40, head=X)
-        self.assertFalse(motor_registrar.aplica(self.root, self.entry, self._leer()))
-
-    def test_sin_reubicada_con_espera_no_aplica(self):
-        # REGISTRA-PR-QUIETA: sin reubicada ya no basta para descartar; la espera
-        # vigente sí frena al motor (criterio 2 del ticket).
-        self.entry.pop("linea", None)
-        self._recibo(pr=17, pr_head=X, commit=Y, linea=None,
-                     espera={"regla": "registrar", "motivo": "en curso", "commit": Y})
-        self.assertFalse(motor_registrar.aplica(self.root, self.entry, self._leer()))
-
-    def test_reubicando_no_aplica(self):
-        self._reubicada()
-        datos = self._leer()
-        datos["reubicando"] = True
-        inbox.write_request(str(nucleo.receipt(self.root, PID)), datos)
-        self.assertFalse(motor_registrar.aplica(self.root, self.entry, datos))
 
 
 class HerenciaTest(unittest.TestCase):
@@ -113,7 +71,7 @@ class HerenciaTest(unittest.TestCase):
             self.assertIsNone(rojo.sin_rojo_vigente("proyecto", datos, MAIN, Y))
 
 
-class RegistroHeredaTest(_MotorFixture, unittest.TestCase):
+class RegistroHeredaTest(RegistroFixture, unittest.TestCase):
     """Criterio 3: `register_pr` entrega el motivo a `_rojo_sin_fix`."""
 
     def _pasar_sin_rojo(self, *, sin_rojo=None):
@@ -162,7 +120,7 @@ class RegistroHeredaTest(_MotorFixture, unittest.TestCase):
         self.assertEqual(self._pasar_sin_rojo(sin_rojo=explicito), explicito)
 
 
-class AvisoFirmaTest(_MotorFixture, unittest.TestCase):
+class AvisoFirmaTest(RegistroFixture, unittest.TestCase):
     """Criterio 4 (candado): un `[encargo]` nuevo por head, sin duplicar el viejo."""
 
     def _completar(self, head, *, excepcion):

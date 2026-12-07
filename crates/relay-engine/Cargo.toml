@@ -15,6 +15,7 @@ relay-avisos = { path = "../relay-avisos" }
 relay-config = { path = "../relay-config" }
 relay-core = { path = "../relay-core" }
 relay-git = { path = "../relay-git" }
+relay-request = { path = "../relay-request" }
 relay-log = { path = "../relay-log" }
 relay-notify = { path = "../relay-notify" }
 nix.workspace = true
