@@ -16,6 +16,8 @@ mod avisos;
 mod config;
 #[path = "cmd/deploy.rs"]
 mod deploy;
+#[path = "cmd/dev_worktree.rs"]
+mod dev_worktree;
 mod enrutador;
 #[path = "cmd/gate.rs"]
 mod gate;
@@ -456,6 +458,14 @@ fn main() {
         "despliegue" => std::process::exit(deploy::cli(&remaining(&matches, subcommand))),
         "turn-end" => std::process::exit(turn_end::run(&remaining(&matches, subcommand))),
         "mandate" => std::process::exit(mandate::run(&remaining(&matches, subcommand))),
+        // RUST-66 paso 2 (A2): `dev_worktree linea podar-remotas|sincronizar`
+        // are native; every other action routes to Python.
+        "dev_worktree" => {
+            let args = remaining(&matches, subcommand);
+            if dev_worktree::is_native(&args) {
+                std::process::exit(dev_worktree::run(&args));
+            }
+        }
         "inbox" => {
             let args = remaining(&matches, subcommand);
             if inbox::is_native(&args) {

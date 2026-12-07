@@ -258,11 +258,6 @@ def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchron
     return dict(hecho, **{"sin-sincronizar": aviso}) if aviso else hecho
 
 
-def prune_closed_remote_branches(root: str, linea: str | None = None) -> dict:
-    """Borra ramas remotas integradas de las líneas. RUST-66 3: relay-request::lineas_remotas."""
-    return _linea_rust("line.podar_remotas", root=str(root), linea=linea)
-
-
 def discard_line(root: str, name: str, reason: str) -> dict:
     """Retira la línea sin merge: cierra su PR, borra worktree y ramas, libera su nombre.
 

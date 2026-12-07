@@ -116,7 +116,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--head", default=None, help="head exacto firmado (merge automático desde aprobar)")
     parser.add_argument("--merge-auto", action="store_true", help="merge automático tras firma completa")
     parser = sub.add_parser("linea", help="rama de integración del PM: un PR por lote")
-    parser.add_argument("op", choices=("abrir", "sincronizar", "descartar", "podar-remotas"))
+    parser.add_argument("op", choices=("abrir", "descartar"))
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
     parser.add_argument("--completo", action="store_true",
                         help="imprime el objeto entero, como antes del resumen corto")
@@ -171,16 +171,11 @@ def main(argv: list[str] | None = None) -> int:
                 proyectar_recibo(args.root, args.pedido, None, candados_ok=args.candados_ok)
             result = _lineas.integrate(args.root, args.pedido, "")
         elif args.action == "linea":
-            if args.op == "podar-remotas":
-                result = _lineas.prune_closed_remote_branches(args.root, args.linea)
-            elif args.op == "abrir":
+            # RUST-66 A2: podar-remotas y sincronizar los sirve el binario (cmd/dev_worktree.rs).
+            if args.op == "abrir":
                 if not args.linea or not args.pm or not args.repo:
                     raise ValueError("linea abrir requiere --pm y --repo")
                 result = _lineas.open_line(args.root, args.linea, args.pm, args.repo)
-            elif args.op == "sincronizar":
-                if not args.linea:
-                    raise ValueError("linea sincronizar requiere --linea")
-                result = _lineas.sync_line(args.root, args.linea)
             else:
                 if not args.linea:
                     raise ValueError("linea descartar requiere --linea")

@@ -82,48 +82,6 @@ class RamaLineaRemota(unittest.TestCase):
         return subprocess.run(["git", "--git-dir", str(self.bare), "show-ref", "--verify",
                                f"refs/heads/pm/{name}"], capture_output=True).returncode == 0
 
-    def test_prune_declosed_only_and_idempotent(self):
-        self.remote_branch("closed")
-        self.remote_branch("open", outside=True)
-        self.remote_branch("discarded", outside=True)
-        self.line("closed")
-        self.line("open")
-        self.line("discarded")
-        result = lineas.prune_closed_remote_branches(str(self.root))
-        self.assertEqual(result, {"borradas": ["closed"],
-                                  "conservadas": ["discarded", "open"]})
-        self.assertFalse(self.exists_remote("closed"))
-        self.assertTrue(self.exists_remote("open"))
-        self.assertTrue(self.exists_remote("discarded"))
-        self.assertEqual(lineas.prune_closed_remote_branches(str(self.root)),
-                         {"borradas": ["closed"], "conservadas": ["discarded", "open"]})
-
-    def test_prune_con_linea_no_toca_otras_lineas_closed(self):
-        # M-4310: `linea podar-remotas --linea mantenimiento` borró 11 ramas de otras líneas.
-        self.remote_branch("propia")
-        self.remote_branch("ajena")
-        self.line("propia")
-        self.line("ajena")
-        result = lineas.prune_closed_remote_branches(str(self.root), "propia")
-        self.assertEqual(result, {"borradas": ["propia"], "conservadas": []})
-        self.assertTrue(self.exists_remote("ajena"))
-
-    def test_cli_pasa_la_linea(self):
-        import cli.dev_worktree as dev_worktree
-        from unittest import mock
-        with mock.patch.object(lineas, "prune_closed_remote_branches", return_value={}) as podar:
-            dev_worktree.main(["linea", "podar-remotas", str(self.root), "--linea", "propia"])
-        podar.assert_called_once_with(str(self.root), "propia")
-
-    def test_prune_preserves_remote_tip_outside_main_and_annotates_line(self):
-        self.remote_branch("outside", outside=True)
-        self.line("outside")
-        result = lineas.prune_closed_remote_branches(str(self.root))
-        self.assertEqual(result["conservadas"], ["outside"])
-        self.assertTrue(self.exists_remote("outside"))
-        saved = json.loads((self.root / ".lineas" / "outside.json").read_text())
-        self.assertIn("rama-remota", saved)
-
     def test_close_line_without_local_branch_deletes_integrated_remote(self):
         self.remote_branch("gone")
         self.git_fixture("branch", "-D", "pm/gone")
