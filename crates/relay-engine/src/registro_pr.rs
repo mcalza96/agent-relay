@@ -1,0 +1,292 @@
+//! Phase 1 of `registrar-pr` (RUST-66 B): ports `register.register_pr`.
+//! Observes the PR, rejects what cannot be registered (other request,
+//! parts, freeze, net Python, harness matrix, tree checks, conflict, red
+//! without fix) and hands the photo to phase 2 (`registro_completar`).
+//! No suite runs here: `mergear` runs it over the merged tree.
+
+use crate::checks_registro::{self, Contexto};
+use crate::lanzamiento::{entrada, gestion_de};
+use crate::motor_real::{exigir_unica_cabeza, Objetivo};
+use crate::registro_completar::{ajenos, completar, Completar};
+use crate::registro_git::{ancestro, exigir_neto_python, previa_fusion, traer_revision};
+use crate::registro_preview::{commit, observar};
+use crate::registro_rojo::{rojo_sin_fix, sin_rojo_vigente, Rojo};
+use relay_avisos::envio::Entorno;
+use relay_core::GitHub;
+use relay_git::arbol::Git;
+use relay_request::recibo_escritor::{self, Cambio};
+use serde_json::{json, Map, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+/// `register.MOTIVO_SHA_REVISADO`.
+pub const MOTIVO_SHA_REVISADO: &str = "el SHA revisado no corresponde al head real del PR";
+
+/// What `registrar-pr` receives.
+pub struct Registro<'a> {
+    pub root: &'a Path,
+    pub request_id: &'a str,
+    pub pr: u64,
+    pub sha: &'a str,
+    pub via_linea: bool,
+    pub sin_rojo: Option<&'a str>,
+    pub candados_ok: Option<&'a str>,
+    pub estado_ok: Option<&'a str>,
+    /// `(mailbox, harness, session)` of the registering process, if known.
+    pub firma: Option<(&'a str, &'a str, &'a str)>,
+    /// The agent-relay checkout (the tool), for the red-without-fix run.
+    pub tool: &'a Path,
+    pub cupo: Value,
+    pub git: &'a dyn Git,
+    pub forja: &'a mut dyn GitHub,
+    pub relay: &'a Path,
+    pub entorno: &'a dyn Entorno,
+}
+
+fn campo<'a>(v: &'a Value, k: &str) -> &'a str {
+    v.get(k).and_then(Value::as_str).unwrap_or("")
+}
+
+fn no_vacio(s: Option<&str>) -> Option<&str> {
+    s.map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn leer_recibo(root: &Path, id: &str) -> Result<Value, String> {
+    let pid = relay_core::ids::PedidoId::nuevo(id).map_err(|e| format!("id inválido ({e})"))?;
+    let ruta = recibo_escritor::ruta_recibo(root, &pid);
+    std::fs::read_to_string(&ruta)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .ok_or_else(|| format!("sin recibo legible en {}", ruta.display()))
+}
+
+fn escribir(root: &Path, id: &str, datos: Map<String, Value>) -> Result<Value, String> {
+    let cambio = Cambio {
+        datos,
+        ..Cambio::default()
+    };
+    recibo_escritor::actualizar(root, id, &cambio, "registrar-pr")
+}
+
+fn firma_json(f: (&str, &str, &str)) -> Value {
+    json!({"buzon": f.0, "harness": f.1, "sesion": f.2})
+}
+
+/// PR-UNICA-POR-CABEZA for a request PR (`open_pr.exigir_unica`).
+fn unica(r: &mut Registro<'_>, entry: &Value) -> Result<(), String> {
+    let project = campo(entry, "project");
+    let (_, pulls) = relay_git::abiertas(&*r.forja, project).map_err(|e| e.to_string())?;
+    let recibos: Vec<(String, Value)> = relay_request::recibos::recibos_con_ruta(r.root)
+        .into_iter()
+        .map(|(id, _, d)| (id, d))
+        .collect();
+    let entradas: BTreeMap<String, Value> = crate::proyeccion::recibos::leer_registro(r.root)
+        .into_iter()
+        .map(|e| (campo(&e, "id").to_string(), e))
+        .collect();
+    let ticket = Some(campo(entry, "ticket"))
+        .filter(|t| !t.is_empty())
+        .unwrap_or(r.request_id);
+    let pedidos = [(
+        r.request_id.to_string(),
+        ticket.to_string(),
+        r.sha.to_string(),
+    )];
+    let o = Objetivo {
+        proyecto: project,
+        rama: campo(entry, "branch"),
+        nombre: r.request_id,
+        sha: r.sha,
+        pedidos: &pedidos,
+        es_linea: false,
+    };
+    exigir_unica_cabeza(&mut *r.forja, &o, &pulls, &recibos, &entradas, Some(r.pr)).map_err(|f| {
+        match f {
+            crate::avanzar::Falla::Error(m) | crate::avanzar::Falla::Espera { motivo: m, .. } => m,
+        }
+    })
+}
+
+/// Phase 1; answers the receipt as phase 2 wrote it.
+pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
+    let (root, id, pr) = (r.root, r.request_id, r.pr);
+    let entry = entrada(root, id, r.git)?;
+    let linea = Some(campo(&entry, "linea")).filter(|l| !l.is_empty());
+    if let (Some(l), false) = (linea, r.via_linea) {
+        return Err(format!(
+            "el pedido {id} está en la línea {l}: no se registra PR por pedido; el PM integra y \
+             abre un solo PR por línea: relay registrar-pr {} --linea {l} --pr {pr} --sha {}",
+            root.display(),
+            r.sha
+        ));
+    }
+    if let (Some(l), true) = (linea, r.via_linea) {
+        crate::registro_linea::exigir_solo_codigo(root, l, r.git)?;
+    }
+    let mut data = leer_recibo(root, id)?;
+    if let Some(otro) = ajenos(root, id, pr, &entry, r.git)?.first() {
+        return Err(format!(
+            "PR #{pr} ya lo registra el pedido {otro}; descarta uno de los dos o junta los pedidos en una línea"
+        ));
+    }
+    if linea.is_none() {
+        unica(r, &entry)?;
+    }
+    let project = Path::new(campo(&entry, "project"));
+    let mut observado = observar(&entry, &data, pr, r.git, &*r.forja)?;
+    let head = campo(&Value::Object(observado.clone()), "pr_head").to_string();
+    if commit(r.git, project, r.sha)? != head {
+        return Err(MOTIVO_SHA_REVISADO.to_string());
+    }
+    let ticket = campo(&entry, "ticket");
+    let gestion_entry = Path::new(campo(&entry, "gestion"));
+    if !ticket.is_empty() {
+        let titulo = campo(&Value::Object(observado.clone()), "pr_title").to_string();
+        if let Some(cal) = relay_rules::trailer::declara_parte(&titulo, ticket) {
+            if crate::proyeccion::tickets::partes_de(gestion_entry, ticket).len() < 2 {
+                return Err(format!(
+                    "registrar-pr no registra el PR #{pr}: el título declara una parte («{cal}») y \
+                     el ticket {ticket} no tiene ## Partes; agrega ## Partes al ticket con una \
+                     viñeta por parte (references/file-mode.md) o quita el calificativo del \
+                     título; no se corre el gate"
+                ));
+            }
+        }
+    }
+    observado.remove("pr_title");
+    r.git
+        .correr(project, &["fetch", "origin", "main"])
+        .map_err(|e| e.to_string())?;
+    traer_revision(r.git, project, pr, &head)?;
+    let main = r
+        .git
+        .correr(project, &["rev-parse", "origin/main"])
+        .map_err(|e| e.to_string())?
+        .trim()
+        .to_string();
+    let cambia_matriz = crate::capacidades_harness::cambia_matriz(r.git, project, &main, &head)?;
+    let via = match linea {
+        Some(l) => format!("--linea {l}"),
+        None => format!("--pedido {id}"),
+    };
+    let rango = format!("{main}...{head}");
+    let diff = r
+        .git
+        .correr(project, &["diff", "--name-only", "--no-renames", &rango])
+        .map_err(|e| e.to_string())?;
+    let archivos: BTreeSet<String> = diff
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(str::to_string)
+        .collect();
+    if !ticket.is_empty() && !gestion_entry.as_os_str().is_empty() {
+        let reglas = crate::contexto::congelamientos(gestion_entry);
+        if let Some(motivo) = crate::contexto::congelado(&reglas, &archivos, ticket) {
+            return Err(format!(
+                "registrar-pr no registra el PR #{pr}: {motivo}; espera a que caduque el \
+                 congelamiento o pide al PO que lo libere; no se corre el gate"
+            ));
+        }
+    }
+    exigir_neto_python(r.git, &entry, project, &main, &head)?;
+    observado.insert("archivos_diff".into(), json!(archivos));
+    if cambia_matriz {
+        crate::capacidades_harness::exigir_capacidades_harness(r.git, project, &main, &head)?;
+    }
+    if let Some(motivo) = no_vacio(r.candados_ok) {
+        let sello = crate::firma_ops::op_candados_stamp(&json!({
+            "motivo": motivo, "sha": head, "pr_head": data.get("pr_head"),
+            "firma": r.firma.map(firma_json),
+        }))?;
+        if let Some(e) = sello.get("error").and_then(Value::as_str) {
+            return Err(e.to_string());
+        }
+        if let Some(c) = sello.get("cambios").and_then(Value::as_object) {
+            data = escribir(root, id, c.clone())?;
+        }
+    }
+    if let Some(motivo) = no_vacio(r.estado_ok) {
+        let mut c = Map::new();
+        c.insert("estado_ok".into(), json!(motivo));
+        if let Some(f) = r.firma {
+            c.insert("estado_ok_firma".into(), firma_json(f));
+        }
+        data = escribir(root, id, c)?;
+    }
+    let contexto = Contexto {
+        base: &main,
+        head: &head,
+        inbox: root,
+        candados_ok: r.candados_ok,
+        estado_ok: r.estado_ok,
+    };
+    checks_registro::exigir(project, r.git, &contexto)
+        .map_err(|e| format!("registrar-pr no registra el PR #{pr}: {e}"))?;
+    if !ancestro(r.git, project, &main, &head)? {
+        let (limpia, conflicto) = previa_fusion(r.git, project, &main, &head)?;
+        if !limpia {
+            let lista = if conflicto.is_empty() {
+                "sin archivos listados".to_string()
+            } else {
+                conflicto.join(", ")
+            };
+            return Err(format!(
+                "registrar-pr no registra el PR #{pr}: atrasa origin/main con conflicto en \
+                 ({lista}). Resuélvelo en la línea y repite con `relay registrar-pr {} {via} \
+                 --pr {pr} --sha <nuevo-head>`; no se corre el gate",
+                root.display()
+            ));
+        }
+    }
+    let sin_rojo = no_vacio(r.sin_rojo)
+        .map(str::to_string)
+        .or_else(|| sin_rojo_vigente(r.git, project, &data, &main, &head));
+    let previo_mismo_head = data
+        .get("rojo")
+        .and_then(|v| v.get("head"))
+        .and_then(Value::as_str)
+        == Some(head.as_str());
+    let sin_rojo_dato = data
+        .get("sin_rojo")
+        .is_some_and(|v| !v.is_null() && v != &json!(""));
+    let excepcion = if previo_mismo_head && !sin_rojo_dato && no_vacio(r.sin_rojo).is_none() {
+        None
+    } else {
+        let gestion = gestion_de(project);
+        let rojo = Rojo {
+            project,
+            gestion: &gestion,
+            tool: r.tool,
+            base: &main,
+            head: &head,
+            ticket: Some(ticket).filter(|t| !t.is_empty()),
+            pr,
+            sin_rojo: sin_rojo.as_deref(),
+        };
+        rojo_sin_fix(&rojo, r.git).map_err(|e| {
+            format!(
+                "registrar-pr no registra el PR #{pr}: {e} Repite con `relay registrar-pr {} {via} \
+                 --pr {pr} --sha <nuevo-head>`",
+                root.display()
+            )
+        })?
+    };
+    let repo = project.to_string_lossy();
+    let reciente = relay_git::identidad(&*r.forja, &repo, pr, false).map_err(|e| e.to_string())?;
+    completar(&Completar {
+        root,
+        request_id: id,
+        pr,
+        observado: &observado,
+        data: &data,
+        reciente_head: reciente.head.as_str(),
+        base: Some(&main),
+        cupo: r.cupo.clone(),
+        cambia_matriz,
+        excepcion: excepcion.as_deref(),
+        git: r.git,
+        forja: &*r.forja,
+        relay: r.relay,
+        entorno: r.entorno,
+    })
+}

@@ -226,7 +226,10 @@ pub fn identidad(
 }
 
 /// Open PRs against `main` (port of `pulls`).
-pub fn abiertas(gh: &impl GitHub, repo: &str) -> Result<(String, Vec<PullResumida>), Error> {
+pub fn abiertas(
+    gh: &(impl GitHub + ?Sized),
+    repo: &str,
+) -> Result<(String, Vec<PullResumida>), Error> {
     let origen = gh.repo_visto(repo).map_err(|detalle| Error::Forja {
         args: "config --get remote.origin.url".to_string(),
         detalle,

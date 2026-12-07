@@ -174,6 +174,70 @@ pub struct Objetivo<'a> {
     pub es_linea: bool,
 }
 
+/// PR-UNICA-POR-CABEZA (port of `open_pr.exigir_unica`): the other open PRs
+/// of the same ticket and head are closed; a failed close stops here.
+pub fn exigir_unica_cabeza(
+    gh: &mut (impl GitHub + ?Sized),
+    o: &Objetivo,
+    pulls: &[relay_git::PullResumida],
+    recibos: &[(String, Value)],
+    entradas: &BTreeMap<String, Value>,
+    propia: Option<u64>,
+) -> Result<(), Falla> {
+    let lite: Vec<_> = recibos.iter().map(|(pid, d)| recibo_lite(pid, d)).collect();
+    let lanz: Vec<_> = entradas
+        .iter()
+        .map(|(id, e)| relay_request::register_pr::Lanzamiento {
+            id: id.clone(),
+            ticket: texto(e, "ticket").map(str::to_string),
+            rama: texto(e, "branch").map(str::to_string),
+        })
+        .collect();
+    let por_id = tickets_por_id(entradas);
+    let ticket = o
+        .pedidos
+        .first()
+        .map_or(o.nombre, |p| p.1.as_str())
+        .to_string();
+    let lista: Vec<_> = pulls
+        .iter()
+        .map(|p| relay_request::register_pr::PullLista {
+            numero: p.numero,
+            rama: p.rama.clone(),
+            cabeza: p.head.to_string(),
+        })
+        .collect();
+    let ajenas = relay_request::register_pr::otras_ajenas(
+        &lanz,
+        &lite,
+        &por_id,
+        o.nombre,
+        &ticket,
+        Some(o.rama),
+        o.sha,
+        &lista,
+        &[],
+    );
+    let cierres = relay_request::register_pr::exigir_unica(&ajenas, &ticket, o.sha, propia)
+        .map_err(Falla::Error)?;
+    for relay_request::register_pr::DecisionAjenas::Cerrar { pr, pedido } in cierres {
+        gh.cerrar_pr(
+            o.proyecto,
+            pr,
+            &format!(
+                "reemplazada por el pedido {} (PR-UNICA-POR-CABEZA)",
+                o.nombre
+            ),
+        )
+        .map_err(|e| {
+            Falla::Error(format!(
+                "no se pudo cerrar la PR #{pr} del pedido {pedido}: {e}; no se abre otra PR"
+            ))
+        })?;
+    }
+    Ok(())
+}
+
 /// The forge half of `asegurar` (port of `open_pr.asegurar` after the push): reuse the
 /// registered or same-branch PR, apply PR-UNICA-POR-CABEZA (close the replaced ones;
 /// a failed close opens nothing), else create the PR. One pull listing at most.
@@ -197,62 +261,14 @@ pub fn abrir_o_reusar(
         }
     };
     if !o.es_linea {
-        let lite: Vec<_> = recibos.iter().map(|(pid, d)| recibo_lite(pid, d)).collect();
-        let lanz: Vec<_> = entradas
-            .iter()
-            .map(|(id, e)| relay_request::register_pr::Lanzamiento {
-                id: id.clone(),
-                ticket: texto(e, "ticket").map(str::to_string),
-                rama: texto(e, "branch").map(str::to_string),
-            })
-            .collect();
-        let por_id = tickets_por_id(entradas);
-        let ticket = o
-            .pedidos
-            .first()
-            .map_or(o.nombre, |p| p.1.as_str())
-            .to_string();
-        let lista: Vec<_> = pulls
-            .iter()
-            .map(|p| relay_request::register_pr::PullLista {
-                numero: p.numero,
-                rama: p.rama.clone(),
-                cabeza: p.head.to_string(),
-            })
-            .collect();
-        let ajenas = relay_request::register_pr::otras_ajenas(
-            &lanz,
-            &lite,
-            &por_id,
-            o.nombre,
-            &ticket,
-            Some(o.rama),
-            o.sha,
-            &lista,
-            &[],
-        );
-        let cierres = relay_request::register_pr::exigir_unica(
-            &ajenas,
-            &ticket,
-            o.sha,
+        exigir_unica_cabeza(
+            gh,
+            o,
+            &pulls,
+            recibos,
+            entradas,
             existente.as_ref().map(|p| p.0),
-        )
-        .map_err(Falla::Error)?;
-        for relay_request::register_pr::DecisionAjenas::Cerrar { pr, pedido } in cierres {
-            gh.cerrar_pr(
-                o.proyecto,
-                pr,
-                &format!(
-                    "reemplazada por el pedido {} (PR-UNICA-POR-CABEZA)",
-                    o.nombre
-                ),
-            )
-            .map_err(|e| {
-                Falla::Error(format!(
-                    "no se pudo cerrar la PR #{pr} del pedido {pedido}: {e}; no se abre otra PR"
-                ))
-            })?;
-        }
+        )?;
     }
     let (pr, sha) = match existente {
         Some(par) => par,
