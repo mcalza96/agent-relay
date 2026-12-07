@@ -123,7 +123,6 @@ T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_registrar_pr_rech
 T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_registrar_pr_reemplaza_pr_viejo_cerrado_sin_mergear  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_reubicar_con_linea_rechaza_y_deriva_a_integrar  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_reubicar_exige_dev_terminado  # TESTS-TRINQUETE
-T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_runtime_desconocido_o_timestamps_iguales_no_autorizan_retiro  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_sesion_borrada_por_el_reap_no_bloquea_el_cierre  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_sin_entrega_o_integracion_no_se_retira  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_sin_registro_de_preview_cierra_si_esta_en_main  # TESTS-TRINQUETE

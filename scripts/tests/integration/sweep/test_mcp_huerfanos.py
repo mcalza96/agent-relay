@@ -212,10 +212,10 @@ class RetiroLimpiaTest(unittest.TestCase):
         self.assertIsNotNone(p.poll(), "el retiro mata el proceso con cwd dentro")
 
     def test_cerrar_y_descartar_pasan_por_el_retiro(self):
-        for nombre in ("close", "descartar"):
-            fuente = inspect.getsource(getattr(dw_cierre, nombre))
-            self.assertIn("_retirar_worktree", fuente,
-                          f"{nombre} debe retirar por el chokepoint común")
+        self.assertIn("_retirar_worktree", inspect.getsource(dw_cierre.descartar))
+        cerrar = os.path.join(HERE, "..", "..", "crates/relay-cli/src/cmd/dev_worktree_cerrar.rs")
+        with open(cerrar, encoding="utf-8") as f:  # RUST-66-CERRAR: the close is native
+            self.assertIn("retirar_worktree(&git, &project, &directory", f.read())
 
 
 class CandadosNucleoTest(unittest.TestCase):

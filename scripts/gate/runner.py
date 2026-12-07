@@ -268,7 +268,7 @@ def _binario_gate(sub: str, argv: list) -> tuple:
             sys.stdout.write(corrida.stdout)
             raise ValueError(corrida.stderr.strip().removeprefix(f"relay gate {sub}: "))
         with open(out, encoding="utf-8") as f:
-            return corrida.returncode, corrida.stdout, json.load(f)
+            return corrida.returncode, corrida.stdout + corrida.stderr, json.load(f)
 
 
 def _opcionales(pares) -> list:
