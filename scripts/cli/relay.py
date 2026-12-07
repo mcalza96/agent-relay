@@ -20,7 +20,7 @@ MIN_PYTHON = (3, 10)
 # su propio argparse, así que sus opciones llegan sin que este archivo las nombre.
 PROPIOS = ("init", "ancla", "generar", "registrar", "quien",
            "verificar", "registro", "gate", "fusionar-registro",
-           "metricas", "hotspots", "config")  # TOPES-POR-COHESION: informe a demanda
+           "hotspots", "config")  # TOPES-POR-COHESION: informe a demanda
 
 # `.agent-relay/` se GENERA desde lo versionado: config vigente (contrato.leer)
 # y roles. Tres archivos versionados, sin datos privados y con hash reproducible.
@@ -581,12 +581,6 @@ def cmd_gate(args) -> int:
     return evidencia.main(["--desde", args.desde] if args.desde else [], args.proyecto or os.getcwd())
 
 
-def cmd_metricas(args) -> int:
-    """METRICAS-SINCERAS: registra el subcomando; la lógica vive en observe/."""
-    from observe import metricas
-    return metricas.main(args.resto)
-
-
 def cmd_hotspots(args) -> int:
     """TOPES-POR-COHESION: tamaño x churn x componentes, a demanda y sin reloj propio."""
     import gate.boundary as frontera
@@ -776,11 +770,6 @@ def build_parser(mods=None):
                    help="directorio de la sesión (por defecto, el actual)")
     p.add_argument("--sesion", default=None, help="id de sesión (registro .pm-sessions.json)")
     p.set_defaults(func=cmd_quien)
-    p = sub.add_parser("metricas", help="métricas sinceras de una gestión (solo lectura)",
-                       add_help=False)
-    p.add_argument("resto", nargs=argparse.REMAINDER,
-                   help="argumentos tal cual para observe/metricas.py")
-    p.set_defaults(func=cmd_metricas)
     p = sub.add_parser("hotspots", help="hotspots tamaño × churn × componentes (solo lectura)")
     p.add_argument("--dias", type=int, default=14, help="ventana de churn (por defecto, 14)")
     p.add_argument("proyecto", nargs="?", default=None,
