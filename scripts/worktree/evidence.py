@@ -28,11 +28,6 @@ def rojo_real(fila: dict) -> bool:
     return bool(rust_puente.llamar("gate_cola", {"op": "evidencia.real_red", "fila": fila})["roja"])
 
 
-def tiene_evidencia(filas: list, arbol: str) -> bool:
-    return bool(rust_puente.llamar("gate_cola", {"op": "evidencia.has_evidence", "filas": filas,
-                                                 "verdes": _verdes(filas), "arbol": arbol})["tiene"])
-
-
 def verde_vigente(filas: list, arbol: str, nivel: str = "seleccion") -> dict | None:
     """La fila verde vigente del árbol (el último veredicto real es verde) o None;
     un verde de selección no vale para `completa`."""

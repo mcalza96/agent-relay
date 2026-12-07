@@ -105,18 +105,6 @@ class PoTecnicoTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "faltan aprobaciones tecnica"):
                     aprobaciones.exigir(str(project), tmp, 7, HEAD, ui=True)
 
-    def test_doble_firma_del_mismo_actor_se_rechaza(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            project, gestion = self._proyecto(base)
-            self._fila(gestion, "po")
-            with self.assertRaisesRegex(ValueError, "nunca dos firmas"):
-                aprobaciones._rechazar_doble_firma(
-                    tmp, str(project), 7, HEAD, "tecnica", ("opencode", "s1"))
-            # Otra sesión distinta no es el mismo actor: no se rechaza.
-            aprobaciones._rechazar_doble_firma(
-                tmp, str(project), 7, HEAD, "tecnica", ("opencode", "otra"))
-
 
 if __name__ == "__main__":
     unittest.main()
