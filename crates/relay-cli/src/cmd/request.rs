@@ -493,6 +493,7 @@ pub fn close(args: &[String]) -> i32 {
 /// - `line.en_main {project, branch, base}` → `{"en_main": null|""|sha}`
 /// - `line.abiertas {root}` → `{"lineas": [record, ...]}`
 /// - `line.destino {root, nombre}` → `{"linea": record|null}`
+/// - `line.pr_congela` / `line.pr_abierta {root, nombre}` → `{"pr": n|null}`
 pub fn line(args: &[String]) -> i32 {
     let Some(crudo) = args
         .iter()
@@ -522,6 +523,12 @@ pub fn line(args: &[String]) -> i32 {
         })),
         "line.abiertas" => responder_json(serde_json::json!({
             "lineas": relay_request::lineas::abiertas(std::path::Path::new(texto("root")), &git)
+        })),
+        "line.pr_congela" => responder_json(serde_json::json!({
+            "pr": relay_request::lineas::pr_de_linea(std::path::Path::new(texto("root")), texto("nombre"))
+        })),
+        "line.pr_abierta" => responder_json(serde_json::json!({
+            "pr": relay_request::lineas::pr_abierta_de_linea(std::path::Path::new(texto("root")), texto("nombre"))
         })),
         "line.destino" => responder_json(serde_json::json!({
             "linea": relay_request::lineas::destino(std::path::Path::new(texto("root")), texto("nombre"))

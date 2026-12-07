@@ -41,10 +41,9 @@ def _borrar_rama_remota(project: str, rama: str) -> str | None:
 
 
 def _pr_de_linea(root: str, name: str) -> int | None:
-    """PR que congela la línea: la de algún pedido pendiente de ella (T-CONGELA)."""
-    prs = sorted(d["pr"] for d in line_requests(root, name)
-                 if isinstance(d.get("pr"), int) and not isinstance(d.get("pr"), bool))
-    return prs[0] if prs else None
+    """PR que congela la línea: la menor de sus pedidos no finales (T-CONGELA). RUST-66 3a/2: relay-request::lineas."""
+    from core import rust_puente
+    return rust_puente.llamar("request line", {"op": "line.pr_congela", "root": str(root), "nombre": name})["pr"]
 
 
 def _registro_activo(root: str, nombre: str) -> bool:
@@ -86,12 +85,9 @@ def quieto_en_linea(root: str, ticket: str) -> str:
 
 
 def _pr_abierta_de_linea(root: str, name: str) -> int | None:
-    """PR de la línea: la registrada en cualquier recibo de ella, o None."""
-    recientes = [(path.stat().st_mtime, data["pr"])
-                 for _pid, data, path in leer_recibos(root)
-                 if data.get("linea") == name and isinstance(data.get("pr"), int)
-                 and not isinstance(data.get("pr"), bool)]
-    return max(recientes)[1] if recientes else None
+    """PR de la línea: la del recibo más reciente que registró una, o None. RUST-66 3a/2: relay-request::lineas."""
+    from core import rust_puente
+    return rust_puente.llamar("request line", {"op": "line.pr_abierta", "root": str(root), "nombre": name})["pr"]
 
 
 def _pr_sigue_abierta(project: str, pr: int) -> bool | None:

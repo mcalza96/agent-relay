@@ -137,6 +137,39 @@ pub fn abiertas<G: GitLinea + ?Sized>(root: &Path, git: &G) -> Vec<Value> {
         .collect()
 }
 
+fn pr_de(datos: &Value) -> Option<u64> {
+    datos.get("pr").and_then(Value::as_u64)
+}
+
+/// `worktree.lines._pr_de_linea`: the PR that freezes the line, the lowest
+/// one among its non-final receipts (T-CONGELA).
+pub fn pr_de_linea(root: &Path, nombre: &str) -> Option<u64> {
+    crate::recibos::recibos_con_ruta(root)
+        .iter()
+        .filter(|(_, _, d)| d.get("linea").and_then(Value::as_str) == Some(nombre))
+        .filter(|(_, _, d)| {
+            !d.get("status")
+                .and_then(Value::as_str)
+                .is_some_and(|s| crate::register_pr::FINAL.contains(&s))
+        })
+        .filter_map(|(_, _, d)| pr_de(d))
+        .min()
+}
+
+/// `worktree.lines._pr_abierta_de_linea`: the PR of the line's most recently
+/// written receipt that registered one (ties: the higher PR).
+pub fn pr_abierta_de_linea(root: &Path, nombre: &str) -> Option<u64> {
+    crate::recibos::recibos_con_ruta(root)
+        .iter()
+        .filter(|(_, _, d)| d.get("linea").and_then(Value::as_str) == Some(nombre))
+        .filter_map(|(_, ruta, d)| {
+            let mtime = std::fs::metadata(ruta).and_then(|m| m.modified()).ok()?;
+            Some((mtime, pr_de(d)?))
+        })
+        .max()
+        .map(|(_, pr)| pr)
+}
+
 /// The real CLI git behind a line's liveness.
 pub struct GitCliLinea;
 
@@ -388,5 +421,44 @@ mod pruebas {
         };
         assert!(abiertas(tmp.path(), &fusionada).is_empty());
         assert!(abiertas(&tmp.path().join("nada"), &viva).is_empty());
+    }
+
+    #[test]
+    fn pr_de_linea_es_la_menor_no_final_y_pr_abierta_la_mas_reciente() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lanzar = tmp.path().join(".lanzar");
+        std::fs::create_dir_all(&lanzar).unwrap();
+        let escribir = |id: &str, datos: Value| {
+            std::fs::write(lanzar.join(format!("{id}.delivery")), datos.to_string()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        };
+        escribir(
+            "a",
+            serde_json::json!({"id": "a", "linea": "n", "pr": 9, "status": "delivered"}),
+        );
+        escribir(
+            "b",
+            serde_json::json!({"id": "b", "linea": "n", "pr": 4, "status": "closed"}),
+        );
+        escribir(
+            "c",
+            serde_json::json!({"id": "c", "linea": "n", "pr": 7, "status": "delivered"}),
+        );
+        escribir(
+            "d",
+            serde_json::json!({"id": "d", "linea": "otra", "pr": 1}),
+        );
+        escribir(
+            "e",
+            serde_json::json!({"id": "e", "linea": "n", "pr": true}),
+        );
+        assert_eq!(pr_de_linea(tmp.path(), "n"), Some(7), "closed no congela");
+        assert_eq!(
+            pr_abierta_de_linea(tmp.path(), "n"),
+            Some(7),
+            "el más reciente con pr entero"
+        );
+        assert_eq!(pr_de_linea(tmp.path(), "nada"), None);
+        assert_eq!(pr_abierta_de_linea(tmp.path(), "nada"), None);
     }
 }
