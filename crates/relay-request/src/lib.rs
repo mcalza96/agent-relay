@@ -7,6 +7,7 @@ pub mod lineas;
 pub mod lineas_descarte;
 pub mod lineas_remotas;
 pub mod lineas_retiro;
+pub mod lineas_sync;
 pub mod recibos;
 pub mod register_pr;
 pub mod retiro;

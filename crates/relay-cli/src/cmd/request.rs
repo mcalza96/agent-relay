@@ -550,6 +550,20 @@ pub fn line(args: &[String]) -> i32 {
             texto("motivo"),
             texto("fecha"),
         )),
+        "line.en_linea" => responder_resultado(
+            relay_request::lineas_sync::en_linea(
+                payload.get("ln").unwrap_or(&serde_json::Value::Null),
+            )
+            .map(|head| serde_json::json!({ "head": head })),
+        ),
+        "line.sincronizar" => responder_resultado(relay_request::lineas_sync::sincronizar_linea(
+            std::path::Path::new(texto("root")),
+            texto("nombre"),
+            payload
+                .get("abortar")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+        )),
         "line.retirar" => responder_resultado(relay_request::lineas_retiro::retirar_linea(
             std::path::Path::new(texto("root")),
             payload.get("ln").unwrap_or(&serde_json::Value::Null),
