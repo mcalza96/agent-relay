@@ -5,7 +5,6 @@ import json
 from worktree.pr_boundary import _exigir_frontera  # noqa: F401  re-export: el módulo de cierre lo importa de aquí
 from core import receipt_contract as _contrato
 from worktree.state import _commit, _entry, _integrated, git, receipt  # noqa: F401  `git`: los tests lo parchean aquí
-from messaging.store import proyectar_recibo
 from core.records import pedidos_de_pr  # CORTE-CAPAS-MAILBOX: capa 0
 
 
@@ -125,17 +124,13 @@ def _pedido_de_pr(root: str, pr: int) -> str:
     return found[0]
 
 
-def registrar_sin_preview(root: str, request_id: str, pr: int | None = None,
-                          pr_branch: str | None = None) -> dict:
-    """PREVIEW-FUERA: the only preview record is the empty one ("sin preview").
-
-    Observes the PR like before (outside the lock) and writes `preview=None`;
-    a receipt that already holds a real preview keeps it (never overwritten).
-    """
-    previo = json.loads(receipt(root, request_id).read_text())
-    if previo.get("preview"):
-        raise ValueError(f"el pedido {request_id} ya tiene preview real; no se pisa con --sin-preview")
-    observed_pr = _preview_pr(_entry(root, request_id), previo, pr, pr_branch, require_open=False)
-    return proyectar_recibo(root, request_id, _esperado=previo, _cambio=(
-        "el pedido cambió durante la observación del PR; repite registrar-preview; no se registra"),
-        **dict(observed_pr, preview=None, preview_current=False))
+def registrar_sin_preview(root: str, request_id: str, pr: int | None = None) -> dict:
+    """PREVIEW-FUERA: `relay dev_worktree registrar-preview` is native (RUST-66 paso 2a)."""
+    import subprocess
+    from core import rust_puente
+    r = subprocess.run([str(rust_puente._binario()), "dev_worktree", "registrar-preview", str(root),
+                        "--pedido", request_id, *(["--pr", str(pr)] if pr is not None else []), "--completo"],
+                       capture_output=True, text=True)
+    if r.returncode:
+        raise ValueError(r.stderr.removeprefix("error: ").strip())
+    return json.loads(r.stdout)

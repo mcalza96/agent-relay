@@ -34,6 +34,8 @@ mod dev_worktree_descartar_linea;
 mod dev_worktree_integrar;
 #[path = "cmd/dev_worktree_integrar_pr.rs"]
 mod dev_worktree_integrar_pr;
+#[path = "cmd/dev_worktree_preview.rs"]
+mod dev_worktree_preview;
 #[path = "cmd/dev_worktree_registrar.rs"]
 mod dev_worktree_registrar;
 mod enrutador;
