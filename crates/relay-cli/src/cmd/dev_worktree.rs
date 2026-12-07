@@ -92,7 +92,7 @@ const PRESCINDIBLES: &[&str] = &[
 pub fn is_native(args: &[String]) -> bool {
     match args.first().map(String::as_str) {
         Some("linea") => args.get(1).is_some_and(|op| NATIVAS.contains(&op.as_str())),
-        Some("aprobar") => true,
+        Some("aprobar" | "registrar-pr") => true,
         Some(a) => ACCIONES.contains(&a),
         None => false,
     }
@@ -202,6 +202,9 @@ pub fn run(args: &[String]) -> i32 {
     if accion == "aprobar" {
         return crate::dev_worktree_aprobar::run(args);
     }
+    if accion == "registrar-pr" {
+        return crate::dev_worktree_registrar::run(args);
+    }
     let (op, desde) = if accion == "linea" {
         (args.get(1).map_or("", String::as_str), 2)
     } else {
@@ -280,7 +283,7 @@ mod tests {
         ])));
         assert!(!is_native(&v(&["linea", "abrir", "/g/inbox"])));
         assert!(!is_native(&v(&["linea", "descartar", "/g/inbox"])));
-        assert!(!is_native(&v(&["registrar-pr", "/g/inbox"])));
+        assert!(is_native(&v(&["registrar-pr", "/g/inbox"])));
         assert!(is_native(&v(&[
             "retener", "/g/inbox", "--pedido", "p", "--motivo", "m"
         ])));

@@ -20,6 +20,8 @@ mod deploy;
 mod dev_worktree;
 #[path = "cmd/dev_worktree_aprobar.rs"]
 mod dev_worktree_aprobar;
+#[path = "cmd/dev_worktree_registrar.rs"]
+mod dev_worktree_registrar;
 mod enrutador;
 #[path = "cmd/gate.rs"]
 mod gate;
