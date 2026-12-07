@@ -103,10 +103,6 @@ def _es_infra(fila: dict, t, rojos=()) -> bool:
 ETAPAS = frozenset({"fusionado", "entrega", "incremental",
                     "mergear-total", "rojo-sin-fix"})
 ETAPA_ENTREGA_HOY = "incremental"
-# Open-row urgency (Fable mock, section 2). The order is data, not a new
-# traffic light: derivation and view share it.
-ETAPAS_EN_CURSO = ("devuelta", "gate cola", "gate corre", "revisión",
-                   "dev", "por lanzar", "buzón", "línea")
 
 def _es_entrega(fila: dict) -> bool:
     """Single delivery recognition: today stage and the historic one."""
