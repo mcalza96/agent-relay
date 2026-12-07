@@ -719,6 +719,7 @@ dependencies = [
  "relay-git",
  "relay-log",
  "relay-notify",
+ "relay-request",
  "serde",
  "serde_json",
  "sha2",

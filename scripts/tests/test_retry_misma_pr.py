@@ -23,7 +23,7 @@ from dist import install  # noqa: E402
 from core import installation  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
 import worktree.pr_watch as pr_watch  # noqa: E402
 import launcher.launch as launch  # noqa: E402
-from worktree import open_pr as abrir_pr; from worktree import delivery as entrega; from worktree import engine_register as motor_registrar; from worktree import state as nucleo; from worktree import register as registro  # noqa: E402
+from worktree import open_pr as abrir_pr; from worktree import delivery as entrega; from worktree import state as nucleo; from worktree import register as registro  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 CANDADO_GLOBAL = True
@@ -175,57 +175,6 @@ class RetryRamaTest(Base):
         self.assertIs(abrir_pr.reusar_rama(str(self.root), entrada), entrada)
         self.assertEqual(entrada["branch"], "dev/T-1--PM-test--003")
         self.assertNotIn("rama_pr", entrada)
-
-
-class ReRegistroTest(Base):
-    def test_el_motor_rerregistra_la_misma_pr_sobre_el_nuevo_head(self):
-        self._recibo(self.viejo, pr=PR)
-        entrada = self._lanzamiento("T-1--PM-test--002")
-        datos = self._recibo("T-1--PM-test--002", head=HEAD1)
-        self.head = HEAD1
-        self.pulls[0]["head"]["sha"] = HEAD1
-        with patch.object(nucleo, "_entry", return_value=entrada), \
-                patch.object(abrir_pr, "git", side_effect=self._comando), \
-                patch.object(pr_watch, "_gh", side_effect=self._gh), \
-                patch.object(registro, "register_pr", side_effect=self._registrar), \
-                patch.object(motor_registrar, "registro", registro):
-            motor_registrar.avanzar(str(self.root), entrada, datos)
-        self.assertEqual(self.registros, [("T-1--PM-test--002", PR, HEAD1, False)])
-        self.assertEqual(self.creadas, [])
-        self.assertEqual(self.pushes, [("push", "origin", self.rama)])
-        self.assertEqual(json.loads(nucleo.receipt(
-            self.root, "T-1--PM-test--002").read_text())["pr"], PR)
-
-
-class DosRetriesTest(Base):
-    def test_dos_retries_seguidos_dejan_una_sola_pr_abierta(self):
-        self._recibo(self.viejo, pr=PR)
-        for numero, head in ((2, HEAD1), (3, HEAD2)):
-            pid = f"{TICKET}--PM-test--00{numero}"
-            entrada = self._lanzamiento(pid)
-            self.head = head
-            self.pulls[0]["head"]["sha"] = head
-            datos = self._recibo(pid, head=head)
-            with contextlib.ExitStack() as pila:
-                for parche in self._parches_prepare():
-                    pila.enter_context(parche)
-                pila.enter_context(patch.object(nucleo, "_entry", return_value=entrada))
-                pila.enter_context(patch.object(abrir_pr, "git", side_effect=self._comando))
-                pila.enter_context(patch.object(pr_watch, "_gh", side_effect=self._gh))
-                pila.enter_context(patch.object(registro, "register_pr",
-                                                side_effect=self._registrar))
-                pila.enter_context(patch.object(motor_registrar, "registro", registro))
-                abrir_pr.reusar_rama(str(self.root), entrada)
-                preparado = entrega.prepare(str(self.root), entrada)
-                motor_registrar.avanzar(str(self.root), {**entrada, **preparado}, datos)
-        self.assertEqual(self.creadas, [])
-        self.assertEqual(self.registros, [
-            ("T-1--PM-test--002", PR, HEAD1, False),
-            ("T-1--PM-test--003", PR, HEAD2, False)])
-        prs = {json.loads(p.read_text()).get("pr")
-               for p in (self.root / ".lanzar").glob("*.delivery")}
-        self.assertEqual(prs, {PR})
-        self.assertEqual([p["number"] for p in self.pulls], [PR])
 
 
 if __name__ == "__main__":

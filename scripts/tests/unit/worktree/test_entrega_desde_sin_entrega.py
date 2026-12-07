@@ -16,7 +16,6 @@ from unittest import mock
 import gate.queue as gate_cola  # noqa: E402
 from config_fixture import config_local  # noqa: E402
 from worktree import delivery as entrega  # noqa: E402
-from worktree import engine as motor  # noqa: E402
 from messaging import store as tienda  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
@@ -53,7 +52,6 @@ class EntregaDesdeSinEntregaTest(unittest.TestCase):
 
         dobles = (
             mock.patch.object(gate_cola, "despertar", return_value=None),
-            mock.patch.object(motor, "despertar", return_value=None),
             mock.patch.object(tienda, "_proyectar", side_effect=escribir),
             mock.patch("worktree.state.git", return_value=HEAD),
         )

@@ -18,7 +18,6 @@ from unittest.mock import patch
 import messaging.mailbox as inbox
 import worktree.deploy as despliegue
 import launcher.launch as lanzar
-import worktree.engine as motor
 import worktree.pr_watch as pr_watch
 import core.thresholds as umbrales
 from worktree import close as dw_cierre; from worktree import state as nucleo
@@ -183,12 +182,11 @@ class ClosureWatchTest(unittest.TestCase):
                 if '[linea-quieta:' in m.text]
 
     def scan(self):
-        """Pasada completa: pr-watch solo avisa; el cierre lo hace el motor."""
+        """Pasada completa: pr-watch solo avisa; el cierre lo hace el motor de Rust."""
         resultado = PRWatchTest.scan(self)
         # El recibo trae la hora del merge: la gracia se decide con ese dato.
         self.delivery['merged_at'] = self.closed.get('merged_at')
         self.save()
-        motor.avanzar(str(self.root))
         return resultado
     def setUp(self):
         PRWatchTest.setUp(self)
@@ -225,8 +223,7 @@ class ClosureWatchTest(unittest.TestCase):
                 (patch.object(dw_cierre, '_ancestor', side_effect=ancestor), None),
                 (patch.object(dw_cierre, '_integrated', return_value=None), None),
                 (patch.object(despliegue, 'estado', return_value={'estado':'sin_estado'}), None),
-                (patch.object(despliegue, 'aviso', return_value=''), None),
-                (patch("worktree.engine_integrate.aplica", return_value=False), None)):
+                (patch.object(despliegue, 'aviso', return_value=''), None)):
             objetivo.start()
             self.addCleanup(objetivo.stop)
         # PEDIDO-SIN-RECIBO: los lanzamientos de este fixture son devs vivos

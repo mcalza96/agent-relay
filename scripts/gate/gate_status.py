@@ -50,8 +50,13 @@ def motor_integra(pedido: dict) -> bool:
 
     La comparten el sufijo del texto y la clase del aviso, para no preguntar dos veces.
     """
-    import worktree.engine as motor
-    return bool(pedido.get("project") and motor.encendido(pedido["project"]))
+    if not pedido.get("project"):
+        return False
+    from core import receipt_contract as contrato
+    try:
+        return contrato.leer(pedido["project"]).get("motor") is True
+    except (OSError, ValueError):
+        return False
 
 
 def _sufijo_entrega(pedido: dict, integra: bool | None = None) -> str:

@@ -1,7 +1,7 @@
 """MOTOR-RECIBO-UNICO: el recibo nace al encolar y manda hasta el cierre.
 
 Nueve candados sobre una gestión temporal: sin git, sin harness y sin red. El
-motor se dobla para que `proyectar_recibo` no despierte nada; lo único real son los
+motor ya no se despierta desde `proyectar_recibo`; lo único real son los
 archivos de la cola y del recibo.
 """
 from __future__ import annotations
@@ -19,7 +19,6 @@ RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ))
 
 import messaging.mailbox as inbox  # noqa: E402
-import worktree.engine as motor  # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
 from messaging import store as estado; from worktree import state as nucleo  # noqa: E402
 from messaging import store as tienda  # noqa: E402
@@ -76,9 +75,6 @@ class MotorReciboUnicoTest(unittest.TestCase):
         entorno = mock.patch.dict(os.environ, {"SCRUM_GESTION": str(self.gestion)})
         entorno.start()
         self.addCleanup(entorno.stop)
-        despertar = mock.patch.object(motor, "despertar")
-        despertar.start()
-        self.addCleanup(despertar.stop)
         self.addCleanup(mock.patch.stopall)
 
     def encolar(self, ticket="T-1"):

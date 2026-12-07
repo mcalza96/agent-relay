@@ -1,9 +1,9 @@
 """PR-UNICA-POR-CABEZA: a lo más una PR abierta por ticket o por cabeza.
 
-18 candados unitarios, con los dobles de `test_retry_pr_unica`/`test_motor_registrar`:
-`git`, `pr_watch.gh`, lanzamientos y recibos en un tmp. Sin red, sin procesos y
-sin reloj. Los tres guardas (con línea, otro ticket, misma rama) están verdes
-también sobre la base anterior al cambio.
+Candados de `register_pr` (la PR abierta a mano), con dobles de `git`,
+`pr_watch.gh`, lanzamientos y recibos en un tmp. Sin red, sin procesos y sin
+reloj. La apertura por el motor (`asegurar`) vive en Rust (RUST-65):
+`relay-engine/tests/motor_pr_unica.rs`.
 """
 from __future__ import annotations
 
@@ -19,7 +19,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import messaging.mailbox as inbox  # noqa: E402
-import worktree.engine as motor  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 from worktree import open_pr as abrir_pr; from worktree import state as nucleo; from worktree import register as registro  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
@@ -79,7 +78,6 @@ class Base(unittest.TestCase):
         patch.object(nucleo, "_entry", side_effect=self._entry).start()
         patch.object(abrir_pr, "git", side_effect=self._git).start()
         patch.object(pr_watch, "_gh", side_effect=self._gh).start()
-        patch.object(motor, "despertar", return_value=None).start()
 
     # --- dobles ---------------------------------------------------------
     def _escribir_log(self):
@@ -153,152 +151,6 @@ class Base(unittest.TestCase):
                 patch.object(registro, "_pr_registration", side_effect=Alcanzado))
 
 
-class AperturaTest(Base):
-    """Las dos preguntas y la regla, ejercitadas por `asegurar`."""
-
-    def test_relanzamiento_cierra_la_pr_del_superseded_y_abre_una(self):
-        self._recibo(A, status="superseded", superseded_by=B, commit=HEAD_A)
-        self.pulls.append(self._pull(P625, self.entries[A]["branch"], HEAD_A))
-        self._recibo(B, commit=HEAD_B)
-        self.head = HEAD_B
-        self.assertEqual(abrir_pr.asegurar(self.root, B), (P631, HEAD_B))
-        self.assertEqual(len(self.creadas), 1)
-        self.assertIn(self._cierre(P625), self.cerradas)
-        self.assertEqual([p["number"] for p in self.pulls], [P631])
-
-    def test_misma_cabeza_en_otra_rama_del_ticket_no_duplica(self):
-        self._recibo(A, status="superseded", superseded_by=B, commit=HEAD_B)
-        self.pulls.append(self._pull(P625, self.entries[A]["branch"], HEAD_B))
-        self._recibo(B, commit=HEAD_B)
-        self.head = HEAD_B
-        abrir_pr.asegurar(self.root, B)
-        self.assertEqual([p["number"] for p in self.pulls], [P631])
-
-    def test_tres_rondas_dejan_una_pr(self):
-        self._recibo(A, status="superseded", superseded_by=B, commit=HEAD_A)
-        self.pulls.append(self._pull(P624, self.entries[A]["branch"], HEAD_A))
-        self._recibo(B, status="superseded", superseded_by=C, commit=HEAD_B)
-        self.head = HEAD_B
-        self.proxima_pr = P627
-        abrir_pr.asegurar(self.root, B)  # retira la 624, abre la 627
-        self._recibo(C, commit=HEAD_C)
-        self.head = HEAD_C
-        self.proxima_pr = P628  # la tercera ronda abre la 628 (repro 624/627/628)
-        abrir_pr.asegurar(self.root, C)  # retira la 627, abre la 628
-        self.assertEqual([p["number"] for p in self.pulls], [P628])
-        self.assertIn(self._cierre(P624, B), self.cerradas)
-        self.assertIn(self._cierre(P627, C), self.cerradas)
-
-    def test_pedido_descartado_tambien_se_retira(self):
-        self._recibo(A, status="descartado", commit=HEAD_A)
-        self.pulls.append(self._pull(P625, self.entries[A]["branch"], HEAD_A))
-        self._recibo(B, commit=HEAD_B)
-        self.head = HEAD_B
-        abrir_pr.asegurar(self.root, B)
-        self.assertIn(self._cierre(P625), self.cerradas)
-        self.assertEqual([p["number"] for p in self.pulls], [P631])
-
-    def test_otro_pedido_vivo_rechaza_y_no_crea(self):
-        self._recibo(A, status="delivered", commit=HEAD_A)
-        self.pulls.append(self._pull(P625, self.entries[A]["branch"], HEAD_A))
-        self._recibo(B, commit=HEAD_B)
-        self.head = HEAD_B
-        with self.assertRaises(ValueError) as contexto:
-            abrir_pr.asegurar(self.root, B)
-        mensaje = str(contexto.exception)
-        self.assertIn(str(P625), mensaje)
-        self.assertIn(A, mensaje)
-        self.assertEqual(self.creadas, [])
-        self.assertEqual(self.cerradas, [])
-
-    def test_pedido_lanzado_sin_recibo_cuenta_como_vivo(self):
-        self.pulls.append(self._pull(P625, self.entries[A]["branch"], HEAD_A))
-        self._recibo(B, commit=HEAD_B)
-        self.head = HEAD_B
-        with self.assertRaises(ValueError) as contexto:
-            abrir_pr.asegurar(self.root, B)
-        self.assertIn(A, str(contexto.exception))
-        self.assertEqual(self.creadas, [])
-
-    def test_estado_ilegible_rechaza(self):
-        Path(nucleo.receipt(self.root, A)).write_text("{no es json", encoding="utf-8")
-        self.pulls.append(self._pull(P625, self.entries[A]["branch"], HEAD_A))
-        self._recibo(B, commit=HEAD_B)
-        self.head = HEAD_B
-        with self.assertRaises(ValueError):
-            abrir_pr.asegurar(self.root, B)
-        self.assertEqual(self.creadas, [])
-        self.assertEqual(self.cerradas, [])
-
-    def test_fallo_al_cerrar_no_abre_la_nueva(self):
-        self._recibo(A, status="superseded", superseded_by=B, commit=HEAD_A)
-        self.pulls.append(self._pull(P625, self.entries[A]["branch"], HEAD_A))
-        self._recibo(B, commit=HEAD_B)
-        self.falla_close = True
-        self.head = HEAD_B
-        with self.assertRaises(ValueError) as contexto:
-            abrir_pr.asegurar(self.root, B)
-        self.assertIn(str(P625), str(contexto.exception))
-        self.assertEqual(self.creadas, [])
-
-    def test_rechazo_con_dos_ajenas_no_cierra_ninguna(self):
-        # Decide-primero (RUST-62): con una ajena cerrable y otra viva, el
-        # rechazo sale sin cerrar nada; antes cerraba la primera a medias y
-        # el próximo registro tenía que adivinar qué quedó abierto.
-        self._recibo(A, status="superseded", superseded_by=B, commit=HEAD_A)
-        self.pulls.append(self._pull(P625, self.entries[A]["branch"], HEAD_A))
-        self._recibo(C, status="delivered", commit=HEAD_C)
-        self.pulls.append(self._pull(P627, self.entries[C]["branch"], HEAD_C))
-        self._recibo(B, commit=HEAD_B)
-        self.head = HEAD_B
-        with self.assertRaises(ValueError) as contexto:
-            abrir_pr.asegurar(self.root, B)
-        mensaje = str(contexto.exception)
-        self.assertIn(str(P627), mensaje)
-        self.assertIn(C, mensaje)
-        self.assertEqual(self.cerradas, [])
-        self.assertEqual(self.creadas, [])
-
-    def test_misma_cabeza_de_rama_desconocida_rechaza(self):
-        self._recibo(B, commit=HEAD_B)
-        self.pulls.append(self._pull(P625, "rama-desconocida", HEAD_B))
-        self.head = HEAD_B
-        with self.assertRaises(ValueError) as contexto:
-            abrir_pr.asegurar(self.root, B)
-        mensaje = str(contexto.exception)
-        self.assertIn(str(P625), mensaje)
-        self.assertIn("cabeza", mensaje)
-        self.assertEqual(self.creadas, [])
-
-    def test_pr_propia_existente_tambien_retira_la_anterior(self):
-        self._recibo(A, status="superseded", superseded_by=B, commit=HEAD_A)
-        self.pulls.append(self._pull(P625, self.entries[A]["branch"], HEAD_A))
-        self._recibo(B, commit=HEAD_B)
-        self.pulls.append(self._pull(P631, self.entries[B]["branch"], HEAD_B))
-        self.head = HEAD_B
-        self.assertEqual(abrir_pr.asegurar(self.root, B), (P631, HEAD_B))
-        self.assertEqual(self.creadas, [])
-        self.assertIn(self._cierre(P625), self.cerradas)
-
-    def test_una_sola_consulta_de_pulls_por_asegurar(self):
-        self._recibo(B, commit=HEAD_B)
-        vistos = []
-        real = getattr(pr_watch, "_pulls")
-
-        def cuenta(*args):
-            nombre, lista = real(*args)
-            vistos.append(lista)
-            return nombre, lista
-
-        with patch.object(pr_watch, "pulls", side_effect=cuenta, create=True), \
-                patch.object(abrir_pr, "exigir_unica", create=True) as exigida:
-            abrir_pr.asegurar(self.root, B)
-        self.assertEqual(len(vistos), 1)
-        self.assertEqual(len(self.consultas_pulls), 1)
-        self.assertEqual(exigida.call_count, 1)
-        self.assertIs(exigida.call_args.args[3], vistos[0])
-
-
 class RegistroTest(Base):
     """La PR abierta a mano también pasa por la regla, antes del gate."""
 
@@ -343,44 +195,6 @@ class DoctrinaTest(Base):
         self.assertEqual(literales, ["worktree/open_pr.py"])
         self.assertIn("exigir_unica",
                       (scripts / "worktree" / "register.py").read_text(encoding="utf-8"))
-
-
-class GuardasTest(Base):
-    """Verdes antes y después: nada de esto cambia de conducta."""
-
-    def test_pedido_con_linea_no_consulta(self):
-        linea = {"linea": LINEA, "pm": PM, "project": self.project,
-                 "branch": "pm/n", "base": BASE, "gestion": str(self.gestion),
-                 "directory": str(Path(self.root).parents[1] / "linea-n"),
-                 "status": "open"}
-        Path(self.root, ".lineas", LINEA + ".json").write_text(json.dumps(linea))
-        self.entries[LINEA] = {"id": LINEA, "linea": LINEA, "pm": PM,
-                               "project": self.project, "branch": "pm/n",
-                               "base": BASE, "directory": linea["directory"],
-                               "gestion": str(self.gestion), "session": "ses-n",
-                               "ticket": TICKET}
-        self._escribir_log()
-        with patch.object(abrir_pr, "_registrada", return_value=(17, HEAD_B)), \
-                patch.object(abrir_pr, "exigir_unica", create=True) as exigida:
-            self.assertEqual(abrir_pr.asegurar(self.root, LINEA), (17, HEAD_B))
-        exigida.assert_not_called()
-        self.assertEqual(self.creadas, [])
-        self.assertEqual(self.cerradas, [])
-
-    def test_otro_ticket_no_se_toca(self):
-        self._recibo(B, commit=HEAD_B)
-        self.pulls.append(self._pull(P625, self.entries[D]["branch"], HEAD_D))
-        self.head = HEAD_B
-        self.assertEqual(abrir_pr.asegurar(self.root, B)[0], P631)
-        self.assertEqual(self.cerradas, [])
-
-    def test_misma_rama_se_reutiliza(self):
-        self._recibo(B, commit=HEAD_B)
-        self.pulls.append(self._pull(P631, self.entries[B]["branch"], HEAD_B))
-        self.head = HEAD_B
-        self.assertEqual(abrir_pr.asegurar(self.root, B), (P631, HEAD_B))
-        self.assertEqual(self.creadas, [])
-        self.assertEqual(self.cerradas, [])
 
 
 if __name__ == "__main__":

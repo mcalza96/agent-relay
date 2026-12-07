@@ -1,0 +1,692 @@
+#![forbid(unsafe_code)]
+//! RUST-65 C: production world of the motor rules and its tick step.
+//!
+//! Reads come from the files of the gestion, `git` and the forge API; the
+//! effects that already have an owner run through the same CLI a PM would
+//! use (`relay dev_worktree integrar|registrar-pr|mergear`), so no
+//! integration, register or merge logic is duplicated here.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use relay_core::GitHub;
+use relay_git::{Git, GitCli};
+use serde_json::{json, Value};
+
+use crate::avanzar::{self, texto, Contexto, Efectos, Falla, Proyecto, FINAL};
+use crate::legacy_pass::ChildRunner;
+use crate::reconciliar::{Aviso, Paso, TOPE_HIJO_S};
+use crate::reglas::{Integrar, Mundo, Reanudar, Registrar};
+
+/// The only main ref that is read (the background fetch keeps it fresh).
+const MAIN: &str = "origin/main";
+
+fn transitorio(detalle: &str) -> bool {
+    let d = detalle.to_lowercase();
+    d.contains("rate limit") || d.contains("secondary rate")
+}
+
+/// A forge failure: a rate limit is a transient wait, anything else an error.
+pub fn falla_forja(detalle: String) -> Falla {
+    if transitorio(&detalle) {
+        Falla::Espera {
+            tipo: "transitorio".into(),
+            de: Value::Null,
+            motivo: detalle,
+        }
+    } else {
+        Falla::Error(detalle)
+    }
+}
+
+fn leer_jsonl(ruta: &Path) -> Vec<Value> {
+    std::fs::read_to_string(ruta)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(Value::is_object)
+        .collect()
+}
+
+fn mismo_repo(a: &str, b: &str) -> bool {
+    a.trim_end_matches('/') == b.trim_end_matches('/')
+}
+
+/// Production [`Mundo`].
+pub struct MundoReal<'a> {
+    pub runner: &'a mut dyn ChildRunner,
+    pub relay: PathBuf,
+    pub inbox: PathBuf,
+    pub entradas: &'a BTreeMap<String, Value>,
+    /// Event timestamp for the projection.
+    pub cuando: String,
+}
+
+impl MundoReal<'_> {
+    fn gestion(&self) -> PathBuf {
+        self.inbox
+            .parent()
+            .map_or_else(|| self.inbox.clone(), Path::to_path_buf)
+    }
+
+    fn topes(proyecto: &str) -> relay_config::Topes {
+        relay_config::leer(Path::new(proyecto))
+            .map(|c| c.topes)
+            .unwrap_or_default()
+    }
+
+    fn git(repo: &str, args: &[&str]) -> Result<String, Falla> {
+        GitCli
+            .correr(Path::new(repo), args)
+            .map(|s| s.trim().to_string())
+            .map_err(|e| Falla::Error(e.to_string()))
+    }
+
+    fn forja(proyecto: &str) -> Result<String, Falla> {
+        relay_git::GhCli.nombre_forja(proyecto).map_err(falla_forja)
+    }
+
+    fn pull(&self, proyecto: &str, pr: u64) -> Result<Value, Falla> {
+        let nombre = Self::forja(proyecto)?;
+        let crudo = relay_git::GhCli
+            .api(proyecto, &format!("repos/{nombre}/pulls/{pr}"))
+            .map_err(falla_forja)?;
+        serde_json::from_str(&crudo)
+            .map_err(|e| Falla::Error(format!("respuesta de PR inválida: {e}")))
+    }
+
+    /// `(project, branch, directory, pedidos, es_linea)` of a line or a request.
+    fn objetivo(&self, nombre: &str, recibos: &[(String, Value)]) -> Result<Destino, Falla> {
+        if let Some(ln) = self.linea(nombre) {
+            let campo = |k: &str| texto(&ln, k).unwrap_or("").to_string();
+            let pedidos = recibos
+                .iter()
+                .filter(|(_, d)| {
+                    texto(d, "linea") == Some(nombre)
+                        && !texto(d, "status").is_some_and(|s| FINAL.contains(&s))
+                        && texto(d, "linea_integrada").is_some()
+                })
+                .map(|(pid, d)| {
+                    let id = texto(d, "id").unwrap_or(pid).to_string();
+                    let ticket = texto(d, "ticket").unwrap_or(&id).to_string();
+                    let commit = texto(d, "linea_integrada")
+                        .or_else(|| texto(d, "commit"))
+                        .unwrap_or("")
+                        .to_string();
+                    (id, ticket, commit)
+                })
+                .collect();
+            return Ok((
+                campo("project"),
+                campo("branch"),
+                campo("directory"),
+                pedidos,
+                true,
+            ));
+        }
+        let entry = self
+            .entradas
+            .get(nombre)
+            .ok_or_else(|| Falla::Error("pedido sin lanzamiento único registrado".into()))?;
+        let mut rama = texto(entry, "branch").unwrap_or("").to_string();
+        if relay_request::register_pr::debe_reusar(
+            entry
+                .get("retry")
+                .is_some_and(|r| r.as_bool().unwrap_or(!r.is_null())),
+            texto(entry, "linea"),
+        ) {
+            let lite: Vec<relay_request::register_pr::Recibo> =
+                recibos.iter().map(|(pid, d)| recibo_lite(pid, d)).collect();
+            let ticket = texto(entry, "ticket").unwrap_or(nombre);
+            if let Some((r, _)) = relay_request::register_pr::rama_de_recibos(
+                &lite,
+                &tickets_por_id(self.entradas),
+                ticket,
+            ) {
+                rama = r;
+            }
+        }
+        let ticket = texto(entry, "ticket").unwrap_or(nombre).to_string();
+        Ok((
+            texto(entry, "project").unwrap_or("").to_string(),
+            rama,
+            texto(entry, "directory").unwrap_or("").to_string(),
+            vec![(nombre.to_string(), ticket, String::new())],
+            false,
+        ))
+    }
+}
+
+/// The receipt fields `register_pr` reads (`_recibo_lite`).
+/// `(project, branch, directory, pedidos, es_linea)`: where `asegurar` pushes.
+type Destino = (String, String, String, Vec<(String, String, String)>, bool);
+
+/// What `asegurar` opens a PR for, once the branch is pushed.
+pub struct Objetivo<'a> {
+    pub proyecto: &'a str,
+    pub rama: &'a str,
+    /// The request id, or the line name.
+    pub nombre: &'a str,
+    /// The pushed head.
+    pub sha: &'a str,
+    /// `(request, ticket, commit)` the PR carries.
+    pub pedidos: &'a [(String, String, String)],
+    pub es_linea: bool,
+}
+
+/// The forge half of `asegurar` (port of `open_pr.asegurar` after the push): reuse the
+/// registered or same-branch PR, apply PR-UNICA-POR-CABEZA (close the replaced ones;
+/// a failed close opens nothing), else create the PR. One pull listing at most.
+pub fn abrir_o_reusar(
+    gh: &mut impl GitHub,
+    o: &Objetivo,
+    registrada: Option<(u64, String)>,
+    recibos: &[(String, Value)],
+    entradas: &BTreeMap<String, Value>,
+) -> Result<(u64, String), Falla> {
+    let (existente, pulls) = match registrada {
+        Some(par) => (Some(par), Vec::new()),
+        None => {
+            let (_, abiertas) =
+                relay_git::abiertas(gh, o.proyecto).map_err(|e| falla_forja(e.to_string()))?;
+            let propia = abiertas
+                .iter()
+                .find(|p| p.rama == o.rama)
+                .map(|p| (p.numero, p.head.to_string()));
+            (propia, abiertas)
+        }
+    };
+    if !o.es_linea {
+        let lite: Vec<_> = recibos.iter().map(|(pid, d)| recibo_lite(pid, d)).collect();
+        let lanz: Vec<_> = entradas
+            .iter()
+            .map(|(id, e)| relay_request::register_pr::Lanzamiento {
+                id: id.clone(),
+                ticket: texto(e, "ticket").map(str::to_string),
+                rama: texto(e, "branch").map(str::to_string),
+            })
+            .collect();
+        let por_id = tickets_por_id(entradas);
+        let ticket = o
+            .pedidos
+            .first()
+            .map_or(o.nombre, |p| p.1.as_str())
+            .to_string();
+        let lista: Vec<_> = pulls
+            .iter()
+            .map(|p| relay_request::register_pr::PullLista {
+                numero: p.numero,
+                rama: p.rama.clone(),
+                cabeza: p.head.to_string(),
+            })
+            .collect();
+        let ajenas = relay_request::register_pr::otras_ajenas(
+            &lanz,
+            &lite,
+            &por_id,
+            o.nombre,
+            &ticket,
+            Some(o.rama),
+            o.sha,
+            &lista,
+            &[],
+        );
+        let cierres = relay_request::register_pr::exigir_unica(
+            &ajenas,
+            &ticket,
+            o.sha,
+            existente.as_ref().map(|p| p.0),
+        )
+        .map_err(Falla::Error)?;
+        for relay_request::register_pr::DecisionAjenas::Cerrar { pr, pedido } in cierres {
+            gh.cerrar_pr(
+                o.proyecto,
+                pr,
+                &format!(
+                    "reemplazada por el pedido {} (PR-UNICA-POR-CABEZA)",
+                    o.nombre
+                ),
+            )
+            .map_err(|e| {
+                Falla::Error(format!(
+                    "no se pudo cerrar la PR #{pr} del pedido {pedido}: {e}; no se abre otra PR"
+                ))
+            })?;
+        }
+    }
+    let (pr, sha) = match existente {
+        Some(par) => par,
+        None => {
+            let mut titulos: Vec<&str> = Vec::new();
+            for (_, t, _) in o.pedidos {
+                if !titulos.contains(&t.as_str()) {
+                    titulos.push(t);
+                }
+            }
+            let cuerpo: Vec<String> = o
+                .pedidos
+                .iter()
+                .map(|(pid, t, c)| {
+                    format!("- {t} ({pid}) {}", if c.is_empty() { o.sha } else { c })
+                })
+                .collect();
+            let pr = gh
+                .crear_pr(
+                    o.proyecto,
+                    "main",
+                    o.rama,
+                    &titulos.join(", "),
+                    &cuerpo.join("\n"),
+                )
+                .map_err(falla_forja)?;
+            (pr, o.sha.to_string())
+        }
+    };
+    Ok((pr, sha))
+}
+
+fn recibo_lite(pid: &str, d: &Value) -> relay_request::register_pr::Recibo {
+    let s = |k: &str| texto(d, k).map(str::to_string);
+    relay_request::register_pr::Recibo {
+        id: texto(d, "id").unwrap_or(pid).to_string(),
+        ticket: s("ticket"),
+        rama: s("branch").unwrap_or_default(),
+        estado: s("status"),
+        pr: d.get("pr").and_then(Value::as_u64),
+        pr_rama: s("pr_branch").or_else(|| s("pr_abierta_rama")),
+        pr_abierta: d.get("pr_abierta").and_then(Value::as_u64),
+        pr_abierta_rama: s("pr_abierta_rama"),
+    }
+}
+
+/// id → ticket of the launch log.
+pub fn tickets_por_id(entradas: &BTreeMap<String, Value>) -> BTreeMap<String, String> {
+    entradas
+        .iter()
+        .filter_map(|(id, e)| texto(e, "ticket").map(|t| (id.clone(), t.to_string())))
+        .collect()
+}
+
+impl Mundo for MundoReal<'_> {
+    fn relay(&mut self, args: &[&str]) -> Result<String, Falla> {
+        let mut argv = vec![self.relay.display().to_string()];
+        argv.extend(args.iter().map(|a| (*a).to_string()));
+        match self.runner.run_pass(&argv, TOPE_HIJO_S) {
+            Ok(s) if s.code == 0 => Ok(s.output),
+            Ok(s) => Err(Falla::Error(s.output.trim().to_string())),
+            Err(e) => Err(Falla::Espera {
+                tipo: "transitorio".into(),
+                de: Value::Null,
+                motivo: e,
+            }),
+        }
+    }
+
+    fn sesion_viva(&self, datos: &Value) -> bool {
+        datos
+            .get("session")
+            .and_then(Value::as_i64)
+            .and_then(|p| i32::try_from(p).ok())
+            .is_some_and(|p| p > 0 && crate::daemon::vivo(p))
+    }
+
+    fn tope_detenido_s(&self, proyecto: &str) -> f64 {
+        Self::topes(proyecto).detenido_min * 60.0
+    }
+
+    fn tope_gate_s(&self, proyecto: &str) -> f64 {
+        Self::topes(proyecto).gate_tope_s
+    }
+
+    fn linea(&self, nombre: &str) -> Option<Value> {
+        let ruta = self.inbox.join(".lineas").join(format!("{nombre}.json"));
+        serde_json::from_str(&std::fs::read_to_string(ruta).ok()?).ok()
+    }
+
+    fn existe(&self, directorio: &str) -> bool {
+        Path::new(directorio).is_dir()
+    }
+
+    fn estado_fila(&self, entry: &Value) -> Option<String> {
+        let ticket = texto(entry, "ticket")?;
+        let gestion = texto(entry, "gestion").map_or_else(|| self.gestion(), PathBuf::from);
+        let filas: Vec<_> = crate::proyeccion::filas_status(&gestion)
+            .into_iter()
+            .filter(|(_, id, _)| id == ticket)
+            .collect();
+        let [(_, _, celdas)] = filas.as_slice() else {
+            return None;
+        };
+        let celda = celdas.get(3).map_or("", String::as_str).trim();
+        crate::proyeccion::estado_escrito(celda).or_else(|| {
+            celda
+                .split_whitespace()
+                .next()
+                .filter(|w| ["descartado", "superseded", "dropped"].contains(w))
+                .map(str::to_string)
+        })
+    }
+
+    fn conversacion(&self, proyecto: &str, nombre: &str, pr: u64) -> Result<(Value, Value), Falla> {
+        let leer = |ruta: String| -> Result<Value, Falla> {
+            let crudo = relay_git::GhCli.api(proyecto, &ruta).map_err(falla_forja)?;
+            serde_json::from_str(&crudo).map_err(|e| Falla::Error(e.to_string()))
+        };
+        Ok((
+            leer(format!("repos/{nombre}/issues/{pr}/comments?per_page=100"))?,
+            leer(format!("repos/{nombre}/pulls/{pr}/commits?per_page=100"))?,
+        ))
+    }
+
+    fn pr_abierta(&self, proyecto: &str, pr: u64) -> Option<bool> {
+        let p = self.pull(proyecto, pr).ok()?;
+        Some(texto(&p, "state") == Some("open") && texto(&p, "merged_at").is_none())
+    }
+
+    fn head_real(&self, proyecto: &str, pr: u64) -> Result<String, Falla> {
+        let gh = relay_git::GhCli;
+        let origen = gh.repo_visto(proyecto).map_err(Falla::Error)?;
+        let forja = Self::forja(proyecto)?;
+        let crudo = gh
+            .api(proyecto, &format!("repos/{forja}/pulls/{pr}"))
+            .map_err(falla_forja)?;
+        relay_git::github::pulls::validar_identidad(pr, &origen, &forja, &crudo, true)
+            .map(|i| i.head.to_string())
+            .map_err(|e| Falla::Error(e.to_string()))
+    }
+
+    fn firmas(&self) -> Vec<Value> {
+        leer_jsonl(&self.gestion().join(".sesiones").join("aprobaciones.jsonl"))
+    }
+
+    fn filas_gate(&self, proyecto: &str) -> Option<Vec<Value>> {
+        let nombre = Path::new(proyecto)
+            .file_name()?
+            .to_string_lossy()
+            .into_owned();
+        let ruta = self.gestion().join(".sesiones").join("gates.jsonl");
+        if ruta.exists() && std::fs::metadata(&ruta).is_err() {
+            return None;
+        }
+        Some(
+            leer_jsonl(&ruta)
+                .into_iter()
+                .filter(|f| texto(f, "proyecto") == Some(nombre.as_str()))
+                .collect(),
+        )
+    }
+
+    fn arbol_de_main(&self, proyecto: &str, head: &str) -> Option<String> {
+        let main = Self::git(proyecto, &["rev-parse", MAIN]).ok()?;
+        let al_dia = GitCli
+            .correr(
+                Path::new(proyecto),
+                &["merge-base", "--is-ancestor", &main, head],
+            )
+            .is_ok();
+        if al_dia {
+            return Self::git(proyecto, &["rev-parse", &format!("{head}^{{tree}}")]).ok();
+        }
+        relay_git::arbol::arbol_fusion(&GitCli, Path::new(proyecto), &main, head)
+            .ok()
+            .map(|a| a.to_string())
+    }
+
+    fn asegurar(
+        &mut self,
+        nombre: &str,
+        recibos: &[(String, Value)],
+    ) -> Result<(u64, String), Falla> {
+        let (proyecto, rama, directorio, pedidos, es_linea) = self.objetivo(nombre, recibos)?;
+        if proyecto.is_empty() || rama.is_empty() || directorio.is_empty() {
+            return Err(Falla::Error(format!(
+                "{nombre}: sin proyecto, rama o directorio registrados"
+            )));
+        }
+        let sha = Self::git(&directorio, &["rev-parse", "HEAD"])?;
+        Self::git(&proyecto, &["push", "origin", &rama])?;
+        // A line with a registered PR still open reuses it, without listing pulls.
+        let registrada = if es_linea {
+            recibos
+                .iter()
+                .filter(|(_, d)| {
+                    texto(d, "linea") == Some(nombre)
+                        && !texto(d, "status").is_some_and(|s| FINAL.contains(&s))
+                })
+                .filter_map(|(_, d)| d.get("pr").and_then(Value::as_u64))
+                .min()
+                .and_then(|pr| self.head_real(&proyecto, pr).ok().map(|h| (pr, h)))
+        } else {
+            None
+        };
+        let objetivo = Objetivo {
+            proyecto: &proyecto,
+            rama: &rama,
+            nombre,
+            sha: &sha,
+            pedidos: &pedidos,
+            es_linea,
+        };
+        let (pr, sha) = abrir_o_reusar(
+            &mut relay_git::GhCli,
+            &objetivo,
+            registrada,
+            recibos,
+            self.entradas,
+        )?;
+        if !es_linea {
+            // RETRY-PR-UNICA: noted as soon as it is known, never as `pr`.
+            proyectar(
+                &self.inbox,
+                nombre,
+                json!({"pr_abierta": pr, "pr_abierta_rama": rama}),
+                &[],
+                &self.cuando,
+            )
+            .map_err(Falla::Error)?;
+        }
+        Ok((pr, sha))
+    }
+
+    fn comentar(&mut self, proyecto: &str, pr: u64, texto: &str) -> Result<(), Falla> {
+        relay_git::GhCli
+            .comentar(proyecto, pr, texto)
+            .map_err(falla_forja)
+    }
+
+    fn cerrar_pr(&mut self, proyecto: &str, pr: u64, comentario: &str) -> Result<(), String> {
+        relay_git::GhCli.cerrar_pr(proyecto, pr, comentario)
+    }
+}
+
+/// Writes `campos` over the current receipt, drops `quitar`, returns it as stored.
+fn proyectar(
+    inbox: &Path,
+    id: &str,
+    campos: Value,
+    quitar: &[&str],
+    cuando: &str,
+) -> Result<Value, String> {
+    let pid = relay_core::ids::PedidoId::nuevo(id).map_err(|e| e.to_string())?;
+    let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).map_err(|e| e.to_string())?;
+    let mut actual = relay_log::mostrar_recibo(&base, inbox, &pid)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("{id}: sin recibo"))?;
+    let mapa = actual.as_object_mut().ok_or("recibo sin objeto")?;
+    for clave in quitar {
+        mapa.remove(*clave);
+    }
+    for (clave, valor) in campos.as_object().into_iter().flatten() {
+        mapa.insert(clave.clone(), valor.clone());
+    }
+    relay_log::proyectar_recibo(
+        &mut base,
+        inbox,
+        &pid,
+        &actual,
+        cuando,
+        "motor",
+        "motor-avanzar",
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// Production [`Efectos`]: receipts through `relay-log`, notices collected for the tick.
+pub struct EfectosReal {
+    pub inbox: PathBuf,
+    pub cuando: String,
+    pub avisos: Vec<Aviso>,
+}
+
+impl Efectos for EfectosReal {
+    fn proyectar(
+        &mut self,
+        datos: &Value,
+        campos: Value,
+        quitar: &[&str],
+    ) -> Result<Value, String> {
+        let id = texto(datos, "id").ok_or("recibo sin id")?;
+        proyectar(&self.inbox, id, campos, quitar, &self.cuando)
+    }
+
+    fn avisar(&mut self, buzon: &str, ticket: &str, _hecho: Option<&str>, texto: &str) {
+        self.avisos
+            .push((buzon.to_string(), ticket.to_string(), texto.to_string()));
+    }
+
+    fn estado(&mut self, ticket: &str, texto: &str) {
+        use std::io::Write;
+        let gestion = self
+            .inbox
+            .parent()
+            .map_or_else(|| self.inbox.clone(), Path::to_path_buf);
+        let ruta = gestion.join(".sesiones").join("estado-avisos.jsonl");
+        let _ = std::fs::create_dir_all(gestion.join(".sesiones"));
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(ruta)
+        {
+            let _ = writeln!(
+                f,
+                "{}",
+                json!({"texto": texto, "ticket": ticket, "pr": Value::Null})
+            );
+        }
+    }
+}
+
+/// Launch records usable by the motor: exactly one per id, with base and its branch.
+pub fn entradas_unicas(registro: &[Value]) -> BTreeMap<String, Value> {
+    let mut cuenta: BTreeMap<String, (usize, Value)> = BTreeMap::new();
+    for e in registro {
+        if let Some(id) = texto(e, "id") {
+            let par = cuenta.entry(id.to_string()).or_insert((0, Value::Null));
+            par.0 += 1;
+            par.1 = e.clone();
+        }
+    }
+    cuenta
+        .into_iter()
+        .filter(|(id, (n, e))| {
+            let rama = texto(e, "branch").unwrap_or("");
+            *n == 1
+                && texto(e, "base").is_some()
+                && (rama == format!("dev/{id}") || Some(rama) == texto(e, "rama_pr"))
+        })
+        .map(|(id, (_, e))| (id, e))
+        .collect()
+}
+
+/// The motor rules as one tick step (`relay motor` daemon).
+pub struct PasoMotor<'a> {
+    pub runner: &'a mut dyn ChildRunner,
+    pub relay: PathBuf,
+}
+
+impl Paso for PasoMotor<'_> {
+    fn evento(&self) -> &'static str {
+        "motor-avanzar"
+    }
+
+    fn pasar(
+        &mut self,
+        inbox: &Path,
+        repo: &str,
+        ahora: f64,
+        cuando: &str,
+    ) -> (Vec<String>, Vec<Aviso>) {
+        let cfg = relay_config::leer(Path::new(repo)).ok();
+        if !cfg.as_ref().is_some_and(|c| c.motor == Some(true)) {
+            return (Vec::new(), Vec::new());
+        }
+        let po = crate::daemon::po_de(repo);
+        let recibos: Vec<(String, Value)> = crate::proyeccion::recibos::recibos_con_ruta(inbox)
+            .into_iter()
+            .filter(|(_, _, d)| texto(d, "project").is_some_and(|p| mismo_repo(p, repo)))
+            .map(|(id, _, d)| (id, d))
+            .collect();
+        let mut entradas = entradas_unicas(&crate::proyeccion::recibos::leer_registro(inbox));
+        let gestion = inbox
+            .parent()
+            .map_or_else(|| inbox.to_path_buf(), Path::to_path_buf);
+        for (id, d) in &recibos {
+            let espera_resume = d.pointer("/espera/regla").and_then(Value::as_str)
+                == Some(crate::reacciones::RESUME);
+            if texto(d, "status") != Some("lanzado") && !espera_resume {
+                continue;
+            }
+            if let Some(e) = entradas.get_mut(id) {
+                let ticket = avanzar::ticket_de(e, d, id).to_string();
+                let de = crate::puente_plan::plan_dependencias(
+                    &json!({"gestion": gestion, "ticket": ticket}),
+                )
+                .ok()
+                .and_then(|r| r.get("abiertas").cloned())
+                .unwrap_or_else(|| json!([]));
+                if let Some(m) = e.as_object_mut() {
+                    m.insert("de".into(), de);
+                }
+            }
+        }
+        let tickets = tickets_por_id(&entradas);
+        let tope_s = cfg.as_ref().map_or(900.0, |c| c.topes.gate_tope_s);
+        let mut efectos = EfectosReal {
+            inbox: inbox.to_path_buf(),
+            cuando: cuando.to_string(),
+            avisos: Vec::new(),
+        };
+        let mut ctx = Contexto {
+            inbox,
+            ahora,
+            po: &po,
+            efectos: &mut efectos,
+        };
+        let mundo = std::cell::RefCell::new(MundoReal {
+            runner: &mut *self.runner,
+            relay: self.relay.clone(),
+            inbox: inbox.to_path_buf(),
+            entradas: &entradas,
+            cuando: cuando.to_string(),
+        });
+        let mut integrar = Integrar { mundo: &mundo };
+        let mut registrar = Registrar::new(&mundo, &recibos, &tickets);
+        let mut reanudar = Reanudar::new(&mundo);
+        let avance = avanzar::pasar(
+            &mut ctx,
+            &recibos,
+            &entradas,
+            &|_| Proyecto {
+                encendido: true,
+                tope_s,
+            },
+            &mut [&mut integrar, &mut registrar, &mut reanudar],
+        );
+        let salidas = if avance {
+            vec![format!("motor: pasada con cambios en {}", inbox.display())]
+        } else {
+            Vec::new()
+        };
+        (salidas, efectos.avisos)
+    }
+}

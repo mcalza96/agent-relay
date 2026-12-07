@@ -17,11 +17,9 @@ sys.path.insert(0, SCRIPTS)
 
 import gate.queue as gate_cola  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
-import worktree.engine as motor  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
 from worktree import approvals as aprobaciones  # noqa: E402
 from worktree import close as dw_cierre  # noqa: E402
-from worktree import state as dw_nucleo  # noqa: E402
 
 X, Y, MERGE = "a" * 40, "b" * 40, "m" * 40
 PR, PM = 703, "PM-703"
@@ -49,9 +47,6 @@ class Base(unittest.TestCase):
         seguir = mock.patch.object(gate_cola, "continuar_merge", return_value={})
         seguir.start()
         self.addCleanup(seguir.stop)
-        despierta = mock.patch.object(motor, "despertar")
-        despierta.start()
-        self.addCleanup(despierta.stop)
 
     def _close(self, root, request_id, sha, db_path, synchronize=False):
         return {"status": "closed", "despliegue": {"estado": "ok"}}
@@ -134,34 +129,6 @@ class UnAvisoPorHecho(Base):
         claves = [(h["clase"], h["objeto"], h["head"]) for h in self.hechos()]
         self.assertIn(("merge", f"PR {PR}", f"{Y} · ok"), claves)
         self.assertNotIn(("merge", f"PR {PR}", f"{X} · ok"), claves)
-
-    # Criterio 4: el motor reemplaza el [encargo] del commit viejo.
-    def test_04_motor_encargo_por_commit(self):
-        pid = "T-703--PM-703--001"
-        entry = {"id": pid, "pm": PM, "ticket": "T-703"}
-        ruta = dw_nucleo.receipt(str(self.root), pid)
-        ruta.parent.mkdir(parents=True, exist_ok=True)
-        datos = {"id": pid, "status": "delivered", "project": str(self.proyecto)}
-        ruta.write_text(json.dumps(datos), encoding="utf-8")
-
-        motor._excepcion(str(self.root), entry, dict(datos, commit=X),
-                         "registrar", "fallo X")
-        vigente = json.loads(ruta.read_text(encoding="utf-8"))
-        motor._excepcion(str(self.root), entry, dict(vigente, commit=Y),
-                         "registrar", "fallo Y")
-        vigente = json.loads(ruta.read_text(encoding="utf-8"))
-        self.assertFalse(motor._excepcion(
-            str(self.root), entry, dict(vigente, commit=Y), "registrar", "fallo Y"))
-
-        filas = self.filas(PM)
-        self.assertEqual(len(filas), 2)
-        vivos = [m for m in filas if m.unread]
-        self.assertEqual(len(vivos), 1)
-        self.assertIn("fallo Y", vivos[0].text)
-        leida = next(m for m in filas if not m.unread)
-        self.assertIn("fallo X", leida.text)
-        self.assertIn("reemplazado por M-", leida.text)
-        self.assertEqual([h["head"] for h in self.hechos()], [Y])
 
     # Criterio 5: sin `hecho`, `enviar` se comporta exactamente como hoy.
     def test_05_sin_hecho_como_hoy(self):

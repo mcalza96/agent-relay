@@ -368,6 +368,10 @@ impl Ejecutor for EjecutorReal<'_> {
 
 /// The step as the motor tick sees it, injected so the tick test fakes it.
 pub trait Paso {
+    /// Event key of the step's notices.
+    fn evento(&self) -> &'static str {
+        "motor-reconciliar"
+    }
     /// One pass over `inbox` (gestion of `repo`).
     fn pasar(
         &mut self,

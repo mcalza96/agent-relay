@@ -2,7 +2,7 @@
 
 Cinco candados (rojos sin el fix): con motor el aviso no pide integrar, sin motor
 sigue igual, el rojo no cambia, agent-relay trae la clave y `gate_cola` no relee
-el toml. Todo con dobles de `motor.encendido` e `inbox.send`.
+el toml. Todo con dobles de `contrato.leer` e `inbox.send`.
 """
 import sys
 import unittest
@@ -13,7 +13,7 @@ RAIZ = Path(__file__).resolve().parents[3]
 
 import gate.queue as gate_cola  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
-import worktree.engine as motor  # noqa: E402
+import gate.gate_status as gate_estado  # noqa: E402
 from core import receipt_contract as contrato  # noqa: E402
 
 SHA = "a" * 40
@@ -25,7 +25,7 @@ class MotorEncenderTest(unittest.TestCase):
         self.pedido = {"id": ID, "quien": "PM-x", "tipo": "entrega", "project": "/proj"}
 
     def _avisar(self, estado="ok", *, encendido):
-        with mock.patch.object(motor, "encendido", return_value=encendido) as consulta, \
+        with mock.patch.object(contrato, "leer", return_value={"motor": encendido}) as consulta, \
                 mock.patch.object(inbox, "send", return_value="M-1") as enviar:
             gate_cola._avisar("/r", dict(self.pedido), estado, SHA)
         # La marca de clase es metadato de ruteo, no parte del texto del gate.
@@ -57,7 +57,7 @@ class MotorEncenderTest(unittest.TestCase):
     def test_agent_relay_tiene_el_motor_encendido(self):
         raiz = str(Path(__file__).resolve().parents[4])
         self.assertIs(contrato.leer(raiz).get("motor"), True)
-        self.assertTrue(motor.encendido(raiz))
+        self.assertTrue(gate_estado.motor_integra({"project": raiz}))
 
     # 5. `gate_cola` no conoce el archivo ni al lector del contrato.
     def test_gate_cola_no_lee_el_toml(self):
@@ -65,7 +65,7 @@ class MotorEncenderTest(unittest.TestCase):
         self.assertNotIn("proyecto.toml", fuente)
         self.assertNotIn("contrato.leer", fuente)
         estado = (RAIZ / "gate/gate_status.py").read_text(encoding="utf-8")
-        self.assertIn("motor.encendido", estado)  # el sufijo de la línea lo decide `gate_estado`
+        self.assertIn("def motor_integra", estado)  # el sufijo de la línea lo decide `gate_estado`
 
 
 if __name__ == "__main__":

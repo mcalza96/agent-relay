@@ -21,7 +21,6 @@ import gate.queue as gate_cola  # noqa: E402
 import gate.boundary as frontera  # noqa: E402 (RUST-41 R6: cupo/carril por el binario; aquí se dobla el seam)
 import core.config as gestion  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
-import worktree.engine as motor  # noqa: E402
 import wakeup.sessions as pm_sessions  # noqa: E402
 import cli.relay as relay  # noqa: E402
 from worktree import approvals as aprobaciones  # noqa: E402
@@ -138,10 +137,7 @@ class BuzonAnidadoTest(Base):
             anterior = os.getcwd()
             os.chdir(cwd)
             try:
-                if argv[2] == "motor":
-                    with contextlib.suppress(SystemExit, ValueError):
-                        motor.main(argv[3:])
-                elif argv[2] == "despertar":
+                if argv[2] == "despertar":
                     with contextlib.suppress(SystemExit, ValueError):
                         despertar.main(argv[3:])
                 hijos.append((argv[2], argv[3:], cwd))
@@ -155,23 +151,18 @@ class BuzonAnidadoTest(Base):
         with mock.patch.object(gestion, "en_suite", return_value=False), \
              mock.patch.object(despertar, "despertar", return_value=(0, "woke M-1")), \
              mock.patch.object(inbox.destino_valido, "validar", lambda root, to: None), \
-             mock.patch.object(motor.nucleo, "recibos",
-                               return_value=[(1, {"id": "R-1", "project": str(self.G),
-                                                  "status": "open"}, "")]), \
-             mock.patch.object(motor, "encendido", return_value=True), \
              mock.patch.object(consumidor, "invoca_consumidor",
                                side_effect=lambda mod, *args: ["python3", "relay.py", mod, *args]), \
              mock.patch.object(consumidor.subprocess, "Popen", side_effect=popen):
             root = gate_cola._leer(str(self.G))[0]["root"]
             with pm_sessions.locked(root):
                 pass
-            motor.despertar(root)
             inbox.send(root, "PM-x", "gate-cola", "[encargo] merge T integrado",
                        clase="estado")
         # MERGE-OK-SILENCIOSO: el aviso de merge ok va en `resultado`/`estado`
         # (modo silencioso/consultable), así que ya no suelta el evento `despertar`.
-        # El hijo `motor` sigue: lo pide el recibo abierto, no el aviso del gate.
-        self.assertEqual(hijos, [("motor", [self.raiz], self.raiz)])
+        # RUST-65: el motor corre en el tick de Rust; ningún hijo `motor` desde Python.
+        self.assertEqual(hijos, [])
         self.assertFalse((self.buzon / "inbox").exists())
         self.assertEqual([p for p in self.buzon.iterdir()
                           if p.is_dir() and (p / ".consumidores").exists()], [])

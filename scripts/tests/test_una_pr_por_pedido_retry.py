@@ -2,7 +2,7 @@
 
 Todo con dobles: no hay red, no hay git real nuevo y no hay harness. Se usan las
 primitivas reales (`proyectar_recibo`, `_record_session`, `rama_de_pr`, `reusar_rama`)
-sobre recibos de una gestión temporal; solo se dobla `motor.despertar` para que
+sobre recibos de una gestión temporal; nada despierta al motor para que
 ninguna transición despierte al fondo.
 
 C1: R1, R2 y R3 resuelven la misma rama/PR aunque R1 y R2 pasen a `superseded`.
@@ -26,7 +26,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import messaging.mailbox as inbox  # noqa: E402
-import worktree.engine as motor  # noqa: E402
 from worktree import open_pr as abrir_pr; from worktree import state as nucleo; from messaging import store as tienda  # noqa: E402
 
 TICKET = "UNA-PR-POR-PEDIDO-RETRY"
@@ -51,7 +50,6 @@ class UnaPrPorPedidoRetryTest(unittest.TestCase):
         self.project = raiz / "app"
         self.project.mkdir()
         self.addCleanup(mock.patch.stopall)
-        mock.patch.object(motor, "despertar", return_value=None).start()
 
     def _entry(self, pid, *, retry):
         """Pedido tal como llega a `_record_session` (sin `rama_pr` ni `pr_retry`)."""

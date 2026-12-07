@@ -8,6 +8,7 @@
 
 pub mod adoptar;
 pub mod autoexec;
+pub mod avanzar;
 pub mod cola_lanzar;
 pub mod contexto;
 pub mod cupo;
@@ -23,6 +24,7 @@ pub mod leftover_lines;
 pub mod legacy_pass;
 pub mod mantencion;
 pub mod merged_watch;
+pub mod motor_real;
 pub mod ops;
 pub mod ops_worktree;
 pub mod plazos;
@@ -32,6 +34,7 @@ pub mod puente_ficha;
 pub mod puente_plan;
 pub mod reacciones;
 pub mod reconciliar;
+pub mod reglas;
 pub mod reposo_macos;
 pub mod revisar;
 pub mod rotar;

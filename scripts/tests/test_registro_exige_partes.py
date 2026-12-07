@@ -2,8 +2,8 @@
 """REGISTRO-EXIGE-PARTES: un título que declara parte exige `## Partes` en el ticket.
 
 Siete candados, todos con dobles: ni red ni reloj. Para la función pura no hay
-fixture; para el registro se dobla `_pr_registration` con un `observado` (como
-en `test_motor_registrar.py`) y se cuenta `gate_cola.encolar`.
+fixture; para el registro se dobla `_pr_registration` con un `observado` y se
+cuenta `gate_cola.encolar`.
 """
 import contextlib
 import json

@@ -1,7 +1,7 @@
 """MOTOR-PR-POR-PEDIDO: una PR por pedido por defecto; la línea solo si se declara.
 
-Ocho candados, todos unitarios (dobles para git/gh). Los dobles del motor se
-reutilizan de `test_motor_registrar` para no duplicar la tramoya.
+Candados unitarios (dobles para git/gh). El registro por pedido del motor vive
+en Rust: `relay-engine/tests/motor_reglas.rs`.
 """
 import glob
 import json
@@ -10,24 +10,18 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import cli.dev_worktree as dev_worktree  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import board.launchable as lanzables  # noqa: E402
-import worktree.engine as motor  # noqa: E402
-from unit.worktree import test_motor_registrar  # noqa: E402
-from worktree import open_pr as abrir_pr; from worktree import state as nucleo; from worktree import register as registro  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
-PID = test_motor_registrar.PID
-SHA = test_motor_registrar.SHA
-HEAD = test_motor_registrar.HEAD
+SHA = "a" * 40
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
             "|---|---|---|---|---|---|---|\n")
 
@@ -124,86 +118,6 @@ class SolapeSinLineaTest(unittest.TestCase):
         self.assertIsNone(lanzables._linea_ticket(self.gestion, "T1"))
         self.assertIsNone(filas["T2"]["linea"])
         self.assertEqual(filas["T2"]["motivo"], "espera a T1")
-
-
-class _MotorFixture:
-    """La fixture de `test_motor_registrar` sin sus `test_*`: se comparte, no se duplica."""
-
-    setUp = test_motor_registrar.MotorRegistrarTest.setUp
-    _recibo = test_motor_registrar.MotorRegistrarTest._recibo
-    _leer = test_motor_registrar.MotorRegistrarTest._leer
-    _encargos = test_motor_registrar.MotorRegistrarTest._encargos
-    _git = test_motor_registrar.MotorRegistrarTest._git
-    _pr_abierta = test_motor_registrar.MotorRegistrarTest._pr_abierta
-    _gh = test_motor_registrar.MotorRegistrarTest._gh
-    _registrar = test_motor_registrar.MotorRegistrarTest._registrar
-    _parches = test_motor_registrar.MotorRegistrarTest._parches
-
-
-class MotorPedidoTest(_MotorFixture, unittest.TestCase):
-    """Los dobles del motor valen también para la rama de pedido (sin línea)."""
-
-    def _sin_linea(self):
-        self.entry.pop("linea", None)
-        self.entry["branch"] = f"dev/{PID}"
-
-    def _recibo_pedido(self, **campos):
-        datos = {k: self.entry[k] for k in
-                 ("id", "project", "branch", "base", "gestion", "directory", "session")}
-        datos.update(id=PID, status="delivered", commit=SHA,
-                     ticket="T-1", pm="PM-test")
-        datos.update(campos)
-        inbox.write_request(str(nucleo.receipt(self.root, PID)), datos)
-
-    def test_entregado_sin_linea_se_registra_solo(self):
-        self._sin_linea()
-        self._recibo_pedido()
-        with self._parches():
-            self.assertTrue(motor.avanzar(self.root))
-        self.assertEqual(len(self.creadas), 1)
-        self.assertEqual(self.pushes, [("push", "origin", f"dev/{PID}")])
-        self.assertEqual(self.registros, [(PID, 17, HEAD, False)])
-        self.assertEqual(self._leer()["pr"], 17)
-
-    def test_atrasada_limpia_no_se_reubica(self):
-        self._sin_linea()
-        self._recibo_pedido()  # `origin/main` ya está en "c"*40: main avanzó
-        vistos = []
-        real_git = self._git  # la regla T1 prohíbe llamar a `_git` desde el test
-
-        def con_bitacora(repo, *args):
-            vistos.append(args)
-            return real_git(repo, *args)
-
-        with self._parches(), patch.object(abrir_pr, "git", side_effect=con_bitacora):
-            self.assertTrue(motor.avanzar(self.root))
-        self.assertNotIn("excepcion", self._leer())
-        self.assertFalse(any("rebase" in a or "--force" in a for a in vistos), vistos)
-        self.assertEqual(self.registros, [(PID, 17, HEAD, False)])
-
-    def test_conflicto_es_un_encargo_que_nombra_reubicar(self):
-        self._sin_linea()
-        self._recibo_pedido()
-
-        def conflicto(root, pedido, pr, sha, **kw):
-            raise ValueError(f"registrar-pr no registra el PR #{pr}: atrasado con conflicto "
-                             "en (scripts/x.py)")
-
-        with patch.object(abrir_pr, "git", side_effect=self._git), \
-                patch.object(test_motor_registrar.pr_watch, "_gh", side_effect=self._gh), \
-                patch.object(registro, "register_pr", side_effect=conflicto):
-            motor.avanzar(self.root)
-        excepcion = self._leer()["excepcion"]
-        self.assertIn("reubicar", excepcion["motivo"])
-        avisos = [m.text for m in self._encargos()]
-        self.assertTrue(any("reubicar" in a and "T-1" in a for a in avisos), avisos)
-
-    def test_linea_abierta_de_antes_sigue_igual(self):
-        self._recibo(linea_integrada=HEAD)
-        with self._parches():
-            self.assertTrue(motor.avanzar(self.root))
-        self.assertEqual(self.registros, [(PID, 17, HEAD, True)])
-        self.assertEqual(self.pushes, [("push", "origin", "pm/n")])
 
 
 class DoctrinaTest(unittest.TestCase):

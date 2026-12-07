@@ -87,6 +87,11 @@ pub fn run(args: &[String]) -> i32 {
                 runner: &mut runner_rec,
                 relay: std::path::PathBuf::from(&argv_legado()[0]),
             };
+            let mut runner_motor = relay_engine::legacy_pass::LiveRunner;
+            let mut reglas = relay_engine::motor_real::PasoMotor {
+                runner: &mut runner_motor,
+                relay: std::path::PathBuf::from(&argv_legado()[0]),
+            };
             let reporte = daemon::tick(Tick {
                 casa: &casa,
                 ahora,
@@ -102,6 +107,7 @@ pub fn run(args: &[String]) -> i32 {
                     timeout_secs: relay_engine::legacy_pass::LEGACY_TIMEOUT_SECS,
                 }),
                 reconciliar: Some(&mut paso),
+                motor: Some(&mut reglas),
             });
             println!(
                 "tick: {} proyectos, {} latidos, {} alarmas",
@@ -328,6 +334,11 @@ fn correr(casa: &Path, cada: u64) -> i32 {
                 runner: &mut runner_rec,
                 relay: std::path::PathBuf::from(&argv_legado()[0]),
             };
+            let mut runner_motor = relay_engine::legacy_pass::LiveRunner;
+            let mut reglas = relay_engine::motor_real::PasoMotor {
+                runner: &mut runner_motor,
+                relay: std::path::PathBuf::from(&argv_legado()[0]),
+            };
             let reporte = daemon::tick(Tick {
                 casa,
                 ahora,
@@ -343,6 +354,7 @@ fn correr(casa: &Path, cada: u64) -> i32 {
                     timeout_secs: relay_engine::legacy_pass::LEGACY_TIMEOUT_SECS,
                 }),
                 reconciliar: Some(&mut paso),
+                motor: Some(&mut reglas),
             });
             println!(
                 "motor: {} proyectos, {} alarmas",

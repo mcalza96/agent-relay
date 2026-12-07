@@ -39,7 +39,6 @@ import launcher.background_cost as costo_fondo
 import core.config as gestion
 import harness
 import messaging.mailbox as inbox
-import worktree.engine as motor
 import messaging.routing as ruteo
 import wakeup.sessions as pm_sessions
 import core.projects as proyectos
@@ -680,7 +679,6 @@ def _barrer(repo: str, root: str, *, ahora=None, tabla=None, leer=None, send=Non
             salidas.extend(servicio_fresco.revision_servicio(root, nombre, modulo, h, ahora=ahora, tabla=tabla, leer=leer, enviar=send, casa=casa))
             propios = getattr(modulo, "_propios_barrido", lambda _repo: ())(repo)
             vigilar.ciclo(h, root, propios=propios)
-        motor.despertar(root)
         salidas.extend(f"lote: {r}" for r in _lote.revisar(root, repo))  # LOTE-CHICOS: reintenta sin reloj propio
         salidas.extend(f"restos: {r}" for r in _avisar_restos(root, repo))
         # GESTION-COMMITEADA: al final de la pasada, después de todos los escritos.

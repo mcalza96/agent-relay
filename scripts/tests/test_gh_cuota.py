@@ -1,8 +1,9 @@
 """GH-CUOTA: una `pr list` por pasada, sin `gh repo view` redundante y cuota transitoria.
 
 T1: dobles de `gh` que cuentan llamadas y fallan con rate limit; sin red ni git
-reales. El fixture compartido pone `scripts/` en el path, así que este archivo
-no agrega `sys.path` a nivel de módulo.
+reales. `worktree_fixture` pone `scripts/` en el path, así que este archivo
+no agrega `sys.path` a nivel de módulo. La espera por cuota en el registro la
+prueba Rust: `motor_reglas.rs::cuota_agotada_de_la_forja_es_espera_transitoria_sin_encargo`.
 """
 from __future__ import annotations
 
@@ -15,17 +16,13 @@ from pathlib import Path
 from subprocess import CompletedProcess
 from unittest.mock import patch
 
-from unit.cli.test_motor_pr_por_pedido import _MotorFixture  # noqa: E402  (pone scripts/ en el path)
-from unit.worktree.test_motor_registrar import PID, SHA  # noqa: E402
 
 import board.closes_trailer as cierra_trailer  # noqa: E402
-import messaging.mailbox as inbox  # noqa: E402
 import worktree.deploy as despliegue  # noqa: E402
 import board.launchable as lanzables  # noqa: E402
-import worktree.engine as motor  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 from worktree.pr_watch import _nombre_de_github  # noqa: E402  (símbolo que agrega el PR: sin él la carga falla en la base)
-from worktree import open_pr as abrir_pr; from worktree import state as nucleo; from worktree import register as registro  # noqa: E402
+from worktree import state as nucleo  # noqa: E402
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
             "|---|---|---|---|---|---|---|\n")
@@ -127,19 +124,8 @@ class SinRepoViewTest(unittest.TestCase):
         self.assertTrue(any(a[:2] == ("repo", "view") for a in llamadas), llamadas)
 
 
-class RateLimitEsperaTest(_MotorFixture, unittest.TestCase):
+class RateLimitEsperaTest(unittest.TestCase):
     """Criterio 3: la cuota agotada es espera `transitorio`, sin `[encargo]`."""
-
-    def _sin_linea(self):
-        self.entry.pop("linea", None)
-        self.entry["branch"] = f"dev/{PID}"
-
-    def _recibo_pedido(self, **campos):
-        datos = {k: self.entry[k] for k in
-                 ("id", "project", "branch", "base", "gestion", "directory", "session")}
-        datos.update(id=PID, status="delivered", commit=SHA, ticket="T-1", pm="PM-test")
-        datos.update(campos)
-        inbox.write_request(str(nucleo.receipt(self.root, PID)), datos)
 
     def _run_que_agota_la_cuota(self, argv, *args, **kwargs):
         if argv[:2] == ["git", "-C"] and argv[3:6] == ["config", "--get", "remote.origin.url"]:
@@ -157,21 +143,6 @@ class RateLimitEsperaTest(_MotorFixture, unittest.TestCase):
                 pr_watch._gh("/repo/falso", "api", "repos/owner/app")
         self.assertEqual(ctx.exception.tipo, "transitorio")
         self.assertIn("API rate limit already exceeded", str(ctx.exception))
-
-    def test_registro_con_cuota_agotada_deja_espera_sin_encargo(self):
-        self._sin_linea()
-        self._recibo_pedido()
-        self.llamadas = []
-        with patch.object(abrir_pr, "git", side_effect=self._git), \
-             patch.object(registro, "register_pr", side_effect=self._registrar), \
-             patch.object(pr_watch.subprocess, "run",
-                          side_effect=self._run_que_agota_la_cuota):
-            self.assertTrue(motor.avanzar(self.root))
-        datos = self._leer()
-        self.assertEqual(datos["espera"]["tipo"], "transitorio")
-        self.assertNotIn("excepcion", datos)
-        self.assertEqual(self._encargos(), [])
-        self.assertTrue(any(a[:1] == ("api",) for a in self.llamadas), self.llamadas)
 
 
 if __name__ == "__main__":

@@ -39,12 +39,5 @@ def retener(root: str, id: str, motivo: str) -> dict:
 
 
 def soltar(root: str, id: str) -> dict:
-    """Quita el motivo y despierta al consumidor del motor, si existe."""
-    recibo = proyectar_recibo(root, id, None, _quitar=("retenido",))
-    try:
-        import worktree.engine as motor  # noqa: F401 — solo comprueba que el consumidor existe
-    except ImportError:
-        return recibo
-    import core.projects as proyectos
-    proyectos.suelto("motor", root)
-    return recibo
+    """Quita el motivo; el motor de Rust lo retoma en su próxima pasada."""
+    return proyectar_recibo(root, id, None, _quitar=("retenido",))

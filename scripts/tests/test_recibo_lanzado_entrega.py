@@ -16,7 +16,6 @@ from unittest import mock
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ))
 
-import worktree.engine as motor  # noqa: E402
 from tests.integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 from worktree import delivery as entrega; from worktree import state as nucleo; from messaging import store as tienda  # noqa: E402
@@ -44,7 +43,6 @@ class ReciboLanzadoEntregaTest(unittest.TestCase):
         entorno.start()
         self.addCleanup(entorno.stop)
         self.addCleanup(mock.patch.stopall)
-        mock.patch.object(motor, "despertar").start()
         self.pid = "R-1"
         tienda.proyectar_recibo(self.root, self.pid, "encolado", project=self.project, ticket="T-1")
         tienda.proyectar_recibo(self.root, self.pid, "lanzado", session="ses-1", extra="del-lanzamiento")

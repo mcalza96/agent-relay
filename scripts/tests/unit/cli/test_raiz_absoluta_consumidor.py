@@ -3,7 +3,8 @@
 
 Incidente del 2026-11-28 (tras PR 596): los PMs citan la raíz relativa `inbox`
 desde la gestión; el argv del hijo llevaba `inbox` y `asegurar` lanzaba con
-`cwd=inbox`, así que `motor.py inbox` resolvía `gestion/inbox/inbox`. `ruta`
+`cwd=inbox`, así que el hijo (`motor.py inbox`; hoy cualquier consumidor) resolvía
+`gestion/inbox/inbox`. `ruta`
 fabricaba los ancestros con `makedirs` y la raíz falsa empezó a existir.
 
 Candados (rojos sobre `025c0b25`, salvo los dos marcados verdes):
@@ -31,7 +32,6 @@ from core.paths import script  # noqa: E402 -- nombre real del módulo movido
 import gate.queue as drenaje_fondo  # noqa: E402
 import core.config as gestion  # noqa: E402
 import harness  # noqa: E402
-import worktree.engine as motor  # noqa: E402
 import core.projects as proyectos  # noqa: E402
 import cli.relay as relay  # noqa: E402
 
@@ -60,19 +60,19 @@ class RaizAbsolutaConsumidorTest(unittest.TestCase):
         return vistos[0]
 
     def test_suelto_pasa_raiz_absoluta_en_argv_y_cwd(self):
-        argv, kw = self._suelto("motor", "inbox")
+        argv, kw = self._suelto("lanzar", "inbox")
         esperado = os.path.realpath(str(self.buzon))
-        self.assertEqual(argv, relay.invoca("motor", esperado))
+        self.assertEqual(argv, relay.invoca("lanzar", esperado))
         self.assertEqual(argv[-1], esperado)
         self.assertTrue(os.path.isabs(argv[-1]))
         self.assertEqual(kw["cwd"], esperado)
 
     def test_hijo_no_crea_inbox_anidado(self):
-        argv, kw = self._suelto("motor", "inbox")
+        argv, kw = self._suelto("lanzar", "inbox")
         anidado = self.buzon / "inbox"
         os.chdir(kw["cwd"])
-        with mock.patch.object(motor, "avanzar", return_value=False):
-            motor.main(argv[-1:])
+        # El motor Python se fue a Rust (RUST-65): el hijo es la primitiva común.
+        consumidor.correr("lanzar", argv[-1], lambda: None, relanzar=lambda: None)
         self.assertFalse(anidado.exists(), f"el hijo creó la raíz falsa: {anidado}")
 
     def test_mismo_hueco_en_lanzar_y_despertar(self):
@@ -107,10 +107,10 @@ class RaizAbsolutaConsumidorTest(unittest.TestCase):
         self.assertFalse((Path(self.temp.name) / "x").exists())
 
     def test_generacion_la_lee_el_hijo(self):
-        argv, kw = self._suelto("motor", "inbox")
+        argv, kw = self._suelto("lanzar", "inbox")
         os.chdir(kw["cwd"])  # el hijo arranca en el cwd que le pasó el evento
         log = self.gestion / "hijo.log"
-        consumidor.correr("motor", argv[-1], lambda: None,
+        consumidor.correr("lanzar", argv[-1], lambda: None,
                           relanzar=lambda: None, log=str(log))
         self.assertIn("tomó g=1", log.read_text(encoding="utf-8"))
 

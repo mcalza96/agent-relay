@@ -21,7 +21,6 @@ sys.path.insert(0, str(RAIZ))
 from integracion import salta_en_rapido  # noqa: E402 -- top-level tests may touch sys.path
 import worktree_fixture  # noqa: E402 -- slow-test marker for the real binary
 import messaging.mailbox as inbox  # noqa: E402
-import worktree.engine as motor  # noqa: E402
 from worktree import state as nucleo  # noqa: E402
 from messaging import store as tienda  # noqa: E402
 from config_fixture import config_local  # noqa: E402
@@ -46,9 +45,6 @@ class PuenteDobleTest(unittest.TestCase):
         entorno = mock.patch.dict(os.environ, {"SCRUM_GESTION": str(self.gestion)})
         entorno.start()
         self.addCleanup(entorno.stop)
-        despertar = mock.patch.object(motor, "despertar")
-        despertar.start()
-        self.addCleanup(despertar.stop)
         self.addCleanup(mock.patch.stopall)
 
     def test_unitario_no_lanza_el_binario_aunque_exista(self):

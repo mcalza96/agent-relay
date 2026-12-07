@@ -37,7 +37,6 @@ sys.path.insert(0, str(SCRIPTS))
 import dist.build as build  # noqa: E402
 import capas  # noqa: E402
 import gate.boundary as frontera  # noqa: E402
-import worktree.engine as motor  # noqa: E402
 import cli.relay as relay  # noqa: E402
 from core import bridge  # noqa: E402
 from core import turn  # noqa: E402 -- CORTE-CAPAS-ENTRADAS: descubrimiento mudado
@@ -463,14 +462,12 @@ class Capas(unittest.TestCase):
             ("worktree/close", "dist/install"),
             ("worktree/delivery", "dist/install"),
             ("worktree/lines", "cli/relay"),
-            ("worktree/engine_register", "cli/relay"),
             ("worktree/state", "dist/install"),
             ("board/focus", "cli/relay"),
             ("gate/queue", "dist/install"),
             ("board/launchable", "cli/relay"),
             ("launcher/launch", "cli/dev_worktree"),
             ("launcher/launch", "cli/relay"),
-            ("worktree/engine", "cli/relay"),
             ("worktree/pr_watch", "cli/relay"),
             ("sweep/skill_sync", "dist/install"),
             ("sweep/skill_sync", "cli/relay"),
@@ -867,24 +864,6 @@ class Retirado(unittest.TestCase):
             cliente.write_text("import os\n", encoding="utf-8")
             self.assertEqual(
                 _importadores_de_retirados(raiz, _retirados(raiz / "scripts")), [])
-
-
-class Motor(unittest.TestCase):
-    # Canónico: nombre nuevo de la tabla, estable aunque MOVER-WORKTREE cambie
-    # el descubrimiento de `dw.motor_*` a `worktree.engine_*`.
-    ESPERADOS = ["worktree/engine_integrate",
-                 "worktree/engine_register", "worktree/engine_resume"]
-
-    def test_descubre_los_mismos_pasos(self):
-        por_viejo = {c: nombre(c) for c in MODULES}
-        por_nuevo = {f"{p}/{n}": f"{p}/{n}"
-                     for _c, (p, n) in MODULES.items()}
-        descubiertos = []
-        for modulo in motor.reglas():
-            stem = modulo.__name__.rpartition(".")[2]
-            clave = "dw." + stem if "dw." + stem in MODULES else stem
-            descubiertos.append(por_viejo.get(clave, por_nuevo.get(stem, stem)))
-        self.assertEqual(descubiertos, self.ESPERADOS)
 
 
 class Entradas(unittest.TestCase):

@@ -12,7 +12,7 @@ import unittest
 from unittest import mock
 
 import gate.queue as gate_cola  # noqa: E402
-import worktree.engine as motor  # noqa: E402
+from core import receipt_contract as contrato  # noqa: E402
 import core.roles as roles  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
 
@@ -50,14 +50,14 @@ class EntregaOkDespiertaTest(unittest.TestCase):
                          ["PM-x", None])
 
     def test_entrega_ok_con_motor_apagado_envia_tecnico(self):
-        with mock.patch.object(motor, "encendido", return_value=False) as consulta:
+        with mock.patch.object(contrato, "leer", return_value={"motor": False}) as consulta:
             clases, enviar = self._clases("ok", project="/proj")
         self.assertEqual(clases, ["tecnico"])
         self.assertEqual(enviar.call_args.kwargs.get("pm"), "PM-x")
         consulta.assert_called_once_with("/proj")
 
     def test_entrega_ok_con_motor_encendido_sigue_en_resultado(self):
-        with mock.patch.object(motor, "encendido", return_value=True) as consulta:
+        with mock.patch.object(contrato, "leer", return_value={"motor": True}) as consulta:
             clases, enviar = self._clases("ok", project="/proj")
         self.assertEqual(clases, ["resultado"])
         self.assertEqual(enviar.call_args.kwargs.get("pm"), "PM-x")
