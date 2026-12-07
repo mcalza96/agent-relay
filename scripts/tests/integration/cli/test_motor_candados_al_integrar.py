@@ -97,9 +97,8 @@ class MotorCandadosAlIntegrarTest(unittest.TestCase):
                                         return_value={"linea": "L", "directory": str(self.proyecto)}))
         pila.enter_context(patch.object(lineas, "_pr_de_linea", return_value=None))
         pila.enter_context(patch.object(lineas, "_commit", return_value=self.base))
-        pila.enter_context(patch.object(lineas, "_ancestor", return_value=True))
         pila.enter_context(patch.object(lineas, "git", return_value="b" * 40))
-        pila.enter_context(patch.object(lineas, "_aplicado_en_linea", return_value=(None, "fuera")))
+        pila.enter_context(patch.object(lineas, "_integrar_en_linea", return_value={"head": "b" * 40}))
         return pila
 
     @lento("git real: repo temporal con origin/main y un commit que borra una aserción")

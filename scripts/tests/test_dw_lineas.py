@@ -80,14 +80,6 @@ class DevWorktreeLineasTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         with self.assertRaisesRegex(ValueError, 'varias líneas abiertas'):
             dw_lineas.pm_line(str(self.root), 'PM-test', str(self.project))
 
-    def test_tope_de_la_linea(self):
-        _, e1, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001', integrar=False)
-        e2, _ = self.entregar_en_linea('T-2--PM-test--002', text='otro')
-        with patch.object(dw_lineas, 'TOPE_LINEA', 1):
-            dw_lineas.integrate(str(self.root), e1['id'], str(self.database))
-            with self.assertRaisesRegex(ValueError, 'tope de 1'):
-                dw_lineas.integrate(str(self.root), e2['id'], str(self.database))
-
     def test_squash_de_la_linea_no_cierra_en_falso(self):
         _, e, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001')
         self.git('merge', '-q', '--squash', 'pm/repost'); self.git('commit', '-qm', 'squash')

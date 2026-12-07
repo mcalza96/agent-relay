@@ -244,7 +244,6 @@ class CierreHuerfano(unittest.TestCase):
         pila.enter_context(patch.object(dw_cierre, "git", side_effect=git_falso))
         pila.enter_context(patch.object(dw_nucleo, "git", side_effect=git_falso))
         pila.enter_context(patch.object(dw_lineas, "git", side_effect=git_falso))
-        pila.enter_context(patch.object(dw_lineas, "_ancestor", return_value=True))
         pila.enter_context(patch("subprocess.run", side_effect=run_falso))
         pila.enter_context(patch.object(dw_cierre, "metadata", return_value={
             k: self.entry[k] for k in ("id", "project", "branch", "base", "gestion", "directory")}))

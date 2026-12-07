@@ -171,7 +171,7 @@ class ReciboVerifiedMergeadoTest(unittest.TestCase):
                 mock.patch.object(dw_lineas, "_idle", return_value=None), \
                 mock.patch.object(dw_lineas, "git", return_value="f" * 40), \
                 mock.patch.object(dw_nucleo, "git", return_value="f" * 40), \
-                mock.patch.object(dw_lineas, "_ancestor", return_value=True), \
+                mock.patch.object(dw_lineas, "_integrar_en_linea", return_value={"head": "f" * 40}), \
                 mock.patch.object(dw_lineas, "_pr_abierta_de_linea", return_value=None):
             integrada = dw_lineas.integrate(str(self.root), PID2, "db-falsa")
         self.assertEqual(integrada["linea_integrada"], "f" * 40)

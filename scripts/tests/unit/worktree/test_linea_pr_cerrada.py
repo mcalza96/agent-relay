@@ -129,7 +129,7 @@ class Fixture(unittest.TestCase):
              patch.object(dw_lineas, "_idle", return_value=None), \
              patch.object(dw_lineas, "line", return_value=self.linea), \
              patch.object(dw_lineas, "_commit", return_value=COMMIT), \
-             patch.object(dw_lineas, "_ancestor", return_value=True), \
+             patch.object(dw_lineas, "_integrar_en_linea", return_value={"head": HEAD}), \
              patch.object(dw_lineas, "git", side_effect=git_integrate), \
              patch.object(dw_registro, "register_pr", side_effect=falso_registro), \
              filtros[0]:
@@ -169,7 +169,7 @@ class LineaPrCerradaTest(Fixture):
                  patch.object(dw_lineas, "_idle", return_value=None), \
                  patch.object(dw_lineas, "line", return_value=self.linea), \
                  patch.object(dw_lineas, "_commit", return_value=COMMIT), \
-                 patch.object(dw_lineas, "_ancestor", return_value=True), \
+                 patch.object(dw_lineas, "_integrar_en_linea", return_value={"head": HEAD}), \
                  patch.object(dw_lineas, "git", side_effect=self._git_integrate), \
                  patch.object(dw_registro, "register_pr",
                               side_effect=AssertionError("decide register_pr")):

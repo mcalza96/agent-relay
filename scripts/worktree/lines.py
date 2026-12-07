@@ -10,11 +10,11 @@ import subprocess
 from urllib.parse import quote
 from core import receipt_contract as _contrato
 from worktree import integrable as integrable; from worktree import state as nucleo
-from core.records import TOPE_LINEA, line_requests  # CORTE-CAPAS-BOARD: capa 0
-from worktree.state import CAMPOS_MARKER, FINAL, MARKER, _ancestor, _binding, _commit, _entry, _gitdir, _idle, _estado, _line_path, _main_fresco, git, line, receipt, recibos as leer_recibos
+from core.records import line_requests  # CORTE-CAPAS-BOARD: capa 0
+from worktree.state import CAMPOS_MARKER, FINAL, MARKER, _binding, _commit, _entry, _gitdir, _idle, _estado, _line_path, _main_fresco, git, line, receipt, recibos as leer_recibos
 from messaging.store import escribir_estado, proyectar_recibo
 
-# TOPE_LINEA y `line_requests` se reexportan desde core.records (CORTE-CAPAS-BOARD).
+# `line_requests` se reexporta desde core.records (CORTE-CAPAS-BOARD).
 
 
 def _linea_rust(op: str, **datos) -> dict:
@@ -196,37 +196,14 @@ def integrate(root: str, request_id: str, db_path: str) -> dict:
     # escritor relee y valida al final. INTEGRAR-SIN-AUTOBLOQUEO: push y
     # registro también corren fuera del launch_lock.
     tip = _commit(entry["project"], data["commit"])
-    directory = ln["directory"]
-    head = git(directory, "rev-parse", "HEAD")
-    if not _ancestor(entry["project"], tip, head):
-        head = _on_line(ln)
-        busy = [d["id"] for d in line_requests(root, ln["linea"]) if d.get("linea_integrada")]
-        if len(busy) >= TOPE_LINEA:
-            raise ValueError(f"la línea {ln['linea']} llegó al tope de {TOPE_LINEA} pedidos: abre su PR, "
-                             "mergéalo y ciérrala con cerrar --linea antes de integrar más")
-        done = subprocess.run(["git", "-C", directory, "merge", "--no-ff", "-m",
-                               f"Integra {entry.get('ticket', request_id)} ({request_id}) en {ln['branch']}", tip],
-                              capture_output=True, text=True)
-        if done.returncode:
-            raise ValueError(f"conflicto al integrar en {ln['branch']}: resuélvelo en {directory}, "
-                             "haz git add y git commit, y repite integrar")
-        head = git(directory, "rev-parse", "HEAD")
-    else:
-        # Retomar tras una pausa: la integra se revirtió pero el tip sigue siendo
-        # ancestro, así que el merge sería un no-op y el contenido quedaría fuera.
-        # Se restaura revirtiendo el revierte, por este mismo flujo (LINEA-REVERT).
-        objetivo, accion = _aplicado_en_linea(directory, entry["id"])
-        if objetivo is not None and accion == "restaurar":
-            head = _on_line(ln)
-            ticket = entry.get("ticket") or request_id
-            try:
-                head = _revertir_commit(directory, objetivo,
-                                        f"Reintegra {ticket} ({request_id}) en {ln['branch']}")
-            except _ConflictoRevert as exc:
-                _bloqueo_revert(root, entry, ln, exc.archivos, f"reintegra de {request_id}")
-                raise ValueError(f"conflicto al reintegrar {request_id} en {ln['branch']} "
-                                 f"({', '.join(exc.archivos) if exc.archivos else 'sin archivos listados'}): "
-                                 "revert abortado, línea intacta, PM avisado con [bloqueo]") from exc
+    hecho = _integrar_en_linea(root, entry, request_id, tip)
+    if hecho.get("conflicto") is not None:
+        archivos = hecho["conflicto"]
+        _bloqueo_revert(root, entry, ln, archivos, f"reintegra de {request_id}")
+        raise ValueError(f"conflicto al reintegrar {request_id} en {ln['branch']} "
+                         f"({', '.join(archivos) if archivos else 'sin archivos listados'}): "
+                         "revert abortado, línea intacta, PM avisado con [bloqueo]")
+    head = hecho["head"]
     campos = {k: v for k, v in data.items() if k not in ("id", "status", "linea_integrada")}
     proyectar_recibo(root, request_id, _esperado=data, linea_integrada=head, **campos)
     data = dict(data, linea_integrada=head)
@@ -252,43 +229,11 @@ def integrate(root: str, request_id: str, db_path: str) -> dict:
     return data
 
 
-class _ConflictoRevert(ValueError):
-    """El `git revert` en la línea chocó: lleva los archivos en conflicto. El que lo
-    captura aborta primero, verifica la línea intacta, avisa al PM y relanza."""
-
-    def __init__(self, archivos: list[str]):
-        super().__init__("conflicto al revertir en la línea: "
-                         + (", ".join(archivos) if archivos else "sin archivos listados"))
-        self.archivos = archivos
-
-
-def _aplicado_en_linea(line_dir: str, request_id: str) -> tuple[str | None, str]:
-    """(SHA, acción) del primer commit propio del pedido, desde la cabeza."""
-    for row in git(line_dir, "log", "--format=%H %s", "HEAD").splitlines():
-        sha, _, subject = row.partition(" ")
-        if f"({request_id})" not in subject:
-            continue
-        if subject.startswith("Revierte integra "):
-            return sha, "restaurar"
-        if subject.startswith("Integra ") or subject.startswith("Reintegra "):
-            return sha, "sacar"
-    return None, "fuera"
-
-
-def _revertir_commit(line_dir: str, objetivo: str, subject: str) -> str:
-    """`git revert` del commit; conflicto ⇒ aborta y lanza `_ConflictoRevert`."""
-    head = git(line_dir, "rev-parse", "HEAD")
-    partes = git(line_dir, "rev-list", "--parents", "-n", "1", objetivo).split()
-    args = ["revert", "--no-edit", objetivo] if len(partes) == 2 else ["revert", "-m", "1", "--no-edit", objetivo]
-    done = subprocess.run(["git", "-C", line_dir, *args], capture_output=True, text=True)
-    if done.returncode:
-        culpables = git(line_dir, "diff", "--name-only", "--diff-filter=U").splitlines()
-        subprocess.run(["git", "-C", line_dir, "revert", "--abort"], capture_output=True)
-        if git(line_dir, "rev-parse", "HEAD") != head:
-            raise ValueError("el abort del revert dejó la línea en un estado distinto; requiere revisión")
-        raise _ConflictoRevert(culpables)
-    git(line_dir, "commit", "--amend", "-m", subject, "-m", f"Revierte {objetivo}.")
-    return git(line_dir, "rev-parse", "HEAD")
+def _integrar_en_linea(root: str, entry: dict, request_id: str, tip: str) -> dict:
+    """Merge --no-ff del tip en la línea, o reintegra tras un revert
+    (RUST-66 3d: relay-request::lineas_integra::integrar)."""
+    return _linea_rust("line.integrar", root=str(root), nombre=entry["linea"], id=request_id,
+                       ticket=entry.get("ticket") or "", tip=tip)
 
 
 def _bloqueo_revert(root: str, entry: dict, ln: dict, archivos: list[str], operacion: str) -> None:
@@ -304,31 +249,21 @@ def _bloqueo_revert(root: str, entry: dict, ln: dict, archivos: list[str], opera
 def revertir_integra(root: str, entry: dict, motivo: str) -> str | None:
     """Chokepoint LINEA-REVERT: revierte la `Integra` del pedido en su línea.
 
-    Idempotente; sin línea activa o sin integra propia ⇒ None.
+    Idempotente; sin línea activa o sin integra propia ⇒ None
+    (RUST-66 3d: relay-request::lineas_integra::revertir_integra).
     """
-    import messaging.mailbox as inbox
     if not entry.get("linea"):
         return None
-    path = _line_path(root, entry["linea"])
-    if not path.is_file() or not inbox.linea_activa(json.loads(path.read_text())):
-        return None
-    ln = line(root, entry["linea"])
-    directory = ln["directory"]
-    _on_line(ln)
-    objetivo, accion = _aplicado_en_linea(directory, entry["id"])
-    if objetivo is None:
-        return None
-    if accion == "restaurar":
-        return objetivo
-    ticket = entry.get("ticket") or entry["id"]
-    try:
-        return _revertir_commit(directory, objetivo,
-                                f"Revierte integra {ticket} ({entry['id']}): {motivo}")
-    except _ConflictoRevert as exc:
-        _bloqueo_revert(root, entry, ln, exc.archivos, f"revert de Integra {entry['id']}")
+    hecho = _linea_rust("line.revertir_integra", root=str(root), nombre=entry["linea"], id=entry["id"],
+                        ticket=entry.get("ticket") or "", motivo=motivo)
+    if hecho.get("conflicto") is not None:
+        archivos = hecho["conflicto"]
+        ln = line(root, entry["linea"])
+        _bloqueo_revert(root, entry, ln, archivos, f"revert de Integra {entry['id']}")
         raise ValueError(f"conflicto al revertir Integra {entry['id']} en {ln['branch']} "
-                         f"({', '.join(exc.archivos) if exc.archivos else 'sin archivos listados'}): "
-                         "revert abortado, línea intacta, PM avisado con [bloqueo]") from exc
+                         f"({', '.join(archivos) if archivos else 'sin archivos listados'}): "
+                         "revert abortado, línea intacta, PM avisado con [bloqueo]")
+    return hecho["head"]
 
 
 def sync_line(root: str, name: str, *, abort_on_conflict: bool = False) -> dict:

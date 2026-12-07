@@ -594,6 +594,22 @@ pub fn line(args: &[String]) -> i32 {
                 .unwrap_or(false),
             payload.get("head").and_then(|v| v.as_str()),
         )),
+        "line.integrar" => responder_resultado(relay_request::lineas_integra::integrar(
+            std::path::Path::new(texto("root")),
+            texto("nombre"),
+            texto("id"),
+            texto("ticket"),
+            texto("tip"),
+        )),
+        "line.revertir_integra" => {
+            responder_resultado(relay_request::lineas_integra::revertir_integra(
+                std::path::Path::new(texto("root")),
+                texto("nombre"),
+                texto("id"),
+                texto("ticket"),
+                texto("motivo"),
+            ))
+        }
         otro => {
             eprintln!("relay request line: op desconocida {otro:?}");
             1
