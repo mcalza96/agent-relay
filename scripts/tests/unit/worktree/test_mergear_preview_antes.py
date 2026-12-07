@@ -11,7 +11,6 @@ from worktree import approvals as aprobaciones
 from worktree import pr_boundary as frontera_pr
 from gate import runner as gate
 from worktree import merged_pr as pr_mergeada
-from worktree import register as registro
 import messaging.routing as ruteo
 from unit.cli.test_merge_en_cola import PID, PR, Base
 from integracion import integracion  # noqa: E402
@@ -37,7 +36,6 @@ class _Pre(Base):
             "fusion": patch.object(gate, "_previa_fusion", return_value=(True, 0.0, [])),
             "candados": patch.object(gate, "_candados_borrados", return_value=None),
             "frontera": patch.object(frontera_pr, "_exigir_frontera", return_value=None),
-            "arbol": patch.object(registro, "arbol_a_registrar", return_value=None),
         }
         self.d = {k: p.start() for k, p in self.dobles.items()}
         for p in self.dobles.values():

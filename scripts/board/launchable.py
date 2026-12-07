@@ -276,12 +276,6 @@ def _diff_pedido(entry: dict, gestion: str) -> set[str]:
                            "casa": _casa()})["archivos"])
 
 
-def _ruta_diff_memo(clave: tuple) -> str:
-    """Memo en disco por par de shas (ruta local; el binario no lo necesita)."""
-    digesto = hashlib.sha256(json.dumps(clave, sort_keys=True).encode()).hexdigest()
-    return os.path.join(tempfile.gettempdir(), "agent-relay-diff-memo",
-                        digesto[:24] + ".json")
-
 
 def _avisar_cumplidas(root: str, fila: dict, enviar=None) -> bool:
     """Un [encargo] por ticket y condición: la marca durable evita el doble aviso.

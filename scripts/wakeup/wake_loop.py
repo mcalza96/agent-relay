@@ -176,22 +176,6 @@ def _expected_exists(expected: str | None, repo: str) -> bool:
     return bool(glob.glob(os.path.join(gr, expected)))
 
 
-def _accion_previa(root: str, sid: str) -> str | None:
-    """Última acción del vigilante sobre la sesión según el log (de aquí se
-    deriva el conteo de cortes, sin archivo de estado aparte)."""
-    try:
-        with open(os.path.join(root, VIGILANTE_LOG), encoding="utf-8") as f:
-            ultima = None
-            for line in f:
-                try:
-                    e = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(e, dict) and e.get("sid") == sid and e.get("accion") in ("corte", "bloqueo"):
-                    ultima = e["accion"]
-            return ultima
-    except FileNotFoundError:
-        return None
 
 def _registrar_vigilante(root: str, sid: str, sin_s: float, accion: str, detalle: str) -> None:
     """Una línea por corte: sesión, segundos sin tokens y resultado."""

@@ -683,14 +683,6 @@ def _devs_corriendo(root: str, db=None) -> dict:
     return corriendo
 
 
-def _pms_libres(root: str, db) -> list[str]:
-    """PMs that can launch: no per-PM cap (CUPO-REAL); only MAX_GLOBAL.
-
-    Neither an open PR nor a running dev occupies: the line freezes, not the work.
-    """
-    return sorted(pm for pm in mailboxes(root)
-                  if pm != roles.po(root) and roles.es_buzon_gestionado(pm))
-
 
 def _despertar_falla(ultimo: str | None) -> bool:
     """The last `.wakes.log` line for the mailbox is a wake that did not deliver."""

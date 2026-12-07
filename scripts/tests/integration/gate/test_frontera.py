@@ -10,7 +10,6 @@ from __future__ import annotations
 
 AFINIDAD = "arbol"  # el gate junta a los consumidores del árbol en un worker
 
-import json
 import os
 import re
 import subprocess
@@ -351,30 +350,6 @@ class TrinqueteTest(unittest.TestCase):
         deuda = {("T1", "scripts/tests/test_muestra.py", "MuestraTest.test_git"): "TESTS-TRINQUETE"}
         _, muertas = frontera.conciliar(deuda, set())
         self.assertEqual(muertas, [("T1", "scripts/tests/test_muestra.py", "MuestraTest.test_git")])
-
-    def test_t4_no_juzga_sin_cinco_corridas_y_si_con_mediana_sobre_10ms(self):
-        id_lento = "scripts/tests/test_muestra.py::MuestraTest.test_lento"
-        id_corto = "scripts/tests/test_muestra.py::MuestraTest.test_corto"
-        historial = {id_lento: [20, 30, 40, 50, 60], id_corto: [20, 30]}
-        self.assertEqual(frontera.violaciones_tiempo(historial),
-                         {("T4", "scripts/tests/test_muestra.py", "MuestraTest.test_lento")})
-        self.assertEqual(frontera.violaciones_tiempo(historial, lentos=[id_lento]), set())
-
-    def test_t4_lee_el_hermano_de_gates_jsonl_una_sola_fuente(self):
-        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as f:
-            ruta = f.name
-            for ms in (8, 9, 10, 12, 14):
-                f.write(json.dumps({"inicio": "2026-11-24T00:00:00+00:00",
-                                    "id": "scripts/tests/test_muestra.py::MuestraTest.test_x",
-                                    "ms": ms}) + "\n")
-        try:
-            historial = frontera.historial_duraciones(ruta)
-            self.assertEqual(len(historial["scripts/tests/test_muestra.py::MuestraTest.test_x"]), 5)
-            self.assertEqual(frontera.violaciones_tiempo(historial), set())  # mediana 10
-            self.assertEqual(frontera.violaciones_tiempo(historial, tope_ms=9),
-                             {("T4", "scripts/tests/test_muestra.py", "MuestraTest.test_x")})
-        finally:
-            os.unlink(ruta)
 
 
 class FixtureTrinqueteTest(unittest.TestCase):

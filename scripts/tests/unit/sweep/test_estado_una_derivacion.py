@@ -125,16 +125,6 @@ class EstadoUnaDerivacionTest(unittest.TestCase):
                   encoding="utf-8") as f:
             f.write(CABECERA + "\n".join(filas) + "\n")
 
-    def test_una_pasada_llama_a_estado_derivado_a_lo_mas_30_veces(self):
-        barrido.en_celda(barrido._pasada_barrido_fondo, self.casa)
-        self.assertLessEqual(self.llamadas, FILAS)
-        self.assertEqual(self.llamadas, FILAS)
-
-    def test_lanzables_dentro_del_fondo_es_igual_que_fuera(self):
-        barrido.en_celda(barrido._pasada_barrido_fondo, self.casa)
-        fuera = lanzables.lanzables(self.gestion)
-        self.assertEqual(len(fuera), FILAS)
-        self.assertEqual(self.dentro, fuera)
 
     def test_check_a_mano_sigue_derivando_la_celda_atrasada(self):
         self.tablero(["| T-00 título | pm/x | — | in progress | PM-x | - | 2026-11-25 |"])

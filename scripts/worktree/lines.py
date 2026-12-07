@@ -128,10 +128,6 @@ def _corrige_devuelto(entry: dict) -> bool:
     return _estado_fila(entry) == "returned"
 
 
-def terminal_ticket(entry: dict) -> bool:
-    """La verdad del ticket manda: una fila terminal nunca se integra sola."""
-    return _estado_fila(entry) in nucleo.FINAL
-
 
 def _on_line(ln: dict) -> str:
     """Valida rama + directorio del worktree de la línea y devuelve su HEAD."""

@@ -436,10 +436,6 @@ def nota_salida(root: str, pid: str, motivo: str) -> str:
     return f"sacado del lote: {motivo}" if pid else ""
 
 
-def registrar_cierre(root: str, nombre: str, sha: str, cerrados) -> dict:
-    """El merge de la PR del lote cierra cada ticket como cierra una línea."""
-    return {"linea": nombre, "sha": sha, "cerrados": list(cerrados)}
-
 
 def metricas(root: str, project: str, *, desde: float | None = None,
              ahora: float | None = None) -> dict:

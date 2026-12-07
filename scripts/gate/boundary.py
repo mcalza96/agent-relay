@@ -86,32 +86,6 @@ def lineas_codigo(texto: str, marcas: tuple[str, ...] = ()) -> int:
                if linea.strip() and not any(linea.strip().startswith(m) for m in marcas))
 
 
-def lineas_de(raiz: Path | str, rel: str) -> int:
-    """Conteo R5 de `rel` con la config de `raiz`: reemplazo nombrado de los topes literales."""
-    raiz = Path(raiz)
-    ruta = raiz / rel
-    return lineas_codigo(_leer(ruta), marcadores(raiz).get(ruta.suffix, ()))
-
-
-def tope_de(raiz: Path | str, rel: str, deuda: str | None = None) -> int:
-    """Tope R5 vigente de `rel`: el congelado si tiene entrada, o el absoluto."""
-    raiz = Path(raiz)
-    if deuda is None:
-        ruta = raiz / "scripts" / "frontera.txt"
-        deuda = _leer(ruta) if ruta.is_file() else None
-    for (regla, ruta_deuda, detalle) in parse_deuda(deuda):
-        if regla == "R5" and ruta_deuda == rel and detalle.isdigit():
-            return int(detalle)
-    return TOPE_NUCLEO if rel.startswith("scripts/") else TOPE_ADAPTER
-
-
-def tope_registro(raiz: Path | str) -> int:
-    """Tope de líneas de `frontera.txt`, declarado en la config (no en el test)."""
-    try:
-        valor = contrato.leer(str(raiz)).get("topes", {}).get("frontera_lineas")
-    except (OSError, ValueError):
-        valor = None
-    return int(valor) if isinstance(valor, int) else 0
 
 
 def componentes(texto: str) -> int:
@@ -867,37 +841,6 @@ def cupo_carril() -> int:
     return int(_puerta({"op": "carril.cupo", "valor": efectivo, "defecto": 1})["cupo"])
 
 
-def reclamo_carril(pedidos, concurrencia, carril, clave=None):
-    """El encolado que puede reclamarse, o None. No muta `pedidos`."""
-    ordenados = sorted((p for p in pedidos if p.get("estado") == "encolado"),
-                       key=clave or (lambda p: p.get("seq", 0)))
-    elegido = _puerta({"op": "carril.reclamar",
-                       "pedidos": [{"id": p.get("id"), "estado": p.get("estado"),
-                                    "tipo": p.get("tipo"), "seq": p.get("seq", 0)}
-                                   for p in pedidos],
-                       "concurrencia": concurrencia, "carril": carril,
-                       "orden": [p.get("id") for p in ordenados]})["id"]
-    if elegido is None:
-        return None
-    return next((p for p in ordenados if p.get("id") == elegido), None)
-
-
-def violaciones_tiempo(historial: dict, *, tope_ms: float = TOPE_TEST_MS,
-                       ventana: int = VENTANA_TEST, lentos=()) -> set[tuple[str, str, str]]:
-    """T4: tests con `ventana` corridas y mediana sobre `tope_ms` sin @lento.
-
-    `lentos` son ids `ruta::Clase.test` declarados con `lento('motivo')`; el
-    gate los lee del marcador. Los que no juntan `ventana` corridas no se juzgan.
-    """
-    declarados = set(lentos)
-    halladas = set()
-    for id_test, valores in historial.items():
-        if id_test in declarados or len(valores) < ventana:
-            continue
-        if mediana(valores[-ventana:]) > tope_ms:
-            ruta, sep, detalle = id_test.partition("::")
-            halladas.add(("T4", ruta, detalle))
-    return halladas
 
 
 def topes_tiempo(proyecto: str | None = None) -> dict:

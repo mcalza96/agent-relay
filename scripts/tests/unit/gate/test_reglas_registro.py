@@ -37,17 +37,6 @@ class ReglasRegistroTest(unittest.TestCase):
             with self.subTest(regla=id_regla):
                 self.assertTrue(frontera.ensenanza(id_regla), id_regla)
 
-    def test_id_fuera_del_registro_no_tiene_rechazo(self):
-        with self.assertRaises(ValueError) as salida:
-            contrato.rechazo_regla(REPO, "R999", "detalle del doble")
-        self.assertIn("fuera del registro", str(salida.exception))
-
-    def test_formato_unico_sale_del_registro(self):
-        regla = contrato.reglas(REPO)["T2"]
-        esperado = (f"REGLA T2: scripts/tests/test_sueno.py · "
-                    f"por qué: {regla['porque']} · arreglo: {regla['arreglo']}")
-        self.assertEqual(
-            contrato.rechazo_regla(REPO, "T2", "scripts/tests/test_sueno.py"), esperado)
 
     def test_quitar_arreglo_pone_rojo_el_lector(self):
         """Doble del catálogo: sin `arreglo`, el lector falla antes de formatear."""

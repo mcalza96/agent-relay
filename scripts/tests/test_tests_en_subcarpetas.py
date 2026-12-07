@@ -10,7 +10,6 @@ ESTRUCTURA-TESTS-<PAQUETE>, para no compartir `test_estructura.py` con los corte
 """
 import contextlib
 import io
-import json
 import os
 import shutil
 import sys
@@ -30,7 +29,6 @@ for _ruta in (str(RAIZ), str(SCRIPTS), str(TESTS), str(RAIZ / "adapters" / "gate
 import python_unittest  # noqa: E402
 import python_parallel as nucleo  # noqa: E402
 from core import receipt_contract as contrato  # noqa: E402
-import gate.boundary as frontera  # noqa: E402
 
 
 def _aplanar(suite):
@@ -209,22 +207,6 @@ class GlobTest(unittest.TestCase):
 
 class ClaveRutaTest(unittest.TestCase):
     """Las T y las duraciones siguen claveadas por ruta, aunque esté en subcarpeta."""
-
-    def test_la_clave_sigue_siendo_la_ruta(self):
-        id_lento = "scripts/tests/unit/core/test_a.py::Caso.test_lento"
-        with tempfile.TemporaryDirectory(prefix="subcarpetas-duraciones-") as tmp:
-            ruta = Path(tmp) / "duraciones-tests.jsonl"
-            ruta.write_text("".join(json.dumps({"id": id_lento, "ms": ms}) + "\n"
-                                    for ms in (20, 30, 40, 50, 60)), encoding="utf-8")
-            historial = frontera.historial_duraciones(ruta)
-            self.assertEqual(len(historial[id_lento]), 5)
-            self.assertEqual(frontera.violaciones_tiempo(historial),
-                             {("T4", "scripts/tests/unit/core/test_a.py", "Caso.test_lento")})
-            self.assertEqual(frontera.violaciones_tiempo(historial, lentos={id_lento}), set())
-        linea = f"T4 {id_lento}  # TESTS\n"
-        self.assertEqual(frontera.parse_deuda(linea),
-                         {("T4", "scripts/tests/unit/core/test_a.py", "Caso.test_lento"): "TESTS"})
-        self.assertEqual(frontera.formatear_deuda(frontera.parse_deuda(linea)), linea)
 
 
 class Movidos(unittest.TestCase):

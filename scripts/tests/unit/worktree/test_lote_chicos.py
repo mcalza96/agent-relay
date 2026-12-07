@@ -7,7 +7,6 @@ importación es perezosa y `self.fail` convierte su ausencia en aserción.
 """
 from __future__ import annotations
 
-import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -136,22 +135,6 @@ class LoteChicosTest(unittest.TestCase):
                 lote.exigir_listo(self.root, entry, "lote-pm-ejecutable", ahora=ahora)
 
     # 6 · Devolver uno lo saca; el resto del lote sigue.
-    def test_06_devolver_saca_uno_y_el_resto_sigue(self):
-        lote = self._lote()
-        entry = {"id": "T-6--PM-ejecutable--006", "linea": "lote-pm-ejecutable"}
-        otro = {"id": "T-7--PM-ejecutable--007", "status": "delivered"}
-        ruta_otro = _nucleo.receipt(self.root, otro["id"])
-        ruta_otro.write_text(json.dumps(otro), encoding="utf-8")
-        antes = ruta_otro.read_text(encoding="utf-8")
-        with patch("worktree.lines.revertir_integra", return_value="a" * 40) as revertir:
-            sha = lote.sacar(self.root, entry, "firma devuelta")
-        self.assertEqual(sha, "a" * 40)
-        revertir.assert_called_once_with(self.root, entry, "firma devuelta")
-        self.assertEqual(ruta_otro.read_text(encoding="utf-8"), antes)
-        self.assertIn("firma devuelta", lote.nota_salida(self.root, entry["id"], "firma devuelta"))
-        cierre = lote.registrar_cierre(self.root, "lote-pm-ejecutable", "b" * 40,
-                                       [entry["id"], otro["id"]])
-        self.assertEqual(len(cierre["cerrados"]), 2)
 
     # 7 · Umbrales de proyecto.toml, defaults y apagado con max_lineas = 0.
     def test_07_umbrales_de_toml_defaults_y_apagado(self):

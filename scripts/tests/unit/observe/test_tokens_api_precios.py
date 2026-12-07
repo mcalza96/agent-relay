@@ -92,43 +92,8 @@ class PreciosTest(Base):
         # Sin fuente, fuera de la tabla: la fila se queda CIEGO, nunca $0.
         self.assertNotIn("hy4-preview", tabla)
 
-    @integracion
-    @worktree_fixture.lento("binario relay real: el panel se decide en Rust (RUST-80)")
-    def test_filas_con_tarifa_muestran_usd_y_la_sin_fuente_sigue_ciego(self):
-        self.escribir("tokens", [
-            self.fila_tokens("dev", "hy4-flash", None),
-            self.fila_tokens("po", "claude-opus-5-5", "PO-x"),
-            self.fila_tokens("pm", "modelo-sin-fuente", "PM-x"),
-        ])
-        filas = {(f["rol"], f["modelo"]): f for f in self.filas()}
-        self.assertEqual(filas[("dev", "hy4-flash")]["hoy"]["costo_usd"], 0.381)
-        self.assertEqual(filas[("po", "claude-opus-5-5")]["hoy"]["costo_usd"], 26.0)
-        self.assertIsNone(filas[("pm", "modelo-sin-fuente")]["hoy"]["costo_usd"])
-        texto = "\n".join(panel._bloque_roles(
-            {"roles": [{"nombre": "app", "filas": list(filas.values())}]}, 120))
-        fila_pm = next(x for x in texto.splitlines() if "PM+" in x)
-        self.assertIn("$26", texto)
-        self.assertIn("CIEGO", fila_pm)
-        self.assertNotIn("$0", fila_pm)
-
 
 class ModeloPmTest(Base):
-    @integracion
-    @worktree_fixture.lento("binario relay real: el panel se decide en Rust (RUST-80)")
-    def test_fila_pm_toma_el_modelo_de_la_sesion_y_no_dice_guion(self):
-        sid = "ses-pm-modelo"
-        self.escribir("metricas", [self.fila_metrica_pm(
-            sid, "muse-spark-1.3-contributor")])
-        self.escribir("tokens", [self.fila_tokens(
-            "pm", None, "PM-ejecutable", sesion=sid)])
-        fila = next(f for f in self.filas() if f["rol"] == "pm")
-        self.assertEqual(fila["modelo"], "muse-spark-1.3-contributor")
-        self.assertEqual(fila["hoy"]["costo_usd"], 0.32)
-        texto = "\n".join(panel._bloque_roles(
-            {"roles": [{"nombre": "app", "filas": [fila]}]}, 120))
-        fila_pm = next(x for x in texto.splitlines() if "PM+" in x)
-        self.assertIn("muse-spark-1.3-contributor", fila_pm)
-        self.assertNotIn("—", fila_pm)
 
     @integracion
     @worktree_fixture.lento("binario relay real: el panel se decide en Rust (RUST-80)")

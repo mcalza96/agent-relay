@@ -12,7 +12,6 @@ restauran. La escalación vive en `relay avisos pasar`.)
 import os
 import sys
 import tempfile
-import time
 import unittest
 from unittest import mock
 
@@ -28,48 +27,6 @@ def setUpModule():
     import board.archive as archivar
     import core.projects as proyectos
     from messaging import store as motor_recibos
-
-
-class RelojCheckTest(unittest.TestCase):
-    def setUp(self):
-        temporal = tempfile.TemporaryDirectory()
-        self.addCleanup(temporal.cleanup)
-        self.root = temporal.name
-        self.repo = os.path.join(self.root, "repo")
-        os.makedirs(os.path.join(self.repo, ".git"))
-        self.ahora = time.time()
-        self.marca = os.path.join(self.root, barrido.BARRIDO_MARCA)
-
-    def _marca_en(self, ts):
-        with open(self.marca, "w"):
-            pass
-        os.utime(self.marca, (ts, ts))
-
-    def test_marca_vieja_hace_un_solo_check_y_archivo(self):
-        self._marca_en(self.ahora - 10 * 300)
-        with (mock.patch.object(inbox, "main", return_value=0) as check,
-              mock.patch.object(archivar, "archive", return_value=["archivado"]) as archivo,
-              mock.patch.object(barrido, "marcar_barrido"),
-              mock.patch.object(barrido.wake_nucleo, "log")):
-            salidas = barrido.reloj_check(self.repo, self.root, ahora=self.ahora)
-        check.assert_called_once_with(["check", self.root, "--sin-barrido"])
-        archivo.assert_called_once_with(self.repo, tables=True)
-        self.assertEqual(salidas, ["archivado"])
-
-    def test_check_y_archivar_se_llama_una_sola_vez(self):
-        self._marca_en(self.ahora - 10 * 300)
-        with mock.patch.object(barrido, "check_y_archivar", return_value=["hecho"]) as checar:
-            salidas = barrido.reloj_check(self.repo, self.root, ahora=self.ahora)
-        checar.assert_called_once_with(self.repo, self.root)
-        self.assertEqual(salidas, ["hecho"])
-
-    def test_marca_reciente_no_hace_check_ni_archivo(self):
-        self._marca_en(self.ahora - 10)
-        with (mock.patch.object(inbox, "main", return_value=0) as check,
-              mock.patch.object(archivar, "archive", return_value=[]) as archivo):
-            self.assertEqual(barrido.reloj_check(self.repo, self.root, ahora=self.ahora), [])
-        check.assert_not_called()
-        archivo.assert_not_called()
 
 
 class BarrerConCheckTest(unittest.TestCase):

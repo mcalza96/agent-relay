@@ -84,18 +84,7 @@ class PMSigueConPRTest(unittest.TestCase):
         return inbox.diagnostico(self.root, today=HOY)
 
     # --- candado 1: PM con PR abierto y sin devs aparece libre ---
-    def test_pm_con_pr_y_sin_devs_es_libre(self):
-        libres = inbox._pms_libres(self.root, None)
-        self.assertEqual(libres, [])
-        inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
-        self.entrega_pr("QQ-9--PM-a--20261119120000-1", "PM-a", "QQ-9")
-        self.assertEqual(inbox._pms_libres(self.root, None), ["PM-a"])
 
-    def test_pm_con_dev_corriendo_sigue_libre(self):
-        # CUPO-REAL (dueño 2026-11-23): sin tope por PM, un dev corriendo no
-        # ocupa al PM (antes: no era libre).
-        inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
-        self.assertEqual(inbox._pms_libres(self.root, None), ["PM-a"])
 
     @integracion
     @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")

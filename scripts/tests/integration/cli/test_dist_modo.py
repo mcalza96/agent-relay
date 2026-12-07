@@ -283,28 +283,6 @@ class ConvivenciaTest(unittest.TestCase):
                 dw_entrega._validar_base_consumidor(str(proyecto), "HEAD")
 
 
-class BloqueCierreTest(unittest.TestCase):
-    def test_bloques_usan_el_ejecutable_del_proyecto(self):
-        try:
-            import launcher.launch as lanzar
-            import worktree.pr_watch as pr_watch
-        finally:
-            sys.path.pop(0)
-        with tempfile.TemporaryDirectory(prefix="distmodo-msg-") as tmp:
-            binario = Path(tmp) / "costos"
-            binario.mkdir()
-            config_local(binario).write_text('relay = "binario"\n', encoding="utf-8")
-            (binario / "relay.pyz").write_bytes(b"falso")
-            codigo = Path(tmp) / "otro"
-            codigo.mkdir()
-            for proyecto, marca in ((str(binario), "relay.pyz"), (str(codigo), "relay.py")):
-                with self.subTest(proyecto=proyecto):
-                    bloque = lanzar._close_block("PM-x", str(binario), "T-1", proyecto)
-                    self.assertIn(marca, bloque)
-                    comando = pr_watch.comando_cierre(proyecto, Path(proyecto), "T-1", "a" * 40)
-                    self.assertIn(marca, comando)
-
-
 class WakePyzTest(unittest.TestCase):
     """El wake ve las lecturas hechas con el binario (par de test_wake)."""
 

@@ -118,22 +118,6 @@ class CostoTest(Base):
         self.assertIn("CIEGO", texto)
         self.assertNotIn("$0", texto)
 
-    @integracion
-    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
-    def test_grupo_con_fila_ciego_suma_ciego(self):
-        self.config(TARIFAS)
-        self.eventos([
-            self.fila("po", "claude-opus-5-5", "PO-x"),
-            self.fila("pm", "modelo-sin-tarifa", "PM-x"),
-        ])
-        texto = "\n".join(panel._bloque_roles(
-            {"roles": [{"nombre": "app", "filas": self.foto()["tokens"]["roles"]}]},
-            120))
-        fila_po = next(x for x in texto.splitlines() if "PO+" in x)
-        fila_pm = next(x for x in texto.splitlines() if "PM+" in x)
-        self.assertIn("$26", fila_po)
-        self.assertIn("CIEGO", fila_pm)
-        self.assertNotIn("$0", fila_pm)
 
     @integracion
     @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")

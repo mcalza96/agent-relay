@@ -18,7 +18,6 @@ from worktree import approvals as aprobaciones  # noqa: E402
 from worktree import close as dw_cierre  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
 from worktree import review as dw_revision  # noqa: E402
-import gate.boundary as frontera  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
@@ -207,13 +206,6 @@ class CandadosOkReintentoTest(Base):
         self.assertEqual(self._filas("claude"), [])
 
     # 9
-    def test_09_los_topes_no_suben(self):
-        raiz = Path(__file__).resolve().parents[1]
-        repo = raiz.parent
-        rel = "scripts/gate/queue.py"
-        self.assertLessEqual(frontera.lineas_de(repo, rel), frontera.tope_de(repo, rel))
-        self.assertLessEqual(len((raiz / "frontera.txt").read_text().splitlines()),
-                             frontera.tope_registro(repo))
 
 
 if __name__ == "__main__":

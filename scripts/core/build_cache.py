@@ -54,14 +54,3 @@ def fijar_en_worktree(arbol: str | os.PathLike) -> Path | None:
     return config
 
 
-def entorno_para_arbol(repo, arbol) -> dict:
-    """`entorno(arbol)` solo si el árbol que se prueba ya trae este módulo.
-
-    BUILD-LEGADO (03-12): una entrega con base anterior a BUILD-COMPARTIDO trae
-    el `binario_relay` viejo, que busca `target/debug/relay` en su propio árbol;
-    con CARGO_TARGET_DIR el binario quedaba en la caché y todos sus tests
-    fallaban al importar. Ese árbol compila como antes, en su propio target.
-    """
-    if not (Path(arbol) / "scripts" / "core" / "build_cache.py").exists():
-        return {}
-    return entorno(arbol)

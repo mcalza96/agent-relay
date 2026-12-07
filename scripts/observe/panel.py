@@ -279,16 +279,6 @@ def _ahora(foto: dict, modo=None) -> list[str]:
     return _lineas(_pieza("ahora", foto=foto, modo=_modo(modo)), "ahora")
 
 
-def _bloque_devs(foto: dict, modo=None, ancho=120) -> list[str]:
-    """Bloque DEVS: lo decide el binario (op `devs`)."""
-    return _lineas(_pieza("devs", foto=foto, width=ancho, modo=_modo(modo)), "devs")
-
-
-def _bloque_roles(foto: dict, ancho: int = 120, modo=None, seleccion=0,
-                  abierta=None) -> list[str]:
-    """ROLES en 3 filas por proyecto: lo decide el binario (op `roles-bloque`)."""
-    return _lineas(_pieza("roles-bloque", foto=foto, width=ancho,
-                          row=seleccion, open=abierta, modo=_modo(modo)), "roles-bloque")
 
 
 def render(foto: dict, ancho: int = 120, *, nombre: str = "gestion",

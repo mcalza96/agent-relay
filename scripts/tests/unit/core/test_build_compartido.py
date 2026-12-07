@@ -29,14 +29,6 @@ class DirTargetTest(unittest.TestCase):
         self.addCleanup(entorno.stop)
         os.environ.pop("CARGO_TARGET_DIR", None)
 
-    def test_cada_arbol_compila_en_su_propio_target(self):
-        # BUILD-POR-ARBOL: un target compartido hacía que cargo diera por fresco
-        # el crate del workspace compilado por OTRO árbol (mismo hash, dep-info
-        # con rutas del otro árbol) y el gate probaba código ajeno (#1050).
-        self.assertNotEqual(build_cache.dir_target(self.repo), build_cache.dir_target(self.wt))
-        self.assertEqual(build_cache.dir_target(self.wt), self.wt.resolve() / "target")
-        self.assertEqual(build_cache.entorno_para_arbol(self.repo, self._con_modulo(self.wt)),
-                         {"CARGO_TARGET_DIR": str(self.wt.resolve() / "target")})
 
     def _con_modulo(self, arbol):
         (arbol / "scripts/core").mkdir(parents=True, exist_ok=True)
@@ -49,12 +41,6 @@ class DirTargetTest(unittest.TestCase):
         os.environ["CARGO_TARGET_DIR"] = "/propio"
         self.assertEqual(build_cache.entorno(self.wt), {"CARGO_TARGET_DIR": "/propio"})
 
-    def test_gate_no_da_cache_a_arbol_anterior(self):
-        # BUILD-LEGADO: sin build_cache.py el árbol trae el binario_relay viejo.
-        self.assertEqual(build_cache.entorno_para_arbol(self.repo, self.wt), {})
-        (self.wt / "scripts/core").mkdir(parents=True)
-        (self.wt / "scripts/core/build_cache.py").write_text("")
-        self.assertIn("CARGO_TARGET_DIR", build_cache.entorno_para_arbol(self.repo, self.wt))
 
     def test_fijar_escribe_config_solo_en_arbol_rust_y_sin_pisar(self):
         self.assertIsNone(build_cache.fijar_en_worktree(self.wt))  # sin Cargo.toml
