@@ -11,6 +11,7 @@ pub mod autoexec;
 pub mod avanzar;
 pub mod caza;
 pub mod cola_lanzar;
+pub mod consumidor;
 pub mod contexto;
 pub mod cupo;
 pub mod daemon;
