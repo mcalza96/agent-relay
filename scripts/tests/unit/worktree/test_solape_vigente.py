@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 
-import worktree.deploy as despliegue  # noqa: E402
+import worktree.register as despliegue  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 import board.status as status  # noqa: E402
@@ -85,8 +85,8 @@ class SolapeVigenteTest(unittest.TestCase):
             mock.patch.object(pr_watch, "pull_identity", return_value=dict(observado)),
             mock.patch.object(pr_watch, "_gh", side_effect=lambda repo, *a: "owner/app\n"
                               if a[:2] == ("repo", "view") else json.dumps([[]])),
-            mock.patch.object(despliegue, "cupo", return_value=1),
-            mock.patch.object(despliegue, "aviso", return_value=""),
+            mock.patch.object(despliegue, "_cupo_despliegue", return_value=1),
+            mock.patch.object(despliegue, "_aviso_despliegue", return_value=""),
             mock.patch.object(inbox, "launch_lock", return_value=contextlib.nullcontext()),
             mock.patch.object(dw_aprobaciones, "merge_si_cumple", return_value=None),
             mock.patch.object(dw_registro, "_avisar_pr_al_po", return_value=None),

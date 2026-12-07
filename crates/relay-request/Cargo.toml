@@ -7,7 +7,7 @@ license.workspace = true
 [dependencies]
 relay-notify = { path = "../relay-notify" }
 relay-core = { path = "../relay-core" }
-relay-gate = { path = "../relay-gate" }
+relay-avisos = { path = "../relay-avisos" }
 relay-git = { path = "../relay-git" }
 relay-log = { path = "../relay-log" }
 relay-rules = { path = "../relay-rules" }

@@ -128,8 +128,8 @@ class FronteraOkRegistroTest(unittest.TestCase):
             mock.patch.object(dw_registro, "_rojo_sin_fix", return_value=None),
             mock.patch("board.status.frenar", return_value=("ok", "")),
             mock.patch("gate.queue.encolar", return_value={"id": "G-9"}),
-            mock.patch("worktree.deploy.cupo", return_value=1),
-            mock.patch("worktree.deploy.aviso", return_value=""),
+            mock.patch("worktree.register._cupo_despliegue", return_value=1),
+            mock.patch("worktree.register._aviso_despliegue", return_value=""),
             mock.patch.object(pr_watch, "pull_identity", return_value={"pr_head": HEAD}),
             mock.patch.object(pr_watch, "_gh", side_effect=lambda repo, *a: "owner/app\n"
                               if a[:2] == ("repo", "view") else json.dumps([[]])),

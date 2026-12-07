@@ -121,8 +121,8 @@ class CierreSinCheckoutTest(unittest.TestCase):
         pila.enter_context(mock.patch.object(dw_cierre, "_preview_extra", return_value=None))
         pila.enter_context(mock.patch.object(dw_cierre, "_borrar_rama_remota", return_value=None))
         pila.enter_context(mock.patch.object(dw_lineas, "_borrar_rama_remota", return_value=None))
-        pila.enter_context(mock.patch("worktree.deploy.estado", return_value={"estado": "sin_estado"}))
-        pila.enter_context(mock.patch("worktree.deploy.aviso", return_value=""))
+        pila.enter_context(mock.patch("worktree.close._estado_despliegue", return_value={"estado": "sin_estado"}))
+        pila.enter_context(mock.patch("worktree.close._aviso_despliegue", return_value=""))
         self.enviados = []
 
         def enviar(root, to, sender, text, when=None):

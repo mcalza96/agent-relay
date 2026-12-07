@@ -74,7 +74,7 @@ class CerrarSinWorktreeUnitTest(unittest.TestCase):
         remota, así que separarlos simula el bug de seguridad devuelto.
         """
         from contextlib import ExitStack
-        import worktree.deploy as despliegue
+        import worktree.close as despliegue
         import worktree.preview as preview_process
         if existe_dir:
             os.makedirs(self.directory, exist_ok=True)
@@ -164,8 +164,8 @@ class CerrarSinWorktreeUnitTest(unittest.TestCase):
         pila.enter_context(patch.object(dw_cierre, "_retirar_worktree",
                                         side_effect=lambda proyecto, directory, forzado=False:
                                         self.retirar_llamados.append((proyecto, directory))))
-        pila.enter_context(patch.object(despliegue, "estado", return_value={"estado": "sin_estado"}))
-        pila.enter_context(patch.object(despliegue, "aviso", return_value=""))
+        pila.enter_context(patch.object(despliegue, "_estado_despliegue", return_value={"estado": "sin_estado"}))
+        pila.enter_context(patch.object(despliegue, "_aviso_despliegue", return_value=""))
         pila.enter_context(patch.object(preview_process, "detener",
                                         side_effect=lambda previo: self.stop_llamados.append(previo)))
         return dw_cierre.close("inbox-falso", self.entry["id"], self.MAIN, "db-falsa")

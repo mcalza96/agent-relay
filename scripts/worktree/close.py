@@ -38,6 +38,15 @@ from worktree.register import _exigir_frontera, _pedido_de_pr, _pedidos_de_pr, _
 from messaging.store import escribir_estado, proyectar_recibo, abrir_estado, crear_dir_estado, borrar_estado  # RUST-25: único escritor
 
 
+
+def _estado_despliegue(project: str, sha: str) -> dict:
+    """RUST-66: hosted deploy status of `sha`, read by `relay request deploy`."""
+    return rust_puente.llamar("request deploy", {"op": "deploy.estado", "project": project, "sha": sha})["resultado"]
+
+
+def _aviso_despliegue(resultado: dict) -> str | None:
+    return rust_puente.llamar("request deploy", {"op": "deploy.aviso", "resultado": resultado})["aviso"]
+
 def _transicionar(root, pedido, a=None, **datos):
     return proyectar_recibo(root, pedido, a, _path=receipt(root, pedido), **datos)
 
@@ -358,7 +367,6 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
     elif not tip_en_main and data.get("verified") != sha:
         raise ValueError("el worktree desapareció antes del cierre; requiere revisión")
     _integrated(entry, sha, tip)
-    import worktree.deploy as despliegue
     present = subprocess.run(["git", "-C", project, "rev-parse", "--verify",
                               f"refs/heads/{entry['branch']}"], capture_output=True, text=True)
     actual = present.stdout.strip() if present.returncode == 0 else None
@@ -393,13 +401,14 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
     _retirar_worktree(project, directory, forzado=huerfano)
     if actual is not None:
         branch_guard.delete_branch_if_free(project, f"refs/heads/{entry['branch']}", actual, excluir=directory, git=git)
-    cierre = {"despliegue": despliegue.estado(project, sha)}
+    # RUST-66: deploy status lives in Rust (`relay request deploy`).
+    cierre = {"despliegue": _estado_despliegue(project, sha)}
     if motivo := _borrar_rama_remota(project, entry["branch"]):
         cierre["rama-remota"] = motivo
     if cerrado := _releer_ya_cerrado(path, project, sha):
         return cerrado
     data = _transicionar(root, request_id, "closed", **cierre)
-    texto = despliegue.aviso(data["despliegue"])
+    texto = _aviso_despliegue(data["despliegue"])
     if texto:
         print(texto, file=sys.stderr)
     return data
