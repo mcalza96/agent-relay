@@ -61,10 +61,14 @@ class LineaQuietaDevVivoTest(unittest.TestCase):
 
     @contextlib.contextmanager
     def dev(self, estado="inactiva", pids=(4242,)):
-        """Dobles del puerto y del registro de procesos: ningún test lanza lsof/ps."""
+        """Dobles del puerto, de los procesos y de las líneas: ningún test lanza lsof/ps ni relay."""
+        # RUST-66 3a: active lines come from `relay request line`; a unit test
+        # reads the record it wrote instead of launching the binary.
+        linea = json.loads((self.root / ".lineas" / "devvivo.json").read_text(encoding="utf-8"))
         with mock.patch.object(launch_queue, "estado_puerto", return_value=estado), \
                 mock.patch.object(lecturas, "procesos_en_worktree",
-                                  return_value=list(pids)):
+                                  return_value=list(pids)), \
+                mock.patch.object(inbox, "_lineas_abiertas", return_value=[linea]):
             yield
 
     def quietas(self):

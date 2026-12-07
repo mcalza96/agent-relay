@@ -51,9 +51,9 @@ class BarrerConCheckTest(unittest.TestCase):
               mock.patch.object(barrido.foco, "foco_coherente", return_value=[]),
               mock.patch.object(barrido, "_sincronizar_skill", return_value=[]),
               mock.patch.object(barrido, "verificar_harnesses", return_value=[]),
-              mock.patch.object(barrido.motor, "despertar", side_effect=RuntimeError("boom")),
               mock.patch.object(barrido, "_avisar_restos", return_value=[]),
-              mock.patch.object(barrido, "_commitear_pendiente", return_value=[]),
+              # #1182 moved the wake out of the pass: the last stage before the drain fails instead.
+              mock.patch.object(barrido, "_commitear_pendiente", side_effect=RuntimeError("boom")),
               mock.patch.object(barrido, "check_y_archivar", side_effect=checar)):
             with self.assertRaisesRegex(RuntimeError, "boom"):
                 barrido._barrer(self.repo, self.root)
