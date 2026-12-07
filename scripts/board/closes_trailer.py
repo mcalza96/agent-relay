@@ -25,7 +25,7 @@ def leer(repo: str) -> set[str]:
     """Tickets con trailer `Cierra:` en algún commit de `origin/main`."""
     try:
         ret = subprocess.run(["git", "-C", repo, "log", refmain.REMOTO,
-                              "--format=%(trailers:key=Cierra,valueonly)"],
+                              "--format=%x00%B"],
                              capture_output=True, text=True, timeout=30)
     except Exception:
         return set()
