@@ -308,25 +308,6 @@ class TrioTest(unittest.TestCase):
         inbox.send(root, buzon, "PO", "[encargo] humo")
         return root
 
-    def test_puerto_despierta_una_vez_por_id_nuevo(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        root = self._prepara(tmp.name)
-
-        class Doble:
-            def encontrar(self, _root, _buzon): return "hilo-1"
-            def estado(self, _sid): return {"estado": "inactiva", "desde": ""}
-            def enviar(self, sid, texto):
-                enviados.append((sid, texto))
-                return True
-
-        enviados = []
-        with unittest.mock.patch.object(despertar, "esperar_arranque", return_value=True):
-            despertar.despertar(root, "PM-humo", crear=lambda h, r: Doble())
-        self.assertEqual([sid for sid, _ in enviados], ["hilo-1"])
-        with open(os.path.join(root, ".wakes.log"), encoding="utf-8") as f:
-            self.assertIn("woke hilo-1", f.read())
-
     def test_puerto_cola_rancia_entrega_sin_esperar(self):
         """COLA-RANCIA: el adapter informa inactiva y el nucleo entrega."""
         import time as _t

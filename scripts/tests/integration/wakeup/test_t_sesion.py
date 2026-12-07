@@ -20,7 +20,6 @@ from integracion import salta_en_rapido
 from worktree_fixture import lento  # noqa: E402
 
 import board.archive as archivar  # noqa: E402
-import wakeup.wake_core as despertar_nucleo  # noqa: E402
 import wakeup.sessions as pm_sessions  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
@@ -64,13 +63,6 @@ class RelevoLogTest(unittest.TestCase):
             lineas = f.read().strip().split("\n")
         self.assertEqual(len(lineas), 1, lineas)
         self.assertTrue(lineas[0].endswith("PM-ranking relevo ses_OLD -> ses_NEW"), lineas)
-
-    def test_ids_anunciados_ignora_el_relevo(self):
-        self._configure(adopt="ses_OLD")
-        self._configure(adopt="ses_NEW", replace="ses_OLD")
-        despertar_nucleo.registrar(self.root, "PM-ranking", "woke ses_NEW for 7 8")
-        self.assertEqual(despertar_nucleo.ids_anunciados(self.root, "PM-ranking", "ses_NEW"),
-                         {"7", "8"})
 
     def test_archivar_mueve_el_relevo_viejo_intacto(self):
         with open(os.path.join(self.root, ".wakes.log"), "w", encoding="utf-8") as f:

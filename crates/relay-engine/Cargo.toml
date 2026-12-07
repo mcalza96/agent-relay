@@ -15,11 +15,13 @@ relay-avisos = { path = "../relay-avisos" }
 relay-config = { path = "../relay-config" }
 relay-core = { path = "../relay-core" }
 relay-git = { path = "../relay-git" }
+relay-harness = { path = "../relay-harness" }
 relay-request = { path = "../relay-request" }
 relay-log = { path = "../relay-log" }
 relay-notify = { path = "../relay-notify" }
 relay-rules = { path = "../relay-rules" }
 relay-gate = { path = "../relay-gate" }
+fs4.workspace = true
 nix.workspace = true
 serde.workspace = true
 serde_json.workspace = true

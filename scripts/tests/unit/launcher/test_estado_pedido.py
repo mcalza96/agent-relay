@@ -56,18 +56,6 @@ class EstadoPedidoTest(unittest.TestCase):
                 json.dump({"id": pid, "status": delivery}, f)
         return entry
 
-    def test_cupo_y_reencolado_ignoran_viejos_y_toman_solo_el_vivo(self):
-        self.registro("viejo-delivery", "ses-d", delivery="closed")
-        self.registro("viejo-recibo", "ses-r", status="closed")
-        self.registro("muerto", "ses-m")
-        self.registro("sin-harness", "ses-n", harness=None)
-        self.registro("vivo", "ses-v")
-        self.vivos = {"ses-d", "ses-r", "ses-v"}  # el puerto ve vivos a los viejos
-        total, activos = wake_nucleo.vivos_en(self.root)
-        self.assertEqual(total, 1)
-        self.assertEqual([e["id"] for e in activos], ["vivo"])
-        vivos = wake_nucleo.devs_sin_entregar(self.root, HARNESS)
-        self.assertEqual([e["id"] for e in vivos], ["vivo"])
 
     def test_harness_no_responde_cuenta_cupo_y_no_se_reencola(self):
         self.registro("sin-responder", "ses-x")

@@ -1,14 +1,18 @@
-"""Nucleo agnostico del wake: lo que no toca el harness (WAKE-NUCLEO, WAKE-ADAPTER-FINO).
+"""Wake loop bridge (RUST-54): decisions live in `relay motor`.
 
-Log, identidad, cursor/reap, evidencia, dispatch, vigilancia y cupo viven aqui;
-el adapter entrega la base y ejecuta. No nombra ningun harness.
+Same public surface as the retired nucleus. Wake, quota, blockage and
+process-selection decisions run in the binary (`despertar.*` ops in
+`crates/relay-engine/src/despertar*.rs`); record predicates still delegate
+to `core.records` (their single home). Here only evidence is gathered
+(cwd tables, launch records, thresholds) and effects run (locks, log and
+mark files, signals, sends). No eligibility logic.
 """
 from __future__ import annotations
 
 import datetime
 import fcntl
-import importlib
 import glob
+import importlib
 import json
 import os
 import re
@@ -36,46 +40,50 @@ from core.lecturas import (_en_worktree, _tabla_cwd,  # noqa: E402  CORTE-CAPAS-
 from core import bridge as _bridge  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
 from messaging.store import escribir_estado  # noqa: E402  RUST-25: único escritor de la cola
+from core import rust_puente as _puente  # noqa: E402  RUST-54: las decisiones viven en el binario
 
 BLOQUEO_LOG = ".wake-bloqueos.log"
 
 VIGILANTE_LOG = ".vigilante-turnos.log"
 
 REAP_LOCK_NAME = "reap.lock"
+
+
 def log_path(root: str) -> str:
     return nucleo.ruta_log(root)
+
 
 def log(root: str, pm: str, what: str) -> None:
     nucleo.registrar(root, pm, what)
 
-def _notify_po_bloqueo(root: str, pm: str, msgs: list, reason: str) -> None:
-    """Un aviso de estado por PM. El lock cubre solo la marca de observación.
 
-    La alarma no es mensaje: `ruteo.enviar(clase="estado")` anota una fila por
-    clave `wake:bloqueo:<pm>` sin escribir en buzones ni despertar. El log es
-    registro de observación: se escribe ANTES de anotar para que una falla
-    posterior no repita la marca; la idempotencia la da la clave de estado.
+def _notify_po_bloqueo(root: str, pm: str, msgs: list, reason: str) -> None:
+    """One status notice per PM. The lock only covers the observation mark.
+
+    The decision (which unread non-wake keys are new) comes from
+    `despertar.bloqueo`; the file append and the send stay here.
     """
-    # Solo se escala lo que el PO puede resolver: el buzón de un PM sin sesión o atrasado. Ni el PO
-    # (una alerta no genera otra sobre sí misma) ni buzones sin sesión opencode por diseño
-    # (claude-code, pr-watch, devs ya cerrados): 2026-11-09..13 fueron 56 alertas de ruido.
     if pm == roles.po(root) or not pm_sessions.managed(pm):
         return
-    # Una alarma nunca es objeto de otra (incluye filas viejas ya en el buzón).
     candidatos = [m for m in msgs if m.sender != "wake" and m.unread]
     if not candidatos:
         return
     with open(os.path.join(root, BLOQUEO_LOG), "a+", encoding="utf-8") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         f.seek(0)
-        sent = {line.strip() for line in f}
-        for m in candidatos:
-            key = f"{pm} {m.id}"
-            if key in sent:
-                continue
-            f.write(key + "\n")
+        enviados = {line.strip() for line in f}
+        respuesta = _puente.llamar("motor", {
+            "op": "despertar.bloqueo", "buzon": pm,
+            "mensajes": [{"id": m.id, "sender": m.sender,
+                          "unread": bool(m.unread), "sent": m.sent}
+                         for m in candidatos],
+            "enviados": sorted(enviados)})
+        nuevos = respuesta.get("nuevos", [])
+        for fila in nuevos:
+            f.write(fila["clave"] + "\n")
             f.flush()
-            sent.add(key)
+    if not nuevos:
+        return
     ids = [m.id for m in candidatos]
     antiguo = min((m.sent for m in candidatos), default="(ninguno)")
     texto = (f"[bloqueo] {pm} {len(candidatos)} sin leer: {reason}; "
@@ -83,9 +91,8 @@ def _notify_po_bloqueo(root: str, pm: str, msgs: list, reason: str) -> None:
     try:
         ruteo.enviar(root, "estado", "wake", texto, objeto=f"bloqueo:{pm}")
     except Exception as e:
-        # Rastreabilidad del KeyError '_lanzar_nucleo_por_ruta' del 29-11: con
-        # traceback completo se ve el archivo y la línea que lo originan.
         log(root, pm, f"bloqueo PO failed {pm}: {e}\n{traceback.format_exc()}")
+
 
 def _stale_bloqueos(root: str, pm: str, msgs: list) -> None:
     now = datetime.datetime.now().astimezone()
@@ -95,24 +102,28 @@ def _stale_bloqueos(root: str, pm: str, msgs: list) -> None:
     if stale:
         _notify_po_bloqueo(root, pm, stale, f"sin leer >{limite}min")
 
+
 def woken_ids(root: str, pm: str, sid: str) -> set[str]:
-    """Ids que un despertar anterior ya anuncio a esta sesion. Delega en el nucleo."""
+    """Ids a previous wake already announced to this session."""
     return nucleo.ids_anunciados(root, pm, sid)
 
+
 def repo_arg(arg: str) -> str:
-    """El repo de la app, nunca el buzón: puede vivir en otro repo (.agent-relay/local.toml)."""
+    """The app repo, never the mailbox: it may live in another repo."""
     repo = os.path.abspath(arg)
     if not os.path.exists(os.path.join(repo, ".git")):
         raise SystemExit(f"{arg}: no es un repo (sin .git); el barrido toma el repo de la app")
     return repo
 
+
 def mailbox_root(arg: str) -> str:
-    """The mailbox folder for a CLI argument that is either the repo or the mailbox itself."""
+    """The mailbox folder for a CLI argument that is the repo or the mailbox."""
     arg = os.path.abspath(arg)
     root = gestion.inbox_root(arg) if os.path.exists(os.path.join(arg, ".git")) else arg
-    if not os.path.isdir(root):  # a stale path (an old plugin, a moved mailbox): stop, create nothing
+    if not os.path.isdir(root):
         raise SystemExit(f"no existe el buzón {root}")
     return root
+
 
 def _mtime(root: str, name: str) -> int:
     try:
@@ -120,8 +131,9 @@ def _mtime(root: str, name: str) -> int:
     except OSError:
         return 0
 
+
 def _once(root: str, key: str) -> bool:
-    """True the first time key is seen (inbox/.barrido-once): one alert per idle stretch or pause."""
+    """True the first time key is seen (inbox/.barrido-once)."""
     path = os.path.join(root, ".barrido-once")
     with open(path, "a+", encoding="utf-8") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
@@ -131,12 +143,14 @@ def _once(root: str, key: str) -> bool:
         f.write(key + "\n")
     return True
 
+
 def prompt_text(row) -> str:
-    """A stored user message as text, with its accents decoded: JSON escapes them."""
+    """A stored user message as text, with its accents decoded."""
     try:
         return json.dumps(json.loads(row[0]), ensure_ascii=False) if row else ""
     except ValueError:
         return row[0]
+
 
 def _ticket_from_title(title: str | None) -> str | None:
     if not title:
@@ -144,13 +158,15 @@ def _ticket_from_title(title: str | None) -> str | None:
     m = re.search(r"dev\s+([\w-]+)", title, re.IGNORECASE)
     return m.group(1) if m else None
 
+
 def _is_reported(ticket: str | None, repo: str) -> bool:
-    """La celda de estado del ticket dice `reported`, no una subcadena de la fila."""
-    import board.status as status  # perezoso: status importa módulos que aquí se importan arriba
+    """The ticket status cell reads `reported`, not a row substring."""
+    import board.status as status
     return status.reportado(gestion.raiz_gestion(repo), ticket)
 
+
 def pm_de_ticket(gr: str, ticket: str | None) -> str | None:
-    """PM de la fila del ticket, por el generador único de STATUS."""
+    """PM of the ticket row, from the single STATUS generator."""
     import board.status as status
     for archivo in ("STATUS.md", "STATUS-*.md"):
         for _, _, celdas in status.filas(gr, ticket, archivo=archivo):
@@ -161,36 +177,29 @@ def pm_de_ticket(gr: str, ticket: str | None) -> str | None:
 
 
 def _expected_exists(expected: str | None, repo: str) -> bool:
-    """verifica si el artefacto esperado existe (reporte/archivo)."""
+    """Whether the expected artifact (report/file) exists."""
     if not expected:
         return False
     gr = gestion.raiz_gestion(repo)
-    # expected es relativo al repo (ej epic-x/reports/T-1.md)
-    # permite patrón con * si viene de heurística
     if "*" in expected:
         return bool(glob.glob(os.path.join(gr, expected)))
     abs_path = os.path.join(gr, expected) if not os.path.isabs(expected) else expected
     if os.path.exists(abs_path):
         return True
-    # fallback: glob por si es relativo sin epic específico
     return bool(glob.glob(os.path.join(gr, expected)))
 
 
-
 def _registrar_vigilante(root: str, sid: str, sin_s: float, accion: str, detalle: str) -> None:
-    """Una línea por corte: sesión, segundos sin tokens y resultado."""
+    """One line per cut: session, tokenless seconds and result."""
     with open(os.path.join(root, VIGILANTE_LOG), "a", encoding="utf-8") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         f.write(json.dumps({"sid": sid, "sin_tokens_s": round(sin_s),
                             "accion": accion, "detalle": detalle},
                            ensure_ascii=False) + "\n")
 
-def _git_common_dir(repo: str) -> str:
-    """El dir git compartido por el repo y todos sus worktrees.
 
-    Si git no lo resuelve, cae a repo/.git: el reap sigue igual.
-    """
-    # Una sola lectura por repo: `dw.nucleo.git` recuerda `--git-common-dir`.
+def _git_common_dir(repo: str) -> str:
+    """The git dir shared by the repo and all its worktrees."""
     try:
         d = dw_nucleo.git(repo, "rev-parse", "--git-common-dir")
         if not d:
@@ -199,18 +208,14 @@ def _git_common_dir(repo: str) -> str:
     except Exception:
         return os.path.join(repo, ".git")
 
+
 def reap_lock_path(repo: str) -> str:
-    """El candado anti-solape del repo: vive en git-common-dir, así dos worktrees
-    del mismo repo resuelven al mismo archivo (realpath: /var es /private/var)."""
+    """The anti-overlap lock: every worktree of a repo resolves to one file."""
     return os.path.join(os.path.realpath(_git_common_dir(repo)), REAP_LOCK_NAME)
 
-def _reap_try_lock(repo: str):
-    """Toma el candado anti-solape sin bloquear. Retorna el archivo con el
-    candado tomado, o None si otro --reap lo tiene (el que llega sale con 0).
 
-    Si el archivo no se abre o el flock falla por otra causa, retorna un archivo
-    sin candado real: el reap sigue (la disponibilidad manda sobre la exclusión).
-    """
+def _reap_try_lock(repo: str):
+    """Takes the anti-overlap lock without blocking; None when held."""
     path = reap_lock_path(repo)
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -226,25 +231,20 @@ def _reap_try_lock(repo: str):
         fh.close()
         return None
     except OSError:
-        pass  # flock no disponible: sigue sin exclusión antes que romper el reap
+        pass
     return fh
+
 
 def _inside(path: str, top: str) -> bool:
     path = os.path.realpath(path)
     return path == top or path.startswith(top + os.sep)
 
 
-# -- PROCESOS-HUERFANOS: una sola regla por cwd, sin nombrar harnesses --------
-# Cuando el núcleo da a un dev por terminado, todo proceso con cwd dentro de
-# su worktree muere con él (sea quien sea su padre): así ningún complemento
-# por directorio se acumula. La usan la detección (`vigilar.avisar_terminados`)
-# y el retiro (`dw/nucleo._retirar_worktree`): un punto cubre ambas.
-
-GRACIA_TERMINO_S = 2.0  # entre SIGTERM y SIGKILL; se anota en el reporte, no es tope de umbrales
+GRACIA_TERMINO_S = 2.0
 
 
 def _propios_y_ancestros() -> set[int]:
-    """Este proceso y su cadena de ancestros: nunca se tocan."""
+    """This process and its ancestor chain: never touched."""
     yo = os.getpid()
     arbol: dict[int, int] = {}
     try:
@@ -271,11 +271,10 @@ def _propios_y_ancestros() -> set[int]:
 def terminar_procesos_worktree(directorio: str, gracia_s: float = GRACIA_TERMINO_S,
                                tabla=None, matar=None, dormir=None,
                                excluir=(), tabla_argv=None, identidad=None) -> dict:
-    """Termina procesos con cwd o script en `directorio`; terminados/siguen/fallos.
+    """Ends processes with cwd or script in `directorio`; done/stuck/errors.
 
-    Excluye este proceso y sus ancestros; SIGTERM y luego SIGKILL. Nada fuera
-    del directorio; una ruta no absoluta se rechaza sin tocar nada. Con `tabla`
-    y sin tabla de argv ni verificador es exactamente la regla de siempre.
+    Candidates come from `despertar.procesos` (cwd containment plus resolved
+    script paths); signals, waits and identity checks stay here.
     """
     if not directorio or not os.path.isabs(directorio):
         return {"terminados": [], "siguen": [],
@@ -288,8 +287,6 @@ def terminar_procesos_worktree(directorio: str, gracia_s: float = GRACIA_TERMINO
         fuera = set(excluir) | {os.getpid()}
     top = os.path.realpath(directorio)
 
-    # Un llamador que entrega `tabla` sigue con la regla vieja: sin leer ps,
-    # sin identidad. Los cierres reales (sin tabla) sí usan argv e identidad.
     def _argv():
         if tabla_argv is not None:
             return dict(tabla_argv)
@@ -307,13 +304,38 @@ def terminar_procesos_worktree(directorio: str, gracia_s: float = GRACIA_TERMINO
     else:
         verificar = None
 
+    def _resueltos() -> dict:
+        """pid -> resolved script paths (first token, first non-option)."""
+        resueltos: dict[int, list[str]] = {}
+        for pid, entrada in (_argv() or {}).items():
+            try:
+                comando = entrada[1]
+            except (TypeError, IndexError, KeyError):
+                continue
+            trozos = (comando or "").split()
+            if not trozos:
+                continue
+            elegidos = [trozos[0]]
+            for trozo in trozos[1:]:
+                if not trozo.startswith("-"):
+                    elegidos.append(trozo)
+                    break
+            try:
+                reales = [os.path.realpath(t) for t in elegidos if os.path.isabs(t)]
+            except Exception:
+                continue
+            if reales:
+                try:
+                    resueltos[int(pid)] = reales
+                except (TypeError, ValueError):
+                    pass
+        return resueltos
+
     terminados: list[int] = []
     siguen: list[int] = []
     fallos: list[str] = []
 
     def _espera_muerte(pid: int, tope_s: float) -> bool:
-        # La prueba de vida vive en un solo punto (`pid_vivo.pid_vivo`): un
-        # zombi cuenta como muerto, sin `kill(pid, 0)` en este módulo.
         fin = time.monotonic() + tope_s
         while time.monotonic() < fin:
             if not pid_vivo.pid_vivo(pid):
@@ -334,18 +356,15 @@ def terminar_procesos_worktree(directorio: str, gracia_s: float = GRACIA_TERMINO
             except Exception as e:
                 fallos.append(f"tabla inválida: {e}")
                 return []
-        cands = set(_en_worktree(vistos, top))
-        for pid, entrada in (_argv() or {}).items():
-            try:
-                comando = entrada[1]
-            except (TypeError, IndexError, KeyError):
-                continue
-            if procesos.script_en(comando, top):
-                try:
-                    cands.add(int(pid))
-                except (TypeError, ValueError):
-                    pass
-        return sorted(cands)
+        try:
+            respuesta = _puente.llamar("motor", {
+                "op": "despertar.procesos", "top": top,
+                "vistos": {str(p): c for p, c in vistos.items()},
+                "scripts": {str(p): r for p, r in _resueltos().items()}})
+        except Exception as e:
+            fallos.append(f"no se pudo seleccionar procesos: {e}")
+            return []
+        return sorted(respuesta.get("candidatos", []))
 
     def _id(pid):
         try:
@@ -355,7 +374,7 @@ def terminar_procesos_worktree(directorio: str, gracia_s: float = GRACIA_TERMINO
 
     def _cambio(pid, ahora):
         if ahora is None:
-            terminados.append(pid)  # ya no existe: no hay señal que enviar
+            terminados.append(pid)
         else:
             fallos.append(f"{pid}: identidad cambió")
 
@@ -369,7 +388,7 @@ def terminar_procesos_worktree(directorio: str, gracia_s: float = GRACIA_TERMINO
         return True
 
     vistos_ya = set()
-    for _pasada in range(2):  # tope: un eslabón pudo lanzar sucesor antes del TERM
+    for _pasada in range(2):
         cands = [p for p in _candidatos() if p not in fuera and p not in vistos_ya]
         if not cands:
             break
@@ -378,22 +397,20 @@ def terminar_procesos_worktree(directorio: str, gracia_s: float = GRACIA_TERMINO
         for pid in cands:
             vistos_ya.add(pid)
             if verificar is not None and inicial[pid] is None:
-                terminados.append(pid)  # ya no existe antes del TERM
+                terminados.append(pid)
                 continue
             if _cambio_si(pid, inicial[pid]):
                 continue
             try:
                 mata(pid, signal.SIGTERM)
             except ProcessLookupError:
-                continue  # murió solo entre el listado y el TERM
+                continue
             except Exception as e:
                 fallos.append(f"{pid}: TERM falló: {e}")
                 continue
             if _espera_muerte(pid, gracia_s):
                 terminados.append(pid)
                 continue
-            # Solo se revalida a quien sigue vivo: un TERM reciente deja un
-            # zombi (`<defunct>`) que no es un cambio de identidad.
             if _cambio_si(pid, inicial[pid]):
                 continue
             try:
@@ -417,13 +434,7 @@ def terminar_procesos_worktree(directorio: str, gracia_s: float = GRACIA_TERMINO
 
 def detectar_terminados(h, root: str, candidatas=(), sesiones=None,
                         en_seco: bool = False, esperar_job: bool = True) -> list[str]:
-    """Paso común de detección para el barrido: comparte cursor y dedup con el reap.
-
-    El llamador tomó el candado y calculó `candidatas`; aquí solo corre el paso
-    del núcleo contra el puerto. Sin telemetría del reap.
-    """
-    # R3 (M-2281): el dict sigue en core (dato sin estado); el aviso es una
-    # acción directa de sweep. La arista queda declarada en capas.txt.
+    """Common detection step for the sweep: shares cursor and dedup with reap."""
     import sweep.watch as vigilar
     _fondo.CANDIDATAS_REAP[root] = set(candidatas)
     try:
@@ -431,6 +442,7 @@ def detectar_terminados(h, root: str, candidatas=(), sesiones=None,
                                          esperar_job=esperar_job)
     finally:
         _fondo.CANDIDATAS_REAP.pop(root, None)
+
 
 def worktrees(repo: str) -> list[str]:
     """The repo's other worktrees: a dev launched in one still works for this repo."""
@@ -440,27 +452,19 @@ def worktrees(repo: str) -> list[str]:
             if line.startswith("worktree ")][1:]
 
 
-# -- CUOTA-AGOTADA: pausa por harness, aviso unico y reanudacion ---------------
-# El nucleo no nombra ningun proveedor: cada adapter le entrega ya parseada la
-# hora de reanudacion y la lista de devs sin entrega. Todo lo que sigue es
-# politica comun (marca, aviso, salto, reencolado), sin texto de proveedor.
-
 CUOTA_PREFIJO = ".cuota-"
-# ASISTENTE-DUENO: el asistente se antepone en `atender_cuota` desde la
-# configuración (`al_dueno.asistente`, default `claude`); el PO se resuelve
-# al avisar (`roles.po()`), nunca al importar: un cambio de config rige ya.
-_CUOTA_ANOTADA: set[tuple] = set()  # una linea por episodio, no por buzón
+_CUOTA_ANOTADA: set[tuple] = set()
 
 
 def ruta_cuota(root: str, harness: str) -> str:
-    """La marca `<buzon>/.cuota-<harness>` (el nombre viene de los datos)."""
+    """The `<buzon>/.cuota-<harness>` mark (the name comes from the data)."""
     if not puerto.NOMBRE_RE.match(harness or ""):
         raise ValueError(f"harness invalido {harness!r}")
     return os.path.join(root, CUOTA_PREFIJO + harness)
 
 
 def _comparables(hasta, ahora):
-    """Mismo tz (o mismo naive) para comparar sin sorpresas con dobles de test."""
+    """Same tz (or same naive) to compare safely with test doubles."""
     if hasta.tzinfo is None and ahora.tzinfo is not None:
         hasta = hasta.replace(tzinfo=ahora.tzinfo)
     elif hasta.tzinfo is not None and ahora.tzinfo is None:
@@ -469,47 +473,43 @@ def _comparables(hasta, ahora):
 
 
 def cuota_hasta(root: str, harness: str, ahora=None):
-    """Hora vigente de la marca, o None si no hay marca o ya paso."""
+    """Live resume time of the mark, or None when missing or past."""
     ahora = ahora or datetime.datetime.now().astimezone()
     try:
         with open(ruta_cuota(root, harness), encoding="utf-8") as f:
-            hasta = datetime.datetime.fromisoformat(json.load(f)["hasta"])
-        hasta, ahora = _comparables(hasta, ahora)
+            marca = json.load(f)
     except (OSError, ValueError, KeyError, TypeError):
         return None
-    return hasta if hasta > ahora else None
+    respuesta = _puente.llamar("motor", {"op": "despertar.cuota_hasta",
+                                         "marca": marca,
+                                         "ahora": ahora.timestamp()})
+    ts = respuesta.get("hasta")
+    if ts is None:
+        return None
+    return datetime.datetime.fromtimestamp(ts, tz=datetime.timezone.utc).astimezone()
 
 
-# -- ESTADO-PEDIDO: un solo predicado de vida, una sola politica ---------------
-# CUPO-MAQUINA: el tope dejó de ser un literal del núcleo; vive en umbrales.
-# MAX_GLOBAL queda como alias de compatibilidad para los consumidores y tests
-# que aún lo leen: la decisión la toma `puede_lanzar`, no esta constante.
 from core.records import (MAX_GLOBAL,  # CORTE-CAPAS-BOARD: capa 0
                           estado_pedido as _estado_pedido_base,
                           vivo_para as _vivo_para_base)
 
 
 def estado_pedido(entry: dict, root: str, db_path=None, puerto=None, pedidos=None, lector=None) -> str:
-    """Vida del pedido: delega en la primitiva de capa 0."""
+    """Life of the order: delegates to the layer-0 primitive."""
     return _estado_pedido_base(entry, root, db_path=db_path, puerto=puerto, pedidos=pedidos, lector=lector)
 
 
 def vivo_para(estado: str, cupo: bool) -> bool:
-    """Política fail-closed: delega en la primitiva de capa 0."""
+    """Fail-closed policy: delegates to the layer-0 primitive."""
     return _vivo_para_base(estado, cupo)
 
 
 def _rechazo_entrega_en_cola(root: str, candidate: dict, gestion: str | None = None) -> str | None:
-    """ENTREGA-EN-COLA-VIVA: no relanzar un ticket con entrega en la cola del gate.
-
-    El recibo lo escribe el gate al terminar; mientras la fila siga
-    `encolado`/`corriendo` el pedido esta vivo para el cupo. Nombrar el `G-…`
-    evita que el PM relance a ciegas mientras el gate espera su turno.
-    """
+    """ENTREGA-EN-COLA-VIVA: never relaunch a ticket with delivery in the gate queue."""
     ticket = candidate.get("ticket")
     if not ticket:
         return None
-    import gate.queue as gate_cola  # perezoso: la cola no se abre fuera del tick
+    import gate.queue as gate_cola
     gestion = gestion or inbox._gestion_de(root) or os.path.dirname(os.path.abspath(root))
     viva = next((p for p in gate_cola._leer(gestion)
                  if p.get("tipo") == "entrega" and p.get("ticket") == ticket
@@ -521,16 +521,14 @@ def _rechazo_entrega_en_cola(root: str, candidate: dict, gestion: str | None = N
             "espera a que termine antes de relanzar")
 
 
-# `estado_pedido`, `vivo_para` y `vivos_en` se reexportan
-# desde core.records (CORTE-CAPAS-BOARD): una sola definición; los dobles de
-# los tests siguen parcheando ESTOS nombres del módulo.
 from core.records import vivos_en as _vivos_en_base
+
 
 def vivos_en(root, *, estado_pedido=None, vivo_para=None,
              db_path=None, puerto=None, lector=None):
-    """Conteo del cupo con los predicados vigentes del núcleo."""
+    """Quota count with the live predicates of the nucleus."""
     kw = {}
-    if lector is not None:  # el memo del refresco; los dobles no lo declararon
+    if lector is not None:
         kw["lector"] = lector
     return _vivos_en_base(root,
                           estado_pedido=estado_pedido or globals()["estado_pedido"],
@@ -539,22 +537,18 @@ def vivos_en(root, *, estado_pedido=None, vivo_para=None,
 
 
 def _tiene_demanda(gestion: str) -> bool:
-    """Demanda real: un ticket lanzable salvo por el cupo, desde la única lista.
-
-    Misma evaluación que `lanzables`, sin el cupo: no lee filas crudas ni llama
-    a `puede_lanzar` (CUPO-DEMANDA-REAL).
-    """
-    from board.launchable import _iter_sin_cupo  # perezoso: lanzables importa el núcleo
+    """Real demand: a launchable ticket short of quota, from the single list."""
+    from board.launchable import _iter_sin_cupo
     return any(f["motivo"] is None for f in _iter_sin_cupo(gestion))
 
 
 def puede_lanzar(gestion: str, *, tope=None, estado_pedido=None, vivo_para=None,
                  tiene_demanda=None, gestiones=None, vivos_local=None,
                  db_path=None, puerto=None, lector=None, recursos=None) -> tuple[bool, str | None]:
-    """`(puede, motivo)`: delega en la primitiva de capa 0, inyectando el cupo."""
+    """`(puede, motivo)`: delegates to the layer-0 primitive, injecting quota."""
     from core.records import puede_lanzar as _puede_lanzar
     extra = {}
-    if lector is not None:  # el memo del refresco; los dobles no lo declararon
+    if lector is not None:
         extra["lector"] = lector
     return _puede_lanzar(
         gestion, tope=tope,
@@ -566,10 +560,9 @@ def puede_lanzar(gestion: str, *, tope=None, estado_pedido=None, vivo_para=None,
 
 
 def devs_sin_entregar(root: str, harness: str) -> list[dict]:
-    """Pedidos VIVOS de este harness al agotarse la cuota (criterio unico)."""
+    """LIVE orders of this harness when the quota runs out (single criterion)."""
     out = []
     for entry in inbox.launch_records(root):
-        # Sin campo harness no sabemos de cuál es (candado HARNESS-PUERTO).
         if entry.get("harness") != harness or not entry.get("session"):
             continue
         if vivo_para(estado_pedido(entry, root), cupo=False):
@@ -577,46 +570,60 @@ def devs_sin_entregar(root: str, harness: str) -> list[dict]:
     return out
 
 
-def texto_aviso_cuota(harness: str, hasta, sesiones) -> str:
-    """El unico texto del aviso; no trae lenguaje de ningun proveedor."""
-    hora = hasta.isoformat(timespec="seconds")
-    ids = ", ".join(s for s in sesiones if s) or "(ninguno)"
-    return (f"[aviso] cuota de {harness} agotada; se reanuda {hora}; "
-            f"{len(list(sesiones))} devs murieron sin entregar: {ids}")
-
-
 def atender_cuota(root: str, harness: str, reanudar, sesiones=None,
                   ahora=None, enviar=None) -> bool:
-    """Escribe la marca y avisa una sola vez; True si creo la marca."""
+    """Writes the mark and warns once; True when it created the mark.
+
+    The resume time and the text come from `despertar.cuota_atender`; the
+    lock, the mark file and the sends stay here.
+    """
     enviar = enviar or (lambda r, to, src, txt: ruteo.enviar(
         r, "al-dueno" if to == al_dueno.asistente(r) else "decision", src, txt))
     with inbox.launch_lock(root):
         ruta = ruta_cuota(root, harness)
-        if os.path.exists(ruta):
-            return False  # dos turnos fallidos, un solo aviso
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                previa = json.load(f)
+        except (OSError, ValueError):
+            previa = None
         ids = list(sesiones) if sesiones is not None else [
             e["session"] for e in devs_sin_entregar(root, harness)]
-        marca = {"harness": harness, "hasta": reanudar.isoformat(), "sesiones": ids}
+        if isinstance(reanudar, datetime.datetime):
+            reanudar_iso = reanudar.isoformat()
+        else:
+            reanudar_iso = datetime.datetime.fromtimestamp(
+                float(reanudar), tz=datetime.timezone.utc).isoformat()
+        respuesta = _puente.llamar("motor", {"op": "despertar.cuota_atender",
+                                             "harness": harness, "marca": previa,
+                                             "reanudar": reanudar_iso, "sesiones": ids})
+        if not respuesta.get("creada"):
+            return False
         with open(ruta, "w", encoding="utf-8") as f:
-            json.dump(marca, f, ensure_ascii=False)
-        texto = texto_aviso_cuota(harness, reanudar, ids)
+            json.dump(respuesta["marca"], f, ensure_ascii=False)
+        texto = respuesta["texto"]
         for dest in (al_dueno.asistente(root), roles.po()):
             try:
                 enviar(root, dest, "cuota", texto)
             except Exception:
-                pass  # la marca ya impide reenviar: un solo aviso por episodio
+                pass
         return True
 
 
 def saltar_cuota(root: str, buzon: str, harness: str, ahora=None):
-    """Si la cuota sigue agotada, anota el motivo en el log y devuelve la hora.
-
-    Nunca escribe al buzón: el aviso ya salio en `atender_cuota`. Solo una linea
-    por episodio, aunque el tick mire varios buzones del mismo harness.
-    """
-    hasta = cuota_hasta(root, harness, ahora)
-    if hasta is None:
+    """While the quota runs out, notes why in the log and returns the time."""
+    ahora = ahora or datetime.datetime.now().astimezone()
+    try:
+        with open(ruta_cuota(root, harness), encoding="utf-8") as f:
+            marca = json.load(f)
+    except (OSError, ValueError, KeyError, TypeError):
         return None
+    respuesta = _puente.llamar("motor", {"op": "despertar.cuota_hasta",
+                                         "marca": marca,
+                                         "ahora": ahora.timestamp()})
+    ts = respuesta.get("hasta")
+    if ts is None:
+        return None
+    hasta = datetime.datetime.fromtimestamp(ts, tz=datetime.timezone.utc).astimezone()
     clave = (os.path.abspath(root), harness, hasta.isoformat())
     if clave not in _CUOTA_ANOTADA:
         _CUOTA_ANOTADA.add(clave)
@@ -626,11 +633,7 @@ def saltar_cuota(root: str, buzon: str, harness: str, ahora=None):
 
 
 def enviar_con_cuota(root, buzon, harness, sid, texto, enviar, detectar):
-    """El nucleo decide saltar o pausar; el adapter solo informa y entrega.
-
-    `enviar` corre el CLI del adapter y `detectar` le entrega al nucleo la hora
-    de reanudacion (o None). El nucleo no interpreta texto de ningun proveedor.
-    """
+    """The nucleus skips or pauses; the adapter only informs and delivers."""
     if saltar_cuota(root, buzon, harness) is not None:
         return False
     try:
@@ -644,14 +647,7 @@ def enviar_con_cuota(root, buzon, harness, sid, texto, enviar, detectar):
 
 
 def contexto(root=None) -> dict:
-    """Datos ya resueltos que el puerto entrega al adapter en `crear(root)`.
-
-    Los seis nombres de primer nivel son el contrato del puerto. Los módulos
-    neutrales que un harness necesita viajan dentro de `numeros["_extra"]`:
-    así el contrato no crece y un adapter solo conoce `harness`.
-    """
-    # CORTE-CAPAS-FONDO R3: archivo_sesiones bajó a core (solo lee/escribe
-    # archivos de sesión); el puerto sigue entregando el MISMO módulo.
+    """Resolved data the port hands to the adapter in `crear(root)`."""
     from core import session_archive as archivo_sesiones
     u = umbrales.leer(root)
     extra = {"gestion": gestion, "inbox": inbox, "pm_sessions": pm_sessions,
@@ -666,8 +662,7 @@ def contexto(root=None) -> dict:
             extra[nombre] = importlib.import_module(destino)
         except (ImportError, ValueError):
             extra[nombre] = None
-    extra["nucleo"] = sys.modules[__name__]  # este módulo ya está cargado
-    # FRONTERA-CERO (M-1034): el mapa de accesores del adapter vive aquí, no en harness.py.
+    extra["nucleo"] = sys.modules[__name__]
     extra["accesos"] = {"gestion": "gestion", "buzon": "inbox",
                         "registro": "pm_sessions", "proyectos": "proyectos",
                         "roles": "roles", "umbrales": "umbrales", "nucleo": "nucleo"}
@@ -681,15 +676,13 @@ def contexto(root=None) -> dict:
             "registrar": log, "enviar_con_cuota": enviar_con_cuota}
 
 
-# -- REAP: cursor por buzón, lectura incremental y registro (P1) ----------------
-# Política del núcleo; el adapter solo entrega la base y el trabajo a correr.
 REAP_DIR = ".sesiones"
 REAP_JSONL = "reap.jsonl"
 REAP_CURSOR = "reap-cursor.json"
 
 
 def _ruta_reap(root: str, nombre: str) -> str:
-    """`<gestion>/.sesiones/<nombre>`; root siempre es `<gestion>/inbox`."""
+    """`<gestion>/.sesiones/<nombre>`; root is always `<gestion>/inbox`."""
     return os.path.join(os.path.dirname(os.path.abspath(root)), REAP_DIR, nombre)
 
 
@@ -714,7 +707,7 @@ def _cursor_guardar(root: str, cursor: dict) -> None:
 
 
 def _reap_ultima(root: str, buzon: str) -> dict | None:
-    """Última fila real de reap.jsonl de este buzón."""
+    """Last real reap.jsonl row of this mailbox."""
     try:
         with open(_ruta_reap(root, REAP_JSONL), encoding="utf-8") as f:
             filas = [json.loads(linea) for linea in f if linea.strip()]
@@ -739,7 +732,7 @@ def _reap_registrar(root: str, repo: str, duracion_s: float, sesiones: int,
 
 
 def _ex_pms_pendientes(root: str | None) -> set:
-    """Ex-PMs que el reap todavía puede borrar (relevo en registro o log)."""
+    """Ex-PMs the reap may still delete (handoff in registry or log)."""
     if not root:
         return set()
     ids: set = set()
@@ -760,8 +753,8 @@ def _ex_pms_pendientes(root: str | None) -> set:
 def ciclo_incremental(repo: str, root: str, correr, candidatas_fn,
                       en_seco: bool = False, ahora: float | None = None,
                       registrar=None, avisar=None) -> dict:
-    """Una pasada: cursor, selección que entrega el adapter, registro y aviso."""
-    import sweep.sweep as barrido  # R3 (M-2281): acción directa; arista en capas.txt
+    """One pass: cursor, adapter-chosen selection, run and notice."""
+    import sweep.sweep as barrido
     t0 = time.monotonic()
     ahora_s = time.time() if ahora is None else ahora
     u = umbrales.leer(root)
@@ -776,8 +769,6 @@ def ciclo_incremental(repo: str, root: str, correr, candidatas_fn,
         correr()
     finally:
         _fondo.CANDIDATAS_REAP.pop(root, None)
-    # Un solo enganche del barrido genérico: el reap usa su `--older-than` de
-    # siempre y conserva las entregas (regla 12). Ningún umbral nuevo.
     try:
         from sweep import stale_worktrees
         for linea in stale_worktrees.reap(repo, refmain.NOMBRE, stale_worktrees.in_use(),
@@ -801,7 +792,7 @@ def ciclo_incremental(repo: str, root: str, correr, candidatas_fn,
 
 def evidencia_entrega(sid: str, ticket: str | None, repo: str, root: str,
                       tiene_inbox_send) -> bool:
-    """Entrega verificable: mensaje al PM, fila reported o artefacto esperado."""
+    """Deliverable evidence: PM message, reported row or expected artifact."""
     if not ticket or ticket == "?":
         return bool(tiene_inbox_send())
     if tiene_inbox_send() or _is_reported(ticket, repo):
@@ -815,10 +806,9 @@ def evidencia_entrega(sid: str, ticket: str | None, repo: str, root: str,
                for ext in ("md", "*"))
 
 
-# -- DISPATCH: quién recibe y cuándo, sin conocer el harness (P1) -------------
 def dispatch(root: str, pm: str, sid: str, text: str, *, encontrar, ocupada,
              enviar, preparar=None, registrar=None) -> bool:
-    """Un turno por destinatario; el adapter entrega encontrar/ocupada/enviar."""
+    """One turn per recipient; the adapter provides find/busy/send."""
     try:
         with pm_sessions.locked(root):
             if encontrar(pm) != sid or ocupada(sid):
@@ -831,13 +821,7 @@ def dispatch(root: str, pm: str, sid: str, text: str, *, encontrar, ocupada,
 
 
 def reanudar_cuota(root: str, harness: str, ahora=None) -> list[str]:
-    """Al llegar la hora: borra la marca y reencola SOLO `marca["sesiones"]`.
-
-    La lista se lee de la marca ANTES de borrarla; nunca se recalcula quién
-    murió (R2/M-3103). Así un pedido que mientras tanto terminó no revive y una
-    segunda llamada no reencola nada (exactamente una vez). Devuelve los ids de
-    pedido reencolados.
-    """
+    """Past the hour: clears the mark and requeues ONLY `marca["sesiones"]`."""
     ahora = ahora or datetime.datetime.now().astimezone()
     with inbox.launch_lock(root):
         ruta = ruta_cuota(root, harness)
@@ -851,21 +835,22 @@ def reanudar_cuota(root: str, harness: str, ahora=None) -> list[str]:
             return []
         if hasta > ahora:
             return []
+        respuesta = _puente.llamar("motor", {"op": "despertar.cuota_reanudar",
+                                             "marca": marca,
+                                             "registros": [
+                                                 {"session": e.get("session"), "id": e.get("id")}
+                                                 for e in inbox.launch_records(root)]})
+        reencolados = respuesta.get("reencolados", [])
         os.remove(ruta)
         qdir = os.path.join(root, dw_nucleo.LANZAR_DIR)
         stamp = ahora.strftime("%Y%m%d%H%M%S")
-        # Índice acotado a las sesiones guardadas: no se vuelve a aplicar el
-        # criterio de vida, solo se buscan los registros de ESA lista exacta.
-        buscadas = set(sesiones)
-        por_sesion = {e["session"]: e for e in inbox.launch_records(root)
-                      if e.get("session") in buscadas}
-        reencolados = []
-        vistos = set()
-        for sid in sesiones:
-            if sid in vistos:
+        salidos: list[str] = []
+        vistos: set[str] = set()
+        for rid in reencolados:
+            if rid in vistos:
                 continue
-            vistos.add(sid)
-            entry = por_sesion.get(sid)
+            vistos.add(rid)
+            entry = next((e for e in inbox.launch_records(root) if e.get("id") == rid), None)
             if entry is None:
                 continue
             pid = f"{entry['ticket']}--{entry.get('pm') or 'PO'}--{stamp}-cuota-{entry['id']}"
@@ -874,7 +859,6 @@ def reanudar_cuota(root: str, harness: str, ahora=None) -> list[str]:
                          cuota_reencolado=entry["id"])
             datos.pop("session", None)
             escribir_estado(os.path.join(qdir, pid + ".json"), datos)
-            reencolados.append(entry["id"])
-        log(root, "cuota", f"reanudado {harness}; reencolados {len(reencolados)}")
-        return reencolados
-
+            salidos.append(entry["id"])
+        log(root, "cuota", f"reanudado {harness}; reencolados {len(salidos)}")
+        return salidos

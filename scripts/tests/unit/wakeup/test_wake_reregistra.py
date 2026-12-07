@@ -11,7 +11,6 @@ from unittest import mock
 
 import core.session_archive as archivo_sesiones  # noqa: E402
 import wakeup.wake as despertar  # noqa: E402
-import messaging.mailbox as inbox  # noqa: E402
 import wakeup.sessions as pm_sessions  # noqa: E402
 import cli.relay as relay  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
@@ -76,11 +75,11 @@ class WakeReregistraTest(unittest.TestCase):
         self.acreditar("PM-x", _SID)
         self.fila(_SID, "hash_viejo")
         self.fila("ses_desconocida", "hash_viejo")
-        inbox.send(str(self.root), "PM-x", "PO", "[encargo] M-1 haz X")
+        # RUST-54 R3: no unread message. The repair runs before the round, so
+        # the wake stops at "nothing new unread" and never reaches the engine.
+        rc, linea = self.despierta()
 
-        rc, _ = self.despierta()
-
-        self.assertEqual(rc, 0)
+        self.assertEqual((rc, linea), (0, "nothing new unread"))
         filas = archivo_sesiones.registrados(str(self.gestion))
         self.assertEqual([f["hash"] for f in filas if f.get("sesion") == _SID],
                          [self.hash])

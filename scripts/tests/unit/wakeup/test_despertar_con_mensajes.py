@@ -1,9 +1,11 @@
 """Candados 1–12 de DESPERTAR-CON-MENSAJES: sin procesos reales, sin harness.
 
-Cada测试方法 nombra el candado del ticket. Los dobles son el registro de
+Cada método nombra el candado del ticket. Los dobles son el registro de
 `.wakes.log` y el buzón en un temporal; nada de esto lanza sesiones.
+
+(RUST-54 R3: candados 4–8 y 11 —aviso con anunciados, tope de diez, no recarga
+lo anunciado— se movieron al motor: `crates/relay-engine/tests/despertar.rs`.)
 """
-import datetime
 import io
 import os
 import sys
@@ -14,15 +16,9 @@ from unittest import mock
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 import messaging.mailbox as inbox  # noqa: E402
-import wakeup.wake as despertar  # noqa: E402
-import wakeup.wake_core as nucleo  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
 import launcher.launch as lanzar  # noqa: E402
-import wakeup.fresh_service as servicio_fresco  # noqa: E402
 from core.paths import script  # noqa: E402 -- fuente real del módulo movido
-
-T0 = "2026-10-30 00:40 -0300"
-LUEGO = datetime.datetime.strptime("2026-10-30 06:40 -0300", inbox.FMT)
 
 
 class Base(unittest.TestCase):
@@ -71,75 +67,6 @@ class CandadosTest(Base):
 
     # 3
 
-    # 4
-    def test_04_aviso_trae_texto_y_ack_sin_read(self):
-        self.send("[encargo] M-1 haz X", "PM-x")
-        self.send("[encargo] M-2 corre Y", "PM-x")
-        aviso = str(inbox.aviso_wake(self.root, "PM-x", "ses-1"))
-        self.assertIn("[encargo] M-1 haz X", aviso)
-        self.assertIn("[encargo] M-2 corre Y", aviso)
-        self.assertIn("ack", aviso)
-        self.assertIn("M-1 M-2", aviso)
-        self.assertNotIn("Run", aviso)
-
-    # 5
-    def test_05_tope_carga_diez_y_woke_nombra_diez(self):
-        for i in range(15):
-            self.send(f"[encargo] M-{i + 1} haz {i + 1}", "PM-x")
-        aviso = inbox.aviso_wake(self.root, "PM-x", "ses-1")
-        self.assertEqual(len(aviso.ids), 10)
-        self.assertIn("quedan 5", aviso)
-        self.assertIn("M-11", aviso)
-        self.assertIn("M-15", aviso)
-        anunciadas, registro = set(), []
-
-        def entregar(sid, texto):
-            anunciadas.update(texto.ids)
-            return True
-
-        nucleo.bucle_despertar(
-            self.root, "PM-x",
-            no_leidos=lambda: [m for m in inbox.messages(self.root, "PM-x")
-                               if m.unread and inbox.despierta(m.text)],
-            anunciados=lambda sid: anunciadas,
-            encontrar_sesion=lambda: "ses-1",
-            ocupada=lambda sid: False,
-            construir_aviso=lambda ids: inbox.aviso_wake(self.root, "PM-x", "ses-1"),
-            entregar=entregar,
-            registrar_decision=registro.append,
-            mensaje_sin_sesion=lambda: "skipped")
-        woke = next(d for d in registro if d.startswith("woke "))
-        self.assertIn(" ".join(f"M-{i}" for i in range(1, 11)), woke)
-        self.assertNotIn("M-11", woke)
-
-    # 6
-    def test_06_anunciado_no_se_recarga_y_sigue_sin_ack(self):
-        self.send("[aviso] M-1 viejo", "PM-x")
-        nucleo.registrar(self.root, "PM-x", "woke ses-1 for M-1")
-        aviso = str(inbox.aviso_wake(self.root, "PM-x", "ses-1"))
-        self.assertIn("siguen sin ack: M-1", aviso)
-        self.assertNotIn("[aviso] M-1 viejo", aviso)
-
-    # 7
-    def test_07_check_entregado_sin_ack_vs_unread(self):
-        self.send("[aviso] M-1 viejo", "PM-x", when=T0)
-        self.send("[aviso] M-2 viejo", "PM-x", when=T0)
-        nucleo.registrar(self.root, "PM-x", "woke ses-1 for M-1")
-        # RUST-30: `unregistered` was removed; `check` no longer emits those flags.
-        with mock.patch.object(servicio_fresco, "alarma_servicio", return_value=[]):
-            flags = inbox.check(self.root, 4, LUEGO)
-        self.assertTrue(any("M-1" in f and "entregado sin ack" in f for f in flags), flags)
-        self.assertTrue(any("M-2" in f and "unread for" in f for f in flags), flags)
-
-    # 8
-    def test_08_pending_no_manda_a_read_para_entregados(self):
-        self.send("[aviso] M-1 en historial", "PM-x")
-        nucleo.registrar(self.root, "PM-x", "woke ses-1 for M-1")
-        out = inbox.pending(self.root, "PM-x", sesion="ses-1")
-        self.assertIn("ya en tu historial: M-1", out)
-        self.assertNotIn("Léelos antes", out)
-        self.assertIn("ack", out)
-
     # 9
     def test_09_read_todos(self):
         self.send("[aviso] M-1 leido", "PM-x")
@@ -171,17 +98,6 @@ class CandadosTest(Base):
                                 (str(script("barrido")), "[encargo] restos del ciclo"),
                                 ("worktree/approvals.py", "[encargo] la firma de la PR")):
             self.assertIn(literal, self.fuente(nombre))
-
-    # 11
-    def test_11_un_solo_constructor(self):
-        self.send("[encargo] M-1 haz X", "PM-x")
-        primero = inbox.aviso_wake(self.root, "PM-x", "ses-1")
-        segundo = inbox.aviso_wake(self.root, "PM-x", "ses-1")
-        self.assertEqual(str(primero), str(segundo))
-        self.assertIn("inbox.aviso_wake", self.fuente(script("despertar")))
-        self.assertIn("inbox.aviso_wake", self.fuente("../adapters/opencode/wake.py"))
-        self.assertNotIn("TEXT.format", self.fuente("../adapters/opencode/wake.py"))
-        self.assertNotIn("nucleo.AVISO", self.fuente("../adapters/opencode/wake.py"))
 
     # 12
 

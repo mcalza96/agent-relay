@@ -43,14 +43,15 @@ PRODUCTORES = {
     ("metricas", None): (script("archivo_sesiones"), "archivar", '"metricas.jsonl"'),
     ("costo-fondo", None): (script("costo_fondo"), "anotar", "ruta(root)"),
     ("carga", None): (script("carga"), "registrar", "ruta(root)"),
-    ("wakes", None): (script("despertar_nucleo"), "registrar", "ruta_log(root)"),
     ("ticks", None): (script("lanzar"), "_tick_skip", "TICK_LOG"),
 }
 # GATE-FULL-NATIVE: la fila de la suite completa la escribe `relay gate full`;
 # GATE-RED-NATIVE: la del rojo sin el fix, `relay gate red`.
+# RUST-54: `.wakes.log` lo escribe el motor (op `despertar.registrar`).
 PRODUCTORES_RUST = {
     ("gates", "fusionado"): ("crates/relay-gate/src/delivery.rs", "pub fn full", "record(&req.gestion"),
     ("gates", "rojo-sin-fix"): ("crates/relay-gate/src/red.rs", "fn write(&self, result", 'Value::from("rojo-sin-fix")'),
+    ("wakes", None): ("crates/relay-engine/src/despertar_log.rs", "pub fn registrar(", "ruta_log(root)"),
 }
 ESCRITURA = ("_registrar_gate", "_append_atomico", "open", "gate",
              "abrir_estado", "crear_dir_estado")

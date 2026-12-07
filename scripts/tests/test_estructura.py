@@ -41,7 +41,19 @@ import cli.relay as relay  # noqa: E402
 from core import bridge  # noqa: E402
 from core import turn  # noqa: E402 -- CORTE-CAPAS-ENTRADAS: descubrimiento mudado
 from core.bridge import es_puente  # noqa: E402
-from core.layout import ENTRADAS, LAYERS, LAUNCHERS, MODULES, nombre, nombres_nuevos  # noqa: E402
+# RUST-54: la tabla se lee del árbol bajo prueba (`SCRIPTS/core/layout.py`
+# por ruta), no del `core` ambiente: con la skill instalada en PYTHONPATH,
+# `core.layout` es el de la skill y un módulo retirado por el ticket
+# (p. ej. `servicio_fresco`) seguiría en MODULES y rompería `Movido`.
+import importlib.util as _iu  # noqa: E402
+
+_layout_arbol = _iu.module_from_spec(_iu.spec_from_file_location(
+    "layout_arbol_bajo_prueba", SCRIPTS / "core" / "layout.py"))
+_layout_arbol.__loader__.exec_module(_layout_arbol)
+ENTRADAS, LAYERS, LAUNCHERS, MODULES = (
+    _layout_arbol.ENTRADAS, _layout_arbol.LAYERS,
+    _layout_arbol.LAUNCHERS, _layout_arbol.MODULES)
+nombre, nombres_nuevos = _layout_arbol.nombre, _layout_arbol.nombres_nuevos
 
 # Candado global: recorre el árbol real de scripts/ (el gate incremental lo corre siempre).
 CANDADO_GLOBAL = True
@@ -495,7 +507,6 @@ class Capas(unittest.TestCase):
         self.assertNotIn(("core/lecturas", "worktree/state", "ESTRUCTURA-BASE"), deuda)
         self.assertNotIn(("core/lecturas", "sweep/sweep", "ESTRUCTURA-BASE"), deuda)
         self.assertNotIn(("core/lecturas", "wakeup/wake_loop", "ESTRUCTURA-BASE"), deuda)
-        self.assertNotIn(("core/lecturas", "wakeup/fresh_service", "ESTRUCTURA-BASE"), deuda)
         self.assertNotIn(("messaging/to_owner", "worktree/state", "ESTRUCTURA-BASE"), deuda)
 
     def test_familia_board_en_cero(self):
@@ -620,12 +631,10 @@ class CorteMailboxComportamiento(unittest.TestCase):
     def test_sesiones_y_lecturas_en_core(self):
         import sweep.sweep as barrido
         import wakeup.sessions as pm_sessions
-        import wakeup.fresh_service as servicio_fresco
         import wakeup.wake_loop as wake_nucleo
         from core import lecturas, records
         self.assertIs(pm_sessions.registry, records.sesiones)
         self.assertIs(barrido.items_nuevos, lecturas.items_nuevos)
-        self.assertIs(servicio_fresco.alarma_servicio, lecturas.alarma_servicio)
         self.assertIs(wake_nucleo.procesos_en_worktree, lecturas.procesos_en_worktree)
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, ".pm-sessions.json").write_text('{"PM-a": {"id": "s1"}}', encoding="utf-8")
