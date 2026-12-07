@@ -300,7 +300,6 @@ from board.launchable import (_archivos_ticket, _deps_fila, _entregas_abiertas,
                        exigir_sesion_pm, lanzables)  # noqa: E402
 from worktree.freeze import exigir_descongelado  # noqa: E402
 from messaging.store import launch_lock_unico as launch_lock  # noqa: E402,E501
-from worktree.lines import quieto_en_linea  # noqa: E402
 
 # M-2381/M-2354: `inbox` es la fachada; los lectores ajenos usan estos puertos.
 # RUST-32: lecturas mudadas desde `messaging.opportunities` y `messaging.watch`

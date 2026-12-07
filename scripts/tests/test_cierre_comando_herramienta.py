@@ -81,22 +81,6 @@ class ComandoHerramientaTest(unittest.TestCase):
         inicio = mensaje.index(f"{_contrato.INTERPRETE} {_contrato.HERRAMIENTA} registrar-pr")
         self._corre_ayuda(mensaje[inicio:])
 
-    @integracion
-    @lento('subprocess: dev_worktree.py descartar --help en intérprete nuevo')
-    def test_mensaje_lineas_descarte_sale_de_la_constante(self):
-        with tempfile.TemporaryDirectory() as temporal:
-            root = Path(temporal)
-            recibo = {"id": "P-1", "ticket": "T-1", "status": "delivered",
-                      "linea": "calidad", "linea_integrada": "b" * 40}
-            with patch.object(dw_lineas, "leer_recibos", return_value=[("P-1", recibo, None)]), \
-                 patch.object(dw_lineas, "_registro_activo", return_value=True), \
-                 patch.object(dw_lineas, "_pr_de_linea", return_value=7):
-                texto = dw_lineas.quieto_en_linea(str(root), "T-1")
-        self.assertNotIn("__file__", texto)
-        self.assertIn(f"{_contrato.INTERPRETE} {_contrato.HERRAMIENTA} descartar", texto)
-        inicio = texto.index(f"{_contrato.INTERPRETE} {_contrato.HERRAMIENTA} descartar")
-        self._corre_ayuda(texto[inicio:].split(" (vía descartar")[0])
-
     def test_ningun_comando_sugerido_arma_rutas_con_file(self):
         culpables = []
         for nombre in FUENTES:

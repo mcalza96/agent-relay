@@ -56,34 +56,6 @@ def _registro_activo(root: str, nombre: str) -> bool:
                                                "nombre": nombre})["activo"]
 
 
-def quieto_en_linea(root: str, ticket: str) -> str:
-    """Ticket quieto en línea con PR: línea, PR y cómo sacarlo; '' si no hay."""
-    import shlex
-    for _pid, data, _ in leer_recibos(root):
-        if data.get("ticket") != ticket or data.get("status") != "delivered":
-            continue
-        linea = data.get("linea")
-        pedido = data.get("id")
-        if not linea or not pedido or not data.get("linea_integrada"):
-            continue
-        if not _registro_activo(root, linea):
-            continue
-        pr = _pr_de_linea(root, linea)  # la PR que congela la línea
-        if pr is None:
-            continue
-        otros = [dato.get("ticket") or dato.get("id")
-                 for _pid, dato, _ in leer_recibos(root)
-                 if (dato.get("pr") == pr and dato.get("status") == "delivered"
-                     and dato.get("id") != pedido)]
-        motivo = f"quieto en línea {linea} con PR #{pr}"
-        cmd = (f"{_contrato.INTERPRETE} {shlex.quote(_contrato.HERRAMIENTA)} descartar {shlex.quote(root)} "
-               f"--pedido {shlex.quote(pedido)} --motivo {shlex.quote(motivo)}")
-        return (" — " + f"en línea {linea}, PR #{pr} abierta"
-                + (f", compartida con {', '.join(otros)}" if otros else "")
-                + f"; sácalo en un paso: {cmd} (vía descartar, llega a _revertir_integra)")
-    return ""
-
-
 def _pr_abierta_de_linea(root: str, name: str) -> int | None:
     """PR de la línea: la del recibo más reciente que registró una, o None. RUST-66 3a/2: relay-request::lineas."""
     from core import rust_puente
