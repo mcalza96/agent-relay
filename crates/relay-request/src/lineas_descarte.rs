@@ -125,7 +125,7 @@ pub fn gh_cli(repo: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 /// The launch queue lock (`inbox.launch_lock`): the same flock Python takes.
-fn candado_lanzar(root: &Path) -> Result<std::fs::File, String> {
+pub(crate) fn candado_lanzar(root: &Path) -> Result<std::fs::File, String> {
     let dir = root.join(".lanzar");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let archivo = std::fs::OpenOptions::new()

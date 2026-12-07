@@ -2,7 +2,6 @@
 """Ramas de integración del PM (abrir, integrar, sincronizar, cerrar)."""
 from __future__ import annotations
 
-from core import main as refmain
 from pathlib import Path
 import json
 import os
@@ -12,7 +11,7 @@ from urllib.parse import quote
 from core import receipt_contract as _contrato
 from worktree import integrable as integrable; from worktree import state as nucleo
 from core.records import TOPE_LINEA, line_requests  # CORTE-CAPAS-BOARD: capa 0
-from worktree.state import CAMPOS_MARKER, FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _line_path, _main_fresco, _traer_main, git, line, metadata, receipt, recibos as leer_recibos
+from worktree.state import CAMPOS_MARKER, FINAL, MARKER, _ancestor, _binding, _commit, _entry, _gitdir, _idle, _estado, _line_path, _main_fresco, git, line, receipt, recibos as leer_recibos
 from messaging.store import escribir_estado, proyectar_recibo
 
 # TOPE_LINEA y `line_requests` se reexportan desde core.records (CORTE-CAPAS-BOARD).
@@ -90,18 +89,8 @@ def _corrige_devuelto(entry: dict) -> bool:
 
 
 def _on_line(ln: dict) -> str:
-    """Valida rama + directorio del worktree de la línea y devuelve su HEAD."""
-    directory = ln["directory"]
-    meta = metadata(directory)
-    if meta is None or meta.get("branch") != ln["branch"]:
-        raise ValueError("metadata de la línea no coincide")
-    if git(directory, "symbolic-ref", "HEAD") != f"refs/heads/{ln['branch']}":
-        raise ValueError(f"el worktree de la línea no está en {ln['branch']}")
-    if subprocess.run(["git", "-C", directory, "rev-parse", "-q", "--verify", "MERGE_HEAD"],
-                      capture_output=True).returncode == 0:
-        raise ValueError(f"merge en curso en {directory}: resuelve, haz git add y git commit, y repite")
-    _clean(directory)
-    return git(directory, "rev-parse", "HEAD")
+    """Valida rama + directorio del worktree de la línea y devuelve su HEAD. RUST-66 3: lineas_sync."""
+    return _linea_rust("line.en_linea", ln=ln)["head"]
 
 
 def pm_line(root: str, pm: str, project: str) -> str:
@@ -343,35 +332,8 @@ def revertir_integra(root: str, entry: dict, motivo: str) -> str | None:
 
 
 def sync_line(root: str, name: str, *, abort_on_conflict: bool = False) -> dict:
-    """Trae origin/main a la línea con merge, sin reescribir SHA integrados."""
-    import messaging.mailbox as inbox
-    proyecto = line(root, name)["project"]
-    # GATE-FUERA-CANDADO: la red (fetch) corre fuera del candado; dentro se
-    # relee la línea por si cambió entre el fetch y el candado.
-    git(proyecto, "fetch", "origin", refmain.NOMBRE)
-    with inbox.launch_lock(root):
-        ln = line(root, name)
-        _on_line(ln)  # merge ajeno en curso ⇒ propaga, sin abortar nada
-        main = git(ln["project"], "rev-parse", refmain.REF)
-        directory = ln["directory"]
-        head = git(directory, "rev-parse", "HEAD")
-        if not _ancestor(ln["project"], main, head):
-            done = subprocess.run(["git", "-C", directory, "merge", "--no-ff", "-m",
-                                   f"Sincroniza {ln['branch']} con main {main[:12]}", main],
-                                  capture_output=True, text=True)
-            if done.returncode:
-                if not abort_on_conflict:
-                    raise ValueError(f"conflicto al sincronizar {ln['branch']} con main: resuélvelo en {directory}, "
-                                     "haz git add y git commit, y repite linea sincronizar")
-                # Conflicto iniciado por esta sincronización: abortar DENTRO del candado.
-                archivos = git(directory, "diff", "--name-only", "--diff-filter=U").splitlines()
-                git(directory, "merge", "--abort")
-                if git(directory, "rev-parse", "HEAD") != head:
-                    raise ValueError(f"conflicto al sincronizar {ln['branch']}; merge abortado pero la línea cambió de SHA")
-                detalle = ", ".join(archivos) if archivos else "sin archivos listados"
-                raise ValueError(f"conflicto al sincronizar {ln['branch']} con origin/main; merge abortado, "
-                                 f"línea intacta ({head[:12]}): {detalle}")
-        return {"linea": name, "head": git(directory, "rev-parse", "HEAD"), refmain.NOMBRE: main}
+    """Merge de origin/main en la línea bajo launch_lock. RUST-66 3: relay-request::lineas_sync."""
+    return _linea_rust("line.sincronizar", root=str(root), nombre=name, abortar=abort_on_conflict)
 
 
 def _retirar_linea(root: str, ln: dict, estado: dict, *, forzado: bool,
