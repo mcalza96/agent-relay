@@ -23,7 +23,120 @@ HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 import observe.panel as panel       # noqa: E402
 import observe.pulse as pulso       # noqa: E402
 import core.records as registros   # noqa: E402
-from unit.observe.test_panel import AHORA, Base, AbridorContado   # noqa: E402
+# Fixtures moved from `test_panel.py` (RUST-81 deleted it as an orphan
+# suite; the shared `Base` stays here for the surviving panel suites).
+AHORA = datetime.datetime(2026, 11, 24, 16, 0, 0,
+                          tzinfo=datetime.timezone(datetime.timedelta(hours=-3)))
+BLOQUES = ("FLUJO", "GATE", "DEVS", "FONDO", "ATASCOS")
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.gestion = os.path.join(self.tmp.name, "gestion")
+        os.makedirs(os.path.join(self.gestion, ".sesiones"))
+        os.makedirs(os.path.join(self.gestion, "inbox", ".lanzar"))
+
+    def iso(self, minutos):
+        t = AHORA.timestamp() - minutos * 60
+        return datetime.datetime.fromtimestamp(t, AHORA.tzinfo).isoformat()
+
+    def escribir(self, nombre, filas):
+        path = registros.ruta(self.gestion, nombre)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(json.dumps(x, ensure_ascii=False) for x in filas) + "\n")
+
+    def escribir_lineas(self, nombre, lineas):
+        path = registros.ruta(self.gestion, nombre)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(lineas) + "\n")
+
+    def fixtures(self, *, costo_desde=5):
+        ancla = self.iso(970)
+        self.escribir("gates", [
+            {"inicio": ancla, "etapa": "fusionado", "resultado": "ok-incremental"},
+            {"inicio": self.iso(30), "etapa": "entrega", "ticket": "A", "resultado": "ok"},
+            {"inicio": self.iso(61), "etapa": "entrega", "ticket": "B", "resultado": "rojo"},
+            {"inicio": self.iso(10), "etapa": "main-post-merge", "sha": "sha1", "resultado": "ok"},
+            {"inicio": self.iso(5), "etapa": "fusionado", "tree": "t1", "resultado": "ok",
+             "modo": "completo", "espera_s": 10, "duracion_s": 60},
+            {"inicio": self.iso(15), "etapa": "fusionado", "tree": "t2", "resultado": "rojo",
+             "espera_s": 20, "duracion_s": 120},
+            {"inicio": self.iso(20), "etapa": "fusionado", "tree": "t2", "resultado": "ok",
+             "espera_s": 8, "duracion_s": 55},
+            {"inicio": self.iso(25), "etapa": "fusionado", "tree": "t3", "resultado": "cache",
+             "modo": "cache"},
+        ])
+        self.escribir("metricas", [
+            {"inicio": ancla, "rol": "pm", "fin": ancla},
+            {"inicio": self.iso(20), "rol": "dev", "gen_ai.request.model": "modelo-x",
+             "duracion_s": 600},
+        ])
+        self.escribir("costo-fondo", [
+            {"inicio_s": AHORA.timestamp() - 5 * 60, "cpu_ms": 100, "tarea": "tick"},
+            {"inicio_s": AHORA.timestamp() - costo_desde * 60, "cpu_ms": 50, "tarea": "reap"},
+        ])
+        self.escribir("carga", [
+            {"ts": ancla, "devs": 0, "suites": 0, "carga_1m": 1.0},
+            {"ts": self.iso(2), "devs": 2, "suites": 1, "carga_1m": 5.5},
+        ])
+        # `devs` sale del cupo (`wake_nucleo.vivos_en`), no del evento de carga:
+        # dos reservas reclamadas en `.lanzar` mantienen el `vivos 2` de la
+        # fixture (un `.json` en cola no cuenta como dev vivo).
+        for id_ in ("dev-1", "dev-2"):
+            with open(os.path.join(self.gestion, "inbox", ".lanzar", id_ + ".json.claim"),
+                      "w", encoding="utf-8") as f:
+                json.dump({"id": id_, "ticket": "T-" + id_}, f)
+        self.escribir_lineas("wakes", [
+            f"{ancla.replace('T', ' ')[:16]} -0300 archivo PM-x: 1 filas leídas",
+            f"{self.iso(10).replace('T', ' ')[:16]} -0300 PM-x woke ses_1 for M-1",
+        ])
+        self.escribir_lineas("ticks", [f"{ancla} tick omitido: otro tick",
+                                       f"{self.iso(4)} tick omitido: otro tick"])
+
+    def reloj(self, pasos=()):
+        """Reloj inyectado: devuelve los instantes dados, uno por llamada."""
+        instantes = iter(pasos or [AHORA] * 50)
+        return lambda: next(instantes)
+
+    def foto(self, abrir=None):
+        estado = panel.Panel(self.gestion, abrir=abrir, ahora=AHORA)
+        return estado.refresco()
+
+
+class AbridorContado:
+    """Cuenta los bytes leídos por los cursores (`costo.bytes`)."""
+
+    def __init__(self):
+        self.aperturas = 0
+        self.bytes = 0
+
+    def __call__(self, path, modo="rb", *args, **kwargs):
+        self.aperturas += 1
+        real = open(path, modo, *args, **kwargs)
+        padre = self
+
+        class Envuelto:
+            def read(self, n=-1):
+                datos = real.read(n)
+                padre.bytes += len(datos)
+                return datos
+
+            def seek(self, *args, **kwargs):
+                return real.seek(*args, **kwargs)
+
+            def __enter__(self):
+                real.__enter__()
+                return self
+
+            def __exit__(self, *exc):
+                return real.__exit__(*exc)
+
+        return Envuelto()
+
 
 # Texto literal de `panel.render(foto, 120, nombre="gestion", cada=2.0)` sobre
 # la fixture de `test_panel.Base` DESPUÉS de PANEL-ANCHO, con el CPU del pie
@@ -141,8 +254,11 @@ class MaquinaTest(BaseMaquina):
                 json.dump({"id": f"pedido-{pr}", "pr": pr, "status": status}, f)
         rc, texto = self.panel(["--una-vez"])
         self.assertEqual(rc, 0)
+        cabecera = next(l for l in texto.splitlines() if "PRs en espera" in l)
+        tramo = slice(cabecera.index("PRs en espera"),
+                      cabecera.index("PRs en espera") + len("PRs en espera"))
         fila = next(l for l in texto.splitlines() if l.startswith("proy-a · "))
-        self.assertEqual(fila.split()[8], "2", fila)  # columna PRs en espera (PO/PMs y su marca corren antes)
+        self.assertEqual(fila[tramo].strip(), "2", fila)  # columna PRs en espera
         for rotulo in ("devs", "suites", "atascos", "PRs en espera", "mergeadas hoy"):
             self.assertNotIn(rotulo, fila)  # PANEL-SIN-ROTULO: la cabecera ya rotula
         foto = panel.PanelMaquina(casa=self.casa, ahora=AHORA).refresco()

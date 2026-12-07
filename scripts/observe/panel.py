@@ -179,7 +179,7 @@ class Panel:
             vivos=carga.devs(os.path.join(self.gestion, "inbox")),
             suites=carga.suites(os.path.join(self.gestion, "inbox")))["carga"]
         cpu = round(_cpu_ms() - cpu_antes, 3)
-        self.factor = pulso.factor_de_tope(foto)   # tope relativo: intervalo x2
+        self.factor = self.estado.tope()   # tope relativo: intervalo x2
         if self.medir: pulso.anotar_pintada(self.gestion, t0)
         self.n += 1
         if self.arranque_ms is None:
@@ -226,7 +226,7 @@ class PanelMaquina:
             if razones: foto["razones"] = razones
             lineas = estado.lineas()
             detalles.append({"nombre": nombre, "gestion": gestion, "foto": foto,
-                             "tokens": estado.tokens(), "lineas": lineas,
+                             "tokens": estado.tokens(), "lineas": lineas, "tope": estado.tope(),
                              "sesiones": (estado.sesiones_roles() if hasattr(estado, "sesiones_roles") else None),
                              "prs": _prs_en_espera(gestion)})
         cpu = round(_cpu_ms() - cpu_antes, 3)
@@ -344,7 +344,7 @@ class PanelPestanas:
         self.maquina.refresco(ahora)
         self.fotos = ([self.maquina.ultima] +
                       [d["foto"] for d in self.maquina.detalles])
-        self.factor = max((pulso.factor_de_tope(f) for f in self.fotos), default=1)
+        self.factor = max((d["tope"] for d in self.maquina.detalles), default=1)
         if self.medir and self.gestion:
             pulso.anotar_pintada(self.gestion, time.time() * umbrales.MS_POR_SEG)
         return self.fotos[self.activa]

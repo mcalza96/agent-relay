@@ -19,7 +19,7 @@ from integracion import integracion  # noqa: E402  # RUST-52
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import observe.panel as panel           # noqa: E402
-from unit.observe.test_panel import AHORA  # noqa: E402
+from unit.observe.test_panel_maquina import AHORA  # noqa: E402
 from unit.observe.test_panel_maquina import BaseMaquina  # noqa: E402
 from unit.observe.test_panel_pestanas import TecladoFalso  # noqa: E402
 

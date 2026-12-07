@@ -2,4 +2,5 @@
 #![forbid(unsafe_code)]
 
 pub mod panel;
+pub mod pulso;
 pub mod style;

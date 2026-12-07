@@ -226,6 +226,24 @@ class PanelTest(Base):
 
     @integracion
     @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
+    def test_un_refresco_cruza_el_puente_una_vez_por_la_foto(self):
+        from core import rust_puente
+        subcomandos, real = [], rust_puente.llamar
+        def contando(subcomando, payload, *args, **kwargs):
+            subcomandos.append(subcomando)
+            return real(subcomando, payload, *args, **kwargs)
+        self.escribir("metricas", self.defDevs)
+        estado = panel.Panel(self.gestion, ahora=AHORA)
+        rust_puente.llamar = contando
+        try:
+            estado.refresco()
+        finally:
+            rust_puente.llamar = real
+        self.assertEqual(subcomandos.count("pulso foto"), 1, subcomandos)
+        self.assertNotIn("pulso tope", subcomandos)
+
+    @integracion
+    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
     def test_foto_conserva_su_esquema_y_la_fuente_es_incremental(self):
         self.escribir("metricas", self.defDevs)
         pulso_base = pulso.foto(self.gestion, ahora=AHORA)

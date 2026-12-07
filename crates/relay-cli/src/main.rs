@@ -45,6 +45,10 @@ mod panel;
 mod payload;
 #[path = "cmd/preview.rs"]
 mod preview;
+#[path = "cmd/pulso.rs"]
+mod pulso;
+#[path = "cmd/pulso_vistas.rs"]
+mod pulso_vistas;
 #[path = "cmd/request.rs"]
 mod request;
 #[path = "cmd/request_register.rs"]
@@ -187,7 +191,21 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
-    // RUST-52: `lanzables` is the native launch query (gather + evaluate);
+    // RUST-81: `pulso` derives over drained inputs (native; gathering
+    // stays in the `pulse.py` bridge).
+    toplevel = toplevel.subcommand(
+        Command::new("pulso")
+            .about("pulse derivation (native, RUST-81): foto|revisor-ab|salud|estado|tope|sesiones --payload-json")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
     // `lanzar` stays routed to Python until RUST-53A owns the tick loop.
     toplevel = toplevel.subcommand(
         Command::new("lanzables")
@@ -374,6 +392,11 @@ fn main() {
             if args.first().is_some_and(|a| a == "render") {
                 std::process::exit(panel::run(&args[1..]));
             }
+        }
+        // RUST-81: `pulso foto|...` is native over a drained payload.
+        "pulso" => {
+            let args = remaining(&matches, subcommand);
+            std::process::exit(pulso::run(&args));
         }
         // RUST-12: `config show` is native; the rest of `config` stays in
         // Python until its ticket.

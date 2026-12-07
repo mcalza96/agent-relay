@@ -362,7 +362,7 @@ class Capas(unittest.TestCase):
     def test_deuda_exacta(self):
         actual = indice_arbol.deuda_capas()
         guardada = capas.parse((SCRIPTS / "capas.txt").read_text(encoding="utf-8"))
-        self.assertEqual(len(actual), 19, "deuda tras RUST-32 debe ser 19 aristas")
+        self.assertEqual(len(actual), 18, "deuda tras RUST-81 debe ser 18 aristas")
         self.assertEqual(actual, guardada, "capas.txt debe ser exactamente la deuda medida")
         faltan, muertas = capas.violaciones(guardada, actual)
         self.assertEqual((faltan, muertas), ([], []))
@@ -404,7 +404,6 @@ class Capas(unittest.TestCase):
         """
         deuda = indice_arbol.deuda_capas()
         quedan = {
-            ("wakeup/wake", "observe/role_status", "ESTRUCTURA-BASE"),
             ("worktree/close", "sweep/skill_sync", "ESTRUCTURA-BASE"),
             ("gate/queue", "sweep/sweep", "ESTRUCTURA-BASE"),
             ("gate/queue", "sweep/skill_sync", "ESTRUCTURA-BASE"),
@@ -413,7 +412,7 @@ class Capas(unittest.TestCase):
             ("wakeup/wake_loop", "sweep/sweep", "ESTRUCTURA-BASE"),
             ("wakeup/wake_loop", "sweep/watch", "ESTRUCTURA-BASE"),
         }
-        self.assertEqual(quedan <= deuda, True, "las 8 aristas declaradas deben estar en capas.txt")
+        self.assertEqual(quedan <= deuda, True, "las 7 aristas declaradas deben estar en capas.txt")
         cortadas = (
             ("launcher/dev_drainer", "sweep/watch"),
             ("worktree/register", "sweep/sweep"),
