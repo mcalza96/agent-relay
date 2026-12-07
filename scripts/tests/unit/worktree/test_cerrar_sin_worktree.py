@@ -153,8 +153,6 @@ class CerrarSinWorktreeUnitTest(unittest.TestCase):
         pila.enter_context(patch.object(dw_cierre, "_clean", side_effect=clean_falso))
         pila.enter_context(patch.object(dw_nucleo, "_clean", side_effect=clean_falso))
         pila.enter_context(patch.object(dw_cierre, "_integrated", side_effect=integrated_falso))
-        pila.enter_context(patch.object(dw_lineas, "_ancestor",
-                                        side_effect=lambda proyecto, viejo, nuevo: (viejo, nuevo) in en_main_set))
         pila.enter_context(patch.object(dw_cierre, "_ancestor",
                                         side_effect=lambda proyecto, viejo, nuevo: (viejo, nuevo) in en_main_set))
         pila.enter_context(patch.object(inbox, "launch_lock"))

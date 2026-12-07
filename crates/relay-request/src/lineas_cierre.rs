@@ -43,7 +43,7 @@ fn commit(repo: &Path, valor: &str) -> Result<String, String> {
 }
 
 /// The line's non-final receipts (`records.line_requests`).
-fn pendientes(root: &Path, nombre: &str) -> Vec<Value> {
+pub(crate) fn pendientes(root: &Path, nombre: &str) -> Vec<Value> {
     crate::recibos::recibos_con_ruta(root)
         .into_iter()
         .map(|(_, _, d)| d)

@@ -106,7 +106,7 @@ class IntegrarRegistraTest(Fixture):
              patch.object(dw_lineas, "_idle", return_value=None), \
              patch.object(dw_lineas, "line", return_value=self.linea), \
              patch.object(dw_lineas, "_commit", return_value=COMMIT), \
-             patch.object(dw_lineas, "_ancestor", return_value=True), \
+             patch.object(dw_lineas, "_integrar_en_linea", return_value={"head": HEAD}), \
              patch.object(dw_lineas, "git", side_effect=self._git_integrate), \
              patch.object(dw_lineas, "_pr_abierta_de_linea", return_value=pr), \
              patch.object(dw_lineas, "_pr_sigue_abierta", return_value=True), \

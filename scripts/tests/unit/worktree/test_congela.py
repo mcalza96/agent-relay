@@ -8,7 +8,7 @@
 Todo con dobles salvo el worktree de la línea, que sale de `worktree_fixture`
 (repo plantilla creado una vez y clonado; por eso la clase es `@integracion`):
 `dw_lineas._entry`, `dw_nucleo.line`, `dw_lineas.git` y `dw_nucleo.git`,
-`dw_lineas._ancestor`, `dw_lineas._idle`, `dw_lineas._on_line`,
+`dw_lineas._integrar_en_linea`, `dw_lineas._idle`, `dw_lineas._on_line`,
 `inbox.launch_lock`, `inbox.send` y `pr_watch._already_delivered` son falsos;
 reales son `integrate` (camino de rechazo y de integra ya aplicada),
 `_pr_de_linea`, `_line_requests` y `_avisar_pr_al_po` (lectura y texto).
@@ -111,7 +111,7 @@ class CongelaTest(unittest.TestCase):
                 patch.object(dw_lineas, "_idle", return_value=None), \
                 patch.object(dw_lineas, "git", return_value="f" * 40), \
                 patch.object(dw_nucleo, "git", return_value="f" * 40), \
-                patch.object(dw_lineas, "_ancestor", return_value=True):
+                patch.object(dw_lineas, "_integrar_en_linea", return_value={"head": "f" * 40}):
             data = dw_lineas.integrate(self.root, a["id"], "db")
         self.assertEqual(data["linea_integrada"], "f" * 40)
 
