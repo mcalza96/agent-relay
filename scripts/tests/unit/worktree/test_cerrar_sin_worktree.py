@@ -114,6 +114,17 @@ class CerrarSinWorktreeUnitTest(unittest.TestCase):
                 return ""
             raise AssertionError(f"git inesperado: {args!r}")
 
+        def borrar_remota_falsa(proyecto, rama):
+            # RUST-66 3a: the remote delete runs in Rust (lineas_remotas.rs
+            # covers it on real repos); here only its contract: delete when
+            # the remote tip is in origin/main, otherwise the annotation.
+            if not remota:
+                return None
+            if (sha_remota, origen) in en_main_set:
+                self.git_llamados.append(("push", "origin", "--delete", rama))
+                return None
+            return "rama remota con commits fuera de origin/main: no se borra"
+
         def run_falso(*args, **kwargs):
             cmd = list(args[0])
             if cmd[-1] in ("refs/heads/main", "refs/remotes/origin/main") and "--verify" in cmd:
@@ -153,6 +164,7 @@ class CerrarSinWorktreeUnitTest(unittest.TestCase):
         pila.enter_context(patch.object(dw_cierre, "_clean", side_effect=clean_falso))
         pila.enter_context(patch.object(dw_nucleo, "_clean", side_effect=clean_falso))
         pila.enter_context(patch.object(dw_cierre, "_integrated", side_effect=integrated_falso))
+        pila.enter_context(patch.object(dw_cierre, "_borrar_rama_remota", side_effect=borrar_remota_falsa))
         pila.enter_context(patch.object(dw_cierre, "_ancestor",
                                         side_effect=lambda proyecto, viejo, nuevo: (viejo, nuevo) in en_main_set))
         pila.enter_context(patch.object(inbox, "launch_lock"))
