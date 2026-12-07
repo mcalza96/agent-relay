@@ -290,7 +290,11 @@ pub fn run(args: &[String]) -> i32 {
 /// `[encargo]` in the addressee's mailbox, which wakes it like any message.
 fn empujar(inbox: &Path, para: &str, enviar: bool) -> Value {
     let avance = crate::turn_end::avance("", Some(Path::new(".")));
-    let razon = match crate::turn_end::por_mandato(inbox, para, &avance) {
+    let Some(consulta) = consultar(inbox, para).ok().flatten() else {
+        return json!({"nudge": null});
+    };
+    let by = consulta.0.by.clone();
+    let razon = match crate::turn_end::por_mandato(inbox, consulta, &avance) {
         Some(crate::turn_end::Empuje::Seguir(razon)) => razon,
         Some(crate::turn_end::Empuje::Tope(aviso)) => {
             return json!({"nudge": null, "stalled": aviso})
@@ -299,11 +303,6 @@ fn empujar(inbox: &Path, para: &str, enviar: bool) -> Value {
     };
     let mut id = Value::Null;
     if enviar {
-        let by = consultar(inbox, para)
-            .ok()
-            .flatten()
-            .map(|(m, _)| m.by)
-            .unwrap_or_default();
         let texto = format!("[encargo] {razon}");
         let req = relay_notify::mailbox::SendRequest {
             sender: if by.is_empty() { "mandato" } else { &by },
