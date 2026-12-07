@@ -68,6 +68,8 @@ pub struct Tick<'a> {
     pub relay_umbral: usize,
     /// Legacy Python pass (`relay barrido --pass`); `None` skips the step.
     pub legacy: Option<crate::legacy_pass::LegacyPass<'a>>,
+    /// Receipts already in main (RUST-65 B); `None` skips the step.
+    pub reconciliar: Option<&'a mut dyn crate::reconciliar::Paso>,
 }
 
 /// Mailbox root of a gestion (`<gestion>/inbox`).
@@ -223,6 +225,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         relay_procesos,
         relay_umbral,
         legacy,
+        mut reconciliar,
     } = cfg;
     let mut reporte = ReporteTick::default();
     let registro = leer_registro(&casa.join("proyectos.toml")).unwrap_or_default();
@@ -316,6 +319,31 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
                 if let Ok(base) = relay_log::conectar(&ruta) {
                     let _ = relay_avisos::drenar::pasar(&base, &raiz, ahora as i64);
                 }
+            }
+        }
+        // 3b. Receipts merged outside `mergear` close or discard (RUST-65 B).
+        if let Some(paso) = reconciliar.as_deref_mut() {
+            let (salidas, pendientes) = paso.pasar(&raiz, &entrada.repo, ahora, &cuando);
+            if !salidas.is_empty() {
+                use std::io::Write;
+                if let Ok(mut log) = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(casa.join("motor.log"))
+                {
+                    let _ = writeln!(log, "{}", salidas.join("\n"));
+                }
+            }
+            for (buzon, ticket, texto) in pendientes {
+                avisos.avisar(
+                    &raiz,
+                    &buzon,
+                    &ticket,
+                    Some("motor-reconciliar"),
+                    &texto,
+                    &cuando,
+                );
+                reporte.alarmas += 1;
             }
         }
         // 4. Sleep-discounted deadlines: warn once, cut once.

@@ -41,7 +41,6 @@ class AvisoSeRepiteTest(unittest.TestCase):
         patch.object(nucleo, "_entry", lambda root, rid: dict(self.entry)).start()
         patch.object(motor, "despertar").start()
         patch("worktree.engine_register.aplica", return_value=False).start()
-        patch("worktree.engine_reconcile.aplica", return_value=False).start()
         patch.object(umbrales, "leer", return_value={"gate_tope_s": TOPE}).start()
         self.enviados = []
         patch.object(ruteo, "enviar", side_effect=self._capturar).start()

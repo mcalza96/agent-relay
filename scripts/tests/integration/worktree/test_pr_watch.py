@@ -212,13 +212,7 @@ class ClosureWatchTest(unittest.TestCase):
                               ('id', 'project', 'branch', 'base', 'gestion', 'directory', 'session')})
         self.save()
         def ancestor(project, older, newer):
-            if older in self.en_main:
-                return True
-            fusionado = (self.closed.get('state') == 'closed' and self.closed.get('merged_at')
-                         and not pr_watch._reciente(self.closed['merged_at']))
-            puntas = {self.closed.get('head', {}).get('sha'),
-                      self.delivery.get('pr_head'), self.delivery.get('commit')}
-            return fusionado and older in puntas
+            return older in self.en_main
         for objetivo, valor in (
                 (patch.object(nucleo, '_entry', return_value=self.entrada), None),
                 (patch.object(nucleo, '_commit', side_effect=lambda repo, valor: valor), None),
@@ -252,40 +246,6 @@ class ClosureWatchTest(unittest.TestCase):
             self.calls.append((repo,args));return json.dumps([[self.closed]])
         return PRWatchTest.gh(self,repo,*args)
 
-    def test_avisa_merge_pendiente_una_vez_con_comando_y_no_borra(self):
-        # Antes: aviso de cierre pendiente al PO. Ahora: motor cierra por la
-        # primitiva, sin avisos ni escritura manual del status.
-        self.assertEqual(self.scan(),[])
-        self.assertEqual(self.messages(),[])
-        self.assertEqual(json.loads(self.path.read_text())['status'],'closed')
-        self.scan()
-        self.assertEqual(self.messages(),[])
-        self.assertEqual(json.loads(self.path.read_text())['status'],'closed')
-
-    def test_merge_reciente_no_es_cierre_pendiente(self):
-        from datetime import datetime, timedelta, timezone
-        hace = lambda m: (datetime.now(timezone.utc) - timedelta(minutes=m)).strftime('%Y-%m-%dT%H:%M:%SZ')
-        self.closed['merged_at'] = hace(5)  # mergear lo está cerrando
-        self.scan()
-        self.assertEqual(self.messages(), [])
-        self.assertEqual(json.loads(self.path.read_text())['status'],'delivered')
-        self.closed['merged_at'] = hace(umbrales.POR_DEFECTO["gracia_cierre_min"] + 1)
-        self.scan()
-        self.assertEqual(json.loads(self.path.read_text())['status'],'closed')
-
-    def test_legacy_busca_solo_rama_y_no_avisa_cerrado_sin_merge(self):
-        # El reconciliador no consulta gh por rama: solo mira git. Sin merge,
-        # no cierra ni avisa; con merge, cierra por la primitiva.
-        del self.delivery['pr'];self.save()
-        self.closed['merged_at']=None
-        self.assertEqual(self.scan(),[])
-        self.assertEqual(self.messages(),[])
-        self.assertEqual(json.loads(self.path.read_text())['status'],'delivered')
-        self.closed['merged_at']='2026-11-06T22:16:28Z'
-        self.scan()
-        self.assertEqual(json.loads(self.path.read_text())['status'],'closed')
-        self.assertEqual(self.messages(),[])
-
     def test_recibo_closed_preview_vivo_avisa_sin_matar(self):
         self.delivery.update(status='closed',preview={'pid':3503,'port':3106})
         self.save()
@@ -311,24 +271,6 @@ class ClosureWatchTest(unittest.TestCase):
         self.assertEqual(len(self.messages()),1)
         self.assertTrue(any('PO avisado' in line for line in result))
 
-    def test_no_acepta_pr_de_otro_repo_o_rama_y_preserva_recibo(self):
-        for change in [{'base':{'ref':'main','repo':{'full_name':'other/app'}}},
-                       {'head':{'ref':'other-branch'}}, {'number':2}]:
-            original=self.closed.copy();self.closed.update(change)
-            self.assertEqual(self.scan(),[])
-            self.closed=original
-        self.assertEqual(self.messages(),[])
-        self.assertEqual(json.loads(self.path.read_text())['status'],'closed')
-        self.assertTrue(self.path.exists())
-
-    def test_pr_transplantado_usa_rama_registrada_por_po(self):
-        self.delivery['pr_branch']='sim185-pr';self.save()
-        self.closed['head']['ref']='sim185-pr'
-        self.scan()
-        self.assertEqual(self.messages(),[])
-        recibo=json.loads(self.path.read_text())
-        self.assertEqual(recibo['status'],'closed',recibo)
-
     def test_fallo_api_por_entrega_no_impide_open_y_reintenta(self):
         self.pages=[[pull(2)]]
         original=self.gh
@@ -341,199 +283,16 @@ class ClosureWatchTest(unittest.TestCase):
         self.assertEqual(len(self.messages()),1)
         self.scan();self.assertEqual(len(self.messages()),1)  # mismo head, un solo aviso
 
-    def test_cierre_recupera_envio_tras_fallo_estado(self):
-        from worktree import close as dw_cierre
-        fallo=[True]
-        original=dw_cierre.close
-        def cierre_una_vez(*args,**kwargs):
-            if fallo[0]:
-                fallo[0]=False
-                raise ValueError('fallo al persistir cierre')
-            return original(*args,**kwargs)
-        with patch.object(dw_cierre,'close',side_effect=cierre_una_vez):
-            self.scan()
-        recibo=json.loads(self.path.read_text())
-        self.assertEqual(recibo['status'],'delivered')
-        self.assertEqual(recibo['excepcion']['regla'],'reconciliar')
-        avisos = inbox.messages(str(self.root),'PM-x')
-        self.assertEqual(len(avisos),1)  # un solo [encargo] al PM
-        self.assertIn('[encargo]',avisos[0].text)
-        with patch.object(dw_cierre,'close',side_effect=cierre_una_vez) as espia:
-            self.scan()
-        espia.assert_called_once()
-        self.assertEqual(json.loads(self.path.read_text())['status'],'closed')
-        self.assertEqual(len(inbox.messages(str(self.root),'PM-x')),1)
-
     # --- RECIBO-PR-TERMINAL: candados del cierre desde `delivered` con pr ---
 
     def abiertas(self):
         return [d[0] for d in inbox._entregas_abiertas(str(self.root))]
 
-    def preparar_chokepoint(self,en_main=True):
-        """Entrega real + dw.cierre real, con las fronteras de sistema dobladas."""
-        from contextlib import ExitStack
-        import worktree.deploy as despliegue
-        import worktree.preview_process as preview_process
-        from worktree import close as dw_cierre
-        request=self.delivery['id']
-        directorio=str(self.base/'.scrum-worktrees'/self.repo.name/request)
-        os.makedirs(directorio,exist_ok=True)
-        (Path(directorio)/'resultado.txt').write_text('entrega\n')
-        entry={'id':request,'project':str(self.repo),'ticket':'SIM','pm':'PM-x',
-               'session':'ses-'+request,'branch':f'dev/{request}','base':'d'*40,
-               'gestion':str(self.root.parent),'directory':directorio}
-        with (self.root/'.lanzar'/'log').open('a') as f:
-            f.write(json.dumps(entry)+'\n')
-        self.delivery.update({k:entry[k] for k in
-                              ('id','project','branch','base','gestion','directory','session')})
-        self.delivery.update(commit='a'*40,pr=1,pr_repo='owner/app',
-                             pr_branch=entry['branch'],pr_head='a'*40)
-        self.closed['head']['ref']=entry['branch']
-        self.save()
-        self.directorio=directorio
-        self.git_llamados=[]
-        self.retirados=[]
-        en_main_set={('b'*40,'b'*40),('d'*40,'b'*40)}
-        if en_main:
-            en_main_set.add(('a'*40,'b'*40))
-            self.en_main.update({'a'*40, 'b'*40, 'd'*40})
-
-        def git_falso(repo,*args):
-            self.git_llamados.append(args)
-            if args==('fetch','origin','main'):return ''
-            if args==('rev-parse','refs/heads/main'):return 'b'*40
-            if args==('rev-parse','refs/remotes/origin/main'):return 'b'*40
-            if args==('rev-parse','HEAD'):return 'a'*40
-            if args==('worktree','list','--porcelain'):return ''
-            if args[:2]==('update-ref','-d'):return ''
-            raise AssertionError(f'git inesperado: {args!r}')
-
-        def run_falso(*args,**kwargs):
-            cmd=list(args[0])
-            if cmd[-2:]==['--verify','refs/remotes/origin/main']:
-                return subprocess.CompletedProcess(cmd,0,'b'*40+'\n','')
-            if cmd[-2:]==['--verify',f"refs/heads/{entry['branch']}"]:
-                return subprocess.CompletedProcess(cmd,0,'a'*40+'\n','')
-            if len(cmd)>=2 and cmd[-2]=='--verify' and 'refs/remotes/origin/' in cmd[-1]:
-                return subprocess.CompletedProcess(cmd,1,'','')
-            if 'config' in cmd:
-                return subprocess.CompletedProcess(cmd,0,'https://github.com/owner/app.git\n','')
-            if len(cmd)>3 and cmd[3]=='fetch':
-                return subprocess.CompletedProcess(cmd,0,'','')
-            raise AssertionError(f'run inesperado: {cmd!r}')
-
-        def retirar(proyecto,directory,forzado=False):
-            self.retirados.append(directory)
-            shutil.rmtree(directory,ignore_errors=True)
-
-        pila=ExitStack();self.addCleanup(pila.close)
-        pila.enter_context(patch.object(dw_cierre,'_entry',return_value=entry))
-        pila.enter_context(patch.object(dw_cierre,'receipt',return_value=self.path))
-        pila.enter_context(patch.object(dw_cierre,'_idle',return_value=None))
-        pila.enter_context(patch.object(dw_cierre,'_commit',side_effect=lambda proyecto,valor:valor))
-        pila.enter_context(patch.object(dw_cierre,'git',side_effect=git_falso))
-        pila.enter_context(patch.object(nucleo,'git',side_effect=git_falso))
-        pila.enter_context(patch('subprocess.run',side_effect=run_falso))
-        pila.enter_context(patch.object(dw_cierre,'metadata',return_value={k:entry[k] for k in
-                          ('id','project','branch','base','gestion','directory')}))
-        pila.enter_context(patch.object(dw_cierre,'_clean',return_value=None))
-        pila.enter_context(patch.object(nucleo,'_clean',return_value=None))
-        pila.enter_context(patch.object(dw_cierre,'_integrated',return_value=None))
-        pila.enter_context(patch.object(dw_cierre,'_ancestor',
-                          side_effect=lambda proyecto,viejo,nuevo:(viejo,nuevo) in en_main_set))
-        pila.enter_context(patch.object(inbox,'launch_lock'))
-        pila.enter_context(patch.object(dw_cierre,'_preview_extra',return_value=None))
-        pila.enter_context(patch.object(dw_cierre,'revertir_integra',return_value=None))
-        pila.enter_context(patch.object(dw_cierre,'_retirar_worktree',side_effect=retirar))
-        pila.enter_context(patch.object(dw_cierre,'_traer_main',return_value=None))
-        pila.enter_context(patch.object(despliegue,'estado',return_value={'estado':'sin_estado'}))
-        pila.enter_context(patch.object(despliegue,'aviso',return_value=''))
-        pila.enter_context(patch.object(preview_process,'stop',return_value=None))
-        return entry
-
-    def test_recibo_con_pr_mergeada_deja_de_aparecer_en_abiertas(self):
-        self.preparar_chokepoint()
-        self.closed['merge_commit_sha']='b'*40
-        self.assertEqual(self.abiertas(),['SIM-185--001'])
-        self.scan()
-        recibo=json.loads(self.path.read_text())
-        self.assertEqual(recibo['status'],'closed')
-        self.assertEqual(self.abiertas(),[])
-
-    def test_recibo_con_pr_cerrada_tambien_deja_de_aparecer(self):
-        self.preparar_chokepoint(en_main=False)
-        self.closed['state']='closed';self.closed['merged_at']=None
-        self.scan()
-        recibo=json.loads(self.path.read_text())
-        self.assertEqual(recibo['status'],'descartado')
-        self.assertEqual(recibo['motivo'],'PR #1 cerrada sin merge')
-        self.assertEqual(self.abiertas(),[])
-        self.assertEqual(self.messages(),[])  # no hay aviso de cierre pendiente
 
     def test_recibo_con_pr_abierta_sigue_apareciendo(self):
         self.closed['state']='open';self.closed.pop('merged_at',None)
         self.scan()
         self.assertEqual(json.loads(self.path.read_text())['status'],'delivered')
         self.assertEqual(self.abiertas(),['SIM-185--001'])
-
-    def test_transicion_parte_de_delivered_con_pr_y_queda_excluida(self):
-        self.preparar_chokepoint(en_main=False)
-        antes=json.loads(self.path.read_text())
-        self.assertEqual((antes['status'],antes['pr']),('delivered',1))
-        self.closed['state']='closed';self.closed['merged_at']=None
-        self.scan()
-        despues=json.loads(self.path.read_text())
-        self.assertEqual((despues['status'],despues['motivo']),
-                         ('descartado','PR #1 cerrada sin merge'))
-        self.assertNotIn('SIM-185--001',self.abiertas())
-
-    # --- R2: candados del chokepoint (rojo sobre main, verde con el fix) ---
-
-    def test_cierre_mergeado_por_chokepoint_retira_worktree_y_rama(self):
-        from worktree import close as dw_cierre
-        self.preparar_chokepoint()
-        self.closed['merge_commit_sha']='b'*40
-        original=dw_cierre.close
-        with patch.object(dw_cierre,'close',side_effect=original) as espia:
-            self.scan()
-        espia.assert_called_once()
-        self.assertEqual(espia.call_args.args[:3],(str(self.root),self.delivery['id'],'a'*40))
-        self.assertNotIn('synchronize',espia.call_args.kwargs)  # sin fetch propio
-        self.assertEqual(json.loads(self.path.read_text())['status'],'closed')
-        self.assertFalse(Path(self.directorio).exists())
-        self.assertEqual(self.retirados,[self.directorio])
-        self.assertIn(('update-ref','-d',f"refs/heads/dev/{self.delivery['id']}",'a'*40),
-                      self.git_llamados)
-        self.assertEqual(self.abiertas(),[])
-
-    def test_cierre_cerrado_sin_merge_pasa_por_descartar(self):
-        from worktree import close as dw_cierre
-        self.preparar_chokepoint(en_main=False)
-        self.closed['state']='closed';self.closed['merged_at']=None
-        original=dw_cierre.descartar
-        with patch.object(dw_cierre,'descartar',side_effect=original) as espia:
-            self.scan()
-        espia.assert_called_once()
-        self.assertEqual(espia.call_args.args[:3],
-                         (str(self.root),self.delivery['id'],'PR #1 cerrada sin merge'))
-        recibo=json.loads(self.path.read_text())
-        self.assertEqual((recibo['status'],recibo['motivo']),
-                         ('descartado','PR #1 cerrada sin merge'))
-        self.assertFalse(Path(self.directorio).exists())
-        self.assertEqual(self.abiertas(),[])
-        self.assertEqual(self.messages(),[])
-
-    def test_pr_mergeada_con_linea_no_escribe_status_y_avisa_comando_de_linea(self):
-        from worktree import lines as dw_lineas
-        self.delivery['linea']='urgencias-x';self.save()
-        self.closed['merge_commit_sha']='b'*40
-        with patch.object(dw_lineas,'close_line') as cerrar:
-            self.scan()
-        cerrar.assert_called_once_with(str(self.root),'urgencias-x','b'*40,'')
-        self.assertEqual(self.messages(),[])  # sin aviso manual: cierra el reconciliador
-        self.assertEqual(json.loads(self.path.read_text())['status'],'delivered')
-        self.assertEqual(self.abiertas(),[self.delivery['id']])
-
-    # --- RECIBO-PR-TERMINAL: candados de línea quieta (M-2096/M-2114) ---
 
 if __name__=='__main__':unittest.main()

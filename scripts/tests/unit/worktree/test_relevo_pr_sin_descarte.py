@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
 """RELEVO-PR-SIN-DESCARTE: cerrar una PR no descarta si otra PR abierta comparte su head.
 
-Candados (todos con dobles: ningún test lanza proceso ni consulta red):
-1. PR A cerrada sin merge y PR B abierta con el mismo head → pedido sigue
-   `delivered` con `pr=B`; `descartar` no se llama y no se retira worktree.
-2. PR A cerrada sin relevo con su head → se sigue descartando, igual que hoy.
-3. `registrar-pr` reemplaza la PR registrada por otra con el mismo head sin
+Candado (con dobles: ningún test lanza proceso ni consulta red); el descarte
+o relevo de una PR cerrada lo decide el motor (crates/relay-engine/tests/reconciliar.rs):
+`registrar-pr` reemplaza la PR registrada por otra con el mismo head sin
    exigir cierre previo, y anota `pr_reemplazado` en el recibo.
 """
 import json
@@ -16,22 +14,10 @@ import unittest
 from unittest import mock
 
 import worktree.pr_watch as pr_watch
-from worktree import close as dw_cierre
 from worktree import register as dw_registro
-from messaging.store import proyectar_recibo
 
 
 HEAD = 'a' * 40
-
-
-def _pull(number, sha, state='open'):
-    """PR con el shape que valida `pr_watch._pulls`."""
-    return {
-        'number': number, 'state': state, 'draft': False, 'title': 'Cambio',
-        'base': {'ref': 'main', 'repo': {'full_name': 'owner/app'}},
-        'head': {'sha': sha, 'ref': f'dev/{number}'},
-        'html_url': f'https://github.com/owner/app/pull/{number}',
-    }
 
 
 class RelevoPrSinDescarteTest(unittest.TestCase):
@@ -49,45 +35,6 @@ class RelevoPrSinDescarteTest(unittest.TestCase):
             'pr_repo': 'owner/app', 'project': self.proyecto,
         }))
         self.data = json.loads(self.recibo.read_text())
-        self.cerrada = _pull(1, HEAD, state='closed')
-        self.cerrada['merged_at'] = None
-
-    def _gh_con_abiertas(self, abiertas):
-        def gh(repo, *args):
-            if args == ('repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'):
-                return 'owner/app\n'
-            if args[:3] == ('api', '--paginate', '--slurp'):
-                self.assertEqual(args[3],
-                                 'repos/owner/app/pulls?state=open&base=main&per_page=100')
-                return json.dumps([abiertas])
-            raise AssertionError(f'gh inesperado: {args!r}')
-        return mock.patch.object(pr_watch, '_gh', side_effect=gh)
-
-    @staticmethod
-    def _descartar_falso(root, request, motivo, database):
-        proyectar_recibo(root, request, 'descartado', motivo=motivo)
-
-    def test_pr_cerrada_con_relevo_sigue_delivered_con_pr_b(self):
-        with self._gh_con_abiertas([_pull(2, HEAD)]), \
-             mock.patch.object(dw_cierre, 'descartar',
-                               side_effect=self._descartar_falso) as descartar:
-            resultado = pr_watch._descartar_por_chokepoint(self.root, self.data, self.cerrada)
-        descartar.assert_not_called()
-        self.assertIn('relevo #2', resultado[1])
-        actual = json.loads(self.recibo.read_text())
-        self.assertEqual(actual['status'], 'delivered')
-        self.assertEqual(actual['pr'], 2)
-        self.assertEqual(actual['pr_reemplazado'], 1)
-
-    def test_pr_cerrada_sin_relevo_se_descarta_igual_que_hoy(self):
-        with self._gh_con_abiertas([_pull(2, 'b' * 40)]), \
-             mock.patch.object(dw_cierre, 'descartar',
-                               side_effect=self._descartar_falso) as descartar:
-            resultado = pr_watch._descartar_por_chokepoint(self.root, self.data, self.cerrada)
-        descartar.assert_called_once_with(str(self.root), 'R-1', 'PR #1 cerrada sin merge', '')
-        actual = json.loads(self.recibo.read_text())
-        self.assertEqual(actual['status'], 'descartado')
-        self.assertEqual(actual['motivo'], 'PR #1 cerrada sin merge')
 
     def test_registrar_pr_reemplaza_por_mismo_head_sin_cerrar_anterior(self):
         comun = dict(self.data, branch='dev/R-1', base='d' * 40,

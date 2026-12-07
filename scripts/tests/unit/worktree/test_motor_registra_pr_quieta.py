@@ -46,8 +46,7 @@ class RegistraPrQuietaTest(_MotorFixture, unittest.TestCase):
         """Dobles del motor: sin red, sin git real y sin observación de GitHub."""
         with self._parches(), \
                 patch.object(pr_watch, "pull_identity",
-                             side_effect=lambda *a, **k: self._identidad()), \
-                patch.object(pr_watch, "_pulls_de_entrega", return_value=[]):
+                             side_effect=lambda *a, **k: self._identidad()):
             yield
 
     def test_recibo_tipo_936_se_registra_en_una_pasada(self):

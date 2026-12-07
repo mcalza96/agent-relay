@@ -91,6 +91,7 @@ impl Casa {
             relay_procesos,
             relay_umbral,
             legacy: None,
+            reconciliar: None,
         })
     }
 }

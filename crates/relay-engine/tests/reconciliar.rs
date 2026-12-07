@@ -1,0 +1,248 @@
+//! RUST-65 B: port of `test_motor_reconciliar.py` and the closed-PR cases of
+//! `test_relevo_pr_sin_descarte.py`, over the pure decision and the pass.
+
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use relay_engine::reconciliar::{decidir, pasar, Efecto, Ejecutor, Vista, REGLA};
+use serde_json::{json, Value};
+
+const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const GRACIA_S: f64 = 30.0 * 60.0;
+const AHORA: f64 = 1_765_000_000.0;
+
+#[derive(Default)]
+struct Doble {
+    en_main: BTreeSet<String>,
+    cerradas: BTreeMap<u64, String>,
+    relevos: BTreeMap<String, u64>,
+}
+
+impl Vista for Doble {
+    fn en_main(&self, _proyecto: &str, valor: &str) -> Option<String> {
+        self.en_main.contains(valor).then(|| valor.to_string())
+    }
+    fn pr_cerrada(&self, datos: &Value) -> Option<(u64, String)> {
+        let pr = datos.get("pr")?.as_u64()?;
+        self.cerradas.get(&pr).map(|head| (pr, head.clone()))
+    }
+    fn relevo(&self, _datos: &Value, _pr: u64, head: &str) -> Option<u64> {
+        self.relevos.get(head).copied()
+    }
+}
+
+#[derive(Default)]
+struct Registro {
+    aplicados: Vec<Efecto>,
+    proyectados: Vec<(String, Value)>,
+    falla: Option<String>,
+}
+
+impl Ejecutor for Registro {
+    fn aplicar(&mut self, efecto: &Efecto, _datos: &Value) -> Result<(), String> {
+        self.aplicados.push(efecto.clone());
+        self.falla.clone().map_or(Ok(()), Err)
+    }
+    fn proyectar(&mut self, id: &str, _datos: &Value, campos: Value) -> Result<(), String> {
+        self.proyectados.push((id.to_string(), campos));
+        Ok(())
+    }
+}
+
+fn recibo(id: &str, campos: Value) -> (String, Value) {
+    let mut datos =
+        json!({"id": id, "project": "/p", "status": "delivered", "commit": "c".repeat(40)});
+    for (k, v) in campos.as_object().unwrap() {
+        datos[k] = v.clone();
+    }
+    (id.to_string(), datos)
+}
+
+fn doble() -> Doble {
+    Doble {
+        en_main: [SHA.to_string(), "b".repeat(40)].into_iter().collect(),
+        ..Doble::default()
+    }
+}
+
+#[test]
+fn pedido_suelto_mergeado_se_cierra() {
+    let recibos = [recibo("P1", json!({"pr_head": SHA}))];
+    assert_eq!(
+        decidir(&recibos, &doble(), AHORA, GRACIA_S),
+        [Efecto::Cerrar {
+            id: "P1".into(),
+            sha: SHA.into()
+        }]
+    );
+}
+
+#[test]
+fn linea_mergeada_se_cierra_entera_desde_su_punta() {
+    let recibos = [
+        recibo("P1", json!({"pr_head": SHA, "linea": "L"})),
+        recibo("P2", json!({"commit": "b".repeat(40), "linea": "L"})),
+    ];
+    assert_eq!(
+        decidir(&recibos, &doble(), AHORA, GRACIA_S),
+        [Efecto::CerrarLinea {
+            linea: "L".into(),
+            sha: SHA.into()
+        }]
+    );
+    // Without the tip receipt (the one with `pr_head`), nothing closes the line.
+    let solo = [
+        recibo("P1", json!({"pr_head": "e".repeat(40), "linea": "L"})),
+        recibo("P2", json!({"commit": "b".repeat(40), "linea": "L"})),
+    ];
+    assert!(decidir(&solo, &doble(), AHORA, GRACIA_S).is_empty());
+}
+
+#[test]
+fn fuera_de_main_y_cerrados_no_se_tocan() {
+    let recibos = [
+        recibo("P1", json!({"commit": "e".repeat(40)})),
+        recibo("P2", json!({"pr_head": SHA, "status": "closed"})),
+    ];
+    assert!(decidir(&recibos, &doble(), AHORA, GRACIA_S).is_empty());
+}
+
+#[test]
+fn gracia_se_respeta() {
+    let reciente = recibo(
+        "P1",
+        json!({"pr_head": SHA, "merged_at": "2025-12-06T05:46:00Z"}),
+    );
+    let ahora = relay_avisos::obligaciones::epoch_of("2025-12-06T05:50:00Z").unwrap() as f64;
+    assert!(decidir(&[reciente], &doble(), ahora, GRACIA_S).is_empty());
+    let viejo = recibo(
+        "P1",
+        json!({"pr_head": SHA, "merged_at": "2020-01-01T00:00:00Z"}),
+    );
+    assert_eq!(decidir(&[viejo], &doble(), ahora, GRACIA_S).len(), 1);
+}
+
+#[test]
+fn pr_cerrada_sin_relevo_se_descarta_y_con_relevo_se_reapunta() {
+    let mut vista = doble();
+    vista.cerradas.insert(7, "f".repeat(40));
+    let recibos = [recibo("P1", json!({"pr": 7, "pr_head": SHA}))];
+    assert_eq!(
+        decidir(&recibos, &vista, AHORA, GRACIA_S),
+        [Efecto::Descartar {
+            id: "P1".into(),
+            pr: 7
+        }]
+    );
+    vista.relevos.insert("f".repeat(40), 9);
+    assert_eq!(
+        decidir(&recibos, &vista, AHORA, GRACIA_S),
+        [Efecto::Relevar {
+            id: "P1".into(),
+            pr: 7,
+            nuevo: 9
+        }]
+    );
+}
+
+fn escribir(inbox: &Path, id: &str, datos: &Value) {
+    let dir = inbox.join(".lanzar");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{id}.delivery")), datos.to_string()).unwrap();
+}
+
+#[test]
+fn fallo_del_cierre_anota_y_avisa_una_sola_vez() {
+    let tmp = tempfile::tempdir().unwrap();
+    let inbox = tmp.path();
+    let (id, datos) = recibo("P1", json!({"pr_head": SHA, "ticket": "T-1", "pm": "PM-x"}));
+    escribir(inbox, &id, &datos);
+    let mut ejecutor = Registro {
+        falla: Some("worktree con cambios".into()),
+        ..Registro::default()
+    };
+    let (salidas, avisos) = pasar(inbox, &doble(), &mut ejecutor, AHORA, GRACIA_S);
+    assert_eq!(salidas.len(), 1);
+    assert_eq!(avisos.len(), 1);
+    assert_eq!(avisos[0].0, "PM-x");
+    assert!(avisos[0].2.starts_with("[encargo] T-1:"));
+    let (_, campos) = &ejecutor.proyectados[0];
+    assert_eq!(campos["excepcion"]["regla"], REGLA);
+    // Same rule and commit already noticed: the next pass stays silent.
+    let mut con_excepcion = datos.clone();
+    con_excepcion["excepcion"] =
+        json!({"regla": REGLA, "motivo": "worktree con cambios", "commit": "c".repeat(40)});
+    con_excepcion["avisado_ts"] = json!(AHORA);
+    escribir(inbox, &id, &con_excepcion);
+    let (_, avisos) = pasar(inbox, &doble(), &mut ejecutor, AHORA, GRACIA_S);
+    assert!(avisos.is_empty());
+}
+
+#[test]
+fn exito_no_anota_ni_avisa() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (id, datos) = recibo("P1", json!({"pr_head": SHA}));
+    escribir(tmp.path(), &id, &datos);
+    let mut ejecutor = Registro::default();
+    let (salidas, avisos) = pasar(tmp.path(), &doble(), &mut ejecutor, AHORA, GRACIA_S);
+    assert_eq!(
+        ejecutor.aplicados,
+        [Efecto::Cerrar {
+            id: "P1".into(),
+            sha: SHA.into()
+        }]
+    );
+    assert_eq!(salidas.len(), 1);
+    assert!(avisos.is_empty() && ejecutor.proyectados.is_empty());
+}
+
+fn pull(numero: u64, repo: &str, rama: &str, state: &str, merged: Option<&str>) -> String {
+    json!({
+        "number": numero, "state": state, "merged_at": merged,
+        "base": {"ref": "main", "repo": {"full_name": repo}},
+        "head": {"ref": rama, "sha": "f".repeat(40)},
+    })
+    .to_string()
+}
+
+#[test]
+fn pr_cerrada_valida_identidad_y_estado() {
+    use relay_core::testkit::github::FalsoGitHub;
+    use relay_engine::reconciliar::VistaReal;
+    let datos = json!({"pr": 7, "pr_repo": "owner/app", "project": "/p", "branch": "dev/P1"});
+    let ruta = "api repos/owner/app/pulls/7";
+    let caso = |respuesta: String| {
+        let gh = FalsoGitHub::default().con(ruta, Ok(&respuesta));
+        VistaReal { gh: &gh }.pr_cerrada(&datos)
+    };
+    assert_eq!(
+        caso(pull(7, "owner/app", "dev/P1", "closed", None)),
+        Some((7, "f".repeat(40)))
+    );
+    // Merged, still open, another repo, another branch or another number: no discard.
+    assert_eq!(
+        caso(pull(
+            7,
+            "owner/app",
+            "dev/P1",
+            "closed",
+            Some("2026-12-06T18:00:00Z")
+        )),
+        None
+    );
+    assert_eq!(caso(pull(7, "owner/app", "dev/P1", "open", None)), None);
+    assert_eq!(caso(pull(7, "other/app", "dev/P1", "closed", None)), None);
+    assert_eq!(caso(pull(7, "owner/app", "other", "closed", None)), None);
+    assert_eq!(caso(pull(8, "owner/app", "dev/P1", "closed", None)), None);
+    // A transplanted PR is matched on the branch the PO registered.
+    let transplante = json!({"pr": 7, "pr_repo": "owner/app", "project": "/p",
+                             "branch": "dev/P1", "pr_branch": "sim185-pr"});
+    let gh =
+        FalsoGitHub::default().con(ruta, Ok(&pull(7, "owner/app", "sim185-pr", "closed", None)));
+    assert!(VistaReal { gh: &gh }.pr_cerrada(&transplante).is_some());
+    // A forge failure invents nothing.
+    let gh = FalsoGitHub::default().con(ruta, Err("GH 503"));
+    assert_eq!(VistaReal { gh: &gh }.pr_cerrada(&datos), None);
+}

@@ -50,7 +50,6 @@ class AvisoMotorUnaVez(unittest.TestCase):
         patch.object(nucleo, "_entry", lambda root, rid: dict(self.entry)).start()
         patch.object(motor, "despertar").start()
         patch.object(motor, "encendido", return_value=True).start()
-        patch("worktree.engine_reconcile.aplica", return_value=False).start()
         patch("worktree.engine_integrate.aplica", return_value=False).start()
         patch("worktree.engine_register.aplica", return_value=True).start()
         patch.object(umbrales, "leer", return_value={"gate_tope_s": TOPE}).start()

@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import messaging.mailbox as inbox  # noqa: E402
 import worktree.engine as motor  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
-from worktree import engine_register as motor_registrar; from worktree import engine_reconcile as motor_reconciliar; from worktree import state as nucleo; from worktree import register as registro  # noqa: E402
+from worktree import engine_register as motor_registrar; from worktree import state as nucleo; from worktree import register as registro  # noqa: E402
 from unit.cli.test_motor_pr_por_pedido import _MotorFixture  # noqa: E402
 from unit.worktree.test_motor_registrar import HEAD, PID, SHA  # noqa: E402
 from worktree_fixture import reloj_simulado  # noqa: E402
@@ -247,15 +247,6 @@ class EventosEsperaTest(_RelojFixture, unittest.TestCase):
             self.assertTrue(motor.avanzar(self.root))
         self.assertNotIn("excepcion", self._leer())
         self.assertEqual(len(self.registros), 1)
-
-        self._pedido(excepcion={"regla": "reconciliar", "motivo": "x", "commit": SHA})
-        cerrados = []
-        with patch.object(motor_registrar, "aplica", return_value=False), \
-                patch.object(motor_reconciliar, "aplica", return_value=True), \
-                patch.object(motor_reconciliar, "avanzar",
-                             side_effect=lambda root, entry, data: cerrados.append(data["id"])):
-            motor.avanzar(self.root)
-        self.assertEqual(cerrados, [PID])
 
 
 if __name__ == "__main__":
