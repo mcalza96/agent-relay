@@ -4,6 +4,7 @@
 pub mod close;
 pub mod deploy;
 pub mod lineas;
+pub mod lineas_remotas;
 pub mod recibos;
 pub mod register_pr;
 pub mod retiro;

@@ -536,6 +536,26 @@ pub fn line(args: &[String]) -> i32 {
         "line.destino" => responder_json(serde_json::json!({
             "linea": relay_request::lineas::destino(std::path::Path::new(texto("root")), texto("nombre"))
         })),
+        "line.borrar_rama_remota" => {
+            match relay_request::lineas_remotas::borrar_rama_remota(texto("project"), texto("rama"))
+            {
+                Ok(motivo) => responder_json(serde_json::json!({ "motivo": motivo })),
+                Err(e) => {
+                    eprintln!("relay request line: {e}");
+                    1
+                }
+            }
+        }
+        "line.podar_remotas" => match relay_request::lineas_remotas::podar_remotas(
+            std::path::Path::new(texto("root")),
+            payload.get("linea").and_then(|v| v.as_str()),
+        ) {
+            Ok(resultado) => responder_json(resultado),
+            Err(e) => {
+                eprintln!("relay request line: {e}");
+                1
+            }
+        },
         otro => {
             eprintln!("relay request line: op desconocida {otro:?}");
             1
