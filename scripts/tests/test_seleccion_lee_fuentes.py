@@ -68,7 +68,7 @@ class SeleccionLeeFuentesTest(unittest.TestCase):
             RAIZ / "scripts/tests/unit/worktree/test_recibos_vigentes.py").read_text(encoding="utf-8")
         self.arbol["scripts/tests/test_status_un_recorrido.py"] = (
             RAIZ / "scripts/tests/unit/sweep/test_status_un_recorrido.py").read_text(encoding="utf-8")
-        modulos = self.seleccion("scripts/worktree/lines.py")
+        modulos = self.seleccion("scripts/worktree/register.py")
         self.assertIn("test_recibos_vigentes", modulos)
         self.assertIn("test_status_un_recorrido", modulos)
 

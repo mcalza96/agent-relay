@@ -670,7 +670,7 @@ class CorteBoardComportamiento(unittest.TestCase):
             (archivar.frontera.indices_ventana_duraciones, boundary.indices_ventana_duraciones),
             (gate_cola._leer, records.gate_leer), (pendientes.gate_leer, records.gate_leer),
             (congelamiento._congelado, records.congelado),
-            (cli_dw._line_requests, records.line_requests),
+            (cli_dw._records.line_requests, records.line_requests),
             (wake_nucleo._estado_pedido_base, records.estado_pedido),
             (wake_nucleo._vivo_para_base, records.vivo_para),
             (pm_sessions.registry, records.sesiones),

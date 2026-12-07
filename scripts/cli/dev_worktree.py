@@ -10,7 +10,7 @@ import core.config as _gestion
 from worktree import close as _cierre
 from worktree import delivery as _entrega
 from worktree import approvals as _aprobaciones
-from core.records import line_requests as _line_requests
+import core.records as _records
 from worktree import register as _registro
 # Puente para lectores en tiempo de ejecución que no se tocan en este corte:
 # adapters/opencode/lanzar.py (prepare, metadata, lane, SOLO_LECTURA,
@@ -122,7 +122,7 @@ def main(argv: list[str] | None = None) -> int:
             _roles.exigir_decision_dueno(buzon, accion, motivo,
                                          root=args.root, base=args.root,
                                          tipo=accion, ticket=getattr(args, "pedido", None))
-    each = lambda fn: [fn(d["id"]) for d in _line_requests(args.root, args.linea) if d.get("linea_integrada")]
+    each = lambda fn: [fn(d["id"]) for d in _records.line_requests(args.root, args.linea) if d.get("linea_integrada")]
     try:
         if args.action == "entregar":
             result = _entrega.deliver(args.root, args.pedido, args.commit, os.getcwd(), regate=args.regate, revisar=args.revisar)
