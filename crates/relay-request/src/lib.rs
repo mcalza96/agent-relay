@@ -4,6 +4,7 @@
 pub mod close;
 pub mod deploy;
 pub mod lineas;
+pub mod lineas_abrir;
 pub mod lineas_cierre;
 pub mod lineas_descarte;
 pub mod lineas_integra;

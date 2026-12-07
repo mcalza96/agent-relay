@@ -6,12 +6,9 @@ from pathlib import Path
 import json
 import os
 import re
-import subprocess
-from urllib.parse import quote
-from core import receipt_contract as _contrato
 from worktree import integrable as integrable; from worktree import state as nucleo
 from core.records import line_requests  # CORTE-CAPAS-BOARD: capa 0
-from worktree.state import CAMPOS_MARKER, FINAL, MARKER, _binding, _commit, _entry, _gitdir, _idle, _estado, _line_path, _main_fresco, git, line, receipt, recibos as leer_recibos
+from worktree.state import _binding, _commit, _entry, _idle, _estado, _line_path, _main_fresco, git, line, receipt
 from messaging.store import escribir_estado, proyectar_recibo
 
 # `line_requests` se reexporta desde core.records (CORTE-CAPAS-BOARD).
@@ -112,51 +109,15 @@ def pm_line(root: str, pm: str, project: str) -> str:
 
 
 def open_line(root: str, name: str, pm: str, project: str) -> dict:
-    import messaging.mailbox as inbox
+    """Abre la línea (RUST-66 3e: relay-request::lineas_abrir); el fetch va fuera del candado."""
+    from core import turn
     project = _binding(root, project)
-    # GATE-FUERA-CANDADO: la red (fetch de origin/main) corre fuera del candado;
-    # retenerlo aquí frenaba lanzamientos y cierres.
-    base = _main_fresco(project)
-    with inbox.launch_lock(root):
-        path = _line_path(root, name)
-        if path.is_file():
-            current = json.loads(path.read_text())
-            if inbox.linea_activa(current):
-                if current["pm"] != pm or current["project"] != project:
-                    raise ValueError(f"la línea {name} ya es de {current['pm']}")
-                return current
-        # 2026-11-18: el PO creyó que «solo puede adoptar sesiones» y le pidió al dueño abrir un PM.
-        # Toda línea nueva pasa por aquí (también la que abre lanzar sin --linea): un PM sin sesión
-        # registrada se frena con el comando que la crea, en el momento en que hace falta.
-        import wakeup.sessions as pm_sessions
-        from core import turn
-        if pm not in pm_sessions.registry(root):
-            alta = turn.cita_para(project, "wake", "--pm", root, pm, "--repo", project)  # P10
-            raise ValueError(
-                f"{pm} no tiene sesión registrada en {Path(root, pm_sessions.REGISTRY)}. Créala tú, "
-                f"no se le pide al dueño: {alta}")
-        directory = str(Path(project).parent / ".scrum-worktrees" / Path(project).name / f"linea-{name}")
-        branch = f"pm/{name}"
-        if Path(directory).exists():
-            raise ValueError(f"ya existe {directory}")
-        if subprocess.run(["git", "-C", project, "rev-parse", "-q", "--verify", f"refs/heads/{branch}"],
-                          capture_output=True).returncode == 0:
-            raise ValueError(f"la rama {branch} ya existe; ciérrala con cerrar --linea o elige otro nombre")
-        Path(directory).parent.mkdir(parents=True, exist_ok=True)
-        git(project, "worktree", "add", "-b", branch, directory, base)
-        git(project, "worktree", "lock", "--reason", "línea abierta pendiente de su PR", directory)
-        valores = {"id": f"linea-{name}", "linea": name, "pm": pm, "project": project,
-                   "branch": branch, "base": base,
-                   "gestion": str(Path(root).resolve().parent), "directory": directory}
-        data = {key: valores[key] for key in CAMPOS_MARKER}
-        data.update(linea=name, pm=pm)
-        gd = _gitdir(directory)
-        assert gd is not None
-        (gd / MARKER).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
-        _estado(project, directory)
-        path.parent.mkdir(exist_ok=True)
-        escribir_estado(str(path), data)
-        return data
+    base = _main_fresco(project)  # GATE-FUERA-CANDADO
+    alta = turn.cita_para(project, "wake", "--pm", root, pm, "--repo", project)  # P10
+    hecho = _linea_rust("line.abrir", root=str(root), nombre=name, pm=pm, project=project, base=base, alta=alta)
+    if hecho["nueva"]:
+        _estado(project, hecho["linea"]["directory"])
+    return hecho["linea"]
 
 
 def destino(root: str, nombre: str) -> dict | None:

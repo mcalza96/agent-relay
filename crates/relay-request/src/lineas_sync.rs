@@ -15,7 +15,7 @@ const MAIN: &str = "refs/remotes/origin/main";
 const MARKER: &str = "scrum-dev.json";
 
 /// The worktree's gitdir, from its `.git` pointer file.
-fn gitdir(directory: &Path) -> Option<PathBuf> {
+pub(crate) fn gitdir(directory: &Path) -> Option<PathBuf> {
     let texto = std::fs::read_to_string(directory.join(".git")).ok()?;
     let sufijo = texto.trim().strip_prefix("gitdir: ")?;
     std::fs::canonicalize(directory.join(sufijo)).ok()
