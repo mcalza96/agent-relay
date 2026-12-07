@@ -64,8 +64,9 @@ const CONDICIONES: &[&str] = &[
 ];
 const LANZADA: &str = "running in background with ID: ";
 const AVISO: &str = "<task-id>";
-/// Same next-work list handed back this many times in a row: the agent is stuck.
-pub const TOPE_EMPUJES: usize = 3;
+/// Same next-work list handed back this many times in a row: the agent is stuck
+/// (owner 2026-12-07: «con 2 crees que sea suficiente?» «Si»).
+pub const TOPE_EMPUJES: usize = 2;
 
 pub fn run(args: &[String]) -> i32 {
     let mut entrada = String::new();
@@ -108,6 +109,7 @@ pub fn run(args: &[String]) -> i32 {
             &crate::mandate::raiz(args),
             consulta,
             &avance(&cola, repo),
+            pendientes(&cola) > 0,
         ))
     });
     let salida = match mandato {
@@ -200,10 +202,16 @@ fn pregunta(texto: &str) -> bool {
 /// The nudge fingerprint is the next list plus `avance`: progress between two
 /// nudges starts the count over. The first nudge past the cap is a
 /// [`Empuje::Tope`]; later ones close quietly (one notice per stall).
+///
+/// `esperando`: a background task the agent launched has no completion notice
+/// yet. Those nudges count apart (the fingerprint carries the wait), and
+/// past the cap the turn closes quietly: waiting is not a stall, so the owner
+/// gets no notice, and a stall after the wait starts its own count.
 pub fn por_mandato(
     inbox: &std::path::Path,
     (m, s): (relay_log::mandato::Mandato, crate::mandate::Siguiente),
     avance: &str,
+    esperando: bool,
 ) -> Option<Empuje> {
     use std::hash::{Hash, Hasher};
     if s.next.is_empty() {
@@ -212,6 +220,7 @@ pub fn por_mandato(
     let mut h = std::collections::hash_map::DefaultHasher::new();
     s.next.hash(&mut h);
     avance.hash(&mut h);
+    esperando.hash(&mut h);
     let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).ok()?;
     let seguidos = relay_log::mandato::empujar(
         &mut base,
@@ -223,7 +232,7 @@ pub fn por_mandato(
     if seguidos <= TOPE_EMPUJES {
         return Some(Empuje::Seguir(razon_mandato(&m, &s)));
     }
-    (seguidos == TOPE_EMPUJES + 1).then(|| Empuje::Tope(aviso_tope(&m, &m.to)))
+    (!esperando && seguidos == TOPE_EMPUJES + 1).then(|| Empuje::Tope(aviso_tope(&m, &m.to)))
 }
 
 /// Owner-facing notice when the cap closes a turn with the mandate still live.

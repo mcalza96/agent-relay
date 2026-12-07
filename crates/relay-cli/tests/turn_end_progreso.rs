@@ -129,7 +129,8 @@ fn a_commit_between_nudges_keeps_the_turn_every_time() {
 #[test]
 fn no_progress_is_cut_at_the_cap_and_shown_to_the_owner_once() {
     let (inbox, repo) = preparar("turn-end-quieto");
-    for i in 0..3 {
+    // TOPE_EMPUJES = 2 (owner 2026-12-07).
+    for i in 0..2 {
         assert_eq!(parar(&inbox, &repo)["decision"], "block", "stop {i}");
     }
     let tope = parar(&inbox, &repo);
@@ -155,6 +156,35 @@ fn a_background_wait_does_not_let_a_mandate_turn_close() {
     .unwrap();
     let r = parar_con(&inbox, &repo, "Sigo con discard_line.", Some(&transcript));
     assert_eq!(r["decision"], "block", "{r}");
+}
+
+/// TURN-END-TOPE-2 (owner 2026-12-07): waiting on an own background task is
+/// not a stall. Past the cap the turn closes quietly (no owner notice), and a
+/// stall once the task has reported starts its own count, with its notice.
+#[test]
+fn a_background_wait_past_the_cap_closes_without_a_notice() {
+    let (inbox, repo) = preparar("turn-end-espera-tope");
+    let transcript = inbox.parent().unwrap().join("t.jsonl");
+    std::fs::write(
+        &transcript,
+        "{\"x\":\"Command running in background with ID: b9gate. Output\"}\n",
+    )
+    .unwrap();
+    let parar_t = || parar_con(&inbox, &repo, "El gate sigue.", Some(&transcript));
+    for i in 0..2 {
+        assert_eq!(parar_t()["decision"], "block", "stop {i}");
+    }
+    assert_eq!(parar_t(), serde_json::Value::Null);
+    let mut f = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&transcript)
+        .unwrap();
+    writeln!(f, "{{\"x\":\"<task-id>b9gate</task-id>\"}}").unwrap();
+    for i in 0..2 {
+        assert_eq!(parar_t()["decision"], "block", "after the notice, stop {i}");
+    }
+    let tope = parar_t();
+    assert!(tope["systemMessage"].as_str().is_some(), "{tope}");
 }
 
 /// A close that asks the owner something is never held, mandate or not.
