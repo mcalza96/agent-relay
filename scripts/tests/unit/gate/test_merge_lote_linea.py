@@ -20,7 +20,6 @@ from unittest.mock import patch
 
 import gate.queue as gate_cola  # noqa: E402
 from worktree import approvals as aprobaciones  # noqa: E402
-from worktree import batch as lote  # noqa: E402
 from worktree import close as dw_cierre  # noqa: E402
 from worktree import register as registro  # noqa: E402
 from worktree import state as nucleo  # noqa: E402
@@ -83,13 +82,13 @@ class FuenteUnicaTest(BaseLinea):
         self._recibo(PID1)
         patch.object(nucleo, "launch_records",
                      return_value=[{"id": PID1, "linea": "otra"}]).start()
-        self.assertEqual(lote.linea_del_pedido(str(self.root), PID1), LINEA)
+        self.assertEqual(nucleo.linea_del_pedido(str(self.root), PID1), LINEA)
 
     def test_lanzamiento_cubre_el_recibo_sin_linea(self):
         self._recibo(PID1, linea=None)
         patch.object(nucleo, "launch_records",
                      return_value=[{"id": PID1, "linea": LINEA}]).start()
-        self.assertEqual(lote.linea_del_pedido(str(self.root), PID1), LINEA)
+        self.assertEqual(nucleo.linea_del_pedido(str(self.root), PID1), LINEA)
 
     def test_lanzamiento_se_lee_sin_validar_el_worktree(self):
         """En la firma no abre procesos: `_entry` valida con git; no se llama."""
@@ -98,13 +97,13 @@ class FuenteUnicaTest(BaseLinea):
                      return_value=[{"id": PID1, "linea": LINEA}]).start()
         patch.object(nucleo, "_entry",
                      side_effect=AssertionError("valida el worktree con git")).start()
-        self.assertEqual(lote.linea_del_pedido(str(self.root), PID1), LINEA)
+        self.assertEqual(nucleo.linea_del_pedido(str(self.root), PID1), LINEA)
 
     def test_sin_linea_en_ninguno_es_none(self):
         self._recibo(PID1, linea=None)
         patch.object(nucleo, "launch_records", return_value=[]).start()
-        self.assertIsNone(lote.linea_del_pedido(str(self.root), PID1))
-        self.assertIsNone(lote.linea_del_pedido(str(self.root), "INEXISTENTE--x--9"))
+        self.assertIsNone(nucleo.linea_del_pedido(str(self.root), PID1))
+        self.assertIsNone(nucleo.linea_del_pedido(str(self.root), "INEXISTENTE--x--9"))
 
 
 class ContinuarMergeEncuentraPedidoTest(BaseLinea):

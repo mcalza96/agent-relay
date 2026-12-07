@@ -48,7 +48,6 @@ import sweep.skill_sync as skill_al_dia
 import core.thresholds as umbrales
 import sweep.watch as vigilar
 import wakeup.wake_loop as wake_nucleo
-from worktree import batch as _lote  # LOTE-CHICOS: una línea en la pasada, sin reloj nuevo
 
 # URGENTE-FONDO: `barrido --pass`/`--kick` belong to the system, not to a
 # session; dev code stays refused by `consumidor.negar_desde_dev`.
@@ -658,7 +657,6 @@ def _barrer(repo: str, root: str, *, ahora=None, tabla=None, leer=None, send=Non
             salidas.extend(servicio_fresco.revision_servicio(root, nombre, modulo, h, ahora=ahora, tabla=tabla, leer=leer, enviar=send, casa=casa))
             propios = getattr(modulo, "_propios_barrido", lambda _repo: ())(repo)
             vigilar.ciclo(h, root, propios=propios)
-        salidas.extend(f"lote: {r}" for r in _lote.revisar(root, repo))  # LOTE-CHICOS: reintenta sin reloj propio
         salidas.extend(f"restos: {r}" for r in _avisar_restos(root, repo))
         # GESTION-COMMITEADA: al final de la pasada, después de todos los escritos.
         salidas.extend(_commitear_pendiente(repo))
