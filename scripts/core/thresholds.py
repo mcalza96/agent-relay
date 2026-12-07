@@ -39,10 +39,6 @@ MS_POR_SEG = 1000
 MS_POR_MIN = 60_000
 MIN_POR_HORA = 60
 
-# LOTE-CHICOS: ventana de medición de 24 h. El lapso vive aquí para que ningún
-# lector lo construya con literales de tiempo.
-VENTANA_METRICAS_S = 24 * MIN_POR_HORA * SEG_POR_MIN
-
 # PULSO-RELOJES (dueño 2026-11-26 14:2x): fracción máxima del CPU del resto
 # del fondo que PULSO puede gastar en una hora. Fuera de POR_DEFECTO: ese dict
 # es el candado con la lista exacta de defaults históricos.

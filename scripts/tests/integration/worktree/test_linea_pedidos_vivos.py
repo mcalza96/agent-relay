@@ -42,8 +42,8 @@ class LineaPedidosVivosTest(DevWorktreeFixture, unittest.TestCase):
             head = caso.git("rev-parse", "pm/urgencias")
             revisar_ok(str(caso.root), e1['id'], head)
             caso.register_pr(e1, head, pr=1, branch="pm/urgencias", linea=True)
-            from worktree import preview as dw_preview
-            dw_preview.register_preview(str(caso.root), e1["id"], 1, None, None, None, None)
+            from worktree import register as dw_registro
+            dw_registro.registrar_sin_preview(str(caso.root), e1["id"], 1)
             extra = {"pr": (1, head, "pm/urgencias"), "e2": e2}
             if e2 is not None:
                 extra["sesiones"] = [e2["session"]]

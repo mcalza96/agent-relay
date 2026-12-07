@@ -41,57 +41,25 @@ def _borrar_rama_remota(project: str, rama: str) -> str | None:
 
 
 def _pr_de_linea(root: str, name: str) -> int | None:
-    """PR que congela la línea: la de algún pedido pendiente de ella (T-CONGELA)."""
-    prs = sorted(d["pr"] for d in line_requests(root, name)
-                 if isinstance(d.get("pr"), int) and not isinstance(d.get("pr"), bool))
-    return prs[0] if prs else None
+    """PR que congela la línea: la menor de sus pedidos no finales (T-CONGELA). RUST-66 3a/2: relay-request::lineas."""
+    from core import rust_puente
+    return rust_puente.llamar("request line", {"op": "line.pr_congela", "root": str(root), "nombre": name})["pr"]
 
 
 def _registro_activo(root: str, nombre: str) -> bool:
-    """¿El registro `.lineas/<nombre>.json` existe y su línea sigue activa? Fail-closed: False."""
-    import messaging.mailbox as inbox
-    registro = _line_path(root, nombre)
-    try:
-        return registro.is_file() and inbox.linea_activa(json.loads(registro.read_text()))
-    except (OSError, ValueError):
-        return False
+    """¿El registro `.lineas/<nombre>.json` existe y su línea sigue activa? Fail-closed: False.
 
-
-def quieto_en_linea(root: str, ticket: str) -> str:
-    """Ticket quieto en línea con PR: línea, PR y cómo sacarlo; '' si no hay."""
-    import shlex
-    for _pid, data, _ in leer_recibos(root):
-        if data.get("ticket") != ticket or data.get("status") != "delivered":
-            continue
-        linea = data.get("linea")
-        pedido = data.get("id")
-        if not linea or not pedido or not data.get("linea_integrada"):
-            continue
-        if not _registro_activo(root, linea):
-            continue
-        pr = _pr_de_linea(root, linea)  # la PR que congela la línea
-        if pr is None:
-            continue
-        otros = [dato.get("ticket") or dato.get("id")
-                 for _pid, dato, _ in leer_recibos(root)
-                 if (dato.get("pr") == pr and dato.get("status") == "delivered"
-                     and dato.get("id") != pedido)]
-        motivo = f"quieto en línea {linea} con PR #{pr}"
-        cmd = (f"{_contrato.INTERPRETE} {shlex.quote(_contrato.HERRAMIENTA)} descartar {shlex.quote(root)} "
-               f"--pedido {shlex.quote(pedido)} --motivo {shlex.quote(motivo)}")
-        return (" — " + f"en línea {linea}, PR #{pr} abierta"
-                + (f", compartida con {', '.join(otros)}" if otros else "")
-                + f"; sácalo en un paso: {cmd} (vía descartar, llega a _revertir_integra)")
-    return ""
+    RUST-66 3a/2: relay-request::lineas::registro_vivo.
+    """
+    from core import rust_puente
+    return rust_puente.llamar("request line", {"op": "line.registro_activo", "root": str(root),
+                                               "nombre": nombre})["activo"]
 
 
 def _pr_abierta_de_linea(root: str, name: str) -> int | None:
-    """PR de la línea: la registrada en cualquier recibo de ella, o None."""
-    recientes = [(path.stat().st_mtime, data["pr"])
-                 for _pid, data, path in leer_recibos(root)
-                 if data.get("linea") == name and isinstance(data.get("pr"), int)
-                 and not isinstance(data.get("pr"), bool)]
-    return max(recientes)[1] if recientes else None
+    """PR de la línea: la del recibo más reciente que registró una, o None. RUST-66 3a/2: relay-request::lineas."""
+    from core import rust_puente
+    return rust_puente.llamar("request line", {"op": "line.pr_abierta", "root": str(root), "nombre": name})["pr"]
 
 
 def _pr_sigue_abierta(project: str, pr: int) -> bool | None:
@@ -211,12 +179,10 @@ def open_line(root: str, name: str, pm: str, project: str) -> dict:
 
 
 def destino(root: str, nombre: str) -> dict | None:
-    """La línea tiene worktree vivo: existe, no está retirada y su directorio está."""
-    try: ln = line(root, nombre)
-    except ValueError: return None
-    estado = ln.get("status")
-    directorio = ln.get("directory") or ""
-    return None if estado in ("closed", "discarded") or not os.path.isdir(directorio) else ln
+    """La línea tiene worktree vivo (RUST-66 3a/2: relay-request::lineas::destino)."""
+    from core import rust_puente
+    return rust_puente.llamar("request line", {"op": "line.destino", "root": str(root),
+                                               "nombre": nombre})["linea"]
 
 
 def integrate(root: str, request_id: str, db_path: str) -> dict:
@@ -626,13 +592,10 @@ def discard_line(root: str, name: str, reason: str) -> dict:
                        "fecha": datetime.now().astimezone().isoformat(timespec="seconds"),
                        "devueltos": devueltos},
             forzado=True, head=head)
-    from worktree import batch as _lote  # LOTE-CHICOS: sacar uno no devuelve el lote entero
     for pid in devueltos:
         data = json.loads(receipt(root, pid).read_text())
         if data.get("status") == "delivered":
-            nota = _lote.nota_salida(root, pid, reason) if _lote.es_linea_lote(name) else ""
-            proyectar_recibo(root, pid, _quitar=("linea_integrada", "pr", "pr_head", "preview"),
-                         **({"lote_salida": nota} if nota else {}))
+            proyectar_recibo(root, pid, _quitar=("linea_integrada", "pr", "pr_head", "preview"))
     return resultado
 
 

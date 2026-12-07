@@ -12,7 +12,7 @@ from unittest.mock import patch
 from dw_fixture import DevWorktreeFixture  # noqa: E402
 import worktree_fixture  # noqa: E402
 import _junit_falso  # noqa: E402
-from worktree import close as dw_cierre; from worktree import delivery as dw_entrega; from gate import runner as dw_gate; from worktree import lines as dw_lineas; from worktree import state as dw_nucleo; from worktree import preview as dw_preview  # noqa: E402
+from worktree import close as dw_cierre; from worktree import delivery as dw_entrega; from gate import runner as dw_gate; from worktree import lines as dw_lineas; from worktree import state as dw_nucleo; from worktree import register as dw_registro  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
@@ -58,7 +58,7 @@ class GateCacheTest(DevWorktreeFixture, unittest.TestCase):
     def test_mergear_no_repite_gate_si_el_arbol_paso_en_registrar_pr(self):
         e, sha = self.prefijo_registrado()
         self.assertEqual(self.corridas(), [])
-        dw_preview.register_preview(str(self.root), e["id"], 1, None, None, None, None)
+        dw_registro.registrar_sin_preview(str(self.root), e["id"], 1)
         self.assertEqual(self.mergea(e)["status"], "closed")
         self.assertEqual(self.corridas(), [self.main_remoto()])  # una sola vez, en mergear, sobre F
 

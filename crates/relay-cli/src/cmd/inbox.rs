@@ -54,7 +54,7 @@ fn parse_args(args: &[String]) -> Args {
 }
 
 /// Timestamp in `store.py::FMT` format so the `Sent` cell never changes.
-fn bridge_now() -> String {
+pub fn bridge_now() -> String {
     let sistema = Sistema;
     if let Some(fixed) = sistema.var("RELAY_INBOX_CUANDO") {
         return fixed;

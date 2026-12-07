@@ -92,6 +92,12 @@ pub trait GitHub {
     fn nombre_forja(&self, repo: &str) -> Result<String, String>;
     /// Raw body of `gh api <ruta>` on `repo`.
     fn api(&self, repo: &str, ruta: &str) -> Result<String, String>;
+    /// Every page of a listing route as one JSON array of pages
+    /// (`gh api --paginate --slurp <ruta>`). The default asks `api` for the
+    /// same route, so a double stores the already-slurped body.
+    fn api_paginada(&self, repo: &str, ruta: &str) -> Result<String, String> {
+        self.api(repo, ruta)
+    }
     /// Opens a PR (`base` <- `head`); returns its number.
     fn crear_pr(
         &mut self,
@@ -105,26 +111,6 @@ pub trait GitHub {
     fn cerrar_pr(&mut self, repo: &str, numero: u64, comentario: &str) -> Result<(), String>;
     /// Comments on a PR.
     fn comentar(&self, repo: &str, numero: u64, texto: &str) -> Result<(), String>;
-}
-/// The local-process seam of the preview (RUST-66): what `ps`, `lsof` and
-/// `kill` answer, as strings. Production shells out
-/// (`relay-request::preview_sistema::Lsof`); tests use
-/// [`testkit::FalsosPuertos`]. No rule lives behind it.
-pub trait Puertos {
-    /// `ps -o lstart=` of `pid`; `None` when the pid is gone.
-    fn inicio(&self, pid: u32) -> Result<Option<String>, String>;
-    /// The resolved cwd paths `lsof` reports for `pid`.
-    fn cwds(&self, pid: u32) -> Result<Vec<String>, String>;
-    /// Pids listening on TCP `puerto`.
-    fn escuchas(&self, puerto: u16) -> Result<Vec<u32>, String>;
-    /// Listen names (`host:port`, as lsof prints them) of `pid` on `puerto`.
-    fn direcciones(&self, pid: u32, puerto: u16) -> Result<Vec<String>, String>;
-    /// Process group of `pid`; `None` when it is gone.
-    fn grupo(&self, pid: u32) -> Option<u32>;
-    /// SIGTERM to `pid`, or to its whole group; `Ok(false)` when it is gone.
-    fn terminar(&mut self, pid: u32, grupo: bool) -> Result<bool, String>;
-    /// Waits `segundos`; the double advances its own clock instead.
-    fn esperar(&mut self, segundos: f64);
 }
 
 /// Doble comun para tests: vive en [`crate::testkit`]; esta ruta se conserva

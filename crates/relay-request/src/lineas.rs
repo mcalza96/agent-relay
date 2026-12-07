@@ -65,40 +65,246 @@ pub fn destino(root: &Path, nombre: &str) -> Option<Value> {
     Some(linea)
 }
 
-/// `_linea_en_main is None ⇒ activa`: merged head retires the line.
+/// `messaging.mailbox._linea_en_main`: `None` while the line is active (or in
+/// doubt), `Some("")` when its branch is gone, `Some(main)` when its head is
+/// already in main.
 ///
 /// A project that cannot be observed declares no retired branches: that is
 /// doubt and fail-closes to active, like Python (and like missing git).
+pub fn linea_en_main<G: GitLinea + ?Sized>(
+    proyecto: &str,
+    rama: &str,
+    base: Option<&str>,
+    git: &G,
+) -> Option<String> {
+    if proyecto.is_empty() || rama.is_empty() || !Path::new(proyecto).is_dir() {
+        return None;
+    }
+    let head = git.revision(proyecto, rama).unwrap_or_default();
+    if head.is_empty() {
+        return Some(String::new());
+    }
+    if base.is_some_and(|b| !b.is_empty() && head == b) {
+        return None;
+    }
+    let main = git.principal(proyecto).filter(|m| !m.is_empty())?;
+    git.ancestro(proyecto, &head, &main).then_some(main)
+}
+
+/// `_linea_en_main is None ⇒ activa`: merged head retires the line.
 pub fn linea_activa<G: GitLinea + ?Sized>(
     proyecto: &str,
     rama: &str,
     base: Option<&str>,
     git: &G,
 ) -> bool {
-    if proyecto.is_empty() || rama.is_empty() {
-        return true;
-    }
-    if !Path::new(proyecto).is_dir() {
-        return true;
-    }
-    let Some(head) = git.revision(proyecto, rama) else {
+    linea_en_main(proyecto, rama, base, git).is_none()
+}
+
+/// Liveness of a line record (`project`, `branch`, `base` keys).
+pub fn registro_activo<G: GitLinea + ?Sized>(linea: &Value, git: &G) -> bool {
+    let campo = |k: &str| linea.get(k).and_then(Value::as_str).unwrap_or("");
+    linea_activa(
+        campo("project"),
+        campo("branch"),
+        linea.get("base").and_then(Value::as_str),
+        git,
+    )
+}
+
+/// `worktree.lines._registro_activo`: the record exists, parses and its line
+/// is still active; anything else is `false` (fail-closed).
+pub fn registro_vivo<G: GitLinea + ?Sized>(root: &Path, nombre: &str, git: &G) -> bool {
+    let Ok(ruta) = ruta(root, nombre) else {
         return false;
     };
-    if head.is_empty() {
-        return false;
+    std::fs::read_to_string(ruta)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .is_some_and(|v| registro_activo(&v, git))
+}
+
+/// `messaging.mailbox._lineas_abiertas`: active records of `.lineas/*.json`
+/// (sorted by path; unreadable or branchless records are skipped).
+pub fn abiertas<G: GitLinea + ?Sized>(root: &Path, git: &G) -> Vec<Value> {
+    let Ok(rd) = std::fs::read_dir(root.join(".lineas")) else {
+        return Vec::new();
+    };
+    let mut rutas: Vec<PathBuf> = rd
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .collect();
+    rutas.sort();
+    rutas
+        .into_iter()
+        .filter_map(|p| std::fs::read_to_string(p).ok())
+        .filter_map(|s| serde_json::from_str::<Value>(&s).ok())
+        .filter(|v| {
+            v.is_object()
+                && v.get("branch")
+                    .and_then(Value::as_str)
+                    .is_some_and(|b| !b.is_empty())
+        })
+        .filter(|v| registro_activo(v, git))
+        .collect()
+}
+
+fn pr_de(datos: &Value) -> Option<u64> {
+    datos.get("pr").and_then(Value::as_u64)
+}
+
+/// `worktree.lines._pr_de_linea`: the PR that freezes the line, the lowest
+/// one among its non-final receipts (T-CONGELA).
+pub fn pr_de_linea(root: &Path, nombre: &str) -> Option<u64> {
+    crate::recibos::recibos_con_ruta(root)
+        .iter()
+        .filter(|(_, _, d)| d.get("linea").and_then(Value::as_str) == Some(nombre))
+        .filter(|(_, _, d)| {
+            !d.get("status")
+                .and_then(Value::as_str)
+                .is_some_and(|s| crate::register_pr::FINAL.contains(&s))
+        })
+        .filter_map(|(_, _, d)| pr_de(d))
+        .min()
+}
+
+/// `worktree.lines._pr_abierta_de_linea`: the PR of the line's most recently
+/// written receipt that registered one (ties: the higher PR).
+pub fn pr_abierta_de_linea(root: &Path, nombre: &str) -> Option<u64> {
+    crate::recibos::recibos_con_ruta(root)
+        .iter()
+        .filter(|(_, _, d)| d.get("linea").and_then(Value::as_str) == Some(nombre))
+        .filter_map(|(_, ruta, d)| {
+            let mtime = std::fs::metadata(ruta).and_then(|m| m.modified()).ok()?;
+            Some((mtime, pr_de(d)?))
+        })
+        .max()
+        .map(|(_, pr)| pr)
+}
+
+/// The real CLI git behind a line's liveness.
+pub struct GitCliLinea;
+
+impl GitLinea for GitCliLinea {
+    fn revision(&self, repo: &str, rev: &str) -> Option<String> {
+        use relay_git::Git;
+        relay_git::GitCli
+            .correr(
+                Path::new(repo),
+                &["rev-parse", "--verify", &format!("{rev}^{{commit}}")],
+            )
+            .ok()
+            .map(|s| s.lines().next().unwrap_or("").trim().to_string())
+            .filter(|s| !s.is_empty())
     }
-    if let Some(b) = base {
-        if !b.is_empty() && head == b {
-            return true;
+    fn ancestro(&self, repo: &str, head: &str, main: &str) -> bool {
+        use relay_git::Git;
+        relay_git::GitCli
+            .correr(
+                Path::new(repo),
+                &["merge-base", "--is-ancestor", head, main],
+            )
+            .is_ok()
+    }
+    fn principal(&self, repo: &str) -> Option<String> {
+        use relay_git::Git;
+        relay_git::GitCli
+            .correr(Path::new(repo), &["rev-parse", "--verify", "origin/main"])
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    }
+}
+
+/// [`GitCliLinea`] with the refs read once per repository (PANEL-RAPIDO-LINEAS):
+/// one `git for-each-ref` replaces a `rev-parse` per line record, so a
+/// management dir with hundreds of closed lines costs one process per
+/// project. Names resolve in `rev-parse`'s order (`refs/<r>`, tags, heads,
+/// remotes, `remotes/<r>/HEAD`); anything that is not a plain ref name
+/// (a sha, `HEAD`, `x^`, `x~1`) goes to the CLI, as before. Built per call,
+/// never kept: the cache lives as long as one reading.
+#[derive(Default)]
+pub struct GitRefsLinea {
+    refs: std::cell::RefCell<
+        std::collections::HashMap<String, Option<std::collections::HashMap<String, String>>>,
+    >,
+    ancestros: std::cell::RefCell<std::collections::HashMap<(String, String, String), bool>>,
+}
+
+impl GitRefsLinea {
+    fn tabla(&self, repo: &str) -> Option<std::collections::HashMap<String, String>> {
+        if let Some(t) = self.refs.borrow().get(repo) {
+            return t.clone();
         }
+        use relay_git::Git;
+        let leida = relay_git::GitCli
+            .correr(
+                Path::new(repo),
+                &[
+                    "for-each-ref",
+                    "--format=%(refname)%09%(objectname)%09%(*objectname)",
+                ],
+            )
+            .ok()
+            .map(|s| {
+                s.lines()
+                    .filter_map(|l| {
+                        let mut p = l.split('\t');
+                        let nombre = p.next()?;
+                        let objeto = p.next()?;
+                        let pelado = p.next().unwrap_or("");
+                        let sha = if pelado.is_empty() { objeto } else { pelado };
+                        Some((nombre.to_string(), sha.to_string()))
+                    })
+                    .collect()
+            });
+        self.refs
+            .borrow_mut()
+            .insert(repo.to_string(), leida.clone());
+        leida
     }
-    let Some(main) = git.principal(proyecto) else {
-        return true;
-    };
-    if main.is_empty() {
-        return true;
+}
+
+/// A plain ref name (`pm/x`, `origin/main`), not a sha or a revision expression.
+fn nombre_de_ref(rev: &str) -> bool {
+    let hex = rev.len() >= 4 && rev.len() <= 64 && rev.chars().all(|c| c.is_ascii_hexdigit());
+    !rev.is_empty()
+        && rev != "HEAD"
+        && !hex
+        && !rev.contains(['^', '~', '@', ':', ' ', '*', '?', '['])
+}
+
+impl GitLinea for GitRefsLinea {
+    fn revision(&self, repo: &str, rev: &str) -> Option<String> {
+        if !nombre_de_ref(rev) {
+            return GitCliLinea.revision(repo, rev);
+        }
+        let tabla = self.tabla(repo)?;
+        let candidatos = [
+            rev.to_string(),
+            format!("refs/{rev}"),
+            format!("refs/tags/{rev}"),
+            format!("refs/heads/{rev}"),
+            format!("refs/remotes/{rev}"),
+            format!("refs/remotes/{rev}/HEAD"),
+        ];
+        candidatos
+            .iter()
+            .filter(|c| c.starts_with("refs/"))
+            .find_map(|c| tabla.get(c).cloned())
     }
-    !git.ancestro(proyecto, &head, &main)
+    fn ancestro(&self, repo: &str, head: &str, main: &str) -> bool {
+        let clave = (repo.to_string(), head.to_string(), main.to_string());
+        if let Some(v) = self.ancestros.borrow().get(&clave) {
+            return *v;
+        }
+        let v = GitCliLinea.ancestro(repo, head, main);
+        self.ancestros.borrow_mut().insert(clave, v);
+        v
+    }
+    fn principal(&self, repo: &str) -> Option<String> {
+        self.revision(repo, "origin/main")
+    }
 }
 
 #[cfg(test)]
@@ -233,5 +439,212 @@ mod pruebas {
             None,
             &git(Some("h"), Some("m"), false)
         ));
+    }
+
+    #[test]
+    fn linea_en_main_distingue_rama_ausente_y_head_en_main() {
+        // Port of test_main_una_fuente::test_linea_en_main_ignora_el_main_local's values.
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().to_str().unwrap();
+        let sin_rama = GitFijo {
+            head: None,
+            main: Some("m"),
+            fusionada: false,
+        };
+        assert_eq!(
+            linea_en_main(p, "pm/x", None, &sin_rama),
+            Some(String::new())
+        );
+        let en_main = GitFijo {
+            head: Some("h"),
+            main: Some("m"),
+            fusionada: true,
+        };
+        assert_eq!(
+            linea_en_main(p, "pm/x", None, &en_main),
+            Some("m".to_string())
+        );
+        let viva = GitFijo {
+            head: Some("h"),
+            main: Some("m"),
+            fusionada: false,
+        };
+        assert_eq!(linea_en_main(p, "pm/x", None, &viva), None);
+        assert_eq!(
+            linea_en_main(p, "pm/x", Some("h"), &en_main),
+            None,
+            "recién abierta"
+        );
+        assert_eq!(
+            linea_en_main("/no/existe", "pm/x", None, &en_main),
+            None,
+            "duda"
+        );
+    }
+
+    #[test]
+    fn abiertas_lista_solo_registros_activos_con_rama() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lineas = tmp.path().join(".lineas");
+        std::fs::create_dir_all(&lineas).unwrap();
+        let proyecto = tmp.path().to_str().unwrap();
+        for (nombre, datos) in [
+            (
+                "b",
+                serde_json::json!({"linea": "b", "branch": "pm/b", "project": proyecto}),
+            ),
+            (
+                "a",
+                serde_json::json!({"linea": "a", "branch": "pm/a", "project": proyecto}),
+            ),
+            (
+                "sin-rama",
+                serde_json::json!({"linea": "sin-rama", "project": proyecto}),
+            ),
+        ] {
+            std::fs::write(lineas.join(format!("{nombre}.json")), datos.to_string()).unwrap();
+        }
+        std::fs::write(lineas.join("roto.json"), "{no es json").unwrap();
+        std::fs::write(lineas.join("nota.txt"), "{}").unwrap();
+        let viva = GitFijo {
+            head: Some("h"),
+            main: Some("m"),
+            fusionada: false,
+        };
+        let nombres: Vec<&str> = abiertas(tmp.path(), &viva)
+            .iter()
+            .filter_map(|v| v.get("linea").and_then(Value::as_str))
+            .map(|s| if s == "a" { "a" } else { "b" })
+            .collect();
+        assert_eq!(nombres, ["a", "b"], "ordenadas por ruta");
+        let fusionada = GitFijo {
+            head: Some("h"),
+            main: Some("m"),
+            fusionada: true,
+        };
+        assert!(abiertas(tmp.path(), &fusionada).is_empty());
+        assert!(abiertas(&tmp.path().join("nada"), &viva).is_empty());
+    }
+
+    #[test]
+    fn pr_de_linea_es_la_menor_no_final_y_pr_abierta_la_mas_reciente() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lanzar = tmp.path().join(".lanzar");
+        std::fs::create_dir_all(&lanzar).unwrap();
+        let escribir = |id: &str, datos: Value| {
+            std::fs::write(lanzar.join(format!("{id}.delivery")), datos.to_string()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        };
+        escribir(
+            "a",
+            serde_json::json!({"id": "a", "linea": "n", "pr": 9, "status": "delivered"}),
+        );
+        escribir(
+            "b",
+            serde_json::json!({"id": "b", "linea": "n", "pr": 4, "status": "closed"}),
+        );
+        escribir(
+            "c",
+            serde_json::json!({"id": "c", "linea": "n", "pr": 7, "status": "delivered"}),
+        );
+        escribir(
+            "d",
+            serde_json::json!({"id": "d", "linea": "otra", "pr": 1}),
+        );
+        escribir(
+            "e",
+            serde_json::json!({"id": "e", "linea": "n", "pr": true}),
+        );
+        assert_eq!(pr_de_linea(tmp.path(), "n"), Some(7), "closed no congela");
+        assert_eq!(
+            pr_abierta_de_linea(tmp.path(), "n"),
+            Some(7),
+            "el más reciente con pr entero"
+        );
+        assert_eq!(pr_de_linea(tmp.path(), "nada"), None);
+        assert_eq!(pr_abierta_de_linea(tmp.path(), "nada"), None);
+    }
+
+    #[test]
+    fn registro_vivo_falla_cerrado_sin_registro_legible() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lineas = tmp.path().join(".lineas");
+        std::fs::create_dir_all(&lineas).unwrap();
+        let proyecto = tmp.path().to_str().unwrap();
+        let datos = serde_json::json!({"linea": "n", "branch": "pm/n", "project": proyecto});
+        std::fs::write(lineas.join("n.json"), datos.to_string()).unwrap();
+        std::fs::write(lineas.join("roto.json"), "{").unwrap();
+        let viva = GitFijo {
+            head: Some("h"),
+            main: Some("m"),
+            fusionada: false,
+        };
+        let fusionada = GitFijo {
+            head: Some("h"),
+            main: Some("m"),
+            fusionada: true,
+        };
+        assert!(registro_vivo(tmp.path(), "n", &viva));
+        assert!(!registro_vivo(tmp.path(), "n", &fusionada));
+        for nombre in ["roto", "nada", "../x"] {
+            assert!(!registro_vivo(tmp.path(), nombre, &viva), "{nombre}");
+        }
+    }
+
+    #[test]
+    fn git_refs_resuelve_como_rev_parse_con_un_proceso_por_repo() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().to_str().unwrap();
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .arg("-C")
+                .arg(repo)
+                .args([
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                ok.status.success(),
+                "{}",
+                String::from_utf8_lossy(&ok.stderr)
+            );
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "0"]);
+        git(&["branch", "pm/l"]);
+        git(&["tag", "-a", "v1", "-m", "t"]);
+        git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "1"]);
+        let cache = GitRefsLinea::default();
+        for rev in [
+            "pm/l",
+            "main",
+            "v1",
+            "origin/main",
+            "refs/heads/pm/l",
+            "nada",
+            "HEAD",
+            "HEAD~1",
+        ] {
+            assert_eq!(
+                cache.revision(repo, rev),
+                GitCliLinea.revision(repo, rev),
+                "{rev}"
+            );
+        }
+        assert_eq!(cache.principal(repo), GitCliLinea.principal(repo));
+        let sha = GitCliLinea.revision(repo, "pm/l").unwrap();
+        assert_eq!(cache.revision(repo, &sha), Some(sha.clone()));
+        let main = cache.revision(repo, "main").unwrap();
+        assert!(cache.ancestro(repo, &sha, &main));
+        assert!(!cache.ancestro(repo, &main, &sha));
+        assert_eq!(cache.refs.borrow().len(), 1);
     }
 }

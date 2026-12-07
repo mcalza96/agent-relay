@@ -383,6 +383,12 @@ def _disparar(root: str, entry: dict, tipo: str, sha: str, **opciones) -> str | 
         return None
 
 
+def al_entregar(root: str, entry: dict, sha: str) -> None:
+    """Hook de entrega (M-2286): dispara al revisor del PM con el commit entregado."""
+    if entry.get("id"):
+        disparar_pm(root, entry, {"commit": sha})
+
+
 def disparar_pm(root: str, entry: dict, vigente: dict) -> str | None:
     """Tras `delivered`: anota el grupo y, si toca, lanza el revisor del PM."""
     return _disparar(root, entry, "pm", vigente.get("commit") or entry.get("sha", ""),

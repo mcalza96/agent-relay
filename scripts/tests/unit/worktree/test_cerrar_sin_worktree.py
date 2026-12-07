@@ -48,7 +48,6 @@ class CerrarSinWorktreeUnitTest(unittest.TestCase):
                       "base": self.BASE, "gestion": str(self.base / "gestion"),
                       "directory": self.directory}
         self.git_llamados = []
-        self.stop_llamados = []
         self.retirar_llamados = []
 
     def tearDown(self):
@@ -75,7 +74,6 @@ class CerrarSinWorktreeUnitTest(unittest.TestCase):
         """
         from contextlib import ExitStack
         import worktree.close as despliegue
-        import worktree.preview as preview_process
         if existe_dir:
             os.makedirs(self.directory, exist_ok=True)
         self._recibo_inicial(preview=preview, pr=pr)
@@ -166,14 +164,11 @@ class CerrarSinWorktreeUnitTest(unittest.TestCase):
                                         self.retirar_llamados.append((proyecto, directory))))
         pila.enter_context(patch.object(despliegue, "_estado_despliegue", return_value={"estado": "sin_estado"}))
         pila.enter_context(patch.object(despliegue, "_aviso_despliegue", return_value=""))
-        pila.enter_context(patch.object(preview_process, "detener",
-                                        side_effect=lambda previo: self.stop_llamados.append(previo)))
         return dw_cierre.close("inbox-falso", self.entry["id"], self.MAIN, "db-falsa")
 
     def _sin_borrado(self):
         self.assertFalse(any(a[:3] == ("push", "origin", "--delete") for a in self.git_llamados))
         self.assertFalse(any(a[:2] == ("update-ref", "-d") for a in self.git_llamados))
-        self.assertEqual(self.stop_llamados, [])
         self.assertEqual(json.loads(self.recibo.read_text())["status"], "delivered")
 
     def test_con_worktree_head_igual_entrega_cierra_igual_que_hoy(self):
@@ -187,7 +182,6 @@ class CerrarSinWorktreeUnitTest(unittest.TestCase):
         self.assertIn(("update-ref", "-d", f"refs/heads/{self.branch}", self.TIP), self.git_llamados)
         self.assertIn(("push", "origin", "--delete", self.branch), self.git_llamados)
         self.assertEqual(len(self.retirar_llamados), 1)
-        self.assertEqual(len(self.stop_llamados), 1)
 
     def test_sin_worktree_en_main_cierra_y_borra_remota(self):
         result = self._cerrar_con_dobles(existe_dir=False, cabeza=self.TIP, en_main=True,
@@ -196,7 +190,6 @@ class CerrarSinWorktreeUnitTest(unittest.TestCase):
         self.assertEqual(result["cerrado-por"], f"integracion-en-main {self.MAIN}")
         self.assertIn(("push", "origin", "--delete", self.branch), self.git_llamados)
         self.assertFalse(any(a[:2] == ("update-ref", "-d") for a in self.git_llamados))
-        self.assertEqual(len(self.stop_llamados), 1)
 
     def test_sin_worktree_fuera_de_main_rechaza_sin_borrar(self):
         with self.assertRaisesRegex(ValueError, "el worktree desapareció"):
@@ -224,7 +217,6 @@ class CerrarSinWorktreeUnitTest(unittest.TestCase):
                                          preview=False, pr=False)
         self.assertEqual(result["status"], "closed")
         self.assertEqual(result["cerrado-por"], f"integracion-en-main {self.MAIN}")
-        self.assertEqual(self.stop_llamados, [])
 
     def test_remota_fuera_de_main_no_se_borra_y_se_anota(self):
         result = self._cerrar_con_dobles(existe_dir=False, cabeza=self.TIP, en_main=True,

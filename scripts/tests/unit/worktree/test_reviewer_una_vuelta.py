@@ -253,12 +253,9 @@ class DisparoTest(unittest.TestCase):
     """M-2286: el disparo vive en el hook de entrega, no en `delivery.py`."""
 
     def test_el_hook_de_entrega_dispara_al_revisor(self):
-        from worktree import batch
         entry = {"id": "P-1", "project": "/tmp/proyecto", "base": "b" * 40}
-        with mock.patch.object(batch, "habilitado", return_value=True), \
-             mock.patch.object(batch, "decidir_entrega", return_value={"destino": "propio"}), \
-             mock.patch.object(reviewer, "disparar_pm", return_value=None) as disparar:
-            batch.al_entregar("/tmp/gestion", entry, "c" * 40)
+        with mock.patch.object(reviewer, "disparar_pm", return_value=None) as disparar:
+            reviewer.al_entregar("/tmp/gestion", entry, "c" * 40)
         disparar.assert_called_once()
         self.assertEqual(disparar.call_args.args[2], {"commit": "c" * 40})
 

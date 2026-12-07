@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from dw_fixture import (DevWorktreeFixture, DevWorktreeHelpers, HarnessEstadoFixture, Path, _BASE, _FIXTURE_TEMPS, _HUERFANOS_SIMULADOS, _PLANTILLA, _PLANTILLAS, _congelar_prefijo, _construir_base, _fixture_base, _junit_falso, _parchear, _restaurar_copia, dw, dw_cierre, dw_entrega, dw_gate, dw_lineas, dw_nucleo, dw_preview, dw_registro, gate_cola, harness, inbox, install, integracion, json, os, patch, pr_watch, repo_base, salta_en_rapido, shutil, subprocess, sys, tempfile, unittest, wake_nucleo, worktree_fixture)  # noqa: F401 -- dobles y fixtures en una sola copia
+from dw_fixture import (DevWorktreeFixture, DevWorktreeHelpers, HarnessEstadoFixture, Path, _BASE, _FIXTURE_TEMPS, _HUERFANOS_SIMULADOS, _PLANTILLA, _PLANTILLAS, _congelar_prefijo, _construir_base, _fixture_base, _junit_falso, _parchear, _restaurar_copia, dw, dw_cierre, dw_entrega, dw_gate, dw_lineas, dw_nucleo, dw_registro, gate_cola, harness, inbox, install, integracion, json, os, patch, pr_watch, repo_base, salta_en_rapido, shutil, subprocess, sys, tempfile, unittest, wake_nucleo, worktree_fixture)  # noqa: F401 -- dobles y fixtures en una sola copia
 from worktree import state as dw_nucleo  # noqa: F401 -- ancla de la selección incremental
 
 @salta_en_rapido
@@ -127,16 +127,6 @@ class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         with self.assertRaisesRegex(ValueError,'falta registrar preview'):self.close(e)
         self.assertTrue(Path(e['directory']).exists())
 
-    def test_preview_que_no_termina_conserva_entrega(self):
-        e, sha=self.prefijo_integrado()
-        path=dw_nucleo.receipt(str(self.root),e['id']);data=json.loads(path.read_text())
-        data['preview']={'pid':123,'port':3106,'cwd':e['directory'],'started':'original','sha':sha}
-        path.write_text(json.dumps(data))
-        with patch("worktree.preview.detener",side_effect=ValueError('preview aún activo')):
-            with self.assertRaisesRegex(ValueError,'preview aún activo'):self.close(e)
-        self.assertTrue(Path(e['directory']).exists())
-        self.assertEqual(json.loads(path.read_text())['status'],'delivered')
-
     def test_comando_contiene_root_e_id_reales(self):
         import shlex
         command=shlex.split(dw_nucleo.close_command(str(self.root),'T-1','a'*40))
@@ -237,20 +227,9 @@ class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         path=dw_nucleo.receipt(str(self.root),e['id']);data=json.loads(path.read_text())
         data['preview']={'pid':123,'started':'original','cwd':str(extra),'port':3106,'sha':unique}
         path.write_text(json.dumps(data))
-        with patch("worktree.preview.detener") as stop:
-            with self.assertRaisesRegex(ValueError,'no está integrado'):self.close(e)
-            stop.assert_not_called()
+        with self.assertRaisesRegex(ValueError,'no está integrado'):self.close(e)
         self.assertTrue(extra.exists())
         self.assertTrue(Path(e['directory']).exists())
-
-    def test_recibo_closed_reverifica_preview(self):
-        e, sha=self.prefijo_integrado()
-        self.close(e)
-        path=dw_nucleo.receipt(str(self.root),e['id']);data=json.loads(path.read_text())
-        data['preview']={'pid':123};path.write_text(json.dumps(data))
-        with patch("worktree.preview.detener",side_effect=ValueError('preview aún activo')) as stop:
-            with self.assertRaisesRegex(ValueError,'preview aún activo'):self.close(e)
-            stop.assert_called_once_with(data['preview'])
 
     def test_sync_main_sin_cambiar_checkout_ni_indice_compartido(self):
         e=self.launch();sha=self.commit(e)

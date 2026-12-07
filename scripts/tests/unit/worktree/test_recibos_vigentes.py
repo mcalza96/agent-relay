@@ -30,7 +30,7 @@ TERMINALES = ("descartado", "superseded")
 FICHEROS = tuple(RAIZ / r for r in (
     script("status"), script("lanzables"), "worktree/pr_watch.py", script("wake_nucleo"),
     "messaging/mailbox.py", "messaging/to_owner.py",
-    "worktree/register.py", "worktree/preview.py", "worktree/lines.py",
+    "worktree/register.py", "worktree/lines.py",
 ))
 
 

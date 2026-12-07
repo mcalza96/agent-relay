@@ -487,6 +487,62 @@ pub fn close(args: &[String]) -> i32 {
     }
 }
 
+/// `relay request line --payload-json {"op":OP,...}`: line readers for the
+/// Python bridge (RUST-66 3a/2, temporary until tramo 3 closes).
+///
+/// - `line.en_main {project, branch, base}` → `{"en_main": null|""|sha}`
+/// - `line.abiertas {root}` → `{"lineas": [record, ...]}`
+/// - `line.destino {root, nombre}` → `{"linea": record|null}`
+/// - `line.pr_congela` / `line.pr_abierta {root, nombre}` → `{"pr": n|null}`
+pub fn line(args: &[String]) -> i32 {
+    let Some(crudo) = args
+        .iter()
+        .position(|a| a == "--payload-json")
+        .and_then(|i| args.get(i + 1))
+    else {
+        eprintln!("uso: relay request line --payload-json {{\"op\":OP, ...}}");
+        return 2;
+    };
+    let payload: serde_json::Value = match serde_json::from_str(crudo) {
+        Ok(valor) => valor,
+        Err(e) => {
+            eprintln!("relay request line: --payload-json no es JSON ({e})");
+            return 1;
+        }
+    };
+    let texto = |k: &str| payload.get(k).and_then(|v| v.as_str()).unwrap_or("");
+    let git = relay_request::lineas::GitCliLinea;
+    match texto("op") {
+        "line.en_main" => responder_json(serde_json::json!({
+            "en_main": relay_request::lineas::linea_en_main(
+                texto("project"),
+                texto("branch"),
+                payload.get("base").and_then(|v| v.as_str()),
+                &git,
+            )
+        })),
+        "line.abiertas" => responder_json(serde_json::json!({
+            "lineas": relay_request::lineas::abiertas(std::path::Path::new(texto("root")), &git)
+        })),
+        "line.pr_congela" => responder_json(serde_json::json!({
+            "pr": relay_request::lineas::pr_de_linea(std::path::Path::new(texto("root")), texto("nombre"))
+        })),
+        "line.pr_abierta" => responder_json(serde_json::json!({
+            "pr": relay_request::lineas::pr_abierta_de_linea(std::path::Path::new(texto("root")), texto("nombre"))
+        })),
+        "line.registro_activo" => responder_json(serde_json::json!({
+            "activo": relay_request::lineas::registro_vivo(std::path::Path::new(texto("root")), texto("nombre"), &git)
+        })),
+        "line.destino" => responder_json(serde_json::json!({
+            "linea": relay_request::lineas::destino(std::path::Path::new(texto("root")), texto("nombre"))
+        })),
+        otro => {
+            eprintln!("relay request line: op desconocida {otro:?}");
+            1
+        }
+    }
+}
+
 fn responder_json(valor: serde_json::Value) -> i32 {
     println!(
         "{}",

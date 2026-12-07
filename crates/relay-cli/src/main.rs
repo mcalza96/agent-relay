@@ -43,8 +43,6 @@ mod notice;
 mod panel;
 #[path = "cmd/payload.rs"]
 mod payload;
-#[path = "cmd/preview.rs"]
-mod preview;
 #[path = "cmd/pulso.rs"]
 mod pulso;
 #[path = "cmd/pulso_vistas.rs"]
@@ -318,9 +316,10 @@ fn main() {
             if args.first().is_some_and(|a| a == "deploy") {
                 std::process::exit(deploy::request(&args[1..]));
             }
-            // RUST-66: `request preview` observes and stops a local preview.
-            if args.first().is_some_and(|a| a == "preview") {
-                std::process::exit(preview::run(&args[1..]));
+            // RUST-66 (3a/2): `request line` answers the line readers (temporary
+            // bridge, owner exception to D-329; deleted when tramo 3 closes).
+            if args.first().is_some_and(|a| a == "line") {
+                std::process::exit(request::line(&args[1..]));
             }
             // RUST-64: `request close` is native bridge mode (same signature).
             if args.first().is_some_and(|a| a == "close") {

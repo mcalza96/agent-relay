@@ -536,19 +536,11 @@ export function enforceServidor(root, event, projectDir) {
   }
   if (todos.length >= TOPE_SERVIDORES) {
     const lista = todos.map(v => `puerto ${v.port} pid ${v.pid} en ${v.cwd}`).join("; ");
-    const relayPy = fileURLToPath(new URL("../../scripts/relay.py", import.meta.url));
-    let DETENER;
-    try {
-      DETENER = relayCmdPara(projectDir, relayPy, "dev_worktree", "detener-preview",
-        "<inbox>", "--pid", "<PID>", "--puerto", "<PUERTO>",
-        "--por", "<tu buzón>", "--motivo", "<por qué lo bajas>").join(" ");
-    } catch (e) {
-      DETENER = `(relay roto: ${e && e.message ? e.message : e}; revisa relay en .agent-relay/local.toml)`;
-    }
     logBloqueo(root, sessionID, command, "tope-servidores", lista);
+    // PREVIEW-FUERA: there is no preview command any more; a spare server is the PO's call.
     throw new Error(`bloqueado: tope-servidores. Ya hay ${todos.length} servidores next en la máquina ` +
-      `(tope ${TOPE_SERVIDORES}): ${lista}. Reutiliza uno de tu worktree o baja uno que ya no se use con ` +
-      `${DETENER}. Queda registrado quién lo bajó y por qué.`);
+      `(tope ${TOPE_SERVIDORES}): ${lista}. Reutiliza uno de tu worktree o pide al PO que baje uno que ` +
+      `ya no se use, con el pid y el motivo.`);
   }
 }
 
@@ -644,7 +636,7 @@ export function enforceKill(root, event, projectDir, pidsLanzados) {
       throw new Error(
         `bloqueado: kill-protegido (pid ${pid}). verificar-commit.sh, tsx --test o next dev ajeno nunca ` +
         `se tocan; el candado huérfano se recupera solo. Qué hacer: espera el turno de la cola o avisa ` +
-        `al PM. Si es un servidor next que sobra, pide al PO que lo baje con dev_worktree detener-preview.`
+        `al PM. Si es un servidor next que sobra, pide al PO que lo baje, con el pid y el motivo.`
       );
     }
     if (!isDescendantDouble(pid, launchedSet, tree1, tree2)) {

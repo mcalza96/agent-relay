@@ -829,3 +829,24 @@ def _retirar_worktree(project: str, directory: str, forzado: bool = False) -> No
     except ValueError:
         git(project, "worktree", "lock", "--reason", "cierre incompleto", directory)
         raise
+
+
+def linea_del_pedido(root: str, request_id: str) -> str | None:
+    """Fuente única de la línea del pedido: recibo con fallback al lanzamiento.
+
+    El recibo manda; el lanzamiento solo cubre el hueco cuando el recibo aún no trae línea
+    (MERGE-LOTE-LINEA #994: el recibo trae `lote-X` y el lanzamiento no).
+    Sin línea en ninguno, None. Nunca lanza: recibo ilegible o pedido sin
+    lanzamiento verificable es «sin línea», no un error.
+    """
+    try:
+        datos = json.loads(receipt(root, request_id).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        datos = {}
+    if isinstance(datos, dict) and datos.get("linea"):
+        return datos["linea"]
+    try:  # lectura pura del lanzamiento: `_entry` valida el worktree con git (proceso real)
+        hallados = [e for e in launch_records(root) if e.get("id") == request_id]
+    except (OSError, ValueError):
+        return None
+    return hallados[0].get("linea") if len(hallados) == 1 else None

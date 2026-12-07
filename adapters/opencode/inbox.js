@@ -10,7 +10,8 @@
 // never block a turn. After every `opencode upgrade`, run scripts/opencode_inbox_smoke.sh.
 //
 // El plugin no lanza procesos (PLUGIN-NO-LANZA, FONDO-A-EVENTOS): ni devs ni reap, y sin reloj.
-// El despertar por correo nuevo lo lanza `inbox.send` (DESPERTAR-POR-EVENTO).
+// El despertar por correo nuevo lo lanza `inbox.send` (DESPERTAR-POR-EVENTO); al quedar inactivo,
+// `relay mandate nudge --send` solo deja un mensaje y ese evento despierta.
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -35,6 +36,15 @@ function pending(title, sessionID) {
   }
 }
 
+// MANDATO-OPENCODE (owner 2026-12-07): an idle PM with a live mandate gets its next work as an
+// [encargo], which wakes it like any message; the core stops after the same list three times.
+function nudge(title) {
+  try {
+    const [cmd, ...args] = relayCmdPara(PROJECT, RELAY, "mandate", "nudge", "--inbox", root(), "--to", title, "--send");
+    execFileSync(cmd, args, { encoding: "utf8", timeout: 5000 });
+  } catch {}
+}
+
 return {
   id: "scrum-kanban-agents.inbox",
   setup: async (api) => {
@@ -48,6 +58,14 @@ return {
         if (session?.parentID) return; // a one-shot dev
         const text = pending(session?.title, req.sessionID);
         if (text) last.content.push({ type: "text", text });
+      } catch {}
+    });
+    await api.session.hook("experimental.idle", async (req) => {
+      try {
+        if (req?.background) return; // its own background work will wake it
+        const session = await api.session.get({ sessionID: req.sessionID });
+        if (session?.parentID || !session?.title) return; // devs are one-shot
+        nudge(session.title);
       } catch {}
     });
   },

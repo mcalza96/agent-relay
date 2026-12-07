@@ -292,13 +292,6 @@ fn linea_aviso(payload: &Value) -> String {
     if !mirar.is_empty() {
         partes.insert(0, "PR listo para revisión:".to_string());
         partes.push(format!("Qué mirar con sesión: {mirar}"));
-        if !texto(payload.get("root")).is_empty() {
-            partes.push(format!(
-                "Preview: python3 {} preview {} --pr {pr}",
-                texto(payload.get("barrido")),
-                texto(payload.get("root")),
-            ));
-        }
         partes.push(token.clone());
         return partes.join(" ");
     }

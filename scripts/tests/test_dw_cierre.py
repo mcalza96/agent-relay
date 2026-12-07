@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from dw_fixture import (DevWorktreeFixture, DevWorktreeHelpers, HarnessEstadoFixture, Path, _BASE, _FIXTURE_TEMPS, _HUERFANOS_SIMULADOS, _PLANTILLA, _PLANTILLAS, _congelar_prefijo, _construir_base, _fixture_base, _junit_falso, _parchear, _restaurar_copia, dw, dw_cierre, dw_entrega, dw_gate, dw_lineas, dw_nucleo, dw_preview, dw_registro, gate_cola, harness, inbox, install, integracion, json, os, patch, pr_watch, repo_base, salta_en_rapido, shutil, subprocess, sys, tempfile, unittest, wake_nucleo, worktree_fixture)  # noqa: F401 -- dobles y fixtures en una sola copia
+from dw_fixture import (DevWorktreeFixture, DevWorktreeHelpers, HarnessEstadoFixture, Path, _BASE, _FIXTURE_TEMPS, _HUERFANOS_SIMULADOS, _PLANTILLA, _PLANTILLAS, _congelar_prefijo, _construir_base, _fixture_base, _junit_falso, _parchear, _restaurar_copia, dw, dw_cierre, dw_entrega, dw_gate, dw_lineas, dw_nucleo, dw_registro, gate_cola, harness, inbox, install, integracion, json, os, patch, pr_watch, repo_base, salta_en_rapido, shutil, subprocess, sys, tempfile, unittest, wake_nucleo, worktree_fixture)  # noqa: F401 -- dobles y fixtures en una sola copia
 from worktree import close as dw_cierre  # noqa: F401 -- ancla de la selección incremental
 
 @salta_en_rapido
@@ -74,7 +74,7 @@ class DevWorktreeCierreTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         self.gh_extra = self.gh_fila
         with self.assertRaisesRegex(ValueError, 'registra el preview'):
             dw_cierre.mergear(str(self.root), None, 1, str(self.database))
-        dw_preview.register_preview(str(self.root), e['id'], 1, None, None, None, None)
+        dw_registro.registrar_sin_preview(str(self.root), e['id'], 1)
         self.pr_sha = 'b' * 40  # alguien empujó otro head después de la revisión del PM
         with self.assertRaisesRegex(ValueError, 'head del PR cambió'):
             dw_cierre.mergear(str(self.root), None, 1, str(self.database))
@@ -276,7 +276,7 @@ class DevWorktreeCierreTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
         worktree_fixture.revisar_ok(str(self.root), e['id'], sha)
         self.register_pr(e, sha, sin_rojo='el PR solo debilita un test sin tocar producción; lo cubre --candados-ok')
-        dw_preview.register_preview(str(self.root), e['id'], 1, None, None, None, None)
+        dw_registro.registrar_sin_preview(str(self.root), e['id'], 1)
         antes = self.main_remoto()
         self.gh_extra = self.gh_fila
         with self.assertRaisesRegex(ValueError, 'candados'):

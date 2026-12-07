@@ -355,7 +355,7 @@ fn autoexec_solo_ante_binario_nuevo() {
 }
 
 #[test]
-fn aviso_mirar_con_preview() {
+fn aviso_mirar_sin_preview() {
     // Shape contract (no fixture: the sweep path is machine-local).
     let r = puente::atender(&json!({
         "op": "aviso.linea",
@@ -367,10 +367,9 @@ fn aviso_mirar_con_preview() {
     }))
     .expect("op");
     let texto = r["texto"].as_str().expect("texto");
-    assert!(
-        texto.contains("Preview: python3 /s/sweep.py preview /tmp/x --pr 1"),
-        "{texto}"
-    );
+    // PREVIEW-FUERA: the notice names what to look at, never a preview command.
+    assert!(texto.contains("Qué mirar con sesión: m"), "{texto}");
+    assert!(!texto.contains("Preview:"), "{texto}");
     assert!(texto.ends_with(" t"), "{texto}");
 }
 

@@ -339,10 +339,6 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
         _exigir_linea_solo_codigo(root, entry["linea"])
     path = receipt(root, request_id)
     data = json.loads(path.read_text())
-    # LOTE-CHICOS: una PR de lote no se registra antes de que el barrido vea
-    # 5 pedidos, 300 líneas, 45 min o el pedido del PM; la reintenta el barrido.
-    from worktree import batch as _lote  # tardío: batch importa registro bajo demanda
-    _lote.exigir_listo(root, entry, data.get("linea") or entry.get("linea") or "")
     ajenos = [i for i in _pedidos_de_pr(root, pr) if i != request_id
               and (entry.get("linea") is None or _entry(root, i).get("linea") != entry.get("linea"))]
     if ajenos:
@@ -545,3 +541,19 @@ def _pedido_de_pr(root: str, pr: int) -> str:
     if len(found) != 1:
         raise ValueError(f"PR #{pr}: {len(found)} entregas pendientes lo registran; usa --pedido")
     return found[0]
+
+
+def registrar_sin_preview(root: str, request_id: str, pr: int | None = None,
+                          pr_branch: str | None = None) -> dict:
+    """PREVIEW-FUERA: the only preview record is the empty one ("sin preview").
+
+    Observes the PR like before (outside the lock) and writes `preview=None`;
+    a receipt that already holds a real preview keeps it (never overwritten).
+    """
+    previo = json.loads(receipt(root, request_id).read_text())
+    if previo.get("preview"):
+        raise ValueError(f"el pedido {request_id} ya tiene preview real; no se pisa con --sin-preview")
+    observed_pr = _preview_pr(_entry(root, request_id), previo, pr, pr_branch, require_open=False)
+    return proyectar_recibo(root, request_id, _esperado=previo, _cambio=(
+        "el pedido cambió durante la observación del PR; repite registrar-preview; no se registra"),
+        **dict(observed_pr, preview=None, preview_current=False))

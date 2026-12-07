@@ -247,7 +247,7 @@ inbox.py lanzar inbox/ --pm PM-x --ticket SIM-n --prompt <ruta> --repo <aplicaci
 dev_worktree.py integrar inbox/ --pedido <id>          # tras verificar la entrega: merge --no-ff a pm/repost
 dev_worktree.py linea sincronizar inbox/ --linea repost # trae origin/main con merge, nunca rebase
 dev_worktree.py registrar-pr inbox/ --linea repost --pr <n> --sha <head de pm/repost>
-dev_worktree.py registrar-preview inbox/ --linea repost --pid ... | --sin-preview
+dev_worktree.py registrar-preview inbox/ --linea repost --sin-preview
 dev_worktree.py cerrar inbox/ --linea repost --integrado <SHA-main> --sincronizar
 ```
 

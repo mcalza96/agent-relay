@@ -600,7 +600,7 @@ def _encolar_cli(root, request_id, pr, candados_ok, *, sin_rojo=None,
     (candado CORTE-DW: ese módulo solo define `main`).
     """
     from worktree import close as _cierre
-    from worktree.batch import linea_del_pedido
+    from worktree.state import linea_del_pedido
     if request_id is None:
         if pr is None:
             raise ValueError("indica --pedido o --pr")
@@ -680,7 +680,7 @@ def merge_si_cumple(root: str, pr: int, sha: str | None = None, *,
              "gestion": lanzamiento.get("gestion") or str(Path(root).parent),
              "ticket": lanzamiento.get("ticket") or datos.get("ticket"),
              "pm": lanzamiento.get("pm")}
-    from worktree.batch import linea_del_pedido
+    from worktree.state import linea_del_pedido
     lineas = {linea_del_pedido(root, i) for i in pedidos}
     linea = lineas.pop() if len(lineas) == 1 else None
     return encolar_merge(entry, root=root,
@@ -696,8 +696,7 @@ def _registrar_sin_preview(root: str, pr: int) -> None:
     preview real se rechaza; nunca se pisa.
     """
     from worktree.state import receipt
-    from worktree.preview import register_preview
-    from worktree.register import _pedidos_de_pr
+    from worktree.register import _pedidos_de_pr, registrar_sin_preview
     pedidos = _pedidos_de_pr(root, pr)
     if not pedidos:
         raise ValueError(f"PR #{pr}: no hay pedidos para registrar --sin-preview")
@@ -705,7 +704,7 @@ def _registrar_sin_preview(root: str, pr: int) -> None:
         if json.loads(receipt(root, pedido).read_text(encoding="utf-8")).get("preview"):
             raise ValueError(f"el pedido {pedido} ya tiene preview real; no se pisa con --sin-preview")
     for pedido in pedidos:
-        register_preview(root, pedido, pr, None, None, None, None)
+        registrar_sin_preview(root, pedido, pr)
 
 
 def aprobar(root: str, pr: int, sha: str, nota: str | None = None,

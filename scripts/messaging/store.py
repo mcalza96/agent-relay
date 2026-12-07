@@ -804,8 +804,13 @@ def _recibos_de(root: str) -> dict:
     anterior = _recibos_por_firma.get(ck)
     if anterior is None or anterior[0] != sello:
         recibos = {}
-        for path in _rutas_recibos(root):
-            datos = mostrar_recibo(root, path.stem)
+        rutas = _rutas_recibos(root)
+        try:  # PANEL-RECIBOS-LOTE: one bridge call; an older binary falls back per id
+            lote = rust_puente.llamar("request show", {"ids": [p.stem for p in rutas], "inbox": str(root)})["recibos"]
+        except (RuntimeError, KeyError, TypeError):
+            lote = {}
+        for path in rutas:
+            datos = lote[path.stem] if path.stem in lote else mostrar_recibo(root, path.stem)
             if not isinstance(datos, dict):
                 continue
             recibos[datos.get("id") or path.stem] = (datos, str(path))

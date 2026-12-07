@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use relay_git::Git;
+use relay_request::lineas::{GitCliLinea, GitLinea};
 
 /// File effects the gather needs from git (D4: CLI `git`, typed outputs).
 pub trait Diffs {
@@ -66,14 +67,7 @@ impl Diffs for CliDiffs {
     }
 
     fn revision(&self, repo: &str, rev: &str) -> Option<String> {
-        relay_git::GitCli
-            .correr(
-                Path::new(repo),
-                &["rev-parse", "--verify", &format!("{rev}^{{commit}}")],
-            )
-            .ok()
-            .map(|s| s.lines().next().unwrap_or("").trim().to_string())
-            .filter(|s| !s.is_empty())
+        GitCliLinea.revision(repo, rev)
     }
 
     fn en_main(&self, repo: &str, sha: &str) -> bool {
@@ -86,19 +80,36 @@ impl Diffs for CliDiffs {
     }
 
     fn ancestro(&self, repo: &str, head: &str, main: &str) -> bool {
-        relay_git::GitCli
-            .correr(
-                Path::new(repo),
-                &["merge-base", "--is-ancestor", head, main],
-            )
-            .is_ok()
+        GitCliLinea.ancestro(repo, head, main)
     }
 
     fn principal(&self, repo: &str) -> Option<String> {
-        relay_git::GitCli
-            .correr(Path::new(repo), &["rev-parse", "--verify", "origin/main"])
-            .ok()
-            .map(|s| s.lines().next().unwrap_or("").trim().to_string())
-            .filter(|s| !s.is_empty())
+        GitCliLinea.principal(repo)
+    }
+}
+
+/// [`CliDiffs`] with the line git answered from one refs read per repo
+/// ([`relay_request::lineas::GitRefsLinea`]); build one per reading.
+#[derive(Default)]
+pub struct CacheDiffs(relay_request::lineas::GitRefsLinea);
+
+impl Diffs for CacheDiffs {
+    fn nombres(&self, repo: &str, rango: &str) -> Vec<String> {
+        CliDiffs.nombres(repo, rango)
+    }
+    fn trabajo(&self, dir: &str) -> Vec<String> {
+        CliDiffs.trabajo(dir)
+    }
+    fn revision(&self, repo: &str, rev: &str) -> Option<String> {
+        self.0.revision(repo, rev)
+    }
+    fn en_main(&self, repo: &str, sha: &str) -> bool {
+        CliDiffs.en_main(repo, sha)
+    }
+    fn ancestro(&self, repo: &str, head: &str, main: &str) -> bool {
+        self.0.ancestro(repo, head, main)
+    }
+    fn principal(&self, repo: &str) -> Option<String> {
+        self.0.principal(repo)
     }
 }
