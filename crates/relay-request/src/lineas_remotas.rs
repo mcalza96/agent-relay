@@ -91,7 +91,7 @@ pub fn podar_remotas(root: &Path, linea: Option<&str>) -> Result<Value, String> 
     Ok(serde_json::json!({"borradas": borradas, "conservadas": conservadas}))
 }
 
-fn escribir(ruta: &Path, datos: &Value) -> Result<(), String> {
+pub(crate) fn escribir(ruta: &Path, datos: &Value) -> Result<(), String> {
     let mut tmp = ruta.as_os_str().to_owned();
     tmp.push(".tmp");
     let texto = serde_json::to_string(datos).map_err(|e| e.to_string())?;

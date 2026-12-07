@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from core import main as refmain
 from pathlib import Path
-from worktree import branch_guard
 import json
 import os
 import re
@@ -13,17 +12,24 @@ from urllib.parse import quote
 from core import receipt_contract as _contrato
 from worktree import integrable as integrable; from worktree import state as nucleo
 from core.records import TOPE_LINEA, line_requests  # CORTE-CAPAS-BOARD: capa 0
-from worktree.state import CAMPOS_MARKER, FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _line_path, _main_fresco, _traer_main, git, line, metadata, receipt, recibos as leer_recibos, unlock_tolerante
+from worktree.state import CAMPOS_MARKER, FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _line_path, _main_fresco, _traer_main, git, line, metadata, receipt, recibos as leer_recibos
 from messaging.store import escribir_estado, proyectar_recibo
 
 # TOPE_LINEA y `line_requests` se reexportan desde core.records (CORTE-CAPAS-BOARD).
 
 
+def _linea_rust(op: str, **datos) -> dict:
+    """`relay request line` (RUST-66 3): un `error` del Rust sale como ValueError."""
+    from core import rust_puente
+    respuesta = rust_puente.llamar("request line", {"op": op, **datos})
+    if "error" in respuesta:
+        raise ValueError(respuesta["error"])
+    return respuesta
+
+
 def _borrar_rama_remota(project: str, rama: str) -> str | None:
     """Borra origin/<rama> solo si su tip está en origin/main. RUST-66 3: relay-request::lineas_remotas."""
-    from core import rust_puente
-    return rust_puente.llamar("request line", {"op": "line.borrar_rama_remota", "project": project,
-                                               "rama": rama})["motivo"]
+    return _linea_rust("line.borrar_rama_remota", project=project, rama=rama)["motivo"]
 
 
 def _pr_de_linea(root: str, name: str) -> int | None:
@@ -370,42 +376,10 @@ def sync_line(root: str, name: str, *, abort_on_conflict: bool = False) -> dict:
 
 def _retirar_linea(root: str, ln: dict, estado: dict, *, forzado: bool,
                    head: str | None = None) -> dict:
-    """Retiro físico común: worktree, rama local y remota; tip en `sha_final`.
-
-    Idempotente; con `head` detecta avances concurrentes. Asume `launch_lock`.
-    """
-    import messaging.mailbox as inbox
-    project, directory, branch = ln["project"], ln["directory"], ln["branch"]
-    if Path(directory).exists():
-        unlock_tolerante(project, directory)
-        git(project, "worktree", "remove", directory, *(["--force"] if forzado else []))
-    ref = f"refs/heads/{branch}"
-    presente = subprocess.run(["git", "-C", project, "rev-parse", "--verify", ref],
-                              capture_output=True, text=True)
-    sha_final = presente.stdout.strip() if presente.returncode == 0 else None
-    if sha_final is not None:
-        if head is not None and sha_final != head:
-            raise ValueError("la rama avanzó durante el retiro")
-        branch_guard.delete_branch_if_free(project, ref, sha_final, excluir=directory, git=git)
-    elif head is not None:
-        sha_final = head
-    remoto = subprocess.run(
-        ["git", "-C", project, "rev-parse", "--verify", f"refs/remotes/origin/{branch}"],
-        capture_output=True, text=True)
-    sha_remoto = remoto.stdout.strip() if remoto.returncode == 0 else None
-    motivo = _borrar_rama_remota(project, branch)
-    ln.update(estado)
-    if sha_final is not None:
-        ln["sha_final"] = sha_final
-    if sha_remoto is not None and sha_remoto != sha_final:
-        ln["sha_remoto"] = sha_remoto
-    else:
-        ln.pop("sha_remoto", None)
-    if motivo:
-        ln["rama-remota"] = motivo
-    else:
-        ln.pop("rama-remota", None)
-    escribir_estado(str(_line_path(root, ln["linea"])), ln)
+    """Retiro físico de la línea; asume `launch_lock`. RUST-66 3: relay-request::lineas_retiro."""
+    nuevo = _linea_rust("line.retirar", root=str(root), ln=ln, estado=estado, forzado=forzado, head=head)
+    ln.clear()
+    ln.update(nuevo)
     return ln
 
 
@@ -516,8 +490,7 @@ def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchron
 
 def prune_closed_remote_branches(root: str, linea: str | None = None) -> dict:
     """Borra ramas remotas integradas de las líneas. RUST-66 3: relay-request::lineas_remotas."""
-    from core import rust_puente
-    return rust_puente.llamar("request line", {"op": "line.podar_remotas", "root": str(root), "linea": linea})
+    return _linea_rust("line.podar_remotas", root=str(root), linea=linea)
 
 
 def discard_line(root: str, name: str, reason: str) -> dict:
