@@ -601,10 +601,6 @@ class Pulso:
         fila["registro"] = None
         return fila
 
-    def revisor_ab(self) -> dict:
-        """Reviewer A/B over the drained rows; reads nothing beyond the drain."""
-        return self._extra("revisor_ab")
-
     def tope(self) -> int:
         """Next-interval factor, sliced from the photo payload (no crossing)."""
         return int(self._vista().get("tope", {}).get("factor", 1))
@@ -623,51 +619,10 @@ class Pulso:
     def _entradas_extra(self, memo) -> dict:
         """Drained inputs of the opt-in views, carried by the photo payload."""
         entradas = {}
-        if "revisor_ab" in self._extras:
-            entradas["revisor_in"] = self._entradas_revisor()
         if "salud" in self._extras:
             entradas["salud_in"] = _entradas_salud(
                 self.repo or "", self.gestion, self.ahora)
         return entradas
-
-    def _entradas_revisor(self) -> dict:
-        from core.records import launch_records
-        entradas = [{k: e.get(k) for k in ("id", "rol", "grupo", "buzon", "ticket")}
-                    for e in launch_records(self.gestion) if isinstance(e, dict)]
-        recibos = {pid: datos for pid, (datos, _) in
-                   estado_mod._recibos_de(self.gestion).items()}
-        anotados = {}
-        ruta_grupos = os.path.join(queue_dir(self.gestion), ".revisiones-grupos.txt")
-        try:
-            with open(ruta_grupos, encoding="utf-8") as archivo:
-                for linea in archivo:
-                    partes = linea.rstrip("\n").split("\t")
-                    if len(partes) == 5:
-                        anotados[partes[0]] = partes[1]
-        except OSError:
-            pass
-        por_buzon: dict[str, dict] = {}
-        for _, ev in self._tokens_eventos:
-            buzon = ev.get("buzon")
-            if not buzon:
-                continue
-            vals = _tokens_de_fila(ev.get("tokens")) or (0, 0, 0)
-            d = por_buzon.setdefault(buzon, {"decide": 0, "revisor": 0})
-            d["revisor" if str(buzon).startswith("revisor-") else "decide"] += sum(vals)
-        rojos = sorted({str(ev.get("ticket") or ev.get("pr"))
-                        for _, ev in self._gate_eventos
-                        if ev.get("etapa") == "mergear-total" and _es_rojo_real(ev)})
-        return {"entradas": _jsonable(entradas), "recibos": _jsonable(recibos),
-                "grupos": _jsonable(anotados), "tokens_buzon": _jsonable(por_buzon),
-                "rojos": _jsonable(rojos)}
-
-def _tokens_de_fila(tok) -> tuple | None:
-    if not isinstance(tok, dict):
-        return None
-    vals = [tok.get(c) for c in ("entrada", "cache", "salida")]
-    if not all(isinstance(v, int) and not isinstance(v, bool) for v in vals):
-        return None
-    return tuple(vals)
 
 def _puerto_de(root, nombre, puerto=None):
     """Injectable for tests; in production, the port the registry declares."""
@@ -727,15 +682,3 @@ def foto(gestion: str, ahora=None, abrir=None, estado: Pulso | None = None,
     """Single photo. With `estado` it reuses cursors (the view calls `Pulso`)."""
     pulso = estado or Pulso(gestion, ahora=ahora, abrir=abrir, repo=repo, git=git)
     return pulso.foto()
-
-
-def revisor_ab(gestion: str, estado: Pulso | None = None, **kwargs) -> dict:
-    """Reviewer A/B, without touching the `foto()` schema or writing.
-
-    With a drained `Pulso` it reuses its cursors; without one it drains a full
-    photo and returns only the four figures per group of the ticket.
-    """
-    pulso = estado or Pulso(gestion, **kwargs)
-    if estado is None:
-        pulso.foto()
-    return pulso.revisor_ab()

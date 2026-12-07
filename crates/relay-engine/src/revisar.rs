@@ -1,24 +1,13 @@
-//! RUST-61: the PM/PO review verdict and the one-shot reviewer verdict.
+//! RUST-61: the PM/PO review verdict.
 //!
 //! Pure decision half of `scripts/worktree/review.py` (`revisar` writes the
-//! verdict on the receipt; only `devuelve` brakes the merge) and of the
-//! fail-closed verdict read of `scripts/worktree/reviewer.py`. The Python
-//! bridges gather (receipts, launch records, verdict files) and the binary
-//! decides; recipes keep the exact Spanish wording.
+//! verdict on the receipt; only `devuelve` brakes the merge). The one-shot
+//! reviewer A/B was retired (owner, 2026-12-07).
 
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 /// Review verdicts (`_VEREDICTOS`).
 pub const VEREDICTOS: [&str; 2] = ["ok", "devuelve"];
-/// The reviewer's verdicts (`FIRMO`, `DEVUELVE`).
-pub const FIRMO: &str = "firmo";
-pub const DEVUELVO: &str = "devuelvo";
-/// Incomplete review (`MOTIVO_INCOMPLETO`).
-pub const MOTIVO_INCOMPLETO: &str = "revisión incompleta";
-/// The reviewer's A/B groups (`GRUPO_REVISOR`, `GRUPO_HOY`).
-pub const GRUPO_REVISOR: &str = "revisor";
-pub const GRUPO_HOY: &str = "hoy";
 
 /// Validates the `revisar` verdict and motive: unknown verdicts and a
 /// `devuelve` without motive are refused with the recipe.
@@ -148,104 +137,6 @@ pub fn frenos(recibos: &[Recibo]) -> Vec<String> {
         .collect()
 }
 
-/// A normalized reviewer verdict (`leer_veredicto`): missing, invalid, off
-/// head or off criteria all read as `devuelvo` (fail closed).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Veredicto {
-    /// `firmo` or `devuelvo`.
-    pub veredicto: String,
-    /// Why it was returned (`None` for a clean `firmo`).
-    pub motivo: Option<String>,
-    /// Why the read failed (`None` for a complete verdict).
-    pub detalle: Option<String>,
-}
-
-fn incompleto(detalle: &str) -> Veredicto {
-    Veredicto {
-        veredicto: DEVUELVO.to_string(),
-        motivo: Some(MOTIVO_INCOMPLETO.to_string()),
-        detalle: Some(detalle.to_string()),
-    }
-}
-
-/// Normalizes the verdict file content (`None` when the file is missing).
-#[must_use]
-pub fn leer_veredicto(contenido: Option<&str>, sha: &str, criterios: &[String]) -> Veredicto {
-    let Some(texto) = contenido else {
-        return incompleto("veredicto ausente");
-    };
-    let datos: Value = match serde_json::from_str(texto) {
-        Ok(v) => v,
-        Err(_) => return incompleto("JSON inválido"),
-    };
-    let datos = match datos.as_object() {
-        Some(m) => m,
-        None => return incompleto("JSON inválido"),
-    };
-    if datos.get("sha").and_then(Value::as_str) != Some(sha) {
-        return incompleto("sha distinto del head");
-    }
-    let escritos: Vec<&str> = datos
-        .get("criterios")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(|c| c.as_object())
-                .filter_map(|c| c.get("id"))
-                .filter_map(Value::as_str)
-                .collect()
-        })
-        .unwrap_or_default();
-    let falta: Vec<&String> = criterios
-        .iter()
-        .filter(|c| !escritos.contains(&c.as_str()))
-        .collect();
-    if !falta.is_empty() {
-        let nombres: Vec<&str> = falta.iter().map(|c| c.as_str()).collect();
-        return incompleto(&format!("criterio faltante: {}", nombres.join(", ")));
-    }
-    match datos.get("veredicto").and_then(Value::as_str) {
-        Some(FIRMO) => Veredicto {
-            veredicto: FIRMO.to_string(),
-            motivo: None,
-            detalle: None,
-        },
-        Some(DEVUELVO) => Veredicto {
-            veredicto: DEVUELVO.to_string(),
-            motivo: Some(
-                datos
-                    .get("motivo")
-                    .and_then(Value::as_str)
-                    .filter(|m| !m.is_empty())
-                    .unwrap_or("devuelto por el revisor")
-                    .to_string(),
-            ),
-            detalle: None,
-        },
-        _ => incompleto("veredicto inválido"),
-    }
-}
-
-/// The stable A/B group of a request (`_en_grupo`): the same request always
-/// falls on the same side of the cut.
-#[must_use]
-pub fn grupo(pedido: &str, activo: bool, fraccion: f64) -> &'static str {
-    if !activo || fraccion <= 0.0 {
-        return GRUPO_HOY;
-    }
-    if fraccion >= 1.0 {
-        return GRUPO_REVISOR;
-    }
-    let suma = Sha256::digest(pedido.as_bytes());
-    let mut ocho = [0u8; 8];
-    ocho.copy_from_slice(&suma[..8]);
-    if u64::from_be_bytes(ocho) as f64 / 18_446_744_073_709_551_616.0 < fraccion {
-        GRUPO_REVISOR
-    } else {
-        GRUPO_HOY
-    }
-}
-
 fn texto(valor: Option<&Value>) -> Option<String> {
     valor.and_then(Value::as_str).map(str::to_string)
 }
@@ -312,37 +203,4 @@ pub fn op_review_brakes(payload: &Value) -> Result<Value, String> {
         .map(|a| a.iter().map(recibo_de).collect())
         .unwrap_or_default();
     Ok(serde_json::json!({"frenos": frenos(&recibos)}))
-}
-
-/// `reviewer.verdict`: normalizes the gathered verdict file content. The
-/// caller adds `ruta`.
-pub fn op_verdict(payload: &Value) -> Result<Value, String> {
-    let contenido = texto(payload.get("contenido"));
-    let sha = texto(payload.get("sha")).unwrap_or_default();
-    let criterios: Vec<String> = payload
-        .get("criterios")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
-    let v = leer_veredicto(contenido.as_deref(), &sha, &criterios);
-    Ok(serde_json::json!({"veredicto": v.veredicto, "motivo": v.motivo, "detalle": v.detalle}))
-}
-
-/// `reviewer.group`: the stable A/B group over the gathered config.
-pub fn op_group(payload: &Value) -> Result<Value, String> {
-    let pedido = texto(payload.get("pedido")).unwrap_or_default();
-    let activo = payload
-        .get("activo")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let fraccion = payload
-        .get("fraccion")
-        .and_then(Value::as_f64)
-        .unwrap_or(0.0);
-    Ok(serde_json::json!({"grupo": grupo(&pedido, activo, fraccion)}))
 }

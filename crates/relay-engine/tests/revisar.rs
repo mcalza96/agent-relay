@@ -1,12 +1,10 @@
-//! RUST-61: `request.review` and `reviewer.*` (replaces the decision
-//! asserts of `test_motor_revisar.py`, `test_merge_sin_segunda_revision.py`
-//! and the verdict/group pins of `test_reviewer_una_vuelta.py`).
+//! RUST-61: `request.review` (replaces the decision asserts of
+//! `test_motor_revisar.py` and `test_merge_sin_segunda_revision.py`).
 
 #![allow(clippy::unwrap_used)]
 
 use relay_engine::revisar::{
-    autorizar, frenos, grupo, leer_veredicto, op_group, op_review, op_review_brakes, op_verdict,
-    validar, Recibo, Revision, GRUPO_HOY, GRUPO_REVISOR,
+    autorizar, frenos, op_review, op_review_brakes, validar, Recibo, Revision,
 };
 use serde_json::{json, Value};
 
@@ -136,76 +134,6 @@ fn op_review_brakes_nombra_pedido_y_motivo() {
     assert_eq!(
         salida.get("frenos").unwrap(),
         &json!(["el PM devolvió el pedido P-1: m"])
-    );
-}
-
-#[test]
-fn veredicto_fail_closed() {
-    // Replacement: scripts/tests/unit/worktree/test_reviewer_una_vuelta.py::
-    // VeredictoTest::test_ausente_invalido_y_sha_distinto_devuelven,
-    // test_criterio_faltante_cuenta_como_devuelvo.
-    let criterios = vec!["C1".to_string(), "C2".to_string()];
-    let v = leer_veredicto(None, SHA, &criterios);
-    assert_eq!(v.veredicto, "devuelvo");
-    assert_eq!(v.motivo.as_deref(), Some("revisión incompleta"));
-    assert_eq!(v.detalle.as_deref(), Some("veredicto ausente"));
-    let v = leer_veredicto(Some("{no es json"), SHA, &criterios);
-    assert_eq!(v.detalle.as_deref(), Some("JSON inválido"));
-    let v = leer_veredicto(Some(r#"{"sha": "x"}"#), SHA, &criterios);
-    assert_eq!(v.detalle.as_deref(), Some("sha distinto del head"));
-    let parcial =
-        format!(r#"{{"veredicto": "firmo", "sha": "{SHA}", "criterios": [{{"id": "C1"}}]}}"#);
-    let v = leer_veredicto(Some(&parcial), SHA, &criterios);
-    assert_eq!(v.veredicto, "devuelvo");
-    assert_eq!(v.detalle.as_deref(), Some("criterio faltante: C2"));
-    let malo = format!(r#"{{"veredicto": "quizas", "sha": "{SHA}", "criterios": []}}"#);
-    let v = leer_veredicto(Some(&malo), SHA, &[]);
-    assert_eq!(v.detalle.as_deref(), Some("veredicto inválido"));
-}
-
-#[test]
-fn firmo_completo_no_tiene_motivo() {
-    // Replacement: scripts/tests/unit/worktree/test_reviewer_una_vuelta.py::
-    // VeredictoTest::test_completo_y_firmo_con_aviso_al_que_decide (verdict half).
-    let completo = format!(
-        r#"{{"veredicto": "firmo", "sha": "{SHA}",
-            "criterios": [{{"id": "C1"}}, {{"id": "C2"}}]}}"#
-    );
-    let v = leer_veredicto(Some(&completo), SHA, &["C1".to_string(), "C2".to_string()]);
-    assert_eq!(v.veredicto, "firmo");
-    assert_eq!(v.motivo, None);
-    assert_eq!(v.detalle, None);
-    let salida = op_verdict(&json!({"contenido": null, "sha": SHA, "criterios": ["C1"]})).unwrap();
-    assert_eq!(
-        salida.get("veredicto").and_then(Value::as_str),
-        Some("devuelvo")
-    );
-}
-
-#[test]
-fn grupo_estable_y_bordes() {
-    // Replacement: scripts/tests/unit/worktree/test_reviewer_una_vuelta.py::
-    // GrupoTest (hash half; config reads stay caller-side).
-    for pedido in ["A", "B", "C", "PEDIDO-LARGO"] {
-        assert_eq!(grupo(pedido, true, 0.0), GRUPO_HOY);
-        assert_eq!(grupo(pedido, true, 1.0), GRUPO_REVISOR);
-        assert_eq!(grupo(pedido, false, 1.0), GRUPO_HOY);
-    }
-    let pedidos: Vec<String> = (0..60).map(|i| format!("PEDIDO-{i}")).collect();
-    let grupos: Vec<&str> = pedidos.iter().map(|p| grupo(p, true, 0.5)).collect();
-    assert_eq!(
-        grupos,
-        pedidos
-            .iter()
-            .map(|p| grupo(p, true, 0.5))
-            .collect::<Vec<_>>()
-    );
-    assert!(grupos.contains(&GRUPO_REVISOR));
-    assert!(grupos.contains(&GRUPO_HOY));
-    let salida = op_group(&json!({"pedido": "A", "activo": true, "fraccion": 1.0})).unwrap();
-    assert_eq!(
-        salida.get("grupo").and_then(Value::as_str),
-        Some(GRUPO_REVISOR)
     );
 }
 

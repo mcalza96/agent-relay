@@ -77,7 +77,13 @@ pub fn mensaje_fusion(dueno_alternativo: &str, number: u64, vista: &VistaPr) -> 
 
 /// One approval over `a` covers `b` when their fusion with `main` yields
 /// the same tree; on conflict or git failure, `false` (fail-closed).
-pub fn misma_fusion(git: &impl Git, repo: &Path, a: &str, b: &str, main: Option<&str>) -> bool {
+pub fn misma_fusion(
+    git: &(impl Git + ?Sized),
+    repo: &Path,
+    a: &str,
+    b: &str,
+    main: Option<&str>,
+) -> bool {
     if a == b {
         return true;
     }

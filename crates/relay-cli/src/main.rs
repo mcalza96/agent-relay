@@ -18,6 +18,10 @@ mod config;
 mod deploy;
 #[path = "cmd/dev_worktree.rs"]
 mod dev_worktree;
+#[path = "cmd/dev_worktree_aprobar.rs"]
+mod dev_worktree_aprobar;
+#[path = "cmd/dev_worktree_registrar.rs"]
+mod dev_worktree_registrar;
 mod enrutador;
 #[path = "cmd/gate.rs"]
 mod gate;
@@ -197,7 +201,7 @@ fn cli() -> Command {
     // stays in the `pulse.py` bridge).
     toplevel = toplevel.subcommand(
         Command::new("pulso")
-            .about("pulse derivation (native, RUST-81): foto|revisor-ab|salud|estado|tope|sesiones --payload-json")
+            .about("pulse derivation (native, RUST-81): foto|salud|estado|tope|sesiones --payload-json")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(

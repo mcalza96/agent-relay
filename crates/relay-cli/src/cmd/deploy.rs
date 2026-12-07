@@ -18,7 +18,7 @@ fn tope() -> Option<u64> {
     deploy::tope(Sistema.var(TOPE_VAR).as_deref())
 }
 
-fn cupo(project: &str) -> Value {
+pub(crate) fn cupo(project: &str) -> Value {
     let ahora = epoch_of(Sistema.ahora().as_str()).unwrap_or(0);
     deploy::cupo(&GhCli, project, ahora, tope())
 }

@@ -11,11 +11,14 @@
 //! regexes (`_es_epic_rust`, `_clase_bug`) become one typed value.
 #![forbid(unsafe_code)]
 
+pub mod capacidades;
 pub mod deuda;
 pub mod diff;
 pub mod files;
+pub mod layout_py;
 pub mod locks;
 pub mod presign;
+pub(crate) mod pylit;
 pub mod red;
 pub mod scan;
 pub mod scopes;

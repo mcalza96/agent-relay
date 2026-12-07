@@ -1,0 +1,177 @@
+//! Native `aprobar`: identity from the mailbox, one row per signature, the
+//! single-project rule, `--sin-preview` and the `--candados-ok` stamp.
+//! Replaces test_aprobaciones, test_firma_roles_unidos and the aprobar
+//! cases of test_firma_con_candados_ok and test_aprobar_con_preview.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use relay_core::testkit::github::FalsoGitHub;
+use relay_engine::aprobar::{aprobar, Aprobacion};
+use relay_engine::firmante::{Firmante, Sistema};
+use relay_git::arbol::GitCli;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+struct Nadie;
+
+impl Sistema for Nadie {
+    fn var(&self, _: &str) -> Option<String> {
+        None
+    }
+    fn yo(&self) -> i64 {
+        1
+    }
+    fn tabla(&self) -> Option<HashMap<String, (i64, String)>> {
+        None
+    }
+    fn inicio(&self, _: i64) -> Option<String> {
+        None
+    }
+}
+
+struct Caso {
+    _d: tempfile::TempDir,
+    root: PathBuf,
+    gestion: PathBuf,
+}
+
+fn caso() -> Caso {
+    let d = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(d.path()).unwrap();
+    let project = base.join("app");
+    let gestion = base.join("gestion");
+    let root = gestion.join("inbox");
+    std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
+    std::fs::create_dir_all(root.join(".agent-relay")).unwrap();
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    std::fs::create_dir(project.join(".git")).unwrap();
+    std::fs::write(
+        project.join(".agent-relay/proyecto.toml"),
+        format!(
+            "gestion = \"{}\"\nmerge_autoriza = [\"po\", \"tecnica\"]\n",
+            gestion.display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join(".agent-relay/proyecto.toml"),
+        "[roles.po]\nbuzon = \"claude\"\n[roles.tecnica]\nbuzon = \"claude\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join(".lanzar/log"),
+        format!("{}\n", json!({"id": "T-1", "project": project})),
+    )
+    .unwrap();
+    Caso {
+        _d: d,
+        root,
+        gestion,
+    }
+}
+
+fn firmar(
+    c: &Caso,
+    buzon: &str,
+    candados: Option<&str>,
+    sin_preview: bool,
+) -> Result<Value, String> {
+    let s = Nadie;
+    let f = Firmante {
+        root: &c.root,
+        adapters: &[],
+        propio: "opencode",
+        sistema: &s,
+    };
+    let forja = FalsoGitHub::default();
+    aprobar(&Aprobacion {
+        root: &c.root,
+        pr: 7,
+        sha: SHA,
+        nota: Some("ok"),
+        candados_ok: candados,
+        sin_preview,
+        buzon,
+        firmante: &f,
+        git: &GitCli,
+        forja: &forja,
+        relay: Path::new("/no/existe/bin/relay"),
+    })
+}
+
+fn filas(c: &Caso) -> Vec<Value> {
+    std::fs::read_to_string(c.gestion.join(".sesiones/aprobaciones.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+#[test]
+fn a_mailbox_without_a_role_cannot_sign() {
+    let c = caso();
+    let e = firmar(&c, "PM-x", None, false).unwrap_err();
+    assert_eq!(
+        e,
+        "sin identidad válida en AGENT_RELAY_BUZON (claude o claude)"
+    );
+    assert!(filas(&c).is_empty());
+}
+
+#[test]
+fn one_signature_of_the_joined_mailbox_writes_one_row() {
+    let c = caso();
+    let fila = firmar(&c, "claude", None, false).unwrap();
+    assert_eq!(fila["pr"], json!(7));
+    assert_eq!(fila["sha"], json!(SHA));
+    assert_eq!(fila["nota"], json!("ok"));
+    assert!(fila["por"].is_string(), "{fila}");
+    assert!(fila["fecha"].as_str().unwrap().ends_with("+00:00"));
+    assert_eq!(filas(&c).len(), 1);
+}
+
+#[test]
+fn the_mailbox_must_point_at_one_project() {
+    let c = caso();
+    let log = std::fs::read_to_string(c.root.join(".lanzar/log")).unwrap();
+    let otro = json!({"id": "T-2", "project": "/otra/app"});
+    std::fs::write(c.root.join(".lanzar/log"), format!("{log}{otro}\n")).unwrap();
+    assert_eq!(
+        firmar(&c, "claude", None, false).unwrap_err(),
+        "aprobar: el buzón no apunta a un único proyecto (2)"
+    );
+}
+
+#[test]
+fn sin_preview_needs_requests_of_the_pr_and_never_overwrites_a_real_preview() {
+    let c = caso();
+    assert_eq!(
+        firmar(&c, "claude", None, true).unwrap_err(),
+        "PR #7: no hay pedidos para registrar --sin-preview"
+    );
+    let rec = json!({"id": "T-1", "pr": 7, "pr_head": HEAD, "status": "delivered",
+                     "preview": "http://localhost:3000"});
+    std::fs::write(c.root.join(".lanzar/T-1.delivery"), rec.to_string()).unwrap();
+    assert_eq!(
+        firmar(&c, "claude", None, true).unwrap_err(),
+        "el pedido T-1 ya tiene preview real; no se pisa con --sin-preview"
+    );
+    assert!(filas(&c).is_empty());
+}
+
+#[test]
+fn candados_ok_stamps_the_motive_and_the_signed_head() {
+    let c = caso();
+    let rec = json!({"id": "T-1", "pr": 7, "pr_head": HEAD, "status": "delivered"});
+    std::fs::write(c.root.join(".lanzar/T-1.delivery"), rec.to_string()).unwrap();
+    firmar(&c, "claude", Some("assert movido a test_x"), false).unwrap();
+    let r: Value = serde_json::from_str(
+        &std::fs::read_to_string(c.root.join(".lanzar/T-1.delivery")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(r["candados_ok"], json!("assert movido a test_x"));
+    assert_eq!(r["candados_ok_head"], json!(SHA));
+}

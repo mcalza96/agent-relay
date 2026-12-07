@@ -65,6 +65,13 @@
             "null"
           ]
         },
+        "checks_registro": {
+          "description": "Tree checks `registrar-pr` runs over the head (frontera, freno): a red\none does not register. Env: `GATE_BASE`, `GATE_HEAD`, `RELAY_INBOX`,\n`RELAY_CANDADOS_OK`, `RELAY_ESTADO_OK`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "compartidos": {
           "items": {
             "type": "string"
@@ -206,16 +213,6 @@
             "null"
           ]
         },
-        "revisor": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/RevisorCfg"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "rojo": {
           "type": [
             "string",
@@ -337,24 +334,6 @@
         "dueno",
         "ticket",
         "ruta"
-      ],
-      "type": "object"
-    },
-    "RevisorCfg": {
-      "additionalProperties": false,
-      "description": "`[revisor]`: activo y fracción 0–1.",
-      "properties": {
-        "activo": {
-          "type": "boolean"
-        },
-        "fraccion": {
-          "format": "double",
-          "type": "number"
-        }
-      },
-      "required": [
-        "activo",
-        "fraccion"
       ],
       "type": "object"
     },

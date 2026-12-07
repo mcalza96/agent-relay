@@ -9,7 +9,6 @@ import sys
 from gate import runner as _gate
 from worktree import evidence as _evidencia
 from core import receipt_contract as _contrato
-from worktree import reviewer as _revisor  # M-2286: el hook de entrega dispara al revisor
 from worktree import early_rules as _tempranas
 from worktree import lines as _lineas
 from worktree.pr_boundary import _conciliar_frontera
@@ -209,7 +208,6 @@ def completar(root: str, request_id: str, sha: str) -> dict:
     import messaging.mailbox as inbox
     entry = pedido_vivo(root, request_id)
     sha = _commit(entry["project"], sha)
-    _revisor.al_entregar(root, entry, sha)
     with inbox.launch_lock(root):
         if git(entry["directory"], "rev-parse", "HEAD") != sha or sha == entry["base"]:
             raise ValueError("el HEAD cambió durante el gate; repite la entrega")

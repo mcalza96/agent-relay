@@ -125,7 +125,8 @@ pub fn tokenizar(fuente: &str) -> Fuente {
                 i += 1;
                 continue;
             }
-            if c == '#' && honda == 0 {
+            // A comment inside brackets is still a comment (Python `tokenize`).
+            if c == '#' {
                 if actual_texto.trim().is_empty() && !continua {
                     // La línea entera es comentario: no abre línea lógica.
                 }

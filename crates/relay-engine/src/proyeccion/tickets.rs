@@ -253,7 +253,7 @@ pub(crate) fn siguiente_parte<D: Diffs>(
 }
 
 /// `## Partes` items: `(nombre, dependencias)`.
-fn partes_de(gestion: &Path, ticket: &str) -> Vec<(String, Vec<String>)> {
+pub(crate) fn partes_de(gestion: &Path, ticket: &str) -> Vec<(String, Vec<String>)> {
     let patron = gestion.join("epic-*");
     let mut rutas: Vec<PathBuf> = Vec::new();
     for epica in glob_simple(&patron).unwrap_or_default() {

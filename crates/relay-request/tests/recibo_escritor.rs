@@ -1,0 +1,149 @@
+//! RUST-66 A2: the receipt writer front (port of `store.proyectar_recibo`).
+
+use relay_request::recibo_escritor::{actualizar, aplicar, Cambio};
+use serde_json::{json, Value};
+use std::path::Path;
+
+fn cambio(a: Option<&str>, datos: Value) -> Cambio {
+    Cambio {
+        a: a.map(str::to_string),
+        datos: datos.as_object().cloned().unwrap_or_default(),
+        ..Cambio::default()
+    }
+}
+
+#[test]
+fn a_missing_receipt_needs_a_target_state() {
+    let err = aplicar("p", Value::Null, &cambio(None, json!({"retenido": "m"})));
+    assert_eq!(err, Err("falta una entrega con commit".to_string()));
+}
+
+#[test]
+fn a_final_receipt_is_never_updated() {
+    for estado in ["closed", "descartado"] {
+        let err = aplicar(
+            "p",
+            json!({"status": estado}),
+            &cambio(None, json!({"x": 1})),
+        );
+        assert_eq!(
+            err,
+            Err(format!(
+                "el recibo está en «{estado}»: solo se actualizan recibos abiertos"
+            ))
+        );
+    }
+}
+
+#[test]
+fn the_state_never_travels_in_the_data() {
+    let err = aplicar(
+        "p",
+        json!({"status": "delivered"}),
+        &cambio(None, json!({"status": "x"})),
+    );
+    assert!(err.is_err_and(|e| e.contains("the state goes in `a`")));
+}
+
+#[test]
+fn a_stale_photo_is_refused_with_the_callers_message() {
+    let mut c = cambio(None, json!({"x": 1}));
+    c.esperado = Some(json!({"status": "en_gate"}));
+    c.mensaje_cambio = Some("cambió".to_string());
+    assert_eq!(
+        aplicar("p", json!({"status": "delivered"}), &c),
+        Err("cambió".to_string())
+    );
+}
+
+#[test]
+fn moving_back_to_open_only_from_the_allowed_sources() {
+    let ok = aplicar(
+        "p",
+        json!({"status": "en_gate"}),
+        &cambio(Some("lanzado"), json!({})),
+    );
+    assert_eq!(ok.map(|m| m["status"].clone()), Ok(json!("lanzado")));
+    let err = aplicar(
+        "p",
+        json!({"status": "delivered"}),
+        &cambio(Some("sin_entrega"), json!({})),
+    );
+    assert_eq!(
+        err,
+        Err("transición delivered → sin_entrega no permitida".to_string())
+    );
+    let err = aplicar("p", Value::Null, &cambio(Some("lanzado"), json!({})));
+    assert_eq!(
+        err,
+        Err("transición lanzado → lanzado no permitida".to_string())
+    );
+}
+
+#[test]
+fn closing_needs_a_verified_retirement_or_no_merge() {
+    let err = aplicar(
+        "p",
+        json!({"status": "delivered"}),
+        &cambio(Some("closed"), json!({})),
+    );
+    assert!(err.is_err_and(|e| e.contains("sin retiro verificado")));
+    let ok = aplicar(
+        "p",
+        json!({"status": "delivered"}),
+        &cambio(Some("closed"), json!({"sin_merge": true})),
+    );
+    assert!(ok.is_ok());
+    let ok = aplicar(
+        "p",
+        json!({"status": "delivered", "verified": true}),
+        &cambio(Some("closed"), json!({})),
+    );
+    assert!(ok.is_ok());
+}
+
+#[test]
+fn back_to_the_gate_from_no_delivery_needs_the_worktree_head() {
+    let err = aplicar(
+        "p",
+        json!({"status": "sin_entrega", "directory": "/no/existe"}),
+        &cambio(Some("en_gate"), json!({})),
+    );
+    assert!(err.is_err_and(|e| e.contains("exige el commit del worktree")));
+}
+
+#[test]
+fn removed_keys_go_before_the_merge_and_the_id_is_kept() {
+    let mut c = cambio(None, json!({"b": 2}));
+    c.quitar = vec!["a".to_string()];
+    let m = aplicar("p", json!({"status": "delivered", "a": 1}), &c);
+    assert_eq!(
+        m.map(Value::Object),
+        Ok(json!({"status": "delivered", "b": 2, "id": "p"}))
+    );
+}
+
+fn leer(root: &Path) -> Value {
+    std::fs::read_to_string(root.join(".lanzar/P-1.delivery"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(Value::Null)
+}
+
+#[test]
+fn update_writes_the_receipt_through_the_projection() {
+    let Ok(dir) = tempfile::tempdir() else {
+        panic!("tempdir");
+    };
+    let root = dir.path();
+    let _ = std::fs::create_dir_all(root.join(".lanzar"));
+    let recibo = json!({"id": "P-1", "status": "delivered", "commit": "a".repeat(40)});
+    let _ = std::fs::write(root.join(".lanzar/P-1.delivery"), recibo.to_string());
+    let r = actualizar(root, "P-1", &cambio(None, json!({"retenido": "m"})), "test");
+    assert!(r.is_ok(), "{r:?}");
+    let v = leer(root);
+    assert_eq!(
+        (v["retenido"].clone(), v["status"].clone()),
+        (json!("m"), json!("delivered"))
+    );
+}

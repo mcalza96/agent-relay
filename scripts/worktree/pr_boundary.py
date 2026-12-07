@@ -266,3 +266,18 @@ def _exigir_frontera(project: str, base: str, head: str, motivo: str | None = No
         raise ValueError(f"frontera: la deuda crece sin OK del dueño ({'; '.join(crecimientos[:5])}). "
                          'Repite con --candados-ok "OK del dueño M-NNN: <motivo>" '
                          "(el motivo y la firma quedan en el recibo)")
+
+
+def main(argv: list[str]) -> int:
+    """Check `frontera` de registrar-pr: `<base> <head> [motivo]` sobre el árbol del head."""
+    try:
+        _exigir_frontera(".", argv[0], argv[1], argv[2] if len(argv) > 2 else None)
+    except ValueError as exc:
+        print(exc)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(main(sys.argv[1:]))

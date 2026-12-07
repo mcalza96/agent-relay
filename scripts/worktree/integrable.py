@@ -2,16 +2,14 @@
 por razones que no son de git.
 
 Una condición nueva se agrega en `exigir` y en ningún otro lugar: `integrate` la
-llama una sola vez, después de comprobar el estado del recibo. `retener` y
-`soltar` son los únicos escritores del campo `retenido`, y pasan por
-`proyectar_recibo` (bridge projection, receipt always `delivered`).
+llama una sola vez, después de comprobar el estado del recibo. `relay dev_worktree
+retener|soltar` (Rust, RUST-66 A2) son los únicos escritores del campo `retenido`.
 """
 from __future__ import annotations
 
 from pathlib import Path
 
 from gate import runner as _gate
-from messaging.store import proyectar_recibo
 
 
 def exigir(root: str, entry: dict, data: dict) -> None:
@@ -31,13 +29,3 @@ def exigir(root: str, entry: dict, data: dict) -> None:
                 raise
             # git no pudo juzgar el diff (commit inexistente o sin origin/main):
             # eso lo resuelve el cierre, no es un rechazo por asserts borrados.
-
-
-def retener(root: str, id: str, motivo: str) -> dict:
-    """Deja el motivo en el recibo sin cambiar su estado."""
-    return proyectar_recibo(root, id, None, retenido=motivo)
-
-
-def soltar(root: str, id: str) -> dict:
-    """Quita el motivo; el motor de Rust lo retoma en su próxima pasada."""
-    return proyectar_recibo(root, id, None, _quitar=("retenido",))
