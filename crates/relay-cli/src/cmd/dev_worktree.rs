@@ -1,14 +1,18 @@
 //! `relay dev_worktree linea podar-remotas|sincronizar` (RUST-66 paso 2, A2):
-//! the first `dev_worktree` actions served natively. Same argv as
+//! and `retener|soltar`: the first `dev_worktree` actions served natively. Same argv as
 //! `scripts/cli/dev_worktree.py`: `linea <op> <root> [--linea N] [--completo]`.
 //! Every other action still routes to Python with argv intact.
 
+use relay_request::recibo_escritor::{self, Cambio};
 use relay_request::{lineas_remotas, lineas_sync};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::path::Path;
 
 /// Native ops of `dev_worktree linea`.
 const NATIVAS: &[&str] = &["podar-remotas", "sincronizar"];
+
+/// Native top-level actions (they take `<root> --pedido ID`).
+const ACCIONES: &[&str] = &["retener", "soltar"];
 
 /// Keys the Python CLI keeps in its short summary (`resumir`).
 const CLAVES: &[&str] = &[
@@ -26,20 +30,71 @@ const CLAVES: &[&str] = &[
     "project",
     "directory",
     "cwd",
+    "gate_pedido",
+    "merge_auto",
     "motivo",
     "aviso",
     "avisos",
+    "despliegue",
+    "preview",
+    "preview_current",
     "accion",
     "url",
+    "estado_portada",
+    "log",
+    "reporte",
+    "firma",
+    "por",
+    "harness",
+    "sesion",
+    "fecha",
     "nota",
+    "sin_rojo",
+    "candados_ok",
+    "retoque",
+    "manual",
+    "verified",
+    "detenido",
+    "puerto",
     "borradas",
     "conservadas",
 ];
 
+/// Dropped in this order while the summary exceeds 2 KB.
+const PRESCINDIBLES: &[&str] = &[
+    "preview",
+    "despliegue",
+    "nota",
+    "firma",
+    "aviso",
+    "avisos",
+    "motivo",
+    "reporte",
+    "log",
+    "estado_portada",
+    "url",
+    "accion",
+    "preview_current",
+    "candados_ok",
+    "sin_rojo",
+    "fecha",
+    "harness",
+    "sesion",
+    "por",
+    "cwd",
+    "directory",
+    "project",
+    "branch",
+    "main",
+];
+
 /// True when `relay dev_worktree <args>` is served here.
 pub fn is_native(args: &[String]) -> bool {
-    args.first().map(String::as_str) == Some("linea")
-        && args.get(1).is_some_and(|op| NATIVAS.contains(&op.as_str()))
+    match args.first().map(String::as_str) {
+        Some("linea") => args.get(1).is_some_and(|op| NATIVAS.contains(&op.as_str())),
+        Some(a) => ACCIONES.contains(&a),
+        None => false,
+    }
 }
 
 fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
@@ -48,63 +103,145 @@ fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
         .map(|w| w[1].as_str())
 }
 
-/// The short summary of the Python CLI: known keys only, `estado`/`head`
-/// aliases and strings capped at 400 chars, unless `--completo`.
-fn resumir(valor: Value, completo: bool) -> Value {
-    let Value::Object(m) = valor else {
-        return valor;
+fn solo(v: &Value, claves: &[&str]) -> Value {
+    Value::Object(
+        claves
+            .iter()
+            .filter_map(|k| {
+                v.get(*k)
+                    .filter(|x| !x.is_null())
+                    .map(|x| (k.to_string(), x.clone()))
+            })
+            .collect(),
+    )
+}
+
+/// The short summary of the Python CLI: known keys only, nested previews
+/// trimmed, receipt path, `estado`/`head` aliases, strings capped at 400
+/// chars and the whole capped at 2 KB.
+fn resumir(valor: Value, root: &Path) -> Value {
+    let m = match valor {
+        Value::Array(xs) => {
+            return Value::Array(xs.into_iter().map(|x| resumir(x, root)).collect())
+        }
+        Value::Object(m) => m,
+        otro => return otro,
     };
-    if completo {
-        return Value::Object(m);
-    }
-    let mut corto: serde_json::Map<String, Value> = m
-        .into_iter()
-        .filter(|(k, v)| CLAVES.contains(&k.as_str()) && !v.is_null())
-        .map(|(k, v)| match v {
-            Value::String(s) if s.chars().count() > 400 => (
-                k,
-                Value::String(format!("{}...", s.chars().take(397).collect::<String>())),
-            ),
-            v => (k, v),
+    let mut corto: Map<String, Value> = CLAVES
+        .iter()
+        .filter_map(|k| {
+            m.get(*k)
+                .filter(|v| !v.is_null())
+                .map(|v| (k.to_string(), v.clone()))
         })
         .collect();
+    if let Some(d) = corto.get("despliegue").filter(|d| d.is_object()) {
+        let estado = d
+            .get("estado")
+            .cloned()
+            .unwrap_or_else(|| "desconocido".into());
+        corto.insert("despliegue".into(), estado);
+    }
+    for (k, sub) in [
+        ("preview", &["pid", "puerto", "port", "sha", "cwd"][..]),
+        ("merge_auto", &["estado", "aviso"][..]),
+    ] {
+        if let Some(v) = corto.get(k).filter(|v| v.is_object()) {
+            let recorte = solo(v, sub);
+            corto.insert(k.into(), recorte);
+        }
+    }
+    if let Some(id) = corto
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        let ruta = root.join(".lanzar").join(format!("{id}.delivery"));
+        corto.insert("recibo".into(), Value::String(ruta.display().to_string()));
+    }
     for (alias, de) in [("estado", "status"), ("head", "pr_head")] {
         if !corto.contains_key(alias) {
             if let Some(v) = corto.get(de).cloned() {
-                corto.insert(alias.to_string(), v);
+                corto.insert(alias.into(), v);
             }
+        }
+    }
+    for v in corto.values_mut() {
+        if let Value::String(s) = v {
+            if s.chars().count() > 400 {
+                *s = format!("{}...", s.chars().take(397).collect::<String>());
+            }
+        }
+    }
+    while Value::Object(corto.clone()).to_string().len() > 2048 {
+        match PRESCINDIBLES.iter().find(|k| corto.contains_key(**k)) {
+            Some(k) => {
+                corto.remove(*k);
+            }
+            None => break,
         }
     }
     Value::Object(corto)
 }
 
-pub fn run(args: &[String]) -> i32 {
-    let op = args.get(1).map_or("", String::as_str);
-    let posicionales: Vec<&String> = args[2..]
-        .iter()
+fn posicionales(args: &[String], desde: usize) -> Vec<&String> {
+    args.iter()
         .enumerate()
+        .skip(desde)
         .filter(|(i, a)| {
-            !a.starts_with("--") && (*i == 0 || !matches!(args[2 + i - 1].as_str(), "--linea"))
+            !a.starts_with("--")
+                && !matches!(args[i - 1].as_str(), "--linea" | "--pedido" | "--motivo")
         })
         .map(|(_, a)| a)
-        .collect();
-    let Some(root) = posicionales.first() else {
-        eprintln!("uso: relay dev_worktree linea {op} <root> [--linea N] [--completo]");
+        .collect()
+}
+
+pub fn run(args: &[String]) -> i32 {
+    let accion = args.first().map_or("", String::as_str);
+    let (op, desde) = if accion == "linea" {
+        (args.get(1).map_or("", String::as_str), 2)
+    } else {
+        (accion, 1)
+    };
+    let Some(root) = posicionales(args, desde).into_iter().next() else {
+        eprintln!("uso: relay dev_worktree {accion} <root> ...");
         return 2;
     };
     let root = Path::new(root.as_str());
     let linea = flag(args, "--linea");
+    let pedido = flag(args, "--pedido");
     let resultado = match op {
         "podar-remotas" => lineas_remotas::podar_remotas(root, linea),
-        _ => match linea {
+        "sincronizar" => match linea {
             Some(nombre) => lineas_sync::sincronizar_linea(root, nombre, false),
             None => Err("linea sincronizar requiere --linea".to_string()),
+        },
+        _ => match (pedido, op, flag(args, "--motivo")) {
+            (None, _, _) => Err(format!("{op} requiere --pedido")),
+            (Some(_), "retener", None) => Err("retener requiere --motivo".to_string()),
+            (Some(id), "retener", Some(motivo)) => {
+                let mut cambio = Cambio::default();
+                cambio
+                    .datos
+                    .insert("retenido".into(), Value::String(motivo.into()));
+                recibo_escritor::actualizar(root, id, &cambio, "relay-cli")
+            }
+            (Some(id), _, _) => {
+                let cambio = Cambio {
+                    quitar: vec!["retenido".into()],
+                    ..Cambio::default()
+                };
+                recibo_escritor::actualizar(root, id, &cambio, "relay-cli")
+            }
         },
     };
     match resultado {
         Ok(valor) => {
-            let completo = args.iter().any(|a| a == "--completo");
-            println!("{}", resumir(valor, completo));
+            if args.iter().any(|a| a == "--completo") {
+                println!("{valor}");
+            } else {
+                println!("{}", resumir(valor, root));
+            }
             0
         }
         Err(e) => {
@@ -121,6 +258,7 @@ pub fn run(args: &[String]) -> i32 {
 mod tests {
     use super::{is_native, resumir};
     use serde_json::json;
+    use std::path::Path;
 
     fn v(xs: &[&str]) -> Vec<String> {
         xs.iter().map(|x| (*x).to_string()).collect()
@@ -139,19 +277,38 @@ mod tests {
         assert!(!is_native(&v(&["linea", "abrir", "/g/inbox"])));
         assert!(!is_native(&v(&["linea", "descartar", "/g/inbox"])));
         assert!(!is_native(&v(&["registrar-pr", "/g/inbox"])));
+        assert!(is_native(&v(&[
+            "retener", "/g/inbox", "--pedido", "p", "--motivo", "m"
+        ])));
+        assert!(is_native(&v(&["soltar", "/g/inbox", "--pedido", "p"])));
     }
 
     #[test]
     fn the_summary_keeps_known_keys_and_adds_aliases() {
         let largo = "x".repeat(500);
         let corto = resumir(
-            json!({"status": "ok", "pr_head": "abc", "ruido": 1, "nota": largo, "pr": null}),
-            false,
+            json!({"id": "p1", "status": "ok", "pr_head": "abc", "ruido": 1, "nota": largo,
+                   "pr": null, "preview": {"pid": 3, "otro": 1}, "despliegue": {"estado": "vivo"}}),
+            Path::new("/g/inbox"),
         );
         assert_eq!(corto["estado"], "ok");
         assert_eq!(corto["head"], "abc");
+        assert_eq!(corto["recibo"], "/g/inbox/.lanzar/p1.delivery");
+        assert_eq!(corto["preview"], json!({"pid": 3}));
+        assert_eq!(corto["despliegue"], "vivo");
         assert!(corto.get("ruido").is_none() && corto.get("pr").is_none());
         assert_eq!(corto["nota"].as_str().map(|s| s.chars().count()), Some(400));
-        assert_eq!(resumir(json!({"ruido": 1}), true), json!({"ruido": 1}));
+    }
+
+    #[test]
+    fn the_summary_drops_optional_keys_past_two_kilobytes() {
+        let texto = "y".repeat(390);
+        let corto = resumir(
+            json!({"id": "p", "nota": texto, "firma": texto, "aviso": texto, "motivo": texto,
+                   "reporte": texto, "log": texto, "url": texto}),
+            Path::new("/r"),
+        );
+        assert!(corto.to_string().len() <= 2048);
+        assert!(corto.get("nota").is_none() && corto.get("url").is_some());
     }
 }

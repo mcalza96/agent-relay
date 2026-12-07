@@ -61,3 +61,74 @@ fn sync_requires_a_line() {
     assert_eq!(code, 2);
     assert!(err.contains("linea sincronizar requiere --linea"), "{err}");
 }
+
+fn recibo(root: &std::path::Path, estado: &str) {
+    let _ = std::fs::create_dir_all(root.join(".lanzar"));
+    let r = serde_json::json!({"id": "P-1", "status": estado, "commit": "a".repeat(40)});
+    let _ = std::fs::write(root.join(".lanzar/P-1.delivery"), r.to_string());
+}
+
+fn leer(root: &std::path::Path) -> serde_json::Value {
+    std::fs::read_to_string(root.join(".lanzar/P-1.delivery"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+/// Replaces `test_motor_retener.test_cli_retener_y_soltar` and
+/// `test_soltar_no_despierta_ningun_consumidor`: the field is written and
+/// removed, the state stays `delivered`, and nothing else is run.
+#[test]
+fn hold_and_release_write_only_the_reason() {
+    let Ok(dir) = tempfile::tempdir() else {
+        panic!("tempdir");
+    };
+    let root = dir.path();
+    let r = root.to_string_lossy().to_string();
+    recibo(root, "delivered");
+    let (code, out, err) = relay(&[
+        "dev_worktree",
+        "retener",
+        &r,
+        "--pedido",
+        "P-1",
+        "--motivo",
+        "esperando al dueño",
+    ]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("\"estado\":\"delivered\""), "{out}");
+    let v = leer(root);
+    assert_eq!(v["retenido"], "esperando al dueño");
+    assert_eq!(v["status"], "delivered");
+    let (code, _, err) = relay(&["dev_worktree", "soltar", &r, "--pedido", "P-1"]);
+    assert_eq!(code, 0, "{err}");
+    let v = leer(root);
+    assert!(v.get("retenido").is_none(), "{v}");
+    assert_eq!(v["status"], "delivered");
+}
+
+/// Replaces `test_motor_retener.test_retener_pasa_por_proyectar`.
+#[test]
+fn hold_refuses_a_missing_or_final_receipt() {
+    let Ok(dir) = tempfile::tempdir() else {
+        panic!("tempdir");
+    };
+    let root = dir.path();
+    let r = root.to_string_lossy().to_string();
+    let args = [
+        "dev_worktree",
+        "retener",
+        &r,
+        "--pedido",
+        "P-1",
+        "--motivo",
+        "m",
+    ];
+    let (code, _, err) = relay(&args);
+    assert_eq!(code, 2);
+    assert!(err.contains("falta una entrega con commit"), "{err}");
+    recibo(root, "closed");
+    let (code, _, err) = relay(&args);
+    assert_eq!(code, 2);
+    assert!(err.contains("el recibo está en «closed»"), "{err}");
+}
