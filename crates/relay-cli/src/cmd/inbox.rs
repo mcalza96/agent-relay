@@ -110,11 +110,39 @@ fn send(args: &Args) -> i32 {
     };
     match Mailbox::new(Path::new(root), to).and_then(|b| b.send(&request)) {
         Ok(result) => {
+            if relay_avisos::ruteo::despierta(text, sender) {
+                despertar(root, to);
+            }
             println!("{}", result.id);
             0
         }
         Err(e) => fail(&e.to_string()),
     }
+}
+
+/// DESPERTAR-POR-EVENTO: the native send wakes the addressee like
+/// `messaging.store.send` did (`relay despertar <root> <to>`, detached).
+/// The Python path still owns the waiting and the per-mailbox lock; under
+/// the suite (`SCRUM_TEST_REPO`) nothing is launched.
+fn despertar(root: &str, to: &str) {
+    if std::env::var("SCRUM_TEST_REPO").is_ok_and(|v| !v.trim().is_empty()) {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(["despertar", root, to])
+        .current_dir(root)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let _ = cmd.spawn();
 }
 
 /// `leer` (alias `read`): unread rows, or all of them with `--todos`.

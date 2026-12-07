@@ -210,3 +210,96 @@ mod pruebas {
         assert!(!despierta_por_modo(Some("resultado")));
     }
 }
+
+/// Senders of the system (`messaging.store.SISTEMA`): their wake rule is the class mode.
+pub const SISTEMA: [&str; 14] = [
+    "check",
+    "wake",
+    "barrido",
+    "lanzador",
+    "registrar-pr",
+    "vigilante",
+    "vigia",
+    "gate-cola",
+    "mergear",
+    "aprobar",
+    "dev_worktree",
+    "pr-watch",
+    "motor",
+    "main-rojo",
+];
+const DESPIERTAN: [&str; 8] = [
+    "encargo",
+    "decisión-dueño",
+    "al-dueño",
+    "bloqueo",
+    "listo",
+    "técnica",
+    "aceptación",
+    "oportunidades",
+];
+const INFORMATIVAS: [&str; 3] = ["aviso", "respuesta", "reporte"];
+const AVISO_IMPERATIVOS: [&str; 7] = [
+    "haz", "avanza", "pide", "corrige", "lanza", "revisa", "cierra",
+];
+
+/// `[aviso]` whose first four words carry an imperative (`_aviso_imperativo`).
+fn aviso_imperativo(texto: &str) -> bool {
+    let t = texto.trim_start();
+    let Some(resto) = t
+        .get(..7)
+        .filter(|p| p.eq_ignore_ascii_case("[aviso]"))
+        .map(|_| &t[7..])
+    else {
+        return false;
+    };
+    resto.split_whitespace().take(4).any(|p| {
+        let limpio: String = p
+            .to_lowercase()
+            .chars()
+            .filter(|c| c.is_ascii_lowercase() || "áéíóúñ".contains(*c))
+            .collect();
+        AVISO_IMPERATIVOS.contains(&limpio.as_str())
+    })
+}
+
+/// `messaging.store.despierta`: does a message to a mailbox wake it?
+/// System senders follow the class mode; people and the PO, the label.
+#[must_use]
+pub fn despierta(texto: &str, sender: &str) -> bool {
+    if SISTEMA.contains(&sender) {
+        return despierta_por_modo(clase_de(texto).as_deref());
+    }
+    let etiqueta = texto
+        .strip_prefix('[')
+        .and_then(|r| r.split_once(']'))
+        .filter(|(et, resto)| {
+            !et.is_empty() && (resto.is_empty() || resto.starts_with(char::is_whitespace))
+        })
+        .map(|(et, _)| et.to_lowercase())
+        .unwrap_or_default();
+    DESPIERTAN.contains(&etiqueta.as_str())
+        || !INFORMATIVAS.contains(&etiqueta.as_str())
+        || aviso_imperativo(texto)
+}
+
+#[cfg(test)]
+mod tests_despierta {
+    use super::despierta;
+
+    #[test]
+    fn people_wake_by_label_and_informative_ones_only_with_an_imperative() {
+        assert!(despierta("[encargo] haz X", "claude"));
+        assert!(despierta("[bloqueo] rojo", "dev-T"));
+        assert!(despierta("sin etiqueta", "claude"));
+        assert!(!despierta("[respuesta] ok", "claude"));
+        assert!(!despierta("[aviso] main verde", "claude"));
+        assert!(despierta("[aviso] Revisa la PR 12", "claude"));
+        assert!(!despierta("[aviso] todo listo; ya está la PR", "claude"));
+    }
+
+    #[test]
+    fn system_senders_follow_the_class_mode_and_fail_closed() {
+        assert!(!despierta("[encargo] sin clase", "gate-cola"));
+    }
+}

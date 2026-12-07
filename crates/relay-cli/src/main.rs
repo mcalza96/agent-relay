@@ -33,6 +33,8 @@ mod lanzables;
 mod log;
 #[path = "cmd/mandate.rs"]
 mod mandate;
+#[path = "cmd/metricas.rs"]
+mod metricas;
 #[path = "cmd/motor.rs"]
 mod motor;
 #[path = "cmd/motor_install.rs"]
@@ -204,6 +206,22 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
+    // RUST-82: `metricas` is native (read-only report of a management).
+    toplevel = toplevel.subcommand(
+        Command::new("metricas")
+            .about(
+                "honest metrics of a management (native, RUST-82): <gestion> [--dias N] [--json]",
+            )
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
     // `lanzar` stays routed to Python until RUST-53A owns the tick loop.
     toplevel = toplevel.subcommand(
         Command::new("lanzables")
@@ -237,7 +255,9 @@ fn cli() -> Command {
     for name in enrutador::COMANDOS
         .iter()
         .chain(enrutador::PROPIOS)
-        .filter(|&&name| name != "inbox" && name != "motor" && name != "panel")
+        .filter(|&&name| {
+            name != "inbox" && name != "motor" && name != "panel" && name != "metricas"
+        })
     {
         toplevel = toplevel.subcommand(
             Command::new(*name)
@@ -391,6 +411,11 @@ fn main() {
             if args.first().is_some_and(|a| a == "render") {
                 std::process::exit(panel::run(&args[1..]));
             }
+        }
+        // RUST-82: `metricas` is native end to end.
+        "metricas" => {
+            let args = remaining(&matches, subcommand);
+            std::process::exit(metricas::run(&args));
         }
         // RUST-81: `pulso foto|...` is native over a drained payload.
         "pulso" => {
