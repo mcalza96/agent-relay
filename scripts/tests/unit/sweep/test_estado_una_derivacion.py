@@ -7,10 +7,6 @@ cambio lo llamaban `sincronizar` (30), el tick → `lanzables` (30) y `check`
 (`_filas_status` 30 + `lanzables` 30): 120. Segundo assert: la lista de
 `lanzables()` leída dentro del fondo es idéntica a la de fuera.
 
-El ámbito `con_fondo` lo pone `barrido.en_celda`, que envuelve la pasada
-(RUST-53B: `machine_sweep.py` se retiró al motor y la envolvente volvió al
-núcleo, dentro del candado de +30 líneas de `test_foco_coherente`).
-
 Los git y el commit son dobles: ningún test lanza un proceso real. `check` se
 representa por sus dos lecturas sobre la gestión (`_filas_status` y
 `lanzables`), que son las que sostienen el contador; no se corre su CLI.
