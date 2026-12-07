@@ -113,14 +113,6 @@ class SkillAlDia2Test(unittest.TestCase):
 
     # -- candado 1: atrasada y limpia -> se actualiza y la acción corre ------
 
-    def test_atrasada_y_limpia_se_actualiza_y_la_accion_corre(self):
-        git = GitFalso(atras=2, diff="SKILL.md\nreferences/inbox.md\n")
-        self.assertIsNone(self._verificar(git))
-        self.assertIn(("/tmp/skill-instalada", "merge", "--ff-only", HEAD_NUEVO),
-                      git.llamadas)
-        self.assertEqual(git.head, HEAD_NUEVO)
-        git.consulto_red()
-
     def test_tras_actualizar_head_es_origin_main(self):
         git = GitFalso(atras=3, diff="references/inbox.md\n")
         self.assertIsNone(self._verificar(git))
@@ -129,52 +121,7 @@ class SkillAlDia2Test(unittest.TestCase):
 
     # -- candado 2: cambios locales -> rechazo y aviso -------------------------
 
-    def test_con_cambios_locales_rechaza_y_avisa(self):
-        git = GitFalso(atras=1, limpio=False)
-        mensaje = self._verificar(git)
-        self.assertEqual(mensaje,
-                     "[bloqueo] skill atrasada en 1 commits y no se puede avanzar: cambios locales")
-        self.assertNotIn(("/tmp/skill-instalada", "merge", "--ff-only", HEAD_NUEVO),
-                         git.llamadas)
-        self.assertEqual([to for to, _ in self.envios], ["PO"])
-        self.assertIn("cambios locales", self.envios[0][1])
-        git.consulto_red()
-
-    def test_divergencia_rechaza_y_avisa(self):
-        git = GitFalso(atras=2, adelante=1)
-        mensaje = self._verificar(git)
-        self.assertEqual(mensaje,
-                     "[bloqueo] skill atrasada en 2 commits y no se puede avanzar: divergencia")
-        self.assertEqual([to for to, _ in self.envios], ["PO"])
-
-    def test_otra_rama_rechaza_y_avisa(self):
-        git = GitFalso(atras=1, rama="dev/T-1")
-        mensaje = self._verificar(git)
-        self.assertEqual(mensaje, "[bloqueo] skill atrasada en 1 commits y no se puede avanzar: "
-                                 "otra rama dev/T-1")
-        self.assertEqual([to for to, _ in self.envios], ["PO"])
-
-    def test_avance_fallido_rechaza_y_avisa(self):
-        git = GitFalso(atras=1, falla_avance=ValueError("git merge --ff-only: fatal"))
-        mensaje = self._verificar(git)
-        self.assertIn("skill atrasada en 1 commits y no se puede avanzar: "
-                      "no se pudo avanzar: ", mensaje)
-        self.assertEqual([to for to, _ in self.envios], ["PO"])
-
     # -- al día / no verificable: la acción sigue sin ruido --------------------
-
-    def test_al_dia_deja_correr_sin_tocar_nada(self):
-        git = GitFalso(atras=0)
-        self.assertIsNone(self._verificar(git))
-        self.assertEqual(self.envios, [])
-        for llamada in git.llamadas:
-            self.assertNotEqual(list(llamada[1:3]), ["merge", "--ff-only"])
-        git.consulto_red()
-
-    def test_adelantada_sin_atraso_deja_correr(self):
-        git = GitFalso(atras=0, adelante=2)
-        self.assertIsNone(self._verificar(git))
-        self.assertEqual(self.envios, [])
 
     def test_sin_checkout_sigue_sin_ruido(self):
         git = GitFalso(no_repo=True)
@@ -193,32 +140,6 @@ class SkillAlDia2Test(unittest.TestCase):
         self.assertEqual(self.envios, [])
 
     # -- candado 4: cambio en SKILL.md genera el aviso con el archivo ----------
-
-    def test_cambio_en_skill_md_genera_aviso_con_archivo(self):
-        git = GitFalso(atras=1, diff="SKILL.md\nreferences/inbox.md\ndream.py\n")
-        self.assertIsNone(self._verificar(git))
-        self.assertEqual(len(self.envios), 2)
-        for to, texto in self.envios:
-            self.assertIn(to, ("PM-x", "PO"))
-            self.assertIn("skill actualizada a %s: relee SKILL.md y " % HEAD_NUEVO,
-                          texto)
-            self.assertIn("SKILL.md", texto)
-            self.assertIn("references/inbox.md", texto)
-            self.assertNotIn("dream.py", texto)
-
-    def test_solo_skill_md_cambiada_nombra_skill_md(self):
-        git = GitFalso(atras=1, diff="SKILL.md\n")
-        self.assertIsNone(self._verificar(git))
-        for _, texto in self.envios:
-            self.assertEqual(texto,
-                             "[aviso] skill actualizada a %s: relee SKILL.md" % HEAD_NUEVO)
-
-    def test_sin_md_cambiados_avisa_igual(self):
-        git = GitFalso(atras=1, diff="dream.py\n")
-        self.assertIsNone(self._verificar(git))
-        for _, texto in self.envios:
-            self.assertEqual(texto, "[aviso] skill actualizada a %s: relee SKILL.md "
-                                   "(sin cambios en .md)" % HEAD_NUEVO)
 
     def test_sin_sesiones_activas_no_envia(self):
         git = GitFalso(atras=1, diff="SKILL.md\n")

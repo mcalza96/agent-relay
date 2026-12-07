@@ -1,8 +1,10 @@
-"""Primitivas de instalación en capa 0 (ESTRUCTURA-CORTE-CAPAS-ENTRADAS).
+"""Layer-0 install primitives, thin bridge over the relay binary (RUST-56).
 
-La lógica compartida (ruta de la skill, modo del proyecto, vigencia de entradas)
-vive aquí; `dist/install.py` la reexporta y además inscribe sus dos operaciones
-que generan/escriben archivos. Así worktree/gate/sweep no importan `dist/`.
+The shared logic (skill path, project mode, entry freshness) lives here;
+`dist/install.py` re-exports it and registers its two generating operations.
+Decisions moved to the binary (`skill.*` ops over `core/rust_puente.py`):
+what stays in Python is the runtime it owns (paths, `sys.modules`, env,
+file reads) plus gathering the inputs and applying the effects.
 """
 from __future__ import annotations
 
@@ -12,6 +14,7 @@ import sys
 from pathlib import Path
 
 from core import paths as _paths
+from core import rust_puente as _puente
 from core.layout import ENTRADAS, MODULES as _MODULES
 from core.config import modo_relay
 
@@ -27,26 +30,50 @@ _VALORES_BOOLEANOS = {"1", "true", "sí", "si", "yes", "on"}
 
 
 def skill_dir() -> Path:
-    """Carpeta de la skill instalada (la que cargan los stubs en runtime)."""
+    """Folder of the installed skill (the one stubs load at runtime)."""
     return _paths.skill_dir()
 
 
 def modo(project) -> str:
-    """Cómo corre este proyecto ("binario" o "codigo", DIST-MODO)."""
+    """How this project runs ("binario" or "codigo", DIST-MODO)."""
     return modo_relay(str(project))
 
 
+def _responder(op: str, carga: dict) -> dict:
+    """One binary call: serialize, call, deserialize (no logic)."""
+    carga = dict(carga)
+    carga["op"] = op
+    return _puente.llamar("motor", carga)
+
+
 def entrada_vigente(relative: str, texto: str | None, content: str) -> bool:
-    """Único punto donde una entrada se compara con su contenido canónico."""
-    if texto is None:
-        return False
-    if relative in _ENTRADAS_DEL_PROYECTO:
-        return any(linea.strip() == PUNTERO.strip() for linea in texto.splitlines())
-    return texto.strip() == content.strip()
+    """Single point where an entry is compared against its canonical content."""
+    respuesta = _responder("skill.vigentes", {
+        "puntero": PUNTERO,
+        "items": [{
+            "texto": texto,
+            "contenido": content,
+            "es_proyecto": relative in _ENTRADAS_DEL_PROYECTO,
+        }],
+    })
+    return bool(respuesta["vigentes"][0])
+
+
+def entradas_vigentes(items) -> list:
+    """Whole batch in one bridge call: [(relative, texto, content)] -> [bool]."""
+    respuesta = _responder("skill.vigentes", {
+        "puntero": PUNTERO,
+        "items": [{
+            "texto": texto,
+            "contenido": content,
+            "es_proyecto": relative in _ENTRADAS_DEL_PROYECTO,
+        } for relative, texto, content in items],
+    })
+    return [bool(v) for v in respuesta["vigentes"]]
 
 
 def cambio_ajeno(viejo: str, nuevo: str) -> bool:
-    """¿El diff viejo..nuevo de la skill evita todo módulo cargado? Fail-closed."""
+    """Does the viejo..nuevo skill diff avoid every loaded module? Fail-closed."""
     raiz = skill_dir().resolve()
     cargados = set()
     for modulo in list(sys.modules.values()):
@@ -56,11 +83,16 @@ def cambio_ajeno(viejo: str, nuevo: str) -> bool:
             pass
     r = subprocess.run(["git", "-C", str(raiz), "diff", "--name-only", viejo, nuevo],
                        capture_output=True, text=True)
-    return r.returncode == 0 and not cargados & set(r.stdout.split())
+    respuesta = _responder("skill.cambio_ajeno", {
+        "cargados": sorted(cargados),
+        "diff": r.stdout if r.returncode == 0 else "",
+        "ok": r.returncode == 0,
+    })
+    return bool(respuesta["ajeno"])
 
 
 def _separar_rutas(crudo: str) -> list:
-    """Parte el valor en rutas sin romper la letra de unidad (E4, D-8)."""
+    """Split the value into paths without breaking the drive letter (E4, D-8)."""
     partes, actual = [], ""
     for i, c in enumerate(crudo):
         if c in ",;\n":
@@ -81,7 +113,7 @@ def _separar_rutas(crudo: str) -> list:
 
 
 def modo_auto_hospedado(project) -> bool:
-    """Solo autoriza el modo la configuración local del lanzador."""
+    """Only the launcher local configuration authorizes the mode."""
     try:
         esperado = str(Path(project).resolve())
     except OSError:
@@ -101,47 +133,47 @@ def modo_auto_hospedado(project) -> bool:
 
 
 def ruta_fuente(name: str) -> str:
-    """Ruta relativa al repo de la fuente real de una entrada (`inbox` → scripts/messaging/mailbox.py).
+    """Repo-relative path of the real source of an entry.
 
-    ESTRUCTURA-ENTRADA-UNICA: sin puentes en la raíz de scripts/, la fuente vive en
-    su paquete según `core.layout`.
+    ESTRUCTURA-ENTRADA-UNICA: without bridges at the scripts/ root, the source
+    lives in its package per `core.layout`.
     """
     destino = _MODULES.get(name)
     return f"scripts/{destino[0]}/{destino[1]}.py" if destino else f"scripts/{name}.py"
 
 
 def contenido_fuente(name: str) -> str | None:
-    """Fuente versionada de la skill instalada para la entrada `name`, o None."""
+    """Versioned source of the installed skill for entry `name`, or None."""
     try:
         return (skill_dir() / ruta_fuente(name)).read_text(encoding="utf-8")
     except OSError:
         return None
 
 
-# Las tres operaciones que generan/escriben quedan en `dist.install` y se
-# inscriben aquí: el de arriba se registra, el de abajo solo conoce la firma.
+# The three generating/writing operations live in `dist.install` and register
+# here: the upper one registers, the lower one only knows the signature.
 _OPERACIONES = {}
 
 
 def registrar_operaciones(instalar, entradas, entradas_plugins):
-    """Inscribe las operaciones de escritura de `dist.install`."""
+    """Register the `dist.install` writing operations."""
     _OPERACIONES.update(instalar=instalar, entries=entradas,
                         entradas_plugins=entradas_plugins)
 
 
 def instalar(project, **kwargs):
     if "instalar" not in _OPERACIONES:
-        raise LookupError("instalación no registrada (falta importar install)")
+        raise LookupError("install op not registered (import install first)")
     return _OPERACIONES["instalar"](project, **kwargs)
 
 
 def entries(modo="codigo", adapters_dir=None):
     if "entries" not in _OPERACIONES:
-        raise LookupError("entradas no registradas (falta importar install)")
+        raise LookupError("entries op not registered (import install first)")
     return _OPERACIONES["entries"](modo, adapters_dir)
 
 
 def entradas_plugins():
     if "entradas_plugins" not in _OPERACIONES:
-        raise LookupError("plugins no registrados (falta importar install)")
+        raise LookupError("plugins op not registered (import install first)")
     return _OPERACIONES["entradas_plugins"]()

@@ -9,6 +9,7 @@
 pub mod adoptar;
 pub mod autoexec;
 pub mod avanzar;
+pub mod caza;
 pub mod cola_lanzar;
 pub mod contexto;
 pub mod cupo;

@@ -536,11 +536,54 @@ pub fn line(args: &[String]) -> i32 {
         "line.destino" => responder_json(serde_json::json!({
             "linea": relay_request::lineas::destino(std::path::Path::new(texto("root")), texto("nombre"))
         })),
+        "line.borrar_rama_remota" => responder_resultado(
+            relay_request::lineas_remotas::borrar_rama_remota(texto("project"), texto("rama"))
+                .map(|motivo| serde_json::json!({ "motivo": motivo })),
+        ),
+        "line.podar_remotas" => responder_resultado(relay_request::lineas_remotas::podar_remotas(
+            std::path::Path::new(texto("root")),
+            payload.get("linea").and_then(|v| v.as_str()),
+        )),
+        "line.descartar" => responder_resultado(relay_request::lineas_descarte::descartar_linea(
+            std::path::Path::new(texto("root")),
+            texto("nombre"),
+            texto("motivo"),
+            texto("fecha"),
+        )),
+        "line.en_linea" => responder_resultado(
+            relay_request::lineas_sync::en_linea(
+                payload.get("ln").unwrap_or(&serde_json::Value::Null),
+            )
+            .map(|head| serde_json::json!({ "head": head })),
+        ),
+        "line.sincronizar" => responder_resultado(relay_request::lineas_sync::sincronizar_linea(
+            std::path::Path::new(texto("root")),
+            texto("nombre"),
+            payload
+                .get("abortar")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+        )),
+        "line.retirar" => responder_resultado(relay_request::lineas_retiro::retirar_linea(
+            std::path::Path::new(texto("root")),
+            payload.get("ln").unwrap_or(&serde_json::Value::Null),
+            payload.get("estado").unwrap_or(&serde_json::Value::Null),
+            payload
+                .get("forzado")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+            payload.get("head").and_then(|v| v.as_str()),
+        )),
         otro => {
             eprintln!("relay request line: op desconocida {otro:?}");
             1
         }
     }
+}
+
+/// A line op's result: the value, or `{"error": ...}` the bridge raises as `ValueError`.
+fn responder_resultado(resultado: Result<serde_json::Value, String>) -> i32 {
+    responder_json(resultado.unwrap_or_else(|e| serde_json::json!({ "error": e })))
 }
 
 fn responder_json(valor: serde_json::Value) -> i32 {

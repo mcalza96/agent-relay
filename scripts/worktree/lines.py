@@ -2,9 +2,7 @@
 """Ramas de integración del PM (abrir, integrar, sincronizar, cerrar)."""
 from __future__ import annotations
 
-from core import main as refmain
 from pathlib import Path
-from worktree import branch_guard
 import json
 import os
 import re
@@ -13,31 +11,24 @@ from urllib.parse import quote
 from core import receipt_contract as _contrato
 from worktree import integrable as integrable; from worktree import state as nucleo
 from core.records import TOPE_LINEA, line_requests  # CORTE-CAPAS-BOARD: capa 0
-from worktree.state import CAMPOS_MARKER, FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _line_path, _main_fresco, _traer_main, git, line, metadata, receipt, recibos as leer_recibos, unlock_tolerante
+from worktree.state import CAMPOS_MARKER, FINAL, MARKER, _ancestor, _binding, _commit, _entry, _gitdir, _idle, _estado, _line_path, _main_fresco, git, line, receipt, recibos as leer_recibos
 from messaging.store import escribir_estado, proyectar_recibo
 
 # TOPE_LINEA y `line_requests` se reexportan desde core.records (CORTE-CAPAS-BOARD).
 
 
+def _linea_rust(op: str, **datos) -> dict:
+    """`relay request line` (RUST-66 3): un `error` del Rust sale como ValueError."""
+    from core import rust_puente
+    respuesta = rust_puente.llamar("request line", {"op": op, **datos})
+    if "error" in respuesta:
+        raise ValueError(respuesta["error"])
+    return respuesta
+
+
 def _borrar_rama_remota(project: str, rama: str) -> str | None:
-    """Borra origin/<rama> solo cuando su tip está contenido en origin/main."""
-    ref = f"refs/remotes/origin/{rama}"
-    if subprocess.run(["git", "-C", project, "rev-parse", "--verify", ref], capture_output=True).returncode:
-        return None
-    remota_sha = git(project, "rev-parse", ref)
-    try:
-        integrada = _ancestor(project, remota_sha, git(project, "rev-parse", refmain.REF))
-    except ValueError:
-        integrada = False
-    if not integrada:
-        return "rama remota con commits fuera de origin/main: no se borra"
-    try:
-        git(project, "push", "origin", "--delete", rama)
-    except ValueError as exc:
-        if "does not exist" not in str(exc) and "not found" not in str(exc).lower():
-            raise
-    subprocess.run(["git", "-C", project, "fetch", "origin", "--prune", "--quiet"], capture_output=True)
-    return None
+    """Borra origin/<rama> solo si su tip está en origin/main. RUST-66 3: relay-request::lineas_remotas."""
+    return _linea_rust("line.borrar_rama_remota", project=project, rama=rama)["motivo"]
 
 
 def _pr_de_linea(root: str, name: str) -> int | None:
@@ -98,18 +89,8 @@ def _corrige_devuelto(entry: dict) -> bool:
 
 
 def _on_line(ln: dict) -> str:
-    """Valida rama + directorio del worktree de la línea y devuelve su HEAD."""
-    directory = ln["directory"]
-    meta = metadata(directory)
-    if meta is None or meta.get("branch") != ln["branch"]:
-        raise ValueError("metadata de la línea no coincide")
-    if git(directory, "symbolic-ref", "HEAD") != f"refs/heads/{ln['branch']}":
-        raise ValueError(f"el worktree de la línea no está en {ln['branch']}")
-    if subprocess.run(["git", "-C", directory, "rev-parse", "-q", "--verify", "MERGE_HEAD"],
-                      capture_output=True).returncode == 0:
-        raise ValueError(f"merge en curso en {directory}: resuelve, haz git add y git commit, y repite")
-    _clean(directory)
-    return git(directory, "rev-parse", "HEAD")
+    """Valida rama + directorio del worktree de la línea y devuelve su HEAD. RUST-66 3: lineas_sync."""
+    return _linea_rust("line.en_linea", ln=ln)["head"]
 
 
 def pm_line(root: str, pm: str, project: str) -> str:
@@ -351,75 +332,16 @@ def revertir_integra(root: str, entry: dict, motivo: str) -> str | None:
 
 
 def sync_line(root: str, name: str, *, abort_on_conflict: bool = False) -> dict:
-    """Trae origin/main a la línea con merge, sin reescribir SHA integrados."""
-    import messaging.mailbox as inbox
-    proyecto = line(root, name)["project"]
-    # GATE-FUERA-CANDADO: la red (fetch) corre fuera del candado; dentro se
-    # relee la línea por si cambió entre el fetch y el candado.
-    git(proyecto, "fetch", "origin", refmain.NOMBRE)
-    with inbox.launch_lock(root):
-        ln = line(root, name)
-        _on_line(ln)  # merge ajeno en curso ⇒ propaga, sin abortar nada
-        main = git(ln["project"], "rev-parse", refmain.REF)
-        directory = ln["directory"]
-        head = git(directory, "rev-parse", "HEAD")
-        if not _ancestor(ln["project"], main, head):
-            done = subprocess.run(["git", "-C", directory, "merge", "--no-ff", "-m",
-                                   f"Sincroniza {ln['branch']} con main {main[:12]}", main],
-                                  capture_output=True, text=True)
-            if done.returncode:
-                if not abort_on_conflict:
-                    raise ValueError(f"conflicto al sincronizar {ln['branch']} con main: resuélvelo en {directory}, "
-                                     "haz git add y git commit, y repite linea sincronizar")
-                # Conflicto iniciado por esta sincronización: abortar DENTRO del candado.
-                archivos = git(directory, "diff", "--name-only", "--diff-filter=U").splitlines()
-                git(directory, "merge", "--abort")
-                if git(directory, "rev-parse", "HEAD") != head:
-                    raise ValueError(f"conflicto al sincronizar {ln['branch']}; merge abortado pero la línea cambió de SHA")
-                detalle = ", ".join(archivos) if archivos else "sin archivos listados"
-                raise ValueError(f"conflicto al sincronizar {ln['branch']} con origin/main; merge abortado, "
-                                 f"línea intacta ({head[:12]}): {detalle}")
-        return {"linea": name, "head": git(directory, "rev-parse", "HEAD"), refmain.NOMBRE: main}
+    """Merge de origin/main en la línea bajo launch_lock. RUST-66 3: relay-request::lineas_sync."""
+    return _linea_rust("line.sincronizar", root=str(root), nombre=name, abortar=abort_on_conflict)
 
 
 def _retirar_linea(root: str, ln: dict, estado: dict, *, forzado: bool,
                    head: str | None = None) -> dict:
-    """Retiro físico común: worktree, rama local y remota; tip en `sha_final`.
-
-    Idempotente; con `head` detecta avances concurrentes. Asume `launch_lock`.
-    """
-    import messaging.mailbox as inbox
-    project, directory, branch = ln["project"], ln["directory"], ln["branch"]
-    if Path(directory).exists():
-        unlock_tolerante(project, directory)
-        git(project, "worktree", "remove", directory, *(["--force"] if forzado else []))
-    ref = f"refs/heads/{branch}"
-    presente = subprocess.run(["git", "-C", project, "rev-parse", "--verify", ref],
-                              capture_output=True, text=True)
-    sha_final = presente.stdout.strip() if presente.returncode == 0 else None
-    if sha_final is not None:
-        if head is not None and sha_final != head:
-            raise ValueError("la rama avanzó durante el retiro")
-        branch_guard.delete_branch_if_free(project, ref, sha_final, excluir=directory, git=git)
-    elif head is not None:
-        sha_final = head
-    remoto = subprocess.run(
-        ["git", "-C", project, "rev-parse", "--verify", f"refs/remotes/origin/{branch}"],
-        capture_output=True, text=True)
-    sha_remoto = remoto.stdout.strip() if remoto.returncode == 0 else None
-    motivo = _borrar_rama_remota(project, branch)
-    ln.update(estado)
-    if sha_final is not None:
-        ln["sha_final"] = sha_final
-    if sha_remoto is not None and sha_remoto != sha_final:
-        ln["sha_remoto"] = sha_remoto
-    else:
-        ln.pop("sha_remoto", None)
-    if motivo:
-        ln["rama-remota"] = motivo
-    else:
-        ln.pop("rama-remota", None)
-    escribir_estado(str(_line_path(root, ln["linea"])), ln)
+    """Retiro físico de la línea; asume `launch_lock`. RUST-66 3: relay-request::lineas_retiro."""
+    nuevo = _linea_rust("line.retirar", root=str(root), ln=ln, estado=estado, forzado=forzado, head=head)
+    ln.clear()
+    ln.update(nuevo)
     return ln
 
 
@@ -529,74 +451,30 @@ def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchron
 
 
 def prune_closed_remote_branches(root: str, linea: str | None = None) -> dict:
-    """Borra ramas remotas integradas; `_borrar_rama_remota` decide por git."""
-    borradas, conservadas = [], []
-    for path in sorted((Path(root) / ".lineas").glob(f"{linea or '*'}.json")):
-        try:
-            ln = json.loads(path.read_text())
-        except (OSError, ValueError):
-            continue
-        motivo = _borrar_rama_remota(ln["project"], ln["branch"])
-        if motivo:
-            ln["rama-remota"] = motivo
-            conservadas.append(ln["linea"])
-        else:
-            ln.pop("rama-remota", None)
-            borradas.append(ln["linea"])
-        escribir_estado(str(path), ln)
-    return {"borradas": borradas, "conservadas": conservadas}
+    """Borra ramas remotas integradas de las líneas. RUST-66 3: relay-request::lineas_remotas."""
+    return _linea_rust("line.podar_remotas", root=str(root), linea=linea)
 
 
 def discard_line(root: str, name: str, reason: str) -> dict:
-    """Retira la línea sin merge: borra rama, cierra PR y libera su nombre.
+    """Retira la línea sin merge: cierra su PR, borra worktree y ramas, libera su nombre.
 
-    Un solo retiro (LINEA-CIERRE-LIMPIO 1 y 5): salta lo que ya se retiró. Borra,
-    no archiva: el tip queda en `sha_final` (y en `sha_remoto` si difería).
+    Un solo retiro (LINEA-CIERRE-LIMPIO 1 y 5); el tip queda en `sha_final`. RUST-66 3:
+    relay-request::lineas_descarte. Aquí quedan la identidad del worktree antes y la
+    devolución de recibos después: proyectar_recibo toma el mismo candado.
     """
-    import messaging.mailbox as inbox
-    import worktree.pr_watch as pr_watch
     from datetime import datetime
-    if not reason or not reason.strip():
-        raise ValueError("linea descartar exige --motivo no vacío")
     path = _line_path(root, name)
-    if not path.is_file():
-        raise ValueError(f"la línea {name} no existe")
-    ln = json.loads(path.read_text())
-    pending = line_requests(root, name)
-    integrated = [d for d in pending if d.get("linea_integrada")]
-    if Path(ln["directory"]).exists():
-        _on_line(ln)  # identidad (rama + directorio) y limpieza; la base no se compara
-    pr = _pr_de_linea(root, name)
-    project, branch = ln["project"], ln["branch"]
-    presente = subprocess.run(["git", "-C", project, "rev-parse", "--verify", f"refs/heads/{branch}"],
-                              capture_output=True, text=True)
-    head = presente.stdout.strip() if presente.returncode == 0 else None
-    if pr is not None:
-        origin_url = git(project, "config", "--get", "remote.origin.url")
-        name_with_owner = pr_watch.origin_name(origin_url)
-        details = json.loads(pr_watch.gh(project, "api", f"repos/{name_with_owner}/pulls/{pr}"))
-        if details.get("state") == "open" and details.get("merged") is not True:
-            pr_watch.gh(project, "pr", "close", str(pr))
-    with inbox.launch_lock(root):
-        current = json.loads(path.read_text())  # relectura bajo candado
-        if head is not None:
-            actual = subprocess.run(["git", "-C", project, "rev-parse", "--verify", f"refs/heads/{branch}"],
-                                    capture_output=True, text=True)
-            if actual.returncode != 0 or actual.stdout.strip() != head:
-                raise ValueError("la línea cambió durante el descarte; no se retiró localmente")
-        # Los recibos devueltos se escriben después: proyectar_recibo toma el mismo
-        # candado, así que llamarlo aquí lo anidaría.
-        devueltos = [d["id"] for d in integrated]
-        resultado = _retirar_linea(
-            root, ln, {"motivo": reason.strip(),
-                       "fecha": datetime.now().astimezone().isoformat(timespec="seconds"),
-                       "devueltos": devueltos},
-            forzado=True, head=head)
-    for pid in devueltos:
+    if (reason or "").strip() and path.is_file():
+        ln = json.loads(path.read_text())
+        if Path(ln["directory"]).exists():
+            _on_line(ln)  # identidad (rama + directorio) y limpieza; la base no se compara
+    hecho = _linea_rust("line.descartar", root=str(root), nombre=name, motivo=reason or "",
+                        fecha=datetime.now().astimezone().isoformat(timespec="seconds"))
+    for pid in hecho["devueltos"]:
         data = json.loads(receipt(root, pid).read_text())
         if data.get("status") == "delivered":
             proyectar_recibo(root, pid, _quitar=("linea_integrada", "pr", "pr_head", "preview"))
-    return resultado
+    return hecho["linea"]
 
 
 def retirar_si_huerfana(root: str, entry: dict, resultado: dict) -> dict:
