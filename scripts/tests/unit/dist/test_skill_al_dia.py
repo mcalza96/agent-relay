@@ -175,128 +175,34 @@ class SkillAlDiaTest(unittest.TestCase):
         self.assertTrue(all("[bloqueo]" in text for _, _, text in avisos))
 
 
-class AvisoSoloMDTest(unittest.TestCase):
-    """SKILL-AVISO-SOLO-MD: sin .md no hay aviso; con .md solo a roles con sesión.
+class BuzonesRolesTest(unittest.TestCase):
+    """Notice targets stay role-scoped: only managed roles with a session.
 
-    Todo con dobles: `git` responde shas y el diff, `enviar` guarda los avisos,
-    `inbox.mailboxes` y `pm_sessions.registry` se parchean con datos fijos. Sin
-    procesos, sin red y sin archivos de estado nuevos (un aviso por sha lo
-    garantiza SKILL-SIGUE-MAIN).
+    `_buzones` keeps living in the Python bridge (mailbox reads, no binary),
+    so its role filter keeps a direct unit lock here. `managed` is pinned
+    instead of reading the ambient role config, so the lock holds under any
+    cwd (the repo config declares different role mailboxes than the bare
+    defaults). The bridge double never runs (no `llamar` on this path).
     """
-
-    VIEJO = "a" * 40
-    NUEVO = "f" * 40
-
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.raiz = self.temp.name
-        self.envios = []
-
-    def tearDown(self):
-        self.temp.cleanup()
-
-    def _enviar(self, raiz, to, texto):
-        self.envios.append((to, texto))
-        return "M-1"
-
-    def doble_git(self, diff):
-        """Doble de git con un avance limpio y el diff dado (sin red)."""
-        llamadas = []
-        estado = {"head": self.VIEJO}
-
-        def git(skill, *args):
-            a = list(args)
-            llamadas.append(tuple(a))
-            if a == ["rev-parse", "--git-dir"]:
-                return ".git"
-            if a == ["rev-parse", skill_al_dia.REMOTO]:
-                return self.NUEVO
-            if a == ["rev-parse", "HEAD"]:
-                return estado["head"]
-            if a == ["rev-parse", "--abbrev-ref", "HEAD"]:
-                return "main"
-            if a == ["status", "--porcelain"]:
-                return ""
-            if a[:2] == ["rev-list", "--count"]:
-                return "1" if a[2] == self.VIEJO + ".." + self.NUEVO else "0"
-            if a[:2] == ["merge", "--ff-only"]:
-                estado["head"] = self.NUEVO
-                return "ok"
-            if a[:2] == ["diff", "--name-only"]:
-                return diff
-            raise AssertionError("git inesperado: %r" % (a,))
-
-        git.llamadas = llamadas
-        return git
-
-    @staticmethod
-    def _sin_red(git):
-        for llamada in git.llamadas:
-            for prohibido in ("fetch", "pull", "clone", "ls-remote"):
-                assert prohibido not in llamada, llamada
-
-    # -- candado 1: sin .md cambiados, cero avisos ----------------------------
-
-    def test_avance_sin_md_cambiados_no_envia_nada(self):
-        git = self.doble_git("dream.py\nreference.txt\n")
-        self.assertIsNone(skill_al_dia.verificar(
-            git=git, skill="/skill-instalada", enviar=self._enviar,
-            buzones=lambda raiz: ["PO", "PM-x", "dev-QTEST-6", "check", "barrido"],
-            raiz_buzon=self.raiz, en_binario=False))
-        self.assertEqual(self.envios, [])
-        self._sin_red(git)
-
-    def test_texto_actualizada_no_tiene_rama_sin_cambios(self):
-        sha = self.NUEVO
-        self.assertEqual(skill_al_dia.texto_actualizada(sha, []), "")
-        self.assertEqual(skill_al_dia.texto_actualizada(sha, ["SKILL.md"]),
-                         "[aviso] skill actualizada a %s: relee SKILL.md" % sha)
-        self.assertEqual(
-            skill_al_dia.texto_actualizada(sha, ["SKILL.md", "references/inbox.md"]),
-            "[aviso] skill actualizada a %s: relee SKILL.md y references/inbox.md" % sha)
-        self.assertNotIn("sin cambios en .md",
-                         skill_al_dia.texto_actualizada(sha, []) +
-                         skill_al_dia.texto_actualizada(sha, ["SKILL.md"]))
-
-    # -- candado 2: con .md, solo roles con sesión registrada ------------------
 
     def test_buzones_por_defecto_solo_roles_con_sesion(self):
         todos = ["PO", "PM-x", "PM-y", "claude", "codex", "check", "barrido",
                  "dev-QTEST-6", "dev-PID-ZOMBIE"]
         registro = {"PO": {"id": "ses_po"}, "PM-x": {"id": "ses_x"},
                     "claude": {"id": "ses_claude"}}
-        # WAKE-AGRUPADO: este candado mira SOLO el filtro de roles; el filtro
-        # de actividad se neutraliza aquí y se cubre en test_wake_agrupado.
         with patch.object(inbox, "mailboxes", return_value=todos), \
                 patch.object(pm_sessions, "registry", return_value=registro), \
+                patch.object(pm_sessions, "managed",
+                             side_effect=lambda b: b in ("PO", "PM-x", "PM-y")), \
                 patch.object(skill_al_dia, "_con_actividad", return_value=True):
-            self.assertEqual(skill_al_dia._buzones(self.raiz), ["PO", "PM-x"])
+            self.assertEqual(skill_al_dia._buzones("/raiz"), ["PO", "PM-x"])
 
     def test_sin_sesiones_registradas_no_hay_destinos(self):
         todos = ["PO", "PM-x", "check", "codex", "dev-QTEST-6"]
         with patch.object(inbox, "mailboxes", return_value=todos), \
-                patch.object(pm_sessions, "registry", return_value={}):
-            self.assertEqual(skill_al_dia._buzones(self.raiz), [])
-
-    def test_avance_con_md_solo_avisa_a_roles_registrados(self):
-        git = self.doble_git("SKILL.md\nreferences/inbox.md\ndream.py\n")
-        todos = ["PO", "PM-x", "PM-y", "claude", "codex", "check", "barrido",
-                 "dev-QTEST-6"]
-        registro = {"PO": {"id": "ses_po"}, "PM-x": {"id": "ses_x"},
-                    "claude": {"id": "ses_claude"}}
-        with patch.object(inbox, "mailboxes", return_value=todos), \
-                patch.object(pm_sessions, "registry", return_value=registro), \
+                patch.object(pm_sessions, "registry", return_value={}), \
                 patch.object(skill_al_dia, "_con_actividad", return_value=True):
-            self.assertIsNone(skill_al_dia.verificar(
-                git=git, skill="/skill-instalada", enviar=self._enviar,
-                raiz_buzon=self.raiz, en_binario=False))
-        self.assertEqual([to for to, _ in self.envios], ["PO", "PM-x"])
-        for to, texto in self.envios:
-            self.assertIn("skill actualizada a %s: relee SKILL.md y " % self.NUEVO,
-                          texto)
-            self.assertIn("references/inbox.md", texto)
-            self.assertNotIn("dream.py", texto)
-        self._sin_red(git)
+            self.assertEqual(skill_al_dia._buzones("/raiz"), [])
 
 
 class RetireFondoSkillTest(unittest.TestCase):
@@ -320,10 +226,6 @@ class RetireFondoSkillTest(unittest.TestCase):
                 proyectos.main([comando])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class DeudaTRepetidaTest(unittest.TestCase):
     """r2: sobre la base el rojo debe fallar con mensaje claro, no con un error de import."""
 
@@ -337,3 +239,7 @@ class DeudaTRepetidaTest(unittest.TestCase):
             "sin el fix no existe 'integracion' en esta ruta: "
             f"la base aún tiene {len(propias)} entradas T de {nombre} en 'frontera.txt'",
         )
+
+
+if __name__ == "__main__":
+    unittest.main()

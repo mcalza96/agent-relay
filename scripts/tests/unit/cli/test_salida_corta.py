@@ -10,7 +10,6 @@ from unittest.mock import patch
 from worktree import approvals as dw_aprobaciones
 from worktree import close as dw_cierre
 from worktree import delivery as dw_entrega
-from worktree import preview as dw_preview
 from worktree import register as dw_registro
 import cli.dev_worktree as dw
 
@@ -80,11 +79,6 @@ class SalidaCortaTest(unittest.TestCase):
             ("PM registrar-pr", ["registrar-pr", INBOX, "--pedido", PEDIDO, "--pr", "7", "--sha", HEAD],
              (dw_registro, "register_pr"), _recibo(pr=7, pr_head=HEAD),
              ["id", "status", "pr", "head", "commit", "recibo"]),
-            ("PO preview", ["preview", INBOX, "--pedido", PEDIDO],
-             (dw_preview, "preview"),
-             dict(_recibo(pr=7, pr_head=HEAD), accion="arrancado",
-                  url="http://localhost:3100", estado_portada=200, log="/tmp/x.preview.log"),
-             ["id", "status", "pr", "head", "accion", "url", "estado_portada", "log", "recibo"]),
             ("PO mergear", ["mergear", INBOX, "--pedido", PEDIDO],
              (dw_aprobaciones, "_mergear_encolado"),
              _recibo(entregado=False, pr=7, pr_head=HEAD, integrado="d" * 40,

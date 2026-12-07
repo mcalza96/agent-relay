@@ -64,7 +64,6 @@ INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    ("messaging", "resuelto"),  # AVISO-OBSOLETO-SE-CIERRA: módulo nuevo
                     ("messaging", "in_progress"),  # AVISOS-SOLO-CON-ACCION: módulo nuevo
                     ("core", "hash_tree"),  # VIGIA-MECANICO R3 (M-2366): hash único (inglés)
-                    ("sweep", "bug_hunt"),  # CAZA-BUGS-MUSE: módulo nuevo (inglés)
                     ("board", "brake_state"),  # REGISTRO-FRENO-CON-SALIDA: veredicto único del freno
                     ("worktree", "branch_guard"),  # WORKTREE-RAMA-AJENA: guarda nueva (M-2124)
                      ("worktree", "cadena"),  # RUST-64: cola anticipada separada de close.py
@@ -361,7 +360,7 @@ class Capas(unittest.TestCase):
     def test_deuda_exacta(self):
         actual = indice_arbol.deuda_capas()
         guardada = capas.parse((SCRIPTS / "capas.txt").read_text(encoding="utf-8"))
-        self.assertEqual(len(actual), 18, "deuda tras RUST-81 debe ser 18 aristas")
+        self.assertEqual(len(actual), 17, "deuda tras RUST-66 3a/2 debe ser 17 aristas")
         self.assertEqual(actual, guardada, "capas.txt debe ser exactamente la deuda medida")
         faltan, muertas = capas.violaciones(guardada, actual)
         self.assertEqual((faltan, muertas), ([], []))

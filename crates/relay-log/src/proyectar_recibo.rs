@@ -233,6 +233,65 @@ pub fn mostrar_recibo(
         })
 }
 
+/// [`mostrar_recibo`] for many ids in one pass (PANEL-RECIBOS-LOTE): the
+/// archive is walked once, in the same order, so each id gets the same
+/// answer it would get alone. Unknown ids map to `None`. Without `base`
+/// (no event DB yet) only the files answer: a reader never creates the DB.
+pub fn mostrar_recibos(
+    base: Option<&Connection>,
+    raiz: &Path,
+    ids: &[PedidoId],
+) -> Result<BTreeMap<String, Option<Value>>, Error> {
+    let archivados = indice_archivo(raiz);
+    let mut consulta = match base {
+        Some(b) => Some(b.prepare("SELECT datos FROM recibos WHERE id = ?1")?),
+        None => None,
+    };
+    let mut out = BTreeMap::new();
+    for id in ids {
+        let nombre = format!("{}.delivery", id.as_str());
+        let mut valor = leer_json(&raiz.join(".lanzar").join(&nombre));
+        if valor.is_none() {
+            valor = archivados
+                .get(&nombre)
+                .and_then(|rutas| rutas.iter().find_map(|r| leer_json(r)));
+        }
+        if let (None, Some(consulta)) = (&valor, consulta.as_mut()) {
+            let fila: Option<String> = consulta
+                .query_row([id.as_str()], |fila| fila.get(0))
+                .optional()?;
+            valor = fila
+                .map(|texto| serde_json::from_str(&texto))
+                .transpose()
+                .map_err(|e| Error::Json {
+                    motivo: e.to_string(),
+                })?;
+        }
+        out.insert(id.as_str().to_string(), valor);
+    }
+    Ok(out)
+}
+
+/// Archived receipt files by name, each list in [`leer_archivo`]'s walk order.
+fn indice_archivo(raiz: &Path) -> BTreeMap<String, Vec<PathBuf>> {
+    let mut indice: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+    let mut pila = vec![raiz.join(".lanzar").join("archivo")];
+    while let Some(dir) = pila.pop() {
+        let Ok(entradas) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entrada in entradas.flatten() {
+            let ruta = entrada.path();
+            if ruta.is_dir() {
+                pila.push(ruta);
+            } else if let Some(n) = ruta.file_name().and_then(|n| n.to_str()) {
+                indice.entry(n.to_string()).or_default().push(ruta.clone());
+            }
+        }
+    }
+    indice
+}
+
 fn leer_json(ruta: &Path) -> Option<Value> {
     let texto = fs::read_to_string(ruta).ok()?;
     let valor: Value = serde_json::from_str(&texto).ok()?;

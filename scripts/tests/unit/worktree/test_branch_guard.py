@@ -22,7 +22,6 @@ from worktree import close as dw_cierre; from worktree import lines as dw_lineas
 import worktree.close as despliegue
 import gate.queue as gate_cola
 import messaging.mailbox as inbox
-import worktree.preview as preview_process
 
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
@@ -258,7 +257,6 @@ class CierreHuerfano(unittest.TestCase):
             lambda repo, directory, forzado=False: retirados.append((directory, forzado)))))
         pila.enter_context(patch.object(despliegue, "_estado_despliegue", return_value={"estado": "sin"}))
         pila.enter_context(patch.object(despliegue, "_aviso_despliegue", return_value=""))
-        pila.enter_context(patch.object(preview_process, "detener"))
         return dw_cierre.close("inbox-falso", self.entry["id"], MAIN, "db-falsa"), retirados
 
     def test_huerfano_en_main_cierra_y_retira_con_force(self):

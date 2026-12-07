@@ -19,7 +19,7 @@ pub mod status;
 pub mod tickets;
 
 pub use armar::{leer, Entrada};
-pub use diffs::{CliDiffs, Diffs};
+pub use diffs::{CacheDiffs, CliDiffs, Diffs};
 pub use lineas::{leer_lineas, LineaAbierta};
 pub use recibos::{leer_cola, leer_recibos, leer_registro};
 pub use rutas::{ruta_normal, ruta_relativa};

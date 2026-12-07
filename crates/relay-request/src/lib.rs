@@ -4,7 +4,6 @@
 pub mod close;
 pub mod deploy;
 pub mod lineas;
-pub mod preview;
-pub mod preview_sistema;
+pub mod recibos;
 pub mod register_pr;
 pub mod retiro;

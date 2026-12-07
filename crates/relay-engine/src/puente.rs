@@ -122,6 +122,8 @@ pub fn atender(payload: &Value) -> Result<Value, String> {
             Ok(json!({"pares": salida, "refrescar": refrescar}))
         }
         "sweep.leftover_lines" => crate::leftover_lines::op_leftover_lines(payload),
+        "caza.rojo" | "caza.hash" | "caza.veredicto" | "caza.suprimido" | "caza.texto"
+        | "caza.recortar" => crate::caza::atender(payload),
         "pr.watch_merged" => crate::merged_watch::op_watch_merged(payload),
         "request.check_delivery" => crate::delivery_check::op_check_delivery(payload),
         "delivery.validate" => crate::delivery::op_validate(payload),
@@ -290,13 +292,6 @@ fn linea_aviso(payload: &Value) -> String {
     if !mirar.is_empty() {
         partes.insert(0, "PR listo para revisión:".to_string());
         partes.push(format!("Qué mirar con sesión: {mirar}"));
-        if !texto(payload.get("root")).is_empty() {
-            partes.push(format!(
-                "Preview: python3 {} preview {} --pr {pr}",
-                texto(payload.get("barrido")),
-                texto(payload.get("root")),
-            ));
-        }
         partes.push(token.clone());
         return partes.join(" ");
     }

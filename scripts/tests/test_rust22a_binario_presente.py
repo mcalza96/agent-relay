@@ -9,5 +9,8 @@ class BinarioPresenteTest(unittest.TestCase):
         self.assertIn('"cargo", "build", "--release"', sync)
         self.assertIn('"bin" / "relay"', sync)
         self.assertIn("installation.skill_dir()", puente)
+        # SKILL-BIN-SUCIO: the published binary never dirties the skill status.
+        self.assertIn("/bin/",
+                      (REPO / ".gitignore").read_text(encoding="utf-8").splitlines())
 if __name__ == "__main__":
     unittest.main()
