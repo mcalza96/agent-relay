@@ -801,3 +801,37 @@ def indicadores(gestion):
 # DEV-TOKENS (R5): `observa_devs` vive en `scripts/observa_devs.py` (módulo
 # propio, sin excepción en la lista); acá solo se despacha por reexportación.
 from observe.observe_devs import observa_devs  # noqa: E402,F401
+
+USO = ("Uso: relay observa <gestion>\n"
+       "     relay observa devs <gestion> [--desde FECHA]\n"
+       "     relay observa escapes <gestion>\n")
+
+
+def main(argv: list[str]) -> int:
+    """`observa <gestion>`, `observa devs <gestion> [--desde F]` u `observa escapes <gestion>`."""
+    import sys
+    modo = argv[0] if argv[:1] in (["devs"], ["escapes"]) else None
+    resto, desde = (argv[1:] if modo else argv), None
+    if modo == "devs" and "--desde" in resto:
+        i = resto.index("--desde")
+        if i + 1 >= len(resto):
+            sys.stderr.write(USO); return 2
+        desde, resto = resto[i + 1], resto[:i] + resto[i + 2:]
+    if len(resto) != 1 or resto[0].startswith("-"):
+        sys.stderr.write(USO); return 2
+    try:
+        if modo == "escapes":
+            fijos = observa_escapes(_repo_dream())
+            sin = sorted(f["sha"][:12] for f in fijos if f["pr"] == "sin atribuir")
+            con = sum(1 for f in fijos if f["pr"] != "sin atribuir")
+            sys.stdout.write(f"20 escapes: fixes={len(fijos)} (7 días) atribuidos={con} sin-atribuir={sin}\n")
+        else:
+            sys.stdout.write(observa_devs(resto[0], desde) if modo else observa(resto[0]))
+    except (ValueError, OSError, subprocess.SubprocessError) as e:
+        sys.stderr.write(f"observa: {e}\n"); return 1
+    return 0
+
+
+if __name__ == "__main__":
+    import sys
+    raise SystemExit(main(sys.argv[1:]))

@@ -85,12 +85,12 @@ class GateSinVerificarSkillTest(unittest.TestCase):
         self.assertTrue(exento(["gate_cola", "ejecutar", "g", "G-1"]))
         for argv in (["gate_cola", "avanzar", "g"],
                      ["gate_cola", "estado", "g", "G-1"],
-                     ["dream", "ejecutar", "g", "G-1"],
+                     ["observa", "ejecutar", "g", "G-1"],
                      ["gate_cola"]):
             with self.subTest(argv=argv):
                 self.assertFalse(exento(argv))
 
-        for argv in (["dream", "umbrales", str(self.gestion)],
+        for argv in (["observa", str(self.gestion)],
                      ["gate_cola", "avanzar", str(self.gestion)],
                      ["gate_cola", "estado", str(self.gestion), "G-1"]):
             with self.subTest(argv=argv):

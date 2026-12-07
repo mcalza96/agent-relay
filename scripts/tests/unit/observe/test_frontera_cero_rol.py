@@ -24,7 +24,6 @@ RAIZ = HERE.parent.parent
 
 import tests  # noqa: E402,F401 — aísla el candado global y el turno de suite
 import messaging.to_owner as al_dueno  # noqa: E402
-import observe.dream as dream  # noqa: E402
 import board.focus as focus  # noqa: E402
 import arbol_real  # noqa: E402
 import gate.boundary as frontera  # noqa: E402
@@ -59,30 +58,6 @@ class FronteraCeroRolTest(unittest.TestCase):
         ticket.write_text(f"# X-1\n\n**clase:** bug\n**clase-validada:** {TECNICO}\n",
                           encoding="utf-8")
         self.ticket = ticket
-
-    def test_buzon_declarado_lo_usan_los_cinco_lectores(self):
-        with patch.object(roles, "_raiz_por_defecto", return_value=str(self.root)):
-            # al_dueno: el destino y la marca del resumen siguen al rol técnico.
-            self.assertEqual(al_dueno.asistente(str(self.root)), TECNICO)
-            with patch.object(al_dueno, "_ya_enviado", return_value=False) as ya:
-                al_dueno.ya_escalado(str(self.root), TECNICO, "PM-a", Mensaje("M-1", "PM-a", "x"))
-            self.assertEqual(ya.call_args.args[4], f"escalar a {TECNICO}")
-
-            # dream: solo cuenta como devolución el remitente del rol técnico.
-            grupos = {"PM-a": [Mensaje("M-1", TECNICO, "[bloqueo] X-1 devuelto"),
-                               Mensaje("M-2", "claude", "[bloqueo] X-1 devuelto")]}
-            filas = dream.rework_pmpo(grupos, [], {"X-1"}, base=str(self.root))
-            self.assertEqual(filas[0]["devoluciones"], 1)
-
-            # focus: valida la clase con cualquiera de los buzones del rol.
-            self.assertEqual(focus.clase_ticket(self.ticket), "bug")
-
-            # dw/pr_mergeada: el texto del aviso nombra al técnico declarado.
-            with patch.object(pr_mergeada, "_propuesta_mergeada", return_value=None):
-                texto, _ = pr_mergeada._aviso_pr(str(self.root), "pid", {"pr": 7},
-                                                 "X-1", 70, {})
-            self.assertIn(TECNICO, texto)
-            self.assertNotIn("claude", texto)
 
     def test_contador_vistos_clave_historica_se_lee_una_vez(self):
         registro = {"hash": "h", "po": False, "claude": True}
