@@ -22,6 +22,30 @@ fn uso() -> i32 {
 /// Misma superficie que `request transition`: el llamador pide y el puente
 /// lee por el camino real (`relay-log`), sin lógica. Sin fila ni archivo,
 /// `null` con salida 0; sin base, error.
+/// `{"ids":[...],"inbox":DIR}`: every receipt in one call (PANEL-RECIBOS-LOTE).
+/// Prints `{"recibos":{id: recibo|null}}`; an id that is not a valid
+/// `PedidoId` is left out, so the caller reads its file as it did alone.
+fn mostrar_lote(payload: &Value, ids: &[Value]) -> i32 {
+    let validos: Vec<PedidoId> = ids
+        .iter()
+        .filter_map(Value::as_str)
+        .filter_map(|s| PedidoId::nuevo(s).ok())
+        .collect();
+    let raiz = PathBuf::from(payload.get("inbox").and_then(Value::as_str).unwrap_or("."));
+    let resultado = relay_log::conectar(&relay_log::ruta_db(&raiz))
+        .and_then(|base| relay_log::mostrar_recibos(&base, &raiz, &validos));
+    match resultado {
+        Ok(recibos) => {
+            println!("{}", serde_json::json!({ "recibos": recibos }));
+            0
+        }
+        Err(e) => {
+            eprintln!("relay request show: sin base ({e})");
+            1
+        }
+    }
+}
+
 pub fn mostrar(args: &[String]) -> i32 {
     let Some(indice) = args.iter().position(|a| a == "--payload-json") else {
         eprintln!("uso: relay request show --payload-json {{\"id\":ID,\"inbox\":DIR}}");
@@ -38,6 +62,9 @@ pub fn mostrar(args: &[String]) -> i32 {
             return 1;
         }
     };
+    if let Some(ids) = payload.get("ids").and_then(Value::as_array) {
+        return mostrar_lote(&payload, ids);
+    }
     let Some(id_texto) = payload.get("id").and_then(Value::as_str) else {
         eprintln!("uso: relay request show --payload-json {{\"id\":ID,\"inbox\":DIR}}");
         return 2;
