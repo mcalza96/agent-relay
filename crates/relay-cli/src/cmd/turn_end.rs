@@ -100,7 +100,7 @@ pub fn run(args: &[String]) -> i32 {
         // TURN-END-BUZON (owner 2026-12-07): an unread message is a prompt the
         // mailbox plugin is holding until the turn ends; keeping the turn
         // would starve it, so the close is let through.
-        (!sin_leer(&crate::mandate::raiz(args), p)).then_some(())?;
+        (!sin_leer(&crate::mandate::raiz(args), p, &crate::mandate::ahora())).then_some(())?;
         crate::mandate::consultar(&crate::mandate::raiz(args), p).ok()??;
         Some(por_mandato(
             &crate::mandate::raiz(args),
@@ -169,11 +169,24 @@ fn ultima_escritura(cola: &str) -> Option<String> {
     })
 }
 
-/// `para` has unread rows in its mailbox under `inbox`; an unreadable one counts as none.
-pub fn sin_leer(inbox: &std::path::Path, para: &str) -> bool {
+/// Unread rows newer than this are a plugin prompt still waiting; older ones
+/// were already delivered and only left unacked.
+pub const BUZON_RECIENTE_SEG: i64 = 30 * 60;
+
+/// `para` has an unread row sent in the last [`BUZON_RECIENTE_SEG`] before
+/// `ahora` (UTC RFC 3339); an unreadable mailbox or date counts as none.
+pub fn sin_leer(inbox: &std::path::Path, para: &str, ahora: &str) -> bool {
+    use relay_notify::mailbox::seconds;
+    let Some(ahora) = seconds(ahora) else {
+        return false;
+    };
     relay_notify::Mailbox::new(inbox, para)
         .and_then(|b| b.messages())
-        .is_ok_and(|ms| ms.iter().any(relay_notify::Message::unread))
+        .is_ok_and(|ms| {
+            ms.iter().any(|m| {
+                m.unread() && seconds(&m.sent).is_some_and(|s| ahora - s <= BUZON_RECIENTE_SEG)
+            })
+        })
 }
 
 /// The close ends asking something (a decision for the owner): never blocked.
@@ -335,18 +348,23 @@ mod tests {
     const AVISO_B123: &str = "<task-notification><task-id>b123</task-id>";
 
     #[test]
-    fn an_unread_message_lets_the_turn_close() {
+    fn a_recent_unread_message_lets_the_turn_close() {
         let dir = tempfile::tempdir().expect("tempdir");
-        assert!(!sin_leer(dir.path(), "claude"));
-        let fila = "| M-1 | PM-x | 2026-12-07 12:00 +0000 | [aviso] hola | unread |\n";
-        std::fs::write(dir.path().join("claude.md"), fila).expect("mailbox");
-        assert!(sin_leer(dir.path(), "claude"));
-        std::fs::write(
-            dir.path().join("claude.md"),
-            fila.replace("unread", "2026-12-07 12:01 +0000"),
-        )
-        .expect("mailbox");
-        assert!(!sin_leer(dir.path(), "claude"));
+        let ahora = "2026-12-07T15:50:00Z";
+        assert!(!sin_leer(dir.path(), "claude", ahora));
+        let fila = |cuando: &str, leido: &str| {
+            format!("| M-1 | PM-x | {cuando} | [aviso] hola | {leido} |\n")
+        };
+        let escribir = |texto: String| {
+            std::fs::write(dir.path().join("claude.md"), texto).expect("mailbox");
+        };
+        escribir(fila("2026-12-07 12:40 -0300", "unread"));
+        assert!(sin_leer(dir.path(), "claude", ahora));
+        escribir(fila("2026-12-07 12:40 -0300", "2026-12-07 15:41 +0000"));
+        assert!(!sin_leer(dir.path(), "claude", ahora));
+        // An old unread row was already delivered: the mandate push stays on.
+        escribir(fila("2026-12-04 20:34 -0300", "unread"));
+        assert!(!sin_leer(dir.path(), "claude", ahora));
     }
 
     #[test]
