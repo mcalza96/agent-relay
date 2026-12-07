@@ -99,7 +99,7 @@ fn pregunta(texto: &str) -> bool {
 }
 
 /// The live mandate's next work as a block reason; `None` lets the turn close.
-fn por_mandato(inbox: &std::path::Path, para: &str) -> Option<String> {
+pub fn por_mandato(inbox: &std::path::Path, para: &str) -> Option<String> {
     use std::hash::{Hash, Hasher};
     let (m, s) = crate::mandate::consultar(inbox, para).ok()??;
     if s.next.is_empty() {

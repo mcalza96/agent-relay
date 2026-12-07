@@ -143,10 +143,8 @@ class Base(unittest.TestCase):
                 f"reemplazada por el pedido {pedido} (PR-UNICA-POR-CABEZA)")
 
     def _parches_registro(self):
-        from worktree import batch
         return (patch.object(registro, "_entry", side_effect=self._entry),
                 patch.object(registro, "git", side_effect=self._git),
-                patch.object(batch, "exigir_listo", return_value=None),
                 patch.object(registro, "_pedidos_de_pr", return_value=[]),
                 patch.object(registro, "_pr_registration", side_effect=Alcanzado))
 

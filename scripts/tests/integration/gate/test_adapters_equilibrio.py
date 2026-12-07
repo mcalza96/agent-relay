@@ -376,7 +376,6 @@ class RegistroAntesDelGateTest(unittest.TestCase):
                 pila.enter_context(patch.object(
                     registrar, "_entry", return_value={"project": root}))
                 pila.enter_context(patch.object(registrar, "receipt", return_value=recibo))
-                pila.enter_context(patch("worktree.batch.exigir_listo"))
                 pila.enter_context(patch.object(registrar, "_pedidos_de_pr", return_value=[]))
                 pila.enter_context(patch("worktree.open_pr.exigir_unica"))
                 pila.enter_context(patch("worktree.pr_watch.pulls", return_value=({}, {})))

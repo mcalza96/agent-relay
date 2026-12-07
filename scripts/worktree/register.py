@@ -339,10 +339,6 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
         _exigir_linea_solo_codigo(root, entry["linea"])
     path = receipt(root, request_id)
     data = json.loads(path.read_text())
-    # LOTE-CHICOS: una PR de lote no se registra antes de que el barrido vea
-    # 5 pedidos, 300 líneas, 45 min o el pedido del PM; la reintenta el barrido.
-    from worktree import batch as _lote  # tardío: batch importa registro bajo demanda
-    _lote.exigir_listo(root, entry, data.get("linea") or entry.get("linea") or "")
     ajenos = [i for i in _pedidos_de_pr(root, pr) if i != request_id
               and (entry.get("linea") is None or _entry(root, i).get("linea") != entry.get("linea"))]
     if ajenos:

@@ -60,40 +60,29 @@ pub fn leer_lineas<D: Diffs>(root: &Path, diffs: &D) -> Vec<LineaAbierta> {
     lineas
 }
 
-/// `_linea_en_main is None ⇒ activa`: merged head retires the line.
-///
-/// A project that cannot be observed declares no retired branches: that is
-/// doubt and fail-closes to active, like Python (and like missing git).
+/// `Diffs` seen as the git a line's liveness needs.
+struct PorDiffs<'a, D: Diffs>(&'a D);
+
+impl<D: Diffs> relay_request::lineas::GitLinea for PorDiffs<'_, D> {
+    fn revision(&self, repo: &str, rev: &str) -> Option<String> {
+        self.0.revision(repo, rev)
+    }
+    fn ancestro(&self, repo: &str, head: &str, main: &str) -> bool {
+        self.0.ancestro(repo, head, main)
+    }
+    fn principal(&self, repo: &str) -> Option<String> {
+        self.0.principal(repo)
+    }
+}
+
+/// Liveness of a line (`relay_request::lineas::linea_activa`) over `Diffs`.
 pub(crate) fn linea_activa<D: Diffs>(
     proyecto: &str,
     rama: &str,
     base: Option<&str>,
     diffs: &D,
 ) -> bool {
-    if proyecto.is_empty() || rama.is_empty() {
-        return true;
-    }
-    if !std::path::Path::new(proyecto).is_dir() {
-        return true;
-    }
-    let Some(head) = diffs.revision(proyecto, rama) else {
-        return false;
-    };
-    if head.is_empty() {
-        return false;
-    }
-    if let Some(b) = base {
-        if !b.is_empty() && head == b {
-            return true;
-        }
-    }
-    let Some(main) = diffs.principal(proyecto) else {
-        return true;
-    };
-    if main.is_empty() {
-        return true;
-    }
-    !diffs.ancestro(proyecto, &head, &main)
+    relay_request::lineas::linea_activa(proyecto, rama, base, &PorDiffs(diffs))
 }
 
 /// Managed mailboxes: `PM-*` files plus session keys.

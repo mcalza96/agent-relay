@@ -600,7 +600,7 @@ def _encolar_cli(root, request_id, pr, candados_ok, *, sin_rojo=None,
     (candado CORTE-DW: ese módulo solo define `main`).
     """
     from worktree import close as _cierre
-    from worktree.batch import linea_del_pedido
+    from worktree.state import linea_del_pedido
     if request_id is None:
         if pr is None:
             raise ValueError("indica --pedido o --pr")
@@ -680,7 +680,7 @@ def merge_si_cumple(root: str, pr: int, sha: str | None = None, *,
              "gestion": lanzamiento.get("gestion") or str(Path(root).parent),
              "ticket": lanzamiento.get("ticket") or datos.get("ticket"),
              "pm": lanzamiento.get("pm")}
-    from worktree.batch import linea_del_pedido
+    from worktree.state import linea_del_pedido
     lineas = {linea_del_pedido(root, i) for i in pedidos}
     linea = lineas.pop() if len(lineas) == 1 else None
     return encolar_merge(entry, root=root,

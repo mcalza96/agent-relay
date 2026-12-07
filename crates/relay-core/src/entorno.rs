@@ -92,6 +92,12 @@ pub trait GitHub {
     fn nombre_forja(&self, repo: &str) -> Result<String, String>;
     /// Raw body of `gh api <ruta>` on `repo`.
     fn api(&self, repo: &str, ruta: &str) -> Result<String, String>;
+    /// Every page of a listing route as one JSON array of pages
+    /// (`gh api --paginate --slurp <ruta>`). The default asks `api` for the
+    /// same route, so a double stores the already-slurped body.
+    fn api_paginada(&self, repo: &str, ruta: &str) -> Result<String, String> {
+        self.api(repo, ruta)
+    }
     /// Opens a PR (`base` <- `head`); returns its number.
     fn crear_pr(
         &mut self,
