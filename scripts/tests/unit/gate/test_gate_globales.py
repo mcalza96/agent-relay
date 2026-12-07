@@ -183,7 +183,8 @@ class SeleccionDevWorktreeTest(unittest.TestCase):
     def setUp(self):
         # Contenido real de los dos módulos vecinos: con un `import *` aquí
         # entraría el ancla SIEMPRE y cierre sería elegido por un diff de preview.
-        preview = (AQUI / "test_dw_preview.py").read_text(encoding="utf-8")
+        # PREVIEW-FUERA: preview.py is gone; a synthetic neighbour keeps the mapping lock.
+        preview = "from worktree import preview as dw_preview  # noqa: F401\n"
         cierre = (AQUI / "test_dw_cierre.py").read_text(encoding="utf-8")
         self.arbol = {
             "scripts/launcher/load.py": "x = 1\n",

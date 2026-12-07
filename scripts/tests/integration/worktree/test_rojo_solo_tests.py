@@ -8,7 +8,7 @@ import os
 import unittest
 from pathlib import Path
 
-from gate import runner as dw_gate; from worktree import preview as dw_preview  # noqa: E402
+from gate import runner as dw_gate; from worktree import register as dw_registro  # noqa: E402
 from worktree import delivery as dw_entrega  # noqa: E402
 from integracion import salta_en_rapido  # noqa: E402
 from dw_fixture import DevWorktreeFixture  # noqa: E402
@@ -50,7 +50,7 @@ class SoloTestsIntegracionTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(recibo["sin_rojo"], SOLO_TESTS)
         self.assertNotIn("rojo", recibo)
 
-        dw_preview.register_preview(str(self.root), e["id"], 1, None, None, None, None)
+        dw_registro.registrar_sin_preview(str(self.root), e["id"], 1)
         resultado = self.mergear_por_fila(sha)
         self.assertEqual(resultado["status"], "closed")
 

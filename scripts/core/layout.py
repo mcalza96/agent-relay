@@ -80,7 +80,6 @@ MODULES: dict[str, tuple[str, str]] = {
     "dw.congela": ("worktree", "freeze"),
     "dw.origen": ("worktree", "origin"),
     "dw.pr_mergeada": ("worktree", "merged_pr"),
-    "dw.preview": ("worktree", "preview"),
     "dw.frontera_pr": ("worktree", "pr_boundary"),
     "dw.merge_previo": ("worktree", "merge_precheck"),
     "dw.abrir_pr": ("worktree", "open_pr"),

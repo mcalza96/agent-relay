@@ -16,7 +16,6 @@ from unittest.mock import patch
 from worktree import approvals as aprobaciones  # noqa: E402
 from worktree import close as dw_cierre  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
-from worktree import preview as dw_preview  # noqa: E402
 from worktree import register as dw_registro  # noqa: E402
 import cli.dev_worktree as dev_worktree  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
@@ -89,16 +88,16 @@ class AprobarConPreviewTest(Base):
         entrada = {"id": PID, "project": str(self.project), "branch": f"dev/{PID}",
                    "base": "0" * 40, "gestion": str(self.gestion),
                    "directory": self.directorio, "session": "ses-mar"}
-        with patch.object(dw_preview, "_entry", return_value=entrada), \
-                patch.object(dw_preview, "_preview_pr", return_value={"pr_head": SHA}) as observa, \
-                patch.object(dw_preview, "register_preview",
-                             wraps=dw_preview.register_preview) as registrar, \
+        with patch.object(dw_registro, "_entry", return_value=entrada), \
+                patch.object(dw_registro, "_preview_pr", return_value={"pr_head": SHA}) as observa, \
+                patch.object(dw_registro, "registrar_sin_preview",
+                             wraps=dw_registro.registrar_sin_preview) as registrar, \
                 patch.object(subprocess, "check_output",
                              side_effect=AssertionError("sin merge en línea")), \
                 patch.object(inbox, "send",
                              side_effect=lambda r, to, fr, txt: enviados.append((to, txt)) or "M-1"):
             fila = self._firmar(sin_preview=True)
-        registrar.assert_called_once_with(str(self.root), PID, PR, None, None, None, None)
+        registrar.assert_called_once_with(str(self.root), PID, PR)
         observa.assert_called_once()
         datos = json.loads(recibo.read_text(encoding="utf-8"))
         self.assertIn("preview", datos)
@@ -140,7 +139,7 @@ class AprobarConPreviewTest(Base):
         real = {"pid": 1234, "port": 3106, "sha": SHA, "cwd": self.directorio}
         recibo = self._receipt(preview=real)
         antes = recibo.read_bytes()
-        with patch.object(dw_preview, "_preview_pr", return_value={"pr_head": SHA}), \
+        with patch.object(dw_registro, "_preview_pr", return_value={"pr_head": SHA}), \
                 patch.object(subprocess, "check_output",
                              side_effect=AssertionError("con preview real no se mergea")), \
                 patch.object(inbox, "send", side_effect=AssertionError("no se avisa")):

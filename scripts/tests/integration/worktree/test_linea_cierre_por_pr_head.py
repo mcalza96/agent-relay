@@ -27,7 +27,7 @@ from integracion import salta_en_rapido
 from dw_fixture import DevWorktreeFixture  # noqa: E402
 from worktree_fixture import lento, revisar_ok  # noqa: E402
 from worktree import close as dw_cierre; from worktree import delivery as dw_entrega; from worktree import lines as dw_lineas  # noqa: E402
-from worktree import state as dw_nucleo; from worktree import preview as dw_preview  # noqa: E402
+from worktree import state as dw_nucleo; from worktree import register as dw_registro  # noqa: E402
 
 
 @lento('merge de línea con git y worktrees reales: el cierre depende del head firmado de la PR')
@@ -46,7 +46,7 @@ class LineaCierrePorPrHeadTest(DevWorktreeFixture, unittest.TestCase):
             head = caso.git("rev-parse", "pm/urgencias")
             revisar_ok(str(caso.root), e1['id'], head)
             caso.register_pr(e1, head, pr=1, branch="pm/urgencias", linea=True)
-            dw_preview.register_preview(str(caso.root), e1["id"], 1, None, None, None, None)
+            dw_registro.registrar_sin_preview(str(caso.root), e1["id"], 1)
 
             # PR 513: main avanza DESPUÉS de registrar el head de la PR.
             (caso.project / "avance.txt").write_text("main avanzó tras registrar la PR\n")

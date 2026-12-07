@@ -12,7 +12,6 @@ from worktree import delivery as _entrega
 from worktree import approvals as _aprobaciones
 from worktree import integrable as _integrable
 from worktree import lines as _lineas
-from worktree import preview as _preview
 from worktree import register as _registro
 # Puente para lectores en tiempo de ejecución que no se tocan en este corte:
 # adapters/opencode/lanzar.py (prepare, metadata, lane, SOLO_LECTURA,
@@ -60,14 +59,8 @@ def main(argv: list[str] | None = None) -> int:
             mode.add_argument("--abortar", action="store_true", help="vuelve a la entrega original")
         elif action == "registrar-preview":
             parser.add_argument("--pr", type=int, help="opcional; debe coincidir con el registro del PM")
-            mode = parser.add_mutually_exclusive_group(required=True)
-            mode.add_argument("--pid", type=int)
-            mode.add_argument("--sin-preview", action="store_true")
-            mode.add_argument("--preparar", action="store_true",
-                              help="comprueba el preview antes de arrancar; no escribe ni inicia procesos")
-            parser.add_argument("--puerto", type=int)
-            parser.add_argument("--directorio")
-            parser.add_argument("--sha")
+            parser.add_argument("--sin-preview", action="store_true",
+                                help="único registro: sin preview (PREVIEW-FUERA); se acepta por compatibilidad")
             parser.add_argument("--rama-pr", help="rama real del PR si el PM transplantó el commit")
         elif action in ("entregar", "cerrar"):
             parser.add_argument("--commit" if action == "entregar" else "--integrado", required=action == "entregar")
@@ -123,22 +116,6 @@ def main(argv: list[str] | None = None) -> int:
                         "en la base (solo con pedido registrado); el motivo queda en la salida")
     parser.add_argument("--head", default=None, help="head exacto firmado (merge automático desde aprobar)")
     parser.add_argument("--merge-auto", action="store_true", help="merge automático tras firma completa")
-    parser = sub.add_parser("preview", help="PO: levanta y registra el preview de una entrega en un comando")
-    parser.add_argument("root", help="directorio inbox, no su carpeta padre")
-    parser.add_argument("--completo", action="store_true",
-                        help="imprime el objeto entero, como antes del resumen corto")
-    who = parser.add_mutually_exclusive_group(required=True)
-    who.add_argument("--pedido")
-    who.add_argument("--pr", type=int, help="busca la entrega pendiente que registró este PR")
-    parser.add_argument("--espera", type=float, default=120, help="segundos máximos hasta que responda")
-    parser = sub.add_parser("detener-preview", help="baja un servidor next de cualquier sesión, con motivo")
-    parser.add_argument("root", help="directorio inbox, no su carpeta padre")
-    parser.add_argument("--completo", action="store_true",
-                        help="imprime el objeto entero, como antes del resumen corto")
-    parser.add_argument("--pid", type=int, required=True, help="PID del listener")
-    parser.add_argument("--puerto", type=int, required=True)
-    parser.add_argument("--por", required=True, help="tu buzón: quién lo baja")
-    parser.add_argument("--motivo", required=True, help="por qué lo bajas")
     parser = sub.add_parser("linea", help="rama de integración del PM: un PR por lote")
     parser.add_argument("op", choices=("abrir", "sincronizar", "descartar", "podar-remotas"))
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
@@ -216,21 +193,12 @@ def main(argv: list[str] | None = None) -> int:
                                              sin_rojo=args.sin_rojo, candados_ok=args.candados_ok, regate=args.regate)
             result = each(fn) if args.linea else fn(args.pedido)
         elif args.action == "registrar-preview":
-            if args.preparar:
-                fn = lambda pedido: _preview.prepare_preview(args.root, pedido, args.pr, args.puerto,
-                                                     args.directorio, args.sha, args.rama_pr)
-            else:
-                fn = lambda pedido: _preview.register_preview(args.root, pedido, args.pr, args.pid, args.puerto,
-                                                     args.directorio, args.sha, args.rama_pr)
+            fn = lambda pedido: _registro.registrar_sin_preview(args.root, pedido, args.pr, args.rama_pr)
             result = each(fn) if args.linea else fn(args.pedido)
         elif args.action == "mergear":
             result = _aprobaciones._mergear_encolado(
                 args.root, args.pedido, args.pr, args.candados_ok,
                 sin_rojo=args.sin_rojo, head=args.head, merge_auto=args.merge_auto)
-        elif args.action == "preview":
-            result = _preview.preview(args.root, args.pedido, args.pr, args.espera)
-        elif args.action == "detener-preview":
-            result = _preview.stop_preview(args.root, args.pid, args.puerto, args.motivo, args.por)
         elif args.action == "descartar":
             result = _cierre.descartar(args.root, args.pedido, args.motivo, "", detener=args.detener)
         elif args.action == "retener":
