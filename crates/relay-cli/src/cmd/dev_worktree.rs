@@ -1,5 +1,5 @@
 //! `relay dev_worktree linea podar-remotas|sincronizar` (RUST-66 paso 2, A2):
-//! and `retener|soltar`: the first `dev_worktree` actions served natively. Same argv as
+//! `retener|soltar` and `aprobar` (`dev_worktree_aprobar.rs`) are native. Same argv as
 //! `scripts/cli/dev_worktree.py`: `linea <op> <root> [--linea N] [--completo]`.
 //! Every other action still routes to Python with argv intact.
 
@@ -92,6 +92,7 @@ const PRESCINDIBLES: &[&str] = &[
 pub fn is_native(args: &[String]) -> bool {
     match args.first().map(String::as_str) {
         Some("linea") => args.get(1).is_some_and(|op| NATIVAS.contains(&op.as_str())),
+        Some("aprobar") => true,
         Some(a) => ACCIONES.contains(&a),
         None => false,
     }
@@ -119,7 +120,7 @@ fn solo(v: &Value, claves: &[&str]) -> Value {
 /// The short summary of the Python CLI: known keys only, nested previews
 /// trimmed, receipt path, `estado`/`head` aliases, strings capped at 400
 /// chars and the whole capped at 2 KB.
-fn resumir(valor: Value, root: &Path) -> Value {
+pub(crate) fn resumir(valor: Value, root: &Path) -> Value {
     let m = match valor {
         Value::Array(xs) => {
             return Value::Array(xs.into_iter().map(|x| resumir(x, root)).collect())
@@ -198,6 +199,9 @@ fn posicionales(args: &[String], desde: usize) -> Vec<&String> {
 
 pub fn run(args: &[String]) -> i32 {
     let accion = args.first().map_or("", String::as_str);
+    if accion == "aprobar" {
+        return crate::dev_worktree_aprobar::run(args);
+    }
     let (op, desde) = if accion == "linea" {
         (args.get(1).map_or("", String::as_str), 2)
     } else {
@@ -265,7 +269,7 @@ mod tests {
     }
 
     #[test]
-    fn only_prune_and_sync_are_native() {
+    fn the_native_actions_are_known() {
         assert!(is_native(&v(&["linea", "podar-remotas", "/g/inbox"])));
         assert!(is_native(&v(&[
             "linea",
@@ -281,6 +285,7 @@ mod tests {
             "retener", "/g/inbox", "--pedido", "p", "--motivo", "m"
         ])));
         assert!(is_native(&v(&["soltar", "/g/inbox", "--pedido", "p"])));
+        assert!(is_native(&v(&["aprobar", "/g/inbox", "--pr", "7"])));
     }
 
     #[test]

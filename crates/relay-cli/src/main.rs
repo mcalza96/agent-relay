@@ -18,6 +18,8 @@ mod config;
 mod deploy;
 #[path = "cmd/dev_worktree.rs"]
 mod dev_worktree;
+#[path = "cmd/dev_worktree_aprobar.rs"]
+mod dev_worktree_aprobar;
 mod enrutador;
 #[path = "cmd/gate.rs"]
 mod gate;
