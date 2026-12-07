@@ -5,6 +5,7 @@
 //! not text (MAQUINA-ESTADOS §2.5, family C).
 #![forbid(unsafe_code)]
 
+pub mod arbol_generado;
 pub mod atribucion;
 pub mod book;
 pub mod borrados;

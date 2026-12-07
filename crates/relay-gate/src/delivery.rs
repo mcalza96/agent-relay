@@ -285,6 +285,68 @@ pub fn log_stem(sha: &str, start_iso: &str) -> String {
     format!("{short}-{digits}")
 }
 
+/// REGISTRO-TRAS-MERGE A: el árbol generado es un check del árbol.
+///
+/// El gate regenera `.agent-relay/` sobre el árbol que va a probar y rechaza
+/// si difiere del versionado, con el arreglo en el mensaje. Main nunca recibe
+/// un árbol no vigente (el caso de #1234: `ORG.md` regenerado sin commitear).
+/// La selección verifica la fusión con destino; la completa, el tip.
+fn rechazo_arbol(head: &RowHead, gestion: &Path, motivo: &str) -> Result<Report, Error> {
+    let mut row = row(head, "rojo", 1);
+    row.insert("fallos".to_string(), json!([]));
+    row.insert("motivo".to_string(), Value::from("arbol-no-vigente"));
+    row.insert("tests".to_string(), Value::Null);
+    row.insert("avisos".to_string(), json!([motivo]));
+    save_log(gestion, &mut row, motivo);
+    record(gestion, &row)?;
+    Ok(Report {
+        outcome: Outcome::Red {
+            failures: Vec::new(),
+            detail: motivo.to_string(),
+        },
+        row,
+        output: motivo.to_string(),
+    })
+}
+
+/// Rejection row for the full suite: like [`rechazo_arbol`] with the
+/// completa mode and the merge stage instead of the entrega one.
+fn rechazo_arbol_completa(
+    req: &FullRequest,
+    project_name: &str,
+    tip: &str,
+    tree: &str,
+    motivo: &str,
+) -> Result<Report, Error> {
+    let head = RowHead {
+        start: now_iso(),
+        project: project_name.to_string(),
+        ticket: req.ticket.clone(),
+        pr: req.pr,
+        class: req.class.clone(),
+        sha: tip.to_string(),
+        tree: tree.to_string(),
+        base: None,
+        command: Value::Null,
+        gate_base: None,
+        sha_dev: req.sha_dev.clone(),
+        wait_s: req.wait_s,
+        load_1m: load_1m(),
+    };
+    let mut report = rechazo_arbol(&head, &req.gestion, motivo)?;
+    let row = &mut report.row;
+    row.insert("modo".to_string(), Value::from("completa"));
+    match &req.stage {
+        Some(stage) => {
+            row.insert("etapa".to_string(), Value::from(stage.clone()));
+        }
+        None => {
+            row.remove("etapa");
+        }
+    }
+    Ok(report)
+}
+
 /// Static fields of a delivery row.
 #[derive(Debug, Clone, Default)]
 pub struct RowHead {
@@ -746,6 +808,11 @@ pub fn deliver(
         wait_s: req.wait_s,
         load_1m: load_1m(),
     };
+    if let Err(motivo) =
+        crate::arbol_generado::verificar_commit(&req.project, probado.as_deref().unwrap_or(&tip))
+    {
+        return rechazo_arbol(&head, &req.gestion, &motivo);
+    }
     let steps = phases(&command);
     if steps.is_empty() {
         // Project without `gate_entrega`: the full suite runs at merge.
@@ -993,6 +1060,17 @@ pub fn full(
     let tree = git
         .correr(&req.project, &["rev-parse", &format!("{tip}^{{tree}}")])
         .map_err(fail)?;
+    // REGISTRO-TRAS-MERGE A: la completa también verifica el árbol generado.
+    if let Err(motivo) = crate::arbol_generado::verificar_commit(&req.project, &tip) {
+        let project_name = req
+            .project
+            .canonicalize()
+            .unwrap_or_else(|_| req.project.clone())
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        return rechazo_arbol_completa(req, &project_name, &tip, &tree, &motivo);
+    }
     let gate_base = match &req.gate_base {
         Some(base) => Some(
             git.correr(&req.project, &["merge-base", base, &tip])

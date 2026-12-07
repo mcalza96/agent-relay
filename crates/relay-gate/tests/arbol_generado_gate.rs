@@ -1,0 +1,161 @@
+//! REGISTRO-TRAS-MERGE A: el árbol generado es un check del árbol.
+//!
+//! Un árbol cuyo `.agent-relay/` versionado difiere del generado se rechaza
+//! en el gate (selección y completa de `mergear`), con el comando de arreglo
+//! en el mensaje. En main estos tests fallan por aserción: la selección y la
+//! completa aceptan el árbol no vigente y corren las fases.
+//!
+//! El árbol vigente se monta con el texto que `relay generar` produce para
+//! una config sin roles (constantes, no el generador: el test debe compilar
+//! y fallar por aserción también en main, no por import).
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use relay_gate::delivery::{book_path, deliver, full, FullRequest, Outcome, Request};
+use relay_git::arbol::GitCli;
+use serde_json::Value;
+use std::path::Path;
+use std::process::Command;
+
+const PASS: &str = r#"<testsuite tests="1" failures="0" errors="0"><testcase classname="m" name="a"/></testsuite>"#;
+
+const README: &str = "# .agent-relay\n\nEste proyecto usa **agent-relay** (skill `scrum-kanban-agents`, versión mínima `0.10.0`).\n\nAntes de tocar nada:\n\n1. Carga la skill (versión mínima `0.10.0`).\n2. Regístrate: `relay registrar --rol <rol>`.\n3. Lee `ORG.md` y `FLUJO.md`.\n\nGenerado por `relay generar` desde la fuente real (config y roles versionados). No editar a mano: se regenera en una PR cuando cambia la config. Sin datos privados: ni IDs de sesión, ni rutas de máquina, ni contenido de buzones.\n\n";
+
+const ORG: &str = "# ORG.md (generado)\n\n> Generado por `relay generar` desde la fuente real (config y roles versionados). No editar a mano: se regenera en una PR cuando cambia la config. Sin datos privados: ni IDs de sesión, ni rutas de máquina, ni contenido de buzones.\n\n## Dueño\n\nEl dueño del proyecto. Decide diseño, releases y prioridades; su palabra (vía portavoz o directa) rige sobre este archivo.\n\n## Portavoz del dueño: claude (cuenta maestra)\n\nDecide en nombre del dueño SOLO lo delegado: técnica de PRs (veredicto merge/no-merge) y candados con reemplazo verificado. Escala al dueño todo lo demás (diseño, releases, prioridades, conflictos entre líneas).\n\n## PO (product owner): PO\n\nCoordina las líneas y presenta localhost + cambios al dueño. Es el cuello secuencial: cada PR se anuncia al PO; solo si aprueba pasa a técnica. Lleva el backlog y fija el orden de lanzamiento.\n\n## Roles declarados\n\n\nPMs, líneas y decisiones vivas: `relay panel` / gestión.\n\n## Cómo escalar\n\n1. Dev trabado o decisión fuera de su ticket → su PM por buzón (`[bloqueo]`).\n2. Choque entre líneas o duda de diseño → PO; el PO escala al dueño vía portavoz.\n3. `[decisión-dueño]` o veredicto → solo del dueño (vía portavoz); nadie la inventa.\n4. Urgencia (bug validado) → fila de urgencias, el PM avisa al PO.\n\n";
+
+const FLUJO: &str = "# FLUJO.md (generado)\n\n> Generado por `relay generar` desde la fuente real (config y roles versionados). No editar a mano: se regenera en una PR cuando cambia la config. Sin datos privados: ni IDs de sesión, ni rutas de máquina, ni contenido de buzones.\n\nTicket → worktree → gate → PR → aceptación del PO → técnica de claude → merge.\n\n1. **Ticket:** una tarea por sesión; el dev trabaja en su propio worktree.\n2. **Worktree:** el dev entrega un commit; no hace push, PR ni merge.\n3. **Gate:** la suite completa corre una vez por árbol en `entregar`, `registrar-pr` y `mergear`; el dev corre solo los tests de sus Files.\n4. **PR:** el PM verifica con evidencia y abre una PR por línea; la técnica firma sobre el head exacto.\n5. **Aceptación:** el PO presenta los cambios al dueño; claude decide la técnica delegada y escala el resto.\n\n## Qué impone el código\n\n- `relay registrar --rol …` exige el hash vigente de esta carpeta; sin `.agent-relay/` o con hash viejo rechaza con los 3 pasos del README.\n- Regeneración idempotente: misma fuente, mismo hash. Solo `relay generar` escribe, en una PR y cuando cambia la config; el barrido no toca el checkout.\n- Sin datos privados en esta carpeta; la ruta de la gestión sigue en `.agent-relay/local.toml`.\n\n";
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// Repo vigente: proyecto.toml + los tres generados + JUnit para la fase.
+fn repo_vigente(config: &str) -> (tempfile::TempDir, tempfile::TempDir) {
+    let project = tempfile::tempdir().unwrap();
+    let gestion = tempfile::tempdir().unwrap();
+    let p = project.path();
+    git(p, &["init", "-q", "-b", "main"]);
+    git(p, &["config", "user.email", "t@t"]);
+    git(p, &["config", "user.name", "t"]);
+    std::fs::create_dir_all(p.join(".agent-relay")).unwrap();
+    std::fs::create_dir_all(p.join("fx")).unwrap();
+    std::fs::write(p.join(".agent-relay/proyecto.toml"), config).unwrap();
+    std::fs::write(p.join(".agent-relay/README.md"), README).unwrap();
+    std::fs::write(p.join(".agent-relay/ORG.md"), ORG).unwrap();
+    std::fs::write(p.join(".agent-relay/FLUJO.md"), FLUJO).unwrap();
+    std::fs::write(p.join("fx/pass.xml"), PASS).unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "base"]);
+    (project, gestion)
+}
+
+fn head(p: &Path) -> String {
+    git(p, &["rev-parse", "HEAD"])
+}
+
+/// Cambia la fuente versionada sin regenerar: el árbol deja de estar vigente.
+fn envilecer(p: &Path) {
+    let config = std::fs::read_to_string(p.join(".agent-relay/proyecto.toml")).unwrap();
+    std::fs::write(
+        p.join(".agent-relay/proyecto.toml"),
+        config + "\n[roles.nuevo]\nharness = \"opencode\"\n",
+    )
+    .unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "fuente sin regenerar"]);
+}
+
+fn book(gestion: &Path) -> Vec<Value> {
+    std::fs::read_to_string(book_path(gestion))
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+#[test]
+fn seleccion_rechaza_el_arbol_no_vigente_con_el_arreglo() {
+    let (p, g) = repo_vigente(
+        "gate_entrega = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\njunit = \"r/a.xml\"\n",
+    );
+    envilecer(p.path());
+    let req = Request {
+        project: p.path().to_path_buf(),
+        gestion: g.path().to_path_buf(),
+        head: head(p.path()),
+        class: "mejora".to_string(),
+        ..Request::default()
+    };
+    let report = deliver(&req, &GitCli, p.path()).unwrap();
+    let Outcome::Red { detail, .. } = report.outcome else {
+        panic!(
+            "el árbol no vigente pasa la selección: {:?}",
+            report.outcome
+        );
+    };
+    assert!(
+        detail.contains("relay generar"),
+        "el rechazo no trae el arreglo: {detail}"
+    );
+    let row = &book(g.path())[0];
+    assert_eq!(row["resultado"], "rojo");
+    assert_eq!(row["motivo"], "arbol-no-vigente");
+    assert!(
+        !report.output.contains("[fase-roja]"),
+        "las fases no debieron correr: {}",
+        report.output
+    );
+}
+
+#[test]
+fn completa_rechaza_el_arbol_no_vigente_con_el_arreglo() {
+    let (p, g) =
+        repo_vigente("gate = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\njunit = \"r/a.xml\"\n");
+    envilecer(p.path());
+    let req = FullRequest {
+        project: p.path().to_path_buf(),
+        gestion: g.path().to_path_buf(),
+        head: head(p.path()),
+        class: "mejora".to_string(),
+        stage: Some("mergear".to_string()),
+        ..FullRequest::default()
+    };
+    let report = full(&req, &GitCli, p.path()).unwrap();
+    let Outcome::Red { detail, .. } = report.outcome else {
+        panic!("el árbol no vigente pasa la completa: {:?}", report.outcome);
+    };
+    assert!(
+        detail.contains("relay generar"),
+        "el rechazo no trae el arreglo: {detail}"
+    );
+    let row = &book(g.path())[0];
+    assert_eq!(row["resultado"], "rojo");
+    assert_eq!(row["motivo"], "arbol-no-vigente");
+}
+
+#[test]
+fn arbol_vigente_pasa_el_check_y_corre_las_fases() {
+    let (p, g) = repo_vigente(
+        "gate_entrega = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\njunit = \"r/a.xml\"\n",
+    );
+    let req = Request {
+        project: p.path().to_path_buf(),
+        gestion: g.path().to_path_buf(),
+        head: head(p.path()),
+        class: "mejora".to_string(),
+        ..Request::default()
+    };
+    let report = deliver(&req, &GitCli, p.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok);
+    assert_eq!(book(g.path())[0]["resultado"], "ok-incremental");
+}
