@@ -100,8 +100,6 @@ MODULES: dict[str, tuple[str, str]] = {
     "pm_sessions": ("wakeup", "sessions"),
     "muestreo_tokens": ("wakeup", "token_samples"),
     "servicio_fresco": ("wakeup", "fresh_service"),
-    # REGISTRO-TRAS-MERGE E: alarma al PO ante harness caído (módulo propio).
-    "alarma_harness": ("wakeup", "alarma_harness"),
     # launcher (2)
     "lanzar": ("launcher", "launch"),
     "drenador_dev": ("launcher", "dev_drainer"),

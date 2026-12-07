@@ -10,9 +10,9 @@ from pathlib import Path
 
 import core.session_archive as archivo_sesiones  # noqa: E402
 try:
-    from wakeup import alarma_harness as alarma_mod  # noqa: E402
-except ImportError:  # en main no existe: el test falla por aserción, no por import
-    alarma_mod = None
+    from wakeup import wake as despertar_mod  # noqa: E402
+except ImportError:  # en main no existe el cableado: el test falla por aserción, no por import
+    despertar_mod = None
 import messaging.mailbox as inbox  # noqa: E402
 import wakeup.sessions as pm_sessions  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
@@ -73,8 +73,8 @@ class RegistroTrasMergeTest(unittest.TestCase):
         self.assertEqual(self.exige(sesion=_SID, buzon="PM-x"), self.hash)
 
     def test_harness_caido_alarma_al_po_una_sola_vez(self):
-        fn = getattr(alarma_mod, "alarmar", None)
-        self.assertTrue(callable(fn), "wakeup.alarma_harness.alarmar cablea harness.alarma")
+        fn = getattr(despertar_mod, "_alarmar_harness", None)
+        self.assertTrue(callable(fn), "wakeup.wake._alarmar_harness cablea harness.alarma")
         self.acreditar("PM-x", _SID)
         inbox.send(str(self.root), "PM-x", "PO", "[encargo] M-1 haz X")
         msgs = [m for m in inbox.messages(str(self.root), "PM-x") if m.unread]

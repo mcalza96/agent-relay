@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 pub mod adoptar;
+pub mod alarma_harness;
 pub mod aprobar;
 pub mod autoexec;
 pub mod avanzar;
@@ -31,11 +32,10 @@ pub mod despertar_ancla;
 pub mod despertar_cuota;
 pub mod despertar_log;
 pub mod despertar_ops;
+pub mod empujon;
 pub mod firma_nativa;
 pub mod firma_ops;
 pub mod firmante;
-pub mod alarma_harness;
-pub mod empujon;
 pub mod firmar;
 pub mod instalacion;
 pub mod lanzables;
@@ -62,13 +62,13 @@ pub mod puente_plan;
 pub mod reacciones;
 pub mod reconciliar;
 pub mod registro_completar;
-pub mod reparo_registro;
 pub mod registro_git;
 pub mod registro_linea;
 pub mod registro_pr;
 pub mod registro_preview;
 pub mod registro_rojo;
 pub mod reglas;
+pub mod reparo_registro;
 pub mod reposo_macos;
 pub mod revisar;
 pub mod rotar;

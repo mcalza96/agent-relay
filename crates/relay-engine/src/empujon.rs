@@ -81,15 +81,30 @@ pub fn op_empujon(payload: &Value) -> Result<Value, String> {
         .unwrap_or("")
         .to_string();
     let estado = Estado {
-        sin_leer: payload.get("sin_leer").and_then(Value::as_bool).unwrap_or(false),
-        inactivo_s: payload.get("inactivo_s").and_then(Value::as_f64).unwrap_or(0.0),
-        lanzables: payload.get("lanzables").and_then(Value::as_u64).unwrap_or(0) as usize,
+        sin_leer: payload
+            .get("sin_leer")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        inactivo_s: payload
+            .get("inactivo_s")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0),
+        lanzables: payload
+            .get("lanzables")
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as usize,
         en_curso: payload.get("en_curso").and_then(Value::as_u64).unwrap_or(0) as usize,
         intentos: payload.get("intentos").and_then(Value::as_u64).unwrap_or(0) as usize,
         buzon: buzon.clone(),
     };
-    let umbral_s = payload.get("umbral_s").and_then(Value::as_f64).unwrap_or(UMBRAL_S);
-    let tope = payload.get("tope").and_then(Value::as_u64).unwrap_or(TOPE as u64) as usize;
+    let umbral_s = payload
+        .get("umbral_s")
+        .and_then(Value::as_f64)
+        .unwrap_or(UMBRAL_S);
+    let tope = payload
+        .get("tope")
+        .and_then(Value::as_u64)
+        .unwrap_or(TOPE as u64) as usize;
     match decidir(&estado, umbral_s, tope) {
         Some(e) => Ok(json!({"empujar": true, "buzon": e.buzon, "motivo": e.motivo})),
         None => Ok(json!({"empujar": false, "buzon": buzon})),
@@ -226,6 +241,7 @@ pub fn pasar_inactivos(
 
 #[cfg(test)]
 mod pruebas {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
 
     fn estado() -> Estado {

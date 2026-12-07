@@ -23,7 +23,13 @@ fn texto(valor: &Value, clave: &str) -> Option<String> {
 /// ¿El registro acredita `sesion` para `buzon` en `harness`?
 ///
 /// Puerto de `sessions.sesion`: plano o sin harness vale el propio.
-fn acredita_registro(registro: &Value, buzon: &str, sesion: &str, harness: &str, propio: &str) -> bool {
+fn acredita_registro(
+    registro: &Value,
+    buzon: &str,
+    sesion: &str,
+    harness: &str,
+    propio: &str,
+) -> bool {
     let entrada = match registro.get(buzon) {
         Some(e) => e,
         None => return false,
@@ -35,7 +41,10 @@ fn acredita_registro(registro: &Value, buzon: &str, sesion: &str, harness: &str,
         Some(m) => m,
         None => return false,
     };
-    if mapa.get("creating").is_some_and(|c| !c.is_null() && c.as_bool().unwrap_or(true)) {
+    if mapa
+        .get("creating")
+        .is_some_and(|c| !c.is_null() && c.as_bool().unwrap_or(true))
+    {
         return false;
     }
     let helegado = mapa
@@ -61,6 +70,7 @@ pub struct Reparacion {
 /// `filas` son sus filas vivas (el llamador ya sacó muertas y archivadas);
 /// `declarados` los roles del buzón para el alta sin filas (regla del wake:
 /// `declarados or ["pm"]`). Sin acreditación, nada.
+#[allow(clippy::too_many_arguments)]
 pub fn reparar_una(
     sesion: &str,
     buzon: &str,
@@ -75,8 +85,8 @@ pub fn reparar_una(
     if sesion.is_empty() || actual.is_empty() {
         return Vec::new();
     }
-    let acreditada =
-        acredita_registro(registro, buzon, sesion, harness, propio) || recibos.iter().any(|s| s == sesion);
+    let acreditada = acredita_registro(registro, buzon, sesion, harness, propio)
+        || recibos.iter().any(|s| s == sesion);
     if !acreditada {
         return Vec::new();
     }
@@ -94,7 +104,10 @@ pub fn reparar_una(
         }
     }
     if viejos.is_empty() {
-        if filas.iter().any(|f| texto(f, "sesion").as_deref() == Some(sesion)) {
+        if filas
+            .iter()
+            .any(|f| texto(f, "sesion").as_deref() == Some(sesion))
+        {
             return Vec::new();
         }
         viejos = if declarados.is_empty() {
@@ -180,7 +193,14 @@ pub fn op_reparar(payload: &Value) -> Result<Value, String> {
             .unwrap_or_default();
         reparar.extend(
             reparar_una(
-                &sesion, &buzon, &harness, &propio, &actual, &registro, &recibos, &filas,
+                &sesion,
+                &buzon,
+                &harness,
+                &propio,
+                &actual,
+                &registro,
+                &recibos,
+                &filas,
                 &declarados,
             )
             .into_iter()
@@ -202,7 +222,17 @@ mod pruebas {
     #[test]
     fn acreditada_con_hash_viejo_repara_sus_roles() {
         let filas = vec![json!({"sesion": "s1", "rol": "PM", "hash": "viejo", "buzon": "PM-rust"})];
-        let r = reparar_una("s1", "PM-rust", "opencode", "opencode", "nuevo", &registro(), &[], &filas, &[]);
+        let r = reparar_una(
+            "s1",
+            "PM-rust",
+            "opencode",
+            "opencode",
+            "nuevo",
+            &registro(),
+            &[],
+            &filas,
+            &[],
+        );
         assert_eq!(r.len(), 1);
         assert_eq!(r[0].rol, "pm");
         assert_eq!(r[0].buzon.as_deref(), Some("PM-rust"));
@@ -211,7 +241,17 @@ mod pruebas {
     #[test]
     fn no_acreditada_no_se_toca() {
         let filas = vec![json!({"sesion": "s9", "rol": "pm", "hash": "viejo"})];
-        let r = reparar_una("s9", "PM-rust", "opencode", "opencode", "nuevo", &registro(), &[], &filas, &[]);
+        let r = reparar_una(
+            "s9",
+            "PM-rust",
+            "opencode",
+            "opencode",
+            "nuevo",
+            &registro(),
+            &[],
+            &filas,
+            &[],
+        );
         assert!(r.is_empty(), "sin acreditación no hay reparación: {r:?}");
     }
 
@@ -219,8 +259,15 @@ mod pruebas {
     fn recibo_del_pedido_acredita_al_dev() {
         let filas = vec![json!({"sesion": "d7", "rol": "dev", "hash": "viejo"})];
         let r = reparar_una(
-            "d7", "PM-rust", "opencode", "opencode", "nuevo",
-            &Value::Null, &["d7".to_string()], &filas, &[],
+            "d7",
+            "PM-rust",
+            "opencode",
+            "opencode",
+            "nuevo",
+            &Value::Null,
+            &["d7".to_string()],
+            &filas,
+            &[],
         );
         assert_eq!(r.len(), 1);
         assert_eq!(r[0].rol, "dev");
@@ -229,13 +276,33 @@ mod pruebas {
     #[test]
     fn hash_vigente_no_repara() {
         let filas = vec![json!({"sesion": "s1", "rol": "pm", "hash": "nuevo"})];
-        let r = reparar_una("s1", "PM-rust", "opencode", "opencode", "nuevo", &registro(), &[], &filas, &[]);
+        let r = reparar_una(
+            "s1",
+            "PM-rust",
+            "opencode",
+            "opencode",
+            "nuevo",
+            &registro(),
+            &[],
+            &filas,
+            &[],
+        );
         assert!(r.is_empty());
     }
 
     #[test]
     fn sin_filas_da_de_alta_con_el_rol_declarado() {
-        let r = reparar_una("s1", "PM-rust", "opencode", "opencode", "nuevo", &registro(), &[], &[], &["pm".to_string()]);
+        let r = reparar_una(
+            "s1",
+            "PM-rust",
+            "opencode",
+            "opencode",
+            "nuevo",
+            &registro(),
+            &[],
+            &[],
+            &["pm".to_string()],
+        );
         assert_eq!(r.len(), 1);
         assert_eq!(r[0].rol, "pm");
     }

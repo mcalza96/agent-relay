@@ -27,9 +27,8 @@ import wakeup.wake_core as nucleo  # noqa: E402
 import harness as puerto  # noqa: E402
 import launcher.background_cost as costo_fondo  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
-import wakeup.alarma_harness as alarma  # noqa: E402
+import messaging.routing as ruteo  # noqa: E402
 import wakeup.sessions as pm_sessions  # noqa: E402
-import core.projects as proyectos  # noqa: E402
 from core import turn  # noqa: E402
 from messaging.store import gestion_de  # noqa: E402
 import core.roles as _roles  # noqa: E402 -- ROLES-CONFIG: harness/modelo por rol
@@ -208,6 +207,33 @@ def resolver(root: str, buzon: str) -> tuple[str | None, str | None]:
     if not sid:
         return None, None
     return entry.get("harness") or _propio(), sid
+
+
+def _alarmar_harness(root, buzon, harness, sid, msgs):
+    """REGISTRO-TRAS-MERGE E: sin servicio del harness, alarma al PO.
+
+    Un PM vivo (sesión registrada) cuyo servicio no aparece cae a hook+check;
+    el motor avisa al PO (estado + push), una vez por caída. True = atendido
+    (no cae al aviso genérico).
+    """
+    if not sid or not pm_sessions.managed(buzon) or not msgs:
+        return False
+    try:
+        from core import rust_puente as puente
+        avisados = [f.get("head") for f in ruteo._leer_hechos(root)
+                    if (f.get("clase"), f.get("objeto")) == ("harness-caido", harness)]
+        r = puente.llamar("motor", {"op": "harness.alarma", "harness": harness,
+            "registrado": True, "servicio": "caido", "head": msgs[0].id, "avisados": avisados})
+    except Exception:
+        return False
+    if r.get("alarmar"):
+        ruteo._escribir_hechos(root, lambda fs: fs + [{"clase": "harness-caido",
+            "objeto": harness, "head": r.get("head")}])
+        texto = (f"[bloqueo] sin servicio {harness} para {buzon} (sesion {sid}): "
+                 "cae a hook+check; revisa el servicio")
+        ruteo.enviar(root, "estado", "wake", texto, objeto=f"harness-caido:{harness}")
+        ruteo.enviar(root, "bloqueo", "wake", texto)
+    return True
 
 
 def driver_de(harness: str) -> str | None:
@@ -789,7 +815,7 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
                 mensaje_sin_sesion=lambda: f"skipped: no hay sesion {harness} para {buzon} (hook+check)",
                 observar_ronda=lambda msgs: wake_nucleo._stale_bloqueos(root, buzon, msgs),
                 avisar_sin_sesion=lambda msgs: (
-                    alarma.alarmar(root, buzon, harness, sid, msgs)
+                    _alarmar_harness(root, buzon, harness, sid, msgs)
                     or wake_nucleo._notify_po_bloqueo(root, buzon, msgs, "sin sesion")),
                 ventana_s=float(umbrales.leer(root).get("ventana_wake_s", 0)))
     # DESPERTAR-CUENTA-WAKES: tras entregar, el bucle da otra vuelta y devuelve

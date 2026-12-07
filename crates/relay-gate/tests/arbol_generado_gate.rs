@@ -83,6 +83,56 @@ fn book(gestion: &Path) -> Vec<Value> {
         .collect()
 }
 
+/// Repo sin `.agent-relay/`: el proyecto no declara árbol generado y el
+/// check no mide (los repos de test de Python pasan sin la carpeta).
+fn repo_sin_marcador(config: &str) -> (tempfile::TempDir, tempfile::TempDir) {
+    let project = tempfile::tempdir().unwrap();
+    let gestion = tempfile::tempdir().unwrap();
+    let p = project.path();
+    git(p, &["init", "-q", "-b", "main"]);
+    git(p, &["config", "user.email", "t@t"]);
+    git(p, &["config", "user.name", "t"]);
+    std::fs::create_dir_all(p.join("fx")).unwrap();
+    std::fs::write(p.join(".scrum.toml"), config).unwrap();
+    std::fs::write(p.join("fx/pass.xml"), PASS).unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "base sin marcador"]);
+    (project, gestion)
+}
+
+#[test]
+fn sin_agent_relay_la_seleccion_pasa_sin_medir() {
+    let (p, g) = repo_sin_marcador(
+        "gate_entrega = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\njunit = \"r/a.xml\"\n",
+    );
+    let req = Request {
+        project: p.path().to_path_buf(),
+        gestion: g.path().to_path_buf(),
+        head: head(p.path()),
+        class: "mejora".to_string(),
+        ..Request::default()
+    };
+    let report = deliver(&req, &GitCli, p.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok);
+    assert_eq!(book(g.path())[0]["resultado"], "ok-incremental");
+}
+
+#[test]
+fn sin_agent_relay_la_completa_pasa_sin_medir() {
+    let (p, g) =
+        repo_sin_marcador("gate = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\njunit = \"r/a.xml\"\n");
+    let req = FullRequest {
+        project: p.path().to_path_buf(),
+        gestion: g.path().to_path_buf(),
+        head: head(p.path()),
+        class: "mejora".to_string(),
+        stage: Some("mergear".to_string()),
+        ..FullRequest::default()
+    };
+    let report = full(&req, &GitCli, p.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok);
+}
+
 #[test]
 fn seleccion_rechaza_el_arbol_no_vigente_con_el_arreglo() {
     let (p, g) = repo_vigente(

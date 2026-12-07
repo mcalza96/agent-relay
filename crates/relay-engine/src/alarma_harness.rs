@@ -19,7 +19,13 @@ pub const CLASE: &str = "harness-caido";
 /// trae los heads ya avisados para este harness (una vez por caída: con el
 /// servicio arriba no se llama, y al recuperarse quien llama limpia el
 /// hecho para que la próxima caída vuelva a avisar).
-pub fn decidir(harness: &str, registrado: bool, servicio: &str, head: &str, avisados: &[String]) -> Option<String> {
+pub fn decidir(
+    harness: &str,
+    registrado: bool,
+    servicio: &str,
+    head: &str,
+    avisados: &[String],
+) -> Option<String> {
     if harness.is_empty() || head.is_empty() {
         return None;
     }
@@ -32,7 +38,9 @@ pub fn decidir(harness: &str, registrado: bool, servicio: &str, head: &str, avis
     if avisados.iter().any(|h| h == head) {
         return None;
     }
-    Some(format!("sin servicio {harness}: el PM cae a hook+check; revisa el servicio"))
+    Some(format!(
+        "sin servicio {harness}: el PM cae a hook+check; revisa el servicio"
+    ))
 }
 
 /// `harness.alarma`: la decisión como op del puente.
@@ -42,12 +50,19 @@ pub fn op_harness_alarma(payload: &Value) -> Result<Value, String> {
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    let registrado = payload.get("registrado").and_then(Value::as_bool).unwrap_or(false);
+    let registrado = payload
+        .get("registrado")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let servicio = payload
         .get("servicio")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let head = payload.get("head").and_then(Value::as_str).unwrap_or("").to_string();
+    let head = payload
+        .get("head")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     let avisados: Vec<String> = payload
         .get("avisados")
         .and_then(Value::as_array)
@@ -66,6 +81,7 @@ pub fn op_harness_alarma(payload: &Value) -> Result<Value, String> {
 
 #[cfg(test)]
 mod pruebas {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
 
     #[test]
