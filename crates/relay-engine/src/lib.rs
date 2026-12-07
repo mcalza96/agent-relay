@@ -40,6 +40,8 @@ pub mod motor_real;
 pub mod ops;
 pub mod ops_worktree;
 pub mod plazos;
+pub mod prefirma;
+pub mod prefirma_aplicar;
 pub mod proyeccion;
 pub mod puente;
 pub mod puente_ficha;
