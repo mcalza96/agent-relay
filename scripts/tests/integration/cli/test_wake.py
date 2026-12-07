@@ -792,8 +792,7 @@ class BarridoEnCheckTest(unittest.TestCase):
         prompt = os.path.join(self.tmp.name, "prompt.md")
         with open(prompt, "w", encoding="utf-8") as f:
             f.write("TO: dev-T-1\nHaz el fix.\n")
-        with (mock.patch("cli.dev_worktree.pm_line", return_value=None),
-              mock.patch.object(inbox.proyectos, "suelto") as suelto,
+        with (mock.patch.object(inbox.proyectos, "suelto") as suelto,
               redirect_stdout(io.StringIO())):
             rc = inbox.main(["lanzar", self.root, "--pm", "PM-ui", "--ticket", "T-1",
                              "--prompt", prompt, "--repo", self.repo])

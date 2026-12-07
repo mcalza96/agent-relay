@@ -13,8 +13,8 @@ from pathlib import Path
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import cli.dev_worktree as dev_worktree  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
+import messaging.launch_queue as launch_queue  # noqa: E402
 import board.launchable as lanzables  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
@@ -60,15 +60,16 @@ class LanzarLineaTest(unittest.TestCase):
         with open(rutas[0], encoding="utf-8") as f:
             return json.load(f)
 
-    def _sin_pm_line(self):
-        return patch.object(dev_worktree, "pm_line",
-                            side_effect=AssertionError("pm_line no debe llamarse"))
+    def _limpia(self):
+        # El chequeo LINEA-CIERRE-LIMPIO va al binario (relay-request::lineas_limpia).
+        return patch.object(launch_queue, "_linea_limpia")
 
     def test_ticket_sin_linea_declarada_no_entra_a_linea(self):
         self._ticket("## Files\n\n- `scripts/a.py`\n")
-        with self._sin_pm_line():
+        with self._limpia() as limpia:
             inbox.lanzar(self.root, "PM-x", "T-1", self.prompt, project=self.project)
         self.assertNotIn("linea", self._pedido())
+        limpia.assert_not_called()
 
     def test_ticket_con_linea_declarada_la_usa(self):
         self._ticket("**Línea:** x\n\n## Files\n\n- `scripts/a.py`\n")
@@ -76,9 +77,10 @@ class LanzarLineaTest(unittest.TestCase):
         with open(os.path.join(self.root, ".lineas", "x.json"), "w", encoding="utf-8") as f:
             json.dump({"linea": "x", "pm": "PM-x", "project": self.project,
                        "branch": "pm/x", "status": "open"}, f)
-        with self._sin_pm_line():
+        with self._limpia() as limpia:
             inbox.lanzar(self.root, "PM-x", "T-1", self.prompt, project=self.project)
         self.assertEqual(self._pedido()["linea"], "x")
+        limpia.assert_called_once_with(self.root, "x")
 
 
 @integracion

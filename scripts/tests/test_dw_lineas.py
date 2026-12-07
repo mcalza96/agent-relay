@@ -71,15 +71,6 @@ class DevWorktreeLineasTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         data = self.register_pr(e, head, branch='pm/repost', linea=True)
         self.assertEqual(data['pr_head'], head)
 
-    def test_pm_line_una_linea_por_pm(self):
-        # Sin --linea, lanzar usa la línea del PM: la abre la primera vez y la reusa después.
-        self.assertEqual(dw_lineas.pm_line(str(self.root), 'PM-test', str(self.project)), 'test')
-        self.assertEqual(self.git('rev-parse', '--abbrev-ref', 'pm/test'), 'pm/test')
-        self.assertEqual(dw_lineas.pm_line(str(self.root), 'PM-test', str(self.project)), 'test')
-        self.abrir_linea('repost')
-        with self.assertRaisesRegex(ValueError, 'varias líneas abiertas'):
-            dw_lineas.pm_line(str(self.root), 'PM-test', str(self.project))
-
     def test_squash_de_la_linea_no_cierra_en_falso(self):
         _, e, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001')
         self.git('merge', '-q', '--squash', 'pm/repost'); self.git('commit', '-qm', 'squash')

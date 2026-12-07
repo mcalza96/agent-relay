@@ -8,6 +8,7 @@ pub mod lineas_abrir;
 pub mod lineas_cierre;
 pub mod lineas_descarte;
 pub mod lineas_integra;
+pub mod lineas_limpia;
 pub mod lineas_remotas;
 pub mod lineas_retiro;
 pub mod lineas_sync;

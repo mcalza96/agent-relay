@@ -245,6 +245,14 @@ def read_dev_prompt(path: str, ticket: str) -> str:
     return f"TO: dev-{ticket}\n\n{text}"
 
 
+def _linea_limpia(root: str, linea: str) -> None:
+    """LINEA-CIERRE-LIMPIO punto 4 (RUST-66 3e: relay-request::lineas_limpia): la línea
+    declarada no arrastra commits de tickets dropped/closed fuera de main."""
+    respuesta = rust_puente.llamar("request line", {"op": "line.exigir_limpia", "root": str(root), "nombre": linea})
+    if "error" in respuesta:
+        raise ValueError(respuesta["error"])
+
+
 def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = None, *, retry: bool = False, project: str | None = None, linea: str | None = None, harness: str | None = None) -> str:
     """Encola un pedido en la cola de `inbox`. Vuelve al instante con el id del pedido."""
     sender = sender or pm
@@ -281,6 +289,7 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
         ln = leer_linea(root, linea)
         if ln["pm"] != pm or os.path.realpath(ln["project"]) != project:
             raise ValueError(f"la línea {linea} es de {ln['pm']} en {ln['project']}")
+        _linea_limpia(root, linea)
     qdir = queue_dir(root)
     crear_dir_estado(qdir)
     # Un ticket no se encola dos veces: un solo predicado decide el pedido abierto.
