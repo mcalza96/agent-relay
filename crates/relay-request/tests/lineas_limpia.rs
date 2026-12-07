@@ -91,6 +91,17 @@ fn a_line_with_a_dropped_ticket_outside_main_is_refused_with_the_discard_command
 }
 
 #[test]
+fn main_is_the_remote_ref_never_the_local_branch() {
+    let c = caso();
+    c.fila("T-VIEJO", "dropped 2026-11-20 (sin salida)");
+    c.linea("local", &["Integra T-VIEJO (T-VIEJO--PM-x--001)"]);
+    // The local main already holds the line; origin/main does not.
+    git(&c.repo, &["merge", "-q", "--ff-only", "pm/local"]);
+    let error = exigir_limpia(&c.root, "local").unwrap_err();
+    assert!(error.contains("T-VIEJO"), "{error}");
+}
+
+#[test]
 fn a_closed_ticket_counts_and_a_live_one_does_not() {
     let c = caso();
     c.fila("T-CERRADO", "**closed** (auto: entrega en origin/main)");
