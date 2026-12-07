@@ -22,13 +22,12 @@ import json
 import os
 import re
 import core.roles as roles
-import shutil
 import subprocess
 import sys
 from gate.runner import _candados_borrados, _carga_1m, _clasificar_total, _registrar_gate, _registrar_total, _traer_revision, MAIN, SOLO_TESTS, gate, gate_heredando
 from worktree.approvals import exigir as _exigir_aprobacion, _registrar_candados_ok, MSJ_SIN_ROJO_CON_PEDIDO, ui_de_pr as _ui_de_pr
 from worktree.lines import _borrar_rama_remota, line_requests, _line_path, revertir_integra, close_line, discard_line
-from worktree.state import LANZAR_DIR, SOLO_LECTURA, CheckoutConCambios, _ancestor, _binding, cabeza_o_huerfano, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _integrated, _location, _manual, _retirar_worktree, _traer_main, close_command, git, lane, marker_coincide, metadata, receipt
+from worktree.state import LANZAR_DIR, SOLO_LECTURA, CheckoutConCambios, _ancestor, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _retirar_worktree, _traer_main, close_command, git, lane, marker_coincide, metadata, receipt
 from worktree import state as _nucleo
 from core import receipt_contract as _contrato
 from gate import merge_row as fila_merge
@@ -38,14 +37,6 @@ from worktree.register import _exigir_frontera, _pedido_de_pr, _pedidos_de_pr, _
 from messaging.store import escribir_estado, proyectar_recibo, abrir_estado, crear_dir_estado, borrar_estado  # RUST-25: único escritor
 
 
-
-def _estado_despliegue(project: str, sha: str) -> dict:
-    """RUST-66: hosted deploy status of `sha`, read by `relay request deploy`."""
-    return rust_puente.llamar("request deploy", {"op": "deploy.estado", "project": project, "sha": sha})["resultado"]
-
-
-def _aviso_despliegue(resultado: dict) -> str | None:
-    return rust_puente.llamar("request deploy", {"op": "deploy.aviso", "resultado": resultado})["aviso"]
 
 def _transicionar(root, pedido, a=None, **datos):
     return proyectar_recibo(root, pedido, a, _path=receipt(root, pedido), **datos)
@@ -65,32 +56,6 @@ def _traer_main_con_aviso(project: str) -> str | None:
     except CheckoutConCambios as exc:
         return f"checkout {exc.checkout} sin sincronizar: tiene cambios rastreados; sincronízalo allí sin descartarlos"
     return None
-
-
-def _ya_cerrado(project: str, data: dict, sha: str) -> dict:
-    """Recibo `closed`: éxito sin tocar nada si su `verified` está en lo integrado; si no, falla.
-
-    Puente fino (RUST-64): el `_ancestor` lo recoge el llamador (dobles
-    mediante `dw_cierre._ancestor`); el veredicto y la receta viven en
-    `relay request close` (`close.verificar_cierre`).
-    """
-    verified = data.get("verified")
-    try:
-        en_main = bool(verified) and _ancestor(project, verified, sha)
-    except ValueError:
-        raise
-    res = rust_puente.llamar("request close", {"op": "close.verificar_cierre",
-                                        "verificado": verified, "sha": sha,
-                                        "en_main": bool(en_main)})
-    if not res.get("ok"):
-        raise ValueError(res["mensaje"])
-    return data
-
-
-def _releer_ya_cerrado(path: Path, project: str, sha: str) -> dict | None:
-    """Relee antes de cada transición final: si otro cierre ganó, devuelve su recibo."""
-    actual = json.loads(path.read_text())
-    return _ya_cerrado(project, actual, sha) if actual.get("status") == "closed" else None
 
 
 def _exigir_capacidades_harness(project: str, base: str, head: str) -> None:
@@ -263,149 +228,15 @@ def _preview_extra(entry: dict, data: dict) -> str | None:
     return cwd
 
 
-def close_manual(root: str, request_id: str, integrated_sha: str, synchronize: bool = False) -> dict:
-    """Retiro post-merge sin recibo (DREAM-R1, D-12): mismo criterio y estado final que `close`,
-    sin suites (M-154), sesión ni preview; no escribe recibo.
-    """
-    import messaging.mailbox as inbox
-    request_id = _id(request_id)
-    entry = _manual(root, request_id)
-    if entry is None:
-        raise ValueError("pedido sin lanzamiento único registrado")
-    project = _binding(root, entry["project"])
-    sha = _commit(project, integrated_sha)
-    branch_ref = f"refs/heads/{entry['branch']}"
-    present = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref],
-                             capture_output=True, text=True)
-    tip = present.stdout.strip() if present.returncode == 0 else None
-    if tip is None:
-        raise ValueError(f"la rama {entry['branch']} no existe; no hay entrega manual que cerrar")
-    directory = entry["directory"]
-    if Path(directory).exists():
-        if git(directory, "rev-parse", "HEAD") != tip:
-            raise ValueError("el worktree avanzó después de entregar")
-        _clean(directory)
-    _integrated(entry, sha, tip)
-    aviso = _traer_main_con_aviso(project) if synchronize else None
-    if not _en_main(project, sha):
-        raise ValueError(f"--integrado {sha[:12]} no está en main: usa un SHA de main que contenga la entrega (el tip actual o un ancestro posterior a su integración) y repite el cierre")
-    with inbox.launch_lock(root):
-        if not _en_main(project, sha):
-            raise ValueError("main cambió y --integrado ya no está en main; repite con el SHA actual")
-        present = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref],
-                                 capture_output=True, text=True)
-        if present.returncode != 0 or present.stdout.strip() != tip:
-            raise ValueError("la rama avanzó durante el cierre")
-        if Path(directory).exists():
-            if git(directory, "rev-parse", "HEAD") != tip:
-                raise ValueError("el worktree avanzó durante el cierre")
-            _clean(directory)
-        _retirar_worktree(project, directory)
-        branch_guard.delete_branch_if_free(project, branch_ref, tip, excluir=directory, git=git)
-        return {"id": request_id, "project": project, "branch": entry["branch"],
-                "directory": directory, "base": entry["base"], "commit": tip,
-                "status": "closed", "manual": True, "verified": sha, **({"sin-sincronizar": aviso} if aviso else {})}
-
-
-def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchronize: bool = False) -> dict:
-    """Cierra entrega integrada: verifica, apaga preview y retira worktree y rama; sin suites
-    (gate en registrar-pr). --integrado acepta cualquier SHA de main con la entrega.
-    """
-    try:
-        entry = _entry(root, request_id)
-    except ValueError as exc:
-        if str(exc) != "pedido sin lanzamiento único registrado":
-            raise
-        return close_manual(root, request_id, integrated_sha, synchronize)
-    path = receipt(root, request_id)
-    if not path.exists():
-        raise ValueError("falta una entrega con commit")
-    data = json.loads(path.read_text())
-    if any(data.get(key) != entry.get(key) for key in ("id", "project", "branch", "base", "gestion", "directory", "session")):
-        raise ValueError("la entrega no corresponde al lanzamiento")
-    if data.get("status") == "superseded":
-        raise ValueError(f"entrega superada por {data.get('superseded_by')}; no se cierra: "
-                         f"retírala con descartar --pedido {request_id} --motivo \"<texto>\"")
-    project, directory = entry["project"], entry["directory"]
-    if data.get("status") == "closed":
-        return _ya_cerrado(project, data, _commit(project, integrated_sha))
-    _idle(root, entry)
-    sha = _commit(project, integrated_sha)
-    reanudado = data["status"] == "verified"
-    if not _en_main(project, sha) or (reanudado and not _en_main(project, data.get("verified", sha))):
-        res = rust_puente.llamar("request close", {"op": "close.verificar_cierre",
-                                            "verificado": data.get("verified") or sha,
-                                            "sha": sha, "en_main": False})
-        raise ValueError(res.get("mensaje") or (
-            f"--integrado {sha[:12]} no está en {refmain.REMOTO}: usa un SHA que contenga "
-            "la entrega; el recibo sigue verified"))
-    tip = _commit(project, data["commit"])
-    esperados = pr_mergeada._esperados_cierre(project, data, tip)
-    aviso = _traer_main_con_aviso(project) if synchronize else None
-    tip_en_main = _en_main(project, tip)
-    if "preview" not in data and not tip_en_main:
-        raise ValueError("falta registrar preview o --sin-preview; no se retira la entrega")
-    exists = Path(directory).exists()
-    md = metadata(directory) if exists else None
-    cabeza, huerfano = None, False
-    if reanudado and exists and md is None and not (Path(directory) / ".git").exists():
-        if directory != _location(project, entry["id"])[0]:
-            raise ValueError("metadata no coincide")
-        subprocess.run(["git", "-C", project, "worktree", "unlock", directory], capture_output=True)
-        shutil.rmtree(directory)
-        git(project, "worktree", "prune")
-    elif exists:
-        if not marker_coincide(md, entry):
-            raise ValueError("metadata no coincide")
-        if not reanudado:
-            cabeza, huerfano = cabeza_o_huerfano(directory, tip_en_main)
-            if not huerfano and cabeza not in esperados and not (tip_en_main and _en_main(project, cabeza)):
-                raise ValueError("el worktree avanzó después de entregar")
-    elif not tip_en_main and data.get("verified") != sha:
-        raise ValueError("el worktree desapareció antes del cierre; requiere revisión")
-    _integrated(entry, sha, tip)
-    present = subprocess.run(["git", "-C", project, "rev-parse", "--verify",
-                              f"refs/heads/{entry['branch']}"], capture_output=True, text=True)
-    actual = present.stdout.strip() if present.returncode == 0 else None
-    if reanudado:
-        if actual is not None and not _en_main(project, actual):
-            raise ValueError(f"la rama {entry['branch']} apunta a {actual[:12]}, fuera de origin/main: "
-                             "falta integrar ese commit; el recibo sigue verified")
-    elif actual is not None and actual not in esperados and not (tip_en_main and _en_main(project, actual)):
-        raise ValueError("la rama avanzó durante el cierre")
-    extra = _preview_extra(entry, data) if not reanudado else None
-    if extra is not None:
-        _integrated(entry, sha, data["preview"]["sha"])
-        _clean(extra)
-    cambios = {"verified": sha, **({"sin-sincronizar": aviso} if aviso else {})}
-    sello = rust_puente.llamar("request close", {"op": "close.sello",
-                                          "tip_en_main": bool(tip_en_main),
-                                          "existe_dir": bool(exists),
-                                          "cabeza_es_tip": bool(cabeza == tip),
-                                          "tiene_preview": "preview" in data,
-                                          "tiene_pr": "pr" in data,
-                                          "sha": sha})["sello"]
-    if sello is not None:
-        cambios["cerrado-por"] = sello
-    if cerrado := _releer_ya_cerrado(path, project, sha):
-        return cerrado
-    data = _transicionar(root, request_id, "verified", _esperado=data, **cambios)
-    if extra is not None and Path(extra).exists():
-        git(project, "worktree", "remove", extra)
-    _retirar_worktree(project, directory, forzado=huerfano)
-    if actual is not None:
-        branch_guard.delete_branch_if_free(project, f"refs/heads/{entry['branch']}", actual, excluir=directory, git=git)
-    # RUST-66: deploy status lives in Rust (`relay request deploy`).
-    cierre = {"despliegue": _estado_despliegue(project, sha)}
-    if motivo := _borrar_rama_remota(project, entry["branch"]):
-        cierre["rama-remota"] = motivo
-    if cerrado := _releer_ya_cerrado(path, project, sha):
-        return cerrado
-    data = _transicionar(root, request_id, "closed", **cierre)
-    texto = _aviso_despliegue(data["despliegue"])
-    if texto:
-        print(texto, file=sys.stderr)
-    return data
+def close(root: str, request_id: str, integrated_sha: str, db_path: str = "", synchronize: bool = False) -> dict:
+    """RUST-66: the close is native (`relay dev_worktree cerrar --pedido`); the full receipt back."""
+    argv = [str(rust_puente._binario()), "dev_worktree", "cerrar", root, "--pedido", request_id,
+            "--integrado", integrated_sha, "--completo", *(["--sincronizar"] if synchronize else [])]
+    r = subprocess.run(argv, capture_output=True, text=True)
+    if r.returncode:
+        raise ValueError(r.stderr.removeprefix("error: ").split("\nNo retires manualmente")[0].strip())
+    print(r.stderr, end="", file=sys.stderr)
+    return json.loads(r.stdout)
 
 
 def _actualizar_skill_instalada(root: str, pm: str | None, ticket: str | None = None,

@@ -404,23 +404,6 @@ def _proyectos_del_buzon(root: str) -> list[str]:
 
 
 
-def _manual(root: str, request_id: str) -> dict | None:
-    """Entrada reconstruida de un worktree administrado sin lanzamiento ni recibo
-    (DREAM-R1, sesiones manuales D-12): solo la metadata trae project/base/directory."""
-    for project in _proyectos_del_buzon(root):
-        directory, branch = _location(project, request_id)
-        if not Path(directory).exists():
-            continue
-        meta = metadata(directory)
-        if meta and all(meta.get(key) == value for key, value in
-                        (("id", request_id), ("project", project),
-                         ("branch", branch), ("directory", directory))) and meta.get("base"):
-            return {"id": request_id, "project": project, "branch": branch,
-                    "base": meta["base"], "gestion": meta.get("gestion"), "directory": directory}
-    return None
-
-
-
 def _clean(directory: str) -> None:
     sucios = git(directory, "status", "--porcelain", "--untracked-files=all", ":!target/")
     if sucios:
@@ -471,23 +454,6 @@ def cerrar_pendiente_fila(gestion: str, pedido_id: str, pendiente: dict) -> None
     gate_cola.actualizar(gestion, lambda filas: [
         p.update(**{"cierre-pendiente": pendiente})
         for p in filas if p.get("id") == pedido_id])
-
-
-def cabeza_o_huerfano(directory: str, permitir: bool) -> tuple[str | None, bool]:
-    """Cabeza del worktree y si apuntaba a una ref inexistente.
-
-    El huérfano muestra el índice completo como «A»: con `permitir` se omite
-    `_clean` para que un cierre ya integrado pueda retirarlo con `--force`.
-    """
-    try:
-        cabeza = git(directory, "rev-parse", "HEAD")
-    except ValueError:
-        if not permitir:
-            raise ValueError("el worktree tiene cambios sin commit o archivos sin seguimiento") from None
-        return None, True
-    _clean(directory)
-    return cabeza, False
-
 
 
 def _commit(project: str, value: str) -> str:

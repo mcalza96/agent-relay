@@ -184,7 +184,6 @@ class SinRojoSubcomandoTest(unittest.TestCase):
     def por_argv(self, head, argv):
         """Subcomando real por argv, con GH y merge simulados y gate real."""
         import worktree.pr_watch as pr_watch
-        import worktree.close as despliegue
         from worktree.approvals import aprobar
         root = str(self.inbox)
         (self.inbox / ".lanzar" / "log").write_text(json.dumps({"project": str(self.repo)}) + "\n")
@@ -193,8 +192,7 @@ class SinRojoSubcomandoTest(unittest.TestCase):
         vista = json.dumps({"state": "OPEN", "baseRefName": "main",
                             "headRefOid": head, "additions": 1})
         with patch.object(pr_watch, "_gh", return_value=vista), \
-                patch.object(dw_cierre, "_merge_pr", return_value="0" * 40), \
-                patch.object(despliegue, "_estado_despliegue", return_value={"estado": "simulado"}):
+                patch.object(dw_cierre, "_merge_pr", return_value="0" * 40):
             fuera, error = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(fuera), contextlib.redirect_stderr(error):
                 try:

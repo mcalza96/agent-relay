@@ -104,10 +104,12 @@ pub fn aplicar(id: &str, vigente: Value, cambio: &Cambio) -> Result<Map<String, 
         }
     }
     if a == Some("closed")
-        && !vigente
-            .get("verified")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
+        // Python truthiness: `verified` is the integrated SHA (or `true`).
+        && !vigente.get("verified").is_some_and(|v| match v {
+            Value::Bool(b) => *b,
+            Value::String(t) => !t.is_empty(),
+            _ => false,
+        })
         && cambio.datos.get("sin_merge") != Some(&Value::Bool(true))
     {
         return Err("pasar a closed sin retiro verificado no está permitido".to_string());

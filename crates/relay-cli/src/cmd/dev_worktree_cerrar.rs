@@ -1,0 +1,347 @@
+//! `relay dev_worktree cerrar <root> --pedido ID --integrado SHA
+//! [--sincronizar] [--completo]` (RUST-66 step 2, MD-4): closes an
+//! integrated delivery. Port of `worktree/close.py::close` and
+//! `close_manual`: checks, retires the preview worktree, the request
+//! worktree and its branch, and moves the receipt `verified` then `closed`.
+//! No suites (the gate ran at merge).
+
+use crate::dev_worktree_cerrar_pasos::{
+    borrar_rama_si_libre, cabeza_o_huerfano, leer, manual, preview_extra, releer_ya_cerrado,
+    retirar_worktree, texto, transicionar, ya_cerrado,
+};
+use crate::dev_worktree_integrar::{exigir_idle, harness_propio};
+use relay_engine::cierre_git::{esperados, integrado, marker_coincide};
+use relay_engine::cierre_main::{en_main, sincronizar};
+use relay_engine::consumidor::{self, Evento, MaquinaReal};
+use relay_engine::delivery::{dirty, resolve};
+use relay_engine::lanzamiento::{entrada, ubicacion, vinculo};
+use relay_git::arbol::{Git, GitCli};
+use relay_git::github::GhCli;
+use relay_request::close::{sello_cierre, verificar_cierre, Cuadro};
+use relay_request::deploy;
+use relay_request::integrar_reglas::IDENTIDAD;
+use relay_request::lineas_descarte::candado_lanzar;
+use relay_request::lineas_remotas::borrar_rama_remota;
+use relay_request::lineas_sync::metadata;
+use serde_json::{json, Map, Value};
+use std::path::{Path, PathBuf};
+
+const SIN_LANZAMIENTO: &str = "pedido sin lanzamiento único registrado";
+
+fn rama_actual(git: &dyn Git, project: &Path, branch: &str) -> Option<String> {
+    git.correr(
+        project,
+        &["rev-parse", "--verify", &format!("refs/heads/{branch}")],
+    )
+    .ok()
+    .map(|s| s.trim().to_string())
+}
+
+/// Close of request `id` at the integrated `integrado` (any SHA of main
+/// holding the delivery).
+pub fn cerrar(
+    root: &Path,
+    id: &str,
+    integrado_sha: &str,
+    sincroniza: bool,
+) -> Result<Value, String> {
+    let git = GitCli;
+    let entry = match entrada(root, id, &git) {
+        Ok(e) => e,
+        Err(e) if e == SIN_LANZAMIENTO => {
+            return cerrar_manual(root, id, integrado_sha, sincroniza)
+        }
+        Err(e) => return Err(e),
+    };
+    let ruta = root.join(".lanzar").join(format!("{id}.delivery"));
+    let data = leer(&ruta).ok_or("falta una entrega con commit")?;
+    if IDENTIDAD.iter().any(|k| data.get(*k) != entry.get(*k)) {
+        return Err("la entrega no corresponde al lanzamiento".into());
+    }
+    if texto(&data, "status") == "superseded" {
+        return Err(format!(
+            "entrega superada por {}; no se cierra: retírala con descartar --pedido {id} \
+             --motivo \"<texto>\"",
+            data.get("superseded_by")
+                .and_then(Value::as_str)
+                .unwrap_or("None")
+        ));
+    }
+    let project = PathBuf::from(texto(&entry, "project"));
+    let directory = PathBuf::from(texto(&entry, "directory"));
+    if texto(&data, "status") == "closed" {
+        let sha = resolve(&git, &project, integrado_sha)?;
+        return ya_cerrado(&git, &project, data, &sha);
+    }
+    exigir_idle(root, &entry, Some(&data), &harness_propio(&project))?;
+    let sha = resolve(&git, &project, integrado_sha)?;
+    let reanudado = texto(&data, "status") == "verified";
+    let verificado = Some(texto(&data, "verified")).filter(|v| !v.is_empty());
+    if !en_main(&git, &project, &sha)
+        || (reanudado && !en_main(&git, &project, verificado.unwrap_or(&sha)))
+    {
+        return Err(
+            verificar_cierre(Some(verificado.unwrap_or(&sha)), &sha, false)
+                .err()
+                .map_or_else(
+                    || "--integrado no está en origin/main".into(),
+                    |e| e.to_string(),
+                ),
+        );
+    }
+    let tip = resolve(&git, &project, texto(&data, "commit"))?;
+    let validos = esperados(&git, &project, &tip, &data)?;
+    let aviso = if sincroniza {
+        sincronizar(&git, &project)?
+    } else {
+        None
+    };
+    let tip_en_main = en_main(&git, &project, &tip);
+    if data.get("preview").is_none() && !tip_en_main {
+        return Err("falta registrar preview o --sin-preview; no se retira la entrega".into());
+    }
+    let existe = directory.exists();
+    let md = if existe { metadata(&directory)? } else { None };
+    let (mut cabeza, mut huerfano) = (None, false);
+    if reanudado && existe && md.is_none() && !directory.join(".git").exists() {
+        if directory != ubicacion(&project, texto(&entry, "id")).0 {
+            return Err("metadata no coincide".into());
+        }
+        let d = directory.to_string_lossy();
+        let _ = git.correr(&project, &["worktree", "unlock", &d]);
+        std::fs::remove_dir_all(&directory).map_err(|e| e.to_string())?;
+        git.correr(&project, &["worktree", "prune"])
+            .map_err(|e| e.to_string())?;
+    } else if existe {
+        if !marker_coincide(md.as_ref(), &entry) {
+            return Err("metadata no coincide".into());
+        }
+        if !reanudado {
+            (cabeza, huerfano) = cabeza_o_huerfano(&git, &directory, tip_en_main)?;
+            if let Some(c) = cabeza.as_deref().filter(|_| !huerfano) {
+                if !validos.contains(c) && !(tip_en_main && en_main(&git, &project, c)) {
+                    return Err("el worktree avanzó después de entregar".into());
+                }
+            }
+        }
+    } else if !tip_en_main && verificado != Some(sha.as_str()) {
+        return Err("el worktree desapareció antes del cierre; requiere revisión".into());
+    }
+    let base = texto(&entry, "base");
+    integrado(&git, &project, &sha, &tip, base)?;
+    let branch = texto(&entry, "branch");
+    let actual = rama_actual(&git, &project, branch);
+    if let Some(a) = actual.as_deref() {
+        if reanudado && !en_main(&git, &project, a) {
+            return Err(format!(
+                "la rama {branch} apunta a {}, fuera de origin/main: falta integrar ese commit; \
+                 el recibo sigue verified",
+                &a[..a.len().min(12)]
+            ));
+        }
+        if !reanudado && !validos.contains(a) && !(tip_en_main && en_main(&git, &project, a)) {
+            return Err("la rama avanzó durante el cierre".into());
+        }
+    }
+    let extra = if reanudado {
+        None
+    } else {
+        preview_extra(&git, &entry, &data)?
+    };
+    if let Some(dir) = &extra {
+        let sha_preview = texto(data.get("preview").unwrap_or(&Value::Null), "sha");
+        integrado(&git, &project, &sha, sha_preview, base)?;
+        dirty(&git, dir)?;
+    }
+    let mut cambios = Map::new();
+    cambios.insert("verified".into(), json!(sha));
+    if let Some(a) = &aviso {
+        cambios.insert("sin-sincronizar".into(), json!(a));
+    }
+    let cuadro = Cuadro {
+        tip_en_main,
+        existe_dir: existe,
+        cabeza_es_tip: cabeza.as_deref() == Some(tip.as_str()),
+        tiene_preview: data.get("preview").is_some(),
+        tiene_pr: data.get("pr").is_some(),
+        sha: sha.clone(),
+    };
+    if let Some(sello) = sello_cierre(&cuadro) {
+        cambios.insert("cerrado-por".into(), json!(sello));
+    }
+    if let Some(c) = releer_ya_cerrado(&git, &ruta, &project, &sha)? {
+        return Ok(c);
+    }
+    transicionar(root, id, "verified", cambios, Some(data))?;
+    if let Some(dir) = extra.filter(|d| d.exists()) {
+        git.correr(&project, &["worktree", "remove", &dir.to_string_lossy()])
+            .map_err(|e| e.to_string())?;
+    }
+    retirar_worktree(&git, &project, &directory, huerfano)?;
+    if let Some(a) = &actual {
+        borrar_rama_si_libre(
+            &git,
+            &project,
+            &format!("refs/heads/{branch}"),
+            a,
+            &directory,
+        )?;
+    }
+    let mut cierre = Map::new();
+    let p = project.to_string_lossy();
+    cierre.insert("despliegue".into(), deploy::estado(&GhCli, &p, &sha));
+    if let Some(motivo) = borrar_rama_remota(&p, branch)? {
+        cierre.insert("rama-remota".into(), json!(motivo));
+    }
+    if let Some(c) = releer_ya_cerrado(&git, &ruta, &project, &sha)? {
+        return Ok(c);
+    }
+    let cerrado = transicionar(root, id, "closed", cierre, None)?;
+    if let Some(texto) = deploy::aviso(cerrado.get("despliegue").unwrap_or(&Value::Null)) {
+        eprintln!("{texto}");
+    }
+    Ok(cerrado)
+}
+
+/// Post-merge retire with no receipt (DREAM-R1, D-12): same checks and
+/// final state as `cerrar`, no session nor preview; writes no receipt.
+fn cerrar_manual(
+    root: &Path,
+    id: &str,
+    integrado_sha: &str,
+    sincroniza: bool,
+) -> Result<Value, String> {
+    let git = GitCli;
+    let entry = manual(root, id).ok_or(SIN_LANZAMIENTO)?;
+    let project = vinculo(root, Path::new(texto(&entry, "project")), &git)?;
+    let sha = resolve(&git, &project, integrado_sha)?;
+    let branch = texto(&entry, "branch");
+    let tip = rama_actual(&git, &project, branch)
+        .ok_or_else(|| format!("la rama {branch} no existe; no hay entrega manual que cerrar"))?;
+    let directory = PathBuf::from(texto(&entry, "directory"));
+    let sigue = |momento: &str| -> Result<(), String> {
+        if directory.exists() {
+            let cabeza = git
+                .correr(&directory, &["rev-parse", "HEAD"])
+                .map_err(|e| e.to_string())?;
+            if cabeza.trim() != tip {
+                return Err(format!("el worktree avanzó {momento}"));
+            }
+            dirty(&git, &directory)?;
+        }
+        Ok(())
+    };
+    sigue("después de entregar")?;
+    integrado(&git, &project, &sha, &tip, texto(&entry, "base"))?;
+    let aviso = if sincroniza {
+        sincronizar(&git, &project)?
+    } else {
+        None
+    };
+    if !en_main(&git, &project, &sha) {
+        return Err(format!(
+            "--integrado {} no está en main: usa un SHA de main que contenga la entrega (el tip \
+             actual o un ancestro posterior a su integración) y repite el cierre",
+            &sha[..sha.len().min(12)]
+        ));
+    }
+    let _candado = candado_lanzar(root)?;
+    if !en_main(&git, &project, &sha) {
+        return Err(
+            "main cambió y --integrado ya no está en main; repite con el SHA actual".into(),
+        );
+    }
+    if rama_actual(&git, &project, branch).as_deref() != Some(tip.as_str()) {
+        return Err("la rama avanzó durante el cierre".into());
+    }
+    sigue("durante el cierre")?;
+    retirar_worktree(&git, &project, &directory, false)?;
+    borrar_rama_si_libre(
+        &git,
+        &project,
+        &format!("refs/heads/{branch}"),
+        &tip,
+        &directory,
+    )?;
+    let mut fuera = json!({"id": id, "project": project, "branch": branch,
+        "directory": directory, "base": entry.get("base"), "commit": tip,
+        "status": "closed", "manual": true, "verified": sha});
+    if let Some(a) = aviso {
+        fuera["sin-sincronizar"] = json!(a);
+    }
+    Ok(fuera)
+}
+
+/// FONDO-A-EVENTOS: a close frees a slot, so it wakes the launcher (`suelto`).
+fn soltar_lanzador(root: &Path) {
+    let Ok(relay) = std::env::current_exe() else {
+        return;
+    };
+    let argv = [
+        relay.display().to_string(),
+        "lanzar".into(),
+        root.display().to_string(),
+    ];
+    let candado = root.join(".lanzar").join("lanzar.lock");
+    let env: Vec<(String, String)> = std::env::vars().collect();
+    consumidor::asegurar(
+        &Evento {
+            nombre: "lanzar",
+            raiz: root,
+            argv: &argv,
+            log: None,
+            env: &env,
+            candado: Some(&candado),
+        },
+        &MaquinaReal,
+    );
+}
+
+fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
+    args.windows(2)
+        .find(|w| w[0] == name)
+        .map(|w| w[1].as_str())
+}
+
+/// True when `cerrar <args>` is the per-request close served here.
+pub fn es_nativo(args: &[String]) -> bool {
+    flag(args, "--pedido").is_some()
+        && flag(args, "--integrado").is_some()
+        && !args.iter().any(|a| a == "--linea" || a == "--sin-merge")
+}
+
+/// `args` start at `cerrar`.
+pub fn run(args: &[String]) -> i32 {
+    let con_valor = ["--pedido", "--integrado"];
+    let root = args.iter().enumerate().skip(1).find_map(|(i, a)| {
+        (!a.starts_with("--") && !con_valor.contains(&args[i - 1].as_str())).then_some(a)
+    });
+    let (Some(root), Some(id), Some(sha)) =
+        (root, flag(args, "--pedido"), flag(args, "--integrado"))
+    else {
+        eprintln!(
+            "uso: relay dev_worktree cerrar <root> --pedido ID --integrado SHA [--sincronizar]"
+        );
+        return 2;
+    };
+    let root = std::fs::canonicalize(root).unwrap_or_else(|_| PathBuf::from(root));
+    let resultado = cerrar(&root, id, sha, args.iter().any(|a| a == "--sincronizar"));
+    match resultado {
+        Ok(v) => {
+            soltar_lanzador(&root);
+            if args.iter().any(|a| a == "--completo") {
+                println!("{v}");
+            } else {
+                println!("{}", crate::dev_worktree::resumir(v, &root));
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!(
+                "error: {e}\nNo retires manualmente la entrega. Usa el inbox registrado y \
+                 conserva el error completo (sin ocultarlo con tail)."
+            );
+            2
+        }
+    }
+}

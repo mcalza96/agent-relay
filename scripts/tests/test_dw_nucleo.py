@@ -40,10 +40,7 @@ class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
 
     def test_verde_retira_solo_despues_de_integrar_y_verificar_sha(self):
         e, sha=self.prefijo_integrado()
-        # RUST-66: the deploy state is classified by `relay request deploy`
-        # (crates/relay-request/tests/deploy.rs); here, close stores it.
-        with patch("worktree.close._estado_despliegue", return_value={'estado':'sin_estado'}):
-            result=self.close(e)
+        result=self.close(e)
         self.assertEqual(result['status'],'closed')
         self.assertEqual(result['verified'],sha)
         self.assertFalse((self.base/'gate.log').exists())  # cerrar no corre suite
@@ -56,28 +53,13 @@ class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
     def test_cierre_registra_integrado_sin_desplegar_por_cupo(self):
         # Candado 2026-11-10: Vercel rechazó #84/#85/#81 por cupo y el cierre no lo vio.
         e, sha=self.prefijo_integrado()
-        cupo={'estado':'bloqueado_cupo','contexto':'Vercel',
-              'detalle':'Deployment rate limited — retry in 24 hours.'}
-        with patch("worktree.close._estado_despliegue", return_value=cupo):
-            result=self.close(e)
+        self.gh_estado([{'state':'failure','context':'Vercel',
+                         'description':'Deployment rate limited — retry in 24 hours.'}])
+        result=self.close(e)
         self.assertEqual(result['status'],'closed')
         self.assertEqual(result['despliegue']['estado'],'bloqueado_cupo')
         guardado=json.loads(dw_nucleo.receipt(str(self.root),e['id']).read_text())
         self.assertEqual(guardado['despliegue']['estado'],'bloqueado_cupo')
-
-    def test_runtime_desconocido_o_timestamps_iguales_no_autorizan_retiro(self):
-        e, sha=self.prefijo_integrado()
-        # R4 (M-1043): sesión borrada SIN recibo `delivered`; la regla global no aplica.
-        recibo=dw_nucleo.receipt(str(self.root),e['id'])
-        datos=json.loads(recibo.read_text())
-        datos['status']='lanzado'
-        recibo.write_text(json.dumps(datos)+'\n')
-        self.harness_estado.estados.pop(e['session'])
-        with self.assertRaisesRegex(ValueError,'idle'):self.close(e)
-        with self.assertRaisesRegex(ValueError,'idle'):self.close(e)
-        self.assertTrue(Path(e['directory']).exists())
-        # REGISTRO-SIN-SUITE: registrar-pr no corre gate; cerrar falló en idle, antes del gate.
-        self.assertFalse((self.base/'gate.log').exists())
 
     def test_sesion_borrada_por_el_reap_no_bloquea_el_cierre(self):
         e, sha=self.prefijo_integrado()

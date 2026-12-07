@@ -77,17 +77,20 @@ class ConstantecompartidaTest(unittest.TestCase):
         self.assertIn("for key in CAMPOS_MARKER", _fuente("nucleo"))
 
     def test_quien_escribe_deriva_de_la_constante(self):
-        for modulo in ("entrega", "lineas"):
-            fuente = _fuente(modulo)
-            self.assertIn("CAMPOS_MARKER", fuente)
-            self.assertIn("for key in CAMPOS_MARKER", fuente, modulo)
-        self.assertIn('data["rama_pr"] = rama_pr', _fuente("entrega"))
-        self.assertIn("data.update(linea=name, pm=pm)", _fuente("lineas"))
+        # RUST-66 3e: the line marker is written by `lineas_abrir` (Rust,
+        # tests/lineas_abrir.rs::opening_creates_the_locked_worktree_marker_and_record).
+        fuente = _fuente("entrega")
+        self.assertIn("for key in CAMPOS_MARKER", fuente)
+        self.assertIn('data["rama_pr"] = rama_pr', fuente)
 
     def test_los_cuatro_puntos_de_cierre_usan_el_predicado_compartido(self):
         fuente = _fuente("cierre")
         llamadas = _llamadas_coincide(fuente)
-        self.assertEqual(len(llamadas), 4)
+        # RUST-66: the fourth (the close) is `relay dev_worktree cerrar`.
+        self.assertEqual(len(llamadas), 3)
+        from core import paths as _paths
+        rust = (_paths.REPO / "crates/relay-cli/src/cmd/dev_worktree_cerrar.rs").read_text(encoding="utf-8")
+        self.assertIn("marker_coincide(md.as_ref(), &entry)", rust)
         for llamada in llamadas:
             self.assertEqual(len(llamada.args), 2)
             self.assertIsInstance(llamada.args[1], ast.Name)

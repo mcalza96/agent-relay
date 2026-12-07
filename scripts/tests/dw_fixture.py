@@ -35,22 +35,7 @@ from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 # MISMO path absoluto, así que no hay que reescribir .scrum.toml, el gate ni el
 # insteadOf del remote. La copia se renueva en setUp: ningún test ve mutaciones del anterior.
 # `gh` double for the Rust binary: answers what `registrar-pr` asks.
-_GH_FALSO = '''import json, sys
-estado = json.load(open({estado!r}))
-args = sys.argv[1:]
-if args[:2] == ["api", "--paginate"]:
-    print(json.dumps([[]])); sys.exit(0)
-if args and args[0] == "api":
-    ruta = args[-1]
-    if ruta.endswith("/statuses"):
-        print(json.dumps(estado["statuses"])); sys.exit(0)
-    if "deployments" in ruta:
-        print(json.dumps(estado["deployments"])); sys.exit(0)
-    clave = "api " + ruta
-    if clave in estado:
-        print(json.dumps(estado[clave])); sys.exit(0)
-print("gh falso: sin respuesta para " + " ".join(args), file=sys.stderr); sys.exit(1)
-'''
+from dw_fixture_externos import _GH_FALSO, _escribir_gh, HarnessEstadoFixture  # noqa: E402
 
 _FIXTURE_TEMPS = []
 _BASE = None
@@ -203,26 +188,6 @@ def _congelar_prefijo(clave, base, entry, sha, extra):
                           sha, copy.deepcopy(extra or {}))
 
 
-class HarnessEstadoFixture:
-    """Doble mínimo del puerto para los estados que consulta el núcleo."""
-
-    def __init__(self):
-        self.estados = {}
-
-    def crear(self, root):
-        return self
-
-    def estado(self, sid):
-        if sid not in self.estados:
-            raise KeyError(sid)
-        return {"estado": self.estados[sid]}
-
-    def lanzar(self, pedido):
-        pedido["ejecutar"]([], pedido["prompt"], pedido["directorio"],
-                           pedido["al_observar"],
-                           lambda line: json.loads(line).get("sessionID"))
-
-
 # Servidores simulados del candado TEST-PREVIEW-HUERFANO: se guardan con
 # referencia para que el GC no emita ResourceWarning; los baja el cleanup.
 _HUERFANOS_SIMULADOS = []
@@ -321,7 +286,7 @@ class DevWorktreeFixture:
         self.temporal_mock = _parchear(self,
             patch.object(dw_gate, '_correr_en_temporal', side_effect=correr_temporal))
         self.database = self.base/'runtime.db'
-        self.harness_estado = HarnessEstadoFixture()
+        self.harness_estado = HarnessEstadoFixture(self.database)
         self.harness_mock = _parchear(self, patch.object(
             harness, 'cargar',
             return_value=type('HarnessLoader', (), {
@@ -329,7 +294,15 @@ class DevWorktreeFixture:
                 'crear': lambda _self, root: self.harness_estado,
             })(),
         ))
-        self.env = _parchear(self, patch.dict(os.environ, {'OPENCODE_DB':str(self.database)}))
+        # RUST-66: the native close asks `gh` for the deploy state; the double answers.
+        bin_dir = self.base / 'bin'; bin_dir.mkdir(exist_ok=True)
+        _escribir_gh(self)
+        self.env = _parchear(self, patch.dict(os.environ, {'OPENCODE_DB':str(self.database),
+                                                           'PATH':f'{bin_dir}:{os.environ["PATH"]}'}))
+
+    def gh_estado(self, statuses=None):
+        """Writes the `gh` double on the fixture's PATH with these commit statuses."""
+        _escribir_gh(self, statuses)
 
     def tearDown(self):
         # R3: los dobles ya se restauran con addCleanup en _parchear (incluso si

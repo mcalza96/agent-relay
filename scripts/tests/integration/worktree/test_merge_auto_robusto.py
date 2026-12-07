@@ -313,51 +313,5 @@ class FetchConReintentoTest(unittest.TestCase):
         # El reintento se cuenta: una sola llamada fallida, sin espera a tiempo.
         self.assertEqual(len(llamadas), 1)
 
-    @salta_en_rapido
-    def test_cierre_con_lock_una_vez_deja_el_recibo_cerrado(self):
-        # PR 285: el merge salió bien pero el cierre falló en el fetch; con el
-        # reintento el mismo cierre deja el recibo en closed.
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            repo, remoto = self._repo(base)
-            config_local(repo).write_text(
-                f'gestion = "{base / "gestion"}"\n', encoding="utf-8")
-            root = base / "gestion" / "inbox"
-            (root / ".lanzar").mkdir(parents=True)
-            pid = "MAR-C--PM-x--001"
-            directory = str(base / ".scrum-worktrees" / "app" / pid)
-            entry = {"id": pid, "project": str(repo), "branch": f"dev/{pid}",
-                     "base": remoto, "gestion": str(base / "gestion"),
-                     "directory": directory, "session": "ses",
-                     "pm": "PM-x", "ticket": "MAR-1"}
-            (root / ".lanzar" / "log").write_text(json.dumps(entry) + "\n", encoding="utf-8")
-            recibo = dict(entry, status="delivered", commit=remoto, pr=PR,
-                          pr_head=remoto, verified=remoto,
-                          preview={"pid": 1, "port": 3000, "sha": remoto,
-                                   "cwd": directory})
-            (root / ".lanzar" / f"{pid}.delivery").write_text(json.dumps(recibo))
-            worktree_fixture.revisar_ok(root, pid, remoto)
-            real = dw_nucleo.git
-            fetches = []
-
-            def doble(r, *args):
-                if list(args) == ["fetch", "origin", "main"] and not fetches:
-                    fetches.append(1)
-                    raise ValueError("git fetch origin main: error: cannot lock ref "
-                                     "'refs/remotes/origin/main'")
-                return real(r, *args)
-
-            import worktree.close as despliegue
-            with patch.object(dw_nucleo, "git", side_effect=doble), \
-                    patch.object(dw_cierre, "_idle", return_value=None), \
-                    patch.object(despliegue, "_estado_despliegue", return_value={}):
-                resultado = dw_cierre.close(str(root), pid, remoto,
-                                            str(base / "runtime.db"), synchronize=True)
-            self.assertEqual(resultado["status"], "closed")
-            self.assertEqual(json.loads(
-                (root / ".lanzar" / f"{pid}.delivery").read_text())["status"], "closed")
-            self.assertEqual(len(fetches), 1)
-
-
 if __name__ == "__main__":
     unittest.main()

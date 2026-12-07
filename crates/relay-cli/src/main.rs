@@ -22,6 +22,10 @@ mod dev_worktree;
 mod dev_worktree_abrir;
 #[path = "cmd/dev_worktree_aprobar.rs"]
 mod dev_worktree_aprobar;
+#[path = "cmd/dev_worktree_cerrar.rs"]
+mod dev_worktree_cerrar;
+#[path = "cmd/dev_worktree_cerrar_pasos.rs"]
+mod dev_worktree_cerrar_pasos;
 #[path = "cmd/dev_worktree_integrar.rs"]
 mod dev_worktree_integrar;
 #[path = "cmd/dev_worktree_integrar_pr.rs"]
