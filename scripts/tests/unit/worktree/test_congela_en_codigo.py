@@ -22,6 +22,7 @@ from pathlib import Path
 import messaging.mailbox as inbox  # noqa: E402
 from worktree import freeze as dw_congela  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+from integracion import integracion  # noqa: E402
 
 BASE = "a" * 40
 HEAD = "b" * 40
@@ -29,6 +30,7 @@ MAIN = "c" * 40
 DECISION = "congela-test-2026-11-21.md"
 
 
+@integracion  # the Rust line check of `lanzar` reads a real git repo
 class CongelaEnCodigoTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
