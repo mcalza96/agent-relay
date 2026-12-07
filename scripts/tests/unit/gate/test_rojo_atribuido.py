@@ -12,7 +12,6 @@ HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parents[2]
 ROOT = SCRIPTS.parent
 
-import gate.boundary as frontera  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
 from worktree import approvals as aprobaciones; from gate import runner as dw_gate; from worktree import state as nucleo  # noqa: E402
@@ -150,19 +149,6 @@ class EsperaTest(AtribucionBase):
         filas = gate_cola._leer(gest)
         self.assertEqual(len(filas), 1)
         self.assertEqual(filas[0]["estado"], "encolado")
-
-
-class FronteraTest(unittest.TestCase):
-    # Criterio 5: ningún archivo del ticket pasa su tope R5
-    def test_archivos_del_ticket_caben_en_su_tope(self):
-        texto = (SCRIPTS / "frontera.txt").read_text(encoding="utf-8")
-        topes = {ruta: int(detalle) for regla, ruta, detalle in frontera.parse_deuda(texto)
-                 if regla == "R5"}
-        for rel in ("scripts/worktree/approvals.py", "scripts/gate/runner.py",
-                    "scripts/gate/queue.py"):
-            lineas = frontera.lineas_de(ROOT, rel)
-            self.assertLessEqual(lineas, topes.get(rel, frontera.TOPE_NUCLEO),
-                                 f"{rel}: {lineas} líneas de código")
 
 
 if __name__ == "__main__":

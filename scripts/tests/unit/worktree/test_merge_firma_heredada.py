@@ -60,10 +60,6 @@ class MergeFirmaHeredadaTest(unittest.TestCase):
         worktree_fixture.revisar_ok(root, "pedido-1", sha)
         # RUST-41 R6: `avanzar` sirve el cupo por `relay gate`; este candado
         # prueba la herencia de la firma, no la regla (Rust `carril.rs`).
-        def _primero(pedidos, conc, carril, clave=None):
-            ordenados = sorted((p for p in pedidos if p.get("estado") == "encolado"),
-                               key=clave or (lambda p: p.get("seq", 0)))
-            return ordenados[0] if ordenados else None
         with patch("inbox.launch_records", return_value=[lanzamiento]), \
                 patch("gestion.raiz_gestion", return_value=str(self.gestion)), \
                 patch.object(aprobaciones, "_ui_de_pr", return_value=True), \
@@ -72,7 +68,6 @@ class MergeFirmaHeredadaTest(unittest.TestCase):
                 patch.object(gate_cola, "despertar", lambda g: None), \
                 patch.object(gate_cola, "_despertar", lambda g: None), \
                 patch.object(frontera, "cupo_carril", return_value=1), \
-                patch.object(frontera, "reclamo_carril", side_effect=_primero), \
                 patch.object(gate_cola, "_correr_hijo",
                              side_effect=lambda g, p: gate_cola._ejecutar(p)), \
                 patch.dict(os.environ, {"AGENT_RELAY_BUZON": buzon}):

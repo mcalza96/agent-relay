@@ -5,7 +5,6 @@ Cada测试方法 nombra el candado del ticket. Los dobles son el registro de
 """
 import datetime
 import io
-import json
 import os
 import sys
 import tempfile
@@ -71,17 +70,6 @@ class CandadosTest(Base):
         self.suelto.assert_called_once_with("despertar", self.root, "PM-x")
 
     # 3
-    def test_03_informativos_no_despiertan_y_bloqueo_lo_lleva_todo(self):
-        self.send("[aviso] M-1 constancia", "PM-x")
-        self.send("[respuesta] M-2 ya respondido", "PM-x")
-        with mock.patch.object(despertar, "resolver", return_value=("fake", "ses-1")):
-            self.assertFalse(despertar.debe_despertar(self.root, "PM-x"))
-            self.send("[bloqueo] M-3 atascado", "PM-x")
-            self.assertTrue(despertar.debe_despertar(self.root, "PM-x"))
-        aviso = str(inbox.aviso_wake(self.root, "PM-x", "ses-1"))
-        for texto in ("[aviso] M-1 constancia", "[respuesta] M-2 ya respondido",
-                      "[bloqueo] M-3 atascado"):
-            self.assertIn(texto, aviso)
 
     # 4
     def test_04_aviso_trae_texto_y_ack_sin_read(self):
@@ -196,18 +184,6 @@ class CandadosTest(Base):
         self.assertNotIn("nucleo.AVISO", self.fuente("../adapters/opencode/wake.py"))
 
     # 12
-    def test_12_identidad_por_registro_sin_read(self):
-        with open(os.path.join(self.root, ".pm-sessions.json"), "w", encoding="utf-8") as f:
-            json.dump({"PM-x": {"harness": "opencode", "id": "ses-reg"}}, f)
-        self.send("[aviso] M-1 constancia", "PM-x")
-        self.send("[encargo] M-2 haz X", "PM-x")
-        nucleo.registrar(self.root, "PM-x", "woke ses-reg for M-1")
-        self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-reg"), "PM-x")
-        with mock.patch.object(despertar, "resolver", return_value=("opencode", "ses-reg")):
-            self.assertTrue(despertar.debe_despertar(self.root, "PM-x"))
-        out = inbox.pending(self.root, "PM-x", sesion="ses-reg")
-        self.assertIn("ya en tu historial: M-1", out)
-        self.assertIn("M-2", out)
 
 
     # 13

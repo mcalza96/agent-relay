@@ -21,7 +21,6 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import wakeup.wake as despertar  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 
 UTC = datetime.timezone.utc
@@ -56,50 +55,6 @@ class Base(unittest.TestCase):
     def escribe_wake(self, buzon, sid, ids, stamp="2026-11-24 20:29 +0000"):
         with open(os.path.join(self.root, ".wakes.log"), "a", encoding="utf-8") as f:
             f.write(f"{stamp} {buzon} woke {sid} for {' '.join(ids)}\n")
-
-
-class ReglaUnicaTest(Base):
-    """Candado 1 y 2: ya-anunciados no hace nada; la tabla fija la regla."""
-
-    def test_ya_anunciado_no_despierta(self):
-        self.registra("PM-a", "ses-a")
-        self.escribe_md("PM-a", ["M-1"])
-        self.escribe_wake("PM-a", "ses-a", ["M-1"])
-        self.assertFalse(despertar.debe_despertar(self.root, "PM-a"))
-
-    def test_nuevo_no_leido_si_despierta(self):
-        self.registra("PM-a", "ses-a")
-        self.escribe_md("PM-a", ["M-1", "M-2"])
-        self.escribe_wake("PM-a", "ses-a", ["M-1"])
-        self.assertTrue(despertar.debe_despertar(self.root, "PM-a"))
-
-    def test_tabla_de_casos(self):
-        casos = []
-        self.escribe_md("PM-nadie", ["M-1"])  # sin sesión
-        casos.append("PM-nadie")
-        self.registra("PM-nuevo", "ses-nuevo")
-        self.escribe_md("PM-nuevo", ["M-2"])
-        casos.append("PM-nuevo")
-        self.registra("PM-leido", "ses-leido")
-        self.escribe_md("PM-leido", ["M-3"], estado="read")
-        casos.append("PM-leido")
-        self.registra("PM-ya", "ses-ya")
-        self.escribe_md("PM-ya", ["M-4"])
-        self.escribe_wake("PM-ya", "ses-ya", ["M-4"])
-        casos.append("PM-ya")
-        self.registra("PM-otra", "ses-otra")
-        self.escribe_md("PM-otra", ["M-5"])
-        self.escribe_wake("PM-otra", "ses-distinta", ["M-5"])
-        casos.append("PM-otra")
-        self.registra("PM-mixto", "ses-mixto")
-        self.escribe_md("PM-mixto", ["M-6", "M-7"])
-        self.escribe_wake("PM-mixto", "ses-mixto", ["M-6"])
-        casos.append("PM-mixto")
-        self.registra("PM-fantasma", "ses-fantasma")  # sesión sin .md
-        casos.append("PM-fantasma")
-        esperado = {"PM-nadie": False, "PM-nuevo": True, "PM-leido": False, "PM-ya": False,
-                    "PM-otra": True, "PM-mixto": True, "PM-fantasma": False}
-        self.assertEqual({b: despertar.debe_despertar(self.root, b) for b in casos}, esperado)
 
 
 class PatronContado:

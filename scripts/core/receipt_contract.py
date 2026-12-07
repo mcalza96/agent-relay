@@ -386,14 +386,6 @@ def ensenanza(proyecto, regla):
     return reglas(proyecto).get(regla, {}).get("arreglo", "")
 
 
-def rechazo_regla(proyecto, id_regla, detalle):
-    """Texto único del rechazo de una regla: por qué y arreglo del registro."""
-    entrada = reglas(proyecto).get(id_regla)
-    if entrada is None:
-        raise ValueError(f"regla {id_regla} fuera del registro")
-    return (f"REGLA {id_regla}: {detalle} · por qué: {entrada['porque']} "
-            f"· arreglo: {entrada['arreglo']}")
-
 
 # CORTE-CAPAS-CORE: `comando_rojo` subió a `gate/red.py`, su único llamador;
 # el contrato conserva `rojo` y `es_test`, que deciden los patrones del test.

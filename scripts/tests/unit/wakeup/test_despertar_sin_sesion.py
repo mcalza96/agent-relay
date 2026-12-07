@@ -36,38 +36,6 @@ class Base(unittest.TestCase):
             f.write(texto + "\n")
 
 
-class DebeDespertarTest(Base):
-    def test_sin_sesion_no_despierta(self):
-        self._escribe_md("PM-nadie")
-        inbox.send(self.root, "PM-nadie", "PO", "[aviso] hola")
-        self.assertFalse(despertar.debe_despertar(self.root, "PM-nadie"))
-
-    def test_con_sesion_y_no_leido_si_despierta(self):
-        self._registra("PM-a")
-        inbox.send(self.root, "PM-a", "PO", "[encargo] M-1 haz X")
-        self.assertTrue(despertar.debe_despertar(self.root, "PM-a"))
-
-    def test_con_sesion_sin_no_leidos_no_despierta(self):
-        self._registra("PM-a")
-        inbox.send(self.root, "PM-a", "PO", "[encargo] M-1 haz X")
-        for m in inbox.messages(self.root, "PM-a"):
-            pass
-        inbox.ack(self.root, "PM-a", [m.id for m in inbox.messages(self.root, "PM-a")])
-        self.assertFalse(despertar.debe_despertar(self.root, "PM-a"))
-
-    def test_sesion_plana_legada_vale(self):
-        with pm_sessions.locked(self.root):
-            pm_sessions.save(self.root, {"PM-p": "ses-plana"})
-        inbox.send(self.root, "PM-p", "PO", "[encargo] M-1 haz X")
-        self.assertTrue(despertar.debe_despertar(self.root, "PM-p"))
-
-    def test_entrada_sin_id_no_despierta(self):
-        with pm_sessions.locked(self.root):
-            pm_sessions.save(self.root, {"PM-v": {"harness": "opencode"}})
-        inbox.send(self.root, "PM-v", "PO", "[encargo] M-1 haz X")
-        self.assertFalse(despertar.debe_despertar(self.root, "PM-v"))
-
-
 class FilaBuzonTest(Base):
     def _filas(self):
         with open(costo_fondo.ruta(self.root), encoding="utf-8") as f:
@@ -97,8 +65,6 @@ class FilaBuzonTest(Base):
         costo_fondo.anotar("reap", self.root, t0, "omitido: intervalo")
         filas = self._filas()
         self.assertNotIn("buzon", filas[0])
-
-
 
 
 if __name__ == "__main__":

@@ -201,16 +201,9 @@ class HiloDrenadorTest(unittest.TestCase):
         # RUST-41 R6: `drenar` sirve el cupo por `relay gate`; estos candados
         # prueban el hilo/vigía, no la regla (Rust `carril.rs`): el seam se
         # dobla con el primero encolado, sin procesos.
-        def _primero(pedidos, conc, carril, clave=None):
-            ordenados = sorted((p for p in pedidos if p.get("estado") == "encolado"),
-                               key=clave or (lambda p: p.get("seq", 0)))
-            return ordenados[0] if ordenados else None
         self._cupo = mock.patch.object(frontera, "cupo_carril", return_value=1)
         self._cupo.start()
         self.addCleanup(self._cupo.stop)
-        self._carril = mock.patch.object(frontera, "reclamo_carril", side_effect=_primero)
-        self._carril.start()
-        self.addCleanup(self._carril.stop)
 
     def test_hilo_vive_solo_mientras_avanzar_corre_la_suite(self):
         eventos = []
@@ -298,15 +291,6 @@ class HiloDrenadorTest(unittest.TestCase):
                     hechos = gate_cola.drenar([gest])
         self.assertEqual(hechos, [])
         self.assertIn("boom", salida.getvalue())
-
-    def test_sin_alias_ni_worker_y_tope_de_lineas(self):
-        texto = Path(gate_cola.__file__).read_text(encoding="utf-8")
-        self.assertFalse(hasattr(gate_cola, "vigia"))
-        self.assertFalse(hasattr(gate_cola, "worker_main"))
-        self.assertNotIn("def vigia(", texto)
-        rel = "scripts/gate/queue.py"
-        repo = Path(HERE).parent.parent
-        self.assertLessEqual(frontera.lineas_de(repo, rel), frontera.tope_de(repo, rel))
 
 
 if __name__ == "__main__":

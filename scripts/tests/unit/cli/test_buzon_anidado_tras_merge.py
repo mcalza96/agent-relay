@@ -100,10 +100,6 @@ class BuzonAnidadoTest(Base):
     def test_4_pedido_viejo_relativo_se_resuelve_contra_la_gestion(self):
         # RUST-41 R6: `drenar` sirve el cupo por `relay gate`; este candado
         # prueba la resolución del root, no la regla (Rust `carril.rs`).
-        def _primero(pedidos, conc, carril, clave=None):
-            ordenados = sorted((p for p in pedidos if p.get("estado") == "encolado"),
-                               key=clave or (lambda p: p.get("seq", 0)))
-            return ordenados[0] if ordenados else None
         for cwd in (self.G / ".sesiones", self.buzon):
             with self.subTest(cwd=str(cwd)):
                 cwd.mkdir(parents=True, exist_ok=True)
@@ -116,7 +112,6 @@ class BuzonAnidadoTest(Base):
                          mock.patch("gate.queue.relevar", return_value=False), \
                          mock.patch.object(gate_cola, "_reintentar", return_value=None), \
                          mock.patch.object(frontera, "cupo_carril", return_value=1), \
-                         mock.patch.object(frontera, "reclamo_carril", side_effect=_primero), \
                          mock.patch.object(gate_cola, "_correr_hijo",
                                            return_value=("verde", "ok")), \
                          mock.patch.object(gate_cola, "_avisar",

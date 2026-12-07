@@ -583,27 +583,6 @@ def check_y_archivar(repo: str, root: str) -> list[str]:
     return salidas
 
 
-def reloj_check(repo: str, root: str, *, ahora=None) -> list[str]:
-    """Event-driven check clock: cadence gate, then the single drain path.
-
-    RUST-32: no clock-stopped notice here; overdue obligations escalate in
-    `relay avisos pasar` itself.
-    """
-    t0 = costo_fondo.ahora_ms()
-    try:
-        try:
-            ultimo = os.path.getmtime(os.path.join(root, BARRIDO_MARCA))
-        except OSError:
-            ultimo = 0.0
-        cadencia = umbrales.POR_DEFECTO["kick_intervalo_s"]
-        ahora_ts = float(ahora) if isinstance(ahora, (int, float)) else time.time()
-        if ahora_ts - ultimo < cadencia:
-            return []
-        return check_y_archivar(repo, root)
-    except (Exception, SystemExit):
-        costo_fondo.anotar("sweep", root, t0, "error")
-        raise
-
 
 BARRIDO_LOCK = ".barrido.lock"
 
@@ -837,16 +816,6 @@ def _consumidor_tras_merge(root: str) -> int:
         tope=float("inf"), plazo_s=umbrales.barrido_presupuesto_s)
     return 0
 
-
-def en_celda(fn, *args, **kwargs):
-    """Run a background pass inside the cell `sincronizar` just wrote.
-
-    Moved from the deleted `machine_sweep.py`: `check` and `lanzables` read
-    that cell (at most one pass stale) instead of deriving again.
-    """
-    import board.status as status
-    with status.con_fondo():
-        return fn(*args, **kwargs)
 
 
 def marcar_atencion(repos, *, raiz=None, reloj=None) -> None:

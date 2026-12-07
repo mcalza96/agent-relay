@@ -16,7 +16,6 @@ import core.config as gestion
 import core.roles as roles
 import messaging.mailbox as inbox
 import messaging.routing as ruteo
-from core import turn
 import core.thresholds as umbrales
 from worktree.state import FINAL, Espera, fallo, recibos as leer_recibos
 from messaging.store import escribir_estado
@@ -491,12 +490,6 @@ def oportunidades_lineas_quietas(root: str, today, db, pendientes):
         f"{pm} {sum(q[1] == pm for q in quietas)}" for pm in sorted({q[1] for q in quietas}))] if quietas else []
     return items, flags
 
-
-def comando_cierre(repo: str, root: Path, request: str, sha: str, linea: str | None = None) -> str:
-    """Cómo cierra el PO esta entrega (punto único: resuelve el ejecutable del proyecto)."""
-    objetivo = ('--linea', str(linea)) if linea else ('--pedido', request)
-    return turn.cita_para(repo, 'dev_worktree', 'cerrar', str(root), *objetivo,
-                           '--integrado', sha, '--sincronizar')
 
 
 def scan(repo: str) -> list[str]:

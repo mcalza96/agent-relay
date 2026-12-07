@@ -308,18 +308,6 @@ def _cambia_matriz_harness(project: str, base: str, head: str) -> bool:
     return any(es_de_adapter(r) for r in cambios)
 
 
-def arbol_a_registrar(project: str, main: str, head: str, al_dia: bool | None = None) -> str | None:
-    """Árbol que probará el merge: el del head si está al día; si no, el de su fusión con main.
-
-    `al_dia` es el `_ancestor(main, head)` que el llamador ya calculó; sin él se pregunta.
-    """
-    try:
-        if _ancestor(project, main, head) if al_dia is None else al_dia:
-            return git(project, "rev-parse", f"{head}^{{tree}}")
-        return git(project, "merge-tree", "--write-tree", "--no-messages", main, head).splitlines()[0].strip()
-    except ValueError:  # conflicto o ref ausente: no hay árbol, decide el worker
-        return None
-
 
 def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: bool = False,
                  sin_rojo: str | None = None, candados_ok: str | None = None, estado_ok: str | None = None,

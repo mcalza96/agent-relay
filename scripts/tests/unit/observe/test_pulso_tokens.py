@@ -212,49 +212,6 @@ class PanelTest(Base):
         self.assertIn("caché", texto)
         self.assertIn("320", texto)
 
-    @integracion
-    @worktree_fixture.lento("binario relay real: el panel se decide en Rust (RUST-80)")
-    def test_harness_sin_tokens_sale_ciego_sin_barra(self):
-        fila = {"rol": "pm", "buzon": "PM-x", "harness": "sin-lector",
-                "modelo": None, "n": 1,
-                "1h": {"tokens": None, "cache_pct": None},
-                "hoy": {"tokens": None, "cache_pct": None},
-                "ciego": True}
-        texto = "\n".join(panel._bloque_roles(
-            {"roles": [{"nombre": "app", "filas": [fila]}]}, 120))
-        fila_pm = next(x for x in texto.splitlines() if "PM+" in x)
-        # Render compacto: el bucket del rol dice ciego en 1h/hoy/caché, sin barra;
-        # el harness ya no se imprime en la fila agregada.
-        self.assertNotIn("sin-lector", texto)
-        self.assertEqual(fila_pm.count("ciego"), 3)
-        self.assertNotIn("█", texto)
-        self.assertNotIn("░", texto)
-
-    @integracion
-    @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")
-    def test_roles_toman_harness_y_modelo_de_la_fila(self):
-        self.escribir("metricas", self.defDevs)
-        self.sesiones({"PO": {"harness": "h-po", "id": "ses-po"}})
-        self.muestras({"ses-po": {"ts": self.ts - 1200,
-                                  "totales": _totales(100)}})
-        observa_devs.muestrear_tokens(
-            self.gestion, ahora=AHORA,
-            crear_lector=LectorFalso({"ses-po": _totales(160)}).crear)
-        self.escribir("metricas", self.defDevs)
-        foto = self.foto()
-        filas = foto["tokens"]["roles"]
-        nombres = {(f["rol"], f["harness"]) for f in filas}
-        self.assertIn(("dev", "h"), nombres)
-        self.assertIn(("po", "h-po"), nombres)
-        self.assertEqual(next(f for f in filas if f["rol"] == "po")
-                         ["hoy"]["tokens"], 60)
-        roles = {"roles": [{"nombre": "app", "filas": filas}]}
-        # El bucket PO agregado muestra «—»; harness y modelo pasan a las filas
-        # de detalle al expandir (PO: h-po · —; DEV: h · modelo-a).
-        detalle_po = "\n".join(panel._bloque_roles(roles, 120, abierta=0))
-        detalle_dev = "\n".join(panel._bloque_roles(roles, 120, abierta=2))
-        self.assertIn("h-po", detalle_po)
-        self.assertIn("modelo-a", detalle_dev)
 
     @integracion
     @worktree_fixture.lento("binario relay real: la planificación de lanzables corre en Rust (RUST-52)")

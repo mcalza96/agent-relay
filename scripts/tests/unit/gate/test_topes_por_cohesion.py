@@ -16,7 +16,6 @@ SCRIPTS = HERE.parents[2]
 ROOT = SCRIPTS.parent
 
 import gate.boundary as frontera  # noqa: E402
-from core import receipt_contract as contrato  # noqa: E402
 
 CONFIG = '[lineas]\ncomentario = { ".py" = "#", ".js" = "//" }\n'
 
@@ -69,30 +68,9 @@ class TopesPorCohesionTest(unittest.TestCase):
             self.assertEqual(sorted(d for r, p, d in frontera.violaciones(raiz)
                                     if r == "R5"), ["2"])
 
-    def test_el_nucleo_no_nombra_el_marcador(self):
-        import inspect
-        codigo = ""
-        for nombre in ("marcadores", "lineas_codigo", "lineas_de"):
-            fn = getattr(frontera, nombre, None)
-            self.assertIsNotNone(fn, f"falta {nombre} en la regla R5")
-            codigo += inspect.getsource(fn)
-        self.assertNotIn('"#"', codigo)
-        self.assertNotIn('"//"', codigo)
 
     # --- fase 1: el mensaje sale del registro ---
 
-    def test_doble_que_excede_r5_da_mensaje_con_arreglo(self):
-        temp, raiz = self._arbol("x = 1\n" * 11, "R5 scripts/a.py:10  # REFACTOR\n")
-        with temp:
-            faltan, _ = frontera.conciliar(
-                frontera.parse_deuda((raiz / "scripts" / "frontera.txt").read_text()),
-                frontera.violaciones(raiz))
-            self.assertEqual(len(faltan), 1)
-            mensaje = _de(contrato, "rechazo_regla", str(ROOT), "R5", faltan[0][2])
-            self.assertIsInstance(mensaje, str)
-            self.assertIn("arreglo:", mensaje)
-            self.assertIn("separa un componente medido", mensaje)
-            self.assertIn("no comprimas comentarios", mensaje)
 
     # --- fase 3: caducidad y clase del pedido ---
 

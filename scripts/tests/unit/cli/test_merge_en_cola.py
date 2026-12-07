@@ -63,12 +63,7 @@ class Base(unittest.TestCase):
                        patch.object(gate_cola, "_despertar", lambda g: None),
                        patch.object(gate_cola, "_correr_hijo",
                                     side_effect=lambda g, p: gate_cola._ejecutar(p)),
-                       patch.object(frontera, "cupo_carril", return_value=1),
-                       patch.object(frontera, "reclamo_carril",
-                                    side_effect=lambda pedidos, conc, carril, clave=None: next(
-                                        iter(sorted((p for p in pedidos
-                                                     if p.get("estado") == "encolado"),
-                                                    key=clave or (lambda p: p.get("seq", 0)))), None))):
+                       patch.object(frontera, "cupo_carril", return_value=1)):
             parche.start()
             self.addCleanup(parche.stop)
 

@@ -226,10 +226,6 @@ class DrenajeGateFondoTest(unittest.TestCase):
         # es el nombre que usa `encolar`; `_despertar` es el alias vecino).
         # RUST-41 R6: el cupo lo sirve `relay gate`; aquí se dobla el seam con
         # el primero encolado, sin procesos (la regla vive en Rust `carril.rs`).
-        def _primero(pedidos, conc, carril, clave=None):
-            ordenados = sorted((p for p in pedidos if p.get("estado") == "encolado"),
-                               key=clave or (lambda p: p.get("seq", 0)))
-            return ordenados[0] if ordenados else None
         self._hijo = mock.patch.object(
             gate_cola, "_correr_hijo",
             side_effect=lambda g, p: gate_cola._ejecutar(p))
@@ -244,9 +240,6 @@ class DrenajeGateFondoTest(unittest.TestCase):
         self._cupo = mock.patch.object(frontera, "cupo_carril", return_value=1)
         self._cupo.start()
         self.addCleanup(self._cupo.stop)
-        self._carril = mock.patch.object(frontera, "reclamo_carril", side_effect=_primero)
-        self._carril.start()
-        self.addCleanup(self._carril.stop)
 
     def tearDown(self):
         for k, v in self._viejos.items():

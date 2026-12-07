@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import core.roles as roles  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
-from worktree import approvals as aprobaciones; from worktree import pr_boundary as frontera_pr; from gate import runner as gate; from worktree import merge_precheck as merge_previo; from worktree import merged_pr as pr_mergeada; from worktree import register as registro  # noqa: E402
+from worktree import approvals as aprobaciones; from worktree import pr_boundary as frontera_pr; from gate import runner as gate; from worktree import merge_precheck as merge_previo; from worktree import merged_pr as pr_mergeada  # noqa: E402
 from unit.cli.test_merge_en_cola import PID, PR, Base  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
@@ -44,7 +44,6 @@ class _Pre(Base):
             "fusion": patch.object(gate, "_previa_fusion", return_value=(True, 0.0, [])),
             "candados": patch.object(gate, "_candados_borrados", return_value=None),
             "frontera": patch.object(frontera_pr, "_exigir_frontera", return_value=None),
-            "arbol": patch.object(registro, "arbol_a_registrar", return_value=None),  # VEREDICTO-POR-ARBOL: sin árbol no consulta
         }
         self.d = {k: p.start() for k, p in self.dobles.items()}
         for p in self.dobles.values():

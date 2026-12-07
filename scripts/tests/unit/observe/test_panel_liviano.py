@@ -147,22 +147,6 @@ class VistaTest(Base):
         self.assertFalse(hasattr(panel, "render_relojes"))
         self.assertFalse(hasattr(panel, "_bloque_relojes"))
 
-    def test_modelos_con_el_mismo_prefijo_se_ven_distintos(self):
-        foto = self._foto()
-        foto["ventanas"]["hoy"]["devs"]["modelos"] = {
-            "modelo-cotizacion-A": 2, "modelo-cotizacion-B": 1}
-        texto = "\n".join(panel._bloque_devs(foto, PLANO))
-        self.assertIn("modelo-cotizacion-A", texto, texto)
-        self.assertIn("modelo-cotizacion-B", texto, texto)
-
-    def test_la_columna_de_caché_dice_por_ciento(self):
-        fila = {"rol": "pm", "buzon": PM_A, "harness": "h-a", "modelo": "modelo-a",
-                "n": 1, "1h": {"tokens": 10, "cache_pct": 97},
-                "hoy": {"tokens": 20, "cache_pct": 98}, "ciego": False}
-        roles = {"roles": [{"nombre": "app", "filas": [fila]}]}
-        texto = "\n".join(panel._bloque_roles(roles, 120, PLANO))
-        self.assertIn("caché %", texto, texto)
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -131,24 +131,6 @@ def _raiz(base: str | os.PathLike | None,
     return partida
 
 
-def candado_tmpdir() -> None:
-    """Falla si `gettempdir()` o alguno de sus padres trae config del proyecto.
-
-    El mensaje nombra el directorio intruso para que el gate sepa dónde está la
-    contaminación. Lo invoca el test `CANDADO_GLOBAL` de `test_tmpdir_aislado`,
-    que el gate incremental corre siempre.
-    """
-    nivel = os.path.abspath(tempfile.gettempdir())
-    while True:
-        if contrato.ruta(nivel) is not None:
-            raise ValueError(
-                f"TMPDIR-AISLADO: directorio intruso {nivel} contiene config "
-                f"del proyecto (gettempdir() o uno de sus padres)")
-        superior = os.path.dirname(nivel)
-        if superior == nivel:
-            break
-        nivel = superior
-
 
 def ruta_config(base: str | os.PathLike | None = None) -> str | None:
     """Ruta de la config vigente; la decide `contrato.py`, no este módulo."""

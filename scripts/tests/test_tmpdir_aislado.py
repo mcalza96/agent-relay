@@ -12,7 +12,6 @@ from __future__ import annotations
 import ast
 import os
 from pathlib import Path
-import re
 import tempfile
 import unittest
 from unittest import mock
@@ -43,8 +42,6 @@ def _asignacion(arbol: ast.AST, nombre: str) -> ast.AST:
 
 def _config(buzon):
     return f'[roles.po]\nbuzon = "{buzon}"\n'
-
-
 
 
 class AdapterTest(unittest.TestCase):
@@ -110,29 +107,6 @@ class ResolucionTest(unittest.TestCase):
                 self.assertEqual(inyectado, str(repo))
             for obtenido in (sin_config, con_config, inyectado):
                 self.assertEqual(os.path.commonpath((str(repo), obtenido)), str(repo))
-
-
-class CandadoTest(unittest.TestCase):
-    def test_candado_con_el_temp_real_limpio(self):
-        # Con el TMPDIR real limpio pasa. Plantado un árbol del proyecto en su
-        # raíz, este es el único test que falla, con el mensaje del intruso.
-        self.assertIsNone(roles.candado_tmpdir())
-
-    def test_candado_nombra_el_directorio_intruso(self):
-        with tempfile.TemporaryDirectory() as falso_temp:
-            intruso = Path(falso_temp) / "intruso"
-            (intruso / "scripts").mkdir(parents=True)
-            config_local(intruso).write_text(_config("intruso"))
-            hijo = intruso / "hijo"
-            hijo.mkdir()
-            patron = re.escape(str(intruso))
-            with mock.patch.object(tempfile, "gettempdir", return_value=str(intruso)):
-                with self.assertRaisesRegex(ValueError, patron):
-                    roles.candado_tmpdir()
-            # Un padre del directorio temporal también cuenta.
-            with mock.patch.object(tempfile, "gettempdir", return_value=str(hijo)):
-                with self.assertRaisesRegex(ValueError, patron):
-                    roles.candado_tmpdir()
 
 
 if __name__ == "__main__":

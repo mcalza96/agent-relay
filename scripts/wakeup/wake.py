@@ -470,10 +470,6 @@ def _celda_id(linea: str) -> str | None:
     return c[0] if c and ANCLA_FILA.match(c[0]) else None
 
 
-def _debe_traer_ancla(h, root: str, buzon: str, sid: str, huella: str) -> bool:
-    """ANCLA-UNA-VEZ: (a) nueva, (b) huella cambiada o (c) compactación."""
-    return _motivo_ancla(h, root, buzon, sid, huella)[0] is not None
-
 
 def _compactar_si_corresponde(h, root: str, buzon: str, sid: str, vista: dict) -> None:
     """COMPACTAR-PM-ANTES: lo decide el núcleo, lo ejecuta el puerto y nunca impide despertar.
@@ -513,28 +509,6 @@ def _compactar_si_corresponde(h, root: str, buzon: str, sid: str, vista: dict) -
 # (fail-safe: nunca se pierde un despertar, solo cuesta mas en ese caso raro).
 ID_ANUNCIADOS_BYTES = 128 * 1024
 
-
-def _ids_anunciados_barato(root: str, buzon: str, sid: str) -> set[str]:
-    """Ids ya anunciados a `sid` en las ultimas lineas de `.wakes.log`.
-
-    Misma forma que `despertar_nucleo.ids_anunciados` (`woke <sid> for <ids>`),
-    pero con una lectura acotada desde el final en vez del archivo entero: la
-    decision de no hacer nada tiene que costar menos de 10 ms.
-    """
-    ids: set[str] = set()
-    try:
-        with open(nucleo.ruta_log(root), "rb") as f:
-            tam = os.fstat(f.fileno()).st_size
-            f.seek(max(0, tam - ID_ANUNCIADOS_BYTES))
-            lineas = f.read().decode("utf-8", "replace").splitlines()
-    except OSError:
-        return ids
-    for raw in lineas:
-        p = raw.split()
-        if (len(p) >= 8 and p[3] == buzon and p[4] == "woke"
-                and p[5] == sid and p[6] == "for"):
-            ids.update(p[7:])
-    return ids
 
 
 # DESPERTAR-CON-MENSAJES: único constructor del aviso. Vive aquí (y `inbox`
@@ -638,24 +612,6 @@ def aviso_wake(root: str, pm: str, sid: str | None) -> AvisoWake:
     instr = inbox.al_dueno.instruccion(root, pm, todos)
     return AvisoWake(f"{instr}\n\n{texto}" if instr else texto, ids)
 
-
-def debe_despertar(root: str, buzon: str) -> bool:
-    """Pre-chequeo barato del despertar (chokepoint FONDO-SUB10).
-
-    Misma regla que `_despertar` decide tras arrancar Python: el buzon tiene
-    sesion registrada (`resolver`, plano o sin harness = el propio), tiene
-    no-leidos y al menos uno NO fue anunciado ya a esa sesion.
-    """
-    buzon = inbox.plain(buzon)
-    harness, sid = resolver(root, buzon)
-    if harness is None or not sid:
-        return False
-    ids = [m.id for m in inbox.messages(root, buzon)
-           if m.unread and inbox.despierta(m.text, m.sender)]
-    if not ids:
-        return False
-    anunciados = _ids_anunciados_barato(root, buzon, sid)
-    return any(mid not in anunciados for mid in ids)
 
 
 def _muestrear_tokens(root: str) -> None:

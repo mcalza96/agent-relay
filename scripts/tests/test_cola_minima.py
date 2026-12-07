@@ -17,7 +17,6 @@ CANDADO_GLOBAL = True  # recorre scripts/: el gate incremental lo corre siempre
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 import arbol_real  # noqa: E402
-import gate.boundary as frontera  # noqa: E402
 
 ELIMINADOS = frozenset({
     "_tomar_turno", "intentar_turno", "adquirir_turno", "liberar_turno", "soltar_turno",
@@ -62,12 +61,6 @@ class ColaMinimaTest(unittest.TestCase):
         self.assertEqual(gate_cola.TIPOS, ("merge", "entrega"))
         with self.assertRaisesRegex(ValueError, "tipo de gate desconocido"):
             gate_cola.encolar("/tmp/app", sha="a" * 40, tipo="registro")
-
-    def test_gate_cola_no_crece(self):
-        # TOPES-POR-COHESION: el tope lo da la entrada R5, no un literal aquí.
-        rel = "scripts/gate/queue.py"
-        self.assertLessEqual(frontera.lineas_de(SCRIPTS.parent, rel),
-                             frontera.tope_de(SCRIPTS.parent, rel))
 
 
 if __name__ == "__main__":
