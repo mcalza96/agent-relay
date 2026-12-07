@@ -11,10 +11,20 @@
 
 use std::collections::BTreeSet;
 
-/// Tickets with a `Cierra:` trailer in `git log --format=%(trailers)` text.
-/// Mirrors `set((ret.stdout or "").split())`: every whitespace run splits.
+/// Tickets closed by a `Cierra: <TICKET>` line in `git log --format=%x00%B` text.
+///
+/// Any body line counts, not only git's last-paragraph trailers: a squash merge
+/// from the web splits `Cierra:` from `Co-authored-by` with blank lines (#1183).
+/// The subject line never counts, and only ticket-shaped values are taken.
 pub fn tickets_con_cierra(salida_log: &str) -> BTreeSet<String> {
-    salida_log.split_whitespace().map(str::to_string).collect()
+    salida_log
+        .split('\0')
+        .flat_map(|mensaje| mensaje.trim_start_matches('\n').lines().skip(1))
+        .filter_map(|linea| linea.trim().strip_prefix("Cierra:"))
+        .flat_map(str::split_whitespace)
+        .filter(|t| es_ticket(t))
+        .map(str::to_string)
+        .collect()
 }
 
 /// `TICKET_RE`: `^[A-Za-z0-9][A-Za-z0-9._-]*$`.
@@ -221,8 +231,13 @@ mod pruebas {
     use super::*;
 
     #[test]
-    fn cierres_separan_por_espacios() {
-        let tickets = tickets_con_cierra("RUST-64-CERRAR\nRUST-65-MOTOR  \n");
+    fn cierra_cuenta_en_cualquier_parrafo_y_nunca_en_el_titulo() {
+        let squash = "\0RUST-65: proptest (#1183)\n\nBody.\n\nCierra: RUST-65-MOTOR\n\n\
+                      Claude-Session: x\n\nCo-authored-by: C <c@x>\n";
+        let trailer = "\0X parte final\n\nCierra: RUST-64-CERRAR\nCo-Authored-By: C\n";
+        let titulo = "\0Cierra: T-9 en el título no cuenta\n";
+        let mencion = "\0T-1 parte 2\n\nesto dice Cierra: T-8 a media línea\n";
+        let tickets = tickets_con_cierra(&format!("{squash}{trailer}{titulo}{mencion}"));
         assert_eq!(
             tickets,
             BTreeSet::from(["RUST-64-CERRAR".to_string(), "RUST-65-MOTOR".to_string()])
