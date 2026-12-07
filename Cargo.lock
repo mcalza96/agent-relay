@@ -713,6 +713,7 @@ version = "0.1.0"
 dependencies = [
  "insta",
  "nix",
+ "proptest",
  "relay-avisos",
  "relay-config",
  "relay-core",
