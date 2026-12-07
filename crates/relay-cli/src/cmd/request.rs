@@ -557,26 +557,6 @@ pub fn line(args: &[String]) -> i32 {
             std::path::Path::new(texto("root")),
             payload.get("linea").and_then(|v| v.as_str()),
         )),
-        "line.verificar_integrada" => {
-            responder_resultado(relay_request::lineas_cierre::verificar_integrada(
-                std::path::Path::new(texto("root")),
-                texto("nombre"),
-                texto("integrado"),
-                payload.get("pr_head").and_then(|v| v.as_str()),
-            ))
-        }
-        "line.decidir_cierre" => responder_resultado(relay_request::lineas_cierre::decidir_cierre(
-            std::path::Path::new(texto("root")),
-            texto("nombre"),
-            texto("sha"),
-            payload.get("head").and_then(|v| v.as_str()),
-            payload.get("pr_head").and_then(|v| v.as_str()),
-            payload
-                .get("vivos")
-                .and_then(|v| v.as_array())
-                .map(Vec::as_slice)
-                .unwrap_or(&[]),
-        )),
         "line.en_linea" => responder_resultado(
             relay_request::lineas_sync::en_linea(
                 payload.get("ln").unwrap_or(&serde_json::Value::Null),
@@ -590,16 +570,6 @@ pub fn line(args: &[String]) -> i32 {
                 .get("abortar")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
-        )),
-        "line.retirar" => responder_resultado(relay_request::lineas_retiro::retirar_linea(
-            std::path::Path::new(texto("root")),
-            payload.get("ln").unwrap_or(&serde_json::Value::Null),
-            payload.get("estado").unwrap_or(&serde_json::Value::Null),
-            payload
-                .get("forzado")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
-            payload.get("head").and_then(|v| v.as_str()),
         )),
         "line.integrar" => responder_resultado(relay_request::lineas_integra::integrar(
             std::path::Path::new(texto("root")),

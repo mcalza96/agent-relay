@@ -45,7 +45,7 @@ impl ObservarSesion for SinLector {
     }
 }
 
-fn lector(harness: &str) -> Box<dyn ObservarSesion> {
+pub(crate) fn lector(harness: &str) -> Box<dyn ObservarSesion> {
     match (harness, Opencode::del_entorno(&Sistema)) {
         ("opencode", Some(oc)) => Box::new(oc),
         _ => Box::new(SinLector(harness.to_string())),

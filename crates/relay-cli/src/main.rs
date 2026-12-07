@@ -24,6 +24,8 @@ mod dev_worktree_abrir;
 mod dev_worktree_aprobar;
 #[path = "cmd/dev_worktree_cerrar.rs"]
 mod dev_worktree_cerrar;
+#[path = "cmd/dev_worktree_cerrar_linea.rs"]
+mod dev_worktree_cerrar_linea;
 #[path = "cmd/dev_worktree_cerrar_pasos.rs"]
 mod dev_worktree_cerrar_pasos;
 #[path = "cmd/dev_worktree_descartar_linea.rs"]

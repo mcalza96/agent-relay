@@ -305,27 +305,38 @@ fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
 
 /// True when `cerrar <args>` is the per-request close served here.
 pub fn es_nativo(args: &[String]) -> bool {
-    flag(args, "--pedido").is_some()
+    (flag(args, "--pedido").is_some() ^ flag(args, "--linea").is_some())
         && flag(args, "--integrado").is_some()
-        && !args.iter().any(|a| a == "--linea" || a == "--sin-merge")
+        && !args.iter().any(|a| a == "--sin-merge")
 }
 
 /// `args` start at `cerrar`.
 pub fn run(args: &[String]) -> i32 {
-    let con_valor = ["--pedido", "--integrado"];
+    let con_valor = ["--pedido", "--integrado", "--linea", "--pr-head"];
     let root = args.iter().enumerate().skip(1).find_map(|(i, a)| {
         (!a.starts_with("--") && !con_valor.contains(&args[i - 1].as_str())).then_some(a)
     });
-    let (Some(root), Some(id), Some(sha)) =
-        (root, flag(args, "--pedido"), flag(args, "--integrado"))
-    else {
+    let objetivo = flag(args, "--pedido").or(flag(args, "--linea"));
+    let (Some(root), Some(id), Some(sha)) = (root, objetivo, flag(args, "--integrado")) else {
         eprintln!(
-            "uso: relay dev_worktree cerrar <root> --pedido ID --integrado SHA [--sincronizar]"
+            "uso: relay dev_worktree cerrar <root> (--pedido ID | --linea X [--pr-head H]) \
+             --integrado SHA [--sincronizar]"
         );
         return 2;
     };
     let root = std::fs::canonicalize(root).unwrap_or_else(|_| PathBuf::from(root));
-    let resultado = cerrar(&root, id, sha, args.iter().any(|a| a == "--sincronizar"));
+    let sincroniza = args.iter().any(|a| a == "--sincronizar");
+    let resultado = if flag(args, "--linea").is_some() {
+        crate::dev_worktree_cerrar_linea::cerrar_linea(
+            &root,
+            id,
+            sha,
+            sincroniza,
+            flag(args, "--pr-head"),
+        )
+    } else {
+        cerrar(&root, id, sha, sincroniza)
+    };
     match resultado {
         Ok(v) => {
             soltar_lanzador(&root);

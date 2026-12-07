@@ -155,8 +155,7 @@ class LineaCierreLimpioTest(unittest.TestCase):
         merge = self.ejecuta_git("rev-parse", "main")
         # GitHub borra la rama al mergear: sale del servidor sin prune local.
         self.git_bare("update-ref", "-d", "refs/heads/pm/cierra")
-        out = lineas.close_line(str(self.root), "cierra", merge,
-                                str(self.base / "db.sqlite"))
+        out = lineas.close_line(str(self.root), "cierra", merge)
         self.assertIn("closed", out)
         self.assertEqual(out["sha_final"], tip)
         self.assertEqual(self.ejecuta_git("branch", "--list", "pm/cierra"), "")

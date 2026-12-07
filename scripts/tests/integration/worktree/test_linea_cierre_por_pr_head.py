@@ -130,7 +130,7 @@ class LineaCierrePorPrHeadTest(DevWorktreeFixture, unittest.TestCase):
         self._assert_caso_reproducido(head, punta, sha)
 
         # `dev_worktree.py cerrar --linea` llama a close_line sin pr_head.
-        resultado = dw_lineas.close_line(str(self.root), "urgencias", sha, str(self.database),
+        resultado = dw_lineas.close_line(str(self.root), "urgencias", sha,
                                          synchronize=True)
         self.assertEqual(resultado["cerrados"], [e1["id"]])
         self.assertEqual(resultado["vivos"], [e2["id"]])
@@ -143,7 +143,7 @@ class LineaCierrePorPrHeadTest(DevWorktreeFixture, unittest.TestCase):
         sha = self._merge_a_mano(head)
         self._assert_caso_reproducido(head, punta, sha)
 
-        resultado = dw_lineas.close_line(str(self.root), "urgencias", sha, str(self.database),
+        resultado = dw_lineas.close_line(str(self.root), "urgencias", sha,
                                          synchronize=True)
         self.assertNotIn("closed", resultado)
         self.assertEqual(resultado["cerrados"], [e1["id"]])

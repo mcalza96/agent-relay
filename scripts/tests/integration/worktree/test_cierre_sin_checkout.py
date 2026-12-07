@@ -211,7 +211,7 @@ class CierreSinCheckoutTest(unittest.TestCase):
         directory, branch, merge = self._linea(name)
         self._parches()
 
-        result = dw_lineas.close_line(str(self.root), name, merge, "db-falsa", synchronize=True)
+        result = dw_lineas.close_line(str(self.root), name, merge, synchronize=True)
 
         self.assertEqual(result["closed"], merge)
         self.assertIn(self.AVISO, result["sin-sincronizar"])

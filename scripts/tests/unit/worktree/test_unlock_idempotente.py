@@ -1,10 +1,10 @@
 """CERRAR-UNLOCK-IDEMPOTENTE: cerrar dos veces no falla por un worktree ya desbloqueado.
 
-`_retirar_worktree` y `_retirar_linea` pasan por el mismo helper de unlock:
+`_retirar_worktree` pasa por el helper de unlock (el retiro de línea es Rust:
+linea_cerrar_cli.rs):
 ignora solo «is not locked» y propaga cualquier otro error de git. Los tests
 usan repos y worktrees reales, por eso la clase está marcada como integración.
 """
-import json
 import os
 import subprocess
 import tempfile
@@ -12,7 +12,6 @@ import unittest
 
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
-from worktree import lines as dw_lineas  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
 
 
@@ -60,20 +59,6 @@ class RetiroSinCandadoTest(unittest.TestCase):
             # `self.fail` deja un FAIL por aserción (no un ERROR de carga).
             self.fail(f"unlock_tolerante / _retirar_worktree no toleró el worktree sin candado: {exc}")
         self._assert_retirado(directorio)
-
-    def test_retirar_linea_sin_candado(self):
-        directorio = self._worktree("pm-x")
-        ln = {"id": "x", "linea": "x", "project": self.project,
-              "directory": directorio, "branch": "pm-x"}
-        try:
-            dw_lineas._retirar_linea(self.root, ln, {"estado": "cerrada"}, forzado=False)
-        except ValueError as exc:
-            # Mismo patrón: en base es FAIL por aserción; con el fix no se atrapa.
-            self.fail(f"unlock_tolerante / _retirar_linea no toleró el worktree sin candado: {exc}")
-        self._assert_retirado(directorio)
-        registro = os.path.join(self.root, ".lineas", "x.json")
-        with open(registro, encoding="utf-8") as f:
-            self.assertEqual("cerrada", json.load(f).get("estado"))
 
     def test_unlock_otro_error_se_propaga(self):
         directorio = os.path.join(self.tmp.name, "no-es-worktree")
