@@ -444,7 +444,7 @@ def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str,
                     _pedido=_pedido)
     # `close_line` deriva el head de los recibos; aquí solo el head firmado.
     try:
-        result = close_line(root, name, sha, db_path, synchronize=True, pr_head=head)
+        result = close_line(root, name, sha, synchronize=True, pr_head=head)
     except ValueError as exc:
         raise ValueError(f"merge hecho ({sha[:12]}) pero el cierre de la línea quedó pendiente: {exc}. "
                          f"Cuando se resuelva: {_contrato.HERRAMIENTA} cerrar {root} --linea {name} --integrado {sha} "

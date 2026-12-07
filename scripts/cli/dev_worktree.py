@@ -152,8 +152,6 @@ def main(argv: list[str] | None = None) -> int:
             result = _cierre.close_sin_merge(args.root, args.pedido, args.reporte, "")
         elif not args.integrado:
             raise ValueError("cerrar exige --integrado (o --sin-merge para Lane «solo lectura»)")
-        elif args.linea:
-            result = _lineas.close_line(args.root, args.linea, args.integrado, "", args.sincronizar)
         else:
             result = _cierre.close(args.root, args.pedido, args.integrado, "", args.sincronizar)
     except (ValueError, OSError, KeyError) as exc:

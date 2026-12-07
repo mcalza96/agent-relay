@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import json
-from worktree import state as nucleo
 from core.records import line_requests  # CORTE-CAPAS-BOARD: capa 0
-from worktree.state import _entry, _line_path, git, line
-from messaging.store import escribir_estado
+from worktree.state import line
 
 # `line_requests` se reexporta desde core.records (CORTE-CAPAS-BOARD).
 
@@ -93,50 +91,18 @@ def sync_line(root: str, name: str, *, abort_on_conflict: bool = False) -> dict:
     return _linea_rust("line.sincronizar", root=str(root), nombre=name, abortar=abort_on_conflict)
 
 
-def _retirar_linea(root: str, ln: dict, estado: dict, *, forzado: bool,
-                   head: str | None = None) -> dict:
-    """Retiro físico de la línea; asume `launch_lock`. RUST-66 3: relay-request::lineas_retiro."""
-    nuevo = _linea_rust("line.retirar", root=str(root), ln=ln, estado=estado, forzado=forzado, head=head)
-    ln.clear()
-    ln.update(nuevo)
-    return ln
-
-
-def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchronize: bool = False,
+def close_line(root: str, name: str, integrated_sha: str, synchronize: bool = False,
                *, pr_head: str | None = None) -> dict:
-    """Cierra lo que la PR integró y retira la rama si su punta está en main.
-
-    RUST-66 3c: las comprobaciones y la decisión viven en relay-request::lineas_cierre;
-    aquí quedan la vida de los pedidos, la sincronización de main y el cierre de cada
-    recibo (worktree.close, paso 2 de MD-4).
-    """
-    import messaging.mailbox as inbox
-    import worktree.pr_watch as pr_watch
-    from worktree import close as _cierre  # tardío: rompe el ciclo lineas<->cierre
-    if not _line_path(root, name).is_file():
-        raise ValueError(f"la línea {name} no existe")
-    previo = _linea_rust("line.verificar_integrada", root=str(root), nombre=name,
-                         integrado=integrated_sha, pr_head=pr_head)
-    sha, head = previo["sha"], previo["head"]
-    aviso = _cierre._traer_main_con_aviso(line(root, name)["project"]) if synchronize else None
-    vivos = pr_watch.pedidos_vivos_por_linea(root).get(name, []) if previo["pr_head"] else []
-    plan = _linea_rust("line.decidir_cierre", root=str(root), nombre=name, sha=sha, head=head,
-                       pr_head=previo["pr_head"], vivos=vivos)
-    closed = [_cierre.close(root, pid, sha, db_path)["id"] for pid in plan["cerrar"]]
-    left, vivos_tras = plan["quedan"], plan["vivos"]
-    with inbox.launch_lock(root):
-        if plan["sin_retiro"]:
-            # Decisión «A»: con vivos o con la punta fuera de main no se retira.
-            path = _line_path(root, name)
-            actual = json.loads(path.read_text())
-            actual.update(cerrados=closed, sin_integrar=left, vivos=vivos_tras)
-            escribir_estado(str(path), actual)
-            hecho = dict(actual, cerrados=closed, sin_integrar=left, vivos=vivos_tras)
-        else:
-            hecho = _retirar_linea(root, line(root, name),
-                                   {"closed": sha, "cerrados": closed, "sin_integrar": left},
-                                   forzado=False, head=head)
-    return dict(hecho, **{"sin-sincronizar": aviso}) if aviso else hecho
+    """RUST-66 3c: `relay dev_worktree cerrar --linea` is native."""
+    from core import rust_puente
+    import subprocess
+    r = subprocess.run([str(rust_puente._binario()), "dev_worktree", "cerrar", str(root), "--linea", name,
+                        "--integrado", integrated_sha, "--completo",
+                        *(["--sincronizar"] if synchronize else []),
+                        *(["--pr-head", pr_head] if pr_head else [])], capture_output=True, text=True)
+    if r.returncode:
+        raise ValueError(r.stderr.removeprefix("error: ").split("\nNo retires manualmente")[0].strip())
+    return json.loads(r.stdout)
 
 
 def _descartar_nativo(root: str, nombre: str, motivo: str) -> dict:

@@ -64,7 +64,7 @@ class DevWorktreeLineasTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         _, e, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001')
         self.git('merge', '-q', '--squash', 'pm/repost'); self.git('commit', '-qm', 'squash')
         with self.assertRaisesRegex(ValueError, 'merge commit'):
-            dw_lineas.close_line(str(self.root), 'repost', self.git('rev-parse', 'main'), str(self.database))
+            dw_lineas.close_line(str(self.root), 'repost', self.git('rev-parse', 'main'))
         self.assertEqual(json.loads(dw_nucleo.receipt(str(self.root), e['id']).read_text())['status'], 'delivered')
 
     def test_linea_de_otro_pm_se_rechaza(self):
@@ -108,7 +108,7 @@ class DevWorktreeLineasTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         self.git('merge', '--no-ff', '-m', 'Merge PM line repost', 'pm/repost')
         integrada = self.git('rev-parse', 'main')
         worktree_fixture.integrar_en_remoto(self.project, integrada, main_local=integrada)
-        result = dw_lineas.close_line(str(self.root), 'repost', integrada, str(self.database))
+        result = dw_lineas.close_line(str(self.root), 'repost', integrada)
         self.assertEqual(result['cerrados'], [e1['id']])
         self.assertEqual(json.loads(dw_nucleo.receipt(str(self.root), e2['id']).read_text())['status'], 'descartado')
 
@@ -127,7 +127,7 @@ class DevWorktreeLineasTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         self.assertNotEqual(self.git('rev-parse', 'main'), viejo)
         with patch.object(dw_cierre, 'gate',
                           side_effect=AssertionError('cerrar no corre el gate')) as gate:
-            result = dw_lineas.close_line(str(self.root), 'repost', viejo, str(self.database),
+            result = dw_lineas.close_line(str(self.root), 'repost', viejo,
                                    synchronize=True)
         gate.assert_not_called()
         self.assertEqual((result['closed'], result['cerrados']), (viejo, [e1['id']]))
