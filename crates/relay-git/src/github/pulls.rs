@@ -345,4 +345,28 @@ mod pruebas {
         };
         assert!(err.to_string().contains("ya no está abierto"));
     }
+
+    #[test]
+    fn identidad_trae_el_titulo_y_rechaza_uno_vacio() {
+        let gh = doble(7, "dev/x", &"a".repeat(40));
+        let Ok(id) = identidad(&gh, "/repo", 7, false) else {
+            panic!("el doble entrega identidad");
+        };
+        assert_eq!(id.titulo, "T-1");
+        for ausente in ["null", "\"\"", "\"   \"", "123", "[]", "{}"] {
+            let crudo = identidad_cruda(7, "dev/x", &"a".repeat(40))
+                .replace("\"title\":\"T-1\"", &format!("\"title\":{ausente}"));
+            let gh = FalsoGitHub::default()
+                .con("repo visto", Ok("owner/app"))
+                .con("repo view", Ok("owner/app"))
+                .con("api repos/owner/app/pulls/7", Ok(&crudo));
+            let Err(err) = identidad(&gh, "/repo", 7, false) else {
+                panic!("título {ausente} se rechaza");
+            };
+            assert!(
+                err.to_string().contains("PR sin título verificable"),
+                "{err}"
+            );
+        }
+    }
 }

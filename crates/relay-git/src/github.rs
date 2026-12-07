@@ -52,6 +52,10 @@ impl GitHub for GhCli {
     }
 
     fn nombre_forja(&self, repo: &str) -> Result<String, String> {
+        // A github.com origin already names the repo: no `gh repo view` (GraphQL quota).
+        if let Some(nombre) = origen_url(repo).as_deref().and_then(nombre_de_github) {
+            return Ok(nombre);
+        }
         correr(
             repo,
             &[
@@ -117,6 +121,41 @@ impl GitHub for GhCli {
     }
 }
 
+fn origen_url(repo: &str) -> Option<String> {
+    let salida = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["config", "--get", "remote.origin.url"])
+        .output()
+        .ok()?;
+    salida
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&salida.stdout).trim().to_string())
+}
+
+/// `owner/name` of an origin URL whose host is GitHub; `None` for any other
+/// forge (port of `_nombre_de_github`).
+#[must_use]
+pub fn nombre_de_github(url: &str) -> Option<String> {
+    let host = match url.split_once("://") {
+        Some((_, resto)) => {
+            let autoridad = resto.split('/').next().unwrap_or("");
+            let sin_usuario = autoridad.rsplit('@').next().unwrap_or("");
+            sin_usuario.split(':').next().unwrap_or("").to_string()
+        }
+        None => {
+            let (antes, _) = url.split_once(':')?;
+            antes.rsplit('@').next().unwrap_or("").to_string()
+        }
+    };
+    let host = host.to_lowercase();
+    if host != "github.com" && host != "www.github.com" {
+        return None;
+    }
+    nombre_origen(url)
+}
+
 /// `owner/name`: the two checks are the port of `_origin_name`.
 #[must_use]
 pub fn es_repositorio(nombre: &str) -> bool {
@@ -171,4 +210,27 @@ pub mod pulls;
 
 fn texto(valor: Option<&Value>) -> Option<&str> {
     valor.and_then(Value::as_str)
+}
+
+#[cfg(test)]
+mod pruebas_nombre {
+    use super::nombre_de_github;
+
+    #[test]
+    fn nombre_de_github_sale_del_remoto_y_otra_forja_es_none() {
+        for url in [
+            "git@github.com:o/r.git",
+            "https://github.com/o/r",
+            "https://x@www.github.com/o/r.git",
+        ] {
+            assert_eq!(nombre_de_github(url).as_deref(), Some("o/r"), "{url}");
+        }
+        for url in [
+            "git@gitlab.com:o/r.git",
+            "https://example.org/o/r",
+            "sin-forma",
+        ] {
+            assert_eq!(nombre_de_github(url), None, "{url}");
+        }
+    }
 }
