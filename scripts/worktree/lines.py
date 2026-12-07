@@ -2,12 +2,11 @@
 """Ramas de integración del PM (abrir, integrar, sincronizar, cerrar)."""
 from __future__ import annotations
 
-from pathlib import Path
 import json
 from worktree import state as nucleo
 from core.records import line_requests  # CORTE-CAPAS-BOARD: capa 0
-from worktree.state import _entry, _line_path, git, line, receipt
-from messaging.store import escribir_estado, proyectar_recibo
+from worktree.state import _entry, _line_path, git, line
+from messaging.store import escribir_estado
 
 # `line_requests` se reexporta desde core.records (CORTE-CAPAS-BOARD).
 
@@ -140,26 +139,15 @@ def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchron
     return dict(hecho, **{"sin-sincronizar": aviso}) if aviso else hecho
 
 
-def discard_line(root: str, name: str, reason: str) -> dict:
-    """Retira la línea sin merge: cierra su PR, borra worktree y ramas, libera su nombre.
-
-    Un solo retiro (LINEA-CIERRE-LIMPIO 1 y 5); el tip queda en `sha_final`. RUST-66 3:
-    relay-request::lineas_descarte. Aquí quedan la identidad del worktree antes y la
-    devolución de recibos después: proyectar_recibo toma el mismo candado.
-    """
-    from datetime import datetime
-    path = _line_path(root, name)
-    if (reason or "").strip() and path.is_file():
-        ln = json.loads(path.read_text())
-        if Path(ln["directory"]).exists():
-            _on_line(ln)  # identidad (rama + directorio) y limpieza; la base no se compara
-    hecho = _linea_rust("line.descartar", root=str(root), nombre=name, motivo=reason or "",
-                        fecha=datetime.now().astimezone().isoformat(timespec="seconds"))
-    for pid in hecho["devueltos"]:
-        data = json.loads(receipt(root, pid).read_text())
-        if data.get("status") == "delivered":
-            proyectar_recibo(root, pid, _quitar=("linea_integrada", "pr", "pr_head", "preview"))
-    return hecho["linea"]
+def _descartar_nativo(root: str, nombre: str, motivo: str) -> dict:
+    """RUST-66 3b: `relay dev_worktree linea descartar` is native."""
+    from core import rust_puente
+    import subprocess
+    r = subprocess.run([str(rust_puente._binario()), "dev_worktree", "linea", "descartar", str(root),
+                        "--linea", nombre, "--motivo", motivo, "--completo"], capture_output=True, text=True)
+    if r.returncode:
+        raise ValueError(r.stderr.removeprefix("error: ").strip())
+    return json.loads(r.stdout)
 
 
 def retirar_si_huerfana(root: str, entry: dict, resultado: dict) -> dict:
@@ -173,5 +161,5 @@ def retirar_si_huerfana(root: str, entry: dict, resultado: dict) -> dict:
     pr = _pr_abierta_de_linea(root, nombre)
     if (abierta and not vivos
             and (pr is None or _pr_sigue_abierta(entry["project"], pr) is False)):
-        discard_line(root, nombre, "sin pedidos vivos")
+        _descartar_nativo(root, nombre, "sin pedidos vivos")
     return resultado

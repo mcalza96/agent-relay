@@ -96,13 +96,6 @@ def main(argv: list[str] | None = None) -> int:
                         "en la base (solo con pedido registrado); el motivo queda en la salida")
     parser.add_argument("--head", default=None, help="head exacto firmado (merge automático desde aprobar)")
     parser.add_argument("--merge-auto", action="store_true", help="merge automático tras firma completa")
-    parser = sub.add_parser("linea", help="rama de integración del PM: un PR por lote")
-    parser.add_argument("op", choices=("descartar",))
-    parser.add_argument("root", help="directorio inbox, no su carpeta padre")
-    parser.add_argument("--completo", action="store_true",
-                        help="imprime el objeto entero, como antes del resumen corto")
-    parser.add_argument("--linea")
-    parser.add_argument("--motivo", help="descartar: por qué se abandona esta línea")
     argv = list(sys.argv[1:] if argv is None else argv)
     # Las dos formas son la misma acción: `revisar <root> <id> <veredicto>` y la
     # del ticket, `revisar <id> <veredicto>` con `--root` (o la gestión del cwd).
@@ -144,13 +137,6 @@ def main(argv: list[str] | None = None) -> int:
         elif args.action == "reubicar":
             result = _cierre.rebase(args.root, args.pedido, "",
                 "continuar" if args.continuar else "abortar" if args.abortar else None)
-        elif args.action == "linea":
-            # RUST-66: abrir, podar-remotas y sincronizar los sirve el binario (cmd/dev_worktree.rs).
-            if not args.linea:
-                raise ValueError("linea descartar requiere --linea")
-            if not args.motivo:
-                raise ValueError("linea descartar exige --motivo no vacío")
-            result = _cierre.descartar_linea(args.root, args.linea, args.motivo, "")
         elif args.action == "registrar-preview":
             fn = lambda pedido: _registro.registrar_sin_preview(args.root, pedido, args.pr, args.rama_pr)
             result = each(fn) if args.linea else fn(args.pedido)

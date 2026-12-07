@@ -174,6 +174,9 @@ fn a_line_with_a_direct_commit_is_refused() {
     let e = exigir_solo_codigo(&c.root, "L", &GitCli).unwrap_err();
     assert!(e.contains("trae un commit directo"), "{e}");
     assert!(e.contains("«arreglo suelto»"), "{e}");
+    // Was `test_rechazo_de_commit_directo_recomienda_descartar_sin_revertir`.
+    assert!(e.contains("linea descartar"), "{e}");
+    assert!(!e.contains("revierte el commit directo"), "{e}");
 }
 
 #[test]

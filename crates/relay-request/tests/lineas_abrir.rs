@@ -160,3 +160,39 @@ fn an_existing_branch_or_directory_is_refused_without_touching_them() {
         format!("ya existe {}", dir.display())
     );
 }
+
+/// Was `test_descartar_reabrir_publicar_mismo_nombre_desde_main_sin_archivo`:
+/// a discarded line reopens under the same name from main, without its old tip.
+#[test]
+fn a_discarded_line_reopens_from_main_without_its_old_history() {
+    let c = caso();
+    let dir = directorio(Path::new(&c.repo), "x");
+    abre(&c, "x", "PM-test").unwrap();
+    assert!(
+        git(
+            &dir,
+            &["commit", "-q", "--allow-empty", "-m", "historia propia"]
+        )
+        .0
+    );
+    let propio = git(&dir, &["rev-parse", "HEAD"]).1;
+    let sin_gh = |_: &Path, _: &[&str]| -> Result<String, String> { Ok("{}".to_string()) };
+    let r =
+        relay_request::lineas_descarte::descartar_linea_con(&c.root, "x", "inválida", "f", &sin_gh)
+            .unwrap();
+    assert_eq!(r["linea"]["sha_final"], propio.as_str());
+    assert_eq!(
+        git(Path::new(&c.repo), &["branch", "--list", "archive/*"]).1,
+        ""
+    );
+    let hecho = abre(&c, "x", "PM-test").unwrap();
+    assert_eq!(hecho["linea"]["branch"], "pm/x");
+    assert_eq!(git(&dir, &["rev-parse", "HEAD"]).1, c.base);
+    assert!(
+        !git(
+            Path::new(&c.repo),
+            &["merge-base", "--is-ancestor", &propio, "pm/x"]
+        )
+        .0
+    );
+}

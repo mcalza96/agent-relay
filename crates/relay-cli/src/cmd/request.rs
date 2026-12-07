@@ -557,12 +557,6 @@ pub fn line(args: &[String]) -> i32 {
             std::path::Path::new(texto("root")),
             payload.get("linea").and_then(|v| v.as_str()),
         )),
-        "line.descartar" => responder_resultado(relay_request::lineas_descarte::descartar_linea(
-            std::path::Path::new(texto("root")),
-            texto("nombre"),
-            texto("motivo"),
-            texto("fecha"),
-        )),
         "line.verificar_integrada" => {
             responder_resultado(relay_request::lineas_cierre::verificar_integrada(
                 std::path::Path::new(texto("root")),

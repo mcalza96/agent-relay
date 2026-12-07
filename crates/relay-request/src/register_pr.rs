@@ -12,7 +12,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Statuses that never deliver again (`core.records.FINAL`).
-pub(crate) const FINAL: [&str; 4] = ["descartado", "superseded", "dropped", "closed"];
+pub const FINAL: [&str; 4] = ["descartado", "superseded", "dropped", "closed"];
 /// A live launch with no receipt yet counts as alive (`SIN_ENTREGA` + `None`).
 const SIN_ENTREGA: [&str; 3] = ["descartado", "superseded", "dropped"];
 /// `register.MOTIVO_SHA_REVISADO`.

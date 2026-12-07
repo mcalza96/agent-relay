@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 use std::path::Path;
 
 /// Native ops of `dev_worktree linea`.
-const NATIVAS: &[&str] = &["abrir", "podar-remotas", "sincronizar"];
+const NATIVAS: &[&str] = &["abrir", "descartar", "podar-remotas", "sincronizar"];
 
 /// Native top-level actions (they take `<root> --pedido ID`).
 const ACCIONES: &[&str] = &["retener", "soltar"];
@@ -229,6 +229,13 @@ pub fn run(args: &[String]) -> i32 {
             crate::dev_worktree_abrir::run(root, linea, flag(args, "--pm"), flag(args, "--repo"))
         }
         "podar-remotas" => lineas_remotas::podar_remotas(root, linea),
+        "descartar" if accion == "linea" => match (linea, flag(args, "--motivo")) {
+            (Some(nombre), Some(motivo)) => {
+                crate::dev_worktree_descartar_linea::descartar(root, nombre, motivo)
+            }
+            (None, _) => Err("linea descartar requiere --linea".to_string()),
+            (_, None) => Err("linea descartar exige --motivo no vacío".to_string()),
+        },
         "sincronizar" => match linea {
             Some(nombre) => lineas_sync::sincronizar_linea(root, nombre, false),
             None => Err("linea sincronizar requiere --linea".to_string()),
@@ -292,7 +299,8 @@ mod tests {
             "x"
         ])));
         assert!(is_native(&v(&["linea", "abrir", "/g/inbox"])));
-        assert!(!is_native(&v(&["linea", "descartar", "/g/inbox"])));
+        assert!(is_native(&v(&["linea", "descartar", "/g/inbox"])));
+        assert!(!is_native(&v(&["descartar", "/g/inbox"])));
         assert!(is_native(&v(&["registrar-pr", "/g/inbox"])));
         assert!(is_native(&v(&[
             "retener", "/g/inbox", "--pedido", "p", "--motivo", "m"
