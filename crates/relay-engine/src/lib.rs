@@ -17,6 +17,7 @@ pub mod consumidor;
 pub mod contexto;
 pub mod cupo;
 pub mod daemon;
+pub mod decision_dueno;
 pub mod delivery;
 pub mod delivery_check;
 pub mod firma_nativa;
