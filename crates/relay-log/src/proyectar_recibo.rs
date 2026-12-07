@@ -235,14 +235,18 @@ pub fn mostrar_recibo(
 
 /// [`mostrar_recibo`] for many ids in one pass (PANEL-RECIBOS-LOTE): the
 /// archive is walked once, in the same order, so each id gets the same
-/// answer it would get alone. Unknown ids map to `None`.
+/// answer it would get alone. Unknown ids map to `None`. Without `base`
+/// (no event DB yet) only the files answer: a reader never creates the DB.
 pub fn mostrar_recibos(
-    base: &Connection,
+    base: Option<&Connection>,
     raiz: &Path,
     ids: &[PedidoId],
 ) -> Result<BTreeMap<String, Option<Value>>, Error> {
     let archivados = indice_archivo(raiz);
-    let mut consulta = base.prepare("SELECT datos FROM recibos WHERE id = ?1")?;
+    let mut consulta = match base {
+        Some(b) => Some(b.prepare("SELECT datos FROM recibos WHERE id = ?1")?),
+        None => None,
+    };
     let mut out = BTreeMap::new();
     for id in ids {
         let nombre = format!("{}.delivery", id.as_str());
@@ -252,7 +256,7 @@ pub fn mostrar_recibos(
                 .get(&nombre)
                 .and_then(|rutas| rutas.iter().find_map(|r| leer_json(r)));
         }
-        if valor.is_none() {
+        if let (None, Some(consulta)) = (&valor, consulta.as_mut()) {
             let fila: Option<String> = consulta
                 .query_row([id.as_str()], |fila| fila.get(0))
                 .optional()?;
