@@ -1,8 +1,6 @@
-//! Minimal reader of top-level Python literal assignments (RUST-66 B),
-//! for the D-41 gate: dotted names, string literals (adjacent ones joined),
-//! dicts, tuples, lists, sets and calls with positional and keyword args.
-//! Anything else is opaque. A source the tokenizer flags as unparseable
-//! reads as empty, like `except SyntaxError`.
+//! Minimal reader of top-level Python literal assignments (RUST-66 B): names,
+//! strings, dicts, tuples, lists, sets and calls; the rest is opaque. A source
+//! the tokenizer flags as unparseable reads as empty (`except SyntaxError`).
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Tok {
@@ -341,6 +339,20 @@ impl Lector<'_> {
 }
 
 /// Top-level `NAME = value` assignments: `(targets, value, value tokens)`.
+/// AnnAssign `NAME: <annotation> = value` (`layout.MODULES`): index past `=`.
+fn tras_anotacion(t: &[Tok]) -> Option<usize> {
+    let mut prof = 0i32;
+    for (j, x) in t.iter().enumerate().skip(2) {
+        match x {
+            Tok::Punt('(' | '[' | '{') => prof += 1,
+            Tok::Punt(')' | ']' | '}') => prof -= 1,
+            Tok::Punt('=') if prof == 0 => return Some(j + 1),
+            _ => {}
+        }
+    }
+    None
+}
+
 pub(crate) fn asignaciones(src: &str) -> Vec<(Vec<String>, Expr, Vec<Tok>)> {
     if crate::token::tokenizar(src).error_sintaxis {
         return Vec::new();
@@ -358,6 +370,15 @@ pub(crate) fn asignaciones(src: &str) -> Vec<(Vec<String>, Expr, Vec<Tok>)> {
             objetivos.push(n.clone());
             i += 2;
         }
+        if let (true, Some(Tok::Nombre(n)), Some(Tok::Punt(':'))) =
+            (objetivos.is_empty(), t.first(), t.get(1))
+        {
+            let Some(j) = tras_anotacion(&t) else {
+                continue;
+            };
+            objetivos.push(n.clone());
+            i = j;
+        }
         if objetivos.is_empty() {
             continue;
         }
@@ -371,13 +392,6 @@ pub(crate) fn asignaciones(src: &str) -> Vec<(Vec<String>, Expr, Vec<Tok>)> {
 pub(crate) fn literal(e: &Expr) -> Option<String> {
     match e {
         Expr::Cad(v) => v.clone(),
-        _ => None,
-    }
-}
-
-pub(crate) fn nombre_cap(e: &Expr) -> Option<&str> {
-    match e {
-        Expr::Nombre(p) => p.last().map(String::as_str),
         _ => None,
     }
 }

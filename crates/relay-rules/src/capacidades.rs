@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::pylit::{asignaciones, literal, nombre_cap, Expr, Tok};
+use crate::pylit::{asignaciones, literal, Expr, Tok};
 
 /// `{NAME: value}` of every `NAME = "value"` line (`_constantes_de`).
 pub fn constantes_de(fuente: &str) -> BTreeMap<String, String> {
@@ -45,6 +45,13 @@ pub fn conocidas_de(fuente: &str) -> BTreeSet<String> {
         .filter(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_uppercase() || c == '_'))
         .filter_map(|w| valores.get(w).cloned())
         .collect()
+}
+
+fn nombre_cap(e: &Expr) -> Option<&str> {
+    match e {
+        Expr::Nombre(p) => p.last().map(String::as_str),
+        _ => None,
+    }
 }
 
 /// `(state, ticket or evidence)` per capability value.
