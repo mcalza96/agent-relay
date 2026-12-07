@@ -139,3 +139,77 @@ fn a_tip_outside_main_is_kept_and_noted_in_the_record() {
     .unwrap();
     assert_eq!(guardado["rama-remota"], json!(FUERA_DE_MAIN));
 }
+
+mod retiro {
+    use super::*;
+    use relay_request::lineas_retiro::retirar_linea;
+
+    fn worktree(f: &Fixture, name: &str) -> (PathBuf, Value) {
+        let dir = f.repo.parent().unwrap().join(format!("wt-{name}"));
+        git(
+            &f.repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                &format!("pm/{name}"),
+                dir.to_str().unwrap(),
+            ],
+        );
+        let ln = json!({"linea": name, "project": f.repo, "branch": format!("pm/{name}"), "directory": dir});
+        (dir, ln)
+    }
+
+    fn rama_local(f: &Fixture, name: &str) -> bool {
+        Command::new("git")
+            .arg("-C")
+            .arg(&f.repo)
+            .args([
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("refs/heads/pm/{name}"),
+            ])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+
+    #[test]
+    fn retire_removes_an_unlocked_worktree_and_its_branch_and_records_the_tip() {
+        let f = fixture();
+        let (dir, ln) = worktree(&f, "x");
+        let r = retirar_linea(&f.root, &ln, &json!({"estado": "cerrada"}), false, None).unwrap();
+        assert!(!dir.exists());
+        assert!(!rama_local(&f, "x"));
+        assert_eq!(r["estado"], json!("cerrada"));
+        assert_eq!(r["sha_final"].as_str().map(str::len), Some(40));
+        let guardado: Value =
+            serde_json::from_str(&std::fs::read_to_string(f.root.join(".lineas/x.json")).unwrap())
+                .unwrap();
+        assert_eq!(guardado, r);
+        let again = retirar_linea(&f.root, &r, &json!({}), false, None).unwrap();
+        assert_eq!(again["sha_final"], r["sha_final"]);
+    }
+
+    #[test]
+    fn a_branch_that_moved_since_the_read_stops_the_retire() {
+        let f = fixture();
+        let (_dir, ln) = worktree(&f, "y");
+        let otro = "0".repeat(40);
+        let e = retirar_linea(&f.root, &ln, &json!({}), true, Some(&otro)).unwrap_err();
+        assert_eq!(e, "la rama avanzó durante el retiro");
+        assert!(rama_local(&f, "y"));
+    }
+
+    #[test]
+    fn a_gone_branch_records_the_head_it_was_given() {
+        let f = fixture();
+        let ln = json!({"linea": "z", "project": f.repo, "branch": "pm/z", "directory": "/nonexistent/z"});
+        let head = "a".repeat(40);
+        let r = retirar_linea(&f.root, &ln, &json!({"motivo": "m"}), true, Some(&head)).unwrap();
+        assert_eq!(r["sha_final"], json!(head));
+        assert!(r.get("sha_remoto").is_none());
+    }
+}
