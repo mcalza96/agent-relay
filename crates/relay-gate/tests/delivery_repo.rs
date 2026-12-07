@@ -181,3 +181,51 @@ fn gate_base_and_head_reach_the_command() {
     );
     assert!(report.output.contains("base=b4se"), "{}", report.output);
 }
+
+/// GATE-ENTREGA-SOBRE-MAIN: a tip behind `origin/main` is tested merged over
+/// it, so a red the newer main brings shows at delivery, not at merge.
+#[test]
+fn stale_tip_runs_over_its_fusion_with_main() {
+    let (p, g, base) = repo(
+        "gate_entrega = \"mkdir -p r && if [ -f main.txt ]; then cp fx/fail.xml r/a.xml; else cp fx/pass.xml r/a.xml; fi\"\n\
+         junit = \"r/a.xml\"\n",
+    );
+    let dir = p.path();
+    git(dir, &["checkout", "-q", "-b", "dev"]);
+    std::fs::write(dir.join("dev.txt"), "dev").unwrap();
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "-q", "-m", "dev"]);
+    let tip = git(dir, &["rev-parse", "HEAD"]);
+    git(dir, &["checkout", "-q", "main"]);
+    std::fs::write(dir.join("main.txt"), "main").unwrap();
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "-q", "-m", "main"]);
+    let main = git(dir, &["rev-parse", "HEAD"]);
+    git(dir, &["update-ref", "refs/remotes/origin/main", &main]);
+    assert_ne!(base, main);
+    let report = run(dir, g.path(), &tip);
+    assert!(
+        !matches!(report.outcome, Outcome::Ok),
+        "{:?}",
+        report.outcome
+    );
+    assert_eq!(report.row["sha"], Value::from(tip.clone()));
+    let fusion = report.row["fusion"].as_str().unwrap().to_string();
+    assert_eq!(git(dir, &["rev-parse", &format!("{fusion}^1")]), main);
+    assert_eq!(git(dir, &["rev-parse", &format!("{fusion}^2")]), tip);
+}
+
+/// A tip that already contains main is tested alone, with no fusion.
+#[test]
+fn tip_up_to_date_with_main_runs_alone() {
+    let (p, g, head) =
+        repo("gate_entrega = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\njunit = \"r/a.xml\"\n");
+    git(p.path(), &["update-ref", "refs/remotes/origin/main", &head]);
+    let report = run(p.path(), g.path(), &head);
+    assert!(
+        matches!(report.outcome, Outcome::Ok),
+        "{:?}",
+        report.outcome
+    );
+    assert!(report.row.get("fusion").is_none());
+}

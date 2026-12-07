@@ -394,6 +394,55 @@ pub fn load_1m() -> Option<f64> {
 }
 
 /// `GATE_BASE`/`GATE_HEAD` from the tree, never from the environment.
+/// Commit of `tip` merged over the destination (`origin/main` unless the
+/// request names a line), or `None` when the tip already contains it, the
+/// destination is unknown or the fusion has conflicts (`mergear` rejects
+/// those itself): then the tip alone is tested, as before.
+fn sobre_destino(
+    git: &dyn relay_git::arbol::Git,
+    project: &Path,
+    tip: &str,
+    destino: Option<&str>,
+) -> Option<String> {
+    let destino = destino.unwrap_or("refs/remotes/origin/main");
+    let main = git
+        .correr(
+            project,
+            &["rev-parse", "--verify", &format!("{destino}^{{commit}}")],
+        )
+        .ok()?;
+    if git
+        .correr(project, &["merge-base", "--is-ancestor", &main, tip])
+        .is_ok()
+    {
+        return None;
+    }
+    let arbol = git
+        .correr(
+            project,
+            &["merge-tree", "--write-tree", "--no-messages", &main, tip],
+        )
+        .ok()?;
+    let arbol = arbol.lines().next()?.trim().to_string();
+    let args = [
+        "-c",
+        "user.name=gate",
+        "-c",
+        "user.email=gate@local",
+        "commit-tree",
+        &arbol,
+        "-p",
+        &main,
+        "-p",
+        tip,
+        "-m",
+        "gate: delivery over its destination",
+    ];
+    git.correr(project, &args)
+        .ok()
+        .map(|f| f.trim().to_string())
+}
+
 fn gate_env(
     git: &dyn relay_git::arbol::Git,
     project: &Path,
@@ -666,6 +715,10 @@ pub fn deliver(
     let tree = git
         .correr(&req.project, &["rev-parse", &format!("{tip}^{{tree}}")])
         .map_err(fail)?;
+    // GATE-ENTREGA-SOBRE-MAIN: the selection runs on the fusion with the
+    // destination, the same F `mergear` tests; a stale dev tip alone hid the
+    // reds the newer main brings, found only by the full suite at merge.
+    let probado = sobre_destino(git, &req.project, &tip, req.base.as_deref());
     let command = config
         .gate_entrega
         .as_ref()
@@ -738,11 +791,16 @@ pub fn deliver(
         project: req.project.clone(),
         gestion: req.gestion.clone(),
         tool: tool.to_path_buf(),
-        tip: tip.clone(),
+        tip: probado.clone().unwrap_or_else(|| tip.clone()),
         phases: steps,
         junit: config.junit.clone(),
         known_failures: config.fallos_conocidos.clone(),
-        extra: gate_env(git, &req.project, &tip, req.gate_base.as_deref()),
+        extra: gate_env(
+            git,
+            &req.project,
+            probado.as_deref().unwrap_or(&tip),
+            req.gate_base.as_deref(),
+        ),
         overlay: None,
         state: crate::tree::State::from_config(config.estado.as_ref())?,
         timeout_s: config.topes.gate_tope_s,
@@ -772,6 +830,10 @@ pub fn deliver(
         result
     };
     let mut row = row(&head, result, elapsed);
+    if let Some(fusion) = &probado {
+        // The tree tested is this fusion, not the bare tip (/).
+        row.insert("fusion".to_string(), Value::from(fusion.clone()));
+    }
     if matches!(outcome, Outcome::NoResults { .. }) {
         row.insert("motivo".to_string(), Value::from("sin-resultados"));
     }
