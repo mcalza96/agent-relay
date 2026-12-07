@@ -23,6 +23,7 @@ import messaging.mailbox as inbox  # noqa: E402
 from worktree import freeze as dw_congela  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 BASE = "a" * 40
 HEAD = "b" * 40
@@ -31,6 +32,7 @@ DECISION = "congela-test-2026-11-21.md"
 
 
 @integracion  # the Rust line check of `lanzar` reads a real git repo
+@lento('subprocess: the fixture builds a real git repo for the native line check')
 class CongelaEnCodigoTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
