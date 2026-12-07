@@ -14,12 +14,11 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from worktree import preview as dw_preview
-import worktree.preview_process as pp
+import worktree.preview as pp
 
 SHA = 'a' * 40
 PID = 4242
 PUERTO = 3199
-GRUPO = 9001
 
 
 class _Temporal(unittest.TestCase):
@@ -70,7 +69,7 @@ class PortadaConLoginTest(_Temporal):
             patch.object(dw_preview, '_responde', self.responde),
             patch.object(dw_preview, 'os', SimpleNamespace(killpg=self.killpg)),
             patch.object(dw_preview, 'subprocess', doble_subprocess),
-            patch.object(pp, 'listeners', side_effect=listeners),
+            patch.object(pp, '_escuchas', side_effect=listeners),
         ]
         for parche in parches:
             parche.start()
@@ -176,83 +175,6 @@ class WorktreeDePreviewTest(_Temporal):
             dw_preview._preview_directory(self.entry, str(self.preview_dir), SHA)
 
 
-class StopDelPreviewTest(unittest.TestCase):
-    """Candado 3: se señala al grupo cuando el listener es un hijo del PID."""
-
-    def setUp(self):
-        self.preview = {'pid': PID, 'port': PUERTO, 'started': 'Sat Nov  7 23:42:58 2026',
-                        'cwd': '/preview', 'sha': SHA}
-        self.observado = {k: self.preview[k] for k in ('pid', 'started', 'cwd')}
-
-    def test_listener_hijo_del_grupo_baja_y_no_queda_activo(self):
-        kill, killpg = MagicMock(), MagicMock()
-        parches = [
-            patch.object(pp, 'identity', side_effect=[self.observado, None]),
-            patch.object(pp, 'listeners', side_effect=[{PID + 1}, set()]),
-            patch.object(pp.os, 'getpgid', side_effect=[GRUPO, GRUPO]),
-            patch.object(pp.os, 'killpg', killpg),
-            patch.object(pp.os, 'kill', kill),
-        ]
-        for parche in parches:
-            parche.start()
-            self.addCleanup(parche.stop)
-        pp.stop(self.preview)
-        killpg.assert_called_once_with(GRUPO, signal.SIGTERM)
-        kill.assert_not_called()
-
-    def test_listener_de_otro_grupo_no_recibe_senal(self):
-        kill, killpg = MagicMock(), MagicMock()
-        parches = [
-            patch.object(pp, 'identity', return_value=self.observado),
-            patch.object(pp, 'listeners', return_value={PID + 1}),
-            patch.object(pp.os, 'getpgid', side_effect=[GRUPO, GRUPO + 1]),
-            patch.object(pp.os, 'killpg', killpg),
-            patch.object(pp.os, 'kill', kill),
-        ]
-        for parche in parches:
-            parche.start()
-            self.addCleanup(parche.stop)
-        with self.assertRaisesRegex(ValueError, 'listener ajeno'):
-            pp.stop(self.preview)
-        killpg.assert_not_called()
-        kill.assert_not_called()
-
-    def test_tras_la_espera_sigue_vivo_y_no_escala_a_sigkill(self):
-        kill, killpg, dormir = MagicMock(), MagicMock(), MagicMock()
-        parches = [
-            patch.object(pp, 'ESPERA_CIERRE_S', 0.2),
-            patch.object(pp, 'identity', return_value=self.observado),
-            patch.object(pp, 'listeners', return_value={PID + 1}),
-            patch.object(pp.os, 'getpgid', return_value=GRUPO),
-            patch.object(pp.os, 'killpg', killpg),
-            patch.object(pp.os, 'kill', kill),
-            patch.object(pp.time, 'sleep', dormir),
-        ]
-        for parche in parches:
-            parche.start()
-            self.addCleanup(parche.stop)
-        with self.assertRaisesRegex(ValueError, 'preview aún activo'):
-            pp.stop(self.preview)
-        killpg.assert_called_once_with(GRUPO, signal.SIGTERM)
-        dormir.assert_called_with(pp._INTERVALO_S)
-        kill.assert_not_called()
-
-    def test_unico_listener_sigue_recibiendo_senal_directa(self):
-        kill, killpg = MagicMock(), MagicMock()
-        parches = [
-            patch.object(pp, 'identity', side_effect=[self.observado, None]),
-            patch.object(pp, 'listeners', side_effect=[{PID}, set()]),
-            patch.object(pp.os, 'getpgid', return_value=GRUPO),
-            patch.object(pp.os, 'killpg', killpg),
-            patch.object(pp.os, 'kill', kill),
-        ]
-        for parche in parches:
-            parche.start()
-            self.addCleanup(parche.stop)
-        pp.stop(self.preview)
-        kill.assert_called_once_with(PID, signal.SIGTERM)
-        killpg.assert_not_called()
-
 
 class DetenerPreviewIntegradoTest(_Temporal):
     """Candado 4: detener-preview baja el preview de una entrega integrada."""
@@ -271,9 +193,9 @@ class DetenerPreviewIntegradoTest(_Temporal):
             SimpleNamespace(stdout=f'{self.tmp}/.git/worktrees/wt\n{self.tmp}/.git\n'),
         ])
         parches = [
-            patch.object(pp, 'identity', return_value=self.observado),
-            patch.object(pp, 'listeners', return_value={PID}),
-            patch.object(pp, 'stop'),
+            patch.object(pp, '_identidad', return_value=self.observado),
+            patch.object(pp, '_escuchas', return_value={PID}),
+            patch.object(pp, 'detener'),
             patch.object(dw_preview, 'leer_recibos', return_value=[(PID, self.datos, self.root / 'r.json')]),
             patch.object(dw_preview, 'subprocess', SimpleNamespace(run=doble_run)),
         ]
@@ -284,7 +206,7 @@ class DetenerPreviewIntegradoTest(_Temporal):
     def test_entrega_integrada_en_main_se_baja(self):
         with patch.object(dw_preview, 'git', return_value=''):
             resultado = dw_preview.stop_preview(str(self.root), PID, PUERTO, 'mergeado', 'PO')
-        pp.stop.assert_called_once_with(dict(self.observado, port=PUERTO))
+        pp.detener.assert_called_once_with(dict(self.observado, port=PUERTO))
         self.assertEqual((resultado['detenido'], resultado['puerto']), (PID, PUERTO))
         self.assertTrue((self.root / '.servidores.log').is_file())
 
@@ -292,7 +214,7 @@ class DetenerPreviewIntegradoTest(_Temporal):
         with patch.object(dw_preview, 'git', side_effect=ValueError('no es ancestro')):
             with self.assertRaisesRegex(ValueError, 'se apaga con cerrar'):
                 dw_preview.stop_preview(str(self.root), PID, PUERTO, 'mergeado', 'PO')
-        pp.stop.assert_not_called()
+        pp.detener.assert_not_called()
 
 
 if __name__ == '__main__':

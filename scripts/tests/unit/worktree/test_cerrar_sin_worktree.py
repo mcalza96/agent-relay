@@ -75,7 +75,7 @@ class CerrarSinWorktreeUnitTest(unittest.TestCase):
         """
         from contextlib import ExitStack
         import worktree.deploy as despliegue
-        import worktree.preview_process as preview_process
+        import worktree.preview as preview_process
         if existe_dir:
             os.makedirs(self.directory, exist_ok=True)
         self._recibo_inicial(preview=preview, pr=pr)
@@ -166,7 +166,7 @@ class CerrarSinWorktreeUnitTest(unittest.TestCase):
                                         self.retirar_llamados.append((proyecto, directory))))
         pila.enter_context(patch.object(despliegue, "estado", return_value={"estado": "sin_estado"}))
         pila.enter_context(patch.object(despliegue, "aviso", return_value=""))
-        pila.enter_context(patch.object(preview_process, "stop",
+        pila.enter_context(patch.object(preview_process, "detener",
                                         side_effect=lambda previo: self.stop_llamados.append(previo)))
         return dw_cierre.close("inbox-falso", self.entry["id"], self.MAIN, "db-falsa")
 

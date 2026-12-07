@@ -171,7 +171,7 @@ class GateDescartarTest(DevWorktreeFixture, unittest.TestCase):
         path = dw_nucleo.receipt(str(self.root), e['id']); data = json.loads(path.read_text())
         data['preview'] = {'pid': 999999, 'started': 'x', 'cwd': e['directory'], 'port': 3106, 'sha': sha}
         path.write_text(json.dumps(data))
-        with patch("worktree.preview_process.stop") as stop:
+        with patch("worktree.preview.detener") as stop:
             result = dw_cierre.descartar(str(self.root), e['id'], 'no va', str(self.database))
             stop.assert_called_once_with(data['preview'])
         self.assertEqual(result['status'], 'descartado')

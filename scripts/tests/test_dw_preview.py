@@ -13,14 +13,14 @@ class DevWorktreePreviewTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Te
         e, sha = self.prefijo_con_pr()
         path = dw_nucleo.receipt(str(self.root), e['id'])
         before = path.read_bytes()
-        with patch("worktree.preview_process.listeners", return_value=set()):
+        with patch("worktree.preview._escuchas", return_value=set()):
             result = dw_preview.prepare_preview(str(self.root), e['id'], 1, 3148, None, sha)
             self.assertEqual((result['accion'], result['sha'], result['host']), ('arrancar', sha, '127.0.0.1'))
             with self.assertRaisesRegex(ValueError, 'SHA distinto'):
                 dw_preview.prepare_preview(str(self.root), e['id'], 1, 3148, None, e['base'])
             with self.assertRaisesRegex(ValueError, 'repositorio y SHA'):
                 dw_preview.prepare_preview(str(self.root), e['id'], 1, 3148, self.project, sha)
-        with patch("worktree.preview_process.listeners", return_value={12799}):
+        with patch("worktree.preview._escuchas", return_value={12799}):
             with self.assertRaisesRegex(ValueError, 'puerto solicitado'):
                 dw_preview.prepare_preview(str(self.root), e['id'], 1, 3148, None, sha)
         self.pr_state = 'closed'
@@ -34,12 +34,12 @@ class DevWorktreePreviewTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Te
         data = json.loads(path.read_text())
         data['preview'] = {'pid': 12799, 'cwd': e['directory'], 'port': 3148, 'sha': sha}
         path.write_text(json.dumps(data))
-        with patch("worktree.preview_process.alive", return_value=True), patch(
-            "worktree.preview_process.listeners", return_value={12799}
-        ), patch("worktree.preview_process.loopback_listener", return_value=True):
+        with patch("worktree.preview._viva", return_value=True), patch(
+            "worktree.preview._escuchas", return_value={12799}
+        ), patch("worktree.preview._loopback", return_value=True):
             result = dw_preview.prepare_preview(str(self.root), e['id'], 1, 3150, None, None)
         self.assertEqual((result['accion'], result['port']), ('reutilizar', 3148))
-        with patch("worktree.preview_process.alive", return_value=False):
+        with patch("worktree.preview._viva", return_value=False):
             with self.assertRaisesRegex(ValueError, 'registrado obsoleto'):
                 dw_preview.prepare_preview(str(self.root), e['id'], 1, 3150, None, None)
 
@@ -85,10 +85,10 @@ class DevWorktreePreviewTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Te
                   patch.object(dw_preview, '_servidores_next', return_value=[]),
                   patch.object(dw_preview, '_puerto_libre',
                                side_effect=[PUERTO_FALSO, PUERTO_FALSO + 1]),
-                  patch("worktree.preview_process.listeners", side_effect=oyentes),
-                  patch("worktree.preview_process.loopback_listener", return_value=True),
-                  patch("worktree.preview_process.alive", return_value=True),
-                  patch("worktree.preview_process.identity",
+                  patch("worktree.preview._escuchas", side_effect=oyentes),
+                  patch("worktree.preview._loopback", return_value=True),
+                  patch("worktree.preview._viva", return_value=True),
+                  patch("worktree.preview._identidad",
                         return_value={'pid': PID_FALSO, 'started': 'Sat Nov  7 23:42:58 2026',
                                       'cwd': e['directory']})]
         for doble in dobles:
@@ -110,7 +110,7 @@ class DevWorktreePreviewTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Te
         self.assertEqual((again['accion'], again['port']), ('reutilizar', PUERTO_FALSO))
         # Sigue detectando: si lo registrado deja de estar vivo, reutilizar
         # falla en vez de devolverlo en verde falso.
-        with patch("worktree.preview_process.alive", return_value=False):
+        with patch("worktree.preview._viva", return_value=False):
             with self.assertRaisesRegex(ValueError, 'obsoleto'):
                 dw_preview.preview(str(self.root), e['id'], None)
         # Sigue detectando: si el registro falla, el arranque falla (no registra
@@ -182,7 +182,7 @@ class DevWorktreePreviewTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Te
                 patch.object(dw_preview, '_responde', return_value=(500, '')), \
                 patch.object(dw_preview, '_servidores_next', return_value=[]), \
                 patch.object(dw_preview, '_puerto_libre', return_value=PUERTO_FALSO), \
-                patch("worktree.preview_process.listeners", side_effect=oyentes), \
+                patch("worktree.preview._escuchas", side_effect=oyentes), \
                 patch('subprocess.Popen', side_effect=popen_solo_git), \
                 patch('time.sleep',
                       side_effect=AssertionError('fuga: espera real en test')), \
@@ -207,9 +207,9 @@ class DevWorktreePreviewTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Te
     def test_registrar_preview_rechaza_un_listener_publico(self):
         e, sha = self.prefijo_con_pr()
         observed = {'pid': 12799, 'cwd': e['directory']}
-        with patch("worktree.preview_process.identity", return_value=observed), patch(
-            "worktree.preview_process.listeners", return_value={12799}
-        ), patch("worktree.preview_process.loopback_listener", return_value=False):
+        with patch("worktree.preview._identidad", return_value=observed), patch(
+            "worktree.preview._escuchas", return_value={12799}
+        ), patch("worktree.preview._loopback", return_value=False):
             with self.assertRaisesRegex(ValueError, 'solo en loopback'):
                 dw_preview.register_preview(str(self.root), e['id'], 1, 12799, 3148, e['directory'], sha)
 
@@ -220,7 +220,7 @@ class DevWorktreePreviewTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Te
         data['preview'] = legacy; path.write_text(json.dumps(data))
         observed = {k: legacy[k] for k in ('pid', 'started', 'cwd')}
         observed['started'] = 'Sat Nov  7 23:42:58 2026'
-        with patch("worktree.preview_process.identity", return_value=observed), patch("worktree.preview_process.listeners", return_value={1234}):
+        with patch("worktree.preview._identidad", return_value=observed), patch("worktree.preview._escuchas", return_value={1234}):
             result = dw_preview.register_preview(str(self.root), e['id'], 1, 1234, 3106, e['directory'], sha)
             self.assertEqual(result['preview'], legacy)
             self.assertEqual(json.loads(path.read_text())['preview'], legacy)
@@ -232,7 +232,7 @@ class DevWorktreePreviewTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Te
     def test_preview_real_se_apaga_y_retira_worktree_adicional(self):
         import socket
         import time
-        import worktree.preview_process as preview_process
+        import worktree.preview as preview_process
         e, sha = self.prefijo_entregado()
         self.register_pr(e, sha, pr=6)  # registrar antes de integrar: la base del PR es el main inicial
         self.integrate(e)
@@ -244,7 +244,7 @@ class DevWorktreePreviewTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Te
                               stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
             deadline=time.monotonic()+5
-            while preview_process.listeners(port)!={proc.pid}:
+            while preview_process._escuchas(port)!={proc.pid}:
                 if time.monotonic()>deadline:self.fail('fixture HTTP no escucha')
                 time.sleep(.02)
             dw_preview.register_preview(str(self.root),e['id'],6,proc.pid,port,str(extra),sha)
@@ -256,7 +256,7 @@ class DevWorktreePreviewTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Te
                 result=self.close(e)
             proc.wait(timeout=5)
             self.assertEqual(result['status'],'closed')
-            self.assertEqual(preview_process.listeners(port),set())
+            self.assertEqual(preview_process._escuchas(port),set())
             self.assertFalse(extra.exists())
             self.assertFalse(Path(e['directory']).exists())
         finally:
@@ -265,7 +265,7 @@ class DevWorktreePreviewTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Te
     def test_detener_preview_de_otra_sesion_con_motivo_y_registro(self):
         """Dueño, 2026-11-12: dev, PM y PO pueden bajar servidores de otras sesiones con motivo;
         nunca el del checkout principal ni el preview de una entrega abierta."""
-        import worktree.preview_process as preview_process
+        import worktree.preview as preview_process
         e=self.launch()
         extra=self.base/'prevPO'
         self.git('worktree','add','--detach',str(extra),'main')
@@ -288,7 +288,7 @@ class DevWorktreePreviewTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Te
             except ValueError as exc:
                 if 'preview aún activo' not in str(exc):raise
             proc.wait(timeout=5)
-            self.assertEqual(preview_process.listeners(port),set())
+            self.assertEqual(preview_process._escuchas(port),set())
         rows=[json.loads(l) for l in (self.root/'.servidores.log').read_text().splitlines()]
         self.assertEqual([r['por'] for r in rows],['PM-feed','PM-feed'])
         self.assertTrue(all(r['motivo'].startswith('captura terminada') and r['puerto'] for r in rows))
@@ -355,10 +355,10 @@ class PRRegistrationTest(unittest.TestCase):
         data['preview'] = {'pid': 4321, 'started': 'Sat Nov  7 23:42:58 2026', 'cwd': e['directory'], 'port': 3106, 'sha': sha}
         path.write_text(json.dumps(data))
         vivo = {k: data['preview'][k] for k in ('pid', 'started', 'cwd')}
-        with patch("worktree.preview_process.identity", return_value=vivo):
+        with patch("worktree.preview._identidad", return_value=vivo):
             with self.assertRaisesRegex(ValueError, 'vigente distinto; no se sobrescribe'):
                 dw_preview.register_preview(str(self.root), e['id'], None, None, None, None, None)
-        with patch("worktree.preview_process.identity", return_value=None):
+        with patch("worktree.preview._identidad", return_value=None):
             self.assertIsNone(dw_preview.register_preview(str(self.root), e['id'], None, None, None, None, None)['preview'])
 
     def test_un_pr_no_lo_registran_dos_pedidos_de_tickets_distintos(self):
