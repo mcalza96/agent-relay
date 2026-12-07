@@ -282,6 +282,37 @@ fn max_archived(root: &Path, pm: &str) -> i64 {
     max
 }
 
+/// Was `token` already delivered? To the `po` mailbox, live or archived
+/// (`archivo/<po>-YYYY-MM.md`), or with `any_mailbox` to any live mailbox.
+///
+/// Port of `pr_watch._already_delivered` / `_aviso_pr_ya_emitido` (RUST-66
+/// paso 2): registrar-pr, the reviewer and the PR watch ask it before a notice.
+pub fn token_delivered(
+    root: &Path,
+    po: &str,
+    token: &str,
+    any_mailbox: bool,
+) -> Result<bool, Error> {
+    let contains = |text: &str| parse(text).iter().any(|m| m.text.contains(token));
+    let live = if any_mailbox {
+        mailboxes(root)?
+    } else {
+        vec![po.to_string()]
+    };
+    for pm in live {
+        if std::fs::read_to_string(root.join(format!("{pm}.md"))).is_ok_and(|t| contains(&t)) {
+            return Ok(true);
+        }
+    }
+    let Ok(entries) = std::fs::read_dir(root.join("archivo")) else {
+        return Ok(false);
+    };
+    Ok(entries.flatten().any(|e| {
+        archived_name(&e.file_name().to_string_lossy()) == Some(po)
+            && std::fs::read_to_string(e.path()).is_ok_and(|t| contains(&t))
+    }))
+}
+
 /// Mailboxes present in `<root>/*.md`, ordered like Python's `mailboxes()`.
 pub fn mailboxes(root: &Path) -> Result<Vec<String>, Error> {
     let mut names = Vec::new();

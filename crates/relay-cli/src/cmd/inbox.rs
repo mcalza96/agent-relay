@@ -4,7 +4,7 @@
 //! The clock is injected via `RELAY_INBOX_CUANDO` (tests) or `relay-core::Sistema`.
 
 use relay_core::entorno::{Entorno, Reloj, Sistema};
-use relay_notify::mailbox::{check, mailboxes, Mailbox, SendRequest};
+use relay_notify::mailbox::{check, mailboxes, token_delivered, Mailbox, SendRequest};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -282,6 +282,16 @@ fn bridge_mode(args: &Args) -> i32 {
             check(root, max_hours, field("cuando")).map(|flags| json!({ "flags": flags }))
         }
         "buzones" => mailboxes(root).map(|n| json!({ "buzones": n })),
+        "delivered" => token_delivered(
+            root,
+            field("po"),
+            field("token"),
+            payload
+                .get("todos")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        )
+        .map(|d| json!({ "delivered": d })),
         _ => return fail(&format!("unknown action: {action:?}")),
     };
     match result {
