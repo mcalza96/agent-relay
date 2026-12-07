@@ -1,0 +1,4 @@
+# Identity data of the claude adapter, read by the native signer (RUST-66 B).
+# The core names no harness: it asks each adapter for these.
+variables_sesion = ["CLAUDE_CODE_SESSION_ID"]
+ejecutables = ["claude"]

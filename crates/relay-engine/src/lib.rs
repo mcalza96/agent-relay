@@ -18,6 +18,7 @@ pub mod delivery;
 pub mod delivery_check;
 pub mod firma_nativa;
 pub mod firma_ops;
+pub mod firmante;
 pub mod firmar;
 pub mod instalacion;
 pub mod lanzables;

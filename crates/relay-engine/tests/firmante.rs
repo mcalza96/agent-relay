@@ -1,0 +1,174 @@
+//! Native signer identity (`firmante`). Replaces the Python tests of
+//! `harness.sesion_actual`, `sesion_registrada` and `_tomar_concesion`.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use relay_engine::firmante::{
+    adapters, sesion_actual, sesion_registrada, Adapter, Firmante, Sistema,
+};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::Path;
+
+struct Doble {
+    vars: HashMap<String, String>,
+    tabla: HashMap<String, (i64, String)>,
+    inicios: HashMap<i64, String>,
+}
+
+impl Sistema for Doble {
+    fn var(&self, n: &str) -> Option<String> {
+        self.vars.get(n).cloned()
+    }
+    fn yo(&self) -> i64 {
+        300
+    }
+    fn tabla(&self) -> Option<HashMap<String, (i64, String)>> {
+        Some(self.tabla.clone())
+    }
+    fn inicio(&self, pid: i64) -> Option<String> {
+        self.inicios.get(&pid).cloned()
+    }
+}
+
+fn claude() -> Vec<Adapter> {
+    vec![Adapter {
+        nombre: "claude".into(),
+        variables_sesion: vec!["CLAUDE_CODE_SESSION_ID".into()],
+        ejecutables: vec!["claude".into()],
+    }]
+}
+
+/// This process (300) runs under `bash` (200) under `claude` (100).
+fn doble(sid: Option<&str>, bajo_claude: bool) -> Doble {
+    let mut tabla = HashMap::new();
+    tabla.insert("300".into(), (200, "relay aprobar".into()));
+    tabla.insert("200".into(), (100, "/bin/zsh -c x".into()));
+    let padre = if bajo_claude {
+        "/usr/local/bin/claude --resume"
+    } else {
+        "/usr/bin/login"
+    };
+    tabla.insert("100".into(), (1, padre.into()));
+    Doble {
+        vars: sid
+            .map(|s| HashMap::from([("CLAUDE_CODE_SESSION_ID".to_string(), s.to_string())]))
+            .unwrap_or_default(),
+        tabla,
+        inicios: HashMap::from([(100, "Mon Dec  7 10:00:00 2026".to_string())]),
+    }
+}
+
+fn registro(root: &Path, v: &Value) {
+    std::fs::write(root.join(".pm-sessions.json"), v.to_string()).unwrap();
+}
+
+fn leer(root: &Path) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(root.join(".pm-sessions.json")).unwrap()).unwrap()
+}
+
+#[test]
+fn an_inherited_variable_does_not_accredit_without_the_harness_ancestor() {
+    let a = claude();
+    assert_eq!(
+        sesion_actual(&a, &doble(Some("s1"), true)),
+        Some(("claude".into(), "s1".into()))
+    );
+    assert_eq!(sesion_actual(&a, &doble(Some("s1"), false)), None);
+    assert_eq!(sesion_actual(&a, &doble(None, true)), None);
+}
+
+#[test]
+fn the_registered_session_takes_the_lease_once() {
+    let d = tempfile::tempdir().unwrap();
+    registro(d.path(), &json!({"PO": {"harness": "claude", "id": "s1"}}));
+    let a = claude();
+    let s = doble(Some("s1"), true);
+    let f = Firmante {
+        root: d.path(),
+        adapters: &a,
+        propio: "opencode",
+        sistema: &s,
+    };
+    assert_eq!(
+        sesion_registrada(&f, "PO").unwrap(),
+        Some(("claude".into(), "s1".into()))
+    );
+    assert_eq!(
+        leer(d.path())["PO"]["proceso"],
+        json!({"pid": 100, "inicio": "Mon Dec  7 10:00:00 2026"})
+    );
+    assert_eq!(
+        sesion_registrada(&f, "PO").unwrap(),
+        Some(("claude".into(), "s1".into()))
+    );
+    assert_eq!(sesion_registrada(&f, "PM-x").unwrap(), None);
+}
+
+#[test]
+fn another_session_or_a_live_foreign_lease_is_refused() {
+    let d = tempfile::tempdir().unwrap();
+    let a = claude();
+    registro(d.path(), &json!({"PO": {"harness": "claude", "id": "s9"}}));
+    let s = doble(Some("s1"), true);
+    let f = Firmante {
+        root: d.path(),
+        adapters: &a,
+        propio: "opencode",
+        sistema: &s,
+    };
+    let e = sesion_registrada(&f, "PO").unwrap_err();
+    assert!(e.contains("no es la registrada (claude s9)"), "{e}");
+
+    let mut vivo = doble(Some("s1"), true);
+    vivo.inicios.insert(555, "Sun Dec  6 09:00:00 2026".into());
+    registro(
+        d.path(),
+        &json!({"PO": {"harness": "claude", "id": "s1",
+                        "proceso": {"pid": 555, "inicio": "Sun Dec  6 09:00:00 2026"}}}),
+    );
+    let f = Firmante {
+        root: d.path(),
+        adapters: &a,
+        propio: "opencode",
+        sistema: &vivo,
+    };
+    let e = sesion_registrada(&f, "PO").unwrap_err();
+    assert!(e.contains("ya la firma el proceso 555"), "{e}");
+}
+
+#[test]
+fn without_a_session_id_a_registered_mailbox_fails_closed() {
+    let d = tempfile::tempdir().unwrap();
+    registro(d.path(), &json!({"PO": "s1"}));
+    let a = claude();
+    let s = doble(None, true);
+    let f = Firmante {
+        root: d.path(),
+        adapters: &a,
+        propio: "claude",
+        sistema: &s,
+    };
+    let e = sesion_registrada(&f, "PO").unwrap_err();
+    assert!(
+        e.contains("sin sesión reconocible") && e.contains("la registrada es s1"),
+        "{e}"
+    );
+}
+
+/// The manifests and the Python adapters name the same variables and
+/// executables while both exist.
+#[test]
+fn every_manifest_matches_its_python_adapter() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../adapters");
+    let todos = adapters(&dir);
+    assert!(todos.iter().any(|a| a.nombre == "claude"));
+    for a in todos {
+        let py = std::fs::read_to_string(dir.join(&a.nombre).join("harness.py")).unwrap();
+        for v in &a.variables_sesion {
+            assert!(py.contains(&format!("\"{v}\"")), "{}: {v}", a.nombre);
+        }
+        for e in &a.ejecutables {
+            assert!(py.contains(&format!("\"{e}\"")), "{}: {e}", a.nombre);
+        }
+    }
+}
