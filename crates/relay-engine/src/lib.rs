@@ -9,6 +9,7 @@
 pub mod adoptar;
 pub mod autoexec;
 pub mod avanzar;
+pub mod avisos_real;
 pub mod caza;
 pub mod cola_lanzar;
 pub mod consumidor;
@@ -27,6 +28,7 @@ pub mod launch_check;
 pub mod leftover_lines;
 pub mod legacy_pass;
 pub mod mantencion;
+pub mod merge_encolar;
 pub mod merge_previo;
 pub mod merged_watch;
 pub mod motor_real;

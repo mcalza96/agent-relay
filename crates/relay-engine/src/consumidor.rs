@@ -30,7 +30,9 @@ pub fn ruta(raiz: &Path, nombre: &str, ext: &str) -> PathBuf {
     base.join(format!("{nombre}.{ext}"))
 }
 
-fn ahora_iso() -> String {
+/// Local time with offset, as Python's `astimezone().isoformat(timespec="seconds")`.
+#[must_use]
+pub fn ahora_iso() -> String {
     // Local offset like Python's `astimezone().isoformat(timespec="seconds")`.
     Command::new("date")
         .arg("+%Y-%m-%dT%H:%M:%S%z")
