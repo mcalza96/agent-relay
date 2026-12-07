@@ -3,6 +3,7 @@
 #![allow(clippy::expect_used)]
 
 use relay_notify::format::normalize;
+use relay_notify::mailbox::token_delivered;
 use relay_notify::{check, number, Mailbox, SendRequest};
 use std::collections::HashSet;
 use std::env;
@@ -197,6 +198,36 @@ fn archived_suffix_names_an_exact_mailbox() {
     let b = Mailbox::new(root, "PM-rust-2").expect("mailbox b");
     assert_eq!(send_message(&a, "dev-A", "[aviso] first a", "T1"), "M-1");
     assert_eq!(send_message(&b, "dev-A", "[aviso] first b", "T2"), "M-51");
+}
+
+/// Port of `pr_watch._already_delivered` / `_aviso_pr_ya_emitido`: the PO
+/// mailbox (live or archived) answers alone; `any_mailbox` also reads the others.
+#[test]
+fn token_delivered_po_archived_and_any_mailbox() {
+    let dir = tempdir("avisos-token-");
+    let root = dir.path();
+    assert!(!token_delivered(root, "PO", "pr/7@abc", false).expect("empty"));
+    let other = Mailbox::new(root, "PM-rust").expect("mailbox");
+    send_message(&other, "pr-watch", "[decisión] PR #7 pr/7@abc", "T7");
+    assert!(!token_delivered(root, "PO", "pr/7@abc", false).expect("po only"));
+    assert!(token_delivered(root, "PO", "pr/7@abc", true).expect("any"));
+    let archived = root.join("archivo");
+    std::fs::create_dir(&archived).expect("archivo");
+    std::fs::write(
+        archived.join("PO-2026-11.md"),
+        "| M-9 | pr-watch | 2026-11-04 10:00 +0000 | [decisión] PR #8 pr/8@def | unread |\n",
+    )
+    .expect("fixture");
+    std::fs::write(
+        archived.join("PO-x-2026-11.md"),
+        "| M-9 | pr-watch | 2026-11-04 10:00 +0000 | [decisión] PR #9 pr/9@aaa | unread |\n",
+    )
+    .expect("fixture");
+    assert!(token_delivered(root, "PO", "pr/8@def", false).expect("archived"));
+    assert!(!token_delivered(root, "PO", "pr/9@aaa", false).expect("other po archive"));
+    let po = Mailbox::new(root, "PO").expect("po");
+    send_message(&po, "pr-watch", "[decisión] PR #10 pr/10@bbb", "T10");
+    assert!(token_delivered(root, "PO", "pr/10@bbb", false).expect("live po"));
 }
 
 /// Worker process: launched four times by `thousand_sends_four_processes`.

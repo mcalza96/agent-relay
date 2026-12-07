@@ -17,13 +17,14 @@ parsing) runs in the real binary, never here.
 from __future__ import annotations
 
 import json
+import glob
 import os
 import re
 import time
 import unicodedata
 
 
-SUBCOMANDOS = frozenset({"request transition", "request show", "inbox send", "inbox ack", "notice", "gate_cola",
+SUBCOMANDOS = frozenset({"request transition", "request show", "inbox send", "inbox ack", "inbox delivered", "notice", "gate_cola",
                          "motor", "rules", "request register-pr", "lanzables"})
 
 
@@ -48,6 +49,8 @@ def proyectar(subcomando: str, carga: dict, binario) -> dict:
         return _inbox_send(carga)
     if subcomando == "inbox ack":
         return _inbox_ack(carga)
+    if subcomando == "inbox delivered":
+        return _inbox_delivered(carga)
     if subcomando == "gate_cola":
         return _gate_cola(carga)
     if subcomando == "request show":
@@ -252,6 +255,15 @@ def _inbox_send(carga: dict) -> dict:
         return viejo.rstrip("\n") + "\n" + fila + "\n", mid
 
     return {"id": store._locked_update(store.path_of(root, pm), cambio)}
+
+
+def _inbox_delivered(c: dict) -> dict:  # excepción del dueño 2026-12-07: relay-notify token_delivered
+    from messaging import store
+    vivos = store.mailboxes(c["root"]) if c.get("todos") else [c["po"]]
+    arch = [p for p in glob.glob(os.path.join(c["root"], "archivo", "*.md"))
+            if (m := store.ARCHIVED.fullmatch(os.path.basename(p))) and m.group("pm") == c["po"]]
+    msgs = [m for b in vivos for m in store.messages(c["root"], b)] + [m for p in arch for m in store.parse(open(p).read())]
+    return {"delivered": any(c["token"] in m.text for m in msgs)}
 
 
 def _inbox_ack(carga: dict) -> dict:

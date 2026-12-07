@@ -260,15 +260,16 @@ def pulls(repo: str, expected: str) -> tuple[str, list[dict]]:
     return _pulls_real(repo, expected)
 
 
+def _entregado(root: Path, token: str, todos: bool) -> bool:
+    """¿`token` ya llegó al PO (vivo o archivado) o, con `todos`, a cualquier buzón vivo?
+    RUST-66 paso 2: relay-notify::mailbox::token_delivered."""
+    from core import rust_puente
+    return rust_puente.llamar("inbox delivered", {"accion": "delivered", "root": str(root), "po": roles.po(str(root)),
+                                                  "token": token, "todos": todos})["delivered"]
+
+
 def _already_delivered(root: Path, token: str) -> bool:
-    if any(token in message.text for message in inbox.messages(str(root), roles.po(str(root)))):
-        return True
-    for path in (root/'archivo').glob('*.md'):
-        match = inbox.ARCHIVED.fullmatch(path.name)
-        if match and match.group('pm') == roles.po(str(root)):
-            if any(token in message.text for message in inbox.parse(path.read_text())):
-                return True
-    return False
+    return _entregado(root, token, False)
 
 
 def already_delivered(root: Path, token: str) -> bool:
@@ -277,15 +278,8 @@ def already_delivered(root: Path, token: str) -> bool:
 
 
 def _aviso_pr_ya_emitido(root: Path, token: str) -> bool:
-    """AVISO-ACCIONABLE: «PR listo» ya llegó a alguna firma con este token por head.
-
-    `registrar-pr` avisa a las firmas de `politica`, no siempre al buzón PO que
-    mira `_already_delivered`: buscar solo en PO duplicaba el mismo hecho.
-    """
-    return _already_delivered(root, token) or any(
-        token in message.text
-        for buzon in inbox.mailboxes(str(root))
-        for message in inbox.messages(str(root), buzon))
+    """AVISO-ACCIONABLE: «PR listo» ya llegó a alguna firma (las de `politica`), no solo al PO."""
+    return _entregado(root, token, True)
 
 
 def _minutos_iso(texto: str, today: datetime.datetime) -> float | None:
