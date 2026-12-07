@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 pub mod adoptar;
+pub mod aprobar;
 pub mod autoexec;
 pub mod avanzar;
 pub mod avisos_real;
