@@ -89,7 +89,7 @@ def continuar_merge(pedido: dict) -> dict:
     """
     from worktree import close as dw_cierre
     from worktree import merged_pr as pr_mergeada
-    from worktree.batch import linea_del_pedido
+    from worktree.state import linea_del_pedido
     from worktree.register import _pedidos_de_pr
     root = pedido["root"]
     origen = pedido.get("origen") or {}
