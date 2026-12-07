@@ -22,9 +22,15 @@ def base_de_main(project: str, sha: str, base: str | None) -> str | None:
     head con main; sin main local, la base del pedido.
     """
     try:
-        hallada = _entrega._gate.git(project, "merge-base", _entrega._gate.MAIN, sha)
+        # GATE-ENTREGA-SOBRE-MAIN: the delivery gate tests the clean fusion with
+        # main, so a red is inherited when the current main already has it.
+        _entrega._gate.git(project, "merge-tree", "--write-tree", "--no-messages", _entrega._gate.MAIN, sha)
+        hallada = _entrega._gate.git(project, "rev-parse", _entrega._gate.MAIN)
     except Exception:
-        return base
+        try:
+            hallada = _entrega._gate.git(project, "merge-base", _entrega._gate.MAIN, sha)
+        except Exception:
+            return base
     return hallada if isinstance(hallada, str) and re.fullmatch(r"[0-9a-f]{40}", hallada) else base
 
 

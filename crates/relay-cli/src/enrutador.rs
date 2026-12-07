@@ -44,7 +44,6 @@ pub const PROPIOS: &[&str] = &[
 /// subcomando clap y se enruta a Python.
 pub const COMANDOS: &[&str] = &[
     "archivar",
-    "auditoria",
     "autorizacion",
     "away",
     "barrido",
@@ -56,7 +55,6 @@ pub const COMANDOS: &[&str] = &[
     "despertar",
     "despliegue",
     "dev_worktree",
-    "dream",
     "estado",
     "focus",
     "frontera",
@@ -67,6 +65,7 @@ pub const COMANDOS: &[&str] = &[
     "lanzar",
     "medir",
     "motor",
+    "observa",
     "panel",
     "pendientes",
     "proyectos",

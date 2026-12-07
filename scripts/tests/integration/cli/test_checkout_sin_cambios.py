@@ -73,7 +73,6 @@ class CheckoutSinCambiosTest(unittest.TestCase):
         self.linea("ejecutable", "PM-ejecutable")
         with (mock.patch.object(barrido, "_sincronizar_skill", return_value=[]),
               mock.patch.object(barrido, "verificar_harnesses", return_value=[]),
-              mock.patch.object(barrido.motor, "despertar", return_value=None),
               mock.patch.object(barrido, "_avisar_restos", return_value=[]),
               mock.patch.object(barrido, "_commitear_pendiente", return_value=[]),
               mock.patch.object(barrido, "check_y_archivar", return_value=[]),
