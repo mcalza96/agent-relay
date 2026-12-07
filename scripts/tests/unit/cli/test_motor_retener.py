@@ -51,6 +51,10 @@ class MotorRetenerTest(unittest.TestCase):
         """`integrate` hasta el final sin git: la integra queda en el recibo."""
         pila = contextlib.ExitStack()
         pila.enter_context(patch.object(lineas, "_idle"))
+        # RUST-66 3a/2: `destino` reads the real line record (Rust bridge).
+        registro = Path(self.root) / ".lineas" / "L.json"
+        registro.parent.mkdir(exist_ok=True)
+        registro.write_text(json.dumps({"linea": "L", "directory": str(self.proyecto)}))
         pila.enter_context(patch.object(lineas, "line",
                                        return_value={"linea": "L", "directory": str(self.proyecto)}))
         pila.enter_context(patch.object(lineas, "_pr_de_linea", return_value=None))

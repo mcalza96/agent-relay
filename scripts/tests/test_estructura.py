@@ -362,7 +362,7 @@ class Capas(unittest.TestCase):
     def test_deuda_exacta(self):
         actual = indice_arbol.deuda_capas()
         guardada = capas.parse((SCRIPTS / "capas.txt").read_text(encoding="utf-8"))
-        self.assertEqual(len(actual), 18, "deuda tras RUST-81 debe ser 18 aristas")
+        self.assertEqual(len(actual), 17, "deuda tras RUST-66 3a/2 debe ser 17 aristas")
         self.assertEqual(actual, guardada, "capas.txt debe ser exactamente la deuda medida")
         faltan, muertas = capas.violaciones(guardada, actual)
         self.assertEqual((faltan, muertas), ([], []))
