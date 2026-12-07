@@ -265,7 +265,6 @@ class CheckoutAlDiaTest(unittest.TestCase):
             mock.patch.object(wake_nucleo, "mailbox_root", return_value=self.root),
             mock.patch.object(barrido.pm_sessions, "registry", return_value={}),
             mock.patch.object(barrido, "verificar_harnesses", return_value=[]),
-            mock.patch.object(barrido.motor, "despertar", return_value=None),
             mock.patch.object(barrido, "_avisar_restos", return_value=[]),
             mock.patch.object(barrido, "_commitear_pendiente", return_value=[]),
             mock.patch.object(barrido, "check_y_archivar", return_value=[]),
