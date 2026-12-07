@@ -20,24 +20,10 @@ from messaging.store import escribir_estado, proyectar_recibo
 
 
 def _borrar_rama_remota(project: str, rama: str) -> str | None:
-    """Borra origin/<rama> solo cuando su tip está contenido en origin/main."""
-    ref = f"refs/remotes/origin/{rama}"
-    if subprocess.run(["git", "-C", project, "rev-parse", "--verify", ref], capture_output=True).returncode:
-        return None
-    remota_sha = git(project, "rev-parse", ref)
-    try:
-        integrada = _ancestor(project, remota_sha, git(project, "rev-parse", refmain.REF))
-    except ValueError:
-        integrada = False
-    if not integrada:
-        return "rama remota con commits fuera de origin/main: no se borra"
-    try:
-        git(project, "push", "origin", "--delete", rama)
-    except ValueError as exc:
-        if "does not exist" not in str(exc) and "not found" not in str(exc).lower():
-            raise
-    subprocess.run(["git", "-C", project, "fetch", "origin", "--prune", "--quiet"], capture_output=True)
-    return None
+    """Borra origin/<rama> solo si su tip está en origin/main. RUST-66 3: relay-request::lineas_remotas."""
+    from core import rust_puente
+    return rust_puente.llamar("request line", {"op": "line.borrar_rama_remota", "project": project,
+                                               "rama": rama})["motivo"]
 
 
 def _pr_de_linea(root: str, name: str) -> int | None:
@@ -529,22 +515,9 @@ def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchron
 
 
 def prune_closed_remote_branches(root: str, linea: str | None = None) -> dict:
-    """Borra ramas remotas integradas; `_borrar_rama_remota` decide por git."""
-    borradas, conservadas = [], []
-    for path in sorted((Path(root) / ".lineas").glob(f"{linea or '*'}.json")):
-        try:
-            ln = json.loads(path.read_text())
-        except (OSError, ValueError):
-            continue
-        motivo = _borrar_rama_remota(ln["project"], ln["branch"])
-        if motivo:
-            ln["rama-remota"] = motivo
-            conservadas.append(ln["linea"])
-        else:
-            ln.pop("rama-remota", None)
-            borradas.append(ln["linea"])
-        escribir_estado(str(path), ln)
-    return {"borradas": borradas, "conservadas": conservadas}
+    """Borra ramas remotas integradas de las líneas. RUST-66 3: relay-request::lineas_remotas."""
+    from core import rust_puente
+    return rust_puente.llamar("request line", {"op": "line.podar_remotas", "root": str(root), "linea": linea})
 
 
 def discard_line(root: str, name: str, reason: str) -> dict:
