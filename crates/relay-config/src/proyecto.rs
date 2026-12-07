@@ -79,6 +79,11 @@ pub struct ProyectoConfig {
     pub gate_reglas: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gate_siempre: Vec<String>,
+    /// Tree checks `registrar-pr` runs over the head (frontera, freno): a red
+    /// one does not register. Env: `GATE_BASE`, `GATE_HEAD`, `RELAY_INBOX`,
+    /// `RELAY_CANDADOS_OK`, `RELAY_ESTADO_OK`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks_registro: Vec<String>,
     #[serde(
         default,
         skip_serializing_if = "Vec::is_empty",
@@ -150,6 +155,7 @@ impl Default for ProyectoConfig {
             gate_entrega: None,
             gate_reglas: None,
             gate_siempre: Vec::new(),
+            checks_registro: Vec::new(),
             junit: Vec::new(),
             compartidos: Vec::new(),
             registros_por_linea: Vec::new(),

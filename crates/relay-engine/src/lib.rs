@@ -14,6 +14,7 @@ pub mod aviso_pr;
 pub mod avisos_real;
 pub mod capacidades_harness;
 pub mod caza;
+pub mod checks_registro;
 pub mod cola_lanzar;
 pub mod consumidor;
 pub mod contexto;
