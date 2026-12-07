@@ -234,6 +234,7 @@ class Pulso:
         self._rutas_estado: list[list[str]] = []
         self._muestra = None
         self._foto_nativa = None
+        self._extras: set[str] = set()   # views riding the photo crossing
     # --- drain ---
     def _drenar(self, memo) -> None:
         for fuente, cursor in self.cursores.items():
@@ -524,9 +525,16 @@ class Pulso:
                 "tope_fraccion": umbrales.pulso_tope_fraccion,
             },
         }
+    def _vista(self) -> dict:
+        """The payload of the last `foto()` (one bridge crossing per refresh).
+
+        Views slice it; only a view asked before any photo crosses once.
+        """
+        return self._foto_nativa if self._foto_nativa is not None else self._nativa()
+
     def _nativa(self, memo=None) -> dict:
-        # No cache across refreshes: cursors are incremental and the binary
-        # re-derives over the drained history on every photo, like before.
+        # `foto()` crosses once per refresh (cursors are incremental and the
+        # binary re-derives over the drained history); the views reuse it.
         memo = memo if memo is not None else estado_mod.MemoLectura(self.gestion)
         self._actualizar_estado(memo)
         self._drenar(memo)
@@ -541,6 +549,8 @@ class Pulso:
                 carga["git_log"] = salida.splitlines()
             except (OSError, ValueError):
                 pass
+        for clave, entrada in self._entradas_extra(memo).items():
+            carga[clave] = entrada
         self._foto_nativa = _puente.llamar("pulso foto", {"puente": True, **carga})
         return self._foto_nativa
     def foto(self) -> dict:
@@ -557,7 +567,7 @@ class Pulso:
         """PO/PM state of the sample: the panel paints, never polls the port."""
         if not self._sesiones:
             return dict(VACIO)
-        nativa = self._nativa()
+        nativa = self._vista()
         sesiones = nativa.get("sesiones")
         if not isinstance(sesiones, dict) or sesiones.get("ciego", True):
             return dict(VACIO)
@@ -565,30 +575,30 @@ class Pulso:
 
     def relojes(self) -> list:
         """Clock table over the already drained background-cost events."""
-        return copy.deepcopy(self._nativa().get("relojes", []))
+        return copy.deepcopy(self._vista().get("relojes", []))
 
     def tokens(self) -> dict:
         """Dev (metrics) and PO/PM (tokens log) tokens, no files opened."""
-        return copy.deepcopy(self._nativa().get("tokens", {}))
+        return copy.deepcopy(self._vista().get("tokens", {}))
 
     def lineas(self) -> dict:
         """Per-PM lines: launches, relaunches, merges and tokens, all drained."""
-        return copy.deepcopy(self._nativa().get("lineas", {}))
+        return copy.deepcopy(self._vista().get("lineas", {}))
 
     def razones(self, foto):
         """Gate and background reasons over the photo; no queue today, no block."""
-        razones = self._nativa().get("razones")
+        razones = self._vista().get("razones")
         return copy.deepcopy(razones) if razones else None
 
     def en_curso(self) -> list:
         """One row per open request, in urgency order."""
-        return copy.deepcopy(self._nativa().get("en_curso", []))
+        return copy.deepcopy(self._vista().get("en_curso", []))
 
     def ciclo(self) -> dict:
-        return copy.deepcopy(self._nativa().get("ciclo", {}))
+        return copy.deepcopy(self._vista().get("ciclo", {}))
 
     def ayer_a_esta_hora(self) -> dict:
-        return copy.deepcopy(self._nativa().get("ayer", {}))
+        return copy.deepcopy(self._vista().get("ayer", {}))
 
     def ultima_carga(self) -> dict:
         """History: the newest row, with its hour; never the load of now."""
@@ -607,9 +617,34 @@ class Pulso:
 
     def revisor_ab(self) -> dict:
         """Reviewer A/B over the drained rows; reads nothing beyond the drain."""
-        # Drain first: the token and gate rows below only exist after it.
-        if self._foto_nativa is None:
-            self._nativa()
+        return self._extra("revisor_ab")
+
+    def tope(self) -> int:
+        """Next-interval factor, sliced from the photo payload (no crossing)."""
+        return int(self._vista().get("tope", {}).get("factor", 1))
+
+    def salud(self) -> str:
+        """Health line sliced from the photo payload (root = the repo)."""
+        return self._extra("salud")["texto"]
+
+    def _extra(self, clave: str) -> dict:
+        """A view that rides the photo crossing; asked cold, one more photo."""
+        if clave not in self._extras:
+            self._extras.add(clave)
+            self._foto_nativa = None
+        return copy.deepcopy(self._vista()[clave])
+
+    def _entradas_extra(self, memo) -> dict:
+        """Drained inputs of the opt-in views, carried by the photo payload."""
+        entradas = {}
+        if "revisor_ab" in self._extras:
+            entradas["revisor_in"] = self._entradas_revisor()
+        if "salud" in self._extras:
+            entradas["salud_in"] = _entradas_salud(
+                self.repo or "", self.gestion, self.ahora)
+        return entradas
+
+    def _entradas_revisor(self) -> dict:
         from core.records import launch_records
         entradas = [{k: e.get(k) for k in ("id", "rol", "grupo", "buzon", "ticket")}
                     for e in launch_records(self.gestion) if isinstance(e, dict)]
@@ -636,11 +671,9 @@ class Pulso:
         rojos = sorted({str(ev.get("ticket") or ev.get("pr"))
                         for _, ev in self._gate_eventos
                         if ev.get("etapa") == "mergear-total" and _es_rojo_real(ev)})
-        # Already drained above: without `foto()` there are no rows to derive from.
-        return _puente.llamar("pulso revisor-ab", {"puente": True,
-            "entradas": _jsonable(entradas), "recibos": _jsonable(recibos),
-            "grupos": _jsonable(anotados), "tokens_buzon": _jsonable(por_buzon),
-            "rojos": _jsonable(rojos)})
+        return {"entradas": _jsonable(entradas), "recibos": _jsonable(recibos),
+                "grupos": _jsonable(anotados), "tokens_buzon": _jsonable(por_buzon),
+                "rojos": _jsonable(rojos)}
 
 def _tokens_de_fila(tok) -> tuple | None:
     if not isinstance(tok, dict):
@@ -660,19 +693,12 @@ def _puerto_de(root, nombre, puerto=None):
     from core.adapters_dir import dir_adapters
     return harness.cargar(dir_adapters(), nombre or lanzar.propio()).crear(root)
 
-def factor_de_tope(foto: dict) -> int:
-    """The next interval doubles while PULSE stays over budget."""
-    return int(_puente.llamar("pulso tope", {"puente": True, "foto": foto})["factor"])
-
 def anotar_pintada(gestion: str, t0_ms) -> None:
     """Each paint logs its cost with the same background writer."""
     fondo_cost.anotar(PULSO_RELOJ, gestion, t0_ms, "hizo")
 
-def linea_salud(root: str, gestion: str, today=None) -> str:
-    """One health line: gates, last background pass, quota and launchables.
-
-    Public: the signature wake-up uses it as a header (health is not a message).
-    """
+def _entradas_salud(root: str, gestion: str, today=None) -> dict:
+    """Drained inputs of the health line: gates, last pass, quota, launchables."""
     import board.launchable as lanzables
     import wakeup.wake_loop as nucleo
     today = today or datetime.datetime.now().astimezone()
@@ -705,10 +731,15 @@ def linea_salud(root: str, gestion: str, today=None) -> str:
     except Exception:
         lanz = []
     listos = sum(1 for fila in lanz if fila.get("motivo") is None)
+    return {"gates_corriendo": corriendo, "gates_espera": espera,
+            "fondo_min": fondo_min, "vivos": vivos,
+            "cupo": umbrales.cupo_maquina, "lanzables": listos}
+
+
+def linea_salud(root: str, gestion: str, today=None) -> str:
+    """One health line (public: the signature wake-up uses it as a header)."""
     return _puente.llamar("pulso salud", {"puente": True,
-        "gates_corriendo": corriendo, "gates_espera": espera,
-        "fondo_min": fondo_min, "vivos": vivos,
-        "cupo": umbrales.cupo_maquina, "lanzables": listos})["texto"]
+        **_entradas_salud(root, gestion, today)})["texto"]
 
 def foto(gestion: str, ahora=None, abrir=None, estado: Pulso | None = None,
          repo: str | None = None, git=None) -> dict:

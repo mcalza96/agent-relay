@@ -32,6 +32,21 @@ pub(crate) fn tomar(args: &[String], flag: &str) -> Option<String> {
         .cloned()
 }
 
+/// One photo plus the views the panel slices from the same payload (one
+/// bridge crossing per refresh): `tope` always; `salud` and `revisor_ab`
+/// when the bridge drained their inputs (`salud_in` / `revisor_in`).
+fn foto_con_vistas(payload: &Value) -> Value {
+    let mut f = foto(payload);
+    f["tope"] = json!({"factor": tope(&f)});
+    if let Some(entrada) = payload.get("salud_in") {
+        f["salud"] = json!({"texto": salud(entrada)});
+    }
+    if let Some(entrada) = payload.get("revisor_in") {
+        f["revisor_ab"] = revisor_ab(entrada);
+    }
+    f
+}
+
 /// Renders one op over the payload; the JSON value goes to stdout in
 /// bridge mode (`"puente": true`) so the bridge never parses text.
 pub fn ejecutar_op(payload: &Value) -> Result<Value, String> {
@@ -40,7 +55,7 @@ pub fn ejecutar_op(payload: &Value) -> Result<Value, String> {
         .and_then(Value::as_str)
         .ok_or_else(|| "pulso: missing \"op\"".to_string())?;
     match op {
-        "foto" => Ok(foto(payload)),
+        "foto" => Ok(foto_con_vistas(payload)),
         "revisor-ab" => Ok(revisor_ab(payload)),
         "salud" => Ok(json!({"texto": salud(payload)})),
         "estado" => Ok(json!({"texto": estado(payload)})),
@@ -131,6 +146,24 @@ mod tests {
     fn foto_minima_tiene_esquema() {
         let f = ejecutar_op(&json!({"op": "foto"})).expect("foto");
         assert_eq!(f["esquema"], json!(1));
+    }
+
+    #[test]
+    fn foto_trae_tope_salud_y_revisor_en_un_cruce() {
+        let sin = ejecutar_op(&json!({"op": "foto"})).expect("foto");
+        assert_eq!(sin["tope"]["factor"], json!(1));
+        assert!(sin.get("salud").is_none() && sin.get("revisor_ab").is_none());
+        let con = ejecutar_op(&json!({
+            "op": "foto",
+            "salud_in": {"gates_corriendo": 1, "gates_espera": 2, "vivos": 3, "cupo": 4, "lanzables": 0},
+            "revisor_in": {"entradas": [], "recibos": {}, "grupos": {}, "tokens_buzon": {}, "rojos": []},
+        }))
+        .expect("foto");
+        assert!(con["salud"]["texto"]
+            .as_str()
+            .unwrap()
+            .contains("1 corriendo 2 en espera"));
+        assert!(con["revisor_ab"].is_object());
     }
 
     #[test]
