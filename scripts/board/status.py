@@ -347,22 +347,6 @@ def _filas_derivadas(gr: str, ticket: str) -> list[tuple[str, int, list[str]]]:
     return vivas or list(filas(gr, ticket, archivo="STATUS-archivo.md"))
 
 
-_fondo = ContextVar("status_fondo", default=False)
-
-
-@contextmanager
-def con_fondo():
-    """Pasada del fondo: vale la celda escrita por `sincronizar` (desfase de una
-    vuelta); fuera, cada lector deriva."""
-    token = _fondo.set(True)
-    try:
-        yield
-    finally:
-        _fondo.reset(token)
-
-
-def en_fondo() -> bool:
-    return _fondo.get()
 
 
 def estado_derivado(ticket: str, gr: str, root: str | None = None, indice=None,
