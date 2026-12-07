@@ -285,7 +285,7 @@ pub fn plan_entregas_abiertas(payload: &Value) -> Result<Value, String> {
         .iter()
         .filter_map(|e| Some((e.get("id")?.as_str()?, e)))
         .collect();
-    let lineas = crate::proyeccion::leer_lineas(root_p, &crate::proyeccion::CliDiffs);
+    let lineas = crate::proyeccion::leer_lineas(root_p, &crate::proyeccion::CacheDiffs::default());
     let mut duenas = std::collections::BTreeMap::new();
     for l in lineas.iter().filter(|l| l.activa) {
         if !l.nombre.is_empty() && !l.pm.is_empty() {
