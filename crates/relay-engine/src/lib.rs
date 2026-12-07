@@ -43,6 +43,7 @@ pub mod motor_real;
 pub mod ops;
 pub mod ops_worktree;
 pub mod plazos;
+pub mod pr_unica;
 pub mod prefirma;
 pub mod prefirma_aplicar;
 pub mod proyeccion;

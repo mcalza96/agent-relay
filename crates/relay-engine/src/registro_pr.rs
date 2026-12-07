@@ -6,7 +6,8 @@
 
 use crate::checks_registro::{self, Contexto};
 use crate::lanzamiento::{entrada, gestion_de};
-use crate::motor_real::{exigir_unica_cabeza, Objetivo};
+use crate::motor_real::Objetivo;
+use crate::pr_unica::exigir_unica_cabeza;
 use crate::registro_completar::{ajenos, completar, Completar};
 use crate::registro_git::{ancestro, exigir_neto_python, previa_fusion, traer_revision};
 use crate::registro_preview::{commit, observar};
