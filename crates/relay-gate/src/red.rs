@@ -391,7 +391,7 @@ sin cambio de comportamiento con --sin-rojo \"<motivo>\" en registrar-pr; no se 
         clean_junit: true,
     };
     let ran = tree::run(&setup, git)?;
-    print!("{}", ran.run.output);
+    eprint!("{}", ran.run.output);
     if ran.run.timed_out {
         row.write("tope", None)?;
         return Err(refuse(
@@ -485,7 +485,7 @@ fn announce(names: &[String]) {
         return;
     }
     let quoted: Vec<String> = names.iter().map(|n| format!("'{n}'")).collect();
-    println!(
+    eprintln!(
         "[rojo-sin-fix] el test importa {}, que agrega el PR: sin el fix no carga (rojo legítimo)",
         quoted.join(", ")
     );

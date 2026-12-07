@@ -90,7 +90,7 @@ def continuar_merge(pedido: dict) -> dict:
     from worktree import close as dw_cierre
     from worktree import merged_pr as pr_mergeada
     from worktree.state import linea_del_pedido
-    from worktree.register import _pedidos_de_pr
+    from core.records import pedidos_de_pr as _pedidos_de_pr
     root = pedido["root"]
     origen = pedido.get("origen") or {}
     pedido["base"] = dw_cierre.turno_fila(pedido)  # fuera de .merge.lock: F de adelante
