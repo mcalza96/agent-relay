@@ -40,8 +40,10 @@ pub const PROPIOS: &[&str] = &[
 ];
 
 /// Subcomandos de hoy: `turn.modulos()` medido en RUST-00 (40; misma lista
-/// que `scripts/tests/fixtures/cli_baseline.json`). Cada uno existe como
-/// subcomando clap y se enruta a Python.
+/// que `scripts/tests/fixtures/cli_baseline.json`). Un nombre listado aquí
+/// existe como subcomando clap; los que `main.rs` atiende nativo (RUST-82
+/// `metricas`, RUST-84A-1 `check_report`, ...) se interceptan antes de
+/// enrutar, el resto se enruta a Python.
 pub const COMANDOS: &[&str] = &[
     "archivar",
     "autorizacion",
