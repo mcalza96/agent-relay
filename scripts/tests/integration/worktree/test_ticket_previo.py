@@ -24,7 +24,6 @@ import core.thresholds as umbrales  # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
 from worktree import close as dw_cierre  # noqa: E402
 from worktree import delivery as dw_entrega  # noqa: E402
-from worktree import lines as dw_lineas  # noqa: E402
 import harness  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402

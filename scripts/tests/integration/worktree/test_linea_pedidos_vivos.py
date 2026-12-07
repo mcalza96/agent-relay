@@ -21,7 +21,7 @@ from integracion import salta_en_rapido
 
 from dw_fixture import DevWorktreeFixture, abrir_linea, integrar_pedido  # noqa: E402
 from worktree_fixture import lento, revisar_ok  # noqa: E402
-from worktree import close as dw_cierre; from worktree import delivery as dw_entrega; from worktree import lines as dw_lineas; from worktree import state as dw_nucleo  # noqa: E402
+from worktree import close as dw_cierre; from worktree import delivery as dw_entrega; from worktree import state as dw_nucleo  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 
 

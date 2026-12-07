@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 import repo_base  # noqa: E402
-from worktree import close as cierre; from worktree import lines as lineas
+from worktree import close as cierre; from worktree import close as lineas
 from integracion import integracion
 from worktree_fixture import lento
 

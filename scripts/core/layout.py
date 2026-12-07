@@ -73,7 +73,6 @@ MODULES: dict[str, tuple[str, str]] = {
     "dw.nucleo": ("worktree", "state"),
     "dw.entrega": ("worktree", "delivery"),
     "dw.registro": ("worktree", "register"),
-    "dw.lineas": ("worktree", "lines"),
     "dw.aprobaciones": ("worktree", "approvals"),
     "dw.cierre": ("worktree", "close"),
     "dw.rojo_base": ("worktree", "base_red"),

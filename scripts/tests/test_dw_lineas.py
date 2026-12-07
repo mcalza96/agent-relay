@@ -3,8 +3,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from dw_fixture import (DevWorktreeFixture, abrir_linea, integrar_pedido, DevWorktreeHelpers, HarnessEstadoFixture, Path, _BASE, _FIXTURE_TEMPS, _HUERFANOS_SIMULADOS, _PLANTILLA, _PLANTILLAS, _congelar_prefijo, _construir_base, _fixture_base, _junit_falso, _parchear, _restaurar_copia, dw, dw_cierre, dw_entrega, dw_gate, dw_lineas, dw_nucleo, dw_registro, gate_cola, harness, inbox, install, integracion, json, os, patch, pr_watch, repo_base, salta_en_rapido, shutil, subprocess, sys, tempfile, unittest, wake_nucleo, worktree_fixture)  # noqa: F401 -- dobles y fixtures en una sola copia
-from worktree import lines as dw_lineas  # noqa: F401 -- ancla de la selección incremental
+from dw_fixture import (DevWorktreeFixture, abrir_linea, integrar_pedido, DevWorktreeHelpers, HarnessEstadoFixture, Path, _BASE, _FIXTURE_TEMPS, _HUERFANOS_SIMULADOS, _PLANTILLA, _PLANTILLAS, _congelar_prefijo, _construir_base, _fixture_base, _junit_falso, _parchear, _restaurar_copia, dw, dw_cierre, dw_entrega, dw_gate, dw_nucleo, dw_registro, gate_cola, harness, inbox, install, integracion, json, os, patch, pr_watch, repo_base, salta_en_rapido, shutil, subprocess, sys, tempfile, unittest, wake_nucleo, worktree_fixture)  # noqa: F401 -- dobles y fixtures en una sola copia
+from worktree import close as _lc_cierre; from worktree import delivery as _lc_entrega; from core import records as _lc_records  # noqa: F401 -- ancla de la selección incremental
 
 @salta_en_rapido
 class DevWorktreeLineasTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.TestCase):
@@ -25,7 +25,7 @@ class DevWorktreeLineasTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         # Otro PM avanza main; la línea lo trae con merge sin reescribir los SHA entregados.
         (self.project/'ajeno.txt').write_text('ajeno\n')
         self.git('add', 'ajeno.txt'); self.git('commit', '-qm', 'ajeno'); self.git('push', '-q', 'origin', 'main')
-        synced = dw_lineas.sync_line(str(self.root), 'repost')
+        synced = _lc_entrega.sync_line(str(self.root), 'repost')
         for sha in (t1, t2, self.git('rev-parse', 'main')):
             self.git('merge-base', '--is-ancestor', sha, synced['head'])
         # Un solo PR: su head es la línea y contiene ambas entregas.
@@ -64,7 +64,7 @@ class DevWorktreeLineasTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         _, e, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001')
         self.git('merge', '-q', '--squash', 'pm/repost'); self.git('commit', '-qm', 'squash')
         with self.assertRaisesRegex(ValueError, 'merge commit'):
-            dw_lineas.close_line(str(self.root), 'repost', self.git('rev-parse', 'main'))
+            _lc_cierre.close_line(str(self.root), 'repost', self.git('rev-parse', 'main'))
         self.assertEqual(json.loads(dw_nucleo.receipt(str(self.root), e['id']).read_text())['status'], 'delivered')
 
     def test_linea_de_otro_pm_se_rechaza(self):
@@ -96,9 +96,9 @@ class DevWorktreeLineasTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         data2 = json.loads(path2.read_text())
         data2.update(status='descartado', linea_integrada=sha2, motivo='test D-319', linea='repost')
         path2.write_text(json.dumps(data2))
-        pendientes = dw_lineas.line_requests(str(self.root), 'repost')
+        pendientes = _lc_records.line_requests(str(self.root), 'repost')
         self.assertEqual([d['id'] for d in pendientes], [e1['id']])
-        busy = [d['id'] for d in dw_lineas.line_requests(str(self.root), 'repost') if d.get('linea_integrada')]
+        busy = [d['id'] for d in _lc_records.line_requests(str(self.root), 'repost') if d.get('linea_integrada')]
         self.assertEqual(busy, [e1['id']])
         import shutil
         shutil.rmtree(e2['directory'])
@@ -108,7 +108,7 @@ class DevWorktreeLineasTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         self.git('merge', '--no-ff', '-m', 'Merge PM line repost', 'pm/repost')
         integrada = self.git('rev-parse', 'main')
         worktree_fixture.integrar_en_remoto(self.project, integrada, main_local=integrada)
-        result = dw_lineas.close_line(str(self.root), 'repost', integrada)
+        result = _lc_cierre.close_line(str(self.root), 'repost', integrada)
         self.assertEqual(result['cerrados'], [e1['id']])
         self.assertEqual(json.loads(dw_nucleo.receipt(str(self.root), e2['id']).read_text())['status'], 'descartado')
 
@@ -127,7 +127,7 @@ class DevWorktreeLineasTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         self.assertNotEqual(self.git('rev-parse', 'main'), viejo)
         with patch.object(dw_cierre, 'gate',
                           side_effect=AssertionError('cerrar no corre el gate')) as gate:
-            result = dw_lineas.close_line(str(self.root), 'repost', viejo,
+            result = _lc_cierre.close_line(str(self.root), 'repost', viejo,
                                    synchronize=True)
         gate.assert_not_called()
         self.assertEqual((result['closed'], result['cerrados']), (viejo, [e1['id']]))
@@ -213,7 +213,7 @@ class LineaRevertTest(unittest.TestCase):
         integrar_pedido(self.root, e['id'], self.database, self.project)
         self.assertNotEqual(self.git('diff', 'main', 'pm/repost'), '')
         entry = dw_nucleo._entry(str(self.root), e['id'])
-        dw_lineas.revertir_integra(str(self.root), entry, 'en pausa')
+        _lc_cierre.revertir_integra(str(self.root), entry, 'en pausa')
         self.assertEqual(self.git('diff', 'main', 'pm/repost'), '')
         data = integrar_pedido(self.root, e['id'], self.database, self.project)
         self.assertIn('Reintegra', self.git('log', '--format=%s', '-n', '1', 'pm/repost'))

@@ -12,7 +12,7 @@ import time
 import unittest
 from pathlib import Path
 
-from worktree import lines as lineas
+from worktree import close as lineas
 import sweep.sweep as barrido
 import repo_base
 from integracion import integracion
