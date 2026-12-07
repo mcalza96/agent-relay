@@ -8,6 +8,9 @@
 [profile.ci]
 # Sin fail-fast: el gate nombra todos los tests que fallan, no solo el primero.
 fail-fast = false
+# GATE-RUST-LIVIANO: the gate shares 10 cores with the Python workers, other
+# gates and devs; one test process per core oversubscribed it (load 15-30).
+test-threads = 4
 
 [profile.ci.junit]
 path = "../../../reports/junit-rust.xml"
