@@ -161,7 +161,7 @@ class MergearPrMergeadaTest(DevWorktreeFixture, unittest.TestCase):
 
     def entregado_con_pr(self):
         import cli.dev_worktree as dw
-        from worktree import delivery as dw_entrega; from worktree import state as dw_nucleo; from worktree import preview as dw_preview
+        from worktree import delivery as dw_entrega; from worktree import state as dw_nucleo; from worktree import register as dw_registro
         e, sha1 = self.prefijo_registrado()
         return e, sha1, dw, dw_nucleo
 

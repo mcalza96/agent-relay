@@ -696,8 +696,7 @@ def _registrar_sin_preview(root: str, pr: int) -> None:
     preview real se rechaza; nunca se pisa.
     """
     from worktree.state import receipt
-    from worktree.preview import register_preview
-    from worktree.register import _pedidos_de_pr
+    from worktree.register import _pedidos_de_pr, registrar_sin_preview
     pedidos = _pedidos_de_pr(root, pr)
     if not pedidos:
         raise ValueError(f"PR #{pr}: no hay pedidos para registrar --sin-preview")
@@ -705,7 +704,7 @@ def _registrar_sin_preview(root: str, pr: int) -> None:
         if json.loads(receipt(root, pedido).read_text(encoding="utf-8")).get("preview"):
             raise ValueError(f"el pedido {pedido} ya tiene preview real; no se pisa con --sin-preview")
     for pedido in pedidos:
-        register_preview(root, pedido, pr, None, None, None, None)
+        registrar_sin_preview(root, pedido, pr)
 
 
 def aprobar(root: str, pr: int, sha: str, nota: str | None = None,

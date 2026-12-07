@@ -1079,7 +1079,7 @@ class ServidorPorWorktreeTest(unittest.TestCase):
                      "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
                      "const out=[];for(const command of ['npx next dev -p 3998','npm test']){"
                      "try{await before({tool:'shell',input:{command,workdir:process.argv[1]}});out.push('pasa');}"
-                     "catch(e){out.push(e.message.match(/tope-servidores|detener-preview|--motivo/g).join(','));}}"
+                     "catch(e){out.push(e.message.match(/tope-servidores|pide al PO|el motivo/g).join(','));}}"
                      "console.log(JSON.stringify([tope, out]));")
         cls.nuevo = os.path.join(tmp, "nuevo")
         os.makedirs(cls.nuevo)
@@ -1115,7 +1115,7 @@ class ServidorPorWorktreeTest(unittest.TestCase):
     def test_tope_de_servidores_en_la_maquina(self):
         """18 next dev en 35 min, cada uno en otro directorio, obligaron a reiniciar (2026-11-12)."""
         self.assertEqual(self.tope, 5)
-        self.assertEqual(self.lote_tope, ["tope-servidores,detener-preview,--motivo", "pasa"])
+        self.assertEqual(self.lote_tope, ["tope-servidores,pide al PO,el motivo", "pasa"])
 
 
 @integracion

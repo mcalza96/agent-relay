@@ -541,3 +541,19 @@ def _pedido_de_pr(root: str, pr: int) -> str:
     if len(found) != 1:
         raise ValueError(f"PR #{pr}: {len(found)} entregas pendientes lo registran; usa --pedido")
     return found[0]
+
+
+def registrar_sin_preview(root: str, request_id: str, pr: int | None = None,
+                          pr_branch: str | None = None) -> dict:
+    """PREVIEW-FUERA: the only preview record is the empty one ("sin preview").
+
+    Observes the PR like before (outside the lock) and writes `preview=None`;
+    a receipt that already holds a real preview keeps it (never overwritten).
+    """
+    previo = json.loads(receipt(root, request_id).read_text())
+    if previo.get("preview"):
+        raise ValueError(f"el pedido {request_id} ya tiene preview real; no se pisa con --sin-preview")
+    observed_pr = _preview_pr(_entry(root, request_id), previo, pr, pr_branch, require_open=False)
+    return proyectar_recibo(root, request_id, _esperado=previo, _cambio=(
+        "el pedido cambió durante la observación del PR; repite registrar-preview; no se registra"),
+        **dict(observed_pr, preview=None, preview_current=False))

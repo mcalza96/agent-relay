@@ -217,9 +217,8 @@ Por defecto cada pedido va a su propia PR (`pm/<línea>` solo si el ticket decla
     `revisar <id> ok|devuelve`; con el motor encendido, el `revisar ok` encola el merge y lo
     integra el motor, no el PM. `registrar-pr` avisa al PO (el PM no escribe ese aviso);
     el PO firma con la firma única del rol y `mergear` ejecuta el merge a main.
-    El PO levanta la vista previa localhost del SHA del PR con un comando,
-    `dev_worktree.py preview <gestion/inbox> --pr <N>`: reutiliza la registrada o arranca, espera y
-    registra una nueva (`references/pr-preview.md`).
+    No hay comando de vista previa (PREVIEW-FUERA, dueño 2026-12-07): `registrar-preview` solo
+    registra «sin preview» (`references/pr-preview.md`).
     Con la firma del rol sobre el SHA exacto (sin UI basta la firma técnica más el gate; con UI el rol firma tras presentar el preview; nunca dos firmas del mismo actor) hace merge y cierre en un comando, `dev_worktree.py mergear <gestion/inbox> --pr <N>`
     (mergea solo el head revisado, cierra y avisa al PM para marcar closed; con el PR de una línea
     cierra la línea entera). Antes del merge exige firmas y candados, y el gate corre sobre la fusión F (el árbol que llega a main);

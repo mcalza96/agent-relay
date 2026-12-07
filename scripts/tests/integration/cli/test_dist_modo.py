@@ -391,15 +391,6 @@ GUARD = RAIZ / "adapters" / "opencode" / "guard.js"
 REGLAS = RAIZ / "adapters" / "lib" / "reglas_shell.js"
 
 
-def envuelto_en_try(cuerpo, llamada):
-    """La llamada ocurre entre un `try {` y su `} catch` (igual que la
-    linea del wake en inbox.js). Doble estatico: no ejecuta el JS."""
-    i_try = cuerpo.find("try {")
-    i_call = cuerpo.find(llamada)
-    i_catch = cuerpo.find("} catch", i_call)
-    return 0 <= i_try < i_call < i_catch
-
-
 class InboxIntervaloTest(unittest.TestCase):
     def test_punto_unico_intacto(self):
         src = INBOX.read_text(encoding="utf-8")
@@ -407,25 +398,7 @@ class InboxIntervaloTest(unittest.TestCase):
 
 
 class GuardDetenerTest(unittest.TestCase):
-    """GUARD-COMUN-HARNESS: el comando de bajada vive con la regla compartida."""
-
-    def _preambulo(self, src):
-        i = src.find("export function enforceServidor")
-        self.assertGreaterEqual(i, 0, "enforceServidor ausente en reglas_shell.js")
-        fin = src.find("\nexport function ", i + 10)
-        return src[i:fin if fin > 0 else len(src)]
-
-    def test_detener_envuelto_y_con_aviso_de_config(self):
-        src = REGLAS.read_text(encoding="utf-8")
-        pre = self._preambulo(src)
-        self.assertIn("detener-preview", pre)
-        self.assertTrue(envuelto_en_try(pre, "relayCmdPara"),
-                        "DETENER debe calcularse dentro de try/catch")
-        i_catch = pre.find("} catch", pre.find("relayCmdPara"))
-        aviso = pre[i_catch:i_catch + 400]
-        self.assertIn("DETENER =", aviso, "el catch debe dejar DETENER usable")
-        self.assertIn("relay", aviso, "el aviso debe nombrar el error")
-        self.assertIn(".agent-relay/local.toml", aviso, "el aviso debe apuntar a la config")
+    """GUARD-COMUN-HARNESS: the shared rule keeps the single relay entry point."""
 
     def test_punto_unico_intacto(self):
         src = REGLAS.read_text(encoding="utf-8")

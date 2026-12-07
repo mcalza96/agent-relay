@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from worktree import close as dw_cierre; from worktree import delivery as dw_entrega; from gate import runner as dw_gate; from worktree import lines as dw_lineas; from worktree import state as dw_nucleo; from worktree import preview as dw_preview; from worktree import register as dw_registro
+from worktree import close as dw_cierre; from worktree import delivery as dw_entrega; from gate import runner as dw_gate; from worktree import lines as dw_lineas; from worktree import state as dw_nucleo; from worktree import register as dw_registro
 import core.rust_puente as puente  # noqa: E402  (after the path setup)
 import _junit_falso  # JUnit mínimo de los gates falsos (JUNIT-OBLIGATORIO)
 import gate.queue as gate_cola  # noqa: E402
@@ -409,7 +409,7 @@ class DevWorktreeFixture:
         data = dw_entrega.deliver(str(self.root),entry['id'],sha,entry['directory'])
         worktree_fixture.revisar_ok(str(self.root), entry['id'], sha)
         self.register_pr(entry, sha)
-        dw_preview.register_preview(str(self.root),entry['id'],1,None,None,None,None)
+        dw_registro.registrar_sin_preview(str(self.root), entry['id'], 1)
         return json.loads(dw_nucleo.receipt(str(self.root),entry['id']).read_text())
 
     def main_local(self):
@@ -475,7 +475,7 @@ class DevWorktreeFixture:
             dw_entrega.deliver(str(caso.root), e['id'], sha, e['directory'])
             worktree_fixture.revisar_ok(str(caso.root), e['id'], sha)
             caso.register_pr(e, sha)
-            dw_preview.register_preview(str(caso.root), e['id'], 1, None, None, None, None)
+            dw_registro.registrar_sin_preview(str(caso.root), e['id'], 1)
             return e, sha, {'pr': (1, sha, e['branch'])}
         e, sha, _ = self.prefijo('registrado', construir)
         return e, sha
@@ -667,21 +667,6 @@ class DevWorktreeHelpers:
         # crudo con Popen, así que registra el mismo cleanup que `_npx_falso`.
         self.addCleanup(wake_nucleo.terminar_procesos_worktree, str(self.base))
         self.fail('falla a propósito: simula un test de preview cortado con el servidor arriba')
-
-    def listener(self, cwd, marca="next dev fixture"):
-        import socket
-        import time
-        import worktree.preview as preview_process
-        with socket.socket() as sock:
-            sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
-        proc=subprocess.Popen(['node','-e',f"/* {marca} */ require('http').createServer((q,r)=>r.end('ok')).listen({port},'127.0.0.1')"],
-                              cwd=cwd,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-        self.addCleanup(lambda: proc.poll() is None and (proc.terminate(), proc.wait(timeout=5)))
-        deadline=time.monotonic()+5
-        while preview_process._escuchas(port)!={proc.pid}:
-            if time.monotonic()>deadline:self.fail('fixture HTTP no escucha')
-            time.sleep(.02)
-        return proc,port
 
     def abrir_linea(self, name='repost'):
         return dw_lineas.open_line(str(self.root), name, 'PM-test', str(self.project))
