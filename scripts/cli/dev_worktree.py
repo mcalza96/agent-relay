@@ -28,8 +28,8 @@ def main(argv: list[str] | None = None) -> int:
     from core import main as refmain
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="action", required=True)
-    # RUST-66 A2: `retener`/`soltar` are served by `relay dev_worktree` (Rust).
-    for action in ("entregar", "reubicar", "cerrar", "descartar", "registrar-pr", "registrar-preview", "integrar"):
+    # RUST-66 A2: `retener`/`soltar` and RUST-90-ESTADO: `integrar` are served by `relay dev_worktree` (Rust).
+    for action in ("entregar", "reubicar", "cerrar", "descartar", "registrar-pr", "registrar-preview"):
         parser = sub.add_parser(action)
         parser.add_argument("root", help="directorio inbox, no su carpeta padre")
         parser.add_argument("--completo", action="store_true",
@@ -74,10 +74,6 @@ def main(argv: list[str] | None = None) -> int:
             parser.add_argument("--motivo", required=True)
             parser.add_argument("--detener", action="store_true",
                                 help="interrumpe la sesión del dev por el puerto antes de descartar")
-        elif action == "integrar":
-            parser.add_argument("--candados-ok", metavar="MOTIVO", default=None,
-                                help='acepta que el commit entregado borre asserts; el motivo '
-                                "queda en el recibo y se comprueba al integrar")
     parser = sub.add_parser("aprobar", help="registra la firma propia sobre un HEAD exacto")
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
     parser.add_argument("--completo", action="store_true",
@@ -159,11 +155,6 @@ def main(argv: list[str] | None = None) -> int:
         elif args.action == "reubicar":
             result = _cierre.rebase(args.root, args.pedido, "",
                 "continuar" if args.continuar else "abortar" if args.abortar else None)
-        elif args.action == "integrar":
-            if (args.candados_ok or "").strip():
-                from messaging.store import proyectar_recibo
-                proyectar_recibo(args.root, args.pedido, None, candados_ok=args.candados_ok)
-            result = _lineas.integrate(args.root, args.pedido, "")
         elif args.action == "linea":
             # RUST-66: abrir, podar-remotas y sincronizar los sirve el binario (cmd/dev_worktree.rs).
             if not args.linea:

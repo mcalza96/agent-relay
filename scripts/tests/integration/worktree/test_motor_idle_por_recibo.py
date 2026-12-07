@@ -12,12 +12,11 @@ Candados:
 4. Sin recibo y sesión ocupada: sigue bloqueando (borde).
 5. `cierre.close` hereda la regla: con recibo `verified` y sesión ocupada ya no
    rechaza por sesión.
-6. `integrate` no tiene rama propia: una sola referencia a la sesión, `_idle`.
+6. `integrar` es nativo (RUST-90-ESTADO): su regla de sesión es relay-harness::sesion::exigir_terminada.
 
 Doble del puerto (`harness.cargar`); el git, los worktrees y los recibos son reales
 (git local, sin red ni gate).
 """
-import inspect
 import json
 import sys
 import tempfile
@@ -28,7 +27,6 @@ from unittest import mock
 AQUI = Path(__file__).resolve().parent
 
 from worktree import close as dw_cierre  # noqa: E402
-from worktree import lines as dw_lineas  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
 import repo_base  # noqa: E402
 import harness  # noqa: E402
@@ -188,14 +186,6 @@ class MotorIdlePorReciboTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "--integrado .* no está en origin/main"):
                 dw_cierre.close(self.root, self.ID, self.sha, "db")
         self.assertEqual(self.interrupciones, ["ses_x"])
-
-    def test_integrate_no_tiene_rama_propia(self):
-        codigo = inspect.getsource(dw_lineas.integrate)
-        self.assertEqual(codigo.count("_idle("), 1)
-        self.assertNotIn("_detener", codigo)
-        self.assertNotIn("estado", codigo)
-        self.assertNotIn("interrumpir", codigo)
-
 
 if __name__ == "__main__":
     unittest.main()

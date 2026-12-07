@@ -19,7 +19,7 @@ from unittest.mock import patch
 
 from integracion import salta_en_rapido
 
-from dw_fixture import DevWorktreeFixture  # noqa: E402
+from dw_fixture import DevWorktreeFixture, abrir_linea, integrar_pedido  # noqa: E402
 from worktree_fixture import lento, revisar_ok  # noqa: E402
 from worktree import close as dw_cierre; from worktree import delivery as dw_entrega; from worktree import lines as dw_lineas; from worktree import state as dw_nucleo  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
@@ -33,11 +33,11 @@ class LineaPedidosVivosTest(DevWorktreeFixture, unittest.TestCase):
     def _escenario(self, con_vivo=True):
         """Línea urgencias con T-1 integrado en la PR y T-2 vivo lanzado después."""
         def construir(caso):
-            caso.abrir_linea("urgencias")
+            abrir_linea(str(caso.root), "urgencias", "PM-test", str(caso.project))
             e1 = caso.launch("LECTURA-INICIAL--PM-test--001", linea="urgencias")
             sha_inicial = caso.commit(e1, "inicial")
             dw_entrega.deliver(str(caso.root), e1["id"], sha_inicial, e1["directory"])
-            dw_lineas.integrate(str(caso.root), e1["id"], str(caso.database))
+            integrar_pedido(caso.root, e1["id"], caso.database, caso.project)
             e2 = caso.launch("LECTURA-ACOTADA--PM-test--002", linea="urgencias") if con_vivo else None
             head = caso.git("rev-parse", "pm/urgencias")
             revisar_ok(str(caso.root), e1['id'], head)

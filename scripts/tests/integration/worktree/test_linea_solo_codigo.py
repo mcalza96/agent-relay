@@ -11,7 +11,7 @@ import unittest
 from integracion import salta_en_rapido
 from pathlib import Path
 
-from dw_fixture import DevWorktreeFixture  # noqa: E402
+from dw_fixture import DevWorktreeFixture, integrar_pedido  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 from worktree import delivery as dw_entrega; from worktree import lines as dw_lineas; from worktree import state as dw_nucleo  # noqa: E402
 
@@ -28,10 +28,10 @@ class LineaSoloCodigoTest(DevWorktreeFixture, unittest.TestCase):
 
     def test_commit_directo_se_rechaza_y_no_muta_recibos(self):
         ln, e1, _ = self.prefijo_linea("repost", "uno", "T-1--PM-test--001", integrar=False)
-        dw_lineas.integrate(str(self.root), e1["id"], str(self.database))
+        integrar_pedido(self.root, e1["id"], self.database, self.project)
         e2 = self.launch("T-2--PM-test--002", linea="repost")
         dw_entrega.deliver(str(self.root), e2["id"], self.commit(e2, "dos"), e2["directory"])
-        dw_lineas.integrate(str(self.root), e2["id"], str(self.database))
+        integrar_pedido(self.root, e2["id"], self.database, self.project)
         (Path(ln["directory"]) / "directo.txt").write_text("a mano\n")
         self.git_fixture("add", "directo.txt", repo=ln["directory"])
         self.git_fixture("commit", "-qm", "arreglo directo a mano", repo=ln["directory"])
@@ -49,10 +49,10 @@ class LineaSoloCodigoTest(DevWorktreeFixture, unittest.TestCase):
 
     def test_linea_limpia_registra_pr(self):
         _, e1, _ = self.prefijo_linea("repost", "uno", "T-1--PM-test--001", integrar=False)
-        dw_lineas.integrate(str(self.root), e1["id"], str(self.database))
+        integrar_pedido(self.root, e1["id"], self.database, self.project)
         # Pausa y retoma: Revierte integra + Reintegra también pasan.
         dw_lineas.revertir_integra(str(self.root), dw_nucleo._entry(str(self.root), e1["id"]), "en pausa")
-        dw_lineas.integrate(str(self.root), e1["id"], str(self.database))
+        integrar_pedido(self.root, e1["id"], self.database, self.project)
         # Main avanza y la línea sincroniza: Sincroniza también pasa.
         (self.project / "ajeno.txt").write_text("ajeno\n")
         self.git_fixture("add", "ajeno.txt")

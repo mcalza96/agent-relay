@@ -24,7 +24,7 @@ from unittest.mock import patch
 
 from integracion import salta_en_rapido
 
-from dw_fixture import DevWorktreeFixture  # noqa: E402
+from dw_fixture import DevWorktreeFixture, abrir_linea, integrar_pedido  # noqa: E402
 from worktree_fixture import lento, revisar_ok  # noqa: E402
 from worktree import close as dw_cierre; from worktree import delivery as dw_entrega; from worktree import lines as dw_lineas  # noqa: E402
 from worktree import state as dw_nucleo; from worktree import register as dw_registro  # noqa: E402
@@ -38,11 +38,11 @@ class LineaCierrePorPrHeadTest(DevWorktreeFixture, unittest.TestCase):
     def _escenario(self, *, con_vivo=True):
         """T-1 integrada, PR registrada con H, main avanza y la línea se sincroniza."""
         def construir(caso):
-            caso.abrir_linea("urgencias")
+            abrir_linea(str(caso.root), "urgencias", "PM-test", str(caso.project))
             e1 = caso.launch("LECTURA-INICIAL--PM-test--001", linea="urgencias")
             sha_inicial = caso.commit(e1, "inicial")
             dw_entrega.deliver(str(caso.root), e1["id"], sha_inicial, e1["directory"])
-            dw_lineas.integrate(str(caso.root), e1["id"], str(caso.database))
+            integrar_pedido(caso.root, e1["id"], caso.database, caso.project)
             head = caso.git("rev-parse", "pm/urgencias")
             revisar_ok(str(caso.root), e1['id'], head)
             caso.register_pr(e1, head, pr=1, branch="pm/urgencias", linea=True)
@@ -121,7 +121,7 @@ class LineaCierrePorPrHeadTest(DevWorktreeFixture, unittest.TestCase):
         # El pedido vivo se entrega y su integración entra en la línea abierta.
         entrega, entrega_sha = self._entregar_vivo(e2)
         self.assertEqual(entrega["status"], "delivered")
-        integrado = dw_lineas.integrate(str(self.root), e2["id"], str(self.database))
+        integrado = integrar_pedido(self.root, e2["id"], self.database, self.project)
         self.assertEqual(integrado["linea_integrada"], self._sha("pm/urgencias"))
 
     def test_cerrar_linea_a_mano_usa_el_pr_head_del_recibo(self):

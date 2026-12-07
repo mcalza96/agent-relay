@@ -104,6 +104,12 @@ class CheckPrMergeadaTest(unittest.TestCase):
         (self.root / ".lanzar").mkdir(parents=True)
         self.vistas = {}
         self.consultas = []
+        # Wall clock: another test may leave the real sleep source installed,
+        # and a recent sleep would shorten the 31 awake minutes below the cap.
+        from core import reposo
+        fuente = patch.object(reposo, "FUENTE", None)
+        fuente.start()
+        self.addCleanup(fuente.stop)
 
     def recibo(self, pid, pr):
         path = self.root / ".lanzar" / f"{pid}.delivery"

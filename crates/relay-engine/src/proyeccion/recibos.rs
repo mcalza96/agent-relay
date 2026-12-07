@@ -170,7 +170,7 @@ fn estado_de_recibo(recibo: &serde_json::Value) -> String {
 }
 
 /// Sessions the reap already processed (`.aviso-dev`, one id per line).
-fn devs_procesados(root: &Path) -> BTreeSet<String> {
+pub fn devs_procesados(root: &Path) -> BTreeSet<String> {
     match std::fs::read_to_string(root.join(".lanzar").join(".aviso-dev")) {
         Ok(t) => t
             .lines()

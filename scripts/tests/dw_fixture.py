@@ -69,6 +69,29 @@ def _dev_worktree(*args, cwd, env=None):
     return r
 
 
+def integrar_pedido(root, request_id, database, project):
+    """`integrar` (nativo desde RUST-90-ESTADO): el recibo proyectado tras integrar en la línea.
+
+    Si el caso ya registró una PR, el doble de `gh` del binario se pone al día con lo
+    que hoy responde el doble de Python (p. ej. la PR ya mergeada).
+    """
+    env = {k: v for k, v in os.environ.items() if k != 'AGENT_RELAY_BUZON'}
+    env['OPENCODE_DB'] = str(database)
+    base = Path(database).parent
+    estado = base / 'gh-estado.json'
+    if estado.exists():
+        datos = json.loads(estado.read_text())
+        for clave in [k for k in datos if k.startswith('api repos/owner/app/pulls/')]:
+            try:
+                datos[clave] = json.loads(pr_watch._gh('owner/app', *clave.split(' ')))
+            except (AssertionError, ValueError, KeyError):
+                pass
+        estado.write_text(json.dumps(datos))
+        env['PATH'] = f'{base / "bin"}:{env["PATH"]}'
+    return json.loads(_dev_worktree('integrar', str(root), '--pedido', request_id, '--completo',
+                                    cwd=project, env=env).stdout)
+
+
 def abrir_linea(root, name, pm, project):
     """`linea abrir` (nativo desde RUST-66 3e): el registro de la línea."""
     return json.loads(_dev_worktree('linea', 'abrir', str(root), '--linea', name, '--pm', pm,
@@ -566,7 +589,7 @@ class DevWorktreeFixture:
             sha = caso.commit(e, text)
             dw_entrega.deliver(str(caso.root), e['id'], sha, e['directory'])
             if integrar:
-                dw_lineas.integrate(str(caso.root), e['id'], str(caso.database))
+                integrar_pedido(caso.root, e['id'], caso.database, caso.project)
             return e, sha, {'linea': ln}
         e, sha, extra = self.prefijo(('linea', name, request, text, integrar), construir)
         return extra['linea'], e, sha
@@ -681,7 +704,7 @@ class DevWorktreeHelpers:
         self.git('commit', '-qm', f'toca {comun}', repo=e['directory'])
         sha = self.git('rev-parse', 'HEAD', repo=e['directory'])
         dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
-        dw_lineas.integrate(str(self.root), e['id'], str(self.database))
+        integrar_pedido(self.root, e['id'], self.database, self.project)
         return e, self.git('rev-parse', f'pm/{name}')
 
     def _npx_falso(self, estado):
