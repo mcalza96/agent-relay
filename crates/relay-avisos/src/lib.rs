@@ -10,6 +10,7 @@
 pub mod autorizacion;
 pub mod drenar;
 pub mod dueno;
+pub mod envio;
 pub mod identidad;
 pub mod obligaciones;
 pub mod resuelto;
