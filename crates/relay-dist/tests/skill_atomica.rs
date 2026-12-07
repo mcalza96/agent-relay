@@ -104,3 +104,22 @@ fn prune_never_takes_the_snapshot_a_reader_holds() {
     assert_eq!(fuera, 0);
     assert!(snap.is_dir());
 }
+
+#[test]
+fn two_concurrent_uses_do_not_block_each_other() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let snap = tmp.path().join("snap");
+    std::fs::create_dir_all(&snap).expect("snapshot");
+    let _primero = snapshot::adquirir(&snap).expect("first shared lock");
+    // A second shared use returns at once: with an exclusive lock it would hang.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let ruta = snap.clone();
+    std::thread::spawn(move || {
+        let segundo = snapshot::adquirir(&ruta);
+        tx.send(segundo.is_ok()).expect("send");
+    });
+    let ok = rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("second use must not block");
+    assert!(ok);
+}
