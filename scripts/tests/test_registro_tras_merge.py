@@ -16,6 +16,7 @@ import messaging.routing as ruteo  # noqa: E402
 import cli.relay as relay  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 _ROLES = ('[roles.po]\nbuzon = "PO"\n'
           '[roles.tecnica]\nbuzon = "claude"\n')
@@ -23,6 +24,7 @@ _SID = "ses_registro_tras_merge"
 
 
 @integracion
+@lento("binario relay real: generar/exigir y harness.alarma contra target/debug/relay")
 class RegistroTrasMergeTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
