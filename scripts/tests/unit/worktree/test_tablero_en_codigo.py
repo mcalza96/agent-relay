@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import board.auto_close as cierre_auto  # noqa: E402
-import worktree.deploy as despliegue  # noqa: E402
+import worktree.register as despliegue  # noqa: E402
 import board.focus as focus  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
@@ -369,8 +369,8 @@ class RegistrarPrMixin:
               patch.object(dw_nucleo, "_entry", return_value=self.entry),
               patch.object(pr_watch, "pull_identity", return_value=self.observado),
               self.doblar_pulls(),
-              patch.object(despliegue, "cupo", return_value={"estado": "ok"}),
-              patch.object(despliegue, "aviso", return_value=None),
+              patch.object(despliegue, "_cupo_despliegue", return_value={"estado": "ok"}),
+              patch.object(despliegue, "_aviso_despliegue", return_value=None),
               self.doblar_hook()):
             # REGISTRO-SIN-SUITE: el registro completa en el mismo proceso.
             pedido = dw_registro.register_pr(self.root, PEDIDO, 7, self.sha)
@@ -417,8 +417,8 @@ class RegistrarPrReportedTest(RegistrarPrMixin, unittest.TestCase):
               patch.object(dw_nucleo, "_entry", return_value=self.entry),
               patch.object(pr_watch, "pull_identity", return_value=self.observado),
               self.doblar_pulls(),
-              patch.object(despliegue, "cupo", return_value={"estado": "ok"}),
-              patch.object(despliegue, "aviso", return_value=None),
+              patch.object(despliegue, "_cupo_despliegue", return_value={"estado": "ok"}),
+              patch.object(despliegue, "_aviso_despliegue", return_value=None),
               self.doblar_hook()):
             pedido = dw_registro.register_pr(self.root, PEDIDO, 7, self.sha)
             self.assertEqual(pedido["pr"], 7)

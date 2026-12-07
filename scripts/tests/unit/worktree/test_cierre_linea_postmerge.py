@@ -11,7 +11,6 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import messaging.mailbox as inbox
-import worktree.preview_process as pp
 from cli import dev_worktree as cli_dev
 from worktree import close as dw_cierre; from worktree import lines as dw_lineas
 
@@ -38,27 +37,6 @@ class CierreLineaPostmergeTest(unittest.TestCase):
         }))
 
     # ---- punto 1: identity() con cwd no observable -----------------------
-
-    def test_cwd_no_observable_no_aborta_y_otro_error_de_lsof_si(self):
-        # lsof no entrega la línea `n` del cwd (directorio borrado): el proceso
-        # se trata como no-preview del pedido, sin ValueError.
-        con_cwd_borrado = ["Sat Nov  7 23:42:58 2026\n", "p4242\nfcwd\n", "S"]
-        with patch.object(pp, "_run", side_effect=con_cwd_borrado):
-            try:
-                observado = pp.identity(4242)
-            except ValueError as exc:
-                # Punto 1: en la base sin el fix, la guarda vieja rechaza el cwd
-                # borrado con ValueError fuera de una aserción (ERROR de carga).
-                # Se convierte en FAIL por aserción: el gate solo acepta rojo
-                # legítimo si el test falla por aserción, no si revienta.
-                self.fail(f"punto 1: cwd no observable, identity abortó: {exc}")
-            self.assertIsNone(observado)
-        # Un error real de lsof (código inesperado) sigue propagándose.
-        con_error = ["Sat Nov  7 23:42:58 2026\n",
-                     ValueError("no se pudo observar lsof: permiso denegado")]
-        with patch.object(pp, "_run", side_effect=con_error):
-            with self.assertRaisesRegex(ValueError, "no se pudo observar lsof"):
-                pp.identity(4242)
 
     # ---- puntos 2 y 3: close_line ----------------------------------------
 

@@ -18,7 +18,6 @@ from unittest.mock import patch
 
 
 import board.closes_trailer as cierra_trailer  # noqa: E402
-import worktree.deploy as despliegue  # noqa: E402
 import board.launchable as lanzables  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 from worktree.pr_watch import _nombre_de_github  # noqa: E402  (símbolo que agrega el PR: sin él la carga falla en la base)
@@ -105,24 +104,12 @@ class SinRepoViewTest(unittest.TestCase):
                                   side_effect=_doble(origin, _respuesta_pull, llamadas)):
                     identidad = pr_watch.pull_identity("/repo/falso", 1)
                     nombre, pulls = pr_watch._pulls("/repo/falso", pr_watch._origin_name(origin))
-                    repo = despliegue._repo("/repo/falso")
                     # El corto-circuito de `repo view` resuelve por el remoto, no por GraphQL.
                     self.assertEqual(_nombre_de_github("/repo/falso"), "o/r")
                 self.assertEqual(identidad["pr_repo"], "o/r")
                 self.assertEqual(nombre, "o/r")
                 self.assertEqual(len(pulls), 1)
-                self.assertEqual(repo, "o/r")
                 self.assertFalse(any(a[:2] == ("repo", "view") for a in llamadas), llamadas)
-
-    def test_remoto_no_github_mantiene_la_via_actual(self):
-        llamadas = []
-        with patch.object(pr_watch.subprocess, "run",
-                          side_effect=_doble("https://gitlab.com/o/r",
-                                             lambda args: "o/r\n", llamadas)):
-            nombre = despliegue._repo("/repo/falso")
-        self.assertEqual(nombre, "o/r")
-        self.assertTrue(any(a[:2] == ("repo", "view") for a in llamadas), llamadas)
-
 
 class RateLimitEsperaTest(unittest.TestCase):
     """Criterio 3: la cuota agotada es espera `transitorio`, sin `[encargo]`."""

@@ -318,22 +318,5 @@ class EspejoViejoTest(unittest.TestCase):
                               "resto": 0})
             self.assertLessEqual(len(salida.encode("utf-8")), 2048)
 
-
-class CliDevsTest(unittest.TestCase):
-    def test_observa_devs_forma_y_uso(self):
-        import observe.dream as dream  # noqa: E402
-        with tempfile.TemporaryDirectory() as tmp:
-            g = _gestion(tmp)
-            with mock.patch.object(
-                    observa_mod, "observa_devs",
-                    return_value="devs\n") as corre:
-                self.assertEqual(
-                    dream.main(["observa", "devs", g, "--desde",
-                                "2026-11-24"]), 0)
-                corre.assert_called_once_with(g, "2026-11-24")
-            self.assertEqual(dream.main(["observa", "devs"]), 2)
-            self.assertIn("devs", dream.USO)
-
-
 if __name__ == "__main__":
     unittest.main()

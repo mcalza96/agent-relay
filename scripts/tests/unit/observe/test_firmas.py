@@ -15,7 +15,6 @@ import unittest
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import core.session_archive as archivo_sesiones  # noqa: E402
 import core.signatures as firmas  # noqa: E402
-import observe.dream as dream  # noqa: E402
 
 T0 = 1795019000000
 
@@ -185,36 +184,6 @@ class ClaveReglaTest(unittest.TestCase):
                '2026-11-18T10:01:00 ses_a "import python3 -c pass" import d\n')
         self.assertEqual(firmas.bloqueo_guard(log, "ses_a"), [])
         self.assertEqual(firmas.bloqueo_no_parsean(log, "ses_a"), 2)
-
-    def test_patron_vs_instancia_agregacion(self):
-        """Mismo patrón relanzado no duplica firma; instancias sí cuentan.
-
-        Dos sesiones con la misma regla y comandos distintos agregan en
-        UNA firma (n=4, devs=2, punto crítico) vía `dream._agregar`.
-        """
-        filas = [
-            {"gen_ai.conversation.id": "ses_a", "ticket": "T1",
-             "archivo": "a.gz",
-             "firmas": firmas.bloqueo_guard(
-                 '2026-11-18T10:00:00 ses_a "sleep 30" sleep-umbral d\n'
-                 '2026-11-18T10:01:00 ses_a "sleep 31" sleep-umbral d\n',
-                 "ses_a")},
-            {"gen_ai.conversation.id": "ses_b", "ticket": "T1",
-             "archivo": "b.gz",
-             "firmas": firmas.bloqueo_guard(
-                 '2026-11-18T10:00:00 ses_b "sleep 30" sleep-umbral d\n'
-                 '2026-11-18T10:01:00 ses_b "sleep 32" sleep-umbral d\n',
-                 "ses_b")},
-        ]
-        agregadas = dream._agregar(filas)
-        self.assertEqual(len(agregadas), 1)
-        f = agregadas[0]
-        self.assertEqual((f["clase"], f["clave"]),
-                         ("bloqueo_guard", "sleep-umbral"))
-        self.assertEqual(f["n"], 4)
-        self.assertEqual(f["devs"], 2)
-        self.assertTrue(f["punto_critico"])
-
 
 class CatalogoReglasTest(unittest.TestCase):
     """DREAM-PARSER: parser con escapes + catálogo único de reglas.

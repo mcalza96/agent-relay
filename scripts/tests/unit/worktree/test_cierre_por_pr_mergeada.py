@@ -63,7 +63,8 @@ class CierrePorPrMergeadaTest(unittest.TestCase):
         if "rev-list" in argv:
             return R(0, "".join(a + "\n" for a in self.ancestros))
         if "log" in argv:
-            return R(0, self.trailers + "\n" if self.trailers else "")
+            # CIERRA-SQUASH: `git log --format=%x00%B`, one NUL-led body per commit.
+            return R(0, "".join(f"\x00subject\n\nCierra: {t}\n" for t in self.trailers.split()))
         if "merge-base" in argv:
             sha = argv[-2]
             return R(0 if sum(a.startswith(sha.lower()) for a in self.ancestros) == 1 else 1)

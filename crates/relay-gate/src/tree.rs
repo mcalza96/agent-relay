@@ -352,7 +352,10 @@ fn temp_root() -> PathBuf {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.subsec_nanos())
         .unwrap_or(0);
-    let name = format!("g-{}-{nanos}", std::process::id());
+    // The clock may tick in ms (macOS): two runs of one process would share it.
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = format!("g-{}-{nanos}-{n}", std::process::id());
     let base = std::env::temp_dir().join(&name);
     if base.as_os_str().len() > 60 {
         Path::new("/tmp").join(name)

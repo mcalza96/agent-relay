@@ -40,7 +40,10 @@ class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
 
     def test_verde_retira_solo_despues_de_integrar_y_verificar_sha(self):
         e, sha=self.prefijo_integrado()
-        result=self.close(e)
+        # RUST-66: the deploy state is classified by `relay request deploy`
+        # (crates/relay-request/tests/deploy.rs); here, close stores it.
+        with patch("worktree.close._estado_despliegue", return_value={'estado':'sin_estado'}):
+            result=self.close(e)
         self.assertEqual(result['status'],'closed')
         self.assertEqual(result['verified'],sha)
         self.assertFalse((self.base/'gate.log').exists())  # cerrar no corre suite
@@ -53,9 +56,10 @@ class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
     def test_cierre_registra_integrado_sin_desplegar_por_cupo(self):
         # Candado 2026-11-10: Vercel rechazó #84/#85/#81 por cupo y el cierre no lo vio.
         e, sha=self.prefijo_integrado()
-        self.statuses=[{'context':'Vercel','state':'failure',
-                        'description':'Deployment rate limited — retry in 24 hours.'}]
-        result=self.close(e)
+        cupo={'estado':'bloqueado_cupo','contexto':'Vercel',
+              'detalle':'Deployment rate limited — retry in 24 hours.'}
+        with patch("worktree.close._estado_despliegue", return_value=cupo):
+            result=self.close(e)
         self.assertEqual(result['status'],'closed')
         self.assertEqual(result['despliegue']['estado'],'bloqueado_cupo')
         guardado=json.loads(dw_nucleo.receipt(str(self.root),e['id']).read_text())
@@ -128,7 +132,7 @@ class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         path=dw_nucleo.receipt(str(self.root),e['id']);data=json.loads(path.read_text())
         data['preview']={'pid':123,'port':3106,'cwd':e['directory'],'started':'original','sha':sha}
         path.write_text(json.dumps(data))
-        with patch("worktree.preview_process.stop",side_effect=ValueError('preview aún activo')):
+        with patch("worktree.preview.detener",side_effect=ValueError('preview aún activo')):
             with self.assertRaisesRegex(ValueError,'preview aún activo'):self.close(e)
         self.assertTrue(Path(e['directory']).exists())
         self.assertEqual(json.loads(path.read_text())['status'],'delivered')
@@ -233,7 +237,7 @@ class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         path=dw_nucleo.receipt(str(self.root),e['id']);data=json.loads(path.read_text())
         data['preview']={'pid':123,'started':'original','cwd':str(extra),'port':3106,'sha':unique}
         path.write_text(json.dumps(data))
-        with patch("worktree.preview_process.stop") as stop:
+        with patch("worktree.preview.detener") as stop:
             with self.assertRaisesRegex(ValueError,'no está integrado'):self.close(e)
             stop.assert_not_called()
         self.assertTrue(extra.exists())
@@ -244,7 +248,7 @@ class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         self.close(e)
         path=dw_nucleo.receipt(str(self.root),e['id']);data=json.loads(path.read_text())
         data['preview']={'pid':123};path.write_text(json.dumps(data))
-        with patch("worktree.preview_process.stop",side_effect=ValueError('preview aún activo')) as stop:
+        with patch("worktree.preview.detener",side_effect=ValueError('preview aún activo')) as stop:
             with self.assertRaisesRegex(ValueError,'preview aún activo'):self.close(e)
             stop.assert_called_once_with(data['preview'])
 

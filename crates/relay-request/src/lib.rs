@@ -2,5 +2,8 @@
 #![forbid(unsafe_code)]
 
 pub mod close;
+pub mod deploy;
+pub mod preview;
+pub mod preview_sistema;
 pub mod register_pr;
 pub mod retiro;
