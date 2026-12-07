@@ -243,7 +243,7 @@ pub fn abiertas(gh: &impl GitHub, repo: &str) -> Result<(String, Vec<PullResumid
         });
     }
     let crudo = gh
-        .api(
+        .api_paginada(
             repo,
             &format!("repos/{forja}/pulls?state=open&base=main&per_page=100"),
         )
