@@ -136,11 +136,6 @@ def _clase_gate(fila: dict) -> str:
         return "incremental"
     return "completa"
 
-def _num(valor):
-    if isinstance(valor, bool) or not isinstance(valor, (int, float)):
-        return None
-    return valor
-
 def _inicios_mes(ahora):
     first = ahora.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     return first.timestamp(), (first - datetime.timedelta(days=1)).replace(day=1).timestamp()
@@ -152,15 +147,6 @@ def _git_salida(repo: str, *args: str) -> str:
     if done.returncode:
         raise ValueError(done.stderr.strip())
     return done.stdout.strip()
-
-def _llegada(linea):
-    """One drained row as a [stamp, event] pair; None without a stamp."""
-    if not isinstance(linea, dict):
-        return None
-    t = registros.epoch(linea.get("t"))
-    if t is None:
-        return None
-    return [t, linea]
 
 def _jsonable(valor):
     """JSON-safe copy of drained rows (tuples become lists)."""
@@ -735,11 +721,6 @@ def _entradas_salud(root: str, gestion: str, today=None) -> dict:
             "fondo_min": fondo_min, "vivos": vivos,
             "cupo": umbrales.cupo_maquina, "lanzables": listos}
 
-
-def linea_salud(root: str, gestion: str, today=None) -> str:
-    """One health line (public: the signature wake-up uses it as a header)."""
-    return _puente.llamar("pulso salud", {"puente": True,
-        **_entradas_salud(root, gestion, today)})["texto"]
 
 def foto(gestion: str, ahora=None, abrir=None, estado: Pulso | None = None,
          repo: str | None = None, git=None) -> dict:

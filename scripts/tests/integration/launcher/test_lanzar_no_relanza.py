@@ -18,7 +18,6 @@ HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 import messaging.mailbox as inbox  # noqa: E402
 import launcher.launch as lanzar  # noqa: E402
 import board.launchable as lanzables  # noqa: E402
-import board.status as status  # noqa: E402
 import worktree_fixture  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
@@ -108,8 +107,7 @@ class LanzarNoRelanzaTest(unittest.TestCase):
                        "status": "blocked"}, f)
         # Sin harness explícito: lo único que se prueba es el encolado, no el
         # despacho (que sí necesita un adapter real del fixture).
-        with mock.patch.object(lanzar, "_harness_de_pm", return_value=None), \
-             status.con_fondo():
+        with mock.patch.object(lanzar, "_harness_de_pm", return_value=None):
             self.assertEqual(lanzar.lanzar_auto(self.root, project=self.gestion), [])
             self.assertEqual(self.motivos()["P6"], f"pedido abierto: {PID6}")
         self.assertEqual(glob.glob(os.path.join(self.root, ".lanzar", "*.json")), [])
