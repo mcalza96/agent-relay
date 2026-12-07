@@ -494,55 +494,25 @@ def prune_closed_remote_branches(root: str, linea: str | None = None) -> dict:
 
 
 def discard_line(root: str, name: str, reason: str) -> dict:
-    """Retira la línea sin merge: borra rama, cierra PR y libera su nombre.
+    """Retira la línea sin merge: cierra su PR, borra worktree y ramas, libera su nombre.
 
-    Un solo retiro (LINEA-CIERRE-LIMPIO 1 y 5): salta lo que ya se retiró. Borra,
-    no archiva: el tip queda en `sha_final` (y en `sha_remoto` si difería).
+    Un solo retiro (LINEA-CIERRE-LIMPIO 1 y 5); el tip queda en `sha_final`. RUST-66 3:
+    relay-request::lineas_descarte. Aquí quedan la identidad del worktree antes y la
+    devolución de recibos después: proyectar_recibo toma el mismo candado.
     """
-    import messaging.mailbox as inbox
-    import worktree.pr_watch as pr_watch
     from datetime import datetime
-    if not reason or not reason.strip():
-        raise ValueError("linea descartar exige --motivo no vacío")
     path = _line_path(root, name)
-    if not path.is_file():
-        raise ValueError(f"la línea {name} no existe")
-    ln = json.loads(path.read_text())
-    pending = line_requests(root, name)
-    integrated = [d for d in pending if d.get("linea_integrada")]
-    if Path(ln["directory"]).exists():
-        _on_line(ln)  # identidad (rama + directorio) y limpieza; la base no se compara
-    pr = _pr_de_linea(root, name)
-    project, branch = ln["project"], ln["branch"]
-    presente = subprocess.run(["git", "-C", project, "rev-parse", "--verify", f"refs/heads/{branch}"],
-                              capture_output=True, text=True)
-    head = presente.stdout.strip() if presente.returncode == 0 else None
-    if pr is not None:
-        origin_url = git(project, "config", "--get", "remote.origin.url")
-        name_with_owner = pr_watch.origin_name(origin_url)
-        details = json.loads(pr_watch.gh(project, "api", f"repos/{name_with_owner}/pulls/{pr}"))
-        if details.get("state") == "open" and details.get("merged") is not True:
-            pr_watch.gh(project, "pr", "close", str(pr))
-    with inbox.launch_lock(root):
-        current = json.loads(path.read_text())  # relectura bajo candado
-        if head is not None:
-            actual = subprocess.run(["git", "-C", project, "rev-parse", "--verify", f"refs/heads/{branch}"],
-                                    capture_output=True, text=True)
-            if actual.returncode != 0 or actual.stdout.strip() != head:
-                raise ValueError("la línea cambió durante el descarte; no se retiró localmente")
-        # Los recibos devueltos se escriben después: proyectar_recibo toma el mismo
-        # candado, así que llamarlo aquí lo anidaría.
-        devueltos = [d["id"] for d in integrated]
-        resultado = _retirar_linea(
-            root, ln, {"motivo": reason.strip(),
-                       "fecha": datetime.now().astimezone().isoformat(timespec="seconds"),
-                       "devueltos": devueltos},
-            forzado=True, head=head)
-    for pid in devueltos:
+    if (reason or "").strip() and path.is_file():
+        ln = json.loads(path.read_text())
+        if Path(ln["directory"]).exists():
+            _on_line(ln)  # identidad (rama + directorio) y limpieza; la base no se compara
+    hecho = _linea_rust("line.descartar", root=str(root), nombre=name, motivo=reason or "",
+                        fecha=datetime.now().astimezone().isoformat(timespec="seconds"))
+    for pid in hecho["devueltos"]:
         data = json.loads(receipt(root, pid).read_text())
         if data.get("status") == "delivered":
             proyectar_recibo(root, pid, _quitar=("linea_integrada", "pr", "pr_head", "preview"))
-    return resultado
+    return hecho["linea"]
 
 
 def retirar_si_huerfana(root: str, entry: dict, resultado: dict) -> dict:

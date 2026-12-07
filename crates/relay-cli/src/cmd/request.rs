@@ -544,6 +544,12 @@ pub fn line(args: &[String]) -> i32 {
             std::path::Path::new(texto("root")),
             payload.get("linea").and_then(|v| v.as_str()),
         )),
+        "line.descartar" => responder_resultado(relay_request::lineas_descarte::descartar_linea(
+            std::path::Path::new(texto("root")),
+            texto("nombre"),
+            texto("motivo"),
+            texto("fecha"),
+        )),
         "line.retirar" => responder_resultado(relay_request::lineas_retiro::retirar_linea(
             std::path::Path::new(texto("root")),
             payload.get("ln").unwrap_or(&serde_json::Value::Null),
