@@ -116,6 +116,11 @@ class AbortarPreEntregaTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = os.path.join(self.tmp.name, "inbox")
         os.makedirs(os.path.join(self.root, ".lanzar"), exist_ok=True)
+        # Unit test: the line lookups are the binary's; no registered line or PR here.
+        for nombre, valor in (("_registro_activo", False), ("_pr_abierta_de_linea", None)):
+            doble = mock.patch.object(dw_lineas, nombre, return_value=valor)
+            doble.start()
+            self.addCleanup(doble.stop)
         self.workdir = os.path.join(self.tmp.name, "wt")
         os.makedirs(self.workdir, exist_ok=True)
         self.entry = {"id": "T-9--PM-test--001", "project": os.path.join(self.tmp.name, "app"),
