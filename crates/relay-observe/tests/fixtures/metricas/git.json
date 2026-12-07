@@ -1,0 +1,7 @@
+{
+  "log --since=2026-08-25T21:00:00-03:00 --format=%cI|%s --grep=status.py alta": "2026-11-24T09:00:00-03:00|gestion: status.py alta T-ONE (x)\n2026-11-26T10:30:00-03:00|status.py alta T-TWO\n2026-11-27T10:30:00-03:00|status.py alta T-TWO otra vez\n2026-11-28T08:00:00-03:00|status.py alta   T-THREE\n2026-11-28T08:00:00-03:00|status.py alta !roto",
+  "log --merges --since=2026-11-23T21:00:00-03:00 --format=%H|%cI|%s": "m1|2026-11-29T18:00:00-03:00|Merge pull request #10 from mcalza96/dev/T-ONE--PM-rust--2026112\nm2|2026-11-30T09:00:00-03:00|Merge pull request #11 from mcalza96/dev/T-TWO--PM-rust--20261130\nm3|2026-11-30T10:00:00-03:00|Merge branch 'main' into dev/x\nm4|2026-11-30T12:30:00-03:00|Merge pull request #12 from mcalza96/dev/NOALTA--PM-x--y\nm5|2026-11-30T13:00:00-03:00|Merge pull request #13 from mcalza96/hotfix-branch",
+  "log --no-walk --format=%H|%cI c1 c2 c3 c4": "c1|2026-11-24T20:00:00-03:00\nc2|2026-11-27T20:00:00-03:00\nc3|2026-11-27T18:00:00-03:00",
+  "log --since=2026-11-23T21:00:00-03:00 --format=%cI|%s": "2026-11-30T09:30:00-03:00|Revert \"x\"\n2026-11-29T10:00:00-03:00|normal",
+  "rev-parse HEAD": "0123456789abcdef0123456789abcdef01234567"
+}

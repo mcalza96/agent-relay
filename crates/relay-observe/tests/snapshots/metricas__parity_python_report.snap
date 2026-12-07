@@ -1,0 +1,21 @@
+---
+source: crates/relay-observe/tests/metricas.rs
+expression: "informe.markdown().replace(&tmp, \"<TMP>\")"
+---
+# Métricas sinceras — 2026-11-30
+
+- Comando: `relay metricas <TMP>/gestion --dias 7`
+- Ventana: 2026-11-23T21:00:00-03:00 → 2026-11-30T21:00:00-03:00 (7 días)
+- Repo: `<TMP>/agent-relay`
+
+| métrica | valor | fuente | denominador | desde |
+|---|---|---|---|---|
+| 1. Lead time alta→merge | p50 94.50 h · p90 129.00 h · n=3; tramos: alta→lanzamiento p50 3.00 h · p90 23.50 h · n=3; lanzamiento→entrega p50 8.00 h · p90 8.00 h · n=2; entrega→firma p50 62.00 h · p90 115.00 h · n=2; firma→merge p50 1.00 h · p90 3.00 h · n=2 | git log gestión (status.py alta, 90 d) + git log --merges repo + .delivery | tickets con alta y merge en la ventana (n=3 de 4 merges con ticket) | 2026-11-23 |
+| 2. Rondas / rendimiento a la primera | a la primera 66.7 % (2/3) · rondas: T-ONE=3, T-THREE=1, T-TWO=1 · devoluciones: PREFIRMA-MECANICA=1, sin clasificar=1 | inbox/.lanzar/*.delivery + epic-*/reports/*-R2..Rn.md | tickets mergeados con entrega observable (n=3 de 4) | 2026-11-23 |
+| 3. Rojos por PR / fallas de cambio | rojos por PR 66.7 % (2/3) · fallas de cambio 25.0 % (1/4) · recuperación 1.00 h | .sesiones/gates.jsonl (PR+head, etapas merge) + git log --merges (señal revert/main rojo → último merge en 24 h) | PRs con gate de merge en la ventana (n=3); merges (n=4) | 2026-11-23 |
+| 4. Costo por PR | sin dato: tokens y US$/PR — TOKENS-SIN-HUECO aún no está en main; se agrega cuando ese ticket mergee | observabilidad/GASTO-TOKENS.md (cobertura parcial 24→27-11) | merges de la ventana (n=4), sin registro de tokens completo | 2026-11-23 |
+| 5a. Despliegue interno (main) | 0.5/día merges (n=4; por día 2026-11-29=1, 2026-11-30=3) · skill local en head: sí (0123456789ab) | git log --merges repo + ~/.agent-relay/skill/<head12> | fechas calendario que toca la ventana (n=8) | 2026-11-23 |
+| 5b. Despliegue a usuarios externos | 1 releases en la ventana · lead time commit→release v1.2 · rollback: 1 registro(s) | gh release list -R mcalza96/agent-relay-releases (solo lectura) + logs de rollback | releases publicadas en la ventana (n=2 de gh) | 2026-11-23 |
+| 6. Decisiones del dueño | a dueño 0.38/día · decisión dueño 0.25/día · por día 2026-11-29:{'al-dueño': 1, 'decisión-dueño': 1}, 2026-11-30:{'al-dueño': 2, 'decisión-dueño': 1} | inbox/*.md + .sesiones/estado-avisos.jsonl (fecha del mensaje, no mtime; un aviso difundido cuenta una vez) | fechas calendario de la ventana (n=8; con mensajes 2) | 2026-11-23 |
+
+Regla: cada métrica declara fuente y denominador; lo que no está registrado se dice `sin dato`, nunca se estima. El punto 4 se agrega cuando TOKENS-SIN-HUECO mergee en main.

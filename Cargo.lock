@@ -796,6 +796,7 @@ name = "relay-observe"
 version = "0.1.0"
 dependencies = [
  "insta",
+ "relay-git",
  "serde_json",
  "tempfile",
 ]
