@@ -1,7 +1,10 @@
 //! RUST-22: la proyección del recibo y la detección de escrituras ajenas.
 
 use relay_core::ids::PedidoId;
-use relay_log::{conectar, mostrar_recibo, proyectar_recibo, registrar_latido, ruta_db, verificar};
+use relay_log::{
+    conectar, mostrar_recibo, mostrar_recibos, proyectar_recibo, registrar_latido, ruta_db,
+    verificar,
+};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fmt::Debug;
@@ -340,4 +343,54 @@ fn mostrar_prefiere_el_archivo() {
         Some("encolado"),
         "{recibo:?}"
     );
+}
+
+/// PANEL-RECIBOS-LOTE: the batch answers each id exactly as `mostrar_recibo`
+/// does alone: live file, archived file (live wins), DB row, or nothing.
+#[test]
+fn mostrar_recibos_en_lote_igual_que_uno_a_uno() {
+    let (_temporal, raiz, base) = proyecto("delivered", COMMIT, "origen-lote");
+    let lanzar = raiz.join(".lanzar");
+    let archivo = lanzar.join("archivo").join("2026-12");
+    valor(std::fs::create_dir_all(&archivo));
+    let escribir = |ruta: std::path::PathBuf, id: &str, status: &str| {
+        let texto = json!({"id": id, "status": status}).to_string();
+        valor(std::fs::write(ruta, texto));
+    };
+    escribir(
+        archivo.join("T-ARCH--PM-x--1.delivery"),
+        "T-ARCH--PM-x--1",
+        "closed",
+    );
+    escribir(
+        archivo.join("T-AMBOS--PM-x--1.delivery"),
+        "T-AMBOS--PM-x--1",
+        "closed",
+    );
+    escribir(
+        lanzar.join("T-AMBOS--PM-x--1.delivery"),
+        "T-AMBOS--PM-x--1",
+        "delivered",
+    );
+    valor(std::fs::write(lanzar.join("T-ROTO--PM-x--1.delivery"), "{"));
+    let nombres = [
+        ID,
+        "T-ARCH--PM-x--1",
+        "T-AMBOS--PM-x--1",
+        "T-ROTO--PM-x--1",
+        "T-NADA--PM-x--1",
+    ];
+    let ids: Vec<PedidoId> = nombres.iter().map(|n| valor(PedidoId::nuevo(*n))).collect();
+    let lote = valor(mostrar_recibos(&base, &raiz, &ids));
+    assert_eq!(lote.len(), nombres.len());
+    for id in &ids {
+        let solo = valor(mostrar_recibo(&base, &raiz, id));
+        assert_eq!(lote.get(id.as_str()), Some(&solo), "{}", id.as_str());
+    }
+    let ambos = opcion(lote.get("T-AMBOS--PM-x--1").cloned().flatten());
+    assert_eq!(
+        ambos.get("status").and_then(Value::as_str),
+        Some("delivered")
+    );
+    assert_eq!(lote.get("T-NADA--PM-x--1"), Some(&None));
 }
