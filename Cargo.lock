@@ -722,6 +722,7 @@ dependencies = [
  "relay-log",
  "relay-notify",
  "relay-request",
+ "relay-rules",
  "serde",
  "serde_json",
  "sha2",

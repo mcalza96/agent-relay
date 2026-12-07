@@ -16,6 +16,7 @@ pub mod cupo;
 pub mod daemon;
 pub mod delivery;
 pub mod delivery_check;
+pub mod firma_nativa;
 pub mod firma_ops;
 pub mod firmar;
 pub mod instalacion;

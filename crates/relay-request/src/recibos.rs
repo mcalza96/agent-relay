@@ -71,3 +71,48 @@ fn rutas_recibos(root: &Path) -> Vec<PathBuf> {
     rutas.dedup();
     rutas
 }
+
+/// Ids of the `delivered` receipts of PR `pr`, sorted (`records.pedidos_de_pr`).
+#[must_use]
+pub fn pedidos_de_pr(root: &Path, pr: u64) -> Vec<String> {
+    let mut ids: Vec<String> = recibos_con_ruta(root)
+        .into_iter()
+        .filter(|(_, _, d)| {
+            d.get("pr").and_then(serde_json::Value::as_u64) == Some(pr)
+                && d.get("status").and_then(|s| s.as_str()) == Some("delivered")
+        })
+        .map(|(id, _, _)| id)
+        .collect();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+/// The head to merge of PR `pr`: the one `pr_head` of its delivered
+/// receipts, `None` with none, an error when they disagree (`head_de_pr`).
+pub fn head_registrado(root: &Path, pr: u64) -> Result<Option<String>, String> {
+    let recibos = leer_recibos(root);
+    let cabezas: Vec<Option<String>> = pedidos_de_pr(root, pr)
+        .iter()
+        .map(|id| {
+            recibos
+                .get(id)
+                .and_then(|d| d.get("pr_head"))
+                .and_then(|h| h.as_str())
+                .filter(|h| !h.is_empty())
+                .map(str::to_string)
+        })
+        .collect();
+    crate::register_pr::validacion::head_de_pr(pr, &cabezas)
+}
+
+/// Every signature row of PR `pr` in `<gestion>/.sesiones/aprobaciones.jsonl`.
+#[must_use]
+pub fn firmas_de_pr(gestion: &Path, pr: u64) -> Vec<serde_json::Map<String, serde_json::Value>> {
+    std::fs::read_to_string(gestion.join(".sesiones").join("aprobaciones.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(l).ok())
+        .filter(|f| f.get("pr").and_then(serde_json::Value::as_u64) == Some(pr))
+        .collect()
+}
