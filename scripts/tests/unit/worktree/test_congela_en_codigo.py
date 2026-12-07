@@ -13,6 +13,7 @@ Todo con dobles, sin procesos reales (protocolo-tests): reales son
 import glob
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -42,6 +43,11 @@ class CongelaEnCodigoTest(unittest.TestCase):
         self.project = str(base / "proj")
         os.makedirs(self.project)
         config_local(self.project).write_text('gestion = "../gestion"\n')
+        # The line check of `lanzar` (Rust) needs the line branch to exist.
+        for args in (["init", "-q", "-b", "main"], ["commit", "-q", "--allow-empty", "-m", "base"],
+                     ["branch", "pm/n"], ["update-ref", "refs/remotes/origin/main", "HEAD"]):
+            subprocess.run(["git", "-C", self.project, "-c", "user.email=t@t", "-c", "user.name=t",
+                            *args], check=True, capture_output=True)
         linea = {"id": "linea-n", "linea": "n", "pm": "PM-test",
                  "project": os.path.realpath(self.project),
                  "branch": "pm/n", "base": BASE,
