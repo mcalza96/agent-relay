@@ -26,5 +26,6 @@ thiserror.workspace = true
 toml.workspace = true
 
 [dev-dependencies]
+proptest.workspace = true
 tempfile.workspace = true
 insta.workspace = true
