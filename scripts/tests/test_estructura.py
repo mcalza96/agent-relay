@@ -64,7 +64,6 @@ INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    ("messaging", "resuelto"),  # AVISO-OBSOLETO-SE-CIERRA: módulo nuevo
                     ("messaging", "in_progress"),  # AVISOS-SOLO-CON-ACCION: módulo nuevo
                     ("core", "hash_tree"),  # VIGIA-MECANICO R3 (M-2366): hash único (inglés)
-                   ("observe", "metricas"),  # METRICAS-SINCERAS: módulo propio del ticket
                     ("board", "brake_state"),  # REGISTRO-FRENO-CON-SALIDA: veredicto único del freno
                     ("worktree", "branch_guard"),  # WORKTREE-RAMA-AJENA: guarda nueva (M-2124)
                      ("worktree", "cadena"),  # RUST-64: cola anticipada separada de close.py
