@@ -1,0 +1,7 @@
+{"inicio":"2026-11-29T17:00:00-03:00","etapa":"mergear","pr":10,"head":"h10","resultado":"rojo"}
+{"inicio":"2026-11-29T17:30:00-03:00","etapa":"mergear","pr":10,"head":"h10","resultado":"ok"}
+{"inicio":"2026-11-30 08:30 -0300","etapa":"mergear-total","pr":11,"sha":"s11","resultado":"ok"}
+{"inicio":1795900000,"etapa":"mergear","pr":13,"head":"h13","resultado":"rojo"}
+{"inicio":"2026-11-30T10:00:00-03:00","etapa":"main-post-merge","resultado":"rojo","sha":"x"}
+{"inicio":"2026-11-30T11:00:00-03:00","etapa":"main-post-merge","resultado":"ok-incremental"}
+no es json

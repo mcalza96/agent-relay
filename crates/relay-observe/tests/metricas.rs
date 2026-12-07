@@ -36,10 +36,20 @@ fn ahora() -> Ts {
     Ts::parse("2026-11-30T21:00:00-03:00").unwrap()
 }
 
+/// Fixture dirs whose real names (`.sesiones/`, `reports/`) are gitignored, so
+/// they are committed under these names and renamed when copied.
+fn nombre_real(n: std::ffi::OsString) -> std::ffi::OsString {
+    match n.to_str() {
+        Some("sesiones") => ".sesiones".into(),
+        Some("informes") => "reports".into(),
+        _ => n,
+    }
+}
+
 fn copiar(origen: &Path, destino: &Path) {
     fs::create_dir_all(destino).unwrap();
     for e in fs::read_dir(origen).unwrap().flatten() {
-        let a = destino.join(e.file_name());
+        let a = destino.join(nombre_real(e.file_name()));
         if e.path().is_dir() {
             copiar(&e.path(), &a);
         } else {
