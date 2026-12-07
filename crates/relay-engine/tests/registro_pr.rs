@@ -99,7 +99,11 @@ fn caso(linea: Option<&str>) -> Caso {
 }
 
 fn forja(head: &str) -> FalsoGitHub {
-    let pr = json!({"number": 7, "state": "open", "draft": false, "title": "T-1",
+    forja_titulo(head, "T-1")
+}
+
+fn forja_titulo(head: &str, titulo: &str) -> FalsoGitHub {
+    let pr = json!({"number": 7, "state": "open", "draft": false, "title": titulo,
         "html_url": "https://github.com/o/app/pull/7",
         "base": {"ref": "main", "repo": {"full_name": "o/app"}},
         "head": {"ref": "dev/T-1", "sha": head, "repo": {"full_name": "o/app"}}});
@@ -184,4 +188,61 @@ fn a_missing_line_is_named() {
     let c = caso(None);
     let e = exigir_solo_codigo(&c.root, "Z", &GitCli).unwrap_err();
     assert!(e.starts_with("la línea Z no existe"), "{e}");
+}
+
+/// Port of `test_registro_exige_partes`: a title that declares a part only
+/// registers when the ticket has `## Partes` with two or more bullets.
+fn con_ticket(c: &Caso, ticket: &str, partes: Option<&str>) {
+    for archivo in [".lanzar/log", ".lanzar/T-1.delivery"] {
+        let ruta = c.root.join(archivo);
+        let mut v: Value =
+            serde_json::from_str(std::fs::read_to_string(&ruta).unwrap().trim()).unwrap();
+        v["ticket"] = json!(ticket);
+        std::fs::write(&ruta, format!("{v}\n")).unwrap();
+    }
+    if let Some(texto) = partes {
+        let dir = c.root.parent().unwrap().join("epic-x/tickets");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{ticket}.md")), texto).unwrap();
+    }
+}
+
+#[test]
+fn a_part_title_without_declared_parts_is_refused_before_the_gate() {
+    for titulo in [
+        "MOTOR-X (paso previo): puente",
+        "MOTOR-X: avanza (parte 1/2)",
+    ] {
+        let c = caso(None);
+        con_ticket(&c, "MOTOR-X", None);
+        let mut gh = forja_titulo(&c.head, titulo);
+        let e = correr(&c, &c.head, false, &mut gh).unwrap_err();
+        for trozo in ["## Partes", "MOTOR-X", "no se corre el gate"] {
+            assert!(e.contains(trozo), "{titulo}: {e}");
+        }
+    }
+}
+
+#[test]
+fn a_part_title_with_declared_parts_passes_the_parts_check() {
+    let c = caso(None);
+    con_ticket(
+        &c,
+        "MOTOR-X",
+        Some("# MOTOR-X\n\n## Partes\n\n- paso previo\n- puente\n"),
+    );
+    let mut gh = forja_titulo(&c.head, "MOTOR-X (paso previo): puente");
+    if let Err(e) = correr(&c, &c.head, false, &mut gh) {
+        assert!(!e.contains("## Partes"), "{e}");
+    }
+}
+
+#[test]
+fn a_plain_title_needs_no_parts() {
+    let c = caso(None);
+    con_ticket(&c, "MOTOR-X", None);
+    let mut gh = forja_titulo(&c.head, "MOTOR-X: arregla (main en rojo: test sin assert)");
+    if let Err(e) = correr(&c, &c.head, false, &mut gh) {
+        assert!(!e.contains("## Partes"), "{e}");
+    }
 }

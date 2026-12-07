@@ -8,18 +8,14 @@
 Todo con dobles salvo el worktree de la línea, que sale de `worktree_fixture`
 (repo plantilla creado una vez y clonado; por eso la fixture es `@integracion`).
 """
-import contextlib
 import json
 import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
-from worktree import lines as dw_lineas; from worktree import state as dw_nucleo; from worktree import register as dw_registro  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
-import worktree.pr_watch as pr_watch  # noqa: E402
 from integracion import integracion  # noqa: E402
 import worktree_fixture  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
@@ -68,13 +64,6 @@ class Fixture(unittest.TestCase):
         (ticket / "T-1.md").write_text("# T-1\n\nclase: mejora\n\n## Files\n\n- x.py\n")
         self.gates = self.gestion / ".sesiones" / "gates.jsonl"
 
-    def _recibo(self, **extra):
-        data = {k: self.entry[k] for k in
-                ("id", "project", "branch", "base", "gestion", "directory", "session")}
-        data.update(status="delivered", commit=COMMIT, linea="n")
-        data.update(extra)
-        inbox.write_request(str(dw_nucleo.receipt(self.root, self.entry["id"])), data)
-        return data
 
 class IntegrarRegistraTest(Fixture):
     def test_pr_de_linea_se_encuentra_en_recibo_cerrado(self):
@@ -95,40 +84,6 @@ class IntegrarRegistraTest(Fixture):
             inbox.write_request(str(ruta), data)
             os.utime(ruta, (cuando, cuando))
         self.assertEqual(dw_lineas._pr_abierta_de_linea(self.root, "n"), 214)
-
-
-class RegistroSinSuiteTest(Fixture):
-    def _registrar(self):
-        self._recibo()
-        observado = {"pr": 7, "pr_repo": "owner/app",
-                     "pr_branch": "pm/n", "pr_head": HEAD}
-        with patch.object(dw_registro, "_entry", return_value=self.entry), \
-             patch.object(dw_registro, "_exigir_linea_solo_codigo", return_value=None), \
-             patch.object(dw_registro, "_pedidos_de_pr", return_value=[]), \
-             patch.object(dw_registro, "_pr_registration", return_value=observado), \
-             patch.object(dw_registro, "git", return_value=""), \
-             patch.object(dw_registro, "_traer_revision", return_value=None), \
-             patch.object(dw_registro, "_cambia_matriz_harness", return_value=False), \
-             patch.object(dw_registro, "_rechazo_congela", return_value=None), \
-             patch.object(dw_registro, "_ancestor", return_value=True), \
-             patch.object(dw_registro, "_rojo_sin_fix", return_value=None), \
-             patch("board.status.frenar", return_value=("ok", "")), \
-             patch("gate.queue.encolar", return_value={"id": "G-9"}) as encola, \
-             patch("worktree.register._cupo_despliegue", return_value=1), \
-             patch.object(pr_watch, "pull_identity", return_value={"pr_head": HEAD}), \
-             patch.object(inbox, "launch_lock", return_value=contextlib.nullcontext()), \
-             patch("worktree.register._aviso_despliegue", return_value=""), \
-             patch.object(dw_registro, "_avisar_pr_al_po", return_value=None):
-            data = dw_registro.register_pr(self.root, self.entry["id"], 7, HEAD,
-                                           via_linea=True)
-        return data, encola
-
-    def test_registro_no_encola_ni_corre_suite(self):
-        # REGISTRO-SIN-SUITE: registrar-pr valida y registra; no encola nada.
-        data, encola = self._registrar()
-        encola.assert_not_called()
-        self.assertEqual(data["pr_head"], HEAD)
-        self.assertNotEqual(data.get("status"), "gate-encolado")
 
 
 if __name__ == "__main__":

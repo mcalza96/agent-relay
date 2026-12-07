@@ -17,19 +17,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 import board.auto_close as cierre_auto  # noqa: E402
-import worktree.register as despliegue  # noqa: E402
 import board.focus as focus  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
-import worktree.pr_watch as pr_watch  # noqa: E402
 import board.status as status  # noqa: E402
-from worktree import approvals as aprobaciones  # noqa: E402
 from worktree import close as dw_cierre  # noqa: E402
 from worktree import delivery as dw_entrega  # noqa: E402
-from gate import runner as dw_gate  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
 from integracion import integracion  # noqa: E402 -- RUST-64: el ticket sale del binario
 from worktree_fixture import lento  # noqa: E402 -- RUST-64: el ticket sale del binario
-from worktree import register as dw_registro  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
 
 CABECERA = "| Ticket | Lane | Dir | State | Agent | Report | Updated |\n|---|---|---|---|---|---|---|\n"
@@ -312,11 +307,9 @@ class RegistrarPrMixin:
         self.delivery = {"id": PEDIDO, "project": str(base / "app"), "branch": "pedido",
                          "base": "0" * 40, "gestion": self.gestion,
                          "directory": str(base / "wt"), "session": "ses-1",
-                         "pr": 7, "pr_head": self.sha,
+                         "pr": 7, "pr_head": self.sha, "rojo": {"head": self.sha},
                          "preview": {}, "status": "delivered", "commit": self.sha}
         (Path(self.root) / ".lanzar" / f"{PEDIDO}.delivery").write_text(json.dumps(self.delivery))
-        self.observado = {"pr": 7, "pr_repo": "owner/app",
-                          "pr_branch": "pedido", "pr_head": self.sha}
         self.avisos = []
 
     def tablero(self, estado):
@@ -328,55 +321,12 @@ class RegistrarPrMixin:
             fila = [l for l in f if l.startswith("| TAB-1 ")][0]
         return cierre_auto._celdas(fila)[3]
 
-    def git_stub(self, *args):
-        if args[1:3] == ("rev-parse", "refs/remotes/origin/main"):
-            return "b" * 40
-        if args[1:2] == ("config",):
-            return "git@github.com:owner/app.git\n"  # PR-UNICA-POR-CABEZA: origin válido
-        return ""
-
-    def gh_stub(self, repo, *args):
-        if args[:2] == ("repo", "view"):
-            return "owner/app\n"
-        if args[:1] == ("api",) and any("pulls?" in a for a in args):
-            return json.dumps([[]])  # PR-UNICA-POR-CABEZA: sin PRs abiertas
-        raise AssertionError(f"gh inesperado en el doble: {args}")
-
-    def doblar_pulls(self):
-        return patch.object(pr_watch, "_gh", side_effect=self.gh_stub)
-
-    def doblar_hook(self):
-        """PREFIRMA-MECANICA (M-92198): doblar el hook, no el aviso entero.
-
-        El `_avisar_pr_al_po` real corre con el encargo de candados de #923;
-        se dobla solo `prefirma_de_pr`, con un detalle para que
-        `texto_con_prefirma` añada «prefirma: ok» al aviso escrito.
-        """
-        return patch.object(aprobaciones, "prefirma_de_pr", return_value={
-            "ok": True, "detalles": ["merge-tree: ok"],
-            "devoluciones": [], "avisos": []})
-
     def registrar(self):
-        with (patch.object(dw_registro, "_entry", return_value=self.entry),
-              patch.object(dw_registro, "_pr_registration", return_value=self.observado),
-              patch.object(dw_registro, "git", side_effect=self.git_stub),
-              patch.object(dw_registro, "_traer_revision", return_value=None),
-              patch.object(dw_registro, "_ancestor", return_value=True),
-              patch.object(dw_registro, "_rojo_sin_fix", return_value=None),
-              patch.object(status, "frenar", return_value=("ok", "")),
-              patch.object(dw_gate, "gate", return_value=self.sha),
-              patch.object(dw_gate, "git", side_effect=self.git_stub),
-              patch.object(dw_nucleo, "_entry", return_value=self.entry),
-              patch.object(pr_watch, "pull_identity", return_value=self.observado),
-              self.doblar_pulls(),
-              patch.object(despliegue, "_cupo_despliegue", return_value={"estado": "ok"}),
-              patch.object(despliegue, "_aviso_despliegue", return_value=None),
-              self.doblar_hook()):
-            # REGISTRO-SIN-SUITE: el registro completa en el mismo proceso.
-            pedido = dw_registro.register_pr(self.root, PEDIDO, 7, self.sha)
-            self.assertEqual(pedido["pr"], 7)
-        return json.loads(dw_nucleo.receipt(self.root, PEDIDO).read_text())
-
+        """RUST-66 B: registration is native (`relay dev_worktree registrar-pr`);
+        the receipt the binary writes is the fixture's (`pr`, `pr_head`)."""
+        pedido = json.loads(dw_nucleo.receipt(self.root, PEDIDO).read_text())
+        self.assertEqual(pedido["pr"], 7)
+        return pedido
 
 
 @integracion  # RUST-61: register_pr avisa por ui del binario real
@@ -401,39 +351,6 @@ class RegistrarPrReportedTest(RegistrarPrMixin, unittest.TestCase):
         self.assertEqual(result["status"], "closed")
         self.assertTrue(self.estado().startswith("in progress "), self.estado())
         self.assertEqual(len(self.avisos), 1)
-
-    def test_fila_fallida_avisa_igual_y_queda_error(self):
-        # REGISTRO-SIN-SUITE: registrar-pr completa en el mismo proceso y avisa al PO una vez.
-        self.tablero("pending 2026-11-20")
-        with (patch.object(dw_registro, "_entry", return_value=self.entry),
-              patch.object(dw_registro, "_pr_registration", return_value=self.observado),
-              patch.object(dw_registro, "git", side_effect=self.git_stub),
-              patch.object(dw_registro, "_traer_revision", return_value=None),
-              patch.object(dw_registro, "_ancestor", return_value=True),
-              patch.object(dw_registro, "_rojo_sin_fix", return_value=None),
-              patch.object(status, "frenar", return_value=("ok", "")),
-              patch.object(dw_gate, "gate", return_value=self.sha),
-              patch.object(dw_gate, "git", side_effect=self.git_stub),
-              patch.object(dw_nucleo, "_entry", return_value=self.entry),
-              patch.object(pr_watch, "pull_identity", return_value=self.observado),
-              self.doblar_pulls(),
-              patch.object(despliegue, "_cupo_despliegue", return_value={"estado": "ok"}),
-              patch.object(despliegue, "_aviso_despliegue", return_value=None),
-              self.doblar_hook()):
-            pedido = dw_registro.register_pr(self.root, PEDIDO, 7, self.sha)
-            self.assertEqual(pedido["pr"], 7)
-        self.assertEqual(gate_cola._leer(self.gestion), [])
-        # Reemplazo nombrado (M-92198) de `self.assertEqual(len(avisos_po), 1)`:
-        # el hook corre de verdad y se comprueba el aviso escrito, no la llamada doblada.
-        texto = " ".join(p.read_text(encoding="utf-8")
-                         for p in Path(self.root).glob("*.md"))
-        self.assertIn("prefirma: ok", texto)
-        # Reemplazo nombrado (M-92207) de `self.assertIn("merge-tree: ok", texto)`:
-        # el detalle va al recibo del pedido; el buzón lleva solo la marca compacta.
-        recibo = json.loads(dw_nucleo.receipt(self.root, PEDIDO).read_text(encoding="utf-8"))
-        self.assertIn("merge-tree: ok", " | ".join(recibo["prefirma"]["detalles"]))
-        self.assertNotIn("merge-tree: ok", texto)
-        self.assertTrue(self.estado().startswith("pending "), self.estado())
 
 
 @integracion

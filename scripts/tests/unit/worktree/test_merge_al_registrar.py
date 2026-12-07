@@ -3,7 +3,6 @@
 Tres candados con dobles: ni git, gh, suites ni subprocesos reales. Reales son
 `aprobar`, `merge_si_cumple`, `register_pr`/`completar`, `exigir` y los recibos.
 """
-import contextlib
 import json
 import os
 import sys
@@ -14,7 +13,6 @@ from unittest.mock import patch
 
 from worktree import approvals as aprobaciones  # noqa: E402
 from worktree import close as dw_cierre  # noqa: E402
-from worktree import register as dw_registro  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
 import gate.boundary as frontera  # noqa: E402 (RUST-41 R6: cupo/carril por el binario; aquí se dobla el seam)
 import messaging.mailbox as inbox  # noqa: E402
@@ -63,18 +61,10 @@ class Base(unittest.TestCase):
             self.addCleanup(parche.stop)
         self._receipt()
 
-    def _pedidos_merge(self):
-        return [p for p in gate_cola._leer(str(self.gestion)) if p.get("tipo") == "merge"]
 
     def _worker(self):
         return gate_cola.avanzar(str(self.gestion))
 
-    def _mergear_en_worker(self):
-        """Completa el pedido encolado por el camino del worker y devuelve el doble."""
-        pedido = self._pedidos_merge()[-1]
-        with patch.object(dw_cierre, "mergear", return_value={"status": "closed"}) as mergear:
-            gate_cola.continuar_merge(pedido)
-        return mergear
 
     def _receipt(self):
         """Entrega pendiente, aún sin `pr`: registrar-pr todavía no corrió."""
@@ -87,68 +77,12 @@ class Base(unittest.TestCase):
         with patch.dict(os.environ, {"AGENT_RELAY_BUZON": buzon}):
             return aprobaciones.aprobar(str(self.root), PR, HEAD)
 
-    def _dobles_gate(self):
-        """Registrar-pr real hasta `completar`, sin red, git, suite ni cola."""
-        observado = {"pr": PR, "pr_head": HEAD, "pr_repo": "owner/app",
-                     "pr_branch": self.entry["branch"]}
-        return [
-            patch.object(dw_registro, "_entry", return_value=self.entry),
-            patch.object(dw_registro, "_pr_registration", return_value=observado),
-            patch.object(dw_registro, "git", side_effect=lambda repo, *a:
-                         "git@github.com:owner/app.git\n" if a[:1] == ("config",) else ""),
-            patch.object(dw_registro, "_traer_revision", return_value=None),
-            patch.object(dw_registro, "_cambia_matriz_harness", return_value=False),
-            patch.object(dw_registro, "_rechazo_congela", return_value=None),
-            patch.object(dw_registro, "_exigir_frontera", return_value=None),
-            patch.object(dw_registro, "_ancestor", return_value=True),
-            patch.object(dw_registro, "_rojo_sin_fix", return_value=None),
-            patch("board.status.frenar", return_value=("ok", "")),
-            patch("worktree.pr_watch.pull_identity", return_value=observado),
-            patch("worktree.pr_watch._gh", side_effect=lambda repo, *a: "owner/app\n"
-                  if a[:2] == ("repo", "view") else json.dumps([[]])),
-            patch("worktree.register._cupo_despliegue", return_value=0),
-            patch("worktree.register._aviso_despliegue", return_value=None),
-            patch.object(dw_registro, "_avisar_pr_al_po", return_value=None),
-        ]
 
-    def _registrar(self):
-        with contextlib.ExitStack() as pila:
-            for parche in self._dobles_gate():
-                pila.enter_context(parche)
-            return dw_registro.register_pr(str(self.root), PID, PR, HEAD)
 
 
 @integracion  # GATE-QUEUE-IO-NATIVE: the drainer claims through the real binary
 @lento("the gate queue drainer runs the relay binary")
 class MergeAlRegistrarTest(Base):
-    def test_firma_antes_de_registrar_encola_una_sola_vez(self):
-        # Rojo sin el fix: `aprobar` no ve pedidos y nadie reevaluaba después.
-        # MERGE-EN-COLA: el merge lo hace el worker sobre el pedido encolado.
-        self._firmar("PO")
-        self._firmar("claude")
-        self.assertEqual(self._pedidos_merge(), [])
-        self._registrar()
-        self.assertEqual(len(self._pedidos_merge()), 1)
-        mergear = self._mergear_en_worker()
-        mergear.assert_called_once()
-        self.assertEqual(mergear.call_args.args[:3], (str(self.root), PID, PR))
-        self.assertEqual(mergear.call_args.kwargs["head"], HEAD)
-
-    def test_registro_antes_de_firma_encola_una_sola_vez(self):
-        self._registrar()
-        self.assertEqual(self._pedidos_merge(), [])
-        self._firmar("PO")
-        self._firmar("claude")
-        self.assertEqual(len(self._pedidos_merge()), 1)
-        mergear = self._mergear_en_worker()
-        mergear.assert_called_once()
-        self.assertEqual(mergear.call_args.args[:3], (str(self.root), PID, PR))
-        self.assertEqual(mergear.call_args.kwargs["head"], HEAD)
-
-    def test_sin_firma_completa_registrar_no_encola(self):
-        self._firmar("PO")
-        self._registrar()
-        self.assertEqual(self._pedidos_merge(), [])
 
     def test_registrar_no_duplica_el_aviso_si_falla_el_merge(self):
         # registrar-pr ya envió «PR listo»: la firma/registro solo encola, sin

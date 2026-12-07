@@ -14,7 +14,6 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 TESTS = Path(__file__).resolve().parent
 SCRIPTS = TESTS.parent
@@ -28,7 +27,6 @@ from core import receipt_contract as _contrato  # noqa: E402
 from core.paths import script  # noqa: E402 -- el comando se corre donde vive su fuente hoy
 from worktree import lines as dw_lineas  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
-from worktree import register as dw_registro  # noqa: E402
 
 FUENTES = ("worktree/state.py", "worktree/register.py", "worktree/lines.py")
 MARCADORES = ("cerrar", "registrar-pr", "descartar", "INTERPRETE", "HERRAMIENTA", "shlex.join")
@@ -67,19 +65,6 @@ class ComandoHerramientaTest(unittest.TestCase):
         comando = dw_nucleo.close_sin_merge_command("/tmp/inbox", "T-1", "/tmp/reporte.md")
         self.assertIn(f"{_contrato.INTERPRETE} {_contrato.HERRAMIENTA} cerrar", comando)
         self._corre_ayuda(comando)
-
-    @integracion
-    @lento('subprocess: dev_worktree.py registrar-pr --help en intérprete nuevo')
-    def test_mensaje_registro_pedido_en_linea_sale_de_la_constante(self):
-        entrada = {"linea": "calidad", "id": "T-1"}
-        with patch.object(dw_registro, "_entry", return_value=entrada):
-            with self.assertRaises(ValueError) as contexto:
-                dw_registro.register_pr("/tmp/inbox", "T-1", 7, "a" * 40)
-        mensaje = str(contexto.exception)
-        self.assertNotIn("__file__", mensaje)
-        self.assertIn(f"{_contrato.INTERPRETE} {_contrato.HERRAMIENTA} registrar-pr", mensaje)
-        inicio = mensaje.index(f"{_contrato.INTERPRETE} {_contrato.HERRAMIENTA} registrar-pr")
-        self._corre_ayuda(mensaje[inicio:])
 
     def test_ningun_comando_sugerido_arma_rutas_con_file(self):
         culpables = []

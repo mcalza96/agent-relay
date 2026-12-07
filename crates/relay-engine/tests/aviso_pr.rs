@@ -167,3 +167,103 @@ fn con_candados_ok_no_se_pide_nada() {
     assert!(llamar(root, &entry, &data).is_some());
     assert!(!buzones(root).contains("candados"), "{}", buzones(root));
 }
+
+/// Port of `test_candados_registro_main`: an assert rewritten on main and
+/// brought into the PR by a sync is not the PR's deletion, so no candados.
+#[test]
+fn un_assert_que_trae_main_por_sync_no_pide_candados() {
+    let d = repo();
+    let p = d.path();
+    commit(p, "tests/test_a.py", "def test_a():\n    assert x == 1\n");
+    let main1 = commit(p, "tests/test_b.py", "def test_b():\n    assert z == 2\n");
+    git(p, &["checkout", "-q", "-b", "pr"]);
+    commit(
+        p,
+        "tests/test_nuevo.py",
+        "def test_nuevo():\n    assert n == 3\n",
+    );
+    git(p, &["checkout", "-q", "main"]);
+    let main2 = commit(p, "tests/test_b.py", "def test_b():\n    assert z != 0\n");
+    git(p, &["update-ref", "refs/remotes/origin/main", &main2]);
+    git(p, &["checkout", "-q", "pr"]);
+    git(p, &["merge", "-q", "-m", "sync con main", "main"]);
+    let head = git(p, &["rev-parse", "HEAD"]);
+    let inbox = tempfile::tempdir().unwrap();
+    let root = inbox.path();
+    let entry =
+        json!({"id": "T-7--PM-x--1", "project": p.to_str().unwrap(), "base": main1, "pm": "PM-x"});
+    let data = json!({"pr": 7, "pr_head": head, "pr_repo": "o/r"});
+    assert!(llamar(root, &entry, &data).is_some());
+    let texto = buzones(root);
+    assert!(!texto.contains("--pide candados-ok"), "{texto}");
+    assert!(!texto.contains("candados: "), "{texto}");
+}
+
+/// Port of `test_tecnica_directa`: with `ui = false` the signature request
+/// asks for the technical signature only; the policy itself is
+/// `firmar.rs::politica_por_defecto_y_receta`.
+#[test]
+fn sin_ui_el_encargo_pide_solo_la_firma_tecnica_en_una_linea() {
+    let d = repo();
+    let p = d.path();
+    std::fs::create_dir_all(p.join(".agent-relay")).unwrap();
+    std::fs::write(p.join(".agent-relay/proyecto.toml"), "ui = false\n").unwrap();
+    let base = commit(p, "a.txt", "uno\n");
+    let head = commit(p, "b.txt", "dos\n");
+    let inbox = tempfile::tempdir().unwrap();
+    let root = inbox.path();
+    let entry =
+        json!({"id": "T-6--PM-x--1", "project": p.to_str().unwrap(), "base": base, "pm": "PM-x"});
+    let data = json!({"pr": 6, "pr_head": head, "pr_repo": "o/r",
+                      "project": p.to_str().unwrap(), "status": "delivered"});
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    std::fs::write(root.join(".lanzar/T-6--PM-x--1.delivery"), data.to_string()).unwrap();
+    assert!(llamar(root, &entry, &data).is_some());
+    let texto = buzones(root);
+    // Default roles: po and tecnica share one mailbox, so no separate aviso.
+    assert_eq!(texto.matches("[encargo] PR #6").count(), 1, "{texto}");
+    assert!(texto.contains("firma tecnica"), "{texto}");
+    assert!(!texto.contains("firma po"), "{texto}");
+    assert!(!texto.contains("[aviso]"), "{texto}");
+    // Port of `test_avisos_cortos`: one line with head, PM, URL and token.
+    let fila = texto
+        .lines()
+        .find(|l| l.contains("[encargo] PR #6"))
+        .unwrap();
+    for trozo in [
+        &head[..12],
+        "PM PM-x",
+        "https://github.com/o/r/pull/6",
+        &format!("[pr:o/r#6@{head}]"),
+    ] {
+        assert!(fila.contains(trozo), "{trozo}: {fila}");
+    }
+}
+
+/// Port of `test_congela::test_aviso_de_linea_lista_cada_pedido`: a line PR
+/// notice names every live request of the line (the single-request form is
+/// `avisa_una_vez_por_head`).
+#[test]
+fn el_aviso_de_una_linea_nombra_cada_pedido_vivo() {
+    let d = repo();
+    let p = d.path();
+    let base = commit(p, "a.txt", "uno\n");
+    let head = commit(p, "b.txt", "dos\n");
+    let inbox = tempfile::tempdir().unwrap();
+    let root = inbox.path();
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    for id in ["L-1--PM-x--1", "L-2--PM-x--1"] {
+        let rec = json!({"id": id, "linea": "L", "status": "delivered",
+                         "project": p.to_str().unwrap()});
+        std::fs::write(root.join(format!(".lanzar/{id}.delivery")), rec.to_string()).unwrap();
+    }
+    let entry = json!({"id": "L-1--PM-x--1", "linea": "L", "project": p.to_str().unwrap(),
+                       "base": base, "pm": "PM-x"});
+    let data = json!({"pr": 5, "pr_head": head, "pr_repo": "o/r"});
+    assert!(llamar(root, &entry, &data).is_some());
+    let texto = buzones(root);
+    assert!(
+        texto.contains("(pedidos L-1--PM-x--1, L-2--PM-x--1)"),
+        "{texto}"
+    );
+}

@@ -15,23 +15,12 @@
 Los unitarios usan dobles (sin git ni CLI reales); la integración que necesita
 la máquina real va marcada con @salta_en_rapido.
 """
-import contextlib
-import io
-import json
 import os
 import tempfile
 import unittest
-from integracion import salta_en_rapido
 from pathlib import Path
 from unittest.mock import patch
 
-from worktree import approvals as dw_aprobaciones  # noqa: E402
-from worktree import close as dw_cierre; from worktree import delivery as dw_entrega; from gate import runner as dw_gate; from worktree import state as dw_nucleo; from worktree import register as dw_registro  # noqa: E402
-import cli.dev_worktree as dw  # noqa: E402
-import messaging.mailbox as inbox  # noqa: E402
-import worktree.pr_watch as pr_watch  # noqa: E402
-from dw_fixture import DevWorktreeFixture  # noqa: E402
-from worktree_fixture import lento  # noqa: E402
 
 BASE = "a" * 40
 HEAD = "b" * 40
@@ -117,14 +106,6 @@ class RojoEnRegistroTest(unittest.TestCase):
                     dw.main(["mergear", str(self.temporal), "--pr", "1",
                              flag, "M-42: motivo sin decisión registrada"])
 
-    def test_registrar_pr_declara_sin_rojo(self):
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            with self.assertRaises(SystemExit) as ctx:
-                dw.main(["registrar-pr", "--help"])
-        self.assertEqual(ctx.exception.code, 0)
-        self.assertIn("--sin-rojo", buf.getvalue())
-
     def test_mergear_exige_rojo_o_excepcion(self):
         with self.assertRaisesRegex(ValueError, "sin rojo"):
             dw_cierre._exigir_rojo_registrado({"pr": 1, "pr_head": HEAD}, 1)
@@ -134,75 +115,6 @@ class RojoEnRegistroTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "sin rojo"):
             dw_cierre._exigir_rojo_registrado({"pr": 1, "pr_head": HEAD,
                                         "rojo": {"base": BASE, "head": "f" * 40}}, 1)
-
-
-@salta_en_rapido
-@lento('git real: worktrees y registros sobre repos temporales')
-class RojoEnRegistroIntegracionTest(DevWorktreeFixture, unittest.TestCase):
-    def git_fixture(self, *args, **kwargs):
-        """T1: git lo ejecuta el fixture; el test solo pide el resultado."""
-        return self.git(*args, **kwargs)
-    """Con la máquina real: orden del candado y flujo punta a punta."""
-    prefijo = DevWorktreeFixture.prefijo
-    prefijo_entregado = DevWorktreeFixture.prefijo_entregado
-
-    def test_revalidacion_del_head_fuera_del_candado(self):
-        # El pull_identity que revalida el head corre fuera de launch_lock:
-        # ninguna de sus llamadas ve el candado tomado.
-        e, sha = self.prefijo_entregado()
-        nivel = [0]
-        real_lock = inbox.launch_lock
-
-        @contextlib.contextmanager
-        def espiar_lock(root):
-            nivel[0] += 1
-            try:
-                with real_lock(root):
-                    yield
-            finally:
-                nivel[0] -= 1
-
-        estados = []
-        original = pr_watch.pull_identity
-
-        def espiar_pull(project, number, **kwargs):
-            estados.append(nivel[0])
-            return original(project, number, **kwargs)
-
-        with patch.object(inbox, "launch_lock", side_effect=espiar_lock), \
-                patch.object(pr_watch, "pull_identity", side_effect=espiar_pull), \
-                patch.object(dw_aprobaciones, "encolar_merge",
-                             return_value={"estado": "merge-encolado", "gate_pedido": "G-2"}):
-            self.pr_number, self.pr_sha, self.pr_branch = 1, sha, e["branch"]
-            self.approve_head(1, sha)
-            resultado = dw_registro.register_pr(str(self.root), e["id"], 1, sha)
-        # REGISTRO-SIN-SUITE: el registro observa y revalida el head en el mismo
-        # proceso, siempre fuera del candado.
-        self.assertEqual(resultado["pr_head"], sha)
-        self.assertTrue(estados and all(n == 0 for n in estados), estados)
-
-    def test_registro_sin_tests_rechaza_y_excepcion_cierra(self):
-        e = self.launch()
-        solo = Path(e["directory"]) / "solo.txt"
-        solo.write_text("sin tests\n")
-        self.git_fixture("add", "solo.txt", repo=e["directory"])
-        self.git_fixture("commit", "-qm", "cambio sin tests", repo=e["directory"])
-        sha = self.git_fixture("rev-parse", "HEAD", repo=e["directory"])
-        dw_entrega.deliver(str(self.root), e["id"], sha, e["directory"])
-        with self.assertRaisesRegex(ValueError, "no agrega ni modifica tests"):
-            self.register_pr(e, sha)
-        motivo = "refactor: movimiento puro verificado a mano"
-        with patch.object(dw_aprobaciones, "encolar_merge",
-                          return_value={"estado": "merge-encolado", "gate_pedido": "G-2"}):
-            # El registro verde puede encolar el merge si ya hay firmas; se dobla.
-            vigente = dw_registro.register_pr(str(self.root), e["id"], 1, sha, sin_rojo=motivo)
-        self.assertEqual(vigente["pr_head"], sha)
-        recibo = json.loads(dw_nucleo.receipt(str(self.root), e["id"]).read_text())
-        self.assertEqual(recibo["sin_rojo"], motivo)
-        filas = [json.loads(linea) for linea in
-                 (self.root.parent / ".sesiones" / "gates.jsonl").read_text().splitlines()
-                 if json.loads(linea).get("etapa") == "rojo-sin-fix"]
-        self.assertEqual([(f["resultado"], f["motivo"]) for f in filas], [("excepcion", motivo)])
 
 
 if __name__ == "__main__":

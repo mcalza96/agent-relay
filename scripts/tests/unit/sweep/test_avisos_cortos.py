@@ -11,7 +11,6 @@ sigue cubriendo dedup por ítem.)
 
 Todo con dobles: `inbox.send`, `pr_watch._already_delivered`.
 """
-import json
 import sys
 import tempfile
 import unittest
@@ -20,8 +19,6 @@ from unittest.mock import patch
 
 import tests  # noqa: E402,F401 — aísla el candado global y el turno de suite
 import messaging.mailbox as inbox  # noqa: E402
-import worktree.pr_watch as pr_watch  # noqa: E402
-from worktree import register as dw_registro  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 from integracion import integracion  # noqa: E402 -- RUST-61: politica (request.policy) decide en el binario real
 from worktree_fixture import lento  # noqa: E402 -- RUST-61: politica (request.policy) decide en el binario real
@@ -66,56 +63,11 @@ class AvisosCortosTest(unittest.TestCase):
         cfg.write_text(f'[roles.po]\nbuzon = "{po}"\n'
                        f'[roles.tecnica]\nbuzon = "{tecnica}"\n', encoding="utf-8")
 
-    def _gate(self, *, resultado="ok", corridos=12, fallidos=0, errores=0):
-        fila = {"proyecto": "app", "pr": 7, "sha": HEAD, "resultado": resultado,
-                "tests": {"corridos": corridos, "fallidos": fallidos,
-                          "errores": errores, "saltados": 0}}
-        (self.gestion / ".sesiones" / "gates.jsonl").write_text(
-            json.dumps(fila) + "\n", encoding="utf-8")
 
-    def _avisar(self):
-        vistos = []
-        with patch.object(pr_watch, "_already_delivered", return_value=False), \
-                patch.object(inbox, "send",
-                             side_effect=lambda r, to, s, x: vistos.append((to, x))
-                             or f"M-{len(vistos)}"):
-            mid = dw_registro._avisar_pr_al_po(str(self.root), self.entry, self.data)
-        return mid, vistos
 
     # --- 1. una vez por buzón, aunque dos firmas lo ocupen ---
-    def test_un_solo_mensaje_por_buzon_y_nombra_todas_las_firmas(self):
-        self._roles("UNICO", "UNICO")
-        mid, vistos = self._avisar()
-        self.assertIsNotNone(mid)
-        self.assertEqual([to for to, _ in vistos], ["UNICO"])
-        self.assertIn("po+tecnica", vistos[0][1])
-
-    def test_buzones_distintos_siguen_recibiendo_cada_uno(self):
-        self._roles("PO", "claude")
-        _, vistos = self._avisar()
-        self.assertEqual(sorted(to for to, _ in vistos), ["PO", "claude"])
 
     # --- 2. una línea con puntero ---
-    def test_aviso_una_linea_con_url_reporte_head_y_gate(self):
-        self._roles("PO", "claude")
-        self._gate()
-        _, vistos = self._avisar()
-        self.assertEqual(len(vistos), 2)
-        for to, texto in vistos:
-            self.assertLessEqual(len(texto), 300, f"{to}: {texto}")
-            self.assertEqual(len(texto.splitlines()), 1)
-            self.assertIn(str(self.reporte), texto)
-            self.assertIn(HEAD[:12], texto)
-            self.assertIn("PR #7", texto)
-            self.assertIn("AVISOS-CORTOS", texto)
-            self.assertIn("PM PM-x", texto)
-            self.assertIn("gate ok 12/0/0", texto)
-            self.assertIn("https://github.com/owner/app/pull/7", texto)
-            self.assertIn(TOKEN, texto)
-            self.assertNotIn("Qué mirar con sesión", texto)
-            self.assertNotIn("Preview: python3", texto)
-        self.assertIn("firma po", [t for to, t in vistos if to == "PO"][0])
-        self.assertIn("firma tecnica", [t for to, t in vistos if to == "claude"][0])
 
     # --- dedup por ítem en el barrido (sigue vivo vía `_avisar_restos`) ---
     def test_restos_del_barrido_dedup_por_item_no_por_lista(self):

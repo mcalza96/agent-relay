@@ -11,14 +11,10 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 import messaging.mailbox as inbox  # noqa: E402
 import messaging.to_owner as al_dueno  # noqa: E402
-import worktree.pr_watch as pr_watch  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
-from worktree import register as dw_registro  # noqa: E402
-from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 from integracion import integracion  # noqa: E402 -- RUST-61: _avisar_pr_al_po (request.policy) decide en el binario real
 from worktree_fixture import lento  # noqa: E402 -- RUST-61: _avisar_pr_al_po (request.policy) decide en el binario real
 
@@ -116,54 +112,7 @@ class AvisosViejosTest(unittest.TestCase):
         self.assertEqual(pendientes, [])
 
     # --- 3. registrar-pr cita solo la última entrega ---
-    def _reporte_rondas(self, r5_decisiones):
-        epic = self.gestion / "epic-T"
-        (epic / "tickets").mkdir(parents=True)
-        (epic / "reports").mkdir(parents=True)
-        (epic / "tickets" / "T-1.md").write_text("# T-1\n", encoding="utf-8")
-        commit = "c" * 40
-        r5 = (f"## R5 — última entrega\n\nSHA entregado: {commit}\n\n"
-              + (f"### Decisiones fuera del ticket\n\n{r5_decisiones}\n\n"
-                 if r5_decisiones is not None else "\n")
-              + "### Qué mirar con sesión\n\nNada.\n\n")
-        r3 = ("## R3 — entrega anterior\n\n"
-              "### Decisiones fuera del ticket\n\n- A la de R3\n\n")
-        (epic / "reports" / "T-1.md").write_text(
-            "# T-1\n\n" + r5 + r3, encoding="utf-8")
-        return commit
 
-    def _aviso_registro(self, commit):
-        project = Path(self.tmp.name) / "app"
-        project.mkdir(exist_ok=True)
-        config_local(project).write_text(
-            'gestion = "x"\nmerge_autoriza = ["po", "tecnica"]\n',
-            encoding="utf-8")
-        entry = {"id": "T-1--PM-x--001", "project": str(project),
-                 "branch": "dev/T-1--PM-x--001", "base": "0" * 40,
-                 "gestion": str(self.gestion), "directory": "/wt",
-                 "session": "ses-1", "ticket": "T-1", "pm": "PM-x"}
-        head = "d" * 40
-        data = {"pr_repo": "owner/app", "pr": 7, "pr_head": head,
-                "commit": commit}
-        vistos = []
-        with patch.object(pr_watch, "_already_delivered", return_value=False), \
-                patch.object(inbox, "send",
-                             side_effect=lambda r, to, s, x: vistos.append(x)
-                             or f"M-{len(vistos)}"):
-            dw_registro._avisar_pr_al_po(str(self.root), entry, data)
-        return " ".join(vistos)
-
-    def test_registrar_pr_cita_solo_ultima_entrega(self):
-        commit = self._reporte_rondas("- B la de R5")
-        texto = self._aviso_registro(commit)
-        self.assertIn("B la de R5", texto)
-        self.assertNotIn("A la de R3", texto)
-
-    def test_registrar_pr_sin_decisiones_en_head_dice_ver_reporte(self):
-        commit = self._reporte_rondas(None)
-        texto = self._aviso_registro(commit)
-        self.assertNotIn("A la de R3", texto)
-        self.assertIn("ver reporte", texto)
 
     # --- 4. escala muestra la clase, no la función ---
     def test_escala_muestra_clase_y_no_function(self):

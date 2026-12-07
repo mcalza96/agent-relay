@@ -17,11 +17,9 @@ from unittest.mock import patch
 from worktree import approvals as aprobaciones  # noqa: E402
 from worktree import close as dw_cierre  # noqa: E402
 from gate import runner as dw_gate  # noqa: E402
-from worktree import register as dw_registro  # noqa: E402
 import cli.dev_worktree as dev_worktree  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
 import gate.boundary as frontera  # noqa: E402 (RUST-41 R6: cupo/carril por el binario; aquí se dobla el seam)
-import messaging.mailbox as inbox  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
 import worktree_fixture  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
@@ -146,58 +144,6 @@ class EncolaTest(Base):
         pedido = self._pedidos()[0]
         self.assertEqual(pedido["origen"], {"request_id": PID, "pr": PR})
         self.assertIsNone(pedido["head"])  # retoque del PO: sin head firmado
-
-
-
-
-@integracion  # GATE-QUEUE-IO-NATIVE: the drainer claims through the real binary
-@lento("the gate queue drainer runs the relay binary")
-class FlujoCompletoTest(Base):
-    def test_registrar_aprobar_worker_cerrado_y_aviso(self):
-        self._receipt(pr=None)  # registrar-pr todavía no puso el PR en el recibo
-        observado = {"pr": PR, "pr_head": self.sha, "pr_repo": "owner/app",
-                     "pr_branch": f"dev/{PID}"}
-        dobles = [
-            patch.object(dw_registro, "_entry", return_value=self.entry),
-            patch.object(dw_registro, "_pr_registration", return_value=observado),
-            patch.object(dw_registro, "git", side_effect=lambda repo, *a:
-                         "git@github.com:owner/app.git\n" if a[:1] == ("config",) else ""),
-            patch.object(dw_registro, "_traer_revision", return_value=None),
-            patch.object(dw_registro, "_cambia_matriz_harness", return_value=False),
-            patch.object(dw_registro, "_rechazo_congela", return_value=None),
-            patch.object(dw_registro, "_exigir_frontera", return_value=None),
-            patch.object(dw_registro, "_ancestor", return_value=True),
-            patch.object(dw_registro, "_rojo_sin_fix", return_value=None),
-            patch("board.status.frenar", return_value=("ok", "")),
-            patch("worktree.pr_watch.pull_identity", return_value=observado),
-            patch("worktree.pr_watch._gh", side_effect=lambda repo, *a: "owner/app\n"
-                  if a[:2] == ("repo", "view") else json.dumps([[]])),
-            patch("worktree.register._cupo_despliegue", return_value=0),
-            patch("worktree.register._aviso_despliegue", return_value=None),
-            patch.object(dw_registro, "_avisar_pr_al_po", return_value=None),
-        ]
-        with contextlib.ExitStack() as pila:
-            for parche in dobles:
-                pila.enter_context(parche)
-            dw_registro.register_pr(str(self.root), PID, PR, self.sha)
-        self.assertEqual(self._pedidos(), [])
-        with patch.object(subprocess, "check_output",
-                          side_effect=AssertionError("sin subprocesos")):
-            self._firmar("PO")
-            fila = self._firmar("claude")
-        pedido = self._pedidos()[0]
-        self.assertEqual(fila["merge_auto"]["gate_pedido"], pedido["id"])
-        enviados = []
-        with patch.object(dw_cierre, "mergear", side_effect=self._cierra_en_worker()), \
-             patch.object(inbox, "send",
-                          side_effect=lambda r, to, fr, txt: enviados.append((to, txt)) or "M-1"):
-            self.assertEqual(self._worker(), [(pedido["id"], "ok")])
-        recibo = json.loads((self.root / ".lanzar" / f"{PID}.delivery").read_text())
-        self.assertEqual(recibo["status"], "closed")
-        # El worker emite el `[encargo]` del cierre y el `[aviso]` del gate.
-        self.assertEqual([to for to, _ in enviados], ["PM-x", "PM-x"])
-        self.assertEqual(sum(txt.startswith("[encargo]") for _, txt in enviados), 1)
-        self.assertEqual(sum(txt.startswith("[aviso]") for _, txt in enviados), 1)
 
 
 if __name__ == "__main__":
