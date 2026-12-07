@@ -32,8 +32,15 @@ fn mostrar_lote(payload: &Value, ids: &[Value]) -> i32 {
         .filter_map(|s| PedidoId::nuevo(s).ok())
         .collect();
     let raiz = PathBuf::from(payload.get("inbox").and_then(Value::as_str).unwrap_or("."));
-    let resultado = relay_log::conectar(&relay_log::ruta_db(&raiz))
-        .and_then(|base| relay_log::mostrar_recibos(&base, &raiz, &validos));
+    // PANEL-SIN-CREAR-BASE: a read never creates the event DB (the panel
+    // must leave the management dir byte for byte as it found it).
+    let ruta = relay_log::ruta_db(&raiz);
+    let resultado = if ruta.exists() {
+        relay_log::conectar(&ruta)
+            .and_then(|base| relay_log::mostrar_recibos(Some(&base), &raiz, &validos))
+    } else {
+        relay_log::mostrar_recibos(None, &raiz, &validos)
+    };
     match resultado {
         Ok(recibos) => {
             println!("{}", serde_json::json!({ "recibos": recibos }));
