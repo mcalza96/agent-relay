@@ -443,7 +443,6 @@ class EstructuraTest(Base):
 
         self.assertEqual(definiciones("observe/pulse.py"), set(NOMBRES_GATE))
         self.assertEqual(definiciones("observe/observe.py"), set())
-        self.assertEqual(definiciones("observe/dream.py"), set())
 
     def test_toda_etapa_que_escribe_el_gate_esta_en_la_constante_del_pulso(self):
         raiz = Path(HERE).resolve().parents[1] / "scripts"

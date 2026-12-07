@@ -22,7 +22,6 @@ from unittest import mock
 HERE = Path(__file__).resolve().parents[2]
 RAIZ = HERE.parent
 
-import observe.dream as dream  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import observe.observe as observa  # noqa: E402
 import observe.observe_devs as observa_devs  # noqa: E402
@@ -31,10 +30,10 @@ import worktree.pr_watch as pr_watch  # noqa: E402
 from worktree import state as nucleo  # noqa: E402
 
 FICHEROS = ("worktree/pr_watch.py", "observe/observe.py", "observe/panel.py", "observe/observe_devs.py",
-            "messaging/mailbox.py", "observe/dream.py")
+            "messaging/mailbox.py")
 # Deuda R7 congelada por LANZAR-LECTOR-CANDADO (paso 4): solo puede achicar.
 CONGELADA = {"pr_watch.py": 1, "observe/observe.py": 4, "observe/panel.py": 2,
-             "observe/observe_devs.py": 4, "messaging/mailbox.py": 8, "observe/dream.py": 1}
+             "observe/observe_devs.py": 4, "messaging/mailbox.py": 8}
 
 
 def _literales_delivery():
@@ -101,20 +100,6 @@ class ReciboUnLectorTest(unittest.TestCase):
         self.assertEqual(foto["no_parsean"], len(ilegibles))
         self.assertEqual(foto["con_pr"], 2)
         self.assertEqual(panel._prs_en_espera(self.gestion), 2)
-
-    def test_lectores_puntuales_ven_el_recibo_archivado(self):
-        pid = "T--archivado"
-        sha = "a" * 40
-        self.recibo(pid, {"status": "verified", "project": self.proj,
-                          "verified": sha}, archivo=True)
-
-        self.assertEqual(inbox.status_recibo(self.root, pid), "verified")
-        self.assertEqual(observa_devs._dev_recibo(self.root, pid), "verified")
-        ciclo = dream._ciclo_recibos(self.gestion)
-        self.assertIn(pid, ciclo)
-        self.assertEqual(ciclo[pid][1], "verified")
-        self.assertEqual(ciclo[pid][2], sha)
-        self.assertEqual(ciclo[pid][3], self.proj)
 
     def test_pr_watch_descarta_recibo_final_archivado(self):
         pid = "T--cerrado"

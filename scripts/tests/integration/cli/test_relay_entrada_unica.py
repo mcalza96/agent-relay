@@ -329,7 +329,7 @@ class EntradaUnicaTest(unittest.TestCase):
         # el uso. Todo módulo despachable por relay declara la convención en
         # su bloque __main__: main(sys.argv[1:]) o main().
         mods = sorted(turn.modulos())
-        self.assertIn("dream", mods)
+        self.assertIn("observa", mods)
         for mod in mods:
             with self.subTest(modulo=mod):
                 self.assertTrue(
@@ -348,12 +348,11 @@ class EntradaUnicaTest(unittest.TestCase):
             # La fuente real ya no está en la raíz: se ejecuta como módulo con
             # `scripts` en el path, igual que hace relay al importarla.
             entorno = {**os.environ, "PYTHONPATH": str(SCRIPTS)}
-            modulo = fuente("dream").relative_to(SCRIPTS).with_suffix("")
-            directo = sale("-m", ".".join(modulo.parts), "umbrales", ausente,
-                           entorno=entorno)
-            por_relay = sale(str(SCRIPTS / "cli/relay.py"), "dream", "umbrales",
+            modulo = fuente("observa").relative_to(SCRIPTS).with_suffix("")
+            directo = sale("-m", ".".join(modulo.parts), ausente, entorno=entorno)
+            por_relay = sale(str(SCRIPTS / "cli/relay.py"), "observa",
                              ausente, entorno=entorno)
-        self.assertEqual(por_relay, directo, "salida relay dream umbrales")
+        self.assertEqual(por_relay, directo, "salida relay observa")
 
     @lento('hereda salta_en_rapido de la clase; sin git ni subprocess reales')
     def test_puente_despachable_solo_si_destino_con_main(self):

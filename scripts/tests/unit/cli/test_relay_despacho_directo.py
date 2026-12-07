@@ -83,14 +83,14 @@ class DespachoDirectoTest(unittest.TestCase):
         Path.read_text = espia
         original = sin_puerta_skill()
         try:
-            rc, _, _ = en_proceso(["dream", "--help"])
-            import observe.dream as dream
-            directo = en_proceso_dream(dream)
+            rc, _, _ = en_proceso(["observa", "--help"])
+            import observe.observe as observa
+            directo = en_proceso_dream(observa)
         finally:
             Path.read_text = original_read
             skill_al_dia.verificar = original
-        self.assertEqual(rc, directo, "relay dream --help sale como directo")
-        self.assertEqual(sorted(set(leidos)), ["dream.py"],
+        self.assertEqual(rc, directo, "relay observa --help sale como directo")
+        self.assertEqual(sorted(set(leidos)), ["observa.py"],
                          "el despacho leyó más que el módulo pedido: %r" % (leidos,))
 
     def test_modulo_inexistente_falla_con_lista_de_validos(self):
@@ -105,9 +105,9 @@ class DespachoDirectoTest(unittest.TestCase):
         self.assertEqual(rc, 2, "relay relay debe fallar con los válidos")
 
     def test_lee_fuente_un_solo_modulo(self):
-        texto = relay._lee_fuente("dream")
+        texto = relay._lee_fuente("observa")
         self.assertIsNotNone(texto)
-        self.assertTrue(relay._despachable(texto, "dream"))
+        self.assertTrue(relay._despachable(texto, "observa"))
         self.assertIsNone(relay._lee_fuente("no_existe_zzz"))
         self.assertIsNone(relay._lee_fuente("relay"))
         self.assertIsNone(relay._lee_fuente("../relay"))

@@ -360,12 +360,10 @@ class CursorTest(Base):
 class PuntoUnicoTest(unittest.TestCase):
     def test_lectores_migrados_no_abren_registros_por_nombre(self):
         import launcher.background_cost as costo_fondo
-        import observe.dream as dream
         import observe.observe as observa
 
         objetivo = [
-            observa._contexto, dream._leer_filas, dream.gates_pmpo,
-            dream.wakes_pmpo, costo_fondo.resumir,
+            observa._contexto, costo_fondo.resumir,
         ]
         for fn in objetivo:
             src = inspect.getsource(fn)
