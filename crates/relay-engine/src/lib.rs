@@ -28,6 +28,7 @@ pub mod launch_check;
 pub mod leftover_lines;
 pub mod legacy_pass;
 pub mod mantencion;
+pub mod merge_auto;
 pub mod merge_encolar;
 pub mod merge_previo;
 pub mod merged_watch;
