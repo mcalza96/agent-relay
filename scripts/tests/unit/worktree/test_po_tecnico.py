@@ -1,7 +1,6 @@
 """PO-TECNICO: un rol, un buzón, una firma, sin retoque propio."""
 import json
 import os
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -15,7 +14,6 @@ from integracion import integracion  # noqa: E402 -- RUST-61: doble_firma decide
 from worktree_fixture import lento  # noqa: E402 -- RUST-61: doble_firma decide en el binario real
 
 HEAD = "a" * 40
-OTRO = "b" * 40
 
 
 @integracion  # RUST-61: doble_firma/fusion decide en el binario real
@@ -104,18 +102,6 @@ class PoTecnicoTest(unittest.TestCase):
             with patch("wakeup.sessions.registry", return_value={}):
                 with self.assertRaisesRegex(ValueError, "faltan aprobaciones tecnica"):
                     aprobaciones.exigir(str(project), tmp, 7, HEAD, ui=True)
-
-    def test_doble_firma_del_mismo_actor_se_rechaza(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            project, gestion = self._proyecto(base)
-            self._fila(gestion, "po")
-            with self.assertRaisesRegex(ValueError, "nunca dos firmas"):
-                aprobaciones._rechazar_doble_firma(
-                    tmp, str(project), 7, HEAD, "tecnica", ("opencode", "s1"))
-            # Otra sesión distinta no es el mismo actor: no se rechaza.
-            aprobaciones._rechazar_doble_firma(
-                tmp, str(project), 7, HEAD, "tecnica", ("opencode", "otra"))
 
 
 if __name__ == "__main__":

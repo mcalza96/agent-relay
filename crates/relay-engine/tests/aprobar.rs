@@ -246,3 +246,32 @@ fn without_a_registered_session_the_row_carries_none() {
     assert!(escrita.get("harness").is_none(), "{escrita}");
     assert!(escrita.get("sesion").is_none(), "{escrita}");
 }
+
+/// Was `test_aprobar_con_preview::test_sin_flag_el_aviso_de_olvido_sigue_saliendo_igual`:
+/// a signature complete without UI but with no preview recorded does not
+/// merge; the row carries the `registrar-preview --linea … --sin-preview`
+/// order and the receipt stays without a preview.
+#[test]
+fn without_the_flag_the_missing_preview_notice_names_the_line_command() {
+    let c = caso();
+    let rec = json!({"id": "T-1", "pr": 7, "pr_head": SHA, "status": "delivered",
+                     "linea": "linea-x"});
+    std::fs::write(c.root.join(".lanzar/T-1.delivery"), rec.to_string()).unwrap();
+    // `claude` holds only `tecnica`: its signature completes the policy
+    // without UI, while UI is still assumed for lack of a preview.
+    std::fs::write(
+        c.root.join(".agent-relay/proyecto.toml"),
+        "[roles.po]\nbuzon = \"PO\"\n[roles.tecnica]\nbuzon = \"claude\"\n",
+    )
+    .unwrap();
+    let fila = firmar(&c, "claude", None, false).unwrap();
+    let aviso = fila["aviso_preview"].as_str().unwrap_or_default();
+    assert!(aviso.starts_with("[encargo]"), "{fila}");
+    assert!(aviso.contains("registrar-preview"), "{aviso}");
+    assert!(aviso.contains("--linea linea-x --sin-preview"), "{aviso}");
+    let r: Value = serde_json::from_str(
+        &std::fs::read_to_string(c.root.join(".lanzar/T-1.delivery")).unwrap(),
+    )
+    .unwrap();
+    assert!(r.get("preview").is_none(), "{r}");
+}
