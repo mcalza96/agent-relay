@@ -16,7 +16,6 @@ from __future__ import annotations
 from core import main as refmain
 from core import paths as _paths  # rutas del repo: sin __file__ propio tras el movimiento
 import datetime
-import contextlib
 import glob
 import inspect
 import json
@@ -270,7 +269,7 @@ def try_launch_one(root: str, binario: str | None = None, runner=None, db_path: 
             desconocidos = sum(1 for e in active if wake_nucleo.estado_pedido(e, root, db_path) == "desconocido")
             _tick_cupo_lleno(root, gcount, desconocidos, razon)
             return None
-        _tick_cupo_libre(root)
+        borrar_estado(os.path.join(qdir_of(root), CUPO_LLENO_ESTADO), falta_ok=True)  # con cupo: el próximo rechazo se anota
         entry, cambios = None, []  # los cambios se transitionan fuera del candado
         for candidate in _load_queue(root):
             if paused and candidate.get("pm") != paused["owner"]:
@@ -832,12 +831,6 @@ def _tick_cupo_lleno(root: str, conteo: int, desconocidos: int, razon: str | Non
             f.write(firma)
     except OSError:
         pass
-
-
-def _tick_cupo_libre(root: str) -> None:
-    """Con cupo, olvida la última firma: el próximo rechazo se anota aunque repita."""
-    with contextlib.suppress(OSError):
-        os.remove(os.path.join(qdir_of(root), CUPO_LLENO_ESTADO))
 
 
 def tick(root: str, project: str | None = None) -> str | None:
