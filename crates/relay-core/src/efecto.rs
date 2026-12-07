@@ -34,6 +34,9 @@ pub enum Efecto {
     Lanzar { intento: IntentoId },
     /// Detiene la sesion que estaba corriendo (RUST-51 la ejecuta).
     Detener { sesion: SesionId },
+    /// Despierta la sesion dormida de un buzon con su aviso (RUST-54 la ejecuta
+    /// via `Harness::despertar`; el ancla de foco la aporta el nucleo, no el adapter).
+    Despertar { buzon: String, sesion: String },
 }
 
 impl Efecto {
@@ -62,5 +65,14 @@ impl Efecto {
             self,
             Self::Avisar { destinatario: d, .. } if d == destinatario
         )
+    }
+
+    /// Wake-up for a sleeping mailbox session, run by the engine.
+    #[must_use]
+    pub fn despertar(buzon: &str, sesion: &str) -> Self {
+        Self::Despertar {
+            buzon: buzon.to_string(),
+            sesion: sesion.to_string(),
+        }
     }
 }

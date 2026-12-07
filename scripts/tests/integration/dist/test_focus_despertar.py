@@ -121,18 +121,6 @@ class FocusDespertarTest(unittest.TestCase):
                                 f"{nombre} no implementa conectar_ancla")
                 self.assertIsInstance(puerto.conectar_ancla(repo, "CMD", nombre), bool)
 
-    def test_sesion_con_linea_recibe_el_ancla_de_su_linea(self):
-        self.registra("PM-mando", "mando")
-        rc, _ = self.despierta("PM-mando")
-        self.assertEqual(rc, 0)
-        self.assertEqual(len(self.doble.entregados), 1)
-        texto = self.doble.entregados[0][1]
-        self.assertIn("objetivo-del-proyecto", texto)
-        self.assertIn("ancla-de-la-linea-mando", texto)
-        self.assertIn("M-1", texto)
-        self.assertNotIn("texto-archivado-que-no-debe-aparecer", texto)
-        self.assertEqual(self.doble.entornos, [("PM-mando", "mando")])
-
     def test_adapters_no_copiamos_el_formato_ni_la_identidad(self):
         for ruta in ADAPTERS.rglob("*"):
             if not ruta.is_file():

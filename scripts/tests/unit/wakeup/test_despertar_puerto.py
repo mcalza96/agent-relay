@@ -4,16 +4,13 @@
 `Harness.encontrar/estado/enviar` (sin subprocesos, sin drivers): misma
 politica que los drivers con el puerto en dobles. Sin procesos reales.
 """
-import json
 import os
 import sys
 import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import launcher.background_cost as costo_fondo  # noqa: E402
 import wakeup.wake as despertar  # noqa: E402
-import harness as puerto  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import wakeup.sessions as pm_sessions  # noqa: E402
 
@@ -81,48 +78,10 @@ class DespertarPuertoTest(unittest.TestCase):
         except FileNotFoundError:
             return ""
 
-    def test_despierta_por_el_puerto_y_deja_linea(self):
-        self.registra("PM-c", "codex", "hilo-1")
-        inbox.send(self.root, "PM-c", "PO", "[encargo] M-1 haz X")
-        rc, linea = self.despierta("PM-c")
-        self.assertEqual(rc, 0)
-        self.assertEqual(self.creados, ["codex"])
-        # el bucle compartido vuelve por mas y sale con nothing new unread;
-        # la evidencia del wake va al log (igual que los drivers)
-        self.assertEqual(linea, "nothing new unread")
-        self.assertEqual([s for s, _ in self.falso.enviados], ["hilo-1"])
-        self.assertIn("woke hilo-1", self.log())
-        # DESPERTAR-CUENTA-WAKES: costo-fondo cuenta este wake como «hizo»,
-        # aunque la línea devuelta sea «nothing new unread».
-        with open(costo_fondo.ruta(self.root), encoding="utf-8") as f:
-            filas = [json.loads(l) for l in f if l.strip()]
-        self.assertEqual([f["resultado"] for f in filas if f["tarea"] == "despertar"], ["hizo"])
-
     def test_sin_no_leidos_no_despierta(self):
         self.registra("PM-c", "codex", "hilo-1")
         rc, linea = self.despierta("PM-c")
         self.assertEqual((rc, linea), (0, "nothing new unread"))
-        self.assertEqual(self.falso.enviados, [])
-
-    def test_sin_sesion_cae_a_hook_check(self):
-        self.registra("PM-c", "codex", "hilo-1")
-        self.falso.forzar_encontrar = None
-        self.falso.sid = None
-        inbox.send(self.root, "PM-c", "PO", "[encargo] M-1 haz X")
-        rc, linea = self.despierta("PM-c")
-        self.assertEqual(rc, 0)
-        self.assertIn("codex", linea)
-        self.assertIn("hook+check", linea)
-        self.assertEqual(self.falso.enviados, [])
-        self.assertIn("skipped: no hay sesion", self.log())
-
-    def test_puerto_roto_no_rompe_el_watcher(self):
-        self.registra("PM-a", "opencode", "ses-1")
-        self.falso.forzar_encontrar = RuntimeError("base caida")
-        inbox.send(self.root, "PM-a", "PO", "[encargo] M-1 haz X")
-        rc, linea = self.despierta("PM-a")
-        self.assertEqual(rc, 0)
-        self.assertIn("hook+check", linea)
         self.assertEqual(self.falso.enviados, [])
 
     def test_sin_puerto_cae_a_hook_check_y_deja_linea(self):
@@ -131,32 +90,6 @@ class DespertarPuertoTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("sin puerto para fabuloso", linea)
         self.assertIn("sin puerto para fabuloso", self.log())
-
-    def test_ocupada_abandona_con_linea_y_no_envia(self):
-        self.registra("PM-a", "opencode", "ses-1")
-        self.falso.ocupada = True
-        inbox.send(self.root, "PM-a", "PO", "[encargo] M-1 haz X")
-        rc, linea = self.despierta("PM-a")
-        self.assertEqual(rc, 0)
-        self.assertEqual(linea, "busy: ses-1")
-        self.assertEqual(self.falso.enviados, [])
-        self.assertIn("busy: ses-1", self.log())
-
-    def test_ocupada_que_se_libera_entrega_en_la_siguiente_pasada(self):
-        self.registra("PM-a", "opencode", "ses-1")
-        self.falso.ocupada = True
-        inbox.send(self.root, "PM-a", "PO", "[encargo] M-1 haz X")
-        rc, linea = self.despierta("PM-a")
-        self.assertEqual(rc, 0)
-        self.assertEqual(linea, "busy: ses-1")
-        self.assertEqual(self.falso.enviados, [])
-        # Sin dormir y sin marcar nada: la siguiente pasada lo despierta.
-        self.falso.ocupada = False
-        rc, linea = self.despierta("PM-a")
-        self.assertEqual(rc, 0)
-        self.assertEqual(linea, "nothing new unread")
-        self.assertEqual([s for s, _ in self.falso.enviados], ["ses-1"])
-        self.assertIn("woke ses-1", self.log())
 
     def test_enviar_que_falla_deja_linea_y_no_despierta(self):
         self.registra("PM-a", "opencode", "ses-1")
@@ -167,23 +100,6 @@ class DespertarPuertoTest(unittest.TestCase):
         self.assertEqual(linea, "wake not sent; mail remains unread")
         self.assertIn("wake failed for ses-1", self.log())
 
-    def test_carrera_ocupada_no_interfiere_y_no_deja_linea(self):
-        self.registra("PM-a", "opencode", "ses-1")
-        self.falso.retorno_enviar = puerto.SesionOcupada("ocupada")
-        inbox.send(self.root, "PM-a", "PO", "[encargo] M-1 haz X")
-        rc, linea = self.despierta("PM-a")
-        self.assertEqual(rc, 0)
-        self.assertEqual(linea, "wake not sent; mail remains unread")
-        self.assertNotIn("wake failed", self.log())
-
-    def test_no_repite_ids_ya_anunciados(self):
-        self.registra("PM-a", "opencode", "ses-1")
-        inbox.send(self.root, "PM-a", "PO", "[encargo] M-1 haz X")
-        self.assertEqual(self.despierta("PM-a")[1], "nothing new unread")
-        self.assertIn("woke ses-1", self.log())
-        self.assertEqual(self.despierta("PM-a")[1], "nothing new unread")
-        self.assertEqual(len(self.falso.enviados), 1)
-
     def test_otro_despertador_gana(self):
         self.registra("PM-a", "opencode", "ses-1")
         inbox.send(self.root, "PM-a", "PO", "[encargo] M-1 haz X")
@@ -191,6 +107,15 @@ class DespertarPuertoTest(unittest.TestCase):
         with nucleo.candado_buzon(self.root, "PM-a"):
             rc, linea = self.despierta("PM-a")
         self.assertEqual((rc, linea), (0, "another waker is on it"))
+        self.assertEqual(self.falso.enviados, [])
+
+    def test_puerto_roto_no_rompe_el_watcher(self):
+        self.registra("PM-a", "opencode", "ses-1")
+        self.falso.forzar_encontrar = RuntimeError("base caida")
+        inbox.send(self.root, "PM-a", "PO", "[encargo] M-1 haz X")
+        rc, linea = self.despierta("PM-a")
+        self.assertEqual(rc, 0)
+        self.assertIn("hook+check", linea)
         self.assertEqual(self.falso.enviados, [])
 
 

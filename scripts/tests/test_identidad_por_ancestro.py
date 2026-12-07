@@ -19,7 +19,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import tests  # noqa: E402,F401 — activa el guard de protocolo y el aislamiento
 import harness as puerto  # noqa: E402
 import launcher.launch as lanzar  # noqa: E402
-import wakeup.fresh_service as servicio_fresco  # noqa: E402
 
 CANDADO_GLOBAL = True
 ADAPTERS = str(Path(__file__).resolve().parents[2] / "adapters")
@@ -126,33 +125,15 @@ class EntornoLimpioTest(unittest.TestCase):
             visto["cmd"], visto["env"] = cmd, dict(env)
             return 0, ""
 
-        def reiniciar(**kw):
-            return real._servicio_reiniciar(
-                ejecutar=ejecutar, binario="/fake/opencode", **kw)
-
-        modulo = types.SimpleNamespace(
-            servicio=lambda tabla=None: (4242, ["/fake/inbox.js"]),
-            reiniciar_servicio=reiniciar)
-        h = types.SimpleNamespace(activas=lambda root, entradas: [])
-        with tempfile.TemporaryDirectory() as tmp:
-            casa, root = os.path.join(tmp, "casa"), os.path.join(tmp, "inbox")
-            os.makedirs(casa)
-            os.makedirs(root)
-
-            def pasar(contenido):
-                return servicio_fresco.revision_servicio(
-                    root, "opencode", modulo, h, tabla=[
-                        "4242 1 opencode-real serve --service"],
-                    leer=lambda ruta: contenido, entradas=[],
-                    registrar=lambda *a: None, casa=casa)
-
-            with entorno_limpio(), patch.dict(os.environ, {
-                    "CLAUDE_CODE_SESSION_ID": "dc6db60c",
-                    "CODEX_THREAD_ID": "hilo-1",
-                    "PATH": "/bin", "HOME": "/Users/x"}):
-                self.assertEqual(pasar(b"v1"), [])  # fija la huella
-                salida = pasar(b"v2")               # cambia: reinicia
-        self.assertIn("reiniciado", salida[0])
+        # RUST-54 retiró `revision_servicio`; el vehículo es el mismo entorno
+        # limpio que ese orquestador pasaba al reinicio.
+        with entorno_limpio(), patch.dict(os.environ, {
+                "CLAUDE_CODE_SESSION_ID": "dc6db60c",
+                "CODEX_THREAD_ID": "hilo-1",
+                "PATH": "/bin", "HOME": "/Users/x"}):
+            env = puerto.entorno_sin_sesiones("opencode")
+            self.assertTrue(real._servicio_reiniciar(
+                ejecutar=ejecutar, binario="/fake/opencode", env=env))
         self.assertEqual(visto["cmd"], ["/fake/opencode", "service", "restart"])
         env = visto["env"]
         self.assertNotIn("CLAUDE_CODE_SESSION_ID", env)

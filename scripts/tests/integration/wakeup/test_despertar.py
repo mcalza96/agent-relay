@@ -212,28 +212,6 @@ class RepartoTest(unittest.TestCase):
     def despierta(self, buzon, **kw):
         return despertar.despertar(self.root, buzon, crear=self.crear, **kw)
 
-    def test_reparte_por_el_puerto_del_harness(self):
-        self.registra("PM-c", "codex", "hilo-1")
-        inbox.send(self.root, "PM-c", "PO", "[encargo] M-1 haz X")
-        rc, linea = self.despierta("PM-c")
-        self.assertEqual(rc, 0)
-        self.assertEqual(self.vistos, [("codex", self.root)])
-        # el bucle compartido vuelve por mas y sale con nothing new unread;
-        # la evidencia del wake va al log (igual que los drivers)
-        self.assertEqual(linea, "nothing new unread")
-        self.assertEqual(self.falso.enviados[0][0], "hilo-1")
-        with open(os.path.join(self.root, ".wakes.log"), encoding="utf-8") as f:
-            self.assertIn("woke hilo-1", f.read())
-
-    def test_opencode_va_por_el_puerto(self):
-        self.registra("PM-a", "opencode", "ses-1")
-        inbox.send(self.root, "PM-a", "PO", "[encargo] M-2 haz Y")
-        rc, linea = self.despierta("PM-a")
-        self.assertEqual(rc, 0)
-        self.assertEqual(self.vistos, [("opencode", self.root)])
-        self.assertEqual(linea, "nothing new unread")
-        self.assertEqual(self.falso.enviados[0][0], "ses-1")
-
     def test_sin_registro_cae_a_hook_check(self):
         rc, linea = self.despierta("PM-nadie")
         self.assertEqual(rc, 0)

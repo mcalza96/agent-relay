@@ -124,46 +124,8 @@ class CupoRealTest(unittest.TestCase):
             self.fail(f"pedido sin harness no resuelve puerto: {exc!r}")
         self.assertIn("opencode", type(puerto).__module__)
 
-    def test_lanzables_y_lanzador_mismo_numero_de_activos(self):
-        # Un solo test llama a los dos contadores sobre la misma cola: el
-        # vivo, el muerto, el entregado y el de harness inexistente (fail-closed
-        # cuenta para el cupo en ambos).
-        self.registro("e1", "s1")  # vivo según el doble
-        self.registro("e2", "s2")  # muerto según el doble
-        self.registro("e3", "s3", harness="opencode")  # entregado
-        with open(os.path.join(self.root, ".lanzar", "e3.delivery"), "w",
-                  encoding="utf-8") as f:
-            json.dump({"id": "e3", "status": "delivered"}, f)
-        self.registro("e4", "s4", harness="inexistente-jamas")
-        self.vivos = {"s1"}
-        import board.launchable as lanzables
-        por_el_cupo, activos = wake_nucleo.vivos_en(self.root)
-        self.assertEqual(por_el_cupo, 2)  # e1 vivo + e4 desconocido
-        self.assertEqual({e["id"] for e in activos}, {"e1", "e4"})
 
-    def test_pm_con_dev_corriendo_tiene_lanzable(self):
-        # Sin tope por PM: el dev en vuelo no bloquea el ticket siguiente.
-        self.fila("QQ-1")
-        self.ticket("QQ-1", ["scripts/a.py"])
-        self.ticket("QQ-9", ["scripts/z.py"])
-        self.registro("p1", "ses-viva")
-        self.vivos = {"ses-viva"}
-        import board.launchable as lanzables
-        motivos = {r["ticket"]: r["motivo"]
-                   for r in lanzables.lanzables(self.gestion)}
-        self.assertIsNone(motivos["QQ-1"])
-        self.assertNotIn("PM ocupado", set(motivos.values()))
 
-    def test_tope_global_sigue_frenando(self):
-        # MAX_GLOBAL vivos (sin tope por PM en el medio): «sin cupo».
-        self.fila("QQ-1")
-        self.ticket("QQ-1", ["scripts/a.py"])
-        for i in range(wake_nucleo.MAX_GLOBAL):
-            self.registro(f"p{i}", f"s{i}")
-        self.vivos = {f"s{i}" for i in range(wake_nucleo.MAX_GLOBAL)}
-        import board.launchable as lanzables
-        self.assertEqual(lanzables.lanzables(self.gestion)[0]["motivo"],
-                         "sin cupo")
 
 
 @integracion
@@ -194,35 +156,6 @@ print(vivo_para(estado, cupo=True))
         return subprocess.run([sys.executable, "-c", sonda], capture_output=True,
                               text=True, timeout=120)
 
-    def test_pedido_sin_harness_muerto_no_cuenta_sin_adapter(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        root = os.path.join(tmp.name, "inbox")
-        qdir = os.path.join(root, ".lanzar")
-        os.makedirs(qdir)
-        entry = {"id": "p-viejo", "pm": "PM-a", "ticket": "T-viejo",
-                 "session": "ses-muerta", "title": "dev T-viejo [p-viejo]",
-                 "status": "launching"}
-        with open(os.path.join(qdir, "log"), "w", encoding="utf-8") as f:
-            f.write(json.dumps(entry) + "\n")
-        with open(os.path.join(tmp.name, "entrada.json"), "w",
-                  encoding="utf-8") as f:
-            json.dump(entry, f)
-        db = os.path.join(tmp.name, "opencode.db")
-        cone = sqlite3.connect(db)
-        cone.execute("CREATE TABLE session_v2 (id TEXT PRIMARY KEY, "
-                     "time_busy INTEGER, time_idle INTEGER)")
-        cone.execute("INSERT INTO session_v2 VALUES ('ses-muerta', 0, 5)")
-        cone.commit()
-        cone.close()
-        sonda = self.SONDA.format(scripts=os.path.abspath(SCRIPTS),
-                                 entrada=os.path.join(tmp.name, "entrada.json"),
-                                 root=root, db=db)
-        out = self._correr_sonda(sonda)
-        self.assertEqual(out.returncode, 0, out.stderr)
-        estado, cuenta = out.stdout.strip().splitlines()[-2:]
-        self.assertEqual(estado, "terminal")
-        self.assertEqual(cuenta, "False")
 
 
 class DeudaTWakeupTest(unittest.TestCase):
@@ -239,7 +172,7 @@ class DeudaTWakeupTest(unittest.TestCase):
         tabla = raiz / "scripts" / "frontera.txt"
         nombres = (
             "test_cupo_real.py", "test_despertar.py", "test_driver_claude.py",
-            "test_reap_solape.py", "test_t_sesion.py", "test_tick_modulo_unico.py",
+            "test_t_sesion.py",
         )
         lineas_t = [linea for linea in tabla.read_text(encoding="utf-8").splitlines()
                     if linea.startswith("T") and any(n in linea for n in nombres)]

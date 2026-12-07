@@ -712,6 +712,7 @@ dependencies = [
 name = "relay-engine"
 version = "0.1.0"
 dependencies = [
+ "fs4",
  "insta",
  "nix",
  "proptest",
@@ -720,6 +721,7 @@ dependencies = [
  "relay-core",
  "relay-gate",
  "relay-git",
+ "relay-harness",
  "relay-log",
  "relay-notify",
  "relay-request",

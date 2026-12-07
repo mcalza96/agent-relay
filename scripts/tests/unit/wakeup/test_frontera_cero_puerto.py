@@ -6,7 +6,6 @@ por ruta un modulo de `scripts/` distinto de `harness.py`; (c) con cuota
 agotada decide el nucleo, el adapter solo informa la hora.
 """
 import ast
-import datetime
 import os
 import sys
 import tempfile
@@ -16,13 +15,11 @@ from pathlib import Path
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RAIZ = Path(HERE).parent.parent
 import harness as puerto  # noqa: E402
-import wakeup.wake_loop as wake_nucleo  # noqa: E402
 
 # Recorre scripts/ con rglob; el gate incremental lo corre siempre.
 CANDADO_GLOBAL = True
 
 ADAPTERS = str(RAIZ / "adapters")
-UTC = datetime.timezone.utc
 
 _ADAPTER_MINIMO = '''\
 """Adapter minimo de prueba: solo harness.py, nada de scripts/ salvo el puerto."""
@@ -98,37 +95,6 @@ class FronteraCeroPuertoTest(unittest.TestCase):
                                 and "scripts" in arg.value and arg.value.endswith(".py")):
                             self.assertEqual(os.path.basename(arg.value), "harness.py",
                                              f"{archivo.name} carga {arg.value}")
-
-    def test_la_cuota_la_decide_el_nucleo(self):
-        """Sin marca entrega; con marca salta; al informar hora, pausa el nucleo."""
-        with tempfile.TemporaryDirectory() as tmp:
-            root = os.path.join(tmp, "inbox")
-            os.makedirs(root)
-            hasta = datetime.datetime.now(UTC) + datetime.timedelta(hours=1)
-            informes = []
-
-            def informar(salida):
-                informes.append(salida)
-                return hasta if "usage limit" in salida else None
-
-            entregas = []
-            self.assertTrue(wake_nucleo.enviar_con_cuota(
-                root, "PM-x", "codex", "sid", "aviso",
-                lambda sid, texto: entregas.append((sid, texto)) or True, informar))
-            self.assertEqual(entregas, [("sid", "aviso")])
-
-            def falla():
-                raise RuntimeError("usage limit")
-
-            self.assertFalse(wake_nucleo.enviar_con_cuota(
-                root, "PM-x", "codex", "sid", "aviso", lambda *_a: falla(), informar))
-            self.assertEqual(len(informes), 1)
-            self.assertTrue(os.path.exists(wake_nucleo.ruta_cuota(root, "codex")))
-            antes = len(entregas)
-            self.assertFalse(wake_nucleo.enviar_con_cuota(
-                root, "PM-x", "codex", "sid", "aviso",
-                lambda *_a: entregas.append("no debio correr"), informar))
-            self.assertEqual(len(entregas), antes)
 
     def test_adapters_sin_llamadas_directas_al_nucleo(self):
         for nombre in ("claude", "codex"):

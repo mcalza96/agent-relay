@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import glob
+import fcntl
 import os
 import re
 import time
@@ -1148,7 +1149,44 @@ def _motor(carga: dict) -> dict:
             ev = ev[n - tope:]
         return {"evidencias": ev,
                 "recorte": "Delta recortado a las %d filas más recientes de %d." % (tope, n)}
+    if op == "despertar.registrar":
+        return _despertar_registrar(carga)
+    if op == "despertar.anunciados":
+        return _despertar_anunciados(carga)
+    if op == "despertar.ultimo":
+        return _despertar_ultimo(carga)
+    if op == "despertar.ronda":
+        return _despertar_ronda(carga)
+    if op == "despertar.cuota_atender":
+        return _despertar_cuota_atender(carga)
     raise RuntimeError(f"motor: op desconocida ({op})")
+
+
+def _despertar_cuota_atender(carga):
+    """Mirror of `despertar_cuota::cuota_atender`: one mark per episode."""
+    if isinstance(carga.get("marca"), dict):
+        return {"creada": False}
+    sesiones = list(carga.get("sesiones") or [])
+    vistos = [s for s in sesiones if s]
+    reanudar = carga.get("reanudar") or ""
+    texto = (f"[aviso] cuota de {carga.get('harness')} agotada; se reanuda "
+             f"{_iso_segundos(reanudar)}; {len(sesiones)} devs murieron sin entregar: "
+             f"{', '.join(vistos) if vistos else '(ninguno)'}")
+    return {"creada": True, "texto": texto,
+            "marca": {"harness": carga.get("harness"), "hasta": reanudar, "sesiones": sesiones}}
+
+
+def _iso_segundos(iso):
+    """Mirror of `despertar_cuota::iso_segundos`: drop the fraction of seconds."""
+    fecha, t, cuerpo = iso.partition("T")
+    if not t:
+        return iso
+    z = max(cuerpo.rfind("+"), cuerpo.rfind("-"))
+    if z < 8:
+        z = cuerpo.rfind("Z")
+    if z < 0:
+        return iso
+    return f"{fecha}T{cuerpo[:z].split('.')[0]}{cuerpo[z:]}"
 
 
 # RUST-56 (SKILL-AL-DIA): projection of the skill/caza decisions the thin
@@ -1270,6 +1308,144 @@ def _caza_veredicto(texto: str) -> dict:
                                            "causa_probable", "nuevo_o_repetido")):
             return {"valido": False, "hallazgos": [], "detalle": "hallazgo incompleto"}
     return {"valido": True, "hallazgos": valor, "detalle": ""}
+
+
+
+# Bounded D-329 exception (owner decision 2026-12-07-d329-excepcion-lote-preview.md, decision 1): these 4 trivially-pure despertar ops stay as a temporary bridge while the tramo lasts; removed at RUST-55 close. Mirrors `relay-engine` (`despertar.rs`, `despertar_log.rs`) op by op (same wire names, same pure answers); the real binary stays the source of truth. The log append/read of `registrar`, `anunciados` and `ultimo` runs here over tempdir fixtures, like the binary over the real mailbox; `ronda` is pure over the payload.
+_DESPERTAR_COLA_BYTES = 256 * 1024
+_DESPERTAR_ETIQUETA = re.compile(r"^\[([^\]]+)\]")
+_DESPERTAR_AGRUPABLES = frozenset({"aviso", "oportunidades"})
+
+
+def _despertar_estampa(ahora, desplazamiento) -> str:
+    import datetime as _dt
+    try:
+        zona = _dt.timezone(_dt.timedelta(seconds=int(desplazamiento)))
+    except (TypeError, ValueError):
+        zona = _dt.timezone.utc
+    try:
+        momento = _dt.datetime.fromtimestamp(float(ahora), tz=zona)
+    except (TypeError, ValueError, OverflowError, OSError):
+        momento = _dt.datetime.fromtimestamp(0, tz=zona)
+    return momento.strftime("%Y-%m-%d %H:%M %z")
+
+
+def _despertar_parsear_estampa(texto):
+    import datetime as _dt
+    try:
+        momento = _dt.datetime.strptime(texto, "%Y-%m-%d %H:%M %z")
+    except (TypeError, ValueError):
+        return None
+    return momento.timestamp()
+
+
+def _despertar_ruta_log(root) -> str | None:
+    if not isinstance(root, str) or not root:
+        return None
+    return os.path.join(root, ".wakes.log")
+
+
+def _despertar_registrar(carga: dict) -> dict:
+    ruta = _despertar_ruta_log(carga.get("root"))
+    if ruta is None:
+        raise RuntimeError("despertar: no registra (raíz vacía)")
+    try:
+        desplazamiento = int(carga.get("desplazamiento") or 0)
+    except (TypeError, ValueError):
+        desplazamiento = 0
+    linea = (f"{_despertar_estampa(carga.get('ahora') or 0.0, desplazamiento)}"
+             f" {carga.get('pm') or ''} {carga.get('que') or ''}\n")
+    with open(ruta, "a", encoding="utf-8") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        f.write(linea)
+        f.flush()
+    return {"ok": True}
+
+
+def _despertar_contenido(carga: dict) -> str:
+    ruta = _despertar_ruta_log(carga.get("root"))
+    if ruta is None:
+        return ""
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def _despertar_anunciados(carga: dict) -> dict:
+    pm, sid = carga.get("pm") or "", carga.get("sid") or ""
+    ids: set[str] = set()
+    no_despertable = False
+    for linea in _despertar_contenido(carga).splitlines():
+        partes = linea.split()
+        if len(partes) <= 6 or partes[3] != pm:
+            continue
+        if partes[4] == "woke" and partes[5] == sid:
+            ids.update(partes[7:])
+        elif partes[4] == "skipped:" and partes[5] == sid and partes[6] == "no":
+            no_despertable = True
+    return {"ids": sorted(ids), "no_despertable": no_despertable}
+
+
+def _despertar_ultimo(carga: dict) -> dict:
+    pm = carga.get("pm") or ""
+    crudo = _despertar_contenido(carga).encode("utf-8", "replace")
+    cola = crudo if len(crudo) <= _DESPERTAR_COLA_BYTES else crudo[len(crudo) - _DESPERTAR_COLA_BYTES:]
+    for linea in cola.decode("utf-8", "replace").splitlines()[::-1]:
+        partes = linea.split()
+        if len(partes) > 6 and partes[3] == pm and partes[4] == "woke":
+            ts = _despertar_parsear_estampa(" ".join(partes[:3]))
+            if ts is not None:
+                return {"ts": ts}
+    return {"ts": None}
+
+
+def _despertar_es_agrupable(texto) -> bool:
+    m = _DESPERTAR_ETIQUETA.match(texto or "")
+    return (m.group(1).lower() if m else "") in _DESPERTAR_AGRUPABLES
+
+
+def _despertar_ronda(carga: dict) -> dict:
+    mensajes = carga.get("mensajes") if isinstance(carga.get("mensajes"), list) else []
+    if not mensajes:
+        return {"directiva": "NadaNuevo", "nuevos": []}
+    sid = carga.get("sid")
+    if not isinstance(sid, str):
+        return {"directiva": "SinSesion", "nuevos": []}
+    anunciados = {a for a in (carga.get("anunciados") or []) if isinstance(a, str)}
+    nuevos = [m.get("id") for m in mensajes
+              if isinstance(m, dict) and isinstance(m.get("id"), str)
+              and m.get("id") not in anunciados]
+    contenido = _despertar_contenido(carga)
+    pm = carga.get("pm") or ""
+    no_ya = any(len(p := linea.split()) > 6 and p[3] == pm and p[4] == "skipped:"
+                and p[5] == sid and p[6] == "no"
+                for linea in contenido.splitlines())
+    try:
+        ahora = float(carga.get("ahora") or 0.0)
+    except (TypeError, ValueError):
+        ahora = 0.0
+    try:
+        ventana_s = float(carga.get("ventana_s") or 0.0)
+    except (TypeError, ValueError):
+        ventana_s = 0.0
+    desp = carga.get("despertable", True)
+    if not isinstance(desp, bool):
+        desp = True
+    if not desp:
+        return {"directiva": "NoDespertableYa" if no_ya else "NoDespertable",
+                "nuevos": nuevos}
+    if not nuevos:
+        return {"directiva": "NadaNuevo", "nuevos": []}
+    ultimo = _despertar_ultimo({**carga, "pm": pm}).get("ts")
+    if (ventana_s > 0.0 and ultimo is not None and ahora - ultimo < ventana_s
+            and all(_despertar_es_agrupable(m.get("texto") if isinstance(m, dict) else "")
+                    for m in mensajes)):
+        return {"directiva": "Agrupado", "nuevos": nuevos}
+    if carga.get("ocupada") is True:
+        return {"directiva": "Ocupada", "nuevos": nuevos}
+    return {"directiva": "Entregar", "nuevos": nuevos}
 
 
 # RUST-51 (PUENTE-DOBLE-SUPERVISOR): projection of the supervisor/quota/adopt

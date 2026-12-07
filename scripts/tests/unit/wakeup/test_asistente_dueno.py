@@ -68,11 +68,6 @@ class AsistenteDuenoTest(unittest.TestCase):
         self.assertTrue(any("[decisión-dueño]" in m.text
                             for m in inbox.messages(self.root, "claude")))
 
-    def test_al_dueno_es_etiqueta_valida(self):
-        self.assertIn("al-dueño", inbox.ETIQUETAS)
-        self.assertTrue(al_dueno.AL_DUENO_RE.search("[al-dueño] ¿descartamos?"))
-        mid = inbox.send(self.root, "PM-a", "PO", "[al-dueño] ¿descartamos?", T0)
-        self.assertEqual(mid, "M-1")
 
     def test_al_dueno_llega_al_buzon_configurado_y_no_a_claude(self):
         self.con_asistente("otro")
@@ -103,22 +98,6 @@ class AsistenteDuenoTest(unittest.TestCase):
         inbox.send(self.root, "PM-a", "PO", "[al-dueño] ¿descartamos?", T0)
         self.assertIsNone(inbox.resumen_wake(self.root, "PM-a"))
 
-    def test_cuota_avisa_al_asistente_configurado(self):
-        enviados = []
-
-        def enviar(root, to, sender, texto):
-            enviados.append(to)
-        ahora = datetime.datetime(2026, 11, 23, 10, 0, tzinfo=datetime.timezone.utc)
-        hasta = ahora + datetime.timedelta(hours=1)
-        self.assertTrue(wake_nucleo.atender_cuota(
-            self.root, "codex", hasta, ["sid-1"], ahora=ahora, enviar=enviar))
-        self.assertEqual(set(enviados), {"claude", "PO"})
-        self.con_asistente("otro")
-        enviados.clear()
-        os.remove(wake_nucleo.ruta_cuota(self.root, "codex"))
-        self.assertTrue(wake_nucleo.atender_cuota(
-            self.root, "codex", hasta, ["sid-1"], ahora=ahora, enviar=enviar))
-        self.assertEqual(set(enviados), {"otro", "PO"})
 
     def test_sin_literal_claude_como_destino_de_send(self):
         """Ningún `send`/`enviar` lleva `"claude"` como destino, ni una

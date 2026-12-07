@@ -1,0 +1,500 @@
+{
+ "ahora": 1780326000.0,
+ "rondas": [
+  {
+   "nombre": "fresco-entrega",
+   "mensajes": [
+    {
+     "id": "M-1",
+     "texto": "[encargo] haz X"
+    }
+   ],
+   "anunciados": [],
+   "sid": "ses-1",
+   "despertable": null,
+   "ocupada": false,
+   "ventana_s": 0.0,
+   "ahora": 1780326000.0,
+   "log_previo": [],
+   "esperado": "nothing new unread",
+   "registro_nuevo": [
+    "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1"
+   ],
+   "entregas": [
+    [
+     "ses-1",
+     "aviso M-1"
+    ]
+   ]
+  },
+  {
+   "nombre": "todo-anunciado",
+   "mensajes": [
+    {
+     "id": "M-1",
+     "texto": "[encargo] haz X"
+    }
+   ],
+   "anunciados": [
+    "M-1"
+   ],
+   "sid": "ses-1",
+   "despertable": null,
+   "ocupada": false,
+   "ventana_s": 0.0,
+   "ahora": 1780326000.0,
+   "log_previo": [],
+   "esperado": "nothing new unread",
+   "registro_nuevo": [],
+   "entregas": []
+  },
+  {
+   "nombre": "ocupada",
+   "mensajes": [
+    {
+     "id": "M-1",
+     "texto": "[encargo] haz X"
+    }
+   ],
+   "anunciados": [],
+   "sid": "ses-1",
+   "despertable": null,
+   "ocupada": true,
+   "ventana_s": 0.0,
+   "ahora": 1780326000.0,
+   "log_previo": [],
+   "esperado": "busy: ses-1",
+   "registro_nuevo": [
+    "2026-06-01 15:00 +0000 PM-x busy: ses-1"
+   ],
+   "entregas": []
+  },
+  {
+   "nombre": "sin-sesion",
+   "mensajes": [
+    {
+     "id": "M-1",
+     "texto": "[encargo] haz X"
+    }
+   ],
+   "anunciados": [],
+   "sid": null,
+   "despertable": null,
+   "ocupada": false,
+   "ventana_s": 0.0,
+   "ahora": 1780326000.0,
+   "log_previo": [],
+   "esperado": "nadie",
+   "registro_nuevo": [
+    "2026-06-01 15:00 +0000 PM-x nadie"
+   ],
+   "entregas": []
+  },
+  {
+   "nombre": "no-despertable",
+   "mensajes": [
+    {
+     "id": "M-1",
+     "texto": "[encargo] haz X"
+    }
+   ],
+   "anunciados": [],
+   "sid": "ses-1",
+   "despertable": false,
+   "ocupada": false,
+   "ventana_s": 0.0,
+   "ahora": 1780326000.0,
+   "log_previo": [],
+   "esperado": "skipped: ses-1 no despertable por CLI (sesión interactiva)",
+   "registro_nuevo": [
+    "2026-06-01 15:00 +0000 PM-x skipped: ses-1 no despertable por CLI (sesión interactiva)"
+   ],
+   "entregas": []
+  },
+  {
+   "nombre": "no-despertable-ya",
+   "mensajes": [
+    {
+     "id": "M-1",
+     "texto": "[encargo] haz X"
+    }
+   ],
+   "anunciados": [],
+   "sid": "ses-1",
+   "despertable": false,
+   "ocupada": false,
+   "ventana_s": 0.0,
+   "ahora": 1780326000.0,
+   "log_previo": [
+    "2026-06-01 14:59 +0000 PM-x skipped: ses-1 no despertable por CLI (sesión interactiva)"
+   ],
+   "esperado": "skipped: ses-1 no despertable por CLI (sesión interactiva)",
+   "registro_nuevo": [],
+   "entregas": []
+  },
+  {
+   "nombre": "agrupado",
+   "mensajes": [
+    {
+     "id": "M-2",
+     "texto": "[aviso] mira"
+    }
+   ],
+   "anunciados": [],
+   "sid": "ses-1",
+   "despertable": null,
+   "ocupada": false,
+   "ventana_s": 3600.0,
+   "ahora": 1780326000.0,
+   "log_previo": [
+    "2026-06-01 14:59 +0000 PM-x woke ses-1 for M-0"
+   ],
+   "esperado": "agrupado: ses-1 espera M-2",
+   "registro_nuevo": [
+    "2026-06-01 15:00 +0000 PM-x agrupado: ses-1 espera M-2"
+   ],
+   "entregas": []
+  },
+  {
+   "nombre": "ventana-vencida",
+   "mensajes": [
+    {
+     "id": "M-2",
+     "texto": "[aviso] mira"
+    }
+   ],
+   "anunciados": [],
+   "sid": "ses-1",
+   "despertable": null,
+   "ocupada": false,
+   "ventana_s": 3600.0,
+   "ahora": 1780326000.0,
+   "log_previo": [
+    "2026-06-01 13:00 +0000 PM-x woke ses-1 for M-0"
+   ],
+   "esperado": "nothing new unread",
+   "registro_nuevo": [
+    "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-2"
+   ],
+   "entregas": [
+    [
+     "ses-1",
+     "aviso M-2"
+    ]
+   ]
+  },
+  {
+   "nombre": "mixto-no-agrupa",
+   "mensajes": [
+    {
+     "id": "M-2",
+     "texto": "[aviso] mira"
+    },
+    {
+     "id": "M-3",
+     "texto": "haz Y"
+    }
+   ],
+   "anunciados": [],
+   "sid": "ses-1",
+   "despertable": null,
+   "ocupada": false,
+   "ventana_s": 3600.0,
+   "ahora": 1780326000.0,
+   "log_previo": [
+    "2026-06-01 14:59 +0000 PM-x woke ses-1 for M-0"
+   ],
+   "esperado": "nothing new unread",
+   "registro_nuevo": [
+    "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-2 M-3"
+   ],
+   "entregas": [
+    [
+     "ses-1",
+     "aviso M-2,M-3"
+    ]
+   ]
+  },
+  {
+   "nombre": "multi-ronda",
+   "mensajes": [
+    {
+     "id": "M-1",
+     "texto": "[encargo] haz X"
+    }
+   ],
+   "anunciados": [],
+   "sid": "ses-1",
+   "despertable": null,
+   "ocupada": false,
+   "ventana_s": 0.0,
+   "ahora": 1780326000.0,
+   "log_previo": [],
+   "esperado": "nothing new unread",
+   "registro_nuevo": [
+    "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1"
+   ],
+   "entregas": [
+    [
+     "ses-1",
+     "aviso M-1"
+    ]
+   ]
+  }
+ ],
+ "tope": {
+  "nombre": "tope",
+  "mensajes": [
+   {
+    "id": "M-1",
+    "texto": "[encargo] haz X"
+   }
+  ],
+  "anunciados": [],
+  "sid": "ses-1",
+  "despertable": null,
+  "ocupada": false,
+  "ventana_s": 0.0,
+  "ahora": 1780326000.0,
+  "log_previo": [],
+  "esperado": "error: tope de rondas (100): ses-1 recibe pero anunciados no avanza",
+  "registro_nuevo": [
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x woke ses-1 for M-1",
+   "2026-06-01 15:00 +0000 PM-x error: tope de rondas (100): ses-1 recibe pero anunciados no avanza"
+  ],
+  "entregas": 100
+ },
+ "cuota": {
+  "reanudar_iso": "2026-06-01T15:00:00.123456+00:00",
+  "primera": true,
+  "marca": {
+   "harness": "opencode",
+   "hasta": "2026-06-01T15:00:00.123456+00:00",
+   "sesiones": [
+    "s1",
+    "s2"
+   ]
+  },
+  "marca_bytes": "{\"harness\": \"opencode\", \"hasta\": \"2026-06-01T15:00:00.123456+00:00\", \"sesiones\": [\"s1\", \"s2\"]}",
+  "texto": "[aviso] cuota de opencode agotada; se reanuda 2026-06-01T15:00:00+00:00; 2 devs murieron sin entregar: s1, s2",
+  "segunda": false,
+  "envios": [
+   [
+    "PO-a",
+    "[aviso] cuota de opencode agotada; se reanuda 2026-06-01T15:00:00+00:00; 2 devs murieron sin entregar: s1, s2"
+   ],
+   [
+    "PO",
+    "[aviso] cuota de opencode agotada; se reanuda 2026-06-01T15:00:00+00:00; 2 devs murieron sin entregar: s1, s2"
+   ]
+  ],
+  "ahora_viva": 1780322400.0,
+  "ahora_muerta": 1780329600.0,
+  "hasta_viva": "2026-06-01T15:00:00.123456+00:00",
+  "hasta_muerta": null,
+  "registros": [
+   {
+    "session": "a",
+    "id": "P-a"
+   },
+   {
+    "session": "c",
+    "id": "P-c"
+   }
+  ],
+  "reencolados": [
+   "P-a"
+  ],
+  "reencolados_qdir": [
+   ".lanzar.lock",
+   "T-1--PM-x--20260601160000-cuota-P-a.json",
+   "log"
+  ],
+  "marca_reanudar": {
+   "harness": "opencode",
+   "hasta": "2026-06-01T15:00:00+00:00",
+   "sesiones": [
+    "a",
+    "b",
+    "a",
+    "z"
+   ]
+  }
+ },
+ "bloqueo": {
+  "mensajes": [
+   {
+    "id": "B-1",
+    "sender": "PM-y",
+    "unread": true,
+    "sent": "2026-05-01 00:00 -0300"
+   },
+   {
+    "id": "B-2",
+    "sender": "wake",
+    "unread": true,
+    "sent": "2026-05-01 00:00 -0300"
+   },
+   {
+    "id": "B-3",
+    "sender": "PM-y",
+    "unread": false,
+    "sent": "2026-05-01 00:00 -0300"
+   }
+  ],
+  "log": "PM-x B-1\n",
+  "envios": [
+   [
+    "/var/folders/hh/n6ph22_16z76lctqg01rp6780000gn/T/paridad-bloqueo-oiynzbqc",
+    "estado",
+    "wake",
+    "[bloqueo] PM-x 1 sin leer: sin leer >60min; ids B-1; más antiguo 2026-05-01 00:00 -0300",
+    {
+     "objeto": "bloqueo:PM-x"
+    }
+   ],
+   [
+    "/var/folders/hh/n6ph22_16z76lctqg01rp6780000gn/T/paridad-bloqueo-oiynzbqc",
+    "estado",
+    "wake",
+    "[bloqueo] PM-x 1 sin leer: sin leer >60min; ids B-1; más antiguo 2026-05-01 00:00 -0300",
+    {
+     "objeto": "bloqueo:PM-x"
+    }
+   ]
+  ]
+ },
+ "procesos": {
+  "top": "/paro/top",
+  "dentro": "/paro/top/wt",
+  "tabla": {
+   "999001": "/paro/top/wt",
+   "999002": "/paro/fuera",
+   "999003": "/paro/otro",
+   "999005": "/paro/otro"
+  },
+  "argv": {
+   "999001": [
+    "x",
+    "/paro/top/wt/sirve.py"
+   ],
+   "999004": [
+    "x",
+    "/paro/fuera/ajeno.py"
+   ],
+   "999005": [
+    "run",
+    "/paro/top/otro.py"
+   ]
+  },
+  "resultado": {
+   "terminados": [
+    999001
+   ],
+   "siguen": [],
+   "fallos": []
+  },
+  "matados": [
+   999001
+  ]
+ }
+}

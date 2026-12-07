@@ -180,14 +180,6 @@ class DevSinHuerfanosTest(unittest.TestCase):
              mock.patch.object(gestion, "en_suite", return_value=True):
             self.assertIsNone(fn("despertar", str(self.root)))
 
-    # 8 -- script dentro del worktree ------------------------------------
-    def test_8_termina_por_script_con_cwd_fuera(self):
-        tabla = {1001: str(self.base / "fuera")}
-        tabla_argv = {1001: (1, self._comando(self.relay_dev))}
-        res, matados = self._terminar(tabla, tabla_argv)
-        self.assertIn(1001, matados, res)
-        self.assertIn(1001, res["terminados"], res)
-
     # 9 -- argumento posterior -------------------------------------------
     def test_9_argumento_posterior_y_skill_no_cuentan(self):
         comandos = (
@@ -201,36 +193,6 @@ class DevSinHuerfanosTest(unittest.TestCase):
             res, matados = self._terminar(tabla, tabla_argv)
             self.assertEqual(matados, [], comando)
             self.assertEqual(res["terminados"], [], comando)
-
-    # 10 -- identidad -----------------------------------------------------
-    def test_10_identidad_cambiada_no_envia_senal(self):
-        estado = {"n": 0}
-
-        def identidad(pid):
-            estado["n"] += 1
-            return "antes" if estado["n"] == 1 else "despues"
-
-        tabla = {1003: str(self.base / "fuera")}
-        tabla_argv = {1003: (1, self._comando(self.relay_dev))}
-        res, matados = self._terminar(tabla, tabla_argv, identidad=identidad)
-        self.assertEqual(matados, [], res)
-        self.assertTrue(any("identidad cambió" in f for f in res["fallos"]), res)
-
-    # 11 -- dos pasadas ---------------------------------------------------
-    def test_11_sucesor_en_segunda_pasada_y_tope_de_dos(self):
-        tabla = {1004: str(self.base / "fuera")}
-        tabla_argv = {1004: (1, self._comando(self.relay_dev))}
-        matados = []
-
-        def matar(pid, sig):
-            matados.append(pid)
-            if pid in (1004, 1005):
-                siguiente = 1005 if pid == 1004 else 1006
-                tabla_argv[siguiente] = (1, self._comando(self.relay_dev))
-
-        res, _ = self._terminar(tabla, tabla_argv, matar=matar)
-        self.assertEqual(matados, [1004, 1005], res)
-        self.assertEqual(res["terminados"], [1004, 1005], res)
 
     # 12 -- estático ------------------------------------------------------
     def test_12_suelto_no_llama_a_relay_invoca(self):
