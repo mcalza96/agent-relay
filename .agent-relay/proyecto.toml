@@ -11,10 +11,10 @@
 # la suite completa usa 6 intérpretes; 10 núcleos. Medir contra 304 s (G-2796 F, 4 workers).
 gate = [
   "python3 adapters/gate/python_unittest.py correr --junit reports/junit.xml --workers 6 -- discover -s scripts/tests",
-  "cargo nextest run --workspace --profile ci",
-  "cargo clippy --workspace --all-targets -- -D warnings",
+  "CARGO_BUILD_JOBS=6 cargo nextest run --workspace --profile ci",
+  "CARGO_BUILD_JOBS=6 cargo clippy --workspace --all-targets -- -D warnings",
   "cargo fmt --check",
-  "cargo deny check",
+  'if [ -n "$GATE_BASE" ]; then git diff --quiet "$GATE_BASE" "$GATE_HEAD" -- Cargo.toml Cargo.lock deny.toml "crates/*/Cargo.toml" || cargo deny check; else cargo deny check; fi',
 ]
 # RUST-02: la entrega corre lo afectado de cada lenguaje. La fase Rust elige
 # `-p <crate>` según los archivos tocados bajo `crates/` (GATE_BASE..GATE_HEAD);
@@ -22,12 +22,15 @@ gate = [
 # sin compilar (un PR solo Python no paga la compilación Rust).
 # RUST-12 (M-79): la rama Rust también exige formato y deny, para que lo
 # atrape la entrega y no solo el merge.
+# GATE-RUST-LIVIANO: `cargo deny` (licenses, advisories, bans) only judges the
+# manifests and the lockfile, so it runs only when one of them changed.
+# CARGO_BUILD_JOBS caps rustc at 6 of 10 cores, leaving room for the rest.
 # GATE-CRATES-BORRADOS: a crate rename deletes directories that still appear in
 # --no-renames; only crates present in the tree can be passed to `-p`. The
 # filter uses `if` so a deleted crate sorted last does not fail the loop.
 gate_entrega = [
   "python3 adapters/gate/python_unittest.py afectados --junit reports/junit.xml",
-  'crates=$(git diff --name-only --no-renames "$GATE_BASE" "$GATE_HEAD" -- crates/ | cut -d/ -f2 | sort -u | while read c; do if [ -d "crates/$c" ]; then echo "$c"; fi; done) && if [ -z "$crates" ]; then exit 0; elif printf "%s\n" "$crates" | grep -qx "relay-core"; then cargo nextest run --workspace --profile ci && cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --check && cargo deny check; else pkgs=$(printf " -p %s" $crates) && cargo nextest run --profile ci $pkgs && cargo clippy --all-targets $pkgs -- -D warnings && cargo fmt --check && cargo deny check; fi',
+  'crates=$(git diff --name-only --no-renames "$GATE_BASE" "$GATE_HEAD" -- crates/ | cut -d/ -f2 | sort -u | while read c; do if [ -d "crates/$c" ]; then echo "$c"; fi; done) && if [ -z "$crates" ]; then exit 0; elif printf "%s\n" "$crates" | grep -qx "relay-core"; then CARGO_BUILD_JOBS=6 cargo nextest run --workspace --profile ci && CARGO_BUILD_JOBS=6 cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --check && { git diff --quiet "$GATE_BASE" "$GATE_HEAD" -- Cargo.toml Cargo.lock deny.toml "crates/*/Cargo.toml" || cargo deny check; }; else pkgs=$(printf " -p %s" $crates) && CARGO_BUILD_JOBS=6 cargo nextest run --profile ci $pkgs && CARGO_BUILD_JOBS=6 cargo clippy --all-targets $pkgs -- -D warnings && cargo fmt --check && { git diff --quiet "$GATE_BASE" "$GATE_HEAD" -- Cargo.toml Cargo.lock deny.toml "crates/*/Cargo.toml" || cargo deny check; }; fi',
 ]
 # FRONTERA-Y-FRENO-CHECKS (dueño 2026-12-07: «ok a frontera y freno como checks»):
 # registrar-pr corre estas reglas sobre un árbol limpio del head, como el gate
