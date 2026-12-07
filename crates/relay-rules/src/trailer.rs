@@ -69,7 +69,7 @@ pub fn id_al_inicio(titulo: &str, ticket: &str) -> bool {
         resto
             .chars()
             .next()
-            .is_some_and(|c| c == ':' || c.is_whitespace())
+            .is_none_or(|c| c == ':' || c.is_whitespace())
     })
 }
 
@@ -229,6 +229,21 @@ pub fn motivo_cierre(numero: Option<u64>) -> String {
 #[allow(clippy::expect_used)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn un_titulo_que_es_solo_el_id_cierra() {
+        assert!(id_al_inicio("RUST-56-SKILL-AL-DIA", "RUST-56-SKILL-AL-DIA"));
+        assert!(!id_al_inicio(
+            "RUST-56-SKILL-AL-DIAX",
+            "RUST-56-SKILL-AL-DIA"
+        ));
+        let c = Candidata {
+            titulo: "RUST-82-METRICAS".into(),
+            sha: Some("a".repeat(40)),
+            en_main: true,
+        };
+        assert_eq!(ganadora(&[c], "RUST-82-METRICAS", 0), Some(0));
+    }
 
     #[test]
     fn cierra_cuenta_en_cualquier_parrafo_y_nunca_en_el_titulo() {
