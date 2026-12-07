@@ -389,6 +389,10 @@ def estado_derivado(ticket: str, gr: str, root: str | None = None, indice=None,
         puesto = en_main(vigente)
         if deriva_returned(vigente, puesto):
             return "returned"
+        if not puesto and (cierra_trailer.cerrado(ticket, gr, lector if lector is not None
+                                                  else _ASCENDIENTES.get())
+                           or cierre_pr.cerrado(ticket, gr, _ASCENDIENTES.get(), lector=lector)):
+            return "closed"  # a squash merge never puts the delivered sha in main
         if not puesto and "pr" not in vigente:
             return "in progress"
         if not puesto and "pr" in vigente:
