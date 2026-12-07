@@ -9,7 +9,7 @@ from integracion import salta_en_rapido
 from pathlib import Path
 from unittest.mock import patch
 
-from dw_fixture import DevWorktreeFixture  # noqa: E402
+from dw_fixture import DevWorktreeFixture, integrar_pedido  # noqa: E402
 import worktree_fixture  # noqa: E402
 import _junit_falso  # noqa: E402
 from worktree import close as dw_cierre; from worktree import delivery as dw_entrega; from gate import runner as dw_gate; from worktree import lines as dw_lineas; from worktree import state as dw_nucleo; from worktree import register as dw_registro  # noqa: E402
@@ -61,10 +61,10 @@ class GateCacheTest(DevWorktreeFixture, unittest.TestCase):
 
     def test_registrar_pr_por_linea_corre_el_gate_una_vez(self):
         _, e1, _ = self.prefijo_linea("repost", "T-1--PM-test--001", "T-1--PM-test--001", integrar=False)
-        dw_lineas.integrate(str(self.root), e1["id"], str(self.database))
+        integrar_pedido(self.root, e1["id"], self.database, self.project)
         e2 = self.launch("T-2--PM-test--002", linea="repost")
         dw_entrega.deliver(str(self.root), e2["id"], self.commit(e2, "otro"), e2["directory"])
-        dw_lineas.integrate(str(self.root), e2["id"], str(self.database))
+        integrar_pedido(self.root, e2["id"], self.database, self.project)
         head = self.git_fixture("rev-parse", "pm/repost")
         self.register_pr(e1, head, branch="pm/repost", linea=True)
         self.register_pr(e2, head, branch="pm/repost", linea=True)

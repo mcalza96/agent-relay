@@ -24,7 +24,7 @@ from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 # Candado global: mira toda la suite o todo el árbol; el gate incremental lo corre siempre.
 CANDADO_GLOBAL = True
 
-MODULOS = ("aprobaciones", "cierre", "entrega", "gate", "integrable", "lineas", "nucleo", "preview", "registro")
+MODULOS = ("aprobaciones", "cierre", "entrega", "gate", "lineas", "nucleo", "preview", "registro")
 # Puente para lectores en tiempo de ejecución (ver dev_worktree.py): únicos
 # patch.object(dw, ...) permitidos sobre el alias de dev_worktree.
 PUENTE = {"prepare", "metadata", "lane", "SOLO_LECTURA", "close_sin_merge_command", "line"}

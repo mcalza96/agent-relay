@@ -4,6 +4,7 @@
 pub mod alarmas;
 pub mod close;
 pub mod deploy;
+pub mod integrar_reglas;
 pub mod lineas;
 pub mod lineas_abrir;
 pub mod lineas_cierre;

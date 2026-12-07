@@ -53,20 +53,5 @@ class MotorReciboAisladoTest(unittest.TestCase):
             data["status"] = status
         (Path(self.root) / ".lineas" / (nombre + ".json")).write_text(json.dumps(data))
 
-    def test_5_integrar_sin_destino_mensaje_claro(self):
-        self.entries[A] = self.entry(A, linea="MUERTA")
-        self.linea("MUERTA", self.muerto, status="closed")
-        datos = dict(self.entries[A], status="delivered", commit=SHA)
-        inbox.write_request(str(nucleo.receipt(self.root, A)), datos)
-        patch.object(lineas, "git",
-                     side_effect=ValueError("git rev-parse HEAD: fatal: cannot change to "
-                                            f"'{self.muerto}'")).start()
-        patch.object(lineas, "_commit", return_value=SHA).start()
-        with self.assertRaises(ValueError) as salida:
-            lineas.integrate(self.root, A, "")
-        self.assertIn("ya no tiene worktree", str(salida.exception))
-        self.assertNotIn("fatal: cannot change to", str(salida.exception))
-
-
 if __name__ == "__main__":
     unittest.main()

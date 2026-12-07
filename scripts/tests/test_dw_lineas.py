@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from dw_fixture import (DevWorktreeFixture, abrir_linea, DevWorktreeHelpers, HarnessEstadoFixture, Path, _BASE, _FIXTURE_TEMPS, _HUERFANOS_SIMULADOS, _PLANTILLA, _PLANTILLAS, _congelar_prefijo, _construir_base, _fixture_base, _junit_falso, _parchear, _restaurar_copia, dw, dw_cierre, dw_entrega, dw_gate, dw_lineas, dw_nucleo, dw_registro, gate_cola, harness, inbox, install, integracion, json, os, patch, pr_watch, repo_base, salta_en_rapido, shutil, subprocess, sys, tempfile, unittest, wake_nucleo, worktree_fixture)  # noqa: F401 -- dobles y fixtures en una sola copia
+from dw_fixture import (DevWorktreeFixture, abrir_linea, integrar_pedido, DevWorktreeHelpers, HarnessEstadoFixture, Path, _BASE, _FIXTURE_TEMPS, _HUERFANOS_SIMULADOS, _PLANTILLA, _PLANTILLAS, _congelar_prefijo, _construir_base, _fixture_base, _junit_falso, _parchear, _restaurar_copia, dw, dw_cierre, dw_entrega, dw_gate, dw_lineas, dw_nucleo, dw_registro, gate_cola, harness, inbox, install, integracion, json, os, patch, pr_watch, repo_base, salta_en_rapido, shutil, subprocess, sys, tempfile, unittest, wake_nucleo, worktree_fixture)  # noqa: F401 -- dobles y fixtures en una sola copia
 from worktree import lines as dw_lineas  # noqa: F401 -- ancla de la selección incremental
 
 @salta_en_rapido
@@ -11,7 +11,7 @@ class DevWorktreeLineasTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
     def test_linea_completa_un_pr_y_cierre_por_ascendencia(self):
         ln, e1, t1 = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001', integrar=False)
         self.assertEqual(self.git('rev-parse', 'pm/repost'), self.git('rev-parse', 'main'))
-        self.assertEqual(dw_lineas.integrate(str(self.root), e1['id'], str(self.database))['linea_integrada'],
+        self.assertEqual(integrar_pedido(self.root, e1['id'], self.database, self.project)['linea_integrada'],
                          self.git('rev-parse', 'pm/repost'))
         # El siguiente dev parte de la línea, con el trabajo del anterior ya integrado.
         e2 = self.launch('T-2--PM-test--002', linea='repost')
@@ -21,7 +21,7 @@ class DevWorktreeLineasTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         self.git('commit', '-qm', 'segundo', repo=e2['directory'])
         t2 = self.git('rev-parse', 'HEAD', repo=e2['directory'])
         dw_entrega.deliver(str(self.root), e2['id'], t2, e2['directory'])
-        dw_lineas.integrate(str(self.root), e2['id'], str(self.database))
+        integrar_pedido(self.root, e2['id'], self.database, self.project)
         # Otro PM avanza main; la línea lo trae con merge sin reescribir los SHA entregados.
         (self.project/'ajeno.txt').write_text('ajeno\n')
         self.git('add', 'ajeno.txt'); self.git('commit', '-qm', 'ajeno'); self.git('push', '-q', 'origin', 'main')
@@ -58,7 +58,7 @@ class DevWorktreeLineasTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
     def test_integrar_exige_pedido_de_linea(self):
         e, _ = self.prefijo_entregado()
         with self.assertRaisesRegex(ValueError, 'no se lanzó en una línea'):
-            dw_lineas.integrate(str(self.root), e['id'], str(self.database))
+            integrar_pedido(self.root, e['id'], self.database, self.project)
 
     def test_registrar_pr_por_pedido_con_linea_rechaza_y_deriva_a_linea(self):
         """Candado línea obligatoria: el PR de un pedido con línea se registra por línea, no por pedido."""
@@ -174,7 +174,7 @@ class LineaRevertTest(unittest.TestCase):
     def test_cerrar_sin_merge_revierte_integra_y_deja_dif_limpio(self):
         ln, e, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001', integrar=False)
         self.status('solo lectura')
-        dw_lineas.integrate(str(self.root), e['id'], str(self.database))
+        integrar_pedido(self.root, e['id'], self.database, self.project)
         antes = self.git('rev-parse', 'pm/repost')
         self.assertNotEqual(self.git('diff', 'main', 'pm/repost'), '')
         data = dw_cierre.close_sin_merge(str(self.root), e['id'], self.reporte(), str(self.database))
@@ -189,7 +189,7 @@ class LineaRevertTest(unittest.TestCase):
     def test_sin_linea_cerrar_y_descartar_no_tocan_la_linea(self):
         ln, e1, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001', integrar=False)
         self.status('solo lectura')
-        dw_lineas.integrate(str(self.root), e1['id'], str(self.database))
+        integrar_pedido(self.root, e1['id'], self.database, self.project)
         head = self.git('rev-parse', 'pm/repost')
         e2 = self.launch('T-2--PM-test--002')
         dw_cierre.close_sin_merge(str(self.root), e2['id'], self.reporte(), str(self.database))
@@ -205,9 +205,9 @@ class LineaRevertTest(unittest.TestCase):
     def test_revert_en_conflicto_aborta_linea_intacta_y_avisa(self):
         ln, e1, _ = self.prefijo_linea('repost', 'uno', 'T-1--PM-test--001', integrar=False)
         self.status('solo lectura')
-        dw_lineas.integrate(str(self.root), e1['id'], str(self.database))
+        integrar_pedido(self.root, e1['id'], self.database, self.project)
         e2, _ = self.entregar_en_linea('T-2--PM-test--002', text='dos')
-        dw_lineas.integrate(str(self.root), e2['id'], str(self.database))
+        integrar_pedido(self.root, e2['id'], self.database, self.project)
         head = self.git('rev-parse', 'pm/repost')
         with self.assertRaisesRegex(ValueError, 'conflicto.*línea intacta'):
             dw_cierre.close_sin_merge(str(self.root), e1['id'], self.reporte(), str(self.database))
@@ -221,12 +221,12 @@ class LineaRevertTest(unittest.TestCase):
     def test_retomar_tras_pausa_reintegra_por_integrar(self):
         _, e, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001', integrar=False)
         self.status('solo lectura')
-        dw_lineas.integrate(str(self.root), e['id'], str(self.database))
+        integrar_pedido(self.root, e['id'], self.database, self.project)
         self.assertNotEqual(self.git('diff', 'main', 'pm/repost'), '')
         entry = dw_nucleo._entry(str(self.root), e['id'])
         dw_lineas.revertir_integra(str(self.root), entry, 'en pausa')
         self.assertEqual(self.git('diff', 'main', 'pm/repost'), '')
-        data = dw_lineas.integrate(str(self.root), e['id'], str(self.database))
+        data = integrar_pedido(self.root, e['id'], self.database, self.project)
         self.assertIn('Reintegra', self.git('log', '--format=%s', '-n', '1', 'pm/repost'))
         self.assertNotEqual(self.git('diff', 'main', 'pm/repost'), '')
         self.assertEqual(data['linea_integrada'], self.git('rev-parse', 'pm/repost'))

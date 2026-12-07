@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 import json
-from worktree import integrable as integrable; from worktree import state as nucleo
+from worktree import state as nucleo
 from core.records import line_requests  # CORTE-CAPAS-BOARD: capa 0
-from worktree.state import _commit, _entry, _idle, _line_path, git, line, receipt
+from worktree.state import _entry, _line_path, git, line, receipt
 from messaging.store import escribir_estado, proyectar_recibo
 
 # `line_requests` se reexporta desde core.records (CORTE-CAPAS-BOARD).
@@ -24,12 +24,6 @@ def _linea_rust(op: str, **datos) -> dict:
 def _borrar_rama_remota(project: str, rama: str) -> str | None:
     """Borra origin/<rama> solo si su tip está en origin/main. RUST-66 3: relay-request::lineas_remotas."""
     return _linea_rust("line.borrar_rama_remota", project=project, rama=rama)["motivo"]
-
-
-def _pr_de_linea(root: str, name: str) -> int | None:
-    """PR que congela la línea: la menor de sus pedidos no finales (T-CONGELA). RUST-66 3a/2: relay-request::lineas."""
-    from core import rust_puente
-    return rust_puente.llamar("request line", {"op": "line.pr_congela", "root": str(root), "nombre": name})["pr"]
 
 
 def _registro_activo(root: str, nombre: str) -> bool:
@@ -60,109 +54,9 @@ def _pr_sigue_abierta(project: str, pr: int) -> bool | None:
     return True
 
 
-def _estado_fila(entry: dict) -> str:
-    """La fila del ticket en STATUS: una sola lectura, la de `_corrige_devuelto`."""
-    import core.config as gestion
-    import board.status as status
-    ticket = entry.get("ticket") or status.ticket_de_pedido(entry.get("id") or "")
-    if not entry.get("gestion") or not ticket:
-        return ""
-    try:
-        filas = status._filas(gestion.raiz_gestion(entry["gestion"]), ticket)
-    except (OSError, ValueError):
-        return ""
-    if len(filas) != 1:
-        return ""
-    celda = filas[0][2][3].strip()
-    return status.estado_de(celda) or (w if (w := celda.split()[0]) in nucleo.SIN_ENTREGA else "")
-
-
-def _corrige_devuelto(entry: dict) -> bool:
-    """True si el pedido corrige un ticket devuelto (fila `returned`)."""
-    return _estado_fila(entry) == "returned"
-
-
-
 def _on_line(ln: dict) -> str:
     """Valida rama + directorio del worktree de la línea y devuelve su HEAD. RUST-66 3: lineas_sync."""
     return _linea_rust("line.en_linea", ln=ln)["head"]
-
-
-def destino(root: str, nombre: str) -> dict | None:
-    """La línea tiene worktree vivo (RUST-66 3a/2: relay-request::lineas::destino)."""
-    from core import rust_puente
-    return rust_puente.llamar("request line", {"op": "line.destino", "root": str(root),
-                                               "nombre": nombre})["linea"]
-
-
-def integrate(root: str, request_id: str, db_path: str) -> dict:
-    """El PM integra una entrega verificada a su línea con merge --no-ff, en el worktree de la línea."""
-    import messaging.mailbox as inbox
-    with inbox.launch_lock(root):
-        entry = _entry(root, request_id)
-        path = receipt(root, request_id)
-        if not path.exists():
-            raise ValueError("falta una entrega con commit")
-        data = json.loads(path.read_text())
-        if any(data.get(key) != entry.get(key) for key in ("id", "project", "branch", "base", "gestion", "directory", "session")):
-            raise ValueError("la entrega no corresponde al lanzamiento")
-        if data.get("status") != "delivered":
-            raise ValueError("solo una entrega pendiente se integra a la línea")
-        integrable.exigir(root, entry, data)
-        if not entry.get("linea"):
-            raise ValueError("el pedido no se lanzó en una línea; sigue el flujo de un PR por pedido")
-        ln = destino(root, entry["linea"])
-        if ln is None:
-            raise ValueError(f"la línea {entry['linea']} ya no tiene worktree: no se integra")
-        _idle(root, entry)
-        congelado = _pr_de_linea(root, entry["linea"])
-        if congelado is not None and not _corrige_devuelto(entry):
-            raise ValueError(
-                f"la línea {ln['linea']} está congelada por el PR #{congelado} registrado: "
-                f"no se integra hasta el merge o la cancelación del PR (ver `dev_worktree.py "
-                f"cerrar {root} --linea {ln['linea']} --integrado <SHA>` tras el merge)")
-    # TRANSICION-UNICA: el merge (largo) corre fuera del candado; el único
-    # escritor relee y valida al final. INTEGRAR-SIN-AUTOBLOQUEO: push y
-    # registro también corren fuera del launch_lock.
-    tip = _commit(entry["project"], data["commit"])
-    hecho = _integrar_en_linea(root, entry, request_id, tip)
-    if hecho.get("conflicto") is not None:
-        archivos = hecho["conflicto"]
-        _bloqueo_revert(root, entry, ln, archivos, f"reintegra de {request_id}")
-        raise ValueError(f"conflicto al reintegrar {request_id} en {ln['branch']} "
-                         f"({', '.join(archivos) if archivos else 'sin archivos listados'}): "
-                         "revert abortado, línea intacta, PM avisado con [bloqueo]")
-    head = hecho["head"]
-    campos = {k: v for k, v in data.items() if k not in ("id", "status", "linea_integrada")}
-    proyectar_recibo(root, request_id, _esperado=data, linea_integrada=head, **campos)
-    data = dict(data, linea_integrada=head)
-    pr = _pr_abierta_de_linea(root, entry["linea"])
-
-    # INTEGRAR-SIN-AUTOBLOQUEO: push y registro corren FUERA del launch_lock.
-    # register_pr toma el mismo candado; hacerlo dentro bloqueaba al propio
-    # proceso (flock no es reentrante) y corría el gate con el candado tomado.
-    # INTEGRAR-REGISTRA: si la línea tiene PR abierta, regístrala sobre la
-    # cabeza nueva con el MISMO código que `registrar-pr --linea ... --sha`.
-    # El head de la PR es esta cabeza, no el commit de `entregar`.
-    # LINEA-PR-CERRADA: una PR de un ciclo anterior (cerrada o mergeada) no
-    # es la PR de la línea: se ignora y se integra igual que una línea nueva
-    # (el PM abre la PR con registrar-pr --linea). La verificación corre
-    # fuera del candado (red: gh, como el push).
-    if pr is not None and _pr_sigue_abierta(entry["project"], pr) is False:
-        pr = None
-    if pr is not None:
-        from worktree import register as _registro  # tardío: rompe el ciclo lineas<->registro
-        git(entry["project"], "push", "origin", ln["branch"])
-        _registro.register_pr(root, request_id, pr, head, via_linea=True)
-        data = json.loads(path.read_text())
-    return data
-
-
-def _integrar_en_linea(root: str, entry: dict, request_id: str, tip: str) -> dict:
-    """Merge --no-ff del tip en la línea, o reintegra tras un revert
-    (RUST-66 3d: relay-request::lineas_integra::integrar)."""
-    return _linea_rust("line.integrar", root=str(root), nombre=entry["linea"], id=request_id,
-                       ticket=entry.get("ticket") or "", tip=tip)
 
 
 def _bloqueo_revert(root: str, entry: dict, ln: dict, archivos: list[str], operacion: str) -> None:

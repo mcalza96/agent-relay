@@ -1,19 +1,13 @@
-"""Candados T-CONGELA: línea congelada con PR registrado + aviso con todos los pedidos.
+"""Candados T-CONGELA: el aviso «PR listo» de `registrar-pr` lista TODOS los pedidos de la línea.
 
-- `integrar` rechaza si la línea tiene PR registrado (mensaje dice qué PR la
-  congela), sin mutar el recibo; sin PR registrado integra igual que antes.
-- El aviso «PR listo» de `registrar-pr` lista TODOS los pedidos de la línea
-  (E4: anuncio parcial con la línea de 4 tickets).
+E4: anuncio parcial con la línea de 4 tickets. El rechazo de `integrar` con la
+línea congelada vive en Rust desde RUST-90-ESTADO
+(relay-request::integrar_reglas::congelada y corrige_devuelto).
 
 Todo con dobles salvo el worktree de la línea, que sale de `worktree_fixture`
-(repo plantilla creado una vez y clonado; por eso la clase es `@integracion`):
-`dw_lineas._entry`, `dw_nucleo.line`, `dw_lineas.git` y `dw_nucleo.git`,
-`dw_lineas._integrar_en_linea`, `dw_lineas._idle`, `dw_lineas._on_line`,
-`inbox.launch_lock`, `inbox.send` y `pr_watch._already_delivered` son falsos;
-reales son `integrate` (camino de rechazo y de integra ya aplicada),
-`_pr_de_linea`, `_line_requests` y `_avisar_pr_al_po` (lectura y texto).
+(por eso la clase es `@integracion`): `inbox.send` y
+`pr_watch._already_delivered` son falsos; real es `_avisar_pr_al_po`.
 """
-import contextlib
 import json
 import os
 import sys
@@ -66,54 +60,6 @@ class CongelaTest(unittest.TestCase):
         data.update(extra)
         inbox.write_request(str(dw_nucleo.receipt(self.root, pid)), data)
         return data
-
-    @contextlib.contextmanager
-    def _sin_candado(self):
-        with patch.object(inbox, "launch_lock") as mock:
-            mock.return_value = contextlib.nullcontext()
-            yield
-
-    def test_integrar_con_pr_registrado_se_bloquea_y_no_muta(self):
-        a = self._entry("T-1--PM-test--001")
-        self._recibo(a["id"])
-        self._recibo("T-2--PM-test--002", pr=7, pr_head="h" * 40)
-        antes = Path(dw_nucleo.receipt(self.root, a["id"])).read_bytes()
-        with self._sin_candado(), \
-                patch.object(dw_lineas, "_entry", return_value=a), \
-                patch.object(dw_lineas, "_idle", return_value=None):
-            with self.assertRaisesRegex(ValueError, r"congelada.*#7"):
-                dw_lineas.integrate(self.root, a["id"], "db")
-        self.assertEqual(Path(dw_nucleo.receipt(self.root, a["id"])).read_bytes(), antes)
-
-    def _tablero(self, estado):
-        os.makedirs(os.path.join(self.gestion, "epic-x"), exist_ok=True)
-        Path(self.gestion, "epic-x", "STATUS.md").write_text(
-            "| Ticket | Linea | PR | State | Notas |\n|---|---|---|---|---|\n"
-            f"| T-1 x | n | — | {estado} 2026-11-21 | — |\n")
-
-    def test_correccion_de_ticket_devuelto_no_la_frena_el_congelamiento(self):
-        # 2026-11-21: la R3 de TABLERO no entraba porque la PR 175, que la
-        # devolvió, congelaba la línea.
-        self._tablero("returned")
-        self.assertTrue(dw_lineas._corrige_devuelto(self._entry("T-1--PM-test--2")))
-        self._tablero("reported")
-        self.assertFalse(dw_lineas._corrige_devuelto(self._entry("T-1--PM-test--2")))
-
-    def test_sin_fila_en_tablero_el_congelamiento_sigue(self):
-        self.assertFalse(dw_lineas._corrige_devuelto(self._entry("T-1--PM-test--2")))
-
-    def test_integrar_sin_pr_registrado_sigue_integrando(self):
-        a = self._entry("T-1--PM-test--001")
-        self._recibo(a["id"])
-        self._recibo("T-2--PM-test--002")
-        with self._sin_candado(), \
-                patch.object(dw_lineas, "_entry", return_value=a), \
-                patch.object(dw_lineas, "_idle", return_value=None), \
-                patch.object(dw_lineas, "git", return_value="f" * 40), \
-                patch.object(dw_nucleo, "git", return_value="f" * 40), \
-                patch.object(dw_lineas, "_integrar_en_linea", return_value={"head": "f" * 40}):
-            data = dw_lineas.integrate(self.root, a["id"], "db")
-        self.assertEqual(data["linea_integrada"], "f" * 40)
 
     def test_aviso_de_linea_lista_cada_pedido(self):
         e1 = self._entry("T-1--PM-test--001")

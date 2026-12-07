@@ -37,7 +37,7 @@ class SupersedeAlEntregarTest(fixtures.DevWorktreeFixture, unittest.TestCase):
     def _linea_con_entrega(self):
         """R8: entrega integrada en una línea con PR (el caso de la PR 328)."""
         _, first, _sha = self.prefijo_linea("frontera", integrar=False)
-        dw_lineas.integrate(str(self.root), first["id"], str(self.database))
+        fixtures.integrar_pedido(self.root, first["id"], self.database, self.project)
         self.register_pr(first, self.git("rev-parse", "pm/frontera"),
                          branch="pm/frontera", linea=True)
         return first

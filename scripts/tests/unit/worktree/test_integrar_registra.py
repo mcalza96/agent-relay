@@ -1,17 +1,12 @@
-"""Candado INTEGRAR-REGISTRA: integrar con PR abierta registra sobre la cabeza nueva
-y el registro no corre suite.
+"""Candado INTEGRAR-REGISTRA: la PR de la línea y el registro sin suite.
 
-- `integrate` detecta la PR de la línea en cualquier recibo (incluso
-  cerrado/descartado) y llama al MISMO `registro.register_pr` que
-  `registrar-pr --linea`; sin PR el recibo queda como hoy.
+- `_pr_abierta_de_linea` encuentra la PR en cualquier recibo (incluso
+  cerrado/descartado) y prefiere el más reciente. Qué PR re-registra `integrar`
+  vive en Rust desde RUST-90-ESTADO (relay-request::integrar_reglas::pr_a_registrar).
 - `registro.register_pr` no corre suite ni encola (REGISTRO-SIN-SUITE).
 
 Todo con dobles salvo el worktree de la línea, que sale de `worktree_fixture`
-(repo plantilla creado una vez y clonado; por eso la fixture es `@integracion`):
-`git`, `_ancestor`, `_entry`, `_idle`, `line`, `_commit`, `_pr_abierta_de_linea`,
-`_pr_sigue_abierta`, `register_pr`, `pr_watch`, `despliegue`, `inbox.launch_lock`
-y las demás funciones de registro son falsas; reales son `integrate`,
-`_pr_abierta_de_linea` (lectura de gates.jsonl y scrum-gate-verde en archivos).
+(repo plantilla creado una vez y clonado; por eso la fixture es `@integracion`).
 """
 import contextlib
 import json
@@ -22,7 +17,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from gate import runner as dw_gate; from worktree import lines as dw_lineas; from worktree import state as dw_nucleo; from worktree import register as dw_registro  # noqa: E402
+from worktree import lines as dw_lineas; from worktree import state as dw_nucleo; from worktree import register as dw_registro  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 from integracion import integracion  # noqa: E402
@@ -82,52 +77,6 @@ class Fixture(unittest.TestCase):
         return data
 
 class IntegrarRegistraTest(Fixture):
-    def _git_integrate(self, project, *args):
-        if args[:1] == ("rev-parse",) and args[-1] == "HEAD":
-            return HEAD
-        if args[:1] == ("log",) or args[:1] == ("push",):
-            return ""
-        raise AssertionError(f"git inesperado: {args}")
-
-    def _integrate(self, pr):
-        self._recibo()
-        vistos = []
-
-        def falso_registro(root, pedido, numero, sha, *, via_linea=False):
-            vistos.append((pedido, numero, sha, via_linea))
-            ruta = dw_nucleo.receipt(root, pedido)
-            data = json.loads(ruta.read_text())
-            data.update(pr=numero, pr_head=sha)
-            inbox.write_request(str(ruta), data)
-            return data
-
-        with patch.object(inbox, "launch_lock", return_value=contextlib.nullcontext()), \
-             patch.object(dw_lineas, "_entry", return_value=self.entry), \
-             patch.object(dw_lineas, "_idle", return_value=None), \
-             patch.object(dw_lineas, "line", return_value=self.linea), \
-             patch.object(dw_lineas, "_commit", return_value=COMMIT), \
-             patch.object(dw_lineas, "_integrar_en_linea", return_value={"head": HEAD}), \
-             patch.object(dw_lineas, "git", side_effect=self._git_integrate), \
-             patch.object(dw_lineas, "_pr_abierta_de_linea", return_value=pr), \
-             patch.object(dw_lineas, "_pr_sigue_abierta", return_value=True), \
-             patch.object(dw_registro, "register_pr", side_effect=falso_registro):
-            data = dw_lineas.integrate(self.root, self.entry["id"], "db")
-        return data, vistos
-
-    def test_integrar_con_pr_abierta_registra_la_cabeza_nueva(self):
-        data, vistos = self._integrate(211)
-        self.assertEqual(vistos, [(self.entry["id"], 211, HEAD, True)])
-        self.assertEqual(data["pr"], 211)
-        self.assertEqual((data["pr_head"], data["linea_integrada"]), (HEAD, HEAD))
-
-    def test_integrar_sin_pr_abierta_deja_el_recibo_como_hoy(self):
-        with patch.object(dw_registro, "register_pr",
-                          side_effect=AssertionError("sin PR no se registra")):
-            data, vistos = self._integrate(None)
-        self.assertEqual(vistos, [])
-        self.assertNotIn("pr", data)
-        self.assertEqual(data["linea_integrada"], HEAD)
-
     def test_pr_de_linea_se_encuentra_en_recibo_cerrado(self):
         otro = dict(self.entry, id="T-0--PM-test--000")
         data = {k: otro[k] for k in

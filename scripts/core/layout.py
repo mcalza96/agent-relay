@@ -83,7 +83,6 @@ MODULES: dict[str, tuple[str, str]] = {
     "dw.frontera_pr": ("worktree", "pr_boundary"),
     "dw.merge_previo": ("worktree", "merge_precheck"),
     "dw.abrir_pr": ("worktree", "open_pr"),
-    "dw.integrable": ("worktree", "integrable"),
     "dw.revision": ("worktree", "review"),
     "pr_watch": ("worktree", "pr_watch"),
     # gate (2)

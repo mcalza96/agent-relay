@@ -8,3 +8,7 @@ license.workspace = true
 relay-notify = { path = "../relay-notify" }
 relay-config = { path = "../relay-config" }
 relay-core = { path = "../relay-core" }
+rusqlite.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

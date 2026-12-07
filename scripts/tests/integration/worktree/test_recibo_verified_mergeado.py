@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack
 from pathlib import Path
 from unittest import mock
 
@@ -23,7 +23,6 @@ from worktree_fixture import init_desde_plantilla, lento, _origin_de  # noqa: E4
 
 LINEA = "cotizaciones-app"
 PID = "COT-SUB-F0--PM-cotizaciones-app--20261113094607-26115"
-PID2 = "COT-SUB-F1--PM-cotizaciones-app--20261113094608-26116"
 
 
 @integracion
@@ -113,18 +112,6 @@ class ReciboVerifiedMergeadoTest(unittest.TestCase):
         (self.root / ".lineas" / f"{LINEA}.json").write_text(json.dumps(reg, ensure_ascii=False))
         return reg
 
-    def _recibo_delivered(self, pid):
-        entry = {"id": pid, "project": str(self.proj), "ticket": pid.split("--")[0],
-                 "pm": "PM-cotizaciones-app", "session": f"ses-{pid}",
-                 "branch": f"dev/{pid}", "base": self.base_sha,
-                 "gestion": str(self.gestion), "directory": str(self.base / f"wt-{pid}"),
-                 "linea": LINEA}
-        data = {k: entry[k] for k in
-                ("id", "project", "branch", "base", "gestion", "directory", "session")}
-        data.update(linea=LINEA, commit="c" * 40, status="delivered")
-        (self.root / ".lanzar" / f"{pid}.delivery").write_text(json.dumps(data, ensure_ascii=False))
-        return entry, data
-
     def _sin_worktree(self, entry, directory):
         self.assertEqual(self.git(self.proj, "rev-parse", "--verify",
                                   f"refs/heads/{entry['branch']}", check=False), "")
@@ -163,19 +150,10 @@ class ReciboVerifiedMergeadoTest(unittest.TestCase):
         self._linea()
         self._parches(entry)
         dw_cierre.close(str(self.root), PID, merge, "db-falsa")
-        self.assertIsNone(dw_lineas._pr_de_linea(str(self.root), LINEA))
-
-        entry2, data2 = self._recibo_delivered(PID2)
-        with mock.patch.object(inbox, "launch_lock", return_value=nullcontext()), \
-                mock.patch.object(dw_lineas, "_entry", return_value=entry2), \
-                mock.patch.object(dw_lineas, "_idle", return_value=None), \
-                mock.patch.object(dw_lineas, "git", return_value="f" * 40), \
-                mock.patch.object(dw_nucleo, "git", return_value="f" * 40), \
-                mock.patch.object(dw_lineas, "_integrar_en_linea", return_value={"head": "f" * 40}), \
-                mock.patch.object(dw_lineas, "_pr_abierta_de_linea", return_value=None):
-            integrada = dw_lineas.integrate(str(self.root), PID2, "db-falsa")
-        self.assertEqual(integrada["linea_integrada"], "f" * 40)
-        self.assertNotIn("congelada por el PR", json.dumps(data2))
+        from core import rust_puente
+        congela = rust_puente.llamar("request line", {"op": "line.pr_congela", "root": str(self.root),
+                                                      "nombre": LINEA})["pr"]
+        self.assertIsNone(congela)
 
     @lento("git real: rama con un commit fuera de origin/main; cierre fail-closed")
     def test_3_fail_closed_si_la_rama_no_esta_en_main(self):

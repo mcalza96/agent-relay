@@ -771,6 +771,8 @@ dependencies = [
  "relay-config",
  "relay-core",
  "relay-notify",
+ "rusqlite",
+ "tempfile",
 ]
 
 [[package]]
