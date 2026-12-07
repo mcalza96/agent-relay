@@ -28,30 +28,19 @@ def main(argv: list[str] | None = None) -> int:
     from core import main as refmain
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="action", required=True)
-    # RUST-66 A2: `retener`/`soltar` and RUST-90-ESTADO: `integrar` are served by `relay dev_worktree` (Rust).
-    for action in ("entregar", "reubicar", "cerrar", "descartar", "registrar-pr", "registrar-preview"):
+    # RUST-66 A2: `retener`/`soltar`, RUST-90-ESTADO: `integrar` and RUST-66 B: `registrar-pr` are served by `relay dev_worktree` (Rust).
+    for action in ("entregar", "reubicar", "cerrar", "descartar", "registrar-preview"):
         parser = sub.add_parser(action)
         parser.add_argument("root", help="directorio inbox, no su carpeta padre")
         parser.add_argument("--completo", action="store_true",
                             help="imprime el objeto entero, como antes del resumen corto")
-        if action in ("cerrar", "registrar-pr", "registrar-preview"):
+        if action in ("cerrar", "registrar-preview"):
             who = parser.add_mutually_exclusive_group(required=True)
             who.add_argument("--pedido")
             who.add_argument("--linea", help="todos los pedidos integrados a la línea")
         else:
             parser.add_argument("--pedido", required=True)
-        if action == "registrar-pr":
-            parser.add_argument("--pr", type=int, required=True)
-            parser.add_argument("--sha", required=True, help="head revisado por el PM")
-            parser.add_argument("--sin-rojo", metavar="MOTIVO", default=None,
-                                help="excepción de refactor sin cambio de comportamiento: queda en el "
-                                "recibo y en gates.jsonl; mergear exige el OK del dueño")
-            parser.add_argument("--candados-ok", metavar="MOTIVO", default=None,
-                                help='OK del dueño ("OK del dueño M-NNN: <motivo>") para deuda que '
-                                "crece; el motivo queda en el recibo")
-            parser.add_argument("--regate", metavar="MOTIVO", default=None,
-                                help="fuerza correr la suite aunque haya rojo cacheado; el motivo queda en la fila")
-        elif action == "reubicar":
+        if action == "reubicar":
             mode = parser.add_mutually_exclusive_group()
             mode.add_argument("--continuar", action="store_true", help="tras resolver conflictos y git add")
             mode.add_argument("--abortar", action="store_true", help="vuelve a la entrega original")
@@ -131,9 +120,9 @@ def main(argv: list[str] | None = None) -> int:
     # comportamiento histórico (proyectos sin migrar).
     buzon = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
     pares = []
-    if args.action in ("registrar-pr", "mergear"):
+    if args.action == "mergear":
         pares.append(("sin-rojo", getattr(args, "sin_rojo", None)))
-    if args.action in ("registrar-pr", "aprobar", "mergear"):
+    if args.action in ("aprobar", "mergear"):
         pares.append(("candados-ok", getattr(args, "candados_ok", None)))
     for accion, motivo in pares:
         if (motivo or "").strip():
@@ -162,10 +151,6 @@ def main(argv: list[str] | None = None) -> int:
             if not args.motivo:
                 raise ValueError("linea descartar exige --motivo no vacío")
             result = _cierre.descartar_linea(args.root, args.linea, args.motivo, "")
-        elif args.action == "registrar-pr":
-            fn = lambda pedido: _registro.register_pr(args.root, pedido, args.pr, args.sha, via_linea=bool(args.linea),
-                                             sin_rojo=args.sin_rojo, candados_ok=args.candados_ok, regate=args.regate)
-            result = each(fn) if args.linea else fn(args.pedido)
         elif args.action == "registrar-preview":
             fn = lambda pedido: _registro.registrar_sin_preview(args.root, pedido, args.pr, args.rama_pr)
             result = each(fn) if args.linea else fn(args.pedido)

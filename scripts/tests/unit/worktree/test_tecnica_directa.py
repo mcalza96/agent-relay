@@ -19,9 +19,7 @@ from unittest.mock import patch
 
 from worktree import close as dw_cierre  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
-from worktree import register as dw_registro  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
-import worktree.pr_watch as pr_watch  # noqa: E402
 import worktree_fixture  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 from integracion import integracion  # noqa: E402 -- RUST-61: politica/ui deciden en el binario real
@@ -69,54 +67,8 @@ class TecnicaDirectaTest(unittest.TestCase):
         inbox.write_request(str(dw_nucleo.receipt(str(self.root), self._pid(pr))), datos)
         return datos
 
-    def _data(self, pr):
-        return {"pr_repo": "owner/app", "pr": pr, "pr_head": self.sha}
 
-    def _avisar(self, pr, entregado=False):
-        vistos = []
-        with patch.object(pr_watch, "_already_delivered", return_value=entregado), \
-                patch.object(inbox, "send",
-                             side_effect=lambda r, to, s, x: vistos.append((to, x)) or f"M-{len(vistos)}"):
-            mid = dw_registro._avisar_pr_al_po(str(self.root), self._entry(pr), self._data(pr))
-        return mid, vistos
 
-    @staticmethod
-    def _etiqueta(texto):
-        m = inbox.ETIQUETA_RE.match(texto)
-        assert m is not None, f"sin etiqueta: {texto[:60]}"
-        assert m.group(1) in inbox.ETIQUETAS, f"etiqueta no permitida por send: {m.group(1)}"
-        return m.group(1)
-
-    def test_sin_ui_encargo_a_tecnica_y_po_solo_informativo(self):
-        self._recibo(PR_SIN_UI, preview=None)  # --sin-preview: clave presente en null
-        mid, vistos = self._avisar(PR_SIN_UI)
-        self.assertIsNotNone(mid)
-        encargos = [(to, x) for to, x in vistos if self._etiqueta(x) == "encargo"]
-        self.assertEqual([to for to, _ in encargos], ["claude"])
-        # RUST-32: consultable classes no longer record state rows; the
-        # notice (if any) arrives via the transition outbox, not here.
-        po = [x for to, x in vistos if to == "PO"]
-        self.assertEqual(po, [])
-        # Idempotente: ya entregado no reavisa a nadie.
-        mid2, vistos2 = self._avisar(PR_SIN_UI, entregado=True)
-        self.assertIsNone(mid2)
-        self.assertEqual(vistos2, [])
-
-    def test_con_ui_encargo_a_po_y_tecnica(self):
-        self._recibo(PR_UI, preview={"pid": 1, "port": 3000, "sha": self.sha})
-        mid, vistos = self._avisar(PR_UI)
-        self.assertIsNotNone(mid)
-        encargos = [(to, x) for to, x in vistos if self._etiqueta(x) == "encargo"]
-        self.assertEqual(sorted(to for to, _ in encargos), ["PO", "claude"])
-        self.assertFalse(any(to == "PO" and self._etiqueta(x) != "encargo" for to, x in vistos))
-
-    def test_sin_dato_ui_fail_closed_a_todas_las_firmas(self):
-        # Sin entrega registrada con ese PR: _ui_de_pr es None y el encargo va
-        # a todas las firmas de merge_autoriza.
-        mid, vistos = self._avisar(99)
-        self.assertIsNotNone(mid)
-        encargos = sorted(to for to, x in vistos if self._etiqueta(x) == "encargo")
-        self.assertEqual(encargos, ["PO", "claude"])
 
     def test_dos_mergear_concurrentes_se_serializan(self):
         prs = [21, 22]

@@ -60,17 +60,6 @@ class DevWorktreeLineasTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         with self.assertRaisesRegex(ValueError, 'no se lanzó en una línea'):
             integrar_pedido(self.root, e['id'], self.database, self.project)
 
-    def test_registrar_pr_por_pedido_con_linea_rechaza_y_deriva_a_linea(self):
-        """Candado línea obligatoria: el PR de un pedido con línea se registra por línea, no por pedido."""
-        _, e, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001')
-        head = self.git('rev-parse', 'pm/repost')
-        path = dw_nucleo.receipt(str(self.root), e['id']); before = path.read_bytes()
-        with self.assertRaisesRegex(ValueError, r'registrar-pr .* --linea repost --pr 1 --sha'):
-            dw_registro.register_pr(str(self.root), e['id'], 1, head)
-        self.assertEqual(before, path.read_bytes())
-        data = self.register_pr(e, head, branch='pm/repost', linea=True)
-        self.assertEqual(data['pr_head'], head)
-
     def test_squash_de_la_linea_no_cierra_en_falso(self):
         _, e, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001')
         self.git('merge', '-q', '--squash', 'pm/repost'); self.git('commit', '-qm', 'squash')

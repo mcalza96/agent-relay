@@ -7,7 +7,6 @@ reloj. La apertura por el motor (`asegurar`) vive en Rust (RUST-65):
 """
 from __future__ import annotations
 
-import contextlib
 import json
 import sys
 import tempfile
@@ -18,9 +17,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import messaging.mailbox as inbox  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
-from worktree import open_pr as abrir_pr; from worktree import state as nucleo; from worktree import register as registro  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 CANDADO_GLOBAL = True  # test_un_solo_lugar_cierra_por_reemplazo recorre scripts/
@@ -128,59 +125,8 @@ class Base(unittest.TestCase):
         raise AssertionError(f"gh inesperado en el doble: {args}")
 
     # --- ayuda ----------------------------------------------------------
-    def _recibo(self, pid, **campos):
-        e = self.entries[pid]
-        datos = {"id": pid, "project": e["project"], "branch": e["branch"],
-                 "base": e["base"], "gestion": e["gestion"],
-                 "directory": e["directory"], "session": e["session"],
-                 "status": "delivered", "commit": self.head, "ticket": e["ticket"]}
-        datos.update(campos)
-        inbox.write_request(str(nucleo.receipt(self.root, pid)), datos)
-        return datos
-
-    def _cierre(self, numero, pedido=B):
-        return ("pr", "close", str(numero), "--comment",
-                f"reemplazada por el pedido {pedido} (PR-UNICA-POR-CABEZA)")
-
-    def _parches_registro(self):
-        return (patch.object(registro, "_entry", side_effect=self._entry),
-                patch.object(registro, "git", side_effect=self._git),
-                patch.object(registro, "_pedidos_de_pr", return_value=[]),
-                patch.object(registro, "_pr_registration", side_effect=Alcanzado))
 
 
-class RegistroTest(Base):
-    """La PR abierta a mano también pasa por la regla, antes del gate."""
-
-    def test_register_pr_rechaza_pr_manual_con_otra_viva(self):
-        self._recibo(A, status="delivered", commit=HEAD_A)
-        self.pulls.append(self._pull(P625, self.entries[A]["branch"], HEAD_A))
-        self._recibo(B, pr=P631, commit=HEAD_B)
-        self.pulls.append(self._pull(P631, self.entries[B]["branch"], HEAD_B))
-        with contextlib.ExitStack() as pila:
-            for parche in self._parches_registro():
-                pila.enter_context(parche)
-            with self.assertRaises((ValueError, Alcanzado)) as contexto:
-                registro.register_pr(self.root, B, P631, HEAD_B)
-        self.assertIsInstance(contexto.exception, ValueError,
-                              "register_pr no rechazó la PR manual con otra viva: "
-                              "llegó a _pr_registration sin exigir_unica")
-        mensaje = str(contexto.exception)
-        self.assertIn(str(P625), mensaje)
-        self.assertIn(A, mensaje)
-        self.assertEqual(self.cerradas, [])
-
-    def test_register_pr_retira_la_del_superseded(self):
-        self._recibo(A, status="superseded", superseded_by=B, commit=HEAD_A)
-        self.pulls.append(self._pull(P625, self.entries[A]["branch"], HEAD_A))
-        self._recibo(B, pr=P631, commit=HEAD_B)
-        self.pulls.append(self._pull(P631, self.entries[B]["branch"], HEAD_B))
-        with contextlib.ExitStack() as pila:
-            for parche in self._parches_registro():
-                pila.enter_context(parche)
-            with self.assertRaises(Alcanzado):
-                registro.register_pr(self.root, B, P631, HEAD_B)
-        self.assertIn(self._cierre(P625), self.cerradas)
 
 
 class DoctrinaTest(Base):
@@ -191,8 +137,9 @@ class DoctrinaTest(Base):
                      if "tests" not in ruta.relative_to(scripts).parts
                      and "PR-UNICA-POR-CABEZA" in ruta.read_text(encoding="utf-8")]
         self.assertEqual(literales, ["worktree/open_pr.py"])
-        self.assertIn("exigir_unica",
-                      (scripts / "worktree" / "register.py").read_text(encoding="utf-8"))
+        # RUST-66 B: registration is native; its single-head check lives in Rust.
+        self.assertIn("exigir_unica_cabeza", (scripts.parent / "crates" / "relay-engine" / "src"
+                                              / "registro_pr.rs").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

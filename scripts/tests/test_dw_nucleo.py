@@ -149,29 +149,6 @@ class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         recibo = json.loads(dw_nucleo.receipt(str(self.root), e['id']).read_text())
         self.assertEqual((recibo['pr'], recibo['pr_reemplazado']), (2, 1))
 
-    def test_registrar_pr_rechaza_reemplazo_si_el_viejo_sigue_abierto(self):
-        # EJEC-RP: viejo abierto → rechaza con `cierra el PR #1 primero`, sin tocar el recibo.
-        e, sha2 = self._entrega_con_pr1()
-        prs = {1: {'state': 'open', 'head': 'b' * 40, 'branch': e['branch']},
-               2: {'state': 'open', 'head': sha2, 'branch': e['branch']}}
-        path = dw_nucleo.receipt(str(self.root), e['id']); before = path.read_bytes()
-        with self._gh_con_prs(prs):
-            with self.assertRaisesRegex(ValueError, r'cierra el PR #1 primero'):
-                dw_registro.register_pr(str(self.root), e['id'], 2, sha2)
-        self.assertEqual(path.read_bytes(), before)
-
-    def test_registrar_pr_rechaza_reemplazo_si_el_viejo_esta_mergeado(self):
-        # EJEC-RP: viejo CLOSED y mergeado → rechaza con `cierra el PR #1 primero`, sin tocar el recibo.
-        e, sha2 = self._entrega_con_pr1()
-        prs = {1: {'state': 'closed', 'merged': True, 'merged_at': '2026-11-18T10:00:00Z',
-                   'head': 'b' * 40, 'branch': e['branch']},
-               2: {'state': 'open', 'head': sha2, 'branch': e['branch']}}
-        path = dw_nucleo.receipt(str(self.root), e['id']); before = path.read_bytes()
-        with self._gh_con_prs(prs):
-            with self.assertRaisesRegex(ValueError, r'cierra el PR #1 primero'):
-                dw_registro.register_pr(str(self.root), e['id'], 2, sha2)
-        self.assertEqual(path.read_bytes(), before)
-
     def test_registrar_pr_head_atrasado_limpio_se_registra_tal_cual(self):
         # SYNC-SOLO-CONFLICTO (reemplaza el rechazo del punto 4): main avanzó
         # sin conflicto → el pedido suelto se registra con su head, sin reubicar.

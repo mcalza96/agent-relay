@@ -14,10 +14,8 @@ from unittest.mock import patch
 
 from worktree import delivery as dw_entrega
 from worktree import state as dw_nucleo
-from worktree import register as dw_registro
 import worktree_fixture
 from integracion import integracion
-from dw_fixture import DevWorktreeFixture
 
 SHA = "a" * 40
 SHA2 = "b" * 40
@@ -87,31 +85,3 @@ class CleanupSinProcesosTest(unittest.TestCase):
             self.assertEqual(lanzados, [])
             self.assertFalse(worktree.exists())
 
-
-@integracion
-@worktree_fixture.lento("cuenta los git reales de dos registros sobre el fixture")
-class RegistrarPrGitAcotadoTest(DevWorktreeFixture, unittest.TestCase):
-    """Candado 2: re-registrar sobre el fixture no excede N procesos git."""
-    prefijo = DevWorktreeFixture.prefijo
-    prefijo_entregado = DevWorktreeFixture.prefijo_entregado
-
-    def test_registrar_pr_no_excede_n_git(self):
-        entry, sha = self.prefijo_entregado()
-        self.pr_number, self.pr_sha, self.pr_branch = 1, sha, entry["branch"]
-        self.approve_head(1, sha)
-        lanzados = []
-        real = subprocess.run
-
-        def espia(*args, **kwargs):
-            cmd = args[0] if args else kwargs.get("args")
-            if isinstance(cmd, (list, tuple)) and cmd and cmd[0] == "git":
-                lanzados.append(list(cmd))
-            return real(*args, **kwargs)
-
-        with patch.object(subprocess, "run", side_effect=espia):
-            dw_registro.register_pr(str(self.root), entry["id"], 1, sha)
-            anteriores = len(lanzados)
-            dw_registro.register_pr(str(self.root), entry["id"], 1, sha)
-        duplicados = len(lanzados) - anteriores
-        self.assertLessEqual(duplicados, N_GIT_REGISTRAR_PR,
-                             f"git del re-registro: {duplicados}")

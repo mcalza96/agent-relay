@@ -23,7 +23,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from worktree import freeze as dw_congela; from worktree import state as dw_nucleo; from worktree import register as dw_registro  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
@@ -127,9 +126,6 @@ class CongelaEnCodigoTest(unittest.TestCase):
         self._decision("caducada 2026-11-21")
         self.assertTrue(self._lanzar("T-FREEZE"))
 
-    def _recibo(self, pid, entry):
-        data = dict(entry, id=pid, status="delivered", commit=HEAD)
-        inbox.write_request(str(dw_nucleo.receipt(self.root, pid)), data)
 
     def _entry(self, ticket):
         return {"id": "TQ--PM-test--001", "project": "/repo",
@@ -149,36 +145,6 @@ class CongelaEnCodigoTest(unittest.TestCase):
         if args[0] == "diff":
             return "\n".join(self.difflines)
         raise AssertionError(f"git inesperado: {args}")
-
-    def _registrar(self):
-        return dw_registro.register_pr(self.root, "TQ--PM-test--001", 5, HEAD)
-
-    def test_registrar_pr_rechaza_diff_congelado_antes_del_gate(self):
-        self._decision("vigente")
-        self.difflines = ["adapters/opencode/wake.py", "scripts/x.py"]
-        entry = self._entry("T-FREEZE")
-        self._recibo(entry["id"], entry)
-        with patch_registro(self, entry):
-            with self.assertRaisesRegex(ValueError, r"registrar-pr no registra.*congela-test"):
-                self._registrar()
-
-    def test_registrar_pr_pasa_con_decision_caducada(self):
-        self._decision("caducada 2026-11-21")
-        self.difflines = ["adapters/opencode/wake.py"]
-        entry = self._entry("T-FREEZE")
-        self._recibo(entry["id"], entry)
-        with patch_registro(self, entry, mas_alla=True):
-            with self.assertRaisesRegex(ValueError, "paso-el-congela"):
-                self._registrar()
-
-    def test_registrar_pr_exime_liberador(self):
-        self._decision("vigente")
-        self.difflines = ["adapters/opencode/wake.py"]
-        with mock.patch.object(dw_registro, "git", side_effect=self.git_falso):
-            self.assertIsNone(
-                dw_registro._rechazo_congela(self._entry("T-LIBRE"), "/repo", MAIN, HEAD))
-            self.assertIsNotNone(
-                dw_registro._rechazo_congela(self._entry("T-FREEZE"), "/repo", MAIN, HEAD))
 
 
 class patch_registro:
