@@ -211,12 +211,10 @@ def open_line(root: str, name: str, pm: str, project: str) -> dict:
 
 
 def destino(root: str, nombre: str) -> dict | None:
-    """La línea tiene worktree vivo: existe, no está retirada y su directorio está."""
-    try: ln = line(root, nombre)
-    except ValueError: return None
-    estado = ln.get("status")
-    directorio = ln.get("directory") or ""
-    return None if estado in ("closed", "discarded") or not os.path.isdir(directorio) else ln
+    """La línea tiene worktree vivo (RUST-66 3a/2: relay-request::lineas::destino)."""
+    from core import rust_puente
+    return rust_puente.llamar("request line", {"op": "line.destino", "root": str(root),
+                                               "nombre": nombre})["linea"]
 
 
 def integrate(root: str, request_id: str, db_path: str) -> dict:

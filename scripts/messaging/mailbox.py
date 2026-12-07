@@ -295,7 +295,6 @@ def pedir(root: str, tipo: str, ticket: str | None, motivo: str,
                         ticket=ticket, pm=dest)
 from messaging.store import (  # noqa: E402
     abrir_estado, crear_dir_estado, mover_estado, borrar_estado)
-import glob as _glob  # noqa: E402 -- `_lineas_abiertas` (RUST-32) lista `.lineas/*.json`
 from board.launchable import (_archivos_ticket, _deps_fila, _entregas_abiertas,
                        _lanzables_y_oportunidades_datos, _linea_ticket,
                        exigir_sesion_pm, lanzables)  # noqa: E402
@@ -314,33 +313,12 @@ TICKET_RE = re.compile(r"([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)")
 
 
 def _linea_en_main(project: str, branch: str, base: str | None) -> str | None:
-    """SHA de main si el head ya está ahí; None si activo, '' si la rama no existe.
+    """SHA de main si el head ya está ahí; None si activa (o duda), '' si la rama no existe.
 
-    Un proyecto que no se puede observar no declara ramas retiradas: es duda
-    y rige fail-closed (None), igual que cuando git no está disponible.
+    RUST-66 (3a/2): puente temporal a `relay request line` (relay-request::lineas).
     """
-    if not project or not branch:
-        return None
-    if not os.path.isdir(project):
-        return None  # sin repo observable no hay retiro que declarar
-    try:
-        rama = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch],
-                              capture_output=True, text=True)
-        if rama.returncode:
-            return ""  # rama retirada: no está activa, aunque quede el registro
-        head = rama.stdout.strip()
-        if not head:
-            return ""
-        if base and head == base:
-            return None  # recién abierta: activa sin commits propios
-        sha_main = refmain.sha(project)
-        if not sha_main:
-            return None
-        viejo = subprocess.run(["git", "-C", project, "merge-base",
-                                "--is-ancestor", head, sha_main], capture_output=True)
-        return sha_main if viejo.returncode == 0 else None
-    except Exception:
-        return None
+    return rust_puente.llamar("request line", {"op": "line.en_main", "project": project or "",
+                                               "branch": branch or "", "base": base})["en_main"]
 
 
 def _linea_activa(ln: dict) -> bool:
@@ -355,21 +333,8 @@ def linea_activa(ln: dict) -> bool:
 
 
 def _lineas_abiertas(root: str) -> list[dict]:
-    """Líneas activas de `.lineas/*.json`, según su rama contra origin/main."""
-    try:
-        rutas = sorted(_glob.glob(os.path.join(root, ".lineas", "*.json")))
-    except OSError:
-        return []
-    lineas = []
-    for path in rutas:
-        try:
-            with open(path, encoding="utf-8") as f:
-                datos = json.load(f)
-        except (OSError, ValueError):
-            continue
-        if isinstance(datos, dict) and datos.get("branch") and _linea_activa(datos):
-            lineas.append(datos)
-    return lineas
+    """Líneas activas de `.lineas/*.json` (RUST-66 3a/2: relay-request::lineas::abiertas)."""
+    return rust_puente.llamar("request line", {"op": "line.abiertas", "root": str(root)})["lineas"]
 
 
 def _minutos(texto: str, today: datetime.datetime) -> float | None:

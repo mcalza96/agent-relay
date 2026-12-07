@@ -65,40 +65,110 @@ pub fn destino(root: &Path, nombre: &str) -> Option<Value> {
     Some(linea)
 }
 
-/// `_linea_en_main is None ⇒ activa`: merged head retires the line.
+/// `messaging.mailbox._linea_en_main`: `None` while the line is active (or in
+/// doubt), `Some("")` when its branch is gone, `Some(main)` when its head is
+/// already in main.
 ///
 /// A project that cannot be observed declares no retired branches: that is
 /// doubt and fail-closes to active, like Python (and like missing git).
+pub fn linea_en_main<G: GitLinea + ?Sized>(
+    proyecto: &str,
+    rama: &str,
+    base: Option<&str>,
+    git: &G,
+) -> Option<String> {
+    if proyecto.is_empty() || rama.is_empty() || !Path::new(proyecto).is_dir() {
+        return None;
+    }
+    let head = git.revision(proyecto, rama).unwrap_or_default();
+    if head.is_empty() {
+        return Some(String::new());
+    }
+    if base.is_some_and(|b| !b.is_empty() && head == b) {
+        return None;
+    }
+    let main = git.principal(proyecto).filter(|m| !m.is_empty())?;
+    git.ancestro(proyecto, &head, &main).then_some(main)
+}
+
+/// `_linea_en_main is None ⇒ activa`: merged head retires the line.
 pub fn linea_activa<G: GitLinea + ?Sized>(
     proyecto: &str,
     rama: &str,
     base: Option<&str>,
     git: &G,
 ) -> bool {
-    if proyecto.is_empty() || rama.is_empty() {
-        return true;
-    }
-    if !Path::new(proyecto).is_dir() {
-        return true;
-    }
-    let Some(head) = git.revision(proyecto, rama) else {
-        return false;
+    linea_en_main(proyecto, rama, base, git).is_none()
+}
+
+/// Liveness of a line record (`project`, `branch`, `base` keys).
+pub fn registro_activo<G: GitLinea + ?Sized>(linea: &Value, git: &G) -> bool {
+    let campo = |k: &str| linea.get(k).and_then(Value::as_str).unwrap_or("");
+    linea_activa(
+        campo("project"),
+        campo("branch"),
+        linea.get("base").and_then(Value::as_str),
+        git,
+    )
+}
+
+/// `messaging.mailbox._lineas_abiertas`: active records of `.lineas/*.json`
+/// (sorted by path; unreadable or branchless records are skipped).
+pub fn abiertas<G: GitLinea + ?Sized>(root: &Path, git: &G) -> Vec<Value> {
+    let Ok(rd) = std::fs::read_dir(root.join(".lineas")) else {
+        return Vec::new();
     };
-    if head.is_empty() {
-        return false;
+    let mut rutas: Vec<PathBuf> = rd
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .collect();
+    rutas.sort();
+    rutas
+        .into_iter()
+        .filter_map(|p| std::fs::read_to_string(p).ok())
+        .filter_map(|s| serde_json::from_str::<Value>(&s).ok())
+        .filter(|v| {
+            v.is_object()
+                && v.get("branch")
+                    .and_then(Value::as_str)
+                    .is_some_and(|b| !b.is_empty())
+        })
+        .filter(|v| registro_activo(v, git))
+        .collect()
+}
+
+/// The real CLI git behind a line's liveness.
+pub struct GitCliLinea;
+
+impl GitLinea for GitCliLinea {
+    fn revision(&self, repo: &str, rev: &str) -> Option<String> {
+        use relay_git::Git;
+        relay_git::GitCli
+            .correr(
+                Path::new(repo),
+                &["rev-parse", "--verify", &format!("{rev}^{{commit}}")],
+            )
+            .ok()
+            .map(|s| s.lines().next().unwrap_or("").trim().to_string())
+            .filter(|s| !s.is_empty())
     }
-    if let Some(b) = base {
-        if !b.is_empty() && head == b {
-            return true;
-        }
+    fn ancestro(&self, repo: &str, head: &str, main: &str) -> bool {
+        use relay_git::Git;
+        relay_git::GitCli
+            .correr(
+                Path::new(repo),
+                &["merge-base", "--is-ancestor", head, main],
+            )
+            .is_ok()
     }
-    let Some(main) = git.principal(proyecto) else {
-        return true;
-    };
-    if main.is_empty() {
-        return true;
+    fn principal(&self, repo: &str) -> Option<String> {
+        use relay_git::Git;
+        relay_git::GitCli
+            .correr(Path::new(repo), &["rev-parse", "--verify", "origin/main"])
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
     }
-    !git.ancestro(proyecto, &head, &main)
 }
 
 #[cfg(test)]
@@ -233,5 +303,90 @@ mod pruebas {
             None,
             &git(Some("h"), Some("m"), false)
         ));
+    }
+
+    #[test]
+    fn linea_en_main_distingue_rama_ausente_y_head_en_main() {
+        // Port of test_main_una_fuente::test_linea_en_main_ignora_el_main_local's values.
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().to_str().unwrap();
+        let sin_rama = GitFijo {
+            head: None,
+            main: Some("m"),
+            fusionada: false,
+        };
+        assert_eq!(
+            linea_en_main(p, "pm/x", None, &sin_rama),
+            Some(String::new())
+        );
+        let en_main = GitFijo {
+            head: Some("h"),
+            main: Some("m"),
+            fusionada: true,
+        };
+        assert_eq!(
+            linea_en_main(p, "pm/x", None, &en_main),
+            Some("m".to_string())
+        );
+        let viva = GitFijo {
+            head: Some("h"),
+            main: Some("m"),
+            fusionada: false,
+        };
+        assert_eq!(linea_en_main(p, "pm/x", None, &viva), None);
+        assert_eq!(
+            linea_en_main(p, "pm/x", Some("h"), &en_main),
+            None,
+            "recién abierta"
+        );
+        assert_eq!(
+            linea_en_main("/no/existe", "pm/x", None, &en_main),
+            None,
+            "duda"
+        );
+    }
+
+    #[test]
+    fn abiertas_lista_solo_registros_activos_con_rama() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lineas = tmp.path().join(".lineas");
+        std::fs::create_dir_all(&lineas).unwrap();
+        let proyecto = tmp.path().to_str().unwrap();
+        for (nombre, datos) in [
+            (
+                "b",
+                serde_json::json!({"linea": "b", "branch": "pm/b", "project": proyecto}),
+            ),
+            (
+                "a",
+                serde_json::json!({"linea": "a", "branch": "pm/a", "project": proyecto}),
+            ),
+            (
+                "sin-rama",
+                serde_json::json!({"linea": "sin-rama", "project": proyecto}),
+            ),
+        ] {
+            std::fs::write(lineas.join(format!("{nombre}.json")), datos.to_string()).unwrap();
+        }
+        std::fs::write(lineas.join("roto.json"), "{no es json").unwrap();
+        std::fs::write(lineas.join("nota.txt"), "{}").unwrap();
+        let viva = GitFijo {
+            head: Some("h"),
+            main: Some("m"),
+            fusionada: false,
+        };
+        let nombres: Vec<&str> = abiertas(tmp.path(), &viva)
+            .iter()
+            .filter_map(|v| v.get("linea").and_then(Value::as_str))
+            .map(|s| if s == "a" { "a" } else { "b" })
+            .collect();
+        assert_eq!(nombres, ["a", "b"], "ordenadas por ruta");
+        let fusionada = GitFijo {
+            head: Some("h"),
+            main: Some("m"),
+            fusionada: true,
+        };
+        assert!(abiertas(tmp.path(), &fusionada).is_empty());
+        assert!(abiertas(&tmp.path().join("nada"), &viva).is_empty());
     }
 }
