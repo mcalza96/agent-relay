@@ -12,6 +12,7 @@ Rojo sin el fix (ticket PULSO-CONTEOS):
 Tests unitarios: dobles de archivos y de funciones, sin git ni CLI reales.
 """
 import ast
+import re
 import datetime
 import json
 import os
@@ -207,6 +208,12 @@ class ContratoTest(Base):
                     etapas.update(e.value for e in cmp.elts
                                   if isinstance(e, ast.Constant)
                                   and isinstance(e.value, str))
+        # RUST-81/#1234: the pulse consumers moved to relay-observe; their
+        # `get("etapa") ... Some("X")` comparisons count as consumption too.
+        for rs in sorted((RAIZ / "crates" / "relay-observe" / "src" / "pulso").glob("*.rs")):
+            etapas.update(re.findall(
+                r'get\("etapa"\)\.and_then\(Value::as_str\)\s*[!=]=\s*Some\("([^"]+)"\)',
+                rs.read_text(encoding="utf-8")))
         consumidos = ({("gates", e) for e in etapas}
                       | {(f, None) for f in pulso.Pulso.FUENTES})
         self.assertEqual(consumidos, set(PRODUCTORES) | set(PRODUCTORES_RUST))
