@@ -19,6 +19,7 @@ import board.pr_close as cierre_pr  # noqa: E402
 import board.focus as focus  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 import board.status as status  # noqa: E402
+from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402 -- RUST-64: declara_parte sale del binario
 
 SCRIPTS = Path(__file__).resolve().parents[1]

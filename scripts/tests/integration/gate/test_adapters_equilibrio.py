@@ -3,17 +3,14 @@
 Todo unitario, sin binarios ni red: la lista permitida y la tabla de primitivas
 se leen de la fuente del puerto, nunca de una copia en este test. Cubre los
 tres puntos del ticket: superficie pública, D-41 sobre firmas de primitivas y
-rechazo temprano en registrar-pr antes del gate.
+rechazo temprano en registrar-pr (hoy en Rust: registro_git.rs).
 """
 import ast
-import json
 import os
 import shutil
 import subprocess
 import tempfile
 import unittest
-from contextlib import ExitStack
-from pathlib import Path
 from unittest.mock import patch
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../.."))
@@ -22,7 +19,6 @@ ADAPTERS = os.path.join(ROOT, "adapters")
 import gate.boundary as frontera  # noqa: E402
 import harness  # noqa: E402
 from worktree import close as dw_cierre  # noqa: E402
-from worktree import register as registrar  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
@@ -320,78 +316,6 @@ _PRIMITIVA_CAPACIDAD = {"estado": BASICA, "ultimo_turno": HISTORIAL}
                 # FAILURE (no ERROR), que es el rojo que exige el gate.
                 self.fail(str(exc))
             self.assertIsNone(resultado)
-
-
-class RegistroAntesDelGateTest(unittest.TestCase):
-    """Punto 3: registrar-pr corre la misma compuerta antes del gate."""
-
-    @staticmethod
-    def _llamadas(func):
-        out = []
-        for nodo in ast.walk(func):
-            if not isinstance(nodo, ast.Call):
-                continue
-            f = nodo.func
-            if isinstance(f, ast.Attribute):
-                nombre = f"{getattr(f.value, 'id', '')}.{f.attr}"
-            else:
-                nombre = getattr(f, "id", "")
-            out.append((nodo.lineno, nombre))
-        return sorted(out)
-
-    def test_comprobacion_va_antes_del_gate(self):
-        arbol = _arbol("scripts/worktree/register.py")
-        register = next(n for n in arbol.body
-                        if isinstance(n, ast.FunctionDef) and n.name == "register_pr")
-        llamadas = self._llamadas(register)
-        check = [ln for ln, nombre in llamadas
-                 if nombre == "_exigir_capacidades_harness"]
-        registra = [ln for ln, nombre in llamadas if nombre == "completar"]
-        self.assertTrue(check, "register_pr no llama a la comprobación D-41")
-        self.assertTrue(registra, "register_pr no completa el registro")
-        self.assertLess(check[0], registra[0], "la comprobación debe ir antes de registrar")
-
-    def test_ambas_vias_usan_la_misma_compuerta(self):
-        """Candado de conducta: las dos vías ejecutan la misma compuerta."""
-        class Parada(Exception):
-            pass
-
-        vistos = []
-
-        def compuerta(project, base, head):
-            vistos.append((project, base, head))
-            raise Parada
-
-        def git_falso(project, *args):
-            if args[:1] == ("config",):
-                return "https://github.com/owner/name.git"
-            return "base" if args[:1] == ("rev-parse",) else ""
-
-        with tempfile.TemporaryDirectory() as root:
-            recibo = Path(root) / "receipt.json"
-            recibo.write_text("{}", encoding="utf-8")
-            with ExitStack() as pila:
-                pila.enter_context(patch.object(
-                    dw_cierre, "_exigir_capacidades_harness", side_effect=compuerta))
-                pila.enter_context(patch.object(
-                    registrar, "_entry", return_value={"project": root}))
-                pila.enter_context(patch.object(registrar, "receipt", return_value=recibo))
-                pila.enter_context(patch.object(registrar, "_pedidos_de_pr", return_value=[]))
-                pila.enter_context(patch("worktree.open_pr.exigir_unica"))
-                pila.enter_context(patch("worktree.pr_watch.pulls", return_value=({}, {})))
-                pila.enter_context(patch.object(
-                    registrar, "_pr_registration", return_value={"pr_head": "head"}))
-                pila.enter_context(patch.object(registrar, "_traer_revision"))
-                pila.enter_context(patch.object(
-                    registrar, "_cambia_matriz_harness", return_value=True))
-                pila.enter_context(patch.object(registrar, "_rechazo_congela", return_value=None))
-                pila.enter_context(patch.object(registrar, "git", side_effect=git_falso))
-                with self.assertRaises(Parada):
-                    registrar.register_pr(root, "PID", 1, "sha")
-            with patch.object(dw_cierre, "_exigir_capacidades_harness", side_effect=compuerta):
-                with self.assertRaises(Parada):
-                    dw_cierre._exigir_capacidades_harness(root, "base", "head")
-        self.assertEqual(vistos, [(root, "base", "head"), (root, "base", "head")])
 
 
 if __name__ == "__main__":
