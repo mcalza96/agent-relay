@@ -85,17 +85,28 @@ pub fn run(args: &[String]) -> i32 {
         .or_else(|| ultimo_texto(&cola))
         .unwrap_or_default();
     let activo = evento["stop_hook_active"].as_bool() == Some(true);
-    let salida = match veredicto(&texto, &cola, activo) {
-        Some(razon) => Some(Empuje::Seguir(razon)),
-        None => (|| {
-            let para = args
-                .windows(2)
-                .find(|w| w[0] == "--to")
-                .map(|w| w[1].clone())?;
-            (pendientes(&cola) == 0 && !pregunta(&texto)).then_some(())?;
-            let repo = evento["cwd"].as_str().map(std::path::Path::new);
-            por_mandato(&crate::mandate::raiz(args), &para, &avance(&cola, repo))
-        })(),
+    // TURN-END-HECHOS (owner 2026-12-07, «desacoplarlo del texto porque mientes
+    // demasiado»): with a live mandate the decision reads facts only. A task
+    // running in the background (a gate, a merge) is waiting, not mandate work,
+    // so it no longer lets the turn close; only a closing question does. The
+    // promise wording is read only by sessions without a mandate.
+    let para = args
+        .windows(2)
+        .find(|w| w[0] == "--to")
+        .map(|w| w[1].clone());
+    let repo = evento["cwd"].as_str().map(std::path::Path::new);
+    let mandato = para.as_ref().and_then(|p| {
+        (!pregunta(&texto)).then_some(())?;
+        crate::mandate::consultar(&crate::mandate::raiz(args), p).ok()??;
+        Some(por_mandato(
+            &crate::mandate::raiz(args),
+            p,
+            &avance(&cola, repo),
+        ))
+    });
+    let salida = match mandato {
+        Some(empuje) => empuje,
+        None => veredicto(&texto, &cola, activo).map(Empuje::Seguir),
     };
     match salida {
         Some(Empuje::Seguir(razon)) => {
@@ -206,7 +217,7 @@ pub fn razon_mandato(m: &relay_log::mandato::Mandato, s: &crate::mandate::Siguie
         .unwrap_or_default();
     let lista: Vec<&str> = s.next.iter().take(8).map(String::as_str).collect();
     format!(
-        "turn-end: mandate {}{} from {} is live: «{}». Nothing is running in the background. \
+        "turn-end: mandate {}{} from {} is live: «{}». A task waiting in the background is not mandate work. \
          Next in scope: {}{}. Do one now with a tool; if none is doable by you, say why and ask \
          the owner a concrete question.",
         m.id,

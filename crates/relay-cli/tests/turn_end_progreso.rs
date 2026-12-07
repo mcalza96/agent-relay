@@ -65,6 +65,16 @@ fn abrir_mandato(inbox: &Path) {
 
 /// One Stop event closing on a plain report; returns the hook's JSON (or Null).
 fn parar(inbox: &Path, repo: &Path) -> serde_json::Value {
+    parar_con(inbox, repo, "Subí el commit.", None)
+}
+
+/// A Stop event with its closing text and, optionally, a transcript tail.
+fn parar_con(
+    inbox: &Path,
+    repo: &Path,
+    cierre: &str,
+    transcript: Option<&Path>,
+) -> serde_json::Value {
     let mut hijo = Command::new(env!("CARGO_BIN_EXE_relay"))
         .args(["turn-end", "--to", "PO", "--inbox"])
         .arg(inbox)
@@ -72,10 +82,13 @@ fn parar(inbox: &Path, repo: &Path) -> serde_json::Value {
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    let evento = serde_json::json!({
-        "last_assistant_message": "Subí el commit.",
+    let mut evento = serde_json::json!({
+        "last_assistant_message": cierre,
         "cwd": repo.to_str().unwrap(),
     });
+    if let Some(ruta) = transcript {
+        evento["transcript_path"] = serde_json::json!(ruta.to_str().unwrap());
+    }
     hijo.stdin
         .take()
         .unwrap()
@@ -126,4 +139,28 @@ fn no_progress_is_cut_at_the_cap_and_shown_to_the_owner_once() {
     assert_eq!(parar(&inbox, &repo), serde_json::Value::Null);
     git(&repo, &["commit", "-q", "--allow-empty", "-m", "back"]);
     assert_eq!(parar(&inbox, &repo)["decision"], "block");
+}
+
+/// TURN-END-HECHOS (owner 2026-12-07): «Sigo con X» while an unrelated merge
+/// runs in the background closed the turn with nothing of X running. With a
+/// live mandate a background task is waiting, not mandate work: the turn stays.
+#[test]
+fn a_background_wait_does_not_let_a_mandate_turn_close() {
+    let (inbox, repo) = preparar("turn-end-espera");
+    let transcript = inbox.parent().unwrap().join("t.jsonl");
+    std::fs::write(
+        &transcript,
+        "{\"x\":\"Command running in background with ID: b9merge. Output\"}\n",
+    )
+    .unwrap();
+    let r = parar_con(&inbox, &repo, "Sigo con discard_line.", Some(&transcript));
+    assert_eq!(r["decision"], "block", "{r}");
+}
+
+/// A close that asks the owner something is never held, mandate or not.
+#[test]
+fn a_closing_question_lets_a_mandate_turn_close() {
+    let (inbox, repo) = preparar("turn-end-pregunta");
+    let r = parar_con(&inbox, &repo, "¿Mergeo #1206 o espero?", None);
+    assert_eq!(r, serde_json::Value::Null);
 }
