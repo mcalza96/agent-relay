@@ -67,7 +67,7 @@ fn vista(p: &Previo) -> Option<(String, String)> {
 
 /// Files both sides touched since their base: the candidates for a text
 /// conflict, for the message only.
-fn en_conflicto(git: &dyn Git, project: &Path, main: &str, head: &str) -> Vec<String> {
+pub(crate) fn en_conflicto(git: &dyn Git, project: &Path, main: &str, head: &str) -> Vec<String> {
     let Ok(base) = git.correr(project, &["merge-base", main, head]) else {
         return Vec::new();
     };

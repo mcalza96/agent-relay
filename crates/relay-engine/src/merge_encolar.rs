@@ -95,7 +95,7 @@ pub fn clase_ticket(texto: Option<&str>, firmantes: &[String]) -> &'static str {
 }
 
 /// `<gestion>/*/tickets/<ticket>.md`, the first in path order.
-fn ruta_ticket(gestion: &Path, ticket: &str) -> Option<PathBuf> {
+pub(crate) fn ruta_ticket(gestion: &Path, ticket: &str) -> Option<PathBuf> {
     let mut hallados: Vec<PathBuf> = std::fs::read_dir(gestion)
         .ok()?
         .flatten()
