@@ -441,22 +441,12 @@ def exigir_registro(project=None, sesion=None, buzon=None) -> str | None:
 
 def own_mailbox(root, session, rows=None):
     """Own mailbox of a session: previous row or `.pm-sessions.json`; never the environment."""
-    if not session:
-        return None
-    if rows is None:
-        rows = archivo_sesiones.registrados(root)
-    for row in rows:
-        if row.get("sesion") == session and row.get("buzon"):
-            return row.get("buzon")
+    if not session: return None
+    hit = next((r.get("buzon") for r in (rows if rows is not None else archivo_sesiones.registrados(root)) if r.get("sesion") == session and r.get("buzon")), None)
     try:
         known = lanzamientos.sesiones(os.path.join(root, lanzamientos.INBOX))
-    except (OSError, ValueError):
-        return None
-    for mailbox, entry in known.items():
-        sid = entry if isinstance(entry, str) else (entry or {}).get("id")
-        if session and sid == session and not (isinstance(entry, dict) and entry.get("creating")):
-            return mailbox
-    return None
+    except (OSError, ValueError): known = {}
+    return hit or next((m for m, e in known.items() if (e if isinstance(e, str) else (e or {}).get("id")) == session and not (isinstance(e, dict) and e.get("creating"))), None)
 
 
 def aviso_rechazo_registro(rechazo) -> bool:
@@ -466,18 +456,12 @@ def aviso_rechazo_registro(rechazo) -> bool:
     en vez de inventar uno. Nunca registra a la sesión: solo da el comando.
     """
     sesion, actual, proyecto = (rechazo.sesion, rechazo.hash, rechazo.proyecto)
-    if not (sesion and actual and proyecto):
-        return False
-    raiz = os.path.join(gestion.raiz_gestion(os.path.abspath(proyecto)),
-                        lanzamientos.INBOX)
-    filas = [f for f in archivo_sesiones.registrados(os.path.dirname(raiz))
-             if f.get("sesion") == sesion]
+    if not (sesion and actual and proyecto): return False
+    raiz = os.path.join(gestion.raiz_gestion(os.path.abspath(proyecto)), lanzamientos.INBOX)
+    filas = [f for f in archivo_sesiones.registrados(os.path.dirname(raiz)) if f.get("sesion") == sesion]
     buzon = own_mailbox(os.path.dirname(raiz), sesion, filas)
-    rol = (filas[0].get("rol") if filas else None) or "pm"
-    comando = (f"relay registrar {os.path.abspath(proyecto)} --rol {rol} "
-               f"--sesion {sesion}")
-    detalle = f"del buzón {buzon}" if buzon else "sin buzón registrado"
-    texto = (f"[bloqueo] registro rechazado: sesión {sesion} {detalle} "
+    comando = f"relay registrar {os.path.abspath(proyecto)} --rol {(filas[0].get('rol') if filas else None) or 'pm'} --sesion {sesion}"
+    texto = (f"[bloqueo] registro rechazado: sesión {sesion} {'del buzón ' + buzon if buzon else 'sin buzón registrado'} "
              f"con hash {actual}; regístrala con `{comando}`")
     try:
         ruteo.enviar(raiz, "bloqueo", "relay", texto, pm=roles.po(proyecto),
@@ -518,11 +502,10 @@ def cmd_registrar(args) -> int:
         print("relay registrar: id de sesión de un solo carácter no válido; "
               "entrega el id completo", file=sys.stderr)
         return 1
-    raiz = gestion.raiz_gestion(os.path.abspath(proyecto))
-    propio = (args.buzon or "").strip() or own_mailbox(raiz, sesion) or buzon
     try:
         archivo_sesiones.registrar(
-            raiz, rol=rol, hash=actual, buzon=propio,
+            gestion.raiz_gestion(os.path.abspath(proyecto)),
+            rol=rol, hash=actual, buzon=(args.buzon or "").strip() or own_mailbox(gestion.raiz_gestion(os.path.abspath(proyecto)), sesion) or buzon,
             harness=harness, sesion=sesion)
     except (OSError, ValueError) as exc:
         print("relay registrar: no se pudo escribir el registro: " + str(exc),
